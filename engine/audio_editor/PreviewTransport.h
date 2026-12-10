@@ -8,6 +8,15 @@
 #include <thread>
 
 namespace armix::editor {
+// Plain Play near the project end should replay, while explicit selections
+// always play as chosen. Limit the window for short takes so ordinary seeks work.
+inline Range recordPlayRange(Frame length, Frame cursor, Range selection, unsigned rate) noexcept {
+    if(length<=0||length>maxFrame)return {};
+    if(selection.valid()&&selection.end<=length)return selection;
+    const auto from=std::clamp<Frame>(cursor,0,length);
+    const auto tail=std::min<Frame>(rate/4,std::max<Frame>(1,length/20));
+    return {from>=length-tail?0:from,length};
+}
 // Dedicated read-ahead worker. Only an admitted MON consumer may pull.
 // Generation invalidates old PCM before seek/stop/device-rate changes.
 // Nothing in pull() acquires a lock, allocates or calls the filesystem.

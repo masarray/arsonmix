@@ -37,7 +37,8 @@ public:
         std::lock_guard l(mutex_);
         if(scanPending_||scanning_)return;
         if(!ensureWorker()){inventory_=Inventory{{},"Could not start DLMS output worker"};return;}
-        scanPending_=true;condition_.notify_one();
+        // A new picker observes this scan, not a hotplug-stale snapshot.
+        inventory_.reset();scanPending_=true;condition_.notify_one();
     }
     std::optional<Inventory> inventory() const {
         std::lock_guard l(mutex_);
@@ -103,6 +104,21 @@ private:
         return result;
     }
     void run(){
+#if JUCE_WINDOWS
+        // The endpoint identity helper's scoped enumeration COM lifetime is
+        // NOT enough: JUCE enumerates and opens IMMDevice again afterwards.
+        // This worker has no window/message pump; all driver control work
+        // and final stop must stay inside its own MTA lifetime.
+        struct Apartment {
+            HRESULT result=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            ~Apartment(){if(SUCCEEDED(result))CoUninitialize();}
+        } apartment;
+        const auto apartmentError=SUCCEEDED(apartment.result)?juce::String{}:
+            juce::String("Windows audio initialization failed (0x")+
+            juce::String::toHexString(static_cast<juce::int64>(static_cast<std::uint32_t>(apartment.result)))+")";
+#else
+        const auto apartmentError=juce::String("WASAPI playback is available only on Windows");
+#endif
         for(;;){
             std::optional<Command> command;
             bool scan=false,close=false;
@@ -118,7 +134,8 @@ private:
             if(command){
                 auto& c=*command;
                 const auto name=juce::String(c.selected.name.c_str());
-                auto error=output_.open(name,c.primary,c.rate,c.period,c.selected.id);
+                auto error=apartmentError;
+                if(error.isEmpty())error=output_.open(name,c.primary,c.rate,c.period,c.selected.id);
                 if(error.isEmpty()&&!output_.arm(true))error="Could not start DLMS WASAPI output";
                 if(error.isNotEmpty())output_.stop();
                 bool current=false;
@@ -133,7 +150,7 @@ private:
                 if(!current)output_.stop();
             }
             if(scan){
-                auto found=findDevices();
+                auto found=apartmentError.isEmpty()?findDevices():Inventory{{},apartmentError};
                 std::lock_guard l(mutex_);
                 inventory_=std::move(found);scanning_=false;
             }

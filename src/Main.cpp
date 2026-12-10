@@ -19397,6 +19397,7 @@ private:
         }
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
+        engine_.serviceDlmsEndpointControl(); // worker ACKs: no driver call or WebView dependency
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
 #if defined(_WIN32)
         // Restore only after the real mixer has been presented and device

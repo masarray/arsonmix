@@ -23,6 +23,15 @@ static bool fixtureRead(Id id,Frame at,int n,float* l,float* r){
     for(int i=0;i<n;++i){l[i]=float(at+i+1)*0.01f;r[i]=-l[i];}return true;
 }
 int main(){
+    const Frame tenSeconds=480000;
+    CHECK(recordPlayRange(tenSeconds,468000,{},48000).begin==0);
+    CHECK(recordPlayRange(tenSeconds,467999,{},48000).begin==467999);
+    CHECK(recordPlayRange(tenSeconds,tenSeconds,{},48000).begin==0);
+    CHECK(recordPlayRange(4800,4400,{},48000).begin==4400);
+    CHECK(recordPlayRange(4800,4600,{},48000).begin==0);
+    const auto selectionAtEnd=recordPlayRange(tenSeconds,tenSeconds,{479900,480000},48000);
+    CHECK(selectionAtEnd.begin==479900&&selectionAtEnd.end==tenSeconds);
+    CHECK(!recordPlayRange(0,0,{},48000).valid());
     {
         const Clip c{1,100,{{1,0,200,1,{}}}};
         auto b=clipPixels(c,{0,400},400);CHECK(b&&b->x==100&&b->width==200);
@@ -266,6 +275,12 @@ int main(){
         CHECK(preview.pull(l.data(),r.data(),6,48000,false)==0);
         CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
         CHECK(l[0]==.125f&&l[2]==.625f&&r[5]==.25f);
+        CHECK(preview.status().phase==PreviewTransport::Phase::stopped);
+        const auto eof=preview.status().cursor;CHECK(eof==6);
+        play.id=30;play.range=recordPlayRange(6,eof,{},48000);CHECK(service.submit(play));
+        CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==30&&v->ok;}));
+        CHECK(waitFor([&]{return preview.pull(l.data(),r.data(),6,48000,true)==6;}));
+        CHECK(l[0]==.125f&&r[5]==.25f);
         service.stopPreview();CHECK(preview.pull(l.data(),r.data(),6,48000,true)==0);
         preview.setMonitorGain(0.f);play.id=31;CHECK(service.submit(play));
         CHECK(waitFor([&]{auto v=service.view();return v&&v->ack==31&&v->ok;}));

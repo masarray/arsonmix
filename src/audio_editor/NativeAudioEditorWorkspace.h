@@ -676,11 +676,15 @@ private:
         }
     }
     void play(){
-        if(!length())return;
-        if(previewState_.phase==PreviewTransport::Phase::playing){pausePreview();return;}
-        auto range=selection_.valid()?selection_:Range{cursor_,length()};
-        if(!range.valid())range={0,length()};
-        EditorCommand c;c.op=EditorOp::play;c.range=range;c.loop=loop_;submit(c);
+        const auto end=length();
+        if(!end)return;
+        // Read transport now: the last paint tick can still show Playing after EOF.
+        if(preview_.status().phase==PreviewTransport::Phase::playing){pausePreview();return;}
+        const auto range=recordPlayRange(end,cursor_,selection_,rate());
+        EditorCommand c;c.op=EditorOp::play;c.range=range;c.loop=loop_;c.id=++serial_;
+        if(service_.submit(std::move(c))){
+            cursor_=range.begin;ensureCursorVisible();repaint(plot_);repaint(cursorDisplay_);
+        }
     }
     void pausePreview(){cursor_=preview_.status().cursor;service_.stopPreview();repaint(plot_);repaint(cursorDisplay_);}
     void choose(EditorOp op,bool selectionOnly=false){

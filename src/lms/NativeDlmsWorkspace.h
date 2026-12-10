@@ -125,7 +125,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     bool focus_=false,linked_=true,divider_=false;
     std::string trimId_,menuId_,selectedOutput_;
     std::vector<LiveDryRoutingLab::DlmsPort> menuPorts_;
-    bool menuExternalAvailable_=false,menuExternal_=false;
+    bool menuExternalAvailable_=false;
     std::optional<armix::device::DlmsWasapiSink::Inventory> menuExternalInventory_;
     std::vector<LiveAudioEngine::DlmsWasapiDevice> menuExternalDevices_;
     juce::String previousWasapiNotice_;
@@ -347,35 +347,40 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     static constexpr int menuHeader=38,menuPitch=36,menuFooter=30;
     int menuRows()const{return std::max(1,std::min(10,(getHeight()-menuHeader-menuFooter-16)/menuPitch));}
-    int externalDriverRow()const{return menuExternalAvailable_?(menuDevice_.isEmpty()?0:1):-1;}
-    int firstPortRow()const{return (menuDevice_.isEmpty()?0:1)+(menuExternalAvailable_?1:0);}
-    int menuItemCount()const{return menuExternal_?1+int(menuExternalDevices_.size())*2:
-        firstPortRow()+1+int(menuPorts_.size());}
+    // Flatten all verified destinations into one picker. Keep the direct rows
+    // ahead of the async inventory so a newly scanned device never shifts them.
+    int externalStartRow()const{return 1+int(menuPorts_.size());}
+    int menuItemCount()const{return externalStartRow()+int(menuExternalDevices_.size());}
+    int externalSide()const{
+        if(const auto* output=model_.output(menuId_))return output->sourceSide;
+        return -1;
+    }
     bool externalSideAvailable(int i)const{
-        const int first=engine_.dlmsWasapiFirstOrdinal();
-        if(first<0||i<1||i>=menuItemCount())return false;
-        const auto ordinal=first+(i-1)%2;
+        const int first=engine_.dlmsWasapiFirstOrdinal(),side=externalSide();
+        if(first<0||side<0||side>1||i<externalStartRow()||i>=menuItemCount())return false;
+        const auto& target=menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())];
         for(const auto& r:engine_.dlmsRoutes())
             if(r.outputId!=menuId_&&r.ordinal>=first&&
-               (r.ordinal==ordinal||engine_.dlmsWasapiBoundEndpoint()!=menuExternalDevices_[static_cast<std::size_t>((i-1)/2)].id))
+               (r.ordinal==first+side||engine_.dlmsWasapiBoundEndpoint()!=target.id))
                 return false;
         return true;
     }
     void loadExternalInventory(){
-        if(menuExternalInventory_)return;
+        if(menuExternalInventory_||!menuExternalAvailable_)return;
         auto inventory=engine_.dlmsWasapiInventory();
         if(!inventory)return;
         menuExternalInventory_=std::move(inventory);
         const auto physical=model_.playbackDevice();
-        menuExternalDevices_.clear();
         for(const auto& d:menuExternalInventory_->devices)
             if(juce::String(d.name.c_str())!=physical)menuExternalDevices_.push_back(d);
         repaint();
     }
-    bool isDeviceRow(int i)const{return i==0&&!menuDevice_.isEmpty();}
     R menuRow(const R m,int i)const{return {m.getX()+7,m.getY()+menuHeader+(i-menuScroll_)*menuPitch,m.getWidth()-14,menuPitch};}
     R menuRect()const{
-        const int width=std::min(440,getWidth()-16),height=menuHeader+menuFooter+menuPitch*std::min(menuRows(),std::max(1,menuItemCount()));
+        // Reserve one viewport before asynchronous rows append. No anchor or
+        // hit rectangle jumps while the operator points at existing rows.
+        const int slots=menuExternalAvailable_?menuRows():std::min(menuRows(),std::max(1,menuItemCount()));
+        const int width=std::min(440,getWidth()-16),height=menuHeader+menuFooter+menuPitch*slots;
         int x=getWidth()-width-12,y=getHeight()-footer-height;
         if(const auto* d=design())for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)
             if(d->outputs[static_cast<std::size_t>(i)].outputId==menuId_){const auto anchor=portKey(i);x=anchor.getX();y=anchor.getBottom()+3;
@@ -385,9 +390,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     bool menuRowEnabled(int i)const{
         if(i<0||i>=menuItemCount())return false;
-        if(menuExternal_)return i==0||externalSideAvailable(i);
-        return i==externalDriverRow()||i<=firstPortRow()||
-            !menuPorts_[static_cast<std::size_t>(i-firstPortRow()-1)].occupied;
+        if(i==0)return true;
+        if(i>=externalStartRow())return externalSideAvailable(i);
+        return !menuPorts_[static_cast<std::size_t>(i-1)].occupied;
     }
     R chainKey(int n)const{return rect(dlmsChainKey(getWidth(),n));}
     std::string selectedId()const {
@@ -721,7 +726,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             drawLimiterHistory(g);metal(g,controls());const auto c=ceilingCell();text(g,"CEILING",c.withHeight(16),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);editorKnob(g,ceilingKnobRect(),float((p.ceilingDbfs+60.)/60.),juce::Colour(0xffe3ba78));recess(g,ceilingValue());text(g,juce::String(p.ceilingDbfs,1)+" dBFS",ceilingValue(),11.f,juce::Colour(0xffd5edf2),juce::Justification::centred);editorKey(g,limitToggle(),p.limiterEnabled?"LIMITER ON":"LIMITER OFF",p.limiterEnabled);text(g,"SAMPLE-PEAK LIMIT",controls().withTrimmedTop(169).withHeight(23),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);text(g,"Not driver protection",controls().withTrimmedTop(193).withHeight(22),10.f,juce::Colour(0xffdfba78),juce::Justification::centred);
         }else if(const auto* d=design()){
             auto b=editorBody();recess(g,b);text(g,"OUTPUT / SOURCE",b.withHeight(23).reduced(4,0),10.f);text(g,"PHYSICAL OUTPUT",mapPort(0).translated(0,-25),10.f);text(g,"STATE",b.withHeight(23).withTrimmedLeft(b.getWidth()*80/100),10.f);
-            for(int n=0;n<mapRows()&&mapFirst_+n<int(d->outputs.size());++n){const auto& out=d->outputs[static_cast<std::size_t>(mapFirst_+n)];auto row=mapRow(n);const auto* r=route(out.outputId);recess(g,row);text(g,band(out.section,d->ways)+(out.sourceSide?" R":" L"),row.withWidth(row.getWidth()*23/100).reduced(3,0),11.f,colour(out.section));text(g,out.sourceSide?"MAIN R":"MAIN L",row.withTrimmedLeft(row.getWidth()*23/100).withWidth(row.getWidth()*20/100),10.f);key(g,mapPort(n),r?juce::String(r->identity):"Select output",false,true,juce::Colour(0xff65c8de),true);text(g,r?(r->mute?"MUTED":"ASSIGNED"):"UNASSIGNED",row.withTrimmedLeft(row.getWidth()*80/100).reduced(2,0),10.f,juce::Colour(0xffdfba78));}
+            for(int n=0;n<mapRows()&&mapFirst_+n<int(d->outputs.size());++n){const auto& out=d->outputs[static_cast<std::size_t>(mapFirst_+n)];auto row=mapRow(n);const auto* r=route(out.outputId);recess(g,row);text(g,band(out.section,d->ways)+(out.sourceSide?" R":" L"),row.withWidth(row.getWidth()*23/100).reduced(3,0),11.f,colour(out.section));text(g,out.sourceSide?"MAIN R":"MAIN L",row.withTrimmedLeft(row.getWidth()*23/100).withWidth(row.getWidth()*20/100),10.f);key(g,mapPort(n),outputPortCaption(out.outputId),false,true,juce::Colour(0xff65c8de),true);text(g,r?(r->mute?"MUTED":"ASSIGNED"):"UNASSIGNED",row.withTrimmedLeft(row.getWidth()*80/100).reduced(2,0),10.f,juce::Colour(0xffdfba78));}
         }
         const auto status=notice_.isNotEmpty()?notice_:map?juce::String("Scroll output list / select physical port"):read_.failed?juce::String("Preparation failed"):read_.pending?juce::String("Preparing / awaiting native ACK"):(module_==Module::delay?juce::String("Equivalent path at 343 m/s / drag cabinet / Shift fine"):juce::String("Accepted design / click value to edit"));
         text(g,status,m.withTrimmedTop(m.getHeight()-24).reduced(10,0),10.f);
@@ -789,7 +794,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
     }
     void refresh(){
-        if(!menuId_.empty()&&menuExternal_)loadExternalInventory();
+        if(!menuId_.empty())loadExternalInventory();
         const auto& wasapiNotice=engine_.dlmsWasapiNotice();
         if(wasapiNotice!=previousWasapiNotice_){
             if(wasapiNotice.isNotEmpty()||notice_==previousWasapiNotice_)notice_=wasapiNotice;
@@ -846,9 +851,11 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         closeAfs();menuId_=id;menuRev_=model_.revision();menuEpoch_=model_.deviceEpoch();
         menuPorts_=model_.ports(id);
         menuExternalAvailable_=engine_.dlmsCanSelectWasapi();
-        menuExternal_=false;menuExternalInventory_.reset();menuExternalDevices_.clear();
+        menuExternalInventory_.reset();menuExternalDevices_.clear();
         menuSelection_=-1;menuHover_={-1,-1};menuScroll_=0;
-        menuDevice_=model_.playbackDevice();repaint();
+        menuDevice_=model_.playbackDevice();
+        if(menuExternalAvailable_){engine_.scanDlmsWasapi();loadExternalInventory();}
+        repaint();
     }
     std::optional<std::size_t> outputIndex(const std::string& id)const{
         if(const auto* d=design())for(std::size_t i=0;i<std::min(d->outputs.size(),offlineMuted_.size());++i)
@@ -859,43 +866,30 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(const auto* r=route(id))return r->mute;
         const auto i=outputIndex(id);return i&&offlineMuted_[*i];
     }
+    juce::String outputPortCaption(const std::string& id)const{
+        const auto pending=engine_.dlmsWasapiFeedback(id);
+        auto label=juce::String("Select output");
+        if(pending.label.isNotEmpty()&&!pending.failed)return pending.label+" (opening)";
+        if(const auto* accepted=route(id)){
+            const auto endpoint=juce::String(accepted->identity).fromFirstOccurrenceOf("|",false,false);
+            label=endpoint.upToFirstOccurrenceOf("|",false,false)+" / "+
+                endpoint.fromFirstOccurrenceOf("|",false,false).upToFirstOccurrenceOf("|",false,false);
+        }else if(pending.label.isNotEmpty())label=pending.label+" (unavailable)";
+        return label;
+    }
     void chooseMenuRow(int i){
         if(!menuRowEnabled(i))return;
         const auto id=menuId_;
-        const auto resetMenuCursor=[&]{menuSelection_=-1;menuHover_={-1,-1};menuScroll_=0;repaint();};
-        if(menuExternal_){
-            if(i==0){menuExternal_=false;resetMenuCursor();return;}
-            const auto& device=menuExternalDevices_[static_cast<std::size_t>((i-1)/2)];
-            const bool entered=engine_.selectDlmsWasapi(menuRev_,menuEpoch_,id,device,(i-1)%2,outputMuted(id));
+        const auto* owned=route(id);
+        const bool muted=outputMuted(id);
+        if(i>=externalStartRow()){
+            const auto& device=menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())];
+            const bool entered=engine_.selectDlmsWasapi(menuRev_,menuEpoch_,id,device,externalSide(),muted);
             notice_=engine_.dlmsWasapiNotice();
             if(!entered&&notice_.isEmpty())notice_="DLMS output changed; reopen this list";
             if(entered)menuId_.clear();
             refresh();repaint();return;
         }
-        if(i==externalDriverRow()){
-            menuExternal_=true;engine_.scanDlmsWasapi();loadExternalInventory();resetMenuCursor();return;
-        }
-        const auto* owned=route(id);
-        const bool muted=outputMuted(id);
-        // Only reserve a specific DLMS pin. A device shortcut is never
-        // permission to reopen the shared mixer device or change its pin mask.
-        const int first=firstPortRow();
-        if(isDeviceRow(i)){
-            const int pin=uniqueDlmsPort(menuPorts_,owned?owned->ordinal:-1);
-            if(pin<0){
-                const auto free=std::find_if(menuPorts_.begin(),menuPorts_.end(),[](const auto& p){return !p.occupied;});
-                notice_=free==menuPorts_.end()?"No free DLMS output ports. MAIN stays unchanged.":"Choose a named output port below.";
-                if(free!=menuPorts_.end()){
-                    menuSelection_=first+1+int(free-menuPorts_.begin());
-                    menuScroll_=std::clamp(menuScroll_,std::max(0,menuSelection_-menuRows()+1),menuSelection_);
-                }
-                repaint();return;
-            }
-            const auto it=std::find_if(menuPorts_.begin(),menuPorts_.end(),[pin](const auto& p){return p.physical==pin;});
-            if(it==menuPorts_.end())return;
-            i=first+1+int(it-menuPorts_.begin());
-        }
-        i-=first;
         bool ok=false;
         if(!i){
             ok=model_.selectPort(menuRev_,menuEpoch_,id,-1,{});
@@ -994,20 +988,22 @@ public:
         if(!returned)return 35;
         view.onExit={};
         view.handlePress(view.portKey(0).getCentre());
-        if(view.menuId_!="OUT-1"||view.firstPortRow()!=0||!view.menuRowEnabled(0))return 45;
+        if(view.menuId_!="OUT-1"||view.externalStartRow()!=1||!view.menuRowEnabled(0))return 45;
         // Synthetic current device with all pins reserved by the mixer.
         // A click cannot call the global driver or create a phantom route.
         view.menuDevice_="Fixture Speakers";
         view.menuPorts_={{0,0,"Output 1",true},{1,1,"Output 2",true}};
-        if(!view.isDeviceRow(0)||view.menuRowEnabled(2)||view.menuRowEnabled(3))return 46;
+        view.menuExternalDevices_={{L"Fixture USB speakers",L"sample-device-id"}};
+        if(view.externalStartRow()!=3||view.menuItemCount()!=4||
+           !view.menuRowEnabled(0)||view.menuRowEnabled(1)||view.menuRowEnabled(2)||view.menuRowEnabled(3))return 46;
         if(!save("device-menu",544,652,false,false))return 50;
         const auto menu=view.menuRect();
-        const auto firstDevice=view.menuRow(menu,0);
+        const auto firstDevice=view.menuRow(menu,1);
         if(!view.getLocalBounds().contains(menu)||!menu.contains(firstDevice)||firstDevice.getHeight()!=menuPitch)return 51;
         view.handlePress(firstDevice.getCentre());
-        if(view.menuId_!="OUT-1"||view.route("OUT-1")||view.notice_.indexOf("MAIN stays unchanged")<0)return 47;
+        if(view.menuId_!="OUT-1"||view.route("OUT-1")||view.externalSide()!=0)return 47;
         if(!save("device-selected",544,652,false,false))return 54;
-        view.menuId_.clear();view.menuDevice_.clear();view.menuPorts_.clear();view.notice_.clear();
+        view.menuId_.clear();view.menuDevice_.clear();view.menuPorts_.clear();view.menuExternalDevices_.clear();view.notice_.clear();
         view.handlePress(view.muteKey(0).getCentre());
         if(!view.offlineMuted_[0]||!view.menuId_.empty()||view.route("OUT-1"))return 48;
         view.handlePress(view.muteKey(0).getCentre());
@@ -1181,16 +1177,14 @@ public:
                 auto port=portKey(i);
                 juce::String status="UNASSIGNED";
                 if(r){status="PENDING";if(r->mute)status="MUTED";else if(read_.failed)status="FAILED";else if(read_.pending||read_.appliedRevision!=read_.revision)status="PENDING";else if(fresh()&&r->ordinal>=0&&r->ordinal<Stage::maxPins){switch(read_.status[static_cast<std::size_t>(r->ordinal)]){case Stage::Status::live:status="LIVE";break;case Stage::Status::occupied:status="PORT IN USE";break;case Stage::Status::missing:status="PORT MISSING";break;default:break;}}else status="NO PCM";}
-                // One label, plus a status lamp when a real route exists.
-                const bool problem=status=="FAILED"||status=="PORT MISSING"||status=="PORT IN USE";
-                auto label=juce::String("Select output");
-                if(r){
-                    const auto endpoint=juce::String(r->identity).fromFirstOccurrenceOf("|",false,false);
-                    label=endpoint.upToFirstOccurrenceOf("|",false,false)+" / "+
-                        endpoint.fromFirstOccurrenceOf("|",false,false).upToFirstOccurrenceOf("|",false,false);
-                }
-                picker(g,port,label,menuId_==p.outputId,r!=nullptr);
-                if(r){const auto c=status=="LIVE"&&!problem?0xff70c58a:status=="MUTED"?0xffc2a16c:0xffe39477;
+                const auto feedback=engine_.dlmsWasapiFeedback(p.outputId);
+                const bool opening=feedback.label.isNotEmpty()&&!feedback.failed;
+                const bool unavailable=feedback.label.isNotEmpty()&&feedback.failed&&!r;
+                const auto label=outputPortCaption(p.outputId);
+                picker(g,port,label,menuId_==p.outputId,r!=nullptr&&!opening);
+                if(r||opening||unavailable){
+                    const auto c=opening?0xffdfba78:unavailable?0xffe39477:
+                        status=="LIVE"?0xff70c58a:status=="MUTED"?0xffc2a16c:0xffe39477;
                     g.setColour(juce::Colour(c));g.fillEllipse(float(port.getRight()-25),float(port.getCentreY()-2),4.f,4.f);
                 }
             }
@@ -1222,54 +1216,36 @@ public:
         g.setColour(sectionColour);g.fillRect(heading.getX(),heading.getY(),3,heading.getHeight());
         const auto caption=selected?band(selected->section,design()->ways)+(selected->sourceSide?" R":" L"):juce::String("SELECT OUTPUT");
         text(g,caption,heading.reduced(12,0),14.f,juce::Colour(0xfff0f7fa));
-        text(g,menuExternal_?"WASAPI output":"Audio output",heading.withTrimmedLeft(100).reduced(11,0),12.f,juce::Colour(0xffd5e5ec),juce::Justification::centredRight);
+        text(g,"Audio output",heading.withTrimmedLeft(100).reduced(11,0),12.f,juce::Colour(0xffd5e5ec),juce::Justification::centredRight);
+        const auto driver=engine_.dlmsPlaybackBackend();
         for(int i=menuScroll_;i<std::min(menuItemCount(),menuScroll_+menuRows());++i){
             const auto row=menuRow(m,i);
-            if(menuExternal_||i==externalDriverRow()){
-                const bool used=!menuRowEnabled(i);
-                if(!used&&(i==menuSelection_||row.contains(menuHover_))){
-                    g.setColour(juce::Colour(0xff4b6674));g.fillRect(row.reduced(0,1));
-                }
-                auto bounds=row.reduced(11,0);
-                juce::String label;
-                if(!menuExternal_){
-                    label="WASAPI";
-                    text(g,"Choose device >",bounds.removeFromRight(116),12.f,juce::Colour(0xffd5e5ec),juce::Justification::centredRight);
-                }else if(i==0)label="< Audio driver";
-                else{
-                    label=juce::String(menuExternalDevices_[static_cast<std::size_t>((i-1)/2)].name.c_str());
-                    const auto side=(i-1)%2==0?"Left":"Right";
-                    text(g,used?juce::String(side)+" in use":juce::String(side),bounds.removeFromRight(90),12.f,juce::Colour(0xffd5e5ec),juce::Justification::centredRight);
-                }
-                text(g,label,bounds,15.f,juce::Colour(used?0xffbacbd2:0xfff2f8fb));
-                continue;
-            }
-            const bool device=isDeviceRow(i),used=!menuRowEnabled(i);
-            if(!device&&i==firstPortRow()&&i>0){
-                g.setColour(juce::Colour(0xff32424a));
-                g.drawHorizontalLine(row.getY()-1,float(row.getX()),float(row.getRight()));
-            }
+            const bool external=i>=externalStartRow(),used=!menuRowEnabled(i);
             const bool highlighted=i==menuSelection_||row.contains(menuHover_);
-            if(device||highlighted){
-                g.setColour(juce::Colour(highlighted&&!used?0xff4b6674:0xff3d535d));g.fillRect(row.reduced(0,1));
+            if(highlighted&&!used){
+                g.setColour(juce::Colour(0xff4b6674));g.fillRect(row.reduced(0,1));
             }
-            if(device){g.setColour(sectionColour);g.fillRect(row.getX(),row.getY()+7,2,row.getHeight()-14);}
-            const auto label=device?menuDevice_:
-                i==firstPortRow()?juce::String("Unassign"):juce::String(menuPorts_[static_cast<std::size_t>(i-firstPortRow()-1)].name);
+            juce::String label,tag;
+            if(i==0)label="Unassign";
+            else if(external){
+                label=juce::String(menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())].name.c_str());
+                tag=externalSide()==0?"WASAPI L":"WASAPI R";
+            }else{
+                const auto& port=menuPorts_[static_cast<std::size_t>(i-1)];
+                label=menuDevice_.isEmpty()?port.name:menuDevice_+" / "+port.name;
+                tag=driver=="ASIO"?"ASIO":driver.startsWith("Windows Audio")?"WASAPI":"Direct";
+            }
             auto bounds=row.reduced(11,0);
-            if(device){
-                const auto driver=engine_.dlmsPlaybackBackend();
-                text(g,driver=="ASIO"?juce::String("Current ASIO"):juce::String("Current device"),bounds.removeFromRight(std::min(105,bounds.getWidth()/3)),12.f,juce::Colour(0xffc8dae1),juce::Justification::centredRight);
-            }else if(used)text(g,"IN USE",bounds.removeFromRight(60),12.f,juce::Colour(0xfff2cf8a),juce::Justification::centredRight);
+            if(used)tag="IN USE";
+            if(tag.isNotEmpty())text(g,tag,bounds.removeFromRight(std::min(86,bounds.getWidth()/3)),12.f,
+                juce::Colour(used?0xfff2cf8a:0xffc8dae1),juce::Justification::centredRight);
             text(g,label,bounds.withTrimmedRight(5),15.f,juce::Colour(used?0xffbacbd2:0xfff2f8fb));
         }
         juce::String footerText=menuItemCount()>menuRows()?"Scroll for more / Esc to close":
-            menuPorts_.empty()?"No verified output ports":"Esc to close";
-        if(menuExternal_){
+            menuItemCount()==1?"No verified output ports":"MAIN stays unchanged / Esc to close";
+        if(menuExternalAvailable_){
             if(!menuExternalInventory_)footerText="Looking for Windows output devices…";
             else if(menuExternalInventory_->error.isNotEmpty())footerText=menuExternalInventory_->error;
-            else if(menuExternalDevices_.empty())footerText="No separate WASAPI playback devices";
-            else if(menuItemCount()<=menuRows())footerText="Separate device / MAIN unchanged";
         }
         const auto foot=m.withTrimmedTop(m.getHeight()-menuFooter).reduced(12,0);
         g.setColour(juce::Colour(0xff51616a));g.drawHorizontalLine(foot.getY(),float(foot.getX()),float(foot.getRight()));
