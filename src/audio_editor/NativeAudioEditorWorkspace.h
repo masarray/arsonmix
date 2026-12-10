@@ -2,6 +2,7 @@
 #pragma once
 #include "../../engine/audio_editor/EditorService.h"
 #include "../../engine/audio_editor/WorkspacePlacement.h"
+#include "../../engine/audio_editor/ClipPixels.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../MixerLedMeter.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -264,10 +265,10 @@ public:
         selection_={anchor_,anchor_};gesture_=Gesture::range;dragClip_=0;
         if(view_&&e.y<plot_.getY()+20){
             for(const auto& c:view_->timeline.clips){
-                if(c.start<=anchor_&&anchor_<(c.start+c.length())){
-                    dragClip_=c.id;dragClipRange_={c.start,(c.start+c.length())};
+                if(c.start<=anchor_&&anchor_<c.end()){
+                    dragClip_=c.id;dragClipRange_={c.start,c.end()};
                     if(std::abs(e.x-xAt(c.start))<=7)gesture_=Gesture::trimLeft;
-                    else if(std::abs(e.x-xAt((c.start+c.length())))<=7)gesture_=Gesture::trimRight;
+                    else if(std::abs(e.x-xAt(c.end()))<=7)gesture_=Gesture::trimRight;
                     else gesture_=Gesture::move;
                     selection_=dragClipRange_;break;
                 }
@@ -446,7 +447,7 @@ private:
     Frame snapFrame(Frame f)const{
         if(!snap_||!view_)return f;
         Frame best=f;int dist=7;
-        for(const auto& c:view_->timeline.clips)for(const auto edge:{c.start,(c.start+c.length())}){
+        for(const auto& c:view_->timeline.clips)for(const auto edge:{c.start,c.end()}){
             const int d=std::abs(xAt(edge)-xAt(f));if(d<dist){dist=d;best=edge;}
         }
         return best;
@@ -473,8 +474,9 @@ private:
             if(i<8)label(g,time(at),{x+3,ruler_.getY(),std::max(30,plot_.getWidth()/8-4),ruler_.getHeight()},9,0xffa9b7b8);
         }
         if(view_)for(const auto& c:view_->timeline.clips){
-            if((c.start+c.length())<=viewStart_||c.start>=viewStart_+visibleFrames_)continue;
-            const auto rr=RectI(xAt(c.start),plot_.getY(),std::max(1,xAt((c.start+c.length()))-xAt(c.start)),plot_.getHeight()).getIntersection(plot_);
+            const auto pixels=clipPixels(c,{viewStart_,viewStart_+visibleFrames_},plot_.getWidth());
+            if(!pixels)continue;
+            const auto rr=RectI(plot_.getX()+pixels->x,plot_.getY(),pixels->width,plot_.getHeight());
             g.setColour(color(0xff1d3439));g.fillRect(rr);
             g.setColour(color(0xff345c60));g.fillRect(rr.withHeight(19));
             g.setColour(color(0xff639592));g.drawRect(rr,1);
@@ -522,7 +524,11 @@ private:
         }
         if(length()&&view_){
             const auto ox=[&](Frame f){return overview_.getX()+int(double(f)*overview_.getWidth()/length());};
-            for(const auto& c:view_->timeline.clips){g.setColour(color(0xff356065));g.fillRect(ox(c.start),overview_.getY()+3,std::max(1,ox((c.start+c.length()))-ox(c.start)),std::max(1,overview_.getHeight()-6));}
+            g.setColour(color(0xff356065));
+            for(const auto& c:view_->timeline.clips){
+                if(const auto pixels=clipPixels(c,{0,length()},overview_.getWidth()))
+                    g.fillRect(overview_.getX()+pixels->x,overview_.getY()+3,pixels->width,std::max(1,overview_.getHeight()-6));
+            }
             g.setColour(color(0xffa0c8c3));g.drawRect(ox(viewStart_),overview_.getY(),std::max(1,ox(std::min(length(),viewStart_+visibleFrames_))-ox(viewStart_)),overview_.getHeight(),1);
         }
     }
@@ -571,7 +577,7 @@ private:
     }
     void trimSelection(){
         if(!selection_.valid()||!view_)return;
-        for(const auto& clip:view_->timeline.clips)if(clip.start<=selection_.begin&&selection_.end<=(clip.start+clip.length())){
+        for(const auto& clip:view_->timeline.clips)if(clip.start<=selection_.begin&&selection_.end<=clip.end()){
             EditorCommand c;c.op=EditorOp::trim;c.clip=clip.id;c.range=selection_;submit(c);break;
         }
     }
