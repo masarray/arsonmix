@@ -978,3 +978,17 @@ test("Smart setup preserves actual device identity and proposes only reported st
  assert.equal(vm.setupPresentation(stale,vm.setupDraft(stale)).attentionField,"playback");
  assert.deepEqual(vm.setupDraft({...inv,starterInputsAllowed:false}).inputPins,[]);
 });
+
+test("Apply permits a negotiated format only with native receipt and independent hardware readback",()=>{
+  const {begin,ack}=fixture();
+  const started=begin().state;
+  const a=ack();
+  const actual={...a.active,buffer:512};
+  const adjusted=vm.setupAck(started,{...a,active:actual,formatAdjusted:true});
+  assert.equal(adjusted.phase,"VERIFYING");
+  assert.equal(adjusted.pending.ack.active.buffer,512);
+  assert.notEqual(vm.setupAck(started,{...a,active:actual}).phase,"VERIFYING");
+  assert.notEqual(vm.setupAck(started,{...a,active:{...actual,backend:"Windows Audio"},formatAdjusted:true}).phase,"VERIFYING");
+  assert.equal(vm.setupAck(started,{...a,ok:false,state:"DEVICE_READY_MIXER_PENDING",error:"FX unavailable"}).message,
+    "Selected device connected · FX unavailable");
+});

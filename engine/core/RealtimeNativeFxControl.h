@@ -68,6 +68,9 @@ struct RealtimeNativeFxControl {
     // Only a restore hold may preserve a verified, originally empty blob.
     // An empty result from a real processor still means capture failed.
     virtual bool preservesEmptyStateSnapshot() const noexcept {return false;}
+    // CONTROL readback only. A held placeholder may render dry or silence;
+    // marking it here must not trip the AUDIO fault or recovery mechanism.
+    virtual bool restoreHeldForControl() const noexcept {return false;}
 
 protected:
     // CONTROL-thread only: an edit is outstanding from successful enqueue

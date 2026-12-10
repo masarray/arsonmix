@@ -1059,23 +1059,23 @@ test('a contained FX exception never revokes verified MAIN or STREAM continuatio
  assert.match(resume,/mayResumeCapturedMain\(monitoring,epoch,revision,operatorOutputMuted_\)/);
 });
 
-test('formerly-live format Apply stages retained isolated owners with one terminal receipt and verified rollback',()=>{
+test('formerly-live format Apply retains the selected driver and stages isolated owners with one terminal receipt',()=>{
  const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
  assert.match(apply,/previousMixerBound&&mode!=MixerBindingMode::exact&&\s*!Apply::isMappingOnly\(prepared\)/);
  assert.match(apply,/mode!=MixerBindingMode::exact&&mixerSessionRecoveryPending_&&!engine_\.hasRetainedNativeSession\(\)/);
  assert.match(apply,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
- assert.ok(completion.indexOf('ownsBinding&&!automaticDriverLifecycleBlocked()')<completion.indexOf('rollbackVerified('));
+ assert.match(completion,/const bool canRead=ownsBinding&&!automaticDriverLifecycleBlocked\(\)/);
+ assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
+ assert.match(completion,/canRead\?Apply::Outcome::deviceReadyUnbound:Apply::Outcome::recoveryRequired/);
  assert.ok(completion.indexOf('pendingLiveApplyLease_.reset()')<completion.indexOf('finishApply({Apply::Outcome::accepted'));
- assert.match(completion,/if\(restored\)/);
- assert.match(completion,/Retained mixer rollback could not be verified/);
  assert.match(completion,/mixerSessionStatus_="RESTORE_REJECTED"/);
  const stage=main.split('if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained')[1]
     .split('const bool explicitDiskApply=')[0];
  assert.match(stage,/Binding::apply\(preflight,inspection.live/);
  assert.match(stage,/mixerSessionWorker_\.rackArchive\(/);
- assert.match(stage,/job->batch.stage\(job->doc,job->states,executable,rate,frames/);
+ assert.match(stage,/job->batch.stageForDeviceApply\(job->doc,job->states,executable,rate,frames/);
  assert.match(stage,/currentStamp.resumeMain=stamp.resumeMain/);
  assert.match(stage,/liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
  assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('safe->restoreDeviceMixerSession'));
@@ -1676,13 +1676,13 @@ test('MON timing uses the existing prepared publication gate without requiring m
  assert.doesNotMatch(view,/operatorOutputMuted/);
 });
 
-test('P0 explicit device Apply isolates only authenticated rejected built-ins and retains their state',()=>{
+test('P0 explicit device Apply isolates authenticated rejected slots and retains their state',()=>{
  const restore=read('src/NativeMixerSessionFxRestore.h'),field=read('engine/builtin_fx/bender/FieldQualification.h');
  assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedBuiltInFxHold>'));
  assert.match(restore,/const bool canHold=localName&&\(omitted\|\|heldBuiltIns\|\|insert.catalogId==portableFluxId\)/);
  assert.match(restore,/SavedBuiltInFxHold>\(original,wet,protective\)/);
  assert.match(restore,/ch.role==armix::mixer::ChannelRole::fxReturn/);
- assert.match(restore,/const bool protective=insert.catalogId=="armix.builtin.limiter.v1"/);
+ assert.match(restore,/const bool protective=isolatedHold\|\|insert.catalogId=="armix.builtin.limiter.v1"/);
  assert.match(restore,/silence_\(wet\|\|protective\)/);
  assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{if\(silence_\)pcm.clear\(\);midi.clear\(\);\}/);
  assert.match(field,/ordinary restore isolates authenticated rejected FLUX/);

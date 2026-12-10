@@ -205,6 +205,7 @@
       (fx.bypassed === undefined || isBool(fx.bypassed)) &&
       (fx.runtimeFaulted === undefined || isBool(fx.runtimeFaulted)) &&
       (fx.editorFaulted === undefined || isBool(fx.editorFaulted)) &&
+      (fx.restoreHeld === undefined || isBool(fx.restoreHeld)) &&
       (fx.runtimeRecovering === undefined || isBool(fx.runtimeRecovering));
     if (hasAcceptedGraph) {
       const tokens=[];

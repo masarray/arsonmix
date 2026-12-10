@@ -1605,3 +1605,6 @@ html.armix-native-desktop #mxNativeSonKu .skv12-right .skv12-module,body#fxWindo
 /* Shared preset services own user/save/edit forms; only one visible Save. */
 .mx-geq31 .mx-fxp-save-as{display:none}
 .mx-geq31 .mx-fxp-manage:disabled{display:none}
+
+/* Fault/restore readback colors the exact caption without replacing its row. */
+.console-body .strip .fx-section .fxslot-list .fxslot-row:not(.is-empty) .fx-pick[data-action="openPlugin"][data-fx-unavailable="true"]{color:#fa838b!important}

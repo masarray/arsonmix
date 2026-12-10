@@ -1557,6 +1557,19 @@ def verify_independent_field_attention(page,out):
     output.update(status="LIVE",physicalLeft=4,physicalRight=5)
     publish()
     assert fx.get_attribute("aria-description") is None
+    insert["restoreHeld"]=True
+    publish()
+    page.clock.run_for(4100)
+    publish()
+    assert fx.get_attribute("data-fx-unavailable")=="true"
+    assert fx.evaluate("e=>getComputedStyle(e).color")=="rgb(250, 131, 139)"
+    assert "Saved settings retained" in fx.get_attribute("aria-description")
+    assert fx.is_enabled() and ext.is_enabled()
+    assert power.get_attribute("aria-pressed")=="false"
+    insert["restoreHeld"]=False
+    publish()
+    assert fx.get_attribute("data-fx-unavailable")=="false"
+    assert fx.get_attribute("aria-description") is None
     insert["editorFaulted"]=True
     publish()
     assert fx.get_attribute("data-armix-attention")=="fault"

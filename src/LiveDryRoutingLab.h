@@ -5216,6 +5216,8 @@ public:
                 }
 #endif
                 item->setProperty("runtimeFaulted",runtimeFaulted);
+                if(const auto* control=(*lease)->nativeControl;control&&control->restoreHeldForControl())
+                    item->setProperty("restoreHeld",true);
                 const auto timing=(*lease)->processTiming.snapshot();
                 item->setProperty("processTimingSamples",static_cast<juce::int64>(timing.samples));
                 item->setProperty("processTimingFrames",static_cast<juce::int64>(timing.frames));

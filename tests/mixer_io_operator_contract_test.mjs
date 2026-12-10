@@ -232,12 +232,15 @@ test('DEVICE1 existing matrix drives real JUCE manager with gated native readbac
  assert.doesNotMatch(io,/audioSelectDevice|setCurrentAudioDeviceType/);
 });
 
-test('explicit device Apply restores the authored mixer after driver readback and can roll back',()=>{
+test('explicit device Apply restores the authored mixer; only driver rejection can roll back',()=>{
  const main=read('src/Main.cpp');
  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
  const owner=read('src/NativeDeviceApplyCoordinator.h');
  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\{\},nullptr,false\)/);
+ const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
+ assert.match(completion,/Apply::Outcome::deviceReadyUnbound/);
+ assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
+ assert.match(owner,/return \{Outcome::deviceReadyUnbound,bound.error\}/);
  assert.match(apply,/Apply::retainDeviceForRemap\(mode,engine_\.directRouteAuthorized\(\),\s*engine_\.hasRetainedUnboundMixer\(\) \|\| mixerSessionRecoveryPending_,\s*previousMixerBound,mixerSessionError_\)/);
  assert.match(owner,/if\(mode==BindingMode::exact \|\| !authorized \|\| !retained\)return false/);
  assert.match(owner,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"/);
@@ -344,7 +347,7 @@ test('P0 MAONO: one APPLY MUTE-ACKs before switching and native ARM',()=>{
   assert.match(js,/deviceNote=ack\?\.ok\?'DEVICE ACCEPTED · OUTPUT MUTED · '\+devicePinNextStep\(\)/);
   assert.match(main,/!engine_\.allOutputsDisarmed\(\)/);
   assert.match(main,/deviceApply_\.execute/);
-  assert.match(applyOwner,/!matchesApplied\(r,candidate,inspectApplied\(manager\)\)/);
+  assert.match(applyOwner,/!matchesApplied\(r,candidate,actual,false\)/);
   assert.match(applyOwner,/evidence\.activeInputs=device->getActiveInputChannels\(\)/);
   assert.match(applyOwner,/live\.deviceName==requested\.playback/);
   assert.match(applyOwner,/live\.activeInputs==a\.inputChannels/);
@@ -382,7 +385,7 @@ test('DEVICE2 native device list is cached on overlay open; explicit scan is fai
  const apply=native.slice(native.indexOf('void applyCustomAudioDevice('),
                           native.indexOf('// A Windows native Explorer picker',native.indexOf('void applyCustomAudioDevice(')));
  assert.match(apply,/deviceApply_\.execute/);
- assert.match(applyOwner,/!matchesApplied\(r,candidate,inspectApplied\(manager\)\)/);
+ assert.match(applyOwner,/!matchesApplied\(r,candidate,actual,false\)/);
  assert.match(applyOwner,/evidence\.activeInputs=device->getActiveInputChannels\(\)/);
  assert.match(applyOwner,/evidence\.activeOutputs=device->getActiveOutputChannels\(\)/);
  assert.match(applyOwner,/evidence\.deviceBuffer=device->getCurrentBufferSizeSamples\(\)/);
@@ -737,7 +740,10 @@ test('M2b custom AUDIO I/O has one device lease and vendor-only modal recovery',
  assert.match(apply,/deviceApply_\.tryBegin\([\s\S]*?Purpose::explicitApply/);
  assert.match(apply,/deviceApply_\.execute\(engine_\.devices\(\),prepared/);
  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\{\},nullptr,false\)/);
+ const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
+ assert.match(completion,/Apply::Outcome::deviceReadyUnbound/);
+ assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
+ assert.match(owner,/return \{Outcome::deviceReadyUnbound,bound.error\}/);
  assert.match(vendor,/deviceApply_\.tryBegin\([\s\S]*?Purpose::setupDialog/);
  assert.ok(vendor.indexOf("auto lease=deviceApply_.tryBegin")<vendor.indexOf("device->showControlPanel()"));
  assert.match(vendor,/engine_\.beginManualAudioSetup\(true\)/);
