@@ -7,12 +7,17 @@
 #include <bitset>
 
 namespace armix::lms {
-// Single primary-device sink; no device ownership or additional render graph.
+// Single DLMS render over leased MAIN PCM; no device ownership.
+// Optional separately clocked playback is supplied as two bounded producer buffers.
 // CONTROL submits validated pin identities, AUDIO uses the leased MAIN PCM.
 // Occupied mixer destinations always take precedence, including fade targets.
 class LiveSpeakerOutputStage final {
 public:
     static constexpr int maxPins=256,maxRoutes=32,fadeSamples=128;
+    static constexpr int extraChannels=2;
+    static constexpr int destinationCount(int physical) noexcept {
+        return physical>0&&physical<=maxPins-extraChannels?physical+extraChannels:physical;
+    }
     using Occupied=std::bitset<maxPins>;
     struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;};
     enum class Status:int {pending,live,occupied,missing,muted};
@@ -27,12 +32,12 @@ public:
 private:
     struct Intent {
         std::uint64_t epoch=0,revision=0;
-        double rate=0.;int capacity=0,count=0;
+        double rate=0.;int capacity=0,count=0,physicalCount=0;
         OfflineSpeakerDraft design;std::vector<Route> routes;
         std::array<std::uint64_t,maxPins> token{};
     };
     struct Plan {
-        std::uint64_t epoch=0,revision=0;int capacity=0,count=0,historyFrames=0;
+        std::uint64_t epoch=0,revision=0;int capacity=0,count=0,physicalCount=0,historyFrames=0;
         std::array<std::uint64_t,maxPins> token{};
         std::array<float*,maxPins> buffers{};
         std::array<int,maxPins> destinationIndex{};
@@ -91,7 +96,7 @@ private:
         return false;
     }
     static bool sameDspExceptGain(const Intent& a,const Intent& b) noexcept {
-        if(a.epoch!=b.epoch||a.rate!=b.rate||a.count!=b.count||a.capacity!=b.capacity||
+        if(a.epoch!=b.epoch||a.rate!=b.rate||a.count!=b.count||a.physicalCount!=b.physicalCount||a.capacity!=b.capacity||
            a.design.ways!=b.design.ways||a.design.stereo!=b.design.stereo||
            a.design.crossoverHz!=b.design.crossoverHz||a.design.inputPeq!=b.design.inputPeq||a.routes.size()!=b.routes.size())return false;
         for(std::size_t i=0;i<a.routes.size();++i){
@@ -117,7 +122,7 @@ private:
     }
     static std::shared_ptr<Plan> prepare(const Intent& w){
         auto p=std::make_shared<Plan>();
-        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->token=w.token;p->destinationIndex.fill(-1);
+        p->epoch=w.epoch;p->revision=w.revision;p->capacity=w.capacity;p->count=w.count;p->physicalCount=w.physicalCount;p->token=w.token;p->destinationIndex.fill(-1);
         SpeakerSystemRequest req;
         req.deviceEpoch=w.epoch;req.graphRevision=w.revision;req.sampleRate=w.rate;
         req.maxFrames=w.capacity;req.activeOutputChannels=w.count;req.ways=w.design.ways;
@@ -141,11 +146,13 @@ private:
         return p;
     }
 public:
-    bool submit(std::uint64_t epoch,double rate,int capacity,int count,const OfflineSpeakerDraft& design,std::vector<Route> routes){
+    bool submit(std::uint64_t epoch,double rate,int capacity,int physical,const OfflineSpeakerDraft& design,
+                std::vector<Route> routes,bool enableAuxSlots=false){
+        const int count=enableAuxSlots?destinationCount(physical):physical;
         if(routes.empty()){clear();return true;}
         if(!epoch||count<1||count>maxPins||capacity<1||capacity>8192||routes.size()>maxRoutes||
            !std::isfinite(rate)||rate<8000.||rate>384000.||!OfflineSpeakerDraftPolicy::valid(design))return false;
-        Intent w{epoch,revision_+1,rate,capacity,count,design,std::move(routes),{}};
+        Intent w{epoch,revision_+1,rate,capacity,count,physical,design,std::move(routes),{}};
         w.design.designRateHz=rate;
         if(!OfflineSpeakerDraftPolicy::valid(w.design))return false;
         Occupied used;std::unordered_set<std::string> ids,names;
@@ -178,11 +185,11 @@ public:
     }
     bool updateDesign(const OfflineSpeakerDraft& d){
         if(!desired_)return true;
-        return submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->count,d,desired_->routes);
+        return submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->physicalCount,d,desired_->routes,desired_->count!=desired_->physicalCount);
     }
     bool updateRoutes(const OfflineSpeakerDraft& d,std::vector<Route> routes){
         if(routes.empty()){clear();return true;}
-        return desired_&&submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->count,d,std::move(routes));
+        return desired_&&submit(desired_->epoch,desired_->rate,desired_->capacity,desired_->physicalCount,d,std::move(routes),desired_->count!=desired_->physicalCount);
     }
     void clear() noexcept {
         for(auto& a:authority_)a.store(0,std::memory_order_release);
@@ -219,7 +226,7 @@ public:
                 }
             }else t->inputNext=prior->inputNext;
             t->gainCount=desired_->routes.size();publishGains(*t,*desired_);
-            if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->capacity==plan->capacity)
+            if(current_&&current_->epoch==epoch&&current_->count==plan->count&&current_->physicalCount==plan->physicalCount&&current_->capacity==plan->capacity)
                 t->old=current_;
             if(t->old)t->warmup=plan->historyFrames;
             if(prior&&t->old)for(std::size_t i=0;i<t->ramp.size();++i)
@@ -290,8 +297,14 @@ public:
             }
         }
         bool active() const noexcept {return t_!=nullptr;}
-        void process(const float* l,const float* r,float* const* hw,int count,int n,const Occupied& occupied) noexcept {
-            auto* t=t_;if(!t||!hw||!l||!r||count!=t->next->count||n<1||n>t->next->capacity)return;
+        void process(const float* l,const float* r,float* const* hw,int physical,int n,const Occupied& occupied,
+                     const std::array<float*,extraChannels>& auxiliary={}) noexcept {
+            auto* t=t_;if(!t||!hw||!l||!r||physical<1||n<1||n>t->next->capacity)return;
+            const int count=t->next->count;
+            if(physical!=t->next->physicalCount)return;
+            const auto dst=[&](int pin) noexcept {
+                return pin<physical?hw[pin]:auxiliary[static_cast<std::size_t>(pin-physical)];
+            };
             const auto seq=t->gainSequence.load(std::memory_order_seq_cst);
             if(!(seq&1U)&&seq/2!=t->audioGainRevision){
                 std::array<float,maxRoutes> gains{};
@@ -309,13 +322,13 @@ public:
                 l=t->afsL.data();r=t->afsR.data();
             }
             int tapIndex=-1,limitIndex=-1;std::uint64_t tapIntent=0;
-            const auto selected=[&](int pin){if(pin<0||pin>=count)return -1;const auto i=std::size_t(pin);const auto token=owner_.authority_[i].load(std::memory_order_acquire);return !occupied.test(i)&&hw[pin]&&token&&t->next->token[i]==token?t->next->destinationIndex[i]:-1;};
+            const auto selected=[&](int pin){if(pin<0||pin>=count)return -1;const auto i=std::size_t(pin);const auto token=owner_.authority_[i].load(std::memory_order_acquire);return !occupied.test(i)&&dst(pin)&&token&&t->next->token[i]==token?t->next->destinationIndex[i]:-1;};
             if(t->settled.load(std::memory_order_relaxed))limitIndex=selected(owner_.limiterPin_.load(std::memory_order_acquire));
             if(auto* afs=t->afsRuntime.get()){
                 bool eligible=false;
                 for(int pin=0;pin<count;++pin){
                     const auto i=static_cast<std::size_t>(pin);
-                    if(occupied.test(i)||!hw[pin])continue;
+                    if(occupied.test(i)||!dst(pin))continue;
                     const auto token=owner_.authority_[i].load(std::memory_order_acquire);
                     if(token&&(t->next->token[i]==token||(t->elapsed<transitionFrames&&t->old&&t->old->token[i]==token))){eligible=true;break;}
                 }
@@ -339,7 +352,8 @@ public:
                 const auto token=owner_.authority_[i].load(std::memory_order_acquire);
                 const bool next=token&&t->next->token[i]==token,old=token&&oldOk&&t->old->token[i]==token;
                 if(!next&&!old)continue;
-                if(occupied.test(i)||!hw[pin]){
+                auto* const dest=dst(pin);
+                if(occupied.test(i)||!dest){
                     t->ramp[i]=0;t->peak[i].store(0.f,std::memory_order_release);
                     t->status[i].store(static_cast<int>(occupied.test(i)?Status::occupied:Status::missing),std::memory_order_release);continue;
                 }
@@ -348,10 +362,10 @@ public:
                 for(int j=0;j<n;++j){
                     const int afterWarmup=t->elapsed+j+1-t->warmup;
                     const float x=std::clamp(static_cast<float>(afterWarmup)/fadeSamples,0.f,1.f);
-                    if(!a&&afterWarmup<=0){hw[pin][j]=0.f;continue;}
+                    if(!a&&afterWarmup<=0){dest[j]=0.f;continue;}
                     const float y=static_cast<float>(ramp<fadeSamples?++ramp:fadeSamples)/fadeSamples;
                     const float v=(a?(a[j]*(1.f-x)+(b?b[j]*x:0.f)):(b?b[j]:0.f))*y;
-                    hw[pin][j]=v;peak=std::max(peak,std::abs(v));
+                    dest[j]=v;peak=std::max(peak,std::abs(v));
                 }
                 t->peak[i].store(peak,std::memory_order_release);t->status[i].store(static_cast<int>(Status::live),std::memory_order_release);
             }

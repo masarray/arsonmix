@@ -1518,6 +1518,8 @@ public:
         browser_.emitEventIfBrowserIsVisible("arMixAudioEditorState",juce::var(obj.release()));
     }
     void setDlmsWorkspace(bool active,bool updateLayout=true){
+        if(active)serviceDlmsProfile();
+        else flushDlmsProfile();
         const bool hideRecord=active&&editorPlacement_.desired!=armix::editor::Placement::hidden&&
            editorPlacement_.desired!=armix::editor::Placement::floating;
         if(hideRecord)setAudioEditorPlacement(armix::editor::Placement::hidden,false);
@@ -1738,6 +1740,7 @@ public:
     ~ConsoleWindow() override
     {
         saveMixerWindowPlacement(); // once at normal shutdown; never during a drag or audio callback
+        flushDlmsProfile(); // before session and audio-engine teardown
 #if defined(_WIN32)
         if(operatorFullscreen_&&juce::Desktop::getInstance().getKioskModeComponent()==this)
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
@@ -1891,6 +1894,10 @@ private:
     double mixerWebDpi_{},mixerWebZoom_{};
     double dlmsNavigationCss_=34.; // approved ribbon CSS: 32px tab + 2px rail
     bool dlmsWorkspaceActive_=false;
+    bool dlmsProfileLoaded_=false,dlmsProfileSaveFailure_=false;
+    juce::String dlmsProfileSession_;
+    std::uint64_t dlmsProfileWorkspace_=0,dlmsProfileSavedDesign_=0,dlmsProfileSavedRoutes_=0;
+    std::int64_t dlmsProfileSaveAt_=0;
     std::unique_ptr<armix::editor::EditorService> audioEditorService_;
     std::unique_ptr<armix::editor::ui::Workspace> audioEditorView_;
     std::unique_ptr<armix::editor::ui::FloatingWindow> audioEditorFloat_;
@@ -5210,6 +5217,7 @@ private:
         if(!armix::session::strictBool(args.getProperty("confirmed",{}),confirmed)||!confirmed||
            !canCreateLiveSession()||!liveNewSessionLeaseMatches(args))
             return emitMixerSessionAck("NEW_LIVE","Finish current operations and refresh the admitted mixer");
+        flushDlmsProfile();
         // Separate operation flag: unrelated channel controls stay usable.
         // Any edit that changes the archived project invalidates only the swap.
         liveNewSessionPreparing_=true;
@@ -10805,6 +10813,7 @@ private:
             logicalMixer_.workspace().revision()!=archiveRevision))
             return emitMixerSessionAck("ARCHIVE","Offline session changed; select the archive again");
         if(pendingRetainedFxCapture_)return emitMixerSessionAck("OPEN","Offline mixer workspace is preparing");
+        flushDlmsProfile();
         autoMainEpoch_=0;
         const auto chosenEpoch=engine_.dryRoutingLabEpoch();
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
@@ -19299,6 +19308,64 @@ private:
 
     // CONTROL only. A failed disk write remains pending, with bounded retry;
     // never serialize an absent/temporary/unverified driver.
+    void flushDlmsProfile(){
+        if(updaterProbeMode_||!dlmsProfileLoaded_||dlmsProfileWorkspace_!=workspaceGeneration_||
+           dlmsProfileSession_!=mixerSessionId_||!engine_.dlmsDesign())return;
+        if(dlmsProfileSavedDesign_==engine_.dlmsDesignRevision()&&dlmsProfileSavedRoutes_==engine_.dlmsLocalRevision())return;
+        const auto file=armix::lms::LocalDlmsProfileStore::fileFor(settingsDirectory(),dlmsProfileSession_);
+        if(armix::lms::LocalDlmsProfileStore::save(file,*engine_.dlmsDesign(),engine_.dlmsLocalIntents())){
+            dlmsProfileSavedDesign_=engine_.dlmsDesignRevision();dlmsProfileSavedRoutes_=engine_.dlmsLocalRevision();
+            dlmsProfileSaveAt_=0;dlmsProfileSaveFailure_=false;
+        }else if(!dlmsProfileSaveFailure_){
+            diagnostics_.record("DLMS_AUTOSAVE_FAILED","Local speaker profile could not be saved");
+            dlmsProfileSaveFailure_=true;
+        }
+    }
+    void serviceDlmsProfile(){
+        if(updaterProbeMode_||!mixerSessionStartupInspected_||mixerSessionRecoveryPending_||
+           startupIsolatedRestorePending_||liveNewSessionPreparing_||logicalMixer_.readOnly()||
+           deviceApply_.busy()||engine_.isGraphSwitchPending())return;
+        if(!dlmsProfileLoaded_||dlmsProfileSession_!=mixerSessionId_||dlmsProfileWorkspace_!=workspaceGeneration_){
+            const bool firstId=dlmsProfileLoaded_&&dlmsProfileWorkspace_==workspaceGeneration_&&
+                dlmsProfileSession_.isEmpty()&&mixerSessionId_.isNotEmpty();
+            dlmsProfileSession_=mixerSessionId_;dlmsProfileWorkspace_=workspaceGeneration_;
+            dlmsProfileSaveAt_=0;dlmsProfileSaveFailure_=false;
+            if(firstId){
+                // Initial autosave gives this same running session its UUID.
+                // Retain edits made before the first mixer checkpoint.
+                dlmsProfileSavedDesign_=0;
+            }else{
+                const bool earlyEdit=!dlmsProfileLoaded_&&engine_.dlmsLocalRevision()!=0;
+                if(!earlyEdit){
+                    const auto file=armix::lms::LocalDlmsProfileStore::fileFor(settingsDirectory(),dlmsProfileSession_);
+                    auto saved=armix::lms::LocalDlmsProfileStore::load(file);
+                    // An explicit Open can intentionally load an older portable design
+                    // with the same UUID. Its DSP settings win over a newer local copy.
+                    const bool explicitWorkspace=dlmsProfileLoaded_&&workspaceGeneration_!=0;
+                    const auto& current=engine_.dlmsDesign();
+                    const bool matchesPortable=saved&&current&&
+                        juce::JSON::toString(armix::session::Codec::encodeDlmsDesign(*current),true,17)==
+                        juce::JSON::toString(armix::session::Codec::encodeDlmsDesign(saved->design),true,17);
+                    if(saved&&(explicitWorkspace?matchesPortable:
+                         engine_.replaceDlmsDesign(engine_.dlmsDesignRevision(),std::move(saved->design))))
+                        engine_.loadDlmsLocalIntents(std::move(saved->outputs));
+                    else engine_.loadDlmsLocalIntents({});
+                }
+                dlmsProfileSavedDesign_=earlyEdit?0:engine_.dlmsDesignRevision();
+                dlmsProfileSavedRoutes_=earlyEdit?0:engine_.dlmsLocalRevision();
+            }
+            dlmsProfileLoaded_=true;
+        }
+        if(!operatorOutputMuted_)engine_.serviceDlmsLocalRecall();
+        if(!engine_.dlmsDesign()||(dlmsProfileSavedDesign_==engine_.dlmsDesignRevision()&&
+           dlmsProfileSavedRoutes_==engine_.dlmsLocalRevision()))return;
+        const auto now=static_cast<std::int64_t>(monotonicMilliseconds());
+        if(!dlmsProfileSaveAt_)dlmsProfileSaveAt_=now+850;
+        if(now>=dlmsProfileSaveAt_){
+            flushDlmsProfile();
+            if(dlmsProfileSaveAt_)dlmsProfileSaveAt_=now+5000; // storage fault, not a busy loop
+        }
+    }
     void persistApprovedAudioSettings(bool shutdown) {
         // A queued user choice gets a chance to settle before passive
         // checkpointing. Shutdown can still save the last verified route.
@@ -19397,6 +19464,7 @@ private:
         }
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
+        engine_.serviceDlmsEndpointControl(); // worker ACKs: no driver call or WebView dependency
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
 #if defined(_WIN32)
         // Restore only after the real mixer has been presented and device
@@ -19776,6 +19844,7 @@ private:
         serviceVendorStreamRecovery();
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
+        serviceDlmsProfile();
         // Full FX autosave while disarmed OR on explicitly live-safe native
         // owners. A live control-only checkpoint never reads a vendor:
         // its IO worker attaches the last verified binary hashes by exact

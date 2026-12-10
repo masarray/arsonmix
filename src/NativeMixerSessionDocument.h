@@ -974,6 +974,14 @@ class Codec final {
         return true;
     }
 public:
+    // The local DLMS profile shares the validated portable DSP format, but
+    // keeps machine-specific routes outside the .smix document.
+    static juce::var encodeDlmsDesign(const armix::lms::OfflineSpeakerDraft& draft) {
+        return armix::lms::OfflineSpeakerDraftPolicy::valid(draft)?offlineSpeaker(draft):juce::var{};
+    }
+    static bool decodeDlmsDesign(const juce::var& json,armix::lms::OfflineSpeakerDraft& draft) {
+        return readOfflineSpeaker(json,draft);
+    }
     static juce::String encode(const MixerSessionDocument& d) {
         if(d.lmsDraft && !armix::lms::OfflineSpeakerDraftPolicy::valid(*d.lmsDraft))return {};
         auto root=object();
