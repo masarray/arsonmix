@@ -786,7 +786,6 @@
           buffer:active.buffer,enabledInputs:active.enabledInputs.slice(),
           enabledOutputs:active.enabledOutputs.slice(),
           deviceGeneration:active.deviceGeneration},
-        mixerBound:ack.mixerBound===true,outputMuted:ack.outputMuted===true,
         formatAdjusted:ack.formatAdjusted===true}}};
     const remap=ack.state==="NEEDS_REMAP"&&ack.canReusePins===true&&
       active?.open===true&&active?.authorized===true&&
@@ -821,10 +820,11 @@
     if(baseline!==null&&BigInt(epoch)<BigInt(baseline))
       return {phase:"STALE",pending:null,remapGeneration:null,
         message:"Device changed · Refresh Audio I/O before applying again"};
-    if(snapshot?.retained===true ||
-       (d?.sampleRate<=0&&baseline!==null&&BigInt(epoch)>BigInt(baseline)))
-      return {phase:"RECOVERY_REQUIRED",pending:null,remapGeneration:null,
-        message:"Audio device unavailable · Previous mixer settings retained"};
+    // After positive Apply ACK, the retained graph may still be published
+    // before the accepted endpoint is installed on the render path. It is
+    // not proof of failure or readiness. Keep the existing bounded timeout;
+    // do not ask the operator to apply again during the same handoff.
+    if(snapshot?.retained===true||!(d?.sampleRate>0))return state;
     // Route epoch can advance AHEAD of the JUCE generation on STOP/START,
     // but an old hardware snapshot cannot verify a later accepted Apply.
     if(BigInt(epoch)<BigInt(expected.deviceGeneration))return state;
@@ -843,9 +843,9 @@
     // admission. Legacy M4/G0 can have a verified open driver without an
     // admitted ChannelId graph; never trap Audio I/O behind a PCM claim.
     const mixerVerified=snapshot.admitted===true;
-    const live=state.pending.ack.outputMuted===false&&
-      snapshot.admitted===true&&snapshot.productLive===true&&
-      d.outputArmed===true;
+    // The Apply ACK can precede automatic output resume. The installed
+    // snapshot, not the earlier ACK's mute flag, represents output now.
+    const live=mixerVerified&&snapshot.productLive===true&&d.outputArmed===true;
     const inspectNewAsio=expected.backend==="ASIO"&&
       state.pending.expected.requestedPins===null;
     return {phase:"ACCEPTED",pending:null,remapGeneration:null,

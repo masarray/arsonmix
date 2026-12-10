@@ -199,17 +199,14 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/FADER-ARI-SILVER\.png/);
  assert.match(dlms,/dlms-v72-speaker-skeleton\.png/);
  assert.doesNotMatch(dlms,/picker\(g,deviceKey\(\)/);
- assert.match(dlms,/void selectDeviceRow\(int i\)/);
- assert.match(dlms,/submitDevice\(config,pickerDeviceSnapshot_\)/);
  assert.match(read("src/lms/NativeAfsPanel.h"),/paintDlmsPadFace/);
  assert.match(dlms,/picker\(g,port,label,/);
- assert.match(dlms,/device\?device->playback:juce::String\("Select output"\)/);
- assert.match(dlms,/uniqueDlmsPort\(ports,owned\?owned->ordinal:-1\)/);
- assert.match(dlms,/intent->playback==activePlayback_/);
+ assert.match(dlms,/auto label=juce::String\("Select output"\)/);
+ assert.match(dlms,/uniqueDlmsPort\(menuPorts_,owned\?owned->ordinal:-1\)/);
  assert.doesNotMatch(dlms,/menuDeviceKey|openDevicePicker|choosingDevice_/);
- assert.match(dlms,/void openPorts\([\s\S]*?loadMenuDevices\(\);repaint\(\);/);
- assert.match(dlms,/if\(isDeviceRow\(i\)\)\{selectDeviceRow\(i\);return;\}/);
- assert.match(dlms,/i-=firstPortRow\(\);/);
+ assert.match(dlms,/void openPorts\([\s\S]*?menuDevice_=model_\.playbackDevice\(\);repaint\(\);/);
+ assert.match(dlms,/if\(isDeviceRow\(i\)\)\{/);
+ assert.match(dlms,/i-=first;/);
  assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
  assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
@@ -227,11 +224,10 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.doesNotMatch(read("CMakeLists.txt"),/dlms-v71-(keys|pfl)\.png/);
  assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
  assert.doesNotMatch(dlms,/hardwareKey\(g,keyRow\(s,[12]\)/);
- assert.match(dlms,/expectedDeviceGeneration/);
- assert.match(dlms,/deviceApplyAck\(const juce::var& ack\)/);
- assert.match(app,/onDeviceInventory=\[this\]\{return collectDeviceInventory\(false\);\}/);
- assert.match(app,/onDeviceApply=\[this\]\(juce::var args\)\{applyCustomAudioDevice\(args\);\}/);
- assert.match(app,/dlmsWindow_->deviceApplyAck\(result\)/);
+ assert.doesNotMatch(dlms,/expectedDeviceGeneration|onDeviceApply|deviceApplyAck|enable all device outputs/i);
+ assert.doesNotMatch(app,/dlmsWindow_->(?:onDeviceApply|deviceApplyAck|onDeviceInventory)/);
+ assert.match(dlms,/model_\.selectPort\(menuRev_,menuEpoch_,id,p\.physical,p\.name,muted\)/);
+ assert.match(dlms,/MAIN stays unchanged/);
 });
 
 test("DLMS FIELD uses production-style heap lifetime for large native engine",()=>{

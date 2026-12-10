@@ -71,6 +71,7 @@ public:
         }
         return edit(id,input,link,e,rev,rate);
     }
+    juce::String playbackDevice()const{return engine_.dlmsPlaybackDevice();}
     auto ports(const std::string& id)const{
         auto list=engine_.dlmsPorts();
         for(auto& p:list)for(const auto& r:engine_.dlmsRoutes())if(r.ordinal==p.ordinal&&r.outputId!=id)p.occupied=true;

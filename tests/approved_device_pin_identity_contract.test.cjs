@@ -232,6 +232,30 @@ test("MV-8 NEW device has driver-selected pins, never an old device mask",()=>{
   assert.equal(vm.setupReadback(verifying,readback).phase,"ACCEPTED");
 });
 
+test("Windows headphones handoff ignores interim offline snapshot and uses current output state",()=>{
+  const f=fixture(),draft={...f.draft,backend:"Windows Audio",capture:"",
+    playback:"Headphones",inputPins:null,outputPins:null,rate:0,buffer:0};
+  const inventory={...f.inventory,types:f.inventory.types.map(type=>
+    type.name==="Windows Audio"?{...type,outputs:[...type.outputs,"Headphones"]}:type)};
+  const begun=f.begin("headphone-apply",draft,inventory);
+  const verifying=vm.setupAck(begun.state,f.ack("headphone-apply",{
+    outputMuted:true,active:{...f.active,deviceGeneration:41,backend:"Windows Audio",
+      captureDevice:"",playbackDevice:"Headphones",enabledInputs:[],enabledOutputs:[0,1]}}));
+  assert.equal(verifying.phase,"VERIFYING");
+  const retained={...f.readback,retained:true,device:{...f.readback.device,epoch:"41",sampleRate:0}};
+  assert.strictEqual(vm.setupReadback(verifying,retained),verifying);
+  assert.strictEqual(vm.setupReadback(verifying,{...retained,retained:false}),verifying);
+  assert.equal(vm.setupTimeout(verifying,"headphone-apply").phase,"TIMEOUT");
+  const ready={...f.readback,admitted:true,productLive:true,device:{...f.readback.device,
+    backend:"Windows Audio",captureDevice:"",playbackDevice:"Headphones",enabledInputs:[],
+    enabledOutputs:[0,1],outputArmed:true}};
+  const live=vm.setupReadback(verifying,ready);
+  assert.equal(live.phase,"ACCEPTED");
+  assert.equal(live.message,"Mixer ready · Output live");
+  assert.equal(vm.setupReadback(verifying,{...ready,device:{...ready.device,outputArmed:false}}).message,
+    "Mixer ready · Output muted");
+});
+
 test("MV-8 DeviceVM remains pure; exactly one unchanged native Apply transport",()=>{
   const source=readFileSync("web/approved-device-view-model.js","utf8");
   const bridge=readFileSync("web/approved-native-bridge.js","utf8");
