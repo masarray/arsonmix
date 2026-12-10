@@ -97,5 +97,31 @@ int main(){
     source.inputPeq.clear();assert(stage.updateDesign(source));stage.poll(8);
     for(int i=0;i<8;++i)tone();
     for(int i=0;i<256;++i)assert(std::abs(buf[2][i]-l[i])<.00001f&&std::abs(buf[3][i]-r[i])<.00001f);
-    std::puts("PASS DLMS primary sink: occupied pin isolation, coalesced gain, route and epoch revocation");
+    // A single post-DLMS render simultaneously addresses verified native
+    // pins and two isolated buffers for an independently clocked sink.
+    auto aux=source;aux.outputs[0].gainDb=-6.;
+    std::vector<LiveSpeakerOutputStage::Route> mixed{{"OUT-1","wasapi|endpoint|L",4,false},{"OUT-2","test:sourceR",3,false}};
+    assert(stage.submit(8,48000.,256,4,aux,mixed,true));stage.poll(8);
+    std::array<float,256> extraL{},extraR{};
+    l.fill(.2f);r.fill(-.1f);
+    for(int i=0;i<40;++i){
+        const auto mainL=buf[0],mainR=buf[1],unused=buf[2];
+        LiveSpeakerOutputStage::Render lease(stage,8,true);
+        lease.process(l.data(),r.data(),hw.data(),4,256,occupied,{{extraL.data(),extraR.data()}});
+        assert(buf[0]==mainL&&buf[1]==mainR&&buf[2]==unused);
+    }
+    assert(std::abs(extraL.back()-.2f*std::pow(10.f,-6.f/20.f))<.0001f);
+    assert(extraR.back()==0.f&&std::abs(buf[3].back()+.1f)<.0001f);
+    render(8);assert(stage.readback(8).status[4]==LiveSpeakerOutputStage::Status::missing);
+    assert(stage.readback(8).status[3]==LiveSpeakerOutputStage::Status::live);
+    {
+        // Matching total channel count isn't sufficient: aux ordinal 4
+        // MUST NOT turn into physical channel 4 if the device map changes.
+        std::array<float*,6> wrong{{hw[0],hw[1],hw[2],hw[3],extraL.data(),extraR.data()}};
+        extraL.fill(.77f);
+        LiveSpeakerOutputStage::Render lease(stage,8,true);
+        lease.process(l.data(),r.data(),wrong.data(),6,256,occupied);
+        assert(extraL.back()==.77f);
+    }
+    std::puts("PASS DLMS primary/aux sink: occupied pin isolation, coalesced gain, route and epoch revocation");
 }

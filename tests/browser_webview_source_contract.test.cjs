@@ -303,3 +303,16 @@ test("Remembered application source restores only the selected image into an eli
  assert.equal(project("8").input,"None");
  assert.equal(project("7",{sourceFormat:"MONO",portId:"in:1"}).input,"Hardware IN");
 });
+
+test("DLMS WASAPI gets post-crossover PCM through a separate render-only stream",()=>{
+ const engine=read("src/LiveAudioEngine.h"), dry=read("src/LiveDryRoutingLab.h");
+ const ws=read("src/lms/NativeDlmsWorkspace.h"), sink=read("engine/device/DlmsWasapiSink.h");
+ const choice=engine.slice(engine.indexOf("bool selectDlmsWasapi("),engine.indexOf("juce::String dlmsPlaybackDevice()"));
+ assert.match(choice,/dlmsWasapi_\.connect\(/);
+ assert.doesNotMatch(choice,/applyCustomAudioDevice|setAudioDeviceSetup|secondaryOutput_\./);
+ assert.match(engine,/dlmsWasapi_\.publish\(outputLease\.epoch,dlmsTicket/);
+ assert.match(dry,/dlmsAuxiliary\[side\]\?dlmsAuxiliary\[side\]\+offset/);
+ assert.match(dry,/dlmsRender\.process\([^;]*\{\{at\(0\),at\(1\)\}\}/);
+ assert.match(ws,/engine_\.keepDlmsDirectRoute\(id\)/);
+ assert.match(sink,/LiveSecondaryOutputDevice output_;/);
+});

@@ -4261,7 +4261,25 @@ public:
         if(it==ports.end())return false;
         const auto identity=(pins.typeName+"|"+pins.deviceName+"|"+name+"|"+juce::String(physical)).toStdString();
         routes.push_back({id,identity,it->ordinal,muted}); // preserve the selecting strip’s mute intent
-        return dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,*dlmsDesign_,std::move(routes));
+        return dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,*dlmsDesign_,std::move(routes),true);
+    }
+    int dlmsAuxFirstOrdinal() const noexcept {
+        if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epoch())return -1;
+        const int physical=callbackOutputCount_.load(std::memory_order_acquire);
+        return physical>0&&DlmsStage::destinationCount(physical)>physical?physical:-1;
+    }
+    bool setDlmsAuxRoute(std::uint64_t expected,std::uint64_t ep,double rate,const std::string& id,
+                         int side,const std::string& identity,bool muted){
+        const auto first=dlmsAuxFirstOrdinal();
+        if(first<0||side<0||side>=DlmsStage::extraChannels||ep!=epoch()||
+           expected!=dlmsDesignRevision_||!dlmsDesign_)return false;
+        const auto ordinal=first+side;
+        auto routes=dlmsStage_.desiredEpoch()==ep?dlmsStage_.routes():std::vector<DlmsStage::Route>{};
+        std::erase_if(routes,[&](const auto& r){return r.outputId==id;});
+        if(std::any_of(routes.begin(),routes.end(),[&](const auto& r){return r.ordinal==ordinal;}))return false;
+        routes.push_back({id,identity,ordinal,muted});
+        return dlmsStage_.submit(ep,rate,nativeAccepted_.graph.request.maxFrames,first,*dlmsDesign_,
+                                 std::move(routes),true);
     }
     bool setDlmsRouteMute(std::uint64_t expected,const std::string& id,bool mute){
         if(expected!=dlmsDesignRevision_||!dlmsDesign_||dlmsStage_.desiredEpoch()!=epoch())return false;
@@ -5698,7 +5716,8 @@ public:
                  std::array<float*,2>* secondaryPflTap=nullptr,
                  bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false,
                  armix::editor::LogicalMainTap* recorderMainTap=nullptr,
-                 bool* editorMainReady=nullptr) noexcept {
+                 bool* editorMainReady=nullptr,
+                 const std::array<float*,2>& dlmsAuxiliary={}) noexcept {
         if(editorMainReady)*editorMainReady=false;
         if(recorderMainTap)*recorderMainTap={};
         if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
@@ -6092,7 +6111,9 @@ public:
             if(dlmsRender.active()&&epoch()==generation){
                 for(int i=0;i<4;++i){const int pin=nativePin(native,i);
                     if(pin>=0&&pin<outputCount)occupied.set(static_cast<std::size_t>(pin));}
-                dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,occupied);
+                const auto at=[&](int side){return dlmsAuxiliary[side]?dlmsAuxiliary[side]+offset:nullptr;};
+                dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,occupied,
+                                   {{at(0),at(1)}});
             }
         }
         if(channelIdRender&&(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation)){
