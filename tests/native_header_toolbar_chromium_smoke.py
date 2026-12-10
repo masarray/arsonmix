@@ -63,19 +63,28 @@ def assert_ribbon_seam(page, width, *, check_pixels=False, evidence_suffix=""):
 def assert_menu_color_role(page, workflow, opened):
     # Read the rendered SVG stop colors, not merely authored CSS tokens.
     # Native <details> remains the disclosure authority; one tab is selected.
+    page.locator("#moreTools > summary img.armix-menu-wordmark").evaluate("e=>e.decode()")
     state=page.evaluate("""()=>{
       const menu=document.querySelector('#moreTools');
       const summary=menu.querySelector('summary');
       const selected=[...document.querySelectorAll('.armix-ribbon-tabs [aria-selected=true]')];
+      const mark=summary.querySelector('img.armix-menu-wordmark');
       const stops=el=>[...el.querySelectorAll('stop')].map(s=>getComputedStyle(s).stopColor);
       return {open:menu.open,selected:selected.map(t=>t.id),
         menuColors:stops(summary),tabColors:selected.length===1?stops(selected[0]):[],
         label:getComputedStyle(summary).color,
-        brand:getComputedStyle(summary.querySelector('.armix-menu-brand-accent')).color,
+        brand:mark ? {loaded:mark.complete && mark.naturalWidth>0 && mark.naturalHeight>0,
+          src:mark.getAttribute('src'), decorative:mark.alt==='',
+          width:mark.getBoundingClientRect().width,height:mark.getBoundingClientRect().height} : null,
+        accessibleName:summary.getAttribute('aria-label'),
         closedGlyph:getComputedStyle(summary.querySelector('.armix-menu-icon-closed')).display,
         openGlyph:getComputedStyle(summary.querySelector('.armix-menu-icon-open')).display};
     }""")
     assert state["open"]==opened and state["selected"]==["ribbon-tab-"+workflow],state
+    assert state["accessibleName"] == "ArSonMix application menu", state
+    mark = state["brand"]
+    assert mark and mark["loaded"] and mark["decorative"] and mark["src"] == "assets/aurora-wordmark-chromium.png", state
+    assert mark["width"] > 0 and mark["height"] > 0, state
     # Approved Satin Gunmetal ribbon joins the active tab to the cyan rail.
     assert state["tabColors"]==["rgb(54, 184, 218)","rgb(32, 161, 195)","rgb(47, 169, 200)"],state
     assert state["menuColors"]!=state["tabColors"],state
@@ -92,9 +101,9 @@ def assert_menu_color_role(page, workflow, opened):
     for stop in state["menuColors"]:
         red,green,blue=rgb(stop)
         assert red>green>blue,("copper role lost",state)
-        for fg in (state["label"],state["brand"]):
-            ratio=(max(luminance(fg),luminance(stop))+.05)/(min(luminance(fg),luminance(stop))+.05)
-            assert ratio>=4.5,("menu text contrast",ratio,state)
+        fg = state["label"]
+        ratio=(max(luminance(fg),luminance(stop))+.05)/(min(luminance(fg),luminance(stop))+.05)
+        assert ratio>=4.5,("menu caption ink contrast",ratio,state)
     assert (state["openGlyph"]!="none")==opened,state
     assert (state["closedGlyph"]!="none")== (not opened),state
     return state
