@@ -3980,6 +3980,11 @@ public:
         // Opt-in only for the detached editable workspace, never live Apply
         // or ordinary session Save. Stale recovery bytes require review.
         bool allowRecoveryCheckpoint=false,usedRecoveryCheckpoint=false;
+        // Explicit device Apply only: a failed isolated worker may supply its
+        // own verified checkpoint, but its slot must remain held, not restart
+        // the same failing owner as a prerequisite for audio.
+        bool holdFaultedIsolatedForApply=false;
+        std::set<juce::String> heldApplyInstances;
         bool hasUnavailableState=false; // editable detached document only
         std::optional<std::uint32_t> isolatedReceiptStarted;
         // Only an explicitly validated remove intent may omit its own state.
@@ -4092,7 +4097,12 @@ public:
                 // revoked worker; live Save/Show still rejects its state.
                 armix::rt::RealtimeRenderPermit processorPermit((*owner)->processing);
                 using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
-                if(!processorPermit){
+                if(processorPermit&&c.holdFaultedIsolatedForApply&&
+                   (*owner)->instanceId.isNotEmpty()&&
+                   ((*owner)->processFaulted()||isolated->runtimeUnavailableForControl())&&
+                   isolated->copyDetachedRecoveryCheckpoint(bytes)) {
+                    c.heldApplyInstances.insert((*owner)->instanceId);
+                }else if(!processorPermit){
                     if(!c.allowRecoveryCheckpoint||++c.nativeSettlementAttempts<64)return {};
                     // Metadata/checkpoint only; never touch a busy owner.
                     if(!recover()&&!quarantine())return "FX render owner unavailable: "+(*owner)->catalogId;
@@ -5216,6 +5226,8 @@ public:
                 }
 #endif
                 item->setProperty("runtimeFaulted",runtimeFaulted);
+                if(const auto* control=(*lease)->nativeControl;control&&control->restoreHeldForControl())
+                    item->setProperty("restoreHeld",true);
                 const auto timing=(*lease)->processTiming.snapshot();
                 item->setProperty("processTimingSamples",static_cast<juce::int64>(timing.samples));
                 item->setProperty("processTimingFrames",static_cast<juce::int64>(timing.frames));

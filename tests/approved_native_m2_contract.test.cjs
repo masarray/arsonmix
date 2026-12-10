@@ -1122,9 +1122,17 @@ test("GUI-2 pure FX power readback preserves independent rack/slot/global states
  const degraded=fxRackVM.powerReadback(failed,false,"Vocal");
  assert.equal(degraded.headerPressed,"true");
  assert.equal(degraded.slots[0].faulted,true);
+ assert.equal(degraded.slots[0].unavailable,true);
  assert.equal(degraded.slots[0].effective,false);
  assert.equal(degraded.slots[0].bypassed,false,"fault cannot overwrite saved bypass");
  assert.match(degraded.slots[0].faultTitle,/FX ERROR/);
+ const held=fxRackVM.powerReadback({...failed,inserts:[
+  {...failed.inserts[0],runtimeFaulted:false,restoreHeld:true},failed.inserts[1]]},false,"Vocal");
+ assert.equal(held.slots[0].unavailable,true);
+ assert.equal(held.slots[0].effective,false,"placeholder must not appear as working DSP");
+ assert.equal(held.slots[0].bypassed,false,"hold cannot overwrite saved bypass");
+ assert.match(held.slots[0].faultTitle,/Saved settings retained/);
+ assert.equal(held.slots[1].unavailable,false);
  const editorOnly=fxRackVM.powerReadback({...channel,inserts:[{...channel.inserts[0],editorFaulted:true},channel.inserts[1]]},false,"Vocal");
  assert.equal(editorOnly.slots[0].effective,true,"GUI failure must not change DSP power");
  assert.equal(editorOnly.slots[0].faulted,true);
@@ -3269,7 +3277,7 @@ test("P0 built-in EQ/Compressor/Harmony load independent of slow external VST3 c
 test("P0 output-only Audio I/O is a real native configuration, never blocked by missing capture",()=>{
  const cpp=read("src/Main.cpp"),bridge=read("web/approved-native-bridge.js");
  const apply=read("src/NativeDeviceApplyCoordinator.h");
- assert.match(cpp,/Apply::prepare\(engine_\.devices\(\),args\.getProperty\("config",\{\}\)\)/);
+ assert.match(cpp,/Apply::prepare\(engine_\.devices\(\),config\)/);
  assert.match(apply,/const bool outputOnly=separate&&r.capture\.isEmpty\(\)/);
  assert.match(apply,/candidate\.useDefaultInputChannels=!outputOnly/);
  assert.match(apply,/if\(outputOnly\)candidate\.inputChannels\.clear\(\)/);

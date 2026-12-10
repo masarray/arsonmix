@@ -26,18 +26,22 @@
       if(insert.runtimeFaulted!==undefined&&typeof insert.runtimeFaulted!=="boolean")return null;
       if(insert.editorFaulted!==undefined&&typeof insert.editorFaulted!=="boolean")return null;
       if(insert.runtimeRecovering!==undefined&&typeof insert.runtimeRecovering!=="boolean")return null;
+      if(insert.restoreHeld!==undefined&&typeof insert.restoreHeld!=="boolean")return null;
+      const restoreHeld=insert.restoreHeld===true;
       const dspFaulted=insert.runtimeFaulted===true;
       const editorFaulted=insert.editorFaulted===true;
-      const faulted=dspFaulted||editorFaulted;
-      const effective=enabled&&globalEnabled&&!insert.bypassed&&!dspFaulted;
+      const unavailable=restoreHeld||dspFaulted;
+      const faulted=unavailable||editorFaulted;
+      const effective=enabled&&globalEnabled&&!insert.bypassed&&!unavailable;
       const action=insert.bypassed?"Enable":"Bypass";
       const latencyTitle=insert.latencyChanged===true?
         "Plugin delay changed · aligned dry signal retained; reload the plugin before using its new delay":
         Number.isInteger(insert.latencySamples)?
           "Plugin delay: "+insert.latencySamples+" samples · compensated":null;
       slots.push({
-        index,insertId:insert.id,bypassed:insert.bypassed,effective,faulted,
-        faultTitle:dspFaulted?"FX ERROR · isolated processor unavailable; remove or replace this insert":
+        index,insertId:insert.id,bypassed:insert.bypassed,effective,faulted,unavailable,
+        faultTitle:restoreHeld?"FX HELD · Saved settings retained; this insert did not restore":
+          dspFaulted?"FX ERROR · isolated processor unavailable; remove or replace this insert":
           editorFaulted?"FX EDITOR ERROR · audio processing remains independent":null,
         latencyTitle,
         pressed:String(effective),

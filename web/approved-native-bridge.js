@@ -1182,8 +1182,8 @@
       setFxReadbackAttribute(button,"aria-label",slot.label);
       const insert=ch.inserts[slot.index];
       const note=fxAttentionEvidence(insert);
-      const faultHelp=note?slot.faultTitle+
-        (insert.editorFaulted===true&&insert.runtimeFaulted!==true?
+      const faultHelp=slot.faulted?slot.faultTitle+
+        (insert.editorFaulted===true&&!slot.unavailable?
           " · Retry the editor, or reload this insert if needed.":""):"";
       const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"")+
         (faultHelp?" · "+faultHelp:"");
@@ -1193,7 +1193,10 @@
       const caption=row.querySelector('[data-action="openPlugin"]');
       if(caption){
         fieldAttention.paint(fxAttentionKey(slot.insertId),note,caption);
-        if(note)setFxReadbackAttribute(caption,"aria-description",faultHelp);
+        // Readback belongs to this insert only. No layout change, toast or
+        // interaction lock; the name stays red until this slot recovers.
+        setFxReadbackData(caption,"fxUnavailable",String(slot.unavailable));
+        if(faultHelp)setFxReadbackAttribute(caption,"aria-description",faultHelp);
         else if(caption.hasAttribute("aria-description"))caption.removeAttribute("aria-description");
       }
     }
@@ -5897,6 +5900,11 @@
       const next=deviceVM.setupProgress(deviceState,progress);
       if(next===deviceState)return;
       deviceState=next;
+      if(devicePanel) {
+        const apply=devicePanel.querySelector("[data-audio-apply]");
+        if(apply)apply.textContent=next.pending.waitingForHandoff?
+          "Finishing device handoff…":"Applying…";
+      }
       // Retained capture (8s) plus worker staging (12s) and final readback.
       // A duplicate progress message cannot extend this bounded interval.
       scheduleDeviceApplyTimeout(progress.requestId,30000);

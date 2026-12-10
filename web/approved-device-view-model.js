@@ -737,8 +737,12 @@
   }
   function setupProgress(state,progress) {
     if(state.phase!=="APPLYING"||!state.pending||state.pending.ack||
-       state.pending.preparing||progress?.requestId!==state.pending.requestId)return state;
-    return {...state,pending:{...state.pending,preparing:true}};
+       progress?.requestId!==state.pending.requestId)return state;
+    const waiting=progress.waitingForHandoff===true;
+    // A queued request gets one handoff interval and one distinct active
+    // interval. Duplicates or late handoff messages cannot reset its timer.
+    if(state.pending.preparing&&(!state.pending.waitingForHandoff||waiting))return state;
+    return {...state,pending:{...state.pending,preparing:true,waitingForHandoff:waiting}};
   }
   function setupAck(state,ack) {
     // G-MV21: first ACK wins while APPLYING. After a matching hardware
@@ -755,8 +759,9 @@
       active.playbackDevice===state.pending.expected.playbackDevice&&
       Number.isSafeInteger(active.deviceGeneration)&&
       active.deviceGeneration>=state.pending.expected.generation&&
-      (state.pending.expected.rate===0||active.rate===state.pending.expected.rate)&&
-      (state.pending.expected.buffer===0||active.buffer===state.pending.expected.buffer)&&
+      (ack.formatAdjusted===true||
+        ((state.pending.expected.rate===0||active.rate===state.pending.expected.rate)&&
+         (state.pending.expected.buffer===0||active.buffer===state.pending.expected.buffer)))&&
       Array.isArray(active.enabledInputs)&&Array.isArray(active.enabledOutputs)&&
       active.enabledOutputs.length>=2&&
       Number.isFinite(active.rate)&&active.rate>0&&
@@ -781,7 +786,8 @@
           buffer:active.buffer,enabledInputs:active.enabledInputs.slice(),
           enabledOutputs:active.enabledOutputs.slice(),
           deviceGeneration:active.deviceGeneration},
-        mixerBound:ack.mixerBound===true,outputMuted:ack.outputMuted===true}}};
+        mixerBound:ack.mixerBound===true,outputMuted:ack.outputMuted===true,
+        formatAdjusted:ack.formatAdjusted===true}}};
     const remap=ack.state==="NEEDS_REMAP"&&ack.canReusePins===true&&
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration)?
@@ -790,7 +796,8 @@
       ack.error==="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration);
-    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":
+    const deviceReady=ack.state==="DEVICE_READY_MIXER_PENDING";
+    return {phase:ack.state==="RECOVERY_REQUIRED"||deviceReady?"RECOVERY_REQUIRED":
       ack.state==="NEEDS_REMAP"?"NEEDS_REMAP":"REJECTED",
       pending:null,remapGeneration:remap,
       ...(needsMain?{mainRemapGeneration:active.deviceGeneration}:{}),
@@ -798,6 +805,7 @@
         "Device connected · MAIN needs mapping. Select two playback pins and assign as MAIN. Mixer settings retained.":
         ack.state==="NEEDS_REMAP"?
         String(ack.error||"Playback unavailable").replace(/^NEEDS_REMAP:\s*/,""):
+        deviceReady?"Selected device connected · "+String(ack.error||"Mixer route not ready"):
         ack.state==="RESTORED_LIVE"||ack.state==="RESTORED_MUTED"?
           "New device rejected · Previous device restored":
           "Device rejected · "+String(ack.error||"native hardware readback failed")};
@@ -842,9 +850,11 @@
       state.pending.expected.requestedPins===null;
     return {phase:"ACCEPTED",pending:null,remapGeneration:null,
       ...(inspectNewAsio?{inspectNewAsio:true}:{}),
-      message:live?"Mixer ready · Output live":
+      message:(live?"Mixer ready · Output live":
         mixerVerified?"Mixer ready · Output muted":
-          "Audio device ready · Mixer route not yet verified"};
+          "Audio device ready · Mixer route not yet verified")+
+        (state.pending.ack.formatAdjusted?
+          " · Driver selected "+expected.rate+" Hz / "+expected.buffer+" samples":"")};
   }
   function setupTimeout(state,requestId) {
     if(!state.pending||state.pending.requestId!==requestId)return state;
