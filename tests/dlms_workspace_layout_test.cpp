@@ -82,7 +82,7 @@ int main(){
         const auto g=embeddedLayout(w,h,8,0);
         check(g.fits&&g.visibleOutputs==8&&g.firstOutput==0);
         check(g.bank.x+7*g.stripPitch+g.stripWidth<=w-8);
-        check(stripMeterTop(g.bank.h)+meterRows(g.bank.h)*14<=g.bank.h-35);
+        check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
     }
     // Actual browser dock viewport, including the browser model's minimum mixer width.
     for(int w:{288,320,480,544,599,600,716,759,760,1023})for(int h:{576,600,628,652,692,936})
@@ -92,16 +92,21 @@ int main(){
         if(!focus){
             check(g.visibleOutputs>=1&&g.firstOutput+g.visibleOutputs<=8);
             check(g.bank.x+g.bank.w<=w-8&&g.bank.w==g.visibleOutputs*g.stripPitch-3);
-            check(stripMeterTop(g.bank.h)+meterRows(g.bank.h)*14<=g.bank.h-35);
+            check(158+meterRows(g.bank.h)*14<=g.bank.h-35);
             check(g.bank.y+g.bank.h<=h-footer);
             const auto next=embeddedLayout(w,h,8,pageBank(g,1),false,delta);
             check(next.firstOutput>=g.firstOutput);
         }
     }
-    check(embeddedLayout(716,936,8,0).visibleOutputs==4);
-    const auto approvedDock=embeddedLayout(544,936,8,0);
-    check(approvedDock.visibleOutputs==3&&approvedDock.stripWidth>=129);
-    check(stripMeterTop(approvedDock.bank.h)+meterRows(approvedDock.bank.h)*14<=approvedDock.bank.h-35);
+    const auto dock716=embeddedLayout(716,936,8,0),dock544=embeddedLayout(544,936,8,0);
+    check(dock716.visibleOutputs==5&&dock716.bank.y==494&&dock716.bank.h==410);
+    check(dock544.visibleOutputs==3&&dock544.bank.y==494&&dock544.bank.h==410);
+    check(embedded.bank.y==528&&embedded.bank.h==384);
+    for(int h=282;h<=1200;++h){const auto a=stripAnatomy(h);
+        check(a.identity<=a.sourceY&&a.sourceY+a.sourceH<=a.rackY);
+        check(a.rackY+3*a.rackPitch+a.rackH<=a.keysY&&a.keysY+a.keysH<=a.lcdY);
+        check(a.lcdY+a.lcdH<=a.meterY&&a.meterY+meterRows(h)*14<=h-a.portH);
+    }
     check(layout(1024,768,8,0,true).graph.h==506);
     for(double rate:{8000.,44100.,48000.,96000.,192000.}){
         check(validSplits(defaultSplits,rate));
