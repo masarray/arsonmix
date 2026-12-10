@@ -85,7 +85,7 @@ inline juce::Image brushed(){
 class Key final:public juce::Button{
 public:
     Key(juce::String title,const char* icon,int glyphSize):juce::Button(title),icon_(glyph(icon)),glyphSize_(glyphSize){
-        setTooltip(title);setTitle(title);setWantsKeyboardFocus(true);
+        setButtonText(title);setTooltip(title);setTitle(title);setWantsKeyboardFocus(true);
     }
     void compact(bool b){if(compact_!=b){compact_=b;repaint();}}
     void recordLamp(bool b){if(record_!=b){record_=b;repaint();}}
@@ -105,7 +105,7 @@ public:
         if(hasKeyboardFocus(false)){g.setColour(color(0xff8dc9c3));g.drawRoundedRectangle(r.reduced(1),3,1);}
         const float opacity=isEnabled()?1.f:.42f;
         const bool showText=!compact_&&getWidth()>46;
-        const int h=std::max(8,std::min({glyphSize_,getWidth()-6,getHeight()-6}));
+        const int h=std::max(8,std::min({glyphSize_-2,getWidth()-6,getHeight()-6})); // preserve SVG viewBox breathing room
         const auto font=inter(10.f);
         const int textWidth=showText?juce::jmin(juce::jmax(0,getWidth()-h-12),font.getStringWidth(getButtonText())+2):0;
         const int x=std::max(2,(getWidth()-h-(showText?textWidth+4:0))/2);
@@ -132,7 +132,8 @@ public:
         add(header_,"Layout","chevron-down.svg",80,[this]{layoutMenu();});
         add(header_,"Open","folder-open.svg",32,[this]{choose(EditorOp::open);});
         add(header_,"Save","save.svg",32,[this]{command(EditorOp::save);});
-        add(header_,"Export","download.svg",100,[this]{choose(EditorOp::exportAudio);});
+        exportAll_=add(header_,"Export","download.svg",100,[this]{choose(EditorOp::exportAudio,false);});
+        exportAll_->setTooltip("Export entire edited audio (WAV24)");
         rec_=add(captureKeys_,"REC","circle.svg",64,[this]{service_.record();});
         add(captureKeys_,"Pause REC","pause.svg",32,[this]{service_.pause();});
         add(captureKeys_,"Stop REC","square.svg",32,[this]{service_.stopCapture();});
@@ -165,8 +166,10 @@ public:
         rippleKey_=add(edits_,"Ripple","move-horizontal.svg",82,[this]{ripple_=!ripple_;rippleKey_->setToggleState(ripple_,juce::dontSendNotification);});
         rippleKey_->setToggleState(true,juce::dontSendNotification);
         add(footerKeys_,"Import","file-plus.svg",86,[this]{choose(EditorOp::importAudio);});
-        add(footerKeys_,"Export selection","download.svg",140,[this]{choose(EditorOp::exportAudio);});
+        exportRange_=add(footerKeys_,"Export selection","download.svg",140,[this]{choose(EditorOp::exportAudio,true);});
+        exportRange_->setTooltip("Select a time range, then export only that range");
         initTime(start_,"Selection start");initTime(end_,"Selection end");
+        start_.setText(time(0),false);end_.setText(time(0),false);
         start_.onReturnKey=[this]{readSelection();};end_.onReturnKey=[this]{readSelection();};
         refresh();
     }
@@ -217,24 +220,29 @@ public:
         formatStatus_=tr.removeFromTop(20);
         // Keep labels in compact dock; wrap at actual key boundaries.
         const int editWidth=std::max(1,area.getWidth()-14);
+        const bool compactTools=area.getWidth()<760;
         int rows=1,used=0;
-        for(const auto& c:edits_){const int w=std::min(c.width,editWidth);if(used&&used+w>editWidth){++rows;used=0;}used+=w+4;}
+        for(std::size_t i=0;i<edits_.size();++i){const int w=std::min(editKeyWidth(i,compactTools),editWidth);if(used&&used+w>editWidth){++rows;used=0;}used+=w+4;}
         toolbar_=area.removeFromTop(13+rows*28+5);area.removeFromTop(5);
-        layoutWrap(edits_,toolbar_.reduced(7,3).withTrimmedTop(11),false);
-        footer_=area.removeFromBottom(area.getWidth()<780?92:72);area.removeFromBottom(4);
+        layoutWrap(edits_,toolbar_.reduced(7,3).withTrimmedTop(11),compactTools);
+        const bool compactFooter=area.getWidth()<780;
+        footer_=area.removeFromBottom(compactFooter?76:64);area.removeFromBottom(4);
         timeline_=area;auto body=timeline_.reduced(3);
         rail_=body.removeFromLeft(area.getWidth()<1000?92:130);
         ruler_=body.removeFromTop(22);
         overview_=body.removeFromBottom(21).reduced(1,2);
         plot_=body.reduced(1,1);
-        auto f=footer_.reduced(8,6);auto fields=f.removeFromLeft(std::min(330,f.getWidth()/2));
-        fieldLabel_=fields.removeFromTop(14);
-        auto values=fields.removeFromTop(25);
-        start_.setBounds(values.removeFromLeft(values.getWidth()/2).reduced(2,0));
-        end_.setBounds(values.reduced(2,0));
-        auto keys=f.removeFromRight(std::min(238,f.getWidth()/2));
-        layoutSingle(footerKeys_,keys.removeFromTop(30),keys.getWidth()<180);
-        footerText_=f;requestWave(true);
+        auto f=footer_.reduced(8,4);
+        auto fields=compactFooter?f.removeFromTop(39):f.removeFromLeft(std::min(400,f.getWidth()/2));
+        fieldLabel_=fields.removeFromTop(13);
+        auto values=fields.removeFromTop(24);
+        const int fieldWidth=values.getWidth()/3;
+        start_.setBounds(values.removeFromLeft(fieldWidth).reduced(2,0));
+        end_.setBounds(values.removeFromLeft(fieldWidth).reduced(2,0));
+        selectionLength_=values.reduced(2,0);
+        auto keys=f.removeFromRight(std::min(238,f.getWidth()));
+        layoutSingle(footerKeys_,keys.removeFromTop(27),keys.getWidth()<180);
+        footerText_=f;requestWave(false);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(color(0xff23282c));
@@ -264,6 +272,8 @@ public:
         panel(g,footer_,0xff252c30);
         label(g,"START",fieldLabel_.withX(start_.getX()).withWidth(start_.getWidth()),9,0xffb1bebf);
         label(g,"END",fieldLabel_.withX(end_.getX()).withWidth(end_.getWidth()),9,0xffb1bebf);
+        label(g,"LENGTH",fieldLabel_.withX(selectionLength_.getX()).withWidth(selectionLength_.getWidth()),9,0xffb1bebf);
+        recess(g,selectionLength_);label(g,time(selection_.valid()?selection_.length():0),selectionLength_.reduced(4,0),11,0xffd0e4d7);
         label(g,juce::String(view_?static_cast<int>(view_->timeline.clips.size()):0)+" clips · "+time(length()),footerText_.withHeight(19),11);
         const auto status=dockFallback?juce::String("Dock unavailable here; resize or Float"):view_?juce::String::fromUTF8(view_->message.c_str()):juce::String("Ready");
         label(g,status,footerText_.withTrimmedTop(20).withHeight(19),10,view_&&!view_->ok?0xffe3aa83:0xff9faeb0);
@@ -278,10 +288,12 @@ public:
         selection_={anchor_,anchor_};gesture_=Gesture::range;dragClip_=0;
         if(view_&&e.y<plot_.getY()+20){
             for(const auto& c:view_->timeline.clips){
-                if(c.start<=anchor_&&anchor_<c.end()){
+                const bool leftEdge=c.start>=viewStart_&&c.start<=viewStart_+visibleFrames_&&std::abs(e.x-xAt(c.start))<=7;
+                const bool rightEdge=c.end()>=viewStart_&&c.end()<=viewStart_+visibleFrames_&&std::abs(e.x-xAt(c.end()))<=7;
+                if(leftEdge||rightEdge||(c.start<=anchor_&&anchor_<c.end())){
                     dragClip_=c.id;dragClipRange_={c.start,c.end()};
-                    if(std::abs(e.x-xAt(c.start))<=7)gesture_=Gesture::trimLeft;
-                    else if(std::abs(e.x-xAt(c.end()))<=7)gesture_=Gesture::trimRight;
+                    if(rightEdge&&!leftEdge)gesture_=Gesture::trimRight;
+                    else if(leftEdge)gesture_=Gesture::trimLeft;
                     else gesture_=Gesture::move;
                     selection_=dragClipRange_;break;
                 }
@@ -304,7 +316,7 @@ public:
     void mouseUp(const juce::MouseEvent&)override{
         if(gesture_==Gesture::move&&dragClip_&&selection_.begin!=dragClipRange_.begin){
             EditorCommand c;c.op=EditorOp::move;c.clip=dragClip_;c.at=selection_.begin;submit(c);
-        }else if((gesture_==Gesture::trimLeft||gesture_==Gesture::trimRight)&&dragClip_&&selection_.valid()){
+        }else if((gesture_==Gesture::trimLeft||gesture_==Gesture::trimRight)&&dragClip_&&selection_.valid()&&(selection_.begin!=dragClipRange_.begin||selection_.end!=dragClipRange_.end)){
             EditorCommand c;c.op=EditorOp::trim;c.clip=dragClip_;c.range=selection_;submit(c);
         }
         gesture_=Gesture::none;
@@ -364,12 +376,13 @@ private:
             c.key->compact(tiny||c.width<=32);c.key->setBounds(row.removeFromLeft(std::min(w,row.getWidth())));row.removeFromLeft(std::min(4,row.getWidth()));
         }
     }
+    int editKeyWidth(std::size_t i,bool compact)const{return compact&&i>=8?32:edits_[i].width;}
     void layoutWrap(std::vector<Control>& group,RectI area,bool compact){
         int x=area.getX(),y=area.getY();
-        for(auto& c:group){
-            const int w=compact?30:c.width;
+        for(std::size_t i=0;i<group.size();++i){auto& c=group[i];
+            const int w=editKeyWidth(i,compact);
             if(x+w>area.getRight()&&x!=area.getX()){x=area.getX();y+=28;}
-            c.key->compact(compact);c.key->setBounds(x,y,std::min(w,area.getWidth()),25);x+=w+4;
+            c.key->compact(w<=32);c.key->setBounds(x,y,std::min(w,area.getWidth()),25);x+=w+4;
         }
     }
     void paintMeter(juce::Graphics& g){
@@ -407,11 +420,12 @@ private:
             }
             undo_->setEnabled(view_&&view_->canUndo);redo_->setEnabled(view_&&view_->canRedo);
         }
+        exportAll_->setEnabled(length()>0);exportRange_->setEnabled(selection_.valid());
         rec_->recordLamp(recording());play_->setToggleState(ps.phase==PreviewTransport::Phase::playing,juce::dontSendNotification);
         if(activePreview&&ps.phase==PreviewTransport::Phase::playing){cursor_=ps.cursor;ensureCursorVisible();}
         if(changed)repaint();
         else{
-            if(activeCapture){repaint(captureStatus_);repaint(overview_);}
+            if(activeCapture){repaint(captureStatus_);if(!length())repaint(timeline_);else repaint(overview_);}
             if(activePreview){repaint(auditionStatus_);repaint(cursorDisplay_);repaint(timeline_);}
         }
     }
@@ -482,7 +496,10 @@ private:
             label(g,"0",rail_.withY(mid-6).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
             label(g,"-1",rail_.withY(y+h-13).withHeight(13).withTrimmedLeft(rail_.getWidth()-26),9);
         }
-        const auto rulerFrames=length()?visibleFrames_:static_cast<Frame>(rate())*10;
+        const bool liveEmpty=!length()&&capture_.liveWave&&capture_.rate>0&&
+            (capture_.desired!=CaptureIntent::stopped||capture_.phase==CapturePhase::finalizing);
+        const double liveSeconds=liveEmpty?double(capture_.liveWave->frames)/capture_.rate:0.;
+        const auto rulerFrames=length()?visibleFrames_:static_cast<Frame>(std::max(10.,std::ceil(liveSeconds/10.)*10.)*rate());
         const int divisions=std::clamp(plot_.getWidth()/100,2,8);
         for(int i=0;i<=divisions;++i){
             const int x=plot_.getX()+plot_.getWidth()*i/divisions;
@@ -515,7 +532,23 @@ private:
                     g.fillRect(float(x),mid-hi*scale,float(std::max(1,xe-x)),std::max(1.f,(hi-lo)*scale));
                 }
             }
-        }else if(length())label(g,"Preparing waveform from PCM…",plot_,11,0xffa0b4b5,juce::Justification::centred);
+        }else if(liveEmpty){
+            const auto& live=*capture_.liveWave;
+            const double pixelsPerFrame=double(plot_.getWidth())*rate()/(double(rulerFrames)*capture_.rate);
+            const int right=std::min(plot_.getRight(),plot_.getX()+static_cast<int>(std::ceil(live.frames*pixelsPerFrame)));
+            auto region=plot_.withWidth(std::max(1,right-plot_.getX()));
+            g.setColour(color(0xff332a2d));g.fillRect(region);
+            g.setColour(color(0xff754749));g.fillRect(region.withHeight(19));
+            label(g,"Recording take",region.withHeight(19).reduced(5,0),10,0xffe9b4af);
+            g.setColour(color(0xffdf9992));
+            for(std::size_t i=0;i<live.bins.size();++i){const auto& b=live.bins[i];if(!b.present)continue;
+                const Frame at=static_cast<Frame>(i)*live.framesPerBin;
+                const float x=float(plot_.getX()+at*pixelsPerFrame),xe=float(plot_.getX()+std::min(live.frames,at+live.framesPerBin)*pixelsPerFrame);
+                for(int lane=0;lane<2;++lane){const float mid=float(top+lane*h+h/2),scale=float(h)*.47f;
+                    const float lo=std::clamp(lane?b.minR:b.minL,-1.f,1.f),hi=std::clamp(lane?b.maxR:b.maxL,-1.f,1.f);
+                    g.fillRect(x,mid-hi*scale,std::max(1.f,xe-x),std::max(1.f,(hi-lo)*scale));}
+            }
+        }else if(length())label(g,"Preparing waveform from PCM...",plot_,11,0xffa0b4b5,juce::Justification::centred);
         else label(g,"Record MAIN L/R or import an audio file",plot_,13,0xffa6b9ba,juce::Justification::centred);
         // Zero lines and actual selection remain visible over clip fill.
         g.setColour(color(0xff608080).withAlpha(.55f));
@@ -524,7 +557,7 @@ private:
             auto selected=RectI(xAt(selection_.begin),plot_.getY(),std::max(1,xAt(selection_.end)-xAt(selection_.begin)),plot_.getHeight()).getIntersection(plot_);
             g.setColour(color(0x406e693b));g.fillRect(selected);g.setColour(color(0xffc9a45e));g.drawRect(selected,1);
         }
-        if(cursor_>=viewStart_&&cursor_<=viewStart_+visibleFrames_){g.setColour(color(0xffe3c17f));g.drawVerticalLine(xAt(cursor_),float(plot_.getY()),float(plot_.getBottom()));}
+        if(!liveEmpty&&cursor_>=viewStart_&&cursor_<=viewStart_+visibleFrames_){g.setColour(color(0xffe3c17f));g.drawVerticalLine(xAt(cursor_),float(plot_.getY()),float(plot_.getBottom()));}
         g.setColour(color(0xff10191c));g.fillRect(overview_);
         if(capture_.liveWave&&!capture_.liveWave->bins.empty()&&
            (capture_.desired!=CaptureIntent::stopped||capture_.phase==CapturePhase::finalizing)){
@@ -571,6 +604,7 @@ private:
         requestWave(true);repaint(timeline_);
     }
     void syncFields(){
+        exportAll_->setEnabled(length()>0);exportRange_->setEnabled(selection_.valid());repaint(selectionLength_);
         if(!start_.hasKeyboardFocus(true))start_.setText(time(selection_.valid()?selection_.begin:cursor_),false);
         if(!end_.hasKeyboardFocus(true))end_.setText(time(selection_.valid()?selection_.end:cursor_),false);
     }
@@ -599,24 +633,25 @@ private:
         }
     }
     void play(){
+        if(!length())return;
         if(previewState_.phase==PreviewTransport::Phase::playing){pausePreview();return;}
         auto range=selection_.valid()?selection_:Range{cursor_,length()};
         if(!range.valid())range={0,length()};
         EditorCommand c;c.op=EditorOp::play;c.range=range;c.loop=loop_;submit(c);
     }
     void pausePreview(){cursor_=preview_.status().cursor;service_.stopPreview();repaint(plot_);repaint(cursorDisplay_);}
-    void choose(EditorOp op){
+    void choose(EditorOp op,bool selectionOnly=false){
         if(chooser_)return;
         const bool exportAudio=op==EditorOp::exportAudio;
         const bool openProject=op==EditorOp::open;
-        if(exportAudio&&!selectedOrAll().valid())return;
+        const auto range=selectionOnly?selection_:Range{0,length()};
+        if(exportAudio&&!range.valid())return;
         auto start=juce::File::getSpecialLocation(juce::File::userMusicDirectory);
         if(exportAudio)start=start.getChildFile("ArSonMix-Edited.wav");
         chooser_=std::make_unique<juce::FileChooser>(exportAudio?"Export WAV24":openProject?"Open project folder":"Import audio",
             start,exportAudio?"*.wav":openProject?"":"*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg");
         int flags=exportAudio?(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles):
             juce::FileBrowserComponent::openMode|(openProject?juce::FileBrowserComponent::canSelectDirectories:juce::FileBrowserComponent::canSelectFiles);
-        const auto range=selectedOrAll();
         chooser_->launchAsync(flags,[safe=juce::Component::SafePointer<Workspace>(this),op,range](const juce::FileChooser& f){
             if(!safe)return;const auto result=f.getResult();
             if(result!=juce::File{}){
@@ -650,10 +685,11 @@ private:
     EditorService& service_;RecorderService& recorder_;PreviewTransport& preview_;
     juce::Image grain_;
     std::vector<Control> header_,captureKeys_,audition_,nav_,edits_,footerKeys_;
-    Key *rec_{},*play_{},*snapKey_{},*loopKey_{},*rippleKey_{},*undo_{},*redo_{};
+    Key *rec_{},*play_{},*snapKey_{},*loopKey_{},*rippleKey_{},*undo_{},*redo_{},*exportAll_{},*exportRange_{};
     juce::TextEditor start_,end_;std::unique_ptr<juce::FileChooser> chooser_;
+    juce::TooltipWindow tooltips_{this,450};
     RectI title_,titleText_,transport_,toolbar_,footer_,timeline_,rail_,ruler_,plot_,overview_,
-        captureLabel_,captureStatus_,auditionLabel_,auditionStatus_,cursorLabel_,cursorDisplay_,navLabel_,formatStatus_,fieldLabel_,footerText_;
+        captureLabel_,captureStatus_,auditionLabel_,auditionStatus_,cursorLabel_,cursorDisplay_,navLabel_,formatStatus_,fieldLabel_,footerText_,selectionLength_;
     RectI meterLabel_,meterBounds_;
     armix::ui::meter::PortraitLedPainter meterPainter_;
     armix::ui::meter::LaneState meterL_,meterR_;
