@@ -7,6 +7,7 @@
 #include <string_view>
 #include "../src/NativeMixerSessionStore.h"
 #include "../engine/lms/OfflineSpeakerEditor.h"
+#include "../src/lms/DlmsLocalProfile.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
@@ -3858,7 +3859,35 @@ static void verifyOutputOnlyWindowsStartupBinding() {
     assert(!Policy::proposedOutputs(saved,live,2,Mode::verifiedWasapiStartup).valid());
 }
 
+static void verifyDlmsLocalProfile(){
+    using namespace armix::lms;
+    const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("armix-dlms-test","",false);
+    const auto file=LocalDlmsProfileStore::fileFor(dir,"11111111-2222-4333-8444-555555555555");
+    auto d=OfflineSpeakerEditor::newStereoFourWay();
+    d.crossoverHz[0]=95.; d.outputs[0].gainDb=-7.5;d.outputs[0].delayMs=1.75;
+    d.outputs[0].peq={{110.,.8,-1.5,true}};
+    d.outputs[0].compressor.enabled=true;d.outputs[0].compressor.settings.thresholdDb=-24.f;
+    d.outputs[1].limiterEnabled=true;d.outputs[1].ceilingDbfs=-9.;
+    d.afsSettings.fixed[3]={1371.3,6.,12.};
+    LocalOutputIntents routes;
+    routes[d.outputs[0].outputId]={LocalOutputIntent::Type::wasapi,"USB Speakers","{fixture-endpoint}","",0,false};
+    routes[d.outputs[1].outputId]={LocalOutputIntent::Type::direct,"Maono","fixture-asio-clsid","Output 4",3,true};
+    auto blank=LocalOutputIntent{};blank.mute=true;routes[d.outputs[2].outputId]=blank;
+    assert(LocalDlmsProfileStore::save(file,d,routes));
+    assert(!LocalDlmsProfileStore::load(LocalDlmsProfileStore::fileFor(dir,"22222222-3333-4444-8555-666666666666")));
+    auto saved=LocalDlmsProfileStore::load(file);
+    assert(saved&&saved->outputs==routes&&saved->design.crossoverHz==d.crossoverHz);
+    assert(saved->design.outputs[0].gainDb==-7.5&&saved->design.outputs[0].delayMs==1.75&&saved->design.outputs[0].peq==d.outputs[0].peq);
+    assert(saved->design.outputs[0].compressor==d.outputs[0].compressor&&saved->design.outputs[1].ceilingDbfs==-9.);
+    assert(saved->design.afsSettings==d.afsSettings);
+    assert(saved->design.outputs[0].portIdentity.empty()&&saved->design.outputs[0].mute);
+    assert(file.replaceWithText(file.loadFileAsString().replace("\"pin\": 0","\"pin\": 12").replace("\"pin\":0","\"pin\":12")));
+    assert(!LocalDlmsProfileStore::load(file));
+    assert(dir.deleteRecursively());
+}
+
 int main(){
+    verifyDlmsLocalProfile();
     verifyOutputOnlyWindowsStartupBinding();
     verifyEditionMissingFluxSession();
     verifyDlmsDetachedRoundtrip();

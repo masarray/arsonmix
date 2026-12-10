@@ -341,3 +341,22 @@ test("DLMS worker owns COM and the real shell timer commits its selected endpoin
  assert.match(ws,/pending\.label\+" \(unavailable\)"/);
  assert.match(ws,/picker\(g,port,label,menuId_==p\.outputId,r!=nullptr&&!opening\)/);
 });
+
+test("DLMS persists the per-session design and output intent without serializing a live route",()=>{
+ const host=read("src/Main.cpp"), engine=read("src/LiveAudioEngine.h");
+ const local=read("src/lms/DlmsLocalProfile.h"), ws=read("src/lms/NativeDlmsWorkspace.h");
+ assert.match(local,/dlms-local-/);
+ assert.match(local,/Codec::decodeDlmsDesign/);
+ assert.match(local,/tmp\.overwriteTargetFileWithTemporary\(\)/);
+ assert.doesNotMatch(local,/setProperty\("(epoch|ordinal|armed|ticket)"/);
+ assert.match(host,/flushDlmsProfile\(\); \/\/ before session and audio-engine teardown/);
+ assert.match(host,/LocalDlmsProfileStore::fileFor\(settingsDirectory\(\),dlmsProfileSession_\)/);
+ assert.match(host,/if\(!operatorOutputMuted_\)engine_\.serviceDlmsLocalRecall\(\)/);
+ const recall=engine.slice(engine.indexOf("void serviceDlmsLocalRecall()"),engine.indexOf("void scanDlmsWasapi()"));
+ assert.match(recall,/!wantsMainContinuation\(\)\|\|isOutputMuted\(\)/);
+ assert.match(recall,/dlmsPlaybackDevice\(\)==intent\.device&&dlmsDirectIdentity\(\)==intent\.identity/);
+ assert.match(recall,/selectDlmsWasapi\(dlmsDesignRevision\(\),ep,id,target,intent\.pin,intent\.mute\)/);
+ assert.doesNotMatch(recall,/armSecondaryOutput|setAudioDeviceSetup|requestMain/);
+ assert.match(engine,/rememberDlmsWasapi\(p\.id,result->device,p\.side,p\.mute\)/);
+ assert.match(ws,/engine_\.dlmsSavedMute\(id\)/);
+});

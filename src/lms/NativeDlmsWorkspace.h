@@ -93,7 +93,6 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     juce::Point<int> pressedAt_{-1,-1},menuHover_{-1,-1};
     R cachedPlot_{};std::vector<double> cachedSplits_;int cachedWays_=0;
     juce::String menuDevice_;
-    std::array<bool,32> offlineMuted_{};
     armix::ui::meter::PortraitLedPainter led_;
     std::array<armix::ui::meter::LaneState,32> lanes_{};
     int rows_=10,mainRows_=10;
@@ -857,14 +856,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(menuExternalAvailable_){engine_.scanDlmsWasapi();loadExternalInventory();}
         repaint();
     }
-    std::optional<std::size_t> outputIndex(const std::string& id)const{
-        if(const auto* d=design())for(std::size_t i=0;i<std::min(d->outputs.size(),offlineMuted_.size());++i)
-            if(d->outputs[i].outputId==id)return i;
-        return {};
-    }
     bool outputMuted(const std::string& id)const{
         if(const auto* r=route(id))return r->mute;
-        const auto i=outputIndex(id);return i&&offlineMuted_[*i];
+        return engine_.dlmsSavedMute(id);
     }
     juce::String outputPortCaption(const std::string& id)const{
         const auto pending=engine_.dlmsWasapiFeedback(id);
@@ -875,6 +869,10 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             label=endpoint.upToFirstOccurrenceOf("|",false,false)+" / "+
                 endpoint.fromFirstOccurrenceOf("|",false,false).upToFirstOccurrenceOf("|",false,false);
         }else if(pending.label.isNotEmpty())label=pending.label+" (unavailable)";
+        else if(const auto& saved=engine_.dlmsLocalIntents();saved.contains(id)){
+            const auto& intent=saved.at(id);
+            if(intent.device.isNotEmpty())label=intent.device+" (not connected)";
+        }
         return label;
     }
     void chooseMenuRow(int i){
@@ -892,8 +890,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
         bool ok=false;
         if(!i){
-            ok=model_.selectPort(menuRev_,menuEpoch_,id,-1,{});
-            if(ok)if(const auto at=outputIndex(id))offlineMuted_[*at]=muted;
+            ok=model_.selectPort(menuRev_,menuEpoch_,id,-1,{},muted);
         }else{
             const auto& p=menuPorts_[static_cast<std::size_t>(i-1)];
             if(owned&&owned->ordinal==p.ordinal&&menuEpoch_==model_.deviceEpoch()){
@@ -1005,9 +1002,9 @@ public:
         if(!save("device-selected",544,652,false,false))return 54;
         view.menuId_.clear();view.menuDevice_.clear();view.menuPorts_.clear();view.menuExternalDevices_.clear();view.notice_.clear();
         view.handlePress(view.muteKey(0).getCentre());
-        if(!view.offlineMuted_[0]||!view.menuId_.empty()||view.route("OUT-1"))return 48;
+        if(!view.engine.dlmsSavedMute("OUT-1")||!view.menuId_.empty()||view.route("OUT-1"))return 48;
         view.handlePress(view.muteKey(0).getCentre());
-        if(view.offlineMuted_[0])return 49;
+        if(view.engine.dlmsSavedMute("OUT-1"))return 49;
         view.handlePress(view.rackRow(0,0).getCentre());
         if(view.dspId_!="OUT-1"||view.module_!=Module::peq)return 9;
         // Exercise ordinary outside click and output selection without a synthetic close.
@@ -1173,7 +1170,7 @@ public:
                 rackItem(g,rackRow(i,2),"DELAY",p.delayMs>0.,editing&&module_==Module::delay);
                 rackItem(g,rackRow(i,3),"LIMITER",p.limiterEnabled,editing&&module_==Module::limiter);
                 paintOutputMeter(g,i,p);
-                hardwareKey(g,muteKey(i),0,r?r->mute:offlineMuted_[static_cast<std::size_t>(i)],true);
+                hardwareKey(g,muteKey(i),0,outputMuted(p.outputId),true);
                 auto port=portKey(i);
                 juce::String status="UNASSIGNED";
                 if(r){status="PENDING";if(r->mute)status="MUTED";else if(read_.failed)status="FAILED";else if(read_.pending||read_.appliedRevision!=read_.revision)status="PENDING";else if(fresh()&&r->ordinal>=0&&r->ordinal<Stage::maxPins){switch(read_.status[static_cast<std::size_t>(r->ordinal)]){case Stage::Status::live:status="LIVE";break;case Stage::Status::occupied:status="PORT IN USE";break;case Stage::Status::missing:status="PORT MISSING";break;default:break;}}else status="NO PCM";}
@@ -1341,8 +1338,8 @@ public:
         for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)if(strip(i).contains(at)){const auto& p=d->outputs[static_cast<std::size_t>(i)];followOutput(p.outputId);repaint();if(rackRow(i,0).contains(at)||rackRow(i,1).contains(at)||rackRow(i,2).contains(at)||rackRow(i,3).contains(at)){
             const auto mode=rackRow(i,0).contains(at)?Module::peq:rackRow(i,1).contains(at)?Module::compressor:rackRow(i,2).contains(at)?Module::delay:Module::limiter;
             openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){const bool muted=!r->mute;
-                if(model_.mute(gestureRev_,p.outputId,muted))offlineMuted_[static_cast<std::size_t>(i)]=muted;
-                else notice_="Route no longer current";refresh();}else {auto& muted=offlineMuted_[static_cast<std::size_t>(i)];muted=!muted;engine_.updateDlmsPendingMute(p.outputId,muted);repaint(muteKey(i));}}else if(faderBay(strip(i)).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
+                if(!model_.mute(gestureRev_,p.outputId,muted))notice_="Route no longer current";
+                refresh();}else {engine_.updateDlmsPendingMute(p.outputId,!outputMuted(p.outputId));repaint(muteKey(i));}}else if(faderBay(strip(i)).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override {
         if(chainKey(2).contains(e.getPosition())&&design()){openAfs(true);return;}
