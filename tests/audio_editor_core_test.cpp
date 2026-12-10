@@ -282,6 +282,27 @@ int main(){
         CHECK(reopened.open(recovery.root()));CHECK(reopened.recoverSealed([]{return false;}));
         CHECK(reopened.project().state().length()==0);
     }
+    {
+        const auto sessionRoot=root/"restart";
+        CHECK(fs::create_directory(sessionRoot));
+        ProjectStore store(48000);CHECK(store.create(sessionRoot/"Session-1"));
+        RecordingFileSink sink;CHECK(sink.begin(store.root()/"takes",1));
+        CaptureIngress<4,4> q;CHECK(q.open(1));float x[4]{.125f,.25f,.5f,.75f};
+        CHECK(q.push(1,1,48000,x,x,4));CHECK(sink.append(*q.front()));q.consume();CHECK(sink.finish());
+        // Simulate process exit after file seal but before manifest admission.
+        RecorderService recorder;PreviewTransport preview;
+        EditorService service(recorder,preview,sessionRoot);
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        bool ready=false;
+        while(std::chrono::steady_clock::now()<deadline){
+            const auto v=service.view();
+            if(v&&v->timeline.length()==4&&!v->dirty){ready=true;break;}
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        CHECK(ready);
+        ProjectStore verify(48000);CHECK(verify.open(store.root()));
+        CHECK(verify.recoverSealed([]{return false;}));CHECK(verify.project().state().length()==4);
+    }
     CHECK(std::filesystem::remove_all(root)>0);
     std::cout<<"Audio Editor timeline PCM, capture prefix, real disk WAV24 record/edit/export, real peaks and workspace geometry PASS\n";
 }

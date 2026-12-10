@@ -215,8 +215,34 @@ private:
         w->revision=s.revision;w->range=c.range;w->columns=c.columns;w->bins=std::move(*peaks);
         wave_=std::move(w);publish(c.id,true,"Ready");
     }
+    // Lazy editor startup (not mixer startup): reopen the most recently
+    // saved automatically created session and reconcile sealed take receipts.
+    // No scan of unrelated user folders, no file work on the GUI thread.
+    void restoreRecent(){
+        std::error_code ec;
+        if(!fs::is_directory(defaultRoot_,ec))return;
+        fs::path newest;fs::file_time_type stamp{};
+        for(fs::directory_iterator it(defaultRoot_,ec),end;!ec&&it!=end;it.increment(ec)){
+            if(quit_.load())return;
+            if(it->is_symlink(ec)||!it->is_directory(ec))continue;
+            if(it->path().filename().string().rfind("Session-",0)!=0)continue;
+            std::error_code entryError;
+            const auto time=fs::last_write_time(it->path()/"project.armix",entryError);
+            if(!entryError&&(newest.empty()||time>stamp)){newest=it->path();stamp=time;}
+        }
+        if(newest.empty()||quit_.load())return;
+        ProjectStore next(store_.project().rate());
+        if(!next.open(newest)){publish(0,false,"Last session retained; open manually");return;}
+        store_=std::move(next);
+        const auto before=store_.project().state().revision;
+        const bool ok=store_.recoverSealed([&]{return quit_.load();});
+        if(before!=store_.project().state().revision){dirty_=true;persist();}
+        publish(0,ok&&!dirty_,!ok||dirty_?"Session restored; some takes retained for recovery":
+            before!=store_.project().state().revision?"Recovered recording":"Last session restored");
+    }
     void run(){
         publish(0,true,"Ready");
+        restoreRecent();
         while(!quit_.load()){
             bool capture=false;std::optional<EditorCommand> cmd,viewport;std::uint64_t ticket=0;
             {
