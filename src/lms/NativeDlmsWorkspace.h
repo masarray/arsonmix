@@ -1116,7 +1116,7 @@ public:
         if(mainPeqKey().contains(at)){openSelectedDsp(Module::inputPeq);return;}
         for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)if(strip(i).contains(at)){const auto& p=d->outputs[static_cast<std::size_t>(i)];followOutput(p.outputId);repaint();if(rackRow(i,0).contains(at)||rackRow(i,1).contains(at)||rackRow(i,2).contains(at)||rackRow(i,3).contains(at)){
             const auto mode=rackRow(i,0).contains(at)?Module::peq:rackRow(i,1).contains(at)?Module::compressor:rackRow(i,2).contains(at)?Module::delay:Module::limiter;
-            openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){if(!model_.mute(gestureRev_,p.outputId,!r->mute))notice_="Route no longer current";refresh();}else openPorts(p.outputId);}else if(fader(i).expanded(8,0).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
+            openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){if(!model_.mute(gestureRev_,p.outputId,!r->mute))notice_="Route no longer current";refresh();}else openPorts(p.outputId);}else if(fader(i).withSizeKeepingCentre(std::max(36,fader(i).getWidth()),fader(i).getHeight()).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override {
         if(chainKey(2).contains(e.getPosition())&&design()){openAfs(true);return;}

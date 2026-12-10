@@ -1090,6 +1090,8 @@ public:
               .withEventListener ("arMixDlmsOpen",[this](juce::var args){
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
                   const bool active=bool(args.getProperty("active",true));
+                  const double nav=double(args.getProperty("navigationBottom",0));
+                  if(nav>=16.&&nav<=72.)dlmsNavigationCss_=nav;
                   setDlmsWorkspace(active);
               })
               .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
@@ -1267,7 +1269,11 @@ public:
             setContentNonOwned(browserHost_.get(),false);
         }else
 #endif
-            setContentNonOwned (&browser_, false);
+        {
+            // Stable Mixer parent: resizing the WebView must not resize the window.
+            mixerShell_.addAndMakeVisible(browser_);
+            setContentNonOwned(&mixerShell_,false);
+        }
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
         const auto& bounds = openedMixerPlacement_;
@@ -1305,7 +1311,7 @@ public:
 private:
     static constexpr int mixerCaptionHeight=31;
     double updateMixerViewportZoom() noexcept {
-        if (const auto* content=getContentComponent(); content && !(dlmsWorkspaceActive_&&content==&browser_))
+        if (const auto* content=getContentComponent())
             mixerZoom_.setViewportHeight(content->getHeight());
         return mixerZoom_.factor();
     }
@@ -1426,7 +1432,6 @@ public:
         if(active&&!dlmsWindow_){
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
-            addChildComponent(*dlmsViewport_);
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
@@ -1440,10 +1445,10 @@ public:
     {
         juce::DocumentWindow::resized();
         if(auto* content=getContentComponent()){
-            const auto area=content->getBounds();
+            const auto area=content->getLocalBounds();
             mixerZoom_.setViewportHeight(area.getHeight());
             const auto zoom=mixerZoom_.factor();
-            const int navigation=juce::jlimit(0,area.getHeight(),juce::roundToInt(dlmsNavigationCss_*zoom));
+            const int navigation=juce::jlimit(0,area.getHeight(),static_cast<int>(std::ceil(dlmsNavigationCss_*zoom)));
             if(dlmsViewport_)dlmsViewport_->setZoom(zoom);
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
             if(browserHost_&&content==browserHost_.get())
@@ -1451,19 +1456,19 @@ public:
             else
 #endif
             {
-                if(content==&browser_)browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(navigation):area);
-                if(dlmsWorkspaceActive_&&dlmsViewport_){
-                    if(dlmsViewport_->getParentComponent()!=this)addChildComponent(*dlmsViewport_);
-                    dlmsViewport_->setBounds(area.withTrimmedTop(navigation));dlmsViewport_->toFront(false);
+                if(content==&mixerShell_){
+                    browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(navigation):area);
+                    if(dlmsWorkspaceActive_&&dlmsViewport_){
+                        if(dlmsViewport_->getParentComponent()!=&mixerShell_)
+                            mixerShell_.addChildComponent(*dlmsViewport_);
+                        dlmsViewport_->setBounds(area.withTrimmedTop(navigation));
+                        dlmsViewport_->toFront(false);
+                    }
                 }
             }
         }
-        if (getContentComponent() == &browser_ && browser_.isShowing())
-            browser_.resized();
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        else if(browserHost_&&getContentComponent()==browserHost_.get()&&browser_.isShowing())
-            browser_.resized(); // also refresh WebView2 bounds on DPI/peer transitions
-#endif
+        if(browser_.isShowing())
+            browser_.resized(); // refresh WebView2 bounds on DPI/peer transitions
     }
 
     // Reversible native F11. Restore the exact pre-entry maximize/normal
@@ -1698,6 +1703,7 @@ public:
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         if(browserHost_){clearContentComponent();browserHost_.reset();}
 #endif
+        if(getContentComponent()==&mixerShell_)clearContentComponent();
         setLookAndFeel (nullptr); // before the owned LookAndFeel is destroyed
     }
 
@@ -1841,6 +1847,7 @@ private:
 #endif
     };
     Browser browser_;
+    juce::Component mixerShell_; // stable fallback shell even without BrowserRuntime
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
     std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;
 #endif

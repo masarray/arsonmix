@@ -450,7 +450,9 @@ function install(){
    active=id;bar.dataset.ribbonTab=id;
    tabs.querySelectorAll('[role=tab]').forEach(t=>{const on=t.dataset.workflow===id;t.setAttribute('aria-selected',String(on));t.tabIndex=on?0:-1;if(on&&focus)t.focus();});
    if(more.open)more.open=false;apply();syncPlayer();
-   if(id==='dlms'||wasDlms)window.__JUCE__?.backend?.emitEvent?.('arMixDlmsOpen',{active:id==='dlms',ribbonBottom:bar.getBoundingClientRect().bottom});
+   // The native child occupies the body; the original navigation stays mounted.
+   header.parentElement.toggleAttribute('data-armix-dlms-active',id==='dlms');
+   if(id==='dlms'||wasDlms)window.__JUCE__?.backend?.emitEvent?.('arMixDlmsOpen',{active:id==='dlms',navigationBottom:header.getBoundingClientRect().bottom,ribbonBottom:bar.getBoundingClientRect().bottom});
  }
  window.__JUCE__?.backend?.addEventListener?.('arMixDlmsClosed',()=>{if(active==='dlms')select('mixer');});
  tabs.addEventListener('click',e=>{const tab=e.target.closest('[role=tab]');if(tab)select(tab.dataset.workflow);});

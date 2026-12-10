@@ -147,6 +147,15 @@ test("DLMS keeps the measured navigation and uses a native logical viewport",()=
  assert.match(app,/dlmsNavigationCss_\*zoom/);
  assert.match(app,/setEmbeddedWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,navigation\)/);
  assert.match(app,/area\.withTrimmedTop\(navigation\)/);
+ assert.match(app,/setContentNonOwned\(&mixerShell_,false\)/);
+ assert.match(app,/mixerShell_\.addAndMakeVisible\(browser_\)/);
+ assert.match(app,/mixerShell_\.addChildComponent\(\*dlmsViewport_\)/);
+ assert.match(app,/content->getLocalBounds\(\)/);
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js"),css=read("scripts/clean_ribbon_v6.css");
+ assert.match(ribbon,/\['mixer','Mixer'\]/);
+ assert.match(ribbon,/navigationBottom:header\.getBoundingClientRect\(\)\.bottom/);
+ assert.match(ribbon,/toggleAttribute\('data-armix-dlms-active',id==='dlms'\)/);
+ assert.match(css,/data-armix-dlms-active\] \.armix-ribbon-tab:first-child\{position:sticky/);
  assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);
  assert.match(dlms,/g\.setOpacity\(1\.f\);[^\n]*\n\s*g\.drawImage\(cap_/);
  assert.match(dlms,/if\(!dspRect\(\)\.contains\(at\)\)return;/);

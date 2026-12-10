@@ -25,12 +25,18 @@ int main(){
             for(int j=i+1;j<10;++j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
     }
     for(int w:{87,112,190})for(int h=70;h<=336;++h){const auto f=ariFaderGeometry(w,h);
-        check(f.width>0&&f.width<=36&&f.height<=77&&std::abs(f.height*36-f.width*77)<=18);
+        check(f.width>0&&f.width<=24&&f.height<=51&&f.height<=h*3/10&&std::abs(f.height*36-f.width*77)<=18);
+        check(f.travel>=h-h*3/10-6);
         check(f.travel>0&&f.top+f.bottom+f.travel==h);
         const int center=w*65/100,left=center-f.width/2,right=left+f.width;
         check(left>=35&&right<=w-12);
     }
-    check(ariFaderGeometry(190,210).width==36&&ariFaderGeometry(190,210).height==77);
+    check(ariFaderGeometry(190,210).width==23&&ariFaderGeometry(190,210).height==49);
+    const auto normal=ariFaderGeometry(190,150);
+    check(normal.width==21&&normal.height==45&&normal.travel==99);
+    for(int h=70;h<=336;++h){const auto f=ariFaderGeometry(87,h);const int det=(f.height*38+38)/77;
+        check(f.top-det==3&&f.top+f.travel-det+f.height==h-3);}
+
     for(int travel=18;travel<=330;++travel){
         check(ariFaderTick(travel,0)&&ariFaderTick(travel,-60));
         int previous=-100;
