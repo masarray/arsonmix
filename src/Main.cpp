@@ -7341,7 +7341,7 @@ private:
 
     struct PendingDeviceApply {
         juce::var args;
-        double queuedAt=0;
+        std::uint64_t queuedAt=0;
         bool localEditorCloseRequested=false;
     };
     std::optional<PendingDeviceApply> pendingDeviceApply_;
@@ -7367,7 +7367,7 @@ private:
 
     void servicePendingDeviceApply() {
         if(!pendingDeviceApply_||sessionLifecycleShuttingDown_)return;
-        if(monotonicMilliseconds()-pendingDeviceApply_->queuedAt>=24000.) {
+        if(monotonicMilliseconds()-pendingDeviceApply_->queuedAt>=24'000) {
             auto request=pendingDeviceApply_->args.getProperty("requestId",{}).toString();
             pendingDeviceApply_.reset();
             sendDeviceApplyStatus(request,"RECOVERY_REQUIRED",
