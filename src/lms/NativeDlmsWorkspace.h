@@ -156,51 +156,67 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         static const auto inter=juce::Typeface::createSystemTypefaceFor(ARMixReverbInter::InterRegular_ttf,static_cast<std::size_t>(ARMixReverbInter::InterRegular_ttfSize));
         g.setColour(c);g.setFont(juce::Font(juce::FontOptions(inter).withHeight(size)));g.drawFittedText(s,r,j,1);
     }
-    static void face(juce::Graphics& g,R r,juce::Colour c=juce::Colour(0xff364149)){
-        g.setGradientFill(juce::ColourGradient(c.brighter(.12f),0.f,float(r.getY()),c.darker(.45f),0.f,float(r.getBottom()),false));
-        g.fillRoundedRectangle(r.toFloat(),3.f);
-        g.setColour(juce::Colour(0xff12191e));g.drawRoundedRectangle(r.toFloat().reduced(.5f),3.f,1.f);
+    // V7.3: planar machined surfaces. Light arrives from upper-left.
+    // Chamfers are filled facets, never stroked outlines or radial glaze.
+    // Geometry is local, bounded and message-thread only; no blur or bitmap allocation.
+    static void chamfer(juce::Graphics& g,juce::Rectangle<float> r,float depth,juce::Colour light,juce::Colour shade){
+        const float x=r.getX(),y=r.getY(),w=r.getRight(),h=r.getBottom();
+        const float b=std::min({depth,r.getWidth()*.075f,r.getHeight()*.075f});
+        if(b<=0.f)return;
+        juce::Path top,bottom;
+        top.startNewSubPath(x,h);top.lineTo(x,y);top.lineTo(w,y);top.lineTo(w-b,y+b);top.lineTo(x+b,y+b);top.lineTo(x+b,h-b);top.closeSubPath();
+        bottom.startNewSubPath(x,h);bottom.lineTo(w,h);bottom.lineTo(w,y);bottom.lineTo(w-b,y+b);bottom.lineTo(w-b,h-b);bottom.lineTo(x+b,h-b);bottom.closeSubPath();
+        g.setColour(light);g.fillPath(top);g.setColour(shade);g.fillPath(bottom);
     }
-    // Native translation of the approved SoundPad .sp-pad/.sp-cap/.sp-face:
-    // stationary dark socket, molded off-white silicone, lit RGB face.
-    // Only bounded gradients and contact shadows; no per-frame blur or allocation.
-    void padFace(juce::Graphics& g,R r,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de)){
+    static void face(juce::Graphics& g,R r,juce::Colour c=juce::Colour(0xff364149)){
+        if(r.isEmpty())return;
+        g.setColour(c);g.fillRect(r);
+        chamfer(g,r.toFloat(),1.f,c.interpolatedWith(juce::Colours::white,.13f),c.interpolatedWith(juce::Colours::black,.36f));
+    }
+    void padFace(juce::Graphics& g,R r,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false){
         if(r.isEmpty())return;
         const auto socket=r.toFloat().reduced(.5f);
         const bool down=enabled&&r.contains(pressedAt_);
-        const float radius=std::min(5.f,float(r.getHeight())*.23f);
-        g.setColour(juce::Colour(0xff121415));g.fillRoundedRectangle(socket,radius);
-        auto cap=socket.reduced(1.5f,1.f).withTrimmedBottom(2.f).translated(0.f,down?1.5f:0.f);
-        const auto base=(on||down)?tint:juce::Colour(0xffbec3c3);
-        const auto colour=enabled?base:juce::Colour(0xff666e70);
-        g.setColour(juce::Colour(0x99000000));g.fillRoundedRectangle(cap.translated(0.f,down?.5f:2.f),radius);
-        g.setGradientFill(juce::ColourGradient(colour.brighter(.06f),0.f,cap.getY(),colour.darker(.38f),0.f,cap.getBottom(),false));g.fillRoundedRectangle(cap,radius);
-        auto face=cap.withTrimmedBottom(2.f);
-        juce::ColourGradient glaze(colour.brighter(down?.015f:.12f),face.getX()+face.getWidth()*.4f,face.getY()+face.getHeight()*.3f,colour.darker(.12f),face.getRight(),face.getBottom(),true);
-        glaze.addColour(.75,colour);g.setGradientFill(glaze);g.fillRoundedRectangle(face,std::max(1.f,radius-1.f));
-        g.setColour(juce::Colour(down?0x18000000:0x55ffffff));g.drawHorizontalLine(juce::roundToInt(face.getY()+1),face.getX()+radius,face.getRight()-radius);
+        g.setColour(juce::Colour(0xff14181b));g.fillRect(socket);
+        const auto cap=socket.reduced(1.f,1.f).withTrimmedBottom(2.f).translated(0.f,down?1.f:0.f);
+        if(cap.isEmpty())return;
+        const auto idle=juce::Colour(dark?0xff343d44:0xffbec3c3);
+        const auto lit=dark?tint.interpolatedWith(juce::Colour(0xff18262d),.66f):tint;
+        const auto colour=!enabled?juce::Colour(0xff424a4e):(on||down)?lit:idle;
+        // Stationary socket; shallow rectangular contact shadow, only the face travels.
+        g.setColour(juce::Colour(0x88000000));g.fillRect(cap.translated(0.f,down?.5f:1.5f));
+        g.setColour(colour);g.fillRect(cap);
+        chamfer(g,cap,1.25f,colour.interpolatedWith(juce::Colours::white,!enabled?.12f:down?.18f:.40f),colour.interpolatedWith(juce::Colours::black,down?.35f:.46f));
     }
-    void key(juce::Graphics& g,R r,const juce::String& label,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de)){
-        padFace(g,r,on,enabled,tint);
+    void key(juce::Graphics& g,R r,const juce::String& label,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false){
+        padFace(g,r,on,enabled,tint,dark);
         const bool down=enabled&&r.contains(pressedAt_);
-        text(g,label,r.reduced(3,0).translated(0,down?1:-1),11.5f,juce::Colour(enabled?0xff253033:0xffb5bdbd),juce::Justification::centred);
+        const auto ink=juce::Colour(!enabled?0xffc4cccd:dark?0xffe1edf0:0xff253033);
+        text(g,label,r.reduced(3,0).translated(0,down?1:-1),11.5f,ink,juce::Justification::centred);
     }
-    void editorKey(juce::Graphics& g,R r,const juce::String& label,bool active=false){key(g,r,label,active);}
+    void editorKey(juce::Graphics& g,R r,const juce::String& label,bool active=false){
+        // Toolbar retains the original light silicone colour; contextual controls
+        // use dark machined caps with luminous readable captions.
+        key(g,r,label,active,true,juce::Colour(0xff65c8de),!dspId_.empty()&&dspRect().contains(r));
+    }
     void metal(juce::Graphics& g,R r){
         if(r.isEmpty())return;
         const auto body=r.toFloat().reduced(.5f);
-        g.setColour(juce::Colour(0x99000000));g.fillRoundedRectangle(body.translated(0,2),3.f);
-        g.setColour(juce::Colour(0xff303336));g.fillRoundedRectangle(body,3.f);
-        if(brushed_.isValid()){juce::Graphics::ScopedSaveState clip(g);juce::Path p;p.addRoundedRectangle(body,3.f);g.reduceClipRegion(p);g.setTiledImageFill(brushed_,0,0,.24f);g.fillRect(r);}
-        juce::ColourGradient shade(juce::Colour(0x993c4043),0,float(r.getY()),juce::Colour(0x99212528),0,float(r.getBottom()),false);
-        g.setGradientFill(shade);g.fillRoundedRectangle(body,3.f);
+        g.setColour(juce::Colour(0x66000000));g.fillRect(body.translated(0.f,2.f));
+        g.setColour(juce::Colour(0xff303336));g.fillRect(body);
+        if(brushed_.isValid()){juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(r);g.setTiledImageFill(brushed_,0,0,.24f);g.fillRect(r);}
+        g.setColour(juce::Colour(0x40212528));g.fillRect(body);
     }
     static void recess(juce::Graphics& g,R r){
         if(r.isEmpty())return;
-        auto rr=r.toFloat();
-        g.setColour(juce::Colour(0xff0a0d0e));g.fillRoundedRectangle(rr,3.f);
-        rr=rr.reduced(1.f);g.setGradientFill(juce::ColourGradient(juce::Colour(0xff111619),0.f,rr.getY(),juce::Colour(0xff20282b),0.f,rr.getBottom(),false));g.fillRoundedRectangle(rr,2.f);
-        g.setColour(juce::Colour(0x66000000));g.fillRoundedRectangle(rr.withHeight(std::min(3.f,rr.getHeight())),1.f);
+        const auto rr=r.toFloat();
+        g.setColour(juce::Colour(0xff152128));g.fillRect(rr);
+        // Inverted facets and a shallow interior occlusion band indicate a milled well.
+        chamfer(g,rr,1.25f,juce::Colour(0xff0a1014),juce::Colour(0xff334047));
+        const auto inside=rr.reduced(1.f);
+        if(!inside.isEmpty()){
+            g.setColour(juce::Colour(0x66000000));g.fillRect(inside.withHeight(std::min(2.f,inside.getHeight())));
+        }
     }
     static void tile(juce::Graphics& g,R r,const juce::String& label,const juce::String& value,juce::Colour c){
         recess(g,r);text(g,label,r.reduced(4,0),10.f,c);text(g,value,r.reduced(4,0),11.f,juce::Colour(0xffdeeaf0),juce::Justification::centredRight);
@@ -225,15 +241,17 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R inspectorRect()const{return geo_.inspectorOverlay?R(std::max(8,getWidth()-365),geo_.graph.y,std::min(347,getWidth()-16),std::min(getHeight()-geo_.graph.y-footer,std::max(260,geo_.graph.h))):rect(geo_.inspector);}
     R fader(int i)const {const auto b=meterBox(strip(i));const int width=std::max(18,ariFaderGeometry(b.getWidth(),b.getHeight()).width);return {b.getX()+b.getWidth()*65/100-width/2,b.getY(),width,b.getHeight()};}
     static void identity(juce::Graphics& g,R r,juce::Colour c,juce::Colour bottom){
-        g.setGradientFill(juce::ColourGradient(c,0.f,float(r.getY()),bottom,0.f,float(r.getBottom()),false));
-        g.fillRoundedRectangle(r.toFloat(),2.f);
-        g.setColour(c.brighter(.22f).withAlpha(.65f));g.fillRect(r.getX()+1,r.getY(),std::max(0,r.getWidth()-2),1);
+        if(r.isEmpty())return;
+        const auto planar=c.interpolatedWith(bottom,.32f);
+        g.setColour(planar);g.fillRect(r);
+        chamfer(g,r.toFloat(),1.f,planar.interpolatedWith(juce::Colours::white,.23f),bottom);
     }
     static void pocket(juce::Graphics& g,R r){
-        juce::ColourGradient p(juce::Colour(0xff232629),float(r.getX()),0.f,juce::Colour(0xff202326),float(r.getRight()),0.f,false);
-        p.addColour(.34,juce::Colour(0xff303336));p.addColour(.78,juce::Colour(0xff292c2f));
-        g.setGradientFill(p);g.fillRoundedRectangle(r.toFloat(),2.f);
-        g.setColour(juce::Colour(0x6a000000));g.fillRoundedRectangle(r.toFloat().withWidth(3.f),1.f);
+        if(r.isEmpty())return;
+        g.setColour(juce::Colour(0xff24292d));g.fillRect(r);
+        chamfer(g,r.toFloat(),1.25f,juce::Colour(0xff101416),juce::Colour(0xff3c4347));
+        const auto inside=r.toFloat().reduced(1.f);
+        if(!inside.isEmpty()){g.setColour(juce::Colour(0x55000000));g.fillRect(inside.withWidth(std::min(2.f,inside.getWidth())));}
     }
     AriFaderGeometry capGeometry(int i)const {return ariFaderGeometry(meterBox(strip(i)).getWidth(),fader(i).getHeight());}
     int gainTravel(int i)const{return capGeometry(i).travel;}
@@ -246,8 +264,8 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     void peakLamp(juce::Graphics& g,R r,const armix::ui::meter::LaneState& state){
         const bool on=state.peakDb>=0.f;
-        g.setColour(juce::Colour(on?0xffa83325:0xff281a1a));g.fillRoundedRectangle(r.toFloat(),2.f);
-        g.setColour(juce::Colour(on?0xffef8970:0xff66332f));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2.f,.8f);
+        g.setColour(juce::Colour(on?0xffa83325:0xff281a1a));g.fillRect(r);
+        chamfer(g,r.toFloat(),.8f,juce::Colour(on?0xffef8970:0xff301b18),juce::Colour(0xff120d0d));
         text(g,"PK",r,9.f,juce::Colour(on?0xffffe0d2:0xffa76b60),juce::Justification::centred);
     }
     void paintOutputMeter(juce::Graphics& g,int i,const OutputPatch& p){
@@ -633,7 +651,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             drawLimiterHistory(g);metal(g,controls());const auto c=ceilingCell();text(g,"CEILING",c.withHeight(16),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);editorKnob(g,ceilingKnobRect(),float((p.ceilingDbfs+60.)/60.),juce::Colour(0xffe3ba78));recess(g,ceilingValue());text(g,juce::String(p.ceilingDbfs,1)+" dBFS",ceilingValue(),11.f,juce::Colour(0xffd5edf2),juce::Justification::centred);editorKey(g,limitToggle(),p.limiterEnabled?"LIMITER ON":"LIMITER OFF",p.limiterEnabled);text(g,"SAMPLE-PEAK LIMIT",controls().withTrimmedTop(169).withHeight(23),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);text(g,"Not driver protection",controls().withTrimmedTop(193).withHeight(22),10.f,juce::Colour(0xffdfba78),juce::Justification::centred);
         }else if(const auto* d=design()){
             auto b=editorBody();recess(g,b);text(g,"OUTPUT / SOURCE",b.withHeight(23).reduced(4,0),10.f);text(g,"PHYSICAL OUTPUT",mapPort(0).translated(0,-25),10.f);text(g,"STATE",b.withHeight(23).withTrimmedLeft(b.getWidth()*80/100),10.f);
-            for(int n=0;n<mapRows()&&mapFirst_+n<int(d->outputs.size());++n){const auto& out=d->outputs[static_cast<std::size_t>(mapFirst_+n)];auto row=mapRow(n);const auto* r=route(out.outputId);recess(g,row);text(g,band(out.section,d->ways)+(out.sourceSide?" R":" L"),row.withWidth(row.getWidth()*23/100).reduced(3,0),11.f,colour(out.section));text(g,out.sourceSide?"MAIN R":"MAIN L",row.withTrimmedLeft(row.getWidth()*23/100).withWidth(row.getWidth()*20/100),10.f);key(g,mapPort(n),r?juce::String(r->identity):"Select output");text(g,r?(r->mute?"MUTED":"ASSIGNED"):"UNASSIGNED",row.withTrimmedLeft(row.getWidth()*80/100).reduced(2,0),10.f,juce::Colour(0xffdfba78));}
+            for(int n=0;n<mapRows()&&mapFirst_+n<int(d->outputs.size());++n){const auto& out=d->outputs[static_cast<std::size_t>(mapFirst_+n)];auto row=mapRow(n);const auto* r=route(out.outputId);recess(g,row);text(g,band(out.section,d->ways)+(out.sourceSide?" R":" L"),row.withWidth(row.getWidth()*23/100).reduced(3,0),11.f,colour(out.section));text(g,out.sourceSide?"MAIN R":"MAIN L",row.withTrimmedLeft(row.getWidth()*23/100).withWidth(row.getWidth()*20/100),10.f);key(g,mapPort(n),r?juce::String(r->identity):"Select output",false,true,juce::Colour(0xff65c8de),true);text(g,r?(r->mute?"MUTED":"ASSIGNED"):"UNASSIGNED",row.withTrimmedLeft(row.getWidth()*80/100).reduced(2,0),10.f,juce::Colour(0xffdfba78));}
         }
         const auto status=notice_.isNotEmpty()?notice_:map?juce::String("Scroll output list / select physical port"):read_.failed?juce::String("Preparation failed"):read_.pending?juce::String("Preparing / awaiting native ACK"):(module_==Module::delay?juce::String("Equivalent path at 343 m/s / drag cabinet / Shift fine"):juce::String("Accepted design / click value to edit"));
         text(g,status,m.withTrimmedTop(m.getHeight()-24).reduced(10,0),10.f);
@@ -994,7 +1012,7 @@ public:
                 hardwareKey(g,muteKey(i),0,r&&r->mute,true);hardwareKey(g,keyRow(s,1),1,false,false);hardwareKey(g,keyRow(s,2),2,false,false);
                 paintOutputMeter(g,i,p);
                 auto panel=portPanel(i);
-                g.setGradientFill(juce::ColourGradient(juce::Colour(0xff293a41),0.f,float(panel.getY()),juce::Colour(0xff101a1f),0.f,float(panel.getBottom()),false));g.fillRoundedRectangle(panel.toFloat(),2.f);
+                recess(g,panel);
                 auto port=portKey(i);padFace(g,port);text(g,r?juce::String(r->identity):"Select output",port.withTrimmedRight(12).reduced(5,0),11.f,juce::Colour(0xff253033));
                 juce::Path drop;const float px=float(port.getRight()-7),py=float(port.getCentreY());drop.addTriangle(px-3.f,py-2.f,px+3.f,py-2.f,px,py+2.f);g.setColour(juce::Colour(0xff253033));g.fillPath(drop);
                 juce::String status="UNASSIGNED";
