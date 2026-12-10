@@ -8,6 +8,18 @@
 using namespace armix::lms::ui;
 void check(bool ok){if(!ok){std::cerr<<"DLMS assertion failed\n";std::abort();}}
 int main(){
+    check(delayDisplayRange(0.)==5.&&delayDisplayRange(2.5)==5.&&delayDisplayRange(4.01)==10.&&delayDisplayRange(500.)==500.);
+    check(std::abs(2.5*speedOfSoundMetresPerMs-.8575)<1.e-8);
+    check(delayDragValue(2.5,40,200,5.)==3.5&&delayDragValue(2.5,40,200,5.,true)==2.6);
+    check(delayDragValue(0.,-900,200,5.)==0.&&delayDragValue(490.,900,200,500.)==500.);
+    for(int w:{252,300,508,680,988})for(int h:{124,143,167,179})for(double ms:{0.,.01,2.5,5.,20.,100.,500.}){
+        const Rect panel{10,20,w,h};const auto a=delayAlignment(panel,ms,delayDisplayRange(ms));
+        check(a.fits&&a.travel>0&&a.current>=a.start&&a.current<=a.end);
+        check(a.reference.x>=panel.x&&a.reference.x+a.reference.w<=a.delayed.x);
+        check(a.delayed.x+a.delayed.w<=panel.x+panel.w);
+        check(a.reference.y+a.reference.h<=a.dimensionY&&a.rulerY<panel.y+panel.h);
+        if(ms==0.)check(a.current==a.start);
+    }
     for(int w:{288,320,544,599,600,716,1024,1920}){
         for(int i=0;i<10;++i){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==26);
             for(int j=i+1;j<10;++j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}

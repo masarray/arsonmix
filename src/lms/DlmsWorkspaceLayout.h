@@ -148,6 +148,40 @@ constexpr Geometry reserveContextualBank(Geometry g,int editorBottom,int minimum
 constexpr int pageBank(const Geometry& g,int direction) noexcept {
     return g.firstOutput+(direction<0?-g.visibleOutputs:g.visibleOutputs);
 }
+// Delay presentation: an acoustic path difference, not measured cabinet spacing.
+inline constexpr double speedOfSoundMetresPerMs=.343;
+inline double delayDisplayRange(double delayMs) noexcept {
+    if(!std::isfinite(delayMs))return 5.;
+    for(double range:{5.,10.,20.,50.,100.,200.,500.})
+        if(delayMs<=range*.8||range==500.)return range;
+    return 500.;
+}
+inline double delayDragValue(double base,int delta,int travel,double range,bool fine=false) noexcept {
+    if(!std::isfinite(base)||!std::isfinite(range)||range<=0.)return 0.;
+    range=std::min(500.,range);
+    const double requested=base+double(delta)*range/(std::max(1,travel)*(fine?10.:1.));
+    return std::clamp(std::round(std::clamp(requested,0.,range)*100.)/100.,0.,range);
+}
+struct DelayAlignmentGeometry {
+    Rect reference{},delayed{};
+    int start{},end{},current{},travel{},dimensionY{},rulerY{};
+    double range{};
+    bool fits{};
+};
+inline DelayAlignmentGeometry delayAlignment(Rect panel,double ms,double range) noexcept {
+    DelayAlignmentGeometry g;
+    if(panel.w<200||panel.h<124||!std::isfinite(ms)||!std::isfinite(range)||range<=0.)return g;
+    g.range=std::min(500.,range);
+    const int height=std::clamp(panel.h-83,40,83),width=(height*3+2)/4;
+    g.start=panel.x+12+width;g.end=panel.x+panel.w-12-width;
+    g.travel=g.end-g.start;if(g.travel<=0)return g;
+    g.current=g.start+int(std::round(std::clamp(ms/g.range,0.,1.)*g.travel));
+    const int speakerY=panel.y+34;
+    g.reference={g.start-width,speakerY,width,height};
+    g.delayed={g.current,speakerY,width,height};
+    g.dimensionY=panel.y+panel.h-29;g.rulerY=panel.y+panel.h-16;
+    g.fits=true;return g;
+}
 // Generic editable stereo 4-way seed; never selects or arms physical pins.
 inline constexpr std::array<double,3> defaultSplits{80.,250.,2400.};
 inline constexpr double minimumHz=20., spacing=1.01;
