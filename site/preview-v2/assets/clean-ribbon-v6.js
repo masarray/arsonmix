@@ -467,7 +467,9 @@ function install(){
    active=id;bar.dataset.ribbonTab=id;
    tabs.querySelectorAll('[role=tab]').forEach(t=>{const on=t.dataset.workflow===id;t.setAttribute('aria-selected',String(on));t.tabIndex=on?0:-1;if(on&&focus)t.focus();});
    if(more.open)more.open=false;apply();syncPlayer();
-   if(notify&&(id==='dlms'||wasDlms))window.__JUCE__?.backend?.emitEvent?.('arMixDlmsOpen',{active:id==='dlms',ribbonBottom:bar.getBoundingClientRect().bottom});
+   // DLMS replaces only the body, not the native Mixer navigation.
+   header.parentElement.toggleAttribute('data-armix-dlms-active',id==='dlms');
+   if(notify&&(id==='dlms'||wasDlms))window.__JUCE__?.backend?.emitEvent?.('arMixDlmsOpen',{active:id==='dlms',navigationBottom:header.getBoundingClientRect().bottom,ribbonBottom:bar.getBoundingClientRect().bottom});
    if(notify&&(id==='audioeditor'||wasEditor))window.__JUCE__?.backend?.emitEvent?.('arMixAudioEditorPlacement',{operation:id==='audioeditor'?'OPEN':'HIDE'});
  }
  window.__JUCE__?.backend?.addEventListener?.('arMixDlmsClosed',()=>{if(active==='dlms')select('mixer');});

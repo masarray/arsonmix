@@ -1267,7 +1267,7 @@ test('stalled driver readback never calls vendor telemetry and cached identity c
 
 
 test('driver stall fences inventory and diagnostic report while retaining host health evidence',()=>{
- const inventory=main.split('void emitDeviceInventory(bool')[1].split('bool firstRunInventoryInspected_')[0];
+ const inventory=main.split('juce::var collectDeviceInventory(bool')[1].split('void emitDeviceInventory(bool')[0];
  assert.ok(inventory.indexOf('if(!readbackBlocked)')<inventory.indexOf('manager.getAvailableDeviceTypes()'));
  assert.match(inventory,/scanState="BLOCKED_DRIVER_STALL"/);
  assert.match(inventory,/inventory->setProperty\("driverReadbackStale",readbackBlocked\)/);

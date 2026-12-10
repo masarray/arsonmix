@@ -147,20 +147,38 @@ test("DLMS keeps the measured navigation and uses a native logical viewport",()=
  assert.match(app,/dlmsNavigationCss_\*zoom/);
  assert.match(app,/setEmbeddedWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,navigation\)/);
  assert.match(app,/area\.withTrimmedTop\(navigation\)/);
+ assert.match(app,/setContentNonOwned\(&mixerShell_,false\)/);
+ assert.match(app,/mixerShell_\.addAndMakeVisible\(browser_\)/);
+ assert.match(app,/mixerShell_\.addChildComponent\(\*dlmsViewport_\)/);
+ assert.match(app,/content->getLocalBounds\(\)/);
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js"),css=read("scripts/clean_ribbon_v6.css");
+ assert.match(ribbon,/\['mixer','Mixer'\]/);
+ assert.match(ribbon,/navigationBottom:header\.getBoundingClientRect\(\)\.bottom/);
+ assert.match(ribbon,/toggleAttribute\('data-armix-dlms-active',id==='dlms'\)/);
+ assert.match(css,/data-armix-dlms-active\] \.armix-ribbon-tab:first-child\{position:sticky/);
  assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);
  assert.match(dlms,/g\.setOpacity\(1\.f\);[^\n]*\n\s*g\.drawImage\(cap_/);
  assert.match(dlms,/if\(!dspRect\(\)\.contains\(at\)\)return;/);
  assert.match(dlms,/followOutput\(p\.outputId\)/);
 });
 
-// V7.3 presentation-only: filled chamfers and planar surfaces, not convex glaze.
-test("DLMS uses filled planar facets and preserves hardware asset ownership",()=>{
- const dlms=read("src/lms/NativeDlmsWorkspace.h");
+// V7.5: brushed planar steel, not convex radial glaze or white silicone.
+test("DLMS brushed steel and real device-first controls preserve hardware assets",()=>{
+ const dlms=read("src/lms/NativeDlmsWorkspace.h"),app=read("src/Main.cpp");
  const surface=dlms.slice(dlms.indexOf("static void chamfer("),dlms.indexOf("static void tile("));
  assert.match(surface,/g\.fillPath\(top\);g\.setColour\(shade\);g\.fillPath\(bottom\)/);
- assert.match(surface,/g\.fillRect\(cap\)/);
- assert.match(surface,/chamfer\(g,cap,1\.25f/);
- assert.doesNotMatch(surface,/ColourGradient|drawRoundedRectangle|drawHorizontalLine|DropShadow/);
+ assert.match(surface,/fillRoundedRectangle\(cap,2\.5f\)/);
+ assert.match(surface,/ColourGradient steel/);
+ assert.match(surface,/setTiledImageFill\(brushed_,0,0,\.11f\)/);
+ assert.doesNotMatch(surface,/0xffbec3c3|DropShadow/);
  assert.match(dlms,/FADER-ARI-SILVER\.png/);
  assert.match(dlms,/dlms-v72-speaker-skeleton\.png/);
+ assert.match(dlms,/picker\(g,deviceKey\(\)/);
+ assert.match(dlms,/picker\(g,port,r\?/);
+ assert.doesNotMatch(dlms,/hardwareKey\(g,keyRow\(s,[12]\)/);
+ assert.match(dlms,/expectedDeviceGeneration/);
+ assert.match(dlms,/deviceApplyAck\(const juce::var& ack\)/);
+ assert.match(app,/onDeviceInventory=\[this\]\{return collectDeviceInventory\(false\);\}/);
+ assert.match(app,/onDeviceApply=\[this\]\(juce::var args\)\{applyCustomAudioDevice\(args\);\}/);
+ assert.match(app,/dlmsWindow_->deviceApplyAck\(result\)/);
 });

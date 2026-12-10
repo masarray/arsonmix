@@ -1109,6 +1109,8 @@ public:
               .withEventListener ("arMixDlmsOpen",[this](juce::var args){
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
                   const bool active=bool(args.getProperty("active",true));
+                  const double nav=double(args.getProperty("navigationBottom",0));
+                  if(nav>=16.&&nav<=72.)dlmsNavigationCss_=nav;
                   setDlmsWorkspace(active);
               })
               .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
@@ -1295,7 +1297,11 @@ public:
             setContentNonOwned(browserHost_.get(),false);
         }else
 #endif
-            setContentNonOwned (&browser_, false);
+        {
+            // Stable Mixer parent: resizing the WebView must not resize the window.
+            mixerShell_.addAndMakeVisible(browser_);
+            setContentNonOwned(&mixerShell_,false);
+        }
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
         const auto& bounds = openedMixerPlacement_;
@@ -1333,7 +1339,7 @@ public:
 private:
     static constexpr int mixerCaptionHeight=31;
     double updateMixerViewportZoom() noexcept {
-        if (const auto* content=getContentComponent(); content && !(dlmsWorkspaceActive_&&content==&browser_))
+        if (const auto* content=getContentComponent())
             mixerZoom_.setViewportHeight(content->getHeight());
         return mixerZoom_.factor();
     }
@@ -1515,9 +1521,10 @@ public:
         if(active&&!dlmsWindow_){
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
-            addChildComponent(*dlmsViewport_);
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
+            dlmsWindow_->onDeviceInventory=[this]{return collectDeviceInventory(false);};
+            dlmsWindow_->onDeviceApply=[this](juce::var args){applyCustomAudioDevice(args);};
         }
         dlmsWorkspaceActive_=active;
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
@@ -1529,10 +1536,10 @@ public:
     {
         juce::DocumentWindow::resized();
         if(auto* content=getContentComponent()){
-            const auto area=content->getBounds();
+            const auto area=content->getLocalBounds();
             mixerZoom_.setViewportHeight(area.getHeight());
             const auto zoom=mixerZoom_.factor();
-            const int navigation=juce::jlimit(0,area.getHeight(),juce::roundToInt(dlmsNavigationCss_*zoom));
+            const int navigation=juce::jlimit(0,area.getHeight(),static_cast<int>(std::ceil(dlmsNavigationCss_*zoom)));
             if(dlmsViewport_)dlmsViewport_->setZoom(zoom);
             using P=armix::editor::Placement;
             const int editorRibbon=juce::jlimit(navigation,area.getHeight(),juce::roundToInt(editorRibbonCss_*zoom));
@@ -1551,27 +1558,25 @@ public:
             }else
 #endif
             {
-                if(embedded){
-                    editorEffective_=P::full;
-                    if(content==&browser_)browser_.setBounds(area.withHeight(navigation));
-                    if(audioEditorView_->getParentComponent()!=this)addChildComponent(*audioEditorView_);
-                    audioEditorView_->setBounds(area.withTrimmedTop(navigation));audioEditorView_->toFront(false);
-                }else{
-                    if(audioEditorView_&&audioEditorView_->getParentComponent()==this)removeChildComponent(audioEditorView_.get());
-                    if(content==&browser_)browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(navigation):area);
-                    if(dlmsWorkspaceActive_&&dlmsViewport_){
-                        if(dlmsViewport_->getParentComponent()!=this)addChildComponent(*dlmsViewport_);
-                        dlmsViewport_->setBounds(area.withTrimmedTop(navigation));dlmsViewport_->toFront(false);
+                if(content==&mixerShell_){
+                    browser_.setBounds((embedded||dlmsWorkspaceActive_)?area.withHeight(navigation):area);
+                    if(embedded){
+                        editorEffective_=P::full;
+                        if(audioEditorView_->getParentComponent()!=&mixerShell_)mixerShell_.addChildComponent(*audioEditorView_);
+                        audioEditorView_->setBounds(area.withTrimmedTop(navigation));audioEditorView_->toFront(false);
+                    }else{
+                        if(audioEditorView_&&audioEditorView_->getParentComponent()==&mixerShell_)
+                            mixerShell_.removeChildComponent(audioEditorView_.get());
+                        if(dlmsWorkspaceActive_&&dlmsViewport_){
+                            if(dlmsViewport_->getParentComponent()!=&mixerShell_)
+                                mixerShell_.addChildComponent(*dlmsViewport_);
+                            dlmsViewport_->setBounds(area.withTrimmedTop(navigation));dlmsViewport_->toFront(false);
+                        }
                     }
                 }
             }
         }
-        if (getContentComponent() == &browser_ && browser_.isShowing())
-            browser_.resized();
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        else if(browserHost_&&getContentComponent()==browserHost_.get()&&browser_.isShowing())
-            browser_.resized(); // also refresh WebView2 bounds on DPI/peer transitions
-#endif
+        if(browser_.isShowing())browser_.resized(); // refresh WebView2 on DPI/peer transitions
     }
 
     // Reversible native F11. Restore the exact pre-entry maximize/normal
@@ -1811,6 +1816,7 @@ public:
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         if(browserHost_){clearContentComponent();browserHost_.reset();}
 #endif
+        if(getContentComponent()==&mixerShell_)clearContentComponent();
         setLookAndFeel (nullptr); // before the owned LookAndFeel is destroyed
     }
 
@@ -1961,6 +1967,7 @@ private:
 #endif
     };
     Browser browser_;
+    juce::Component mixerShell_; // stable fallback shell even without BrowserRuntime
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
     std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;
 #endif
@@ -6206,7 +6213,7 @@ private:
             (engine_.hasPristineStartupMixer()||
              (!engine_.hasBoundMixerRoute()&&!logicalMixer_.loaded()));
     }
-    void emitDeviceInventory(bool explicitRescan)
+    juce::var collectDeviceInventory(bool explicitRescan)
     {
         const bool readbackBlocked=automaticDriverLifecycleBlocked();
         const bool scanSafe=engine_.allOutputsDisarmed()
@@ -6266,9 +6273,11 @@ private:
         if(explicitRescan)
             diagnostics_.record("DEVICE_REFRESH",
                 scanState+" | "+juce::String(static_cast<juce::int64>(elapsed))+" ms");
-        if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",
-                juce::var(inventory.release()));
+        return juce::var(inventory.release());
+    }
+    void emitDeviceInventory(bool explicitRescan){
+        auto inventory=collectDeviceInventory(explicitRescan);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",inventory);
     }
 
 
@@ -7243,7 +7252,9 @@ private:
                                  "driverOutputLatencyFrames","hostFxLatencyFrames",
                                  "hostFxLatestLatencyFrames","backendXrunCount"})
                 snapshot->removeProperty(key);
-            return juce::var(snapshot.release());
+            const juce::var stale(snapshot.release());
+            if(dlmsWindow_&&dlmsWindow_->isVisible())dlmsWindow_->updateDeviceReadback(stale);
+            return stale;
         }
         // This readback is used for UI and ACK, never to claim that a staged
         // select value is already open/playing on hardware.
@@ -7336,6 +7347,7 @@ private:
         o->setProperty("readbackRouteEpoch",live.getProperty("dryRoutingLab",{}).getProperty("epoch",{}));
         o->setProperty("readbackStopCount",live.getProperty("deviceStopCount",{}));
         lastDeviceSnapshot_=juce::var(o.release());
+        if(dlmsWindow_&&dlmsWindow_->isVisible())dlmsWindow_->updateDeviceReadback(lastDeviceSnapshot_);
         return lastDeviceSnapshot_.clone();
     }
 
@@ -7493,13 +7505,15 @@ private:
 
     void sendDeviceApplyStatus(const juce::String& request,const juce::String& state,
                                const juce::String& error) {
-        if(!browser_.loaded || request.isEmpty())return;
+        if(request.isEmpty())return;
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("requestId",request);
         ack->setProperty("ok",false);
         ack->setProperty("state",state);
         ack->setProperty("error",error);
-        browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+        const juce::var result(ack.release());
+        if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
     }
 
     bool explicitApplyTransitionPending() {
@@ -7583,13 +7597,14 @@ private:
             ack->setProperty("ok",false);
             ack->setProperty("state","RECOVERY_REQUIRED");
             ack->setProperty("error","Audio callback has not returned. Mixer retained; retry after it recovers or restart the application.");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            const juce::var result(ack.release());
+            if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
             return;
         }
         auto applying=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
-        if(!applying)return;
+        if(!applying){sendDeviceApplyStatus(id,"REJECTED","Audio device transaction unavailable");return;}
         const auto oldGeneration=engine_.status().getProperty("deviceGeneration",0);
         const auto config=args.getProperty("config",{});
         auto send=[this,id,config](bool ok,const juce::String& state,const juce::String& error,
@@ -7615,8 +7630,9 @@ private:
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            const juce::var result(ack.release());
+            if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
         };
         const auto generation=args.getProperty("expectedDeviceGeneration",{});
         const auto hasPins=[&](const char* name) {
