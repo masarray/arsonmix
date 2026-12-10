@@ -15,5 +15,11 @@ int main(){
     a.reset(48000.);l.fill(0);r.fill(0);for(int i=0;i<24;++i){result=a.push(l,r,true);if(result.candidate)return 3;}
     if(*std::max_element(result.spectrum.begin(),result.spectrum.end())!= -90.f)return 4;
     const auto quiet=a.programSpectrum();if(*std::max_element(quiet.begin(),quiet.end())!= -90.f)return 6;
+    // Broadband program must carry the energy of multiple FFT bins instead of
+    // the single largest bin. Compare the same PCM and untouched peak estimator.
+    a.reset(48000.);t=0;std::uint32_t noise=42;
+    for(int b=0;b<20;++b){for(std::size_t i=0;i<l.size();++i){noise=1664525u*noise+1013904223u;l[i]=.2f*(float(noise>>8)/8388608.f-1.f);r[i]=-l[i];}result=a.push(l,r,false,true);}
+    const auto broadband=a.programSpectrum();double delta=0.;for(std::size_t i=100;i<120;++i)delta+=broadband[i]-result.spectrum[i];
+    if(!result.ready||delta/20.<3.)return 7;
     std::cout<<"PASS synthetic sustained anti-phase tone, rising tone at "<<freq<<" Hz, silence; no acoustic qualification\n";
 }

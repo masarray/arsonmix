@@ -56,6 +56,8 @@ private:
     Layout geo_{};
     SpectrumPresentation spectrum_;
     juce::Image metal_,cap_,close_,background_;
+    float backgroundScale_=0.f;
+    float rasterScale()const noexcept{return std::clamp(juce::Component::getApproximateScaleFactorForComponent(this),1.f,2.f);}
     std::array<std::array<KeySkin,2>,4> keys_{};
     juce::Path response_;
     std::array<juce::Point<float>,24> markers_{};
@@ -161,7 +163,7 @@ private:
     }
     void rebuildBackground(){
         background_={};if(!geo_.fits||getWidth()<=0||getHeight()<=0)return;
-        const float scale=std::clamp(juce::Component::getApproximateScaleFactorForComponent(this),1.f,2.f);
+        const float scale=rasterScale();backgroundScale_=scale;
         background_=juce::Image(juce::Image::ARGB,int(std::ceil(getWidth()*scale)),int(std::ceil(getHeight()*scale)),true);
         juce::Graphics g(background_);g.addTransform(juce::AffineTransform::scale(scale));metal(g,getLocalBounds().toFloat());g.setColour(color(0x66747c));g.drawRect(getLocalBounds().toFloat());
         auto t=rect(geo_.title);juce::ColourGradient rail(color(0x53646e),0,t.getY(),color(0x19282f),0,t.getBottom(),false);rail.addColour(.08,color(0x394b54));g.setGradientFill(rail);g.fillRoundedRectangle(t,2);g.setColour(color(0x687e89));g.drawRoundedRectangle(t.reduced(.5f),2,1);
@@ -240,11 +242,21 @@ public:
         rebuildRows();if(rate)rebuildBackground();if(curve)rebuildResponse();syncTimer();repaint();
     }
     bool setSpectrum(const SpectrumPresentation::Frame& f){return spectrum_.accept(f);}
+#if defined(ARMIX_DLMS_FIELD_SMOKE)
+    // Actual native renderer fixture; only compiled in FIELD smoke builds.
+    bool seedMeasuredSpectrumForSmoke(const SpectrumPresentation::Values& values){
+        const auto t=now();if(!setSpectrum({values,state_.source,state_.scopeGeneration,1,t}))return false;
+        spectrum_.advance(t);spectrum_.advance(t+.24);fresh_=spectrum_.fresh(t+.24);
+        return fresh_&&*std::max_element(spectrum_.values().begin(),spectrum_.values().end())>-45.f;
+    }
+#endif
     void visibilityChanged()override{syncTimer();}
     void parentHierarchyChanged()override{syncTimer();}
     void resized()override{menuAction_=-1;geo_=layout(getWidth(),getHeight(),standalone_,listFocus_);rebuildRows();rebuildBackground();rebuildResponse();syncTimer();}
     void paint(juce::Graphics& g)override{
         if(!geo_.fits){g.fillAll(color(0x303336));text(g,"Expand AFS workspace",getLocalBounds().toFloat(),12);return;}
+        if(std::abs(backgroundScale_-rasterScale())>.01f)rebuildBackground();
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         drawImage(g,background_,getLocalBounds().toFloat());
         const bool enabled=state_.available;
         const float titleWidth=geo_.wide?std::min(380.f,geo_.modes[0].x-16.f):geo_.title.w-44;
@@ -269,7 +281,7 @@ public:
                 const float bottom=geo_.plot.y+geo_.plot.h,crest=std::min(bottom-1.f,yRta(*std::max_element(v.begin(),v.end())));
                 juce::ColourGradient gr(color(0x64e5eb).withAlpha(.66f),0,crest,color(0x15364d).withAlpha(.08f),0,bottom,false);gr.addColour(.42,color(0x2595b3).withAlpha(.36f));g.setGradientFill(gr);g.fillPath(fill);
                 if(*std::max_element(v.begin(),v.end())>-60.f){g.setColour(color(0x64e5eb).withAlpha(.16f));g.strokePath(line,juce::PathStrokeType(3.4f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
-                g.setColour(color(0x8be9ef));g.strokePath(line,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                if(*std::max_element(v.begin(),v.end())>-60.f){g.setColour(color(0x8be9ef));g.strokePath(line,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
                 if(!fresh_)text(g,"NO FRESH RTA",rect(geo_.plot).withHeight(20).reduced(4,0),10,0x91aab6,juce::Justification::centredRight);
             }
             g.setColour(color(0xf2ddad));g.strokePath(response_,juce::PathStrokeType(1.6f));

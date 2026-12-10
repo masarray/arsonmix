@@ -711,6 +711,17 @@ public:
         if(!save("output-map",544,652,false,false))return 21;
         view.closeDsp();
         if(!engine.dlmsRoutes().empty())return 7;
+        // Render the real AFS analyzer output from a reproducible multi-tone PCM fixture,
+        // not a decorative hand-authored spectrum and never a runtime fallback.
+        auto analyzer=std::make_unique<armix::lms::afs::Analysis>();
+        std::array<float,armix::lms::afs::Analysis::hop> testL{},testR{};
+        constexpr std::array<double,12> freqs{55.,83.,127.,193.,311.,487.,761.,1181.,1847.,2897.,4547.,7117.};
+        for(int block=0;block<16;++block){for(std::size_t i=0;i<testL.size();++i){double value=0.;const double time=(block*testL.size()+i)/48000.;
+            for(std::size_t k=0;k<freqs.size();++k)value+=.065/std::sqrt(double(k+1))*std::sin(2.*std::numbers::pi*freqs[k]*time+double(k));
+            testL[i]=float(value);testR[i]=-testL[i];}
+            analyzer->push(testL,testR,false,true);
+        }
+        const auto measuredSpectrum=analyzer->programSpectrum();
         const auto saveAfs=[&](const char* name,int w,int h,bool standalone){
             afs::NativeAfsPanel panel(standalone,{});panel.setSize(w,h);
             if(!panel.artworkReady())return false;
@@ -721,7 +732,8 @@ public:
             afs::NativeAfsPanel::Snapshot fixture;fixture.available=true;fixture.mode=afs::NativeAfsPanel::Mode::live;fixture.scopeGeneration=1;fixture.revision=1;fixture.status="TEST FIXTURE / NO HARDWARE";
             constexpr std::array<armix::lms::afs::NotchSpec,5> specs{{{437.2,6.,3.79},{867.4,12.,7.52},{1642.8,9.,14.23},{2783.1,15.,24.11},{6317.6,7.,54.74}}};
             for(int i=0;i<5;++i){const int slot=i<3?i:i+9;const auto n=armix::lms::afs::prepare(specs[std::size_t(i)],48000.);if(!n)return false;fixture.slots[std::size_t(slot)]={*n,std::uint64_t(i+1),i<3,i<3};}
-            panel.setReadback(std::move(fixture));const auto raster=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
+            panel.setReadback(std::move(fixture));if(!panel.seedMeasuredSpectrumForSmoke(measuredSpectrum))return false;
+            const auto raster=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
             juce::PNGImageFormat png;auto stream=output.getChildFile(juce::String(name)+".png").createOutputStream();
             if(!raster.isValid()||!stream||!png.writeImageToStream(raster,*stream))return false;
             stream->flush();juce::JPEGImageFormat jpeg;jpeg.setQuality(.85f);auto jpg=output.getChildFile(juce::String(name)+".jpg").createOutputStream();return jpg&&jpeg.writeImageToStream(raster,*jpg);
