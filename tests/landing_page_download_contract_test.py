@@ -153,7 +153,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("Windows is the primary platform", html)
             self.assertIn("run the downloaded Setup.exe", html)
             self.assertIn("Browser Runtime is included", html)
-            self.assertIn("run the ArSonMix installer inside", html)
+            self.assertNotIn("run the ArSonMix installer inside", html)
             self.assertNotIn("then open Setup.exe", html)
             self.assertIn("MAIN (your main output)", html)
             self.assertNotIn("P9.9", html)
@@ -321,7 +321,7 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertNotIn("Screens may differ", readme)
         self.assertIn("run `Setup.exe`", readme)
         self.assertNotIn("Windows installer ZIP", readme)
-        self.assertIn("run the ArSonMix installer inside", readme)
+        self.assertNotIn("run the ArSonMix installer inside", readme)
         self.assertNotIn("then open Setup.exe", readme)
         self.assertLess(readme.index("## From download to your first mix"),
                         readme.index("## Built-in audio effects"))
