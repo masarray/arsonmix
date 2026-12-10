@@ -188,10 +188,12 @@ inline DelayAlignmentGeometry delayAlignment(Rect panel,double ms,double range) 
     g.start=panel.x+12+width;g.end=panel.x+panel.w-12-width;
     g.travel=g.end-g.start;if(g.travel<=0)return g;
     g.current=g.start+int(std::round(std::clamp(ms/g.range,0.,1.)*g.travel));
-    const int speakerY=panel.y+34;
+    g.dimensionY=panel.y+panel.h-29;g.rulerY=panel.y+panel.h-16;
+    // Keep the ruler fixed, with the cabinets just above the dimension label.
+    // Preserve room for the reference/drag captions at the minimum panel size.
+    const int speakerY=std::max(panel.y+34,g.dimensionY-17-height);
     g.reference={g.start-width,speakerY,width,height};
     g.delayed={g.current,speakerY,width,height};
-    g.dimensionY=panel.y+panel.h-29;g.rulerY=panel.y+panel.h-16;
     g.fits=true;return g;
 }
 // Generic editable stereo 4-way seed; never selects or arms physical pins.

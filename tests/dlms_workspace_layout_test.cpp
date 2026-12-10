@@ -12,12 +12,14 @@ int main(){
     check(std::abs(2.5*speedOfSoundMetresPerMs-.8575)<1.e-8);
     check(delayDragValue(2.5,40,200,5.)==3.5&&delayDragValue(2.5,40,200,5.,true)==2.6);
     check(delayDragValue(0.,-900,200,5.)==0.&&delayDragValue(490.,900,200,500.)==500.);
-    for(int w:{252,300,508,680,988})for(int h:{124,143,167,179})for(double ms:{0.,.01,2.5,5.,20.,100.,500.}){
+    for(int w:{252,300,508,680,988})for(int h:{100,124,143,167,179,280,460})for(double ms:{0.,.01,2.5,5.,20.,100.,500.}){
         const Rect panel{10,20,w,h};const auto a=delayAlignment(panel,ms,delayDisplayRange(ms));
         check(a.fits&&a.travel>0&&a.current>=a.start&&a.current<=a.end);
         check(a.reference.x>=panel.x&&a.reference.x+a.reference.w<=a.delayed.x);
         check(a.delayed.x+a.delayed.w<=panel.x+panel.w);
         check(a.reference.y+a.reference.h<=a.dimensionY&&a.rulerY<panel.y+panel.h);
+        check(a.reference.y>=panel.y+34&&a.reference.y==a.delayed.y);
+        check(a.dimensionY-(a.reference.y+a.reference.h)>=5&&a.dimensionY-(a.reference.y+a.reference.h)<=17);
         if(ms==0.)check(a.current==a.start);
     }
     for(int w:{288,320,544,599,600,716,760,1024,1920}){

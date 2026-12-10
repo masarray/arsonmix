@@ -414,7 +414,12 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R compValue(int i)const{return compGeometry().fits?compRect(compGeometry().values[static_cast<std::size_t>(i)]):compCell(i).withTrimmedTop(17);}
     R compToggle()const {if(compGeometry().fits)return compRect(compGeometry().toggle);auto g=moduleGraph();return {g.getX(),g.getBottom()+6,g.getWidth(),26};}
     R delayCell(int i)const{return gridCell(editorBody(),i,3,110,8);}
-    R delayValue(int i)const{return delayCell(i).withTrimmedTop(80).withHeight(25);}
+    R delayKnob(int i)const{
+        const auto cell=delayCell(i);
+        const int side=std::min(66,cell.getWidth());
+        return cell.withTrimmedTop(18).withHeight(side).withSizeKeepingCentre(side,side);
+    }
+    R delayValue(int i)const{return delayCell(i).withTrimmedTop(86).withHeight(23);}
     R delayPanel()const{return editorBody().withTrimmedTop(112);}
     double delayRangeFor(double ms)const{
         if(delayDrag_)return delayDrag_->range;
@@ -464,10 +469,10 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         text(g,label,r.withHeight(16),10.f,juce::Colour(0xffa8bfc9),juce::Justification::centred);
         auto v=r.withTrimmedTop(17);recess(g,v);text(g,value,v,13.f,juce::Colour(0xff99e4f7),juce::Justification::centred);
     }
-    void drawKnob(juce::Graphics& g,R r,const juce::String& label,const juce::String& value,float u){
-        text(g,label,r.withHeight(17),11.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
-        editorKnob(g,r.withTrimmedTop(20).withHeight(54).withSizeKeepingCentre(54,54),u,juce::Colour(0xff65d3ec));
-        auto v=r.withTrimmedTop(80).withHeight(25);recess(g,v);text(g,value,v,13.f,juce::Colour(0xff99e4f7),juce::Justification::centred);
+    void drawDelayKnob(juce::Graphics& g,int i,const juce::String& label,const juce::String& value,float u){
+        text(g,label,delayCell(i).withHeight(17),11.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
+        editorKnob(g,delayKnob(i),u,juce::Colour(0xff65d3ec));
+        const auto v=delayValue(i);recess(g,v);text(g,value,v,13.f,juce::Colour(0xff99e4f7),juce::Justification::centred);
     }
     R responsePlot()const{if(module_==Module::compressor&&compGeometry().fits)return compRect(compGeometry().slope);return moduleGraph().withTrimmedLeft(32).withTrimmedRight(isPeq()?38:12).withTrimmedTop(isPeq()?28:23).withTrimmedBottom(22);}
     void drawModuleGraph(juce::Graphics& g,const OutputPatch& p){
@@ -675,7 +680,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             paintComp(g,p);
         }else if(module_==Module::delay){
             const double ms=delayDrag_&&delayDrag_->moved?delayDrag_->preview:p.delayMs;
-            drawKnob(g,delayCell(0),"DELAY",juce::String(ms,2)+" ms",float(ms/delayRangeFor(ms)));drawKnob(g,delayCell(1),"OUTPUT TRIM",juce::String(p.gainDb,1)+" dB",float((p.gainDb+60.)/66.));
+            drawDelayKnob(g,0,"DELAY",juce::String(ms,2)+" ms",float(ms/delayRangeFor(ms)));drawDelayKnob(g,1,"OUTPUT TRIM",juce::String(p.gainDb,1)+" dB",float((p.gainDb+60.)/66.));
             text(g,"POLARITY",delayCell(2).withHeight(17),11.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
             editorKey(g,polarityKey(false),"NORMAL",!p.polarityInverted);editorKey(g,polarityKey(true),"INVERT",p.polarityInverted);
             paintDelayAlignment(g,p);
@@ -1175,7 +1180,14 @@ public:
         }
         text(g,notice_.isNotEmpty()?notice_:(deviceRequest_.isNotEmpty()?"Changing sound device...":read_.pending?"Preparing speaker settings":read_.failed?"Speaker preparation failed":""),{10,getHeight()-26,getWidth()-20,24},11.f);
         if(!afsInlineActive_&&dspId_.empty()&&g.clipRegionIntersects(inspectorRect())){auto in=inspectorRect();recess(g,in);text(g,"Frequency",in.withHeight(30).reduced(12,0),13.f);
-            for(int i=0;i<int(d->crossoverHz.size());++i){R row=boundaryRow(i,int(d->crossoverHz.size()));if(row.getBottom()>in.getBottom())break;{const int side=std::min(56,row.getHeight());editorKnob(g,R(row.getX(),row.getY(),side,side),float(fractionAt(d->crossoverHz[static_cast<std::size_t>(i)],graphRate_)),colour(i));}text(g,band(i,d->ways)+" / "+band(i+1,d->ways),row.withTrimmedLeft(std::min(65,row.getHeight()+6)).withHeight(17),11.f,colour(i));auto value=row.withTrimmedLeft(std::min(65,row.getHeight()+6)).withTrimmedTop(18).withHeight(std::min(25,std::max(1,row.getHeight()-18)));
+            for(int i=0;i<int(d->crossoverHz.size());++i){
+                const auto row=boundaryRow(i,int(d->crossoverHz.size()));
+                if(row.getBottom()>in.getBottom())break;
+                const int side=std::min({64,row.getHeight(),std::max(1,row.getWidth()-74)});
+                editorKnob(g,{row.getX(),row.getCentreY()-side/2,side,side},float(fractionAt(d->crossoverHz[static_cast<std::size_t>(i)],graphRate_)),colour(i));
+                const auto labels=row.withTrimmedLeft(side+8);
+                text(g,band(i,d->ways)+" / "+band(i+1,d->ways),labels.withHeight(17),11.f,colour(i));
+                const auto value=labels.withTrimmedTop(18).withHeight(std::min(25,std::max(1,row.getHeight()-18)));
                 recess(g,value);text(g,juce::String(d->crossoverHz[static_cast<std::size_t>(i)],1)+" Hz",value,14.f,juce::Colour(0xff95e4f8),juce::Justification::centred);
                 // Filter family is stated once in the header.
             }}
@@ -1246,8 +1258,8 @@ public:
             for(int n=0;n<6;++n)if(compGeometry().fits&&compCell(n).withTrimmedTop(14).withHeight(38).contains(at))return arm(fields[n],0,values[n],lo[n],hi[n],n==1||n==2||n==3);
         }else if(module_==Module::limiter&&ceilingKnobRect().contains(at))return arm(Field::ceiling,0,p->ceilingDbfs,-60.,0.,false);
         else if(module_==Module::delay){
-            if(delayCell(0).withTrimmedTop(20).withHeight(54).contains(at))return arm(Field::delay,0,p->delayMs,0.,delayDisplayRange(p->delayMs),false);
-            if(delayCell(1).withTrimmedTop(20).withHeight(54).contains(at))return arm(Field::gain,0,p->gainDb,-60.,6.,false);
+            if(delayKnob(0).expanded(5,0).getIntersection(delayCell(0)).contains(at))return arm(Field::delay,0,p->delayMs,0.,delayDisplayRange(p->delayMs),false);
+            if(delayKnob(1).expanded(5,0).getIntersection(delayCell(1)).contains(at))return arm(Field::gain,0,p->gainDb,-60.,6.,false);
         }
         return false;
     }
