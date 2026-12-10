@@ -93,6 +93,19 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
     shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);
     return g;
 }
+// Contextual editors replace the graph area in the approved dock layout.
+// Keep the output header and full channel controls visible when height permits;
+// on short work areas retain the existing overlay instead of crushing faders.
+constexpr Geometry reserveContextualBank(Geometry g,int editorBottom,int minimumHeight=minBank) noexcept {
+    if(!g.fits||g.focused||g.bank.h<=0)return g;
+    const int y=editorBottom+39; // 4px gap + 35px bank header
+    if(y<=g.bank.y||g.bank.y+g.bank.h-y<minimumHeight)return g;
+    const int delta=y-g.bank.y;
+    g.bank.y+=delta;g.bank.h-=delta;
+    g.main.y+=delta;g.main.h-=delta;
+    g.splitter.y=editorBottom+1;
+    return g;
+}
 constexpr int pageBank(const Geometry& g,int direction) noexcept {
     return g.firstOutput+(direction<0?-g.visibleOutputs:g.visibleOutputs);
 }
