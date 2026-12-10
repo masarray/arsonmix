@@ -15,9 +15,17 @@ int main(){
     std::array<std::array<float,256>,4> buf{};std::array<float*,4> hw{};
     for(int i=0;i<4;++i){buf[i].fill(.77f);hw[i]=buf[i].data();}
     LiveSpeakerOutputStage::Occupied occupied;occupied.set(0);occupied.set(1);
-    auto render=[&](std::uint64_t epoch=7,bool allow=true){LiveSpeakerOutputStage::Render lease(stage,epoch,allow);lease.process(l.data(),r.data(),hw.data(),4,256,occupied);};
+    auto render=[&](std::uint64_t epoch=7,bool allow=true){
+        // Distinct live MAIN samples must survive every DLMS topology, gain,
+        // mute, collision and epoch transition bit-for-bit, not just the peak.
+        for(int i=0;i<256;++i){buf[0][i]=.31f+i*.001f;buf[1][i]=-.27f-i*.001f;}
+        const auto mainL=buf[0],mainR=buf[1];
+        LiveSpeakerOutputStage::Render lease(stage,epoch,allow);
+        lease.process(l.data(),r.data(),hw.data(),4,256,occupied);
+        assert(buf[0]==mainL&&buf[1]==mainR);
+    };
     for(int i=0;i<40;++i)render();
-    assert(buf[0].back()==.77f&&buf[1].back()==.77f&&std::abs(buf[2].back()-.2f)<.001f);
+    assert(std::abs(buf[2].back()-.2f)<.001f);
     assert(stage.readback(7).frames>0&&!stage.readback(7).pending&&!stage.readback(7).failed);
     occupied.set(2);buf[2].fill(.42f);render();
     assert(buf[2].back()==.42f&&stage.readback(7).status[2]==LiveSpeakerOutputStage::Status::occupied);

@@ -1527,8 +1527,6 @@ public:
             dlmsWindow_->floatingOwner=this;
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
-            dlmsWindow_->onDeviceInventory=[this]{return collectDeviceInventory(false);};
-            dlmsWindow_->onDeviceApply=[this](juce::var args){applyCustomAudioDevice(args);};
         }
         dlmsWorkspaceActive_=active;
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
@@ -7252,7 +7250,6 @@ private:
                                  "hostFxLatestLatencyFrames","backendXrunCount"})
                 snapshot->removeProperty(key);
             const juce::var stale(snapshot.release());
-            if(dlmsWindow_&&dlmsWindow_->isVisible())dlmsWindow_->updateDeviceReadback(stale);
             return stale;
         }
         // This readback is used for UI and ACK, never to claim that a staged
@@ -7346,7 +7343,6 @@ private:
         o->setProperty("readbackRouteEpoch",live.getProperty("dryRoutingLab",{}).getProperty("epoch",{}));
         o->setProperty("readbackStopCount",live.getProperty("deviceStopCount",{}));
         lastDeviceSnapshot_=juce::var(o.release());
-        if(dlmsWindow_&&dlmsWindow_->isVisible())dlmsWindow_->updateDeviceReadback(lastDeviceSnapshot_);
         return lastDeviceSnapshot_.clone();
     }
 
@@ -7518,7 +7514,6 @@ private:
         ack->setProperty("state",state);
         ack->setProperty("error",error);
         const juce::var result(ack.release());
-        if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
     }
 
@@ -7604,7 +7599,6 @@ private:
             ack->setProperty("state","RECOVERY_REQUIRED");
             ack->setProperty("error","Audio callback has not returned. Mixer retained; retry after it recovers or restart the application.");
             const juce::var result(ack.release());
-            if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
             return;
         }
@@ -7637,7 +7631,6 @@ private:
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
             const juce::var result(ack.release());
-            if(dlmsWindow_)dlmsWindow_->deviceApplyAck(result);
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
         };
         const auto generation=args.getProperty("expectedDeviceGeneration",{});

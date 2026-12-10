@@ -4495,15 +4495,14 @@ test("Device Setup VM fails closed for device loss, unadmitted graph, stale epoc
   assert.doesNotMatch(deviceOnly.message,/Mixer ready|Output live/);
   const lost=deviceVM.setupReadback(waiting,{...f.readback,
     device:{...f.readback.device,epoch:"14",sampleRate:0,enabledOutputs:[]}});
-  assert.equal(lost.phase,"RECOVERY_REQUIRED");
-  assert.equal(lost.pending,null);
+  assert.equal(lost,waiting,"a disconnected handoff snapshot cannot settle positive Apply");
+  assert.equal(deviceVM.setupTimeout(lost,"approved-io-5").phase,"TIMEOUT");
   const stale=deviceVM.setupReadback(waiting,{...f.readback,
     device:{...f.readback.device,epoch:"11"}});
   assert.equal(stale.phase,"STALE");
   assert.equal(deviceVM.setupAck(waiting,f.ack("approved-io-4")),waiting,
     "old request ID cannot change the current transaction");
-  assert.equal(deviceVM.setupReadback(waiting,{...f.readback,retained:true}).phase,
-    "RECOVERY_REQUIRED");
+  assert.equal(deviceVM.setupReadback(waiting,{...f.readback,retained:true}),waiting);
 });
 test("Device Setup VM rejects driver negative ACK, safe rollback, wrong endpoint and absent generation",()=>{
   const f=nativeDeviceSetupFixture();
@@ -4558,7 +4557,8 @@ test("Device Setup VM retains offline .smix and never promotes rollback to outpu
   const awaiting=deviceVM.setupAck(begun.state,f.ack("approved-io-9"));
   const offline=deviceVM.setupReadback(awaiting,{...f.readback,retained:true,
     raw:{schemaVersion:6,logicalMixer:document},admitted:false,productLive:false});
-  assert.equal(offline.phase,"RECOVERY_REQUIRED");
+  assert.equal(offline,awaiting,"offline .smix is not an installed-device ACK");
+  assert.equal(deviceVM.setupTimeout(offline,"approved-io-9").phase,"TIMEOUT");
   assert.equal(JSON.stringify(document),frozen);
   assert.equal(deviceVM.setupAck(begun.state,{requestId:"approved-io-9",
     ok:false,state:"RESTORED_LIVE",active:f.active}).phase,"REJECTED");

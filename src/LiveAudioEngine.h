@@ -2238,6 +2238,10 @@ public:
     bool replaceDlmsDesign(std::uint64_t expected,std::optional<armix::lms::OfflineSpeakerDraft> next) {
         return dryRoutingLab_.replaceDlmsDesign(expected,std::move(next));
     }
+    juce::String dlmsPlaybackDevice() const {
+        return acceptedMixerBinding_&&directFence_.permitted()&&!independent_.active()
+            ?acceptedMixerBinding_->playback:juce::String{};
+    }
     auto dlmsPorts() const {
         return acceptedMixerBinding_&&directFence_.permitted()&&!independent_.active()
             ?dryRoutingLab_.dlmsPorts(acceptedMixerBinding_->outputNames):std::vector<LiveDryRoutingLab::DlmsPort>{};
