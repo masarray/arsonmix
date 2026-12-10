@@ -7692,6 +7692,11 @@ private:
         // abandonPendingDirectRestoreForSetup. Mapping-only never reopens.
         if(journaled&&!armExplicitDeviceTransaction())
             return send(false,"RECOVERY_REQUIRED",startupError_,false,false);
+        // Explicit Apply may rebind a pending startup checkpoint to the
+        // already verified output, without tearing down its live callback.
+        const bool bindOpenWasapi=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP"&&
+            !engine_.hasRetainedNativeSession()&&!engine_.secondaryArmed()&&!directCallbackStalled_&&
+            engine_.directRouteAuthorized()&&engine_.verifiedMainPlaybackObserved();
         const auto result=deviceApply_.execute(engine_.devices(),prepared,{
             [this] {
                 if(engine_.hasPendingDirectRestore() &&
@@ -7776,7 +7781,7 @@ private:
             [this](const juce::String& key,const juce::String& value) {
                 diagnostics_.record(key,value);
             }
-        });
+        },bindOpenWasapi);
         if(result.state==Apply::Outcome::deferred) {
             if(liveApplyDeferred)pendingLiveApplyLease_.emplace(std::move(applying));
             if(browser_.loaded) {
@@ -10187,6 +10192,19 @@ private:
             mixerSessionError_=error;
             diagnostics_.record("DYNAMIC_MIXER_VST3_REMAP_REQUIRED",error);
             return error;
+        }
+        // Cold startup only: an unchanged named Windows playback mapping
+        // does not become a new speaker just because the OS changed rate or
+        // an unused input is absent. The binding policy revalidates at publish.
+        if(startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact&&
+           checkpoint.source==Recovery::Source::head&&!firstBinding&&engine_.hasPristineStartupMixer()&&
+           doc.binding.backend=="Windows Audio"&&!startupAudioSetupMissingProfile_) {
+            using Policy=armix::session::MixerDeviceBindingPolicy;
+            LiveAudioEngine::MixerBindingInspection current;
+            const auto mode=MixerBindingMode::verifiedWasapiStartup;
+            if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()&&
+               current.outputs.valid()&&Policy::sameWasapiStartupPlayback(doc,current.live))
+                bindingMode=mode;
         }
         // Query current admission after FX preparation, immediately before
         // the engine is asked to publish a physical graph.
@@ -19409,8 +19427,8 @@ private:
                     if(error.isNotEmpty()) {
                         (void)startupFxGuard_->complete();
                         startupFxGuard_.reset();
-                        emitNotice(error.startsWith("NEEDS_REMAP:")?
-                            error.fromFirstOccurrenceOf(": ",false,false):error,true);
+                        // The one-shot recovery dialog is the action for remap.
+                        if(mixerSessionStatus_!="NEEDS_REMAP")emitNotice(error,true);
                     } else if(!startupIsolatedRestorePending_) {
                         // Count stability only after vendor construction.
                         startupFxGuardTick_=juce::Time::getMillisecondCounter();
@@ -19825,16 +19843,18 @@ private:
         // One native-owned presentation receipt per application lifetime,
         // shared by onboarding, recovery and manual opening. Neither status
         // delivery nor a new fault resets it, including a WebView reload.
+        const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
         const bool setupNeeded=!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            (startupAudioSetupMissingProfile_||
+            (startupAudioSetupMissingProfile_||savedMixerNeedsDevice||
              (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
         state.getDynamicObject()->setProperty("startupAudioSetupReason",
+            savedMixerNeedsDevice?"SAVED_MIXER_REMAP":
             startupAudioSetupMissingProfile_?"FIRST_SETUP":"DEVICE_UNAVAILABLE");
         // Reuse Audio I/O for a real no-progress fault even if the previous
         // MAIN arm flag is still true. Inventory and Apply already have

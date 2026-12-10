@@ -6,6 +6,7 @@
 #include "../engine/audio_editor/ProgressivePeaks.h"
 #include "../engine/audio_editor/RecordingFileSink.h"
 #include "../engine/audio_editor/RecorderService.h"
+#include "../engine/audio_editor/LogicalMainTap.h"
 #include <sstream>
 #include <array>
 #include <cmath>
@@ -18,6 +19,13 @@ static bool fixtureRead(Id id,Frame at,int n,float* l,float* r){
     for(int i=0;i<n;++i){l[i]=float(at+i+1)*0.01f;r[i]=-l[i];}return true;
 }
 int main(){
+    float logicalL[2]{.25f,.5f},logicalR[2]{-.125f,.25f},tapL[2]{},tapR[2]{};
+    copyDisarmedLogicalMain(logicalL,logicalR,tapL,tapR,2,2.f,false,false);
+    CHECK(tapL[0]==.5f&&tapR[0]==-.25f&&tapL[1]==1.f);
+    copyDisarmedLogicalMain(logicalL,logicalR,tapL,tapR,2,1.f,false,true);
+    CHECK(tapL[0]==.0625f&&tapL[0]==tapR[0]&&tapL[1]==.375f);
+    copyDisarmedLogicalMain(logicalL,logicalR,tapL,tapR,2,1.f,true,false);
+    CHECK(tapL[0]==0&&tapR[1]==0);
     Project p(48000);CHECK(p.registerAsset(1,100,48000));CHECK(!p.registerAsset(1,101,48000));
     CHECK(!p.registerAsset(2,100,44100));CHECK(p.registerAsset(2,100,48000));
     CHECK(p.append(1,0,0,12));CHECK(p.append(2,16,10,8));

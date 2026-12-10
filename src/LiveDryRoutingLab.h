@@ -10,6 +10,7 @@
 #include "../engine/core/DmxOutputSinkPlan.h"
 #include "../engine/core/RealtimeSlew64.h"
 #include "../engine/core/MasterOutputMonoPolicy.h"
+#include "../engine/audio_editor/LogicalMainTap.h"
 #include "../engine/core/LiveChannelFxGraph.h"
 #include "../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../engine/core/NativeMusicTempoMonitor.h"
@@ -5678,7 +5679,9 @@ public:
                  armix::mixer::DynamicProgrammeBlock* programme=nullptr,
                  bool separateMainCopy=false,std::uint64_t secondaryPflTicket=0,
                  std::array<float*,2>* secondaryPflTap=nullptr,
-                 bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false) noexcept {
+                 bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false,
+                 armix::editor::LogicalMainTap* recorderMainTap=nullptr) noexcept {
+        if(recorderMainTap)*recorderMainTap={};
         if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
         if(programme)programme->reset();
         if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
@@ -5724,6 +5727,7 @@ public:
             if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
             if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
             if(programme)programme->reset();
+            if(recorderMainTap)*recorderMainTap={};
             nativePublisher_.revokePfl();
             nativeMeterEpoch_.store(0,std::memory_order_release);
             if(!outputs)return;
@@ -5852,6 +5856,7 @@ public:
         }
         // Muted native metering uses scratch and keeps the output ramp at zero.
         const bool meterOnly=masterMuted && allowMutedMetering && channelIdRender;
+        const bool captureLogicalMain=recorderMainTap&&channelIdRender&&frames<=Block::hardFrameLimit;
         if(masterMuted) {
             // True device disarm primes the next MAIN state without output blips.
             mainOnlyMuteSlew_.reset(mainOnlyMuted);
@@ -6013,7 +6018,13 @@ public:
             }
             for(int b=0;b<auxCount;++b)
                 perAuxPeaks[b]=std::max(perAuxPeaks[b],level.auxPeak[b]);
-            if(meterOnly)continue;
+            if(meterOnly){
+                if(captureLogicalMain)
+                    armix::editor::copyDisarmedLogicalMain(mutedMain_[0].data(),mutedMain_[1].data(),
+                        recorderMainPcm_[0].data()+offset,recorderMainPcm_[1].data()+offset,
+                        n,masterGain,mainOnlyMuted,masterMono);
+                continue;
+            }
             const float g=std::clamp(masterGain,0.f,2.f);
             for(int i=0;i<n;++i) {
                 float l=mainL[offset+i]*g;
@@ -6067,6 +6078,17 @@ public:
         }
         if(channelIdRender&&(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation)){
             renderAudit_.failed(auditPath);silence();return true;
+        }
+        // Capture from the completed logical producer, BEFORE any physical
+        // sink copy/ramp/diagnostic override. Meter-only already used private
+        // scratch above; do not change hardware authorization to record.
+        if(captureLogicalMain&&!mixedNativeRevisions&&epoch()==generation&&
+           channelIdPcmEpoch_.load(std::memory_order_acquire)==generation){
+            if(!meterOnly){
+                std::copy_n(mainL,frames,recorderMainPcm_[0].data());
+                std::copy_n(mainR,frames,recorderMainPcm_[1].data());
+            }
+            *recorderMainTap={recorderMainPcm_[0].data(),recorderMainPcm_[1].data(),generation,frames};
         }
         // All input PCM has been staged/processed by the native graph.
         // Only now silence unselected physical ports; do not clobber an
@@ -6395,6 +6417,7 @@ private:
     static constexpr int mutedMeterFrames=512;
     std::array<std::array<float,mutedMeterFrames>,2> mutedMain_{},mutedMonitor_{};
     std::array<std::array<float,Block::hardFrameLimit>,2> secondaryMainPcm_{};
+    std::array<std::array<float,Block::hardFrameLimit>,2> recorderMainPcm_{}; // primary callback only
     armix::mixer::DynamicPflCapture secondaryPflSlice_{};
     std::array<std::array<float,armix::mixer::DynamicPflCapture::capacity>,2> secondaryPflPcm_{};
     std::atomic<std::uint64_t> programmeWorkspace_{1};

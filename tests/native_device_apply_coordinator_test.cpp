@@ -166,7 +166,41 @@ static void verifyBusyCommandReceipts() {
     assert(!owner.busy()&&!owner.busyCommandReceipt("routingExternalOutput",args).event);
 }
 
+static void verifyOpenPlaybackOnlyRecovery() {
+    Coordinator::ApplyPlan plan;
+    plan.previousBackend=plan.requested.backend="Windows Audio";
+    plan.before.outputDeviceName=plan.requested.playback="Headphones";
+    plan.before.sampleRate=plan.requested.rate=48000.;
+    plan.before.bufferSize=plan.requested.block=480;
+    plan.before.outputChannels.setRange(0,2,true);
+    plan.candidate=plan.before;
+    plan.candidate.useDefaultInputChannels=false;
+    plan.candidate.useDefaultOutputChannels=false;
+    plan.originalOutputNames={"Left","Right"};
+    Coordinator::RollbackReadback live;
+    live.open=true;
+    live.backend=live.deviceType="Windows Audio";
+    live.actual=plan.before;
+    live.activeOutputs=plan.before.outputChannels;
+    live.outputNames=plan.originalOutputNames;
+    live.deviceRate=48000.;
+    live.deviceBuffer=480;
+    assert(Coordinator::canBindOpenWasapi(plan,live)); // no microphone required
+    auto changed=plan;
+    changed.requested.playback="Different speakers";
+    assert(!Coordinator::canBindOpenWasapi(changed,live));
+    changed=plan;
+    changed.requested.block=0;
+    assert(!Coordinator::canBindOpenWasapi(changed,live)); // AUTO is a real Apply
+    changed=plan;
+    changed.candidate.outputChannels.clearBit(1);
+    assert(!Coordinator::canBindOpenWasapi(changed,live));
+    live.outputNames={"Right","Left"};
+    assert(!Coordinator::canBindOpenWasapi(plan,live));
+}
+
 int main() {
+    verifyOpenPlaybackOnlyRecovery();
     verifyTransactionOutcomes();
     verifyBusyCommandReceipts();
     // Nested JUCE driver modal loops must reject another concurrent APPLY

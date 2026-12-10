@@ -350,6 +350,24 @@ struct MixerDeviceBindingPolicy final {
                 (a.monitorL==b.monitorL && a.monitorR==b.monitorR));
     }
     using Mode=armix::device::DeviceBindingMode;
+    // A user-approved named playback mapping can survive a new Windows
+    // clock or an unused capture endpoint changing. Never translate a
+    // physical mic, MAIN, MON or speaker in this automatic startup path.
+    static bool sameWasapiStartupPlayback(const MixerSessionDocument& doc,
+                                          const HardwareBinding& live) {
+        const auto& saved=doc.binding;
+        if(saved.backend!="Windows Audio"||live.backend!=saved.backend||
+           saved.playback.isEmpty()||live.playback!=saved.playback||
+           saved.outputNames.isEmpty()||live.outputNames!=saved.outputNames||
+           mask(live.outputMask)!=mask(saved.outputMask)||doc.outputs.secondaryMain())
+            return false;
+        const bool captureUnchanged=saved.capture==live.capture&&
+            mask(saved.inputMask)==mask(live.inputMask)&&saved.inputNames==live.inputNames;
+        return captureUnchanged||(doc.logicalInputs.empty()&&doc.waitingAsioInputs.empty()&&
+            std::none_of(doc.request.sources.begin(),doc.request.sources.end(),[](const auto& patch){
+                return patch.kind==DynamicSourceKind::physical;
+            }));
+    }
     // CONTROL-only independent ASIO EXTERNAL restore admission. Each saved
     // ChannelId is judged against its original driver and currently enabled
     // physical pins; a missing pair or MAIN/MONITOR collision cannot arm an
@@ -410,6 +428,10 @@ struct MixerDeviceBindingPolicy final {
             const HardwareBinding& live,int count,Mode mode=Mode::exact) {
         const auto& saved=document.binding;
         const VerifiedNativeOutputs unavailable{count,-1,-1,-1,-1,false};
+        if(mode==Mode::verifiedWasapiStartup) {
+            return sameWasapiStartupPlayback(document,live)&&
+                document.outputs.activeOutputChannels==count?document.outputs:unavailable;
+        }
         // Never fall back to physical MAIN on a singer's saved MONITOR pair.
         if(document.outputs.secondaryMain()){
             if(mode==Mode::verifiedMainPinApply || count!=2 ||
@@ -518,6 +540,13 @@ struct MixerDeviceBindingPolicy final {
         const bool knownOutputChanged=!saved.outputNames.isEmpty()&&saved.outputNames!=live.outputNames;
         const bool exact=sameBinding(saved,live)&&sameOutputs(document.outputs,outputs)&&
                          !knownInputChanged&&!knownOutputChanged;
+        if(mode==Mode::verifiedWasapiStartup) {
+            if(!sameWasapiStartupPlayback(document,live)||!sameOutputs(document.outputs,outputs))
+                return "NEEDS_REMAP: saved playback selection changed";
+            document.request.physicalInputs=callbackInputs;
+            document.binding=live;
+            return {};
+        }
         if(mode==Mode::exact){
             if(!exact)return "NEEDS_REMAP: select the saved audio device and pin layout in Audio I/O";
             // Project logical sources using freshly verified labels, even
