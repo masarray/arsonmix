@@ -11,23 +11,37 @@ PATCHES = {
         ("            File getDLLLocation() const", """            // Optional per-view accelerator, not a global keyboard hook. A
             // positive return requests a zoom; negative consumes without zoom.
             using ZoomAccelerator = std::function<double (unsigned, unsigned)>;
-            [[nodiscard]] WinWebView2 withArSonMixZoom (double initial, ZoomAccelerator accelerator) const
+            [[nodiscard]] WinWebView2 withArSonMixZoom (double initial, ZoomAccelerator accelerator, std::function<double()> fit) const
             {
                 auto result = *this;
                 result.initialZoomFactor = initial;
                 result.zoomAccelerator = std::move (accelerator);
+                result.viewportFit = std::move (fit);
                 return result;
             }
 
             double getArSonMixInitialZoom() const noexcept { return initialZoomFactor; }
             const ZoomAccelerator& getArSonMixZoomAccelerator() const noexcept { return zoomAccelerator; }
 
+            const std::function<double()>& getArSonMixViewportFit() const noexcept { return viewportFit; }
+
             File getDLLLocation() const"""),
         ("            Colour backgroundColour;", """            Colour backgroundColour;
             double initialZoomFactor = 1.0;
-            ZoomAccelerator zoomAccelerator;"""),
+            ZoomAccelerator zoomAccelerator;
+            std::function<double()> viewportFit;"""),
     ],
     WIN: [
+        ("            webViewController->put_Bounds ({ newBounds.getX(), newBounds.getY(),", """            const auto zoomOptions = preferences.getWinWebView2BackendOptions();
+            const auto& viewportFit = zoomOptions.getArSonMixViewportFit();
+            if (viewportFit)
+            {
+                const auto wanted = viewportFit();
+                double current = 0;
+                if (SUCCEEDED (webViewController->get_ZoomFactor (&current)) && std::abs (wanted - current) > 0.001)
+                    webViewController->put_ZoomFactor (wanted);
+            }
+            webViewController->put_Bounds ({ newBounds.getX(), newBounds.getY(),"""),
         ("            settings->put_IsStatusBarEnabled", """            // With app-owned zoom, browser built-in accelerators must not
             // double-apply a chord or change zoom outside the saved policy.
             if (preferences.getWinWebView2BackendOptions().getArSonMixZoomAccelerator())
@@ -66,7 +80,14 @@ PATCHES = {
                                                     MessageManager::callAsync ([weakThis, factor]
                                                     {
                                                         if (weakThis != nullptr && weakThis->webViewController != nullptr)
-                                                            weakThis->webViewController->put_ZoomFactor (factor);
+                                                        {
+                                                            const auto options = weakThis->preferences.getWinWebView2BackendOptions();
+                                                            const auto& fit = options.getArSonMixViewportFit();
+                                                            const auto wanted = fit ? fit() : factor;
+                                                            double current = 0;
+                                                            if (SUCCEEDED (weakThis->webViewController->get_ZoomFactor (&current)) && std::abs (wanted - current) > 0.001)
+                                                                weakThis->webViewController->put_ZoomFactor (wanted);
+                                                        }
                                                     });
                                                 }
                                                 return S_OK;

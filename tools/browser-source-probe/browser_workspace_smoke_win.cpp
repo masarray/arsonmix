@@ -127,8 +127,27 @@ int wmain(int argc,wchar_t** argv){
         return m.push(z)&&wait([&]{return Mail::load(m.zoomPercent)==expected;});
     };
     if(!zoom(1,110)||!zoom(-1,100)||!zoom(-1,90)||!zoom(0,100))return finish(17);
-    faultStage="pointer-pcm";
+    faultStage="keyboard-once";
+    if(!(Mail::load(m.ready)&Mail::nativeKeyProtocol))return finish(19);
     Mail::Event e{};e.op=Mail::Op::focus;e.a=1;if(!m.push(e))return finish(6);
+    e={};e.op=Mail::Op::mouseDown;e.a=30;e.b=20;e.d=1;e.modifiers=16;if(!m.push(e))return finish(19);
+    e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(19);
+    const auto sendKey=[&](int vk,int text,int modifiers=0){
+        using Phase=Mail::KeyPhase;
+        const auto scan=int(MapVirtualKeyW(UINT(vk),MAPVK_VK_TO_VSC)<<16)|1;
+        Mail::Event key{};key.op=Mail::Op::key;key.a=vk;key.b=scan;
+        key.c=int(Phase::down);key.modifiers=modifiers;
+        if(!m.push(key))return false;
+        if(text){key.a=text;key.c=int(Phase::text);if(!m.push(key))return false;}
+        key.a=vk;key.c=int(Phase::up);key.b=scan|0xc0000000u;return m.push(key);
+    };
+    // Repeated letters must remain, while one Backspace and a shifted
+    // punctuation event must each apply exactly once in a real CEF input.
+    if(!sendKey('O','o')||!sendKey('O','o')||!sendKey('K','k')||
+       !sendKey('X','x')||!sendKey(VK_BACK,8)||!sendKey('1','!',2)||!sendKey(VK_ESCAPE,0)||
+       !wait([&]{return color(640,480,0x5f2070)||color(640,480,0xd01010);})||
+       !color(640,480,0x5f2070))return finish(19);
+    faultStage="pointer-pcm";
     e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m.push(e))return finish(6);
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
@@ -213,6 +232,6 @@ int wmain(int argc,wchar_t** argv){
     if(!ingress.tryReap())return finish(19);
     render();if(!graphOk||!micOnly)return finish(19);
     const auto code=finish(0);if(code||!graphOk)return code?code:16;
-    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true}\n";
+    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"keyboardTextExactlyOnce\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true}\n";
     std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;
 }

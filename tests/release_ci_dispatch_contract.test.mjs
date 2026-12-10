@@ -350,7 +350,7 @@ test('Windows public release ZIP is a verifiable wrapper of the same exact Inno 
   assert.match(publish,/Installer ZIP failed byte-for-byte verification/);
   assert.match(publish,/\$count=if\(\$env:ARMIX_BROWSER_BETA -ceq '1'\)\{4\}else\{3\}/);
   assert.match(publish,/if \(\$assets.Count -ne \$count\)/);
-  assert.match(publish,/\$expectedCount = if \(\$tag -ceq 'v0\.5\.0-beta\.4'\) \{ 7 \} elseif \(\$tag -ceq 'v0\.5\.0-beta\.3'\) \{ 10 \} elseif \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
+  assert.match(publish,/\$expectedCount = if \(\$tag -cin @\('v0\.5\.0-beta\.4','v0\.5\.0-beta\.5'\)\) \{ 7 \} elseif \(\$tag -ceq 'v0\.5\.0-beta\.3'\) \{ 10 \} elseif \(\$isM9Beta -or \$tag -ceq 'v0\.5\.0-beta\.2'\) \{ 9 \} else \{ 8 \}/);
   assert.match(publish,/if \(\$assets.Count -ne \$expectedCount\)/);
   assert.match(publish,/SHA256SUMS\.txt/);
 });
@@ -385,7 +385,7 @@ test("Alpha.33 Windows public release requires the exact three FactoryFX",()=>{
 
 test('first Windows Beta requires current main, pinned RC evidence and real owner command',async()=>{
   const beta='v0.5.0-beta.1', event=ev('/arsonmix-release '+beta+' '+SHA);
-  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.5','v0.5.0-rc.1'])
+  for(const tag of ['v0.5.0-beta.0','v0.5.0-beta.6','v0.5.0-rc.1'])
     assert.equal(parseReleaseCommand('/arsonmix-release '+tag+' '+SHA),null);
   const valid=fakeApi({releaseTag:beta,m9:true});
   assert.equal((await releaseDispatch({event,api:valid.api})).kind,'dispatched');
@@ -461,7 +461,7 @@ test('Windows release runs mixer and Browser in parallel, then verifies only sam
   assert.ok(mixer&&browser&&pack&&publish);
   assert.doesNotMatch(mixer,/^    needs:/m);
   assert.doesNotMatch(browser,/^    needs:/m);
-  assert.match(browser,/release_tag == 'v0\.5\.0-beta\.3' \|\| inputs\.release_tag == 'v0\.5\.0-beta\.4'\) && inputs\.promote_run == ''/);
+  assert.match(browser,/release_tag == 'v0\.5\.0-beta\.3' \|\| inputs\.release_tag == 'v0\.5\.0-beta\.4' \|\| inputs\.release_tag == 'v0\.5\.0-beta\.5'\) && inputs\.promote_run == ''/);
   assert.match(mixer,/Copy-Item -LiteralPath build\/CMakeCache\.txt -Destination mixer-stage\/build\/CMakeCache\.txt/);
   assert.doesNotMatch(mixer,/browse[r_-]+workspace_smoke\.exe/i);
   assert.match(browser,/cef-windows-x64-sdk-\$\{\{ env\.CEF_SDK_SHA256 \}\}/);
@@ -546,7 +546,16 @@ test('Beta.4 qualifies and promotes one Setup without duplicate distribution arc
   const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
   assert.equal(parseReleaseCommand('/arsonmix-release v0.5.0-beta.4 '+SHA+' 123456')?.promoteRun,'123456');
   const assets=wf.split('      - name: Create release assets with checksums')[1];
-  assert.match(assets,/beta\.4'\) \{[\s\S]*SHA256SUMS\.txt[\s\S]*exit 0\s+\}/);
-  assert.match(assets,/env\.ARMIX_BROWSER_BETA == '1' && inputs\.release_tag != 'v0\.5\.0-beta\.4'/);
+  assert.match(assets,/beta\.4','v0\.5\.0-beta\.5'\)\) \{[\s\S]*SHA256SUMS\.txt[\s\S]*exit 0\s+\}/);
+  assert.match(assets,/env\.ARMIX_BROWSER_BETA == '1' && inputs\.release_tag != 'v0\.5\.0-beta\.4' && inputs\.release_tag != 'v0\.5\.0-beta\.5'/);
   assert.match(wf,/name: Verify the exact successful Windows qualification run/);
+});
+
+test('Beta.5 reuses Setup-only publication and requires actual CEF text proof',()=>{
+  const wf=readFileSync(new URL('../.github/workflows/alpha-preview-publish.yml',import.meta.url),'utf8');
+  const request=parseReleaseCommand('/arsonmix-release v0.5.0-beta.5 '+SHA+' 123456');
+  assert.equal(request?.promoteRun,'123456');
+  assert.equal(request?.branch,'releases/alpha/v0.5.0-beta.5');
+  assert.match(wf,/keyboardTextExactlyOnce -ne \$true/);
+  assert.match(wf,/BROWSER_KEYBOARD_TEXT_EXACTLY_ONCE_PASS/);
 });
