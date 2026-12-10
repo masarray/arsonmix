@@ -97,8 +97,9 @@ test('automatic checkpoints cannot overwrite saved MAIN and device binding durin
   assert.match(admit,/c\.automatic && !c\.shutdownCheckpoint/);
   assert.match(admit,/!c\.physicalOpen \|\| !c\.directAuthorized \|\| c\.mainInterrupted/);
   assert.match(admit,/SaveAction::reject/);
-  assert.match(save,/doc\.resumeMain=resumeMain \|\|/);
-  assert.match(save,/engine_\.wantsMainContinuation\(\) && !operatorOutputMuted_/);
+  assert.match(save,/doc\.resumeMain=checkpointMainIntent\(resumeMain \|\| engine_\.wantsMainContinuation\(\)\)/);
+  assert.match(main,/doc\.resumeMain=checkpointMainIntent\(engine_\.wantsMainContinuation\(\)\)/);
+  assert.match(main,/checkpointMainIntent\(bool continuing\) const \{\s*if\(operatorOutputMuted_\)return false;\s*if\(continuing\)return true;\s*return std::nullopt;/);
   const persistence=main.split('if (deviceSettingsDirty_)')[1]
       .split('if (timerTicks_')[0];
   assert.match(persistence,/activeDevice != nullptr && activeDevice->isOpen\(\)/);

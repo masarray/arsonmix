@@ -2753,6 +2753,7 @@ private:
     // One control owner; recovery policy, telemetry and bounded retries live
     // in the dedicated Native coordinator. No change to ASIO callback path.
     void serviceDirectRestore() {
+        if(pendingDeviceApply_)return; // user choice precedes passive driver recovery
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_ ||
            startupDeviceQuarantined_ || automaticDriverLifecycleBlocked())return;
         if(!engine_.independentClockActive()&&!engine_.hasPendingDirectRestore())return;
@@ -6283,51 +6284,34 @@ private:
     }
 
 
-    // One-shot OS + JUCE native first-run preflight. This is observation,
-    // not a device replacement or output-arm authority. The decision is
-    // sourced from both Core Audio IDs and JUCE exact selectable names;
-    // it never guesses "speakers" from a JavaScript label. No vendor scans.
-    bool firstRunInventoryInspected_ = false;
-    void inspectFirstRunAudio()
+    // No-profile Windows startup opens only a proven playback endpoint.
+    // A discovered mic or virtual cable is not an instruction to patch it.
+    bool firstRunPlaybackReady_ = false;
+    juce::String openFirstRunPlayback()
     {
-#if defined(_WIN32)
-        if (firstRunInventoryInspected_) return;
-        firstRunInventoryInspected_ = true;
-        auto& manager = engine_.devices();
-        std::vector<std::wstring> captures, renders;
-        for (auto* type : manager.getAvailableDeviceTypes())
-        {
-            if (type == nullptr || type->getTypeName() != "Windows Audio") continue;
-            for (const auto& label : type->getDeviceNames(true))
-                captures.emplace_back(label.toWideCharPointer());
-            for (const auto& label : type->getDeviceNames(false))
-                renders.emplace_back(label.toWideCharPointer());
+        using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
+        using Guard=armix::device::WasapiEndpointIdentityGuard;
+        std::vector<std::wstring> renders;
+        for(auto* type:engine_.devices().getAvailableDeviceTypes()) {
+            if(type==nullptr||type->getTypeName()!="Windows Audio")continue;
+            for(const auto& name:type->getDeviceNames(false))
+                renders.emplace_back(name.toWideCharPointer());
             break;
         }
-        const auto result = armix::device::WindowsFirstRunEndpointDiscovery::inspect(
-            captures, renders);
-        const auto& d = result.decision;
-        auto proposal = std::make_unique<juce::DynamicObject>();
-        proposal->setProperty("inspected", result.inspected);
-        proposal->setProperty("state", static_cast<int>(d.outcome));
-        // A proposed candidate is not an open stream or an audible route.
-        proposal->setProperty("captureName", juce::String(d.captureName.c_str()));
-        proposal->setProperty("renderName", juce::String(d.renderName.c_str()));
-        proposal->setProperty("mayAttemptApply", result.inspected && d.mayAttemptApply());
-        proposal->setProperty("message", juce::String(result.diagnostic.c_str()));
-        diagnostics_.record("FIRST_RUN_MMDEVICE_PROPOSAL",
-            juce::String(result.diagnostic.c_str()) + " | state=" +
-            juce::String(static_cast<int>(d.outcome)) + " | apply=" +
-            (d.mayAttemptApply() ? "candidate-only" : "unsafe"));
-        if (browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible(
-                "arMixFirstRunAudioProposal", juce::var(proposal.release()));
-
-        // Observation only. The user now confirms the selected interface
-        // in Audio Setup; do not open a different endpoint or patch/arm
-        // capture merely because the OS inventory has a candidate.
-
-#endif
+        const auto found=Discovery::inspect({},renders);
+        const auto& selected=found.decision;
+        if(!found.inspected||!selected.mayAttemptApply()) {
+            // Attach the sole callback for later explicit Apply without
+            // opening JUCE's implicit default (possibly a virtual device).
+            (void)engine_.start(nullptr,false,true);
+            return "Choose a headphone or speaker output in Audio I/O";
+        }
+        const Guard::RenderSelection binding{selected.renderName,selected.renderId};
+        const auto error=engine_.start(nullptr,false,false,&binding);
+        firstRunPlaybackReady_=error.isEmpty();
+        if(firstRunPlaybackReady_)
+            diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Windows Audio playback only; profile unmodified");
+        return error;
     }
 
     struct LoopbackJob {
@@ -7370,6 +7354,13 @@ private:
         operatorOutputMuted_=reason!=nullptr;
         if(reason!=nullptr)mainAuthorizedEpoch_=0;
         outputHoldReason_=reason!=nullptr?reason:"NONE";
+    }
+    // A closed output gate is not a saved STOP. Preserve actual hold intent
+    // separately from a pending first sound or a transient device handoff.
+    std::optional<bool> checkpointMainIntent(bool continuing) const {
+        if(operatorOutputMuted_)return false;
+        if(continuing)return true;
+        return std::nullopt;
     }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
     void serviceAutomaticMain() {
@@ -10388,7 +10379,7 @@ private:
                 autoMainEpoch_=0;
                 engine_.setMonitorEnabled(false);
                 diagnostics_.record("OUTPUT_MUTE",usedPrevious?
-                    "ON | previous checkpoint recovery":"ON | saved explicit MAIN mute");
+                    "ON | previous checkpoint recovery":"ON | saved MAIN hold (origin unavailable)");
             }
             if(plan.resumeMain)
                 requestAutomaticMain(!savedMainRequested &&
@@ -10593,7 +10584,7 @@ private:
         doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
             juce::Uuid().toDashedString().toLowerCase();
         doc.savedMs=juce::Time::currentTimeMillis();
-        doc.resumeMain=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
+        doc.resumeMain=checkpointMainIntent(engine_.wantsMainContinuation());
         if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
         doc.soundPadBank=soundPad_.captureBank();
         error=resolveMixerSessionCatalog(doc,true);
@@ -10741,8 +10732,7 @@ private:
         // The periodic autosave caller passes false because speakers must
         // be gated for snapshot capture. That does NOT mean the operator
         // disabled MAIN. Capture desired intent independently of the gate.
-        if(automatic)doc.resumeMain=resumeMain ||
-            (engine_.wantsMainContinuation() && !operatorOutputMuted_);
+        if(automatic)doc.resumeMain=checkpointMainIntent(resumeMain || engine_.wantsMainContinuation());
         doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
             juce::Uuid().toDashedString().toLowerCase();
         // Shortcut entries are additive .smix data, never callback state.
@@ -18560,6 +18550,7 @@ private:
 #endif
 
     void serviceAsioMixerRestart() {
+        if(pendingDeviceApply_)return; // user choice precedes passive driver recovery
         if(automaticDriverLifecycleBlocked())return; // no driver query while the render owner is hung
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never rebind stale PCM over edited .smix
         const auto epoch=engine_.dryRoutingLabEpoch();
@@ -18805,6 +18796,7 @@ private:
     // registered class verified on the initial failed attempt. No new
     // callback registration, fallback backend, or graph mutation while waiting.
     void serviceStartupAsioRetry() {
+        if(pendingDeviceApply_)return; // user choice precedes passive driver recovery
         if(!pendingStartupAsioSettings_)return;
         if(automaticDriverLifecycleBlocked())return;
         if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()||
@@ -18986,6 +18978,7 @@ private:
     }
 
     void serviceWasapiDeviceContinuity() {
+        if(pendingDeviceApply_)return; // user choice precedes passive driver recovery
         if(automaticDriverLifecycleBlocked())return; // no driver query while the render owner is hung
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return;
         if(!audioEngineStarted_ || !verifiedWasapiSetup_ ||
@@ -19156,7 +19149,7 @@ private:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
-        if(deviceApply_.busy())return; // synchronous transaction owns recovery
+        if(deviceApply_.busy()||pendingDeviceApply_)return; // operator transaction owns route selection
         // An OS/JUCE device notification is NOT an operator configuration
         // edit. A missing device or temporary default must never overwrite
         // the last verified audio-devices.xml selection.
@@ -19179,6 +19172,9 @@ private:
     // CONTROL only. A failed disk write remains pending, with bounded retry;
     // never serialize an absent/temporary/unverified driver.
     void persistApprovedAudioSettings(bool shutdown) {
+        // A queued user choice gets a chance to settle before passive
+        // checkpointing. Shutdown can still save the last verified route.
+        if(pendingDeviceApply_&&!shutdown)return;
         if (deviceSettingsDirty_) {
             // Do not persist an unconfirmed automatic default as if the
             // user had completed first-use Audio Setup.
@@ -19496,7 +19492,17 @@ private:
             if(!opening){audioEngineStarted_=false;return;}
             if(armStartupDeviceOpen()) {
                 rememberSavedWasapiProfile(saved.get());
-                startupError_ = engine_.start (saved.get());
+#if defined(_WIN32)
+                if(startupAudioSetupMissingProfile_) {
+                    if(!armix::session::NativeMixerSessionStore(settingsDirectory()).exists())
+                        startupError_=openFirstRunPlayback();
+                    else {
+                        (void)engine_.start(nullptr,false,true);
+                        startupError_="Choose an output to reconnect the saved mixer";
+                    }
+                } else
+#endif
+                    startupError_ = engine_.start (saved.get());
                 completeStartupDeviceOpen();
             } else {
                 // No default, no vendor restore and no profile mutation on
@@ -19519,12 +19525,6 @@ private:
                 verifiedWasapiSetup_.has_value()&&!vendorSafeRecoveryActive()&&!startupDeviceQuarantined_;
             diagnostics_.record ("STARTUP",
                 startupError_.isEmpty() ? "Audio device initialized" : startupError_);
-            // Only pristine Windows first runs are candidates. Saved sessions,
-            // explicit ASIO/WASAPI profiles and recovered mixers are excluded.
-            if (saved == nullptr &&
-                !armix::session::NativeMixerSessionStore(settingsDirectory()).exists() &&
-                startupError_.isEmpty())
-                inspectFirstRunAudio();
             // The visible GUI receives authoritative session/status snapshots
             // as preparation progresses; no audio admission is inferred from presentation.
         }
@@ -19989,7 +19989,8 @@ private:
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            (startupAudioSetupMissingProfile_||savedMixerNeedsDevice||
+            ((startupAudioSetupMissingProfile_&&
+              (!firstRunPlaybackReady_||!engine_.directRouteAuthorized()))||savedMixerNeedsDevice||
              (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
         state.getDynamicObject()->setProperty("startupAudioSetupReason",
