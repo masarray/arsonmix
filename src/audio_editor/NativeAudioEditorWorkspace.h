@@ -189,7 +189,7 @@ public:
         mute_=add(railKeys_,"Mute","volume-x.svg",62,[this]{
             monitorMuted_=!monitorMuted_;mute_->setToggleState(monitorMuted_,juce::dontSendNotification);applyMonitorGain();
         });
-        mute_->setTooltip("Mute editor audition only (MON); recording and export unaffected");
+        mute_->setTooltip("Mute playback only; recording and export unaffected");
         monitorGain_.setName("Editor monitor gain");monitorGain_.setTitle("Editor monitor gain");
         monitorGain_.setSliderStyle(juce::Slider::LinearHorizontal);monitorGain_.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         monitorGain_.setRange(-60.,12.,.5);monitorGain_.setValue(0.,juce::dontSendNotification);
@@ -288,7 +288,7 @@ public:
         label(g,dockFallback?juce::String("Dock pending - widen window"):projectName(),titleText_.withTrimmedLeft(112),11.f,dockFallback?0xffe3aa83:0xff9facae);
         panel(g,transport_,0xff242a2e);panel(g,toolbar_,0xff252c30);
         label(g,"CAPTURE / MAIN L/R",captureLabel_,10,0xffaeb9b9);
-        label(g,"AUDITION / MON",auditionLabel_,10,0xffaeb9b9);
+        label(g,"PLAYBACK / MAIN",auditionLabel_,10,0xffaeb9b9);
         label(g,captureText(),captureStatus_,10,recording()?0xffe2a39c:0xffaeb9b9);
         label(g,previewText(),auditionStatus_,10,0xffb3c9c8);
         label(g,"EDIT CURSOR",cursorLabel_,10);
@@ -493,11 +493,11 @@ private:
     }
     juce::String previewText()const{
         switch(previewState_.phase){
-        case PreviewTransport::Phase::playing:return "Playing · MON only";
-        case PreviewTransport::Phase::waitingMon:return "Select / enable isolated MON";
+        case PreviewTransport::Phase::playing:return "Playing · MAIN";
+        case PreviewTransport::Phase::waitingMon:return "Waiting for MAIN output";
         case PreviewTransport::Phase::buffering:return "Buffering…";
         case PreviewTransport::Phase::error:return "Preview source unavailable";
-        default:return juce::String::fromUTF8("Stopped \xc2\xb7 MON only");
+        default:return juce::String::fromUTF8("Stopped \xc2\xb7 MAIN");
         }
     }
     int xAt(Frame f)const{
@@ -519,7 +519,7 @@ private:
         recess(g,timeline_);g.setColour(color(0xff20292d));g.fillRect(rail_);
         label(g,"01  MAIN MIX",rail_.reduced(7,0).withHeight(23),10);
         label(g,"STEREO L/R",rail_.reduced(7,0).withTrimmedTop(22).withHeight(18),9,0xff9aa9aa);
-        if(rail_.getHeight()>=105)label(g,"MON "+juce::String(monitorGain_.getValue(),1)+" dB",gainLabel_,9,0xffb8c8c7);
+        if(rail_.getHeight()>=105)label(g,"PLAY "+juce::String(monitorGain_.getValue(),1)+" dB",gainLabel_,9,0xffb8c8c7);
         if(plot_.isEmpty())return;
         juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(timeline_);
         g.setColour(color(0xff151e22));g.fillRect(plot_);
