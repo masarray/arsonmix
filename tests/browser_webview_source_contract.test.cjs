@@ -210,3 +210,13 @@ test("DLMS FIELD uses production-style heap lifetime for large native engine",()
  assert.match(smoke,/auto viewOwner=std::make_unique<NativeDlmsWorkspace>\(engine\)/);
  assert.doesNotMatch(smoke,/LiveAudioEngine\s+\w+\s*;/);
 });
+
+test('Audio Editor independent dock shell and tab follows Mixer',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+ const app=read('src/Main.cpp'),ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
+ assert.doesNotMatch(app,/if\(armix::browser::WebViewBrowserHost::featureAvailable\(\)\)\{\s*browserHost_=/);
+ assert.match(app,/browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>/);
+ assert.match(ribbon,/names\.splice\(1,0,\['audioeditor','Audio Editor'\]\)/);
+ assert.match(app,/audioEditorView_->setPlacementFeedback\(editorPlacement_\.desired,editorEffective_\)/);
+});

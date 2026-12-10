@@ -129,15 +129,64 @@ public:
     explicit OwnedWav24Reader(const fs::path& path):in_(path,std::ios::binary){
         std::array<unsigned char,44> h{};
         in_.read(reinterpret_cast<char*>(h.data()),h.size());
-        if(!in_||!tag(h,0,"RIFF")||!tag(h,8,"WAVE")||!tag(h,12,"fmt ")||
-           !tag(h,36,"data")||u32(h,16)!=16||u16(h,20)!=1||
-           u16(h,22)!=2||u16(h,32)!=6||u16(h,34)!=24)return;
+        if(!in_||!canonicalHeader(h))return;
         const auto bytes=u32(h,40);const auto rate=u32(h,24);
-        if(bytes%6||u32(h,4)!=std::uint64_t(bytes)+36||
-           !rate||std::uint64_t(rate)*6!=u32(h,28))return;
         in_.seekg(0,std::ios::end);
         if(!in_||in_.tellg()!=std::streampos(std::streamoff(44)+bytes))return;
         frames_=bytes/6;rate_=rate;valid_=true;
+    }
+    // Recover only a checkpoint-declared complete PCM prefix. Caller must
+    // own the idle recording directory. Never mutate the original partial,
+    // never infer committed PCM from trailing bytes, never replace a take.
+    template<class Cancel>
+    static bool recoverCheckpoint(const fs::path& partial,const fs::path& final,Cancel&& cancel){
+        if(cancel())return false;
+        std::error_code ec;
+        if(fs::is_symlink(partial,ec)||ec||!fs::is_regular_file(partial,ec)||ec)return false;
+        if(fs::exists(final,ec)||ec)return false;
+        std::ifstream in(partial,std::ios::binary);
+        Header h{};in.read(reinterpret_cast<char*>(h.data()),h.size());
+        if(!in||!canonicalHeader(h)||u32(h,40)==0)return false;
+        const auto bytes=u32(h,40);
+        in.seekg(0,std::ios::end);
+        if(!in||in.tellg()<std::streampos(std::streamoff(44)+bytes))return false;
+        in.seekg(44);if(!in)return false;
+        fs::path temp;
+        for(unsigned i=0;i<32;++i){
+            auto candidate=final;candidate+=".recovery-"+std::to_string(i);
+            ec.clear();if(fs::create_directory(candidate,ec)){temp=std::move(candidate);break;}
+            if(ec)return false;
+        }
+        if(temp.empty())return false;
+        const auto file=temp/"audio.wav";
+        bool ok=false;
+        {
+            std::ofstream out(file,std::ios::binary|std::ios::out);
+            out.write(reinterpret_cast<const char*>(h.data()),h.size());
+            std::array<char,32768> buffer{};
+            std::uint64_t remaining=bytes;
+            while(in&&out&&remaining&&!cancel()){
+                const auto n=static_cast<std::streamsize>(std::min<std::uint64_t>(remaining,buffer.size()));
+                in.read(buffer.data(),n);
+                if(!in)break;
+                out.write(buffer.data(),n);
+                if(!out)break;
+                remaining-=static_cast<std::uint64_t>(n);
+            }
+            out.flush();out.close();ok=remaining==0&&bool(out)&&!cancel();
+        }
+        if(ok){
+            // Close validation reader before publication (Windows sharing).
+            {OwnedWav24Reader check(file);ok=check.valid()&&check.frames()==bytes/6&&check.rate()==u32(h,24);}
+            if(ok&&!cancel()){
+                ec.clear();fs::create_hard_link(file,final,ec);ok=!ec;
+#if defined(_WIN32)
+                if(!ok)ok=::MoveFileW(file.c_str(),final.c_str())!=0;
+#endif
+            }else ok=false;
+        }
+        ec.clear();fs::remove(file,ec);ec.clear();fs::remove(temp,ec);
+        return ok;
     }
     bool valid()const noexcept{return valid_;}
     Frame frames()const noexcept{return frames_;}
@@ -164,6 +213,14 @@ private:
     static std::uint32_t u32(const Header& h,unsigned at){
         return std::uint32_t(h[at])|(std::uint32_t(h[at+1])<<8)|
             (std::uint32_t(h[at+2])<<16)|(std::uint32_t(h[at+3])<<24);
+    }
+    static bool canonicalHeader(const Header& h)noexcept{
+        if(!tag(h,0,"RIFF")||!tag(h,8,"WAVE")||!tag(h,12,"fmt ")||
+           !tag(h,36,"data")||u32(h,16)!=16||u16(h,20)!=1||
+           u16(h,22)!=2||u16(h,32)!=6||u16(h,34)!=24)return false;
+        const auto bytes=u32(h,40),rate=u32(h,24);
+        return bytes%6==0&&u32(h,4)==std::uint64_t(bytes)+36&&
+            rate!=0&&std::uint64_t(rate)*6==u32(h,28);
     }
     static float decode(const unsigned char* p){
         const std::uint32_t v=std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|(std::uint32_t(p[2])<<16);
