@@ -1090,8 +1090,6 @@ public:
               .withEventListener ("arMixDlmsOpen",[this](juce::var args){
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
                   const bool active=bool(args.getProperty("active",true));
-                  const double bottom=double(args.getProperty("ribbonBottom",76));
-                  if(std::isfinite(bottom)&&bottom>=16&&bottom<=160)dlmsRibbonBottom_=juce::roundToInt(bottom*mixerZoom_.factor());
                   setDlmsWorkspace(active);
               })
               .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
@@ -1112,13 +1110,6 @@ public:
               })
               .withEventListener ("arMixBrowserWorkspace", [this] (juce::var args) {
                   const auto op=args.getProperty("operation","").toString();
-                  if(op=="RIBBON_METRICS"){
-                      const double bottom=double(args.getProperty("commandsBottom",0));
-                      if(std::isfinite(bottom)&&bottom>=16&&bottom<=160){
-                          const auto next=juce::roundToInt(bottom*mixerZoom_.factor());
-                          if(next!=dlmsRibbonBottom_){dlmsRibbonBottom_=next;if(dlmsWorkspaceActive_)resized();}
-                      }
-                  }
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
                       if(op=="SHELL_FOREGROUND"){
@@ -1433,15 +1424,14 @@ public:
             const auto area=content->getBounds();
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
             if(browserHost_&&content==browserHost_.get())
-                browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsWindow_.get():nullptr,dlmsRibbonBottom_);
+                browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsWindow_.get():nullptr,0);
             else
 #endif
             {
-                if(dlmsWorkspaceActive_&&content==&browser_)browser_.setBounds(area.withHeight(juce::jlimit(0,area.getHeight(),dlmsRibbonBottom_)));
+                if(content==&browser_)browser_.setBounds(dlmsWorkspaceActive_?area.withHeight(0):area);
                 if(dlmsWorkspaceActive_&&dlmsWindow_){
                     if(dlmsWindow_->getParentComponent()!=this)addChildComponent(*dlmsWindow_);
-                    auto body=area;body.removeFromTop(juce::jlimit(0,body.getHeight(),dlmsRibbonBottom_));
-                    dlmsWindow_->setBounds(body);dlmsWindow_->toFront(false);
+                    dlmsWindow_->setBounds(area);dlmsWindow_->toFront(false);
                 }
             }
         }
@@ -1733,7 +1723,7 @@ private:
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
     std::unique_ptr<armix::lms::ui::NativeDlmsWorkspace> dlmsWindow_;
-    bool dlmsWorkspaceActive_=false;int dlmsRibbonBottom_=76;
+    bool dlmsWorkspaceActive_=false;
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
