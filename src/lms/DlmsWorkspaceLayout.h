@@ -21,10 +21,11 @@ struct Geometry {
 inline constexpr int stripWidth=105, stripPitch=108, minWidth=1024, minHeight=704;
 inline constexpr int graphTop=175, footer=26, bankHeader=36, minBank=316;
 inline constexpr int maxOutputs=32;
-// V7.5: full lower bank for speaker outputs; MAIN is a conditional upper monitor.
+// Owner-approved V7.6 FINAL: full lower bank; MAIN is a conditional upper monitor.
+// Prefer comfortable hardware lanes in a browser dock, page the remaining outputs.
 constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     count=std::clamp(count,0,maxOutputs);
-    const int target=w>=1500?208:w>=1024?190:150;
+    const int target=w>=1500?208:w>=1024?190:178;
     const int capacity=std::clamp((w-16+3)/(target+3),1,std::max(1,count));
     g.visibleOutputs=std::min(count,capacity);
     g.stripWidth=std::clamp((w-16-3*(capacity-1))/capacity,139,260);
@@ -57,7 +58,7 @@ constexpr Rect stripRackKey(const StripLanes& l,int n) noexcept {
     const int h=std::min(44,y1-y0-6);
     return {l.rack.x,y0+(y1-y0-h)/2,l.rack.w,h};
 }
-// V7.4: retain original ARI artwork, not its display dimensions.
+// Retain original ARI artwork, not its display dimensions.
 // Limit cap to 30% of lane height and 24x51 logical pixels.
 // Source detent at row 38 is the shared paint, label and drag anchor.
 struct AriFaderGeometry {int width,height,top,bottom,travel;};
@@ -68,6 +69,18 @@ constexpr AriFaderGeometry ariFaderGeometry(int laneWidth,int laneHeight) noexce
     const int h=(w*77+18)/36;
     const int top=(h*38+38)/77+3,bottom=h-(h*38+38)/77+3;
     return {w,h,top,bottom,std::max(1,laneHeight-top-bottom)};
+}
+// Separate mechanical travel and engraved scale. Reserve shadow clearance even
+// at minimum width; keep all pointer/drag geometry derived from the same lane.
+constexpr Rect stripFaderTrack(const StripLanes& l) noexcept {
+    return {l.fader.x,l.fader.y,l.fader.w-25,l.fader.h};
+}
+constexpr Rect stripGainScale(const StripLanes& l) noexcept {
+    return {l.fader.x+l.fader.w-25,l.fader.y,25,l.fader.h};
+}
+constexpr AriFaderGeometry stripCapGeometry(const StripLanes& l) noexcept {
+    const auto track=stripFaderTrack(l);
+    return ariFaderGeometry(58+std::max(1,track.w-8),track.h);
 }
 // Preserve unity gain and the lower endpoint before optional scale labels.
 constexpr bool ariFaderTick(int travel,int db) noexcept {
