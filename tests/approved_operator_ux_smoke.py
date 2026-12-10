@@ -163,8 +163,9 @@ class OperatorConsoleTests(unittest.TestCase):
         self.assertIn("area.getHeight() - 24",placement)
         self.assertIn("fitWindowPlacement(wanted,",placement)
         self.assertIn("openedMixerPlacement_=resolveMixerWindowPlacement()", main)
-        self.assertIn("autoPercent(openedMixerPlacement_.height - mixerCaptionHeight)", main)
-        self.assertIn("parse(raw.trim().toStdString(),initialPercent)", main)
+        self.assertIn("openedMixerPlacement_.height - mixerCaptionHeight", main)
+        self.assertIn("setViewportHeight(content->getHeight())", main)
+        self.assertIn("parse(raw.trim().toStdString())", main)
         self.assertIn("webViewOptions(mixerZoom_.factor()", main)
         self.assertNotIn("A virtual cable does not automatically play through headphones",bridge)
 

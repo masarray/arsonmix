@@ -18,7 +18,9 @@ M9_BETA = "v0.5.0-beta.1"
 WEBVIEW_BETA = "v0.5.0-beta.2"
 BROWSER_BETA = "v0.5.0-beta.3"
 BROWSER_SETUP_BETA = "v0.5.0-beta.4"
-BROWSER_BETAS = (BROWSER_BETA, BROWSER_SETUP_BETA)
+BROWSER_HOTFIX_BETA = "v0.5.0-beta.5"
+BROWSER_SETUP_BETAS = (BROWSER_SETUP_BETA, BROWSER_HOTFIX_BETA)
+BROWSER_BETAS = (BROWSER_BETA, *BROWSER_SETUP_BETAS)
 WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA, *BROWSER_BETAS)
 WEBVIEW_INVENTORY = "webview-full-fx-inventory.json"
 WEBVIEW_PHYSICAL_BASELINE = "30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6"
@@ -91,7 +93,7 @@ def layout(platform, tag):
     prefix = f"ArSonMix-{tag}-"
     if platform == "windows":
         binaries = [prefix + "Windows-x64-" + x for x in ("Setup.exe", "Setup.zip", "Portable.zip")]
-        if tag == BROWSER_SETUP_BETA:
+        if tag in BROWSER_SETUP_BETAS:
             binaries = binaries[:1]
         if tag == BROWSER_BETA:
             binaries.append(prefix + "Windows-x64-BrowserRuntime.zip")
@@ -235,7 +237,7 @@ def calculate(root, platform, tag, sha, existing=False):
             raise ValueError("Windows source provenance mismatch")
         if installer.get("installerSha256") != hashes[binary[0]]:
             raise ValueError("Installer provenance mismatch")
-        if tag == BROWSER_SETUP_BETA:
+        if tag in BROWSER_SETUP_BETAS:
             portable = []
             proof = build.get("browserRuntime", {})
             fx = build.get("nativeFxInventory", {})
@@ -321,7 +323,7 @@ def calculate(root, platform, tag, sha, existing=False):
     return {"schema": "arsonmix.release-trust.v1", "repository": "masarray/arsonmix",
             "sourceCommit": sha, "tag": tag, "platform": platform,
             "assets": rows, "portableFileInventory": portable,
-            "inventoryScope": ("installer-only; no Portable published" if tag == BROWSER_SETUP_BETA
+            "inventoryScope": ("installer-only; no Portable published" if tag in BROWSER_SETUP_BETAS
                                else "actual Windows portable ZIP files only; not a transitive dependency SBOM")}
 
 def verify_uploaded_draft(root, release, tag, sha):

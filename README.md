@@ -31,7 +31,7 @@ New to digital mixing? [Start your first mix](https://masarray.github.io/arsonmi
 
 ## From download to your first mix (Windows)
 
-1. **Get ArSonMix.** Open the [official download page](https://masarray.github.io/arsonmix/#download), choose the Windows installer, and run the downloaded `Setup.exe`. If the installer comes in a ZIP, extract it first.
+1. **Get ArSonMix.** On the [official download page](https://masarray.github.io/arsonmix/#download), choose **Windows x64** and run `Setup.exe`. The current Windows installer includes Browser Runtime, so no separate download is needed. If the download page is unavailable, use [GitHub Releases](https://github.com/masarray/arsonmix/releases).
 2. **Set your sound card.** Open Audio Setup and select your microphone or audio interface and your headphones or speakers. Keep the volume low at first.
 3. **Mix and create.** Add a channel, select its input and route it to MAIN (your main output). Raise the volume slowly, try an effect and save your mix.
 
@@ -43,7 +43,7 @@ New to digital mixing? [Start your first mix](https://masarray.github.io/arsonmi
 
 ## Built-in audio effects — one tool at a time
 
-Shape your voice, music and guitar with eight built-in effects. Each guide explains the controls and what you can do with them.
+Shape your voice, music and guitar with built-in effects. The guides below cover selected effects; see the release notes for what ships with each version.
 
 | Built-in FX | What it does | Explore |
 | --- | --- | --- |

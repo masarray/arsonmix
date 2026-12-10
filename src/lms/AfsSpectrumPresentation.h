@@ -56,6 +56,14 @@ public:
         }
         return changed;
     }
+    // Shape-preserving Hermite tangent (one interval in sample coordinates).
+    // Never overshoot a measured local extremum or manufacture a spectral peak.
+    static float tangent(const Values& v,std::size_t i) noexcept {
+        if(i==0)return v[1]-v[0];
+        if(i+1==bins)return v[i]-v[i-1];
+        const float a=v[i]-v[i-1],b=v[i+1]-v[i];
+        return a*b>0.f?2.f*a*b/(a+b):0.f;
+    }
     const Values& values()const noexcept{return display_;}
     SpectrumSource source()const noexcept{return source_;}
 };

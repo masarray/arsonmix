@@ -51,7 +51,7 @@ public:
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
-        browser_=b;Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1);
+        browser_=b;Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol);
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
@@ -152,6 +152,19 @@ private:
             }
             case O::key:{
                 CefKeyEvent k;k.modifiers=e.modifiers;k.windows_key_code=e.a;
+                if(e.c!=int(Mail::KeyPhase::legacy)){
+                    switch(static_cast<Mail::KeyPhase>(e.c)){
+                        case Mail::KeyPhase::down:k.type=KEYEVENT_RAWKEYDOWN;break;
+                        case Mail::KeyPhase::text:
+                            if(e.a<=0||e.a>0xffff)return;
+                            k.type=KEYEVENT_CHAR;k.character=static_cast<char16_t>(e.a);k.unmodified_character=k.character;
+                            break;
+                        case Mail::KeyPhase::up:k.type=KEYEVENT_KEYUP;break;
+                        default:return;
+                    }
+                    k.native_key_code=e.b;k.is_system_key=e.d!=0;
+                    h->SendKeyEvent(k);break;
+                }
                 k.native_key_code=int(MapVirtualKeyW(static_cast<UINT>(e.a),MAPVK_VK_TO_VSC)<<16)|1;
                 k.type=KEYEVENT_RAWKEYDOWN;h->SendKeyEvent(k);
                 if(e.b&&!(e.modifiers&(EVENTFLAG_CONTROL_DOWN|EVENTFLAG_ALT_DOWN))){
@@ -178,7 +191,17 @@ public:
         Mail::store(ui_.startupStage,3);
         // CEF parser helpers can depend on Chromium FeatureList. Never call
         // them before CefInitialize, including for offline smoke fixtures.
-        constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>let a;addEventListener('click',()=>{document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});});</script><body></body>)HTML";
+        constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}input{position:absolute;left:10px;top:10px}</style><input id="typing" aria-label="Keyboard smoke"><script>
+let a;
+const field=document.querySelector('#typing');
+field.addEventListener('keyup',e=>{
+    if(e.key==='Escape')document.body.style.background=field.value==='ook!'?'#5f2070':'#d01010';
+});
+addEventListener('click',e=>{
+    if(e.target===field)return;
+    document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});
+});
+</script>)HTML";
         const auto initial=fixture_?
             "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
         CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;

@@ -19,13 +19,25 @@ public:
     enum class Mode {fixed,live,hold,detect,bypass};
     enum class Action {profile,sensitivity,range,lift,settings,ringout,freeze,remove,clearLive,history};
     struct Row { Filter filter{}; std::uint64_t generation{}; bool fixed{},frozen{}; };
+    // Explicit Unicode code points: do not rely on narrow-literal decoding
+    // across MSVC, JUCE and source serialization.
+    static juce::String rangeLabel(int choice){
+        const auto dash=juce::String::charToString(0x2013);
+        if(choice==1)return juce::String("160 Hz ")+dash+" 8 kHz";
+        if(choice==2)return juce::String("500 Hz ")+dash+" 8 kHz";
+        return juce::String("80 Hz ")+dash+" 16 kHz";
+    }
+    static juce::String scopeLabel(){return juce::String("MAIN L/R ")+juce::String::charToString(0x00b7)+" PRE-CROSSOVER";}
+    static juce::String filterListLabel(bool focused){
+        return focused?juce::String::charToString(0x2039)+" SPECTRUM":juce::String("FILTER LIST ")+juce::String::charToString(0x203a);
+    }
     struct Snapshot {
         std::array<Row,24> slots{};
         std::uint64_t scopeGeneration{},revision{};
         double rate=48000.;
         Mode mode=Mode::bypass;
         SpectrumSource source=SpectrumSource::pre;
-        juce::String profile="MUSIC",sensitivity="0 dB",range="80 Hz – 16 kHz",lift="2 min",status="NOT CONNECTED";
+        juce::String profile="MUSIC",sensitivity="0 dB",range=rangeLabel(0),lift="2 min",status="NOT CONNECTED";
         bool available=false;
         juce::StringArray history;
     };
@@ -44,6 +56,8 @@ private:
     Layout geo_{};
     SpectrumPresentation spectrum_;
     juce::Image metal_,cap_,close_,background_;
+    float backgroundScale_=0.f;
+    float rasterScale()const noexcept{return std::clamp(juce::Component::getApproximateScaleFactorForComponent(this),1.f,2.f);}
     std::array<std::array<KeySkin,2>,4> keys_{};
     juce::Path response_;
     std::array<juce::Point<float>,24> markers_{};
@@ -68,7 +82,8 @@ private:
     }
     static juce::Font font(float size){
         static const auto face=juce::Typeface::createSystemTypefaceFor(ARMixReverbInter::InterRegular_ttf,static_cast<std::size_t>(ARMixReverbInter::InterRegular_ttfSize));
-        return juce::Font(juce::FontOptions(face).withHeight(size));
+        // JUCE total line height is not CSS/Figma em size. Match visible Inter glyphs.
+        return juce::Font(juce::FontOptions(face).withHeight(size*1.12f));
     }
     static void text(juce::Graphics& g,const juce::String& s,Rect r,float size=10.f,unsigned rgb=0xcad9de,juce::Justification j=juce::Justification::centredLeft){
         g.setFont(font(size));g.setColour(color(rgb));g.drawText(s,r,j,false);
@@ -89,6 +104,8 @@ private:
         g.setColour(juce::Colours::black.withAlpha(.4f));g.fillRoundedRectangle(r.translated(0,2),4);
         juce::ColourGradient gr(color(0x071115),0,r.getY(),color(0x162d35),0,r.getBottom(),false);
         gr.addColour(.6,color(0x12232a));g.setGradientFill(gr);g.fillRoundedRectangle(r,4);
+        // Figma inset shadow: retain the recess rather than a flat bordered card.
+        for(int i=0;i<4;++i){g.setColour(juce::Colours::black.withAlpha(.20f-float(i)*.04f));g.drawRoundedRectangle(r.reduced(1.f+float(i)),3,1);}
         g.setColour(color(0x74838b));g.drawRoundedRectangle(r.reduced(.5f),4,1);
     }
     static void drawImage(juce::Graphics& g,const juce::Image& i,Rect r){
@@ -146,9 +163,10 @@ private:
     }
     void rebuildBackground(){
         background_={};if(!geo_.fits||getWidth()<=0||getHeight()<=0)return;
-        background_=juce::Image(juce::Image::ARGB,getWidth(),getHeight(),true);
-        juce::Graphics g(background_);metal(g,getLocalBounds().toFloat());g.setColour(color(0x66747c));g.drawRect(getLocalBounds().toFloat());
-        auto t=rect(geo_.title);gradient(g,t,0x53646e,0x19282f,2);g.setColour(color(0x687e89));g.drawRoundedRectangle(t.reduced(.5f),2,1);
+        const float scale=rasterScale();backgroundScale_=scale;
+        background_=juce::Image(juce::Image::ARGB,int(std::ceil(getWidth()*scale)),int(std::ceil(getHeight()*scale)),true);
+        juce::Graphics g(background_);g.addTransform(juce::AffineTransform::scale(scale));metal(g,getLocalBounds().toFloat());g.setColour(color(0x66747c));g.drawRect(getLocalBounds().toFloat());
+        auto t=rect(geo_.title);juce::ColourGradient rail(color(0x53646e),0,t.getY(),color(0x19282f),0,t.getBottom(),false);rail.addColour(.08,color(0x394b54));g.setGradientFill(rail);g.fillRoundedRectangle(t,2);g.setColour(color(0x687e89));g.drawRoundedRectangle(t.reduced(.5f),2,1);
         auto c=rect(geo_.controls);metal(g,c);g.setColour(color(0x65737a));g.drawRoundedRectangle(c.reduced(.5f),3,1);
         glass(g,rect(geo_.graph));glass(g,rect(geo_.list));
         if(geo_.plot.w<=0)return;
@@ -172,7 +190,7 @@ private:
         switch(static_cast<Action>(action)){
             case Action::profile:menuItems_={"MUSIC","MIXED","SPEECH"};break;
             case Action::sensitivity:menuItems_={"-6 dB","0 dB","+6 dB"};break;
-            case Action::range:menuItems_={"80 Hz – 16 kHz","160 Hz – 8 kHz","500 Hz – 8 kHz"};break;
+            case Action::range:menuItems_={rangeLabel(0),rangeLabel(1),rangeLabel(2)};break;
             case Action::lift:menuItems_={"OFF","30 sec","2 min","5 min","10 min"};break;
             case Action::history:menuItems_=state_.history;if(menuItems_.isEmpty())menuItems_.add("No captured events");break;
             case Action::settings:menuItems_={"Profile: "+state_.profile,"Sensitivity: "+state_.sensitivity,"Range: "+state_.range,"Live lift: "+state_.lift,"Fixed filters saved / live filters temporary"};break;
@@ -224,16 +242,26 @@ public:
         rebuildRows();if(rate)rebuildBackground();if(curve)rebuildResponse();syncTimer();repaint();
     }
     bool setSpectrum(const SpectrumPresentation::Frame& f){return spectrum_.accept(f);}
+#if defined(ARMIX_DLMS_FIELD_SMOKE)
+    // Actual native renderer fixture; only compiled in FIELD smoke builds.
+    bool seedMeasuredSpectrumForSmoke(const SpectrumPresentation::Values& values){
+        const auto t=now();if(!setSpectrum({values,state_.source,state_.scopeGeneration,1,t}))return false;
+        spectrum_.advance(t);spectrum_.advance(t+.24);fresh_=spectrum_.fresh(t+.24);
+        return fresh_&&*std::max_element(spectrum_.values().begin(),spectrum_.values().end())>-45.f;
+    }
+#endif
     void visibilityChanged()override{syncTimer();}
     void parentHierarchyChanged()override{syncTimer();}
     void resized()override{menuAction_=-1;geo_=layout(getWidth(),getHeight(),standalone_,listFocus_);rebuildRows();rebuildBackground();rebuildResponse();syncTimer();}
     void paint(juce::Graphics& g)override{
         if(!geo_.fits){g.fillAll(color(0x303336));text(g,"Expand AFS workspace",getLocalBounds().toFloat(),12);return;}
+        if(std::abs(backgroundScale_-rasterScale())>.01f)rebuildBackground();
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         drawImage(g,background_,getLocalBounds().toFloat());
         const bool enabled=state_.available;
         const float titleWidth=geo_.wide?std::min(380.f,geo_.modes[0].x-16.f):geo_.title.w-44;
         text(g,"ARSON AFS  /  ADAPTIVE FEEDBACK SUPPRESSION",{10,3,titleWidth,24},geo_.wide?12.f:11.f,0xe5edf0);
-        if(geo_.wide&&geo_.modes[0].x>590)text(g,"MAIN L/R · PRE-CROSSOVER",{400,3,geo_.modes[0].x-410,24},11,0xbacfd6);
+        if(geo_.wide&&geo_.modes[0].x>590)text(g,scopeLabel(),{400,3,geo_.modes[0].x-410,24},11,0xbacfd6);
         const char* modes[]{"FIXED","LIVE","HOLD","DETECT","BYPASS"};
         for(int i=0;i<5;++i)key(g,geo_.modes[static_cast<std::size_t>(i)],modes[i],enabled&&int(state_.mode)==i,enabled);
         if(standalone_)drawImage(g,close_,rect(geo_.close));
@@ -244,11 +272,16 @@ public:
             juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(rect(geo_.plot).getSmallestIntegerContainer());
             if(state_.source!=SpectrumSource::off){
                 const auto& v=spectrum_.values();juce::Path line;
-                for(std::size_t i=0;i<v.size();++i){const float x=geo_.plot.x+geo_.plot.w*float(i)/float(v.size()-1),y=yRta(v[i]);
-                    if(!i)line.startNewSubPath(x,y);else{const float prev=geo_.plot.x+geo_.plot.w*float(i-1)/float(v.size()-1),mid=(prev+x)*.5f;line.cubicTo(mid,yRta(v[i-1]),mid,y,x,y);}}
+                const float dx=geo_.plot.w/float(v.size()-1);
+                line.startNewSubPath(geo_.plot.x,yRta(v[0]));
+                for(std::size_t i=1;i<v.size();++i){const float x=geo_.plot.x+dx*float(i),prev=x-dx;
+                    line.cubicTo(prev+dx/3.f,yRta(v[i-1]+SpectrumPresentation::tangent(v,i-1)/3.f),x-dx/3.f,yRta(v[i]-SpectrumPresentation::tangent(v,i)/3.f),x,yRta(v[i]));}
                 auto fill=line;fill.lineTo(geo_.plot.x+geo_.plot.w,geo_.plot.y+geo_.plot.h);fill.lineTo(geo_.plot.x,geo_.plot.y+geo_.plot.h);fill.closeSubPath();
-                juce::ColourGradient gr(color(0x64e5eb).withAlpha(.72f),0,geo_.plot.y,color(0x15364d).withAlpha(.08f),0,geo_.plot.y+geo_.plot.h,false);gr.addColour(.42,color(0x2595b3).withAlpha(.38f));g.setGradientFill(gr);g.fillPath(fill);
-                g.setColour(color(0x8be9ef));g.strokePath(line,juce::PathStrokeType(1.4f));
+                // Optics follow the measured crest, not a gain boost or invented signal.
+                const float bottom=geo_.plot.y+geo_.plot.h,crest=std::min(bottom-1.f,yRta(*std::max_element(v.begin(),v.end())));
+                juce::ColourGradient gr(color(0x64e5eb).withAlpha(.66f),0,crest,color(0x15364d).withAlpha(.08f),0,bottom,false);gr.addColour(.42,color(0x2595b3).withAlpha(.36f));g.setGradientFill(gr);g.fillPath(fill);
+                if(*std::max_element(v.begin(),v.end())>-60.f){g.setColour(color(0x64e5eb).withAlpha(.16f));g.strokePath(line,juce::PathStrokeType(3.4f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
+                if(*std::max_element(v.begin(),v.end())>-60.f){g.setColour(color(0x8be9ef));g.strokePath(line,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
                 if(!fresh_)text(g,"NO FRESH RTA",rect(geo_.plot).withHeight(20).reduced(4,0),10,0x91aab6,juce::Justification::centredRight);
             }
             g.setColour(color(0xf2ddad));g.strokePath(response_,juce::PathStrokeType(1.6f));
@@ -257,7 +290,7 @@ public:
         }
         const auto l=rect(geo_.list);text(g,"CAPTURED FILTERS",{l.getX()+10,l.getY()+2,l.getWidth()-90,19},10,0xdbe8ed);
         text(g,juce::String(int(rows_.size())).paddedLeft('0',2)+" / 24",{l.getRight()-80,l.getY()+2,70,19},10,0xbce2da,juce::Justification::centredRight);
-        if(geo_.compact||geo_.listFocus)text(g,geo_.listFocus?"‹ SPECTRUM":"FILTER LIST ›",{l.getRight()-181,l.getY()+2,94,19},9,0x9ee3e9,juce::Justification::centredRight);
+        if(geo_.compact||geo_.listFocus)text(g,filterListLabel(geo_.listFocus),{l.getRight()-181,l.getY()+2,94,19},9,0x9ee3e9,juce::Justification::centredRight);
         constexpr std::array<float,6> col{.02f,.12f,.32f,.53f,.70f,.85f},cw{.10f,.20f,.21f,.17f,.15f,.14f};
         const char* heads[]{"ID","TYPE","Hz","CUT dB","BW Hz","STATE"};
         auto cell=[&](int i,float y,float h){return Rect(l.getX()+l.getWidth()*col[i],y,l.getWidth()*cw[i]-4,h);};
@@ -285,7 +318,7 @@ public:
         if(geo_.listFocus&&selected_>=0){
             const auto& f=state_.slots[static_cast<std::size_t>(selected_)].filter.spec;
             const auto y=std::max(geo_.rows.y+visible*rh+6,l.getBottom()-45.f);
-            text(g,"SELECTED "+juce::String(selected_+1).paddedLeft('0',2)+" · "+juce::String(f.hz,1)+" Hz / "+juce::String(-f.depthDb,1)+" dB / Q "+juce::String(f.hz/f.bandwidthHz,1),{l.getX()+10,y,l.getWidth()-20,20},10,0xb9d9e2);
+            text(g,"SELECTED "+juce::String(selected_+1).paddedLeft('0',2)+" "+juce::String::charToString(0x00b7)+" "+juce::String(f.hz,1)+" Hz / "+juce::String(-f.depthDb,1)+" dB / Q "+juce::String(f.hz/f.bandwidthHz,1),{l.getX()+10,y,l.getWidth()-20,20},10,0xb9d9e2);
         }
         if(geo_.wide){
             const char* labels[]{"PROFILE","SENSITIVITY","DETECT RANGE","LIVE LIFT","SOUNDCHECK","FILTER","","",""};
@@ -296,7 +329,7 @@ public:
             const juce::String vals[]{state_.profile,state_.sensitivity,state_.range,state_.lift,"SETTINGS","RING-OUT","FREEZE","REMOVE","CLEAR LIVE","HISTORY"};
             for(int i=0;i<10;++i)key(g,geo_.actions[static_cast<std::size_t>(i)],vals[i],i==0,enabled);
         }
-        text(g,"MAIN L/R · PRE-CROSSOVER  |  "+(enabled?(artworkReady()?state_.status:state_.status+" / ARTWORK MISSING"):juce::String("NOT CONNECTED")),rect(geo_.footer),9,0xaebfc6);
+        text(g,scopeLabel()+"  |  "+(enabled?(artworkReady()?state_.status:state_.status+" / ARTWORK MISSING"):juce::String("NOT CONNECTED")),rect(geo_.footer),9,0xaebfc6);
         if(menuAction_>=0){glass(g,menuBounds_);juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(menuBounds_.getSmallestIntegerContainer());
             for(int i=0;i<menuItems_.size();++i){auto row=Rect(menuBounds_.getX()+6,menuBounds_.getY()+6+i*21,menuBounds_.getWidth()-12,21);if(row.getBottom()>menuBounds_.getBottom())break;
                 if(i%2){g.setColour(color(0x243840));g.fillRect(row);}text(g,menuItems_[i],row.reduced(4,0),11);}

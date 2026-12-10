@@ -34,7 +34,17 @@ constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
     g.bank.w=g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0;
     g.contentWidth=count?count*g.stripPitch-3:0;
 }
-constexpr int meterRows(int bankHeight) noexcept {return std::clamp((bankHeight-202)/14,6,24);}
+// V7.1 strip anatomy, derived from docked Figma OUT 01 (610:16560).
+// Short banks compact only the fixed control region; LED cells retain V51 pitch.
+struct StripAnatomy {int identity,sourceY,sourceH,rackY,rackPitch,rackH,keysY,keysH,lcdY,lcdH,meterY,portH;};
+constexpr StripAnatomy stripAnatomy(int h) noexcept {
+    return h>=350?StripAnatomy{25,29,24,56,18,17,130,19,153,17,172,49}
+                 :StripAnatomy{22,25,20,48,16,15,114,18,135,18,155,49};
+}
+constexpr int meterRows(int bankHeight) noexcept {
+    const auto a=stripAnatomy(bankHeight);
+    return std::clamp((bankHeight-a.meterY-a.portH-4)/14,5,24);
+}
 // splitOffset is a transient pixel adjustment from the reference Tune split.
 // All densities retain the channel FX rack.
 constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
@@ -48,7 +58,7 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
     // Recover header space without shrinking the fixed output controls.
     const int top=h<768?148:graphTop;
     const int maxGraph=h-top-footer-bankHeader-(focus?0:minBank)-21;
-    const int preferred=std::min(h>=960?378+(h-1020):h>=880?322+(h-900):h-574,std::max(150,(h-76)*32/100));
+    const int preferred=std::min(h>=960?378+(h-1020):h>=880?282+(h-900):h-574,std::max(150,(h-76)*42/100));
     const int base=std::clamp(preferred,150,maxGraph);
     const int gh=focus?h-262:std::clamp(base+std::clamp(splitOffset,-4096,4096),150,maxGraph);
     g.graph={18,top,graphW,gh};
@@ -66,12 +76,15 @@ constexpr Geometry layout(int w,int h,int count,int first,bool focus=false,int s
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
     if(w<288||h<576)return {};
-    if(w<760){
+    if(w<1024){
         Geometry g;g.fits=true;g.compact=true;g.inspectorOverlay=true;g.focused=focus;
-        const int top=w<600?110:99;
-        const int minimumBank=h<650?282:minBank;
+        // Figma 716/544 dock frames share a bank top of 494 at 936px body height.
+        // Use the actual dock pane, never the outer desktop width.
+        const int top=w<600?(h<650?110:128):(w>=760&&h<650?80:98);
+        const int minimumBank=w<760&&h<650?282:minBank;
         const int maxGraph=h-top-footer-51-6-minimumBank;
-        const int gh=focus?h-top-footer-12:std::clamp(h*40/100+std::clamp(splitOffset,-4096,4096),90,maxGraph);
+        const int preferred=(w<600?315:345)+(h-936)*45/100;
+        const int gh=focus?h-top-footer-12:std::clamp(preferred+std::clamp(splitOffset,-4096,4096),90,maxGraph);
         g.graph={18,top,w-36,gh};
         if(!focus){const int y=top+gh+51;g.main={8,y,stripWidth,h-footer-6-y};g.bank={219,y,w-227,g.main.h};g.splitter={8,top+gh+7,w-16,4};fitBank(g,w,count,first);}
         return g;
@@ -91,6 +104,19 @@ constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=fal
     if(!g.fits)return g;
     auto shift=[](Rect& r){if(r.h>0)r.y-=shellHeight;};
     shift(g.graph);shift(g.inspector);shift(g.main);shift(g.bank);shift(g.splitter);
+    return g;
+}
+// Contextual editors replace the graph area in the approved dock layout.
+// Keep the output header and full channel controls visible when height permits;
+// on short work areas retain the existing overlay instead of crushing faders.
+constexpr Geometry reserveContextualBank(Geometry g,int editorBottom,int minimumHeight=minBank) noexcept {
+    if(!g.fits||g.focused||g.bank.h<=0)return g;
+    const int y=editorBottom+39; // 4px gap + 35px bank header
+    if(y<=g.bank.y||g.bank.y+g.bank.h-y<minimumHeight)return g;
+    const int delta=y-g.bank.y;
+    g.bank.y+=delta;g.bank.h-=delta;
+    g.main.y+=delta;g.main.h-=delta;
+    g.splitter.y=editorBottom+1;
     return g;
 }
 constexpr int pageBank(const Geometry& g,int direction) noexcept {

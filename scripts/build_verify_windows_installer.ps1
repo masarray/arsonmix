@@ -12,7 +12,7 @@ $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
 $browserBundled=$null -ne $browserDelivery
-if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4') -and
+if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5') -and
    (-not $browserBundled -or $browserDelivery.Value -cne 'VERIFIED')){
     throw 'Browser-enabled WebView beta requires the verified offline runtime in Setup'
 }
@@ -62,17 +62,17 @@ if($PrivateM9Rc){
     $appVersion=$Matches[1]
 }
 $publicBeta=$env:ARMIX_RELEASE_TAG -ceq 'v0.5.0-beta.1'
-$publicWebView=$env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.2','v0.5.0-beta.3','v0.5.0-beta.4')
+$publicWebView=$env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.2','v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5')
 if($publicWebView){
     if($PrivateM9Rc -or $env:GITHUB_ACTIONS -cne 'true' -or
        $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
        $env:GITHUB_REF -cne ("refs/heads/releases/alpha/"+$env:ARMIX_RELEASE_TAG) -or
        $env:GITHUB_SHA -cne $sha -or $manifest.mixerPresentation -cne 'WEBVIEW_DESKTOP_PRIMARY' -or
        $manifest.webViewStartupSmoke -cne 'EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO'){
-        throw 'WebView installer requires the launched official exact Beta.2 image'
+        throw 'WebView installer requires the launched official exact WebView Beta image'
     }
     $betaCache=Get-Content -LiteralPath (Join-Path $root 'build/CMakeCache.txt') -Raw -Encoding UTF8
-    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=(0\.5\.0-beta\.[234])\r?$' -or
+    if($betaCache -cnotmatch '(?m)^ARMIX_WEBVIEW_PUBLIC_APP_VERSION:INTERNAL=([0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+)\r?$' -or
        ('v'+$Matches[1]) -cne $env:ARMIX_RELEASE_TAG){
         throw 'WebView installer requires the exact native Beta application identity'
     }
@@ -261,7 +261,7 @@ try {
        (Get-Item -LiteralPath $setup).Length -lt 2MB){throw "ISCC failed to build installer RC"}
     # Fail before install/upgrade if prior public updaters cannot accept the package.
     # Leave room for the single-file ZIP envelope, which stores the compressed EXE.
-    if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4') -and
+    if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5') -and
        (Get-Item -LiteralPath $setup).Length -gt (200MB-4KB)){
         throw 'Offline Browser Setup exceeds the 200 MiB ceiling used by already-installed updaters'
     }

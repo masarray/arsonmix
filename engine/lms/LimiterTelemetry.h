@@ -32,7 +32,9 @@ public:
         const auto x=[](std::uint64_t a){return float(a&4095U)*.05f;};
         return {x(v>>24)-120.f,x(v>>12)-120.f,x(v),sequence(v)!=0};
     }
-    void reset()noexcept{samples_={};next_=0;seq_=0;}
+    // Retain the consumed sequence across stale/invalid display intervals.
+    void expire()noexcept{samples_={};next_=0;}
+    void reset()noexcept{expire();seq_=0;}
     bool observe(std::uint64_t v)noexcept{
         const auto s=sequence(v);if(!s||s==seq_)return false;if(s<seq_)reset();
         if(seq_)for(std::uint32_t n=0;n<std::min<std::uint32_t>(s-seq_-1,capacity-1);++n)append({});
