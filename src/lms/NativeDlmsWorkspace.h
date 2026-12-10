@@ -186,38 +186,38 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     // Flat photographic cap on a raised pedestal. A few bounded, composited
     // layers approximate a soft contact shadow / light leak without a blur
     // kernel, bitmap creation or animation timer in paint.
+    static R keyCap(R r){return r.reduced(3,0).withTrimmedTop(1).withHeight(std::max(0,r.getHeight()-5));}
     void padFace(juce::Graphics& g,R r,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false,bool selected=false){
         if(r.isEmpty()||!g.clipRegionIntersects(r))return;
         const bool down=enabled&&r.contains(pressedAt_),lit=enabled&&(down||on||selected);
         juce::Graphics::ScopedSaveState bounds(g);g.reduceClipRegion(r);
         const auto socket=r.toFloat();
         g.setColour(juce::Colour(0xff14191b));g.fillRoundedRectangle(socket,2.5f);
-        const auto face=socket.reduced(3.f,0.f).withTrimmedTop(down?4.f:1.f).withHeight(socket.getHeight()-7.f);
+        const auto face=keyCap(r).toFloat();
         if(face.isEmpty())return;
-        const auto contact=face.translated(0.f,down?1.f:4.f);
-        for(int radius=3;radius>=1;--radius){
-            const float alpha=lit?(radius==1?.36f:.11f):(radius==1?.50f:.21f);
-            g.setColour((lit?tint:juce::Colours::black).withAlpha(alpha));
-            g.fillRoundedRectangle(contact.expanded(float(radius),float(radius)),2.f+float(radius));
+        const auto contact=face.translated(0.f,2.f);
+        // Same physical silhouette in every state. Light is a separate recess,
+        // never a replacement shadow that makes the active cap appear taller.
+        for(int radius=2;radius>=1;--radius){
+            g.setColour(juce::Colours::black.withAlpha(radius==1?.48f:.22f));
+            g.fillRoundedRectangle(contact.expanded(float(radius)),2.f+float(radius));
         }
         if(lit){
-            g.setColour(tint.withAlpha(down?.98f:.72f));
-            g.fillRoundedRectangle(face.getX()+1.f,face.getBottom()+1.f,std::max(0.f,face.getWidth()-2.f),1.5f,1.f);
-        }else{
-            g.setColour(juce::Colour(0xff090c0d));g.fillRoundedRectangle(contact,2.f);
+            const juce::Rectangle<float> light(face.getX()+1.f,face.getBottom()+1.f,std::max(0.f,face.getWidth()-2.f),1.5f);
+            g.setColour(tint.withAlpha(.16f));g.fillRoundedRectangle(light.expanded(1.f),2.f);
+            g.setColour(tint.withAlpha(down?.95f:.72f));g.fillRoundedRectangle(light,1.f);
         }
         {juce::Graphics::ScopedSaveState clip(g);juce::Path path;path.addRoundedRectangle(face,2.f);g.reduceClipRegion(path);
          g.setColour(juce::Colour(dark?0xff303234:0xff3c3e40));g.fillRect(face);
          if(buttonMetal_.isValid()){g.setOpacity(1.f);g.drawImage(buttonMetal_,face,juce::RectanglePlacement::fillDestination);}
          if(!enabled){g.setColour(juce::Colours::black.withAlpha(.35f));g.fillRect(face);}}
-        if(on&&enabled){g.setColour(tint);g.fillRoundedRectangle(float(r.getX()+6),face.getCentreY()-2.f,4.f,4.f,1.f);}
+        if(on&&enabled){g.setColour(tint);g.fillRoundedRectangle(face.getX()+2.f,face.getY()+3.f,3.f,3.f,1.f);}
     }
     void key(juce::Graphics& g,R r,const juce::String& label,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false,bool selected=false){
         if(r.isEmpty()||!g.clipRegionIntersects(r))return;
         padFace(g,r,on,enabled,tint,dark,selected);
         const bool down=enabled&&r.contains(pressedAt_),lit=enabled&&(down||on||selected);
-        const auto legend=r.withTrimmedLeft(on&&enabled?12:4).withTrimmedRight(4).translated(0,down?1:-2);
-        if(lit)text(g,label,legend.translated(0,1),11.5f,tint.withAlpha(.65f),juce::Justification::centred);
+        const auto legend=keyCap(r);
         text(g,label,legend,11.5f,lit?tint.interpolatedWith(juce::Colours::white,.68f):juce::Colour(enabled?0xffe0e8eb:0xff849399),juce::Justification::centred);
     }
     void editorKey(juce::Graphics& g,R r,const juce::String& label,bool active=false){
@@ -318,7 +318,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
         if(!g.clipRegionIntersects(bay))return;
         pocket(g,bay);
-        g.setColour(juce::Colour(0xff111719));g.fillRoundedRectangle(bay.toFloat().reduced(2.f),2.f);
+        g.setColour(juce::Colour(0xff2c3235));g.fillRoundedRectangle(bay.toFloat().reduced(2.f),2.f);
         const auto geometry=capGeometry(i);
         const R rail(f.getCentreX()-3,f.getY()+geometry.top,6,geometry.travel);
         g.setColour(juce::Colour(0xff070b0d));g.fillRoundedRectangle(rail.toFloat(),2.f);
@@ -333,9 +333,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(cap_.isValid()){
             juce::Graphics::ScopedSaveState state(g);g.reduceClipRegion(f);
             // Strong two-scale contact shadow, confined to the mechanical track.
-            for(int radius=4;radius>=1;--radius){
-                g.setColour(juce::Colours::black.withAlpha(radius==1?.64f:.19f));
-                g.fillRoundedRectangle(thumb.reduced(1.f).translated(1.f,4.f).expanded(float(radius)),3.f+float(radius));
+            for(int radius=6;radius>=2;radius-=2){
+                g.setColour(juce::Colours::black.withAlpha(radius==2?.52f:.16f));
+                g.fillRoundedRectangle(thumb.reduced(1.f).translated(1.f,5.f).expanded(float(radius)),3.f+float(radius));
             }
             g.setOpacity(1.f); // preserve original asset alpha, never inherit shadow opacity
             g.drawImage(cap_,thumb,juce::RectanglePlacement::stretchToFit);
@@ -343,7 +343,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     R mainPeqKey()const {return chainKey(1);}
     R mainMeterBox()const {const auto s=rect(geo_.main);return {s.getCentreX()-32,s.getY()+30,64,mainRows_*14};}
-    R muteKey(int i)const {const auto s=strip(i);return within(s,laneLayout(s).mute);}
+    R muteKey(int i)const {return rackRow(i,4);}
     void hardwareKey(juce::Graphics& g,R dst,int kind,bool on,bool enabled){
         key(g,dst,kind==0?"MUTE":kind==1?"SOLO":"PFL",on,enabled,juce::Colour(kind==0?0xffe97569:0xffefc46f));
     }
