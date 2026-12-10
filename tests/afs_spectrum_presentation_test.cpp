@@ -19,5 +19,7 @@ int main(){
     a.select(SpectrumSource::post,7);if(a.accept(f)||a.values()[0]!=-90.f)return 7;
     f.source=SpectrumSource::post;f.sequence=1;f.receivedSeconds=.7;if(!a.accept(f))return 8;
     a.select(SpectrumSource::off,7);if(a.accept(f)||a.fresh(.7)||a.advance(.8))return 9;
+    SpectrumPresentation::Values curve{};curve.fill(-40.f);curve[2]=-20.f;curve[3]=-30.f;
+    if(SpectrumPresentation::tangent(curve,2)!=0.f||SpectrumPresentation::tangent(curve,3)>=0.f||SpectrumPresentation::tangent(curve,1)!=0.f)return 10;
     std::cout<<"Spectrum smoothing cadence, generation, stale-data, invalid-frame and PRE/POST/OFF PASS\n";
 }

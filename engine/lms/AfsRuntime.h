@@ -143,7 +143,7 @@ private:
                 if(s==Source::post)b=post.push(p.postL,p.postR,false,due);
                 if(due&&p.display==display_.load(std::memory_order_acquire)){
                     const auto& v=s==Source::pre?a:b;
-                    if(v.ready){local.spectrum=v.spectrum;local.source=s;local.displayIntent=p.display;local.continuity=p.continuity;local.received=Clock::now();++local.sequence;lastSpectrum=p.end;changed=true;}
+                    if(v.ready){local.spectrum=(s==Source::pre?pre:post).programSpectrum();local.source=s;local.displayIntent=p.display;local.continuity=p.continuity;local.received=Clock::now();++local.sequence;lastSpectrum=p.end;changed=true;}
                 }
                 if(a.candidate){local.candidate=a.candidate;changed=true;
                     if(!pending&&(m==Mode::fixed||m==Mode::live)){
