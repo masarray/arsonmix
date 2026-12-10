@@ -744,12 +744,14 @@ def main():
             visible = metrics["visible"]
             # V6 menu belongs to the navigation row, not the command row.
             assert metrics['nav']['height']==34 and abs(metrics['more']['bottom']-metrics['nav']['bottom'])<=3,(width,metrics)
-            assert page.locator('.armix-ribbon-tabs [role=tab]').count()==6
+            expected_tabs = ["mixer", "audioeditor", "player", "fx", "routing", "scenes", "io", "dlms"]
+            assert page.locator('.armix-ribbon-tabs [role=tab]').evaluate_all(
+                "nodes=>nodes.map(el=>el.dataset.workflow)") == expected_tabs
             assert_ribbon_seam(page,width,check_pixels=True)
             closed_color=assert_menu_color_role(page,"mixer",False)
             tabs=page.locator('.armix-ribbon-tabs [role=tab]').evaluate_all("""nodes=>nodes.map(el=>({z:Number(getComputedStyle(el).zIndex),x:el.getBoundingClientRect().x,w:el.getBoundingClientRect().width,path:el.querySelector('path').getAttribute('d')}))""")
-            assert all(tabs[i]["z"]>tabs[i+1]["z"] for i in range(5)),(width,tabs)
-            assert all(abs(tabs[i]["x"]+tabs[i]["w"]-tabs[i+1]["x"]-22)<=1 for i in range(5)),(width,tabs)
+            assert all(tabs[i]["z"]>tabs[i+1]["z"] for i in range(len(expected_tabs)-1)),(width,tabs)
+            assert all(abs(tabs[i]["x"]+tabs[i]["w"]-tabs[i+1]["x"]-22)<=1 for i in range(len(expected_tabs)-1)),(width,tabs)
             assert all("H102 Q109 0 115 12" in t["path"] for t in tabs),(width,tabs)
             assert page.locator('.armix-ribbon-nav .logo').is_hidden()
             assert page.locator('.armix-ribbon-nav .file-name').is_hidden()
