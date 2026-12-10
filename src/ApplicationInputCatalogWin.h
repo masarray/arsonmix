@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <vector>
 
 namespace armix::ui {
@@ -65,6 +66,18 @@ inline std::vector<ApplicationInputChoice> listApplicationInputChoices() {
         return comparison==0?a.pid<b.pid:comparison<0;
     });
     return std::move(data.rows);
+}
+// A preference identifies the executable selected by the operator, not
+// yesterday's PID or a display/window title. Do not guess when ambiguous.
+inline std::optional<ApplicationInputChoice> findRememberedApplication(
+    const std::vector<ApplicationInputChoice>& rows,const juce::String& image) {
+    const ApplicationInputChoice* result=nullptr;
+    for(const auto& row:rows){
+        if(row.executable.compareIgnoreCase(image)!=0)continue;
+        if(result)return {};
+        result=&row;
+    }
+    return result?std::optional<ApplicationInputChoice>(*result):std::nullopt;
 }
 } // namespace armix::ui
 #endif

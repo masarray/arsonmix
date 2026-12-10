@@ -2636,6 +2636,9 @@ public:
     }
     // CONTROL only: capture is an explicit, separately owned source.
     armix::device::ApplicationPcmIngress& applicationInput() noexcept {return applicationIngress_;}
+    auto applicationRestoreLease(armix::mixer::ChannelId id) const noexcept {
+        return dryRoutingLab_.applicationRestoreLease(id);
+    }
     armix::mixer::ChannelId applicationInputChannel() const noexcept {
         return dryRoutingLab_.nativePlayerSource(armix::device::applicationSourceId);
     }

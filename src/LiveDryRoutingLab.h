@@ -2393,6 +2393,23 @@ public:
         return {};
     }
 
+    struct ApplicationRestoreLease {std::uint64_t epoch{},revision{},roster{};};
+    std::optional<ApplicationRestoreLease> applicationRestoreLease(armix::mixer::ChannelId id) const noexcept {
+        using namespace armix::mixer;
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        if(!nativeTopologyMatches(ep,rev)||logicalInputs_.assignedPort(id.value))return {};
+        const auto* channel=nativeAccepted_.graph.roster.find(id);
+        if(!channel||channel->role!=ChannelRole::input)return {};
+        if(std::any_of(waitingAsioInputs_.begin(),waitingAsioInputs_.end(),[id](const auto& p){return p.id==id;}))return {};
+        for(const auto& p:nativeAccepted_.graph.request.sources){
+            const bool application=p.kind==DynamicSourceKind::playerDeck&&p.deckId==applicationPcmSourceId;
+            const bool parked=p.kind==DynamicSourceKind::playerDeck&&p.deckId==parkedApplicationPcmSourceId;
+            if(p.id==id&&!(application||parked))return {};
+            if(p.id!=id&&application)return {};
+        }
+        return ApplicationRestoreLease{ep,rev,nativeAccepted_.graph.roster.revision()};
+    }
+
     // CONTROL-only truthful audio-readback. A loaded player can be PLAYING
     // with source meters active while SOURCE ONLY intentionally cuts MAIN.
     // Follow BUS/GROUP WIRE graph, never infer output from the source name.
