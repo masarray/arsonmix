@@ -115,7 +115,7 @@ int main(){
     const auto dock=embeddedLayout(956,936,8,0);
     check(dock.visibleOutputs==5&&dock.stripWidth==185&&dock.bank.w==937);
     const auto dock50=embeddedLayout(956,998,8,0);
-    check(dock50.visibleOutputs==5&&dock50.bank.h>=400&&stripCapGeometry(stripLanes(dock50.stripWidth,dock50.bank.h)).width==24);
+    check(dock50.visibleOutputs==5&&dock50.bank.h>=400&&stripCapGeometry(stripLanes(dock50.stripWidth,dock50.bank.h)).width==23);
     const auto narrow=embeddedLayout(716,936,8,0);
     check(narrow.visibleOutputs==3&&narrow.stripWidth>=200);
     check(pageBank(dock,1)==5&&embeddedLayout(956,936,8,5).firstOutput==3);

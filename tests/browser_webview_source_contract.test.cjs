@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
+const read=p=>require("node:fs").readFileSync(require("node:path").join(__dirname,"..",p),"utf8");
 const vm=require("../web/approved-channel-strip-view-model.js");
 const browser={label:"Browser Audio",mode:"BROWSER",left:-1,right:-1};
 const graph={revision:"5",rosterRevision:"4",channels:[{id:"7",role:"INPUT",source:{sourceFormat:"BROWSER",sourceId:"3"}}]};
@@ -191,4 +192,13 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(app,/onDeviceInventory=\[this\]\{return collectDeviceInventory\(false\);\}/);
  assert.match(app,/onDeviceApply=\[this\]\(juce::var args\)\{applyCustomAudioDevice\(args\);\}/);
  assert.match(app,/dlmsWindow_->deviceApplyAck\(result\)/);
+});
+
+test("DLMS FIELD uses production-style heap lifetime for large native engine",()=>{
+ const dlms=read("src/lms/NativeDlmsWorkspace.h");
+ const start=dlms.indexOf("static int fieldQualification(");
+ const smoke=dlms.slice(start,dlms.indexOf("void paint(juce::Graphics& g)override",start));
+ assert.match(smoke,/auto engineOwner=std::make_unique<LiveAudioEngine>\(\)/);
+ assert.match(smoke,/auto viewOwner=std::make_unique<NativeDlmsWorkspace>\(engine\)/);
+ assert.doesNotMatch(smoke,/LiveAudioEngine\s+\w+\s*;/);
 });
