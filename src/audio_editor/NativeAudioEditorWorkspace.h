@@ -129,14 +129,14 @@ public:
         add(header_,"Open","folder-open.svg",32,[this]{choose(EditorOp::open);});
         add(header_,"Save","save.svg",32,[this]{command(EditorOp::save);});
         add(header_,"Export","download.svg",100,[this]{choose(EditorOp::exportAudio);});
-        rec_=add(capture_,"REC","circle.svg",64,[this]{service_.record();});
-        add(capture_,"Pause REC","pause.svg",32,[this]{service_.pause();});
-        add(capture_,"Stop REC","square.svg",32,[this]{service_.stopCapture();});
-        add(audition_,"Start","skip-back.svg",32,[this]{cursor_=0;service_.stopPreview();repaint(plot_);});
+        rec_=add(captureKeys_,"REC","circle.svg",64,[this]{service_.record();});
+        add(captureKeys_,"Pause REC","pause.svg",32,[this]{service_.pause();});
+        add(captureKeys_,"Stop REC","square.svg",32,[this]{service_.stopCapture();});
+        add(audition_,"Start","skip-back.svg",32,[this]{cursor_=0;service_.stopPreview();repaint(plot_);repaint(cursorDisplay_);});
         play_=add(audition_,"Play","play.svg",56,[this]{play();});
         add(audition_,"Pause","pause.svg",32,[this]{pausePreview();});
-        add(audition_,"Stop","square.svg",32,[this]{service_.stopPreview();cursor_=selection_.valid()?selection_.begin:0;repaint(plot_);});
-        add(audition_,"End","skip-forward.svg",32,[this]{service_.stopPreview();cursor_=length();repaint(plot_);});
+        add(audition_,"Stop","square.svg",32,[this]{service_.stopPreview();cursor_=selection_.valid()?selection_.begin:0;repaint(plot_);repaint(cursorDisplay_);});
+        add(audition_,"End","skip-forward.svg",32,[this]{service_.stopPreview();cursor_=length();repaint(plot_);repaint(cursorDisplay_);});
         loopKey_=add(audition_,"Loop","repeat.svg",32,[this]{loop_=!loop_;loopKey_->setToggleState(loop_,juce::dontSendNotification);});
         add(nav_,"Zoom out","zoom-out.svg",32,[this]{zoom(2.0);});
         add(nav_,"Zoom in","zoom-in.svg",32,[this]{zoom(.5);});
@@ -187,7 +187,7 @@ public:
         transport_=area.removeFromTop(compactTransport?92:81);area.removeFromTop(5);
         auto tr=transport_.reduced(8,4);
         auto left=tr.removeFromLeft(compactTransport?150:170);
-        captureLabel_=left.removeFromTop(13);layoutSingle(capture_,left.removeFromTop(33),false);
+        captureLabel_=left.removeFromTop(13);layoutSingle(captureKeys_,left.removeFromTop(33),false);
         captureStatus_=left.removeFromTop(18);tr.removeFromLeft(8);
         auto audition=tr.removeFromLeft(compactTransport?204:240);
         auditionLabel_=audition.removeFromTop(13);layoutSingle(audition_,audition.removeFromTop(33),true);
@@ -238,7 +238,7 @@ public:
         label(g,"VIEW / SNAP",navLabel_,10);
         label(g,juce::String(rate())+" Hz · Stereo · WAV24",formatStatus_,10);
         label(g,"TOOLS       CLIP / PROCESS                                  HISTORY",toolbar_.reduced(8,2).withHeight(13),9,0xffaeb9b9);
-        paintTimeline(g);
+        if(g.clipRegionIntersects(timeline_))paintTimeline(g);
         panel(g,footer_,0xff252c30);
         label(g,"START                         END",fieldLabel_,9,0xffb1bebf);
         label(g,juce::String(view_?static_cast<int>(view_->timeline.clips.size()):0)+" clips · "+time(length()),footerText_.withHeight(19),11);
@@ -264,7 +264,7 @@ public:
                 }
             }
         }
-        syncFields();repaint(plot_);
+        syncFields();repaint(plot_);repaint(cursorDisplay_);
     }
     void mouseDrag(const juce::MouseEvent& e)override{
         if(gesture_==Gesture::overview){overviewAt(e.x);return;}
@@ -276,7 +276,7 @@ public:
             selection_={start,start+dragClipRange_.length()};
         }else if(gesture_==Gesture::trimLeft)selection_={std::clamp(f,dragClipRange_.begin,dragClipRange_.end-1),dragClipRange_.end};
         else selection_={dragClipRange_.begin,std::clamp(f,dragClipRange_.begin+1,dragClipRange_.end)};
-        syncFields();repaint(plot_);
+        syncFields();repaint(plot_);repaint(cursorDisplay_);
     }
     void mouseUp(const juce::MouseEvent&)override{
         if(gesture_==Gesture::move&&dragClip_&&selection_.begin!=dragClipRange_.begin){
@@ -369,7 +369,11 @@ private:
         }
         rec_->recordLamp(recording());play_->setToggleState(ps.phase==PreviewTransport::Phase::playing,juce::dontSendNotification);
         if(activePreview&&ps.phase==PreviewTransport::Phase::playing){cursor_=ps.cursor;ensureCursorVisible();}
-        if(changed||activeCapture||activePreview)repaint();
+        if(changed)repaint();
+        else{
+            if(activeCapture)repaint(captureStatus_);
+            if(activePreview){repaint(auditionStatus_);repaint(cursorDisplay_);repaint(timeline_);}
+        }
     }
     void ensureCursorVisible(){
         if(cursor_>=viewStart_&&cursor_<=viewStart_+visibleFrames_)return;
@@ -518,7 +522,7 @@ private:
     }
     void readSelection(){
         const auto a=parseTime(start_.getText()),b=parseTime(end_.getText());
-        if(a&&b){selection_={std::min(*a,*b),std::max(*a,*b)};cursor_=selection_.begin;repaint(plot_);}
+        if(a&&b){selection_={std::min(*a,*b),std::max(*a,*b)};cursor_=selection_.begin;repaint(plot_);repaint(cursorDisplay_);}
     }
     Range selectedOrAll()const{return selection_.valid()?selection_:Range{0,length()};}
     void submit(EditorCommand c){c.id=++serial_;service_.submit(std::move(c));}
@@ -539,7 +543,7 @@ private:
         if(!range.valid())range={0,length()};
         EditorCommand c;c.op=EditorOp::play;c.range=range;c.loop=loop_;submit(c);
     }
-    void pausePreview(){cursor_=preview_.status().cursor;service_.stopPreview();repaint(plot_);}
+    void pausePreview(){cursor_=preview_.status().cursor;service_.stopPreview();repaint(plot_);repaint(cursorDisplay_);}
     void choose(EditorOp op){
         if(chooser_)return;
         const bool exportAudio=op==EditorOp::exportAudio;
@@ -584,7 +588,7 @@ private:
     }
     EditorService& service_;RecorderService& recorder_;PreviewTransport& preview_;
     juce::Image grain_;
-    std::vector<Control> header_,capture_,audition_,nav_,edits_,footerKeys_;
+    std::vector<Control> header_,captureKeys_,audition_,nav_,edits_,footerKeys_;
     Key *rec_{},*play_{},*snapKey_{},*loopKey_{},*rippleKey_{},*undo_{},*redo_{};
     juce::TextEditor start_,end_;std::unique_ptr<juce::FileChooser> chooser_;
     RectI title_,titleText_,transport_,toolbar_,footer_,timeline_,rail_,ruler_,plot_,overview_,

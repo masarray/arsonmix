@@ -1132,8 +1132,11 @@ public:
                   if(op=="RIBBON_METRICS"){
                       const double nav=double(args.getProperty("navigationBottom",0));
                       const double commands=double(args.getProperty("commandsBottom",0));
-                      if(commands>nav&&commands<=160.)editorRibbonCss_=commands;
-                      if(nav>=16.&&nav<=72.&&nav!=dlmsNavigationCss_){dlmsNavigationCss_=nav;if(dlmsWorkspaceActive_||editorPlacement_.desired!=armix::editor::Placement::hidden)resized();}
+                      const bool ribbonChanged=commands>nav&&commands<=160.&&commands!=editorRibbonCss_;
+                      const bool navChanged=nav>=16.&&nav<=72.&&nav!=dlmsNavigationCss_;
+                      if(ribbonChanged)editorRibbonCss_=commands;
+                      if(navChanged)dlmsNavigationCss_=nav;
+                      if((ribbonChanged||navChanged)&&(dlmsWorkspaceActive_||editorPlacement_.desired!=armix::editor::Placement::hidden))resized();
                   }
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){

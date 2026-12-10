@@ -11,7 +11,7 @@ enum class EditorOp{create,open,importAudio,save,split,cut,copy,paste,erase,join
 struct EditorCommand{
     EditorOp op{};std::uint64_t id{};Range range{};Frame at{};Id clip{};
     double value{1};bool ripple{true},loop{};
-    unsigned columns{};fs::path path;
+    unsigned columns{};fs::path path;std::uint64_t previewTicket{};
 };
 struct EditorView{
     std::uint64_t sequence{},ack{};bool ok{},dirty{};
@@ -45,6 +45,7 @@ public:
             viewport_=std::move(cmd);viewTicket_.fetch_add(1);
         }else{
             if(commands_.size()>=128)return false;
+            if(cmd.op==EditorOp::play)cmd.previewTicket=++previewTicket_;
             commands_.push_back(std::move(cmd));viewTicket_.fetch_add(1);
         }
         wake_.notify_one();return true;
@@ -60,7 +61,7 @@ public:
     void stopCapture(){
         std::lock_guard lock(mutex_);desiredCapture_=false;captureChanged_=false;recorder_.stop();wake_.notify_one();
     }
-    void stopPreview(){preview_.stop();}
+    void stopPreview(){std::lock_guard lock(mutex_);++previewTicket_;preview_.stop();}
     bool captureRequested()const{std::lock_guard lock(mutex_);return desiredCapture_;}
     void cancelJob(){jobTicket_.fetch_add(1);}
     std::shared_ptr<const EditorView> view()const{
@@ -172,10 +173,15 @@ private:
         }
         case EditorOp::undo:ok=p.undo();break;
         case EditorOp::redo:ok=p.redo();break;
-        case EditorOp::play:
+        case EditorOp::play:{
+            // Check and apply under the same short control lock as Stop.
+            // A file job must never resurrect an already cancelled Play.
+            std::lock_guard lock(mutex_);
+            if(c.previewTicket!=previewTicket_){ok=true;msg="Audition superseded";break;}
             ok=c.range.valid()&&c.range.end<=p.state().length();
             if(ok)preview_.play(store_.root(),p.state(),p.rate(),c.range,c.loop);
             break;
+        }
         case EditorOp::exportAudio:ok=exportFile(c,cancel);break;
         case EditorOp::viewport:return;
         }
@@ -243,6 +249,6 @@ private:
     std::shared_ptr<const EditorView> published_;std::shared_ptr<const EditorView::Wave> wave_;
     std::atomic<bool> quit_{false};std::atomic<std::uint64_t> viewTicket_{0},jobTicket_{0};
     bool desiredCapture_{},captureChanged_{},dirty_{},capturePoll_{};
-    std::uint64_t sequence_{};std::thread worker_;
+    std::uint64_t sequence_{},previewTicket_{};std::thread worker_;
 };
 } // namespace armix::editor

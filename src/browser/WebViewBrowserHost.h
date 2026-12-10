@@ -217,7 +217,7 @@ public:
                 editor->setBounds(b.x-dock.x,b.y-dock.y,b.w,b.h);
                 if(editorSplitter_.getParentComponent()!=&dockPane_)dockPane_.addChildComponent(editorSplitter_);
                 const auto s=editorGeometry_.splitter;
-                editorSplitter_.setBounds(s.x-dock.x,s.y-dock.y,s.w,s.h);editorSplitter_.origin=dock.x+s.x-dock.x;
+                editorSplitter_.setBounds(s.x-dock.x,s.y-dock.y,s.w,s.h);editorSplitter_.origin=s.x;
                 editorSplitter_.setVisible(true);editorSplitter_.toFront(false);
             }else{
                 editorFullFallback_=editorDock;
@@ -294,7 +294,7 @@ private:
         EditorSplitter(){setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);}
         void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff242c31));g.setColour(juce::Colour(0xff59686c));g.drawVerticalLine(getWidth()/2,8.f,float(std::max(8,getHeight()-8)));}
         void mouseDown(const juce::MouseEvent&)override{start=origin;}
-        void mouseDrag(const juce::MouseEvent& e)override{if(drag)drag(start+e.getDistanceFromDragStartX());}
+        void mouseDrag(const juce::MouseEvent& e)override{const auto callback=drag;if(callback)callback(start+e.getDistanceFromDragStartX());}
         std::function<void(int)> drag;int origin{},start{};
     };
     enum class Intent {restore,toggle,youtube};
