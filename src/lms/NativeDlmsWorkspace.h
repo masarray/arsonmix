@@ -87,13 +87,14 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
         updateAfsView();repaint();
     }
-    juce::Image knob_,cap_,brushed_,editorCap_,speakerAsset_;
+    juce::Image knob_,cap_,brushed_,editorCap_,speakerAsset_,buttonMetal_;
     juce::Point<int> pressedAt_{-1,-1};
     R cachedPlot_{};std::vector<double> cachedSplits_;int cachedWays_=0;
     bool filterOverlay_=false;
     armix::ui::meter::PortraitLedPainter led_;
     std::array<armix::ui::meter::LaneState,32> lanes_{};
-    int rows_=10;
+    int rows_=10,mainRows_=10;
+    armix::ui::meter::PortraitLedPainter mainLed_;
     std::array<armix::ui::meter::LaneState,2> mainLanes_{};
     std::uint64_t mainEpoch_=0,mainFrame_=0;
     enum class Module { peq, inputPeq, compressor, delay, limiter, routing, outputMap };
@@ -173,39 +174,41 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         g.setColour(c);g.fillRect(r);
         chamfer(g,r.toFloat(),1.f,c.interpolatedWith(juce::Colours::white,.13f),c.interpolatedWith(juce::Colours::black,.36f));
     }
+    // Real existing photographic JPEG, uniformly darkened once at load.
+    // No procedural grain, highlights, gradients or simulated convex profile.
+    static juce::Image loadButtonMetal(){
+        auto photo=asset("geq31_brushed_metal.jpg");
+        if(!photo.isValid())return {};
+        auto dark=photo.createCopy();juce::Graphics g(dark);
+        g.fillAll(juce::Colours::black.withAlpha(.59f));
+        return dark;
+    }
     void padFace(juce::Graphics& g,R r,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false){
         if(r.isEmpty())return;
-        const auto socket=r.toFloat().reduced(.5f);
         const bool down=enabled&&r.contains(pressedAt_);
-        g.setColour(juce::Colour(0xff14191b));g.fillRoundedRectangle(socket,3.f);
-        const auto cap=socket.reduced(1.f,1.f).withTrimmedBottom(2.f).translated(0.f,down?1.f:0.f);
-        if(cap.isEmpty())return;
-        const auto top=on&&enabled?tint.interpolatedWith(juce::Colour(0xff33454d),.72f):juce::Colour(dark?0xff4d585d:0xff626c70);
-        const auto bottom=on&&enabled?tint.interpolatedWith(juce::Colour(0xff25343b),.82f):juce::Colour(0xff3b4549);
-        g.setColour(juce::Colour(0x77000000));g.fillRoundedRectangle(cap.translated(0.f,down?.5f:1.5f),2.5f);
-        juce::ColourGradient steel(top,0.f,cap.getY(),bottom,0.f,cap.getBottom(),false);
-        g.setGradientFill(steel);g.fillRoundedRectangle(cap,2.5f);
-        if(brushed_.isValid()){
-            juce::Graphics::ScopedSaveState clip(g);juce::Path path;path.addRoundedRectangle(cap,2.5f);g.reduceClipRegion(path);
-            g.setTiledImageFill(brushed_,0,0,.11f);g.fillRect(r);
-        }
-        g.setColour(top.brighter(.19f).withAlpha(.65f));g.fillRect(cap.getX()+3.f,cap.getY(),std::max(0.f,cap.getWidth()-6.f),.8f);
-        g.setColour(juce::Colour(0x66000000));g.fillRect(cap.getX()+3.f,cap.getBottom()-1.f,std::max(0.f,cap.getWidth()-6.f),1.f);
+        g.setColour(juce::Colour(0xff14191b));g.fillRoundedRectangle(r.toFloat(),2.5f);
+        const auto face=r.toFloat().reduced(1.f).translated(0.f,down?1.f:0.f);
+        if(face.isEmpty())return;
+        {juce::Graphics::ScopedSaveState clip(g);juce::Path path;path.addRoundedRectangle(face,2.f);g.reduceClipRegion(path);
+         g.setColour(juce::Colour(dark?0xff303234:0xff3c3e40));g.fillRect(face);
+         if(buttonMetal_.isValid()){g.setOpacity(1.f);g.drawImage(buttonMetal_,face,juce::RectanglePlacement::fillDestination);}
+         if(!enabled){g.setColour(juce::Colours::black.withAlpha(.35f));g.fillRect(face);}}
+        if(on&&enabled){g.setColour(tint);g.fillRoundedRectangle(float(r.getX()+4),float(r.getCentreY()-2),4.f,4.f,1.f);}
     }
     void key(juce::Graphics& g,R r,const juce::String& label,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false){
         if(r.isEmpty())return;
         padFace(g,r,on,enabled,tint,dark);
         const bool down=enabled&&r.contains(pressedAt_);
-        text(g,label,r.reduced(3,0).translated(0,down?1:-1),11.5f,juce::Colour(enabled?0xffe0e8eb:0xff849399),juce::Justification::centred);
+        text(g,label,r.withTrimmedLeft(on&&enabled?9:3).withTrimmedRight(3).translated(0,down?1:0),11.5f,juce::Colour(enabled?0xffe0e8eb:0xff849399),juce::Justification::centred);
     }
     void editorKey(juce::Graphics& g,R r,const juce::String& label,bool active=false){
         key(g,r,label,active,true);
     }
-    void picker(juce::Graphics& g,R r,const juce::String& label,bool primary=false){
+    void picker(juce::Graphics& g,R r,const juce::String& label,bool primary=false,bool statusLamp=false){
         if(r.isEmpty())return;
         g.setColour(juce::Colour(0xff0e2028));g.fillRoundedRectangle(r.toFloat(),3.f);
         g.setColour(juce::Colour(primary?0xff59aeba:0xff526c77));g.drawRoundedRectangle(r.toFloat().reduced(.5f),3.f,primary?1.2f:.75f);
-        text(g,label,r.withTrimmedRight(20).reduced(7,0),primary?13.f:11.5f,juce::Colour(0xffcbe8ef));
+        text(g,label,r.withTrimmedRight(statusLamp?30:20).reduced(7,0),primary?13.f:11.5f,juce::Colour(0xffcbe8ef));
         juce::Path arrow;const float x=float(r.getRight()-12),y=float(r.getCentreY());
         arrow.addTriangle(x-4.f,y-2.f,x+4.f,y-2.f,x,y+3.f);g.setColour(juce::Colour(0xff98cbd7));g.fillPath(arrow);
     }
@@ -242,13 +245,17 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     int graphHeaderY()const{return geo_.graph.y-32;}
     bool bankFocus()const{return !focus_&&getWidth()>=544;}
     R strip(int i)const{return {geo_.bank.x+(i-geo_.firstOutput)*geo_.stripPitch,geo_.bank.y,geo_.stripWidth,geo_.bank.h};}
-    R rackRow(int i,int n)const {auto s=strip(i);const auto a=stripAnatomy(s.getHeight());const int w=(s.getWidth()-14)/2;return {s.getX()+5+(n>=2?w+4:0),s.getY()+a.rackY+(n%2)*a.rackPitch,w,a.rackH};}
-    R faderDisplay(R s)const {const auto a=stripAnatomy(s.getHeight());return {s.getX()+9,s.getY()+a.lcdY,s.getWidth()-18,a.lcdH};}
-    R meterBox(R s)const {return {s.getX()+9,s.getY()+stripAnatomy(s.getHeight()).meterY,s.getWidth()-18,rows_*14};}
+    StripLanes laneLayout(R s)const{return stripLanes(s.getWidth(),s.getHeight());}
+    static R within(R s,Rect r){return rect(r).translated(s.getX(),s.getY());}
+    R rackRow(int i,int n)const {const auto s=strip(i);return within(s,stripRackKey(laneLayout(s),n));}
+    R faderDisplay(R s)const {const auto a=stripAnatomy(s.getHeight());return {s.getX()+5,s.getY()+a.lcdY,s.getWidth()-10,a.lcdH};}
+    R meterBox(R s)const {return within(s,laneLayout(s).meter);}
+    R faderBay(R s)const {return within(s,laneLayout(s).fader);}
+    R clipKey(R s)const{return within(s,laneLayout(s).clip);}
     R titleKey(int n)const {const int w=std::clamp((getWidth()-110)/3,52,getWidth()<1024?90:130);return {getWidth()-12-(3-n)*(w+5)+5,graphHeaderY()+3,w,26};}
     R filterKey()const{return titleKey(bankFocus()?2:0);}
     R inspectorRect()const{return geo_.inspectorOverlay?R(std::max(8,getWidth()-365),geo_.graph.y,std::min(347,getWidth()-16),std::min(getHeight()-geo_.graph.y-footer,std::max(260,geo_.graph.h))):rect(geo_.inspector);}
-    R fader(int i)const {const auto b=meterBox(strip(i));const int width=std::max(18,ariFaderGeometry(b.getWidth(),b.getHeight()).width);return {b.getX()+b.getWidth()*65/100-width/2,b.getY(),width,b.getHeight()};}
+    R fader(int i)const {const auto b=faderBay(strip(i));const int w=b.getWidth()-21;return {b.getX(),b.getY(),w,b.getHeight()};}
     static void identity(juce::Graphics& g,R r,juce::Colour c,juce::Colour bottom){
         if(r.isEmpty())return;
         const auto planar=c.interpolatedWith(bottom,.32f);
@@ -262,28 +269,31 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const auto inside=r.toFloat().reduced(1.f);
         if(!inside.isEmpty()){g.setColour(juce::Colour(0x55000000));g.fillRect(inside.withWidth(std::min(2.f,inside.getWidth())));}
     }
-    AriFaderGeometry capGeometry(int i)const {return ariFaderGeometry(meterBox(strip(i)).getWidth(),fader(i).getHeight());}
+    AriFaderGeometry capGeometry(int i)const {return ariFaderGeometry(58+std::max(1,fader(i).getWidth()-1),fader(i).getHeight());}
     int gainTravel(int i)const{return capGeometry(i).travel;}
     int gainY(int i,double gain)const {const auto f=fader(i);const auto c=capGeometry(i);return f.getY()+c.top+juce::roundToInt((6.-std::clamp(gain,-60.,6.))*c.travel/66.);}
     static bool levelTick(int h,int db){return h>=112||db==0||db==-24||db==-48||db==-60;}
-    void levelLane(juce::Graphics& g,int x,R b,const armix::ui::meter::LaneState& state){
+    void levelLane(juce::Graphics& g,int x,R b,const armix::ui::meter::LaneState& state,bool main=false){
         const R lane(x-3,b.getY(),16,b.getHeight());
-        recess(g,lane);g.setColour(juce::Colour(0xff06121a));g.fillRect(lane.reduced(2,1));
-        led_.paint(g,float(x),float(b.getY()),state);
+        g.setColour(juce::Colour(0xff080b0d));g.fillRect(lane);
+        // Frame masks off each 2px gap; dim cells remain visibly present at silence.
+        g.setColour(juce::Colour(0xff20292b));g.fillRect(x+armix::ui::meter::inset,b.getY(),armix::ui::meter::cellWidth,b.getHeight());
+        g.setOpacity(1.f);(main?mainLed_:led_).paint(g,float(x),float(b.getY()),state);
     }
     void peakLamp(juce::Graphics& g,R r,const armix::ui::meter::LaneState& state){
         const bool on=state.peakDb>=0.f;
         g.setColour(juce::Colour(on?0xffa83325:0xff281a1a));g.fillRect(r);
         chamfer(g,r.toFloat(),.8f,juce::Colour(on?0xffef8970:0xff301b18),juce::Colour(0xff120d0d));
-        text(g,"PK",r,9.f,juce::Colour(on?0xffffe0d2:0xffa76b60),juce::Justification::centred);
+        text(g,"CLIP",r,9.f,juce::Colour(on?0xffffe0d2:0xffa76b60),juce::Justification::centred);
     }
     void paintOutputMeter(juce::Graphics& g,int i,const OutputPatch& p){
         const auto s=strip(i),b=meterBox(s),f=fader(i);
         const auto& lane=lanes_[static_cast<std::size_t>(i)];
-        auto lcd=faderDisplay(s);recess(g,lcd);text(g,juce::String(p.gainDb,1)+" dB",lcd.withTrimmedRight(21),12.f,juce::Colour(0xff98e6f5),juce::Justification::centred);
-        peakLamp(g,lcd.removeFromRight(20).reduced(2,2),lane);
-        pocket(g,b);levelLane(g,b.getX()+7,b,lane);
-        pocket(g,f.withSizeKeepingCentre(std::min(f.getWidth(),26),f.getHeight()));
+        const auto lcd=within(s,laneLayout(s).gain);
+        recess(g,lcd);text(g,juce::String(p.gainDb,1)+" dB",lcd,11.f,juce::Colour(0xff98e6f5),juce::Justification::centred);
+        peakLamp(g,clipKey(s),lane);
+        pocket(g,b);levelLane(g,b.getX()+5,b,lane);
+        pocket(g,faderBay(s));
         const auto geometry=capGeometry(i);
         const R rail(f.getCentreX()-2,f.getY()+geometry.top,4,geometry.travel);
         juce::ColourGradient track(juce::Colour(0xff030a10),0,float(rail.getY()),juce::Colour(0xff0a222e),0,float(rail.getBottom()),false);
@@ -299,21 +309,21 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             g.setOpacity(1.f); // preserve original asset alpha, never inherit shadow opacity
             g.drawImage(cap_,thumb,juce::RectanglePlacement::stretchToFit);
         }
-        const int labelX=b.getX()+22,leftW=std::max(1,f.getX()-labelX-3);
+        const int labelX=b.getX()+16,leftW=b.getRight()-labelX-2;
         for(int db:{0,-12,-24,-36,-48,-60}){if(!levelTick(b.getHeight(),db))continue;const int y=b.getY()+6+int((-db)*(b.getHeight()-12)/60);
             text(g,juce::String(db),{labelX,y-6,leftW,12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centredRight);}
         for(int db:{6,0,-12,-24,-36,-48,-60}){if(!ariFaderTick(geometry.travel,db))continue;const int y=gainY(i,db);
-            text(g,(db>0?juce::String("+"):juce::String())+juce::String(db),{f.getRight()+2,y-6,std::max(1,b.getRight()-f.getRight()-3),12},10.f,juce::Colour(db==0?0xffe4edef:0xffaebbc0),juce::Justification::centred);}
+            text(g,(db>0?juce::String("+"):juce::String())+juce::String(db),{f.getRight()+2,y-6,std::max(1,faderBay(s).getRight()-f.getRight()-3),12},10.f,juce::Colour(db==0?0xffe4edef:0xffaebbc0),juce::Justification::centred);}
     }
     R mainPeqKey()const {return chainKey(1);}
-    R mainMeterBox()const {const auto s=rect(geo_.main);return {s.getX()+12,s.getY()+30,s.getWidth()-24,rows_*14};}
-    R muteKey(int i)const {const auto s=strip(i);const auto a=stripAnatomy(s.getHeight());return {s.getCentreX()-34,s.getY()+a.keysY,68,a.keysH};}
+    R mainMeterBox()const {const auto s=rect(geo_.main);return {s.getCentreX()-32,s.getY()+30,64,mainRows_*14};}
+    R muteKey(int i)const {const auto s=strip(i);return within(s,laneLayout(s).mute);}
     void hardwareKey(juce::Graphics& g,R dst,int kind,bool on,bool enabled){
         key(g,dst,kind==0?"MUTE":kind==1?"SOLO":"PFL",on,enabled,juce::Colour(kind==0?0xffe97569:0xffefc46f));
     }
-    R portPanel(int i)const {auto s=strip(i);const auto a=stripAnatomy(s.getHeight());return {s.getX()+5,s.getY()+a.sourceY,s.getWidth()-10,a.portH};}
+    R portPanel(int i)const {auto s=strip(i);const auto a=stripAnatomy(s.getHeight());return {s.getX()+5,s.getY()+a.sourceY,s.getWidth()-10,a.sourceH};}
     R portKey(int i)const {const auto p=portPanel(i);return p.withHeight(stripAnatomy(strip(i).getHeight()).sourceH);}
-    R deviceKey()const{return rect(dlmsDeviceKey(getWidth()));}
+    R portPickerAnchor()const{const auto id=selectedId();if(const auto* d=design())for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)if(d->outputs[static_cast<std::size_t>(i)].outputId==id)return portKey(i);return chainKey(0);}
     R pageKey(int n)const {const int x=getWidth()<480?100:184;return {x+n*34,geo_.bank.y-33,28,26};}
     void pageButton(juce::Graphics& g,R r,bool next){
         key(g,r,"");const float x=float(r.getCentreX()),y=float(r.getCentreY()),d=next?1.f:-1.f;
@@ -338,6 +348,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             if(d->outputs[static_cast<std::size_t>(i)].outputId==menuId_){const auto anchor=portKey(i);x=anchor.getX();y=anchor.getBottom()+2;break;}
         return {std::clamp(x,8,std::max(8,getWidth()-width-8)),std::clamp(y,8,std::max(8,getHeight()-height-8)),width,height};
     }
+    R menuDeviceKey()const{const auto m=menuRect();return m.withHeight(30).removeFromRight(std::min(140,m.getWidth()/2)).reduced(4,3);}
     R chainKey(int n)const{return rect(dlmsChainKey(getWidth(),n));}
     std::string selectedId()const {
         if(const auto* d=design()){
@@ -516,13 +527,19 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     }
     void editorKnob(juce::Graphics& g,R r,float u,juce::Colour tint){
         const float radius=float(std::min(r.getWidth(),r.getHeight()))*.42f,cx=float(r.getCentreX()),cy=float(r.getCentreY());
-        if(radius<=2.f)return;
-        u=std::clamp(u,0.f,1.f);
+        if(radius<=2.f)return;u=std::clamp(u,0.f,1.f);
+        const float stroke=std::clamp(radius*.15f,2.f,3.6f);
+        g.setColour(juce::Colour(0xff080c0f));g.fillEllipse(cx-radius-2.f,cy-radius-1.f,2.f*radius+4.f,2.f*radius+4.f);
         juce::Path arc,position;arc.addCentredArc(cx,cy,radius,radius,0.f,-2.35f,2.35f,true);
         position.addCentredArc(cx,cy,radius,radius,0.f,-2.35f,-2.35f+4.7f*u,true);
-        g.setColour(juce::Colour(0xff647780));g.strokePath(arc,juce::PathStrokeType(2.f));g.setColour(tint);g.strokePath(position,juce::PathStrokeType(2.f));
-        const int cap=juce::roundToInt(radius*1.48f);if(editorCap_.isValid()){juce::Graphics::ScopedSaveState state(g);g.setOpacity(1.f);g.drawImageWithin(editorCap_,int(cx)-cap/2,int(cy)-cap/2,cap,cap,juce::RectanglePlacement::centred);}
-        const float a=-2.35f+4.7f*u;g.drawLine(cx+std::sin(a)*radius*.5f,cy-std::cos(a)*radius*.5f,cx+std::sin(a)*radius*.72f,cy-std::cos(a)*radius*.72f,1.f);
+        const juce::PathStrokeType ring(stroke,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
+        g.setColour(juce::Colour(0xff354349));g.strokePath(arc,ring);g.setColour(tint);g.strokePath(position,ring);
+        const int cap=juce::roundToInt(radius*1.60f);
+        if(editorCap_.isValid()){juce::Graphics::ScopedSaveState state(g);g.setOpacity(1.f);g.drawImageWithin(editorCap_,int(cx)-cap/2,int(cy)-cap/2,cap,cap,juce::RectanglePlacement::centred);}
+        const float a=-2.35f+4.7f*u;g.setColour(juce::Colour(0xff091013));
+        g.drawLine(cx+std::sin(a)*radius*.43f,cy-std::cos(a)*radius*.43f,cx+std::sin(a)*radius*.72f,cy-std::cos(a)*radius*.72f,3.1f);
+        g.setColour(juce::Colours::white.withAlpha(.92f));
+        g.drawLine(cx+std::sin(a)*radius*.43f,cy-std::cos(a)*radius*.43f,cx+std::sin(a)*radius*.72f,cy-std::cos(a)*radius*.72f,1.6f);
     }
     void drawPeqParameter(juce::Graphics& g,int n,const juce::String& label,const juce::String& value,float u){
         auto c=peqValue(n),v=peqReadout(n);
@@ -562,15 +579,9 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
             const auto str=juce::String(values[n],1)+(n==1?" : 1":n==2||n==3?" ms":" dB");
             if(!layout.fits){drawValue(g,cell,names[n],str);continue;}
             text(g,names[n],cell.withHeight(14),10.f,juce::Colour(0xffc5d6dd),juce::Justification::centred);
-            const float cx=float(cell.getCentreX()),cy=float(cell.getY()+32);
             const float u=std::clamp((values[n]-lo[n])/(hi[n]-lo[n]),0.f,1.f);
-            juce::Path arc;arc.addCentredArc(cx,cy,17.f,17.f,0.f,-2.35f,2.35f,true);
-            g.setColour(juce::Colour(0xff62717a));g.strokePath(arc,juce::PathStrokeType(2.f));
-            juce::Path pos;pos.addCentredArc(cx,cy,17.f,17.f,0.f,-2.35f,-2.35f+4.7f*u,true);
-            g.setColour(juce::Colour(0xfff0bc79));g.strokePath(pos,juce::PathStrokeType(2.f));
-            if(editorCap_.isValid()){juce::Graphics::ScopedSaveState state(g);g.setOpacity(1.f);g.drawImageWithin(editorCap_,int(cx)-12,int(cy)-12,24,24,juce::RectanglePlacement::centred);}
-            const float angle=-2.35f+4.7f*u;
-            g.setColour(juce::Colour(0xfff0bc79));g.drawLine(cx+std::sin(angle)*8.f,cy-std::cos(angle)*8.f,cx+std::sin(angle)*12.f,cy-std::cos(angle)*12.f,1.2f);
+            const int side=std::min(40,std::max(20,value.getY()-cell.getY()-15));
+            editorKnob(g,R(cell.getCentreX()-side/2,cell.getY()+14,side,side),u,juce::Colour(0xfff0bc79));
             recess(g,value);text(g,str,value,11.f,juce::Colour(0xffd5edf2),juce::Justification::centred);
         }
         editorKey(g,compToggle(),p.compressor.enabled?"COMP ON":"COMP OFF",p.compressor.enabled);
@@ -707,7 +718,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         if(!dspId_.empty()&&geo_.fits)geo_=reserveContextualBank(geo_,dspRect().getBottom(),getWidth()<760&&getHeight()<650?282:minBank);
         prepareCompMeter();
         first_=geo_.firstOutput;designRev_=model_.revision();
-        if(geo_.fits&&!focus_){const int n=meterRows(geo_.bank.h);if(n!=rows_){rows_=n;led_.prepare(rows_,true);lanes_={};mainLanes_={};}}
+        if(geo_.fits&&!focus_){const int n=meterRows(geo_.bank.h);if(n!=rows_){rows_=n;led_.prepare(rows_,true);lanes_={};}if(geo_.main.w){const int m=mainMeterRows(geo_.main.h);if(m!=mainRows_){mainRows_=m;mainLed_.prepare(m,true);mainLanes_={};}}}
         if(!geo_.fits||!d){cachedWays_=0;for(auto& p:curves_)p.clear();for(auto& p:fills_)p.clear();return;}
         const auto nextRate=rate(*d);const auto b=plot();
         if(cachedWays_==d->ways&&cachedSplits_==d->crossoverHz&&cachedPlot_==b&&graphRate_==nextRate)return;
@@ -736,8 +747,8 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const auto main=engine_.dlmsMainMeter();
         if(!main.valid||main.epoch!=mainEpoch_){mainLanes_={};mainEpoch_=main.epoch;mainFrame_=0;}
         const bool mainNew=main.valid&&main.frame!=mainFrame_;mainFrame_=main.frame;
-        mainLanes_[0].observe(mainNew,20.f*std::log10(std::max(1.e-6f,main.left)),now,rows_);
-        mainLanes_[1].observe(mainNew,20.f*std::log10(std::max(1.e-6f,main.right)),now,rows_);
+        mainLanes_[0].observe(mainNew,20.f*std::log10(std::max(1.e-6f,main.left)),now,mainRows_);
+        mainLanes_[1].observe(mainNew,20.f*std::log10(std::max(1.e-6f,main.right)),now,mainRows_);
         if(designRev_!=model_.revision()||(design()&&rate(*design())!=graphRate_))rebuild();
         if(!dspId_.empty()&&!dspOutput())closeDsp();
         if(module_==Module::compressor&&dspOutput()){
@@ -760,7 +771,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         telemetry_.refresh(read_,fresh(),now/1000.);
         updateAfsView();
         if(structural||oldFresh!=fresh()){repaint();return;}
-        if(!focus_&&geo_.fits){if(geo_.main.w>0)repaint(mainMeterBox());for(int i=first_;i<first_+geo_.visibleOutputs;++i){auto s=strip(i);repaint(meterBox(s).getUnion(faderDisplay(s)));}}
+        if(!focus_&&geo_.fits){if(geo_.main.w>0)repaint(mainMeterBox());for(int i=first_;i<first_+geo_.visibleOutputs;++i){auto s=strip(i);repaint(meterBox(s).getUnion(faderBay(s)).getUnion(faderDisplay(s)));}}
         if(!dspId_.empty()&&(isPeq()||module_==Module::limiter||module_==Module::compressor)){repaint(moduleGraph());if(module_==Module::compressor&&compGeometry().fits)repaint(compRect(compGeometry().meter));}
     }
     void timerCallback()override {if(isShowing()||floatingAfsVisible())refresh();else telemetry_.select(-1,-1);}
@@ -796,7 +807,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const auto inventory=onDeviceInventory(),active=inventory.getProperty("active",{});
         updateDeviceReadback(active);
         const auto types=inventory.getProperty("types",{});
-        juce::PopupMenu menu;menu.addSectionHeader("Sound device · shared with Mixer");
+        juce::PopupMenu menu;menu.addSectionHeader(deviceLabel_.isNotEmpty()?deviceLabel_:juce::String("Sound device"));
         std::vector<juce::var> configs;
         if(const auto* list=types.getArray())for(const auto& type:*list){
             const auto backend=type.getProperty("name",{}).toString();
@@ -837,7 +848,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
         if(configs.empty())menu.addItem(1,"No device available",false);
         auto safe=juce::Component::SafePointer<NativeDlmsWorkspace>(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(deviceKey())).withMinimumWidth(std::max(260,deviceKey().getWidth())),
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(portPickerAnchor())).withMinimumWidth(std::max(260,portPickerAnchor().getWidth())),
             [safe,active,configs=std::move(configs)](int i){
                 if(!safe||!safe->isShowing()||i<=0||i>int(configs.size()))return;
                 const auto& c=configs[std::size_t(i-1)];
@@ -860,7 +871,7 @@ public:
     void updateDeviceReadback(const juce::var& active){
         const auto label=bool(active.getProperty("open",false))&&!bool(active.getProperty("driverReadbackStale",false))?
             active.getProperty("playbackDevice",{}).toString()+" · "+active.getProperty("backend",{}).toString():juce::String{};
-        if(label!=deviceLabel_){deviceLabel_=label;repaint(deviceKey());}
+        if(label!=deviceLabel_){deviceLabel_=label;}
     }
     void deviceApplyAck(const juce::var& ack){
         if(deviceRequest_.isEmpty()||ack.getProperty("requestId",{}).toString()!=deviceRequest_)return;
@@ -869,13 +880,13 @@ public:
         notice_=bool(ack.getProperty("ok",false))?juce::String{}:ack.getProperty("error","Device selection incomplete").toString();
         menuId_.clear();refresh();repaint();
     }
-    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),knob_(asset("mixer-gain-knob-brushed-steel.png")),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),editorCap_(asset("afs-v3-steel-cap.png")),speakerAsset_(asset("dlms-v72-speaker-skeleton.png")){
+    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),knob_(asset("mixer-gain-knob-brushed-steel.png")),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),editorCap_(asset("afs-v3-steel-cap.png")),speakerAsset_(asset("dlms-v72-speaker-skeleton.png")),buttonMetal_(loadButtonMetal()){
         setOpaque(true);setWantsKeyboardFocus(true);
         addChildComponent(numeric_);numeric_.setMultiLine(false);numeric_.setInputRestrictions(24,"0123456789.-+eE");
         numeric_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0b171d));
         numeric_.setColour(juce::TextEditor::textColourId,juce::Colour(0xffd5edf2));
         numeric_.onReturnKey=[this]{finishEntry();};numeric_.onEscapeKey=[this]{cancelEntry();grabKeyboardFocus();repaint();};
-        led_.prepare(10,true);
+        led_.prepare(10,true);mainLed_.prepare(10,true);
     }
     std::function<void()> onExit;
     std::function<bool(const juce::KeyPress&)> onZoomKey;
@@ -917,7 +928,7 @@ public:
         if(output.createDirectory().failed())return 1;
         LiveAudioEngine engine;
         NativeDlmsWorkspace view(engine);
-        if(!view.brushed_.isValid()||!view.knob_.isValid()||!view.cap_.isValid()||view.cap_.getWidth()!=36||view.cap_.getHeight()!=77||!view.editorCap_.isValid()||!view.speakerAsset_.isValid()||view.speakerAsset_.getWidth()!=180||view.speakerAsset_.getHeight()!=240)return 2;
+        if(!view.buttonMetal_.isValid()||!view.brushed_.isValid()||!view.knob_.isValid()||!view.cap_.isValid()||view.cap_.getWidth()!=36||view.cap_.getHeight()!=77||!view.editorCap_.isValid()||!view.speakerAsset_.isValid()||view.speakerAsset_.getWidth()!=180||view.speakerAsset_.getHeight()!=240)return 2;
         if(!engine.replaceDlmsDesign(engine.dlmsDesignRevision(),Editor::newStereoFourWay()))return 3;
         const auto save=[&](const char* name,int w,int h,bool focus,bool filter){
             view.focus_=focus;view.filterOverlay_=filter;view.setSize(w,h);view.rebuild();
@@ -1032,7 +1043,6 @@ public:
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         const auto* d=design();if(!geo_.fits){key(g,{8,4,std::min(100,std::max(1,getWidth()-16)),26},"Mixer");text(g,"Enlarge mixer for DLMS",{14,38,getWidth()-28,44},14.f);return;}
         metal(g,{8,4,getWidth()-16,dlmsHeaderHeight(getWidth())-2});
-        picker(g,deviceKey(),deviceRequest_.isNotEmpty()?"Changing sound device…":deviceLabel_.isNotEmpty()?deviceLabel_:"Select sound device…",true);
         if(d){
             key(g,chainKey(3),"Crossover",!afsInlineActive_&&dspId_.empty());
             key(g,chainKey(1),"Input EQ",!dspId_.empty()&&module_==Module::inputPeq);
@@ -1051,10 +1061,10 @@ public:
         text(g,title,{18,titleY+2,std::max(1,std::min(365,titleKey(0).getX()-24)),27},14.f,juce::Colour(0xffdeeaf0));
         if(getWidth()>=1024)text(g,"LR4 · 24 dB/oct",{150,titleY+2,160,27},11.f,juce::Colour(0xffa0b5bf));
         if(!d){text(g,notice_,rect(geo_.graph));return;}
-        const auto box=rect(geo_.graph),b=plot();recess(g,box);
+        const auto box=rect(geo_.graph),b=plot();g.setColour(juce::Colour(0xff030608));g.fillRect(box);
         for(int db:{0,-6,-12,-24,-36,-48,-60}){g.setColour(juce::Colour(db==0?0xff657984:0xff2c424c));g.drawHorizontalLine(juce::roundToInt(yDb(db)),float(b.getX()),float(b.getRight()));text(g,juce::String(db),{box.getX()+2,juce::roundToInt(yDb(db))-8,std::max(1,b.getX()-box.getX()-8),16},11.f,juce::Colour(0xff9bb4bd),juce::Justification::centredRight);}
         for(int f:{20,50,100,200,500,1000,2000,5000,10000,20000})if(f<=maximumHz(graphRate_)){const int x=juce::roundToInt(xHz(f));g.setColour(juce::Colour(0xff30444c));g.drawVerticalLine(x,float(b.getY()),float(b.getBottom()));text(g,f>=1000?juce::String(f/1000)+"k":juce::String(f),{x-19,b.getBottom()+4,38,18},11.f,juce::Colour(0xffa7bac2),juce::Justification::centred);}
-        {juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(b);for(int i=0;i<d->ways&&i<16;++i){g.setColour(colour(i).withAlpha(.25f));g.fillPath(fills_[static_cast<std::size_t>(i)]);}for(int i=0;i<d->ways&&i<16;++i){g.setColour(colour(i));g.strokePath(curves_[static_cast<std::size_t>(i)],juce::PathStrokeType(2.2f));}}
+        {juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(b);for(int i=0;i<d->ways&&i<16;++i){g.setGradientFill(juce::ColourGradient(colour(i).withAlpha(.55f),0.f,float(b.getY()),colour(i).withAlpha(.04f),0.f,float(b.getBottom()),false));g.fillPath(fills_[static_cast<std::size_t>(i)]);}for(int i=0;i<d->ways&&i<16;++i){g.setColour(colour(i));g.strokePath(curves_[static_cast<std::size_t>(i)],juce::PathStrokeType(2.2f));}}
         for(std::size_t i=0;i<d->crossoverHz.size();++i){const int x=juce::roundToInt(xHz(d->crossoverHz[i]));g.setColour(juce::Colour(0xffadbec4));g.drawVerticalLine(x,float(b.getY()),float(b.getBottom()));g.setColour(int(i)==selectedSplit_?juce::Colour(0xffe8f7fa):juce::Colour(0xffadbec4));g.fillEllipse(float(x)-5.5f,yDb(-6.02)-5.5f,11.f,11.f);g.setColour(juce::Colour(0xff344a55));g.fillEllipse(float(x)-4.f,yDb(-6.02)-4.f,8.f,8.f);text(g,d->crossoverHz[i]>=1000.?juce::String(d->crossoverHz[i]/1000.,2)+" kHz":juce::String(d->crossoverHz[i],0)+" Hz",splitCaption(x),12.f,juce::Colour(0xffe4edef),juce::Justification::centred);}
         for(int i=0;i<d->ways;++i){const double lo=i?d->crossoverHz[static_cast<std::size_t>(i-1)]:20.,hi=i+1<d->ways?d->crossoverHz[static_cast<std::size_t>(i)]:maximumHz(graphRate_);text(g,band(i,d->ways),{juce::roundToInt(xHz(std::sqrt(lo*hi)))-44,box.getY()+(getWidth()<1024&&box.getHeight()>=300?16:1),88,22},13.f,colour(i),juce::Justification::centred);}
         } // AFS is a real child view, not an overlaid fake graph.
@@ -1063,13 +1073,12 @@ public:
             const auto bank=rect(geo_.bank),main=rect(geo_.main);
             if(!main.isEmpty()&&g.clipRegionIntersects(main)){
                 metal(g,main);
-                text(g,"MASTER",main.withHeight(26),13.f,juce::Colour(0xff9ed9ce),juce::Justification::centred);
+                text(g,"MAIN",main.withHeight(26),13.f,juce::Colour(0xff9ed9ce),juce::Justification::centred);
                 const auto mb=mainMeterBox();pocket(g,mb);
-                const int left=mb.getCentreX()-24,right=mb.getCentreX()-4;
-                levelLane(g,left,mb,mainLanes_[0]);levelLane(g,right,mb,mainLanes_[1]);
+                const int left=mb.getX()+5,right=mb.getX()+22;
+                levelLane(g,left,mb,mainLanes_[0],true);levelLane(g,right,mb,mainLanes_[1],true);
                 for(int db:{0,-12,-24,-36,-48,-60}){if(!levelTick(mb.getHeight(),db))continue;const int y=mb.getY()+6+int((-db)*(mb.getHeight()-12)/60);
                     text(g,juce::String(db),{right+14,y-6,std::max(1,mb.getRight()-right-16),12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centredRight);}
-                text(g,"Mixer MAIN L/R",main.withTrimmedTop(30+mb.getHeight()).withHeight(18),10.f,juce::Colour(0xffa0b5bf),juce::Justification::centred);
             }
             metal(g,{8,bank.getY()-35,getWidth()-16,31});
             text(g,getWidth()<480?"Outputs":"Speaker outputs",{18,bank.getY()-35,getWidth()<480?80:164,31},13.f);
@@ -1093,30 +1102,32 @@ public:
                 metal(g,s);identity(g,s.reduced(1,0).withHeight(a.identity),accent,accent.withMultipliedBrightness(.42f));
                 text(g,speaker,s.withHeight(a.identity),13.f,juce::Colour(0xffdeeaf0),juce::Justification::centred);
                 if(p.outputId==selected){g.setColour(accent.brighter(.18f));g.fillEllipse(float(s.getX()+5),float(s.getY()+a.identity/2-2),4.f,4.f);}
-                rackItem(g,rackRow(i,0),"EQ",{},!p.peq.empty());
-                rackItem(g,rackRow(i,1),"Comp",{},p.compressor.enabled);
-                rackItem(g,rackRow(i,2),"Delay / Pol",{},p.delayMs>0.);
-                rackItem(g,rackRow(i,3),"Limiter",{},p.limiterEnabled);
-                hardwareKey(g,muteKey(i),0,r&&r->mute,true);
+                rackItem(g,rackRow(i,0),"PEQ",{},!p.peq.empty());
+                rackItem(g,rackRow(i,1),"COMP",{},p.compressor.enabled);
+                rackItem(g,rackRow(i,2),s.getWidth()<175?"DELAY":"DELAY / POL",{},p.delayMs>0.);
+                rackItem(g,rackRow(i,3),"LIMITER",{},p.limiterEnabled);
                 paintOutputMeter(g,i,p);
-                auto panel=portPanel(i);
+                hardwareKey(g,muteKey(i),0,r&&r->mute,true);
                 auto port=portKey(i);
-                picker(g,port,r?juce::String(r->identity):"Select output…");
                 juce::String status="UNASSIGNED";
                 if(r){status="PENDING";if(r->mute)status="MUTED";else if(read_.failed)status="FAILED";else if(read_.pending||read_.appliedRevision!=read_.revision)status="PENDING";else if(fresh()&&r->ordinal>=0&&r->ordinal<Stage::maxPins){switch(read_.status[static_cast<std::size_t>(r->ordinal)]){case Stage::Status::live:status="LIVE";break;case Stage::Status::occupied:status="PORT IN USE";break;case Stage::Status::missing:status="PORT MISSING";break;default:break;}}else status="NO PCM";}
-                g.setColour(status=="LIVE"?juce::Colour(0xff70c58a):juce::Colour(0xffc2a16c));g.fillEllipse(float(panel.getX()+2),float(port.getBottom()+5),5.f,5.f);
-                text(g,r?status:juce::String("Not assigned"),{panel.getX()+12,port.getBottom()+1,panel.getWidth()-12,14},10.5f,juce::Colour(0xffb4c5cb));
+                // One label, plus a status lamp when a real route exists.
+                const bool problem=r&&(status=="FAILED"||status=="PORT MISSING"||status=="PORT IN USE");
+                picker(g,port,r?(problem?status:juce::String(r->identity)):juce::String("Select output…"),false,r!=nullptr);
+                if(r){const auto c=status=="LIVE"?0xff70c58a:status=="MUTED"?0xffc2a16c:0xffe39477;
+                    g.setColour(juce::Colour(c));g.fillEllipse(float(port.getRight()-25),float(port.getCentreY()-2),4.f,4.f);
+                }
             }
         }
-        text(g,notice_.isNotEmpty()?notice_:(read_.pending?"Preparing speaker settings":read_.failed?"Speaker preparation failed":""),{10,getHeight()-26,getWidth()-20,24},11.f);
+        text(g,notice_.isNotEmpty()?notice_:(deviceRequest_.isNotEmpty()?"Changing sound device…":read_.pending?"Preparing speaker settings":read_.failed?"Speaker preparation failed":""),{10,getHeight()-26,getWidth()-20,24},11.f);
         if(!afsInlineActive_&&(!geo_.inspectorOverlay||filterOverlay_)&&g.clipRegionIntersects(inspectorRect())){auto in=inspectorRect();recess(g,in);text(g,"Frequency",in.withHeight(30).reduced(12,0),13.f);
             const int rowH=std::max(32,std::min(89,(in.getHeight()-40)/std::max(1,int(d->crossoverHz.size()))));
-            for(int i=0;i<int(d->crossoverHz.size());++i){R row=boundaryRow(i,int(d->crossoverHz.size()));if(row.getBottom()>in.getBottom())break;if(knob_.isValid()&&rowH>=60){const float cx=float(row.getX()+29),cy=float(row.getY()+29);juce::Path arc;arc.addCentredArc(cx,cy,25.f,25.f,0.f,-2.35f,2.35f,true);g.setColour(juce::Colour(0xffbac9d0));g.strokePath(arc,juce::PathStrokeType(3.f));juce::Path pos;pos.addCentredArc(cx,cy,25.f,25.f,0.f,-2.35f,float(-2.35+4.7*fractionAt(d->crossoverHz[static_cast<std::size_t>(i)],graphRate_)),true);g.setColour(juce::Colour(0xffefa64b));g.strokePath(pos,juce::PathStrokeType(3.f));{juce::Graphics::ScopedSaveState state(g);g.setOpacity(1.f);g.drawImageWithin(knob_,row.getX()+9,row.getY()+9,40,40,juce::RectanglePlacement::centred);}}text(g,band(i,d->ways)+" / "+band(i+1,d->ways),row.withTrimmedLeft(rowH>=60?70:0).withHeight(22),12.f,colour(i));auto value=row.withTrimmedLeft(rowH>=60?70:0).withTrimmedTop(22).withHeight(std::min(25,row.getHeight()-22));
+            for(int i=0;i<int(d->crossoverHz.size());++i){R row=boundaryRow(i,int(d->crossoverHz.size()));if(row.getBottom()>in.getBottom())break;if(rowH>=60){const int side=std::min(60,row.getHeight());editorKnob(g,R(row.getX(),row.getY(),side,side),float(fractionAt(d->crossoverHz[static_cast<std::size_t>(i)],graphRate_)),colour(i));}text(g,band(i,d->ways)+" / "+band(i+1,d->ways),row.withTrimmedLeft(rowH>=60?70:0).withHeight(22),12.f,colour(i));auto value=row.withTrimmedLeft(rowH>=60?70:0).withTrimmedTop(22).withHeight(std::min(25,row.getHeight()-22));
                 recess(g,value);text(g,juce::String(d->crossoverHz[static_cast<std::size_t>(i)],1)+" Hz",value,14.f,juce::Colour(0xff95e4f8),juce::Justification::centred);
                 // Filter family is stated once in the header.
             }}
         if(const auto* p=dspOutput())paintDsp(g,*p);
-        if(!menuId_.empty()){auto m=menuRect();metal(g,m);text(g,"OUTPUT / "+juce::String(menuId_),m.withHeight(30).reduced(10,0),13.f);for(int i=menuScroll_;i<std::min(int(menuPorts_.size())+1,menuScroll_+menuRows());++i){R row(m.getX()+7,m.getY()+32+(i-menuScroll_)*28,m.getWidth()-14,27);bool used=i&&menuPorts_[static_cast<std::size_t>(i-1)].occupied;juce::String label=i?menuPorts_[static_cast<std::size_t>(i-1)].name:"Unassign";if(used)label+=" / IN USE";text(g,label,row.reduced(6,0),12.f,used?juce::Colour(0xff77848b):juce::Colour(0xffd9e5e9));}text(g,"Scroll for more / Esc to close",{m.getX()+10,m.getBottom()-25,m.getWidth()-20,20},11.f);}
+        if(!menuId_.empty()){auto m=menuRect();metal(g,m);text(g,"OUTPUT / "+juce::String(menuId_),m.withHeight(30).withTrimmedRight(menuDeviceKey().getWidth()+8).reduced(10,0),12.f);key(g,menuDeviceKey(),"Sound device…");for(int i=menuScroll_;i<std::min(int(menuPorts_.size())+1,menuScroll_+menuRows());++i){R row(m.getX()+7,m.getY()+32+(i-menuScroll_)*28,m.getWidth()-14,27);bool used=i&&menuPorts_[static_cast<std::size_t>(i-1)].occupied;juce::String label=i?juce::String(menuPorts_[static_cast<std::size_t>(i-1)].name):juce::String("Unassign");if(used)label+=" / IN USE";text(g,label,row.reduced(6,0),12.f,used?juce::Colour(0xff77848b):juce::Colour(0xffd9e5e9));}text(g,"Scroll for more / Esc to close",{m.getX()+10,m.getBottom()-25,m.getWidth()-20,20},11.f);}
     }
     bool beginDelayDrag(juce::Point<int> at,bool fine){
         const auto* p=dspOutput();if(!p||module_!=Module::delay||!menuId_.empty())return false;
@@ -1175,8 +1186,7 @@ public:
     void mouseDown(const juce::MouseEvent& e)override {grabKeyboardFocus();pressedAt_=e.getPosition();repaint();if(!beginDelayDrag(e.getPosition(),e.mods.isShiftDown())&&!beginDspKnob(e.getPosition(),e.mods.isShiftDown()))handlePress(e.getPosition());}
     void handlePress(juce::Point<int> at){
         if(!geo_.fits&&R(8,4,std::min(100,std::max(1,getWidth()-16)),26).contains(at)){pressedAt_={-1,-1};if(onExit)onExit();return;}
-        if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)){if(at.y>=m.getY()+32&&at.y<m.getBottom()-28)choosePort(menuScroll_+(at.y-m.getY()-32)/28);return;}menuId_.clear();repaint();}
-        if(geo_.fits&&deviceKey().contains(at)){openDevicePicker();return;}
+        if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)){if(menuDeviceKey().contains(at)){menuId_.clear();openDevicePicker();return;}if(at.y>=m.getY()+32&&at.y<m.getBottom()-28)choosePort(menuScroll_+(at.y-m.getY()-32)/28);return;}menuId_.clear();repaint();}
         if(geo_.fits&&chainKey(0).contains(at)){openMore();return;}
         if(!dspId_.empty()&&dspRect().contains(at)){dspClick(at);return;}
         if(entryActive_)cancelEntry();
@@ -1205,7 +1215,7 @@ public:
         
         for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)if(strip(i).contains(at)){const auto& p=d->outputs[static_cast<std::size_t>(i)];followOutput(p.outputId);repaint();if(rackRow(i,0).contains(at)||rackRow(i,1).contains(at)||rackRow(i,2).contains(at)||rackRow(i,3).contains(at)){
             const auto mode=rackRow(i,0).contains(at)?Module::peq:rackRow(i,1).contains(at)?Module::compressor:rackRow(i,2).contains(at)?Module::delay:Module::limiter;
-            openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){if(!model_.mute(gestureRev_,p.outputId,!r->mute))notice_="Route no longer current";refresh();}else openPorts(p.outputId);}else if(fader(i).withSizeKeepingCentre(std::max(36,fader(i).getWidth()),fader(i).getHeight()).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
+            openDsp(p.outputId,mode);}else if(portKey(i).contains(at))openPorts(p.outputId);else if(muteKey(i).contains(at)){if(auto* r=route(p.outputId)){if(!model_.mute(gestureRev_,p.outputId,!r->mute))notice_="Route no longer current";refresh();}else openPorts(p.outputId);}else if(faderBay(strip(i)).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override {
         if(chainKey(2).contains(e.getPosition())&&design()){openAfs(true);return;}
