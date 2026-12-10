@@ -5681,8 +5681,8 @@ public:
                  std::array<float*,2>* secondaryPflTap=nullptr,
                  bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false,
                  armix::editor::LogicalMainTap* recorderMainTap=nullptr,
-                 std::uint64_t* editorMonitorKey=nullptr) noexcept {
-        if(editorMonitorKey)*editorMonitorKey=0;
+                 bool* editorMainReady=nullptr) noexcept {
+        if(editorMainReady)*editorMainReady=false;
         if(recorderMainTap)*recorderMainTap={};
         if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
         if(programme)programme->reset();
@@ -6159,14 +6159,11 @@ public:
                 secondaryPflValid&&!mixedNativeRevisions,l,r,frames))
                 *secondaryPflTap={{l,r}};
         }
-        // Isolated physical MON is the only editor audition sink. Existing
-        // PFL has priority including its return ramp; no MAIN fallback.
-        if(editorMonitorKey&&channelIdRender&&!masterMuted&&privateCueAllowed&&monitorL&&monitorR&&
-           !mixedNativeRevisions&&completedNativeRevision&&epoch()==generation){
-            const auto key=privateMonitorKey(native);
-            const auto cue=nativePublisher_.pflState(generation,completedNativeRevision,key);
-            if(key&&!cue.requested.value&&cue.settled)*editorMonitorKey=key;
-        }
+        // A preview may only follow a completed live native render of the
+        // already-assigned physical MAIN. It never acquires a device or pin.
+        if(editorMainReady&&channelIdRender&&!masterMuted&&!splitMain&&!missingMain&&
+           !mixedNativeRevisions&&completedNativeRevision&&epoch()==generation)
+            *editorMainReady=true;
         renderAudit_.completed(auditPath);
         return true;
     }

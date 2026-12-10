@@ -268,3 +268,18 @@ test("Ribbon click and native window drag remain separate gestures",()=>{
  const keyboard=click(0);tabs.emit("click",keyboard);assert.equal(keyboard.stopped,undefined);
  const dragEnd=click(1);tabs.emit("click",dragEnd);assert.equal(dragEnd.stopped,true);assert.deepEqual(sent,["BEGIN_MOVE"]);
 });
+
+test("Record audition uses verified physical MAIN after programme fan-out without MON",()=>{
+ const engine=read("src/LiveAudioEngine.h");
+ const dry=read("src/LiveDryRoutingLab.h");
+ const workspace=read("src/audio_editor/NativeAudioEditorWorkspace.h");
+ const pos=engine.indexOf("if(editorAudition){");
+ assert.ok(pos>engine.indexOf("secondaryProgrammeAppliedTicket_.store(valid?secondaryTicket:0"));
+ const block=engine.slice(pos,engine.indexOf("// Reuse the exact post-DSP/fade peaks",pos));
+ assert.match(block,/editorMainReady&&outputGate\.hardware/);
+ assert.match(block,/editorMainMix_\.apply\(outputLease\.epoch,key,physicalMain\[0\],physicalMain\[1\]/);
+ assert.doesNotMatch(block,/nativeMonitor|pflOutputAllowed|routedFxMove/);
+ assert.match(dry,/editorMainReady&&channelIdRender&&!masterMuted&&!splitMain&&!missingMain/);
+ assert.match(workspace,/PLAYBACK \/ MAIN/);
+ assert.doesNotMatch(workspace,/Select \/ enable isolated MON/);
+});
