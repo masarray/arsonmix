@@ -180,7 +180,8 @@ public:
     }
 
     juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false,
-                        bool deferPhysicalOpen=false)
+                        bool deferPhysicalOpen=false,
+                        const armix::device::WasapiEndpointIdentityGuard::RenderSelection* firstRunPlayback=nullptr)
     {
         if(!retrySavedAsio)startupAsioRetryIdentity_.reset();
         else if(!startupAsioRetryIdentity_||!attached_||directRouteAuthorized()||
@@ -206,6 +207,19 @@ public:
         // Recovery launch attaches the one callback for later explicit
         // Audio I/O Apply, but does not initialise ANY physical device.
         if(deferPhysicalOpen)return "Previous automatic audio device open was interrupted; choose Audio I/O";
+        // Non-persisted, playback-only onboarding; never open a generic
+        // ASIO or OS default by accident and never choose a capture source.
+        juce::XmlElement firstRunSetup("DEVICESETUP");
+        if(firstRunPlayback) {
+            jassert(!savedSettings && !retrySavedAsio);
+            const juce::String name(firstRunPlayback->name.c_str());
+            const auto fault=armix::device::WasapiEndpointIdentityGuard::verifyRender(*firstRunPlayback,name);
+            if(fault.isNotEmpty())return fault;
+            firstRunSetup.setAttribute("deviceType","Windows Audio");
+            firstRunSetup.setAttribute("audioOutputDeviceName",name);
+            firstRunSetup.setAttribute("audioDeviceInChans","0");
+            savedSettings=&firstRunSetup; // strict open: no implicit JUCE fallback
+        }
         const bool savedRoute = savedSettings != nullptr
             && savedSettings->hasTagName ("DEVICESETUP");
         const auto expectedBackend = savedRoute
@@ -252,7 +266,7 @@ public:
         // JUCE's selectDefaultDeviceOnFailure path (e.g. ASIO -> WASAPI).
         // Prefer both input pins on a verified stereo endpoint; saved explicit
         // channel masks still take precedence. Outputs remain DISARMED.
-        auto error = deviceManager_.initialise (2, 2, savedSettings, !savedRoute);
+        auto error = deviceManager_.initialise (firstRunPlayback ? 0 : 2, 2, savedSettings, !savedRoute);
         if(savedAsioPreflight && (error.isNotEmpty() || !deviceManager_.getCurrentAudioDevice() ||
            deviceManager_.getCurrentAudioDevice()->getActiveOutputChannels().countNumberOfSetBits()<2)) {
             auto fallback=*savedSettings;
@@ -310,7 +324,7 @@ public:
             return error;
         }
         startupAsioRetryIdentity_.reset();
-        const auto* active = deviceManager_.getCurrentAudioDevice();
+        auto* active = deviceManager_.getCurrentAudioDevice();
         if (active == nullptr)
             return "Selected audio backend has no open device";
         if (savedRoute)
@@ -335,6 +349,17 @@ public:
             {
                 deviceManager_.closeAudioDevice();
                 return "Saved audio route identity changed: choose an explicit ASIO/WASAPI device in AUDIO SETUP";
+            }
+        }
+        if(firstRunPlayback) {
+            const auto setup=deviceManager_.getAudioDeviceSetup();
+            const auto fault=armix::device::WasapiEndpointIdentityGuard::verifyRender(
+                *firstRunPlayback,setup.outputDeviceName);
+            if(fault.isNotEmpty()||!active->isOpen()||
+               active->getActiveOutputChannels().countNumberOfSetBits()<2||
+               !setup.inputDeviceName.isEmpty()||!active->getActiveInputChannels().isZero()) {
+                deviceManager_.closeAudioDevice();
+                return fault.isNotEmpty()?fault:juce::String("Headphone or speaker output could not start");
             }
         }
         // The native registration comparison MUST complete while the DIRECT

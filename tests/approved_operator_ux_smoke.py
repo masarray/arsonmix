@@ -139,7 +139,7 @@ class OperatorConsoleTests(unittest.TestCase):
         self.assertIn("CANNOT_ATOMICALLY_COMMIT_CHANNEL_APPEARANCE",appearance)
         self.assertIn("STALE_CHANNEL_APPEARANCE_REVISION",appearance)
         self.assertIn("CHANNEL_NAME_ALREADY_IN_USE",appearance)
-        self.assertIn("deviceManager_.initialise (2, 2, savedSettings, !savedRoute)",engine)
+        self.assertIn("deviceManager_.initialise (firstRunPlayback ? 0 : 2, 2, savedSettings, !savedRoute)",engine)
         device_vm=(ROOT/"web/approved-device-view-model.js").read_text(encoding="utf-8")
         self.assertIn("active.enabledInputs",device_vm)
         self.assertIn("view.inputPins",bridge)

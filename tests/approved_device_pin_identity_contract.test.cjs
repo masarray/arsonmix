@@ -1011,7 +1011,7 @@ test("saved mixer remap automatically offers verified playback-only recovery",()
   const source=fs.readFileSync("src/Main.cpp","utf8");
   const bridge=fs.readFileSync("web/approved-native-bridge.js","utf8");
   const vm=require("../web/approved-device-view-model.js");
-  assert.match(source,/startupAudioSetupMissingProfile_\|\|savedMixerNeedsDevice/);
+  assert.match(source,/startupAudioSetupMissingProfile_&&\s*\(!firstRunPlaybackReady_\|\|!engine_\.directRouteAuthorized\(\)\)\)\|\|savedMixerNeedsDevice/);
   assert.match(source,/savedMixerNeedsDevice\?"SAVED_MIXER_REMAP"/);
   assert.match(bridge,/startupAudioSetupReason==="FIRST_SETUP"[\s\S]{0,125}openNativeAudioIO\(null,false,true\)/);
   assert.match(bridge,/restoreAudio==="true"\?"Restore audio"/);
