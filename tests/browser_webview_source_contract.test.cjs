@@ -68,7 +68,7 @@ test("WebView docks Browser below the measured full-width WebView ribbon",()=>{
  assert.match(ribbon,/bar\.getBoundingClientRect\(\)\.bottom/);
  assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
  assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
- assert.match(host,/const int ribbon=embeddedView_!=nullptr\?embeddedRibbon_:ribbonBottom_;/);
+ assert.match(host,/const int ribbon=juce::jlimit\(0,area\.getHeight\(\),ribbonBottom_\);/);
  assert.match(host,/belowMixerRibbon\(base,ribbon\)/);
  assert.match(host,/workspace_\.place\(area,present,pane\)/);
 });
@@ -83,7 +83,7 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  const css=read("scripts/clean_ribbon_v6.css");
  const toolbar=read("src/browser/NativeBrowserWorkspace.h");
  assert.match(host,/dockPane_\.addToDesktop\(0,parent\)/);
- assert.match(host,/SetWindowPos\(background,foreground,/);
+ assert.match(host,/position\(background,foreground,dockBounds,0\)/);
  assert.match(host,/mixerPlane_\.addAndMakeVisible\(mixer_\);/);
  assert.match(app,/setProperty\("dockBodyWidth",browserHost_->dockBodyWidth\(\)\)/);
  assert.match(ribbon,/app.style.setProperty\('--armix-dock-body-width',width\+'px'\)/);
@@ -104,7 +104,7 @@ test("One foreground region puts every popup above Browser without manipulating 
  assert.match(ribbon,/role="dialog"/);
  assert.match(bridge,/root.setAttribute\("data-armix-mixer-foreground",""\)/);
  assert.match(app,/setMixerForeground\(bool\(modal\),regions.getArray\(\)\)/);
- assert.match(host,/SetWindowPos\(background,foreground,/);
+ assert.match(host,/position\(background,foreground,dockBounds,0\)/);
  assert.match(host,/combine\(dockPixels_,RGN_DIFF\)/);
  assert.match(host,/combine\(rect,RGN_OR\)/);
  assert.match(host,/SetWindowRgn\(dockedMixerHandle_,region,TRUE\)/);
@@ -132,9 +132,13 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
  const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
  const host=read("src/browser/NativeBrowserWorkspace.h");
  const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
- assert.match(host,/hasKeyboardFocus\(false\)&&\s*GetFocus\(\)==hwnd&&self\.session_\.hasNativeKeyProtocol\(\)/);
+ assert.match(host,/hasKeyboardFocus\(false\)&&\s*GetFocus\(\)==hwnd\)/);
  assert.match(host,/self\.forwardNativeKey\(msg,w,l\);\s*return 0;/);
  assert.match(host,/focusLost\(FocusChangeType\)override\{\s*#if defined\(_WIN32\)\s*detachKeyPeer\(\)/);
+ assert.match(host,/if\(keyPeer_&&GetFocus\(\)==keyPeer_\)return true/);
+ const legacy=host.split('if(!session_.hasNativeKeyProtocol()){')[1]?.split('const auto phase=')[0];
+ assert.match(legacy,/if\(text\)\{[\s\S]*session_\.send\(Action::key,scan==-1\?VK_PACKET:scan&255,int\(key\)/);
+ assert.match(legacy,/else if\(down&&key!=VK_PROCESSKEY&&key!=VK_PACKET/);
  assert.match(host,/text\?KeyMail::KeyPhase::text:down\?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up/);
  assert.match(broker,/Mail::store\(ui_\.ready,1\|Mail::nativeKeyProtocol\)/);
  const separate=broker.split('if(e.c!=int(Mail::KeyPhase::legacy)){')[1]?.split('MapVirtualKeyW')[0];
@@ -146,17 +150,21 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
 test("DLMS keeps the measured navigation and uses a native logical viewport",()=>{
  const app=read("src/Main.cpp"),dlms=read("src/lms/NativeDlmsWorkspace.h");
  assert.match(app,/dlmsNavigationCss_\*zoom/);
- assert.match(app,/setEmbeddedWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,navigation\)/);
- assert.match(app,/area\.withTrimmedTop\(navigation\)/);
+ assert.match(app,/setBodyWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,/);
+ assert.match(app,/area\.withTrimmedTop\(editorRibbon\)/);
  assert.match(app,/setContentNonOwned\(&mixerShell_,false\)/);
  assert.match(app,/mixerShell_\.addAndMakeVisible\(browser_\)/);
  assert.match(app,/mixerShell_\.addChildComponent\(\*dlmsViewport_\)/);
  assert.match(app,/content->getLocalBounds\(\)/);
- const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js"),css=read("scripts/clean_ribbon_v6.css");
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js"),host=read("src/browser/WebViewBrowserHost.h");
  assert.match(ribbon,/\['mixer','Mixer'\]/);
  assert.match(ribbon,/navigationBottom:header\.getBoundingClientRect\(\)\.bottom/);
- assert.match(ribbon,/toggleAttribute\('data-armix-dlms-active',id==='dlms'\)/);
- assert.match(css,/data-armix-dlms-active\] \.armix-ribbon-tab:first-child\{position:sticky/);
+ assert.match(ribbon,/toggleAttribute\('data-armix-native-body',id==='dlms'\|\|id==='audioeditor'/);
+ assert.match(host,/bodyPane_\.addToDesktop\(0,parent\)/);
+ assert.match(host,/position\(hwnd,foreground,body,0\)/);
+ assert.match(host,/bodyPixels_\.isEmpty\(\)\|\|combine\(bodyPixels_,RGN_DIFF\)/);
+ assert.match(host,/mixer_\.setBounds\(mixerPlane_\.getLocalBounds\(\)\)/);
+ assert.doesNotMatch(host,/mixer_\.setBounds\([^\n]*withHeight/);
  assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);
  assert.match(dlms,/g\.setOpacity\(1\.f\);[^\n]*\n\s*g\.drawImage\(cap_/);
  assert.match(dlms,/if\(!dspRect\(\)\.contains\(at\)\)return;/);
@@ -214,12 +222,32 @@ test("DLMS FIELD uses production-style heap lifetime for large native engine",()
  assert.doesNotMatch(smoke,/LiveAudioEngine\s+\w+\s*;/);
 });
 
-test('Audio Editor independent dock shell and tab follows Mixer',()=>{
+test('Record has one shared shell and follows Mixer',()=>{
  const fs=require('node:fs'),path=require('node:path');
  const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
  const app=read('src/Main.cpp'),ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
  assert.doesNotMatch(app,/if\(armix::browser::WebViewBrowserHost::featureAvailable\(\)\)\{\s*browserHost_=/);
  assert.match(app,/browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>/);
- assert.match(ribbon,/names\.splice\(1,0,\['audioeditor','Audio Editor'\]\)/);
+ assert.match(ribbon,/names\.splice\(1,0,\['audioeditor','Record'\]\)/);
+ assert.match(read('engine/audio_editor/WorkspacePlacement.h'),/g\.editor=\{0,ribbonBottom,width,body\}/);
  assert.match(app,/audioEditorView_->setPlacementFeedback\(editorPlacement_\.desired,editorEffective_\)/);
+});
+
+test("Ribbon click and native window drag remain separate gestures",()=>{
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ const block=ribbon.split("   let start=null,suppressDragClick=false;")[1]?.split("   tabs.addEventListener('dblclick'")[0];
+ assert.ok(block);
+ const ev=()=>{const listeners={};return {addEventListener(n,f){listeners[n]=f;},emit(n,e){listeners[n]?.(e);}};};
+ const tabs=ev(),win=ev(),sent=[];
+ new Function("tabs","window","windowAdmitted","windowMaximised","windowSend","let start=null,suppressDragClick=false;"+block)(tabs,win,true,false,op=>sent.push(op));
+ const target={closest:()=>true};
+ const pointer=(x=0,buttons=1)=>({pointerId:7,pointerType:"mouse",isPrimary:true,button:0,buttons,target,screenX:x,screenY:0});
+ const click=detail=>({detail,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;}});
+ tabs.emit("pointerdown",pointer());
+ win.emit("pointermove",pointer(4));
+ win.emit("pointerup",pointer(4,0));
+ const tap=click(1);tabs.emit("click",tap);assert.equal(tap.stopped,undefined);assert.deepEqual(sent,[]);
+ tabs.emit("pointerdown",pointer());win.emit("pointermove",pointer(5));win.emit("pointermove",pointer(9));win.emit("pointerup",pointer(9,0));
+ const keyboard=click(0);tabs.emit("click",keyboard);assert.equal(keyboard.stopped,undefined);
+ const dragEnd=click(1);tabs.emit("click",dragEnd);assert.equal(dragEnd.stopped,true);assert.deepEqual(sent,["BEGIN_MOVE"]);
 });

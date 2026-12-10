@@ -283,7 +283,7 @@ public:
             juce::Graphics::ScopedSaveState saved(g);g.reduceClipRegion(title_);
             g.setTiledImageFill(grain_,0,0,.15f);g.fillRect(title_);
         }
-        label(g,"AUDIO EDITOR",titleText_.withWidth(112),11.f,0xffb7c5c7);
+        label(g,"RECORD",titleText_.withWidth(112),11.f,0xffb7c5c7);
         const bool dockFallback=(desiredPlacement_==Placement::dockLeft||desiredPlacement_==Placement::dockRight)&&effectivePlacement_==Placement::full;
         label(g,dockFallback?juce::String("Dock pending - widen window"):projectName(),titleText_.withTrimmedLeft(112),11.f,dockFallback?0xffe3aa83:0xff9facae);
         panel(g,transport_,0xff242a2e);panel(g,toolbar_,0xff252c30);
@@ -745,7 +745,7 @@ private:
 };
 class FloatingWindow final:public juce::DocumentWindow{
 public:
-    explicit FloatingWindow(Workspace& view):juce::DocumentWindow("ArSonMix Audio Editor",color(0xff30373b),allButtons,true){
+    explicit FloatingWindow(Workspace& view):juce::DocumentWindow("ArSonMix Record",color(0xff30373b),allButtons,true){
         setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(760,420,8192,8192);
         setContentNonOwned(&view,false);centreWithSize(1456,720);
     }

@@ -460,10 +460,12 @@ def assert_native_side_by_side(browser, bundle_path):
 
     # Layout/bank actions must not send any native mixer, device, transport,
     # or FX mutation. Only read-only UI readiness telemetry is expected.
-    events = page.evaluate("window.__events.map(e=>e.name)")
-    assert not [e for e in events if e not in {
+    events = page.evaluate("window.__events")
+    unexpected = [e for e in events if e["name"] not in {
         "arMixGuiPerformance", "arMixRibbonWindow", "arMixGuiPerf"
-    }], events
+    } and not (e["name"] == "arMixBrowserWorkspace" and
+               (e.get("payload") or {}).get("operation") in {"RIBBON_METRICS", "SHELL_FOREGROUND"})]
+    assert not unexpected, unexpected
     page.locator(".console-pane").evaluate("e=>e.scrollTop=0")
     bar.evaluate("e=>e.scrollLeft=0")
     page.screenshot(path="operator-ux-side-by-side-568.png")
@@ -512,6 +514,30 @@ def assert_native_docked_browser_shell(browser, bundle_path):
             box=row.bounding_box()
             assert box["x"]==dock_left and box["width"]==dock_width,(width,box)
         assert toolbar.bounding_box()["y"]+toolbar.bounding_box()["height"]==body.bounding_box()["y"]
+        # The browser/mock protocol still requires a single transition from
+        # one body to the other, and the menu stays hit-testable throughout.
+        if width == 1440:
+            ribbon_box = toolbar.bounding_box()
+            browser_box = body.bounding_box()
+            for tab, event, action in (
+                ("dlms", "arMixDlmsOpen", {"active": True}),
+                ("audioeditor", "arMixAudioEditorPlacement", {"operation": "OPEN"}),
+                ("dlms", "arMixDlmsOpen", {"active": True}),
+                ("mixer", "arMixDlmsOpen", {"active": False}),
+            ):
+                page.evaluate("window.__events.length=0")
+                t = page.locator("#ribbon-tab-"+tab)
+                t.click()
+                if tab == "audioeditor":
+                    assert t.inner_text().strip() == "Record"
+                assert toolbar.bounding_box() == ribbon_box and body.bounding_box() == browser_box
+                transitions = page.evaluate("""()=>window.__events.filter(e=>
+                    ['arMixDlmsOpen','arMixAudioEditorPlacement'].includes(e.name))""")
+                assert len(transitions) == 1 and transitions[0]["name"] == event, transitions
+                assert all(transitions[0]["payload"].get(k) == v for k,v in action.items())
+                page.locator("#moreTools > summary").click()
+                assert page.locator("#moreTools > .more-tools-panel").is_visible()
+                page.locator("#moreTools > summary").click()
         page.locator("#ribbon-tab-fx").click()
         assert toolbar.get_attribute("data-ribbon-tab")=="fx"
         page.locator("#ribbonWinMax").click()

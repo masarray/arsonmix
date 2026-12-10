@@ -86,9 +86,11 @@ int main(){
     CHECK(q.front()->ticket==2&&q.front()->epoch==10&&q.front()->rate==44100);q.consume();
     CHECK(q.closedAndDrained());CHECK(!q.open(2));
     WorkspacePlacement w;CHECK(w.geometry(1920,1012,34,76,372).effective==Placement::hidden);
-    w.open();CHECK(w.desired==Placement::full);w.select(Placement::dockRight);
+    w.open();CHECK(w.desired==Placement::full);
+    CHECK((w.geometry(1920,1012,34,76,372).editor==Rect{0,76,1920,936}));
+    w.select(Placement::dockRight);
     auto g=w.geometry(1920,1012,34,76,372);
-    CHECK(g.editor.w==1195&&g.mixer.w==717&&g.editor.h==936&&g.splitter.w==8);
+    CHECK(g.editor.y==76&&g.mixer.y==76&&g.editor.w==1195&&g.mixer.w==717&&g.editor.h==936&&g.splitter.w==8);
     w.select(Placement::dockLeft);g=w.geometry(1920,1012,34,76,372);
     CHECK(g.editor.x==0&&g.mixer.x==1203&&g.mixer.h==936);
     for(const int width:{940,1187,1280,1366,1920}){
@@ -101,6 +103,7 @@ int main(){
     }
     w.select(Placement::dockLeft);
     CHECK(w.geometry(900,720,34,76,372).effective==Placement::full&&w.desired==Placement::dockLeft);
+    CHECK((w.geometry(900,720,34,76,372).editor==Rect{0,76,900,644}));
     CHECK(w.geometry(1280,480,34,76,372).effective==Placement::full);
     w.drag(1920,100,372);CHECK(w.geometry(1920,1012,34,76,372).editor.w==560);
     w.hide();w.open();CHECK(w.desired==Placement::dockLeft);w.select(Placement::floating);

@@ -80,7 +80,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
                 afsFloat_=std::make_unique<AfsWindow>(submit);
                 afsFloat_->onDismiss=[this]{updateAfsView();repaint();};
             }
-            if(auto* owner=getTopLevelComponent()){
+            if(auto* owner=floatingOwner.getComponent()){
                 armix::ui::placeFloatingEditor(*afsFloat_,*owner,true);
                 afsFloat_->setVisible(true);
                 armix::ui::attachOwnedFloatingWindow(*afsFloat_,*owner);
@@ -907,6 +907,7 @@ public:
         numeric_.onReturnKey=[this]{finishEntry();};numeric_.onEscapeKey=[this]{cancelEntry();grabKeyboardFocus();repaint();};
         led_.prepare(10,true);mainLed_.prepare(10,true);
     }
+    juce::Component::SafePointer<juce::Component> floatingOwner;
     std::function<void()> onExit;
     std::function<bool(const juce::KeyPress&)> onZoomKey;
     void present(){

@@ -1110,7 +1110,9 @@ public:
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
                   const bool active=bool(args.getProperty("active",true));
                   const double nav=double(args.getProperty("navigationBottom",0));
+                  const double commands=double(args.getProperty("ribbonBottom",0));
                   if(nav>=16.&&nav<=72.)dlmsNavigationCss_=nav;
+                  if(commands>nav&&commands<=160.)editorRibbonCss_=commands;
                   setDlmsWorkspace(active);
               })
               .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
@@ -1472,10 +1474,10 @@ public:
             audioEditorView_->onPlacement=[this](auto p){setAudioEditorPlacement(p);};
         }
     }
-    void setAudioEditorPlacement(armix::editor::Placement placement){
+    void setAudioEditorPlacement(armix::editor::Placement placement,bool updateLayout=true){
         using P=armix::editor::Placement;
         if(placement!=P::hidden)ensureAudioEditorView();
-        if(placement!=P::hidden&&dlmsWorkspaceActive_)setDlmsWorkspace(false);
+        if(placement!=P::hidden&&dlmsWorkspaceActive_)setDlmsWorkspace(false,false);
         if(placement!=P::floating&&audioEditorFloat_){
             audioEditorFloat_->clearContentComponent();audioEditorFloat_->setVisible(false);
         }
@@ -1492,11 +1494,11 @@ public:
             armix::ui::raiseOwnedFloatingWindow(*audioEditorFloat_,*this);
         }else if(placement==P::hidden){
             if(audioEditorView_)audioEditorView_->setVisible(false);
-            resized();
+            if(updateLayout)resized();
         }else{
             audioEditorView_->setVisible(true);resized();
         }
-        publishAudioEditorState(true);
+        if(updateLayout)publishAudioEditorState(true);
     }
     void publishAudioEditorState(bool force=false){
         if(!browser_.loaded||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
@@ -1515,13 +1517,14 @@ public:
         obj->setProperty("requested",desired);obj->setProperty("phase",phase);obj->setProperty("seconds",seconds);
         browser_.emitEventIfBrowserIsVisible("arMixAudioEditorState",juce::var(obj.release()));
     }
-    void setDlmsWorkspace(bool active){
-        if(active&&editorPlacement_.desired!=armix::editor::Placement::hidden&&
-           editorPlacement_.desired!=armix::editor::Placement::floating)
-            setAudioEditorPlacement(armix::editor::Placement::hidden);
+    void setDlmsWorkspace(bool active,bool updateLayout=true){
+        const bool hideRecord=active&&editorPlacement_.desired!=armix::editor::Placement::hidden&&
+           editorPlacement_.desired!=armix::editor::Placement::floating;
+        if(hideRecord)setAudioEditorPlacement(armix::editor::Placement::hidden,false);
         if(active&&!dlmsWindow_){
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
+            dlmsWindow_->floatingOwner=this;
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
             dlmsWindow_->onDeviceInventory=[this]{return collectDeviceInventory(false);};
@@ -1530,8 +1533,9 @@ public:
         dlmsWorkspaceActive_=active;
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
         if(dlmsViewport_)dlmsViewport_->setVisible(active);
-        resized();
+        if(updateLayout)resized();
         if(active&&dlmsWindow_&&!dlmsWindow_->isVisible())dlmsWindow_->present();
+        if(hideRecord&&updateLayout)publishAudioEditorState(true);
     }
     void resized() override
     {
@@ -1550,8 +1554,8 @@ public:
             editorEffective_=geo.effective;
 #if defined(_WIN32)
             if(browserHost_&&content==browserHost_.get()){
-                browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsViewport_.get():nullptr,navigation);
-                browserHost_->setAudioEditorWorkspace(embedded?audioEditorView_.get():nullptr,geo,navigation,
+                browserHost_->setBodyWorkspace(dlmsWorkspaceActive_?dlmsViewport_.get():nullptr,
+                    embedded?audioEditorView_.get():nullptr,geo,
                     [this,mixerMinimum](int x){
                         if(auto* c=getContentComponent()){editorPlacement_.drag(c->getWidth(),x,mixerMinimum);resized();}
                     });
@@ -1560,25 +1564,32 @@ public:
 #endif
             {
                 if(content==&mixerShell_){
-                    browser_.setBounds((embedded||dlmsWorkspaceActive_)?area.withHeight(navigation):area);
+                    browser_.setBounds((embedded||dlmsWorkspaceActive_)?area.withHeight(editorRibbon):area);
                     if(embedded){
                         editorEffective_=P::full;
                         if(audioEditorView_->getParentComponent()!=&mixerShell_)mixerShell_.addChildComponent(*audioEditorView_);
-                        audioEditorView_->setBounds(area.withTrimmedTop(navigation));audioEditorView_->toFront(false);
+                        audioEditorView_->setBounds(area.withTrimmedTop(editorRibbon));audioEditorView_->toFront(false);
                     }else{
                         if(audioEditorView_&&audioEditorView_->getParentComponent()==&mixerShell_)
                             mixerShell_.removeChildComponent(audioEditorView_.get());
                         if(dlmsWorkspaceActive_&&dlmsViewport_){
                             if(dlmsViewport_->getParentComponent()!=&mixerShell_)
                                 mixerShell_.addChildComponent(*dlmsViewport_);
-                            dlmsViewport_->setBounds(area.withTrimmedTop(navigation));dlmsViewport_->toFront(false);
+                            dlmsViewport_->setBounds(area.withTrimmedTop(editorRibbon));dlmsViewport_->toFront(false);
                         }
                     }
                 }
             }
         }
         if(audioEditorView_)audioEditorView_->setPlacementFeedback(editorPlacement_.desired,editorEffective_);
-        if(browser_.isShowing())browser_.resized(); // refresh WebView2 on DPI/peer transitions
+        // Keep the DPI/zoom rebind, not a redundant WebView bounds write
+        // on each body switch at unchanged scale.
+        if(const auto* peer=browser_.getPeer();peer&&browser_.isShowing()){
+            const auto dpi=peer->getPlatformScaleFactor(),zoom=mixerZoom_.factor();
+            if(mixerWebPeer_!=peer||mixerWebDpi_!=dpi||mixerWebZoom_!=zoom){
+                mixerWebPeer_=peer;mixerWebDpi_=dpi;mixerWebZoom_=zoom;browser_.resized();
+            }
+        }
     }
 
     // Reversible native F11. Restore the exact pre-entry maximize/normal
@@ -1693,8 +1704,8 @@ public:
             });
             return;
         } else if(operation=="BEGIN_MOVE") {
-            // Never start an OS move from a tab/button or a released pointer.
-            // JS sends only after a threshold on the empty ribbon drag region.
+            // A tab click remains a click; JS crosses a drag threshold before asking
+            // Windows to move. Ignore a stale request after the pointer is released.
             if(isFullScreen() || operatorFullscreen_ || !(GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
             if(auto* peer=getPeer()) {
                 auto hwnd=static_cast<HWND>(peer->getNativeHandle());
@@ -1760,7 +1771,7 @@ public:
         soundPadChooser_.reset();
         dlmsViewport_.reset();dlmsWindow_.reset();
 #if defined(_WIN32)
-        if(browserHost_)browserHost_->setAudioEditorWorkspace(nullptr,{},0,{});
+        if(browserHost_)browserHost_->setBodyWorkspace(nullptr,nullptr,{},{});
 #endif
         if(audioEditorFloat_)audioEditorFloat_->clearContentComponent();
         audioEditorFloat_.reset();audioEditorView_.reset();audioEditorService_.reset();
@@ -1868,6 +1879,8 @@ private:
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
     std::unique_ptr<armix::lms::ui::NativeDlmsWorkspace> dlmsWindow_;
     std::unique_ptr<armix::lms::ui::NativeDlmsViewport> dlmsViewport_;
+    const juce::ComponentPeer* mixerWebPeer_{};
+    double mixerWebDpi_{},mixerWebZoom_{};
     double dlmsNavigationCss_=34.; // approved ribbon CSS: 32px tab + 2px rail
     bool dlmsWorkspaceActive_=false;
     std::unique_ptr<armix::editor::EditorService> audioEditorService_;
