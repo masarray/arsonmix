@@ -474,7 +474,7 @@ private:
         }
         if(view_)for(const auto& c:view_->timeline.clips){
             if((c.start+c.length())<=viewStart_||c.start>=viewStart_+visibleFrames_)continue;
-            const auto rr=RectI(xAt(c.start),plot_.getY(),std::max(1,xAt((c.start+c.length()))-xAt(c.start())),plot_.getHeight()).getIntersection(plot_);
+            const auto rr=RectI(xAt(c.start),plot_.getY(),std::max(1,xAt((c.start+c.length()))-xAt(c.start)),plot_.getHeight()).getIntersection(plot_);
             g.setColour(color(0xff1d3439));g.fillRect(rr);
             g.setColour(color(0xff345c60));g.fillRect(rr.withHeight(19));
             g.setColour(color(0xff639592));g.drawRect(rr,1);
@@ -522,7 +522,7 @@ private:
         }
         if(length()&&view_){
             const auto ox=[&](Frame f){return overview_.getX()+int(double(f)*overview_.getWidth()/length());};
-            for(const auto& c:view_->timeline.clips){g.setColour(color(0xff356065));g.fillRect(ox(c.start),overview_.getY()+3,std::max(1,ox((c.start+c.length()))-ox(c.start())),std::max(1,overview_.getHeight()-6));}
+            for(const auto& c:view_->timeline.clips){g.setColour(color(0xff356065));g.fillRect(ox(c.start),overview_.getY()+3,std::max(1,ox((c.start+c.length()))-ox(c.start)),std::max(1,overview_.getHeight()-6));}
             g.setColour(color(0xffa0c8c3));g.drawRect(ox(viewStart_),overview_.getY(),std::max(1,ox(std::min(length(),viewStart_+visibleFrames_))-ox(viewStart_)),overview_.getHeight(),1);
         }
     }
