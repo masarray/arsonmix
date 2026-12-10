@@ -992,3 +992,16 @@ test("Apply permits a negotiated format only with native receipt and independent
   assert.equal(vm.setupAck(started,{...a,ok:false,state:"DEVICE_READY_MIXER_PENDING",error:"FX unavailable"}).message,
     "Selected device connected · FX unavailable");
 });
+
+test("queued device Apply gets a separate active countdown once and ignores stale progress",()=>{
+  const {begin}=fixture();
+  const initial=begin("queued-io").state;
+  const waiting=vm.setupProgress(initial,{requestId:"queued-io",waitingForHandoff:true});
+  assert.equal(waiting.pending.waitingForHandoff,true);
+  assert.strictEqual(vm.setupProgress(waiting,{requestId:"queued-io",waitingForHandoff:true}),waiting);
+  const active=vm.setupProgress(waiting,{requestId:"queued-io"});
+  assert.notStrictEqual(waiting,active);
+  assert.equal(active.pending.waitingForHandoff,false);
+  assert.strictEqual(vm.setupProgress(active,{requestId:"queued-io",waitingForHandoff:true}),active);
+  assert.strictEqual(vm.setupProgress(active,{requestId:"queued-io"}),active);
+});

@@ -5900,9 +5900,10 @@
       const next=deviceVM.setupProgress(deviceState,progress);
       if(next===deviceState)return;
       deviceState=next;
-      if(next.pending.waitingForHandoff && devicePanel) {
+      if(devicePanel) {
         const apply=devicePanel.querySelector("[data-audio-apply]");
-        if(apply)apply.textContent="Finishing device handoff…";
+        if(apply)apply.textContent=next.pending.waitingForHandoff?
+          "Finishing device handoff…":"Applying…";
       }
       // Retained capture (8s) plus worker staging (12s) and final readback.
       // A duplicate progress message cannot extend this bounded interval.

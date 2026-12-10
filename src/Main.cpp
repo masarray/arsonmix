@@ -7342,6 +7342,7 @@ private:
     struct PendingDeviceApply {
         juce::var args;
         double queuedAt=0;
+        bool localEditorCloseRequested=false;
     };
     std::optional<PendingDeviceApply> pendingDeviceApply_;
 
@@ -7357,8 +7358,9 @@ private:
     }
 
     bool explicitApplyTransitionPending() {
-        // Briefly yield to an actual mutation, never an idle editor window.
-        return deviceApply_.busy()||pendingRetainedFxCapture_||nativeShowBusy_||
+        // The detached offline editor may own uncommitted state. Its
+        // save/close handoff must finish before stopping the driver.
+        return deviceApply_.busy()||pendingRetainedFxCapture_||logicalVendorEditor_||nativeShowBusy_||
             studioBackupBusy_||mixerSessionWorker_.busy()||engine_.isGraphSwitchPending()||
             static_cast<bool>(engine_.status().getProperty("dryRoutingLab",{}).getProperty("pending",false));
     }
@@ -7372,9 +7374,31 @@ private:
                 "Previous audio operation did not finish. Your device selection is unchanged.");
             return;
         }
-        if(automaticDriverLifecycleBlocked()||explicitApplyTransitionPending())return;
+        if(deviceApply_.busy()||automaticDriverLifecycleBlocked())return;
+        if(logicalVendorEditor_) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(logicalVendorEditor_->runtime) {
+                // One cooperative step, not the synchronous shutdown wait.
+                serviceIsolatedLogicalEditor(true);
+                return;
+            }
+#endif
+            if(!pendingDeviceApply_->localEditorCloseRequested&&!mixerSessionWorker_.busy()) {
+                pendingDeviceApply_->localEditorCloseRequested=true;
+                if(logicalVendorEditor_->window)logicalVendorEditor_->window->setVisible(false);
+                saveClosedLogicalVendorEditor();
+            }
+            return;
+        }
+        if(explicitApplyTransitionPending())return;
         auto request=std::move(pendingDeviceApply_->args);
         pendingDeviceApply_.reset();
+        if(browser_.loaded) {
+            auto progress=std::make_unique<juce::DynamicObject>();
+            progress->setProperty("requestId",request.getProperty("requestId",{}));
+            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyProgress",
+                juce::var(progress.release()));
+        }
         applyCustomAudioDevice(request,true);
     }
 
@@ -19105,7 +19129,7 @@ private:
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();
         servicePendingNativeThrow();
-        saveClosedLogicalVendorEditor();
+        if(!pendingDeviceApply_)saveClosedLogicalVendorEditor();
         // The HWND must be logically visible for WebView2. DWM cloaks it
         // before ShowWindow, so neither the native underlay nor ribbon leaks.
         if (!webViewPeerWarmed_)

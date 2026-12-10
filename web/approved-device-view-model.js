@@ -737,9 +737,12 @@
   }
   function setupProgress(state,progress) {
     if(state.phase!=="APPLYING"||!state.pending||state.pending.ack||
-       state.pending.preparing||progress?.requestId!==state.pending.requestId)return state;
-    return {...state,pending:{...state.pending,preparing:true,
-      waitingForHandoff:progress.waitingForHandoff===true}};
+       progress?.requestId!==state.pending.requestId)return state;
+    const waiting=progress.waitingForHandoff===true;
+    // A queued request gets one handoff interval and one distinct active
+    // interval. Duplicates or late handoff messages cannot reset its timer.
+    if(state.pending.preparing&&(!state.pending.waitingForHandoff||waiting))return state;
+    return {...state,pending:{...state.pending,preparing:true,waitingForHandoff:waiting}};
   }
   function setupAck(state,ack) {
     // G-MV21: first ACK wins while APPLYING. After a matching hardware
