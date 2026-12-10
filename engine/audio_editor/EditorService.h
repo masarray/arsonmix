@@ -61,6 +61,7 @@ public:
         std::lock_guard lock(mutex_);desiredCapture_=false;captureChanged_=false;recorder_.stop();wake_.notify_one();
     }
     void stopPreview(){preview_.stop();}
+    bool captureRequested()const{std::lock_guard lock(mutex_);return desiredCapture_;}
     void cancelJob(){jobTicket_.fetch_add(1);}
     std::shared_ptr<const EditorView> view()const{
         std::lock_guard lock(mutex_);return published_;
@@ -205,7 +206,9 @@ private:
             bool capture=false;std::optional<EditorCommand> cmd,viewport;std::uint64_t ticket=0;
             {
                 std::unique_lock lock(mutex_);
-                wake_.wait_for(lock,std::chrono::milliseconds(100),[&]{return quit_.load()||captureChanged_||!commands_.empty()||viewport_.has_value();});
+                const auto pending=[&]{return quit_.load()||captureChanged_||!commands_.empty()||viewport_.has_value();};
+                if(capturePoll_)wake_.wait_for(lock,std::chrono::milliseconds(100),pending);
+                else wake_.wait(lock,pending);
                 if(quit_.load())break;
                 capture=captureChanged_;captureChanged_=false;
                 if(!commands_.empty()){cmd=std::move(commands_.front());commands_.pop_front();}
@@ -215,26 +218,31 @@ private:
             if(capture){
                 const bool ok=ensureProject();
                 {std::lock_guard lock(mutex_);
-                    if(ok&&desiredCapture_)recorder_.record(store_.root()/"takes");
+                    if(ok&&desiredCapture_){recorder_.record(store_.root()/"takes");capturePoll_=true;}
                     if(!ok)desiredCapture_=false;}
                 if(!ok)publish(0,false,"Cannot create recording project");
             }
             if(cmd)execute(*cmd);
             else if(viewport)renderViewport(*viewport,ticket);
-            const auto captureState=recorder_.snapshot();
-            if(captureState.desired==CaptureIntent::stopped&&captureState.phase==CapturePhase::error){
-                std::lock_guard lock(mutex_);if(!captureChanged_)desiredCapture_=false;
+            if(capturePoll_){
+                const auto captureState=recorder_.snapshot();
+                if(captureState.desired==CaptureIntent::stopped&&
+                   (captureState.phase==CapturePhase::ready||captureState.phase==CapturePhase::error)){
+                    admitTakes(); // final receipt precedes published Ready
+                    capturePoll_=false;
+                    std::lock_guard lock(mutex_);if(!captureChanged_)desiredCapture_=false;
+                }
             }
         }
         if(dirty_)persist(); // sealed originals always remain even if shutdown interrupts adoption
     }
     RecorderService& recorder_;PreviewTransport& preview_;fs::path defaultRoot_;
     ProjectStore store_;Decoder decoder_;
-    std::mutex mutex_;std::condition_variable wake_;std::deque<EditorCommand> commands_;
+    mutable std::mutex mutex_;std::condition_variable wake_;std::deque<EditorCommand> commands_;
     std::optional<EditorCommand> viewport_;
     std::shared_ptr<const EditorView> published_;std::shared_ptr<const EditorView::Wave> wave_;
     std::atomic<bool> quit_{false};std::atomic<std::uint64_t> viewTicket_{0},jobTicket_{0};
-    bool desiredCapture_{},captureChanged_{},dirty_{};
+    bool desiredCapture_{},captureChanged_{},dirty_{},capturePoll_{};
     std::uint64_t sequence_{};std::thread worker_;
 };
 } // namespace armix::editor

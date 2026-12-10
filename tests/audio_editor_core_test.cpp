@@ -9,6 +9,7 @@
 #include "../engine/audio_editor/LogicalMainTap.h"
 #include "../engine/audio_editor/ProjectStore.h"
 #include "../engine/audio_editor/EditorService.h"
+#include "../engine/audio_editor/MonitorAuditionMix.h"
 #include <sstream>
 #include <array>
 #include <cmath>
@@ -28,6 +29,14 @@ int main(){
     CHECK(tapL[0]==.0625f&&tapL[0]==tapR[0]&&tapL[1]==.375f);
     copyDisarmedLogicalMain(logicalL,logicalR,tapL,tapR,2,1.f,true,false);
     CHECK(tapL[0]==0&&tapR[1]==0);
+    MonitorAuditionMix mon;std::array<float,128> ml{},mr{},plv{},prv{};
+    ml.fill(.1f);mr.fill(-.1f);plv.fill(.8f);prv.fill(-.8f);
+    mon.apply(1,ml.data(),mr.data(),128,plv.data(),prv.data(),128);
+    CHECK(std::abs(ml[63]-.2f)<1e-6f&&std::abs(mr[63]+.2f)<1e-6f);
+    ml.fill(.1f);mr.fill(-.1f);mon.apply(1,ml.data(),mr.data(),128,nullptr,nullptr,0);
+    CHECK(ml[63]==.1f&&mr[63]==-.1f&&!mon.active());
+    ml.fill(.1f);mr.fill(-.1f);mon.apply(0,ml.data(),mr.data(),128,plv.data(),prv.data(),128);
+    CHECK(ml[0]==.1f&&mr[0]==-.1f);
     Project p(48000);CHECK(p.registerAsset(1,100,48000));CHECK(!p.registerAsset(1,101,48000));
     CHECK(!p.registerAsset(2,100,44100));CHECK(p.registerAsset(2,100,48000));
     CHECK(p.append(1,0,0,12));CHECK(p.append(2,16,10,8));

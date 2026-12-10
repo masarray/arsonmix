@@ -51,13 +51,16 @@ public:
         invalidate();
     }
     Status status()const noexcept{return {phase_.load(),cursor_.load(),generation_.load()};}
-    bool requested()const noexcept{return requested_.load(std::memory_order_relaxed);}
+    bool requested()const noexcept{return requested_.load(std::memory_order_relaxed)&&finished_.load(std::memory_order_relaxed)!=generation_.load(std::memory_order_relaxed);}
+    void unavailable()noexcept{
+        if(requested()&&phase_.load()!=Phase::error)phase_.store(Phase::waitingMon);
+    }
     // Single callback consumer. If MON is not authorized, do not advance
     // the cursor or emit to another output. The worker can prebuffer.
     std::size_t pull(float* l,float* r,int frames,unsigned rate,bool mon)noexcept{
         if(!requested()||frames<=0||!l||!r||l==r)return 0;
         const auto g=generation_.load();
-        if(finished_.load()==g)return 0;
+        if(finished_.load()==g||phase_.load()==Phase::error)return 0;
         if(!mon||!rate||rate_.load()!=rate){phase_.store(Phase::waitingMon);return 0;}
         if(ready_.load()!=g){phase_.store(Phase::buffering);return 0;}
         readers_.fetch_add(1);
@@ -102,7 +105,7 @@ private:
             const auto total=converter.outputLength(q.range.length());
             if(!total){phase_.store(Phase::error);continue;}
             total_.store(static_cast<std::uint64_t>(total));sourceRate_.store(q.rate);
-            origin_.store(q.range.begin);end_.store(q.range.end);loop_.store(q.loop);
+            origin_.store(q.range.begin);end_.store(q.range.end);loop_.store(q.loop);cursor_.store(q.range.begin);
             ProjectStore::Reader reader(q.root);
             auto input=[&](Frame at,int n,float* l,float* r){
                 return render(q.snapshot,q.range.begin+at,n,l,r,reader);
