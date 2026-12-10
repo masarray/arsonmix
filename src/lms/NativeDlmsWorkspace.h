@@ -719,13 +719,38 @@ public:
         led_.prepare(10,true);
     }
     std::function<void()> onExit;
+    std::function<bool(const juce::KeyPress&)> onZoomKey;
     void present(){
         if(!design())commit(Editor::newStereoFourWay(),model_.revision());
         setVisible(true);toFront(false);grabKeyboardFocus();refresh();startTimerHz(24);
     }
     void dismiss(){pressedAt_={-1,-1};stopTimer();closeAfs();menuId_.clear();filterOverlay_=false;closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
     void visibilityChanged()override{if(!isShowing()){pressedAt_={-1,-1};telemetry_.select(-1,-1);}}
-    void resized()override {dspKnob_.reset();cancelEntry();split_=trim_=-1;knobDrag_=divider_=false;rebuild();updateAfsView();menuScroll_=std::clamp(menuScroll_,0,std::max(0,int(menuPorts_.size())+1-menuRows()));}
+    void resized()override {
+        // Geometry invalidates active drag coordinates, not the typed value.
+        dspKnob_.reset();split_=trim_=-1;knobDrag_=divider_=false;rebuild();updateAfsView();
+        if(entryActive_){
+            R target;
+            switch(field_){
+                case Field::boundary:if(const auto* d=design();d&&fieldBand_>=0&&fieldBand_<int(d->crossoverHz.size()))target=splitCaption(juce::roundToInt(xHz(d->crossoverHz[std::size_t(fieldBand_)])));break;
+                case Field::frequency:target=peqReadout(0);break;
+                case Field::peqGain:target=peqReadout(1);break;
+                case Field::q:target=peqReadout(2);break;
+                case Field::delay:target=delayValue(0);break;
+                case Field::gain:target=delayValue(1);break;
+                case Field::ceiling:target=ceilingValue();break;
+                case Field::compThreshold:target=compValue(0);break;
+                case Field::compRatio:target=compValue(1);break;
+                case Field::compAttack:target=compValue(2);break;
+                case Field::compRelease:target=compValue(3);break;
+                case Field::compKnee:target=compValue(4);break;
+                case Field::compMakeup:target=compValue(5);break;
+            }
+            if(!target.isEmpty()&&getLocalBounds().contains(target))numeric_.setBounds(target);
+            else cancelEntry(); // no valid visible target; never commit an invisible edit
+        }
+        menuScroll_=std::clamp(menuScroll_,0,std::max(0,int(menuPorts_.size())+1-menuRows()));
+    }
 #if defined(ARMIX_DLMS_FIELD_SMOKE)
     // Same compiled native component, isolated from device/session startup.
     // Evidence is native BODY raster + logical edit, not HWND or physical FAT.
@@ -773,6 +798,10 @@ public:
         if(view.geo_.bank.y-35<view.dspRect().getBottom()+4)return 33;
         view.handlePress(view.rackRow(0,2).getCentre());
         if(view.module_!=Module::delay||view.dspId_!="OUT-1")return 13;
+        view.beginEntry(Field::delay,0,2.5,view.delayValue(0));
+        view.numeric_.setText("3.25",false);view.setSize(1008,936);
+        if(!view.entryActive_||view.numeric_.getText()!="3.25"||view.numeric_.getBounds()!=view.delayValue(0))return 38;
+        view.cancelEntry();
         Editor::Edit edit;edit.delayMs=2.5;edit.gainDb=-3.;
         if(!view.editDsp(edit,engine.dlmsDesignRevision())||!view.dspOutput()||view.dspOutput()->delayMs!=2.5||view.dspOutput()->gainDb!=-3.)return 5;
         if(!save("delay",544,652,false,false))return 6;
@@ -1019,6 +1048,7 @@ public:
         if(!focus_){const auto delta=std::abs(w.deltaX)>std::abs(w.deltaY)?w.deltaX:w.deltaY;if(delta!=0.f){first_=pageBank(geo_,delta<0?-1:1);rebuild();repaint();}}
     }
     bool keyPressed(const juce::KeyPress& k)override {
+        if(onZoomKey&&onZoomKey(k))return true;
         if(k==juce::KeyPress::escapeKey&&!menuId_.empty()){menuId_.clear();repaint();return true;}
         if(!dspId_.empty()){if(k==juce::KeyPress::escapeKey){closeDsp();return true;}return false;}
         if(k==juce::KeyPress::escapeKey&&afsInlineActive_){closeAfs();repaint();return true;}

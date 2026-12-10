@@ -1364,14 +1364,7 @@ public:
             toggleOperatorFullscreen();return true;
         }
 #endif
-        if(dlmsWorkspaceActive_&&key.getModifiers().isCtrlDown()&&!key.getModifiers().isAltDown()&&!hotkeys_.captureMode()){
-            using namespace armix::ui::mixer_zoom;
-            const auto c=key.getTextCharacter();const auto k=key.getKeyCode();
-            const unsigned vk=(c=='+'||c=='='||k=='+'||k=='=')?0xbb:(c=='-'||k=='-')?0xbd:(c=='0'||k=='0')?0x30:0;
-            const unsigned mods=key.getModifiers().isShiftDown()?6:2;
-            const auto cmd=command(vk,mods);
-            if(cmd!=Command::none&&!hotkeys_.ownsChord(vk,mods)){mixerZoom_.apply(cmd);resized();return true;}
-        }
+        if(applyDlmsZoomKey(key))return true;
         return juce::DocumentWindow::keyPressed(key);
     }
 
@@ -1418,12 +1411,24 @@ public:
     // Rebind the embedded WebView2 controller whenever its JUCE content
     // window is resized. This catches the hidden-peer/show path, DPI moves
     // and normal operator window drags without a per-frame polling timer.
+    bool applyDlmsZoomKey(const juce::KeyPress& key){
+        if(dlmsWorkspaceActive_&&key.getModifiers().isCtrlDown()&&!key.getModifiers().isAltDown()&&!hotkeys_.captureMode()){
+            using namespace armix::ui::mixer_zoom;
+            const auto c=key.getTextCharacter();const auto k=key.getKeyCode();
+            const unsigned vk=(c=='+'||c=='='||k=='+'||k=='=')?0xbb:(c=='-'||k=='-')?0xbd:(c=='0'||k=='0')?0x30:0;
+            const unsigned mods=key.getModifiers().isShiftDown()?6:2;
+            const auto cmd=command(vk,mods);
+            if(cmd!=Command::none&&!hotkeys_.ownsChord(vk,mods)){mixerZoom_.apply(cmd);resized();return true;}
+        }
+        return false;
+    }
     void setDlmsWorkspace(bool active){
         if(active&&!dlmsWindow_){
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
             addChildComponent(*dlmsViewport_);
             dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
+            dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
         dlmsWorkspaceActive_=active;
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
