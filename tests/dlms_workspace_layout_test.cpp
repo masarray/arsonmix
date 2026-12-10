@@ -21,9 +21,7 @@ int main(){
         if(ms==0.)check(a.current==a.start);
     }
     for(int w:{288,320,544,599,600,716,760,1024,1920}){
-        const auto device=dlmsDeviceKey(w);check(device.x>=0&&device.x+device.w<=w);
         for(int i:{0,1,2,3}){auto a=dlmsChainKey(w,i);check(a.x>=0&&a.x+a.w<=w&&a.h==26);
-            check(a.x+a.w<=device.x||device.x+device.w<=a.x||a.y+a.h<=device.y||device.y+device.h<=a.y);
             for(int j:{0,1,2,3})if(i!=j){auto b=dlmsChainKey(w,j);check(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y);}}
         for(int i:{4,5,6,7,8,9})check(dlmsChainKey(w,i)==Rect{});
     }
@@ -88,7 +86,7 @@ int main(){
         check(g.graph.x+g.graph.w<=w&&g.graph.y+g.graph.h<h-footer);
         if(!g.inspectorOverlay)check(g.inspector.x>=g.graph.x+g.graph.w&&g.inspector.x+g.inspector.w<=w);
         if(focus){check(g.bank.w==0&&g.main.w==0);continue;}
-        check(g.bank.x==8&&g.stripWidth>=105&&g.stripWidth<=260);
+        check(g.bank.x==8&&g.stripWidth>=139&&g.stripWidth<=260);
         check(g.bank.h>=282&&g.bank.y+g.bank.h<=h-footer&&g.graph.y+g.graph.h<g.bank.y);
         check(g.bank.x+g.bank.w<=w&&g.firstOutput>=0&&g.firstOutput+g.visibleOutputs<=n);
         check(g.bank.w==(g.visibleOutputs?g.visibleOutputs*g.stripPitch-3:0));
@@ -101,10 +99,15 @@ int main(){
     const auto desktop=embeddedLayout(1920,944,8,0),compact=embeddedLayout(1280,766,8,0);
     check(desktop.main.w>0&&desktop.visibleOutputs==8&&std::abs(desktop.graph.h+36-desktop.bank.h)<=1);
     check(compact.main.w==0&&compact.visibleOutputs==6&&std::abs(compact.graph.h+36-compact.bank.h)<=1);
-    for(int h=282;h<=1200;++h){const auto a=stripAnatomy(h);
-        check(a.identity<=a.sourceY&&a.sourceY+a.portH<=a.rackY);
-        check(a.rackY+a.rackPitch+a.rackH<=a.keysY&&a.keysY+a.keysH<=a.lcdY);
-        check(a.lcdY+a.lcdH<=a.meterY&&a.meterY+meterRows(h)*14<=h);
+    for(int w=139;w<=260;++w)for(int h=282;h<=1440;++h){
+        const auto a=stripAnatomy(h);const auto s=stripLanes(w,h);
+        const auto right=[](Rect r){return r.x+r.w;};const auto bottom=[](Rect r){return r.y+r.h;};
+        check(a.identity<=a.sourceY&&a.sourceY+a.sourceH<=a.lcdY&&a.lcdY+a.lcdH<=a.meterY);
+        check(right(s.gain)<s.clip.x&&right(s.clip)<s.mute.x&&right(s.mute)==w-5);
+        check(right(s.meter)+4==s.fader.x&&right(s.fader)+4==s.rack.x&&right(s.rack)<=w-5);
+        check(s.meter.h==s.fader.h&&s.fader.h==s.rack.h&&s.meter.h==meterRows(h)*14);
+        check(bottom(s.meter)<=h-6&&h-6-bottom(s.meter)<14);
+        for(int k=0;k<4;++k){const auto b=stripRackKey(s,k);check(b.x==s.rack.x&&right(b)==right(s.rack)&&b.h>0&&bottom(b)<=bottom(s.rack));if(k)check(bottom(stripRackKey(s,k-1))<b.y);}
     }
     const auto dock=embeddedLayout(956,936,8,0);
     const auto reflow=reserveContextualBank(dock,dock.graph.y-36+396);

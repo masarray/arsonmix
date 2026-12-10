@@ -162,23 +162,38 @@ test("DLMS keeps the measured navigation and uses a native logical viewport",()=
  assert.match(dlms,/followOutput\(p\.outputId\)/);
 });
 
-// V7.5: brushed planar steel, not convex radial glaze or white silicone.
+// V7.6: exact photographic JPEG with flat cap; no convex gradient or duplicate device selector.
 test("DLMS brushed steel and real device-first controls preserve hardware assets",()=>{
  const dlms=read("src/lms/NativeDlmsWorkspace.h"),app=read("src/Main.cpp");
  const surface=dlms.slice(dlms.indexOf("static void chamfer("),dlms.indexOf("static void tile("));
  assert.match(surface,/g\.fillPath\(top\);g\.setColour\(shade\);g\.fillPath\(bottom\)/);
- assert.match(surface,/fillRoundedRectangle\(cap,2\.5f\)/);
- assert.match(surface,/ColourGradient steel/);
- assert.match(surface,/setTiledImageFill\(brushed_,0,0,\.11f\)/);
- assert.doesNotMatch(surface,/0xffbec3c3|DropShadow/);
+ assert.match(surface,/path\.addRoundedRectangle\(face,2\.f\)/);
+ assert.match(surface,/asset\("geq31_brushed_metal\.jpg"\)/);
+ assert.match(surface,/drawImage\(buttonMetal_,face,juce::RectanglePlacement::fillDestination\)/);
+ assert.doesNotMatch(surface.slice(surface.indexOf("void padFace("),surface.indexOf("void key(")),/ColourGradient|setTiledImageFill|DropShadow/);
  assert.match(dlms,/FADER-ARI-SILVER\.png/);
  assert.match(dlms,/dlms-v72-speaker-skeleton\.png/);
- assert.match(dlms,/picker\(g,deviceKey\(\)/);
+ assert.doesNotMatch(dlms,/picker\(g,deviceKey\(\)/);
+ assert.match(dlms,/localAreaToGlobal\(portPickerAnchor\(\)\)/);
  assert.match(dlms,/picker\(g,port,r\?/);
+ assert.match(dlms,/menuDeviceKey\(\),"Sound device…"/);
+ assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
+ assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
+ assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
+ assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
  assert.doesNotMatch(dlms,/hardwareKey\(g,keyRow\(s,[12]\)/);
  assert.match(dlms,/expectedDeviceGeneration/);
  assert.match(dlms,/deviceApplyAck\(const juce::var& ack\)/);
  assert.match(app,/onDeviceInventory=\[this\]\{return collectDeviceInventory\(false\);\}/);
  assert.match(app,/onDeviceApply=\[this\]\(juce::var args\)\{applyCustomAudioDevice\(args\);\}/);
  assert.match(app,/dlmsWindow_->deviceApplyAck\(result\)/);
+});
+
+test("DLMS FIELD uses production-style heap lifetime for large native engine",()=>{
+ const dlms=read("src/lms/NativeDlmsWorkspace.h");
+ const start=dlms.indexOf("static int fieldQualification(");
+ const smoke=dlms.slice(start,dlms.indexOf("void paint(juce::Graphics& g)override",start));
+ assert.match(smoke,/auto engineOwner=std::make_unique<LiveAudioEngine>\(\)/);
+ assert.match(smoke,/auto viewOwner=std::make_unique<NativeDlmsWorkspace>\(engine\)/);
+ assert.doesNotMatch(smoke,/LiveAudioEngine\s+\w+\s*;/);
 });
