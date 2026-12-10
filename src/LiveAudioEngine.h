@@ -16,6 +16,9 @@
 #include "../engine/dsp/NativeMasterAnalysisTap.h"
 #include "../engine/player/NativePlayerShowDeck.h"
 #include "../engine/player/PlayerOutputTrim.h"
+#include "../engine/audio_editor/RecorderService.h"
+#include "../engine/audio_editor/PreviewTransport.h"
+#include "../engine/audio_editor/MonitorAuditionMix.h"
 #include "../engine/device/ApplicationPcmIngress.h"
 #include "../engine/browser/BrowserEngineIngress.h"
 #include "../engine/soundpad/SoundPadRuntime.h"
@@ -156,6 +159,10 @@ public:
     }
 
     ~LiveAudioEngine() override { stop(); }
+
+    // Control/message-thread facade; no recorder ownership in UI windows.
+    armix::editor::RecorderService& audioEditorRecorder() noexcept {return audioEditorRecorder_;}
+    armix::editor::PreviewTransport& audioEditorPreview() noexcept {return audioEditorPreview_;}
 
     juce::AudioDeviceManager& devices() noexcept { return deviceManager_; }
     // Message/control-thread reporting only. The normal JUCE manager is
@@ -5215,6 +5222,10 @@ private:
     std::atomic<std::uint64_t> secondaryProgrammeSource_{0},secondaryProgrammeEpoch_{0},
         secondaryProgrammeWorkspace_{0},secondaryProgrammeAppliedTicket_{0};
     std::atomic_flag primaryCallbackLease_=ATOMIC_FLAG_INIT;
+    armix::editor::RecorderService audioEditorRecorder_;
+    armix::editor::PreviewTransport audioEditorPreview_;
+    armix::editor::MonitorAuditionMix editorMonitorMix_;
+    std::array<std::array<float,maxFrames>,2> editorPreviewScratch_{};
     std::optional<juce::AudioDeviceManager::AudioDeviceSetup> savedDirectSetup_;
     juce::AudioPluginFormatManager formats_;
     // Strong ownership stays on CONTROL. The admitted native ChannelId
@@ -5392,6 +5403,7 @@ private:
         soundPad_.invalidate();
         soundPadRate_.store(static_cast<int>(sampleRateHz_+.5),std::memory_order_release);
         playerDeck_.deviceRate(sampleRateHz_); // worker resampler rebind, no ASIO disk I/O
+        audioEditorPreview_.deviceRate(static_cast<unsigned>(sampleRateHz_+.5));editorMonitorMix_.reset();
         (void)browserIngress_.prepareDevice(sampleRateHz_,d->getCurrentBufferSizeSamples());
         (void)applicationIngress_.prepareDevice(sampleRateHz_,d->getCurrentBufferSizeSamples());
         diagnosticTone_.prepare (sampleRateHz_); // device stopped; no RT allocation
@@ -5452,6 +5464,7 @@ private:
         soundPadRate_.store(0,std::memory_order_release);
         soundPad_.invalidate(); // no stale PCM after a device generation change
         playerDeck_.deviceRate(0.0); // invalidates old PCM generation
+        audioEditorPreview_.deviceRate(0);editorMonitorMix_.reset();
         browserIngress_.deviceStopped();
         applicationIngress_.deviceStopped();
         deviceStopCount_.fetch_add (1, std::memory_order_relaxed);
@@ -5625,6 +5638,13 @@ private:
         // Scope receipt covers normal and intentionally silent blocks. A
         // callback stuck in DSP/driver code cannot publish completion.
         const CompletedCallback completed{callbackCompletedCount_};
+        const auto recorderTicket=audioEditorRecorder_.ticket();
+        struct RecorderBlockReceipt {
+            armix::editor::RecorderService& recorder;
+            std::uint64_t ticket;
+            bool delivered=false;
+            ~RecorderBlockReceipt(){if(ticket&&!delivered)recorder.unavailable(ticket);}
+        } recorderReceipt{audioEditorRecorder_,recorderTicket};
         // Fail closed if JUCE silently rerouted ASIO/WASAPI after hotplug or
         // while the user is changing devices. Atomic gate only: no name hash,
         // allocations, OS calls or device restart on the realtime callback.
@@ -5824,6 +5844,13 @@ private:
             // whole callback, not to every physical/stream output.
             const int routedFxMove=fxMovePhase_.load(std::memory_order_acquire);
             if(cycle.graph)cycle.graph->routedMoveRamp.begin(routedFxMove,samples);
+            armix::editor::LogicalMainTap recorderTap;
+            std::uint64_t editorMonKey=0;
+            const bool editorAudition=audioEditorPreview_.requested()||editorMonitorMix_.active();
+            const bool requestRecorderMain=recorderTicket&&nativePcm&&!probePermit&&
+                activeDiagnosticRoute==armix::diagnostics::Route::normal&&
+                !routeReconfiguring_.load(std::memory_order_acquire)&&
+                !topologyPublicationMute_.load(std::memory_order_acquire);
             const bool routed=dryRoutingLab_.process(inputs,inputChannels,outputs,
                      outputChannels,samples,
                      masterGain_.load(std::memory_order_relaxed),
@@ -5840,7 +5867,15 @@ private:
                      outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&pflRenderAuthorized()&&
                          !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())?secondaryTicket:0,
                      &secondaryPflTap,programmeId!=0,outputGate.hardware&&
-                         activeDiagnosticRoute==armix::diagnostics::Route::normal);
+                         activeDiagnosticRoute==armix::diagnostics::Route::normal,
+                     requestRecorderMain?&recorderTap:nullptr,editorAudition?&editorMonKey:nullptr);
+            if(routed&&recorderTap.valid()&&recorderTap.frames==samples&&
+               recorderTap.epoch==dryRoutingLab_.epoch()&&
+               sampleRateHz_>=1.0&&sampleRateHz_<=384000.0){
+                recorderReceipt.delivered=audioEditorRecorder_.publish(recorderTicket,recorderTap.epoch,
+                    static_cast<unsigned>(sampleRateHz_+0.5),recorderTap.left,recorderTap.right,
+                    static_cast<unsigned>(samples));
+            }
             if(cycle.graph){
                 cycle.graph->routedMoveRamp.begin(0,0);
                 // All slices of the old rack are complete before publication.
@@ -5899,6 +5934,20 @@ private:
                 internalMain?secondaryMainTap[0]:nullptr,internalMain?secondaryMainTap[1]:nullptr,
                 samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware||outputGate.secondary,
                 programmePcm[0],programmePcm[1]);
+            if(editorAudition){
+                const bool allowed=editorMonKey&&routed&&nativePcm&&outputGate.hardware&&
+                    nativeMonitor[0]&&nativeMonitor[1]&&samples<=maxFrames&&
+                    !probePermit&&!cycle.fadeOut&&!cycle.fadeIn&&routedFxMove==0&&
+                    monitorPatchFade.phase==armix::mixer::BusPatchEnvelope::idle&&
+                    patchFade.phase==armix::mixer::BusPatchEnvelope::idle&&pflOutputAllowed()&&
+                    outputLease.epoch==dryRoutingLab_.epoch();
+                if(allowed){
+                    const auto n=audioEditorPreview_.pull(editorPreviewScratch_[0].data(),
+                        editorPreviewScratch_[1].data(),samples,static_cast<unsigned>(sampleRateHz_+.5),true);
+                    editorMonitorMix_.apply(editorMonKey,nativeMonitor[0],nativeMonitor[1],samples,
+                        editorPreviewScratch_[0].data(),editorPreviewScratch_[1].data(),static_cast<int>(n));
+                }else{editorMonitorMix_.reset();audioEditorPreview_.unavailable();}
+            }
             if(patchFade.phase!=armix::mixer::BusPatchEnvelope::idle){
                 movedPeakL=movedPeakR=0.f;
                 for(int i=0;i<samples;++i){

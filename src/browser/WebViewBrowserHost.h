@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeBrowserWorkspace.h"
+#include "../../engine/audio_editor/WorkspacePlacement.h"
 
 
 namespace armix::browser {
@@ -116,13 +117,42 @@ public:
         embeddedRibbon_=ribbon; // zoom updates must not reparent the focused editor
         resized();
     }
+    void setAudioEditorWorkspace(juce::Component* view,armix::editor::Geometry geometry,int navigation,
+                                 std::function<void(int)> drag){
+        const bool changed=editorView_.getComponent()!=view||editorGeometry_.effective!=geometry.effective||
+            editorGeometry_.editor!=geometry.editor||editorGeometry_.mixer!=geometry.mixer||
+            editorGeometry_.splitter!=geometry.splitter||editorNavigation_!=navigation;
+        if(editorView_.getComponent()!=view){
+            if(auto* old=editorView_.getComponent()){
+                if(old->getParentComponent()==&mixerPlane_)mixerPlane_.removeChildComponent(old);
+                if(old->getParentComponent()==&dockPane_)dockPane_.removeChildComponent(old);
+            }
+            editorView_=view;
+        }
+        editorGeometry_=geometry;editorNavigation_=navigation;editorSplitter_.drag=std::move(drag);
+        if(changed)resized();
+    }
+    bool audioEditorFullFallback()const noexcept{return editorFullFallback_;}
     void resized()override{
         const auto area=getLocalBounds();
         preparationStatus_.setBounds(area.withSizeKeepingCentre(juce::jmin(area.getWidth(),416),24)
             .withY(juce::jmin(ribbonBottom_+6,area.getHeight())));
+        using EP=armix::editor::Placement;
+        auto* editor=editorView_.getComponent();
+        const bool editorFull=editor&&editorGeometry_.effective==EP::full;
+        const bool editorDock=editor&&!editorFull;
+        editorFullFallback_=false;
         const auto base=workspace_.geometry(area);
-        const int ribbon=embeddedView_!=nullptr?embeddedRibbon_:ribbonBottom_;
-        const auto g=belowMixerRibbon(base,ribbon);
+        const int ribbon=editorFull?editorNavigation_:embeddedView_!=nullptr?embeddedRibbon_:ribbonBottom_;
+        auto g=belowMixerRibbon(base,ribbon);
+        if(editor){
+            g={};g.mixer={0,0,area.getWidth(),area.getHeight()};
+            if(editorDock){
+                const auto b=[](armix::editor::Rect r){return Bounds{r.x,r.y,r.w,r.h};};
+                g.browser=b(editorGeometry_.editor);g.splitter=b(editorGeometry_.splitter);g.mixer=b(editorGeometry_.mixer);
+            }
+            workspace_.suspendDockPresentation(); // view-only; preserve browser PCM and preference
+        }
         const auto dock=dockedBody(g);
         juce::Component* pane=nullptr;
         auto present=g;
@@ -143,7 +173,7 @@ public:
                         px(origin.x+area.getWidth())-px(origin.x),px(origin.y+area.getHeight())-px(origin.y),
                         SWP_NOACTIVATE|SWP_NOZORDER);
                     mixerPlane_.setVisible(true);
-                    mixer_.setBounds(embeddedView_!=nullptr?mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),ribbon)):mixerPlane_.getLocalBounds());
+                    mixer_.setBounds((embeddedView_!=nullptr||editorFull)?mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),ribbon)):mixerPlane_.getLocalBounds());
                     if(dock.w>0&&dock.h>0){
                         if(!dockPane_.isOnDesktop())dockPane_.addToDesktop(0,parent);
                         auto* dp=dockPane_.getPeer();
@@ -172,15 +202,34 @@ public:
 #endif
         if(!mixerPlane_.isOnDesktop()){
             mixerPlane_.setBounds(area);
-            mixer_.setBounds(embeddedView_!=nullptr?mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),ribbon)):mixerPlane_.getLocalBounds());
+            mixer_.setBounds((embeddedView_!=nullptr||editorFull)?mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),ribbon)):mixerPlane_.getLocalBounds());
         }
         // Foreground ownership failure must not regress to a dock HWND on top
         // of popup controls. The existing owned floating presentation still works.
         if(!pane&&dock.w>0&&dock.h>0){present.floating=true;present.browser={};present.splitter={};}
-        workspace_.place(area,present,pane);
+        if(!editor)workspace_.place(area,present,pane);
+        if(editor){
+            const bool docked=editorDock&&pane;
+            auto& target=docked?static_cast<juce::Component&>(dockPane_):mixerPlane_;
+            if(editor->getParentComponent()!=&target)target.addChildComponent(editor);
+            if(docked){
+                const auto b=editorGeometry_.editor;
+                editor->setBounds(b.x-dock.x,b.y-dock.y,b.w,b.h);
+                if(editorSplitter_.getParentComponent()!=&dockPane_)dockPane_.addChildComponent(editorSplitter_);
+                const auto s=editorGeometry_.splitter;
+                editorSplitter_.setBounds(s.x-dock.x,s.y-dock.y,s.w,s.h);editorSplitter_.origin=s.x;
+                editorSplitter_.setVisible(true);editorSplitter_.toFront(false);
+            }else{
+                editorFullFallback_=editorDock;
+                mixer_.setBounds(mixerPlane_.getLocalBounds().withHeight(juce::jlimit(0,area.getHeight(),editorNavigation_)));
+                editor->setBounds(mixerPlane_.getLocalBounds().withTrimmedTop(editorNavigation_));
+                editorSplitter_.setVisible(false);
+            }
+            editor->setVisible(true);editor->toFront(false);
+        }else editorSplitter_.setVisible(false);
         if(dockPane_.isVisible()!=(pane!=nullptr)){
             dockPane_.setVisible(pane!=nullptr);
-            workspace_.syncDockPresentation();
+            if(!editor)workspace_.syncDockPresentation();
         }
         const auto m=g.mixer;
         if(auto* view=embeddedView_.getComponent()){
@@ -239,6 +288,14 @@ private:
 #endif
     class DockPane final : public juce::Component {
         void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff151c21));}
+    };
+    class EditorSplitter final:public juce::Component{
+    public:
+        EditorSplitter(){setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);}
+        void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff242c31));g.setColour(juce::Colour(0xff59686c));g.drawVerticalLine(getWidth()/2,8.f,float(std::max(8,getHeight()-8)));}
+        void mouseDown(const juce::MouseEvent&)override{start=origin;}
+        void mouseDrag(const juce::MouseEvent& e)override{const auto callback=drag;if(callback)callback(start+e.getDistanceFromDragStartX());}
+        std::function<void(int)> drag;int origin{},start{};
     };
     enum class Intent {restore,toggle,youtube};
     static juce::File executableDirectory(){
@@ -323,6 +380,9 @@ private:
     DockPane dockPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
     juce::Component::SafePointer<juce::Component> embeddedView_;int embeddedRibbon_=76;
+    juce::Component::SafePointer<juce::Component> editorView_;
+    armix::editor::Geometry editorGeometry_;
+    EditorSplitter editorSplitter_;int editorNavigation_=34;bool editorFullFallback_{};
     bool mixerModalActive_=false;
     std::vector<juce::Rectangle<float>> foregroundCss_;
     int ribbonBottom_=76,dockWidth_=0,dockLeft_=0;
