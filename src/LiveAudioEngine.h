@@ -2292,7 +2292,8 @@ public:
             if(intent.type==DlmsOutputIntent::Type::none||dlmsRecallAttempted_.contains(id))continue;
             if(std::none_of(dlmsDesign()->outputs.begin(),dlmsDesign()->outputs.end(),
                 [&](const auto& output){return output.outputId==id;}))continue;
-            if(std::any_of(dlmsRoutes().begin(),dlmsRoutes().end(),
+            const auto& activeRoutes=dryRoutingLab_.dlmsRoutes();
+            if(std::any_of(activeRoutes.begin(),activeRoutes.end(),
                 [&](const auto& route){return route.outputId==id;}))continue;
             dlmsRecallAttempted_.insert(id); // at most one attempt for this device epoch
             if(intent.type==DlmsOutputIntent::Type::wasapi){
