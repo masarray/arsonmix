@@ -59,8 +59,11 @@ public:
 
         std::vector<P::Endpoint> endpoints;
         endpoints.reserve (16);
-        if (!scan (enumerator.Get(), eCapture, P::Direction::capture,
-                   juceCaptureNames, defaultRenderId, endpoints) ||
+        // A playback-only caller passes no capture names. An absent or
+        // broken microphone must not prevent verified headphone playback.
+        if ((!juceCaptureNames.empty() &&
+             !scan (enumerator.Get(), eCapture, P::Direction::capture,
+                    juceCaptureNames, defaultRenderId, endpoints)) ||
             !scan (enumerator.Get(), eRender, P::Direction::render,
                    juceRenderNames, defaultRenderId, endpoints))
             return { {}, L"INCOMPLETE_NATIVE_INVENTORY", false };

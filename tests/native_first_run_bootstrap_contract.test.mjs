@@ -7,22 +7,39 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8').replac
 const main=read('src/Main.cpp');
 const discovery=read('engine/device/WindowsFirstRunEndpointDiscovery.h');
 const policy=read('engine/device/FirstRunEndpointPolicy.h');
-test('native first run does not overwrite explicit ASIO, old sessions or user routing',()=>{
-  assert.match(main,/saved == nullptr &&[\s\S]*?NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)/);
-  assert.match(main,/startupError_\.isEmpty\(\)\)\s*inspectFirstRunAudio\(\)/);
-  assert.match(main,/engine_\.hasPristineStartupMixer\(\)/);
+test('Windows onboarding never replaces a saved profile or auto-patches an old mixer',()=>{
+  assert.match(main,/if\(startupAudioSetupMissingProfile_\) \{\s*if\(!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)\)\s*startupError_=openFirstRunPlayback\(\);/);
+  assert.match(main,/else\s*\{\s*\(void\)engine_\.start\(nullptr,false,true\);\s*startupError_="Choose an output to reconnect the saved mixer"/);
+  assert.match(main,/startupError_ = engine_\.start \(saved\.get\(\)\)/);
   assert.match(policy,/if \(savedExplicitProfile\) return \{ Outcome::preserveSavedProfile \}/);
 });
-test('CABLE input is proven from MMDevice identity and JUCE before native APPLY',()=>{
+test('first sound pins physical Windows playback before and after opening, with no capture',()=>{
   assert.match(discovery,/GetDefaultAudioEndpoint/);
   assert.match(discovery,/EnumAudioEndpoints/);
+  assert.match(discovery,/!juceCaptureNames\.empty\(\) &&\s*!scan \(enumerator\.Get\(\), eCapture/);
   assert.match(discovery,/PKEY_DeviceInterface_FriendlyName/);
   assert.match(discovery,/PKEY_AudioEngine_DeviceFormat/);
   assert.match(discovery,/uniqueNativeName = std::count/);
-  assert.match(discovery,/contains \(name, L"cable output"\)/);
-  assert.match(main,/result\.inspected && d\.mayAttemptApply\(\)/);
-  const inspect=main.split('void inspectFirstRunAudio()')[1].split('struct LoopbackJob')[0];
-  assert.doesNotMatch(inspect,/applyCustomAudioDevice\s*\(|switchDryRoutingLabSource\s*\(|requestAutomaticMain\s*\(/);
+  assert.match(policy,/ep\.kind == Kind::physical/);
+  const open=main.split('juce::String openFirstRunPlayback()')[1].split('struct LoopbackJob')[0];
+  assert.match(open,/Discovery::inspect\(\{\},renders\)/);
+  assert.match(open,/Guard::RenderSelection binding\{selected\.renderName,selected\.renderId\}/);
+  assert.match(open,/engine_\.start\(nullptr,false,false,&binding\)/);
+  assert.doesNotMatch(open,/seedStartupMonoInputs|switchDryRoutingLabSource|setMonitorEnabled|deviceSettingsDirty_/);
+  const engine=read('src/LiveAudioEngine.h');
+  const start=engine.split('juce::String start (const juce::XmlElement* savedSettings')[1].split('bool savedAsioStartupRetryAvailable')[0];
+  assert.match(start,/firstRunSetup\.setAttribute\("deviceType","Windows Audio"\)/);
+  assert.match(start,/firstRunSetup\.setAttribute\("audioDeviceInChans","0"\)/);
+  assert.match(start,/initialise \(firstRunPlayback \? 0 : 2, 2, savedSettings, !savedRoute\)/);
+  const verify=[...start.matchAll(/WasapiEndpointIdentityGuard::verifyRender\(/g)].map(m=>m.index);
+  const initialise=start.indexOf('auto error = deviceManager_.initialise');
+  assert.equal(verify.length,2);
+  assert.ok(verify[0]<initialise && initialise<verify[1] && verify[1]<start.indexOf('if (!approveDirectRoute'));
+});
+test('queued explicit Apply is serviced before passive recovery and persistence',()=>{
+  for(const service of ['serviceDirectRestore','serviceAsioMixerRestart','serviceStartupAsioRetry','serviceWasapiDeviceContinuity'])
+    assert.ok(main.includes('void '+service+'() {\n        if(pendingDeviceApply_)return;'));
+  assert.match(main,/void persistApprovedAudioSettings\(bool shutdown\)[\s\S]*?if\(pendingDeviceApply_&&!shutdown\)return;/);
 });
 test('starter routing is explicit, pristine-only and publishes both mono pins in one native graph revision',()=>{
   const engine=read('src/LiveAudioEngine.h'),lab=read('src/LiveDryRoutingLab.h');
@@ -39,9 +56,9 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(main,/if\(startupAudioSetupMissingProfile_\)return;/);
   assert.doesNotMatch(main,/SetDefaultEndpoint|setDefaultAudioEndpoint/);
 });
-test('no-profile startup opens Audio I/O even on a healthy detected endpoint',()=>{
+test('no-profile startup only presents setup if verified playback is unavailable',()=>{
   const gate=main.split('const bool setupNeeded=')[1].split('setProperty("startupAudioSetupRequired"')[0];
-  assert.match(gate,/startupAudioSetupMissingProfile_\|\|/);
+  assert.match(gate,/startupAudioSetupMissingProfile_&&\s*\(!firstRunPlaybackReady_\|\|!engine_\.directRouteAuthorized\(\)\)/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
 });
 test('Browser and Player share silent graph admission before native callback readback',()=>{
