@@ -137,7 +137,7 @@ function install(){
  const tabs=document.createElement('div');tabs.className='armix-ribbon-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Mixer workflows');
  const shape=(id,w,cls='')=>{const end=w-24;return '<svg class="'+cls+'" viewBox="0 0 '+w+' 32" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="armix-shape-'+id+'" x1="0" y1="0" x2="0" y2="1"><stop style="stop-color:var(--tab-top)"/><stop offset=".45" style="stop-color:var(--tab-mid)"/><stop offset="1" style="stop-color:var(--tab-bottom)"/></linearGradient></defs><path d="M0 0 H'+end+' Q'+(end+7)+' 0 '+(end+13)+' 12 L'+w+' 32 H0 Z" fill="url(#armix-shape-'+id+')"/></svg>';};
  const names=[['mixer','Mixer'],['player','Player'],['fx','FX Rack'],['routing','Routing'],['scenes','Scenes'],['io','Audio I/O']];
- if(window.__JUCE__?.backend?.emitEvent)names.push(['dlms','DLMS'],['audioeditor','Audio Editor']);
+ if(window.__JUCE__?.backend?.emitEvent){names.splice(1,0,['audioeditor','Audio Editor']);names.push(['dlms','DLMS']);}
  for(const [id,name] of names){
    const tab=document.createElement('button');tab.type='button';tab.id='ribbon-tab-'+id;tab.className='armix-ribbon-tab';tab.dataset.workflow=id;tab.setAttribute('role','tab');tab.setAttribute('aria-controls','armix-ribbon-commands');tab.style.zIndex=String(names.length-names.findIndex(n=>n[0]===id));tab.innerHTML=shape(id,126)+'<span>'+name+'</span>';tabs.append(tab);
  }
@@ -156,6 +156,7 @@ function install(){
  navTools.innerHTML='<span class="armix-ribbon-nav-status" id="ribbonPlayerStatus"></span>'+button('ribbonQuickPlayer','Open Player',icon('<path d="M9 18V5l11-2v13M9 9l11-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="16" rx="3" ry="2"/>'));
  header.append(navTools);
  const browserBackend=window.__JUCE__?.backend;
+ let editorPlacement='hidden';
  if(browserBackend?.emitEvent&&browserBackend?.addEventListener){
    navTools.insertAdjacentHTML('beforeend',button('ribbonQuickBrowser','ArSon Browser',icon('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M7 6h.01M10 6h.01"/>')));
    const browser=$('ribbonQuickBrowser');browser.hidden=true;
@@ -172,7 +173,8 @@ function install(){
      rec.setAttribute('aria-pressed',String(recording));
      rec.setAttribute('aria-label',requested?'Stop MAIN recording':'Start MAIN recording');
      rec.title=rec.getAttribute('aria-label');
-     if(s?.placement==='full'&&active!=='audioeditor')select('audioeditor',false,false);
+     editorPlacement=s?.placement||'hidden';
+      if(s?.placement==='full'&&active!=='audioeditor')select('audioeditor',false,false);
      else if(s?.placement!=='full'&&active==='audioeditor')select('mixer',false,false);
    });
    queueMicrotask(()=>browserBackend.emitEvent('arMixAudioEditorPlacement',{operation:'READY'}));
@@ -470,7 +472,7 @@ function install(){
    // DLMS replaces only the body, not the native Mixer navigation.
    header.parentElement.toggleAttribute('data-armix-dlms-active',id==='dlms');
    if(notify&&(id==='dlms'||wasDlms))window.__JUCE__?.backend?.emitEvent?.('arMixDlmsOpen',{active:id==='dlms',navigationBottom:header.getBoundingClientRect().bottom,ribbonBottom:bar.getBoundingClientRect().bottom});
-   if(notify&&(id==='audioeditor'||wasEditor))window.__JUCE__?.backend?.emitEvent?.('arMixAudioEditorPlacement',{operation:id==='audioeditor'?'OPEN':'HIDE'});
+   if(notify&&(id==='audioeditor'||wasEditor||(id==='mixer'&&(editorPlacement==='left'||editorPlacement==='right'))))window.__JUCE__?.backend?.emitEvent?.('arMixAudioEditorPlacement',{operation:id==='audioeditor'?'OPEN':'HIDE'});
  }
  window.__JUCE__?.backend?.addEventListener?.('arMixDlmsClosed',()=>{if(active==='dlms')select('mixer');});
  tabs.addEventListener('click',e=>{const tab=e.target.closest('[role=tab]');if(tab)select(tab.dataset.workflow);});

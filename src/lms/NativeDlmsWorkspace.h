@@ -87,7 +87,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         }
         updateAfsView();repaint();
     }
-    juce::Image cap_,brushed_,editorCap_,speakerAsset_,buttonMetal_;
+    juce::Image cap_,brushed_,editorCap_,speakerAsset_,buttonMetal_,faderSprite_;
     juce::Point<int> pressedAt_{-1,-1};
     R cachedPlot_{};std::vector<double> cachedSplits_;int cachedWays_=0;
     bool filterOverlay_=false;
@@ -186,38 +186,38 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     // Flat photographic cap on a raised pedestal. A few bounded, composited
     // layers approximate a soft contact shadow / light leak without a blur
     // kernel, bitmap creation or animation timer in paint.
+    static R keyCap(R r){return r.reduced(3,0).withTrimmedTop(1).withHeight(std::max(0,r.getHeight()-5));}
     void padFace(juce::Graphics& g,R r,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false,bool selected=false){
         if(r.isEmpty()||!g.clipRegionIntersects(r))return;
         const bool down=enabled&&r.contains(pressedAt_),lit=enabled&&(down||on||selected);
         juce::Graphics::ScopedSaveState bounds(g);g.reduceClipRegion(r);
         const auto socket=r.toFloat();
         g.setColour(juce::Colour(0xff14191b));g.fillRoundedRectangle(socket,2.5f);
-        const auto face=socket.reduced(3.f,0.f).withTrimmedTop(down?4.f:1.f).withHeight(socket.getHeight()-7.f);
+        const auto face=keyCap(r).toFloat();
         if(face.isEmpty())return;
-        const auto contact=face.translated(0.f,down?1.f:4.f);
-        for(int radius=3;radius>=1;--radius){
-            const float alpha=lit?(radius==1?.36f:.11f):(radius==1?.50f:.21f);
-            g.setColour((lit?tint:juce::Colours::black).withAlpha(alpha));
-            g.fillRoundedRectangle(contact.expanded(float(radius),float(radius)),2.f+float(radius));
+        const auto contact=face.translated(0.f,2.f);
+        // Same physical silhouette in every state. Light is a separate recess,
+        // never a replacement shadow that makes the active cap appear taller.
+        for(int radius=2;radius>=1;--radius){
+            g.setColour(juce::Colours::black.withAlpha(radius==1?.48f:.22f));
+            g.fillRoundedRectangle(contact.expanded(float(radius)),2.f+float(radius));
         }
         if(lit){
-            g.setColour(tint.withAlpha(down?.98f:.72f));
-            g.fillRoundedRectangle(face.getX()+1.f,face.getBottom()+1.f,std::max(0.f,face.getWidth()-2.f),1.5f,1.f);
-        }else{
-            g.setColour(juce::Colour(0xff090c0d));g.fillRoundedRectangle(contact,2.f);
+            const juce::Rectangle<float> light(face.getX()+1.f,face.getBottom()+1.f,std::max(0.f,face.getWidth()-2.f),1.5f);
+            g.setColour(tint.withAlpha(.16f));g.fillRoundedRectangle(light.expanded(1.f),2.f);
+            g.setColour(tint.withAlpha(down?.95f:.72f));g.fillRoundedRectangle(light,1.f);
         }
         {juce::Graphics::ScopedSaveState clip(g);juce::Path path;path.addRoundedRectangle(face,2.f);g.reduceClipRegion(path);
          g.setColour(juce::Colour(dark?0xff303234:0xff3c3e40));g.fillRect(face);
          if(buttonMetal_.isValid()){g.setOpacity(1.f);g.drawImage(buttonMetal_,face,juce::RectanglePlacement::fillDestination);}
          if(!enabled){g.setColour(juce::Colours::black.withAlpha(.35f));g.fillRect(face);}}
-        if(on&&enabled){g.setColour(tint);g.fillRoundedRectangle(float(r.getX()+6),face.getCentreY()-2.f,4.f,4.f,1.f);}
+        if(on&&enabled){g.setColour(tint);g.fillRoundedRectangle(face.getX()+2.f,face.getY()+3.f,3.f,3.f,1.f);}
     }
     void key(juce::Graphics& g,R r,const juce::String& label,bool on=false,bool enabled=true,juce::Colour tint=juce::Colour(0xff65c8de),bool dark=false,bool selected=false){
         if(r.isEmpty()||!g.clipRegionIntersects(r))return;
         padFace(g,r,on,enabled,tint,dark,selected);
         const bool down=enabled&&r.contains(pressedAt_),lit=enabled&&(down||on||selected);
-        const auto legend=r.withTrimmedLeft(on&&enabled?12:4).withTrimmedRight(4).translated(0,down?1:-2);
-        if(lit)text(g,label,legend.translated(0,1),11.5f,tint.withAlpha(.65f),juce::Justification::centred);
+        const auto legend=keyCap(r);
         text(g,label,legend,11.5f,lit?tint.interpolatedWith(juce::Colours::white,.68f):juce::Colour(enabled?0xffe0e8eb:0xff849399),juce::Justification::centred);
     }
     void editorKey(juce::Graphics& g,R r,const juce::String& label,bool active=false){
@@ -270,7 +270,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R meterBox(R s)const {return within(s,laneLayout(s).meter);}
     R faderBay(R s)const {return within(s,laneLayout(s).fader);}
     R clipKey(R s)const{return within(s,laneLayout(s).clip);}
-    R titleKey(int n)const {const int w=std::clamp((getWidth()-110)/3,52,getWidth()<1024?90:130);return {getWidth()-12-(3-n)*(w+5)+5,graphHeaderY()+3,w,26};}
+    R titleKey(int n)const {const int w=std::clamp((getWidth()-110)/3,52,getWidth()<1024?90:130);return {getWidth()-12-(3-n)*(w+5)+5,graphHeaderY()+1,w,dlmsCommandHeight};}
     R filterKey()const{return titleKey(bankFocus()?2:0);}
     R inspectorRect()const{return geo_.inspectorOverlay?R(std::max(8,getWidth()-365),geo_.graph.y,std::min(347,getWidth()-16),std::min(getHeight()-geo_.graph.y-footer,std::max(260,geo_.graph.h))):rect(geo_.inspector);}
     R fader(int i)const {const auto s=strip(i);return within(s,stripFaderTrack(laneLayout(s)));}
@@ -317,8 +317,15 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
                 text(g,juce::String(db),{labelX,y-6,leftW,12},10.f,juce::Colour(0xffc3d0d4),juce::Justification::centredRight);}
         }
         if(!g.clipRegionIntersects(bay))return;
-        pocket(g,bay);
-        g.setColour(juce::Colour(0xff111719));g.fillRoundedRectangle(bay.toFloat().reduced(2.f),2.f);
+        // Planar brushed floor, slightly darker than chassis; inverted facets
+        // and directional occlusion give depth without a convex gradient.
+        g.setColour(juce::Colour(0xff181c1f));g.fillRect(bay);
+        if(buttonMetal_.isValid()){juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(bay);
+            g.setTiledImageFill(buttonMetal_,0,0,.10f);g.fillRect(bay);}
+        chamfer(g,bay.toFloat(),1.5f,juce::Colour(0xff101315),juce::Colour(0xff42494d));
+        for(int k=0;k<3;++k){g.setColour(juce::Colours::black.withAlpha(k==0?.40f:.12f));
+            g.fillRect(bay.getX()+1,bay.getY()+1+k,bay.getWidth()-2,1);
+            g.fillRect(bay.getX()+1+k,bay.getY()+1,1,bay.getHeight()-2);}
         const auto geometry=capGeometry(i);
         const R rail(f.getCentreX()-3,f.getY()+geometry.top,6,geometry.travel);
         g.setColour(juce::Colour(0xff070b0d));g.fillRoundedRectangle(rail.toFloat(),2.f);
@@ -332,25 +339,30 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const auto thumb=juce::Rectangle<float>(float(f.getCentreX())-float(cw)*.5f,float(cy-geometry.top+3),float(cw),float(ch));
         if(cap_.isValid()){
             juce::Graphics::ScopedSaveState state(g);g.reduceClipRegion(f);
-            // Strong two-scale contact shadow, confined to the mechanical track.
-            for(int radius=4;radius>=1;--radius){
-                g.setColour(juce::Colours::black.withAlpha(radius==1?.64f:.19f));
-                g.fillRoundedRectangle(thumb.reduced(1.f).translated(1.f,4.f).expanded(float(radius)),3.f+float(radius));
+            // Exact Figma 2x RGBA composite: 23x49 cap at (13,8) within
+            // 49x91 logical pixels, including the mixer's long cast shadow.
+            // Draw once, no live blur, preserve existing gain detent/travel.
+            if(faderSprite_.isValid()){
+                const float sx=thumb.getWidth()/23.f,sy=thumb.getHeight()/49.f;
+                const juce::Rectangle<float> dst(thumb.getX()-13.f*sx,thumb.getY()-8.f*sy,49.f*sx,91.f*sy);
+                g.setOpacity(1.f);
+                g.drawImage(faderSprite_,dst,juce::RectanglePlacement::stretchToFit);
+            }else{
+                g.setOpacity(1.f); // preserve original asset alpha, never inherit shadow opacity
+                g.drawImage(cap_,thumb,juce::RectanglePlacement::stretchToFit);
             }
-            g.setOpacity(1.f); // preserve original asset alpha, never inherit shadow opacity
-            g.drawImage(cap_,thumb,juce::RectanglePlacement::stretchToFit);
         }
     }
     R mainPeqKey()const {return chainKey(1);}
     R mainMeterBox()const {const auto s=rect(geo_.main);return {s.getCentreX()-32,s.getY()+30,64,mainRows_*14};}
-    R muteKey(int i)const {const auto s=strip(i);return within(s,laneLayout(s).mute);}
+    R muteKey(int i)const {return rackRow(i,4);}
     void hardwareKey(juce::Graphics& g,R dst,int kind,bool on,bool enabled){
         key(g,dst,kind==0?"MUTE":kind==1?"SOLO":"PFL",on,enabled,juce::Colour(kind==0?0xffe97569:0xffefc46f));
     }
     R portPanel(int i)const {auto s=strip(i);const auto a=stripAnatomy(s.getHeight());return {s.getX()+5,s.getY()+a.sourceY,s.getWidth()-10,a.sourceH};}
     R portKey(int i)const {const auto p=portPanel(i);return p.withHeight(stripAnatomy(strip(i).getHeight()).sourceH);}
     R portPickerAnchor()const{const auto id=selectedId();if(const auto* d=design())for(int i=first_;i<std::min(int(d->outputs.size()),first_+geo_.visibleOutputs);++i)if(d->outputs[static_cast<std::size_t>(i)].outputId==id)return portKey(i);return chainKey(0);}
-    R pageKey(int n)const {const int x=getWidth()<480?100:184;return {x+n*34,geo_.bank.y-33,28,26};}
+    R pageKey(int n)const {const int x=getWidth()<480?100:184;return {x+n*34,geo_.bank.y-35,28,dlmsCommandHeight};}
     void pageButton(juce::Graphics& g,R r,bool next){
         key(g,r,"");const float x=float(r.getCentreX()),y=float(r.getCentreY()),d=next?1.f:-1.f;
         juce::Path p;p.startNewSubPath(x-3.f*d,y-5.f);p.lineTo(x+2.f*d,y);p.lineTo(x-3.f*d,y+5.f);
@@ -359,7 +371,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     void rackItem(juce::Graphics& g,R row,const juce::String& label,bool active,bool selected){
         key(g,row,label,active,true,juce::Colour(0xff85c8b3),false,selected);
     }
-    R focusKey()const{return bankFocus()?R(getWidth()-144,geo_.bank.y-33,132,26):titleKey(2);}
+    R focusKey()const{return bankFocus()?R(getWidth()-144,geo_.bank.y-35,132,dlmsCommandHeight):titleKey(2);}
     R linkKey()const{return titleKey(1);}
     R boundaryRow(int i,int count)const{
         auto in=inspectorRect();
@@ -911,7 +923,7 @@ public:
         notice_=bool(ack.getProperty("ok",false))?juce::String{}:ack.getProperty("error","Device selection incomplete").toString();
         menuId_.clear();refresh();repaint();
     }
-    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),editorCap_(asset("afs-v3-steel-cap.png")),speakerAsset_(asset("dlms-v72-speaker-skeleton.png")),buttonMetal_(loadButtonMetal()){
+    explicit NativeDlmsWorkspace(LiveAudioEngine& engine):engine_(engine),cap_(asset("FADER-ARI-SILVER.png")),brushed_(asset("dlms-v71-brushed.png")),editorCap_(asset("afs-v3-steel-cap.png")),speakerAsset_(asset("dlms-v72-speaker-skeleton.png")),buttonMetal_(loadButtonMetal()),faderSprite_(asset("dlms-v76-ari-cast-2x.png")){
         setOpaque(true);setWantsKeyboardFocus(true);
         addChildComponent(numeric_);numeric_.setMultiLine(false);numeric_.setInputRestrictions(24,"0123456789.-+eE");
         numeric_.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0b171d));
@@ -962,7 +974,7 @@ public:
         auto& engine=*engineOwner;
         auto viewOwner=std::make_unique<NativeDlmsWorkspace>(engine);
         auto& view=*viewOwner;
-        if(!view.buttonMetal_.isValid()||!view.brushed_.isValid()||!view.cap_.isValid()||view.cap_.getWidth()!=36||view.cap_.getHeight()!=77||!view.editorCap_.isValid()||!view.speakerAsset_.isValid()||view.speakerAsset_.getWidth()!=180||view.speakerAsset_.getHeight()!=240)return 2;
+        if(!view.faderSprite_.isValid()||view.faderSprite_.getWidth()!=98||view.faderSprite_.getHeight()!=182||!view.buttonMetal_.isValid()||!view.brushed_.isValid()||!view.cap_.isValid()||view.cap_.getWidth()!=36||view.cap_.getHeight()!=77||!view.editorCap_.isValid()||!view.speakerAsset_.isValid()||view.speakerAsset_.getWidth()!=180||view.speakerAsset_.getHeight()!=240)return 2;
         if(!engine.replaceDlmsDesign(engine.dlmsDesignRevision(),Editor::newStereoFourWay()))return 3;
         const auto save=[&](const char* name,int w,int h,bool focus,bool filter){
             view.focus_=focus;view.filterOverlay_=filter;view.setSize(w,h);view.rebuild();
@@ -977,7 +989,7 @@ public:
             const int width=std::min(w,1280),height=std::max(1,h*width/w);
             return jpg&&jpeg.writeImageToStream(raster.rescaled(width,height,juce::Graphics::highResamplingQuality),*jpg);
         };
-        if(!save("default-50-50",956,998,false,false)||!save("full-height",1920,1020,false,false)||!save("full-height-dock",716,1012,false,false)||!save("desktop",1920,944,false,false)||!save("compact",1024,692,false,false)||
+        if(!save("default-50-50",956,998,false,false)||!save("full-height",1920,1020,false,false)||!save("full-height-dock",716,1012,false,false)||!save("desktop",1920,944,false,false)||!save("compact-figma",1280,766,false,false)||!save("compact",1024,692,false,false)||
            !save("workarea",1366,652,false,false)||!save("browser-dock-956",956,936,false,false)||!save("browser-dock-716",716,936,false,false)||!save("browser-dock-544-tall",544,936,false,false)||!save("browser-dock-544",544,652,false,false)||!save("browser-dock-288",288,576,false,false)||!save("filter",1024,692,false,true)||
            !save("focus",1366,652,true,false))return 4;
         view.focus_=false;view.filterOverlay_=false;view.setSize(1024,692);view.rebuild();
@@ -1075,7 +1087,7 @@ public:
     void paint(juce::Graphics& g)override {
         g.fillAll(juce::Colour(0xff17191b));
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
-        const auto* d=design();if(!geo_.fits){key(g,{8,4,std::min(100,std::max(1,getWidth()-16)),26},"Mixer");text(g,"Enlarge mixer for DLMS",{14,38,getWidth()-28,44},14.f);return;}
+        const auto* d=design();if(!geo_.fits){key(g,{8,4,std::min(100,std::max(1,getWidth()-16)),dlmsCommandHeight},"Mixer");text(g,"Enlarge mixer for DLMS",{14,38,getWidth()-28,44},14.f);return;}
         metal(g,{8,4,getWidth()-16,dlmsHeaderHeight(getWidth())-2});
         if(d){
             key(g,chainKey(3),"Crossover",!afsInlineActive_&&dspId_.empty());
@@ -1220,7 +1232,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e)override {grabKeyboardFocus();pressedAt_=e.getPosition();repaint();if(!beginDelayDrag(e.getPosition(),e.mods.isShiftDown())&&!beginDspKnob(e.getPosition(),e.mods.isShiftDown()))handlePress(e.getPosition());}
     void handlePress(juce::Point<int> at){
-        if(!geo_.fits&&R(8,4,std::min(100,std::max(1,getWidth()-16)),26).contains(at)){pressedAt_={-1,-1};if(onExit)onExit();return;}
+        if(!geo_.fits&&R(8,4,std::min(100,std::max(1,getWidth()-16)),dlmsCommandHeight).contains(at)){pressedAt_={-1,-1};if(onExit)onExit();return;}
         if(!menuId_.empty()){auto m=menuRect();if(m.contains(at)){if(menuDeviceKey().contains(at)){menuId_.clear();openDevicePicker();return;}if(at.y>=m.getY()+32&&at.y<m.getBottom()-28)choosePort(menuScroll_+(at.y-m.getY()-32)/28);return;}menuId_.clear();repaint();}
         if(geo_.fits&&chainKey(0).contains(at)){openMore();return;}
         if(!dspId_.empty()&&dspRect().contains(at)){dspClick(at);return;}

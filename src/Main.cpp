@@ -15,7 +15,7 @@
 #if defined(_WIN32)
 #include "ApplicationInputCatalogWin.h"
 #endif
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
 #include "browser/WebViewBrowserHost.h"
 #endif
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
@@ -1140,7 +1140,7 @@ public:
                       if(navChanged)dlmsNavigationCss_=nav;
                       if((ribbonChanged||navChanged)&&(dlmsWorkspaceActive_||editorPlacement_.desired!=armix::editor::Placement::hidden))resized();
                   }
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
                   if(browserHost_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
                       if(op=="SHELL_FOREGROUND"){
                           const auto modal=args.getProperty("modal",{});
@@ -1154,7 +1154,7 @@ public:
                               double(args.getProperty("commandsBottom",0)),mixerZoom_.factor());
                           return; // presentation only, no audio or browser command
                       }
-                      if(!browser_.loaded)return;
+                      if(!browser_.loaded||!armix::browser::WebViewBrowserHost::featureAvailable())return;
                       const bool displaced=editorPlacement_.desired!=armix::editor::Placement::hidden&&
                           editorPlacement_.desired!=armix::editor::Placement::floating;
                       if(displaced&&(op=="TOGGLE"||op=="YOUTUBE"))
@@ -1287,21 +1287,22 @@ public:
         setResizeLimits (armix::windowchrome::minimumMixerWidth, armix::windowchrome::minimumMixerHeight,
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        if(armix::browser::WebViewBrowserHost::featureAvailable()){
+#if defined(_WIN32)
+        { // Native dock shell is independent of optional BrowserRuntime.
             browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
             browserHost_->onStateChanged=[this]{publishBrowserWorkspace();};
             browserHost_->onAudioPrepare=[this]{queueBrowserMedia(false);};
             browserHost_->onAudioRequested=[this]{queueBrowserMedia(true);};
             browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;browserMediaPlaybackRequested_=false;};
             setContentNonOwned(browserHost_.get(),false);
-        }else
-#endif
+        }
+#else
         {
             // Stable Mixer parent: resizing the WebView must not resize the window.
             mixerShell_.addAndMakeVisible(browser_);
             setContentNonOwned(&mixerShell_,false);
         }
+#endif
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
         const auto& bounds = openedMixerPlacement_;
@@ -1547,7 +1548,7 @@ public:
             const auto geo=editorPlacement_.geometry(area.getWidth(),area.getHeight(),navigation,editorRibbon,mixerMinimum);
             const bool embedded=audioEditorView_&&(geo.effective==P::full||geo.effective==P::dockLeft||geo.effective==P::dockRight);
             editorEffective_=geo.effective;
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
             if(browserHost_&&content==browserHost_.get()){
                 browserHost_->setEmbeddedWorkspace(dlmsWorkspaceActive_?dlmsViewport_.get():nullptr,navigation);
                 browserHost_->setAudioEditorWorkspace(embedded?audioEditorView_.get():nullptr,geo,navigation,
@@ -1576,6 +1577,7 @@ public:
                 }
             }
         }
+        if(audioEditorView_)audioEditorView_->setPlacementFeedback(editorPlacement_.desired,editorEffective_);
         if(browser_.isShowing())browser_.resized(); // refresh WebView2 on DPI/peer transitions
     }
 
@@ -1650,7 +1652,7 @@ public:
     void publishBrowserWorkspace(){
         if(!browser_.loaded||!browser_.isShowing())return;
         auto reply=std::make_unique<juce::DynamicObject>();
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
         reply->setProperty("available",browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable());
         reply->setProperty("visible",browserHost_&&browserHost_->visible());
         reply->setProperty("canClose",browserHost_&&browserHost_->canClose());
@@ -1757,7 +1759,7 @@ public:
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
         dlmsViewport_.reset();dlmsWindow_.reset();
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
         if(browserHost_)browserHost_->setAudioEditorWorkspace(nullptr,{},0,{});
 #endif
         if(audioEditorFloat_)audioEditorFloat_->clearContentComponent();
@@ -1813,7 +1815,7 @@ public:
         // on abnormal vendor termination (destructors never run).
         if(startupFxGuard_)(void)startupFxGuard_->complete();
         browser_.setVisible (false);
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
         if(browserHost_){clearContentComponent();browserHost_.reset();}
 #endif
         if(getContentComponent()==&mixerShell_)clearContentComponent();
@@ -1968,7 +1970,7 @@ private:
     };
     Browser browser_;
     juce::Component mixerShell_; // stable fallback shell even without BrowserRuntime
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
     std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;
 #endif
     armix::hotkey::Registry hotkeys_{settingsDirectory()};
@@ -7440,7 +7442,7 @@ private:
         browserMediaNextTick_=0;
     }
     void serviceBrowserMediaIntent(){
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
         if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
            sessionLifecycleShuttingDown_||updaterProbeMode_){
@@ -19272,10 +19274,10 @@ private:
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
-#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+#if defined(_WIN32)
         // Restore only after the real mixer has been presented and device
         // startup has returned. The updater probe never opens CEF or writes preferences.
-        if(browserHost_&&browser_.loaded&&audioEngineStarted_&&mixerWindowPresented_&&
+        if(browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable()&&browser_.loaded&&audioEngineStarted_&&mixerWindowPresented_&&
            !updaterProbeMode_&&!sessionLifecycleShuttingDown_)
             browserHost_->restoreStartup();
 #endif

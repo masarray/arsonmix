@@ -37,25 +37,25 @@ constexpr void fitBank(Geometry& g,int w,int count,int first) noexcept {
 // V7.6: shared strip geometry drives painting and hit-testing. All lanes
 // occupy the complete usable body height; a remainder < one LED pitch is intentional.
 struct StripAnatomy {int identity,sourceY,sourceH,lcdY,lcdH,meterY;};
-constexpr StripAnatomy stripAnatomy(int) noexcept {return {25,29,24,57,22,84};}
+constexpr StripAnatomy stripAnatomy(int) noexcept {return {25,29,28,59,21,84};}
 constexpr int meterRows(int bankHeight) noexcept {
     return std::clamp((bankHeight-stripAnatomy(bankHeight).meterY-6)/14,1,256);
 }
 constexpr int mainMeterRows(int graphHeight) noexcept {return std::clamp((graphHeight-39)/14,1,256);}
-struct StripLanes {Rect meter,fader,rack,gain,clip,mute;};
+struct StripLanes {Rect meter,fader,rack,gain,clip;};
 constexpr StripLanes stripLanes(int w,int h) noexcept {
     const auto a=stripAnatomy(h);
     const int mw=36,remaining=std::max(85,w-10-mw-8);
     const int rw=std::max(43,remaining*46/100),fw=remaining-rw;
     const int mh=meterRows(h)*14,fx=5+mw+4,rx=fx+fw+4;
-    const int muteW=w<170?42:52,clipX=w-5-muteW-4-32;
+    const int clipX=w-5-32;
     return {{5,a.meterY,mw,mh},{fx,a.meterY,fw,mh},{rx,a.meterY,rw,mh},
-            {5,a.lcdY,std::max(1,clipX-9),a.lcdH},{clipX,a.lcdY,32,a.lcdH},
-            {w-5-muteW,a.lcdY,muteW,a.lcdH}};
+            {5,a.lcdY,std::max(1,clipX-9),a.lcdH},{clipX,a.lcdY,32,a.lcdH}};
 }
 constexpr Rect stripRackKey(const StripLanes& l,int n) noexcept {
-    const int y0=l.rack.y+l.rack.h*n/4,y1=l.rack.y+l.rack.h*(n+1)/4;
-    const int h=std::min(44,y1-y0-6);
+    if(n<0||n>=5)return {};
+    const int y0=l.rack.y+l.rack.h*n/5,y1=l.rack.y+l.rack.h*(n+1)/5;
+    const int h=std::max(1,std::min(44,l.rack.h/5-6));
     return {l.rack.x,y0+(y1-y0-h)/2,l.rack.w,h};
 }
 // Retain original ARI artwork, not its display dimensions.
@@ -90,12 +90,13 @@ constexpr bool ariFaderTick(int travel,int db) noexcept {
     return travel>=36&&db==-24;
 }
 // Stable semantic command IDs: hidden module keys are empty, contextual or More.
+inline constexpr int dlmsCommandHeight=30;
 constexpr int dlmsHeaderHeight(int) noexcept {return 40;}
 constexpr Rect dlmsChainKey(int width,int n) noexcept {
     const int index=n==3?0:n==1?1:n==2?2:n==0?3:-1;
     if(index<0)return {};
     const int available=std::min(width-24,420),w=(available-12)/4;
-    return {12+index*(w+4),6,w,26};
+    return {12+index*(w+4),4,w,dlmsCommandHeight};
 }
 inline constexpr int shellHeight=76;
 constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {

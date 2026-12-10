@@ -91,8 +91,18 @@ int main(){
     CHECK(g.editor.w==1195&&g.mixer.w==717&&g.editor.h==936&&g.splitter.w==8);
     w.select(Placement::dockLeft);g=w.geometry(1920,1012,34,76,372);
     CHECK(g.editor.x==0&&g.mixer.x==1203&&g.mixer.h==936);
-    CHECK(w.geometry(1280,720,34,76,372).effective==Placement::full&&w.desired==Placement::dockLeft);
-    w.drag(1920,100,372);CHECK(w.geometry(1920,1012,34,76,372).editor.w==960);
+    for(const int width:{940,1187,1280,1366,1920}){
+        for(const auto side:{Placement::dockLeft,Placement::dockRight}){
+            w.select(side);const auto compact=w.geometry(width,650,34,76,372);
+            CHECK(compact.effective==side&&compact.editor.w>=560&&compact.mixer.w>=372);
+            CHECK(compact.editor.w+compact.mixer.w+compact.splitter.w==width);
+            CHECK(compact.editor.h==574&&compact.splitter.w==8);
+        }
+    }
+    w.select(Placement::dockLeft);
+    CHECK(w.geometry(900,720,34,76,372).effective==Placement::full&&w.desired==Placement::dockLeft);
+    CHECK(w.geometry(1280,480,34,76,372).effective==Placement::full);
+    w.drag(1920,100,372);CHECK(w.geometry(1920,1012,34,76,372).editor.w==560);
     w.hide();w.open();CHECK(w.desired==Placement::dockLeft);w.select(Placement::floating);
     CHECK(!w.geometry(1920,1012,34,76,372).displacesBrowser);
     std::ostringstream file(std::ios::binary|std::ios::out);

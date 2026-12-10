@@ -183,6 +183,14 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
  assert.match(dlms,/const bool down=enabled&&r\.contains\(pressedAt_\),lit=enabled&&\(down\|\|on\|\|selected\)/);
  assert.match(dlms,/stripCapGeometry\(laneLayout\(strip\(i\)\)\)/);
+ assert.match(dlms,/const auto face=keyCap\(r\)\.toFloat\(\)/);
+ assert.match(dlms,/const auto legend=keyCap\(r\)/);
+ assert.match(dlms,/R muteKey\(int i\)const \{return rackRow\(i,4\);\}/);
+ assert.match(dlms,/0xff181c1f/);
+ assert.match(dlms,/faderSprite_\(asset\("dlms-v76-ari-cast-2x\.png"\)\)/);
+ assert.match(dlms,/drawImage\(faderSprite_,dst,juce::RectanglePlacement::stretchToFit\)/);
+ assert.match(dlms,/view\.faderSprite_\.getWidth\(\)!=98\|\|view\.faderSprite_\.getHeight\(\)!=182/);
+ assert.match(read("src/lms/DlmsWorkspaceLayout.h"),/dlmsCommandHeight=30/);
  assert.match(dlms,/repaint\(meterBox\(s\)\);repaint\(clipKey\(s\)\)/);
  assert.doesNotMatch(read("CMakeLists.txt"),/dlms-v71-(keys|pfl)\.png/);
  assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
@@ -201,4 +209,14 @@ test("DLMS FIELD uses production-style heap lifetime for large native engine",()
  assert.match(smoke,/auto engineOwner=std::make_unique<LiveAudioEngine>\(\)/);
  assert.match(smoke,/auto viewOwner=std::make_unique<NativeDlmsWorkspace>\(engine\)/);
  assert.doesNotMatch(smoke,/LiveAudioEngine\s+\w+\s*;/);
+});
+
+test('Audio Editor independent dock shell and tab follows Mixer',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+ const app=read('src/Main.cpp'),ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
+ assert.doesNotMatch(app,/if\(armix::browser::WebViewBrowserHost::featureAvailable\(\)\)\{\s*browserHost_=/);
+ assert.match(app,/browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>/);
+ assert.match(ribbon,/names\.splice\(1,0,\['audioeditor','Audio Editor'\]\)/);
+ assert.match(app,/audioEditorView_->setPlacementFeedback\(editorPlacement_\.desired,editorEffective_\)/);
 });
