@@ -1002,9 +1002,9 @@ public:
         if(!save("device-selected",544,652,false,false))return 54;
         view.menuId_.clear();view.menuDevice_.clear();view.menuPorts_.clear();view.menuExternalDevices_.clear();view.notice_.clear();
         view.handlePress(view.muteKey(0).getCentre());
-        if(!view.engine.dlmsSavedMute("OUT-1")||!view.menuId_.empty()||view.route("OUT-1"))return 48;
+        if(!engine.dlmsSavedMute("OUT-1")||!view.menuId_.empty()||view.route("OUT-1"))return 48;
         view.handlePress(view.muteKey(0).getCentre());
-        if(view.engine.dlmsSavedMute("OUT-1"))return 49;
+        if(engine.dlmsSavedMute("OUT-1"))return 49;
         view.handlePress(view.rackRow(0,0).getCentre());
         if(view.dspId_!="OUT-1"||view.module_!=Module::peq)return 9;
         // Exercise ordinary outside click and output selection without a synthetic close.
