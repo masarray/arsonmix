@@ -21,16 +21,17 @@ public:
         for(auto* b:{&overview,&view,&pinView})panelSilicone(*b);
         addAndMakeVisible(overview);overview.onClick=[this]{setView(0);};
         view.onClick=[this]{setView(1);};pinView.onClick=[this]{setView(2);};
-        panelTab(overview,true);
+        panelTab(view,true);
         addAndMakeVisible(table);
         table.setModel(this);
-        table.setRowHeight(27);
-        table.setHeaderHeight(26);
+        table.setRowHeight(34);
+        table.setHeaderHeight(32);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff303539));
         table.getHeader().addColumn("CHANNEL / ROLE",1,180,120,400);
         table.getHeader().addColumn("IN",2,170,80,500);
         table.getHeader().addColumn("OUT",3,150,80,400);
         table.getHeader().addColumn("EXT / PHYSICAL",4,160,100,400);
+        setView(1);
     }
     ~NativeRoutingMatrix()override{stopTimer();table.setModel(nullptr);setLookAndFeel(nullptr);}
     void open(){setVisible(true);toFront(false);refresh();startTimerHz(4);}
@@ -46,26 +47,36 @@ public:
     void visibilityChanged()override{if(!isShowing())stopTimer();}
     void resized()override{
         auto area=getLocalBounds().reduced(8,0);
-        auto bar=area.removeFromTop(40);close.setBounds(bar.removeFromRight(24).withSizeKeepingCentre(24,24));bar.removeFromRight(8);
-        pinView.setBounds(bar.removeFromRight(116).reduced(3,7));view.setBounds(bar.removeFromRight(116).reduced(3,7));overview.setBounds(bar.removeFromRight(116).reduced(3,7));
-        area.removeFromTop(2);area.removeFromBottom(36);table.setBounds(area);crosspoints.setBounds(area);physicalPins.setBounds(area);
+        auto bar=area.removeFromTop(39);close.setBounds(bar.removeFromRight(26).withSizeKeepingCentre(24,24));
+        auto tabs=area.removeFromTop(34);
+        const auto tabWidth=std::min(148,tabs.getWidth()/3);
+        view.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
+        pinView.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
+        overview.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
+        area.removeFromTop(4);area.removeFromBottom(29);table.setBounds(area);crosspoints.setBounds(area);physicalPins.setBounds(area);
         const auto width=juce::jmax(0,table.getWidth()-18);
         auto& hdr=table.getHeader();hdr.setColumnWidth(1,width*24/100);hdr.setColumnWidth(2,width*26/100);hdr.setColumnWidth(3,width*23/100);hdr.setColumnWidth(4,width-width*24/100-width*26/100-width*23/100);
     }
     void paint(juce::Graphics& g)override{
-        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds());
-        g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(13.f,juce::Font::bold));
-        g.drawText("ROUTING MATRIX",getLocalBounds().reduced(14,0).removeFromTop(40),juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xffa9bdc5));g.setFont(juce::FontOptions(11.f));
-        g.drawText(crossMode?"Accepted crosspoints · switch PRIMARY / SEND mode before editing":pinMode?"Verified hardware only · explicit destination confirmation":"Accepted routes only · MAIN / MONITOR remap in PIN MATRIX",
-            getLocalBounds().reduced(14,0).removeFromBottom(36),juce::Justification::centredLeft,true);
+        const auto a=getLocalBounds();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff243747),0,0,juce::Colour(0xff111923),0,float(a.getHeight()),false));
+        g.fillRect(a);
+        g.setColour(juce::Colour(0xff537389));g.drawRect(a,1);
+        g.setColour(juce::Colour(0xff5ad5e8));g.fillRect(1,1,std::max(0,getWidth()-2),2);
+        g.setColour(juce::Colour(0xffe9f5ff));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(17.f,true));
+        g.drawFittedText("Routing Matrix",a.reduced(14,0).removeFromTop(39).withTrimmedRight(30),juce::Justification::centredLeft,1,.9f);
+        g.setColour(juce::Colour(0xffb0c6d8));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
+        const auto footer=crossMode?"Source rows to destination columns | Changes show after engine confirmation":
+            pinMode?"Hardware patch only | MAIN and headphones assignments are confirmed separately":
+                "Channel summary | Open Signal routing for crosspoints";
+        g.drawFittedText(footer,a.reduced(12,0).removeFromBottom(29),juce::Justification::centredLeft,1,.86f);
     }
 private:
     NativePanelLook look;
     armix::ui::FloatingCloseButton close{"Close Routing Matrix"};
     NativeMixerBank& bank;
     std::vector<RoutingMatrixRow> rows;
-    juce::TextButton overview{"OVERVIEW"},view{"CROSSPOINTS"},pinView{"PIN MATRIX"};
+    juce::TextButton overview{"Overview"},view{"Signal routing"},pinView{"Hardware patch"};
     NativeCrosspointMatrix crosspoints;NativePhysicalPinMatrix physicalPins;bool crossMode=false,pinMode=false;
     void setView(int mode){
         crossMode=mode==1;pinMode=mode==2;table.setVisible(mode==0);crosspoints.setVisible(crossMode);physicalPins.setVisible(pinMode);

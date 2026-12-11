@@ -56,7 +56,14 @@ public:
     void paint(juce::Graphics& g)override{
         bank.drawStatusFooter(g,getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));
     }
-    void resized()override{viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmax(0,juce::jmin(960,getWidth()-16)),juce::jmax(0,juce::jmin(460,getHeight()-16))));logicalPanel.setBounds(matrix.getBounds());}
+    void resized()override{
+        viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();
+        auto room=getLocalBounds().withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
+            .withTrimmedBottom(NativeMixerBank::statusHeight).reduced(8,6);
+        matrix.setBounds(room.withSizeKeepingCentre(std::min(1180,room.getWidth()),std::min(640,room.getHeight())));
+        // Logical I/O keeps its separate dialog dimensions and transaction model.
+        logicalPanel.setBounds(room.withSizeKeepingCentre(std::min(960,room.getWidth()),std::min(460,room.getHeight())));
+    }
     // Commit the rectangle and bank budget together. Applying an
     // intermediate width first would reflow channel selection twice.
     void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity,

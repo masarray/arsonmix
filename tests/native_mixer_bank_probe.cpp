@@ -3117,10 +3117,18 @@ int runBankProbe(int argc,char** argv){
                 check(!file.exists()||file.deleteFile(),"stale native routing evidence");
                 juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"native routing raster saved");
             };
-            render(panel,"native-mixer-routing-overview.png");
-            check(activate(panel,"CROSSPOINTS"),"native crosspoint mode switch");render(panel,"native-mixer-crosspoints.png");
-            check(activate(panel,"PIN MATRIX"),"native physical matrix mode switch");render(panel,"native-mixer-pin-matrix.png");
-            check(activate(panel,"OVERVIEW"),"stable overview tab");
+            NativeCrosspointMatrix* grid=nullptr;NativePhysicalPinMatrix* pins=nullptr;
+            for(auto* child:panel.getChildren()){
+                if(auto* c=dynamic_cast<NativeCrosspointMatrix*>(child))grid=c;
+                if(auto* c=dynamic_cast<NativePhysicalPinMatrix*>(child))pins=c;
+            }
+            check(grid&&grid->isVisible()&&pins&&!pins->isVisible(),"Matrix opens the signal grid, not the overview table");
+            check(activate(*grid,"Parallel send")&&activate(*grid,"Primary out"),"patch modes stay distinct");
+            render(panel,"native-mixer-crosspoints.png");
+            check(activate(panel,"Hardware patch")&&pins->isVisible()&&!grid->isVisible(),"hardware is a separate patch surface");
+            check(activate(*pins,"Output patch")&&activate(*pins,"Input patch"),"input and output patch buttons select exact sides");
+            render(panel,"native-mixer-pin-matrix.png");
+            check(activate(panel,"Overview"),"channel summary remains available");render(panel,"native-mixer-routing-overview.png");
             panel.hide();
             NativeLogicalIoPanel logicalPanel(bank);logicalPanel.setSize(960,460);logicalPanel.open();
             render(logicalPanel,"native-mixer-logical-inputs.png");

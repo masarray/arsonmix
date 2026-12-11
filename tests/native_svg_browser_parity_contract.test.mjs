@@ -145,3 +145,19 @@ test('SoundPad keyboard shortcuts are native, pad-scoped, and use the existing r
   assert.match(edit,/registerNativeHotkey\(Registry::encode\(next\)\)/);
   assert.doesNotMatch(edit,/browser_|hotkeyTriggerRequest|soundPadTrigger/);
 });
+
+test('Routing Matrix defaults to signal crosspoints and separates physical patching',()=>{
+ const panel=read('src/native_mixer/NativeRoutingMatrix.h');
+ const cross=read('src/native_mixer/NativeCrosspointMatrix.h');
+ const pins=read('src/native_mixer/NativePhysicalPinMatrix.h');
+ assert.match(panel,/setView\(1\)/);
+ assert.match(panel,/Hardware patch/);
+ assert.match(cross,/addColumn\("FROM \/ TO"/);
+ assert.match(cross,/navigatorLinks\(row\.id\)/);
+ assert.match(cross,/NavigatorLink::feedback\)\s*row\.cells\[i\]=CrosspointFace::feedback/);
+ assert.match(cross,/source->out==destinations\[i\]\)\{row\.cells\[i\]=CrosspointFace::blocked/);
+ assert.match(cross,/safe->bank\.crosspoint\(from,to,primary,ep,w,r,rr\)/);
+ assert.match(pins,/inputSide\.onClick=\[this\]\{selectSide\(false\);\};outputSide\.onClick=\[this\]\{selectSide\(true\);\}/);
+ assert.match(pins,/safe->bank\.openPinCrosspoint/);
+ assert.doesNotMatch(panel,/openSelectedAudioDevice|setMonitorEnabled/);
+});

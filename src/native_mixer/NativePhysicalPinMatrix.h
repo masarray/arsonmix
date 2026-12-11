@@ -49,12 +49,13 @@ inline std::vector<PinRow> pinRows(const MixerProjection& p,const juce::var& s,b
 class NativePhysicalPinMatrix final:public juce::Component,private juce::TableListBoxModel{
 public:
     explicit NativePhysicalPinMatrix(NativeMixerBank& b):bank(b){
-        for(auto* button:{&prev,&next,&side}){panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));}
+        for(auto* button:{&prev,&next,&inputSide,&outputSide}){panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));}
         prev.onClick=[this]{if(page){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
-        panelPrimary(side);side.onClick=[this]{output=!output;page=0;side.setButtonText(output?"OUTPUT PINS":"INPUT PINS");refresh();repaint();};
-        addAndMakeVisible(table);table.setModel(this);table.setRowHeight(27);table.setHeaderHeight(26);
-        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff303539));
+        panelTab(inputSide,true);
+        inputSide.onClick=[this]{selectSide(false);};outputSide.onClick=[this]{selectSide(true);};
+        addAndMakeVisible(table);table.setModel(this);table.setRowHeight(34);table.setHeaderHeight(32);
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff111a23));
     }
     ~NativePhysicalPinMatrix()override{table.setModel(nullptr);}
     void refresh(){
@@ -68,7 +69,7 @@ public:
             pins=std::move(ids);headers=names;sideChanged=output;
             table.getHeader().removeAllColumns();table.getHeader().addColumn("CHANNEL / BUS",1,145,100,260);
             for(int n=0;n<headers.size();++n)table.getHeader().addColumn(headers[n],n+2,84,58,240);
-            fitTableColumns(table,headers.size(),176,58);
+            fitTableColumns(table,headers.size(),158,65);
         }
         const bool ready=bank.routingReady();
         const bool context=epoch!=p.epoch||workspace!=p.workspace||revision!=p.revision||roster!=p.roster;
@@ -78,30 +79,42 @@ public:
         prev.setEnabled(page>0);next.setEnabled((page+1)*pageSize<total);
         auto status=bank.physicalRoutingStatus();if(status!=lastStatus){lastStatus=status;repaint();}
     }
-    void resized()override{auto a=getLocalBounds();auto t=a.removeFromTop(28);prev.setBounds(t.removeFromLeft(38).reduced(2));next.setBounds(t.removeFromLeft(38).reduced(2));side.setBounds(t.removeFromRight(128).reduced(2));table.setBounds(a);fitTableColumns(table,headers.size(),176,58);}
+    void resized()override{
+        auto a=getLocalBounds();auto t=a.removeFromTop(36);
+        prev.setBounds(t.removeFromLeft(36).reduced(2,4));next.setBounds(t.removeFromLeft(36).reduced(2,4));
+        outputSide.setBounds(t.removeFromRight(104).reduced(2,4));
+        inputSide.setBounds(t.removeFromRight(97).reduced(2,4));table.setBounds(a);fitTableColumns(table,headers.size(),158,65);
+        const auto capacity=std::size_t(std::clamp((getWidth()-178)/75,1,8));
+        if(capacity!=pageSize){page=page*pageSize/capacity;pageSize=capacity;refresh();}
+    }
     void paint(juce::Graphics& g)override{
-        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds(),true);g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
-        g.drawText(lastStatus.isEmpty()?"Verified pins · select a crosspoint":lastStatus,80,0,std::max(0,getWidth()-212),28,juce::Justification::centredLeft,true);
+        g.fillAll(juce::Colour(0xff141e29));g.setColour(juce::Colour(0xffc5d8e5));
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
+        auto label=total?(output?"Bus to output ports":"Input ports to channel"):"No verified ports";
+        g.drawFittedText(lastStatus.isEmpty()?juce::String(label):lastStatus,78,0,std::max(0,getWidth()-284),36,juce::Justification::centredLeft,1,.9f);
     }
 private:
-    static constexpr std::size_t pageSize=8;
-    NativeMixerBank& bank;std::size_t page=0,total=0;bool output=false,sideChanged=true;
+    NativeMixerBank& bank;std::size_t page=0,total=0,pageSize=8;bool output=false,sideChanged=true;
+    void selectSide(bool nextOutput){
+        if(output==nextOutput)return;
+        output=nextOutput;page=0;panelTab(inputSide,!output);panelTab(outputSide,output);refresh();repaint();
+    }
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;
     std::vector<int> pins;juce::StringArray headers;std::vector<PinRow> rows;juce::String lastStatus;
-    juce::TextButton prev{"<"},next{">"},side{"INPUT PINS"};juce::TableListBox table;
+    juce::TextButton prev{"<"},next{">"},inputSide{"Input patch"},outputSide{"Output patch"};juce::TableListBox table;
     int getNumRows()override{return int(rows.size());}
-    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff2b3034:0xff30363a));g.fillRect(0,0,width,height);}
+    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{g.setColour(juce::Colour(selected?0xff233c50:row%2?0xff172330:0xff1c2937));g.fillRect(0,0,width,height);}
     void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
         if(column!=1||row<0||std::size_t(row)>=rows.size())return;
-        g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(11.f));g.drawText(rows[std::size_t(row)].name,5,0,width-10,height,juce::Justification::centredLeft,true);
+        g.setColour(juce::Colour(0xffdce7eb));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true));g.drawText(rows[std::size_t(row)].name,5,0,width-10,height,juce::Justification::centredLeft,true);
     }
     juce::Component* refreshComponentForCell(int row,int column,bool,juce::Component* existing)override{
         if(column<2||row<0||std::size_t(row)>=rows.size()||std::size_t(column-2)>=pins.size()){delete existing;return nullptr;}
         const auto& v=rows[std::size_t(row)];const auto i=std::size_t(column-2);
         if(i>=v.cells.size()){delete existing;return nullptr;}
         auto* b=static_cast<juce::TextButton*>(existing);if(!b){b=new juce::TextButton();b->setWantsKeyboardFocus(true);}
-        const auto& c=v.cells[i];panelLcd(*b);b->setButtonText(c.face.isEmpty()?(c.enabled?"+":"—"):c.face);
-        b->setColour(juce::TextButton::buttonColourId,juce::Colour(c.face.isEmpty()?0xff11181b:0xff245466));b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
+        const auto& c=v.cells[i];panelLcd(*b);b->setButtonText(c.face.isEmpty()?(c.enabled?"+":"-"):c.face);
+        b->setColour(juce::TextButton::buttonColourId,juce::Colour(c.face.containsIgnoreCase("PENDING")?0xff503c20:c.face.isEmpty()?0xff111b25:output?0xff27455f:0xff215047));b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         b->setEnabled(c.enabled);b->setTitle(v.name+" / "+headers[int(i)]);
         b->onClick=[safe=juce::Component::SafePointer<NativePhysicalPinMatrix>(this),anchor=juce::Component::SafePointer<juce::Component>(b),id=v.id,bus=v.bus,out=output,pin=pins[i],ep=epoch,w=workspace,r=revision,rr=roster]{
             if(safe&&safe->isShowing()&&anchor)safe->bank.openPinCrosspoint(id,out,pin,bus,*anchor,ep,w,r,rr);
