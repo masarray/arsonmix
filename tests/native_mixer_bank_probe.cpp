@@ -1295,9 +1295,9 @@ int runBankProbe(int argc,char** argv){
         check(driverRefreshCalls==0&&applyButton->isEnabled(),"Fresh inventory unlocks after session restore failure without reapplying");
         check(panel.isVisible(),"A failed Apply leaves Setup open");
         applyButton->onClick();
-        auto accepted=juce::JSON::parse(R"({"ok":true,"state":"ACCEPTED_LIVE"})");
-        accepted.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
-        check(panel.acceptAck(accepted)&&!panel.busy()&&!panel.isVisible(),
+        auto deviceApplyAck=juce::JSON::parse(R"({"ok":true,"state":"ACCEPTED_LIVE"})");
+        deviceApplyAck.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+        check(panel.acceptAck(deviceApplyAck)&&!panel.busy()&&!panel.isVisible(),
             "Only a matching successful device Apply closes Audio I/O");
         panel.open();
         auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
