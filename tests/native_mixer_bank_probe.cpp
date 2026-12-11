@@ -415,7 +415,10 @@ static void probeFullMixerVisual(const juce::var& full,const char* outputDir){
     host.setSize(1067,1032);
     check(host.nativeSurface().visibleStrips()==5,"narrow dock keeps four channels plus MAIN");
     host.setSize(628,704);
-    check(host.nativeSurface().visibleStrips()==4,"minimum-width overlay retains three channels plus MAIN");
+    check(host.nativeSurface().visibleStrips()==3,"minimum-width bank shows two inputs, SoundPad and pinned MAIN");
+    const auto narrowBanks=surfaceBank->navigatorView();
+    check(narrowBanks.rows.size()>=3&&narrowBanks.rows[1].bank=="Bank 1"&&
+          narrowBanks.rows[2].bank=="Bank 2","SoundPad paging preserves the displaced third input");
     host.hideSoundPad();host.setSize(1920,1020);
     check(host.nativeSurface().visibleStrips()==11,"restore width and close pad restores ten channels plus MAIN");
 }
