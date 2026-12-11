@@ -294,7 +294,8 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
 test("native modal siblings keep precedence across Record, DLMS, and explicit YouTube navigation",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
  assert.match(shell,/std::array<juce::Component\*,4>\{&audioPanel,&project,&groupConfirm,&showLibrary\}\)\s*overlay->setAlwaysOnTop\(true\);/);
- assert.match(shell,/if\(result==14&&safe->onBodyWorkspace\)\s*safe->onBodyWorkspace\(BodyWorkspace::mixer\);\s*safe->onBrowser\(result-13\);/);
+ assert.match(shell,/if\(result==14\)safe->showMixerWorkflow\(0\);\s*safe->onBrowser\(result-13\);/);
+ assert.match(shell,/quickYouTube\.onClick=\[this\]\{\s*if\(!onBrowser\)return;\s*showMixerWorkflow\(0\);\s*onBrowser\(1\);/);
  const dock=read('src/browser/WebViewBrowserHost.h');
  assert.match(dock,/if\(bodyView\)workspace_\.suspendDockPresentation\(\);\s*else workspace_\.place\(area,g\);/);
  assert.match(dock,/if\(bodyView->getParentComponent\(\)!=&mixer_\)mixer_\.addChildComponent\(bodyView\);/);
