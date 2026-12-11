@@ -2672,12 +2672,12 @@ private:
                     const auto current=namedRecallChoices(safe->projection,safe->physicalSnapshot,id,ext,safe->readNamedPresets(safe->physicalSnapshot));
                     if(std::find(current.begin(),current.end(),named[preset])==current.end()){
                         safe->physical.status=juce::String::fromUTF8("Preset changed or unavailable · reopen routing menu");
-                        safe->repaint(0,0,safe->getWidth(),commandHeight);return;
+                        safe->repaint(0,0,safe->getWidth(),safe->commandHeight);return;
                     }
                     choice=named[preset].physical;
                 }
                 auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choice,now());
-                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
+                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),safe->commandHeight);auto callback=safe->onIntent;callback(request);}
             });
     }
     void showOutMenu(std::uint64_t id,juce::Component* anchor=nullptr){
