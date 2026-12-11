@@ -299,7 +299,7 @@ private:
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{
             if(i==5&&nativeActive()){openAudioIo();return;}
-            selectWorkflow(i);
+            showMixerWorkflow(i);
             if(i==1)dispatchAudioIo("nativeAuxPlayer");
         };
         audioPanel.onPresented=[this]{if(onAudioIoPresented)onAudioIoPresented();};
@@ -307,7 +307,7 @@ private:
         audioPanel.onReport=[this]{dispatchAudioIo("copyDiagnosticReport");};
         audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};
         audioPanel.onCrackle=[this]{dispatchAudioIo("diagnosticMark");};
-        audioPanel.onInspect=[this]{audioPanel.hide();selectWorkflow(3);native.toggleRoutesNavigator(true);};
+        audioPanel.onInspect=[this]{audioPanel.hide();showMixerWorkflow(3);native.toggleRoutesNavigator(true);};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         addChildComponent(project);
         // These dialogs share the JUCE host with Record, DLMS and the
@@ -621,6 +621,12 @@ private:
             g.drawFittedText(status,statusBounds,juce::Justification::centredLeft,1,.8f);
         }
     };
+    void showMixerWorkflow(std::size_t i){
+        // The ribbon remains visible over Record/DLMS. Switch its body
+        // back before showing mixer controls, without closing floating Record.
+        if(nativeActive()&&onBodyWorkspace)onBodyWorkspace(BodyWorkspace::mixer);
+        selectWorkflow(i);
+    }
     void selectWorkflow(std::size_t i){
         currentWorkflow=i;
         const auto tabs=workflowTabs();

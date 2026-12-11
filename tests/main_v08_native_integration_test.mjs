@@ -300,6 +300,14 @@ test("native modal siblings keep precedence across Record, DLMS, and explicit Yo
  assert.match(dock,/if\(bodyView->getParentComponent\(\)!=&mixer_\)mixer_\.addChildComponent\(bodyView\);/);
 });
 
+test("selecting a native ribbon workflow restores the mixer body under that ribbon",()=>{
+ const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*if\(i==5&&nativeActive\(\)\)\{openAudioIo\(\);return;\}\s*showMixerWorkflow\(i\);/);
+ assert.match(shell,/void showMixerWorkflow\(std::size_t i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
+ assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(3\);native\.toggleRoutesNavigator\(true\);\};/);
+ assert.match(main,/if\(editorPlacement_\.desired!=Placement::hidden&&editorPlacement_\.desired!=Placement::floating\)\s*setAudioEditorPlacement\(Placement::hidden\);/);
+});
+
 test("native primary explicitly retains the pinned shared mixer lock after worker dispatch",()=>{
  const source=readFileSync('src/Main.cpp','utf8');
  const start=source.indexOf('void initialise (const juce::String& commandLine) override');
