@@ -199,6 +199,7 @@ public:
         }
         for(auto* b:{&report,&openPerformance}){panelRibbonGlass(*b);body.addAndMakeVisible(*b);}
         panelUtilityAction(report);panelUtilityAction(apply);panelUtilityAction(refresh);
+        panelUtilityHue(apply,UtilityHue::green);
         panelPrimary(apply);
         for(auto* b:{&refresh,&apply}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
         for(size_t side=0;side<2;++side){

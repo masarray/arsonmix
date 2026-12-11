@@ -17,6 +17,10 @@ public:
         }
         for(auto* c:std::array<juce::Component*,6>{&search,&category,&view,&paths,&status,&list})addAndMakeVisible(*c);
         panelPrimary(loadFx);
+        panelUtilityHue(loadFx,UtilityHue::green);
+        panelUtilityHue(scan,UtilityHue::yellow);
+        panelUtilityHue(favorite,UtilityHue::magenta);
+        panelUtilityHue(listed,UtilityHue::orange);
         search.setComponentID("fx.manager.search");
         loadFx.setComponentID("fx.manager.load");
         loadFx.setTitle("Load selected FX into the displayed insert");

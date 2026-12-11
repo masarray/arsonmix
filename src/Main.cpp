@@ -4133,6 +4133,12 @@ private:
         if(auto* fx=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(&editor))
             fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::de_ezzer::NativeEditor::Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
 #endif
+        if(auto* fx=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(&editor))
+            fx->bindHostPower(set,[read]{
+                using B=armix::builtin_fx::vocal_delay::SingerEditor::HostBypass;
+                const auto p=read();return !p.valid?B::unavailable:p.globalBypassed?B::global:
+                    p.rackBypassed?B::rack:p.slotBypassed?B::slot:B::none;
+            });
         if(auto* fx=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(&editor))
             fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::VocalReverbEditor::HostBypassState{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
         if(auto* fx=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(&editor))
@@ -18772,15 +18778,20 @@ private:
                                 bindNativeEnhancer(*face,owner,retainedEpoch,armix::mixer::ChannelId{nativeChannel},
                                                    std::size_t(slot),token);
 #endif
-                            // Vocal Delay owns only internal wet power/TAIL. Rack
-                            // bypass remains the existing independent hard safety gate.
+                            // WET/TAIL are independent of the FX caption. Caption
+                            // requests only the retained insert's existing bypass.
                             if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor)) {
                                 auto held=owner;
                                 const auto access=[this,held,retainedEpoch]{return held&&
                                     !nativeShowBusy_&&!studioBackupBusy_&&!engine_.independentClockActive()&&
                                     !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,held);};
                                 delay->bindHostAccess(access);
-                                delay->bindHostBypass([this,held,nativeTarget,nativeChannel,lane,slot,token]{
+                                delay->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
+                                },[this,held,nativeTarget,nativeChannel,lane,slot,token]{
                                     const auto current=nativeTarget?
                                         engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},
                                             static_cast<std::size_t>(slot),token):

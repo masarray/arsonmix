@@ -9,6 +9,7 @@ namespace armix::native_mixer {
 // owned by HardwareArtwork; this look only styles ordinary utility controls.
 // All values are logical pixels. Dense in-grid actions are not form controls.
 struct UtilityMetrics { static constexpr int action=32,field=34,dense=28,close=24; };
+enum class UtilityHue { blue, green, orange, magenta, yellow, cyan };
 class NativePanelLook:public NativeSvgMenuLook {
 public:
     NativePanelLook(){
@@ -32,6 +33,18 @@ public:
     // BTN-180 semantic roles: raised steel action pads versus recessed
     // LCD assignments. Latching changes colour, not geometry or depth.
     static bool ribbonFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixRibbonGlass",false));}
+    struct UtilityPalette { juce::uint32 top,bottom,rim,lamp; };
+    static UtilityPalette utilityPalette(UtilityHue hue) noexcept {
+        switch(hue){
+            case UtilityHue::green:   return {0xff317a54,0xff21563d,0xff7bf3a6,0xff23ed78};
+            case UtilityHue::orange:  return {0xff925132,0xff6a3924,0xffffc089,0xffff7538};
+            case UtilityHue::magenta: return {0xff884785,0xff623062,0xfff5a5ff,0xffe963f5};
+            case UtilityHue::yellow:  return {0xff80652d,0xff5c491f,0xfffff09e,0xffffdc56};
+            case UtilityHue::cyan:    return {0xff2a7280,0xff215363,0xff89efff,0xff27dcf4};
+            case UtilityHue::blue:    break;
+        }
+        return {0xff315f96,0xff254675,0xff6db6ff,0xff247fff};
+    }
     static bool utilityFace(const juce::Button& b){return bool(b.getProperties().getWithDefault("armixUtilityAction",false));}
     // Flat satin keys for secondary utility surfaces; do not restyle the
     // accepted mixer ribbon, SoundPad or the full MIDI manager's pad bank.
@@ -110,35 +123,32 @@ public:
         if(utilityFace(b)){
             const bool active=enabled&&b.getToggleState(),pressed=enabled&&down,bright=enabled&&hover;
             const bool focus=enabled&&!bright&&!pressed&&b.hasKeyboardFocus(false);
-            const auto lamp=juce::Colour(danger(b)?0xffff687a:0xff44d7f7);
-            const auto top=juce::Colour(!enabled?0xff32393e:pressed?0xff206c83:active?0xff215e73:bright?0xff486471:0xff374852);
-            const auto bottom=juce::Colour(!enabled?0xff262e33:pressed?0xff123844:active?0xff122f3a:bright?0xff243e48:0xff202b33);
-            const auto edge=juce::Colour(!enabled?0xff414d55:pressed?0xffa3edff:active?0xff65d5ef:bright?0xff8bc8d5:0xff586c77);
-            auto face=b.getLocalBounds().toFloat().reduced(1.5f).withTrimmedBottom(1.f);
-            if(face.isEmpty())return;
-            if(pressed)face.translate(0.f,1.f);
-            // Two bounded optical strokes and a centre falloff: no image,
-            // blur filter, animation timer or persistent idle illumination.
+            const auto hue=static_cast<UtilityHue>(int(b.getProperties().getWithDefault("armixUtilityHue",0)));
+            const auto palette=utilityPalette(hue);
+            const auto top=enabled?juce::Colour(palette.top).interpolatedWith(
+                juce::Colour(palette.lamp),pressed?.48f:active?.30f:bright?.14f:0.f):juce::Colour(0xff32393e);
+            const auto bottom=enabled?juce::Colour(palette.bottom):juce::Colour(0xff262e33);
+            const auto lamp=juce::Colour(palette.lamp);
+            const auto rim=enabled?juce::Colour(palette.rim).withAlpha((active||pressed)?.98f:bright?.83f:.46f):
+                juce::Colour(0xff414d55);
+            const auto r=b.getLocalBounds().toFloat();
+            const auto face=r.withSizeKeepingCentre(r.getWidth()*(32.f/34.f),r.getHeight()*(32.f/34.f));
+            if(face.getWidth()<12.f||face.getHeight()<9.f)return;
+            constexpr float radius=6.f;
             if(active||pressed){
-                g.setColour(lamp.withAlpha(pressed?.23f:.12f));
-                g.drawRoundedRectangle(face.expanded(.7f),5.5f,2.6f);
+                // Deliberately bounded and paint-only; no recurring animation or blur.
+                g.setColour(lamp.withAlpha(pressed?.36f:.24f));
+                g.drawRoundedRectangle(face.expanded(.75f),radius+.75f,2.f);
             }
-            g.setGradientFill(juce::ColourGradient(top,0.f,face.getY(),bottom,0.f,face.getBottom(),false));
-            g.fillRoundedRectangle(face,5.f);
-            if(active||pressed){
-                const auto origin=juce::Point<float>(face.getCentreX(),face.getBottom()-1.f);
-                g.setGradientFill(juce::ColourGradient(lamp.withAlpha(pressed?.43f:.26f),origin,
-                    lamp.withAlpha(0.f),origin.translated(face.getWidth()*.57f,-face.getHeight()*.55f),true));
-                g.fillRoundedRectangle(face.reduced(.6f),4.5f);
-            }
-            g.setColour((danger(b)&&(active||pressed))?lamp:edge);
-            g.drawRoundedRectangle(face.reduced(.5f),4.5f,1.f);
-            if(active||pressed){
-                juce::ColourGradient lip(lamp.withAlpha(0.f),face.getX()+5.f,0.f,
-                    lamp.withAlpha(0.f),face.getRight()-5.f,0.f,false);
-                lip.addColour(.5,lamp.interpolatedWith(juce::Colours::white,pressed?.48f:.25f));
-                g.setGradientFill(lip);
-                g.drawHorizontalLine(static_cast<int>(face.getBottom())-2,face.getX()+5.f,face.getRight()-5.f);
+            juce::ColourGradient fill(top,0.f,face.getY(),bottom,0.f,face.getBottom(),false);
+            if(active||pressed)fill.addColour(.38,bottom.interpolatedWith(top,.29f));
+            g.setGradientFill(fill);g.fillRoundedRectangle(face,radius);
+            g.setColour(rim);g.drawRoundedRectangle(face.reduced(.5f),radius-.5f,1.f);
+            if(enabled){
+                auto bevel=face.reduced(5.f,0.f).withTrimmedTop(2.f).withHeight(bright?3.f:2.f);
+                g.setGradientFill(juce::ColourGradient(juce::Colour(palette.rim).withAlpha(bright?.26f:.12f),0.f,bevel.getY(),
+                    lamp.withAlpha(0.f),0.f,bevel.getBottom(),false));
+                g.fillRoundedRectangle(bevel,1.5f);
             }
             if(focus)paintFocusGlow(g,face);
             return;
@@ -192,8 +202,7 @@ public:
         if(bool(b.getProperties().getWithDefault("armixIconOnly",false)))return;
         if(utilityFace(b)){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
-            g.setColour(juce::Colour(!b.isEnabled()?0xff9baab1:danger(b)?0xfff2b8c1:
-                b.getToggleState()?0xffc6f5ff:(down||accent(b))?0xfff1fbff:0xffe5f0f4));
+            g.setColour(juce::Colour(b.isEnabled()?0xfff2f8ff:0xff9baab1));
             g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(5,1).translated(0,b.isEnabled()&&down?1:0),
                 juce::Justification::centred,1,.82f);
             return;
@@ -281,6 +290,7 @@ public:
     }
 };
 inline void panelUtilityAction(juce::Button& b,bool enabled=true){b.getProperties().set("armixUtilityAction",enabled);}
+inline void panelUtilityHue(juce::Button& b,UtilityHue hue){b.getProperties().set("armixUtilityHue",static_cast<int>(hue));}
 inline void panelSilicone(juce::Button& b){b.getProperties().set("armixSilicone",true);}
 inline void panelRibbonGlass(juce::Button& b){b.getProperties().set("armixRibbonGlass",true);}
 inline void panelPrimary(juce::Button& b){b.getProperties().set("armixAccent",true);}

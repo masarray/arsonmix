@@ -37,6 +37,8 @@ public:
         for(auto* c:{&device,&target,&mode,&surface,&output,&protocol,&feedbackChannel,&profile})addAndMakeVisible(*c);
         for(auto* b:{&refresh,&enable,&learn,&cancel,&replace,&relearn,&remove,&configure,&pinChannel,&bankPrev,&bankNext,&bankOff,&feedbackOn,&feedbackOff,&profileSave,&profileLoad,&browseFx,&browseShow}){panelSilicone(*b);addAndMakeVisible(*b);}
         panelPrimary(learn);panelDanger(cancel);
+        for(auto* b:{&enable,&learn,&replace})panelUtilityHue(*b,UtilityHue::green);
+        panelUtilityHue(cancel,UtilityHue::orange);
         addAndMakeVisible(low);addAndMakeVisible(high);addAndMakeVisible(inverted);addAndMakeVisible(profileName);
         profileName.setInputRestrictions(64);
         profileName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11191d));profileName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));

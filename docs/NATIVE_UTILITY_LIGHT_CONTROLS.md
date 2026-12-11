@@ -17,3 +17,10 @@ Reference: [WebView Beta.6](https://github.com/masarray/arsonmix/tree/b12142f5a6
 A utility lamp stays restrained at rest. Momentary commands illuminate only while pressed; toggles illuminate only while their state is selected, and catalog Favorite reflects its accepted snapshot. No new timers, per-frame blurs, asset decodes or DSP work. The size tokens apply to first-party utility views, not the approved DSP editor, Player, SoundPad, OS or vendor chrome. Asset-specific rulers, toggles and routing cells are not enlarged to form height. See [WCAG2ICT target sizing](https://www.w3.org/TR/wcag2ict/) for the distinction between visible face size and target size.
 
 CI checks the native renderer, exact source, packaged startup and the control hierarchy. Manual pointer interaction, physical DPI appearance and pixel parity with WebView are separate Windows acceptance checks.
+
+## Neon caption and compact utility update
+
+- [Figma: shared FX bypass reference](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=896-13958). The body is dimmed with a non-interactive veil; header controls remain usable. Bypass uses one amber token `#FFA53C` for the caption outline, the SVG power icon, and the bold status label. ON uses a cyan lamp. Accepted OFF never has a glow; hover strengthens the rim without latching. Unavailable remains separate from bypass.
+- The optical caption face is 22 × 22 within a 24 × 24 hitbox, with a 5 px corner. Close glows red only when pressed; window ownership and Close callbacks are unchanged. The compact utility action face has a 6 px corner, a flatter bevel and distinct role colors; printed labels and focus remain visible independently of color.
+- The Vocal Delay caption controls the accepted insert bypass, not its WET or TAIL controls. Modules/pedals within FORGE likewise retain their own controls, separately from FX Power. No audio processing has moved into presentation.
+- AntiVals is a separately hosted Win32 child: this JUCE paint layer does not cover its HWND. Its native skin needs a dedicated binding and Windows validation rather than a false parity claim.

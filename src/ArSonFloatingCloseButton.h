@@ -21,19 +21,27 @@ public:
     void paintButton(juce::Graphics& g,bool over,bool down) override {
         const auto enabled=isEnabled();
         const bool pressed=enabled&&down,hover=enabled&&over;
-        const auto face=getLocalBounds().toFloat();
-        const auto top=pressed?0xffef3e50u:hover?0xff633840u:0xff3e5866u;
-        const auto bottom=pressed?0xffc52d40u:hover?0xff48292fu:0xff293e4bu;
-        const auto border=pressed?0xffee8b93u:hover?0xffb27078u:0xff607d8cu;
+        const auto hit=getLocalBounds().toFloat();
+        const auto extent=juce::jmin(iconExtent,juce::jmin(hit.getWidth(),hit.getHeight())-2.f);
+        if(extent<8.f)return;
+        const auto face=hit.withSizeKeepingCentre(extent,extent);
+        const auto top=pressed?0xff9d3044u:hover?0xff5c303du:0xff34313cu;
+        const auto bottom=pressed?0xff6b2033u:hover?0xff462631u:0xff292631u;
+        const auto border=pressed?0xffffb1bdu:hover?0xffd67d90u:0xff686071u;
         juce::Graphics::ScopedSaveState saved(g);
         if(!enabled)g.beginTransparencyLayer(.55f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(top),0.f,1.f,
-                         juce::Colour(bottom),0.f,face.getBottom()-1.f,false));
-        g.fillRoundedRectangle(face,4.f);
+        constexpr float radius=5.f;
+        if(pressed){
+            g.setColour(juce::Colour(0xbaff3658u));
+            g.drawRoundedRectangle(face.expanded(.55f),radius+.55f,1.5f);
+        }
+        g.setGradientFill(juce::ColourGradient(juce::Colour(top),0.f,face.getY(),
+                         juce::Colour(bottom),0.f,face.getBottom(),false));
+        g.fillRoundedRectangle(face,radius);
         g.setColour(juce::Colour(border));
-        g.drawRoundedRectangle(face.reduced(.5f),3.5f,1.f);
-        g.setColour(juce::Colour(pressed?0x904c0c17u:0x22ffffffu));
-        g.drawHorizontalLine(1,4.f,face.getRight()-4.f);
+        g.drawRoundedRectangle(face.reduced(.5f),radius-.5f,1.f);
+        g.setColour(juce::Colour(hover?0x4fffd1d8u:0x22ffd1d8u));
+        g.drawHorizontalLine(juce::roundToInt(face.getY()+2.f),face.getX()+5.f,face.getRight()-5.f);
         // A diffuse local light keeps keyboard focus visible even when a
         // faceplate clips the control, without outlining or moving the X.
         if(enabled&&!pressed&&!hover&&hasKeyboardFocus(false)){
@@ -43,10 +51,10 @@ public:
             g.fillRoundedRectangle(face.reduced(1.f),3.f);
         }
         g.setColour(juce::Colour(0xfff4f8fau));
-        const auto glyphExtent=juce::jlimit(0.f,iconExtent,juce::jmin(face.getWidth(),face.getHeight())-2.f);
+        const auto glyphExtent=extent;
         if(glyphExtent>0.f)
             g.fillPath(icon_,juce::AffineTransform::scale(glyphExtent/24.f)
-                       .translated((face.getWidth()-glyphExtent)*.5f,(face.getHeight()-glyphExtent)*.5f));
+                       .translated(hit.getCentreX()-glyphExtent*.5f,hit.getCentreY()-glyphExtent*.5f));
         if(!enabled)g.endTransparencyLayer();
     }
 private:

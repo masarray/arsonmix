@@ -3679,6 +3679,14 @@ int runBankProbe(int argc,char** argv){
             };
             check(blueEnergy(pressed)>blueEnergy(hover)&&blueEnergy(latched)>blueEnergy(idle),
                   "utility lamp visibly lights on press and accepted toggle, not on default command");
+            command.setToggleState(false,juce::dontSendNotification);
+            panelUtilityHue(command,UtilityHue::orange);
+            const auto orange=capture(false,false);
+            const auto amber=orange.getPixelAt(58,20),blue=idle.getPixelAt(58,20);
+            check(amber.getRed()>amber.getBlue()&&blue.getBlue()>blue.getRed(),
+                  "OFF utility controls retain role colour without changing hit bounds");
+            check(orange.getPixelAt(1,16).getAlpha()==0&&idle.getPixelAt(1,16).getAlpha()==0,
+                  "idle coloured utility lenses do not emit outside the face");
             command.setEnabled(false);
             check(blueEnergy(capture(false,false))==blueEnergy(capture(true,true)),
                   "disabled utility lamp ignores pointer illumination");
