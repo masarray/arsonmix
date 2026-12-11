@@ -14,7 +14,7 @@ class BrandIconContract(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="arsonmix-brand-") as folder:
             out = Path(folder)
             subprocess.run([sys.executable, str(ROOT / "scripts/generate_brand_icons.py"),
-                            "--source", str(ROOT / "assets/icon/brand-source-128.png"),
+                            "--source", str(ROOT / "assets/icon/brand-master-1024.png"),
                             "--out", str(out)], check=True, capture_output=True)
             for size in (16, 24, 32, 48, 64, 128, 180, 192, 256, 512, 1024):
                 data = (out / f"arsonmix-{size}.png").read_bytes()

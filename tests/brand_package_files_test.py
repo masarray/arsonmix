@@ -5,11 +5,27 @@ import subprocess
 import sys
 from pathlib import Path
 import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from generate_brand_icons import read_png
 ROOT = Path(__file__).resolve().parents[1]
 class BrandPackageFiles(unittest.TestCase):
     def test_committed_package_matches_approved_source(self):
         subprocess.run([sys.executable, str(ROOT / "scripts/sync_brand_assets.py"),
                         "--check"], check=True, capture_output=True)
+    def test_owner_approved_full_bleed(self):
+        source = ROOT / "assets/icon/brand-master-1024.png"
+        data = source.read_bytes()
+        self.assertEqual(hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest(),
+                         "fae6ce23727521482575eba1607368968f3277da")
+        for n in (16, 24, 32, 48, 64, 128, 180, 192, 256, 512, 1024):
+            size, rows = read_png(ROOT / f"assets/icon/arsonmix-{n}.png")
+            self.assertEqual(size, n)
+            self.assertTrue(all(a == 0 for a in (rows[0][3], rows[0][-1], rows[-1][3], rows[-1][-1])))
+            self.assertGreaterEqual(max(rows[0][3::4]), 128)
+            self.assertGreaterEqual(max(rows[-1][3::4]), 128)
+            self.assertGreaterEqual(max(row[3] for row in rows), 128)
+            self.assertGreaterEqual(max(row[-1] for row in rows), 128)
+
     def test_physical_ico_and_site_favicons(self):
         ico = (ROOT / "assets/icon/arsonmix-app.ico").read_bytes()
         self.assertEqual(struct.unpack_from("<HHH", ico, 0), (0, 1, 7))

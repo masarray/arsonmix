@@ -110,6 +110,9 @@ def weights(length, n, at):
 
 def resize(rows, n):
     source_size = len(rows)
+    if source_size == n:
+        # Preserve visible master pixels; normalize hidden RGB for canonical comparison.
+        return [bytes(v if row[(i // 4) * 4 + 3] else 0 for i, v in enumerate(row)) for row in rows]
     xweights = [weights(source_size, n, x) for x in range(n)]
     yweights = [weights(source_size, n, y) for y in range(n)]
     result = []
@@ -154,7 +157,7 @@ def make_ico(pngs):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--source", type=Path, default=Path("assets/icon/brand-source-128.png"))
+    parser.add_argument("--source", type=Path, default=Path("assets/icon/brand-master-1024.png"))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     size, rows = read_png(args.source)
