@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://masarray.github.io/arsonmix/"><img src="assets/icon/brand-512.png" width="112" alt="ArSonMix app icon"></a>
+  <a href="https://masarray.github.io/arsonmix/"><img src="assets/icon/brand-512.png" width="112" alt="ArSonMix PRISM METAL logo"></a>
 </p>
 
 <h1 align="center">ArSonMix</h1>
