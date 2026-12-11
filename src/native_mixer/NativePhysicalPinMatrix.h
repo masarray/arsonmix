@@ -81,6 +81,8 @@ public:
         epoch=p.epoch;workspace=p.workspace;revision=p.revision;roster=p.roster;
         auto data=pinRows(p,s,output,pins,ready);
         if(changed||context||data!=rows){rows=std::move(data);table.updateContent();table.repaint();}
+        const bool paged=total>pageSize;
+        prev.setVisible(paged);next.setVisible(paged);
         prev.setEnabled(page>0);next.setEnabled((page+1)*pageSize<total);
         auto status=bank.physicalRoutingStatus();if(status!=lastStatus){lastStatus=status;repaint();}
     }
@@ -95,8 +97,8 @@ public:
     void paint(juce::Graphics& g)override{
         bank.routingArtwork().drawUtilityMetal(g,getLocalBounds(),true);g.setColour(juce::Colour(0xffc5d8e5));
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
-        auto label=total?(output?"Bus to output ports":"Input ports to channel"):"No verified ports";
-        g.drawFittedText(lastStatus.isEmpty()?juce::String(label):lastStatus,78,0,std::max(0,getWidth()-284),36,juce::Justification::centredLeft,1,.9f);
+        const auto status=lastStatus.isNotEmpty()?lastStatus:total?juce::String{}:juce::String("No audio ports found");
+        g.drawFittedText(status,total>pageSize?78:8,0,std::max(0,getWidth()-284),36,juce::Justification::centredLeft,1,.9f);
     }
 private:
     NativeMixerBank& bank;std::size_t page=0,total=0,pageSize=8;bool output=false,sideChanged=true;

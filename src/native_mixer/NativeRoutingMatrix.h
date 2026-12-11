@@ -53,7 +53,7 @@ public:
         view.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
         pinView.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
         overview.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
-        area.removeFromTop(4);area.removeFromBottom(29);table.setBounds(area);crosspoints.setBounds(area);physicalPins.setBounds(area);
+        area.removeFromTop(4);area.removeFromBottom(8);table.setBounds(area);crosspoints.setBounds(area);physicalPins.setBounds(area);
         const auto width=juce::jmax(0,table.getWidth()-18);
         auto& hdr=table.getHeader();hdr.setColumnWidth(1,width*24/100);hdr.setColumnWidth(2,width*26/100);hdr.setColumnWidth(3,width*23/100);hdr.setColumnWidth(4,width-width*24/100-width*26/100-width*23/100);
     }
@@ -62,11 +62,6 @@ public:
         bank.routingArtwork().drawUtilityMetal(g,a);
         g.setColour(juce::Colour(0xffe9f5ff));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(17.f,true));
         g.drawFittedText("Routing Matrix",a.reduced(14,0).removeFromTop(39).withTrimmedRight(30),juce::Justification::centredLeft,1,.9f);
-        g.setColour(juce::Colour(0xffb0c6d8));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
-        const auto footer=crossMode?"Source rows to destination columns | Changes show after engine confirmation":
-            pinMode?"Hardware patch only | MAIN and headphones assignments are confirmed separately":
-                "Channel summary | Open Signal routing for crosspoints";
-        g.drawFittedText(footer,a.reduced(12,0).removeFromBottom(29),juce::Justification::centredLeft,1,.86f);
     }
 private:
     NativePanelLook look;

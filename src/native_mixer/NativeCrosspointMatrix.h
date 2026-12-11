@@ -89,6 +89,8 @@ public:
             }
             rows=std::move(current);table.updateContent();table.repaint();
         }
+        const bool paged=total>pageSize;
+        prev.setVisible(paged);next.setVisible(paged);
         prev.setEnabled(page>0);next.setEnabled(last<total);
     }
     void resized()override{
@@ -106,7 +108,7 @@ public:
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));g.setColour(juce::Colour(0xffc5d8e5));
         const auto from=total?int(page*pageSize+1):0;
         const auto range="Destinations "+juce::String(from)+"-"+juce::String(int(std::min(total,(page+1)*pageSize)));
-        g.drawFittedText(range,79,0,std::max(0,getWidth()-307),36,juce::Justification::centredLeft,1,.88f);
+        if(total>pageSize)g.drawFittedText(range,79,0,std::max(0,getWidth()-307),36,juce::Justification::centredLeft,1,.88f);
         auto a=legend;
         for(const auto [face,label,w]:std::array<std::tuple<CrosspointFace,const char*,int>,4>{{
            {CrosspointFace::primary,"Primary out",106},{CrosspointFace::sendOn,"Parallel send",108},
