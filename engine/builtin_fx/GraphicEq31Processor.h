@@ -692,6 +692,10 @@ public:
         const bool bypassed=hostBypassed_.value_or(false);
         const bool unavailable=hostLeaseWasValid_&&!hostBypassed_.has_value();
         if(!bypassed&&!unavailable)return;
+        if(bypassed){
+            armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),45,armix::ui::BuiltInFxBypass::insert);
+            return;
+        }
         juce::Graphics::ScopedSaveState state(g);
         // Dim child SVG tracks / native sliders as well as background.
         // Keep Power/Close visible and accessible during bypass.
@@ -702,15 +706,14 @@ public:
         const auto label=juce::Rectangle<int>(
             viewport_.getX(),118,viewport_.getWidth(),115);
         auto font=juce::Font(juce::FontOptions(
-            bypassed?51.f:34.f,juce::Font::bold));
+            34.f,juce::Font::bold));
         font.setExtraKerningFactor(0.055f);
         g.setFont(font);
         g.setColour(juce::Colour(0xb8000307));
-        g.drawText(bypassed?"BYPASSED":"FX UNAVAILABLE",
+        g.drawText("FX UNAVAILABLE",
                    label.translated(0,3),juce::Justification::centred,false);
-        g.setColour(bypassed?juce::Colour(0xeeffa53c):
-                    juce::Colour(0xffd0dce1));
-        g.drawText(bypassed?"BYPASSED":"FX UNAVAILABLE",
+        g.setColour(juce::Colour(0xffd0dce1));
+        g.drawText("FX UNAVAILABLE",
                    label,juce::Justification::centred,false);
     }
     void resized() override {

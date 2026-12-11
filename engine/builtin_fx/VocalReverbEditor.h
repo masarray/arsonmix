@@ -667,18 +667,22 @@ public:
         // GEQ31 / ImmerSIB visual language: actual children are dimmed,
         // amber bold status and shadow; header controls stay undimmed.
         const bool bypassed=hostOverlay_==HostOverlay::bypassed;
+        if(bypassed){
+            armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),60,armix::ui::BuiltInFxBypass::insert);
+            return;
+        }
         juce::Graphics::ScopedSaveState saved(g);
         g.setColour(juce::Colour(0xb803060a));
         g.fillRect(11,60,getWidth()-22,reverb_ui::FaceplateLayout::lcdBottom-60);
         auto font=juce::Font(juce::FontOptions(
-            bypassed?51.f:34.f,juce::Font::bold));
+            34.f,juce::Font::bold));
         font.setExtraKerningFactor(.055f);
         g.setFont(font);
         const juce::Rectangle<int> label(0,164,getWidth(),122);
-        const auto text=bypassed?"BYPASSED":"FX UNAVAILABLE";
+        const auto text="FX UNAVAILABLE";
         g.setColour(juce::Colour(0xb8000307));
         g.drawText(text,label.translated(0,3),juce::Justification::centred,false);
-        g.setColour(bypassed?juce::Colour(0xeeffa53c):juce::Colour(0xffd0dce1));
+        g.setColour(juce::Colour(0xffd0dce1));
         g.drawText(text,label,juce::Justification::centred,false);
     }
     void resized() override {

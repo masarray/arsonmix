@@ -53,11 +53,13 @@ public:
             drawQuick(g);
         }
         drawFooter(g);
-        if(bypassed()||(readHostPower_&&hostPower_<0)){
-            g.setColour(col(0xff080e15).withAlpha(.68f));g.fillRect(rect(9,9,942,542));
+        if(readHostPower_&&hostPower_<0){
+            g.setColour(col(0xff080e15).withAlpha(.68f));g.fillRect(rect(9,45,942,506));
             g.setColour(ink().withAlpha(.88f));g.setFont(juce::FontOptions(36.f,juce::Font::bold));
-            g.drawFittedText(readHostPower_&&hostPower_<0?"UNAVAILABLE":"BYPASSED",rect(260,176,440,60).toNearestInt(),juce::Justification::centred,1);
-            drawPower(g);
+            g.drawFittedText("UNAVAILABLE",rect(260,176,440,60).toNearestInt(),juce::Justification::centred,1);
+        }else if(bypassed()){
+            const auto gate=hostPower_==2?armix::ui::BuiltInFxBypass::rack:armix::ui::BuiltInFxBypass::insert;
+            armix::ui::paintBuiltInFxBypass(g,{9,9,942,542},36,gate);
         }
         if(presetMenuOpen_)drawPresetMenu(g);
         if(detectorMenuOpen_)drawDetectorMenu(g);
@@ -641,7 +643,7 @@ private:
         using Power=armix::ui::FxCaptionPower;
         armix::ui::paintSonKuCaptionPower(g,rect(629,15,23,24),
             hostPower_==2?Power::inheritedBypass:!powerAvailable()?Power::unavailable:
-            on?Power::active:Power::bypassed,powerAvailable(),hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
+            on?Power::active:Power::bypassed,hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
         label(g,hostPower_==2?"RACK":hostPower_<0?"--":"FX",rect(651,16,32,22),10.5f,on?accent():muted());
     }
     void drawHeader(juce::Graphics& g){

@@ -152,6 +152,9 @@ public:
         text(g,juce::String::fromUTF8("Zero added sample delay  ·  Stereo linked"),{13,507,330,22},9);
         text(g,status_,{355,507,272,22},9,0xffead1a5,juce::Justification::centredRight);
     }
+    void paintOverChildren(juce::Graphics& g) override {
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),38,bypass_);
+    }
     void resized() override {
         preset_.setBounds(60,45,568,26);
         power_.setBounds(576,7,24,24);
@@ -163,6 +166,7 @@ public:
         sidechain_.setBounds(322,469,146,24);delta_.setBounds(472,469,146,24);
     }
 private:
+    armix::ui::BuiltInFxBypass bypass_=armix::ui::BuiltInFxBypass::none;
     struct KnobLook final : juce::LookAndFeel_V4 {
         const juce::Image& cap;
         explicit KnobLook(const juce::Image& face):cap(face){}
@@ -261,11 +265,9 @@ private:
             }
         }
         const auto p=readPower_?readPower_():Power{};
-        using KeyState=armix::ui::FxCaptionPower;
         const bool available=p.valid&&(bool(writePower_)||live);
-        power_.present(!available?KeyState::unavailable:p.rack||p.global?KeyState::inheritedBypass:
-            p.slot||(!writePower_&&!snapshot_.settings.enabled)?KeyState::bypassed:KeyState::active,
-            available&&!pending_);
+        bypass_=armix::ui::builtInFxBypass(available,p.slot||(!writePower_&&!snapshot_.settings.enabled),p.rack,p.global);
+        power_.present(armix::ui::captionPowerFromReadback(available,bypass_),available&&!pending_);
         cue_=readCue_&&isShowing()?readCue_():Cue{};
         const std::array<juce::TextButton*,4> cueButtons{&mix_,&ess_,&sidechain_,&delta_};
         for(std::size_t i=0;i<cueButtons.size();++i) {

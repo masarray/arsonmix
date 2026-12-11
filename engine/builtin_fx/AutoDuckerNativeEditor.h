@@ -79,6 +79,9 @@ public:
         if(visible){refresh();startTimerHz(20);}
         else stopTimer();
     }
+    void paintOverChildren(juce::Graphics& g) override {
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),39,bypass_);
+    }
     void resized() override {
         preset_.setBounds(519,7,128,25);
         power_.setBounds(657,7,24,24);close_.setBounds(685,7,24,24);
@@ -128,6 +131,7 @@ public:
         }
     }
 private:
+    armix::ui::BuiltInFxBypass bypass_=armix::ui::BuiltInFxBypass::none;
     struct Field { const char* name;float AutoDuckerSettings::* member;double minimum,maximum,step; };
     static constexpr std::array<Field,8> fields_{{
         {"Threshold · dBFS",&AutoDuckerSettings::thresholdDb,-72,0,.5},
@@ -191,9 +195,8 @@ private:
         preset_.setEnabled(ready);
         editSources_.setEnabled(ready&&bool(sources_)&&bool(setSources_));
         const auto p=readPower_?readPower_():Power{};
-        using KeyState=armix::ui::FxCaptionPower;
-        power_.present(!p.valid?KeyState::unavailable:p.rack||p.global?KeyState::inheritedBypass:
-            p.slot?KeyState::bypassed:KeyState::active,p.valid&&!p.rack&&!p.global);
+        bypass_=armix::ui::builtInFxBypass(p.valid,p.slot,p.rack,p.global);
+        power_.present(armix::ui::captionPowerFromReadback(p.valid,bypass_),p.valid&&!p.rack&&!p.global);
         repaint();
     }
     static bool matches(const AutoDuckerSettings& lhs,const AutoDuckerSettings& rhs) {
