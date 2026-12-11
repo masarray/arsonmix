@@ -180,7 +180,7 @@ public:
     }
     void resized()override{
         const auto gridWidth=getWidth()-20;
-        name.setBounds(9,24,getWidth()-20,30);
+        name.setBounds(9,23,getWidth()-20,UtilityMetrics::field);
         for(int i=0;i<12;++i){
             const int x=9+(i%6)*(gridWidth+4)/6;
             const int width=((i%6+1)*(gridWidth+4)/6)-((i%6)*(gridWidth+4)/6)-4;
@@ -192,8 +192,8 @@ public:
             const int right=(i%8+1)*(gridWidth+4)/8;
             instruments[std::size_t(i)].setBounds(9+left,85+(i/8)*33,right-left-4,29);
         }
-        general.setBounds(76,59,100,23);instrument.setBounds(180,59,getWidth()-190,23);
-        cancel.setBounds(getWidth()-171,263,77,29);apply.setBounds(getWidth()-90,263,77,29);
+        general.setBounds(76,58,100,26);instrument.setBounds(180,58,getWidth()-190,26);
+        cancel.setBounds(getWidth()-171,263,77,UtilityMetrics::action);apply.setBounds(getWidth()-90,263,77,UtilityMetrics::action);
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key==juce::KeyPress::escapeKey){if(onCancel)onCancel();return true;}

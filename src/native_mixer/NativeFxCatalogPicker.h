@@ -87,7 +87,7 @@ public:
         status.setColour(juce::Label::textColourId,juce::Colour(0xff9dbac8));
         for(auto* c:std::array<juce::Component*,5>{&heading,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
         addChildComponent(managerButton);managerButton.setVisible(bool(manage));
-        panelRibbonGlass(managerButton);managerButton.getProperties().set("armixGlassPill",true);
+        panelUtilityAction(managerButton);
         managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
         captionClose.onClick=[this]{close();};
         scanningNow=scanning;
@@ -99,8 +99,8 @@ public:
         auto area=getLocalBounds();
         auto title=area.removeFromTop(34).reduced(8,4);
         captionClose.setBounds(title.removeFromRight(25));heading.setBounds(title.withTrimmedRight(4));
-        auto filters=area.removeFromTop(44).reduced(7,7);search.setBounds(filters);
-        auto bottom=area.removeFromBottom(38).reduced(8,5);
+        auto filters=area.removeFromTop(44).reduced(7,5);search.setBounds(filters);
+        auto bottom=area.removeFromBottom(38).reduced(8,3);
         if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(104));
         status.setBounds(bottom);list.setBounds(area.reduced(5,1));
     }

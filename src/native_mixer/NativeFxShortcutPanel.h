@@ -17,6 +17,7 @@ public:
         : apply(std::move(commit)),capture_(std::move(capture)),mapKey_(std::move(mapKey)),
           currentVk_(currentKey),currentMods_(currentModifiers) {
         setLookAndFeel(&look);
+        for(auto* b:{&save,&remove,&cancel})panelUtilityAction(*b);
         const bool pad=target==Target::soundPad;
         heading.setText((pad?juce::String("SoundPad shortcut | "):juce::String::fromUTF8("FX shortcut \xc2\xb7 "))+title,juce::dontSendNotification);
         feedback.setText(pad?"Choose one shortcut for this pad. Saving does not play a sample.":
@@ -57,7 +58,7 @@ public:
         remove.onClick=[this]{submit(true);};
         cancel.onClick=close.onClick=[this]{dismiss();};
         close.setComponentID(pad?"soundpad.shortcut.close":"fx.shortcut.close");
-        setSize(434,164);
+        setSize(434,179);
     }
     ~NativeFxShortcutPanel()override{if(capturing_)capture_(false);setLookAndFeel(nullptr);}
     void startCapture(){
@@ -85,17 +86,19 @@ public:
         heading.setBounds(header.withTrimmedRight(6));
         if(capture_){
             targetLabel.setBounds(area.removeFromTop(22));
-            chord.setBounds(area.removeFromTop(29));
+            chord.setBounds(area.removeFromTop(UtilityMetrics::field));
             feedback.setBounds(area.removeFromTop(26));
-            cancel.setBounds(area.removeFromRight(63));area.removeFromRight(4);
+            area=area.removeFromBottom(UtilityMetrics::action);
+            cancel.setBounds(area.removeFromRight(67));area.removeFromRight(4);
             save.setBounds(area.removeFromRight(60));area.removeFromRight(4);
             remove.setBounds(area.removeFromRight(72));
             return;
         }
-        key.setBounds(area.removeFromTop(26));
-        auto row=area.removeFromTop(28);
+        key.setBounds(area.removeFromTop(UtilityMetrics::field));
+        auto row=area.removeFromTop(UtilityMetrics::action);
         for(auto* button:modifiers)button->setBounds(row.removeFromLeft(79));
         feedback.setBounds(area.removeFromTop(29));
+        area=area.removeFromBottom(UtilityMetrics::action);
         cancel.setBounds(area.removeFromRight(83));save.setBounds(area.removeFromRight(83));
         remove.setBounds(area.removeFromRight(98));
     }
@@ -130,7 +133,7 @@ private:
         close.setComponentID("fx.shortcut.close");
         save.onClick=[this]{submit(false);};remove.onClick=[this]{submit(true);};
         cancel.onClick=close.onClick=[this]{dismiss();};
-        setSize(286,145);
+        setSize(300,166);
     }
     void dismiss(){
         if(auto* box=findParentComponentOfClass<juce::CallOutBox>())box->dismiss();

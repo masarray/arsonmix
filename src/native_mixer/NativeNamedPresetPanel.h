@@ -29,7 +29,7 @@ class NativeNamedPresetPanel final:public juce::Component{
 public:
     NativeNamedPresetPanel(){
         for(auto* b:{&input,&output,&save,&remove,&openFile,&exportFile,&importFile,&refresh}){
-            panelSilicone(*b);addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));
+            panelUtilityAction(*b);addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff303c41));
         }
         for(auto* c:{&presets,&format,&left,&right}){
             addAndMakeVisible(*c);c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff11191d));
@@ -104,18 +104,18 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(14,0);
-        auto t=a.removeFromTop(32);input.setBounds(t.removeFromLeft(90).reduced(2));output.setBounds(t.removeFromLeft(90).reduced(2));refresh.setBounds(t.removeFromRight(90).reduced(2));
-        a.removeFromTop(22);t=a.removeFromTop(30);presets.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2));name.setBounds(t.reduced(2));
-        a.removeFromTop(23);t=a.removeFromTop(30);format.setBounds(t.removeFromLeft(96).reduced(2));left.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2));right.setBounds(t.reduced(2));
-        a.removeFromTop(7);t=a.removeFromTop(30);save.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2));remove.setBounds(t.reduced(2));
-        a.removeFromTop(24);t=a.removeFromTop(30);openFile.setBounds(t.removeFromLeft(t.getWidth()/3).reduced(2));exportFile.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2));importFile.setBounds(t.reduced(2));
+        auto t=a.removeFromTop(32);input.setBounds(t.removeFromLeft(90).reduced(2,0));output.setBounds(t.removeFromLeft(90).reduced(2,0));refresh.setBounds(t.removeFromRight(90).reduced(2,0));
+        a.removeFromTop(22);t=a.removeFromTop(UtilityMetrics::field);presets.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2,0));name.setBounds(t.reduced(2,0));
+        a.removeFromTop(23);t=a.removeFromTop(UtilityMetrics::field);format.setBounds(t.removeFromLeft(96).reduced(2,0));left.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2,0));right.setBounds(t.reduced(2,0));
+        a.removeFromTop(6);t=a.removeFromTop(UtilityMetrics::action);save.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2,0));remove.setBounds(t.reduced(2,0));
+        a.removeFromTop(24);t=a.removeFromTop(UtilityMetrics::field);openFile.setBounds(t.removeFromLeft(t.getWidth()/3).reduced(2,0));exportFile.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2,0));importFile.setBounds(t.reduced(2,0));
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff303539));if(artwork)artwork->drawUtilityMetal(g,getLocalBounds(),true);g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffa8bbc3));
         g.drawText("PRESET / NAME",16,32,getWidth()-32,22,juce::Justification::centredLeft,true);
-        g.drawText("FORMAT / VERIFIED LEFT / RIGHT",16,84,getWidth()-32,23,juce::Justification::centredLeft,true);
-        g.drawText("PROFILE FILE (.ario) · metadata only",16,174,getWidth()-32,24,juce::Justification::centredLeft,true);
-        g.setColour(juce::Colour(0xffd6b77b));g.drawFittedText(message,16,234,getWidth()-32,44,juce::Justification::centredLeft,3);
+        g.drawText("FORMAT / VERIFIED LEFT / RIGHT",16,88,getWidth()-32,23,juce::Justification::centredLeft,true);
+        g.drawText("PROFILE FILE (.ario) · metadata only",16,185,getWidth()-32,24,juce::Justification::centredLeft,true);
+        g.setColour(juce::Colour(0xffd6b77b));g.drawFittedText(message,16,245,getWidth()-32,39,juce::Justification::centredLeft,3);
         g.setColour(juce::Colour(0xffadc2c8));g.drawFittedText("No routing or output arming is performed by preset management.",16,282,getWidth()-32,34,juce::Justification::centredLeft,2);
     }
 private:

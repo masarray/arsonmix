@@ -75,7 +75,7 @@ public:
         data=juce::var{};retained=juce::var{};scope=juce::var{};refresh();
     }
     void resized()override{
-        auto a=getLocalBounds().reduced(10);a.removeFromTop(72);auto bar=a.removeFromTop(32);
+        auto a=getLocalBounds().reduced(10);a.removeFromTop(72);auto bar=a.removeFromTop(UtilityMetrics::action+4);
         for(auto* b:{&record,&finish,&benchmark,&cancel,&copy,&all}){const int n=b==&all?1:b==&copy?2:b==&cancel?3:b==&benchmark?4:b==&finish?5:6;b->setBounds(bar.removeFromLeft(bar.getWidth()/n).reduced(2));}
         a.removeFromTop(25);a.removeFromBottom(68);table.setBounds(a);
     }
@@ -93,7 +93,7 @@ public:
         for(int i=0;i<6;++i){auto b=metrics.removeFromLeft(metrics.getWidth()/(6-i)).reduced(2);art.drawUtilityMetal(g,b,true);
             g.setColour(juce::Colour(0xffa8bbc3));g.setFont(juce::FontOptions(10.f));g.drawText(labels[i],b.removeFromTop(15).reduced(5,0),juce::Justification::centredLeft,true);
             g.setColour(juce::Colour(0xffd4e8ed));g.setFont(juce::FontOptions(15.f));g.drawText(values[i],b.reduced(5,0),juce::Justification::centredLeft,true);}
-        a.removeFromTop(36);auto line=a.removeFromTop(25);
+        a.removeFromTop(40);auto line=a.removeFromTop(25);
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffc6d7dd));
         const auto label=config.getProperty("scopeLabel",scope.getProperty("channelId",{}).toString().isEmpty()?"All FX":"Selected target").toString();
         g.drawText(label+" / Deadline misses "+auxMetric(cb.getProperty("over",{}),0)+" / "+auxMetric(data.getProperty("seconds",{}),1," s"),line,juce::Justification::centredLeft,true);

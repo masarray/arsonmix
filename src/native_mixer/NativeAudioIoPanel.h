@@ -198,8 +198,8 @@ public:
             c->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff476778));
         }
         for(auto* b:{&report,&openPerformance}){panelRibbonGlass(*b);body.addAndMakeVisible(*b);}
-        report.getProperties().set("armixAudioIoFace",true);
-        apply.getProperties().set("armixAudioIoFace",true);
+        panelUtilityAction(report);panelUtilityAction(apply);panelUtilityAction(refresh);
+        panelPrimary(apply);
         for(auto* b:{&refresh,&apply}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
         for(size_t side=0;side<2;++side){
             panelRibbonGlass(selectAll[side]);body.addChildComponent(selectAll[side]);
@@ -452,8 +452,8 @@ public:
         const int gutter=contentHeight>inner.getHeight()?controls.getScrollBarThickness():0;
         body.setSize(std::max(0,inner.getWidth()-gutter),contentHeight);
         layoutBody(body.getWidth()); // same-size inventory can replace every pin child
-        apply.setBounds(w-133,h-43,112,30);
-        refresh.setBounds(21,h-43,96,30);
+        apply.setBounds(w-133,h-44,112,UtilityMetrics::action);
+        refresh.setBounds(21,h-44,96,UtilityMetrics::action);
     }
     void paint(juce::Graphics& g)override{
         const int w=getWidth(),h=getHeight();
@@ -535,28 +535,10 @@ private:
             const auto a=juce::Rectangle<float>(0.f,0.f,float(w),float(h)).reduced(.5f);
             const bool attention=bool(b.getProperties().getWithDefault("armixSetupAttention",false));
             g.setColour(juce::Colour(attention?0xff474135:b.isEnabled()?0xff09202c:0xff1a282e));g.fillRoundedRectangle(a,4.f);
-            g.setColour(juce::Colour(b.hasKeyboardFocus(true)?0xff9de4fa:0xff476778));g.drawRoundedRectangle(a,4.f,1.f);
+            g.setColour(juce::Colour(b.isPopupActive()||b.hasKeyboardFocus(true)?0xff9de4fa:0xff476778));g.drawRoundedRectangle(a,4.f,1.f);
             chevron(g,{float(w)-9,float(h)/2.f},juce::Colour(b.isEnabled()?0xffedf9ff:0xff78919a));
         }
         juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(labelFont(12.f));}
-        void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
-            if(!bool(b.getProperties().getWithDefault("armixAudioIoFace",false))){
-                NativePanelLook::drawButtonBackground(g,b,base,hover,down);return;
-            }
-            const auto r=b.getLocalBounds().toFloat().reduced(.5f);
-            const bool primary=b.getComponentID()=="audio.io.apply";
-            g.setColour(juce::Colour(!b.isEnabled()?0xff252f34:down?0xff335b73:hover?0xff37748b:primary?0xff2e657c:0xff244254));
-            g.fillRoundedRectangle(r,4.f);
-            g.setColour(juce::Colour(0xff557b8d));g.drawRoundedRectangle(r,4.f,1.f);
-            if(b.hasKeyboardFocus(true))paintFocusGlow(g,r);
-        }
-        void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down)override{
-            if(!bool(b.getProperties().getWithDefault("armixAudioIoFace",false))){
-                NativePanelLook::drawButtonText(g,b,hover,down);return;
-            }
-            g.setColour(juce::Colour(0xffe3eff4));g.setFont(labelFont(12.f));
-            g.drawText(b.getButtonText(),b.getLocalBounds(),juce::Justification::centred);
-        }
         void positionComboBoxText(juce::ComboBox& b,juce::Label& l)override{
             l.setBounds(11,1,std::max(0,b.getWidth()-26),std::max(0,b.getHeight()-2));
             l.setFont(getComboBoxFont(b));l.setJustificationType(juce::Justification::centredLeft);
@@ -689,11 +671,11 @@ private:
     void layoutBody(int w){
         const int x=w<485?140:187;int i=0;
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})
-            c->setBounds(x,rows[i++],std::max(0,w-x-29),33);
+            c->setBounds(x,rows[i++],std::max(0,w-x-29),UtilityMetrics::field);
         starterInputs.setBounds(20,403,std::max(0,w-40),28);
-        report.setBounds(w-187,226,138,30);
-        openPerformance.setBounds(w-216,42,176,30);
-        refreshHealth.setBounds(20,62,148,30);
+        report.setBounds(w-187,226,138,UtilityMetrics::action);
+        openPerformance.setBounds(w-216,42,176,UtilityMetrics::action);
+        refreshHealth.setBounds(20,62,148,UtilityMetrics::action);
         int y=123;
         for(auto* b:{&inspectRouting,&testMain,&markCrackle,&copyAudioReport}){
             b->setBounds(20,y,std::max(0,w-40),30);y+=36;

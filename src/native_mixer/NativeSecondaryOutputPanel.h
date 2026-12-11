@@ -14,7 +14,7 @@ public:
         addAndMakeVisible(endpoints);
         endpoints.setTextWhenNothingSelected("Select Windows playback device...");
         endpoints.setComponentID("audio.io.secondary.endpoint");
-        for(auto* b:{&enable,&disconnect,&refresh}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
+        for(auto* b:{&enable,&disconnect,&refresh}){panelUtilityAction(*b);addAndMakeVisible(*b);}
         endpoints.onChange=[this]{sync();};
         enable.setComponentID("audio.io.secondary.enable");
         enable.onClick=[this]{if(canEnable())send(ready?"secondaryOutputArm":"secondaryOutputEnable",ready?accepted:endpoints.getText());};
@@ -89,8 +89,8 @@ public:
     void setSuspended(bool b){if(b!=suspended){suspended=b;sync();}}
     void resized()override{
         auto a=getLocalBounds();a.removeFromTop(24);
-        endpoints.setBounds(a.removeFromTop(30));a.removeFromTop(7);
-        auto row=a.removeFromTop(30);
+        endpoints.setBounds(a.removeFromTop(UtilityMetrics::field));a.removeFromTop(5);
+        auto row=a.removeFromTop(UtilityMetrics::action);
         enable.setBounds(row.removeFromLeft(106));row.removeFromLeft(6);
         disconnect.setBounds(row.removeFromLeft(86));row.removeFromLeft(6);
         refresh.setBounds(row.removeFromLeft(67));

@@ -31,7 +31,7 @@ class NativeShowPanel final : public juce::Component,private juce::Timer {
 public:
     explicit NativeShowPanel(const HardwareArtwork& art):artwork(art){
         setOpaque(true);setLookAndFeel(&look);
-        for(auto* b:actions()){panelSilicone(*b);addAndMakeVisible(*b);}
+        for(auto* b:actions()){panelUtilityAction(*b);addAndMakeVisible(*b);}
         browse.setComponentID("show.browse");save.setComponentID("show.save");
         version.setComponentID("show.version");recall.setComponentID("show.recall");recover.setComponentID("show.recover");
         choices.setComponentID("show.choices");choices.setTitle("Saved Show");
@@ -105,9 +105,9 @@ public:
     void resized()override{
         auto r=getLocalBounds().reduced(14);
         close.setBounds(r.removeFromTop(32).removeFromRight(24).withSizeKeepingCentre(24,24));
-        r.removeFromTop(8);auto row=r.removeFromTop(28);
+        r.removeFromTop(8);auto row=r.removeFromTop(UtilityMetrics::field);
         browse.setBounds(row.removeFromRight(90));row.removeFromRight(8);choices.setBounds(row);
-        r.removeFromTop(8);r.removeFromTop(44);auto buttons=r.removeFromTop(28);
+        r.removeFromTop(8);r.removeFromTop(44);auto buttons=r.removeFromTop(UtilityMetrics::action);
         const std::array<juce::TextButton*,4> commands{&save,&version,&recall,&recover};
         const int cell=buttons.getWidth()/4;
         for(auto* b:commands)b->setBounds(buttons.removeFromLeft(cell).reduced(3,0));
@@ -117,11 +117,11 @@ public:
         auto r=getLocalBounds().reduced(14);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
         g.drawText("STUDIO / VERIFIED SHOWS",r.removeFromTop(32).withTrimmedRight(24),juce::Justification::centredLeft,true);
-        r.removeFromTop(76);r.removeFromTop(28);r.removeFromTop(8);
+        r.removeFromTop(8+UtilityMetrics::field+8+44+UtilityMetrics::action+8);
         artwork.drawUtilityMetal(g,r,true);
         g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffd3e1e4));
         g.drawFittedText(status,r.reduced(8,3),juce::Justification::centredLeft,2);
-        auto hint=getLocalBounds().reduced(14).withTrimmedTop(78).withHeight(38);
+        auto hint=getLocalBounds().reduced(14).withTrimmedTop(82).withHeight(38);
         g.setColour(juce::Colour(0xffafc5cb));
         g.drawFittedText(outputsDisarmed?"Output disarmed. Show actions never enable it.":
             "Browse freely. Disarm physical outputs before saving or recalling a Show.",hint,juce::Justification::centredLeft,2);

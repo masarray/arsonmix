@@ -129,21 +129,21 @@ public:
         library=area.removeFromLeft(juce::jlimit(164,246,getWidth()/4));
         inventory=area;area=area.reduced(9,0).withTrimmedTop(8);
         auto side=library.reduced(12,0).withTrimmedTop(35);
-        auto row=side.removeFromTop(33);
+        auto row=side.removeFromTop(UtilityMetrics::field);
         importFx.setBounds(row.removeFromLeft((row.getWidth()-7)/2));row.removeFromLeft(7);scan.setBounds(row);
-        side.removeFromTop(39);addFolder.setBounds(side.removeFromTop(33));side.removeFromTop(8);
-        paths.setBounds(side.removeFromTop(32));side.removeFromTop(5);updateFolder.setBounds(side.removeFromTop(32));
-        auto filters=area.removeFromTop(33);
+        side.removeFromTop(39);addFolder.setBounds(side.removeFromTop(UtilityMetrics::field));side.removeFromTop(8);
+        paths.setBounds(side.removeFromTop(UtilityMetrics::field));side.removeFromTop(6);updateFolder.setBounds(side.removeFromTop(UtilityMetrics::field));
+        auto filters=area.removeFromTop(UtilityMetrics::field);
         view.setBounds(filters.removeFromRight(juce::jmin(139,filters.getWidth()/3)));
         filters.removeFromRight(7);category.setBounds(filters.removeFromRight(juce::jmin(126,filters.getWidth()/3)));
         filters.removeFromRight(7);search.setBounds(filters);
         area.removeFromTop(8);heading=area.removeFromTop(26);
-        auto foot=area.removeFromBottom(34);
+        auto foot=area.removeFromBottom(UtilityMetrics::field+8).reduced(0,4);
         loadFx.setVisible(bool(requestLoad));
-        if(loadFx.isVisible())loadFx.setBounds(foot.removeFromRight(80).reduced(1,3));
-        reload.setBounds(foot.removeFromRight(67).reduced(1,3));
-        favorite.setBounds(foot.removeFromRight(82).reduced(1,3));
-        listed.setBounds(foot.removeFromRight(117).reduced(1,3));
+        if(loadFx.isVisible())loadFx.setBounds(foot.removeFromRight(85).reduced(2,0));
+        reload.setBounds(foot.removeFromRight(74).reduced(2,0));
+        favorite.setBounds(foot.removeFromRight(85).reduced(2,0));
+        listed.setBounds(foot.removeFromRight(121).reduced(2,0));
         status.setBounds(foot.reduced(1,2));list.setBounds(area.withTrimmedBottom(1));
     }
     void paint(juce::Graphics& g) override{
@@ -272,6 +272,7 @@ private:
         listed.setButtonText(row&&row->hidden?"Restore to list":"Remove from list");
         favorite.setEnabled(writable&&row&&!row->builtin&&!row->hidden);
         favorite.setButtonText(row&&row->favorite?"Remove favorite":"Favorite");
+        favorite.setToggleState(row&&row->favorite,juce::dontSendNotification);
         loadFx.setEnabled(ready&&insertAvailable&&bool(requestLoad)&&row&&!row->hidden&&(!busy||row->builtin));
     }
     void timerCallback()override{if(isShowing())refresh();else stopTimer();}

@@ -816,6 +816,10 @@ private:
         ~AudioIoWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
         void closeButtonPressed()override{panel.hide();}
     private:
+        void activeWindowStatusChanged()override{
+            juce::DocumentWindow::activeWindowStatusChanged();
+            if(auto* close=getCloseButton())close->setEnabled(true);
+        }
         int getDesktopWindowStyleFlags()const override{
             return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;
         }

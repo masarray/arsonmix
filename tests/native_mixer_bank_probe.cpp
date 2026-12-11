@@ -2663,13 +2663,21 @@ int runBankProbe(int argc,char** argv){
         constexpr auto midiQuick=midiWindowGeometry(true,760,600,780,625);
         static_assert(midiSmall.width==680&&midiSmall.height==455&&midiSmall.maxWidth==756);
         static_assert(midiWide.width==1024&&midiWide.height==630);
-        static_assert(midiQuick.width==360&&midiQuick.height==183);
+        static_assert(midiQuick.width==384&&midiQuick.height==202);
         NativeMidiPanel midi(artwork);midi.setSize(760,480);
         auto projection=juce::JSON::parse(R"JSON({"schema":"arsonmix.midi-projection.v1","session":"9007199254740993","context":"9","revision":"7","phase":"idle"})JSON");
         auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
         check(!midiAuxRequest(juce::var{},"learn","12").isObject()&&midiAuxRequest(juce::var{},"list","13").isObject(),"MIDI commands require accepted projection");
         const auto compact=juce::JSON::parse(R"({"channelId":"12","operation":"SET_FADER","insertId":""})");
-        midi.setQuickLearnTarget(compact);midi.setSize(360,148);
+        midi.setQuickLearnTarget(compact);midi.setSize(midiQuick.width,midiQuick.height-36);
+        for(auto* child:midi.getChildren()){
+            if(auto* button=dynamic_cast<juce::TextButton*>(child);button&&button->isVisible())
+                check(button->getHeight()==UtilityMetrics::action&&midi.getLocalBounds().contains(button->getBounds()),
+                      "compact MIDI Learn keeps full-height actions within the content area");
+            if(auto* selector=dynamic_cast<juce::ComboBox*>(child);selector&&selector->isVisible())
+                check(selector->getHeight()==UtilityMetrics::field&&midi.getLocalBounds().contains(selector->getBounds()),
+                      "compact MIDI selector remains full height");
+        }
         auto model=juce::JSON::parse(R"({"schema":"arsonmix.midi-projection.v1","session":"8","context":"9","revision":"7","phase":"idle","devices":[{"id":"offline","label":"Offline","connected":false,"enabled":false},{"id":"usb","label":"USB","connected":true,"enabled":true}],"targets":[{"id":"other","label":"Other","channelId":"11","operation":"SET_FADER","admitted":true},{"id":"fader","label":"Music Fader","channelId":"12","operation":"SET_FADER","admitted":true}]})");
         midi.receive(model);
         juce::var sent;
@@ -3651,6 +3659,30 @@ int runBankProbe(int argc,char** argv){
     {
         // Catalog management has its own owned modeless window and survives
         // changing mixer focus. It never reuses the insert picker or loads FX.
+        {
+            NativePanelLook look;
+            juce::TextButton command("Apply");command.setSize(120,UtilityMetrics::action);
+            panelUtilityAction(command);panelPrimary(command);
+            const auto capture=[&](bool hover,bool down) {
+                juce::Image image(juce::Image::ARGB,120,UtilityMetrics::action,true);
+                juce::Graphics g(image);
+                look.drawButtonBackground(g,command,juce::Colours::grey,hover,down);
+                return image;
+            };
+            const auto idle=capture(false,false),hover=capture(true,false),pressed=capture(true,true);
+            command.setToggleState(true,juce::dontSendNotification);
+            const auto latched=capture(false,false);
+            const auto blueEnergy=[](const juce::Image& im){
+                unsigned sum=0;for(int y=0;y<im.getHeight();++y)
+                    for(int x=0;x<im.getWidth();++x){const auto c=im.getPixelAt(x,y);sum+=c.getBlue()*c.getAlpha()/255;}
+                return sum;
+            };
+            check(blueEnergy(pressed)>blueEnergy(hover)&&blueEnergy(latched)>blueEnergy(idle),
+                  "utility lamp visibly lights on press and accepted toggle, not on default command");
+            command.setEnabled(false);
+            check(blueEnergy(capture(false,false))==blueEnergy(capture(true,true)),
+                  "disabled utility lamp ignores pointer illumination");
+        }
         juce::Component owner;owner.setBounds(15,15,768,680);
         owner.addToDesktop(juce::ComponentPeer::windowIsTemporary);owner.setVisible(true);
         HardwareArtwork art;
@@ -3662,6 +3694,8 @@ int runBankProbe(int argc,char** argv){
             commands.push_back(std::move(action));
             if(commands.back().getProperty("action",{})==juce::var("scanVst3"))data.getDynamicObject()->setProperty("scanning",true);
         };
+        check(manager.getCloseButton()&&manager.getCloseButton()->isEnabled(),
+            "Plugin Manager Close is pointer-interactive before activating its window");
         check(manager.present(),"Plugin Manager owns a real modeless native peer");
         manager.panel.refresh();
         auto* search=dynamic_cast<juce::TextEditor*>(manager.panel.findChildWithID("fx.manager.search"));
@@ -3669,6 +3703,8 @@ int runBankProbe(int argc,char** argv){
         auto* scan=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.scan"));
         auto* favorite=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.favorite"));
         check(search&&list&&scan&&favorite&&list->getModel()->getNumRows()==3,"manager presents real accepted catalogue and actions");
+        check(search->getHeight()>=UtilityMetrics::field&&scan->getHeight()>=UtilityMetrics::field&&
+              favorite->getHeight()>=UtilityMetrics::field,"Plugin Manager field and footer height parity");
         search->setText("vendor b",false);search->onTextChange();
         check(list->getModel()->getNumRows()==1,"manager searches by verified vendor");
         list->selectRow(0);check(favorite->isEnabled(),"selected VST3 supports favorite");

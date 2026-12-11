@@ -12,7 +12,7 @@ constexpr MidiWindowGeometry midiWindowGeometry(bool compact,int ownerWidth,int 
     const auto availableWidth=std::max(1,workWidth-24);
     const auto availableHeight=std::max(1,workHeight-24);
     if(compact){
-        const int w=std::min(360,availableWidth),h=std::min(183,availableHeight);
+        const int w=std::min(384,availableWidth),h=std::min(202,availableHeight);
         return {w,h,w,h,w,h};
     }
     const int w=std::min(std::clamp(ownerWidth*7/10,680,1024),availableWidth);
@@ -175,11 +175,14 @@ public:
     bool busy()const{return pending.isNotEmpty();}
     void resized()override{
         if(compact){
-            auto a=getLocalBounds().reduced(12);a.removeFromTop(63);auto row=a.removeFromTop(31);
-            refresh.setBounds(row.removeFromRight(69).reduced(2));device.setBounds(row.reduced(2));
-            a.removeFromTop(4);row=a.removeFromTop(34);
-            cancel.setBounds(row.removeFromRight(79).reduced(2));
-            replace.setBounds(row.reduced(2));enable.setBounds(row.reduced(2));learn.setBounds(row.reduced(2));return;
+            auto a=getLocalBounds().reduced(14,10);
+            auto footer=a.removeFromBottom(UtilityMetrics::action);
+            cancel.setBounds(footer.removeFromRight(82));footer.removeFromRight(8);
+            replace.setBounds(footer);enable.setBounds(footer);learn.setBounds(footer);
+            a.removeFromBottom(8);
+            auto row=a.removeFromBottom(UtilityMetrics::field);
+            refresh.setBounds(row.removeFromRight(82).withSizeKeepingCentre(82,UtilityMetrics::action));
+            row.removeFromRight(8);device.setBounds(row);return;
         }
         auto a=getLocalBounds().reduced(10);a.removeFromTop(34);auto row=a.removeFromTop(28);refresh.setBounds(row.removeFromRight(85).reduced(2));enable.setBounds(row.removeFromRight(85).reduced(2));device.setBounds(row.reduced(2));
         row=a.removeFromTop(28);learn.setBounds(row.removeFromRight(82).reduced(2));mode.setBounds(row.removeFromRight(130).reduced(2));target.setBounds(row.reduced(2));
@@ -213,7 +216,7 @@ public:
                 !bool(d.getProperty("connected",false))?juce::String("Connect a MIDI controller, then Refresh."):
                 !bool(d.getProperty("enabled",false))?juce::String("Enable your controller to start learning."):
                 message.isNotEmpty()?message:juce::String("Press Learn, then move your controller.");
-            g.drawFittedText(hint,a.removeFromTop(34),juce::Justification::centredLeft,2,.92f);return;
+            g.drawFittedText(hint,a.removeFromTop(32),juce::Justification::centredLeft,2,.92f);return;
         }
         auto a=getLocalBounds().reduced(10);
         g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.setColour(juce::Colour(0xffe2e9eb));auto top=a.removeFromTop(30);g.drawText("MIDI & CONTROL SURFACES",top.removeFromLeft(260),juce::Justification::centredLeft,true);

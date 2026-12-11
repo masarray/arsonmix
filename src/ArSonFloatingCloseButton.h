@@ -36,7 +36,7 @@ public:
         g.drawHorizontalLine(1,4.f,face.getRight()-4.f);
         // A diffuse local light keeps keyboard focus visible even when a
         // faceplate clips the control, without outlining or moving the X.
-        if(enabled&&hasKeyboardFocus(false)){
+        if(enabled&&!pressed&&!hover&&hasKeyboardFocus(false)){
             const auto c=face.getCentre();
             g.setGradientFill(juce::ColourGradient(juce::Colour(0xd0a2dce9u),c.x,c.y,
                 juce::Colour(0x00a2dce9u),c.x+face.getWidth()*.49f,c.y,true));

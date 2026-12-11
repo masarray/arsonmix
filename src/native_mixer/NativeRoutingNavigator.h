@@ -73,11 +73,11 @@ public:
         busPick.setTitle("Choose destination Bus without changing mixer selection");
         syncTabs();
         from.setComponentID("routes.from");from.onClick=[this]{showSources();};
-        for(auto* b:{&via,&parallel,&cancelLink}){panelSilicone(*b);addChildComponent(*b);}
+        for(auto* b:{&via,&parallel,&cancelLink}){panelUtilityAction(*b);addChildComponent(*b);}
         via.setComponentID("routes.via");parallel.setComponentID("routes.parallel");cancelLink.setComponentID("routes.cancelLink");
         via.onClick=[this]{commitLink(true);};parallel.onClick=[this]{commitLink(false);};
         cancelLink.onClick=[this]{draft.reset();feedback.clear();refilter();};
-        for(auto* b:{&tap,&power,&remove}){panelSilicone(*b);addChildComponent(*b);}
+        for(auto* b:{&tap,&power,&remove}){panelUtilityAction(*b);addChildComponent(*b);}
         addChildComponent(level);
         level.setSliderStyle(juce::Slider::LinearHorizontal);
         level.setRange(-60.,6.,1.);level.setTextBoxStyle(juce::Slider::TextBoxRight,false,70,23);
@@ -112,7 +112,7 @@ public:
         matrix.setComponentID("routes.matrix");panelUtilityAction(matrix);
         matrix.onClick=[this]{if(onMatrix)onMatrix();};
         table.setComponentID("routes.results");table.setName("Matching channels");
-        table.setModel(this);table.setRowHeight(29);table.setHeaderHeight(0);
+        table.setModel(this);table.setRowHeight(UtilityMetrics::dense+2);table.setHeaderHeight(0);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         auto& header=table.getHeader();
         header.addColumn("Channel",1,280,10,2048);
@@ -206,13 +206,13 @@ public:
     }
     void resized()override{
         auto r=getLocalBounds().reduced(13,8);
-        auto commands=r.removeFromTop(26);
+        auto commands=r.removeFromTop(UtilityMetrics::action);
         find.setBounds(commands.removeFromLeft(46));commands.removeFromLeft(4);
         mode.setBounds(commands.removeFromLeft(62));commands.removeFromLeft(4);
         busModeButton.setBounds(commands.removeFromLeft(62));commands.removeFromLeft(4);
         matrix.setBounds(commands.removeFromLeft(64));
         r.removeFromTop(7);r.removeFromBottom(28);
-        auto pickers=r.removeFromTop(28);
+        auto pickers=r.removeFromTop(UtilityMetrics::field);
         from.setVisible(!routesMode);busPick.setVisible(busMode);
         if(!routesMode){
             from.setBounds(pickers.removeFromLeft(145));
@@ -224,15 +224,15 @@ public:
         const bool choosing=!routesMode&&draft.has_value();
         for(auto* b:{&via,&parallel,&cancelLink})b->setVisible(choosing);
         if(choosing){
-            chooserArea=r.removeFromBottom(70);
-            auto keys=chooserArea.withTrimmedTop(37).withHeight(27);
+            chooserArea=r.removeFromBottom(76);
+            auto keys=chooserArea.withTrimmedTop(37).withHeight(UtilityMetrics::action);
             via.setBounds(keys.removeFromLeft(132));keys.removeFromLeft(6);
             parallel.setBounds(keys.removeFromLeft(143));keys.removeFromLeft(6);cancelLink.setBounds(keys);
         }
         if(routesMode||(busMode&&inspected&&!draft)){
             auto bottom=r.removeFromBottom(98);inspectorArea=bottom;
             bottom.removeFromTop(27);level.setBounds(bottom.removeFromTop(29));
-            auto keys=bottom.removeFromTop(28);
+            auto keys=bottom.removeFromTop(UtilityMetrics::action);
             tap.setBounds(keys.removeFromLeft(117));keys.removeFromLeft(6);
             power.setBounds(keys.removeFromLeft(96));keys.removeFromLeft(6);remove.setBounds(keys);
         }

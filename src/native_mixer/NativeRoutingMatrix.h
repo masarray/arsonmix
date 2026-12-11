@@ -72,7 +72,7 @@ public:
     void resized()override{
         auto area=getLocalBounds().reduced(8,0);
         if(!windowCaption){auto bar=area.removeFromTop(headerHeight);close.setBounds(bar.removeFromRight(26).withSizeKeepingCentre(24,24));}
-        auto tabs=area.removeFromTop(34);
+        auto tabs=area.removeFromTop(UtilityMetrics::action+6);
         const auto tabWidth=std::min(148,tabs.getWidth()/3);
         view.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
         pinView.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));

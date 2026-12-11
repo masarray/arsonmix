@@ -47,7 +47,7 @@ public:
         auto header=body.removeFromTop(30);
         const int size=armix::ui::FloatingCloseButton::extent;
         close.setBounds(header.removeFromRight(size).withSizeKeepingCentre(size,size));
-        auto actions=body.removeFromBottom(28);
+        auto actions=body.removeFromBottom(UtilityMetrics::action);
         accept.setBounds(actions.removeFromRight(120));
         actions.removeFromRight(8);
         cancel.setBounds(actions.removeFromRight(76));
@@ -57,7 +57,7 @@ public:
         auto area=getLocalBounds().reduced(14);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
         g.drawFittedText(title,area.removeFromTop(30).withTrimmedRight(30),juce::Justification::centredLeft,1);
-        area.removeFromTop(6);area.removeFromBottom(36);
+        area.removeFromTop(6);area.removeFromBottom(UtilityMetrics::action+8);
         artwork.drawUtilityMetal(g,area,true);
         g.setColour(juce::Colour(0xffe3edf0));g.setFont(juce::FontOptions(13.f));
         g.drawFittedText(message,area.reduced(9,5),juce::Justification::centredLeft,4);

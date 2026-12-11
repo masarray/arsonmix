@@ -87,14 +87,14 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(8,0);auto top=a.removeFromTop(40);
-        if(!windowCaption){close.setBounds(top.removeFromRight(24).withSizeKeepingCentre(24,24));top.removeFromRight(8);}output.setBounds(top.removeFromRight(112).reduced(3,7));input.setBounds(top.removeFromRight(116).reduced(3,7));
+        if(!windowCaption){close.setBounds(top.removeFromRight(24).withSizeKeepingCentre(24,24));top.removeFromRight(8);}output.setBounds(top.removeFromRight(112).reduced(3,4));input.setBounds(top.removeFromRight(116).reduced(3,4));
         const int col=(getWidth()-52)/2,x=20,x2=x+col+12;
         const int portW=col*51/100,nameW=col*29/100;
-        ports.setBounds(x,95,portW-6,28);name.setBounds(x+portW,95,nameW-6,28);format.setBounds(x+portW+nameW,95,col-portW-nameW,28);
-        split3({x,131,col,28},add,rename,remove);
-        split2({x2,95,col,28},left,right);split2({x2,131,col,28},bind,unbind);
-        channel.setBounds(x,234,col,28);destination.setBounds(x2,234,col,28);
-        split2({x,270,col,28},assign,clear);split2({x2,270,col,28},primary,send);
+        ports.setBounds(x,91,portW-6,UtilityMetrics::field);name.setBounds(x+portW,91,nameW-6,UtilityMetrics::field);format.setBounds(x+portW+nameW,91,col-portW-nameW,UtilityMetrics::field);
+        split3({x,131,col,UtilityMetrics::action},add,rename,remove);
+        split2({x2,91,col,UtilityMetrics::field},left,right);split2({x2,131,col,UtilityMetrics::action},bind,unbind);
+        channel.setBounds(x,231,col,UtilityMetrics::field);destination.setBounds(x2,231,col,UtilityMetrics::field);
+        split2({x,271,col,UtilityMetrics::action},assign,clear);split2({x2,271,col,UtilityMetrics::action},primary,send);
         confirm.setBounds(x+10,320,getWidth()-60,45);
     }
     void paint(juce::Graphics& g)override{

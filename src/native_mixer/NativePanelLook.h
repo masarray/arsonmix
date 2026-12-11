@@ -7,6 +7,8 @@
 namespace armix::native_mixer {
 // Compact panel chrome. Original hardware-key and fader PNGs remain
 // owned by HardwareArtwork; this look only styles ordinary utility controls.
+// All values are logical pixels. Dense in-grid actions are not form controls.
+struct UtilityMetrics { static constexpr int action=32,field=34,dense=28,close=24; };
 class NativePanelLook:public NativeSvgMenuLook {
 public:
     NativePanelLook(){
@@ -106,17 +108,39 @@ public:
         if(area.isEmpty())return;
         const bool enabled=b.isEnabled();
         if(utilityFace(b)){
-            const bool active=enabled&&accent(b),pressed=enabled&&down,bright=enabled&&hover;
-            const auto top=juce::Colour(!enabled?0xff30373b:pressed?0xff273b3c:active?0xff436463:bright?0xff535f66:0xff464e55);
-            const auto bottom=juce::Colour(!enabled?0xff272e32:pressed?0xff1c2b31:active?0xff1f4446:bright?0xff2d3a41:0xff242d34);
-            auto face=b.getLocalBounds().toFloat().reduced(1.f).withTrimmedBottom(1.f);
+            const bool active=enabled&&b.getToggleState(),pressed=enabled&&down,bright=enabled&&hover;
+            const bool focus=enabled&&!bright&&!pressed&&b.hasKeyboardFocus(false);
+            const auto lamp=juce::Colour(danger(b)?0xffff687a:0xff44d7f7);
+            const auto top=juce::Colour(!enabled?0xff32393e:pressed?0xff206c83:active?0xff215e73:bright?0xff486471:0xff374852);
+            const auto bottom=juce::Colour(!enabled?0xff262e33:pressed?0xff123844:active?0xff122f3a:bright?0xff243e48:0xff202b33);
+            const auto edge=juce::Colour(!enabled?0xff414d55:pressed?0xffa3edff:active?0xff65d5ef:bright?0xff8bc8d5:0xff586c77);
+            auto face=b.getLocalBounds().toFloat().reduced(1.5f).withTrimmedBottom(1.f);
+            if(face.isEmpty())return;
             if(pressed)face.translate(0.f,1.f);
-            g.setColour(juce::Colour(0x88080d10));g.fillRoundedRectangle(face.translated(0.f,1.f),4.f);
+            // Two bounded optical strokes and a centre falloff: no image,
+            // blur filter, animation timer or persistent idle illumination.
+            if(active||pressed){
+                g.setColour(lamp.withAlpha(pressed?.23f:.12f));
+                g.drawRoundedRectangle(face.expanded(.7f),5.5f,2.6f);
+            }
             g.setGradientFill(juce::ColourGradient(top,0.f,face.getY(),bottom,0.f,face.getBottom(),false));
-            g.fillRoundedRectangle(face,4.f);
-            g.setColour(juce::Colour(active?0xff628e8b:enabled?0xff58666e:0xff404a50));
-            g.drawRoundedRectangle(face.reduced(.5f),4.f,1.f);
-            if(enabled&&b.hasKeyboardFocus(false))paintFocusGlow(g,face);
+            g.fillRoundedRectangle(face,5.f);
+            if(active||pressed){
+                const auto origin=juce::Point<float>(face.getCentreX(),face.getBottom()-1.f);
+                g.setGradientFill(juce::ColourGradient(lamp.withAlpha(pressed?.43f:.26f),origin,
+                    lamp.withAlpha(0.f),origin.translated(face.getWidth()*.57f,-face.getHeight()*.55f),true));
+                g.fillRoundedRectangle(face.reduced(.6f),4.5f);
+            }
+            g.setColour((danger(b)&&(active||pressed))?lamp:edge);
+            g.drawRoundedRectangle(face.reduced(.5f),4.5f,1.f);
+            if(active||pressed){
+                juce::ColourGradient lip(lamp.withAlpha(0.f),face.getX()+5.f,0.f,
+                    lamp.withAlpha(0.f),face.getRight()-5.f,0.f,false);
+                lip.addColour(.5,lamp.interpolatedWith(juce::Colours::white,pressed?.48f:.25f));
+                g.setGradientFill(lip);
+                g.drawHorizontalLine(static_cast<int>(face.getBottom())-2,face.getX()+5.f,face.getRight()-5.f);
+            }
+            if(focus)paintFocusGlow(g,face);
             return;
         }
         if(ribbonFace(b)){
@@ -167,8 +191,9 @@ public:
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
         if(bool(b.getProperties().getWithDefault("armixIconOnly",false)))return;
         if(utilityFace(b)){
-            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
-            g.setColour(juce::Colour(!b.isEnabled()?0xff9fadb5:accent(b)?0xffbdf6eb: danger(b)?0xfff0b8bf:0xffe6eff3));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
+            g.setColour(juce::Colour(!b.isEnabled()?0xff9baab1:danger(b)?0xfff2b8c1:
+                b.getToggleState()?0xffc6f5ff:(down||accent(b))?0xfff1fbff:0xffe5f0f4));
             g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(5,1).translated(0,b.isEnabled()&&down?1:0),
                 juce::Justification::centred,1,.82f);
             return;
@@ -212,11 +237,13 @@ public:
     }
     void drawComboBox(juce::Graphics& g,int w,int h,bool,int,int,int,int,juce::ComboBox& b)override{
         auto a=juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f);
-        lcd(g,a,juce::Colour(0xff11191e),juce::Colour(0xff1b2429),juce::Colour(0xff536168));
-        if(b.isEnabled()&&b.hasKeyboardFocus(true))paintFocusGlow(g,a);
+        const bool open=b.isPopupActive(),focus=b.hasKeyboardFocus(true);
+        lcd(g,a,juce::Colour(0xff111c23),juce::Colour(0xff1d2d36),
+            juce::Colour(b.isEnabled()&&(open||focus)?0xff73b5c5:0xff596f7a));
+        if(b.isEnabled()&&(open||focus))paintFocusGlow(g,a);
         chevron(g,{float(w)-12,float(h)/2},juce::Colour(b.isEnabled()?0xffa9bdc5:0xff65757b));
     }
-    juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(11.f));}
+    juce::Font getComboBoxFont(juce::ComboBox&)override{return armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f);}
     void positionComboBoxText(juce::ComboBox& b,juce::Label& l)override{
         l.setBounds(8,1,juce::jmax(0,b.getWidth()-30),juce::jmax(0,b.getHeight()-2));l.setFont(getComboBoxFont(b));l.setJustificationType(juce::Justification::centredLeft);
     }

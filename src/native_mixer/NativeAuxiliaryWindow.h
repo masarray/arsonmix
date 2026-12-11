@@ -94,6 +94,10 @@ public:
             Panel::paintPrismWindowEdge(g,getLocalBounds());
     }
 protected:
+    void activeWindowStatusChanged()override{
+        juce::DocumentWindow::activeWindowStatusChanged();
+        if(auto* close=getCloseButton())close->setEnabled(true);
+    }
     int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
 private:
     static constexpr bool prismWindow=requires(Panel& p,juce::Graphics& g,juce::Rectangle<int> b) {
