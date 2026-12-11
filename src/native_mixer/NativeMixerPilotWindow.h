@@ -310,6 +310,11 @@ private:
         audioPanel.onInspect=[this]{audioPanel.hide();selectWorkflow(3);native.toggleRoutesNavigator(true);};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         addChildComponent(project);
+        // These dialogs share the JUCE host with Record, DLMS and the
+        // optional browser. Keep them above ordinary body siblings even
+        // when the dock is relaid out. No desktop/topmost HWND is created.
+        for(auto* overlay:std::array<juce::Component*,4>{&audioPanel,&project,&groupConfirm,&showLibrary})
+            overlay->setAlwaysOnTop(true);
         project.onChoice=[this](std::optional<ProjectIntent> expected){
             if(!nativeActive())return;
             file.grabKeyboardFocus();
@@ -349,7 +354,16 @@ private:
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
                     if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>18)return;
                     if(result>=16){if(safe->onBodyWorkspace)safe->onBodyWorkspace(static_cast<BodyWorkspace>(result-16));return;}
-                    if(result>=13){if(safe->onBrowser)safe->onBrowser(result-13);return;}
+                    if(result>=13){
+                        if(safe->onBrowser){
+                            // An explicit YouTube request must reveal its dock,
+                            // not start navigation behind Record/DLMS.
+                            if(result==14&&safe->onBodyWorkspace)
+                                safe->onBodyWorkspace(BodyWorkspace::mixer);
+                            safe->onBrowser(result-13);
+                        }
+                        return;
+                    }
                     if(result>=9){
                         const auto action=static_cast<ProjectAction>(result-9);
                         if(auto intent=safe->native.readProjectIntent(action))safe->project.open(std::move(*intent));
