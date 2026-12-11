@@ -2541,7 +2541,7 @@ private:
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
             if(action=="nativeAuxPlayerQueue"){openNativePlayer(true);return;}
             if(action=="nativePlayerRibbonSubscribe"){emitPlayerState();return;}
-            if(action=="nativeAuxMidi"){openNativeMidi();return;}
+            if(action=="nativeAuxMidi"){openNativeMidi(request);return;}
 #endif
             if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile"&&
@@ -6690,7 +6690,7 @@ private:
         if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
     }
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-    void openNativeMidi(){
+    void openNativeMidi(const juce::var& quickTarget={}){
         if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
 #if JUCE_WEB_BROWSER
         if(midiWindow_&&midiWindow_->isVisible())midiWindow_->hide();
@@ -6708,6 +6708,7 @@ private:
             nativeMidiWindow_->beforeHide=[this]{nativeMidiWindow_->panel.cancelBeforeHide();};
         }
         if(!nativeMidiWindow_->present()){emitNotice("Unable to open native MIDI Manager",true);return;}
+        if(quickTarget.getProperty("operation",{}).isString())nativeMidiWindow_->panel.focusLearnTarget(quickTarget);
         nativeMidiWindow_->panel.requestList();emitApprovedNativeSnapshot();
     }
 #endif

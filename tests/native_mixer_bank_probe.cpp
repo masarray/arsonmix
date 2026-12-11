@@ -3699,9 +3699,12 @@ int runBankProbe(int argc,char** argv){
         strip.setLayout(layout,{true,true,true,ProcessingView::effects});
         strip.bind(rack,row,false,false,0);
         std::uint64_t accessed=0;std::size_t clicked=99;
-        strip.onFxRack=[&](auto id){accessed=id;};
-        strip.onFxSlot=[&](auto id,auto slot,auto token,bool popup){
-            check(id==row.id&&!popup&&token==row.effects[slot].instance,"scroll hit exact FX identity");clicked=slot;
+        juce::Point<int> menuAnchor;
+        std::size_t popupSlot=99;
+        strip.onFxRack=[&](auto id,juce::Point<int>){accessed=id;};
+        strip.onFxSlot=[&](auto id,auto slot,auto token,bool popup,juce::Point<int> at){
+            check(id==row.id&&token==row.effects[slot].instance,"scroll hit exact FX identity");
+            if(popup){popupSlot=slot;menuAnchor=at;}else clicked=slot;
         };
         juce::Button* access=nullptr;
         for(auto* child:strip.getChildren())if(child->getName()=="FX Rack access")access=dynamic_cast<juce::Button*>(child);
@@ -3729,6 +3732,11 @@ int runBankProbe(int argc,char** argv){
         check(clicked==99,"insert editor does not open on press");
         strip.mouseUp(event(last,{}));
         check(clicked==7,"eighth FX reachable on release after local scroll");
+        const auto openContext=event(last,juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier));
+        strip.mouseDown(openContext);
+        check(popupSlot==7&&menuAnchor==openContext.getScreenPosition()&&operation.isEmpty(),
+              "FX right-click anchors the exact scrolled slot without a mixer command");
+
         strip.mouseDown(event({float(lane.getX()-12),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(operation=="REMOVE_INSERT"&&identity==row.effects[7].instance&&actionSlot==7,"remove hit exact eighth insert");
         strip.mouseDown(event({float(area.getX()+10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));

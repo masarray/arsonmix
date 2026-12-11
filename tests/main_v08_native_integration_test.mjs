@@ -347,3 +347,16 @@ test("native DLMS tab uses the canonical workspace and top shortcuts remain real
  assert.match(shell,/showMixerWorkflow\(0\);onBrowser\(1\);/);
  assert.match(shell,/attachOwnedFloatingWindow\(window,\*owner\)/);
 });
+
+test('native context menu keeps the click coordinate and MIDI Learn uses authoritative target identity',()=>{
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ const midi=read('src/native_mixer/NativeMidiPanel.h');
+ assert.match(bank,/onFxSlot\(id,i,instance,true,e\.getScreenPosition\(\)\)/);
+ assert.match(bank,/onFxRack\(channel\.id,e\.getScreenPosition\(\)\)/);
+ assert.match(bank,/withTargetScreenArea\(\{at\.x,at\.y,1,1\}\)/);
+ assert.match(bank,/showMenuAsync\(pointerMenu\(at\),/);
+ assert.match(bank,/action\.slot>=c->effects\.size\(\)\|\|c->effects\[action\.slot\]\.instance!=action\.instance/);
+ assert.match(bank,/openMidiLearn\(c->id,"SET_FX_SLOT_BYPASS",action\.instance\)/);
+ assert.match(main,/if\(action=="nativeAuxMidi"\)\{openNativeMidi\(request\);return;\}/);
+ assert.match(midi,/row\.getProperty\("channelId",\{\}\)==id&&row\.getProperty\("operation",\{\}\)==op&&\s*row\.getProperty\("insertId",\{\}\)\.toString\(\)==insert&&row\.getProperty\("admitted",\{\}\)==juce::var\(true\)/);
+});

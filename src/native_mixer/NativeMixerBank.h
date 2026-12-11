@@ -83,6 +83,8 @@ class RackPowerKey final:public juce::Button {
 public:
     RackPowerKey():juce::Button("FX rack power"){setWantsKeyboardFocus(true);setToggleable(true);}
     void setFace(FxPowerFace next){if(next!=face){face=next;repaint();}}
+    void mouseDown(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDown(e);}
+    void mouseDrag(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDrag(e);}
 private:
     FxPowerFace face=FxPowerFace::unknown;
     void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
@@ -100,6 +102,8 @@ private:
 class RackAccessKey final:public juce::Button {
 public:
     RackAccessKey():juce::Button("FX Rack access"){setWantsKeyboardFocus(true);}
+    void mouseDown(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDown(e);}
+    void mouseDrag(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDrag(e);}
 private:
     void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
         if(!isEnabled())return;
@@ -181,6 +185,15 @@ public:
         fader.onIntent=[this](FaderIntent i){submit(i.channel,i.edge?"SET_WIRE_GAIN":"SET_FADER",double(i.db),i.edge,i.final);};
         fader.onFocus=[this]{if(onVisualSelect)onVisualSelect(channel.id);};
         visualMouse.notify=[this]{if(onVisualSelect)onVisualSelect(channel.id);};
+        visualMouse.context=[this](const juce::MouseEvent& e){
+            if(e.eventComponent==&rackAccess){if(onFxRack)onFxRack(channel.id,e.getScreenPosition());return;}
+            const char* action=nullptr;
+            if(e.eventComponent==&fader||fader.isParentOf(e.eventComponent))action="SET_FADER";
+            else if(e.eventComponent==&mute)action="SET_MUTE";
+            else if(e.eventComponent==&solo)action="SET_SOLO";
+            else if(e.eventComponent==&rackPower)action="SET_FX_RACK_BYPASS";
+            if(action&&onControlMenu)onControlMenu(channel.id,action,e.getScreenPosition());
+        };
         addMouseListener(&visualMouse,true);
         mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0,true);};
         solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0,true);};
@@ -194,7 +207,7 @@ public:
         };
         rackAccess.onClick=[this]{
             const auto id=channel.id;auto callback=onFxRack;
-            selectChannel(id);if(callback)callback(id);
+            selectChannel(id);if(callback)callback(id,rackAccess.getScreenBounds().getCentre());
         };
         setOpaque(true);
     }
@@ -299,8 +312,10 @@ public:
     void paintOverChildren(juce::Graphics& g)override{
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
     }
-    std::function<void(std::uint64_t,std::size_t,juce::String,bool)> onFxSlot;
-    std::function<void(std::uint64_t)> onFxAdd,onFxRack;
+    std::function<void(std::uint64_t,std::size_t,juce::String,bool,juce::Point<int>)> onFxSlot;
+    std::function<void(std::uint64_t)> onFxAdd;
+    std::function<void(std::uint64_t,juce::Point<int>)> onFxRack;
+    std::function<void(std::uint64_t,juce::String,juce::Point<int>)> onControlMenu;
     std::function<void(FxDragPhase,std::uint64_t,std::size_t,const juce::String&,juce::Point<float>)> onFxDrag;
     juce::Rectangle<int> fxSlotBounds(std::size_t slot)const{
         if(!fold.effects||processingView()!=ProcessingView::effects||slot<std::size_t(fxFirst))return {};
@@ -530,6 +545,12 @@ public:
             onGroupPick(channel.id,add);
             if(add)return; // Picking members never changes the WIRE source.
         }
+        if(e.mods.isPopupMenu()&&identity){
+            if(onControlMenu)onControlMenu(channel.id,"EDIT_IDENTITY",e.getScreenPosition());return;
+        }
+        if(e.mods.isPopupMenu()&&panEnabled&&row(Row::pan).contains(e.getPosition())){
+            if(onControlMenu)onControlMenu(channel.id,"SET_PAN",e.getScreenPosition());return;
+        }
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
             if(onWireMenu)onWireMenu(channel.id);return;
         }
@@ -555,7 +576,7 @@ public:
                             submit(id,"REMOVE_INSERT",instance,i,true);
                         }
                     }else if(e.mods.isPopupMenu()){
-                        if(onFxSlot)onFxSlot(id,i,instance,true);
+                        if(onFxSlot)onFxSlot(id,i,instance,true,e.getScreenPosition());
                     }else{
                         if(isShowing())grabKeyboardFocus();
                         pressedFx=PressedFx{id,i,instance,e.position,false};repaint(fxHoverRow);
@@ -563,6 +584,9 @@ public:
                     return;
                 }
                 slots.removeFromTop(fxRowGap);
+            }
+            if(e.mods.isPopupMenu()&&row(Row::effects).contains(point)){
+                if(onFxRack)onFxRack(channel.id,e.getScreenPosition());return;
             }
             if(fxAddAvailable&&e.mods.isLeftButtonDown()&&slots.getHeight()>=fxRowHeight&&
                slots.removeFromTop(fxRowHeight).contains(point)&&onFxAdd){
@@ -655,7 +679,7 @@ public:
             }else if(fx->id==channel.id&&fx->slot<channel.effects.size()&&
                      channel.effects[fx->slot].instance==fx->instance&&
                      fxSlotBounds(fx->slot).withTrimmedLeft(25).withTrimmedRight(25).contains(e.getPosition())&&onFxSlot){
-                onFxSlot(fx->id,fx->slot,fx->instance,false);
+                onFxSlot(fx->id,fx->slot,fx->instance,false,{});
             }
             return;
         }
@@ -722,7 +746,9 @@ private:
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     struct VisualMouse final:juce::MouseListener{
         std::function<void()> notify;
+        std::function<void(const juce::MouseEvent&)> context;
         void mouseDown(const juce::MouseEvent& e)override{
+            if(e.mods.isPopupMenu()){if(context)context(e);return;}
             if(e.mods.isLeftButtonDown()&&notify)notify();
         }
     } visualMouse;
@@ -2267,6 +2293,7 @@ private:
         };
         add(menu,"Open editor","OPEN_EDITOR",{},FxEditorIntent::hasAuthority(projection)&&!editor.pendingFor(c.id,slot)&&!rackGate.pending);
         if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
+        if(projection.admitted&&insert.bypassed)add(menu,juce::String::fromUTF8("MIDI Learn…"),"MIDI_SLOT",{},true);
         if(projection.admitted&&editFxShortcut&&insert.bypassed)add(menu,juce::String::fromUTF8("Assign or edit FX shortcut…"),"HOTKEY_SLOT",{},true);
         const bool moving=projection.allows(c,"MOVE_INSERT")&&rackReady();
         add(menu,"Move up","MOVE_INSERT",fxMoveValue(insert.instance,c.id,int(slot)-1),moving&&slot>0);
@@ -2283,9 +2310,39 @@ private:
         add(menu,juce::String::fromUTF8("Deactivate and save\xE2\x80\xA6"),"FILE_DEACTIVATE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"DEACTIVATE"));
         return menu;
     }
-    void showFxActions(juce::PopupMenu menu,std::vector<FxMenuAction> actions,MenuContext context){
+    auto pointerMenu(juce::Point<int> at){
+        return juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({at.x,at.y,1,1});
+    }
+    void openMidiLearn(std::uint64_t channel,const juce::String& operation,const juce::String& insert={}){
+        if(!onIntent||!projection.admitted||!projection.find(channel))return;
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("action","nativeAuxMidi");
+        request->setProperty("channelId",decimalText(channel));
+        request->setProperty("operation",operation);
+        request->setProperty("insertId",insert);
+        onIntent(juce::var(request.release()));
+    }
+    void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
+        if(!projection.find(id)||!isShowing())return;
+        const bool identity=action=="EDIT_IDENTITY";
+        if(!identity&&!projection.admitted)return;
+        auto menu=makeMixerSvgMenu();
+        menu.addItem(1,identity?juce::String::fromUTF8("Edit channel…"):juce::String::fromUTF8("MIDI Learn…"));
+        const auto context=menuContext();
         juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,actions=std::move(actions)](int n){
+        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity](int n){
+            if(n!=1||!safe||!safe->matchesFxContext(context)||!safe->projection.find(id))return;
+            if(!identity){safe->openMidiLearn(id,action);return;}
+            if(safe->onIntent){
+                auto request=std::make_unique<juce::DynamicObject>();
+                request->setProperty("action","nativeChannelIdentityOpen");request->setProperty("channelId",decimalText(id));
+                safe->onIntent(juce::var(request.release()));
+            }
+        });
+    }
+    void showFxActions(juce::PopupMenu menu,std::vector<FxMenuAction> actions,MenuContext context,juce::Point<int> at){
+        juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(pointerMenu(at),[safe,context,actions=std::move(actions)](int n){
             if(!safe||!safe->matchesFxContext(context)||n<=0||std::size_t(n)>actions.size())return;
             const auto& action=actions[std::size_t(n-1)];
             const auto* c=safe->projection.find(action.channel);
@@ -2298,8 +2355,10 @@ private:
                 safe->startRackFile(action.channel,action.op.substring(5),action.slot,action.instance);return;
             }
             if(action.op=="HOTKEY_RACK"){safe->showFxShortcut(*c,-1);return;}
+            if(action.op=="MIDI_RACK"){safe->openMidiLearn(c->id,"SET_FX_RACK_BYPASS");return;}
             if(action.slot>=c->effects.size()||c->effects[action.slot].instance!=action.instance)return;
             if(action.op=="HOTKEY_SLOT"){safe->showFxShortcut(*c,static_cast<int>(action.slot));return;}
+            if(action.op=="MIDI_SLOT"){safe->openMidiLearn(c->id,"SET_FX_SLOT_BYPASS",action.instance);return;}
             if(action.op=="OPEN_EDITOR")safe->openFxEditor(action.channel,action.slot,action.instance);
             else safe->send(action.channel,action.op,action.value,action.slot);
         });
@@ -2318,13 +2377,17 @@ private:
         box.setLookAndFeel(&popupLook);box.setArrowSize(0.f);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
     }
-    void showFxRack(std::uint64_t id){
+    void showFxRack(std::uint64_t id,juce::Point<int> at){
         const auto* c=projection.find(id);
         if(!c||(!projection.admitted&&projection.logicalToken.isEmpty())||!c->known||c->role=="MONITOR")return;
         auto menu=makeMixerSvgMenu();std::vector<FxMenuAction> actions;
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
             menu.addSubMenu(juce::String(slot+1)+juce::String::fromUTF8(" \xC2\xB7 ")+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
+        }
+        if(projection.admitted&&c->rackBypassed.has_value()){
+            actions.push_back({"MIDI_RACK",{},id,0,{}});
+            menu.addItem(int(actions.size()),juce::String::fromUTF8("MIDI Learn…"));
         }
         if(projection.admitted&&editFxShortcut&&c->rackBypassed.has_value()){
             actions.push_back({"HOTKEY_RACK",{},id,0,{}});
@@ -2340,16 +2403,16 @@ private:
             menu.addItem(int(actions.size()),title,rackReady()&&FxRackFileIntent::allows(projection,*c,op));
         };
         file(juce::String::fromUTF8("Save rack…"),"SAVE");file(juce::String::fromUTF8("Open rack (replace)…"),"OPEN");file(juce::String::fromUTF8("Insert saved FX…"),"INSERT");
-        if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext());
+        if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext(),at);
     }
-    void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup){
+    void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup,juce::Point<int> at){
         const auto* c=projection.find(id);
         if(!c||slot>=c->effects.size()||c->effects[slot].instance!=instance)return;
         if(!popup){openFxEditor(id,slot,instance);return;}
         if(!projection.admitted&&projection.logicalToken.isEmpty())return;
         std::vector<FxMenuAction> actions;
         auto menu=buildFxSlotMenu(*c,slot,actions);
-        showFxActions(std::move(menu),std::move(actions),menuContext());
+        showFxActions(std::move(menu),std::move(actions),menuContext(),at);
     }
     void showCustomStereoMenu(std::uint64_t channel,juce::Component::SafePointer<juce::Component> anchor,
                               const MenuContext& context,std::optional<int> left={}){
@@ -2411,6 +2474,7 @@ private:
         if(choices.empty()){
             if(!stripAnchor||!onOpenAudioIo||!projection.find(id))return;
             auto menu=makeStripRouteSvgMenu();
+            if(ext)menu.addSectionHeader("EXT: active ASIO output only");
             menu.addItem(1,"Open Audio I/O...");
             const auto anchor=stripAnchor->routeMenuBounds(ext?2:0);
             const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
@@ -2422,7 +2486,11 @@ private:
             return;
         }
         auto menu=stripAnchor?makeStripRouteSvgMenu():makeRoutingSvgMenu();
-        if(!stripAnchor)menu.addSectionHeader(juce::String::fromUTF8(ext?"EXT · Physical output":"IN · Physical input"));
+        if(ext){
+            const auto playback=physicalSnapshot.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
+            menu.addSectionHeader(playback.isNotEmpty()?playback+juce::String::fromUTF8(" · ASIO"):
+                juce::String("Active ASIO output"));
+        }else if(!stripAnchor)menu.addSectionHeader(juce::String::fromUTF8("IN · Physical input"));
         // Presets are aliases for the exact same admitted physical choices.
         // Pin matrix clicks deliberately remain pin-specific.
         const auto named=pin<0&&readNamedPresets?
@@ -2447,6 +2515,7 @@ private:
         if(internal.getNumItems()>0)menu.addSubMenu("Internal sources",internal);
         if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
+        if(ext&&choices.size()==1)menu.addItem(45001,"No free stereo output pair",false,false);
         constexpr int customStereoId=45000;
         if(!ext&&pin<0&&verifiedPhysicalPins(physicalSnapshot,false).size()>1)
             menu.addItem(customStereoId,"Custom stereo L/R...");
@@ -2659,10 +2728,11 @@ private:
                 }
                 showPhysicalMenu(id,true,strip);
             };
-            s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup){showFxSlot(id,slot,instance,popup);};
+            s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup,auto at){showFxSlot(id,slot,instance,popup,at);};
+            s->onControlMenu=[this](auto id,auto action,auto at){showControlMenu(id,action,at);};
             s->onFxDrag=[this](auto phase,auto id,auto slot,const auto& instance,auto point){fxDrag(phase,id,slot,instance,point);};
             s->onFxAdd=[this](auto id){showFxAdd(id);};
-            s->onFxRack=[this](auto id){showFxRack(id);};
+            s->onFxRack=[this](auto id,auto at){showFxRack(id,at);};
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }

@@ -54,8 +54,12 @@ public:
     }
     ~NativeMidiPanel()override{stopTimer();table.setModel(nullptr);setLookAndFeel(nullptr);}
     std::function<void(const juce::var&)> dispatch;
+private:
+    juce::var quickLearnTarget;
+public:
     void requestList(){if(!pending.isEmpty())return;if(dispatch)dispatch(midiAuxRequest(model,"list",newId()));}
-    void cancelBeforeHide(){if(dispatch)dispatch(midiAuxRequest(model,"list",newId()));}
+    void focusLearnTarget(const juce::var& request){quickLearnTarget=request;}
+    void cancelBeforeHide(){quickLearnTarget=juce::var{};if(dispatch)dispatch(midiAuxRequest(model,"list",newId()));}
     void reset(){stopTimer();model=devices=targets=surfaces=outputs=mappings=juce::var{};pending.clear();message.clear();for(auto* c:{&device,&target,&surface,&output,&profile})c->clear(juce::dontSendNotification);table.updateContent();sync();repaint();}
     void receive(const juce::var& v){
         if(v.getProperty("schema",{})!=juce::var("arsonmix.midi-projection.v1"))return;
@@ -80,7 +84,23 @@ public:
             if(oldMapping.isString())for(int i=0;i<getNumRows();++i)if(mapping(i).getProperty("id",{})==oldMapping){found=i;break;}
             if(found>=0)table.selectRow(found,false,true);else table.deselectAllRows();
         }
-        message=v.getProperty("message","").toString();sync();table.repaint();repaint();
+        message=v.getProperty("message","").toString();
+        if(quickLearnTarget.isObject()&&targets.isArray()&&!targets.getArray()->isEmpty()){
+            target.setSelectedId(0,juce::dontSendNotification);
+            const auto id=quickLearnTarget.getProperty("channelId",{});
+            const auto op=quickLearnTarget.getProperty("operation",{});
+            const auto insert=quickLearnTarget.getProperty("insertId",{}).toString();
+            for(int i=0;i<targets.getArray()->size();++i){
+                const auto& row=targets.getArray()->getReference(i);
+                if(row.getProperty("channelId",{})==id&&row.getProperty("operation",{})==op&&
+                   row.getProperty("insertId",{}).toString()==insert&&row.getProperty("admitted",{})==juce::var(true)){
+                    target.setSelectedId(i+1,juce::dontSendNotification);break;
+                }
+            }
+            message=target.getSelectedId()>0?"Target selected. Enable input if needed, then press Learn.":"This control is not available for MIDI Learn in this session.";
+            quickLearnTarget=juce::var{};
+        }
+        sync();table.repaint();repaint();
     }
     bool ack(const juce::var& v){
         if(pending.isEmpty()||v.getProperty("requestId",{})!=juce::var(pending))return false;

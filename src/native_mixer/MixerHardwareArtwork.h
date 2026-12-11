@@ -519,6 +519,8 @@ public:
         setClickingTogglesState(false);
         setWantsKeyboardFocus(true);
     }
+    void mouseDown(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDown(e);}
+    void mouseDrag(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDrag(e);}
     bool setAcceptedFace(KeyFace next) {
         if(!cell(type,next)) return false;
         if(next==accepted) return true;
