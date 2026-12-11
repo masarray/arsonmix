@@ -861,7 +861,10 @@ private:
             g.setColour(juce::Colour(over?0xfffff0db:0xffe0edf3));
             for(int dy:{-4,0,4})g.drawHorizontalLine(centre+dy,15.f,25.f);
             if(wordmark.isValid()){
-                const auto ink=face.withTrimmedLeft(35).withWidth(78).withSizeKeepingCentre(78,26);
+                // Match the painted wordmark to the Inter tab captions, not the PNG's alpha-box midpoint.
+                constexpr int wordmarkOpticalInsetY=3;
+                const auto ink=face.withTrimmedLeft(35).withWidth(78).withSizeKeepingCentre(78,26)
+                    .translated(0,wordmarkOpticalInsetY);
                 g.setColour(juce::Colours::white);
                 g.drawImageWithin(wordmark,ink.getX(),ink.getY(),ink.getWidth(),ink.getHeight(),
                                   juce::RectanglePlacement::centred|juce::RectanglePlacement::onlyReduceInSize);
