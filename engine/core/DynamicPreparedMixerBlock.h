@@ -1734,23 +1734,40 @@ public:
                 else if(!oldL&&newL&&fade.remaining)fade.returnRemaining=0;
                 auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
-                for(int f=0;f<frames;++f) {
-                    float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
-                    if(fade.remaining>0) {
-                        const float alpha=1.f-static_cast<float>(fade.remaining-1)/
-                            static_cast<float>(armix::dsp::RealtimeSlew64::samples);
-                        vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
-                        vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
-                        if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
+                // In a settled same-callback capture, leave the transition
+                // and alignment branches out of the inner sample loop. Keep
+                // the same finite-PCM boundary, including under fast-math.
+                if(oldL && fade.remaining==0 && fade.returnRemaining==0 && !physicalDelay) {
+                    if(oldL==oldR) {
+                        for(int f=0;f<frames;++f) {
+                            const auto sample=armix::rt::finitePcmOrZero(oldL[f]);
+                            l[f]+=sample;r[f]+=sample;
+                        }
+                    } else {
+                        for(int f=0;f<frames;++f) {
+                            l[f]+=armix::rt::finitePcmOrZero(oldL[f]);
+                            r[f]+=armix::rt::finitePcmOrZero(oldR[f]);
+                        }
                     }
-                    if(fade.returnRemaining>0&&(oldL||newL)) {
-                        const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
-                            armix::dsp::RealtimeSlew64::samples;
-                        vl*=gain;vr*=gain;
+                } else {
+                    for(int f=0;f<frames;++f) {
+                        float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
+                        if(fade.remaining>0) {
+                            const float alpha=1.f-static_cast<float>(fade.remaining-1)/
+                                static_cast<float>(armix::dsp::RealtimeSlew64::samples);
+                            vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
+                            vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
+                            if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
+                        }
+                        if(fade.returnRemaining>0&&(oldL||newL)) {
+                            const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
+                                armix::dsp::RealtimeSlew64::samples;
+                            vl*=gain;vr*=gain;
+                        }
+                        if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
+                        if(physicalDelay)physicalDelay->process(vl,vr);
+                        l[f]+=vl;r[f]+=vr;
                     }
-                    if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
-                    if(physicalDelay)physicalDelay->process(vl,vr);
-                    l[f]+=vl;r[f]+=vr;
                 }
             }
             // A silent/starved deck never blocks the mixer or microphone.

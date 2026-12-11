@@ -1254,7 +1254,26 @@ static void verifyBrowserLiveSourceJoin() {
     assert(near(outL[63],micSide+.4f)&&near(outR[63],micSide-.2f));
     // Browser process loss: no old samples, no mute of unrelated MIC.
     assert(next.process(pins,3,outL.data(),outR.data(),64,fx));
-    assert(near(outL[63],micSide)&&near(outR[63],micSide));
+    assert(allocations==before);
+    for(int f=0;f<64;++f)
+        assert(near(outL[f],micSide)&&near(outR[f],micSide));
+    // Resume Browser and prove the physical input keeps its sample index
+    // across running, starved and resumed media, within the same graph.
+    microphone.fill(0.f);
+    microphone[63]=.5f;
+    for(bool playing:{true,false,true}) {
+        const auto source=playing?std::span<const DynamicPlayerPcmBlock>(decks):
+            std::span<const DynamicPlayerPcmBlock>{};
+        assert(next.process(pins,3,outL.data(),outR.data(),64,fx,nullptr,nullptr,{},{},source));
+        assert(allocations==before);
+        for(int f=0;f<64;++f) {
+            const float dry=f==63?.5f*std::sqrt(.5f):0.f;
+            assert(near(outL[f],dry+(playing?.4f:0.f)));
+            assert(near(outR[f],dry+(playing?-.2f:0.f)));
+        }
+    }
+    microphone.fill(.2f);
+    std::puts("LIVE_DRY_SAMPLE_INDEX_INDEPENDENT_OF_BROWSER_RESUME_PASS");
     // A change to the same source lane with different PDC still needs
     // the existing gated transaction; never declare arbitrary joins safe.
     DynamicPreparedMixerBlock retimed;
