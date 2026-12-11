@@ -14370,9 +14370,54 @@ private:
     bool canPresentNativeSoundPad(){
         return !updaterProbeMode_&&!sessionLifecycleShuttingDown_&&nativeMixerHost_&&nativeMixerHost_->nativeActive();
     }
+#if defined(_WIN32)
+    std::unique_ptr<juce::Component> nativeSoundPadShortcut(int pad,const juce::String& title){
+        using namespace armix::hotkey;
+        using Panel=armix::native_mixer::NativeFxShortcutPanel;
+        if(!canPresentNativeSoundPad()||pad<0||
+           std::size_t(pad)>=armix::soundpad::NativeSoundPadController::padCount)return {};
+        const auto findPad=[pad](const Registry& registry)->std::optional<Mapping>{
+            const auto snapshot=registry.snapshot();
+            const auto entries=snapshot.getProperty("entries",{});
+            if(auto* rows=entries.getArray())for(const auto& row:*rows){
+                Mapping item;
+                if(Registry::decode(row,item)&&item.scope=="APP"&&item.operation=="TRIGGER_SOUND_PAD"&&item.pad==pad)
+                    return item;
+            }
+            return std::nullopt;
+        };
+        const auto existing=findPad(hotkeys_);
+        Mapping mapping=existing.value_or(Mapping{});
+        if(!existing){mapping.id="hk-"+juce::Uuid().toDashedString();mapping.scope="APP";mapping.operation="TRIGGER_SOUND_PAD";mapping.pad=pad;}
+        const auto session=mixerSessionId_;
+        const auto bankRevision=soundPad_.bankRevision();
+        const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        return std::make_unique<Panel>(title,mapping.vk,mapping.modifiers,
+            [safe,findPad,mapping,session,bankRevision](int vk,int mods,bool clear)->juce::String{
+                const juce::String stale="SoundPad or shortcut changed. Open this editor again.";
+                if(!safe||!safe->canPresentNativeSoundPad()||safe->mixerSessionId_!=session||
+                   safe->soundPad_.bankRevision()!=bankRevision)return stale;
+                const auto now=findPad(safe->hotkeys_);
+                if(bool(now)!=(mapping.vk!=0)||(now&&(now->id!=mapping.id||now->vk!=mapping.vk||now->modifiers!=mapping.modifiers)))
+                    return stale;
+                auto next=mapping;next.vk=vk;next.modifiers=mods;
+                const auto error=clear?safe->hotkeys_.remove(mapping.id):
+                    safe->registerNativeHotkey(Registry::encode(next));
+                safe->hotkeyPollTimer_.sync();
+                if(error=="HOTKEY_ALREADY_MAPPED")return "That shortcut is already in use.";
+                if(error=="HOTKEY_PERSISTENCE_FAILED")return "Could not save; your old shortcut is unchanged.";
+                if(error.isNotEmpty())return "Choose a different key or modifier.";
+                safe->nativeMixerHost_->notice(clear?"SoundPad shortcut removed":"SoundPad shortcut saved",false);
+                return {};
+            },Panel::Target::soundPad);
+    }
+#endif
     void bindNativeSoundPadStrip(armix::native_mixer::NativeSoundPadStrip& strip){
         strip.dispatch=[this](const juce::var& q){onAction(q);};
         strip.onSetup=[this](int pad){openNativeSoundPadSetup(pad);};
+#if defined(_WIN32)
+        strip.editShortcut=[this](int pad,const juce::String& title){return nativeSoundPadShortcut(pad,title);};
+#endif
         strip.readIdentity=[this](std::uint64_t id){
             return nativeMixerHost_->nativeSurface().acceptedIdentity(id);
         };

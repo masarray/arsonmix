@@ -9,11 +9,15 @@ namespace armix::native_mixer {
 class NativeFxShortcutPanel final : public juce::Component {
 public:
     using Commit = std::function<juce::String(int,int,bool)>;
-    NativeFxShortcutPanel(juce::String title,int currentKey,int currentModifiers,Commit commit)
+    enum class Target { fx, soundPad };
+    NativeFxShortcutPanel(juce::String title,int currentKey,int currentModifiers,Commit commit,Target target=Target::fx)
         : apply(std::move(commit)) {
         setLookAndFeel(&look);
-        heading.setText("FX shortcut · "+title,juce::dontSendNotification);
-        feedback.setText("Reuse a shortcut on compatible FX to control them together.",juce::dontSendNotification);
+        const bool pad=target==Target::soundPad;
+        heading.setText((pad?juce::String("SoundPad shortcut | "):juce::String::fromUTF8("FX shortcut \xc2\xb7 "))+title,juce::dontSendNotification);
+        feedback.setText(pad?"Choose one shortcut for this pad. Saving does not play a sample.":
+            "Reuse a shortcut on compatible FX to control them together.",juce::dontSendNotification);
+        if(pad){close.setTitle("Close SoundPad shortcut");close.setTooltip("Close SoundPad shortcut");}
         key.setName("Shortcut key");
         key.setTextWhenNothingSelected("Select key");
         for(int k='A';k<='Z';++k)key.addItem(juce::String::charToString(k),k);
@@ -44,7 +48,7 @@ public:
         save.onClick=[this]{submit(false);};
         remove.onClick=[this]{submit(true);};
         cancel.onClick=close.onClick=[this]{dismiss();};
-        close.setComponentID("fx.shortcut.close");
+        close.setComponentID(pad?"soundpad.shortcut.close":"fx.shortcut.close");
         setSize(434,164);
     }
     ~NativeFxShortcutPanel()override{setLookAndFeel(nullptr);}

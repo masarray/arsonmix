@@ -114,6 +114,7 @@ public:
     std::function<void(const juce::var&)> dispatch;
     std::function<void()> onClose,onMove;
     std::function<void(int)> onSetup;
+    std::function<std::unique_ptr<juce::Component>(int,const juce::String&)> editShortcut;
     std::function<std::optional<ChannelIdentityFace>(std::uint64_t)> readIdentity;
     int pageIndex()const noexcept{return page;}
     void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;page=p;refreshPads();repaint(pageLabelBounds());}
@@ -147,7 +148,7 @@ public:
         setBounds(bounds);
         if(changed&&!resizedByBounds){resized();repaint();}
     }
-    void reset(){state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
+    void reset(){if(shortcutPopup)shortcutPopup->dismiss();shortcutPopup=nullptr;state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
         if(id.isEmpty())return;
@@ -238,6 +239,7 @@ private:
         return true;
     }
     int page=0;std::uint64_t presentation=0;juce::uint32 lastFader=0;
+    juce::Component::SafePointer<juce::CallOutBox> shortcutPopup;
     static bool sameContext(const juce::var& a,const juce::var& b){
         for(const auto* k:{"channel","deviceEpoch","graphRevision"})if(a.getProperty(k,{})!=b.getProperty(k,{}))return false;
         return true;
@@ -268,14 +270,25 @@ private:
         auto menu=makeMixerSvgMenu();menu.addItem(1,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
         menu.addItem(2,"Stop pad",loaded);menu.addItem(3,"Loop",loaded,bool(p.getProperty("loop",false)));
         menu.addItem(4,juce::String::fromUTF8("Pad settings…"),bool(onSetup));
+        if(editShortcut)menu.addItem(5,juce::String::fromUTF8("Keyboard shortcut…"));
+        const auto screen=anchor?anchor->getScreenBounds():getScreenBounds();
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
-            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,epoch,gen,view](int answer){
+            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,epoch,gen,view,screen](int answer){
                 if(!safe||view!=safe->presentation||!safe->isShowing()||epoch!=safe->state.getProperty("epoch",{}))return;
                 const auto now=safe->row(id);if(!now.isObject()||now.getProperty("generation",{})!=gen)return;
                 if(answer==1)safe->padAction("soundPadLoad",id);
                 if(answer==2)safe->padAction("soundPadStop",id);
                 if(answer==3)safe->padAction("soundPadLoop",id,!bool(now.getProperty("loop",false)));
                 if(answer==4&&safe->onSetup)safe->onSetup(id);
+                if(answer==5&&safe->pageIndex()==id/10&&safe->editShortcut&&!safe->shortcutPopup){
+                    const auto name=now.getProperty("label","").toString();
+                    const auto padName="Pad "+juce::String(id+1)+(name.isNotEmpty()?" | "+name:juce::String{});
+                    if(auto panel=safe->editShortcut(id,padName)){
+                        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),screen,nullptr);
+                        static NativePanelLook look;box.setLookAndFeel(&look);box.setArrowSize(0.f);
+                        safe->shortcutPopup=&box;
+                    }
+                }
             });
     }
     juce::var levelCommand(const char* action,const juce::var& f)const{

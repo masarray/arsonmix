@@ -131,3 +131,17 @@ test('Browser ribbon is contextual and music sources reuse the existing runtime'
   assert.match(workspace,/if\(currentUrl==url\)showSavedPage\(true\)/);
   assert.match(native,/quickPlayer\.onClick=\[this\]\{dispatchAudioIo\("nativeAuxPlayer"\)/);
 });
+
+test('SoundPad keyboard shortcuts are native, pad-scoped, and use the existing registry',()=>{
+  const strip=read('src/native_mixer/NativeSoundPadStrip.h');
+  assert.match(strip,/Keyboard shortcut/);
+  assert.match(strip,/view!=safe->presentation/);
+  assert.match(strip,/now.getProperty\("generation",\{\}\)!=gen/);
+  assert.match(strip,/answer==5&&safe->pageIndex\(\)==id\/10/);
+  assert.match(main,/strip\.editShortcut=\[this\]\(int pad,const juce::String& title\)\{return nativeSoundPadShortcut\(pad,title\);/);
+  const edit=main.split('std::unique_ptr<juce::Component> nativeSoundPadShortcut')[1].split('void bindNativeSoundPadStrip')[0];
+  assert.match(edit,/scope="APP";mapping\.operation="TRIGGER_SOUND_PAD";mapping\.pad=pad/);
+  assert.match(edit,/soundPad_\.bankRevision\(\)!=bankRevision/);
+  assert.match(edit,/registerNativeHotkey\(Registry::encode\(next\)\)/);
+  assert.doesNotMatch(edit,/browser_|hotkeyTriggerRequest|soundPadTrigger/);
+});
