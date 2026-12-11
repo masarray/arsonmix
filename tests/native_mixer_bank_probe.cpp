@@ -2661,6 +2661,31 @@ int runBankProbe(int argc,char** argv){
         auto projection=juce::JSON::parse(R"JSON({"schema":"arsonmix.midi-projection.v1","session":"9007199254740993","context":"9","revision":"7","phase":"idle"})JSON");
         auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
         check(!midiAuxRequest(juce::var{},"learn","12").isObject()&&midiAuxRequest(juce::var{},"list","13").isObject(),"MIDI commands require accepted projection");
+        const auto compact=juce::JSON::parse(R"({"channelId":"12","operation":"SET_FADER","insertId":""})");
+        midi.setQuickLearnTarget(compact);midi.setSize(360,148);
+        auto model=juce::JSON::parse(R"({"schema":"arsonmix.midi-projection.v1","session":"8","context":"9","revision":"7","phase":"idle","devices":[{"id":"offline","label":"Offline","connected":false,"enabled":false},{"id":"usb","label":"USB","connected":true,"enabled":true}],"targets":[{"id":"other","label":"Other","channelId":"11","operation":"SET_FADER","admitted":true},{"id":"fader","label":"Music Fader","channelId":"12","operation":"SET_FADER","admitted":true}]})");
+        midi.receive(model);
+        juce::var sent;
+        midi.dispatch=[&](const juce::var& req){sent=req;};
+        juce::Button* learnButton=nullptr;
+        for(auto* c:midi.getChildren()){
+            if(auto* table=dynamic_cast<juce::TableListBox*>(c))check(!table->isVisible(),"quick MIDI hides the advanced manager");
+            if(auto* button=dynamic_cast<juce::Button*>(c);button&&button->getButtonText()=="LEARN")learnButton=button;
+        }
+        check(learnButton&&learnButton->isVisible()&&learnButton->isEnabled(),"quick MIDI chooses the connected controller");
+        learnButton->onClick();
+        check(sent.getProperty("action",{})==juce::var("learn")&&
+              sent.getProperty("payload",{}).getProperty("device",{})==juce::var("usb")&&
+              sent.getProperty("payload",{}).getProperty("target",{})==juce::var("fader"),
+              "quick MIDI requests only the clicked accepted target");
+        midi.ack(juce::JSON::parse(R"({"requestId":")"+sent.getProperty("requestId",{}).toString()+R"(","ok":true})"));
+        model.getProperty("targets",{}).getArray()->remove(1);
+        midi.receive(model);
+        check(!learnButton->isEnabled(),"lost quick target never falls back to another fader");
+        midi.setQuickLearnTarget({});
+        for(auto* c:midi.getChildren())
+            if(auto* table=dynamic_cast<juce::TableListBox*>(c))check(table->isVisible(),"MIDI ribbon retains the full manager");
+
         midi.receive(projection);check(midi.createComponentSnapshot(midi.getLocalBounds()).isValid(),"native MIDI raster");
         probePrismPlayer();
         NativeSoundPadPanel pad(artwork);pad.setSize(460,450);

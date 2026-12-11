@@ -6713,8 +6713,13 @@ private:
             };
             nativeMidiWindow_->beforeHide=[this]{nativeMidiWindow_->panel.cancelBeforeHide();};
         }
-        if(!nativeMidiWindow_->present()){emitNotice("Unable to open native MIDI Manager",true);return;}
-        if(quickTarget.getProperty("operation",{}).isString())nativeMidiWindow_->panel.focusLearnTarget(quickTarget);
+        const bool compact=quickTarget.getProperty("operation",{}).isString();
+        nativeMidiWindow_->panel.setQuickLearnTarget(quickTarget);
+        const int width=compact?360:760,height=compact?183:510;
+        nativeMidiWindow_->setName(compact?"MIDI Learn":"MIDI & Control Surfaces");
+        nativeMidiWindow_->setResizeLimits(width,height,compact?width:width*2,compact?height:height*2);
+        nativeMidiWindow_->setSize(width,height);
+        if(!nativeMidiWindow_->present()){emitNotice("Unable to open native MIDI window",true);return;}
         nativeMidiWindow_->panel.requestList();emitApprovedNativeSnapshot();
     }
 #endif

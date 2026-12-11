@@ -30,8 +30,12 @@ public:
         for(const auto* name:{"LEDs","CC","MCU"})protocol.addItem(name,protocol.getNumItems()+1);
         protocol.setSelectedId(1,juce::dontSendNotification);
         for(int i=0;i<16;++i)feedbackChannel.addItem("Ch "+juce::String(i+1),i+1);feedbackChannel.setSelectedId(16,juce::dontSendNotification);
-        refresh.onClick=[this]{requestList();};enable.onClick=[this]{command("enable",object("device",selected(device,devices)));};
-        learn.onClick=[this]{auto p=response();p.getDynamicObject()->setProperty("target",selected(target,targets));p.getDynamicObject()->setProperty("device",selected(device,devices));command("learn",p);};
+        refresh.onClick=[this]{requestList();};
+        enable.onClick=[this]{
+            if(compact)enableThenLearn=selected(target,targets).toString();
+            command("enable",object("device",selected(device,devices)));
+        };
+        learn.onClick=[this]{beginLearn();};
         cancel.onClick=[this]{command("cancel");};replace.onClick=[this]{command("replace");};
         relearn.onClick=[this]{auto p=object("mapping",mappingId());p.getDynamicObject()->setProperty("device",selected(device,devices));command("relearn",p);};
         remove.onClick=[this]{const auto id=mappingId(),lease=model;auto menu=makeMixerSvgMenu();menu.addItem(1,"Confirm remove mapping");menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&remove),[safe=juce::Component::SafePointer<NativeMidiPanel>(this),id,lease](int n){if(safe&&safe->isShowing()&&n==1&&safe->mappingId()==id&&safe->sameLease(lease))safe->command("remove",object("mapping",id));});};
@@ -56,10 +60,31 @@ public:
     std::function<void(const juce::var&)> dispatch;
 private:
     juce::var quickLearnTarget;
+    bool compact=false;
+    juce::String enableThenLearn;
 public:
     void requestList(){if(!pending.isEmpty())return;if(dispatch)dispatch(midiAuxRequest(model,"list",newId()));}
-    void focusLearnTarget(const juce::var& request){quickLearnTarget=request;}
-    void cancelBeforeHide(){quickLearnTarget=juce::var{};if(dispatch)dispatch(midiAuxRequest(model,"list",newId()));}
+    void setQuickLearnTarget(const juce::var& request){
+        ++viewGeneration;enableThenLearn.clear();quickLearnTarget=request;
+        compact=request.getProperty("operation",{}).isString();
+        if(compact)target.setSelectedId(0,juce::dontSendNotification);
+        for(juce::Component* c:std::array<juce::Component*,28>{{
+            &target,&mode,&surface,&output,&protocol,&feedbackChannel,&profile,&table,
+            &low,&high,&inverted,&profileName,&relearn,&remove,&configure,&pinChannel,
+            &bankPrev,&bankNext,&bankOff,&feedbackOn,&feedbackOff,&profileSave,&profileLoad,
+            &browseFx,&browseShow,&refresh,&learn,&replace}})
+            c->setVisible(!compact);
+        learn.setVisible(true);replace.setVisible(true);refresh.setVisible(true);
+        resized();sync();repaint();
+    }
+    void cancelBeforeHide(){++viewGeneration;enableThenLearn.clear();quickLearnTarget=juce::var{};if(dispatch)dispatch(midiAuxRequest(model,"list",newId()));}
+    bool keyPressed(const juce::KeyPress& key)override{
+        if(compact&&key.getKeyCode()==juce::KeyPress::escapeKey){
+            if(auto* window=findParentComponentOfClass<juce::DocumentWindow>())window->closeButtonPressed();
+            return true;
+        }
+        return false;
+    }
     void reset(){stopTimer();model=devices=targets=surfaces=outputs=mappings=juce::var{};pending.clear();message.clear();for(auto* c:{&device,&target,&surface,&output,&profile})c->clear(juce::dontSendNotification);table.updateContent();sync();repaint();}
     void receive(const juce::var& v){
         if(v.getProperty("schema",{})!=juce::var("arsonmix.midi-projection.v1"))return;
@@ -85,7 +110,7 @@ public:
             if(found>=0)table.selectRow(found,false,true);else table.deselectAllRows();
         }
         message=v.getProperty("message","").toString();
-        if(quickLearnTarget.isObject()&&targets.isArray()&&!targets.getArray()->isEmpty()){
+        if(quickLearnTarget.isObject()&&targets.isArray()){
             target.setSelectedId(0,juce::dontSendNotification);
             const auto id=quickLearnTarget.getProperty("channelId",{});
             const auto op=quickLearnTarget.getProperty("operation",{});
@@ -97,17 +122,46 @@ public:
                     target.setSelectedId(i+1,juce::dontSendNotification);break;
                 }
             }
-            message=target.getSelectedId()>0?"Target selected. Enable input if needed, then press Learn.":"This control is not available for MIDI Learn in this session.";
-            quickLearnTarget=juce::var{};
+            if(compact){
+                // Retain the exact chosen scope on every projection; never fall
+                // back to the first target after a device or graph change.
+                if(auto* rows=devices.getArray();rows&&oldDevice.isVoid()){
+                    int first=0;
+                    for(int i=0;i<rows->size();++i){
+                        const auto& d=(*rows)[i];if(!bool(d.getProperty("connected",false)))continue;
+                        if(!first)first=i+1;
+                        if(bool(d.getProperty("enabled",false))){first=i+1;break;}
+                    }
+                    device.setSelectedId(first,juce::dontSendNotification);
+                }
+            }else quickLearnTarget=juce::var{};
         }
         sync();table.repaint();repaint();
     }
     bool ack(const juce::var& v){
         if(pending.isEmpty()||v.getProperty("requestId",{})!=juce::var(pending))return false;
-        pending.clear();stopTimer();message=v.getProperty("message","").toString();sync();repaint();return true;
+        pending.clear();stopTimer();message=v.getProperty("message","").toString();
+        const auto desired=std::exchange(enableThenLearn,juce::String{});
+        if(compact&&desired.isNotEmpty()&&bool(v.getProperty("ok",false))){
+            const auto generation=viewGeneration;
+            const auto lease=model;
+            juce::MessageManager::callAsync([safe=juce::Component::SafePointer<NativeMidiPanel>(this),generation,lease,desired]{
+                if(safe&&safe->isShowing()&&safe->compact&&safe->viewGeneration==generation&&
+                   safe->sameLease(lease)&&selected(safe->target,safe->targets)==juce::var(desired))
+                    safe->beginLearn();
+            });
+        }
+        sync();repaint();return true;
     }
     bool busy()const{return pending.isNotEmpty();}
     void resized()override{
+        if(compact){
+            auto a=getLocalBounds().reduced(12);a.removeFromTop(63);auto row=a.removeFromTop(31);
+            refresh.setBounds(row.removeFromRight(69).reduced(2));device.setBounds(row.reduced(2));
+            a.removeFromTop(4);row=a.removeFromTop(34);
+            cancel.setBounds(row.removeFromRight(79).reduced(2));
+            replace.setBounds(row.reduced(2));enable.setBounds(row.reduced(2));learn.setBounds(row.reduced(2));return;
+        }
         auto a=getLocalBounds().reduced(10);a.removeFromTop(34);auto row=a.removeFromTop(28);refresh.setBounds(row.removeFromRight(85).reduced(2));enable.setBounds(row.removeFromRight(85).reduced(2));device.setBounds(row.reduced(2));
         row=a.removeFromTop(28);learn.setBounds(row.removeFromRight(82).reduced(2));mode.setBounds(row.removeFromRight(130).reduced(2));target.setBounds(row.reduced(2));
         row=a.removeFromTop(28);split(row,{&cancel,&replace,&relearn,&remove,&configure,&browseFx,&browseShow});
@@ -118,7 +172,28 @@ public:
         a.removeFromTop(4);a.removeFromBottom(48);table.setBounds(a);
     }
     void paint(juce::Graphics& g)override{
-        art.drawUtilityMetal(g,getLocalBounds());auto a=getLocalBounds().reduced(10);
+        art.drawUtilityMetal(g,getLocalBounds());
+        if(compact){
+            auto a=getLocalBounds().reduced(12);
+            const auto phase=model.getProperty("phase","idle").toString();
+            const auto t=selectedRow(target,targets);
+            const auto d=selectedRow(device,devices);
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
+            g.setColour(juce::Colour(0xffe6f3f6));
+            g.drawFittedText(t.getProperty("label","MIDI control").toString(),a.removeFromTop(25),juce::Justification::centredLeft,1,.92f);
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f));
+            g.setColour(juce::Colour(0xffbce3ec));
+            auto hint=busy()?juce::String("Waiting for MIDI..."):
+                phase=="armed"?juce::String("Move a fader or knob, or press a button."):
+                phase=="candidate"?juce::String("Already assigned. Replace this mapping?"):
+                phase=="pending"?juce::String("Saving MIDI mapping..."):
+                !t.isObject()?juce::String("This mixer control is not available for Learn."):
+                !bool(d.getProperty("connected",false))?juce::String("Connect a MIDI controller, then Refresh."):
+                !bool(d.getProperty("enabled",false))?juce::String("Enable your controller to start learning."):
+                message.isNotEmpty()?message:juce::String("Press Learn, then move your controller.");
+            g.drawFittedText(hint,a.removeFromTop(34),juce::Justification::centredLeft,2,.92f);return;
+        }
+        auto a=getLocalBounds().reduced(10);
         g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.setColour(juce::Colour(0xffe2e9eb));auto top=a.removeFromTop(30);g.drawText("MIDI & CONTROL SURFACES",top.removeFromLeft(260),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffb7e4e8));g.drawText(model.getProperty("phase","idle").toString().toUpperCase()+" · "+model.getProperty("target","").toString(),top,juce::Justification::centredRight,true);
         auto note=getLocalBounds().reduced(10).removeFromBottom(46);g.setColour(juce::Colour(0xffb9cbd1));
@@ -139,13 +214,27 @@ private:
     static void rebuild(juce::ComboBox& c,const juce::var& a,const juce::var& old){c.clear(juce::dontSendNotification);if(auto* list=a.getArray())for(int i=0;i<list->size();++i){const auto& r=(*list)[i];auto label=r.getProperty("label","Unavailable").toString();if(r.getProperty("connected",{})==juce::var(false)||r.getProperty("admitted",{})==juce::var(false))label+=" · unavailable";c.addItem(label,i+1);if(r.getProperty("id",{})==old)c.setSelectedId(i+1,juce::dontSendNotification);}if(c.getSelectedId()==0&&c.getNumItems()>0)c.setSelectedId(1,juce::dontSendNotification);}
     juce::var mapping(int i)const{return mappings.isArray()&&i>=0&&i<mappings.size()?mappings[i]:juce::var{};}
     juce::var mappingId()const{return mapping(table.getSelectedRow()).getProperty("id",{});}
+    std::uint64_t viewGeneration=0;
+    void beginLearn(){
+        const auto d=selectedRow(device,devices),t=selectedRow(target,targets);
+        if(!bool(d.getProperty("connected",false))||!bool(d.getProperty("enabled",false))||
+           !bool(t.getProperty("admitted",false))||model.getProperty("phase","idle")!=juce::var("idle"))return;
+        auto payload=compact?object("target",t.getProperty("id",{})):response();
+        auto* o=payload.getDynamicObject();
+        o->setProperty("target",t.getProperty("id",{}));o->setProperty("device",d.getProperty("id",{}));
+        if(compact)if(auto* rows=mappings.getArray())for(const auto& map:*rows)
+            if(map.getProperty("target",{})==t.getProperty("id",{})){
+                o->setProperty("mapping",map.getProperty("id",{}));command("relearn",payload);return;
+            }
+        command("learn",payload);
+    }
     bool sameLease(const juce::var& a)const{for(const auto* k:{"session","context","revision"})if(a.getProperty(k,{})!=model.getProperty(k,{}))return false;return model.isObject();}
     juce::var response()const{auto p=object("mode",mode.getSelectedId()-1);auto* o=p.getDynamicObject();o->setProperty("low",low.getValue());o->setProperty("high",high.getValue());o->setProperty("inverted",inverted.getToggleState());return p;}
     void command(const char* action,const juce::var& payload={}){
         if(busy()||!dispatch)return;auto q=midiAuxRequest(model,action,newId(),payload);if(!q.isObject())return;
         pending=q.getProperty("requestId",{}).toString();startTimer(7000);sync();dispatch(q);
     }
-    void timerCallback()override{stopTimer();pending.clear();message="MIDI receipt timeout · refresh accepted state";sync();repaint();requestList();}
+    void timerCallback()override{stopTimer();pending.clear();enableThenLearn.clear();message="MIDI receipt timeout · refresh accepted state";sync();repaint();requestList();}
     void bank(int page,bool enabled){auto p=object("page",page);p.getDynamicObject()->setProperty("enabled",enabled);command("bank",p);}
     void profileCommand(const char* action,const juce::String& name){if(name.isEmpty())return;auto p=object("name",name);p.getDynamicObject()->setProperty("device",selected(device,devices));command(action,p);}
     void sync(){const bool ready=model.isObject()&&!busy(),idle=model.getProperty("phase","idle")==juce::var("idle"),editing=ready&&idle;
@@ -156,6 +245,11 @@ private:
         pinChannel.setEnabled(editing&&selected(surface,surfaces).isString());bankPrev.setEnabled(editing&&int(model.getProperty("bankPage",0))>0);bankNext.setEnabled(editing&&(!bool(model.getProperty("bankEnabled",false))||int(model.getProperty("bankPage",0))+1<int(model.getProperty("bankCount",0))));bankOff.setEnabled(editing);
         feedbackOn.setEnabled(editing&&enabled&&selected(output,outputs).isString());feedbackOff.setEnabled(editing);profileSave.setEnabled(editing&&enabled);profileLoad.setEnabled(editing&&enabled);
         browseFx.setEnabled(editing&&t.getProperty("operation",{}).toString().containsIgnoreCase("FX"));browseShow.setEnabled(editing);
+        enable.setButtonText(compact?"Enable & Learn":"ENABLE");
+        if(compact){
+            enable.setVisible(idle&&!enabled);enable.setEnabled(enable.isEnabled()&&t.getProperty("admitted",{})==juce::var(true));
+            learn.setVisible(idle&&enabled);replace.setVisible(model.getProperty("phase",{})==juce::var("candidate"));
+        }else{enable.setVisible(true);learn.setVisible(true);replace.setVisible(true);}
     }
     int getNumRows()override{return mappings.isArray()?mappings.size():0;}
     void paintRowBackground(juce::Graphics& g,int row,int,int,bool selected)override{g.fillAll(juce::Colour(selected?0xff254750:row%2?0xff222b30:0xff293237));}

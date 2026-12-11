@@ -23,7 +23,7 @@ public:
     // CSS 12px is an em size; FontOptions(12) instead specifies JUCE's full
     // ascent + descent, shrinking the visible glyphs. Use the embedded Inter em.
     juce::Font getPopupMenuFont() override{
-        return application?armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f):juce::Font(juce::FontOptions(11.f));
+        return armix::ui::EmbeddedInterLookAndFeel::cssSize(application?12.f:14.f);
     }
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standard,int& w,int& h) override{
         if(application){
@@ -32,7 +32,7 @@ public:
             w=separator?0:juce::jmax(floor,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+52);
             return;
         }
-        h=separator?7:juce::jmax(routingMetal?29:27,standard);
+        h=separator?7:juce::jmax(routingMetal?36:34,standard);
         w=separator?0:juce::jmax(routingMetal?220:138,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+(routingMetal?38:66));
     }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override{
@@ -62,7 +62,7 @@ public:
     void drawPopupMenuSectionHeader(juce::Graphics& g,const juce::Rectangle<int>& a,const juce::String& section) override{
         g.setColour(juce::Colour(application?0xff9fb5c1:0xffd1e8f2));
         g.setFont(application?armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f):getPopupMenuFont());
-        g.drawFittedText(section,a.reduced(8,0),juce::Justification::centredLeft,1,application?1.f:.76f);
+        g.drawFittedText(section,a.reduced(8,0),juce::Justification::centredLeft,1,application?1.f:.9f);
     }
     void drawPopupMenuItem(juce::Graphics& g,const juce::Rectangle<int>& a,bool separator,
         bool active,bool hover,bool ticked,bool submenu,const juce::String& text,
@@ -105,7 +105,7 @@ public:
             g.drawFittedText(shortcut,label.removeFromRight(width),juce::Justification::centredRight,1,.76f);
             label.removeFromRight(4);
         }
-        g.drawFittedText(text,label,juce::Justification::centredLeft,1,application?1.f:.76f);
+        g.drawFittedText(text,label,juce::Justification::centredLeft,1,application?1.f:.9f);
     }
     void drawPopupMenuUpDownArrow(juce::Graphics& g,int w,int h,bool up) override{
         g.setColour(juce::Colour(body));g.fillRect(1,0,w-2,h);

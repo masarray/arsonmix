@@ -2354,7 +2354,7 @@ private:
         return menu;
     }
     auto pointerMenu(juce::Point<int> at){
-        return juce::PopupMenu::Options().withTargetComponent(this).withTargetScreenArea({at.x,at.y,1,1});
+        return juce::PopupMenu::Options().withTargetComponent(getTopLevelComponent()).withTargetScreenArea({at.x,at.y,1,1});
     }
     void openMidiLearn(std::uint64_t channel,const juce::String& operation,const juce::String& insert={}){
         if(!onIntent||!projection.admitted||!projection.find(channel))return;

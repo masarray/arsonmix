@@ -284,7 +284,10 @@ private:
         sceneSoundPad.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
         showSave.setTitle("Save Show from the verified mixer while outputs are disarmed");
         showLibrary.setRibbonSaveFace(showSave);
-        panelPrimary(resumeAudio);resumeAudio.setTitle("Resume MAIN audio");
+        panelRibbonGlass(resumeAudio);
+        resumeAudio.getProperties().set("armixGlassPill",true);
+        resumeAudio.getProperties().set("armixDesktopV6",true);
+        resumeAudio.setTitle("Resume MAIN audio");
         resumeAudio.setTooltip("Restore sound to the current verified MAIN output");
         quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
