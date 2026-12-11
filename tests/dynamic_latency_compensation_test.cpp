@@ -1269,7 +1269,48 @@ static void verifyBrowserLiveSourceJoin() {
     assert(restored.process(pins,3,outL.data(),outR.data(),64,fx));
     assert(near(outL[63],micSide+.3f)&&near(outR[63],micSide+.1f));
 }
+// Compare real dry WIRE graphs with different depths; the impulse at the
+// last index also detects an accidental one-quantum delay.
+static void verifyUnityWireDepthZeroAddedSamples(){
+    for(int hops:{0,2,8}){
+        DynamicChannelRoster roster;
+        std::vector<ChannelEdit> create;
+        for(int i=0;i<hops+2;++i){
+            auto& e=create.emplace_back();
+            e.kind=ChannelEdit::Kind::add;e.position=i;
+            e.role=i==hops+1?ChannelRole::main:ChannelRole::input;
+            e.format=ProcessingFormat::stereo;e.text="node";
+        }
+        auto added=roster.edit(0,create);assert(added.ok());
+        std::vector<ChannelEdit> wire;
+        for(int i=0;i<hops+1;++i){
+            auto& e=wire.emplace_back();
+            e.kind=ChannelEdit::Kind::setPrimaryOutput;
+            e.id=added.createdIds[i];e.target=added.createdIds[i+1];
+        }
+        assert(roster.edit(1,wire).ok());
+        DynamicPreparedMixerBlock graph;DynamicGraphError error;
+        DynamicGraphRequest request;request.physicalInputs=2;request.maxFrames=128;
+        request.sources={{added.createdIds.front(),0,1,true}};
+        assert(DynamicPreparedMixerBlock::compile(roster,request,graph,error));
+        assert(graph.prepareLatency([](ChannelId)noexcept{return 0;},request.maxScratchBytes,error,
+                                    SidechainTimingPolicy::requireCoincidence,MainLatencyPolicy::independentChannels));
+        std::array<float,128> l{},r{},outL{},outR{};
+        const float* pins[]={l.data(),r.data()};
+        const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+        for(int n:{1,32,64,127,3,128}){
+            l.fill(0.f);r.fill(0.f);
+            l[n-1]=.25f;r[n-1]=-.125f;
+            const auto before=allocations;
+            assert(graph.process(pins,2,outL.data(),outR.data(),n,fx));
+            assert(allocations==before);
+            for(int i=0;i<n;++i)assert(l[i]==outL[i]&&r[i]==outR[i]);
+        }
+    }
+    std::puts("DRY_WIRE_ZERO_ADDED_SAMPLES_0_2_8_HOPS_PASS");
+}
 int main(){
+    verifyUnityWireDepthZeroAddedSamples();
     verifyBrowserLiveSourceJoin();
     verifyArmedRackMovesPreserveIndependentSinks();
     verifyLatencyCheckObservation();
