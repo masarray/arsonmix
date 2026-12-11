@@ -9,23 +9,30 @@ namespace armix::native_mixer {
 class NativeSvgMenuLook : public juce::LookAndFeel_V4 {
 public:
     static constexpr juce::uint32 body=0xff161b1f,row=0xff1a2024,lit=0xff294757;
-    enum class Face { utility, routing, application, applicationFlyout };
+    enum class Face { utility, routing, application, applicationFlyout, contextSingle, contextRack };
     explicit NativeSvgMenuLook(Face face=Face::utility)
         :routingMetal(face==Face::routing),application(face==Face::application||face==Face::applicationFlyout),
-         flyout(face==Face::applicationFlyout){
+         flyout(face==Face::applicationFlyout),contextWidth(face==Face::contextSingle?148:face==Face::contextRack?184:0){
         setColour(juce::PopupMenu::backgroundColourId,juce::Colour(body));
         setColour(juce::PopupMenu::textColourId,juce::Colour(0xffd1e3ed));
         setColour(juce::PopupMenu::headerTextColourId,juce::Colour(0xffd1e8f2));
         setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(lit));
         setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffe7f6fa));
     }
-    int getPopupMenuBorderSize() override{return routingMetal?7:5;}
+    int getPopupMenuBorderSize() override{return contextWidth?4:routingMetal?7:5;}
     // CSS 12px is an em size; FontOptions(12) instead specifies JUCE's full
     // ascent + descent, shrinking the visible glyphs. Use the embedded Inter em.
     juce::Font getPopupMenuFont() override{
-        return armix::ui::EmbeddedInterLookAndFeel::cssSize(application?12.f:14.f);
+        return armix::ui::EmbeddedInterLookAndFeel::cssSize(contextWidth?13.f:application?12.f:14.f);
     }
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standard,int& w,int& h) override{
+        if(contextWidth){
+            // Figma 871:13284: one logical scale, exact row height, width grows with real captions.
+            h=separator?6:29;
+            w=separator?0:juce::jmax(contextWidth-2*getPopupMenuBorderSize(),
+                juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+52);
+            return;
+        }
         if(application){
             h=separator?7:juce::jmax(29,standard);
             const auto floor=(flyout?244:224)-2*getPopupMenuBorderSize();
@@ -37,6 +44,12 @@ public:
     }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override{
         const juce::Rectangle<float> shell(.5f,.5f,float(w)-1.f,float(h)-1.f);
+        if(contextWidth){
+            g.fillAll(juce::Colours::transparentBlack);
+            g.setColour(juce::Colour(0xff171f24));
+            g.fillRoundedRectangle(shell,6.f);
+            return;
+        }
         g.fillAll(juce::Colour(0xff101519));
         {
             juce::Graphics::ScopedSaveState clip(g);
@@ -72,7 +85,12 @@ public:
             g.drawHorizontalLine(a.getCentreY(),float(a.getX()+4),float(a.getRight()-4));
             return;
         }
-        if(application){
+        if(contextWidth){
+            if(active&&(hover||ticked)){
+                g.setColour(juce::Colour(0xff27434f));
+                g.fillRoundedRectangle(a.toFloat(),3.f);
+            }
+        }else if(application){
             if(active&&(hover||ticked)){
                 const auto face=a.toFloat().reduced(0,.5f);
                 g.setColour(juce::Colour(0xff2a4858));g.fillRoundedRectangle(face,3.f);
@@ -85,9 +103,10 @@ public:
         if(routingMetal&&active&&ticked){
             g.setColour(juce::Colour(0xff8ec5d0));g.fillRoundedRectangle(a.toFloat().withWidth(2.f).reduced(0,5.f),1.f);
         }
-        auto label=a.reduced(8,0);
-        const auto ink=(custom?*custom:juce::Colour(application?(active&&hover?0xffeffaff:0xffdce9ef):0xffd1e3ed))
-            .withMultipliedAlpha(active?1.f:(application?.45f:.52f));
+        auto label=a.reduced(contextWidth?10:8,0);
+        const auto ink=contextWidth&&!custom?juce::Colour(active?0xffe4eef3:0xff8a9ba4):
+            (custom?*custom:juce::Colour(application?(active&&hover?0xffeffaff:0xffdce9ef):0xffd1e3ed))
+                .withMultipliedAlpha(active?1.f:(application?.45f:.52f));
         if(icon){
             icon->drawWithin(g,label.removeFromLeft(18).toFloat().reduced(2),juce::RectanglePlacement::centred,active?1.f:.52f);
             label.removeFromLeft(3);
@@ -113,6 +132,7 @@ public:
     }
 private:
     const bool routingMetal,application,flyout;
+    const int contextWidth;
     static void stroke(juce::Graphics& g,const juce::Path& p,juce::AffineTransform t,juce::Colour ink){
         g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),t);
     }
@@ -156,6 +176,11 @@ inline juce::PopupMenu makeMixerSvgMenu(){
     // The menu may outlive its view during asynchronous dismissal.
     static NativeSvgMenuLook look;
     juce::PopupMenu menu;menu.setLookAndFeel(&look);return menu;
+}
+inline juce::PopupMenu makeContextSvgMenu(bool rack=false){
+    static NativeSvgMenuLook single(NativeSvgMenuLook::Face::contextSingle),
+                             multi(NativeSvgMenuLook::Face::contextRack);
+    juce::PopupMenu menu;menu.setLookAndFeel(rack?&multi:&single);return menu;
 }
 inline juce::PopupMenu makeRoutingSvgMenu(){
     static NativeSvgMenuLook look(NativeSvgMenuLook::Face::routing);

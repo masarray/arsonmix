@@ -33,6 +33,18 @@ int main(int argc,char** argv) {
                 "Matrix keeps its header and Close inside the mixer");
         const juce::Rectangle<int> compact(8,46,690,400);
         require(matrixPlacement(compact,{80,42})==compact,"Matrix reflows to the available pane");
+        NativeSvgMenuLook clickMenu(NativeSvgMenuLook::Face::contextSingle);
+        NativeSvgMenuLook rackMenu(NativeSvgMenuLook::Face::contextRack);
+        int menuWidth=0,menuHeight=0;
+        clickMenu.getIdealPopupMenuItemSize("MIDI Learn...",false,48,menuWidth,menuHeight);
+        require(menuWidth+2*clickMenu.getPopupMenuBorderSize()==148&&menuHeight==29,
+                "Single-action menu keeps 148 x 37 logical shell without row double scaling");
+        rackMenu.getIdealPopupMenuItemSize("Add FX...",false,48,menuWidth,menuHeight);
+        require(menuWidth+2*rackMenu.getPopupMenuBorderSize()==184&&menuHeight==29,
+                "Rack context menu uses same row with a wider base");
+        rackMenu.getIdealPopupMenuItemSize("Move to the assigned lead vocal processing group rack",false,48,menuWidth,menuHeight);
+        require(menuWidth+2*rackMenu.getPopupMenuBorderSize()>184&&menuHeight==29,
+                "Long context captions expand horizontally rather than adding a second scale");
         HardwareArtwork assets;
         const auto keys=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize);
         const auto pfl=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::pfl_png,NativeMixerArtworkBinary::pfl_pngSize);

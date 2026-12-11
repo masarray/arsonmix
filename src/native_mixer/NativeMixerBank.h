@@ -2337,7 +2337,7 @@ private:
     }
     struct FxMenuAction {juce::String op,instance;std::uint64_t channel;std::size_t slot;juce::var value;};
     juce::PopupMenu buildFxSlotMenu(const ChannelView& c,std::size_t slot,std::vector<FxMenuAction>& actions){
-        auto menu=makeMixerSvgMenu();juce::PopupMenu destinations;
+        auto menu=makeContextSvgMenu(true);auto destinations=makeContextSvgMenu(true);
         const auto& insert=c.effects[slot];
         const auto add=[&](juce::PopupMenu& target,const juce::String& label,const juce::String& op,juce::var value,bool enabled){
             actions.push_back({op,insert.instance,c.id,slot,std::move(value)});
@@ -2379,7 +2379,7 @@ private:
         const bool identity=action=="EDIT_IDENTITY";
         // Beta.6 does not teach a channel fader from the Sends-on-Faders view.
         if(!identity&&(!projection.admitted||(action=="SET_FADER"&&sof)))return;
-        auto menu=makeMixerSvgMenu();
+        auto menu=makeContextSvgMenu();
         menu.addItem(1,identity?juce::String::fromUTF8("Edit channel…"):juce::String::fromUTF8("MIDI Learn…"));
         const auto context=menuContext();
         juce::Component::SafePointer<NativeMixerBank> safe(this);
@@ -2436,7 +2436,7 @@ private:
     void showFxRack(std::uint64_t id,juce::Point<int> at){
         const auto* c=projection.find(id);
         if(!c||(!projection.admitted&&projection.logicalToken.isEmpty())||!c->known||c->role=="MONITOR")return;
-        auto menu=makeMixerSvgMenu();std::vector<FxMenuAction> actions;
+        auto menu=makeContextSvgMenu(true);std::vector<FxMenuAction> actions;
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
             menu.addSubMenu(juce::String(slot+1)+juce::String::fromUTF8(" \xC2\xB7 ")+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
