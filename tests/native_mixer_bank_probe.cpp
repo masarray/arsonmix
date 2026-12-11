@@ -109,9 +109,8 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         auto& bank=host.nativeSurface().routingBank();
         bank.acceptSnapshot(snapshot);
         bank.setFold({true,true,true,ProcessingView::gain},false);
-        for(const auto& size:std::array<juce::Point<int>,6>{{{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
+        for(const auto& size:std::array<juce::Point<int>,7>{{{526,572},{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
             host.setSize(size.x,size.y);
-            const auto plan=responsiveBankGeometry(size.x,true);
             const auto dockBounds=dock.getBoundsInParent();
             const NativeMixerStrip* main=nullptr;
             for(auto* child:bank.getChildren())
@@ -126,10 +125,14 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
                   "height-only fit never shrinks or scales the command lane");
             check(dockBounds.getY()==main->getY()&&dockBounds.getBottom()==main->getBottom()
                   &&dock.getTransform().isIdentity(),"SoundPad header/footer align with MAIN without raster scaling");
-            if(plan.overlay)check(dockBounds.getRight()==main->getX(),"compact overlay preserves MAIN");
-            else check(dockBounds.getX()==main->getRight()&&dockBounds.getRight()==bank.getWidth()&&
-                       std::abs(dockBounds.getWidth()-main->getWidth())<=2,
-                       "SoundPad occupies one MAIN-width cell in the transformed bank");
+            check(dockBounds.getRight()==main->getX()&&main->getRight()==bank.getWidth()&&
+                  std::abs(dockBounds.getWidth()-main->getWidth())<=1,
+                  "SoundPad replaces the column immediately left of pinned MAIN");
+            for(auto* child:bank.getChildren())
+                if(auto* track=dynamic_cast<NativeMixerStrip*>(child);track&&track!=main)
+                    check(track->getRight()<=dockBounds.getX()&&
+                          std::abs(track->getWidth()-main->getWidth())<=1,
+                          "SoundPad never overlaps or stretches existing input columns");
             const NativeFaderPanel *padFader=nullptr,*mainFader=nullptr;
             for(auto* child:dock.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))padFader=panel;
             for(auto* child:main->getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))mainFader=panel;
@@ -158,7 +161,25 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             juce::FileOutputStream stream(file);
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native docked SoundPad raster");
         }
+        // Reproduce the reported 1061px window, half occupied by Browser.
+        host.setSize(1061,672);
+        host.setBrowserMixerBody({0,host.browserRibbonBottom(),526,590});
+        const auto channels=bank.navigatorView();
+        check(channels.rows.size()>=2&&channels.rows[0].bank=="Bank 1"&&
+              channels.rows[1].bank=="Bank 2","Browser split displaces channel 2 to the next bank");
+        const auto visible=[&](std::uint64_t id){
+            for(auto* child:bank.getChildren())
+                if(auto* track=dynamic_cast<NativeMixerStrip*>(child);track&&track->identity()==id)return true;
+            return false;
+        };
+        check(bank.jumpNavigator(channels.scope,channels.rows[0].id)&&visible(channels.rows[0].id)&&
+              !visible(channels.rows[1].id),"first bank contains no clipped second strip");
+        check(bank.jumpNavigator(channels.scope,channels.rows[1].id)&&visible(channels.rows[1].id)&&
+              !visible(channels.rows[0].id),"the displaced channel remains reachable and fully bound");
         host.hideSoundPad();
+        check(visible(channels.rows[0].id)&&visible(channels.rows[1].id),
+              "closing SoundPad restores both inputs in the original bank");
+        host.setBrowserMixerBody({});
         // Closing resets and detaches the strip; the host deliberately retains
         // ownership so subsequent opens do not allocate another SoundPad.
         const NativeMixerStrip* restoredMain=nullptr;

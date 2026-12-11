@@ -1433,33 +1433,21 @@ public:
 
     void setViewportSize(int width, int height, int scrollbarWidth,
                          std::optional<std::size_t> requestedCapacity={},
-                         NativeSoundPadStrip* requestedPad=nullptr,int padDockWidth=0) {
+                         NativeSoundPadStrip* requestedPad=nullptr) {
         const auto previousViewportHeight = viewportHeight;
         const bool capacityChanged=viewportBankCapacity!=requestedCapacity||soundPad!=requestedPad;
         if(requestedPad!=soundPad){
             if(soundPad)removeChildComponent(soundPad);
             soundPad=requestedPad;
-            if(soundPad){
-                // The dock must cover cable art in the compact overlay. This
-                // is component-local ordering, not desktop always-on-top.
-                addChildComponent(*soundPad);
-                soundPad->setAlwaysOnTop(true);
-            }
+            if(soundPad)addChildComponent(*soundPad);
         }
         viewportHeight = height;
         viewportBankCapacity=requestedCapacity;
         const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight());
         const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
-        // The host-selected dock mode is based on shell width. Reserve its
-        // cell here in the actual logical content coordinates, after scrollbar.
-        const int cells=requestedCapacity ? static_cast<int>(*requestedCapacity)+2 : 0;
-        const int reserve=padDockWidth>0&&cells>0
-            ? (std::max(0,contentWidth-28)+cells/2)/cells : padDockWidth;
-        const bool reserveChanged=soundPadReserve!=reserve;
-        soundPadReserve=reserve;
         if (contentWidth != getWidth() || contentHeight != getHeight())
             setSize(contentWidth, contentHeight);
-        else if (previousViewportHeight != viewportHeight || capacityChanged || reserveChanged)
+        else if (previousViewportHeight != viewportHeight || capacityChanged)
             resized();
     }
     std::function<void(FoldState)> onFoldChanged;
@@ -1732,7 +1720,6 @@ private:
     std::optional<int> viewportHeight;
     std::optional<std::size_t> viewportBankCapacity;
     NativeSoundPadStrip* soundPad=nullptr; // owned by the host
-    int soundPadReserve=0;
     Layout targetLayout() const noexcept {
         const auto height = viewportHeight.value_or(getHeight());
         return solveLayout(std::max(0, height - chromeHeight()), fold, height+(externalFooter?statusHeight:0) < 800);
@@ -2785,24 +2772,19 @@ private:
             return;
         }
         layoutDirty=false;paintedLayout=l;paintedFold=fold;
-        const int trackRight=getWidth()-soundPadReserve;
-        const double slot=double(std::max(0,trackRight-28))/double(capacity()+1);
-        const auto boundary=[&](std::size_t n){return 28+int(std::round(double(n)*slot));};
+        const auto inputs=capacity();
+        const BankColumns columns{getWidth(),inputs,soundPad!=nullptr};
+        const auto height=int(std::ceil(l.extent()));
+        const auto boundsFor=[&](std::size_t index){
+            const auto x=columns.boundary(index);
+            return juce::Rectangle<int>{x,commandHeight,columns.boundary(index+1)-x,height};
+        };
         for(std::size_t i=0;i<strips.size();++i){
             const bool main=projection.main==strips[i]->identity();
-            const int x=main?boundary(capacity()):boundary(i);
-            const int w=std::max(0,(main?trackRight:boundary(i+1))-x);
-            strips[i]->setBounds(x,commandHeight,w,int(std::ceil(l.extent())));
+            strips[i]->setBounds(boundsFor(main?columns.mainIndex():i));
             strips[i]->setLayout(l,fold);
         }
-        if(soundPad){
-            // Narrow layout overlays the nearest input cell, never MAIN.
-            // The dock itself scrolls with the bank and leaves both ribbons and status wholly free.
-            const int end=soundPadReserve>0?getWidth():boundary(capacity());
-            const int w=soundPadReserve>0?soundPadReserve:
-                std::min(NativeSoundPadStrip::width,end-boundary(capacity()-1));
-            soundPad->placeInBank({end-w,commandHeight,w,int(std::ceil(l.extent()))},l);
-        }
+        if(soundPad)soundPad->placeInBank(boundsFor(inputs),l);
         const auto placeRail = [&](SectionRailButton& button, Row row, bool expanded) {
             const auto top = int(std::round(l.top(row)));
             const auto bottom = int(std::round(l.top(static_cast<Row>(std::size_t(row) + 1))));

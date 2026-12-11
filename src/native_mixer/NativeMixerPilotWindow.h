@@ -61,10 +61,9 @@ public:
     // Commit the rectangle and bank budget together. Applying an
     // intermediate width first would reflow channel selection twice.
     void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity,
-                             NativeSoundPadStrip* pad=nullptr,int dockWidth=0){
+                             NativeSoundPadStrip* pad=nullptr){
         viewportBankCapacity=capacity;
         dockedSoundPad=pad;
-        dockedSoundPadWidth=dockWidth;
         if(bounds==getBounds())layoutViewport();else setBounds(bounds);
     }
     std::function<void(const juce::var&)> onSnapshot;
@@ -136,10 +135,9 @@ public:
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
-        viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad,dockedSoundPadWidth);}
+        viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad);}
     std::optional<std::size_t> viewportBankCapacity;
     NativeSoundPadStrip* dockedSoundPad=nullptr;
-    int dockedSoundPadWidth=0;
     NativeMixerBank bank;
     juce::Viewport viewport;
     NativeRoutingMatrix matrix{bank};
@@ -559,7 +557,7 @@ public:
         if(legacy)legacy->setBounds(area);
         const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;
-        const auto geometry=responsiveBankGeometry(mixerArea.getWidth(),padOpen);
+        const auto channelCapacity=responsiveBankCapacity(mixerArea.getWidth(),padOpen);
         // The recovery button only reserves space while actually present.
         // The strip bank, MAIN and footer still own the complete area.
         const int ribbonInset=nativeSelected&&resumeAudio.isVisible()
@@ -578,9 +576,7 @@ public:
             int(std::floor(mixerArea.getWidth()/scale)),int(std::floor(mixerArea.getHeight()/scale)));
         // Keep the compact bank and pinned MAIN selected in shell coordinates;
         // a height-driven body transform must not change its breakpoints.
-        native.setResponsiveBounds(logicalMixerArea,padOpen?
-            std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
-            padOpen?soundPad.get():nullptr,geometry.dockWidth);
+        native.setResponsiveBounds(logicalMixerArea,channelCapacity,padOpen?soundPad.get():nullptr);
         const auto ioArea=getLocalBounds().reduced(12);
         if(!audioIoWindow)audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));

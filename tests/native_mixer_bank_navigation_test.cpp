@@ -15,15 +15,31 @@ static_assert(comfortBankCapacity(1000)==5);
 static_assert(comfortBankCapacity(760)==3);
 static_assert(comfortBankCapacity(628)==3);
 static_assert(comfortBankCapacity(0)==1);
-// Minimum, actual desktop fixture widths, and wide responsive dock.
-static_assert(responsiveBankGeometry(628,true).overlay);
-static_assert(responsiveBankGeometry(628,true).mainBank==3);
-static_assert(responsiveBankGeometry(768,true).overlay);
-static_assert(responsiveBankGeometry(800,true).mainBank==3);
-static_assert(responsiveBankGeometry(800,true).dockWidth==154);
-static_assert(responsiveBankGeometry(1067,false).mainBank==5);
-static_assert(responsiveBankGeometry(1067,true).mainBank==4);
-static_assert(responsiveBankGeometry(1920,false).mainBank==10);
-static_assert(responsiveBankGeometry(1920,true).dockWidth==172);
-static_assert(responsiveBankGeometry(1920,true).mainBank==9);
+// The 1061px shell with a docked Browser leaves ~526px of mixer width.
+static_assert(responsiveBankCapacity(526,false)==2);
+static_assert(responsiveBankCapacity(526,true)==1);
+static_assert(bankRange(0,2,responsiveBankCapacity(526,true))==BankRange{1,1});
+static_assert(bankRange(1,2,responsiveBankCapacity(526,true))==BankRange{2,2});
+static_assert(responsiveBankCapacity(628,true)==2);
+static_assert(responsiveBankCapacity(768,true)==2);
+static_assert(responsiveBankCapacity(1920,true)==9);
+static_assert(responsiveBankCapacity(350,true)==1);
+constexpr bool checkColumnWidths(){
+    for(int shell=0;shell<=2400;++shell){
+        // Probe rounding at both native and zoomed logical widths.
+        for(int width:{shell,shell*4/3,shell*2}){
+            const auto dry=responsiveBankCapacity(shell,false);
+            const auto wet=responsiveBankCapacity(shell,true);
+            const BankColumns off{width,dry,false},on{width,wet,true};
+            if(on.boundary(on.mainIndex()+1)!=width)return false;
+            if(dry>1){
+                if(on.mainIndex()!=off.mainIndex())return false;
+                for(std::size_t i=0;i<=on.mainIndex()+1;++i)
+                    if(on.boundary(i)!=off.boundary(i))return false;
+            }
+        }
+    }
+    return true;
+}
+static_assert(checkColumnWidths());
 int main(){}
