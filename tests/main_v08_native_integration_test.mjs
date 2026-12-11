@@ -302,7 +302,7 @@ test("native modal siblings keep precedence across Record, DLMS, and explicit Yo
 
 test("selecting a native ribbon workflow restores the mixer body under that ribbon",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
- assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*if\(i==5&&nativeActive\(\)\)\{openAudioIo\(\);return;\}\s*showMixerWorkflow\(i\);/);
+ assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*if\(i==5&&nativeActive\(\)\)\{openAudioIo\(\);return;\}\s*if\(i==6\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(i\);/);
  assert.match(shell,/void showMixerWorkflow\(std::size_t i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
  assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(3\);native\.toggleRoutesNavigator\(true\);\};/);
  assert.match(main,/if\(editorPlacement_\.desired!=Placement::hidden&&editorPlacement_\.desired!=Placement::floating\)\s*setAudioEditorPlacement\(Placement::hidden\);/);
@@ -335,4 +335,13 @@ test("native file menu reuses canonical session operations",()=>{
  const source=readFileSync('src/Main.cpp','utf8');
  assert.match(host,/menu\.showMenuAsync[\s\S]*?safe->nativeActive\(\)[\s\S]*?"nativeMixerFileOpen":"nativeMixerFileSave"[\s\S]*?safe->dispatchFile/);
  assert.match(source,/if\(action=="nativeMixerFileSave"\|\|action=="nativeMixerFileOpen"\) \{\s*chooseMixerFile\(action=="nativeMixerFileSave"\)/);
+});
+
+test("native DLMS tab uses the canonical workspace and top shortcuts remain real controls",()=>{
+ const shell=read("src/native_mixer/NativeMixerPilotWindow.h");
+ assert.match(shell,/selectWorkflow\(6\);onBodyWorkspace\(BodyWorkspace::dlms\);/);
+ assert.match(shell,/quickSoundPad\.setToggleState\(true,juce::dontSendNotification\)/);
+ assert.match(shell,/quickSoundPad\.setToggleState\(false,juce::dontSendNotification\)/);
+ assert.match(shell,/showMixerWorkflow\(0\);onBrowser\(1\);/);
+ assert.match(shell,/attachOwnedFloatingWindow\(window,\*owner\)/);
 });

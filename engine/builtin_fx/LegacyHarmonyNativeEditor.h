@@ -58,7 +58,7 @@ public:
         mount(program,"Custom","program",[this]{presetMenu();},false);program.dropdown=true;
         mount(save,"SAVE AS","save",[this]{openForm(0);},false);
         mount(manage,"...","manage",[this]{manageMenu();},false);manage.setTitle("Manage user preset");
-        power.setComponentID("power");
+        power.setComponentID("harm.power");
         power.onClick=[this]{if(canEdit()&&host.toggle&&gate()!=B::rack&&gate()!=B::global)host.toggle();};
         addAndMakeVisible(power);
         close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};

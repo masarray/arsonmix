@@ -79,20 +79,22 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
     const bool same=active.getProperty("open",{})==juce::var(true)&&
         active.getProperty("backend",{}).toString()==backend&&
         active.getProperty("captureDevice",{}).toString()==capture&&active.getProperty("playbackDevice",{}).toString()==playback;
-    auto inputs=same?active.getProperty("enabledInputs",{}):juce::var(juce::Array<juce::var>{});
-    const bool seed=seedStarter&&capture.isNotEmpty()&&inventory.getProperty("starterInputsAllowed",{})==juce::var(true);
-    if(seed&&same){
+    const auto allPins=[&](const char* key,bool endpointSelected){
         juce::Array<juce::var> pins;
-        const int count=deviceNames(active.getProperty("inputNames",{})).size();
-        for(int pin=0;pin<std::min(2,count);++pin)pins.add(pin);
-        if(!pins.isEmpty())inputs=juce::var(pins);
-    }
-    const auto outputs=same?active.getProperty("enabledOutputs",{}):juce::var(juce::Array<juce::var>{});
-    if(!inputs.isArray()||!outputs.isArray()||(same&&outputs.getArray()->size()<2))return {};
+        const auto names=active.getProperty(key,{});
+        const auto count=endpointSelected?names.size():0;
+        for(int i=0;i<count;++i)pins.add(i);
+        return juce::var(pins);
+    };
+    const bool seed=seedStarter&&capture.isNotEmpty()&&inventory.getProperty("starterInputsAllowed",{})==juce::var(true);
+    auto inputs=same?allPins("inputNames",capture.isNotEmpty()):juce::var(juce::Array<juce::var>{});
+    auto outputs=same?allPins("outputNames",true):juce::var(juce::Array<juce::var>{});
+    if(same&&outputs.getArray()->size()<2)return {};
     auto config=std::make_unique<juce::DynamicObject>();
     config->setProperty("backend",backend);config->setProperty("captureDevice",capture);config->setProperty("playbackDevice",playback);
     config->setProperty("sampleRate",same?rate:0.);config->setProperty("bufferSize",same?buffer:0);
     config->setProperty("enabledInputs",inputs);config->setProperty("enabledOutputs",outputs);
+    config->setProperty("enableAllDevicePins",true);
     if(seed)config->setProperty("seedStarterInputs",true);
     auto request=std::make_unique<juce::DynamicObject>();
     request->setProperty("action","audioDeviceApply");request->setProperty("requestId",requestId);
@@ -263,7 +265,7 @@ public:
         outputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank,true);
         addChildComponent(*outputsMatrix);outputsTab.setVisible(true);resized();
     }
-    std::function<void()> onPresented,onInventory,onReport,onPerformance,onInspect,onCrackle;
+    std::function<void()> onHidden,onPresented,onInventory,onReport,onPerformance,onInspect,onCrackle;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     // Request correlation also fences delayed timers and late ACKs after retry.
@@ -273,7 +275,7 @@ public:
         return true;
     }
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
-    void open(){setVisible(true);toFront(false);if(onPresented)onPresented();refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
+    void open(){setVisible(true);if(onPresented)onPresented();else toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
     void openForSetup(bool first){
         setPage(Page::device,false);
         open();
@@ -282,7 +284,7 @@ public:
     void openOutputs(){setPage(Page::outputs,false);open();}
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
-    void hide(){endpointBaseline=selectedEndpoints();toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);}
+    void hide(){endpointBaseline=selectedEndpoints();toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);if(onHidden)onHidden();}
     void rejectInventory(const juce::String& reason){
         // A transient read failure is not an empty device list. Keep the
         // last choices editable, but require fresh capabilities before Apply.
@@ -369,7 +371,7 @@ public:
         updateAcceptedDevice(active);
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
-        if(!rejected)endpointBaseline=selectedEndpoints();
+        if(!rejected){endpointBaseline=selectedEndpoints();if(isVisible())hide();}
         else if(state=="NEEDS_REMAP")showAttention(playback);
         inventoryFresh=false;sync();repaint();
         // An FX restore rejection is not a request to retry the driver.
@@ -413,14 +415,16 @@ public:
            number<*pinAckGeneration||!requestedPins->matches(device,true))return;
         finishPins(true,"Hardware pins verified. Mixer routing and output state remain explicit.");
     }
+    void setWindowCaption(bool value){windowCaption=value;close.setVisible(!value);resized();repaint();}
     void resized()override{
         const int w=getWidth(),h=getHeight();
+        const int top=windowCaption?4:52;
         close.setBounds(w-43,14,24,24);
         if(w>=744){
-            deviceTab.setBounds(15,52,110,35);pinsTab.setBounds(127,52,117,35);
-            inputsTab.setBounds(246,52,66,35);outputsTab.setBounds(314,52,77,35);
-            performanceTab.setBounds(393,52,109,35);
-            presetTab.setBounds(505,52,114,35);diagnosticsTab.setBounds(w-115,52,100,35);
+            deviceTab.setBounds(15,top,110,35);pinsTab.setBounds(127,top,117,35);
+            inputsTab.setBounds(246,top,66,35);outputsTab.setBounds(314,top,77,35);
+            performanceTab.setBounds(393,top,109,35);
+            presetTab.setBounds(505,top,114,35);diagnosticsTab.setBounds(w-115,top,100,35);
         }else{
             constexpr std::array<int,7> weight{110,117,66,77,109,114,100};
             const std::array<juce::Button*,7> tabs{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&presetTab,&diagnosticsTab};
@@ -428,11 +432,11 @@ public:
             const int span=std::max(0,w-20);
             for(size_t i=0;i<tabs.size();++i){
                 const int x=span*earlier/693;earlier+=weight[i];
-                tabs[i]->setBounds(10+x,52,span*earlier/693-x,35);
+                tabs[i]->setBounds(10+x,top,span*earlier/693-x,35);
             }
         }
         const int footer=hasApplyFooter()?56:0;
-        auto inner=juce::Rectangle<int>(1,88,std::max(0,w-2),std::max(0,h-89-footer));
+        auto inner=juce::Rectangle<int>(1,top+36,std::max(0,w-2),std::max(0,h-top-37-footer));
         controls.setBounds(inner);
         named.setBounds(inner.reduced(12,6));
         if(inputsMatrix)inputsMatrix->setBounds(inner.reduced(20,12));
@@ -454,23 +458,26 @@ public:
         juce::ColourGradient face(juce::Colour(0xff343739),0.f,0.f,juce::Colour(0xff242729),0.f,float(h),false);
         face.addColour(.14,juce::Colour(0xff303335));g.setGradientFill(face);
         g.fillRoundedRectangle(getLocalBounds().toFloat(),8.f);
-        g.setColour(juce::Colour(0xff292c2f));g.fillRoundedRectangle(1.f,1.f,float(w-2),87.f,7.f);g.fillRect(1,10,w-2,77);
+        g.setColour(juce::Colour(0xff292c2f));g.fillRoundedRectangle(1.f,1.f,float(w-2),windowCaption?39.f:87.f,7.f);
+        g.fillRect(1,10,w-2,windowCaption?29:77);
         g.setColour(juce::Colour(0xff444a4e));
-        g.drawHorizontalLine(51,1.f,float(w-1));g.drawHorizontalLine(87,1.f,float(w-1));
+        if(!windowCaption)g.drawHorizontalLine(51,1.f,float(w-1));
+        g.drawHorizontalLine(windowCaption?39:87,1.f,float(w-1));
         if(hasApplyFooter()){
             g.setColour(juce::Colour(0xff292c2f));g.fillRoundedRectangle(1.f,float(h-56),float(w-2),55.f,7.f);g.fillRect(1,h-56,w-2,48);
             g.setColour(juce::Colour(0xff45494c));g.drawHorizontalLine(h-56,1.f,float(w-1));
         }
         g.setColour(juce::Colour(0xffe3eff4));g.setFont(labelFont(14.f));
-        g.drawText("Audio I/O Setup",19,12,w-86,28,juce::Justification::centredLeft);
+        if(!windowCaption)g.drawText("Audio I/O Setup",19,12,w-86,28,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff50575c));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),8.f,1.f);
     }
     const juce::String& verifiedDeviceLabel()const noexcept{return acceptedDevice;}
     bool keyPressed(const juce::KeyPress& key)override{
-        if(key==juce::KeyPress::escapeKey){setVisible(false);return true;}
+        if(key==juce::KeyPress::escapeKey){hide();return true;}
         return juce::Component::keyPressed(key);
     }
 private:
+    bool windowCaption=false;
     void showAttention(juce::ComboBox& field){
         for(auto* c:{&backend,&capture,&playback}){c->getProperties().remove("armixSetupAttention");c->repaint();}
         field.getProperties().set("armixSetupAttention",true);field.repaint();
@@ -641,7 +648,8 @@ private:
         if(verified&&requestedPins){pinDraft=requestedPins;pinDraft->installed=pinDraft->staged;}
         requestedPins.reset();inventoryFresh=false;
         message=text;rejected=!verified;refreshAfterApplyError=!verified;sync();repaint();
-        scheduleInventoryRefresh();
+        if(verified&&isVisible())hide();
+        else scheduleInventoryRefresh();
     }
     void scheduleInventoryRefresh(){
         // The host emits the ACK before releasing its synchronous device

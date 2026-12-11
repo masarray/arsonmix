@@ -1815,7 +1815,13 @@ public:
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
             dlmsWindow_->floatingOwner=this;
-            dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
+            dlmsWindow_->onExit=[this]{
+                setDlmsWorkspace(false);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->dlmsClosed();
+#endif
+                browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});
+            };
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
         dlmsWorkspaceActive_=active;
@@ -2527,7 +2533,11 @@ private:
             }
             if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
-            if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
+            if(action=="nativeAuxSoundPad"){
+                if(nativeMixerHost_->soundPadShowing())nativeMixerHost_->hideSoundPad();
+                else openNativeSoundPad();
+                return;
+            }
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
             if(action=="nativeAuxPlayerQueue"){openNativePlayer(true);return;}
             if(action=="nativePlayerRibbonSubscribe"){emitPlayerState();return;}

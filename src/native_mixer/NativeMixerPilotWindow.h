@@ -187,10 +187,23 @@ private:
         setOpaque(true);
         if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
         addChildComponent(native);
-        for(auto* button:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer}){
+        for(auto* button:std::array<juce::TextButton*,3>{&file,&mode,&stop}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
         }
         for(auto* tab:workflowTabs())addChildComponent(*tab);
+        for(auto* shortcut:{&quickPlayer,&quickSoundPad,&quickYouTube}){
+            addChildComponent(*shortcut);shortcut->setLookAndFeel(&panelLook);
+            panelRibbonGlass(*shortcut);shortcut->getProperties().set("armixIconOnly",true);
+        }
+        quickSoundPad.setToggleable(true);
+        quickSoundPad.onClick=[this]{
+            if(!soundPadShowing())showMixerWorkflow(0);
+            dispatchAudioIo("nativeAuxSoundPad");
+        };
+        quickYouTube.onClick=[this]{
+            if(!onBrowser)return;
+            showMixerWorkflow(0);onBrowser(1);
+        };
         for(auto* b:captionButtons())addChildComponent(*b);
         minimise.setTitle("Minimise"); maximise.setTitle("Maximise / restore"); close.setTitle("Close");
         minimise.onClick=[this]{if(onWindow)onWindow(WindowCommand::minimise);};
@@ -277,9 +290,9 @@ private:
         native.routingBank().onOpenSecondaryOutputs=[this]{
             if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.openOutputs();}
         };
-        routing.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openRouting();}};
-        logical.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.openLogical();}};
-        routes.onClick=[this]{if(nativeActive()){audioPanel.setVisible(false);native.toggleRoutesNavigator();}};
+        routing.onClick=[this]{if(nativeActive()){audioPanel.hide();native.openRouting();}};
+        logical.onClick=[this]{if(nativeActive()){audioPanel.hide();native.openLogical();}};
+        routes.onClick=[this]{if(nativeActive()){audioPanel.hide();native.toggleRoutesNavigator();}};
         sof.onClick=[this]{if(nativeActive())native.toggleSof();};
         for(auto* button:{static_cast<juce::TextButton*>(&workflowFxPower),static_cast<juce::TextButton*>(&plugins),&fxSoundPad}){
             button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);
@@ -299,10 +312,12 @@ private:
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{
             if(i==5&&nativeActive()){openAudioIo();return;}
+            if(i==6){openDlms();return;}
             showMixerWorkflow(i);
             if(i==1)dispatchAudioIo("nativeAuxPlayer");
         };
-        audioPanel.onPresented=[this]{if(onAudioIoPresented)onAudioIoPresented();};
+        audioPanel.onPresented=[this]{presentAudioIoWindow();if(onAudioIoPresented)onAudioIoPresented();};
+        audioPanel.onHidden=[this]{if(audioIoWindow)audioIoWindow->setVisible(false);};
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onReport=[this]{dispatchAudioIo("copyDiagnosticReport");};
         audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};
@@ -353,7 +368,12 @@ private:
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
                     if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>18)return;
-                    if(result>=16){if(safe->onBodyWorkspace)safe->onBodyWorkspace(static_cast<BodyWorkspace>(result-16));return;}
+                    if(result>=16){
+                        if(result==18)safe->openDlms();
+                        else if(result==16)safe->showMixerWorkflow(0);
+                        else if(safe->onBodyWorkspace){safe->selectWorkflow(0);safe->onBodyWorkspace(BodyWorkspace::record);}
+                        return;
+                    }
                     if(result>=13){
                         if(safe->onBrowser){
                             // An explicit YouTube request must reveal its dock,
@@ -388,7 +408,9 @@ private:
     }
 public:
     ~NativeMixerHostSurface()override{
-        for(auto* b:std::array<juce::TextButton*,4>{&file,&mode,&stop,&quickPlayer})b->setLookAndFeel(nullptr);
+        for(auto* b:std::array<juce::TextButton*,3>{&file,&mode,&stop})b->setLookAndFeel(nullptr);
+        for(auto* shortcut:{&quickPlayer,&quickSoundPad,&quickYouTube})shortcut->setLookAndFeel(nullptr);
+        audioIoWindow.reset();
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
         native.setGroupSelectionListener({});
         native.routingBank().onMixerRibbonBadgeChanged={};
@@ -423,10 +445,10 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         if(legacy)legacy->setVisible(!next);
         native.setVisible(next);
-        file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);stop.setVisible(true);
+        file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);quickSoundPad.setVisible(next);quickYouTube.setVisible(next);stop.setVisible(true);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.setVisible(false);native.closeRouting();native.closeFxManager();hideSoundPad();}
+        if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.hide();native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?0:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
@@ -437,13 +459,13 @@ public:
         if(!soundPad){
             soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());
         }
-        soundPad->setVisible(true);resized();
+        soundPad->setVisible(true);quickSoundPad.setToggleState(true,juce::dontSendNotification);resized();
         return *soundPad;
     }
     bool soundPadShowing()const{return nativeSelected&&soundPad&&soundPad->isShowing();}
     void hideSoundPad(){
         if(!soundPad||!soundPad->isVisible())return;
-        soundPad->setVisible(false);soundPad->reset();resized();
+        soundPad->setVisible(false);soundPad->reset();quickSoundPad.setToggleState(false,juce::dontSendNotification);resized();
     }
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     // Viewport ownership only. The window chrome/ribbon and native dialogs
@@ -460,7 +482,12 @@ public:
         browserMixerBody=body;
         resized();
     }
-    void openAudioIo(){if(nativeActive()){selectWorkflow(5);native.closeRouting();audioPanel.open();}}
+    void openDlms(){
+        if(!nativeActive()||!onBodyWorkspace)return;
+        selectWorkflow(6);onBodyWorkspace(BodyWorkspace::dlms);
+    }
+    void dlmsClosed(){if(currentWorkflow==6)selectWorkflow(0);}
+    void openAudioIo(){if(nativeActive()){if(currentWorkflow!=6)selectWorkflow(5);native.closeRouting();audioPanel.open();}}
     void presentAudioIoRecovery(bool firstSetup=false){
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
@@ -493,10 +520,9 @@ public:
                 for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(bar.removeFromRight(getWidth()<=1000?30:34).withHeight(32));
             }
             if(nativeSelected){
-                auto right=bar.removeFromRight(getWidth()>1100?78:36);
-                quickPlayer.setVisible(getWidth()>1000);
-                if(quickPlayer.isVisible())quickPlayer.setBounds(right.removeFromRight(34).reduced(3,4));
-                else bar.setRight(right.getRight());
+                quickYouTube.setVisible(bool(onBrowser));
+                for(auto* b:{&quickYouTube,&quickSoundPad,&quickPlayer})
+                    if(b->isVisible())b->setBounds(bar.removeFromRight(28).withHeight(32).reduced(2,4));
                 // This is the exact same stop callback, not a second command.
                 stop.setBounds(getWidth()-36,headerHeight+8,26,25);
                 stop.toFront(false);
@@ -540,7 +566,7 @@ public:
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
             padOpen?soundPad.get():nullptr,geometry.dockWidth);
         const auto ioArea=getLocalBounds().reduced(12);
-        audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
+        if(!audioIoWindow)audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));
         project.setBounds(area.withSizeKeepingCentre(juce::jmin(420,area.getWidth()),juce::jmin(176,area.getHeight())));
         showLibrary.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(228,area.getHeight())));
@@ -578,7 +604,7 @@ public:
             tools=ribbon.getLocalBounds().withTrimmedLeft(299).withTrimmedRight(12).withY(6).withHeight(27);
         }
         ribbon.statusBounds=currentWorkflow==3||currentWorkflow==5?juce::Rectangle<int>{}:tools.reduced(9,0);
-        if(audioPanel.isVisible())audioPanel.toFront(false);
+        if(!audioIoWindow&&audioPanel.isVisible())audioPanel.toFront(false);
         if(project.isVisible())project.toFront(false);
         if(showLibrary.isVisible())showLibrary.toFront(false);
         if(groupConfirm.isVisible())groupConfirm.toFront(false);
@@ -645,7 +671,8 @@ private:
         native.setMixerRibbonVisible(show&&i==0);
         ribbon.setVisible(show);
         if(i!=3){groupConfirm.dismiss();native.closeRouting();}
-        if(i!=5)audioPanel.hide();
+        // An owned Audio I/O view stays open when the operator changes tabs.
+        if(i!=5&&!audioIoWindow)audioPanel.hide();
         refreshStatus();resized();repaint();
         if(enteredPlayer)dispatchAudioIo("nativePlayerRibbonSubscribe");
     }
@@ -661,7 +688,7 @@ private:
         if(!legacy||audioPanel.busy())return;
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
-    std::array<NativeWorkflowTab*,6> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab};}
+    std::array<NativeWorkflowTab*,7> workflowTabs(){return {&mixerTab,&playerTab,&fxTab,&routingTab,&scenesTab,&ioTab,&dlmsTab};}
     std::array<juce::TextButton*,6> ribbonButtons(){return {&workflowFxPower,&plugins,&fxSoundPad,&showSave,&showBrowse,&sceneSoundPad};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
@@ -689,13 +716,56 @@ private:
         auto request=std::make_unique<juce::DynamicObject>();request->setProperty("action",name);
         dispatchFile(juce::var(request.release()));
     }
+    class AudioIoWindow final:public juce::DocumentWindow{
+    public:
+        explicit AudioIoWindow(NativeAudioIoPanel& p):
+            juce::DocumentWindow("Audio I/O Setup",juce::Colour(0xff292c2f),closeButton,true),panel(p){
+            setUsingNativeTitleBar(false);setLookAndFeel(&caption);
+            setTitleBarButtonsRequired(closeButton,false);setTitleBarHeight(32);
+            setResizable(true,false);setResizeLimits(520,360,1100,820);
+            setContentNonOwned(&panel,false);
+        }
+        ~AudioIoWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
+        void closeButtonPressed()override{panel.hide();}
+    private:
+        int getDesktopWindowStyleFlags()const override{
+            return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;
+        }
+        armix::ui::FloatingCaptionLookAndFeel caption;
+        NativeAudioIoPanel& panel;
+    };
+    void presentAudioIoWindow(){
+        auto* owner=getTopLevelComponent();
+        if(owner==this||!owner->getPeer()){audioPanel.toFront(false);return;}
+        const bool first=!audioIoWindow;
+        if(first){
+            audioIoWindow=std::make_unique<AudioIoWindow>(audioPanel);
+            audioPanel.setWindowCaption(true);
+            const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(owner->getScreenBounds());
+            const auto work=display?display->userArea:owner->getScreenBounds();
+            audioIoWindow->setSize(juce::jlimit(520,1050,work.getWidth()-36),
+                                   juce::jlimit(360,650,work.getHeight()-44));
+        }
+        auto& window=*audioIoWindow;
+        if(armix::ui::attachOwnedFloatingWindow(window,*owner)){
+            armix::ui::placeFloatingEditor(window,*owner,first);
+            window.setVisible(true);window.toFront(true);
+            if(armix::ui::verifyOwnedFloatingPresentation(window,*owner))return;
+        }
+        // Recovery on peers that cannot host an owned window, e.g. the
+        // off-screen visual fixture; never leave the setup unreachable.
+        audioIoWindow.reset();
+        audioPanel.setWindowCaption(false);addAndMakeVisible(audioPanel);
+        resized();audioPanel.toFront(false);
+    }
     NativeAudioIoPanel audioPanel;
+    std::unique_ptr<AudioIoWindow> audioIoWindow;
     NativeProjectPanel project;
     NativeGroupConfirmation groupConfirm;
     NativeShowPanel showLibrary;
     using Workflow=NativeWorkflowTab::Workflow;
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},playerTab{"Player",Workflow::player},fxTab{"FX Rack",Workflow::fx},
-        routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo};
+        routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},ioTab{"Audio I/O",Workflow::audioIo},dlmsTab{"DLMS",Workflow::dlms};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
     NativePlayerRibbon playerRibbon;
@@ -714,7 +784,39 @@ private:
             g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
         }
     }} file;
-    juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"},quickPlayer{juce::String::fromUTF8("\xe2\x99\xab")};
+    class Shortcut final:public juce::TextButton{
+    public:
+        enum class Glyph{player,pads,youtube};
+        Shortcut(const char* name,Glyph shape):juce::TextButton(name),glyph(shape){
+            setTitle(name);setTooltip(name);setWantsKeyboardFocus(true);
+        }
+    private:
+        Glyph glyph;
+        void paintButton(juce::Graphics& g,bool over,bool down)override{
+            const auto face=getLocalBounds().toFloat();
+            const auto c=face.getCentre();
+            const bool on=getToggleState();
+            const auto magenta=juce::Colour(0xfff299dd);
+            armix::ribbon_glass::drawKey(g,face.reduced(.5f),isEnabled(),on,over,down,
+                hasKeyboardFocus(false),glyph==Glyph::pads?magenta:juce::Colour(0xff55d9f3),true);
+            g.setColour((on?magenta:juce::Colour(glyph==Glyph::youtube?0xffff9e9f:0xffd8e8ec))
+                         .withMultipliedAlpha(down?.72f:1.f));
+            const float x=c.x,y=c.y+(down?1.f:0.f);
+            if(glyph==Glyph::pads){
+                for(float i:{-7.f,1.f})for(float j:{-7.f,1.f})
+                    g.drawRoundedRectangle(x+i,y+j,6.f,6.f,1.4f,1.2f);
+            }else{
+                juce::Path play;
+                play.addTriangle(x-2.5f,y-4.f,x+4.f,y,x-2.5f,y+4.f);
+                g.fillPath(play);
+                if(glyph==Glyph::youtube)g.drawRoundedRectangle(x-8.f,y-6.f,16.f,12.f,3.f,1.3f);
+                else g.drawEllipse(x-8.f,y-8.f,16.f,16.f,1.2f);
+            }
+        }
+    };
+    juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"};
+    Shortcut quickPlayer{"Player",Shortcut::Glyph::player},quickSoundPad{"SoundPad",Shortcut::Glyph::pads},
+             quickYouTube{"YouTube",Shortcut::Glyph::youtube};
     using RibbonCommand=NativeMixerBank::RibbonCommand;
     RibbonCommand workflowFxPower{"FX",RibbonCommand::Glyph::power},
         plugins{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins};

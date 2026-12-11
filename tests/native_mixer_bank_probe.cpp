@@ -1117,15 +1117,16 @@ int runBankProbe(int argc,char** argv){
             host.presentAudioIoRecovery();host.presentAudioIoRecovery();
             check(presented==1&&reads==1&&mutations==0&&mixerTab->getToggleState()&&visibleSetup->isVisible(),
                   "the non-modal recovery overlay uses one receipt and one inventory read, not a tab switch or a device mutation");
-            auto* close=dynamic_cast<juce::Button*>(visibleSetup->findChildWithID("audio.io.close"));
-            check(close,"recovery can always be dismissed");
-            close->onClick();
+            auto* popup=visibleSetup->findParentComponentOfClass<juce::DocumentWindow>();
+            check(popup&&popup->getContentComponent()==visibleSetup&&popup->isShowing(),
+                  "Audio I/O is a modeless desktop popup, not a mixer overlay");
+            popup->closeButtonPressed();
             check(!visibleSetup->isVisible()&&mixerTab->getToggleState(),"dismissing recovery leaves Mixer selected");
         }
         HardwareArtwork artwork;NativeMixerBank bank;
         NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.bindInputs(bank);
         panel.setSize(744,740);panel.setVisible(true);
-        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
+        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic"],"outputNames":["Left","Right"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
         auto initial=inventory.clone();
         initial.getDynamicObject()->setProperty("firstSetup",true);
         initial.getDynamicObject()->setProperty("starterInputsAllowed",true);
@@ -1139,10 +1140,10 @@ int runBankProbe(int argc,char** argv){
             config(initial,true).getProperty("enabledInputs",{}).size()==1,
             "first Setup with one physical input requests only one starter pin");
         initial.getProperty("active",{}).getDynamicObject()->setProperty("inputNames",juce::Array<juce::var>{"Mic","Line","Loopback"});
-        check(config(initial,true).getProperty("enabledInputs",{}).size()==2&&
+        check(config(initial,true).getProperty("enabledInputs",{}).size()==3&&
             config(initial,false).getProperty("seedStarterInputs",{}).isVoid()&&
             config(inventory,true).getProperty("seedStarterInputs",{}).isVoid(),
-            "starter pins cap at two and never reseed an existing mixer or opt-out");
+            "all inspected hardware pins are enabled without reseeding an existing mixer or opt-out");
         auto latency=juce::JSON::parse(R"({"driverReadbackStale":false,"open":true,"authorized":true,"rate":48000,"buffer":128,"latencyClockScope":"SINGLE_CLOCK_DRIVER_HINTS","driverInputLatencyFrames":96,"driverOutputLatencyFrames":48,"hostFxLatencyFrames":0,"hostFxLatestLatencyFrames":48})");
         check(nativeDeviceLatencyLabel(latency,true)==juce::String::fromUTF8(
             "MAIN round-trip (estimated) 3.00 ms–4.00 ms · Device 3.00 ms · FX/PDC 0.00 ms–1.00 ms"),
@@ -1292,6 +1293,13 @@ int runBankProbe(int argc,char** argv){
         check(panel.acceptAck(recovery)&&!panel.busy(),"Failed session restore terminates device presentation request");
         panel.acceptInventory(inventory);
         check(driverRefreshCalls==0&&applyButton->isEnabled(),"Fresh inventory unlocks after session restore failure without reapplying");
+        check(panel.isVisible(),"A failed Apply leaves Setup open");
+        applyButton->onClick();
+        auto accepted=juce::JSON::parse(R"({"ok":true,"state":"ACCEPTED_LIVE"})");
+        accepted.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+        check(panel.acceptAck(accepted)&&!panel.busy()&&!panel.isVisible(),
+            "Only a matching successful device Apply closes Audio I/O");
+        panel.open();
         auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
         const auto find=[&](auto&& self,juce::Component& target,const juce::String& name)->juce::Button*{
             if(auto* b=dynamic_cast<juce::Button*>(&target);b&&(b->getButtonText()==name||b->getComponentID()==name))return b;
@@ -2847,14 +2855,14 @@ int runBankProbe(int argc,char** argv){
         check(mixerMainMonitorLabel(projection,monitor)=="Needs attention","verified MON failure is local to its field");
     }
     {
-        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","enabledInputs":[0,3],"enabledOutputs":[2,3]},"types":[{"name":"ASIO","separate":false,"inputs":["A","B"],"outputs":["A","B"]}]})JSON");
+        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","inputNames":["Mic","Line","Mic","Loopback"],"outputNames":["Out 1","Out 2","Out 3","Out 4"],"enabledInputs":[0,3],"enabledOutputs":[2,3]},"types":[{"name":"ASIO","separate":false,"inputs":["A","B"],"outputs":["A","B"]}]})JSON");
         const auto same=nativeDeviceRequest(inventory,"ASIO","A","A",48000,256,"native-io-test");
         check(same.isObject()&&same.getProperty("expectedDeviceGeneration",{})==juce::var(42),"native I/O exact generation");
         const auto config=same.getProperty("config",{});
-        check(config.getProperty("enabledInputs",{}).getArray()->size()==2&&config.getProperty("enabledOutputs",{}).getArray()->getReference(0)==juce::var(2),"native I/O preserves inspected pins");
+        check(config.getProperty("enabledInputs",{}).size()==4&&config.getProperty("enabledOutputs",{}).size()==4&&config.getProperty("enableAllDevicePins",{})==juce::var(true),"native I/O requests all inspected pins, including duplicate names");
         check(!nativeDeviceRequest(inventory,"ASIO","A","B",48000,256,"bad").isObject(),"duplex mismatch rejected");
         const auto next=nativeDeviceRequest(inventory,"ASIO","B","B",48000,256,"new");
-        check(next.isObject()&&next.getProperty("config",{}).getProperty("sampleRate",{})==juce::var(0.)&&next.getProperty("config",{}).getProperty("enabledOutputs",{}).getArray()->isEmpty(),"new endpoint uses driver defaults");
+        check(next.isObject()&&next.getProperty("config",{}).getProperty("sampleRate",{})==juce::var(0.)&&next.getProperty("config",{}).getProperty("enabledOutputs",{}).getArray()->isEmpty(),"new endpoint discovers its own pins without reusing the previous endpoint indices");
         const auto modes=juce::JSON::parse(R"JSON([{"name":"Windows Audio","separate":true,
             "inputs":["Virtual Cable","Logi Mic"],"outputs":["Virtual Cable","Logi Speakers"]},
             {"name":"Windows Audio (Low Latency Mode)","separate":true,
