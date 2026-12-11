@@ -1,11 +1,16 @@
 name: M8 AntiVals direct native integration
 on:
-  push:
-    branches: ['dev/m8-antivals-native']
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        type: string
+        required: true
+        description: Exact historical M8 branch commit
 permissions:
   contents: read
 jobs:
   native-probe:
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && github.ref_name == 'dev/m8-antivals-native' && inputs.expected_sha == github.sha
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -51,6 +56,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   integrated-console:
+    if: github.repository == 'masarray/arsonmix' && github.actor == github.repository_owner && github.ref_name == 'dev/m8-antivals-native' && inputs.expected_sha == github.sha
     runs-on: windows-2022
     timeout-minutes: 45
     env:

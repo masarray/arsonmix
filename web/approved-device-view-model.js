@@ -198,7 +198,7 @@
           src.requestedSwitchTicket!==src.appliedSwitchTicket);
         const state=port?port.name+(ref.state==="NEEDS_REMAP"?" · Needs remap":""):
           src?.bindingState==="NEEDS_REMAP"?"Needs remap":
-          awaiting?"Awaiting callback":src?.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
+          awaiting?"Awaiting callback":src?.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser Audio":src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
         rows.push({id:ch.id,name:ch.name,editable:true,
           format:ch.processingFormat,selected:choice?.label||null,
           cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state,
@@ -737,8 +737,12 @@
   }
   function setupProgress(state,progress) {
     if(state.phase!=="APPLYING"||!state.pending||state.pending.ack||
-       state.pending.preparing||progress?.requestId!==state.pending.requestId)return state;
-    return {...state,pending:{...state.pending,preparing:true}};
+       progress?.requestId!==state.pending.requestId)return state;
+    const waiting=progress.waitingForHandoff===true;
+    // A queued request gets one handoff interval and one distinct active
+    // interval. Duplicates or late handoff messages cannot reset its timer.
+    if(state.pending.preparing&&(!state.pending.waitingForHandoff||waiting))return state;
+    return {...state,pending:{...state.pending,preparing:true,waitingForHandoff:waiting}};
   }
   function setupAck(state,ack) {
     // G-MV21: first ACK wins while APPLYING. After a matching hardware
@@ -755,8 +759,9 @@
       active.playbackDevice===state.pending.expected.playbackDevice&&
       Number.isSafeInteger(active.deviceGeneration)&&
       active.deviceGeneration>=state.pending.expected.generation&&
-      (state.pending.expected.rate===0||active.rate===state.pending.expected.rate)&&
-      (state.pending.expected.buffer===0||active.buffer===state.pending.expected.buffer)&&
+      (ack.formatAdjusted===true||
+        ((state.pending.expected.rate===0||active.rate===state.pending.expected.rate)&&
+         (state.pending.expected.buffer===0||active.buffer===state.pending.expected.buffer)))&&
       Array.isArray(active.enabledInputs)&&Array.isArray(active.enabledOutputs)&&
       active.enabledOutputs.length>=2&&
       Number.isFinite(active.rate)&&active.rate>0&&
@@ -781,7 +786,7 @@
           buffer:active.buffer,enabledInputs:active.enabledInputs.slice(),
           enabledOutputs:active.enabledOutputs.slice(),
           deviceGeneration:active.deviceGeneration},
-        mixerBound:ack.mixerBound===true,outputMuted:ack.outputMuted===true}}};
+        formatAdjusted:ack.formatAdjusted===true}}};
     const remap=ack.state==="NEEDS_REMAP"&&ack.canReusePins===true&&
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration)?
@@ -790,7 +795,8 @@
       ack.error==="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration);
-    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":
+    const deviceReady=ack.state==="DEVICE_READY_MIXER_PENDING";
+    return {phase:ack.state==="RECOVERY_REQUIRED"||deviceReady?"RECOVERY_REQUIRED":
       ack.state==="NEEDS_REMAP"?"NEEDS_REMAP":"REJECTED",
       pending:null,remapGeneration:remap,
       ...(needsMain?{mainRemapGeneration:active.deviceGeneration}:{}),
@@ -798,6 +804,7 @@
         "Device connected · MAIN needs mapping. Select two playback pins and assign as MAIN. Mixer settings retained.":
         ack.state==="NEEDS_REMAP"?
         String(ack.error||"Playback unavailable").replace(/^NEEDS_REMAP:\s*/,""):
+        deviceReady?"Selected device connected · "+String(ack.error||"Mixer route not ready"):
         ack.state==="RESTORED_LIVE"||ack.state==="RESTORED_MUTED"?
           "New device rejected · Previous device restored":
           "Device rejected · "+String(ack.error||"native hardware readback failed")};
@@ -813,10 +820,11 @@
     if(baseline!==null&&BigInt(epoch)<BigInt(baseline))
       return {phase:"STALE",pending:null,remapGeneration:null,
         message:"Device changed · Refresh Audio I/O before applying again"};
-    if(snapshot?.retained===true ||
-       (d?.sampleRate<=0&&baseline!==null&&BigInt(epoch)>BigInt(baseline)))
-      return {phase:"RECOVERY_REQUIRED",pending:null,remapGeneration:null,
-        message:"Audio device unavailable · Previous mixer settings retained"};
+    // After positive Apply ACK, the retained graph may still be published
+    // before the accepted endpoint is installed on the render path. It is
+    // not proof of failure or readiness. Keep the existing bounded timeout;
+    // do not ask the operator to apply again during the same handoff.
+    if(snapshot?.retained===true||!(d?.sampleRate>0))return state;
     // Route epoch can advance AHEAD of the JUCE generation on STOP/START,
     // but an old hardware snapshot cannot verify a later accepted Apply.
     if(BigInt(epoch)<BigInt(expected.deviceGeneration))return state;
@@ -835,16 +843,18 @@
     // admission. Legacy M4/G0 can have a verified open driver without an
     // admitted ChannelId graph; never trap Audio I/O behind a PCM claim.
     const mixerVerified=snapshot.admitted===true;
-    const live=state.pending.ack.outputMuted===false&&
-      snapshot.admitted===true&&snapshot.productLive===true&&
-      d.outputArmed===true;
+    // The Apply ACK can precede automatic output resume. The installed
+    // snapshot, not the earlier ACK's mute flag, represents output now.
+    const live=mixerVerified&&snapshot.productLive===true&&d.outputArmed===true;
     const inspectNewAsio=expected.backend==="ASIO"&&
       state.pending.expected.requestedPins===null;
     return {phase:"ACCEPTED",pending:null,remapGeneration:null,
       ...(inspectNewAsio?{inspectNewAsio:true}:{}),
-      message:live?"Mixer ready · Output live":
+      message:(live?"Mixer ready · Output live":
         mixerVerified?"Mixer ready · Output muted":
-          "Audio device ready · Mixer route not yet verified"};
+          "Audio device ready · Mixer route not yet verified")+
+        (state.pending.ack.formatAdjusted?
+          " · Driver selected "+expected.rate+" Hz / "+expected.buffer+" samples":"")};
   }
   function setupTimeout(state,requestId) {
     if(!state.pending||state.pending.requestId!==requestId)return state;

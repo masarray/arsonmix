@@ -58,7 +58,7 @@ class TrustTests(unittest.TestCase):
                              "name": binaries[3], "bytes": (self.root / binaries[3]).stat().st_size,
                              "sha256": trust.file_hash(self.root / binaries[3]), "sdkSha256": trust.BROWSER_SDK,
                              "runtimeManifestSha256": manifest_hash}
-                loader_meta = {"browserRuntimeInstall": "EXTERNAL_COMPONENT_REQUIRED",
+                loader_meta = {"browserRuntimeInstall": "VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE",
                                "browserRuntimeManifestSha256": manifest_hash}
             with zipfile.ZipFile(self.root / binaries[2], "w") as z:
                 z.writestr("ArSonMix.exe", gui)
@@ -80,6 +80,51 @@ class TrustTests(unittest.TestCase):
         (self.root / sums).write_text("".join(f"{trust.file_hash(self.root / n)}  {n}\n" for n in binaries))
         return binaries, meta, sums
 
+    def test_browser_setup_beta_only_admits_the_verified_setup(self):
+        tag = trust.AUDIO_IO_BETA
+        binaries, metadata, checksums = trust.layout("windows", tag)
+        self.assertEqual(binaries, [f"ArSonMix-{tag}-Windows-x64-Setup.exe"])
+        setup = self.root / binaries[0]
+        setup.write_bytes(b"synthetic verified Setup")
+        sha = trust.file_hash(setup)
+        (self.root / checksums).write_text(f"{sha}  {setup.name}\n")
+        self.write(trust.M9_SOURCE, trust.m9_source_inventory(SHA, tag))
+        self.write(metadata[0], {
+            "sourceCommit": SHA, "exeSha256": "b" * 64,
+            "mixerPresentation": "WEBVIEW_DESKTOP_PRIMARY",
+            "webViewStartupSmoke": "EXACT_PACKAGED_EXE_GUI_READY_NO_AUDIO",
+            "fatStatus": "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE",
+            "nativeFxInventory": {"mixerPresentation": "WEBVIEW_DESKTOP_PROFILE",
+                                  "exeSha256": "b" * 64, "launchVerified": True,
+                                  "nativeFx": [*trust.BROWSER_WEBVIEW_FX, "ArSon Bender FLUX"]},
+            "browserRuntimeDelivery": "VERIFIED",
+            "browserRuntime": {"sourceCommit": SHA, "sdkSha256": trust.BROWSER_SDK,
+                               "manifestSha256": "c" * 64},
+        })
+        installer = {"sourceCommit": SHA, "installerSha256": sha,
+                     "appVersion": tag[1:], "guiSha256": "b" * 64,
+                     "updaterTest": "WM_CLOSE_IN_PLACE_SHA256_AND_USER_DATA_PRESERVED",
+                     "vbCablePayload": "OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_NO_DRIVER_EXECUTION_IN_SILENT_TEST",
+                     "browserRuntimeInstall": "VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE",
+                     "browserRuntimeManifestSha256": "c" * 64}
+        self.write(metadata[1], installer)
+        self.write(metadata[2], {"test": True})
+        receipt = trust.calculate(self.root, "windows", tag, SHA)
+        self.assertEqual(receipt["portableFileInventory"], [])
+        self.assertEqual(len(receipt["assets"]), 6)
+        self.write("RELEASE_TRUST-windows.json", receipt)
+        self.assertEqual(trust.calculate(self.root, "windows", tag, SHA, True), receipt)
+        valid_build = trust.json_file(self.root / metadata[0])
+        outdated_build = dict(valid_build, nativeFxInventory=dict(valid_build["nativeFxInventory"],
+                              nativeFx=list(trust.BROWSER_WEBVIEW_FX)))
+        self.write(metadata[0], outdated_build)
+        with self.assertRaisesRegex(ValueError, "Browser Setup provenance"):
+            trust.calculate(self.root, "windows", tag, SHA, True)
+        self.write(metadata[0], valid_build)
+        self.write(metadata[1], dict(installer, browserRuntimeManifestSha256="d" * 64))
+        with self.assertRaisesRegex(ValueError, "Browser Setup provenance"):
+            trust.calculate(self.root, "windows", tag, SHA, True)
+
     def test_windows_manifest_and_transferred_bytes(self):
         self.fixture("windows")
         m = trust.calculate(self.root, "windows", TAG, SHA)
@@ -94,6 +139,15 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(len(trust.calculate(self.root, "windows", tag, SHA)["assets"]), 9)
         evidence = trust.json_file(self.root / meta[1])
         evidence["browserRuntimeManifestSha256"] = "b" * 64
+        self.write(meta[1], evidence)
+        with self.assertRaisesRegex(ValueError, "Browser delivery differs"):
+            trust.calculate(self.root, "windows", tag, SHA)
+
+    def test_browser_beta_rejects_installer_without_bundled_runtime(self):
+        tag = trust.BROWSER_BETA
+        _, meta, _ = self.fixture("windows", tag)
+        evidence = trust.json_file(self.root / meta[1])
+        evidence["browserRuntimeInstall"] = "EXTERNAL_COMPONENT_REQUIRED"
         self.write(meta[1], evidence)
         with self.assertRaisesRegex(ValueError, "Browser delivery differs"):
             trust.calculate(self.root, "windows", tag, SHA)
@@ -239,7 +293,10 @@ class TrustTests(unittest.TestCase):
                               ("linux", "v0.5.0-beta.2"),
                               ("macos", "v0.5.0-beta.2"),
                               ("linux", "v0.5.0-beta.3"),
-                              ("windows", "v0.5.0-beta.4"),
+                              ("linux", "v0.5.0-beta.4"),
+                              ("windows", "v0.5.0-beta.7"),
+                              ("linux", "v0.5.0-beta.6"),
+                              ("macos", "v0.5.0-beta.6"),
                               ("windows", "v0.5.0-beta.01"),
                               ("windows", "v0.6.0-beta.1"),
                               ("windows", "v0.5.0-rc.1"),

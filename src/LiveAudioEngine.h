@@ -11,11 +11,16 @@
 #include "../engine/diagnostics/PhysicalLoopback.h"
 #include "LiveDryRoutingLab.h"
 #include "NativeMixerSessionFxRestore.h"
+#include "lms/DlmsLocalProfile.h"
+#include <unordered_set>
 #include "SessionCheckpointCadence.h"
 #include "NativeTopologyEditSafety.h"
 #include "../engine/dsp/NativeMasterAnalysisTap.h"
 #include "../engine/player/NativePlayerShowDeck.h"
 #include "../engine/player/PlayerOutputTrim.h"
+#include "../engine/audio_editor/RecorderService.h"
+#include "../engine/audio_editor/PreviewTransport.h"
+#include "../engine/audio_editor/MainAuditionMix.h"
 #include "../engine/device/ApplicationPcmIngress.h"
 #include "../engine/browser/BrowserEngineIngress.h"
 #include "../engine/soundpad/SoundPadRuntime.h"
@@ -28,6 +33,7 @@
 #include "DiagnosticTone.h"
 #include "../engine/device/JuceIndependentClockDevice.h"
 #include "../engine/device/LiveSecondaryOutputDevice.h"
+#include "../engine/device/DlmsWasapiSink.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/core/BusPatchEnvelope.h"
@@ -157,6 +163,10 @@ public:
 
     ~LiveAudioEngine() override { stop(); }
 
+    // Control/message-thread facade; no recorder ownership in UI windows.
+    armix::editor::RecorderService& audioEditorRecorder() noexcept {return audioEditorRecorder_;}
+    armix::editor::PreviewTransport& audioEditorPreview() noexcept {return audioEditorPreview_;}
+
     juce::AudioDeviceManager& devices() noexcept { return deviceManager_; }
     // Message/control-thread reporting only. The normal JUCE manager is
     // intentionally closed while independent WASAPI capture/render runs.
@@ -173,7 +183,8 @@ public:
     }
 
     juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false,
-                        bool deferPhysicalOpen=false)
+                        bool deferPhysicalOpen=false,
+                        const armix::device::WasapiEndpointIdentityGuard::RenderSelection* firstRunPlayback=nullptr)
     {
         if(!retrySavedAsio)startupAsioRetryIdentity_.reset();
         else if(!startupAsioRetryIdentity_||!attached_||directRouteAuthorized()||
@@ -199,6 +210,19 @@ public:
         // Recovery launch attaches the one callback for later explicit
         // Audio I/O Apply, but does not initialise ANY physical device.
         if(deferPhysicalOpen)return "Previous automatic audio device open was interrupted; choose Audio I/O";
+        // Non-persisted, playback-only onboarding; never open a generic
+        // ASIO or OS default by accident and never choose a capture source.
+        juce::XmlElement firstRunSetup("DEVICESETUP");
+        if(firstRunPlayback) {
+            jassert(!savedSettings && !retrySavedAsio);
+            const juce::String name(firstRunPlayback->name.c_str());
+            const auto fault=armix::device::WasapiEndpointIdentityGuard::verifyRender(*firstRunPlayback,name);
+            if(fault.isNotEmpty())return fault;
+            firstRunSetup.setAttribute("deviceType","Windows Audio");
+            firstRunSetup.setAttribute("audioOutputDeviceName",name);
+            firstRunSetup.setAttribute("audioDeviceInChans","0");
+            savedSettings=&firstRunSetup; // strict open: no implicit JUCE fallback
+        }
         const bool savedRoute = savedSettings != nullptr
             && savedSettings->hasTagName ("DEVICESETUP");
         const auto expectedBackend = savedRoute
@@ -245,7 +269,7 @@ public:
         // JUCE's selectDefaultDeviceOnFailure path (e.g. ASIO -> WASAPI).
         // Prefer both input pins on a verified stereo endpoint; saved explicit
         // channel masks still take precedence. Outputs remain DISARMED.
-        auto error = deviceManager_.initialise (2, 2, savedSettings, !savedRoute);
+        auto error = deviceManager_.initialise (firstRunPlayback ? 0 : 2, 2, savedSettings, !savedRoute);
         if(savedAsioPreflight && (error.isNotEmpty() || !deviceManager_.getCurrentAudioDevice() ||
            deviceManager_.getCurrentAudioDevice()->getActiveOutputChannels().countNumberOfSetBits()<2)) {
             auto fallback=*savedSettings;
@@ -303,7 +327,7 @@ public:
             return error;
         }
         startupAsioRetryIdentity_.reset();
-        const auto* active = deviceManager_.getCurrentAudioDevice();
+        auto* active = deviceManager_.getCurrentAudioDevice();
         if (active == nullptr)
             return "Selected audio backend has no open device";
         if (savedRoute)
@@ -328,6 +352,17 @@ public:
             {
                 deviceManager_.closeAudioDevice();
                 return "Saved audio route identity changed: choose an explicit ASIO/WASAPI device in AUDIO SETUP";
+            }
+        }
+        if(firstRunPlayback) {
+            const auto setup=deviceManager_.getAudioDeviceSetup();
+            const auto fault=armix::device::WasapiEndpointIdentityGuard::verifyRender(
+                *firstRunPlayback,setup.outputDeviceName);
+            if(fault.isNotEmpty()||!active->isOpen()||
+               active->getActiveOutputChannels().countNumberOfSetBits()<2||
+               !setup.inputDeviceName.isEmpty()||!active->getActiveInputChannels().isZero()) {
+                deviceManager_.closeAudioDevice();
+                return fault.isNotEmpty()?fault:juce::String("Headphone or speaker output could not start");
             }
         }
         // The native registration comparison MUST complete while the DIRECT
@@ -357,6 +392,7 @@ public:
         asioPinnedRegistration_ = {};
         asioRegistrationScope_ = "NONE";
         secondaryOutput_.stop(); // stop independent OBS consumer before audio graph teardown
+        clearDlmsWasapiEndpoint();
         independent_.close();
         detach();
         soundPadRate_.store(0,std::memory_order_release);
@@ -380,6 +416,8 @@ public:
     // (hardware or software). No second MIX/FX engine.
     juce::String connectSecondaryOutput(const juce::String& selected,
                                              const std::wstring& expectedEndpointId={}) {
+        if(dlmsOwnsWasapiEndpoint(selected,expectedEndpointId))
+            return "This playback device is reserved by DLMS. Select a different output for STREAM.";
         if(independent_.active() || routeReconfiguring_.load(std::memory_order_acquire) ||
            handoff_.busy() || !directFence_.permitted() || !dryRoutingLab_.hasExplicitRoute() ||
            diagnosticRoute_.load(std::memory_order_acquire)
@@ -395,6 +433,11 @@ public:
         const auto period=device->getCurrentBufferSizeSamples();
         const auto error=secondaryOutput_.open(selected,device->getName(),rate,period,expectedEndpointId);
         if(error.isNotEmpty())return error;
+        // Recheck the actual ID before ARM. A native message can run during device open.
+        if(dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId())){
+            secondaryOutput_.stop();
+            return "This playback device is reserved by DLMS. Select a different output for STREAM.";
+        }
         auto* current=deviceManager_.getCurrentAudioDevice();
         if(!current || current!=device || dryRoutingLab_.epoch()!=epoch ||
            !directFence_.permitted() || current->getCurrentSampleRate()!=rate ||
@@ -447,6 +490,8 @@ public:
         return {};
     }
     juce::String armSecondaryOutput(bool wanted) {
+        if(wanted&&dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId()))
+            return "This playback device is reserved by DLMS. Select a different output for STREAM.";
         if(wanted&&!secondaryProgrammeSourceValid())
             return "Programme source changed or unavailable · select the source again";
         if(wanted&&dryRoutingLab_.nativeBusPatchAwaitingCallback())
@@ -2206,15 +2251,164 @@ public:
     bool replaceDlmsDesign(std::uint64_t expected,std::optional<armix::lms::OfflineSpeakerDraft> next) {
         return dryRoutingLab_.replaceDlmsDesign(expected,std::move(next));
     }
+    using DlmsWasapiDevice=armix::device::DlmsWasapiSink::Device;
+    bool dlmsCanSelectWasapi() const noexcept {
+#if JUCE_WINDOWS
+        return attached_&&directFence_.permitted()&&acceptedMixerBinding_&&
+               !independent_.active()&&dryRoutingLab_.dlmsAuxFirstOrdinal()>=0;
+#else
+        return false;
+#endif
+    }
+    int dlmsWasapiFirstOrdinal() const noexcept{return dryRoutingLab_.dlmsAuxFirstOrdinal();}
+    const std::wstring& dlmsWasapiBoundEndpoint()const noexcept{return dlmsWasapiAccepted_.id;}
+    juce::String dlmsPlaybackBackend()const{return acceptedMixerBinding_?acceptedMixerBinding_->backend:juce::String{};}
+    using DlmsOutputIntent=armix::lms::LocalOutputIntent;
+    const auto& dlmsLocalIntents()const noexcept{return dlmsLocalIntents_;}
+    std::uint64_t dlmsLocalRevision()const noexcept{return dlmsLocalRevision_;}
+    bool dlmsSavedMute(const std::string& id)const noexcept {
+        const auto it=dlmsLocalIntents_.find(id);
+        return it!=dlmsLocalIntents_.end()&&it->second.mute;
+    }
+    void updateDlmsPendingMute(const std::string& id,bool mute){
+        if(dlmsWasapiPending_&&dlmsWasapiPending_->id==id)dlmsWasapiPending_->mute=mute;
+        auto choice=dlmsLocalIntents_[id];choice.mute=mute;
+        rememberDlmsOutput(id,std::move(choice));
+    }
+    void loadDlmsLocalIntents(armix::lms::LocalOutputIntents intents){
+        clearDlmsRoutes();dlmsLocalIntents_=std::move(intents);++dlmsLocalRevision_;
+        dlmsRecallEpoch_=0;dlmsRecallAttempted_.clear();
+    }
+    // No driver or MAIN mutation. Yield to manual choices and revalidate the
+    // saved physical identity; never promote stale pin ordinals into a new device.
+    void serviceDlmsLocalRecall(){
+        if(!dlmsCanSelectWasapi()||driverReadbackBlocked_||!dlmsDesign()||
+           !wantsMainContinuation()||isOutputMuted()||hasTemporaryDiagnosticDevice()||
+           diagnosticRoute()!=armix::diagnostics::Route::normal||
+           dlmsWasapiPending_||dlmsLocalIntents_.empty())return;
+        const auto ep=dryRoutingLab_.epoch();
+        if(ep!=dlmsRecallEpoch_){dlmsRecallEpoch_=ep;dlmsRecallAttempted_.clear();}
+        for(const auto& [id,intent]:dlmsLocalIntents_){
+            if(intent.type==DlmsOutputIntent::Type::none||dlmsRecallAttempted_.contains(id))continue;
+            if(std::none_of(dlmsDesign()->outputs.begin(),dlmsDesign()->outputs.end(),
+                [&](const auto& output){return output.outputId==id;}))continue;
+            const auto& activeRoutes=dryRoutingLab_.dlmsRoutes();
+            if(std::any_of(activeRoutes.begin(),activeRoutes.end(),
+                [&](const auto& route){return route.outputId==id;}))continue;
+            dlmsRecallAttempted_.insert(id); // at most one attempt for this device epoch
+            if(intent.type==DlmsOutputIntent::Type::wasapi){
+                const DlmsWasapiDevice target{intent.device.toWideCharPointer(),intent.identity.toWideCharPointer()};
+                (void)selectDlmsWasapi(dlmsDesignRevision(),ep,id,target,intent.pin,intent.mute);
+                return; // second side waits for the worker's ACK
+            }
+            if(dlmsPlaybackDevice()==intent.device&&dlmsDirectIdentity()==intent.identity)
+                (void)setDlmsRoute(dlmsDesignRevision(),ep,id,intent.pin,intent.port,intent.mute);
+            return;
+        }
+    }
+    void scanDlmsWasapi() {if(dlmsCanSelectWasapi())dlmsWasapi_.scan();}
+    auto dlmsWasapiInventory() const {return dlmsWasapi_.inventory();}
+    const juce::String& dlmsWasapiNotice()const noexcept{return dlmsWasapiNotice_;}
+    struct DlmsWasapiFeedback {juce::String label;bool failed=false;};
+    DlmsWasapiFeedback dlmsWasapiFeedback(const std::string& id)const {
+        if(dlmsWasapiPending_&&dlmsWasapiPending_->id==id)return {dlmsWasapiPending_->label,false};
+        if(dlmsWasapiFailed_&&dlmsWasapiFailed_->id==id)return {dlmsWasapiFailed_->label,true};
+        return {};
+    }
+    bool selectDlmsWasapi(std::uint64_t revision,std::uint64_t epoch,const std::string& id,
+                          const DlmsWasapiDevice& target,int side,bool mute) {
+        dlmsWasapiNotice_.clear();
+        if(!dlmsCanSelectWasapi()||epoch!=dryRoutingLab_.epoch()||revision!=dlmsDesignRevision()||
+           !target.valid()||side<0||side>1)return false;
+        const auto first=dryRoutingLab_.dlmsAuxFirstOrdinal();
+        const auto setup=deviceManager_.getAudioDeviceSetup();
+        const auto label=juce::String(target.name.c_str());
+        const auto& binding=*acceptedMixerBinding_;
+        if(secondaryOutput_.endpointId()==target.id){
+            dlmsWasapiNotice_="This playback device is assigned to STREAM. Select a different DLMS output.";
+            return false;
+        }
+        if(label==binding.playback||knownVirtualCableFeedbackPair(setup.inputDeviceName,label)){
+            dlmsWasapiNotice_="Choose a separate playback endpoint; use direct ports for the current device.";
+            return false;
+        }
+        const auto& routes=dryRoutingLab_.dlmsRoutes();
+        const bool sameEndpoint=dlmsWasapiAccepted_.id==target.id;
+        if(std::any_of(routes.begin(),routes.end(),[&](const auto& r){
+            return r.outputId!=id&&(r.ordinal==first+side||(!sameEndpoint&&r.ordinal>=first));
+        })){
+            dlmsWasapiNotice_="Output already in use, or another DLMS WASAPI device is still assigned.";
+            return false;
+        }
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        if(!device||!device->isOpen())return false;
+        const auto rate=device->getCurrentSampleRate();
+        const auto period=device->getCurrentBufferSizeSamples();
+        const auto sideLabel=side==0?"Left":"Right";
+        const auto caption=label+" / "+sideLabel;
+        const auto identity=("WASAPI|"+label.replaceCharacter('|','/')+"|"+sideLabel+"|"+
+            armix::device::WasapiEndpointIdentityGuard::fingerprint(target.id)).toStdString();
+        if(sameEndpoint&&dlmsWasapi_.ready(epoch)){
+            if(dlmsWasapiPending_&&dlmsWasapiPending_->id==id)dlmsWasapiPending_.reset();
+            const bool ok=dryRoutingLab_.setDlmsAuxRoute(revision,epoch,rate,id,side,identity,mute);
+            if(ok){clearFailedDlmsWasapi(id);rememberDlmsWasapi(id,target,side,mute);}
+            dlmsWasapiNotice_=ok?juce::String{}:juce::String("DLMS output unavailable");
+            return ok;
+        }
+        // Never feed a new physical device from the old destination's lease.
+        // Opening revokes the old sink immediately; remove this route's old
+        // authority only if it was already bound to one of its extra slots.
+        if(!sameEndpoint&&std::any_of(routes.begin(),routes.end(),[&](const auto& r){return r.outputId==id&&r.ordinal>=first;}))
+            if(!dryRoutingLab_.removeDlmsRoute(revision,id))return false;
+        const auto serial=dlmsWasapi_.connect(target,device->getName(),epoch,rate,period);
+        if(!serial){
+            dlmsWasapiNotice_="Could not start DLMS output worker";
+            return false;
+        }
+        clearFailedDlmsWasapi(id);
+        dlmsWasapiPending_=DlmsWasapiPending{serial,epoch,id,identity,caption,target,side,rate,mute};
+        dlmsWasapiNotice_="Opening DLMS WASAPI output…";
+        return true;
+    }
+    juce::String dlmsPlaybackDevice() const {
+        return acceptedMixerBinding_&&directFence_.permitted()&&!independent_.active()
+            ?acceptedMixerBinding_->playback:juce::String{};
+    }
     auto dlmsPorts() const {
         return acceptedMixerBinding_&&directFence_.permitted()&&!independent_.active()
             ?dryRoutingLab_.dlmsPorts(acceptedMixerBinding_->outputNames):std::vector<LiveDryRoutingLab::DlmsPort>{};
     }
     const auto& dlmsRoutes() const noexcept {return dryRoutingLab_.dlmsRoutes();}
     auto dlmsReadback() const noexcept {return dryRoutingLab_.dlmsReadback();}
-    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name){
+    struct DlmsMainMeter {std::uint64_t epoch{},frame{};float left{},right{};bool valid{};};
+    DlmsMainMeter dlmsMainMeter() const noexcept {
+        const auto ep=dryRoutingLab_.epoch(),frame=directCallbackCount();
+        if(!directRouteAuthorized()||independent_.active()||isOutputMuted()||
+           !dryRoutingLab_.channelIdPhysicalPcmActive()||!dryRoutingLab_.renderedNativeRevision())return {};
+        const auto l=dryRoutingLab_.peakLeft(),r=dryRoutingLab_.peakRight();
+        if(ep!=dryRoutingLab_.epoch()||!std::isfinite(l)||!std::isfinite(r))return {};
+        return {ep,frame,l,r,true};
+    }
+    auto dlmsAfsReadback() const {return dryRoutingLab_.dlmsAfsReadback();}
+    auto dlmsPeqReadback()const{return dryRoutingLab_.dlmsPeqReadback();}
+    void setDlmsPeqTap(int pin)noexcept{dryRoutingLab_.setDlmsPeqTap(pin);}
+    void setDlmsLimiterTap(int pin)noexcept{dryRoutingLab_.setDlmsLimiterTap(pin);}
+    void setDlmsAfsSpectrum(armix::lms::afs::Runtime::Source s) noexcept {dryRoutingLab_.setDlmsAfsSpectrum(s);}
+    auto dlmsAfsScope() const noexcept {return dryRoutingLab_.dlmsAfsScope();}
+    bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dryRoutingLab_.setDlmsAfsMode(m);}
+    bool editDlmsAfs(armix::lms::afs::Edit e,int slot,std::uint64_t gen) noexcept {return dryRoutingLab_.editDlmsAfs(e,slot,gen);}
+    bool setDlmsAfsOptions(armix::lms::afs::Options options) noexcept {return dryRoutingLab_.setDlmsAfsOptions(options);}
+    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name,bool muted=true){
         // Unassign always succeeds locally, without a driver call.
-        if(physical<0)return dryRoutingLab_.removeDlmsRoute(expected,id);
+        if(physical<0){
+            const bool ok=dryRoutingLab_.removeDlmsRoute(expected,id);
+            if(ok){
+                cancelPendingDlmsWasapi(id);dropUnusedDlmsWasapi();
+                DlmsOutputIntent unassigned;unassigned.mute=muted;
+                rememberDlmsOutput(id,std::move(unassigned));
+            }
+            return ok;
+        }
         if(ep!=dryRoutingLab_.epoch()||driverReadbackBlocked_||!directFence_.permitted()||
            !attached_||independent_.active()||!acceptedMixerBinding_||
            routeReconfiguring_.load(std::memory_order_acquire)||
@@ -2227,12 +2421,26 @@ public:
         if(deviceManager_.getCurrentAudioDevice()!=device||
            !armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,binding)||
            acceptedMixerBinding_->outputNames!=binding.outputNames)return false;
-        return dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name);
+        const bool ok=dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name,muted);
+        if(ok){
+            cancelPendingDlmsWasapi(id);dropUnusedDlmsWasapi();
+            const auto identity=dlmsDirectIdentity();
+            if(identity.isNotEmpty())
+                rememberDlmsOutput(id,{DlmsOutputIntent::Type::direct,binding.playback,identity,name,physical,muted});
+            else {
+                DlmsOutputIntent unverified;unverified.mute=muted;
+                rememberDlmsOutput(id,std::move(unverified));
+            }
+        }
+        return ok;
     }
+    void keepDlmsDirectRoute(const std::string& id) {cancelPendingDlmsWasapi(id);dropUnusedDlmsWasapi();}
     bool setDlmsRouteMute(std::uint64_t expected,const std::string& id,bool mute){
-        return dryRoutingLab_.setDlmsRouteMute(expected,id,mute);
+        const bool ok=dryRoutingLab_.setDlmsRouteMute(expected,id,mute);
+        if(ok)updateDlmsPendingMute(id,mute);
+        return ok;
     }
-    void clearDlmsRoutes() noexcept {dryRoutingLab_.clearDlmsRoutes();}
+    void clearDlmsRoutes() noexcept {dryRoutingLab_.clearDlmsRoutes();clearDlmsWasapiEndpoint();}
     juce::String captureLiveMixerControls(armix::session::MixerSessionDocument& document) {
         if(!secondaryResumeReady()||!acceptedMixerBinding_||mainInterruptedByDevice()||
            fxMovePhase_.load(std::memory_order_acquire)!=0)
@@ -2402,7 +2610,7 @@ public:
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
-            bool keepVerifiedMain=false,juce::StringArray* heldSlots=nullptr) {
+            bool keepVerifiedMain=false,juce::StringArray* heldBuiltIns=nullptr) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2456,10 +2664,9 @@ public:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         armix::session::NativeMixerSessionFxRestore::ExternalFactory verifiedFactory;
         if(external){
-            verifiedFactory=[&](const auto& insert,const auto& state,auto& out)
-                    ->armix::session::FxRestoreResult {
-                const auto result=(*external)(insert,state,out);
-                if(result.error.isNotEmpty())return result;
+            verifiedFactory=[&](const auto& insert,const auto& state,auto& out){
+                const auto failure=(*external)(insert,state,out);
+                if(failure.isNotEmpty())return failure;
                 auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(out.get());
                 if(!proxy||proxy->getSampleRate()!=inspected.live.rate||
                    !proxy->preparedQuantumMatches(inspected.live.frames))
@@ -2476,7 +2683,7 @@ public:
         juce::StringArray held;
         const auto error=armix::session::NativeMixerSessionFxRestore::prepare(
             document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,checkedExternal,
-            heldSlots?&held:nullptr);
+            heldBuiltIns?&held:nullptr);
         if(error.isNotEmpty())return "FX_PREPARE_FAILED: "+error;
         if(!directFence_.permitted())
             return "NEEDS_REMAP: DIRECT authorization changed during FX preparation";
@@ -2502,7 +2709,7 @@ public:
             setMasterGainLinear(gain);
             setMasterMuted(mute);setMasterMono(mono);
         }
-        if(heldSlots)*heldSlots=std::move(held);
+        if(heldBuiltIns)*heldBuiltIns=std::move(held);
         return {};
     }
 
@@ -2543,8 +2750,9 @@ public:
     }
     LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute(std::uint64_t deck) {
         LiveDryRoutingLab::NativeBusResult rejected;rejected.error="MEDIA_ROUTE_NOT_READY";
+        const bool browserSource=deck==armix::browser::sourceId;
         if(deck<1||deck>3||driverReadbackBlocked_||!attached_||!directFence_.permitted()||
-           independent_.active()||masterMute_.load(std::memory_order_acquire)||
+           independent_.active()||(!browserSource&&masterMute_.load(std::memory_order_acquire))||
            routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
@@ -2566,9 +2774,13 @@ public:
                 return rejected;
         }
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
-        if(!rev||!dormantAdditionReady(ep,rev)||!verifiedMainPlaybackObserved()||
-           liveOutputArmFault(false).isNotEmpty())return rejected;
         const auto disarmed=allOutputsDisarmed();
+        // Browser input assignment is not hardware output authorization.
+        // Keep observed hardware for a live join; a disarmed Browser join
+        // can use the accepted graph without passing the MAIN arm policy.
+        if(!rev||!dormantAdditionReady(ep,rev)||
+           ((!browserSource||!disarmed)&&!verifiedMainPlaybackObserved())||
+           (!browserSource&&liveOutputArmFault(false).isNotEmpty()))return rejected;
         const auto ticket=secondaryOutput_.captureProducerTicket();
         const auto valid=[this,ep,rev,disarmed,ticket]{
             return dormantAdditionReady(ep,rev)&&disarmed==allOutputsDisarmed()&&
@@ -2578,6 +2790,9 @@ public:
     }
     // CONTROL only: capture is an explicit, separately owned source.
     armix::device::ApplicationPcmIngress& applicationInput() noexcept {return applicationIngress_;}
+    auto applicationRestoreLease(armix::mixer::ChannelId id) const noexcept {
+        return dryRoutingLab_.applicationRestoreLease(id);
+    }
     armix::mixer::ChannelId applicationInputChannel() const noexcept {
         return dryRoutingLab_.nativePlayerSource(armix::device::applicationSourceId);
     }
@@ -2828,7 +3043,7 @@ public:
             dryRoutingLab_.sessionLiveControlRevision(),dryRoutingLab_.logicalInputRevision(),
             dryRoutingLab_.logicalOutputRevision(),masterGain_.load(std::memory_order_relaxed),
             masterMute_.load(std::memory_order_relaxed),masterMono_.load(std::memory_order_relaxed),
-            wantsMainContinuation()};
+            wantsMainContinuation(),dryRoutingLab_.dlmsDesignRevision()};
     }
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return dryRoutingLab_.nativeTopologyMatches(ep,rev);
@@ -3411,7 +3626,7 @@ public:
 #endif
                     std::unique_ptr<juce::AudioProcessor> processor;
                     bool faultDryEligible=false;
-                    const auto error=vendor&&external?(*external)(insert,state,processor).error:
+                    const auto error=vendor&&external?(*external)(insert,state,processor):
                         armix::session::NativeMixerSessionFxRestore::prepareProcessor(
                             insert,&state,formats_,rate,juce::jmax(32,frames),processor,&faultDryEligible);
                     if(error.isNotEmpty())return error;
@@ -4343,7 +4558,9 @@ public:
     bool hasVerifiedExternalOutputIntent() const noexcept {
         return dryRoutingLab_.hasVerifiedExternalOutputIntent();
     }
-    void pollDryRoutingLab() noexcept {dryRoutingLab_.poll();}
+    // The shell control timer, not a status read or the RT callback, owns
+    // async endpoint completion even when WebView and the DLMS tab are hidden.
+    void serviceDlmsEndpointControl() {pollDlmsWasapi();}
 
     // CONTROL only: the existing callback watchdog owns this observation.
     // It is not a new RT fence or hardware authorization.
@@ -5194,10 +5411,106 @@ private:
     juce::String startupFallbackReason_; // control-thread-only startup diagnostics
     armix::device::JuceIndependentClockDevice independent_;
     armix::device::LiveSecondaryOutputDevice secondaryOutput_;
+    armix::device::DlmsWasapiSink dlmsWasapi_;
+    struct DlmsWasapiPending {
+        std::uint64_t serial=0,epoch=0;
+        std::string id,identity;
+        juce::String label;
+        DlmsWasapiDevice target;
+        int side=0;double rate=0.;bool mute=false;
+    };
+    struct DlmsWasapiFailure {std::string id;juce::String label;};
+    std::optional<DlmsWasapiPending> dlmsWasapiPending_;
+    std::optional<DlmsWasapiFailure> dlmsWasapiFailed_;
+    DlmsWasapiDevice dlmsWasapiAccepted_;
+    juce::String dlmsWasapiNotice_;
+    armix::lms::LocalOutputIntents dlmsLocalIntents_;
+    std::unordered_set<std::string> dlmsRecallAttempted_;
+    std::uint64_t dlmsLocalRevision_=0,dlmsRecallEpoch_=0;
+    void rememberDlmsOutput(const std::string& id,DlmsOutputIntent value){
+        const auto it=dlmsLocalIntents_.find(id);
+        if(it!=dlmsLocalIntents_.end()&&it->second==value)return;
+        dlmsLocalIntents_[id]=std::move(value);++dlmsLocalRevision_;
+    }
+    void rememberDlmsWasapi(const std::string& id,const DlmsWasapiDevice& d,int side,bool mute){
+        rememberDlmsOutput(id,{DlmsOutputIntent::Type::wasapi,juce::String(d.name.c_str()),
+            juce::String(d.id.c_str()),{},side,mute});
+    }
+    juce::String dlmsDirectIdentity()const {
+        if(!acceptedMixerBinding_)return {};
+        if(acceptedMixerBinding_->backend=="ASIO"&&asioPinnedRegistration_.valid())
+            return "ASIO|"+juce::String(asioPinnedRegistration_.registryKey.c_str())+"|"+
+                juce::String(asioPinnedRegistration_.canonicalClsid.c_str());
+        if(acceptedMixerBinding_->backend.startsWith("Windows Audio")&&acceptedWasapiBinding_&&
+           acceptedWasapiBinding_->epoch==dryRoutingLab_.epoch())
+            return "WASAPI|"+juce::String(acceptedWasapiBinding_->endpoints.renderId.c_str());
+        return {};
+    }
+    std::array<std::array<float,LiveDryRoutingLab::Block::hardFrameLimit>,2> dlmsWasapiScratch_{};
+    // CONTROL only: a physical WASAPI endpoint must have one PCM owner.
+    bool dlmsOwnsWasapiEndpoint(const juce::String& label,const std::wstring& id)const {
+        const auto matches=[&](const DlmsWasapiDevice& device){
+            return device.valid()&&(!id.empty()?device.id==id:
+                (label.isNotEmpty()&&label==juce::String(device.name.c_str())));
+        };
+        return (dlmsWasapiPending_&&matches(dlmsWasapiPending_->target))||matches(dlmsWasapiAccepted_);
+    }
+    void clearDlmsWasapiEndpoint(){
+        dlmsWasapiPending_.reset();dlmsWasapiFailed_.reset();
+        dlmsWasapiAccepted_={};dlmsWasapiNotice_.clear();dlmsWasapi_.clear();
+    }
+    void clearFailedDlmsWasapi(const std::string& id){
+        if(dlmsWasapiFailed_&&dlmsWasapiFailed_->id==id){
+            dlmsWasapiFailed_.reset();dlmsWasapiNotice_.clear();
+        }
+    }
+    void cancelPendingDlmsWasapi(const std::string& id){
+        if(dlmsWasapiPending_&&dlmsWasapiPending_->id==id){
+            dlmsWasapiPending_.reset();dlmsWasapiNotice_.clear();
+        }
+        clearFailedDlmsWasapi(id);
+    }
+    void dropUnusedDlmsWasapi(){
+        if(dlmsWasapiPending_)return;
+        const auto first=dryRoutingLab_.dlmsAuxFirstOrdinal();
+        if(first<0||std::none_of(dryRoutingLab_.dlmsRoutes().begin(),dryRoutingLab_.dlmsRoutes().end(),
+                               [&](const auto& r){return r.ordinal>=first;})){
+            if(dlmsWasapiAccepted_.valid()||dlmsWasapi_.ready(dryRoutingLab_.epoch()))dlmsWasapi_.clear();
+            dlmsWasapiAccepted_={};
+        }
+    }
+    void pollDlmsWasapi() {
+        auto result=dlmsWasapi_.takeResult();
+        if(!result){
+            if(dlmsWasapiAccepted_.valid())dropUnusedDlmsWasapi();
+            return;
+        }
+        if(!dlmsWasapiPending_||dlmsWasapiPending_->serial!=result->serial){
+            dropUnusedDlmsWasapi();
+            return;
+        }
+        const auto p=std::move(*dlmsWasapiPending_);dlmsWasapiPending_.reset();
+        if(result->error.isNotEmpty()||!dlmsCanSelectWasapi()||p.epoch!=dryRoutingLab_.epoch()||
+           !dlmsWasapi_.ready(p.epoch)||
+           !dryRoutingLab_.setDlmsAuxRoute(dlmsDesignRevision(),p.epoch,p.rate,p.id,p.side,p.identity,p.mute)){
+            dlmsWasapi_.clear();
+            dlmsWasapiFailed_=DlmsWasapiFailure{p.id,p.label};
+            const auto reason=result->error.isNotEmpty()?result->error:juce::String("Output changed; select it again");
+            dlmsWasapiNotice_=p.label+": "+reason;
+            return;
+        }
+        rememberDlmsWasapi(p.id,result->device,p.side,p.mute);
+        dlmsWasapiAccepted_=std::move(result->device);
+        dlmsWasapiNotice_.clear();
+    }
     armix::mixer::DynamicProgrammeBlock secondaryProgrammePcm_; // primary callback lease
     std::atomic<std::uint64_t> secondaryProgrammeSource_{0},secondaryProgrammeEpoch_{0},
         secondaryProgrammeWorkspace_{0},secondaryProgrammeAppliedTicket_{0};
     std::atomic_flag primaryCallbackLease_=ATOMIC_FLAG_INIT;
+    armix::editor::RecorderService audioEditorRecorder_;
+    armix::editor::PreviewTransport audioEditorPreview_;
+    armix::editor::MainAuditionMix editorMainMix_;
+    std::array<std::array<float,maxFrames>,2> editorPreviewScratch_{};
     std::optional<juce::AudioDeviceManager::AudioDeviceSetup> savedDirectSetup_;
     juce::AudioPluginFormatManager formats_;
     // Strong ownership stays on CONTROL. The admitted native ChannelId
@@ -5353,6 +5666,7 @@ private:
         setOutputMuted(true); // transient hardware gate, NOT an operator MUTE
         loopback_.interrupted();
         secondaryOutput_.invalidateSource(); // source clock may have changed
+        dlmsWasapi_.invalidateSource();
         dryRoutingLab_.prepareDevice(d); // exact active mask, before callback
         if (!independent_.active())
         {
@@ -5375,6 +5689,7 @@ private:
         soundPad_.invalidate();
         soundPadRate_.store(static_cast<int>(sampleRateHz_+.5),std::memory_order_release);
         playerDeck_.deviceRate(sampleRateHz_); // worker resampler rebind, no ASIO disk I/O
+        audioEditorPreview_.deviceRate(static_cast<unsigned>(sampleRateHz_+.5));editorMainMix_.reset();
         (void)browserIngress_.prepareDevice(sampleRateHz_,d->getCurrentBufferSizeSamples());
         (void)applicationIngress_.prepareDevice(sampleRateHz_,d->getCurrentBufferSizeSamples());
         diagnosticTone_.prepare (sampleRateHz_); // device stopped; no RT allocation
@@ -5429,12 +5744,14 @@ private:
         monitor_.store(false,std::memory_order_release);
         loopback_.interrupted();
         secondaryOutput_.invalidateSource(); // explicit reconnect required after device stop
+        dlmsWasapi_.invalidateSource();
         renderPressure_.breakSequence();cadence_.breakSequence();
         masterLoudness_.prepare (0.0); // clear validity across device epoch
         dryRoutingLab_.deviceStopped();
         soundPadRate_.store(0,std::memory_order_release);
         soundPad_.invalidate(); // no stale PCM after a device generation change
         playerDeck_.deviceRate(0.0); // invalidates old PCM generation
+        audioEditorPreview_.deviceRate(0);editorMainMix_.reset();
         browserIngress_.deviceStopped();
         applicationIngress_.deviceStopped();
         deviceStopCount_.fetch_add (1, std::memory_order_relaxed);
@@ -5608,6 +5925,13 @@ private:
         // Scope receipt covers normal and intentionally silent blocks. A
         // callback stuck in DSP/driver code cannot publish completion.
         const CompletedCallback completed{callbackCompletedCount_};
+        const auto recorderTicket=audioEditorRecorder_.ticket();
+        struct RecorderBlockReceipt {
+            armix::editor::RecorderService& recorder;
+            std::uint64_t ticket;
+            bool delivered=false;
+            ~RecorderBlockReceipt(){if(ticket&&!delivered)recorder.unavailable(ticket);}
+        } recorderReceipt{audioEditorRecorder_,recorderTicket};
         // Fail closed if JUCE silently rerouted ASIO/WASAPI after hotplug or
         // while the user is changing devices. Atomic gate only: no name hash,
         // allocations, OS calls or device restart on the realtime callback.
@@ -5757,6 +6081,14 @@ private:
                     !topologyPublicationMute_.load(std::memory_order_acquire),
                 secondaryTicket!=0,nativePcm);
             const bool outputPermitted=outputGate.renderMain;
+            const auto dlmsTicket=samples>0&&
+                samples<=LiveDryRoutingLab::Block::hardFrameLimit?
+                dlmsWasapi_.capture(outputLease.epoch):0;
+            std::array<float*,2> dlmsAux{};
+            if(dlmsTicket&&outputGate.hardware)for(std::size_t side=0;side<dlmsAux.size();++side){
+                dlmsAux[side]=dlmsWasapiScratch_[side].data();
+                std::fill_n(dlmsAux[side],samples,0.f);
+            }
             const auto programmeId=secondaryProgrammeSource_.load(std::memory_order_acquire);
             const auto programmeWorkspace=secondaryProgrammeWorkspace_.load(std::memory_order_acquire);
             const bool captureProgramme=outputGate.secondary&&programmeId&&nativePcm&&
@@ -5807,6 +6139,13 @@ private:
             // whole callback, not to every physical/stream output.
             const int routedFxMove=fxMovePhase_.load(std::memory_order_acquire);
             if(cycle.graph)cycle.graph->routedMoveRamp.begin(routedFxMove,samples);
+            armix::editor::LogicalMainTap recorderTap;
+            bool editorMainReady=false;
+            const bool editorAudition=audioEditorPreview_.requested()||editorMainMix_.active();
+            const bool requestRecorderMain=recorderTicket&&nativePcm&&!probePermit&&
+                activeDiagnosticRoute==armix::diagnostics::Route::normal&&
+                !routeReconfiguring_.load(std::memory_order_acquire)&&
+                !topologyPublicationMute_.load(std::memory_order_acquire);
             const bool routed=dryRoutingLab_.process(inputs,inputChannels,outputs,
                      outputChannels,samples,
                      masterGain_.load(std::memory_order_relaxed),
@@ -5823,7 +6162,18 @@ private:
                      outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&pflRenderAuthorized()&&
                          !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())?secondaryTicket:0,
                      &secondaryPflTap,programmeId!=0,outputGate.hardware&&
-                         activeDiagnosticRoute==armix::diagnostics::Route::normal);
+                         activeDiagnosticRoute==armix::diagnostics::Route::normal,
+                     requestRecorderMain?&recorderTap:nullptr,editorAudition?&editorMainReady:nullptr,dlmsAux);
+            if(dlmsTicket&&outputLease.epoch==dryRoutingLab_.epoch())
+                dlmsWasapi_.publish(outputLease.epoch,dlmsTicket,
+                    routed?dlmsAux[0]:nullptr,routed?dlmsAux[1]:nullptr,samples);
+            if(routed&&recorderTap.valid()&&recorderTap.frames==samples&&
+               recorderTap.epoch==dryRoutingLab_.epoch()&&
+               sampleRateHz_>=1.0&&sampleRateHz_<=384000.0){
+                recorderReceipt.delivered=audioEditorRecorder_.publish(recorderTicket,recorderTap.epoch,
+                    static_cast<unsigned>(sampleRateHz_+0.5),recorderTap.left,recorderTap.right,
+                    static_cast<unsigned>(samples));
+            }
             if(cycle.graph){
                 cycle.graph->routedMoveRamp.begin(0,0);
                 // All slices of the old rack are complete before publication.
@@ -5964,10 +6314,27 @@ private:
                 for(int channel=0;channel<outputChannels;++channel)
                     if(outputs && outputs[channel])
                         juce::FloatVectorOperations::clear(outputs[channel],samples);
+            // Audition is local to the existing MAIN driver pair. By this
+            // point recording, DLMS, MON, EXTERNAL and STREAM already consumed
+            // programme PCM. No Route Apply, MON prerequisite, or FX wait.
+            if(editorAudition){
+                const bool allowed=editorMainReady&&outputGate.hardware&&
+                    physicalMain[0]&&physicalMain[1]&&physicalMain[0]!=physicalMain[1]&&
+                    !probePermit&&!cycle.fadeOut&&mainPatchFade.phase==armix::mixer::BusPatchEnvelope::idle&&
+                    samples<=maxFrames&&outputLease.epoch==dryRoutingLab_.epoch();
+                if(allowed){
+                    const auto key=(static_cast<std::uint64_t>(nativeMainPair[0]+1)<<32)|
+                        static_cast<std::uint32_t>(nativeMainPair[1]+1);
+                    const auto n=audioEditorPreview_.pull(editorPreviewScratch_[0].data(),
+                        editorPreviewScratch_[1].data(),samples,static_cast<unsigned>(sampleRateHz_+.5),true);
+                    editorMainMix_.apply(outputLease.epoch,key,physicalMain[0],physicalMain[1],samples,
+                        editorPreviewScratch_[0].data(),editorPreviewScratch_[1].data(),static_cast<int>(n));
+                }else{editorMainMix_.reset();audioEditorPreview_.unavailable();}
+            }
             // Reuse the exact post-DSP/fade peaks rather than re-scanning PCM.
             const bool wroteMain=outputGate.hardware&&routed&&physicalMain[0]&&physicalMain[1];
             const bool wroteMonitor=internalMain&&outputGate.hardware&&routed&&nativeMonitor[0]&&nativeMonitor[1];
-            if(internalMain&&(wroteMain||wroteMonitor)){
+            if((internalMain||editorAudition)&&(wroteMain||wroteMonitor)){
                 // Do not report the stream scratch as driver PCM. Prefer
                 // restored MAIN; otherwise report the surviving MONITOR.
                 const auto& pair=wroteMain?physicalMain:nativeMonitor;

@@ -15,9 +15,17 @@ int main(){
     std::array<std::array<float,256>,4> buf{};std::array<float*,4> hw{};
     for(int i=0;i<4;++i){buf[i].fill(.77f);hw[i]=buf[i].data();}
     LiveSpeakerOutputStage::Occupied occupied;occupied.set(0);occupied.set(1);
-    auto render=[&](std::uint64_t epoch=7,bool allow=true){LiveSpeakerOutputStage::Render lease(stage,epoch,allow);lease.process(l.data(),r.data(),hw.data(),4,256,occupied);};
+    auto render=[&](std::uint64_t epoch=7,bool allow=true){
+        // Distinct live MAIN samples must survive every DLMS topology, gain,
+        // mute, collision and epoch transition bit-for-bit, not just the peak.
+        for(int i=0;i<256;++i){buf[0][i]=.31f+i*.001f;buf[1][i]=-.27f-i*.001f;}
+        const auto mainL=buf[0],mainR=buf[1];
+        LiveSpeakerOutputStage::Render lease(stage,epoch,allow);
+        lease.process(l.data(),r.data(),hw.data(),4,256,occupied);
+        assert(buf[0]==mainL&&buf[1]==mainR);
+    };
     for(int i=0;i<40;++i)render();
-    assert(buf[0].back()==.77f&&buf[1].back()==.77f&&std::abs(buf[2].back()-.2f)<.001f);
+    assert(std::abs(buf[2].back()-.2f)<.001f);
     assert(stage.readback(7).frames>0&&!stage.readback(7).pending&&!stage.readback(7).failed);
     occupied.set(2);buf[2].fill(.42f);render();
     assert(buf[2].back()==.42f&&stage.readback(7).status[2]==LiveSpeakerOutputStage::Status::occupied);
@@ -28,6 +36,7 @@ int main(){
     for(int i=0;i<50;++i)render();
     assert(std::abs(buf[2].back()-.2f)<.001f);
     const auto prepared=stage.readback(7).preparedRevision;
+    const auto afsScope=stage.afsScope();
     d.outputs[0].gainDb=-6.;assert(stage.updateDesign(d));
     d.outputs[0].gainDb=-12.;assert(stage.updateDesign(d));stage.poll(7);
     assert(stage.readback(7).preparedRevision==prepared&&stage.readback(7).pending);
@@ -35,6 +44,7 @@ int main(){
     assert(stage.readback(7).appliedRevision==stage.readback(7).revision&&!stage.readback(7).pending);
     for(int i=0;i<40;++i)render();
     assert(std::abs(buf[2].back()-.2f*std::pow(10.f,-12.f/20.f))<.001f);
+    assert(stage.afsScope()==afsScope); // hot trim retained AFS runtime
     // Adding a muted destination must not fade an unchanged delayed
     // output into an empty delay ring. Assert continuity sample by sample.
     routes.push_back({"OUT-2","device:physical2",1,true});
@@ -45,11 +55,73 @@ int main(){
         for(float sample:buf[2])assert(std::abs(sample-expected)<.001f);
     }
     assert(!stage.readback(7).pending);
+    // Actual reused compressor operates on the DLMS destination before its limiter.
+    d.outputs[0].compressor.enabled=true;d.outputs[0].compressor.settings.thresholdDb=-50.f;d.outputs[0].compressor.settings.ratio=4.f;
+    assert(stage.updateDesign(d));stage.poll(7);
+    for(int i=0;i<160;++i)render();
+    assert(std::abs(buf[2].back())<expected*.95f);
+    const auto gr=stage.readback(7).compressorGr[2];
+    assert(compressorGrSequence(gr)>0&&compressorGrValue(gr)>0.f);
+    assert(stage.readback(7).compressorGr[1]==0);
+    d.outputs[0].compressor.enabled=false;assert(stage.updateDesign(d));stage.poll(7);
+    for(int i=0;i<80;++i)render();
+    assert(std::abs(buf[2].back()-expected)<.001f);
+    assert(compressorGrSequence(stage.readback(7).compressorGr[2])>0&&compressorGrValue(stage.readback(7).compressorGr[2])==0.f);
     d.outputs[0].section=3;assert(stage.updateDesign(d));
     buf[2].fill(0.f);render();assert(buf[2].back()==0.f);
     stage.poll(7);render();
     buf[2].fill(.31f);render(8);assert(buf[2].back()==.31f);
     stage.poll(8);assert(stage.routes().empty());
     buf[2].fill(.25f);render();assert(buf[2].back()==.25f);
-    std::puts("PASS DLMS primary sink: occupied pin isolation, coalesced gain, route and epoch revocation");
+    // Real source PEQ, one-way stereo, before AFS/crossover. The MAIN input
+    // arrays must remain unchanged and bypass must recover exact dry PCM.
+    auto source=OfflineSpeakerEditor::newStereoFourWay();source.ways=1;source.crossoverHz.clear();source.outputs.resize(2);
+    source.outputs[0].section=source.outputs[1].section=0;
+    std::vector<LiveSpeakerOutputStage::Route> stereo{{"OUT-1","test:sourceL",2,false},{"OUT-2","test:sourceR",3,false}};
+    assert(stage.submit(8,48000.,256,4,source,stereo));stage.poll(8);
+    int clock=0;auto tone=[&]{
+        for(int i=0;i<256;++i){l[i]=.2f*float(std::sin(2.*3.14159265358979323846*1000.*double(clock++)/48000.));r[i]=-.5f*l[i];}
+        const auto original=l,originalR=r;render(8);assert(l==original&&r==originalR);
+    };
+    for(int i=0;i<20;++i)tone();
+    for(int i=0;i<256;++i)assert(std::abs(buf[2][i]-l[i])<.00001f&&std::abs(buf[3][i]-r[i])<.00001f);
+    source.inputPeq={{1000.,1.,-12.,true}};assert(stage.updateDesign(source));stage.poll(8);
+    for(int i=0;i<80;++i)tone();
+    const float scale=std::pow(10.f,-12.f/20.f);
+    for(int i=0;i<256;++i){assert(std::abs(buf[2][i]-l[i]*scale)<.0001f);assert(std::abs(buf[3][i]-r[i]*scale)<.0001f);}
+    source.outputs[0].limiterEnabled=true;source.outputs[0].ceilingDbfs=-30.;stage.setLimiterTap(2);assert(stage.updateDesign(source));stage.poll(8);
+    for(int i=0;i<40;++i)tone();
+    const auto limit=LimiterHistory::decode(stage.readback(8).limiterMeter[2]);
+    assert(limit.valid&&limit.gr>3.5f&&limit.gr<4.5f&&std::abs(limit.out+30.f)<.06f);
+    stage.setLimiterTap(-1);assert(stage.readback(8).limiterMeter[2]==0);source.outputs[0].limiterEnabled=false;
+    source.inputPeq.clear();assert(stage.updateDesign(source));stage.poll(8);
+    for(int i=0;i<8;++i)tone();
+    for(int i=0;i<256;++i)assert(std::abs(buf[2][i]-l[i])<.00001f&&std::abs(buf[3][i]-r[i])<.00001f);
+    // A single post-DLMS render simultaneously addresses verified native
+    // pins and two isolated buffers for an independently clocked sink.
+    auto aux=source;aux.outputs[0].gainDb=-6.;
+    std::vector<LiveSpeakerOutputStage::Route> mixed{{"OUT-1","wasapi|endpoint|L",4,false},{"OUT-2","test:sourceR",3,false}};
+    assert(stage.submit(8,48000.,256,4,aux,mixed,true));stage.poll(8);
+    std::array<float,256> extraL{},extraR{};
+    l.fill(.2f);r.fill(-.1f);
+    for(int i=0;i<40;++i){
+        const auto mainL=buf[0],mainR=buf[1],unused=buf[2];
+        LiveSpeakerOutputStage::Render lease(stage,8,true);
+        lease.process(l.data(),r.data(),hw.data(),4,256,occupied,{{extraL.data(),extraR.data()}});
+        assert(buf[0]==mainL&&buf[1]==mainR&&buf[2]==unused);
+    }
+    assert(std::abs(extraL.back()-.2f*std::pow(10.f,-6.f/20.f))<.0001f);
+    assert(extraR.back()==0.f&&std::abs(buf[3].back()+.1f)<.0001f);
+    render(8);assert(stage.readback(8).status[4]==LiveSpeakerOutputStage::Status::missing);
+    assert(stage.readback(8).status[3]==LiveSpeakerOutputStage::Status::live);
+    {
+        // Matching total channel count isn't sufficient: aux ordinal 4
+        // MUST NOT turn into physical channel 4 if the device map changes.
+        std::array<float*,6> wrong{{hw[0],hw[1],hw[2],hw[3],extraL.data(),extraR.data()}};
+        extraL.fill(.77f);
+        LiveSpeakerOutputStage::Render lease(stage,8,true);
+        lease.process(l.data(),r.data(),wrong.data(),6,256,occupied);
+        assert(extraL.back()==.77f);
+    }
+    std::puts("PASS DLMS primary/aux sink: occupied pin isolation, coalesced gain, route and epoch revocation");
 }

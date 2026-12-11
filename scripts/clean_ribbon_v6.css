@@ -478,3 +478,6 @@ html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands
 html.armix-native-desktop .app[data-armix-browser-docked] #armix-ribbon-commands.armix-ribbon #moreTools .armix-menu-flyout{
  width:min(244px,calc((var(--armix-dock-body-width) - 16px)/2));
 }
+
+/* DLMS is a Mixer child. Keep the real navigation at y=0 even in a short
+   WebView viewport, independent of the normal body min-height and scroll. */

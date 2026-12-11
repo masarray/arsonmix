@@ -144,7 +144,7 @@ test('ASIO is the preferred first-run live backend only for one same-driver dupl
 test('saved ASIO startup failure keeps the host callback registered for manual AUDIO SETUP recovery',()=>{
   const registration=engine.indexOf('deviceManager_.addAudioCallback (this);');
   // Product default requests stereo IN 1+2; saved explicit masks remain authoritative.
-  const initialise=engine.indexOf('auto error = deviceManager_.initialise (2, 2, savedSettings, !savedRoute);');
+  const initialise=engine.indexOf('auto error = deviceManager_.initialise (firstRunPlayback ? 0 : 2, 2, savedSettings, !savedRoute);');
   assert.ok(registration>=0 && registration<initialise);
   // Cold-start retry must not register the same callback twice.
   const guard=engine.indexOf('if(!attached_) {');
@@ -155,7 +155,8 @@ test('saved ASIO startup failure keeps the host callback registered for manual A
   const defer=engine.indexOf('if(deferPhysicalOpen)return',registration);
   assert.ok(registration<defer&&defer<saved);
   assert.match(engine.slice(guard,defer),/if\(!attached_\)\s*\{\s*deviceManager_\.addAudioCallback \(this\);\s*attached_ = true;\s*\}/);
-  assert.match(engine.slice(defer,saved),/^if\(deferPhysicalOpen\)return "[^"]+";\s*$/);
+  assert.match(engine.slice(defer,saved),/^if\(deferPhysicalOpen\)return "[^"]+";/);
+  assert.ok(defer<engine.indexOf('if(firstRunPlayback)',defer));
   assert.doesNotMatch(engine.slice(guard,saved),/removeAudioCallback|deviceManager_\.initialise|deviceManager_\.closeAudioDevice/);
   const failure=engine.indexOf('if (error.isNotEmpty()) {',initialise);
   const success=engine.indexOf('startupAsioRetryIdentity_.reset();',failure);
@@ -171,7 +172,9 @@ test('saved ASIO startup failure keeps the host callback registered for manual A
   assert.match(host,/\[this\] \{engine_\.beginManualAudioSetup\(\);\}/);
   const apply=host.slice(host.indexOf('void applyCustomAudioDevice('),host.indexOf('// A Windows native Explorer picker'));
   assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
-  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\{\},nullptr,false\)/);
+  const workerDone=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
+  assert.match(workerDone,/Apply::Outcome::deviceReadyUnbound/);
+  assert.doesNotMatch(workerDone,/rollbackVerified|openSelectedAudioDevice/);
 });
 
 test('P0 ASIO live direct route fence blocks hotplug substitution before DSP',()=>{

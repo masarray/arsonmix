@@ -8,6 +8,7 @@ struct CheckpointStamp {
     std::uint64_t epoch=0,graph=0,live=0,logicalIn=0,logicalOut=0;
     float masterGain=0;
     bool masterMute=false,masterMono=false,resumeMain=false;
+    std::uint64_t dlmsDesign=0; // detached speaker settings, not physical route authority
     bool operator==(const CheckpointStamp&) const noexcept = default;
 };
 class SessionCheckpointCadence final {

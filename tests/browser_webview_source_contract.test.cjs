@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
+const read=p=>require("node:fs").readFileSync(require("node:path").join(__dirname,"..",p),"utf8");
 const vm=require("../web/approved-channel-strip-view-model.js");
-const browser={label:"Browser",mode:"BROWSER",left:-1,right:-1};
+const browser={label:"Browser Audio",mode:"BROWSER",left:-1,right:-1};
 const graph={revision:"5",rosterRevision:"4",channels:[{id:"7",role:"INPUT",source:{sourceFormat:"BROWSER",sourceId:"3"}}]};
 const hardware={device:{epoch:"2"},raw:{mixerSession:{authority:"CHANNEL_ID"}}};
 const native={admitted:true,device:{epoch:"2"},graph};
@@ -15,7 +16,7 @@ test("Browser source uses canonical ChannelId identity, never M4 or physical pin
  assert.equal(vm.sourceDispatchPlan({authority:"M4",entry:selection.entry,hardware,native,channel:0,choices:[browser],deviceReady:true}).kind,"UNAVAILABLE");
  assert.equal(vm.sourceQueueSelection({choice:{...browser,left:1},choices:[browser],epoch:"2"}).kind,"UNAVAILABLE");
  assert.equal(vm.sourceQueueSelection({choice:{...browser,deckId:"1"},choices:[browser],epoch:"2"}).kind,"UNAVAILABLE");
- assert.equal(vm.readbackBindings({native,channel:graph.channels[0],channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"Browser");
+ assert.equal(vm.readbackBindings({native,channel:graph.channels[0],channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"Browser Audio");
  assert.equal(vm.readbackBindings({native,channel:{...graph.channels[0],source:{sourceFormat:"BROWSER",sourceId:"2"}},channels:graph.channels,targets:[],inputLabel:()=>"wrong"}).input,"None");
 });
 
@@ -35,7 +36,7 @@ test("Browser control remains reachable with the Browser dock open",()=>{
  assert.ok(panel.includes("panel_.onHide=[this]{hide();}"));
 });
 
-test("Browser V8.1 restores visible state once, passive startup never requests audio, YouTube command is native",()=>{
+test("Browser V8.1 restores visible state once, passive startup prepares input without requesting playback, YouTube command is native",()=>{
  const fs=require("node:fs"),path=require("node:path");
  const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
  const panel=read("src/browser/NativeBrowserWorkspace.h");
@@ -44,7 +45,7 @@ test("Browser V8.1 restores visible state once, passive startup never requests a
  assert.match(panel,/defaultRatio/);
  assert.match(panel,/if\(startupApplied_\)return;/);
  assert.match(panel,/model\.visible=restoreVisible_/);
- assert.match(panel,/if\(model\.visible\)panel_\.showSavedPage\(false\)/);
+ assert.match(panel,/if\(model\.visible\)\{\s*panel_\.showSavedPage\(false\);[\s\S]*?if\(audioSessionActive\(\)&&onAudioPrepare\)onAudioPrepare\(\)/);
  assert.match(panel,/setProperty\("visible",model\.visible\)/);
  assert.match(panel,/setProperty\("url",panel_\.savedAddress\(\)\)/);
  assert.match(panel,/if\(startupApplied_\)save\(\);panel_\.session\.stop\(\)/);
@@ -67,7 +68,8 @@ test("WebView docks Browser below the measured full-width WebView ribbon",()=>{
  assert.match(ribbon,/bar\.getBoundingClientRect\(\)\.bottom/);
  assert.match(ribbon,/operation:'RIBBON_METRICS',navigationBottom,commandsBottom/);
  assert.match(app,/double\(args\.getProperty\("commandsBottom",0\)\),mixerZoom_\.factor\(\)/);
- assert.match(host,/belowMixerRibbon\(base,ribbonBottom_\)/);
+ assert.match(host,/const int ribbon=juce::jlimit\(0,area\.getHeight\(\),ribbonBottom_\);/);
+ assert.match(host,/belowMixerRibbon\(base,ribbon\)/);
  assert.match(host,/workspace_\.place\(area,present,pane\)/);
 });
 
@@ -81,7 +83,7 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  const css=read("scripts/clean_ribbon_v6.css");
  const toolbar=read("src/browser/NativeBrowserWorkspace.h");
  assert.match(host,/dockPane_\.addToDesktop\(0,parent\)/);
- assert.match(host,/SetWindowPos\(background,foreground,/);
+ assert.match(host,/position\(dockWindow,HWND_TOP,dockBounds,0\)/);
  assert.match(host,/mixerPlane_\.addAndMakeVisible\(mixer_\);/);
  assert.match(app,/setProperty\("dockBodyWidth",browserHost_->dockBodyWidth\(\)\)/);
  assert.match(ribbon,/app.style.setProperty\('--armix-dock-body-width',width\+'px'\)/);
@@ -91,7 +93,7 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
 });
 
-test("One foreground region puts every popup above Browser without manipulating media",()=>{
+test("Inline popups hide the whole Browser presentation without manipulating media",()=>{
  const {readFileSync}=require("node:fs"),{join}=require("node:path");
  const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
  const host=read("src/browser/WebViewBrowserHost.h");
@@ -102,11 +104,259 @@ test("One foreground region puts every popup above Browser without manipulating 
  assert.match(ribbon,/role="dialog"/);
  assert.match(bridge,/root.setAttribute\("data-armix-mixer-foreground",""\)/);
  assert.match(app,/setMixerForeground\(bool\(modal\),regions.getArray\(\)\)/);
- assert.match(host,/SetWindowPos\(background,foreground,/);
- assert.match(host,/combine\(dockPixels_,RGN_DIFF\)/);
- assert.match(host,/combine\(rect,RGN_OR\)/);
- assert.match(host,/SetWindowRgn\(dockedMixerHandle_,region,TRUE\)/);
- assert.doesNotMatch(host,/HWND_TOP|setMixerModalActive|syncDockVisibility/);
+ assert.match(host,/position\(dockWindow,HWND_TOP,dockBounds,0\)/);
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ assert.match(ribbon,/selector='#pluginBrowser,/);
+ assert.match(host,/mixerModalActive_\|\|!foregroundCss_\.empty\(\)/);
+ assert.match(host,/setBrowserPeerOccluded\(dockHandle_,browserOccluded\)/);
+ assert.match(host,/workspace_\.setForegroundOcclusion\(browserForegroundOccluded\(\)\)/);
+ assert.doesNotMatch(host,/clipChild\(dockHandle_/);
+ assert.match(workspace,/if\(!occluded\)return SetWindowRgn\(peer,nullptr,TRUE\)/);
+ assert.match(workspace,/CreateRectRgn\(0,0,0,0\)/);
+ assert.match(workspace,/setBrowserPeerOccluded\(hwnd,occluded\)/);
+ const suppress=workspace.split("void setForegroundOcclusion")[1].split("void suspendDockPresentation")[0];
+ assert.doesNotMatch(suppress,/setVisible|syncPresentation|save|model/);
+ assert.match(host,/clipChild\(bodyHandle_,bodyPixels_\)/);
+ assert.match(host,/CombineRgn\(region,region,part,RGN_DIFF\)/);
+ assert.doesNotMatch(host,/SetWindowRgn\((mixerWindow|foreground|dockedMixerHandle_)|RGN_OR/);
+ assert.doesNotMatch(host,/HWND_TOPMOST|setMixerModalActive|syncDockVisibility/);
  const transition=host.split("void setMixerForeground")[1].split("double dockBodyWidth")[0];
  assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
+});
+
+test("Browser startup patches IN but only a playback gesture can request MAIN",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+ const app=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
+ const service=app.split("void serviceBrowserMediaIntent()")[1].split("void requestAutomaticMain")[0];
+ assert.match(app,/onAudioPrepare=\[this\]\{queueBrowserMedia\(false\);\}/);
+ assert.match(app,/onAudioRequested=\[this\]\{queueBrowserMedia\(true\);\}/);
+ assert.match(service,/if\(operatorOutputMuted_\)browserMediaPlaybackRequested_=false;/);
+ assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\)requestAutomaticMain\(false\);/);
+ assert.match(service,/if\(!mixerSessionStartupInspected_/);
+ assert.match(engine,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+ assert.match(read("web/approved-native-bridge.js"),/label:"Browser Audio",mode:"BROWSER"/);
+});
+
+test("Focused browser consumes native key messages before JUCE can synthesize another event",()=>{
+ const {readFileSync}=require("node:fs"),{join}=require("node:path");
+ const read=p=>readFileSync(join(__dirname,"..",p),"utf8");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ assert.match(host,/hasKeyboardFocus\(false\)&&\s*GetFocus\(\)==hwnd\)/);
+ assert.match(host,/self\.forwardNativeKey\(msg,w,l\);\s*return 0;/);
+ assert.match(host,/focusLost\(FocusChangeType\)override\{\s*#if defined\(_WIN32\)\s*detachKeyPeer\(\)/);
+ assert.match(host,/if\(keyPeer_&&GetFocus\(\)==keyPeer_\)return true/);
+ const legacy=host.split('if(!session_.hasNativeKeyProtocol()){')[1]?.split('const auto phase=')[0];
+ assert.match(legacy,/if\(text\)\{[\s\S]*session_\.send\(Action::key,scan==-1\?VK_PACKET:scan&255,int\(key\)/);
+ assert.match(legacy,/else if\(down&&key!=VK_PROCESSKEY&&key!=VK_PACKET/);
+ assert.match(host,/text\?KeyMail::KeyPhase::text:down\?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up/);
+ assert.match(broker,/Mail::store\(ui_\.ready,1\|Mail::nativeKeyProtocol\)/);
+ const separate=broker.split('if(e.c!=int(Mail::KeyPhase::legacy)){')[1]?.split('MapVirtualKeyW')[0];
+ assert.ok(separate);
+ assert.equal((separate.match(/->SendKeyEvent\(/g)||[]).length,1);
+});
+
+// DLMS replaces only the command/body region, never the shared application tabs.
+test("DLMS keeps the measured navigation and uses a native logical viewport",()=>{
+ const app=read("src/Main.cpp"),dlms=read("src/lms/NativeDlmsWorkspace.h");
+ assert.match(app,/dlmsNavigationCss_\*zoom/);
+ assert.match(app,/setBodyWorkspace\(dlmsWorkspaceActive_\?dlmsViewport_\.get\(\):nullptr,/);
+ assert.match(app,/area\.withTrimmedTop\(editorRibbon\)/);
+ assert.match(app,/setContentNonOwned\(&mixerShell_,false\)/);
+ assert.match(app,/mixerShell_\.addAndMakeVisible\(browser_\)/);
+ assert.match(app,/mixerShell_\.addChildComponent\(\*dlmsViewport_\)/);
+ assert.match(app,/content->getLocalBounds\(\)/);
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js"),host=read("src/browser/WebViewBrowserHost.h");
+ assert.match(ribbon,/\['mixer','Mixer'\]/);
+ assert.match(ribbon,/navigationBottom:header\.getBoundingClientRect\(\)\.bottom/);
+ assert.match(ribbon,/toggleAttribute\('data-armix-native-body',id==='dlms'\|\|id==='audioeditor'/);
+ assert.match(host,/bodyPane_\.addToDesktop\(0,parent\)/);
+ assert.match(host,/position\(hwnd,HWND_TOP,body,0\)/);
+ assert.match(host,/bodyPane_\.setOpaque\(true\)/);
+ assert.match(host,/bp->handleMovedOrResized\(\)/);
+ assert.match(host,/bodyPeer=!bodyView->getLocalBounds\(\)\.isEmpty\(\)/);
+ assert.match(host,/auto body=area\.withTrimmedTop\(ribbon\)/);
+ assert.match(host,/r\.getIntersection\(bounds\)\.translated\(-bounds\.getX\(\),-bounds\.getY\(\)\)/);
+ assert.match(host,/mixer_\.setBounds\(mixerPlane_\.getLocalBounds\(\)\)/);
+ assert.doesNotMatch(host,/mixer_\.setBounds\([^\n]*withHeight/);
+ assert.match(dlms,/body_\.setTransform\(juce::AffineTransform::scale/);
+ assert.match(dlms,/g\.setOpacity\(1\.f\);[^\n]*\n\s*g\.drawImage\(cap_/);
+ assert.match(dlms,/if\(!dspRect\(\)\.contains\(at\)\)return;/);
+ assert.match(dlms,/followOutput\(p\.outputId\)/);
+});
+
+// V7.6: exact photographic JPEG with flat cap; no convex gradient or duplicate device selector.
+test("DLMS brushed steel and real device-first controls preserve hardware assets",()=>{
+ const dlms=read("src/lms/NativeDlmsWorkspace.h"),app=read("src/Main.cpp");
+ const sharedPad=read("src/lms/DlmsHardwarePad.h");
+ const surface=dlms.slice(dlms.indexOf("static void chamfer("),dlms.indexOf("static void tile("));
+ assert.match(surface,/g\.fillPath\(top\);g\.setColour\(shade\);g\.fillPath\(bottom\)/);
+ assert.match(sharedPad,/path\.addRoundedRectangle\(face,2\.f\)/);
+ assert.match(dlms,/asset\("geq31_brushed_metal\.jpg"\)/);
+ assert.match(sharedPad,/drawImage\(buttonMetal_,face,juce::RectanglePlacement::fillDestination\)/);
+ assert.doesNotMatch(sharedPad,/ColourGradient|setTiledImageFill|DropShadow/);
+ assert.match(dlms,/FADER-ARI-SILVER\.png/);
+ assert.match(dlms,/dlms-v72-speaker-skeleton\.png/);
+ assert.doesNotMatch(dlms,/picker\(g,deviceKey\(\)/);
+ assert.match(read("src/lms/NativeAfsPanel.h"),/paintDlmsPadFace/);
+ assert.match(dlms,/picker\(g,port,label,/);
+ assert.match(dlms,/auto label=juce::String\("Select output"\)/);
+ assert.doesNotMatch(dlms,/externalDriverRow|menuExternal_=|Choose device >|menuDeviceKey|openDevicePicker|choosingDevice_/);
+ assert.match(dlms,/void openPorts\([\s\S]*?engine_\.scanDlmsWasapi\(\);loadExternalInventory\(\);/);
+ assert.match(dlms,/if\(i>=externalStartRow\(\)\)\{/);
+ assert.match(dlms,/menuDevice_\+" \/ "\+port\.name/);
+ assert.match(dlms,/label=juce::String\(menuExternalDevices_\[/);
+ assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
+ assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
+ assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
+ assert.match(dlms,/const bool down=enabled&&r\.contains\(pressedAt_\),lit=enabled&&\(down\|\|on\|\|selected\)/);
+ assert.match(dlms,/stripCapGeometry\(laneLayout\(strip\(i\)\)\)/);
+ assert.match(sharedPad,/const auto face=dlmsKeyCap\(r\)\.toFloat\(\)/);
+ assert.match(dlms,/const auto legend=dlmsKeyCap\(r\)/);
+ assert.match(dlms,/R muteKey\(int i\)const \{return rackRow\(i,4\);\}/);
+ assert.match(dlms,/0xff181c1f/);
+ assert.match(dlms,/faderSprite_\(asset\("dlms-v76-ari-cast-2x\.png"\)\)/);
+ assert.match(dlms,/drawImage\(faderSprite_,dst,juce::RectanglePlacement::stretchToFit\)/);
+ assert.match(dlms,/view\.faderSprite_\.getWidth\(\)!=98\|\|view\.faderSprite_\.getHeight\(\)!=182/);
+ assert.match(read("src/lms/DlmsWorkspaceLayout.h"),/dlmsCommandHeight=30/);
+ assert.match(dlms,/repaint\(meterBox\(s\)\);repaint\(clipKey\(s\)\)/);
+ assert.doesNotMatch(read("CMakeLists.txt"),/dlms-v71-(keys|pfl)\.png/);
+ assert.match(dlms,/colour\(i\)\.withAlpha\(\.55f\)/);
+ assert.doesNotMatch(dlms,/hardwareKey\(g,keyRow\(s,[12]\)/);
+ assert.doesNotMatch(dlms,/expectedDeviceGeneration|onDeviceApply|deviceApplyAck|enable all device outputs/i);
+ assert.doesNotMatch(app,/dlmsWindow_->(?:onDeviceApply|deviceApplyAck|onDeviceInventory)/);
+ assert.match(dlms,/model_\.selectPort\(menuRev_,menuEpoch_,id,p\.physical,p\.name,muted\)/);
+ assert.match(dlms,/MAIN stays unchanged/);
+});
+
+test("DLMS FIELD uses production-style heap lifetime for large native engine",()=>{
+ const dlms=read("src/lms/NativeDlmsWorkspace.h");
+ const start=dlms.indexOf("static int fieldQualification(");
+ const smoke=dlms.slice(start,dlms.indexOf("void paint(juce::Graphics& g)override",start));
+ assert.match(smoke,/auto engineOwner=std::make_unique<LiveAudioEngine>\(\)/);
+ assert.match(smoke,/auto viewOwner=std::make_unique<NativeDlmsWorkspace>\(engine\)/);
+ assert.doesNotMatch(smoke,/LiveAudioEngine\s+\w+\s*;/);
+});
+
+test('Record has one shared shell and follows Mixer',()=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+ const app=read('src/Main.cpp'),ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
+ assert.doesNotMatch(app,/if\(armix::browser::WebViewBrowserHost::featureAvailable\(\)\)\{\s*browserHost_=/);
+ assert.match(app,/browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>/);
+ assert.match(ribbon,/names\.splice\(1,0,\['audioeditor','Record'\]\)/);
+ assert.match(read('engine/audio_editor/WorkspacePlacement.h'),/g\.editor=\{0,ribbonBottom,width,body\}/);
+ assert.match(app,/audioEditorView_->setPlacementFeedback\(editorPlacement_\.desired,editorEffective_\)/);
+});
+
+test("Ribbon click and native window drag remain separate gestures",()=>{
+ const ribbon=read("site/preview-v2/assets/clean-ribbon-v6.js");
+ const block=ribbon.split("   let start=null,suppressDragClick=false;")[1]?.split("   tabs.addEventListener('dblclick'")[0];
+ assert.ok(block);
+ const ev=()=>{const listeners={};return {addEventListener(n,f){listeners[n]=f;},emit(n,e){listeners[n]?.(e);}};};
+ const tabs=ev(),win=ev(),sent=[];
+ new Function("tabs","window","windowAdmitted","windowMaximised","windowSend","let start=null,suppressDragClick=false;"+block)(tabs,win,true,false,op=>sent.push(op));
+ const target={closest:()=>true};
+ const pointer=(x=0,buttons=1)=>({pointerId:7,pointerType:"mouse",isPrimary:true,button:0,buttons,target,screenX:x,screenY:0});
+ const click=detail=>({detail,preventDefault(){this.prevented=true;},stopImmediatePropagation(){this.stopped=true;}});
+ tabs.emit("pointerdown",pointer());
+ win.emit("pointermove",pointer(4));
+ win.emit("pointerup",pointer(4,0));
+ const tap=click(1);tabs.emit("click",tap);assert.equal(tap.stopped,undefined);assert.deepEqual(sent,[]);
+ tabs.emit("pointerdown",pointer());win.emit("pointermove",pointer(5));win.emit("pointermove",pointer(9));win.emit("pointerup",pointer(9,0));
+ const keyboard=click(0);tabs.emit("click",keyboard);assert.equal(keyboard.stopped,undefined);
+ const dragEnd=click(1);tabs.emit("click",dragEnd);assert.equal(dragEnd.stopped,true);assert.deepEqual(sent,["BEGIN_MOVE"]);
+});
+
+test("Record audition uses verified physical MAIN after programme fan-out without MON",()=>{
+ const engine=read("src/LiveAudioEngine.h");
+ const dry=read("src/LiveDryRoutingLab.h");
+ const workspace=read("src/audio_editor/NativeAudioEditorWorkspace.h");
+ const pos=engine.indexOf("if(editorAudition){");
+ assert.ok(pos>engine.indexOf("secondaryProgrammeAppliedTicket_.store(valid?secondaryTicket:0"));
+ const block=engine.slice(pos,engine.indexOf("// Reuse the exact post-DSP/fade peaks",pos));
+ assert.match(block,/editorMainReady&&outputGate\.hardware/);
+ assert.match(block,/editorMainMix_\.apply\(outputLease\.epoch,key,physicalMain\[0\],physicalMain\[1\]/);
+ assert.doesNotMatch(block,/nativeMonitor|pflOutputAllowed|routedFxMove/);
+ assert.match(dry,/editorMainReady&&channelIdRender&&!masterMuted&&!splitMain&&!missingMain/);
+ assert.match(workspace,/PLAYBACK \/ MAIN/);
+ assert.doesNotMatch(workspace,/Select \/ enable isolated MON/);
+});
+
+test("Remembered application source restores only the selected image into an eligible mixer strip",()=>{
+ const host=read("src/Main.cpp"), catalog=read("src/ApplicationInputCatalogWin.h");
+ const dry=read("src/LiveDryRoutingLab.h");
+ assert.match(host,/application-input-v1-.*\.json/);
+ const save=host.slice(host.indexOf("void saveApplicationPreference()"),host.indexOf("void clearApplicationPreferenceFor"));
+ assert.match(save,/setProperty\("executable",rememberedApplication_->executable\)/);
+ assert.doesNotMatch(save,/creationTime|\.pid|requestId/);
+ assert.match(catalog,/row\.executable\.compareIgnoreCase\(image\)!=0[\s\S]*if\(result\)return \{\}/);
+ assert.match(host,/safe->mixerSessionId_!=session\|\|safe->applicationIntentRevision_!=intent/);
+ assert.match(host,/stageApplicationCapture\(std::move\(\*choice\),preference\.channel/);
+ assert.match(host,/clearApplicationPreferenceFor\(armix::mixer::ChannelId\{id\}\)/);
+ assert.match(dry,/p\.id==id&&\!\(application\|\|parked\)/);
+ assert.match(dry,/logicalInputs_\.assignedPort\(id.value\)/);
+ const native={admitted:true,raw:{applicationInputWaitingChannel:"7",applicationInputWaitingLabel:"Brave (waiting)"}};
+ const project=(id,source={sourceFormat:"NONE"})=>vm.readbackBindings({native,channel:{id,role:"INPUT",source},channels:[],targets:[],inputLabel:()=>"Hardware IN"});
+ assert.equal(project("7").input,"Brave (waiting)");
+ assert.equal(project("8").input,"None");
+ assert.equal(project("7",{sourceFormat:"MONO",portId:"in:1"}).input,"Hardware IN");
+});
+
+test("DLMS WASAPI gets post-crossover PCM through a separate render-only stream",()=>{
+ const engine=read("src/LiveAudioEngine.h"), dry=read("src/LiveDryRoutingLab.h");
+ const ws=read("src/lms/NativeDlmsWorkspace.h"), sink=read("engine/device/DlmsWasapiSink.h");
+ const choice=engine.slice(engine.indexOf("bool selectDlmsWasapi("),engine.indexOf("juce::String dlmsPlaybackDevice()"));
+ assert.match(choice,/dlmsWasapi_\.connect\(/);
+ assert.doesNotMatch(choice,/applyCustomAudioDevice|setAudioDeviceSetup|secondaryOutput_\.(?:open|arm|stop)\(/);
+ assert.match(choice,/secondaryOutput_\.endpointId\(\)==target\.id/);
+ const stream=engine.slice(engine.indexOf("juce::String connectSecondaryOutput("),engine.indexOf("bool hasSecondaryProgrammeSource()"));
+ assert.ok(stream.indexOf("dlmsOwnsWasapiEndpoint(selected,expectedEndpointId)")>=0);
+ assert.ok(stream.indexOf("dlmsOwnsWasapiEndpoint(selected,expectedEndpointId)")<stream.indexOf("secondaryOutput_.open("));
+ assert.match(stream,/dlmsOwnsWasapiEndpoint\(\{\},secondaryOutput_\.endpointId\(\)\)/);
+ assert.match(engine,/matches\(dlmsWasapiPending_->target\).*matches\(dlmsWasapiAccepted_\)/);
+ assert.match(engine,/dlmsWasapi_\.publish\(outputLease\.epoch,dlmsTicket/);
+ assert.match(dry,/dlmsAuxiliary\[side\]\?dlmsAuxiliary\[side\]\+offset/);
+ assert.match(dry,/dlmsRender\.process\([^;]*\{\{at\(0\),at\(1\)\}\}/);
+ assert.match(ws,/engine_\.keepDlmsDirectRoute\(id\)/);
+ assert.match(sink,/LiveSecondaryOutputDevice output_;/);
+});
+
+test("DLMS worker owns COM and the real shell timer commits its selected endpoint",()=>{
+ const engine=read("src/LiveAudioEngine.h"), shell=read("src/Main.cpp");
+ const ws=read("src/lms/NativeDlmsWorkspace.h"), sink=read("engine/device/DlmsWasapiSink.h");
+ const worker=sink.slice(sink.indexOf("    void run(){"),sink.indexOf("    LiveSecondaryOutputDevice output_;"));
+ assert.match(sink,/inventory_\.reset\(\);scanPending_=true/);
+ assert.match(ws,/const int slots=menuExternalAvailable_\?menuRows\(\)/);
+ assert.match(worker,/CoInitializeEx\(nullptr,COINIT_MULTITHREADED\)/);
+ assert.match(worker,/~Apartment\(\)\{if\(SUCCEEDED\(result\)\)CoUninitialize\(\);\}/);
+ assert.ok(worker.indexOf("} apartment;")<worker.indexOf("output_.open("));
+ assert.match(worker,/if\(error\.isEmpty\(\)\)error=output_\.open\(/);
+ assert.match(worker.trimEnd(),/output_\.stop\(\);\s*\}$/);
+ assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*engine_\.serviceDlmsEndpointControl\(\);/);
+ assert.match(engine,/void serviceDlmsEndpointControl\(\) \{pollDlmsWasapi\(\);\}/);
+ assert.match(engine,/dlmsWasapiFailed_=DlmsWasapiFailure\{p\.id,p\.label\};/);
+ assert.match(ws,/pending\.label\+" \(opening\)"/);
+ assert.match(ws,/pending\.label\+" \(unavailable\)"/);
+ assert.match(ws,/picker\(g,port,label,menuId_==p\.outputId,r!=nullptr&&!opening\)/);
+});
+
+test("DLMS persists the per-session design and output intent without serializing a live route",()=>{
+ const host=read("src/Main.cpp"), engine=read("src/LiveAudioEngine.h");
+ const local=read("src/lms/DlmsLocalProfile.h"), ws=read("src/lms/NativeDlmsWorkspace.h");
+ assert.match(local,/dlms-local-/);
+ assert.match(local,/Codec::decodeDlmsDesign/);
+ assert.match(local,/tmp\.overwriteTargetFileWithTemporary\(\)/);
+ assert.doesNotMatch(local,/setProperty\("(epoch|ordinal|armed|ticket)"/);
+ assert.match(host,/flushDlmsProfile\(\); \/\/ before session and audio-engine teardown/);
+ assert.match(host,/LocalDlmsProfileStore::fileFor\(settingsDirectory\(\),dlmsProfileSession_\)/);
+ assert.match(host,/if\(!operatorOutputMuted_\)engine_\.serviceDlmsLocalRecall\(\)/);
+ const recall=engine.slice(engine.indexOf("void serviceDlmsLocalRecall()"),engine.indexOf("void scanDlmsWasapi()"));
+ assert.match(recall,/!wantsMainContinuation\(\)\|\|isOutputMuted\(\)/);
+ assert.match(recall,/dlmsPlaybackDevice\(\)==intent\.device&&dlmsDirectIdentity\(\)==intent\.identity/);
+ assert.match(recall,/selectDlmsWasapi\(dlmsDesignRevision\(\),ep,id,target,intent\.pin,intent\.mute\)/);
+ assert.doesNotMatch(recall,/armSecondaryOutput|setAudioDeviceSetup|requestMain/);
+ assert.match(engine,/rememberDlmsWasapi\(p\.id,result->device,p\.side,p\.mute\)/);
+ assert.match(ws,/engine_\.dlmsSavedMute\(id\)/);
 });

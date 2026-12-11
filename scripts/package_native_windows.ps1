@@ -5,14 +5,16 @@ param(
     [string] $BuildDir = "build",
     [string] $OutputDir = "dist",
     [switch] $NativeSvgField,
-    [switch] $BrowserRuntimeStaging
+    [switch] $BrowserRuntimeStaging,
+    [switch] $BrowserRuntimeExternal
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-# A Browser-enabled PE must never be delivered without its isolated runtime.
+# Only a private FIELD may reuse the tester's already installed runtime.
+if ($BrowserRuntimeExternal -and ($BrowserRuntimeStaging -or $env:FIELD_PREVIEW -cne 'true')) { throw 'BROWSER_EXTERNAL_PRIVATE_FIELD_ONLY' }
 $browserConfigured = @(Get-Content -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") | Where-Object { $_ -ceq "ARMIX_BROWSER_WORKSPACE:BOOL=ON" }).Count -eq 1
-if ($browserConfigured -ne [bool]$BrowserRuntimeStaging) { throw "BROWSER_RUNTIME_STAGING_PROFILE_MISMATCH" }
+if ($browserConfigured -ne [bool]($BrowserRuntimeStaging -or $BrowserRuntimeExternal)) { throw "BROWSER_RUNTIME_STAGING_PROFILE_MISMATCH" }
 
 # JUCE's PRODUCT_NAME is set in CMakeLists.txt. Fail closed if its build path
 # changes rather than silently packaging an ASIO/CTest console application.
@@ -215,6 +217,7 @@ if ($NativeSvgField) {
     $manifest['guiCalibration'] = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
 }
 if ($BrowserRuntimeStaging) { $manifest["browserRuntimeDelivery"] = "REQUIRED_PENDING_STAGE" }
+if ($BrowserRuntimeExternal) { $manifest["browserRuntimeDelivery"] = "EXTERNAL_EXISTING_RUNTIME_PRIVATE_FIELD" }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Encoding utf8
 Write-Host "Verified JUCE Windows GUI executable (not a test binary): $app"
 Write-Host "Package source commit: $gitSha"

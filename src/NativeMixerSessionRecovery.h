@@ -213,7 +213,8 @@ public:
             context.pristineStartup;
         const bool restoreAllowed=!context.nativeAlreadyActive || replace;
         const bool resume=restoreAllowed && !context.firstBinding && context.startupOnSavedDevice &&
-            (mode==BindingMode::exact || mode==BindingMode::verifiedAsioRestart) &&
+            (mode==BindingMode::exact || mode==BindingMode::verifiedAsioRestart ||
+             mode==BindingMode::verifiedWasapiStartup) &&
             context.source==Source::head && !doc.outputs.secondaryMain() && doc.resumeMain.value_or(true);
         return {mode,replace,restoreAllowed,resume};
     }

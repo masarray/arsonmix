@@ -6,11 +6,13 @@
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
 #include "../../engine/browser/BrowserProcessJobWin.h"
+#include <commctrl.h>
 #endif
 #include "BrowserChromeMenu.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../ArSonFloatingCloseButton.h"
 #include <optional>
+#include <utility>
 #include <functional>
 #include <memory>
 #include <new>
@@ -19,6 +21,18 @@
 namespace armix::native_mixer {
 using BrowserLayout=armix::browser::BrowserWorkspaceLayout;
 using BrowserDock=armix::browser::DockSide;
+#if defined(_WIN32)
+// Presentation only: an empty browser HWND region keeps its CEF view,
+// audio ingress, focus policy and stored dock geometry alive underneath.
+inline bool setBrowserPeerOccluded(HWND peer,bool occluded)noexcept{
+    if(!peer)return true;
+    if(!occluded)return SetWindowRgn(peer,nullptr,TRUE)!=FALSE;
+    const auto empty=CreateRectRgn(0,0,0,0);
+    if(!empty)return false;
+    if(SetWindowRgn(peer,empty,TRUE))return true; // OS owns successful region
+    DeleteObject(empty);return false;
+}
+#endif
 class BrowserRuntimeSession final : private juce::Timer {
 public:
     ~BrowserRuntimeSession(){
@@ -160,6 +174,12 @@ public:
 #endif
     }
     enum class Action {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom};
+#if defined(_WIN32)
+    bool hasNativeKeyProtocol()noexcept{
+        auto* m=ui_.get();
+        return m&&!stopping_&&(Mail::load(m->ready)&Mail::nativeKeyProtocol)!=0;
+    }
+#endif
     bool send(Action action,int a=0,int b=0,int c=0,int d=0,int mods=0,const juce::String& value={}){
 #if defined(_WIN32)
         if(restart_&&!running()&&action==Action::navigate){
@@ -242,7 +262,12 @@ public:
     explicit BrowserViewport(BrowserRuntimeSession& session):session_(session){
         setOpaque(true);setWantsKeyboardFocus(true);setTitle("Browser website viewport");
     }
-    ~BrowserViewport()override{stopTimer();}
+    ~BrowserViewport()override{
+#if defined(_WIN32)
+        detachKeyPeer();
+#endif
+        stopTimer();
+    }
     std::function<void(const juce::String&)> onAddress;
     std::function<void()> onStatus,onAddressFocus,onInteraction;
     void refreshSession(){serial_=0;generation_=session_.generation();image_=juce::Image{};pendingMove_.reset();repaint();sync();if(isShowing())startTimerHz(30);}
@@ -253,10 +278,29 @@ public:
             g.drawFittedText(session_.status,getLocalBounds().reduced(20),juce::Justification::centred,2);}
     }
     void resized()override{sync();}
-    void visibilityChanged()override{sync();if(isShowing())startTimerHz(30);else{pendingMove_.reset();stopTimer();}}
-    void parentHierarchyChanged()override{visibilityChanged();}
-    void focusGained(FocusChangeType)override{session_.send(Action::focus,1);}
-    void focusLost(FocusChangeType)override{pendingMove_.reset();session_.send(Action::focus,0);}
+    void visibilityChanged()override{
+        sync();
+        if(isShowing()){if(!isTimerRunning())startTimerHz(30);}
+        else{pendingMove_.reset();if(isTimerRunning())stopTimer();}
+    }
+    void parentHierarchyChanged()override{
+#if defined(_WIN32)
+        if(hasKeyboardFocus(false))attachKeyPeer();else detachKeyPeer();
+#endif
+        visibilityChanged();
+    }
+    void focusGained(FocusChangeType)override{
+#if defined(_WIN32)
+        attachKeyPeer();
+#endif
+        session_.send(Action::focus,1);
+    }
+    void focusLost(FocusChangeType)override{
+#if defined(_WIN32)
+        detachKeyPeer();
+#endif
+        pendingMove_.reset();session_.send(Action::focus,0);
+    }
     void mouseMove(const juce::MouseEvent& e)override{pendingMove_=Pointer{e.x,e.y,modifiers(e.mods)};}
     void mouseDrag(const juce::MouseEvent& e)override{mouseMove(e);}
     void mouseExit(const juce::MouseEvent& e)override{pendingMove_.reset();mouse(Action::mouseLeave,e);}
@@ -281,6 +325,9 @@ public:
         if(m.isAltDown()&&code==juce::KeyPress::leftKey){session_.send(Action::back);return true;}
         if(m.isAltDown()&&code==juce::KeyPress::rightKey){session_.send(Action::forward);return true;}
 #if defined(_WIN32)
+        // An attached Windows peer owns all page input, even when a legacy
+        // BrowserRuntime is installed. Never replay the synthesized JUCE event.
+        if(keyPeer_&&GetFocus()==keyPeer_)return true;
         int vk=0;
         if(code==juce::KeyPress::returnKey)vk=VK_RETURN;
         else if(code==juce::KeyPress::escapeKey)vk=VK_ESCAPE;
@@ -305,6 +352,83 @@ public:
 #endif
     }
 private:
+#if defined(_WIN32)
+    using KeyMail=armix::browser::BrowserViewportMailbox;
+    HWND keyPeer_{};
+    unsigned consumedShortcut_{};
+    UINT_PTR keySubclassId()const noexcept{return reinterpret_cast<UINT_PTR>(this);}
+    void detachKeyPeer()noexcept{
+        consumedShortcut_=0;
+        if(auto hwnd=std::exchange(keyPeer_,nullptr))
+            RemoveWindowSubclass(hwnd,&BrowserViewport::keyPeerMessage,keySubclassId());
+    }
+    void attachKeyPeer()noexcept{
+        auto* peer=getPeer();
+        auto hwnd=peer?static_cast<HWND>(peer->getNativeHandle()):nullptr;
+        if(hwnd==keyPeer_)return;
+        detachKeyPeer();
+        if(hwnd&&SetWindowSubclass(hwnd,&BrowserViewport::keyPeerMessage,keySubclassId(),reinterpret_cast<DWORD_PTR>(this)))
+            keyPeer_=hwnd;
+    }
+    static LRESULT CALLBACK keyPeerMessage(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR data){
+        auto& self=*reinterpret_cast<BrowserViewport*>(data);
+        if(msg==WM_NCDESTROY){
+            self.keyPeer_=nullptr;self.consumedShortcut_=0;
+            RemoveWindowSubclass(hwnd,&BrowserViewport::keyPeerMessage,id);
+        }else if((msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN||msg==WM_CHAR||msg==WM_SYSCHAR||
+                  msg==WM_KEYUP||msg==WM_SYSKEYUP)&&self.hasKeyboardFocus(false)&&
+                 GetFocus()==hwnd){
+            self.forwardNativeKey(msg,w,l);
+            return 0; // one owner: never also send the JUCE synthesized KeyPress
+        }
+        return DefSubclassProc(hwnd,msg,w,l);
+    }
+    void forwardNativeKey(UINT msg,WPARAM key,LPARAM flags){
+        const bool down=msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN;
+        const bool text=msg==WM_CHAR||msg==WM_SYSCHAR;
+        const bool system=msg==WM_SYSKEYDOWN||msg==WM_SYSKEYUP||msg==WM_SYSCHAR;
+        const auto held=[](int vk){return (GetKeyState(vk)&0x8000)!=0;};
+        const bool ctrl=held(VK_CONTROL), alt=held(VK_MENU);
+        if(!text&&!down&&key==consumedShortcut_){consumedShortcut_=0;return;}
+        if(down){
+            if(ctrl&&!alt&&key=='L'){
+                consumedShortcut_=unsigned(key);if(onAddressFocus)onAddressFocus();return;
+            }
+            if(ctrl&&!alt&&(key=='0'||key==VK_NUMPAD0||key==VK_OEM_MINUS||key==VK_SUBTRACT||
+                            key==VK_OEM_PLUS||key==VK_ADD)){
+                consumedShortcut_=unsigned(key);
+                session_.send(Action::zoom,key=='0'||key==VK_NUMPAD0?0:key==VK_OEM_MINUS||key==VK_SUBTRACT?-1:1);
+                return;
+            }
+            if(alt&&!ctrl&&(key==VK_LEFT||key==VK_RIGHT)){
+                consumedShortcut_=unsigned(key);session_.send(key==VK_LEFT?Action::back:Action::forward);return;
+            }
+            if(onInteraction)onInteraction();
+        }
+        // Windows already translated the key into WM_CHAR. Keep actual scan,
+        // modifiers and UTF-16 so repeats, punctuation and shortcuts stay distinct.
+        // Do not insert control bytes for native Ctrl chords.
+        if(text&&(key==0||(ctrl&&(key<' '||key==0x7f))))return;
+        int mods=(held(VK_SHIFT)?2:0)|(ctrl?4:0)|(alt?8:0);
+        const bool altGr=ctrl&&alt&&held(VK_RMENU);
+        if(text&&altGr)mods=(mods&~(4|8))|(1<<12); // CEF ALTGR
+        if(!session_.hasNativeKeyProtocol()){
+            // Legacy accepts a complete key transaction. Printable input is
+            // emitted only from Windows' translated stream, never KEYDOWN too.
+            if(text){
+                if(key<' '||key>0xffff)return;
+                const auto scan=VkKeyScanW(static_cast<wchar_t>(key));
+                session_.send(Action::key,scan==-1?VK_PACKET:scan&255,int(key),0,0,mods);
+            }else if(down&&key!=VK_PROCESSKEY&&key!=VK_PACKET&&
+                     ((ctrl&&!altGr)||(!altGr&&MapVirtualKeyW(UINT(key),MAPVK_VK_TO_CHAR)<' '))){
+                session_.send(Action::key,int(key),0,0,0,mods);
+            }
+            return;
+        }
+        const auto phase=text?KeyMail::KeyPhase::text:down?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up;
+        session_.send(Action::key,int(key),int(flags),int(phase),system?1:0,mods);
+    }
+#endif
     static int modifiers(const juce::ModifierKeys& m)noexcept{
         // cef_event_flags_t stable wire values, no CEF headers in mixer.
         return (m.isShiftDown()?2:0)|(m.isCtrlDown()?4:0)|(m.isAltDown()?8:0)|
@@ -761,7 +885,7 @@ public:
         }
     }
     ~NativeBrowserWorkspace(){if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
-    std::function<void()> onLayoutChanged,onAudioRequested,onAudioCancelled;
+    std::function<void()> onLayoutChanged,onAudioPrepare,onAudioRequested,onAudioCancelled;
     bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void setVerifiedRuntimeRoot(juce::File root){panel_.session.setVerifiedRuntimeRoot(std::move(root));}
@@ -770,7 +894,12 @@ public:
         if(startupApplied_)return;
         startupApplied_=true;model.visible=restoreVisible_;
         change();
-        if(model.visible)panel_.showSavedPage(false);
+        if(model.visible){
+            panel_.showSavedPage(false);
+            // Project the input before playback. Restoring a visible browser
+            // never grants permission to arm MAIN.
+            if(audioSessionActive()&&onAudioPrepare)onAudioPrepare();
+        }
         save();
     }
     void toggle(){
@@ -808,6 +937,10 @@ public:
         return "Close Browser (stop audio)";
     }
     bool visible()const noexcept{return model.visible;}
+    void setForegroundOcclusion(bool occluded)noexcept{
+        foregroundOccluded_=occluded;applyFloatingOcclusion();
+    }
+    void suspendDockPresentation(){if(!floating_){preview_.setVisible(false);panel_.setVisible(false);divider_.setVisible(false);panel_.syncPresentation();}}
     void syncDockPresentation(){if(!floating_)panel_.syncPresentation();}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
     void place(juce::Rectangle<int> body,const armix::browser::WorkspaceGeometry& g,juce::Component* dockPane=nullptr){
@@ -823,11 +956,14 @@ public:
                 window_->onPreview=[this](auto side){preview_.setVisible(side.has_value());if(side){auto r=body_;preview_.setBounds(*side==BrowserDock::left?r.removeFromLeft(48):r.removeFromRight(48));preview_.toFront(false);}};
             }else if(window_->getContentComponent()!=&panel_)window_->setContentNonOwned(&panel_,false);
             panel_.setPresentation(true,model.side);panel_.setVisible(true);
+            floating_=true;applyFloatingOcclusion();
             if(!window_->isVisible()){
                 armix::ui::placeFloatingEditor(*window_,owner_,false);window_->setVisible(true);
-                armix::ui::attachOwnedFloatingWindow(*window_,owner_);window_->toFront(true);
+                armix::ui::attachOwnedFloatingWindow(*window_,owner_);
+                if(!foregroundOccluded_)window_->toFront(true);
+                applyFloatingOcclusion();
             }
-            panel_.syncPresentation();floating_=true;return;
+            panel_.syncPresentation();return;
         }
         if(window_&&window_->getContentComponent()==&panel_){if(!window_->isFullScreen()&&!window_->isMinimised())normalBounds_=window_->getBounds();window_->clearContentComponent();window_->setVisible(false);}
         auto& target=dockPane?*dockPane:owner_;
@@ -840,6 +976,15 @@ public:
         panel_.syncPresentation();divider_.setBounds(rect(g.splitter));divider_.setVisible(true);floating_=false;
     }
 private:
+    void applyFloatingOcclusion()noexcept{
+#if defined(_WIN32)
+        const auto* peer=window_?window_->getPeer():nullptr;
+        auto hwnd=peer?static_cast<HWND>(peer->getNativeHandle()):nullptr;
+        const bool occluded=floating_&&foregroundOccluded_;
+        if(!hwnd||(floatOcclusionPeer_==hwnd&&floatPeerOccluded_==occluded))return;
+        if(setBrowserPeerOccluded(hwnd,occluded)){floatOcclusionPeer_=hwnd;floatPeerOccluded_=occluded;}
+#endif
+    }
     void change(){if(onLayoutChanged)onLayoutChanged();}
     void scheduleSave(){if(window_&&window_->isVisible()&&!window_->isFullScreen()&&!window_->isMinimised())normalBounds_=window_->getBounds();
         // Only persist on a completed gesture or explicit presentation command.
@@ -857,5 +1002,9 @@ private:
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
     juce::Rectangle<int> body_,normalBounds_;bool floating_{},startupApplied_{},restoreVisible_=true;
+    bool foregroundOccluded_{};
+#if defined(_WIN32)
+    HWND floatOcclusionPeer_{};bool floatPeerOccluded_{};
+#endif
 };
 }

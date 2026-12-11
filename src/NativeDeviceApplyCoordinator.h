@@ -238,11 +238,11 @@ public:
         return std::isfinite(sampleRate) && sampleRate>=8000. &&
                sampleRate<=384000. && frames>=16 && frames<=8192;
     }
-    // The acknowledgement is not permission to output sound: it proves only
-    // that JUCE accepted the selected backend, names, masks, rate and period.
+    // Endpoint/pin identity and a consistently reported clock are mandatory.
+    // A driver's valid negotiated format is separate from its requested format.
     static bool matchesApplied(const Request& requested,
             const juce::AudioDeviceManager::AudioDeviceSetup& candidate,
-            const AppliedReadback& live) noexcept {
+            const AppliedReadback& live,bool requireRequestedFormat=true) noexcept {
         const auto& a=live.actual;
         return live.open&&validLiveFormat(live.deviceRate,live.deviceBuffer)&&
             live.backend==requested.backend&&
@@ -252,8 +252,9 @@ public:
              (live.deviceType=="ASIO" && live.deviceName==requested.playback))&&
             a.inputDeviceName==requested.capture&&
             a.outputDeviceName==requested.playback&&
-            (requested.rate<=0.||std::abs(a.sampleRate-requested.rate)<=1.)&&
-            (requested.block<=0.||a.bufferSize==static_cast<int>(requested.block))&&
+            (!requireRequestedFormat||
+             ((requested.rate<=0.||std::abs(a.sampleRate-requested.rate)<=1.)&&
+              (requested.block<=0.||a.bufferSize==static_cast<int>(requested.block))))&&
             (candidate.useDefaultInputChannels||a.inputChannels==candidate.inputChannels)&&
             (candidate.useDefaultOutputChannels||a.outputChannels==candidate.outputChannels)&&
             live.activeInputs==a.inputChannels&&live.activeOutputs==a.outputChannels&&
@@ -533,7 +534,23 @@ public:
                 plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
     }
 
-    enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired, deferred };
+    // On explicit startup recovery, rebind an exactly matching open
+    // Windows Audio stream without reopening it. AUTO and changes fall through.
+    static bool canBindOpenWasapi(const ApplyPlan& plan,const RollbackReadback& live) noexcept {
+        const auto& r=plan.requested;
+        const auto& c=plan.candidate;
+        const auto& b=plan.before;
+        return r.backend=="Windows Audio" && plan.previousBackend==r.backend &&
+            live.deviceType==r.backend && !r.assignMain && !r.confirmRetainedPinMapping &&
+            r.capture==b.inputDeviceName && r.playback==b.outputDeviceName &&
+            !c.useDefaultInputChannels && !c.useDefaultOutputChannels &&
+            c.inputChannels==b.inputChannels && c.outputChannels==b.outputChannels &&
+            r.rate>0. && r.rate==b.sampleRate && r.block>0 && r.block==b.bufferSize &&
+            live.inputNames==plan.originalInputNames && live.outputNames==plan.originalOutputNames &&
+            matchesRollback(b,plan.previousBackend,plan.originalInputNames,plan.originalOutputNames,live);
+    }
+
+    enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired, deviceReadyUnbound, deferred };
     struct ApplyResult {
         Outcome state;
         juce::String error;
@@ -554,7 +571,8 @@ public:
 
     // Only accepted driver readback reaches mixer binding. A remap or
     // changed pin topology retains the muted device instead of replaying
-    // stale indices; other failures attempt one verified rollback.
+    // stale indices. Only a hardware-open/readback failure attempts rollback;
+    // a failed mixer/FX bind cannot revoke a verified device selection.
     template<class Bind,class Rollback>
     static ApplyResult complete(juce::String error,bool topologyChanged,
                                 Bind&& bind,Rollback&& rollback) {
@@ -564,13 +582,13 @@ public:
             if(bound.needsRemap)return {Outcome::needsRemap,bound.error,bound.canReusePins};
             if(bound.deferred&&bound.error.isEmpty())return {Outcome::deferred,{}};
             if(bound.error.isEmpty())return {Outcome::accepted,{}};
-            error=bound.error;
+            return {Outcome::deviceReadyUnbound,bound.error};
         }
         return {rollback()?Outcome::restored:Outcome::recoveryRequired,std::move(error)};
     }
 
     ApplyResult execute(juce::AudioDeviceManager& manager,const ApplyPlan& plan,
-                        const ApplyHooks& hooks) {
+                        const ApplyHooks& hooks,bool bindOpenWasapi=false) {
         if(activePurpose()!=Purpose::explicitApply)
             return {Outcome::rejected,"Audio device Apply requires the active transaction"};
         if(plan.error.isNotEmpty() || plan.requested.confirmRetainedPinMapping)
@@ -601,6 +619,15 @@ public:
             if(result.deferred&&result.error.isEmpty())return {Outcome::deferred,{}};
             if(result.error.isNotEmpty())return {Outcome::recoveryRequired,result.error};
             return {Outcome::accepted,{}};
+        }
+
+        if(bindOpenWasapi&&canBindOpenWasapi(plan,inspectRollback(manager))) {
+            hooks.suspend();
+            if(!canBindOpenWasapi(plan,inspectRollback(manager)))
+                return {Outcome::topologyChanged,"Playback changed. Choose your speakers and apply again."};
+            hooks.record("CUSTOM_AUDIO_PHASE","BIND_OPEN_WASAPI");
+            return complete({},false,[&]{return hooks.bind(BindingMode::verifiedDeviceApply);},
+                            []{return false;});
         }
 
         hooks.suspend();
@@ -648,8 +675,14 @@ public:
         }
         if(changedPins)
             error="ASIO pin layout changed. Output remains muted; review the new playback pins.";
-        if(error.isEmpty() && !matchesApplied(r,candidate,inspectApplied(manager)))
-            error="Driver readback mismatch; device setting was not accepted";
+        if(error.isEmpty()) {
+            const auto actual=inspectApplied(manager);
+            if(!matchesApplied(r,candidate,actual,false))
+                error="Driver identity or physical pin readback mismatch; device setting was not accepted";
+            else if(!matchesApplied(r,candidate,actual))
+                phase("NEGOTIATED_FORMAT | "+juce::String(actual.deviceRate)+" Hz / "+
+                      juce::String(actual.deviceBuffer)+" samples");
+        }
 
         return complete(std::move(error),changedPins,[&] {
             phase("BIND_MIXER | "+r.backend);

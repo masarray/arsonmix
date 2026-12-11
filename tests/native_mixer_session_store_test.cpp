@@ -8,6 +8,7 @@
 #include "../src/NativeMixerSessionStore.h"
 #include "../src/NativeMixerSessionFxIdentity.h"
 #include "../engine/lms/OfflineSpeakerEditor.h"
+#include "../src/lms/DlmsLocalProfile.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
@@ -3502,6 +3503,15 @@ static void checkCheckpointCadenceAndRecoveredMute() {
     assert(!cadence.observe(136999,true,true,stamp));
     assert(cadence.observe(137000,true,true,stamp)); // vendor-state fallback
 
+    // A DLMS-only design edit must dirty both independent checkpoint paths.
+    for(bool live:{false,true}) {
+        SessionCheckpointCadence dlms;
+        CheckpointStamp only;
+        const auto observe=[&](std::uint64_t ms){return live?dlms.observeLive(ms,true,true,only):dlms.observe(ms,true,true,only);};
+        assert(!observe(0));assert(observe(2000));
+        ++only.dlmsDesign;
+        assert(!observe(3000));assert(!observe(4999));assert(observe(5000));
+    }
     auto doc=makeSession();
     auto roster=doc.roster;
     const auto graphRevision=roster.revision(),stateRevision=roster.liveStateRevision();
@@ -3878,9 +3888,21 @@ static void verifyDlmsDetachedRoundtrip(){
     assert(Codec::decode(legacy,restored)&&!restored.lmsDraft);
     d.lmsDraft=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
     d.lmsDraft->outputs[0].gainDb=-3.;
+    d.lmsDraft->afsSettings.options={2,0,1,4};
+    d.lmsDraft->afsSettings.fixed[3]={1371.3,6.,12.};
+    d.lmsDraft->inputPeq={{1000.,1.,-6.,true},{3000.,2.,3.,false}};
+    d.lmsDraft->outputs[0].compressor.enabled=true;
+    d.lmsDraft->outputs[0].compressor.settings.thresholdDb=-24.f;
+    d.lmsDraft->outputs[0].compressor.settings.ratio=4.f;
+    d.lmsDraft->outputs[1].compressor.settings.attackMs=15.f; // bypass preserves settings
     const auto saved=Codec::encode(d);
     assert(Codec::decode(saved,restored)&&restored.lmsDraft);
     assert(restored.lmsDraft->outputs.size()==8&&restored.lmsDraft->outputs[0].gainDb==-3.);
+    assert(restored.lmsDraft->afsSettings==d.lmsDraft->afsSettings);
+    assert(restored.lmsDraft->inputPeq==d.lmsDraft->inputPeq);
+    assert(restored.lmsDraft->outputs[0].compressor==d.lmsDraft->outputs[0].compressor);
+    assert(restored.lmsDraft->outputs[1].compressor==d.lmsDraft->outputs[1].compressor);
+    assert(!restored.lmsDraft->outputs[2].compressor.enabled);
     assert(Codec::encode(restored)==saved);
     auto forged=juce::JSON::parse(saved);
     auto draft=forged.getProperty("lmsDraft",{});
@@ -3889,8 +3911,117 @@ static void verifyDlmsDetachedRoundtrip(){
     d.lmsDraft->outputs[0].portIdentity="ASIO:forged";
     assert(Codec::encode(d).isEmpty());
 }
+// Installer edition: opening a FIELD session must not route a missing
+// built-in to the VST3 worker, erase its bytes, or silence an ordinary input.
+static void verifyEditionMissingFluxSession(){
+#if !defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+    using Restore=NativeMixerSessionFxRestore;
+    constexpr auto id="armix.builtin.bender.v1";
+    assert(!armix::builtin_fx::findNativeBuiltInFx(id));
+    assert(!Restore::usesExternalWorker(id));
+    assert(Restore::usesExternalWorker("armix.builtin.unknown.v1"));
+    auto doc=makeSession();
+    auto rows=doc.roster.channels();
+    auto row=std::find_if(rows.begin(),rows.end(),[](const auto& r){return r.id.value==1;});
+    row->insertCatalogIds={id};
+    row->format=ProcessingFormat::stereo;
+    assert(doc.roster.restoreExact(doc.acceptedRevision,rows));
+    BinaryState state;
+    state.bytes.append("FIELD-ORIGINAL-BYTES",20);
+    state.sha256=juce::SHA256(state.bytes).toHexString();
+    doc.inserts={{{1},0,id,{},state.sha256,"FLUX",0,false,"g5c-98831"}};
+    doc.masterMute=false;
+    doc.resumeMain=true;
+    MixerSessionDocument reopened;
+    assert(Codec::decode(Codec::encode(doc),reopened));
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<Restore::Bank> bank;
+    Restore::ExternalFactory external=[](const auto&,const auto&,auto&)->juce::String {
+        assert(false && "An omitted built-in is never an external plugin");
+        return "Unexpected external load";
+    };
+    assert(Restore::prepare(reopened,{state},formats,48000.,256,7,1,bank,&external).isEmpty());
+    const auto* lease=bank->ownerForControl({1},0);
+    assert(lease&&*lease&&!(*lease)->bypassRequested.load());
+    assert((*lease)->catalogId==id && (*lease)->instanceId=="g5c-98831");
+    juce::MemoryBlock retained;
+    (*lease)->processor->getStateInformation(retained);
+    assert(retained==state.bytes);
+    std::array<float,256> l,r;
+    l.fill(.2f);r.fill(-.1f);
+    (*bank)({1},l.data(),r.data(),256);
+    assert(std::all_of(l.begin(),l.end(),[](float v){return v==.2f;}));
+    assert(std::all_of(r.begin(),r.end(),[](float v){return v==-.1f;}));
+    l.fill(.4f);r.fill(-.3f);
+    (*bank)({2},l.data(),r.data(),256);
+    assert(l.front()==.4f&&r.front()==-.3f);
+    const auto accepted=bank;
+    assert(Restore::prepare(reopened,{},formats,48000.,256,7,2,bank,&external).isNotEmpty());
+    reopened.inserts.front().path="/unexpected.vst3";
+    assert(Restore::prepare(reopened,{state},formats,48000.,256,7,2,bank,&external).isNotEmpty());
+    assert(bank==accepted);
+    std::cout<<"INSTALLER_EDITION_FX_DRY_RESTORE_PASS\n";
+#endif
+}
+static void verifyOutputOnlyWindowsStartupBinding() {
+    using Policy=armix::session::MixerDeviceBindingPolicy;
+    using Mode=Policy::Mode;
+    using armix::session::MixerSessionDocument;
+    MixerSessionDocument saved;
+    saved.binding={"Windows Audio","Old microphone","Headphones","1","3",
+                   44100.,256,{"Mic"},{"Left","Right"}};
+    saved.outputs={2,0,1,-1,-1,false};
+    saved.request.physicalInputs=1;
+    saved.resumeMain=true;
+    auto live=saved.binding;
+    live.capture.clear();live.inputNames.clear();live.inputMask="0";
+    live.rate=48000.;live.frames=480;
+    const auto pair=Policy::proposedOutputs(saved,live,2,Mode::verifiedWasapiStartup);
+    assert(pair.valid()&&pair.mainL==0&&pair.mainR==1);
+    auto recovered=saved;
+    assert(Policy::apply(recovered,live,pair,0,Mode::verifiedWasapiStartup).isEmpty());
+    assert(recovered.binding.rate==48000.&&recovered.request.physicalInputs==0&&recovered.resumeMain==true);
+    auto otherOutput=live;
+    otherOutput.playback="Different speakers";
+    assert(!Policy::proposedOutputs(saved,otherOutput,2,Mode::verifiedWasapiStartup).valid());
+    otherOutput=live;otherOutput.outputNames={"Right","Left"};
+    assert(!Policy::proposedOutputs(saved,otherOutput,2,Mode::verifiedWasapiStartup).valid());
+    saved.request.sources.push_back({{1},0,-1,false});
+    assert(!Policy::proposedOutputs(saved,live,2,Mode::verifiedWasapiStartup).valid());
+}
+
+static void verifyDlmsLocalProfile(){
+    using namespace armix::lms;
+    const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("armix-dlms-test","",false);
+    const auto file=LocalDlmsProfileStore::fileFor(dir,"11111111-2222-4333-8444-555555555555");
+    auto d=OfflineSpeakerEditor::newStereoFourWay();
+    d.crossoverHz[0]=95.; d.outputs[0].gainDb=-7.5;d.outputs[0].delayMs=1.75;
+    d.outputs[0].peq={{110.,.8,-1.5,true}};
+    d.outputs[0].compressor.enabled=true;d.outputs[0].compressor.settings.thresholdDb=-24.f;
+    d.outputs[1].limiterEnabled=true;d.outputs[1].ceilingDbfs=-9.;
+    d.afsSettings.fixed[3]={1371.3,6.,12.};
+    LocalOutputIntents routes;
+    routes[d.outputs[0].outputId]={LocalOutputIntent::Type::wasapi,"USB Speakers","{fixture-endpoint}","",0,false};
+    routes[d.outputs[1].outputId]={LocalOutputIntent::Type::direct,"Maono","fixture-asio-clsid","Output 4",3,true};
+    auto blank=LocalOutputIntent{};blank.mute=true;routes[d.outputs[2].outputId]=blank;
+    assert(LocalDlmsProfileStore::save(file,d,routes));
+    assert(!LocalDlmsProfileStore::load(LocalDlmsProfileStore::fileFor(dir,"22222222-3333-4444-8555-666666666666")));
+    auto saved=LocalDlmsProfileStore::load(file);
+    assert(saved&&saved->outputs==routes&&saved->design.crossoverHz==d.crossoverHz);
+    assert(saved->design.outputs[0].gainDb==-7.5&&saved->design.outputs[0].delayMs==1.75&&saved->design.outputs[0].peq==d.outputs[0].peq);
+    assert(saved->design.outputs[0].compressor==d.outputs[0].compressor&&saved->design.outputs[1].ceilingDbfs==-9.);
+    assert(saved->design.afsSettings==d.afsSettings);
+    assert(saved->design.outputs[0].portIdentity.empty()&&saved->design.outputs[0].mute);
+    assert(file.replaceWithText(file.loadFileAsString().replace("\"pin\": 0","\"pin\": 12").replace("\"pin\":0","\"pin\":12")));
+    assert(!LocalDlmsProfileStore::load(file));
+    assert(dir.deleteRecursively());
+}
+
 int main(){
     checkFxIdentityPreflight();
+    verifyDlmsLocalProfile();
+    verifyOutputOnlyWindowsStartupBinding();
+    verifyEditionMissingFluxSession();
     verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();
     checkSoundPadSessionBank();

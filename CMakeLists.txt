@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
-# Private owner audition only; ordinary and release builds stay OFF.
+# Owner FIELD and the explicitly admitted WebView Beta.4 profile; default OFF elsewhere.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
   option(ARMIX_NATIVE_BENDER_CANDIDATE "Enable FLUX V3.4 in private FIELD" ON)
   if(NOT ARMIX_NATIVE_BENDER_CANDIDATE)
@@ -591,6 +591,19 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/assets/faders/FADER-ARI-SILVER.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v71-brushed.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v76-ari-cast-2x.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/dlms-v72-speaker-skeleton.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-steel-cap.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-close.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-25-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-25-active.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-21-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-21-active.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-19-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-19-active.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-22-idle.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/lms/afs-v3-key-22-active.png"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
@@ -668,6 +681,10 @@ target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
+# Audio Editor V3: approved original Lucide SVGs, one app-only resource namespace.
+file(GLOB ARMIX_AUDIO_EDITOR_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/design/audio-editor/v3/icons/*.svg")
+juce_add_binary_data(ARMixAudioEditorArtwork HEADER_NAME AudioEditorArtworkData.h NAMESPACE AudioEditorArtworkData SOURCES ${ARMIX_AUDIO_EDITOR_ICONS})
+target_link_libraries(ARMixConsole PRIVATE ARMixAudioEditorArtwork)
 if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
   file(GLOB DYNAMIC_EQ_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/dynamic_eq/assets/*.png")
   juce_add_binary_data(ARMixDynamicEqArtwork HEADER_NAME DynamicEqArtworkData.h NAMESPACE DynamicEqArtworkData SOURCES ${DYNAMIC_EQ_ASSETS})
@@ -732,6 +749,13 @@ if(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
   endif()
 endif()
 if(WIN32 AND "$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_DLMS_FIELD_SMOKE=1)
+  add_custom_command(TARGET ARMixConsole POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
+            "-DEVIDENCE=${CMAKE_BINARY_DIR}/dlms-qualification"
+            "-DSOURCE=${ARMIX_BUILD_SOURCE_SHA}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyDlmsField.cmake"
+    VERBATIM)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_FORGE_FIELD_SMOKE=1)
   add_custom_command(TARGET ARMixConsole POST_BUILD
     COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:ARMixConsole>"
@@ -760,8 +784,13 @@ if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND
      NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))))
   message(FATAL_ERROR "Multiband requires a private WebView or browser-free FIELD profile")
 endif()
-if(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
-  message(FATAL_ERROR "FLUX is a private native candidate, not public-release admitted")
+if(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][456]$")
+  if(NOT WIN32 OR NOT ARMIX_BROWSER_WORKSPACE OR NOT ARMIX_NATIVE_BENDER_CANDIDATE OR
+     ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_NATIVE_MIXER_PILOT)
+    message(FATAL_ERROR "WebView installer beta requires the native FLUX FX and Browser workspace")
+  endif()
+elseif(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "FLUX is only public-release admitted for the WebView installer beta")
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
@@ -796,10 +825,11 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
-elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
+elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23456]$")
   set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
-     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR NOT BUILD_TESTING OR
+     NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR
+     (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT BUILD_TESTING) OR
      NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
      NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "workflow_dispatch" OR
      NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
@@ -809,7 +839,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
      NOT "$ENV{FIELD_PREVIEW}" STREQUAL "" OR ARMIX_M9_BETA_QUALIFICATION OR
      ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY OR
      ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
-    message(FATAL_ERROR "Beta.2 requires exact Windows WebView publisher context with testing")
+    message(FATAL_ERROR "WebView beta requires exact Windows publisher context; only Beta.2 requires BUILD_TESTING")
   endif()
   foreach(feature IN ITEMS ARMIX_NATIVE_ANTIVALS_CANDIDATE ARMIX_NATIVE_RAPPSON_CANDIDATE
     ARMIX_NATIVE_HARMONY_V2_CANDIDATE ARMIX_NATIVE_ENHANCER_CANDIDATE
@@ -825,7 +855,7 @@ elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23]$")
       message(FATAL_ERROR "Beta.2 excludes research option ${flag}")
     endif()
   endforeach()
-  if((ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.3" AND NOT ARMIX_BROWSER_WORKSPACE) OR
+  if((NOT ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND NOT ARMIX_BROWSER_WORKSPACE) OR
      (ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.2" AND ARMIX_BROWSER_WORKSPACE))
     message(FATAL_ERROR "Browser runtime must match the exact Windows beta profile")
   endif()
@@ -989,7 +1019,7 @@ if(WIN32)
   # PKEY_AudioEngine_DeviceFormat to the Windows MMDevice discovery path.
   target_sources(ARMixConsole PRIVATE engine/device/WindowsAudioPropertyKeys.cpp
       src/NativeFxWin32Owner.cpp)
-  target_link_libraries(ARMixConsole PRIVATE ole32 uuid advapi32 dwmapi)
+  target_link_libraries(ARMixConsole PRIVATE ole32 uuid advapi32 dwmapi comctl32)
 endif()
 
 target_link_libraries(ARMixConsole PRIVATE
@@ -1078,6 +1108,25 @@ if((BUILD_TESTING OR ARMIX_DYNAMIC_EQ_FIELD_TEST) AND ARMIX_NATIVE_DYNAMIC_EQ_CA
   add_test(NAME DynamicEqNativeEditorInteractionStateAndPCM COMMAND ARMixDynamicEqNativeTests)
 endif()
 if(BUILD_TESTING)
+  add_executable(ARMixAfsV3CoreTests tests/afs_v3_core_test.cpp)
+  target_compile_features(ARMixAfsV3CoreTests PRIVATE cxx_std_20)
+  if(MSVC)
+    target_compile_options(ARMixAfsV3CoreTests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(ARMixAfsV3CoreTests PRIVATE -UNDEBUG)
+  endif()
+  add_test(NAME AfsV3PrecisionPcmAndResponsiveGeometry COMMAND ARMixAfsV3CoreTests)
+  add_executable(ARMixAfsSpectrumPresentationTests tests/afs_spectrum_presentation_test.cpp)
+  target_compile_features(ARMixAfsSpectrumPresentationTests PRIVATE cxx_std_20)
+  add_test(NAME AfsV3SpectrumPresentation COMMAND ARMixAfsSpectrumPresentationTests)
+  add_executable(ARMixAfsAnalysisTests tests/afs_analysis_test.cpp)
+  target_compile_features(ARMixAfsAnalysisTests PRIVATE cxx_std_20)
+  add_test(NAME AfsAnalysisSynthetic COMMAND ARMixAfsAnalysisTests)
+  find_package(Threads REQUIRED)
+  add_executable(ARMixAfsRuntimeTests tests/afs_runtime_test.cpp)
+  target_compile_features(ARMixAfsRuntimeTests PRIVATE cxx_std_20)
+  target_link_libraries(ARMixAfsRuntimeTests PRIVATE Threads::Threads)
+  add_test(NAME AfsRuntimeSynthetic COMMAND ARMixAfsRuntimeTests)
   # Explicit private profile only; no extra target in ordinary/public builds or FIELD.
   if(ARMIX_NATIVE_BENDER_CANDIDATE)
     add_subdirectory(tests/bender_native)

@@ -1,5 +1,17 @@
 # Smart CI: fast feedback, deliberate expensive qualification
 
+## Windows build routes
+
+- Routine development: source checks only. For an executable, use **Fast Build Portable** (the default manual Windows lane) or request `/arsonmix-ci field <exact HEAD>` once.
+- WebView installer: use **Smart Installer Inno** with `setup_only: true`. Do not queue FIELD or full qualification for the same installer request.
+- M8, M9, legacy P0 integrated and Browser V8 qualification no longer auto-build on branch/PR updates in current source. They remain only for deliberate archived-branch runs, pinned to their exact HEAD. Do not resume them for daily development.
+- For release-ready Beta.3 use **Smart Installer Inno** in QUALIFY mode. This compiles only the WebView product, not the full native CTest suite, and hands off exactly one RC Setup.exe while retaining updater compatibility metadata and assets in the internal publisher transfer. Promote the frozen QUALIFY run without compiling again. Do not rebuild or repoint an already qualified run after CI-only changes.
+
+## Windows WebView Setup only
+
+For a private installer, open **Smart Installer Inno** on `releases/alpha/v0.5.0-beta.3`. Set the tag, exact branch commit and `setup_only: true`; leave `promote_run` blank. The `SETUP` run builds the application target, stages the pinned browser and vendor VB-CABLE, checks the package and uploads only the Setup.exe deliverable. No CTest build, installer migration matrix, portable delivery, release ZIP, tag, or public upload. The existing `QUALIFY`/`PROMOTE` modes remain for published assets and compatibility with frozen releases; a `SETUP` run is not public release evidence. Never rerun a qualified candidate to change how its existing installer is delivered.
+
+
 ## Binding 2026-12-05 policy: fast source integration, separate release qualification
 
 Routine source PRs require exact-head scoped native/UI/release/security **fast** checks only. `check`, `fast`, and `resume` verify source gates and never dispatch paid native/Chromium jobs. `full`, `qualify`, `native`, `field`, `fat`, and `ui` remain explicit owner-authorized product/binary qualification commands. Source green is not binary/release green: public release, installer and physical FAT remain separately qualified. No automatic native/FAT request just to merge source. This supersedes contradictory historic instructions below. Incident PR1066: passing portable DSP and PCM qualification was blocked by a cancelled ~50-minute Windows job; source integration must not depend on that optional run. Required fast jobs still fail closed on missing, duplicate, failed, cancelled or stale evidence. Main release producer is unchanged in this initial policy change.
@@ -246,7 +258,7 @@ Use `/arsonmix-ci field <exact current PR HEAD SHA>` when the next step is hands
 
 ### Binding owner correction: development FIELD only; installer only on explicit RC (27 Nov 2026)
 
-This supersedes earlier instructions to make an installer/FAT merely for hands-on development or after each integrated change. Ordinary visual work uses the one approved browser renderer. For actual Windows ASIO/WASAPI/VST3/DSP/GUI testing, deliver a Release x64 JUCE portable build, using the existing `/arsonmix-ci field <exact SHA>` for eligible main-target PRs, or the automatic integrated branch FIELD workflow. Integrated pushes configure BUILD_TESTING=OFF and build only the product (no full test target compilation, CTest, Inno installer, or release). Preserve exact SHA, feature flags, embedded GUI, device identity and package verification, and fast/scoped correctness checks. Preview provenance is FIELD_PREVIEW_FULL_CTEST_NOT_RUN; it is never nativeFull or public-release qualification.
+This supersedes earlier instructions to make an installer/FAT merely for hands-on development or after each integrated change. Ordinary visual work uses the one approved browser renderer. For actual Windows ASIO/WASAPI/VST3/DSP/GUI testing, deliver a Release x64 JUCE portable build, using the existing `/arsonmix-ci field <exact SHA>` for eligible main-target PRs, or the automatic integrated branch FIELD workflow. Explicit FIELD runs configure BUILD_TESTING=OFF and build only the product (no full test target compilation, CTest, Inno installer, or release). Preserve exact SHA, feature flags, embedded GUI, device identity and package verification, and fast/scoped correctness checks. Preview provenance is FIELD_PREVIEW_FULL_CTEST_NOT_RUN; it is never nativeFull or public-release qualification.
 
 Only when the owner explicitly says to create an RC, freeze the chosen source, invoke one owner-authenticated `/arsonmix-ci fat <exact SHA>` on the canonical main-target PR (plus full UI if not already qualified). This is the existing available full Windows/installer path. Retained P12 explicit workflow_dispatch (release_candidate=true, owner, exact expected SHA, designated integrated ref) is an alternative once that workflow is registered on the default branch, not a second run; it cannot be triggered by a development push. Preserve its full CTest/installer checks and all protected merge/release gates. Do not dispatch both. RC is not public release authorization. No hardware PASS is inferred from either path.
 

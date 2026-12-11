@@ -1122,9 +1122,17 @@ test("GUI-2 pure FX power readback preserves independent rack/slot/global states
  const degraded=fxRackVM.powerReadback(failed,false,"Vocal");
  assert.equal(degraded.headerPressed,"true");
  assert.equal(degraded.slots[0].faulted,true);
+ assert.equal(degraded.slots[0].unavailable,true);
  assert.equal(degraded.slots[0].effective,false);
  assert.equal(degraded.slots[0].bypassed,false,"fault cannot overwrite saved bypass");
  assert.match(degraded.slots[0].faultTitle,/FX ERROR/);
+ const held=fxRackVM.powerReadback({...failed,inserts:[
+  {...failed.inserts[0],runtimeFaulted:false,restoreHeld:true},failed.inserts[1]]},false,"Vocal");
+ assert.equal(held.slots[0].unavailable,true);
+ assert.equal(held.slots[0].effective,false,"placeholder must not appear as working DSP");
+ assert.equal(held.slots[0].bypassed,false,"hold cannot overwrite saved bypass");
+ assert.match(held.slots[0].faultTitle,/Saved settings retained/);
+ assert.equal(held.slots[1].unavailable,false);
  const editorOnly=fxRackVM.powerReadback({...channel,inserts:[{...channel.inserts[0],editorFaulted:true},channel.inserts[1]]},false,"Vocal");
  assert.equal(editorOnly.slots[0].effective,true,"GUI failure must not change DSP power");
  assert.equal(editorOnly.slots[0].faulted,true);
@@ -3273,7 +3281,7 @@ test("P0 built-in EQ/Compressor/Harmony load independent of slow external VST3 c
 test("P0 output-only Audio I/O is a real native configuration, never blocked by missing capture",()=>{
  const cpp=read("src/Main.cpp"),bridge=read("web/approved-native-bridge.js");
  const apply=read("src/NativeDeviceApplyCoordinator.h");
- assert.match(cpp,/Apply::prepare\(engine_\.devices\(\),args\.getProperty\("config",\{\}\)\)/);
+ assert.match(cpp,/Apply::prepare\(engine_\.devices\(\),config\)/);
  assert.match(apply,/const bool outputOnly=separate&&r.capture\.isEmpty\(\)/);
  assert.match(apply,/candidate\.useDefaultInputChannels=!outputOnly/);
  assert.match(apply,/if\(outputOnly\)candidate\.inputChannels\.clear\(\)/);
@@ -4495,15 +4503,14 @@ test("Device Setup VM fails closed for device loss, unadmitted graph, stale epoc
   assert.doesNotMatch(deviceOnly.message,/Mixer ready|Output live/);
   const lost=deviceVM.setupReadback(waiting,{...f.readback,
     device:{...f.readback.device,epoch:"14",sampleRate:0,enabledOutputs:[]}});
-  assert.equal(lost.phase,"RECOVERY_REQUIRED");
-  assert.equal(lost.pending,null);
+  assert.equal(lost,waiting,"a disconnected handoff snapshot cannot settle positive Apply");
+  assert.equal(deviceVM.setupTimeout(lost,"approved-io-5").phase,"TIMEOUT");
   const stale=deviceVM.setupReadback(waiting,{...f.readback,
     device:{...f.readback.device,epoch:"11"}});
   assert.equal(stale.phase,"STALE");
   assert.equal(deviceVM.setupAck(waiting,f.ack("approved-io-4")),waiting,
     "old request ID cannot change the current transaction");
-  assert.equal(deviceVM.setupReadback(waiting,{...f.readback,retained:true}).phase,
-    "RECOVERY_REQUIRED");
+  assert.equal(deviceVM.setupReadback(waiting,{...f.readback,retained:true}),waiting);
 });
 test("Device Setup VM rejects driver negative ACK, safe rollback, wrong endpoint and absent generation",()=>{
   const f=nativeDeviceSetupFixture();
@@ -4558,7 +4565,8 @@ test("Device Setup VM retains offline .smix and never promotes rollback to outpu
   const awaiting=deviceVM.setupAck(begun.state,f.ack("approved-io-9"));
   const offline=deviceVM.setupReadback(awaiting,{...f.readback,retained:true,
     raw:{schemaVersion:6,logicalMixer:document},admitted:false,productLive:false});
-  assert.equal(offline.phase,"RECOVERY_REQUIRED");
+  assert.equal(offline,awaiting,"offline .smix is not an installed-device ACK");
+  assert.equal(deviceVM.setupTimeout(offline,"approved-io-9").phase,"TIMEOUT");
   assert.equal(JSON.stringify(document),frozen);
   assert.equal(deviceVM.setupAck(begun.state,{requestId:"approved-io-9",
     ok:false,state:"RESTORED_LIVE",active:f.active}).phase,"REJECTED");

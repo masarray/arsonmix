@@ -91,7 +91,8 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
     require(encodeWords(p.core().port.requested())==state,"reopen retains state");save(ui,"08-reopened.png");
     // Actual saved FLUX state, hardware-sized 480-frame reprepare, then
     // an invalid but hash-authenticated blob beside a healthy FX. Verify
-    // strict restore is unchanged and explicit Apply isolates exactly one.
+    // Beta.4 ordinary restore and explicit Apply both isolate FLUX; corrupt
+    // state hashes must still reject the graph before publication.
     {
         using namespace armix::session;
         using namespace armix::mixer;
@@ -116,8 +117,20 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
         juce::AudioPluginFormatManager formats;
         std::shared_ptr<DynamicChannelFxLeaseBank> bank;
         using Restore=NativeMixerSessionFxRestore;
-        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank).isNotEmpty()&&!bank,
-            "strict restore rejects invalid state");
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank).isEmpty()&&bank,
+            "ordinary restore isolates authenticated rejected FLUX");
+        const auto* ordinaryFailed=bank->ownerForControl({1},0);
+        const auto* ordinaryHealthy=bank->ownerForControl({2},0);
+        require(ordinaryFailed&&*ordinaryFailed&&ordinaryHealthy&&*ordinaryHealthy&&
+            dynamic_cast<SavedBuiltInFxHold*>((*ordinaryFailed)->processor.get())!=nullptr&&
+            dynamic_cast<BenderProcessor*>((*ordinaryHealthy)->processor.get())!=nullptr,
+            "ordinary restore retains healthy FLUX and isolates only rejected slot");
+        require((*ordinaryFailed)->instanceId=="g5c-101"&&(*ordinaryHealthy)->instanceId=="g5c-102",
+            "ordinary restore preserves FX identities");
+        juce::MemoryBlock ordinarySaved;
+        require((*ordinaryFailed)->captureLiveState(ordinarySaved)&&ordinarySaved==bad.bytes,
+            "ordinary restore preserves rejected bytes");
+        bank.reset();
         juce::StringArray held;
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,1,bank,nullptr,&held).isEmpty()&&bank&&held.size()==1,
             "explicit Apply isolates rejected FLUX without rejecting healthy graph");
@@ -125,19 +138,29 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
         const auto* healthy=bank->ownerForControl({2},0);
         require(failed&&*failed&&healthy&&*healthy,"both slots preserved");
         require((*failed)->instanceId=="g5c-101"&&(*healthy)->instanceId=="g5c-102","stable FX identities");
-        require(dynamic_cast<SavedFxStateHold*>((*failed)->processor.get())!=nullptr&&
+        require(dynamic_cast<SavedBuiltInFxHold*>((*failed)->processor.get())!=nullptr&&
             dynamic_cast<BenderProcessor*>((*healthy)->processor.get())!=nullptr,"only failed FX held");
         juce::MemoryBlock saved;require((*failed)->captureLiveState(saved)&&saved==bad.bytes,"failed state retained byte exact");
         std::array<float,480> l{},r{};l.fill(.25f);r.fill(.25f);
-        DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::input);
-        require(std::all_of(l.begin(),l.end(),[](float v){return v==.25f;})&&l==r,
-            "failed serial slot preserves dry PCM");
+        (*failed)->render(l.data(),r.data(),480);
+        require(std::all_of(l.begin(),l.end(),[](float v){return v==.25f;})&&
+                std::all_of(r.begin(),r.end(),[](float v){return v==.25f;}),
+                "active failed serial slot preserves PCM");
         require(!(*failed)->bypassRequested.load(std::memory_order_acquire),
-            "state hold does not rewrite saved bypass intent");
-        DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::fxReturn);
-        require(std::all_of(l.begin(),l.end(),[](float v){return v==0.f;})&&l==r,
-            "failed slot never leaks dry PCM on a wet return");
+                "fallback does not rewrite saved bypass intent");
+        auto original=std::make_shared<const juce::MemoryBlock>(bad.bytes);
+        juce::AudioBuffer<float> fallbackPcm(2,480);juce::MidiBuffer fallbackMidi;
+        for(int policy=0;policy<2;++policy){
+            SavedBuiltInFxHold safeHold(original,policy==0,policy==1);
+            for(int ch=0;ch<2;++ch)for(int i=0;i<480;++i)fallbackPcm.setSample(ch,i,.25f);
+            safeHold.processBlock(fallbackPcm,fallbackMidi);
+            require(fallbackPcm.getMagnitude(0,480)==0.f,"wet return or protective limiter stays silent");
+            juce::MemoryBlock originalBytes;safeHold.getStateInformation(originalBytes);
+            require(originalBytes==bad.bytes,"silent hold retains original bytes");
+        }
         auto previous=bank;bad.bytes.append(invalid,sizeof(invalid));
+        require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank).isNotEmpty()&&bank==previous,
+            "ordinary restore rejects corrupt hash without replacing bank");
         require(Restore::prepare(doc,{bad,good},formats,48000.,480,1,2,bank,nullptr,&held).isNotEmpty()&&bank==previous,
             "corrupt blob hash remains fatal, no publication");
         // Empty but authenticated bytes are also preserved, not defaulted.

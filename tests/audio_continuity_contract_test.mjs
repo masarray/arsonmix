@@ -97,8 +97,9 @@ test('automatic checkpoints cannot overwrite saved MAIN and device binding durin
   assert.match(admit,/c\.automatic && !c\.shutdownCheckpoint/);
   assert.match(admit,/!c\.physicalOpen \|\| !c\.directAuthorized \|\| c\.mainInterrupted/);
   assert.match(admit,/SaveAction::reject/);
-  assert.match(save,/doc\.resumeMain=resumeMain \|\|/);
-  assert.match(save,/engine_\.wantsMainContinuation\(\) && !operatorOutputMuted_/);
+  assert.match(save,/doc\.resumeMain=checkpointMainIntent\(resumeMain \|\| engine_\.wantsMainContinuation\(\)\)/);
+  assert.match(main,/doc\.resumeMain=checkpointMainIntent\(engine_\.wantsMainContinuation\(\)\)/);
+  assert.match(main,/checkpointMainIntent\(bool continuing\) const \{\s*if\(operatorOutputMuted_\)return false;\s*if\(continuing\)return true;\s*return std::nullopt;/);
   const persistence=main.split('if (deviceSettingsDirty_)')[1]
       .split('if (timerTicks_')[0];
   assert.match(persistence,/activeDevice != nullptr && activeDevice->isOpen\(\)/);
@@ -1066,23 +1067,23 @@ test('a contained FX exception never revokes verified MAIN or STREAM continuatio
  assert.match(resume,/mayResumeCapturedMain\(monitoring,epoch,revision,operatorOutputMuted_\)/);
 });
 
-test('formerly-live format Apply stages retained isolated owners with one terminal receipt and verified rollback',()=>{
+test('formerly-live format Apply retains the selected driver and stages isolated owners with one terminal receipt',()=>{
  const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
  assert.match(apply,/previousMixerBound&&mode!=MixerBindingMode::exact&&\s*!Apply::isMappingOnly\(prepared\)/);
  assert.match(apply,/mode!=MixerBindingMode::exact&&mixerSessionRecoveryPending_&&!engine_\.hasRetainedNativeSession\(\)/);
  assert.match(apply,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
- assert.ok(completion.indexOf('ownsBinding&&!automaticDriverLifecycleBlocked()')<completion.indexOf('rollbackVerified('));
+ assert.match(completion,/const bool canRead=ownsBinding&&!automaticDriverLifecycleBlocked\(\)/);
+ assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
+ assert.match(completion,/canRead\?Apply::Outcome::deviceReadyUnbound:Apply::Outcome::recoveryRequired/);
  assert.ok(completion.indexOf('pendingLiveApplyLease_.reset()')<completion.indexOf('finishApply({Apply::Outcome::accepted'));
- assert.match(completion,/if\(restored\)/);
- assert.match(completion,/Retained mixer rollback could not be verified/);
  assert.match(completion,/mixerSessionStatus_="RESTORE_REJECTED"/);
  const stage=main.split('if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained')[1]
     .split('const bool explicitDiskApply=')[0];
  assert.match(stage,/Binding::apply\(preflight,inspection.live/);
  assert.match(stage,/mixerSessionWorker_\.rackArchive\(/);
- assert.match(stage,/job->batch\.stageSession\(job->doc,job->states,executable,rate,frames/);
+ assert.match(stage,/job->batch.stageForDeviceApply\(job->doc,job->states,executable,rate,frames/);
  assert.match(stage,/currentStamp.resumeMain=stamp.resumeMain/);
  assert.match(stage,/liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
  assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('safe->restoreDeviceMixerSession'));
@@ -1274,7 +1275,7 @@ test('stalled driver readback never calls vendor telemetry and cached identity c
 
 
 test('driver stall fences inventory and diagnostic report while retaining host health evidence',()=>{
- const inventory=main.split('void emitDeviceInventory(bool')[1].split('bool firstRunInventoryInspected_')[0];
+ const inventory=main.split('juce::var collectDeviceInventory(bool')[1].split('void emitDeviceInventory(bool')[0];
  assert.ok(inventory.indexOf('if(!readbackBlocked)')<inventory.indexOf('manager.getAvailableDeviceTypes()'));
  assert.match(inventory,/scanState="BLOCKED_DRIVER_STALL"/);
  assert.match(inventory,/inventory->setProperty\("driverReadbackStale",readbackBlocked\)/);
@@ -1683,16 +1684,22 @@ test('MON timing uses the existing prepared publication gate without requiring m
  assert.doesNotMatch(view,/operatorOutputMuted/);
 });
 
-test('P0 session recovery isolates only verified local failures and retains their original state',()=>{
+test('P0 explicit device Apply isolates authenticated rejected slots and retains their state',()=>{
  const restore=read('src/NativeMixerSessionFxRestore.h'),field=read('engine/builtin_fx/bender/FieldQualification.h');
- assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedFxStateHold>'));
- assert.match(restore,/if\(!heldSlots\|\|\(!builtIn&&slot\.local==FxRestoreResult::Local::none\)\)/);
- assert.match(restore,/SavedFxStateHold>\(original,wetOnly\)/);
- assert.match(restore,/const bool protective=insert.catalogId=="armix.builtin.limiter.v1"/);
- assert.match(restore,/const bool returnLane=ch.role==armix::mixer::ChannelRole::fxReturn/);
- assert.match(restore,/restore=wetOnly\|\|returnLane\|\|protective\|\|slot.local==FxRestoreResult::Local::silent/);
-
- assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{pcm.clear\(\);midi.clear\(\);\}/);
+ assert.ok(restore.indexOf('juce::SHA256(state.bytes).toHexString()!=insert.sha256')<restore.indexOf('std::make_unique<SavedBuiltInFxHold>'));
+ assert.match(restore,/const bool canHold=localName&&\(omitted\|\|heldBuiltIns\|\|insert.catalogId==portableFluxId\)/);
+ assert.match(restore,/SavedBuiltInFxHold>\(original,wet,protective\)/);
+ assert.match(restore,/ch.role==armix::mixer::ChannelRole::fxReturn/);
+ assert.match(restore,/const bool protective=isolatedHold\|\|insert.catalogId=="armix.builtin.limiter.v1"/);
+ assert.match(restore,/silence_\(wet\|\|protective\)/);
+ assert.match(restore,/processBlock\(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi\) override \{if\(silence_\)pcm.clear\(\);midi.clear\(\);\}/);
+ assert.match(field,/ordinary restore isolates authenticated rejected FLUX/);
+ assert.match(field,/ordinary restore retains healthy FLUX and isolates only rejected slot/);
+ assert.match(field,/ordinary restore preserves rejected bytes/);
+ assert.match(field,/ordinary restore rejects corrupt hash without replacing bank/);
+ assert.doesNotMatch(field,/strict restore rejects invalid state/);
+ assert.match(field,/active failed serial slot preserves PCM/);
+ assert.match(field,/wet return or protective limiter stays silent/);
  assert.match(main,/&liveApplyDeferred,true\)/);
  assert.match(main,/allowFxHold\?&held:nullptr/);
  assert.match(main,/false,mode,&factory,true\)/);
@@ -1734,4 +1741,15 @@ test('PFL admits Windows MON independently of primary MON pins',()=>{
  assert.match(lab,/secondaryPflValid=nativePublisher_\.appendSecondaryPfl/);
  assert.match(lab,/if\(secondaryPflTap\)\*secondaryPflTap=\{\{nullptr,nullptr\}\}/);
  assert.match(lab,/finishSecondaryPfl\(\*nativeCallback,\s*secondaryPflValid&&!mixedNativeRevisions/);
+});
+
+test('explicit Apply holds a faulted isolated owner from its own checkpoint without retrying it',()=>{
+ const lab=readFileSync('src/LiveDryRoutingLab.h','utf8');
+ const batch=readFileSync('src/RuntimeVst3SessionRestoreBatch.h','utf8');
+ const capture=lab.split('juce::String stepRetainedMixerCapture')[1];
+ assert.match(capture,/processorPermit&&c\.holdFaultedIsolatedForApply&&[\s\S]*?isolated->copyDetachedRecoveryCheckpoint\(bytes\)[\s\S]*?c\.heldApplyInstances.insert\(\(\*owner\)->instanceId\)/);
+ assert.match(main,/vendorSafeRecoveryActive\(\)\|\|\(engine_\.hasRuntimeFxFault\(\)&&!verifiedHeldApply\)/);
+ assert.match(main,/if\(pendingDeviceApply_\) \{[\s\S]*?superseded FX capture",false/);
+ assert.ok(batch.indexOf('Duplicate isolated VST3 slot or instance identity')<batch.indexOf('alreadyHeld->contains(insert.instanceId)'));
+ assert.match(batch,/if\(alreadyHeld&&alreadyHeld->contains\(insert.instanceId\)\)continue/);
 });

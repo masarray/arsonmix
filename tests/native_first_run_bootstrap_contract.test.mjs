@@ -7,44 +7,40 @@ const main=read('src/Main.cpp');
 const panel=read('src/native_mixer/NativeAudioIoPanel.h');
 const layout=read('src/LiveDryRoutingLab.h');
 const discovery=read('engine/device/WindowsFirstRunEndpointDiscovery.h');
-const engine=read('src/LiveAudioEngine.h');
-
-test('SVG setup opens for the unconfigured device and deduplicates distinct recovery episodes',()=>{
-  assert.match(main,/startupAudioSetupMissingProfile_=!saved/);
-  assert.match(main,/if\(setupNeeded\)\s*nativeMixerHost_->presentAudioIoRecovery\(startupAudioSetupMissingProfile_\)/);
-  assert.match(main,/recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_/);
-  const show=panel.split('void openForSetup(bool first)')[1].split('void openOutputs()')[0];
-  assert.match(show,/open\(\);\s*showAttention\(first\?backend:playback\)/);
-  assert.doesNotMatch(show,/onApply|setEnabled|setModal/);
-  assert.match(panel,/Timer::callAfterDelay\(4000,[\s\S]*?attentionSerial!=token/);
+const policy=read('engine/device/FirstRunEndpointPolicy.h');
+test('Windows onboarding never replaces a saved profile or auto-patches an old mixer',()=>{
+  assert.match(main,/if\(startupAudioSetupMissingProfile_\) \{\s*if\(!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)\)\s*startupError_=openFirstRunPlayback\(\);/);
+  assert.match(main,/else\s*\{\s*\(void\)engine_\.start\(nullptr,false,true\);\s*startupError_="Choose an output to reconnect the saved mixer"/);
+  assert.match(main,/startupError_ = engine_\.start \(saved\.get\(\)\)/);
+  assert.match(policy,/if \(savedExplicitProfile\) return \{ Outcome::preserveSavedProfile \}/);
 });
-test('suggested first-use device remains a draft and saved routes win',()=>{
-  const inspect=main.split('void inspectFirstRunAudio()')[1].split(/\n    (?:void|bool) /)[0];
-  assert.match(inspect,/WindowsFirstRunEndpointDiscovery::inspect/);
-  assert.doesNotMatch(inspect,/applyCustomAudioDevice|requestAutomaticMain|switchDryRoutingLabSource/);
-  assert.match(main,/startupAudioSetupMissingProfile_&&!mixerSessionRecoveryPending_&&[\s\S]*?!engine_\.hasRetainedNativeSession\(\)&&[\s\S]*?!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)/);
-  assert.match(panel,/firstSetupAsioCandidate\(value\)/);
-  assert.match(panel,/starterInputs\.isVisible\(\)&&starterInputs\.getToggleState\(\)/);
-});
-test('explicit Setup Apply alone publishes one starter input transaction before MAIN resumes',()=>{
-  assert.match(main,/seedStarterInputs",false[\s\S]*?!preserveOutputIntent[\s\S]*?id\.startsWith\("native-io-"\)\|\|id\.startsWith\("approved-io-"\)/);
-  assert.match(main,/if\(starterRequested&&smartStarterInputsAllowed\(\)&&engine_\.hasPristineStartupMixer\(\)\)/);
-  assert.match(engine,/if\(!hasPristineStartupMixer\(\)\|\|!allOutputsDisarmed\(\)/);
-  assert.match(layout,/const bool pair=found==2&&second>=0;/);
-  assert.match(layout,/pair\?ids\[1\]:ChannelId\{\},pair\?second:-1/);
-  assert.match(layout,/if\(secondPins\)[\s\S]*?inputs\.push_back\(second\)/);
-  assert.match(main,/if\(!preserveOutputIntent\|\|previousMonitor\)requestAutomaticMain\(false\)/);
-});
-test('CABLE input is proven from MMDevice identity and JUCE before native APPLY',()=>{
+test('first sound pins physical Windows playback before and after opening, with no capture',()=>{
   assert.match(discovery,/GetDefaultAudioEndpoint/);
   assert.match(discovery,/EnumAudioEndpoints/);
+  assert.match(discovery,/!juceCaptureNames\.empty\(\) &&\s*!scan \(enumerator\.Get\(\), eCapture/);
   assert.match(discovery,/PKEY_DeviceInterface_FriendlyName/);
   assert.match(discovery,/PKEY_AudioEngine_DeviceFormat/);
   assert.match(discovery,/uniqueNativeName = std::count/);
-  assert.match(discovery,/contains \(name, L"cable output"\)/);
-  assert.match(main,/result\.inspected && d\.mayAttemptApply\(\)/);
-  const inspect=main.split('void inspectFirstRunAudio()')[1].split('struct LoopbackJob')[0];
-  assert.doesNotMatch(inspect,/applyCustomAudioDevice\s*\(|switchDryRoutingLabSource\s*\(|requestAutomaticMain\s*\(/);
+  assert.match(policy,/ep\.kind == Kind::physical/);
+  const open=main.split('juce::String openFirstRunPlayback()')[1].split('struct LoopbackJob')[0];
+  assert.match(open,/Discovery::inspect\(\{\},renders\)/);
+  assert.match(open,/Guard::RenderSelection binding\{selected\.renderName,selected\.renderId\}/);
+  assert.match(open,/engine_\.start\(nullptr,false,false,&binding\)/);
+  assert.doesNotMatch(open,/seedStartupMonoInputs|switchDryRoutingLabSource|setMonitorEnabled|deviceSettingsDirty_/);
+  const engine=read('src/LiveAudioEngine.h');
+  const start=engine.split('juce::String start (const juce::XmlElement* savedSettings')[1].split('bool savedAsioStartupRetryAvailable')[0];
+  assert.match(start,/firstRunSetup\.setAttribute\("deviceType","Windows Audio"\)/);
+  assert.match(start,/firstRunSetup\.setAttribute\("audioDeviceInChans","0"\)/);
+  assert.match(start,/initialise \(firstRunPlayback \? 0 : 2, 2, savedSettings, !savedRoute\)/);
+  const verify=[...start.matchAll(/WasapiEndpointIdentityGuard::verifyRender\(/g)].map(m=>m.index);
+  const initialise=start.indexOf('auto error = deviceManager_.initialise');
+  assert.equal(verify.length,2);
+  assert.ok(verify[0]<initialise && initialise<verify[1] && verify[1]<start.indexOf('if (!approveDirectRoute'));
+});
+test('queued explicit Apply is serviced before passive recovery and persistence',()=>{
+  for(const service of ['serviceDirectRestore','serviceAsioMixerRestart','serviceStartupAsioRetry','serviceWasapiDeviceContinuity'])
+    assert.ok(main.includes('void '+service+'() {\n        if(pendingDeviceApply_)return;'));
+  assert.match(main,/void persistApprovedAudioSettings\(bool shutdown\)[\s\S]*?if\(pendingDeviceApply_&&!shutdown\)return;/);
 });
 test('starter routing is explicit, pristine-only and publishes both mono pins in one native graph revision',()=>{
   const engine=read('src/LiveAudioEngine.h'),lab=read('src/LiveDryRoutingLab.h');
@@ -61,9 +57,9 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(main,/if\(startupAudioSetupMissingProfile_\)return;/);
   assert.doesNotMatch(main,/SetDefaultEndpoint|setDefaultAudioEndpoint/);
 });
-test('no-profile startup opens Audio I/O even on a healthy detected endpoint',()=>{
+test('no-profile startup only presents setup if verified playback is unavailable',()=>{
   const gate=main.split('const bool setupNeeded=')[1].split('setProperty("startupAudioSetupRequired"')[0];
-  assert.match(gate,/startupAudioSetupMissingProfile_\|\|/);
+  assert.match(gate,/startupAudioSetupMissingProfile_&&\s*\(!firstRunPlaybackReady_\|\|!engine_\.directRouteAuthorized\(\)\)/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
 });
 test('Browser and Player share silent graph admission before native callback readback',()=>{
@@ -76,7 +72,13 @@ test('Browser and Player share silent graph admission before native callback rea
   assert.match(prepare,/const int frames=juce::jmax\(32,device->getCurrentBufferSizeSamples\(\)\)/);
   assert.match(prepare,/if\(!dryRoutingLab_\.admitChannelIdFromAcceptedM4\(\s*graphOwned_->count,frames,allOutputsDisarmed\(\),currentOriginalCh1Lease\(\),\s*\/\*admitSilentUnpatched=\*\/true\)\)\s*return rejected;/);
   assert.ok(prepare.indexOf('admitChannelIdFromAcceptedM4')<prepare.indexOf('renderedNativeRevision'));
-  assert.match(prepare,/!verifiedMainPlaybackObserved\(\)\|\|\s*liveOutputArmFault\(false\)\.isNotEmpty\(\)/);
+  // An audible join still requires hardware readback. A disarmed Browser
+  // input can be prepared before MAIN arm preflight; Player still needs it.
+  assert.match(prepare,/\(\(!browserSource\|\|!disarmed\)&&!verifiedMainPlaybackObserved\(\)\)/);
+  assert.match(prepare,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+  const arm=main.split('void serviceAutomaticMain()')[1].split('void serviceBrowserMediaIntent()')[0];
+  assert.match(arm,/!engine_\.verifiedMainPlaybackObserved\(\)/);
+  assert.match(arm,/const auto fault=engine_\.liveOutputArmFault\(requireInput\);[\s\S]*?if\(fault\.isNotEmpty\(\)\)\s*\{[\s\S]*?return;[\s\S]*?engine_\.setMonitorEnabled\(true\)/);
   assert.doesNotMatch(prepare,/openSelected|setMonitorEnabled|setOutputMuted/);
   const player=engine.split('juce::String loadPlayerMusic')[1].split('juce::String playerPlay')[0];
   assert.match(player,/prepareSmartMediaRoute\(1\)/);

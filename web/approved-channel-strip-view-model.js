@@ -74,11 +74,14 @@
         src.sourceFormat==="APPLICATION"&&src.sourceId==="4"?
           (typeof native?.raw?.applicationInputLabel==="string"&&native.raw.applicationInputLabel||
             "Application Audio"):
-        src.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser":
+        src.sourceFormat==="BROWSER"&&src.sourceId==="3"?"Browser Audio":
         src.sourceFormat==="PLAYER"&&["1","2"].includes(src.playerDeckId)?
           (src.playerDeckId==="2"?"SoundPad":"Music Player"):
         verified?inputLabel({mode:src.sourceFormat==="STEREO"?"STEREO":"MONO",
-          left:l,right:r}):"None";
+          left:l,right:r}):
+        !native?.retained&&native?.raw?.applicationInputWaitingChannel===channel.id&&
+          typeof native?.raw?.applicationInputWaitingLabel==="string"?
+            native.raw.applicationInputWaitingLabel:"None";
     }
     if(channel?.role!=="MAIN"){
       const dest=Array.isArray(channels)?

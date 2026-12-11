@@ -334,6 +334,10 @@ private:
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
+            if(onBodyWorkspace){
+                menu.addSeparator();menu.addSectionHeader("Workspaces");
+                menu.addItem(16,"Mixer");menu.addItem(17,"Record");menu.addItem(18,"DLMS");
+            }
             if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
             if(onBrowser){
                 menu.addSeparator();
@@ -343,7 +347,8 @@ private:
             }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>15)return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>18)return;
+                    if(result>=16){if(safe->onBodyWorkspace)safe->onBodyWorkspace(static_cast<BodyWorkspace>(result-16));return;}
                     if(result>=13){if(safe->onBrowser)safe->onBrowser(result-13);return;}
                     if(result>=9){
                         const auto action=static_cast<ProjectAction>(result-9);
@@ -429,6 +434,8 @@ public:
     NativeSoundPadStrip* soundPadStrip()const noexcept{return soundPad.get();}
     // Viewport ownership only. The window chrome/ribbon and native dialogs
     // keep using the full host rectangle and remain above the Browser sibling.
+    enum class BodyWorkspace { mixer, record, dlms };
+    std::function<void(BodyWorkspace)> onBodyWorkspace;
     std::function<void(int)> onBrowser;
     std::function<juce::String()> browserMenuLabel;
     std::function<bool()> browserCanClose;

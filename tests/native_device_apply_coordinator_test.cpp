@@ -49,8 +49,8 @@ static void verifyTransactionOutcomes() {
     binding={"Mixer preparation was rejected"};
     canRestore=false;
     result=Coordinator::complete({},false,bind,rollback);
-    assert(result.state==Outcome::recoveryRequired && result.error==binding.error &&
-           bindCalls==3 && rollbackCalls==2);
+    assert(result.state==Outcome::deviceReadyUnbound && result.error==binding.error &&
+           bindCalls==3 && rollbackCalls==1);
 
     // Reproduce switching from a playing mixer to an opened, verified
     // multi-output interface whose MAIN pair has not yet been selected.
@@ -84,7 +84,7 @@ static void verifyTransactionOutcomes() {
     assert(result.state==Outcome::deferred && rollbackCalls==beforeDeferredRollback);
     binding={"Worker staging rejected",false,false,true};
     result=Coordinator::complete({},false,bind,rollback);
-    assert(result.state==Outcome::recoveryRequired && rollbackCalls==beforeDeferredRollback+1);
+    assert(result.state==Outcome::deviceReadyUnbound && rollbackCalls==beforeDeferredRollback);
 
     juce::BigInteger selected;
     selected.setBit(0);
@@ -166,7 +166,41 @@ static void verifyBusyCommandReceipts() {
     assert(!owner.busy()&&!owner.busyCommandReceipt("routingExternalOutput",args).event);
 }
 
+static void verifyOpenPlaybackOnlyRecovery() {
+    Coordinator::ApplyPlan plan;
+    plan.previousBackend=plan.requested.backend="Windows Audio";
+    plan.before.outputDeviceName=plan.requested.playback="Headphones";
+    plan.before.sampleRate=plan.requested.rate=48000.;
+    plan.before.bufferSize=plan.requested.block=480;
+    plan.before.outputChannels.setRange(0,2,true);
+    plan.candidate=plan.before;
+    plan.candidate.useDefaultInputChannels=false;
+    plan.candidate.useDefaultOutputChannels=false;
+    plan.originalOutputNames={"Left","Right"};
+    Coordinator::RollbackReadback live;
+    live.open=true;
+    live.backend=live.deviceType="Windows Audio";
+    live.actual=plan.before;
+    live.activeOutputs=plan.before.outputChannels;
+    live.outputNames=plan.originalOutputNames;
+    live.deviceRate=48000.;
+    live.deviceBuffer=480;
+    assert(Coordinator::canBindOpenWasapi(plan,live)); // no microphone required
+    auto changed=plan;
+    changed.requested.playback="Different speakers";
+    assert(!Coordinator::canBindOpenWasapi(changed,live));
+    changed=plan;
+    changed.requested.block=0;
+    assert(!Coordinator::canBindOpenWasapi(changed,live)); // AUTO is a real Apply
+    changed=plan;
+    changed.candidate.outputChannels.clearBit(1);
+    assert(!Coordinator::canBindOpenWasapi(changed,live));
+    live.outputNames={"Right","Left"};
+    assert(!Coordinator::canBindOpenWasapi(plan,live));
+}
+
 int main() {
+    verifyOpenPlaybackOnlyRecovery();
     verifyTransactionOutcomes();
     verifyBusyCommandReceipts();
     // Nested JUCE driver modal loops must reject another concurrent APPLY
@@ -296,6 +330,18 @@ int main() {
     observed.deviceRate=48000.;
     observed.deviceBuffer=256;
     assert(Coordinator::matchesApplied(request,candidate,observed));
+    // The same verified driver negotiated another period. Permit its real
+    // format, never an inconsistent device/manager snapshot or another ASIO driver.
+    observed.actual.bufferSize=observed.deviceBuffer=128;
+    assert(!Coordinator::matchesApplied(request,candidate,observed));
+    assert(Coordinator::matchesApplied(request,candidate,observed,false));
+    observed.deviceName="Other ASIO";
+    assert(!Coordinator::matchesApplied(request,candidate,observed,false));
+    observed.deviceName="ASIO Test";
+    observed.deviceBuffer=64;
+    assert(!Coordinator::matchesApplied(request,candidate,observed,false));
+    observed.actual=candidate;
+    observed.deviceBuffer=256;
     observed.deviceName="ASIO Different";
     assert(!Coordinator::matchesApplied(request,candidate,observed));
     observed.deviceName="ASIO Test";

@@ -232,6 +232,30 @@ test("MV-8 NEW device has driver-selected pins, never an old device mask",()=>{
   assert.equal(vm.setupReadback(verifying,readback).phase,"ACCEPTED");
 });
 
+test("Windows headphones handoff ignores interim offline snapshot and uses current output state",()=>{
+  const f=fixture(),draft={...f.draft,backend:"Windows Audio",capture:"",
+    playback:"Headphones",inputPins:null,outputPins:null,rate:0,buffer:0};
+  const inventory={...f.inventory,types:f.inventory.types.map(type=>
+    type.name==="Windows Audio"?{...type,outputs:[...type.outputs,"Headphones"]}:type)};
+  const begun=f.begin("headphone-apply",draft,inventory);
+  const verifying=vm.setupAck(begun.state,f.ack("headphone-apply",{
+    outputMuted:true,active:{...f.active,deviceGeneration:41,backend:"Windows Audio",
+      captureDevice:"",playbackDevice:"Headphones",enabledInputs:[],enabledOutputs:[0,1]}}));
+  assert.equal(verifying.phase,"VERIFYING");
+  const retained={...f.readback,retained:true,device:{...f.readback.device,epoch:"41",sampleRate:0}};
+  assert.strictEqual(vm.setupReadback(verifying,retained),verifying);
+  assert.strictEqual(vm.setupReadback(verifying,{...retained,retained:false}),verifying);
+  assert.equal(vm.setupTimeout(verifying,"headphone-apply").phase,"TIMEOUT");
+  const ready={...f.readback,admitted:true,productLive:true,device:{...f.readback.device,
+    backend:"Windows Audio",captureDevice:"",playbackDevice:"Headphones",enabledInputs:[],
+    enabledOutputs:[0,1],outputArmed:true}};
+  const live=vm.setupReadback(verifying,ready);
+  assert.equal(live.phase,"ACCEPTED");
+  assert.equal(live.message,"Mixer ready · Output live");
+  assert.equal(vm.setupReadback(verifying,{...ready,device:{...ready.device,outputArmed:false}}).message,
+    "Mixer ready · Output muted");
+});
+
 test("MV-8 DeviceVM remains pure; exactly one unchanged native Apply transport",()=>{
   const source=readFileSync("web/approved-device-view-model.js","utf8");
   const bridge=readFileSync("web/approved-native-bridge.js","utf8");
@@ -977,4 +1001,46 @@ test("Smart setup preserves actual device identity and proposes only reported st
  const stale={...inv,firstSetup:false,starterInputsAllowed:false,active:{...inv.active,playbackDevice:"missing",authorized:false}};
  assert.equal(vm.setupPresentation(stale,vm.setupDraft(stale)).attentionField,"playback");
  assert.deepEqual(vm.setupDraft({...inv,starterInputsAllowed:false}).inputPins,[]);
+});
+
+test("Apply permits a negotiated format only with native receipt and independent hardware readback",()=>{
+  const {begin,ack}=fixture();
+  const started=begin().state;
+  const a=ack();
+  const actual={...a.active,buffer:512};
+  const adjusted=vm.setupAck(started,{...a,active:actual,formatAdjusted:true});
+  assert.equal(adjusted.phase,"VERIFYING");
+  assert.equal(adjusted.pending.ack.active.buffer,512);
+  assert.notEqual(vm.setupAck(started,{...a,active:actual}).phase,"VERIFYING");
+  assert.notEqual(vm.setupAck(started,{...a,active:{...actual,backend:"Windows Audio"},formatAdjusted:true}).phase,"VERIFYING");
+  assert.equal(vm.setupAck(started,{...a,ok:false,state:"DEVICE_READY_MIXER_PENDING",error:"FX unavailable"}).message,
+    "Selected device connected · FX unavailable");
+});
+
+test("queued device Apply gets a separate active countdown once and ignores stale progress",()=>{
+  const {begin}=fixture();
+  const initial=begin("queued-io").state;
+  const waiting=vm.setupProgress(initial,{requestId:"queued-io",waitingForHandoff:true});
+  assert.equal(waiting.pending.waitingForHandoff,true);
+  assert.strictEqual(vm.setupProgress(waiting,{requestId:"queued-io",waitingForHandoff:true}),waiting);
+  const active=vm.setupProgress(waiting,{requestId:"queued-io"});
+  assert.notStrictEqual(waiting,active);
+  assert.equal(active.pending.waitingForHandoff,false);
+  assert.strictEqual(vm.setupProgress(active,{requestId:"queued-io",waitingForHandoff:true}),active);
+  assert.strictEqual(vm.setupProgress(active,{requestId:"queued-io"}),active);
+});
+
+test("saved mixer remap automatically offers verified playback-only recovery",()=>{
+  const fs=require("node:fs");
+  const source=fs.readFileSync("src/Main.cpp","utf8");
+  const bridge=fs.readFileSync("web/approved-native-bridge.js","utf8");
+  const vm=require("../web/approved-device-view-model.js");
+  assert.match(source,/startupAudioSetupMissingProfile_&&\s*\(!firstRunPlaybackReady_\|\|!engine_\.directRouteAuthorized\(\)\)\)\|\|savedMixerNeedsDevice/);
+  assert.match(source,/savedMixerNeedsDevice\?"SAVED_MIXER_REMAP"/);
+  assert.match(bridge,/startupAudioSetupReason==="FIRST_SETUP"[\s\S]{0,125}openNativeAudioIO\(null,false,true\)/);
+  assert.match(bridge,/restoreAudio==="true"\?"Restore audio"/);
+  assert.equal(vm.startupAudioSetupDecision({
+    startupAudioSetupRequired:true,startupAudioSetupReason:"SAVED_MIXER_REMAP"
+  }),true);
+  assert.equal(vm.startupAudioSetupDecision({startupAudioSetupRequired:true},{presented:true}),false);
 });

@@ -17,9 +17,17 @@ test('native CEF dock uses JUCE ownership and never enters the WebView peer path
   const plan=host.split('const auto dock=dockedBody(g);')[1].split('juce::Component* pane=nullptr;')[0];
   assert.match(plan,/Presentation::nativeMixer[\s\S]*workspace_\.place\(area,g\)[\s\S]*onNativeMixerBody[\s\S]*return/);
   assert.doesNotMatch(plan,/SetWindowPos|evaluateJavascript/);
-  assert.match(native,/setResponsiveBounds\(mixerArea/);
+  assert.match(plan,/if\(bodyView\)workspace_\.suspendDockPresentation\(\)/);
+  assert.match(plan,/area\.withTrimmedTop\(ribbon\)/);
+  assert.match(plan,/mixer_\.addChildComponent\(bodyView\)/);
+  assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
   assert.match(native,/audioPanel\.toFront\(false\)/);
   assert.match(native,/menu\.addItem\(14,"YouTube"\)/);
+});
+
+test('Record and DLMS bind the same session-owned workspace without creating a web surface',()=>{
+  assert.match(main,/nativeMixerHost_->onBodyWorkspace=[\s\S]*setDlmsWorkspace\(true\);[\s\S]*setAudioEditorPlacement\(Placement::full\)/);
+  assert.match(main,/clearContentComponent\(\);[\s\S]*browserHost_\.reset\(\);[^\n]*\n#endif\n        nativeMixerHost_\.reset\(\);/);
 });
 
 test('Browser startup is once per launch; manual intents still retry after a missing runtime',()=>{
@@ -43,7 +51,7 @@ test('docked Browser shrinks only the strip bank, not the Mixer command lane',()
   const probe=read('tests/native_mixer_bank_probe.cpp');
   assert.match(native,/ribbon\.addChildComponent\(mixerBank\.mixerRibbonViewport\(\)\)/);
   assert.match(native,/layoutHostedMixerRibbon\(area\.getWidth\(\),ribbonInset\)/);
-  assert.match(native,/setResponsiveBounds\(mixerArea/);
+  assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
   assert.match(bank,/hostedRibbonWidth\.value_or\(getWidth\(\)\)/);
   assert.match(probe,/DockSide::right,DockSide::left/);
   assert.match(probe,/getComponentAt\(soundPadPoint\)==soundPad/);

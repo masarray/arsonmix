@@ -1182,8 +1182,8 @@
       setFxReadbackAttribute(button,"aria-label",slot.label);
       const insert=ch.inserts[slot.index];
       const note=fxAttentionEvidence(insert);
-      const faultHelp=note?slot.faultTitle+
-        (insert.editorFaulted===true&&insert.runtimeFaulted!==true?
+      const faultHelp=slot.faulted?slot.faultTitle+
+        (insert.editorFaulted===true&&!slot.unavailable?
           " · Retry the editor, or reload this insert if needed.":""):"";
       const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"")+
         (faultHelp?" · "+faultHelp:"");
@@ -1193,7 +1193,10 @@
       const caption=row.querySelector('[data-action="openPlugin"]');
       if(caption){
         fieldAttention.paint(fxAttentionKey(slot.insertId),note,caption);
-        if(note)setFxReadbackAttribute(caption,"aria-description",faultHelp);
+        // Readback belongs to this insert only. No layout change, toast or
+        // interaction lock; the name stays red until this slot recovers.
+        setFxReadbackData(caption,"fxUnavailable",String(slot.unavailable));
+        if(faultHelp)setFxReadbackAttribute(caption,"aria-description",faultHelp);
         else if(caption.hasAttribute("aria-description"))caption.removeAttribute("aria-description");
       }
     }
@@ -1312,7 +1315,7 @@
     // Rack/slot bypass is applied in-place from independent readback below.
     const structure=JSON.stringify([
       appearanceRevision, // cosmetic readback invalidates DOM projection
-      next.raw?.applicationInputLabel,
+      next.raw?.applicationInputLabel,next.raw?.applicationInputWaitingChannel,next.raw?.applicationInputWaitingLabel,
       next.logical,next.admitted,next.readOnly,next.graph.capabilities.supportedOps,
       next.graph.channels.map(ch=>[ch.id,ch.role,ch.name,
         ch.processingFormat,ch.source,ch.primaryOutId,
@@ -1616,7 +1619,7 @@
       {label:"Music Player",mode:"PLAYER",left:-1,right:-1,deckId:"1"}];
     const internal=choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
       {label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"}];
-    return browserSourceAvailable?[...internal,{label:"Browser",mode:"BROWSER",left:-1,right:-1}]:internal;
+    return browserSourceAvailable?[...internal,{label:"Browser Audio",mode:"BROWSER",left:-1,right:-1}]:internal;
   };
   // ChannelId and the existing M4 use the SAME ten native input ordinals.
   // GUI track reorder must never silently repatch a different physical lane.
@@ -4068,7 +4071,9 @@
       d.enabledOutputs?.length>=2);
     const playback=String(d?.playbackDevice||"unknown output");
     const virtualOut=/VB-Audio Virtual Cable|CABLE Input/i.test(playback);
-    const transport=next?.retained?"Output disconnected · Open Audio I/O":
+    const savedMixerNeedsDevice=extraLive?.mixerSessionStatus==="NEEDS_REMAP";
+    const transport=savedMixerNeedsDevice?"Saved mixer waiting for playback setup":
+      next?.retained?"Output disconnected · Open Audio I/O":
       !deviceOpen?"Audio device unavailable · Open Audio I/O":
       (d.outputArmed?"Output enabled":"Output muted")+" · "+playback+
       (virtualOut?" · Virtual output · No speakers":"");
@@ -4098,6 +4103,7 @@
     const hold=protocol.outputHoldPresentation(next?.raw);
     const warningText=next?.raw?.primaryCallbackStalled===true?
       "AUDIO DRIVER NOT RESPONDING · AUDIO I/O":
+      savedMixerNeedsDevice?"OPEN AUDIO I/O · RESTORE AUDIO":
       next?.retained?"PLAYBACK UNAVAILABLE · MIXER SAVED":
       !deviceOpen?"NO VERIFIED AUDIO DEVICE":
       !d.outputArmed&&hold?hold.warning:
@@ -4897,7 +4903,7 @@
         !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy(),blocked})){
-      if(live.startupAudioSetupRequired===true&&live.startupAudioSetupReason!=="DEVICE_UNAVAILABLE")
+      if(live.startupAudioSetupRequired===true&&live.startupAudioSetupReason==="FIRST_SETUP")
         openNativeAudioIO(null,true);
       else openNativeAudioIO(null,false,true);
     }
@@ -5186,9 +5192,8 @@
             You can close this setup and edit the mixer offline.
           </div>
           <div class="armix-device-note" data-audio-recovery-guide hidden role="status">
-            <strong>Restore your audio</strong> · Check the selected playback device and click Apply device.
-            If disconnected, choose an available interface or speakers. Review Hardware Pins if requested.
-            Your mixer settings are retained. You can close this window; it will not reopen automatically this session.
+            <strong>Restore your audio</strong> · Select where you want to hear the mixer, then click Restore audio.
+            Your mixer settings are kept. If you only want to play Browser Audio, you can leave the hardware input off.
           </div>
           <div class="armix-device-note" data-audio-stalled-guide hidden role="status">
             <strong>Audio driver is not responding.</strong> Your mixer settings are retained.
@@ -5421,6 +5426,8 @@
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
       devicePanel.querySelector("[data-audio-recovery-guide]").hidden=startup||!recovery;
       devicePanel.dataset.setupAttention=startup||recovery?"pending":"";
+      devicePanel.dataset.restoreAudio=recovery?"true":"false";
+      showDeviceApplyProgress(false);
       devicePanel.querySelector("[data-audio-seed-starter]").checked=true;
       devicePanel.querySelector("[data-audio-close]").focus({preventScroll:true});
     }
@@ -5627,7 +5634,8 @@
     devicePanel.querySelector("[data-audio-active]").hidden=pending;
     const apply=devicePanel.querySelector("[data-audio-apply]");
     apply.textContent=pending?"Applying…":
-      devicePanel.querySelector(".armix-audio-dialog").dataset.audioTab==="pins"?"Apply pins":"Apply device";
+      devicePanel.querySelector(".armix-audio-dialog").dataset.audioTab==="pins"?"Apply pins":
+      devicePanel.dataset.restoreAudio==="true"?"Restore audio":"Apply device";
     apply.setAttribute("aria-busy",String(pending));
     if(pending&&!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches){
       svg.setCurrentTime?.(0);
@@ -5677,8 +5685,9 @@
     deviceState=begun.state;
     syncRibbonBuffer();
     closeAfterVerifiedPinApply=!confirmRetainedPinMapping &&
-      devicePanel?.querySelector(".armix-audio-dialog")?.dataset.audioTab==="pins" &&
-      begun.state.pending.expected.requestedPins!==null;
+      (devicePanel?.dataset.restoreAudio==="true" ||
+       (devicePanel?.querySelector(".armix-audio-dialog")?.dataset.audioTab==="pins" &&
+        begun.state.pending.expected.requestedPins!==null));
     showDeviceApplyProgress(true);
     renderDevicePanel();
     // Reuse the ONLY native arMixAction dispatcher. UI state cannot touch PCM.
@@ -5803,7 +5812,8 @@
     if(!devicePanel)return;
     showDeviceApplyProgress(false);
     const closePins=closeAfterVerifiedPinApply && deviceState.phase==="ACCEPTED" &&
-      !!verifiedSnapshot?.device && deviceState.inspectNewAsio!==true;
+      !!verifiedSnapshot?.device && deviceState.inspectNewAsio!==true &&
+      (devicePanel.dataset.restoreAudio!=="true"||verifiedSnapshot.admitted===true);
     closeAfterVerifiedPinApply=false;
     if(deviceState.phase==="ACCEPTED"){
       deviceChoice=null;
@@ -5897,6 +5907,11 @@
       const next=deviceVM.setupProgress(deviceState,progress);
       if(next===deviceState)return;
       deviceState=next;
+      if(devicePanel) {
+        const apply=devicePanel.querySelector("[data-audio-apply]");
+        if(apply)apply.textContent=next.pending.waitingForHandoff?
+          "Finishing device handoff…":"Applying…";
+      }
       // Retained capture (8s) plus worker staging (12s) and final readback.
       // A duplicate progress message cannot extend this bounded interval.
       scheduleDeviceApplyTimeout(progress.requestId,30000);
@@ -6781,6 +6796,7 @@
         "Saved mixer recovery required · Open a verified .smix file":
         readModel.kind==="RETAINED_OFFLINE"?
         "FX OFFLINE · saved edits · reconnect and Apply Audio I/O":
+        readModel.kind==="NEEDS_REMAP"?"Mixer settings kept · open Audio I/O to restore sound":
         "Mixer ready to edit · connect Audio I/O to enable sound");
       // Drain only AFTER projection of the independently verified revision.
       // Never use the prior revision from the just-settled transaction.
@@ -6892,7 +6908,8 @@
     // unchanged saved insert flags. Include its accepted PCM readback so
     // bypassing every FX repaints each mounted rack without rebuilding DOM.
     const signature=next.identity+"|"+JSON.stringify(caps.supportedOps)+"|"+String(next.raw?.globalFxBypassed)+"|"+
-      JSON.stringify([next.raw?.applicationInputAvailable,next.raw?.applicationInputLabel])+"|"+
+      JSON.stringify([next.raw?.applicationInputAvailable,next.raw?.applicationInputLabel,
+        next.raw?.applicationInputWaitingChannel,next.raw?.applicationInputWaitingLabel])+"|"+
       JSON.stringify(next.graph.channels.map(ch=>[
       ch.id,ch.controls,ch.inserts,ch.fxRackBypassed,ch.primaryOutId,ch.source]))+"|"+
       JSON.stringify(next.graph.edges)+"|"+appearanceRevision;
@@ -7221,9 +7238,12 @@
     backend.addEventListener("arMixStatus", live=>{
       syncAudioRecoveryInventory(live);
       observeAudioRecoveryOffer(live);
-      maybePresentStartupAudioSetup(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);
+      const remapChanged=(extraLive?.mixerSessionStatus==="NEEDS_REMAP")!==
+        (live?.mixerSessionStatus==="NEEDS_REMAP");
       extraLive=live;++extraStatusSerial;
+      maybePresentStartupAudioSetup(live);
+      if(remapChanged&&hardware)paintAudioHealthFooter(hardware);
       settleAdditionalOutput(live);
       paintAdditionalOutput();
       const current=protocol.secondaryOutputView(hardware,live);
@@ -7728,7 +7748,8 @@
       if(t?.kind!=="audio")return labels;
       const appLabel=controller?.state()?.current?.graph?.channels?.find(row=>row.id===nativeIdFor(t))?.source?.sourceFormat==="APPLICATION"?t.input:null;
       if(appLabel&&!labels.includes(appLabel))labels.push(appLabel);
-      if(appLabel&&appLabel!=="Application Audio (stopped)"&&applicationInputIdentity(nativeIdFor(t)))
+      const waiting=hardware?.raw?.applicationInputWaitingChannel===nativeIdFor(t);
+      if((waiting||appLabel&&appLabel!=="Application Audio (stopped)")&&applicationInputIdentity(nativeIdFor(t)))
         labels.push(applicationInputStopChoice);
       if(hardware?.raw?.applicationInputAvailable&&applicationInputIdentity(nativeIdFor(t)))
         labels.push(applicationInputChoice);
