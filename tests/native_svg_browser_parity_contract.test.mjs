@@ -9,7 +9,14 @@ test('Windows SVG FIELD compiles the independent Browser but no WebView mixer',(
   assert.doesNotMatch(cmake,/if\(ARMIX_NATIVE_MIXER_PRIMARY AND ARMIX_BROWSER_WORKSPACE\)\s*message\(FATAL_ERROR/);
   assert.match(field,/-DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON/);
   assert.match(field,/-NativeSvgField -BrowserRuntimeStaging/);
-  assert.match(main,/separateBrowserWorkspaceBuilt",browserHost_!=nullptr&&bool\(nativeMixerHost_->onBrowser\)/);
+  const verify=read('scripts/verify_native_mixer_primary_startup.ps1');
+  for(const receipt of ['result','receipt']){
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);'));
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));'));
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());'));
+  }
+  assert.match(verify,/separateBrowserWorkspaceBuilt"\]\.Value -ne \$true/);
+  assert.match(verify,/browserRuntimeDelivery -eq "REQUIRED_PENDING_STAGE" -and[\s\S]*separateBrowserRuntimeAvailable -ne \$false[\s\S]*separateBrowserActionsAvailable -ne \$false/);
   assert.match(main,/const bool browserMixerReady=nativeGuiReady_/);
   assert.match(main,/browserHost_\.reset\(\);[^\n]*\n#endif\n        nativeMixerHost_\.reset\(\);/);
 });

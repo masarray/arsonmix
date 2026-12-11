@@ -57,6 +57,12 @@ try {
     if ($NativeSvgField -and $r.browserCompiled -ne $false) { throw 'NATIVE_PRIMARY_BROWSER_COMPILED_IN' }
     if ($manifest.PSObject.Properties["browserRuntimeDelivery"] -and
         $r.PSObject.Properties["separateBrowserWorkspaceBuilt"].Value -ne $true) { throw 'NATIVE_SVG_BROWSER_FEATURE_MISSING' }
+    # A lean FIELD exercises native startup before a runtime is copied in.
+    # Compiled capability must be true without claiming the dock is usable yet.
+    if ($manifest.browserRuntimeDelivery -eq "REQUIRED_PENDING_STAGE" -and
+        ($r.separateBrowserRuntimeAvailable -ne $false -or $r.separateBrowserActionsAvailable -ne $false)) {
+        throw 'NATIVE_SVG_BROWSER_STAGING_STATE_MISMATCH'
+    }
     if ($NativeSvgField -and $r.nativeMultibandPickerVerified -ne $true) { throw 'NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING' }
     if ($NativeSvgField -and $r.nativeOwnedPlayerOpenCloseReopen -ne $true) { throw 'NATIVE_PLAYER_OWNED_REOPEN_NOT_VERIFIED' }
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or

@@ -2399,7 +2399,9 @@ private:
         result->setProperty("browserCreated",browser_.created());
         result->setProperty("browserCompiled",JUCE_WEB_BROWSER != 0);
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-        result->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr&&bool(nativeMixerHost_->onBrowser));
+        result->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);
+        result->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));
+        result->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());
 #endif
 
         result->setProperty("browserReady",browser_.loaded);
@@ -22405,7 +22407,9 @@ private:
                 receipt->setProperty("browserReady",browser_.loaded);
                 receipt->setProperty("smartAudioIoShowing",nativeMixerHost_->audioIoShowing());
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
-                receipt->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr&&bool(nativeMixerHost_->onBrowser));
+                receipt->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);
+                receipt->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));
+                receipt->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());
 #endif
 
                 receipt->setProperty("visibleStrips",int(nativeMixerHost_->nativeSurface().visibleStrips()));
