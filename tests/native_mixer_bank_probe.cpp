@@ -2271,8 +2271,9 @@ int runBankProbe(int argc,char** argv){
         check(dispatched==0,"switching workflow never dispatches an audio or file action");
         selectTab("Effects");
         auto* ribbonPower=find(find,host,"mixer.workflow.fx.power");
-        auto* pad=find(find,host,"SoundPad");
-        check(ribbonPower&&ribbonPower->getToggleState()&&ribbonPower->isEnabled()&&pad,"accepted live FX starts enabled");
+        auto* performance=find(find,host,"Performance");
+        check(performance!=nullptr,"Effects exposes Performance, not a duplicate SoundPad shortcut");
+        check(ribbonPower&&ribbonPower->getToggleState()&&ribbonPower->isEnabled(),"accepted live FX starts enabled");
         ribbonPower->onClick();
         check(dispatched==1&&lastRequest.getProperty("action",{})==juce::var("routingGlobalFxBypass")
               &&lastRequest.getProperty("value",{})==juce::var(true),"one canonical global bypass command");
@@ -2304,8 +2305,8 @@ int runBankProbe(int argc,char** argv){
         admitted.getDynamicObject()->setProperty("globalFxBypassed",false);
         bank->acceptSnapshot(admitted);
         check(ribbonPower->isEnabled()&&ribbonPower->getToggleState()&&mixerPower->getToggleState(),"accepted restore lights both");
-        pad->onClick();
-        check(dispatched==3,"headless SoundPad cannot dispatch without a native peer");
+        performance->onClick();
+        check(dispatched==3,"headless Performance cannot dispatch without a native peer");
         bank->acceptSnapshot(snapshot);
         check(!ribbonPower->isEnabled()&&!mixerPower->isEnabled(),"no verified physical session means no global command");
         selectTab("Routing");

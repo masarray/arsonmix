@@ -230,10 +230,15 @@ private:
             b->getProperties().set("armixGlassPill",true);b->getProperties().set("armixDesktopV6",true);
         }
         browserToggle.onClick=[this]{
-            if(nativeActive()&&onBrowser)onBrowser(browserVisible&&browserVisible()?3:0);
+            // Browser controls belong to the shell; no mixer/audio readiness dependency.
+            if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowser)
+                onBrowser(browserVisible&&browserVisible()?3:0);
         };
         for(std::size_t i=0;i<browserShortcuts.size();++i)
-            browserButtons()[i+1]->onClick=[this,i]{if(nativeActive()&&onBrowserShortcut)onBrowserShortcut(browserShortcuts[i]);};
+            browserButtons()[i+1]->onClick=[this,i]{
+                if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowserShortcut)
+                    onBrowserShortcut(browserShortcuts[i]);
+            };
         for(auto* b:ribbonButtons()){
             ribbon.addChildComponent(*b);b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
         }
