@@ -67,8 +67,10 @@ public:
     // Commit the rectangle and bank budget together. Applying an
     // intermediate width first would reflow channel selection twice.
     void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity,
-                             NativeSoundPadStrip* pad=nullptr){
+                             NativeSoundPadStrip* pad=nullptr,
+                             int deckTop=NativeMixerBank::workflowRibbonHeight){
         viewportBankCapacity=capacity;
+        viewportDeckTop=deckTop;
         dockedSoundPad=pad;
         if(bounds==getBounds())layoutViewport();else setBounds(bounds);
     }
@@ -141,7 +143,8 @@ public:
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
-        viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad);}
+        viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad,viewportDeckTop);}
+    int viewportDeckTop=NativeMixerBank::workflowRibbonHeight;
     std::optional<std::size_t> viewportBankCapacity;
     NativeSoundPadStrip* dockedSoundPad=nullptr;
     NativeMixerBank bank;
@@ -609,20 +612,17 @@ public:
         // stay in host coordinates; JUCE maps pointer events through the transform.
         const auto scale=armix::ui::mixer_zoom::effectivePercent(mixerPreferredZoom,
             mixerArea.getHeight(),armix::ui::mixer_zoom::svgBodyDesignHeight)/100.0f;
-        // The ribbon is painted by the host at full size, while the bank's
-        // command row is scaled. Reserve the missing height before laying out
-        // the strips so the ribbon cannot cover the channel captions.
-        const auto unscaledRibbon=NativeMixerBank::workflowRibbonHeight;
-        const int ribbonDelta=int(std::ceil(float(unscaledRibbon)*(1.0f-scale)));
-        const auto bodyArea=mixerArea.withTrimmedTop(std::clamp(ribbonDelta,0,mixerArea.getHeight()));
+        // Keep the surface anchored at the titlebar. Only the strip-deck
+        // inset compensates for zoom under the unscaled host ribbon.
+        const int deckTop=int(std::ceil(double(NativeMixerBank::workflowRibbonHeight)/double(scale)));
         const auto transform=juce::AffineTransform::scale(scale)
-            .translated(bodyArea.getX()*(1-scale),bodyArea.getY()*(1-scale));
+            .translated(mixerArea.getX()*(1-scale),mixerArea.getY()*(1-scale));
         if(native.getTransform()!=transform)native.setTransform(transform);
-        const auto logicalMixerArea=bodyArea.withSize(
-            int(std::floor(bodyArea.getWidth()/scale)),int(std::floor(bodyArea.getHeight()/scale)));
+        const auto logicalMixerArea=mixerArea.withSize(
+            int(std::floor(mixerArea.getWidth()/scale)),int(std::floor(mixerArea.getHeight()/scale)));
         // Keep the compact bank and pinned MAIN selected in shell coordinates;
         // a height-driven body transform must not change its breakpoints.
-        native.setResponsiveBounds(logicalMixerArea,channelCapacity,padOpen?soundPad.get():nullptr);
+        native.setResponsiveBounds(logicalMixerArea,channelCapacity,padOpen?soundPad.get():nullptr,deckTop);
         const auto ioArea=getLocalBounds().reduced(12);
         if(!audioIoWindow)audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));

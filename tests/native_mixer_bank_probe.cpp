@@ -2857,6 +2857,10 @@ int runBankProbe(int argc,char** argv){
             host.setSize(w,900);
             const auto mixer=host.nativeSurface().getBounds();
             check(mixer.getY()==34,"one compact title row at every supported width");
+            const auto& bank=host.nativeSurface().routingBank();
+            const auto firstRow=host.getLocalArea(&bank,juce::Rectangle<int>(0,bank.stripDeckTop(),1,1));
+            check(firstRow.getY()>=host.browserRibbonBottom()&&firstRow.getY()<=host.browserRibbonBottom()+1,
+                "scaled channel deck starts immediately below the unscaled ribbon");
             std::vector<juce::Rectangle<int>> controls;
             for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()&&b->getY()<mixer.getY()){
                 const auto bounds=b->getBounds();

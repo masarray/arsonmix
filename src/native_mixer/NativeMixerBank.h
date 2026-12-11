@@ -1485,8 +1485,11 @@ public:
 
     void setViewportSize(int width, int height, int scrollbarWidth,
                          std::optional<std::size_t> requestedCapacity={},
-                         NativeSoundPadStrip* requestedPad=nullptr) {
+                         NativeSoundPadStrip* requestedPad=nullptr,
+                         int requestedCommandHeight=workflowRibbonHeight) {
         const auto previousViewportHeight = viewportHeight;
+        const auto previousCommandHeight=commandHeight;
+        commandHeight=std::max(1,requestedCommandHeight);
         const bool capacityChanged=viewportBankCapacity!=requestedCapacity||soundPad!=requestedPad;
         if(requestedPad!=soundPad){
             if(soundPad)removeChildComponent(soundPad);
@@ -1499,12 +1502,13 @@ public:
         const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
         if (contentWidth != getWidth() || contentHeight != getHeight())
             setSize(contentWidth, contentHeight);
-        else if (previousViewportHeight != viewportHeight || capacityChanged)
+        else if (previousViewportHeight != viewportHeight || capacityChanged || previousCommandHeight!=commandHeight)
             resized();
     }
     std::function<void(FoldState)> onFoldChanged;
     static constexpr int workflowRibbonHeight=42;
     static constexpr int statusHeight=20;
+    int stripDeckTop()const noexcept{return commandHeight;}
     std::function<void()> onStatusChanged,onOpenAudioIo,onOpenSecondaryOutputs;
     void useExternalFooter(){externalFooter=true;}
     std::function<void()> onMidiTool,onSoundPadTool;
@@ -1760,7 +1764,7 @@ private:
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
-    static constexpr int commandHeight=workflowRibbonHeight;
+    int commandHeight=workflowRibbonHeight;
     bool mixerRibbonVisible=true;
     int mixerRibbonTrailingInset=0;
     bool externalFooter=false;
@@ -1903,9 +1907,9 @@ private:
         const auto viewportWidth=std::max(0,width-mixerRibbonTrailingInset);
         const auto contentWidth=mixerRibbonContentWidth(viewportWidth,width);
         const bool overflow=contentWidth>viewportWidth;
-        ribbonViewport.setBounds(0,0,viewportWidth,commandHeight);
+        ribbonViewport.setBounds(0,0,viewportWidth,workflowRibbonHeight);
         ribbonViewport.setVisible(mixerRibbonVisible);
-        ribbonContent.setSize(contentWidth,commandHeight-(overflow?6:0));
+        ribbonContent.setSize(contentWidth,workflowRibbonHeight-(overflow?6:0));
         const auto buttons=mixerCommands();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto& b=slots[i];
