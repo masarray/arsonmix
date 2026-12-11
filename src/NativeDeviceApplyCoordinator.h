@@ -172,8 +172,6 @@ public:
              const juce::StringArray& inputs,const juce::StringArray& outputs,
              bool separate) {
         const bool outputOnly=separate&&r.capture.isEmpty();
-        plan.enableAllDevicePins=config.getProperty("enableAllDevicePins",false)==juce::var(true)&&!r.assignMain;
-
         if((!outputOnly&&!inputs.contains(r.capture))||
            !outputs.contains(r.playback)||
            (!separate&&r.capture!=r.playback))
