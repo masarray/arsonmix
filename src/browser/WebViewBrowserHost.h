@@ -125,6 +125,10 @@ public:
         workspace_.hideAndMute();
     }
     void toggle(){
+        // Decide from the current workspace, not an earlier ribbon label or
+        // availability of runtime files. Only the explicit More-menu action
+        // may hide a native Browser while keeping its feed live.
+        if(presentation_==Presentation::nativeMixer&&workspace_.visible()){hideAndMute();return;}
         startupRestoreRequested_=true;
         if(canUseRuntime()){
             stopPreparation();setPreparationStatus({});workspace_.toggle();

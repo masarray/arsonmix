@@ -81,6 +81,8 @@ test('quiet close keeps the CEF session and immediately gates only Browser PCM',
   const work=read('src/browser/NativeBrowserWorkspace.h');
   const ingress=read('engine/browser/BrowserEngineIngress.h');
   assert.match(work,/closeButton\.onClick=\[this\]\{if\(onQuietHide\)onQuietHide\(\);\}/);
+  assert.match(host,/void toggle\(\)\{[\s\S]*?presentation_==Presentation::nativeMixer&&workspace_\.visible\(\)\)\{hideAndMute\(\);return;\}[\s\S]*?workspace_\.toggle\(\)/);
+  assert.match(main,/if\(action==3\)browserHost_->hideAndMute\(\);/);
   assert.match(work,/void hideAndMute\(\)\{\s*panel_\.mutePresentation\(true\);\s*if\(onAudioCancelled\)onAudioCancelled\(\);\s*hide\(\);\s*\}/);
   assert.match(ingress,/if\(\(state&1u\)\|\|state!=preparedPresentation_\.load/);
   assert.match(ingress,/source_\.stop\(\);mailbox->discardQueued\(\);observed_=0;/);
