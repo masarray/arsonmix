@@ -2658,6 +2658,12 @@ int runBankProbe(int argc,char** argv){
         perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","DEVICE_CHANGED");
         check(perf.receive(receipt)&&perf.hasReport(),"interrupted measurement preserves previous report");
         perf.reset();check(!perf.busy()&&!perf.hasReport(),"performance close clears observation state");
+        constexpr auto midiSmall=midiWindowGeometry(false,760,600,780,625);
+        constexpr auto midiWide=midiWindowGeometry(false,1600,900,1920,1080);
+        constexpr auto midiQuick=midiWindowGeometry(true,760,600,780,625);
+        static_assert(midiSmall.width==680&&midiSmall.height==455&&midiSmall.maxWidth==756);
+        static_assert(midiWide.width==1024&&midiWide.height==630);
+        static_assert(midiQuick.width==360&&midiQuick.height==183);
         NativeMidiPanel midi(artwork);midi.setSize(760,480);
         auto projection=juce::JSON::parse(R"JSON({"schema":"arsonmix.midi-projection.v1","session":"9007199254740993","context":"9","revision":"7","phase":"idle"})JSON");
         auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
@@ -2855,6 +2861,7 @@ int runBankProbe(int argc,char** argv){
             for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()&&b->getY()<mixer.getY()){
                 const auto bounds=b->getBounds();
                 check(!bounds.isEmpty()&&host.getLocalBounds().contains(bounds)&&bounds.getBottom()<=mixer.getY(),"header controls remain inside native header");
+                check(bounds.getCentreY()==mixer.getY()/2,"all titlebar controls share the visual centre axis");
                 for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
                 controls.push_back(bounds);
             }

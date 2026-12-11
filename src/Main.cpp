@@ -6720,10 +6720,17 @@ private:
         }
         const bool compact=quickTarget.getProperty("operation",{}).isString();
         nativeMidiWindow_->panel.setQuickLearnTarget(quickTarget);
-        const int width=compact?360:760,height=compact?183:510;
+        const auto mixerBounds=getScreenBounds();
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect(mixerBounds);
+        if(!display)display=displays.getPrimaryDisplay();
+        const auto work=display?display->userArea:mixerBounds.expanded(12);
+        const auto size=armix::native_mixer::midiWindowGeometry(compact,mixerBounds.getWidth(),
+            mixerBounds.getHeight(),work.getWidth(),work.getHeight());
         nativeMidiWindow_->setName(compact?"MIDI Learn":"MIDI & Control Surfaces");
-        nativeMidiWindow_->setResizeLimits(width,height,compact?width:width*2,compact?height:height*2);
-        nativeMidiWindow_->setSize(width,height);
+        nativeMidiWindow_->setResizeLimits(size.minWidth,size.minHeight,size.maxWidth,size.maxHeight);
+        nativeMidiWindow_->setSize(size.width,size.height);
+        if(!nativeMidiWindow_->ready())armix::ui::placeFloatingEditor(*nativeMidiWindow_,*this,true);
         if(!nativeMidiWindow_->present()){emitNotice("Unable to open native MIDI window",true);return;}
         nativeMidiWindow_->panel.requestList();emitApprovedNativeSnapshot();
     }

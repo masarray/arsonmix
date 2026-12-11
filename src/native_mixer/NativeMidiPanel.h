@@ -1,7 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeAuxiliaryPanels.h"
+#include <algorithm>
 namespace armix::native_mixer {
+struct MidiWindowGeometry {
+    int width,height,minWidth,minHeight,maxWidth,maxHeight;
+};
+// All inputs are JUCE logical pixels; the peer owns per-monitor DPI.
+constexpr MidiWindowGeometry midiWindowGeometry(bool compact,int ownerWidth,int ownerHeight,
+                                                int workWidth,int workHeight) noexcept {
+    const auto availableWidth=std::max(1,workWidth-24);
+    const auto availableHeight=std::max(1,workHeight-24);
+    if(compact){
+        const int w=std::min(360,availableWidth),h=std::min(183,availableHeight);
+        return {w,h,w,h,w,h};
+    }
+    const int w=std::min(std::clamp(ownerWidth*7/10,680,1024),availableWidth);
+    const int h=std::min(std::clamp(ownerHeight*7/10,455,740),availableHeight);
+    return {w,h,std::min(570,w),std::min(405,h),availableWidth,availableHeight};
+}
 inline juce::var midiAuxRequest(const juce::var& model,const juce::String& action,const juce::String& id,const juce::var& payload={}){
     auto q=auxiliaryCommand(action);auto* p=q.getDynamicObject();p->setProperty("schemaVersion",1);p->setProperty("requestId",id);
     if(action!="list"){
@@ -195,15 +212,15 @@ public:
         }
         auto a=getLocalBounds().reduced(10);
         g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.setColour(juce::Colour(0xffe2e9eb));auto top=a.removeFromTop(30);g.drawText("MIDI & CONTROL SURFACES",top.removeFromLeft(260),juce::Justification::centredLeft,true);
-        g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffb7e4e8));g.drawText(model.getProperty("phase","idle").toString().toUpperCase()+" · "+model.getProperty("target","").toString(),top,juce::Justification::centredRight,true);
+        g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffb7e4e8));g.drawText(model.getProperty("phase","idle").toString().toUpperCase()+juce::String::fromUTF8(" \xc2\xb7 ")+model.getProperty("target","").toString(),top,juce::Justification::centredRight,true);
         auto note=getLocalBounds().reduced(10).removeFromBottom(46);g.setColour(juce::Colour(0xffb9cbd1));
-        g.drawText("Bank "+juce::String(int(model.getProperty("bankPage",0))+1)+"/"+model.getProperty("bankCount",0).toString()+" · "+model.getProperty("feedback",{}).getProperty("message","").toString(),note.removeFromTop(18),juce::Justification::centredLeft,true);
+        g.drawText("Bank "+juce::String(int(model.getProperty("bankPage",0))+1)+"/"+model.getProperty("bankCount",0).toString()+juce::String::fromUTF8(" \xc2\xb7 ")+model.getProperty("feedback",{}).getProperty("message","").toString(),note.removeFromTop(18),juce::Justification::centredLeft,true);
         g.setColour(juce::Colour(0xffd6b77b));g.drawFittedText(message,note,juce::Justification::centredLeft,2);
     }
 private:
     const HardwareArtwork& art;NativePanelLook look;juce::TableListBox table;
     juce::ComboBox device,target,mode,surface,output,protocol,feedbackChannel,profile;
-    juce::TextButton refresh{"REFRESH"},enable{"ENABLE"},learn{"LEARN"},cancel{"CANCEL"},replace{"REPLACE"},relearn{"RELEARN"},remove{"REMOVE"},configure{"APPLY"},pinChannel{"PIN CHANNEL"},bankPrev{"BANK −"},bankNext{"BANK +"},bankOff{"FIXED"},feedbackOn{"FB ON"},feedbackOff{"FB OFF"},profileSave{"SAVE PROFILE"},profileLoad{"LOAD PROFILE"},browseFx{"FX PARAM"},browseShow{"SHOWS"};
+    juce::TextButton refresh{"REFRESH"},enable{"ENABLE"},learn{"LEARN"},cancel{"CANCEL"},replace{"REPLACE"},relearn{"RELEARN"},remove{"REMOVE"},configure{"APPLY"},pinChannel{"PIN CHANNEL"},bankPrev{juce::String::fromUTF8("BANK \xe2\x88\x92")},bankNext{"BANK +"},bankOff{"FIXED"},feedbackOn{"FB ON"},feedbackOff{"FB OFF"},profileSave{"SAVE PROFILE"},profileLoad{"LOAD PROFILE"},browseFx{"FX PARAM"},browseShow{"SHOWS"};
     juce::Slider low,high;juce::ToggleButton inverted{"Invert"};juce::TextEditor profileName;
     juce::var model,devices,targets,surfaces,outputs,mappings;juce::String pending,message;std::uint64_t serial=1000000000000000ULL;
     juce::String newId(){return juce::String(std::to_string(++serial));}
@@ -211,7 +228,7 @@ private:
     static void split(juce::Rectangle<int> a,std::initializer_list<juce::Component*> controls){int n=int(controls.size());for(auto* c:controls)c->setBounds(a.removeFromLeft(a.getWidth()/n--).reduced(2));}
     static juce::var selectedRow(const juce::ComboBox& c,const juce::var& a){const auto i=c.getSelectedId()-1;return a.isArray()&&i>=0&&i<a.size()?a[i]:juce::var{};}
     static juce::var selected(const juce::ComboBox& c,const juce::var& a){return selectedRow(c,a).getProperty("id",{});}
-    static void rebuild(juce::ComboBox& c,const juce::var& a,const juce::var& old){c.clear(juce::dontSendNotification);if(auto* list=a.getArray())for(int i=0;i<list->size();++i){const auto& r=(*list)[i];auto label=r.getProperty("label","Unavailable").toString();if(r.getProperty("connected",{})==juce::var(false)||r.getProperty("admitted",{})==juce::var(false))label+=" · unavailable";c.addItem(label,i+1);if(r.getProperty("id",{})==old)c.setSelectedId(i+1,juce::dontSendNotification);}if(c.getSelectedId()==0&&c.getNumItems()>0)c.setSelectedId(1,juce::dontSendNotification);}
+    static void rebuild(juce::ComboBox& c,const juce::var& a,const juce::var& old){c.clear(juce::dontSendNotification);if(auto* list=a.getArray())for(int i=0;i<list->size();++i){const auto& r=(*list)[i];auto label=r.getProperty("label","Unavailable").toString();if(r.getProperty("connected",{})==juce::var(false)||r.getProperty("admitted",{})==juce::var(false))label+=juce::String::fromUTF8(" \xc2\xb7 unavailable");c.addItem(label,i+1);if(r.getProperty("id",{})==old)c.setSelectedId(i+1,juce::dontSendNotification);}if(c.getSelectedId()==0&&c.getNumItems()>0)c.setSelectedId(1,juce::dontSendNotification);}
     juce::var mapping(int i)const{return mappings.isArray()&&i>=0&&i<mappings.size()?mappings[i]:juce::var{};}
     juce::var mappingId()const{return mapping(table.getSelectedRow()).getProperty("id",{});}
     std::uint64_t viewGeneration=0;
@@ -234,7 +251,7 @@ private:
         if(busy()||!dispatch)return;auto q=midiAuxRequest(model,action,newId(),payload);if(!q.isObject())return;
         pending=q.getProperty("requestId",{}).toString();startTimer(7000);sync();dispatch(q);
     }
-    void timerCallback()override{stopTimer();pending.clear();enableThenLearn.clear();message="MIDI receipt timeout · refresh accepted state";sync();repaint();requestList();}
+    void timerCallback()override{stopTimer();pending.clear();enableThenLearn.clear();message=juce::String::fromUTF8("MIDI receipt timeout \xc2\xb7 refresh accepted state");sync();repaint();requestList();}
     void bank(int page,bool enabled){auto p=object("page",page);p.getDynamicObject()->setProperty("enabled",enabled);command("bank",p);}
     void profileCommand(const char* action,const juce::String& name){if(name.isEmpty())return;auto p=object("name",name);p.getDynamicObject()->setProperty("device",selected(device,devices));command(action,p);}
     void sync(){const bool ready=model.isObject()&&!busy(),idle=model.getProperty("phase","idle")==juce::var("idle"),editing=ready&&idle;

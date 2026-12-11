@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../EmbeddedInterLookAndFeel.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 
@@ -78,7 +79,7 @@ private:
                 centre.translated(27.f,0.f),true));
             g.fillEllipse(bounds.toFloat().reduced(5.f,3.f));
         }
-        g.setFont(juce::FontOptions(12.f));
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
         g.setColour(juce::Colour(selected?0xff071b24:hover||down?0xffeefaff:0xffe0edf3));
         g.drawFittedText(getButtonText(),bounds.reduced(4,0),juce::Justification::centred,1,.83f);
     }

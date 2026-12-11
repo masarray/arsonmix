@@ -523,7 +523,7 @@ public:
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
-    void setMenuWordmark (juce::Image image) { file.wordmark=std::move(image);file.repaint(); }
+    void setMenuWordmark(juce::Image image){file.setWordmark(std::move(image));}
     std::function<void()> onAudioIoPresented;
     bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
@@ -557,12 +557,12 @@ public:
             auto bar=area.removeFromTop(headerHeight);
             if(nativeSelected){
                 const auto caps=captionButtons();
-                for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(bar.removeFromRight(getWidth()<=1000?30:34).withHeight(32));
+                for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(centredChrome(bar.removeFromRight(getWidth()<=1000?30:34),32));
             }
             if(nativeSelected){
                 quickYouTube.setVisible(bool(onBrowser));
                 for(auto* b:{&quickYouTube,&quickSoundPad,&quickPlayer})
-                    if(b->isVisible())b->setBounds(bar.removeFromRight(28).withHeight(32).reduced(2,4));
+                    if(b->isVisible())b->setBounds(centredChrome(bar.removeFromRight(28),24).reduced(2,0));
                 // Recovery only: the playing mixer has no click-to-stop control.
                 if(resumeAudio.isVisible()){
                     resumeAudio.setBounds(getWidth()-116,headerHeight+7,108,27);
@@ -570,12 +570,12 @@ public:
                 }
             }
             if(nativeSelected){
-                file.setBounds(bar.removeFromLeft(129).withHeight(32));
+                file.setBounds(centredChrome(bar.removeFromLeft(129),32));
                 const auto tabs=workflowTabs();
                 const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
                 const auto preferred=getWidth()<=760?80:getWidth()<=1200?90:NativeWorkflowTab::designAdvance;
                 const int advance=std::min(available/static_cast<int>(tabs.size()),preferred);
-                for(auto* tab:tabs)tab->setBounds(bar.removeFromLeft(advance).withHeight(NativeWorkflowTab::svgHeight));
+                for(auto* tab:tabs)tab->setBounds(centredChrome(bar.removeFromLeft(advance),NativeWorkflowTab::svgHeight));
                 bar.removeFromLeft(NativeWorkflowTab::overlap);
             }else mode.setBounds(bar.removeFromRight(190).reduced(2,4));
             statusBounds=bar.reduced(4,0);
@@ -678,6 +678,9 @@ private:
     int mixerPreferredZoom=100;
     juce::Rectangle<int> browserMixerBody;
     static constexpr int headerHeight=34;
+    static juce::Rectangle<int> centredChrome(juce::Rectangle<int> lane,int height){
+        return lane.withSizeKeepingCentre(lane.getWidth(),height);
+    }
     class WorkflowRibbon final:public juce::Component{
     public:
         juce::Rectangle<int> statusBounds;
@@ -823,19 +826,43 @@ private:
     }
     class MenuCap final:public juce::TextButton{
     public: MenuCap():juce::TextButton("ArSonMix"){}
-        juce::Image wordmark;
-    private: void paintButton(juce::Graphics& g,bool over,bool)override{
-        g.setColour(juce::Colour(over?0xfffff0db:0xffe0edf3));
-        for(float y:{12.f,16.f,20.f})g.drawHorizontalLine(int(y),15.f,25.f);
-        if(wordmark.isValid()){
-            g.setColour(juce::Colours::white);
-            g.drawImageWithin(wordmark,35,(getHeight()-26)/2-1,78,26,
-                              juce::RectanglePlacement::centred);
-        }else{
-            g.setFont(juce::FontOptions(12.f));
-            g.drawText(getButtonText(),36,0,getWidth()-36,getHeight(),juce::Justification::centredLeft);
+        void setWordmark(juce::Image source){
+            // Measure visible ink once; imported PNG padding need not be symmetric.
+            if(source.isValid()&&source.hasAlphaChannel()){
+                int left=source.getWidth(),top=source.getHeight(),right=0,bottom=0;
+                {
+                    const juce::Image::BitmapData pixels(source,juce::Image::BitmapData::readOnly);
+                    for(int y=0;y<pixels.height;++y)for(int x=0;x<pixels.width;++x)
+                        if(pixels.getPixelColour(x,y).getAlpha()>=28){
+                            left=std::min(left,x);top=std::min(top,y);
+                            right=std::max(right,x+1);bottom=std::max(bottom,y+1);
+                        }
+                }
+                if(right>left&&bottom>top){
+                    const juce::Rectangle<int> ink{left,top,right-left,bottom-top};
+                    source=source.getClippedImage(ink.expanded(1).getIntersection(source.getBounds()));
+                }
+            }
+            wordmark=std::move(source);repaint();
         }
-    }} file;
+    private:
+        juce::Image wordmark;
+        void paintButton(juce::Graphics& g,bool over,bool)override{
+            auto face=getLocalBounds();
+            const auto centre=face.getCentreY();
+            g.setColour(juce::Colour(over?0xfffff0db:0xffe0edf3));
+            for(int dy:{-4,0,4})g.drawHorizontalLine(centre+dy,15.f,25.f);
+            if(wordmark.isValid()){
+                const auto ink=face.withTrimmedLeft(35).withWidth(78).withSizeKeepingCentre(78,26);
+                g.setColour(juce::Colours::white);
+                g.drawImageWithin(wordmark,ink.getX(),ink.getY(),ink.getWidth(),ink.getHeight(),
+                                  juce::RectanglePlacement::centred|juce::RectanglePlacement::onlyReduceInSize);
+            }else{
+                g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
+                g.drawText(getButtonText(),face.withTrimmedLeft(36),juce::Justification::centredLeft);
+            }
+        }
+    } file;
     class Shortcut final:public juce::TextButton{
     public:
         enum class Glyph{player,pads,youtube};
