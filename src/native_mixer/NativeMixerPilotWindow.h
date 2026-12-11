@@ -190,7 +190,14 @@ private:
         for(auto* button:std::array<juce::TextButton*,3>{&file,&mode,&stop}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
         }
-        for(auto* tab:workflowTabs())addChildComponent(*tab);
+        for(auto* tab:workflowTabs()){
+            addChildComponent(*tab);
+            tab->requestWindowMove=[this]{
+                if(!nativeSelected||!onWindow)return false;
+                onWindow(WindowCommand::beginMove);
+                return true;
+            };
+        }
         for(auto* shortcut:{&quickPlayer,&quickSoundPad,&quickYouTube}){
             addChildComponent(*shortcut);shortcut->setLookAndFeel(&panelLook);
             panelRibbonGlass(*shortcut);shortcut->getProperties().set("armixIconOnly",true);
@@ -504,7 +511,7 @@ public:
     std::function<void(bool)> onModeChanged;
     std::function<void()> onPanic;
     void setOutputState(bool main,bool secondary,bool driverStalled=false){
-        const auto next=driverStalled?"AUDIO DRIVER NOT RESPONDING":main?(secondary?"MAIN + EXT ACTIVE":"MAIN ACTIVE"):(secondary?"EXT ACTIVE":"OUTPUT DISARMED");
+        const auto next=driverStalled?"AUDIO DRIVER NOT RESPONDING":main?(secondary?"MAIN + EXT armed":"MAIN armed"):(secondary?"EXT armed":"MAIN not armed");
         if(outputState!=next){outputState=next;refreshStatus();}
     }
     void notice(const juce::String& message,bool error){
@@ -625,7 +632,7 @@ public:
         }
         if(!nativeSelected&&statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
-            g.setColour(juce::Colour((outputState=="OUTPUT DISARMED"||outputState=="AUDIO DRIVER NOT RESPONDING")?0xffd6b77b:0xff95d8ab));
+            g.setColour(juce::Colour((outputState=="AUDIO DRIVER NOT RESPONDING")?0xffd6b77b:0xff95d8ab));
             g.drawText(outputState,statusBounds,juce::Justification::centredRight,true);
         }
     }
@@ -678,7 +685,7 @@ private:
     void refreshStatus(){
         ribbon.status=noticeError&&noticeText.isNotEmpty()?noticeText:
             outputState;
-        ribbon.warning=noticeError||outputState=="OUTPUT DISARMED"||outputState=="AUDIO DRIVER NOT RESPONDING";
+        ribbon.warning=noticeError||outputState=="AUDIO DRIVER NOT RESPONDING";
         const auto status=noticeText.isEmpty()?outputState:outputState+" | "+noticeText;
         file.setTooltip(status);native.setHostStatus(status);
         ribbon.repaint();repaint(0,0,getWidth(),headerHeight);
@@ -835,6 +842,6 @@ private:
     std::size_t currentWorkflow=0;
     bool chromeDragArmed=false;
     bool initialized=false,nativeSelected=false,noticeError=false;
-    juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD - setup and unmigrated tools available"};
+    juce::String outputState{"Checking audio routing"},noticeText{};
 };
 }

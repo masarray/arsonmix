@@ -24,8 +24,9 @@ test('native CEF dock uses JUCE ownership and never enters the WebView peer path
   const plan=host.split('const auto dock=dockedBody(g);')[1].split('juce::Component* pane=nullptr;')[0];
   assert.match(plan,/Presentation::nativeMixer[\s\S]*workspace_\.place\(area,g\)[\s\S]*onNativeMixerBody[\s\S]*return/);
   assert.doesNotMatch(plan,/SetWindowPos|evaluateJavascript/);
-  assert.match(plan,/if\(bodyView\)workspace_\.suspendDockPresentation\(\)/);
-  assert.match(plan,/area\.withTrimmedTop\(ribbon\)/);
+  assert.match(host,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
+  assert.match(plan,/nativePaneBelowRibbon\(g\.mixer,ribbon\)/);
+  assert.match(plan,/if\(!editor\)workspace_\.place\(area,g\)/);
   assert.match(plan,/mixer_\.addChildComponent\(bodyView\)/);
   assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
   assert.match(native,/audioPanel\.toFront\(false\)/);
@@ -48,7 +49,7 @@ test('Browser startup is once per launch; manual intents still retry after a mis
     const action=host.slice(begin,host.indexOf('\n    void ',begin+5));
     assert.match(action,/startupRestoreRequested_=true/);
     assert.ok(action.includes('beginPreparation(Intent::'+intent+')'));
-    assert.match(action,/stopPreparation\(\);setPreparationStatus\(\{\}\);workspace_\./);
+    assert.match(action,/stopPreparation\(\);setPreparationStatus\(\{\}\);[\s\S]*workspace_\./);
   }
   assert.match(host,/void close\(\)\{\s*startupRestoreRequested_=true;/);
 });
@@ -74,4 +75,22 @@ test('application menu matches the WebView text em and row scale without restyli
   assert.match(menus,/flyout\?244:224/);
   assert.match(menus,/class StripRouteSvgMenuLook final/);
   assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
+});
+
+test('quiet close keeps the CEF session and immediately gates only Browser PCM',()=>{
+  const work=read('src/browser/NativeBrowserWorkspace.h');
+  const ingress=read('engine/browser/BrowserEngineIngress.h');
+  assert.match(work,/closeButton\.onClick=\[this\]\{if\(onQuietHide\)onQuietHide\(\);\}/);
+  assert.match(work,/void hideAndMute\(\)\{\s*panel_\.mutePresentation\(true\);\s*if\(onAudioCancelled\)onAudioCancelled\(\);\s*hide\(\);\s*\}/);
+  assert.match(ingress,/if\(\(state&1u\)\|\|state!=preparedPresentation_\.load/);
+  assert.match(ingress,/source_\.stop\(\);mailbox->discardQueued\(\);observed_=0;/);
+  assert.match(host,/Presentation::nativeMixer&&workspace_\.hasRetainedPage\(\)\)workspace_\.showCurrentPage\(\);/);
+  assert.match(work,/if\(!alreadyActive&&currentUrl\.isNotEmpty\(\)/);
+});
+test('recent Browser pages are local, bounded, and saved in one debounced write',()=>{
+  const work=read('src/browser/NativeBrowserWorkspace.h');
+  assert.match(work,/if\(recent\.size\(\)>=12\)recent\.remove\(0\);/);
+  assert.match(work,/panel_\.onPreferences=\[this\]\{startTimer\(450\);\};/);
+  assert.match(work,/p->setProperty\("recent",recent\)/);
+  assert.match(work,/getNumBytesAsUTF8\(\)<2048&&armix::browser::isHttpAddress/);
 });

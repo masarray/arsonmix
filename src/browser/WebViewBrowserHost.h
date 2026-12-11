@@ -106,7 +106,9 @@ public:
     void openYouTube(){
         startupRestoreRequested_=true; // explicit intent supersedes startup
         if(canUseRuntime()){
-            stopPreparation();setPreparationStatus({});workspace_.openYouTube();
+            stopPreparation();setPreparationStatus({});
+            if(presentation_==Presentation::nativeMixer&&workspace_.hasRetainedPage())workspace_.showCurrentPage();
+            else workspace_.openYouTube();
         }else beginPreparation(Intent::youtube);
     }
     void toggle(){
@@ -171,16 +173,17 @@ public:
         const auto dock=dockedBody(g);
         if(presentation_==Presentation::nativeMixer){
             mixer_.setBounds(area);
-            // Overlay only the mixer body. Preserve the Browser destination and
-            // audio while another native workspace owns the same dock.
+            // DLMS takes only the mixer pane. Record keeps its own dock/full
+            // policy. Do not stop or reload the Browser when switching bodies.
             auto* const bodyView=editor?editor:embeddedView_.getComponent();
-            if(bodyView)workspace_.suspendDockPresentation();
-            else workspace_.place(area,g);
-            const auto m=(bodyView&&!editorDock)?armix::browser::Bounds{0,ribbon,area.getWidth(),area.getHeight()-ribbon}:g.mixer;
+            const auto pane=nativePaneBelowRibbon(g.mixer,ribbon);
+            const juce::Rectangle<int> mixerBody{pane.x,pane.y,pane.w,pane.h};
+            if(!editor)workspace_.place(area,g);
+            const auto m=editorFull?armix::browser::Bounds{0,ribbon,area.getWidth(),area.getHeight()-ribbon}:g.mixer;
             if(onNativeMixerBody)onNativeMixerBody({m.x,m.y,m.w,m.h});
             if(bodyView){
                 const auto b=editorGeometry_.editor;
-                const auto bounds=editorDock?juce::Rectangle<int>(b.x,b.y,b.w,b.h):area.withTrimmedTop(ribbon);
+                const auto bounds=editorDock?juce::Rectangle<int>(b.x,b.y,b.w,b.h):mixerBody;
                 if(bodyView->getParentComponent()!=&mixer_)mixer_.addChildComponent(bodyView);
                 bodyView->setBounds(bounds);bodyView->setVisible(true);bodyView->toFront(false);
             }

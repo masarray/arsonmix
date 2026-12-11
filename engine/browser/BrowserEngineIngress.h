@@ -75,10 +75,20 @@ public:
         std::lock_guard lock(producer_);
         ready_=false;source_.stop();observed_=0;flush_=true;
     }
+    // Control-thread only. Retain the broker/page and revoke only this
+    // Browser source; the render callback never waits for the worker.
+    void setPresentationMuted(bool muted)noexcept {
+        const auto state=presentation_.load(std::memory_order_relaxed);
+        if(bool(state&1u)!=muted)presentation_.store(state+1u,std::memory_order_release);
+    }
     bool pull(float* l,float* r,int frames)noexcept {
-        if(!connected_.load(std::memory_order_acquire))return false;
+        const auto state=presentation_.load(std::memory_order_acquire);
+        if((state&1u)||state!=preparedPresentation_.load(std::memory_order_acquire)||
+           !connected_.load(std::memory_order_acquire))return false;
         source_.pull(l,r,frames);
-        return connected_.load(std::memory_order_acquire);
+        if(state==presentation_.load(std::memory_order_acquire)&&connected_.load(std::memory_order_acquire))return true;
+        if(l&&r&&frames>0){std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);}
+        return false;
     }
     std::uint64_t transferredFrames()const noexcept{return transferred_.load(std::memory_order_relaxed);}
     device::AdaptiveClockBridge::Status status(){
@@ -88,13 +98,20 @@ public:
 private:
     void receive(std::stop_token token)noexcept {
         auto* mailbox=mapping_.get();
+        unsigned observedPresentation=preparedPresentation_.load(std::memory_order_relaxed);
         while(!token.stop_requested()&&WaitForSingleObject(process_,0)==WAIT_TIMEOUT){
             {
                 std::lock_guard lock(producer_);
-                if(flush_||!ready_){
+                const auto state=presentation_.load(std::memory_order_acquire);
+                if(state!=observedPresentation){
+                    source_.stop();mailbox->discardQueued();observed_=0;
+                    observedPresentation=state;
+                    preparedPresentation_.store(state,std::memory_order_release);
+                }
+                if(flush_||!ready_||(state&1u)){
                     mailbox->discardQueued();observed_=0;flush_=false;
                 }
-                if(ready_)transferred_.fetch_add(mailbox->pump(source_,observed_),
+                if(ready_&&!(state&1u))transferred_.fetch_add(mailbox->pump(source_,observed_),
                                                   std::memory_order_relaxed);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -112,6 +129,7 @@ private:
     HANDLE process_=nullptr;
     LONG64 observed_=0;
     bool ready_=false,flush_=false;
+    std::atomic<unsigned> presentation_{0},preparedPresentation_{0};
     std::atomic<bool> connected_{false},finished_{true};
     std::atomic<std::uint64_t> transferred_{0};
     std::jthread worker_;

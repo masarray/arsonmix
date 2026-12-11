@@ -2816,6 +2816,29 @@ int runBankProbe(int argc,char** argv){
         auto* rackTab=findButton("FX Rack");
         auto* fxManagerRibbon=findButton("mixer.workflow.fx.plugins");
         check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxManagerRibbon,"canonical workflow labels");
+        int requestedMoves=0;
+        host.onWindow=[&](NativeMixerHostSurface::WindowCommand command){
+            check(command==NativeMixerHostSurface::WindowCommand::beginMove,"tab drag requests a window move only");
+            ++requestedMoves;
+        };
+        const auto tabOrigin=tab->getLocalBounds().getCentre().toFloat();
+        const auto tabMouse=[&](float dx,bool held){
+            const auto modifiers=held?juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier):juce::ModifierKeys{};
+            return juce::MouseEvent(source,tabOrigin.translated(dx,0.f),modifiers,0,0,0,0,0,
+                                    tab,tab,time,tabOrigin,time,1,dx>=5.f);
+        };
+        tab->mouseDown(tabMouse(0.f,true));
+        tab->mouseDrag(tabMouse(4.f,true));
+        check(requestedMoves==0,"sub-threshold movement does not start a window drag");
+        tab->mouseDrag(tabMouse(5.f,true));
+        tab->mouseDrag(tabMouse(10.f,true));
+        tab->mouseUp(tabMouse(10.f,false));
+        check(requestedMoves==1&&mixerTab->getToggleState()&&!tab->getToggleState(),
+              "dragging an inactive tab moves once and never changes the workflow");
+        tab->mouseDown(tabMouse(0.f,true));
+        tab->mouseUp(tabMouse(0.f,false));
+        check(tab->getToggleState()&&requestedMoves==1,"a plain click after drag still selects the tab");
+        mixerTab->onClick();
         auto* filter=findButton("All");
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");

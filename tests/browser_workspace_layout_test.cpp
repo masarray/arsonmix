@@ -39,6 +39,7 @@ int main(){
         for(auto b:bar.navigation)fit(b);
         fit(bar.address);assert(bar.address.w>=100);
         fit(bar.more);
+        fit(bar.close);
         if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
         else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
         assert(right==w-6);
@@ -53,7 +54,7 @@ int main(){
                 edge=px(q.x+q.w);
             };
             for(auto q:bar.navigation)checkPixels(q);
-            checkPixels(bar.address);checkPixels(bar.more);
+            checkPixels(bar.address);checkPixels(bar.more);checkPixels(bar.close);
             if(bar.expanded){checkPixels(bar.dockLeft);checkPixels(bar.dockRight);checkPixels(bar.floating);}
         }
     }
@@ -67,6 +68,7 @@ int main(){
     assert((below.browser==Bounds{964,76,956,860}));
     assert((below.splitter==Bounds{956,76,8,860}));
     assert(below.mixer==right.mixer);
+    assert((nativePaneBelowRibbon(below.mixer,76)==Bounds{0,76,956,860}));
     assert(belowMixerRibbon(right,-5)==right);
     // DLMS owns the full-height mixer pane and dock with zero ribbon.
     // Restoring Mixer must use the same persisted split and full ribbon.
@@ -82,6 +84,7 @@ int main(){
     const auto left=s.geometry(1920,936);
     assert((left.browser==Bounds{0,0,956,936}));
     assert((left.mixer==Bounds{964,0,956,936}));
+    assert((nativePaneBelowRibbon(left.mixer,76)==Bounds{964,76,956,860}));
     s.dock(DockSide::right);
     assert(s.ratioForDivider(1920,544)==7155);
     s.restoreRatio(s.ratioForDivider(1920,544));

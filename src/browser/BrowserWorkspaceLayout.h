@@ -25,6 +25,11 @@ constexpr WorkspaceGeometry belowMixerRibbon(WorkspaceGeometry g,int ribbonBotto
     g.splitter.y+=top;g.splitter.h-=top;
     return g;
 }
+// DLMS uses the mixer-side body and never covers the full-width ribbon.
+constexpr Bounds nativePaneBelowRibbon(Bounds pane,int ribbonBottom) noexcept {
+    const int top=std::clamp(ribbonBottom-pane.y,0,pane.h);
+    pane.y+=top;pane.h-=top;return pane;
+}
 // A single child peer covers the Browser and its divider, below the
 // full-width ribbon. Coordinates are in the main window, not WebView CSS.
 constexpr Bounds dockedBody(WorkspaceGeometry g) noexcept {
@@ -36,7 +41,7 @@ inline constexpr int browserToolbarControlHeight=28; // approved WebView ribbon 
 inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;
 struct BrowserToolbarGeometry {
     std::array<Bounds,4> navigation{};
-    Bounds address{},more{},dockLeft{},dockRight{},floating{};
+    Bounds address{},more{},close{},dockLeft{},dockRight{},floating{};
     bool expanded=false;
 };
 constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
@@ -53,7 +58,7 @@ constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
     if(g.expanded){
         g.floating=take(77,4);g.dockRight=take(63,4);g.dockLeft=take(63,6);
     }
-    g.more=take(33,6);
+    g.close=take(30,4);g.more=take(33,6);
     g.address={x,y,std::max(0,right-x),h};
     return g;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <functional>
 
 
 namespace armix::native_mixer {
@@ -10,6 +11,35 @@ public:
     static constexpr int svgWidth=126,svgHeight=32,overlap=22,designAdvance=svgWidth-overlap;
     NativeWorkflowTab(const char* title,Workflow workflow)
         :juce::Button(title){juce::ignoreUnused(workflow);setTitle(title);setWantsKeyboardFocus(true);setToggleable(true);}
+
+    std::function<bool()> requestWindowMove;
+
+    // A click remains a normal JUCE Button activation. Only a left mouse
+    // drag crosses into window chrome; touch/keyboard retain tab semantics.
+    void mouseDown(const juce::MouseEvent& e) override{
+        moveArmed=e.source.isMouse()&&e.mods.isLeftButtonDown();
+        moveConsumed=false;
+        juce::Button::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override{
+        if(moveConsumed)return;
+        if(moveArmed&&e.mods.isLeftButtonDown()&&e.getDistanceFromDragStart()>=5){
+            moveArmed=false;
+            // The OS can take mouse capture inside this callback. Mark the
+            // release consumed before making the request.
+            moveConsumed=true;
+            setState(buttonNormal);
+            if(requestWindowMove&&requestWindowMove())return;
+            moveConsumed=false;
+        }
+        juce::Button::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override{
+        moveArmed=false;
+        if(moveConsumed)setState(buttonNormal);
+        moveConsumed=false;
+        juce::Button::mouseUp(e);
+    }
 
     // Same 24px right shoulder and straight baseline as clean-ribbon-v6.js.
     // The host paints the visible overlap, never an overlapping hit target.
@@ -34,6 +64,7 @@ public:
             juce::Colour(0xff53595d));
     }
 private:
+    bool moveArmed=false,moveConsumed=false;
     void buttonStateChanged() override {
         if(auto* parent=getParentComponent())parent->repaint(faceBounds());
     }
