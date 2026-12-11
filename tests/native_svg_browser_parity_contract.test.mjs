@@ -107,3 +107,16 @@ test('SVG Wire Connect respects the event pointer; SoF cannot teach channel fade
   assert.match(control,/action=="SET_FADER"&&sof/);
   assert.match(control,/action!="SET_FADER"\|\|!safe->sof/);
 });
+
+test('SVG application input shares the asynchronous worker, never an optimistic source label',()=>{
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ assert.match(bank,/menu\.addItem\(appListId,"From Application/);
+ assert.match(bank,/target\.strip->identity\(\)==target\.channel/);
+ assert.match(bank,/request!=applicationInputRequest/);
+ assert.match(bank,/applicationPickerCurrent\(target\)/);
+ assert.match(bank,/setProperty\("lease",lease\);request->setProperty\("index",index\)/);
+ assert.match(bank,/sendApplicationInput\(target,"applicationInputSelect",lease,choice-1\)/);
+ assert.match(main,/routingBank\(\)\.receiveApplicationInput\(event,payload\)/);
+ assert.match(main,/if\(action=="applicationInputList"\|\|action=="applicationInputSelect"\|\|action=="applicationInputStop"\)/);
+ assert.doesNotMatch(bank,/source\s*=\s*labels/);
+});

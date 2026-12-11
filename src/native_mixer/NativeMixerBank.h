@@ -1432,6 +1432,47 @@ public:
         else if(column==4)showPhysicalMenu(id,true,&anchor);
     }
 
+    // The same control-thread worker as WebView supplies names and receipts.
+    // A late list cannot attach to a recycled bank strip or changed I/O graph.
+    void receiveApplicationInput(const char* event,const juce::var& payload){
+        const auto request=payload.getProperty("requestId",{}).toString();
+        if(request.isEmpty()||request!=applicationInputRequest)return;
+        applicationInputRequest.clear();
+        auto picker=std::exchange(applicationPicker,std::nullopt);
+        if(juce::String(event)=="arMixApplicationInputResult"){
+            const bool ok=bool(payload.getProperty("ok",false));
+            showApplicationInputStatus(ok?"":payload.getProperty("message","Application audio could not be changed.").toString());
+            return;
+        }
+        if(!picker||!applicationPickerCurrent(*picker)){
+            showApplicationInputStatus("Routing changed. Open IN and choose again.");return;
+        }
+        const auto lease=payload.getProperty("lease",{}).toString();
+        const auto names=payload.getProperty("labels",{});
+        const auto* labels=names.getArray();
+        if(lease.isEmpty()||!labels||labels->isEmpty()){
+            showApplicationInputStatus("No running application found. Start one and reopen IN.");return;
+        }
+        showApplicationInputStatus("");
+        auto menu=makeStripRouteSvgMenu();
+        menu.addSectionHeader("From Application");
+        for(int i=0;i<labels->size();++i){
+            const auto label=(*labels)[i].toString();
+            if(label.isNotEmpty())menu.addItem(i+1,label);
+        }
+        const int count=labels->size();
+        const auto bounds=picker->strip->routeMenuBounds(0);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(picker->strip.getComponent())
+            .withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target=*picker,lease,count](int choice){
+                if(!safe||choice<1||choice>count)return;
+                if(!safe->applicationPickerCurrent(target)){
+                    safe->showApplicationInputStatus("Routing changed. Open IN and choose again.");return;
+                }
+                safe->sendApplicationInput(target,"applicationInputSelect",lease,choice-1);
+            });
+    }
+
     void setViewportSize(int width, int height, int scrollbarWidth,
                          std::optional<std::size_t> requestedCapacity={},
                          NativeSoundPadStrip* requestedPad=nullptr) {
@@ -2449,6 +2490,39 @@ private:
     static bool pinnedInputChanged(const juce::var& s,const std::map<int,juce::String>& opened){
         return s.getProperty("driverReadbackStale",false)!=juce::var(false)||verifiedPhysicalPins(s,false)!=opened;
     }
+    struct ApplicationPicker {
+        juce::Component::SafePointer<NativeMixerStrip> strip;
+        MenuContext context;
+        std::uint64_t channel{};
+    };
+    std::optional<ApplicationPicker> applicationPicker;
+    juce::String applicationInputRequest;
+    bool applicationPickerCurrent(const ApplicationPicker& target)const{
+        return target.strip&&target.strip->isShowing()&&target.strip->identity()==target.channel&&
+            matches(target.context)&&bool(physicalSnapshot.getProperty("applicationInputAvailable",false));
+    }
+    void showApplicationInputStatus(juce::String message){
+        physical.status=std::move(message);
+        repaint(0,0,getWidth(),commandHeight);repaintStatus();
+    }
+    void sendApplicationInput(const ApplicationPicker& target,const char* action,
+                              const juce::String& lease={},int index=-1){
+        if(!onIntent||!applicationPickerCurrent(target))return;
+        const bool listing=juce::String(action)=="applicationInputList";
+        applicationPicker=listing?std::optional<ApplicationPicker>{target}:std::nullopt;
+        applicationInputRequest="app-in-svg-"+juce::Uuid().toDashedString();
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("action",action);
+        request->setProperty("requestId",applicationInputRequest);
+        request->setProperty("channelId",decimalText(target.channel));
+        request->setProperty("deviceEpoch",decimalText(target.context.epoch));
+        request->setProperty("graphRevision",decimalText(target.context.revision));
+        request->setProperty("rosterRevision",decimalText(target.context.roster));
+        if(index>=0){request->setProperty("lease",lease);request->setProperty("index",index);}
+        showApplicationInputStatus(listing?"Finding running applications...":
+            index>=0?"Connecting application audio...":"Stopping application audio...");
+        auto dispatch=onIntent;dispatch(juce::var(request.release()));
+    }
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false){
         if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||fileGate.pending||now()-lastSnapshot>2500)return;
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
@@ -2522,7 +2596,16 @@ private:
         if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
         if(ext&&choices.size()==1)menu.addItem(45001,"No free stereo output pair",false,false);
-        constexpr int customStereoId=45000;
+        constexpr int customStereoId=45000,appListId=45002,appStopId=45003;
+        if(!ext&&stripAnchor&&pin<0&&row&&row->role=="INPUT"&&
+           bool(physicalSnapshot.getProperty("applicationInputAvailable",false))){
+            menu.addItem(appListId,"From Application...");
+            const auto graph=physicalSnapshot.getProperty("graph",{});
+            const auto source=physicalRow(graph.getProperty("channels",{}),id,"id").getProperty("source",{});
+            if(source.getProperty("sourceFormat",{}).toString()=="APPLICATION"||
+               decimalId(physicalSnapshot.getProperty("applicationInputWaitingChannel",{}))==id)
+                menu.addItem(appStopId,"Stop application audio");
+        }
         if(!ext&&pin<0&&verifiedPhysicalPins(physicalSnapshot,false).size()>1)
             menu.addItem(customStereoId,"Custom stereo L/R...");
         const auto context=menuContext();
@@ -2536,6 +2619,12 @@ private:
                 if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||!safe->matches(context)||n<=0||!safe->routingReady())return;
                 if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
+                if(!ext&&(n==appListId||n==appStopId)){
+                    if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
+                        safe->sendApplicationInput({juce::Component::SafePointer<NativeMixerStrip>(strip),context,id},
+                            n==appListId?"applicationInputList":"applicationInputStop");
+                    return;
+                }
                 if(!ext&&n==customStereoId){safe->showCustomStereoMenu(id,target,context);return;}
                 PhysicalChoice choice;
                 const auto index=std::size_t(n-1);

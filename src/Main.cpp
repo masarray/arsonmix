@@ -14619,7 +14619,14 @@ private:
     }
 #if defined(_WIN32)
     void publishApplicationInput(const char* event,std::unique_ptr<juce::DynamicObject> value) {
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(value.release()));
+        const juce::var payload(value.release());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&payload.getProperty("requestId",{}).toString().startsWith("app-in-svg-")){
+            nativeMixerHost_->nativeSurface().routingBank().receiveApplicationInput(event,payload);
+            return;
+        }
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,payload);
     }
     void applicationInputResult(const juce::String& request,const char* error) {
         auto result=std::make_unique<juce::DynamicObject>();
