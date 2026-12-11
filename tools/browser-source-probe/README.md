@@ -26,3 +26,17 @@ Music Player/SoundPad), MAIN/MON and browser failure isolation remain open.
 Native workspace target: Figma V7 https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=403-9098
 and #1049. One browser below full-width ribbon, splitter, pinned MAIN.
 Keep untrusted browser content separate from the privileged mixer WebView.
+
+### Optional Windows pause/resume audio diagnostic
+
+From the built CEF runtime directory, run
+`browser_workspace_smoke.exe ArSonBrowser.exe --resume-audio`.
+The offline fixture plays two 1-second coded stereo bursts on separate user
+inputs with more than two seconds of silence between them. The receipt
+`browser-resume-pcm-receipt.json` reports signal samples through the canonical
+mixer graph for cold start and after silence, allowing ±2% for chunk boundaries.
+No public website is needed. This opt-in diagnostic is not a new release gate.
+It does **not** measure direct Windows speaker output; verify local leakage
+separately with the Browser channel muted (use low volume), or with an
+independent endpoint recording. Do not use a green PCM receipt as proof of
+speaker isolation.

@@ -185,7 +185,7 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture){}
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture){}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
     void OnContextInitialized()override{
         Mail::store(ui_.startupStage,3);
@@ -202,15 +202,31 @@ addEventListener('click',e=>{
     document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});
 });
 </script>)HTML";
+        constexpr char resumeFixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>
+let context;
+addEventListener('click',async()=>{
+    context ??= new AudioContext({sampleRate:48000});
+    await context.resume();
+    const sampleRate=context.sampleRate;
+    const buffer=context.createBuffer(2,sampleRate,sampleRate);
+    for(let channel=0;channel<2;++channel){
+        const data=buffer.getChannelData(channel);
+        for(let i=0;i<data.length;++i)data[i]=i%96<48?.16:-.16;
+    }
+    const audio=context.createBufferSource();
+    audio.buffer=buffer;audio.connect(context.destination);audio.start();
+});
+</script>)HTML";
         const auto initial=fixture_?
-            "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
+            "data:text/html;base64,"+CefBase64Encode(resumeFixture_?resumeFixture:fixture,
+                resumeFixture_?sizeof(resumeFixture)-1:sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
         CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
         CefBrowserSettings settings;settings.windowless_frame_rate=30;
         Mail::store(ui_.startupStage,4);
         if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
     }
 private:
-    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
+    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
@@ -232,6 +248,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     Mail::store(viewport.get()->startupStage,2);
-    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture")),sandbox)){CloseHandle(parent);return 5;}
+    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
+        cmd->HasSwitch("armix-workspace-resume-fixture")),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }
