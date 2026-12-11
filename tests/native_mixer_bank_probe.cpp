@@ -2947,6 +2947,38 @@ int runBankProbe(int argc,char** argv){
             "Effects tools replace Browser tools while Player remains available from titlebar");
         findButton("Routing")->onClick();
         check(shownInHost(matrixButton)&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
+        {
+            juce::DocumentWindow owner("Routing desktop fixture",juce::Colour(0xff292c2f),0,true);
+            NativeMixerSurface surface;
+            owner.setContentNonOwned(&surface,false);
+            const auto area=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
+            owner.setBounds(area.withSizeKeepingCentre(420,350));
+            owner.setVisible(true);
+            const auto lookup=[](const juce::String& title)->juce::DocumentWindow*{
+                auto& desktop=juce::Desktop::getInstance();
+                for(int i=0;i<desktop.getNumComponents();++i)
+                    if(auto* w=dynamic_cast<juce::DocumentWindow*>(desktop.getComponent(i));w&&w->getName()==title)return w;
+                return nullptr;
+            };
+            surface.openRouting();
+            auto* matrix=lookup("Routing Matrix");
+            check(matrix&&matrix->isShowing()&&matrix->isOnDesktop()&&matrix->getPeer()!=owner.getPeer()
+                  &&dynamic_cast<NativeRoutingMatrix*>(matrix->getContentComponent()),"routing opens a distinct desktop peer");
+            matrix->setTopLeftPosition(owner.getRight()+12,area.getY()+12);
+            const auto placement=matrix->getBounds();
+            check(matrix->getX()>owner.getRight(),"routing can occupy screen space outside the mixer");
+            surface.openLogical();
+            auto* logical=lookup("Logical I/O");
+            check(logical&&logical->isShowing()&&logical->isOnDesktop()&&logical->getPeer()!=owner.getPeer()
+                  &&dynamic_cast<NativeLogicalIoPanel*>(logical->getContentComponent())&&!matrix->isVisible(),
+                  "logical ports open their own modeless peer");
+            logical->setTopLeftPosition(owner.getRight()+12,area.getY()+45);
+            check(logical->getX()>owner.getRight(),"logical ports can move beyond mixer");
+            logical->closeButtonPressed();
+            surface.openRouting();
+            check(matrix->isVisible()&&matrix->getBounds()==placement,"same routing peer restores reachable placement after close");
+            surface.closeRouting();owner.clearContentComponent();
+        }
         auto* scenes=findButton("Scenes");
         auto* showLibrary=findButton("Browse Shows");
         check(scenes&&showLibrary&&!showLibrary->isVisible(),"native Show Library has a dedicated Scenes command");

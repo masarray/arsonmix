@@ -13,9 +13,10 @@ public:
     explicit NativeFxManager(const HardwareArtwork& artwork):art(artwork){
         setLookAndFeel(&look);setOpaque(true);
         for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&listed,&favorite,&reload,&loadFx}){
-            panelSilicone(*b);addAndMakeVisible(*b);
+            panelUtilityAction(*b);addAndMakeVisible(*b);
         }
         for(auto* c:std::array<juce::Component*,6>{&search,&category,&view,&paths,&status,&list})addAndMakeVisible(*c);
+        panelPrimary(loadFx);
         search.setComponentID("fx.manager.search");
         loadFx.setComponentID("fx.manager.load");
         loadFx.setTitle("Load selected FX into the displayed insert");
@@ -35,7 +36,7 @@ public:
         updateCategories();
         category.onChange=view.onChange=[this]{filter();};
         paths.setName("VST3 scan folders");paths.onChange=[this]{syncButtons();};
-        status.setFont(juce::FontOptions(11.f));status.setColour(juce::Label::textColourId,juce::Colour(0xffa7bdc6));
+        status.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));status.setColour(juce::Label::textColourId,juce::Colour(0xffa7bdc6));
         list.setName("Effect inventory");list.setRowHeight(36);list.setModel(this);
         list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         importFx.onClick=[this]{
@@ -147,12 +148,13 @@ public:
     }
     void paint(juce::Graphics& g) override{
         art.drawUtilityMetal(g,getLocalBounds());
-        const auto ink=inventory.toFloat();
-        g.setColour(juce::Colour(0xff171b1d));g.fillRect(ink);
+        art.drawUtilityMetal(g,inventory,true);
+        NativePanelLook::lcd(g,heading.getUnion(list.getBounds()).expanded(1).toFloat(),
+            juce::Colour(0xff162128),juce::Colour(0xff222b31),juce::Colour(0xff414d53));
         g.setColour(juce::Colour(0x66000000));g.drawVerticalLine(inventory.getX()-1,0.f,float(getHeight()));
         g.setColour(juce::Colour(0x545f6b70));g.drawVerticalLine(inventory.getX(),0.f,float(getHeight()));
-        g.setColour(juce::Colour(0xff292f32));g.fillRect(heading);
-        g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffb4cdd4));
+        NativePanelLook::paintUtilityPlate(g,heading);
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));g.setColour(juce::Colour(0xffb4cdd4));
         g.drawText("LIBRARY ACTIONS",library.reduced(12,0).withTrimmedTop(7).withHeight(20),juce::Justification::centredLeft);
         g.drawText("VST3 SCAN FOLDERS",library.reduced(12,0).withTrimmedTop(77).withHeight(20),juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa5c9d8));
@@ -242,7 +244,7 @@ private:
         const auto cell=juce::Rectangle<int>{0,0,w,h};
         g.setColour(juce::Colour(selectedRow?0xff304751:i%2?0xff282d30:0xff222729));g.fillRect(cell);
         g.setColour(juce::Colour(0xff343b3f));g.drawHorizontalLine(h-1,0.f,float(w));
-        g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffd7e7ec));
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));g.setColour(juce::Colour(0xffe0ebef));
         const std::array<juce::String,5> values{fx->name,fx->vendor.isNotEmpty()?fx->vendor:fx->builtin?"ArSonMix":"-",
             fx->category,fx->builtin?"Built-in":"VST3",fx->hidden?"Removed":fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
         columns(cell,[&](int col,juce::Rectangle<int> r){g.drawText(values[std::size_t(col)],r,juce::Justification::centredLeft,true);});

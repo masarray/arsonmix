@@ -35,7 +35,6 @@ public:
         viewport.setScrollBarsShown(true,false);
         viewport.setViewedComponent(&bank,false);
         addAndMakeVisible(viewport);
-        addChildComponent(matrix);addChildComponent(logicalPanel);
         if(layoutPreferences.getFullPathName().isNotEmpty()){
             const auto saved=juce::JSON::parse(layoutPreferences);
             const auto route=saved.getProperty("route",{}),effects=saved.getProperty("effects",{}),wire=saved.getProperty("wire",{});
@@ -58,11 +57,6 @@ public:
     }
     void resized()override{
         viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();
-        auto room=getLocalBounds().withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
-            .withTrimmedBottom(NativeMixerBank::statusHeight).reduced(8,6);
-        matrix.setWorkspaceBounds(room);
-        // Logical I/O keeps its separate dialog dimensions and transaction model.
-        logicalPanel.setBounds(room.withSizeKeepingCentre(std::min(960,room.getWidth()),std::min(460,room.getHeight())));
     }
     // Commit the rectangle and bank budget together. Applying an
     // intermediate width first would reflow channel selection twice.
@@ -81,8 +75,16 @@ public:
         refreshNavigator();
         if(onSnapshot)onSnapshot(s);
     }
-    void openRouting(){if(isShowing()){closeNavigator();logicalPanel.hide();matrix.open();}}
-    void openLogical(){if(isShowing()){closeNavigator();matrix.hide();logicalPanel.open();}}
+    void openRouting(){
+        if(!isShowing())return;
+        closeNavigator();if(logicalWindow)logicalWindow->hide();
+        openRoutingWindow(matrixWindow,"Routing Matrix",960,510);
+    }
+    void openLogical(){
+        if(!isShowing())return;
+        closeNavigator();if(matrixWindow)matrixWindow->hide();
+        openRoutingWindow(logicalWindow,"Logical I/O",920,460);
+    }
     void toggleRoutesNavigator(bool keepOpen=false){
         if(!isShowing())return;
         if(navigator&&navigator->ready()){if(!keepOpen)closeNavigator();return;}
@@ -105,10 +107,10 @@ public:
             };
             navigator->panel.onJump=[this](const auto& scope,auto id){return isShowing()&&bank.jumpNavigator(scope,id);};
         }
-        matrix.hide();logicalPanel.hide();
+        hideRoutingWindows();
         if(navigator->present()){refreshNavigator();navigator->panel.focusSearch();}
     }
-    void closeRouting(){closeNavigator();matrix.hide();logicalPanel.hide();}
+    void closeRouting(){closeNavigator();hideRoutingWindows();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void toggleFxManager(){bank.toggleFxManager();}
@@ -149,8 +151,24 @@ private:
     NativeSoundPadStrip* dockedSoundPad=nullptr;
     NativeMixerBank bank;
     juce::Viewport viewport;
-    NativeRoutingMatrix matrix{bank};
-    NativeLogicalIoPanel logicalPanel{bank};
+    std::unique_ptr<NativeAuxiliaryWindow<NativeRoutingMatrix>> matrixWindow;
+    std::unique_ptr<NativeAuxiliaryWindow<NativeLogicalIoPanel>> logicalWindow;
+    template<class Panel>
+    void openRoutingWindow(std::unique_ptr<NativeAuxiliaryWindow<Panel>>& window,
+                           const juce::String& title,int width,int height){
+        auto* owner=getTopLevelComponent();
+        if(!owner||!owner->getPeer())return;
+        if(!window){
+            window=std::make_unique<NativeAuxiliaryWindow<Panel>>(*owner,title,width,height,bank);
+            window->panel.setWindowCaption(true);
+            window->panel.reset();
+        }
+        if(window->present()&&!window->panel.isVisible())window->panel.open();
+    }
+    void hideRoutingWindows(){
+        if(matrixWindow)matrixWindow->hide();
+        if(logicalWindow)logicalWindow->hide();
+    }
     std::unique_ptr<NativeAuxiliaryWindow<NativeRoutingNavigator>> navigator;
     void refreshNavigator(){if(navigator&&navigator->ready())navigator->panel.accept(bank.navigatorView(navigator->panel.showingRoutes(),navigator->panel.fromChannel(),navigator->panel.toBus()));}
     void closeNavigator(){if(navigator)navigator->hide();}
@@ -876,10 +894,8 @@ private:
             g.setColour(juce::Colour(over?0xfffff0db:0xffe0edf3));
             for(int dy:{-4,0,4})g.drawHorizontalLine(centre+dy,15.f,25.f);
             if(wordmark.isValid()){
-                // Match the painted wordmark to the Inter tab captions, not the PNG's alpha-box midpoint.
-                constexpr int wordmarkOpticalInsetY=2;
-                const auto ink=face.withTrimmedLeft(35).withWidth(78).withSizeKeepingCentre(78,26)
-                    .translated(0,wordmarkOpticalInsetY);
+                // Center alpha-trimmed artwork on the Inter tab row.
+                const auto ink=face.withTrimmedLeft(35).withWidth(78).withSizeKeepingCentre(78,26);
                 g.setColour(juce::Colours::white);
                 g.drawImageWithin(wordmark,ink.getX(),ink.getY(),ink.getWidth(),ink.getHeight(),
                                   juce::RectanglePlacement::centred|juce::RectanglePlacement::onlyReduceInSize);

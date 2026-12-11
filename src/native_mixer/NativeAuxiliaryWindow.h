@@ -3,24 +3,35 @@
 #include "NativeAuxiliaryPanels.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../ArSonFloatingCloseButton.h"
+#include <utility>
 namespace armix::native_mixer {
 // One reusable modeless owned peer. Closing a view never owns or tears down
 // the engine. The caller explicitly ends only its observation subscription.
 template<class Panel> class NativeAuxiliaryWindow final:public juce::DocumentWindow{
 public:
-    NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
-        juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,!prismWindow),mixer(owner),panel(art){
-        int titleHeight=32,minimumHeight=height;
+    template<class... PanelArgs>
+    NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,int width,int height,PanelArgs&&... args):
+        juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,!prismWindow),
+        panel(std::forward<PanelArgs>(args)...),mixer(owner){
+        int titleHeight=32,minimumWidth=width,minimumHeight=height;
         if constexpr(requires {Panel::auxiliaryTitleHeight;})titleHeight=Panel::auxiliaryTitleHeight;
         if constexpr(requires {Panel::opticalWindowWidth;Panel::opticalWindowHeight;Panel::opticalTitleHeight;}){
             width=Panel::opticalWindowWidth;height=Panel::opticalWindowHeight;titleHeight=Panel::opticalTitleHeight;
+            minimumWidth=width;
             if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(owner.getScreenBounds()))
                 height=juce::jmin(height,juce::jmax(560,display->userArea.getHeight()-24));
             minimumHeight=560;
         }
+        if constexpr(requires {Panel::auxiliaryMinimumWidth;Panel::auxiliaryMinimumHeight;}){
+            minimumWidth=Panel::auxiliaryMinimumWidth;minimumHeight=Panel::auxiliaryMinimumHeight;
+            if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(owner.getScreenBounds())){
+                width=juce::jlimit(minimumWidth,width,display->userArea.getWidth()-24);
+                height=juce::jlimit(minimumHeight,height,display->userArea.getHeight()-24);
+            }
+        }
         setUsingNativeTitleBar(false);setLookAndFeel(&caption);setTitleBarButtonsRequired(closeButton,false);
         setTitleBarHeight(titleHeight);setResizable(true,false);setContentNonOwned(&panel,false);
-        setResizeLimits(width,minimumHeight,width*2,height*2);centreWithSize(width,height);
+        setResizeLimits(minimumWidth,minimumHeight,width*2,height*2);centreWithSize(width,height);
         if constexpr(prismWindow){
             // Select the JUCE frameless per-pixel layered peer during peer
             // creation, never blanket window alpha (which also dims text).
@@ -41,6 +52,8 @@ public:
             };
         }
     }
+    NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
+        NativeAuxiliaryWindow(owner,title,width,height,art){}
     ~NativeAuxiliaryWindow()override{clearContentComponent();setLookAndFeel(nullptr);}
     std::function<void()> beforeHide,onHidden;
     Panel panel;
@@ -120,6 +133,12 @@ private:
                         subtitle=panel->currentAuxiliarySubtitle();
                 }
                 g.drawFittedText(subtitle,{x,24,span,15},juce::Justification::centredLeft,1,.8f);
+            }else if constexpr(requires {Panel::utilityCaption;}){
+                NativePanelLook::paintUtilityPlate(g,{0,0,w,h});
+                g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
+                g.setColour(juce::Colour(0xffe8f1f5));
+                g.drawFittedText(window.getName(),{14,0,juce::jmax(0,w-58),h},
+                                 juce::Justification::centredLeft,1,.86f);
             }else armix::ui::FloatingCaptionLookAndFeel::drawDocumentWindowTitleBar(window,g,w,h,titleX,titleW,icon,left);
         }
     } caption;

@@ -85,6 +85,8 @@ public:
         ++viewGeneration;enableThenLearn.clear();quickLearnTarget=request;
         compact=request.getProperty("operation",{}).isString();
         if(compact)target.setSelectedId(0,juce::dontSendNotification);
+        for(auto* b:{&refresh,&enable,&learn,&replace,&cancel})panelUtilityAction(*b,compact);
+        refresh.setButtonText(compact?"Refresh":"REFRESH");cancel.setButtonText(compact?"Cancel":"CANCEL");
         for(juce::Component* c:std::array<juce::Component*,28>{{
             &target,&mode,&surface,&output,&protocol,&feedbackChannel,&profile,&table,
             &low,&high,&inverted,&profileName,&relearn,&remove,&configure,&pinChannel,
@@ -191,7 +193,10 @@ public:
     void paint(juce::Graphics& g)override{
         art.drawUtilityMetal(g,getLocalBounds());
         if(compact){
-            auto a=getLocalBounds().reduced(12);
+            auto a=getLocalBounds().reduced(14,10);
+            g.setColour(juce::Colour(0xff80bcb7));
+            g.fillRoundedRectangle(10.f,14.f,2.f,16.f,1.f);
+            a.removeFromLeft(4);
             const auto phase=model.getProperty("phase","idle").toString();
             const auto t=selectedRow(target,targets);
             const auto d=selectedRow(device,devices);

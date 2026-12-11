@@ -457,11 +457,12 @@ public:
     }
     void paint(juce::Graphics& g)override{
         const int w=getWidth(),h=getHeight();
-        juce::ColourGradient face(juce::Colour(0xff343739),0.f,0.f,juce::Colour(0xff242729),0.f,float(h),false);
-        face.addColour(.14,juce::Colour(0xff303335));g.setGradientFill(face);
-        g.fillRoundedRectangle(getLocalBounds().toFloat(),8.f);
-        g.setColour(juce::Colour(0xff292c2f));g.fillRoundedRectangle(1.f,1.f,float(w-2),windowCaption?39.f:87.f,7.f);
-        g.fillRect(1,10,w-2,windowCaption?29:77);
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            juce::Path face;face.addRoundedRectangle(getLocalBounds().toFloat(),8.f);
+            g.reduceClipRegion(face);HardwareArtwork::drawPopupChassis(g,getLocalBounds());
+        }
+        NativePanelLook::paintUtilityPlate(g,{1,1,juce::jmax(0,w-2),windowCaption?39:87});
         g.setColour(juce::Colour(0xff444a4e));
         if(!windowCaption)g.drawHorizontalLine(51,1.f,float(w-1));
         g.drawHorizontalLine(windowCaption?39:87,1.f,float(w-1));

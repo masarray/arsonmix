@@ -11,7 +11,7 @@ public:
     explicit NativeLogicalIoPanel(NativeMixerBank& b):bank(b){
         setOpaque(true);setLookAndFeel(&look);panelTab(input,true);
         for(auto* button:{&input,&output,&add,&rename,&remove,&bind,&unbind,&assign,&clear,&primary,&send}){
-            panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
+            panelUtilityAction(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         }
         for(auto* box:{&ports,&format,&left,&right,&channel,&destination}){
             addAndMakeVisible(*box);box->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff11181b));box->setColour(juce::ComboBox::textColourId,juce::Colour(0xffcce3ea));box->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff465158));
@@ -31,6 +31,10 @@ public:
         primary.onClick=[this]{cross(true);};send.onClick=[this]{cross(false);};
     }
     ~NativeLogicalIoPanel()override{stopTimer();setLookAndFeel(nullptr);}
+    static constexpr bool utilityCaption=true;
+    static constexpr int auxiliaryMinimumWidth=620,auxiliaryMinimumHeight=440;
+    void setWindowCaption(bool hosted){windowCaption=hosted;close.setVisible(!hosted);resized();repaint();}
+    void reset(){hide();}
     void open(){setVisible(true);toFront(false);key.clear();refresh();startTimerHz(4);}
     void hide(){stopTimer();setVisible(false);confirm.setToggleState(false,juce::dontSendNotification);}
     void visibilityChanged()override{if(!isShowing())stopTimer();}
@@ -83,7 +87,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds().reduced(8,0);auto top=a.removeFromTop(40);
-        close.setBounds(top.removeFromRight(24).withSizeKeepingCentre(24,24));top.removeFromRight(8);output.setBounds(top.removeFromRight(112).reduced(3,7));input.setBounds(top.removeFromRight(116).reduced(3,7));
+        if(!windowCaption){close.setBounds(top.removeFromRight(24).withSizeKeepingCentre(24,24));top.removeFromRight(8);}output.setBounds(top.removeFromRight(112).reduced(3,7));input.setBounds(top.removeFromRight(116).reduced(3,7));
         const int col=(getWidth()-52)/2,x=20,x2=x+col+12;
         const int portW=col*51/100,nameW=col*29/100;
         ports.setBounds(x,95,portW-6,28);name.setBounds(x+portW,95,nameW-6,28);format.setBounds(x+portW+nameW,95,col-portW-nameW,28);
@@ -95,15 +99,18 @@ public:
     }
     void paint(juce::Graphics& g)override{
         bank.routingArtwork().drawUtilityMetal(g,getLocalBounds());
-        bank.routingArtwork().drawUtilityMetal(g,{8,42,juce::jmax(0,getWidth()-16),juce::jmax(0,getHeight()-78)},true);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(14.f,juce::Font::bold));
-        g.drawText("LOGICAL I/O",14,0,180,40,juce::Justification::centredLeft);
+        if(!windowCaption)g.drawText("LOGICAL I/O",14,0,180,40,juce::Justification::centredLeft);
         const int col=(getWidth()-52)/2,x=20,x2=x+col+12;
-        g.setFont(juce::FontOptions(12.f,juce::Font::bold));g.setColour(juce::Colour(0xffcfe0e5));
-        const auto heading=[&](const char* label,int xx,int yy){g.drawText(label,xx,yy,col,22,juce::Justification::centredLeft,true);};
-        heading("01  SESSION PORTS",x,48);heading("02  VERIFIED HARDWARE PINS",x2,48);
-        heading("03  CHANNEL ASSIGNMENT",x,184);heading("04  INTERNAL CROSSPOINT",x2,184);
-        g.setColour(juce::Colour(0xff45565d));g.drawHorizontalLine(178,float(x),float(getWidth()-20));
+        const auto section=[&](const char* label,int xx,int yy){
+            bank.routingArtwork().drawUtilityMetal(g,{xx-6,yy-4,col+12,124},true);
+            g.setColour(juce::Colour(0xff82bdb8));g.fillRect(xx,yy+7,2,12);
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
+            g.setColour(juce::Colour(0xffdce9ef));
+            g.drawFittedText(label,{xx+9,yy,col-12,25},juce::Justification::centredLeft,1,.9f);
+        };
+        section("01  Session ports",x,48);section("02  Verified hardware pins",x2,48);
+        section("03  Channel assignment",x,184);section("04  Internal crosspoint",x2,184);
         g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa8bbc3));
         const auto label=[&](const char* value,int xx,int yy,int w){g.drawText(value,xx,yy,w,18,juce::Justification::centredLeft,true);};
         label("Port",x,77,col*51/100);label("Name",x+col*51/100,77,col*29/100);label("Format",x+col*51/100+col*29/100,77,col*20/100);
@@ -112,7 +119,7 @@ public:
         g.setColour(juce::Colour(0xff172226));g.fillRect(x,320,getWidth()-40,45);
         g.setColour(juce::Colour(0xff475a62));g.drawRect(x,320,getWidth()-40,45);
         g.setColour(juce::Colour(0xffa9bdc5));g.setFont(juce::FontOptions(11.f));
-        if(getHeight()>=425)g.drawFittedText("Stored in .smix · output edits require verified mute where applicable.",x,376,getWidth()-40,30,juce::Justification::centredLeft,2);
+        if(getHeight()>=425)g.drawFittedText("Saved with the show. Hardware output edits may require verified mute.",x,376,getWidth()-40,30,juce::Justification::centredLeft,2);
         const auto status=bank.logicalIoStatus();g.setColour(juce::Colour(status.containsIgnoreCase("reject")||status.containsIgnoreCase("timeout")?0xffd6b77b:0xffadc2c8));
         g.drawText(status.isEmpty()?"Accepted state only":status,14,getHeight()-36,getWidth()-28,36,juce::Justification::centredLeft,true);
     }
@@ -121,7 +128,7 @@ private:
     armix::ui::FloatingCloseButton close{"Close Logical I/O"};
     static void split2(juce::Rectangle<int> a,juce::Component& l,juce::Component& r){auto b=a.removeFromLeft(a.getWidth()/2);l.setBounds(b.withTrimmedRight(3));r.setBounds(a.withTrimmedLeft(3));}
     static void split3(juce::Rectangle<int> a,juce::Component& l,juce::Component& m,juce::Component& r){auto b=a.removeFromLeft(a.getWidth()/3);l.setBounds(b.withTrimmedRight(4));b=a.removeFromLeft(a.getWidth()/2);m.setBounds(b.reduced(2,0));r.setBounds(a.withTrimmedLeft(4));}
-    NativeMixerBank& bank;bool isOutput=false;juce::String key,logicalRevision;
+    NativeMixerBank& bank;bool isOutput=false,windowCaption=false;juce::String key,logicalRevision;
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;
     std::vector<juce::String> portIds,channelIds,destinationIds,pinLabels;std::vector<int> pinIds;
     juce::TextButton input{"INPUTS"},output{"OUTPUTS"},add{"ADD"},rename{"RENAME"},remove{"REMOVE"},bind{"BIND"},unbind{"UNBIND"},assign{"ASSIGN"},clear{"CLEAR"},primary{"PRIMARY"},send{"SEND"};

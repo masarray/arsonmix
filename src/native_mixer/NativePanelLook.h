@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeSvgMenu.h"
 #include "../NativeRibbonGlass.h"
+#include "../EmbeddedInterLookAndFeel.h"
 
 namespace armix::native_mixer {
 // Compact panel chrome. Original hardware-key and fader PNGs remain
@@ -29,6 +30,19 @@ public:
     // BTN-180 semantic roles: raised steel action pads versus recessed
     // LCD assignments. Latching changes colour, not geometry or depth.
     static bool ribbonFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixRibbonGlass",false));}
+    static bool utilityFace(const juce::Button& b){return bool(b.getProperties().getWithDefault("armixUtilityAction",false));}
+    // Flat satin keys for secondary utility surfaces; do not restyle the
+    // accepted mixer ribbon, SoundPad or the full MIDI manager's pad bank.
+    static void paintUtilityPlate(juce::Graphics& g,juce::Rectangle<int> b){
+        if(b.isEmpty())return;
+        const auto r=b.toFloat();
+        const auto top=static_cast<float>(b.getY()),bottom=static_cast<float>(b.getBottom());
+        juce::ColourGradient fill(juce::Colour(0xff414c54),0,top,juce::Colour(0xff242d34),0,bottom,false);
+        fill.addColour(.32,juce::Colour(0xff333e45));
+        g.setGradientFill(fill);g.fillRect(b);
+        g.setColour(juce::Colour(0x39b9cbd2));g.drawHorizontalLine(b.getY(),r.getX(),r.getRight());
+        g.setColour(juce::Colour(0xca151c20));g.drawHorizontalLine(b.getBottom()-1,r.getX(),r.getRight());
+    }
     static bool siliconeFace(const juce::Button& b){return bool(b.getProperties().getWithDefault("armixSilicone",false));}
     struct SiliconePaint {juce::uint32 top,mid,bottom,wall,ink;float travel,skirt;};
     static SiliconePaint siliconePaint(bool enabled,bool selected,bool hover,bool down){
@@ -91,6 +105,20 @@ public:
         auto area=b.getLocalBounds().toFloat().reduced(2.f);
         if(area.isEmpty())return;
         const bool enabled=b.isEnabled();
+        if(utilityFace(b)){
+            const bool active=enabled&&accent(b),pressed=enabled&&down,bright=enabled&&hover;
+            const auto top=juce::Colour(!enabled?0xff30373b:pressed?0xff273b3c:active?0xff436463:bright?0xff535f66:0xff464e55);
+            const auto bottom=juce::Colour(!enabled?0xff272e32:pressed?0xff1c2b31:active?0xff1f4446:bright?0xff2d3a41:0xff242d34);
+            auto face=b.getLocalBounds().toFloat().reduced(1.f).withTrimmedBottom(1.f);
+            if(pressed)face.translate(0.f,1.f);
+            g.setColour(juce::Colour(0x88080d10));g.fillRoundedRectangle(face.translated(0.f,1.f),4.f);
+            g.setGradientFill(juce::ColourGradient(top,0.f,face.getY(),bottom,0.f,face.getBottom(),false));
+            g.fillRoundedRectangle(face,4.f);
+            g.setColour(juce::Colour(active?0xff628e8b:enabled?0xff58666e:0xff404a50));
+            g.drawRoundedRectangle(face.reduced(.5f),4.f,1.f);
+            if(enabled&&b.hasKeyboardFocus(false))paintFocusGlow(g,face);
+            return;
+        }
         if(ribbonFace(b)){
             const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
             if(pill&&bool(b.getProperties().getWithDefault("armixDesktopV6",false))){
@@ -138,6 +166,13 @@ public:
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
         if(bool(b.getProperties().getWithDefault("armixIconOnly",false)))return;
+        if(utilityFace(b)){
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
+            g.setColour(juce::Colour(!b.isEnabled()?0xff9fadb5:accent(b)?0xffbdf6eb: danger(b)?0xfff0b8bf:0xffe6eff3));
+            g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(5,1).translated(0,b.isEnabled()&&down?1:0),
+                juce::Justification::centred,1,.82f);
+            return;
+        }
         const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
         g.setFont(pill?juce::Font(juce::FontOptions(11.f)):getTextButtonFont(b,b.getHeight()));
         if(siliconeFace(b)&&!cellFace(b)&&!ribbonFace(b)){
@@ -218,6 +253,7 @@ public:
         g.setColour(juce::Colour(0xff242a2e));g.drawHorizontalLine(a.getBottom()-1,0,float(a.getWidth()));
     }
 };
+inline void panelUtilityAction(juce::Button& b,bool enabled=true){b.getProperties().set("armixUtilityAction",enabled);}
 inline void panelSilicone(juce::Button& b){b.getProperties().set("armixSilicone",true);}
 inline void panelRibbonGlass(juce::Button& b){b.getProperties().set("armixRibbonGlass",true);}
 inline void panelPrimary(juce::Button& b){b.getProperties().set("armixAccent",true);}

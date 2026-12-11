@@ -15,16 +15,17 @@ inline juce::var auxiliaryCommand(const juce::String& action){
     auto p=std::make_unique<juce::DynamicObject>();p->setProperty("action",action);return juce::var(p.release());
 }
 inline juce::String auxMetric(const juce::var& v,int decimals=1,const juce::String& suffix={}){
-    if(!(v.isDouble()||v.isInt()||v.isInt64())||!std::isfinite(double(v)))return "—";
+    if(!(v.isDouble()||v.isInt()||v.isInt64())||!std::isfinite(double(v)))return juce::String::fromUTF8("\xe2\x80\x94");
     return juce::String(double(v),decimals)+suffix;
 }
 // All measurement values and completion receipts are native controller data.
 // This view never starts a timer, samples a driver, or derives DSP load itself.
 class NativePerformancePanel final:public juce::Component,private juce::TableListBoxModel{
 public:
+    static constexpr bool utilityCaption=true;
     explicit NativePerformancePanel(const HardwareArtwork& a):art(a){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&record,&finish,&benchmark,&cancel,&copy,&all}){panelSilicone(*b);addAndMakeVisible(*b);}
+        for(auto* b:{&record,&finish,&benchmark,&cancel,&copy,&all}){panelUtilityAction(*b);addAndMakeVisible(*b);}
         panelPrimary(record);panelPrimary(benchmark);
         record.onClick=[this]{start(false);};benchmark.onClick=[this]{start(true);};
         finish.onClick=[this]{if(busy()&&!bench&&!finishing){finishing=true;sync();send("performanceFinish",pending);}};
@@ -33,9 +34,9 @@ public:
         all.onClick=[this]{if(!busy()){scope=juce::var{};repaint();sync();}};
         table.setModel(this);table.setRowHeight(25);table.setHeaderHeight(25);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff171f23));
-        static constexpr const char* names[]={"FX","Channel","Avg µs","P99 µs","Peak µs","RT %","Worker µs","PDC ms","State"};
+        static constexpr const char* names[]={"FX","Channel","Avg \xc2\xb5s","P99 \xc2\xb5s","Peak \xc2\xb5s","RT %","Worker \xc2\xb5s","PDC ms","State"};
         static constexpr int widths[]={142,105,69,69,69,64,82,64,105};
-        for(int i=0;i<9;++i)table.getHeader().addColumn(names[i],i+1,widths[i],48,350);
+        for(int i=0;i<9;++i)table.getHeader().addColumn(juce::String::fromUTF8(names[i]),i+1,widths[i],48,350);
         table.getHeader().setSortColumnId(6,false);addAndMakeVisible(table);sync();
     }
     ~NativePerformancePanel()override{table.setModel(nullptr);setLookAndFeel(nullptr);}
@@ -82,12 +83,12 @@ public:
         art.drawUtilityMetal(g,getLocalBounds());
         auto a=getLocalBounds().reduced(10);auto top=a.removeFromTop(28);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(14.f,juce::Font::bold));
-        g.drawText("PERFORMANCE MONITOR",top.removeFromLeft(225),juce::Justification::centredLeft,true);
+        g.drawText("Live callback",top.removeFromLeft(225),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffb7e4e8));
         g.drawText(state.replaceCharacter('_',' '),top,juce::Justification::centredRight,true);
         const auto cb=data.getProperty("callback",{}),config=data.getProperty("config",{});
         const std::array<juce::String,6> labels{"App CPU","System CPU","App RAM","RT load","Headroom","Callback budget"};
-        const std::array<juce::String,6> values{auxMetric(data.getProperty("cpu",{}),1,"%"),auxMetric(data.getProperty("systemCpu",{}),1,"%"),auxMetric(data.getProperty("ram",{}),0," MiB"),auxMetric(cb.getProperty("loadPct",{}),1,"%"),auxMetric(cb.getProperty("headroomPct",{}),1,"%"),auxMetric(cb.getProperty("meanDeadlineUs",{}),0," µs")};
+        const std::array<juce::String,6> values{auxMetric(data.getProperty("cpu",{}),1,"%"),auxMetric(data.getProperty("systemCpu",{}),1,"%"),auxMetric(data.getProperty("ram",{}),0," MiB"),auxMetric(cb.getProperty("loadPct",{}),1,"%"),auxMetric(cb.getProperty("headroomPct",{}),1,"%"),auxMetric(cb.getProperty("meanDeadlineUs",{}),0,juce::String::fromUTF8(" \xc2\xb5s"))};
         auto metrics=a.removeFromTop(40);
         for(int i=0;i<6;++i){auto b=metrics.removeFromLeft(metrics.getWidth()/(6-i)).reduced(2);art.drawUtilityMetal(g,b,true);
             g.setColour(juce::Colour(0xffa8bbc3));g.setFont(juce::FontOptions(10.f));g.drawText(labels[i],b.removeFromTop(15).reduced(5,0),juce::Justification::centredLeft,true);
@@ -95,16 +96,24 @@ public:
         a.removeFromTop(36);auto line=a.removeFromTop(25);
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffc6d7dd));
         const auto label=config.getProperty("scopeLabel",scope.getProperty("channelId",{}).toString().isEmpty()?"All FX":"Selected target").toString();
-        g.drawText(label+" · misses "+auxMetric(cb.getProperty("over",{}),0)+" · "+auxMetric(data.getProperty("seconds",{}),1," s"),line,juce::Justification::centredLeft,true);
+        g.drawText(label+" / Deadline misses "+auxMetric(cb.getProperty("over",{}),0)+" / "+auxMetric(data.getProperty("seconds",{}),1," s"),line,juce::Justification::centredLeft,true);
         if(busy()){const auto elapsed=bench?double(data.getProperty("phaseElapsed",0))+(state=="BASELINE"?0:10):double(data.getProperty("seconds",0));auto progress=line.removeFromRight(130).removeFromBottom(3);g.setColour(juce::Colour(0xff151c20));g.fillRect(progress);g.setColour(juce::Colour(0xff70c6d1));g.fillRect(progress.withWidth(int(progress.getWidth()*juce::jlimit(0.,1.,elapsed/(bench?20.:60.)))));}
         auto note=getLocalBounds().reduced(12).removeFromBottom(62);g.setColour(juce::Colour(0xffc3d4da));
         const auto off=data.getProperty("baselineInterval",{}),on=data.getProperty("activeInterval",{});
-        g.drawText("OFF "+auxMetric(off.getProperty("seconds",{}),1," s")+" / ON "+auxMetric(on.getProperty("seconds",{}),1," s")+" · Available RAM "+auxMetric(data.getProperty("availableRam",{}),0," MiB"),note.removeFromTop(18),juce::Justification::centredLeft,true);
-        g.drawFittedText("Native observations only. RT share is inclusive elapsed time, not CPU usage. Worker is DSP receipt wall time; PDC is declared latency. Recording ≤60 s; benchmark 10 s OFF + 10 s ON.",note,juce::Justification::centredLeft,3);
+        g.drawText("OFF "+auxMetric(off.getProperty("seconds",{}),1," s")+" / ON "+auxMetric(on.getProperty("seconds",{}),1," s")+" / Available RAM "+auxMetric(data.getProperty("availableRam",{}),0," MiB"),note.removeFromTop(18),juce::Justification::centredLeft,true);
+        g.drawFittedText("RT is callback time, not CPU usage. Worker is elapsed DSP time; PDC is declared latency. Recording: up to 60 s.",note,juce::Justification::centredLeft,3);
+    }
+    void paintOverChildren(juce::Graphics& g)override{
+        if(!rows.empty())return;
+        const auto a=table.getBounds().withTrimmedTop(table.getHeader().getHeight()).reduced(8);
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
+        g.setColour(juce::Colour(0xffb6c9d2));
+        g.drawFittedText(busy()?"Collecting callback samples...":"No samples yet. Start a recording to see per-effect results.",
+                         a,juce::Justification::centred,2);
     }
 private:
     const HardwareArtwork& art;NativePanelLook look;
-    juce::TextButton record{"RECORD"},finish{"STOP / KEEP"},benchmark{"BENCHMARK"},cancel{"CANCEL"},copy{"COPY REPORT"},all{"ALL FX"};
+    juce::TextButton record{"Record"},finish{"Stop / Keep"},benchmark{"Benchmark"},cancel{"Cancel"},copy{"Copy Report"},all{"All FX"};
     juce::TableListBox table;juce::var scope,data,retained;
     juce::String state="INACTIVE",pending,completed;
     bool bench=false,finishing=false,copying=false,ascending=false;int sort=6;

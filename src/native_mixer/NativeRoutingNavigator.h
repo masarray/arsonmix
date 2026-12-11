@@ -65,8 +65,8 @@ public:
     explicit NativeRoutingNavigator(const HardwareArtwork& a):art(a){
         setOpaque(true);setLookAndFeel(&look);
         addAndMakeVisible(search);addAndMakeVisible(matrix);addAndMakeVisible(mode);addAndMakeVisible(table);
-        addAndMakeVisible(from);panelSilicone(from);
-        for(auto* b:{&find,&busModeButton,&busPick}){panelSilicone(*b);addAndMakeVisible(*b);}
+        addAndMakeVisible(from);panelUtilityAction(from);
+        for(auto* b:{&find,&busModeButton,&busPick}){panelUtilityAction(*b);addAndMakeVisible(*b);}
         find.setComponentID("routes.find");find.onClick=[this]{selectMode(false,false);};
         busModeButton.setComponentID("routes.toBus");busModeButton.onClick=[this]{selectMode(false,true);};
         busPick.setComponentID("routes.busPick");busPick.onClick=[this]{showBuses();};
@@ -101,7 +101,7 @@ public:
             if(confirmEdge==r->edge){confirmEdge=0;request(NavigatorRouteEdit::remove);}
             else{confirmEdge=r->edge;syncInspector();}
         };
-        mode.setComponentID("routes.mode");panelSilicone(mode);
+        mode.setComponentID("routes.mode");panelUtilityAction(mode);
         mode.onClick=[this]{selectMode(true,false);};
         search.setComponentID("routes.search");search.setTitle("Search mixer channels");
         search.setInputRestrictions(96);
@@ -109,7 +109,7 @@ public:
         search.onTextChange=[this]{feedback.clear();refilter();};
         search.onReturnKey=[this]{activate(table.getSelectedRow()<0?0:table.getSelectedRow());};
         search.onEscapeKey=[this]{if(!cancelPendingLink()&&onClose)onClose();};
-        matrix.setComponentID("routes.matrix");panelSilicone(matrix);
+        matrix.setComponentID("routes.matrix");panelUtilityAction(matrix);
         matrix.onClick=[this]{if(onMatrix)onMatrix();};
         table.setComponentID("routes.results");table.setName("Matching channels");
         table.setModel(this);table.setRowHeight(29);table.setHeaderHeight(0);
@@ -455,7 +455,7 @@ private:
         const bool connectCell=column==4&&row;
         if((!connectCell&&column!=3)||(!row&&!route)){delete previous;return nullptr;}
         auto* button=static_cast<juce::TextButton*>(previous);
-        if(!button){button=new juce::TextButton();panelSilicone(*button);}
+        if(!button){button=new juce::TextButton();panelUtilityAction(*button);}
         if(connectCell){
             const bool offered=row->link==NavigatorLink::send||row->link==NavigatorLink::choice;
             const auto linked=row->link==NavigatorLink::linked;

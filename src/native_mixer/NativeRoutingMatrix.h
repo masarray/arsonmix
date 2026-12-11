@@ -20,7 +20,7 @@ public:
         addAndMakeVisible(view);view.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         addChildComponent(crosspoints);addChildComponent(physicalPins);
         addAndMakeVisible(pinView);pinView.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
-        for(auto* b:{&overview,&view,&pinView})panelSilicone(*b);
+        for(auto* b:{&overview,&view,&pinView})panelUtilityAction(*b);
         addAndMakeVisible(overview);overview.onClick=[this]{setView(0);};
         view.onClick=[this]{setView(1);};pinView.onClick=[this]{setView(2);};
         panelTab(view,true);
@@ -36,6 +36,10 @@ public:
         setView(1);
     }
     ~NativeRoutingMatrix()override{stopTimer();table.setModel(nullptr);setLookAndFeel(nullptr);}
+    static constexpr bool utilityCaption=true;
+    static constexpr int auxiliaryMinimumWidth=520,auxiliaryMinimumHeight=280;
+    void setWindowCaption(bool hosted){windowCaption=hosted;close.setVisible(!hosted);resized();repaint();}
+    void reset(){hide();}
     void open(){setVisible(true);toFront(false);refresh();startTimerHz(4);}
     void hide(){dragOffset.reset();stopTimer();setVisible(false);}
     void setWorkspaceBounds(juce::Rectangle<int> bounds){
@@ -43,7 +47,7 @@ public:
         setBounds(matrixPlacement(workspace,preferredOffset));
     }
     void mouseDown(const juce::MouseEvent& event)override{
-        if(event.eventComponent==this&&event.mods.isLeftButtonDown()&&event.y>=0&&event.y<headerHeight)
+        if(!windowCaption&&event.eventComponent==this&&event.mods.isLeftButtonDown()&&event.y>=0&&event.y<headerHeight)
             dragOffset=event.getPosition();
     }
     void mouseDrag(const juce::MouseEvent& event)override{
@@ -67,7 +71,7 @@ public:
     void visibilityChanged()override{if(!isShowing()){dragOffset.reset();stopTimer();}}
     void resized()override{
         auto area=getLocalBounds().reduced(8,0);
-        auto bar=area.removeFromTop(headerHeight);close.setBounds(bar.removeFromRight(26).withSizeKeepingCentre(24,24));
+        if(!windowCaption){auto bar=area.removeFromTop(headerHeight);close.setBounds(bar.removeFromRight(26).withSizeKeepingCentre(24,24));}
         auto tabs=area.removeFromTop(34);
         const auto tabWidth=std::min(148,tabs.getWidth()/3);
         view.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
@@ -80,11 +84,13 @@ public:
     void paint(juce::Graphics& g)override{
         const auto a=getLocalBounds();
         bank.routingArtwork().drawUtilityMetal(g,a);
+        if(windowCaption)return;
         g.setColour(juce::Colour(0xffe9f5ff));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(17.f,true));
         g.drawFittedText("Routing Matrix",a.reduced(14,0).removeFromTop(headerHeight).withTrimmedRight(30),juce::Justification::centredLeft,1,.9f);
     }
 private:
     static constexpr int headerHeight=39;
+    bool windowCaption=false;
     juce::Rectangle<int> workspace;
     juce::Point<int> preferredOffset;
     std::optional<juce::Point<int>> dragOffset;
