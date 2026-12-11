@@ -666,14 +666,15 @@ public:
         auto title=getLocalBounds().removeFromTop(headerHeight);
         if(nativeSelected){
             g.setColour(juce::Colour(0xff101519));g.fillRect(title);
-            g.setColour(juce::Colour(0xff2fa9c8));
-            g.drawHorizontalLine(title.getBottom()-1,0,float(getWidth()));
         }else armix::ribbon_glass::drawBand(g,title,true);
         if(nativeSelected){
             const auto tabs=workflowTabs();
             for(auto it=tabs.rbegin();it!=tabs.rend();++it)(*it)->paintFace(g);
             NativeWorkflowTab::paintWebFace(g,file.getBounds().withWidth(151).toFloat(),juce::Colour(0xff654b38),
                 juce::Colour(0xff473428),juce::Colour(0xff2e241e),juce::Colour(0xff88705c));
+            // Centered tab faces touch this seam; keep the approved rail above their antialias fringe.
+            g.setColour(juce::Colour(0xff2fa9c8));
+            g.drawHorizontalLine(title.getBottom()-1,0,float(getWidth()));
         }
         if(!nativeSelected&&statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));

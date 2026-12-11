@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMixerBank.h"
 #include "NativePanelLook.h"
+#include "NativePatchAxisHighlight.h"
 #include <tuple>
 namespace armix::native_mixer {
 enum class CrosspointFace { unavailable,empty,primary,sendOn,sendOff,blocked,feedback };
@@ -43,10 +44,13 @@ public:
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         route.onClick=[this]{changeMode(true);};sendMode.onClick=[this]{changeMode(false);};
         panelTab(route,true);
+        axes.repaint=[this]{table.repaint();table.getHeader().repaint();};
         addAndMakeVisible(table);table.setModel(this);table.setRowHeight(34);table.setHeaderHeight(32);
-        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff111a23));
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff1d2022));
     }
-    ~NativeCrosspointMatrix()override{table.setModel(nullptr);}
+    ~NativeCrosspointMatrix()override{axes.repaint={};table.setModel(nullptr);}
+    void paintOverChildren(juce::Graphics& g)override{drawPatchAxisHeader(g,*this,table,axes);}
+    void visibilityChanged()override{if(!isShowing())axes.clear();}
     void refresh(){
         if(!isShowing())return;
         const auto& p=bank.routingProjection();const bool can=bank.routingReady();
@@ -59,6 +63,7 @@ public:
         juce::StringArray names;for(auto id:ids)names.add(p.find(id)->name);
         const bool columnsChanged=ids!=destinations||names!=headers;
         if(columnsChanged){
+            axes.clear();
             destinations=std::move(ids);headers=names;
             table.getHeader().removeAllColumns();table.getHeader().addColumn("FROM / TO",1,158,100,250);
             for(int i=0;i<headers.size();++i)table.getHeader().addColumn(headers[i],i+2,82,65,200);
@@ -97,7 +102,7 @@ public:
         if(capacity!=pageSize){page=page*pageSize/capacity;pageSize=capacity;refresh();}
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff141e29));
+        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds(),true);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));g.setColour(juce::Colour(0xffc5d8e5));
         const auto from=total?int(page*pageSize+1):0;
         const auto range="Destinations "+juce::String(from)+"-"+juce::String(int(std::min(total,(page+1)*pageSize)));
@@ -116,7 +121,7 @@ private:
     NativeMixerBank& bank;std::size_t page=0,total=0,pageSize=8;
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;bool ready=false,primary=true;
     std::vector<std::uint64_t> destinations;juce::StringArray headers;std::vector<CrosspointRow> rows;
-    juce::TextButton prev{"<"},next{">"},route{"Primary out"},sendMode{"Parallel send"};juce::TableListBox table;
+    juce::TextButton prev{"<"},next{">"},route{"Primary out"},sendMode{"Parallel send"};PatchAxisFocus axes;juce::TableListBox table;
     juce::Rectangle<int> legend;
     static juce::Colour ink(CrosspointFace face){
         return juce::Colour(face==CrosspointFace::primary?0xff65efbe:face==CrosspointFace::sendOn?0xff68d9ff:
@@ -128,17 +133,17 @@ private:
         primary=nextPrimary;panelTab(route,primary);panelTab(sendMode,!primary);
         table.updateContent();table.repaint();
     }
-    class CrosspointKey final:public juce::TextButton {
+    class CrosspointKey final:public PatchAxisKey {
     public:
         CrosspointFace face=CrosspointFace::unavailable;
         void paintButton(juce::Graphics& g,bool over,bool down)override{
             const auto box=getLocalBounds().toFloat().reduced(3.f,3.f);
             const auto tint=ink(face);
             const bool patched=face==CrosspointFace::primary||face==CrosspointFace::sendOn||face==CrosspointFace::sendOff;
-            const auto fill=juce::Colour(0xff0c1720).interpolatedWith(tint,patched?.20f:over&&isEnabled()?.14f:.055f);
+            const auto fill=juce::Colour(0xff171d20).interpolatedWith(tint,patched?.20f:over&&isEnabled()?.14f:.055f);
             g.setColour(down?fill.brighter(.15f):fill);g.fillRoundedRectangle(box,4.f);
             g.setColour(tint.withAlpha(patched?.72f:isEnabled()?.32f:.13f));
-            g.drawRoundedRectangle(box.reduced(.5f),4.f,1.f);
+            g.drawRoundedRectangle(box.reduced(.5f),4.f,1.f);paintAxes(g);
             if(hasKeyboardFocus(false)){
                 g.setColour(juce::Colour(0xffebf8ff));g.drawRoundedRectangle(box.reduced(2.f),3.f,1.1f);
             }
@@ -149,7 +154,7 @@ private:
     };
     int getNumRows()override{return int(rows.size());}
     void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{
-        g.setColour(juce::Colour(selected?0xff233c50:row%2?0xff172330:0xff1c2937));g.fillRect(0,0,width,height);
+        g.setColour(juce::Colour(axes.rowLit(row)?0xff29464e:selected?0xff34464c:row%2?0xff272c30:0xff2d3236));g.fillRect(0,0,width,height);
     }
     void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
         if(column!=1||row<0||std::size_t(row)>=rows.size())return;
@@ -171,7 +176,7 @@ private:
         const bool allowed=ready&&source&&target&&v.id!=to&&bank.routingProjection().allows(*source,"APPLY_WIRE_TRANSACTION")&&
             (primary?(face==CrosspointFace::empty||face==CrosspointFace::primary):
                 (target->role!="MAIN"&&(face==CrosspointFace::empty||face==CrosspointFace::sendOn||face==CrosspointFace::sendOff)));
-        b->face=face;
+        b->bindAxis(axes,row,column);b->face=face;
         b->setButtonText(face==CrosspointFace::primary?"P":face==CrosspointFace::sendOn?"SEND":
             face==CrosspointFace::sendOff?"OFF":face==CrosspointFace::feedback?"LOOP":
             face==CrosspointFace::blocked?"CHECK":face==CrosspointFace::empty&&allowed?"+":"-");

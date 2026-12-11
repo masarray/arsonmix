@@ -2956,7 +2956,7 @@ int runBankProbe(int argc,char** argv){
             for(auto w:{768,1440}){
                 host.setSize(w,320);
                 const auto raster=host.createComponentSnapshot({0,0,w,116},true,1.f);
-                const auto selectedTab=raster.getPixelAt(150,7);
+                const auto selectedTab=raster.getPixelAt(mixerTab->getX()+9,mixerTab->getY()+8);
                 const auto cyanRail=raster.getPixelAt(w/2,33);
                 check(selectedTab.getBlue()>160&&selectedTab.getRed()<100&&cyanRail==juce::Colour(0xff2fa9c8),
                     "shipped WebView cyan active tab and continuous titlebar rail");
@@ -3123,6 +3123,14 @@ int runBankProbe(int argc,char** argv){
                 if(auto* c=dynamic_cast<NativePhysicalPinMatrix*>(child))pins=c;
             }
             check(grid&&grid->isVisible()&&pins&&!pins->isVisible(),"Matrix opens the signal grid, not the overview table");
+            PatchAxisFocus axes;int repaints=0;axes.repaint=[&]{++repaints;};
+            axes.keyboardAt({2,4});axes.pointerAt({3,5});
+            check(axes.rowLit(3)&&axes.columnLit(5)&&axes.cellLit({3,5})&&
+                  axes.cellAxesLit({3,8})&&axes.cellAxesLit({8,5})&&!axes.cellAxesLit({8,8}),
+                  "active crosspoint lights both axes without leaking to unrelated cells");
+            axes.pointerLeft({1,2});check(axes.cellLit({3,5}),"stale pointer leave cannot erase active cell");
+            axes.pointerLeft({3,5});check(axes.cellLit({2,4}),"keyboard axes return after hover");
+            axes.clear();check(!axes.active().valid()&&repaints==4,"axis changes repaint once and clear on view change");
             check(activate(*grid,"Parallel send")&&activate(*grid,"Primary out"),"patch modes stay distinct");
             render(panel,"native-mixer-crosspoints.png");
             check(activate(panel,"Hardware patch")&&pins->isVisible()&&!grid->isVisible(),"hardware is a separate patch surface");

@@ -161,3 +161,18 @@ test('Routing Matrix defaults to signal crosspoints and separates physical patch
  assert.match(pins,/safe->bank\.openPinCrosspoint/);
  assert.doesNotMatch(panel,/openSelectedAudioDevice|setMonitorEnabled/);
 });
+
+test('Patch Matrix axes are presentation-only and share the approved gray chassis and close button',()=>{
+ const shared=read('src/native_mixer/NativePatchAxisHighlight.h');
+ const route=read('src/native_mixer/NativeRoutingMatrix.h');
+ const cross=read('src/native_mixer/NativeCrosspointMatrix.h');
+ const pins=read('src/native_mixer/NativePhysicalPinMatrix.h');
+ assert.match(shared,/return pointer\.valid\(\)\?pointer:keyboard/);
+ assert.match(shared,/rowLit\(cell\.row\)\|\|columnLit\(cell\.column\)/);
+ assert.match(shared,/focusGained[\s\S]*?keyboardAt\(cell\)/);
+ assert.doesNotMatch(shared,/engine_|onIntent|send\(/);
+ assert.match(cross,/bindAxis\(axes,row,column\)/);
+ assert.match(pins,/bindAxis\(axes,row,column\)/);
+ assert.match(route,/bank\.routingArtwork\(\)\.drawUtilityMetal\(g,a\)/);
+ assert.match(route,/armix::ui::FloatingCloseButton close/);
+});

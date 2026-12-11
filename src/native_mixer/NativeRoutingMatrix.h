@@ -59,10 +59,7 @@ public:
     }
     void paint(juce::Graphics& g)override{
         const auto a=getLocalBounds();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff243747),0,0,juce::Colour(0xff111923),0,float(a.getHeight()),false));
-        g.fillRect(a);
-        g.setColour(juce::Colour(0xff537389));g.drawRect(a,1);
-        g.setColour(juce::Colour(0xff5ad5e8));g.fillRect(1,1,std::max(0,getWidth()-2),2);
+        bank.routingArtwork().drawUtilityMetal(g,a);
         g.setColour(juce::Colour(0xffe9f5ff));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(17.f,true));
         g.drawFittedText("Routing Matrix",a.reduced(14,0).removeFromTop(39).withTrimmedRight(30),juce::Justification::centredLeft,1,.9f);
         g.setColour(juce::Colour(0xffb0c6d8));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));

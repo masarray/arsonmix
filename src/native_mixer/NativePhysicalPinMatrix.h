@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMixerBank.h"
 #include "NativePanelLook.h"
+#include "NativePatchAxisHighlight.h"
 namespace armix::native_mixer {
 struct PinCell {juce::String face;bool enabled=false;bool operator==(const PinCell&)const=default;};
 struct PinRow {std::uint64_t id=0;juce::String name,bus;std::vector<PinCell> cells;bool operator==(const PinRow&)const=default;};
@@ -54,10 +55,13 @@ public:
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         panelTab(inputSide,true);
         inputSide.onClick=[this]{selectSide(false);};outputSide.onClick=[this]{selectSide(true);};
+        axes.repaint=[this]{table.repaint();table.getHeader().repaint();};
         addAndMakeVisible(table);table.setModel(this);table.setRowHeight(34);table.setHeaderHeight(32);
-        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff111a23));
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff1d2022));
     }
-    ~NativePhysicalPinMatrix()override{table.setModel(nullptr);}
+    ~NativePhysicalPinMatrix()override{axes.repaint={};table.setModel(nullptr);}
+    void paintOverChildren(juce::Graphics& g)override{drawPatchAxisHeader(g,*this,table,axes);}
+    void visibilityChanged()override{if(!isShowing())axes.clear();}
     void refresh(){
         if(!isShowing())return;
         const auto& p=bank.routingProjection();const auto& s=bank.routingSnapshot();
@@ -66,6 +70,7 @@ public:
         for(const auto& [n,label]:inventory){if(i>=page*pageSize&&i<(page+1)*pageSize){ids.push_back(n);names.add(juce::String(n+1)+" "+label);}++i;}
         const bool changed=ids!=pins||names!=headers||sideChanged!=output;
         if(changed){
+            axes.clear();
             pins=std::move(ids);headers=names;sideChanged=output;
             table.getHeader().removeAllColumns();table.getHeader().addColumn("CHANNEL / BUS",1,145,100,260);
             for(int n=0;n<headers.size();++n)table.getHeader().addColumn(headers[n],n+2,84,58,240);
@@ -88,7 +93,7 @@ public:
         if(capacity!=pageSize){page=page*pageSize/capacity;pageSize=capacity;refresh();}
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff141e29));g.setColour(juce::Colour(0xffc5d8e5));
+        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds(),true);g.setColour(juce::Colour(0xffc5d8e5));
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
         auto label=total?(output?"Bus to output ports":"Input ports to channel"):"No verified ports";
         g.drawFittedText(lastStatus.isEmpty()?juce::String(label):lastStatus,78,0,std::max(0,getWidth()-284),36,juce::Justification::centredLeft,1,.9f);
@@ -101,9 +106,14 @@ private:
     }
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;
     std::vector<int> pins;juce::StringArray headers;std::vector<PinRow> rows;juce::String lastStatus;
-    juce::TextButton prev{"<"},next{">"},inputSide{"Input patch"},outputSide{"Output patch"};juce::TableListBox table;
+    juce::TextButton prev{"<"},next{">"},inputSide{"Input patch"},outputSide{"Output patch"};PatchAxisFocus axes;juce::TableListBox table;
+    class PinPatchKey final:public PatchAxisKey {
+        void paintButton(juce::Graphics& g,bool over,bool down)override{
+            juce::TextButton::paintButton(g,over,down);paintAxes(g);
+        }
+    };
     int getNumRows()override{return int(rows.size());}
-    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{g.setColour(juce::Colour(selected?0xff233c50:row%2?0xff172330:0xff1c2937));g.fillRect(0,0,width,height);}
+    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{g.setColour(juce::Colour(axes.rowLit(row)?0xff29464e:selected?0xff34464c:row%2?0xff272c30:0xff2d3236));g.fillRect(0,0,width,height);}
     void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
         if(column!=1||row<0||std::size_t(row)>=rows.size())return;
         g.setColour(juce::Colour(0xffdce7eb));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true));g.drawText(rows[std::size_t(row)].name,5,0,width-10,height,juce::Justification::centredLeft,true);
@@ -112,7 +122,8 @@ private:
         if(column<2||row<0||std::size_t(row)>=rows.size()||std::size_t(column-2)>=pins.size()){delete existing;return nullptr;}
         const auto& v=rows[std::size_t(row)];const auto i=std::size_t(column-2);
         if(i>=v.cells.size()){delete existing;return nullptr;}
-        auto* b=static_cast<juce::TextButton*>(existing);if(!b){b=new juce::TextButton();b->setWantsKeyboardFocus(true);}
+        auto* b=static_cast<PinPatchKey*>(existing);if(!b){b=new PinPatchKey();b->setWantsKeyboardFocus(true);}
+        b->bindAxis(axes,row,column);
         const auto& c=v.cells[i];panelLcd(*b);b->setButtonText(c.face.isEmpty()?(c.enabled?"+":"-"):c.face);
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(c.face.containsIgnoreCase("PENDING")?0xff503c20:c.face.isEmpty()?0xff111b25:output?0xff27455f:0xff215047));b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         b->setEnabled(c.enabled);b->setTitle(v.name+" / "+headers[int(i)]);
