@@ -159,9 +159,19 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native docked SoundPad raster");
         }
         host.hideSoundPad();
-        check(host.soundPadStrip()==nullptr&&
+        // Closing resets and detaches the strip; the host deliberately retains
+        // ownership so subsequent opens do not allocate another SoundPad.
+        const NativeMixerStrip* restoredMain=nullptr;
+        for(auto* child:bank.getChildren())
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&
+               (!restoredMain||strip->getX()>restoredMain->getX()))restoredMain=strip;
+        check(host.soundPadStrip()==&dock&&!dock.isVisible()&&dock.getParentComponent()==nullptr&&
+              restoredMain&&restoredMain->getRight()==bank.getWidth()&&
               std::abs(host.getLocalArea(&host.nativeSurface(),host.nativeSurface().getLocalBounds()).getWidth()-host.getWidth())<=1,
-              "closing retires the owned dock and restores the full mixer layout");
+              "closing detaches the cached dock and gives its track width back to the mixer");
+        check(&host.showSoundPad()==&dock&&dock.isVisible()&&dock.getParentComponent()==&bank,
+              "reopening reuses the SoundPad as a visible bank child");
+        host.hideSoundPad();
         host.setVisible(false);
 
     }
