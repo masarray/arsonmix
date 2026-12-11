@@ -111,6 +111,19 @@ public:
             else workspace_.openYouTube();
         }else beginPreparation(Intent::youtube);
     }
+    void openShortcut(const juce::String& url){
+        if(!armix::browser::isHttpAddress(url.toStdString()))return;
+        startupRestoreRequested_=true;
+        if(canUseRuntime()){
+            stopPreparation();setPreparationStatus({});workspace_.openShortcut(url);
+        }else{
+            pendingShortcut_=url;beginPreparation(Intent::shortcut);
+        }
+    }
+    void hideAndMute(){
+        startupRestoreRequested_=true;stopPreparation();setPreparationStatus({});
+        workspace_.hideAndMute();
+    }
     void toggle(){
         startupRestoreRequested_=true;
         if(canUseRuntime()){
@@ -381,7 +394,7 @@ private:
         void mouseDrag(const juce::MouseEvent& e)override{const auto callback=drag;if(callback)callback(start+e.getDistanceFromDragStartX());}
         std::function<void(int)> drag;int origin{},start{};
     };
-    enum class Intent {restore,toggle,youtube};
+    enum class Intent {restore,toggle,youtube,shortcut};
     static juce::File executableDirectory(){
         return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
     }
@@ -451,6 +464,7 @@ private:
                 setPreparationStatus({});
                 if(pending_==Intent::restore)workspace_.restoreStartup();
                 else if(pending_==Intent::youtube)workspace_.openYouTube();
+                else if(pending_==Intent::shortcut)workspace_.openShortcut(pendingShortcut_);
                 else workspace_.toggle();
                 return;
             }
@@ -462,6 +476,7 @@ private:
     std::unique_ptr<juce::ChildProcess> worker_;
     juce::uint32 started_{};
     Intent pending_=Intent::restore;
+    juce::String pendingShortcut_;
     bool prepared_{},startupRestoreRequested_{};
     juce::Component& mixer_;
     const Presentation presentation_;

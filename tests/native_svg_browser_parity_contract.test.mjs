@@ -120,3 +120,14 @@ test('SVG application input shares the asynchronous worker, never an optimistic 
  assert.match(main,/if\(action=="applicationInputList"\|\|action=="applicationInputSelect"\|\|action=="applicationInputStop"\)/);
  assert.doesNotMatch(bank,/source\s*=\s*labels/);
 });
+
+test('Browser ribbon is contextual and music sources reuse the existing runtime',()=>{
+  const workspace=read('src/browser/NativeBrowserWorkspace.h');
+  assert.match(native,/return \{&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&browserTab,&dlmsTab\}/);
+  assert.match(native,/browserViewport\.setVisible\(show&&i==Workflow::browser\)/);
+  assert.match(native,/onBrowser\(browserVisible&&browserVisible\(\)\?3:0\)/);
+  assert.match(main,/browserHost_->openShortcut\(url\)/);
+  assert.match(host,/pending_==Intent::shortcut\)workspace_\.openShortcut\(pendingShortcut_\)/);
+  assert.match(workspace,/if\(currentUrl==url\)showSavedPage\(true\)/);
+  assert.match(native,/quickPlayer\.onClick=\[this\]\{dispatchAudioIo\("nativeAuxPlayer"\)/);
+});

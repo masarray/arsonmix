@@ -8,6 +8,7 @@
 #include "NativeAuxiliaryWindow.h"
 #include "NativeChannelIdentityPanel.h"
 #include "NativePlayerPanel.h"
+#include "NativePlayerRibbon.h"
 #include "NativeMidiPanel.h"
 #include "NativeFxShortcutPanel.h"
 #include <chrono>
@@ -2163,7 +2164,7 @@ int runBankProbe(int argc,char** argv){
         host.setOutputState(false,false,false,true);
         for(const int width:{555,768,1050,1920}){
             host.setSize(width,1032);
-            for(const char* label:{"Mixer","Player","FX Rack","Routing","Scenes","Audio I/O"}){
+            for(const char* label:{"Mixer","Audio I/O","Effects","Routing","Scenes","Browser"}){
                 juce::Button* tab=nullptr;
                 for(auto* c:host.getChildren())
                     if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label)tab=t;
@@ -2181,13 +2182,12 @@ int runBankProbe(int argc,char** argv){
                 if(juce::String(label)=="Scenes"){
                     auto* save=find(find,host,"Save Show");
                     auto* browse=find(find,host,"Browse Shows");
-                    auto* pad=find(find,host,"SoundPad");
-                    check(save&&browse&&pad&&!save->isEnabled()&&
+                    check(save&&browse&&!save->isEnabled()&&
                           host.getComponentAt(host.getLocalPoint(browse,browse->getLocalBounds().getCentre()))==browse,
                           "Scenes commands visible with fresh output policy and no native prompt on tab switch");
                 }
                 if(juce::String(label)=="Audio I/O"){
-                    auto* pad=find(find,host,"SoundPad");
+                    auto* pad=find(find,host,"Headphones");
                     auto* lane=pad?pad->findParentComponentOfClass<juce::Viewport>():nullptr;
                     check(lane&&find(find,host,"Audio I/O"),"Audio I/O actions belong to bounded ribbon viewport");
                     lane->setViewPosition(10000,0);
@@ -2195,7 +2195,7 @@ int runBankProbe(int argc,char** argv){
                     const auto rect=host.getLocalArea(pad,pad->getLocalBounds());
                     check(clip.contains(rect)&&host.getComponentAt(rect.getCentre())==pad&&
                           clip.getRight()+4<=host.getLocalArea(stop,stop->getLocalBounds()).getX(),
-                          "Audio I/O SoundPad reachable after scrolling and does not collide with Resume audio");
+                          "Audio I/O Headphones reachable after scrolling and does not collide with Resume audio");
                     lane->setViewPosition(0,0);
                 }
                 if(juce::String(label)=="Routing"){
@@ -2210,8 +2210,8 @@ int runBankProbe(int argc,char** argv){
                           "compact Routing SoundPad is reachable after scrolling and cannot overlap Resume audio");
                     lane->setViewPosition(0,0);
                 }
-                if(juce::String(label)=="FX Rack"){
-                    for(const auto& caption:juce::StringArray{"mixer.workflow.fx.power","mixer.workflow.fx.plugins","SoundPad"}){
+                if(juce::String(label)=="Effects"){
+                    for(const auto& caption:juce::StringArray{"mixer.workflow.fx.power","mixer.workflow.fx.plugins","Performance"}){
                         auto* button=find(find,host,caption);
                         check(button&&host.getComponentAt(host.getLocalPoint(button,button->getLocalBounds().getCentre()))==button,
                               "each FX workflow control receives pointer without overlap");
@@ -2269,7 +2269,7 @@ int runBankProbe(int argc,char** argv){
         }
         check(stops==0,"workflow navigation must not submit audio recovery");
         check(dispatched==0,"switching workflow never dispatches an audio or file action");
-        selectTab("FX Rack");
+        selectTab("Effects");
         auto* ribbonPower=find(find,host,"mixer.workflow.fx.power");
         auto* pad=find(find,host,"SoundPad");
         check(ribbonPower&&ribbonPower->getToggleState()&&ribbonPower->isEnabled()&&pad,"accepted live FX starts enabled");
@@ -2291,7 +2291,7 @@ int runBankProbe(int argc,char** argv){
         bank->acceptSnapshot(admitted);
         check(ribbonPower->isEnabled()&&!ribbonPower->getToggleState()&&!mixerPower->getToggleState(),
               "accepted readback updates both faces");
-        selectTab("FX Rack");ribbonPower->onClick();
+        selectTab("Effects");ribbonPower->onClick();
         check(dispatched==2&&lastRequest.getProperty("value",{})==juce::var(false),"restore requests the accepted inverse");
         ack.getDynamicObject()->setProperty("requestId",lastRequest.getProperty("requestId",{}));
         ack.getDynamicObject()->setProperty("ok",false);
@@ -2682,7 +2682,7 @@ int runBankProbe(int argc,char** argv){
         model.getProperty("targets",{}).getArray()->remove(1);
         midi.receive(model);
         check(!learnButton->isEnabled(),"lost quick target never falls back to another fader");
-        midi.setQuickLearnTarget({});
+        midi.setQuickLearnTarget({});midi.setSize(760,480);
         for(auto* c:midi.getChildren())
             if(auto* table=dynamic_cast<juce::TableListBox*>(c))check(table->isVisible(),"MIDI ribbon retains the full manager");
 
@@ -2840,7 +2840,12 @@ int runBankProbe(int argc,char** argv){
         check(compatibility.isVisible()&&!host.nativeSurface().isVisible()&&!resume->isVisible(),"explicit compatibility; no stranded recovery button");
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible()&&!resume->isVisible(),"verified MAIN hides recovery");
-        host.onBrowser=[](int){};
+        int browserCommand=-1;
+        juce::String browserShortcut;
+        bool browserOpen=false;
+        host.onBrowser=[&](int action){browserCommand=action;};
+        host.onBrowserShortcut=[&](const char* url){browserShortcut=url;};
+        host.browserVisible=[&]{return browserOpen;};
         for(int w:{555,680,720,960,1049,1050,1440,1680,1920}){
             host.setSize(w,900);
             const auto mixer=host.nativeSurface().getBounds();
@@ -2854,9 +2859,15 @@ int runBankProbe(int argc,char** argv){
             }
             check(controls.size()==14,"seven tabs, app menu, captions and all three header shortcuts");
             std::vector<juce::Rectangle<int>> lenses;
+            std::vector<std::pair<int,juce::String>> ordered;
             for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child)){
-                lenses.push_back(tab->faceBounds());
+                lenses.push_back(tab->faceBounds());ordered.emplace_back(tab->getX(),tab->getButtonText());
             }
+            std::sort(ordered.begin(),ordered.end());
+            juce::StringArray names;
+            for(const auto& item:ordered)names.add(item.second);
+            check(names==juce::StringArray{"Mixer","Audio I/O","Effects","Routing","Scenes","Browser","DLMS"},
+                  "exact workflow display order and captions");
             std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
             check(lenses.size()==7,"six baseline workflows plus direct DLMS");
             for(std::size_t i=1;i<lenses.size();++i){
@@ -2864,13 +2875,14 @@ int runBankProbe(int argc,char** argv){
                 if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"WebView desktop lens pitch");
             }
         }
-        auto* tab=dynamic_cast<NativeWorkflowTab*>(findButton("Player"));
-        auto* open=findButton("Open Player");
+        auto* tab=dynamic_cast<NativeWorkflowTab*>(findButton("Browser"));
+        auto* open=findButton("Show Browser");
+        auto* playerShortcut=findButton("Player");
         auto* matrixButton=findButton("Matrix");
         auto* mixerTab=findButton("Mixer");
-        auto* rackTab=findButton("FX Rack");
+        auto* rackTab=findButton("Effects");
         auto* fxManagerRibbon=findButton("mixer.workflow.fx.plugins");
-        check(tab&&open&&matrixButton&&mixerTab&&rackTab&&fxManagerRibbon,"canonical workflow labels");
+        check(tab&&open&&playerShortcut&&matrixButton&&mixerTab&&rackTab&&fxManagerRibbon,"canonical workflow labels");
         int requestedMoves=0;
         host.onWindow=[&](NativeMixerHostSurface::WindowCommand command){
             check(command==NativeMixerHostSurface::WindowCommand::beginMove,"tab drag requests a window move only");
@@ -2910,10 +2922,17 @@ int runBankProbe(int argc,char** argv){
         check(mixerTab->getToggleState()&&filter->isVisible()&&!shownInHost(open)&&!shownInHost(matrixButton),"default native Mixer workflow only");
         tab->onClick();
         check(tab->getToggleState()&&shownInHost(open)&&!filter->isVisible()&&!shownInHost(matrixButton)&&!mixerTab->getToggleState()
-            &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Player changes its ribbon without switching renderer");
+            &&!compatibility.isVisible()&&host.nativeSurface().isVisible(),"Browser tools leave the SVG mixer body visible");
+        check(browserCommand<0&&browserShortcut.isEmpty(),"selecting Browser never navigates or starts audio");
+        open->onClick();check(browserCommand==0,"Show Browser restores the retained page");
+        browserOpen=true;host.refreshBrowserRibbon();
+        check(open->getButtonText()=="Hide Browser","label follows browser state");
+        open->onClick();check(browserCommand==3,"Hide Browser requests presentation mute without destroying runtime");
+        findButton("Spotify")->onClick();
+        check(browserShortcut=="https://open.spotify.com/","music shortcut uses the existing Browser workspace");
         rackTab->onClick();
-        check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible(),
-            "FX tools replace Player tools");
+        check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible()&&shownInHost(playerShortcut),
+            "Effects tools replace Browser tools while Player remains available from titlebar");
         findButton("Routing")->onClick();
         check(shownInHost(matrixButton)&&!fxManagerRibbon->isVisible(),"Routing only shows routing tools");
         auto* scenes=findButton("Scenes");
@@ -3543,10 +3562,10 @@ int runBankProbe(int argc,char** argv){
             return nullptr;
         };
         auto* playerTab=findTab(findTab,shell,"Player");
-        check(playerTab&&playerTab->isShowing(),"Player workflow is available with no audio device");
+        check(playerTab&&playerTab->isShowing(),"Player titlebar shortcut is available with no audio device");
         playerTab->onClick();
         check(recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
-              "Player tab dispatches owned window request without waiting for transport readback");
+              "Player shortcut dispatches owned window request without waiting for transport readback");
         auto* ioTab=findTab(findTab,shell,"Audio I/O");
         check(ioTab&&ioTab->isShowing(),"Audio I/O workflow remains available");
         const int beforeIo=submitted;ioTab->onClick();

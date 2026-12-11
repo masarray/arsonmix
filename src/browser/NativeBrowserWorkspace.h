@@ -703,6 +703,10 @@ public:
            currentUrl.startsWithIgnoreCase("https://youtube.com/"))showSavedPage(true);
         else navigate("https://www.youtube.com/");
     }
+    void openShortcut(const juce::String& url){
+        if(currentUrl==url)showSavedPage(true);
+        else navigate(url);
+    }
     void restoreAddress(const juce::String& value){
         currentUrl=armix::browser::isHttpAddress(value.toStdString())&&value.getNumBytesAsUTF8()<2048
             ?juce::String::fromUTF8(armix::browser::resolveAddress(value.toStdString()).c_str())
@@ -961,6 +965,12 @@ public:
         panel_.session.setPresentationMuted(false);
         if(!model.visible){model.visible=true;change();}
         panel_.openYouTube();save();
+    }
+    void openShortcut(const juce::String& url){
+        startupApplied_=true;
+        panel_.session.setPresentationMuted(false);
+        if(!model.visible){model.visible=true;change();}
+        panel_.openShortcut(url);save();
     }
     void hideAndMute(){
         panel_.mutePresentation(true);
