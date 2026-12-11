@@ -23,7 +23,8 @@ public:
     // CSS 12px is an em size; FontOptions(12) instead specifies JUCE's full
     // ascent + descent, shrinking the visible glyphs. Use the embedded Inter em.
     juce::Font getPopupMenuFont() override{
-        return armix::ui::EmbeddedInterLookAndFeel::cssSize(contextWidth?13.f:application?12.f:14.f);
+        if(contextWidth) return armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f);
+        return armix::ui::EmbeddedInterLookAndFeel::cssSize(application?12.f:14.f);
     }
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standard,int& w,int& h) override{
         if(contextWidth){
