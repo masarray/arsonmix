@@ -2315,8 +2315,15 @@ private:
                 if(safe&&currentTarget().isEmpty())safe->send(id,"LOAD_INSERT",std::move(key),slot);
             },[safe,id]{if(safe)safe->openFxManager(id);},currentTarget);
         auto* content=picker.get();
-        content->setSize(juce::jmin(302,getWidth()-24),juce::jmin(334,getHeight()-24));
-        auto anchor=getLocalBounds().withHeight(commandHeight);
+        // Work in the visible mixer viewport, not the full scrollable bank or
+        // desktop. The WebView picker never jumps to a different side of its slot.
+        auto clip=getLocalBounds();
+        if(auto* viewport=findParentComponentOfClass<juce::Viewport>();
+           viewport&&viewport->getViewedComponent()==this)clip=clip.getIntersection(viewport->getViewArea());
+        if(clip.getWidth()<120||clip.getHeight()<100)return;
+        constexpr int frame=5;
+        content->setSize(std::min(302,clip.getWidth()-12-2*frame),std::min(334,clip.getHeight()-16-2*frame));
+        auto anchor=clip.withHeight(commandHeight);
         for(const auto& strip:strips)if(strip->identity()==id){
             auto addRow=strip->fxSlotBounds(slot);
             if(addRow.isEmpty())addRow=strip->row(Row::effects).withHeight(27);
@@ -2326,8 +2333,11 @@ private:
         // No transient HWND, extra frame, or delayed keyboard-focus hop.
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,this);
         static NativePanelLook popupLook;
-        box.setLookAndFeel(&popupLook);box.setArrowSize(8.f);
-        box.updatePosition(anchor,getLocalBounds());box.setAlwaysOnTop(true);
+        box.setLookAndFeel(&popupLook);box.setArrowSize(0.f);
+        const auto size=content->getLocalBounds().expanded(frame);
+        const int x=std::clamp(anchor.getX(),clip.getX()+6,clip.getRight()-6-size.getWidth());
+        const int y=std::clamp(anchor.getBottom()+3,clip.getY()+8,clip.getBottom()-8-size.getHeight());
+        box.setBounds(x,y,size.getWidth(),size.getHeight());box.setAlwaysOnTop(true);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
         content->focusSearch();
     }

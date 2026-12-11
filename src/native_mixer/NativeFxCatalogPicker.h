@@ -69,7 +69,7 @@ public:
             return a.favorite!=b.favorite?a.favorite>b.favorite:a.name.compareIgnoreCase(b.name)<0;
         });
         heading.setText(std::move(title),juce::dontSendNotification);
-        heading.setFont(juce::FontOptions(12.f,juce::Font::bold));
+        heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f).boldened());
         heading.setColour(juce::Label::textColourId,juce::Colour(0xffd9edf1));
         search.setName("Find effect");search.setComponentID("fx.picker.search");
         search.setTextToShowWhenEmpty(juce::String::fromUTF8("Find effect\xE2\x80\xA6 type to filter"),juce::Colour(0xff91aab8));
@@ -77,15 +77,17 @@ public:
         search.setColour(juce::TextEditor::textColourId,juce::Colour(0xffe1ebee));
         search.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff547486));
         search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff547486));
-        search.setFont(juce::FontOptions(12.f));search.setMultiLine(false);
+        search.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));search.setMultiLine(false);
+        search.setIndents(8,3);
         setLookAndFeel(&actionLook);
         list.setComponentID("fx.picker.list");
         list.setRowHeight(31);list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         list.setMultipleSelectionEnabled(false);
-        status.setComponentID("fx.picker.status");status.setFont(juce::FontOptions(10.f));
+        status.setComponentID("fx.picker.status");status.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f));
         status.setColour(juce::Label::textColourId,juce::Colour(0xff9dbac8));
         for(auto* c:std::array<juce::Component*,5>{&heading,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
         addChildComponent(managerButton);managerButton.setVisible(bool(manage));
+        panelRibbonGlass(managerButton);managerButton.getProperties().set("armixGlassPill",true);
         managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
         captionClose.onClick=[this]{close();};
         scanningNow=scanning;
@@ -97,8 +99,8 @@ public:
         auto area=getLocalBounds();
         auto title=area.removeFromTop(34).reduced(8,4);
         captionClose.setBounds(title.removeFromRight(25));heading.setBounds(title.withTrimmedRight(4));
-        auto filters=area.removeFromTop(43).reduced(7,6);search.setBounds(filters);
-        auto bottom=area.removeFromBottom(34).reduced(6,3);
+        auto filters=area.removeFromTop(44).reduced(7,7);search.setBounds(filters);
+        auto bottom=area.removeFromBottom(38).reduced(8,5);
         if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(104));
         status.setBounds(bottom);list.setBounds(area.reduced(5,1));
     }
@@ -106,9 +108,9 @@ public:
         g.fillAll(juce::Colour(0xff172a34));
         g.setColour(juce::Colour(0xff203944));g.fillRect(getLocalBounds().withHeight(34));
         g.setColour(juce::Colour(0xff395e6b));g.drawHorizontalLine(33,0.f,float(getWidth()));
-        g.setColour(juce::Colour(0xff355363));g.drawHorizontalLine(getHeight()-35,0.f,float(getWidth()));
+        g.setColour(juce::Colour(0xff355363));g.drawHorizontalLine(getHeight()-38,0.f,float(getWidth()));
         if(filtered.empty()){
-            g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xff9eafb7));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));g.setColour(juce::Colour(0xff9eafb7));
             g.drawText("No matching effects",list.getBounds().withHeight(40).reduced(11,0),
                 juce::Justification::centredLeft);
         }
@@ -178,9 +180,9 @@ private:
                 g.setColour(juce::Colour(0xffe9c771));g.fillPath(star);
             }
             auto kind=labels.removeFromRight(68);
-            g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa5bfc8));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f));g.setColour(juce::Colour(0xffa5bfc8));
             g.drawText(choice.category,kind.withTrimmedRight(3),juce::Justification::centredRight,true);
-            g.setColour(juce::Colour(0xffa8eac5));g.setFont(juce::FontOptions(11.f));
+            g.setColour(juce::Colour(0xffa8eac5));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
             g.drawFittedText(choice.name,labels,juce::Justification::centredLeft,1);
         }
     private:
