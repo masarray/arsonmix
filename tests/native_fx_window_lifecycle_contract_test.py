@@ -362,7 +362,7 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn("std::make_unique<BuiltinFxDesktopWindow>",HOST)
         self.assertIn("maxSimultaneousBuiltinWindows=16",HOST)
         self.assertIn("floatingBuiltinFx_.clear();",HOST)
-        self.assertIn('if(action=="floatingBuiltinOpen")return;',HOST)
+        self.assertIn('if(action=="floatingBuiltinOpen")return openFloatingBuiltin(args);',HOST)
         self.assertIn("floatingBuiltinPresent(ref)",HOST)
         self.assertIn("if(!permitted.contains(action))return;",HOST)
         self.assertIn('permitted={"nativeEqSnapshot","nativeEqSetBand","nativeBuiltinFxUserPreset"};',HOST)
@@ -397,6 +397,36 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         public=(ROOT/"scripts/build_pages.py").read_text(encoding="utf-8")
         self.assertNotIn("fx-window.html",public)
 
+    def test_owned_builtin_open_uses_exact_allowlist_and_same_lease(self):
+        import os, subprocess
+        bridge=(ROOT/"web/approved-native-bridge.js").read_text(encoding="utf-8")
+        helper="function requestOwnedBuiltinEditor"+bridge.split(
+            "function requestOwnedBuiltinEditor",1)[1].split("  // Async confirmation",1)[0]
+        test=r"""
+const assert=require("node:assert/strict");
+const events=[];
+const backend={emitEvent:(...event)=>events.push(event)};
+const window={};
+const catalogId="armix.builtin.8d-sonku.v1";
+const live={catalogId,channelId:"CH1",instanceId:"FX1",slot:0,deviceEpoch:"22",graphRevision:"8"};
+assert.equal(requestOwnedBuiltinEditor(live,true),false);
+window.__JUCE__={initialisationData:{arMixOwnedBuiltinFxCatalogs:[catalogId+"|armix.builtin.graphic-eq31.v1"]}};
+assert.equal(requestOwnedBuiltinEditor({...live,catalogId:catalogId+"-other"},true),false);
+assert.equal(requestOwnedBuiltinEditor(null,true),false);
+assert.deepEqual(events,[]);
+assert.equal(requestOwnedBuiltinEditor(live,true),true);
+assert.deepEqual(events[0],["arMixAction",{action:"floatingBuiltinOpen",...live,workspaceToken:"",recenter:true}]);
+assert.equal(requestOwnedBuiltinEditor({...live,deviceEpoch:null,workspaceToken:"saved"},false),true);
+assert.equal(events[1][1].workspaceToken,"saved");
+assert.equal(events[1][1].deviceEpoch,"0");
+"""
+        result=subprocess.run([os.environ.get("ARMIX_WIRE_TEST_NODE","node"),"-e",helper+test],
+                              capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        route=bridge.split('if(surface.kind==="BROWSER")',1)[1].split('}else if(surface.kind==="LOGICAL_VENDOR")',1)[0]
+        self.assertLess(route.index("sonkuNativeRequired(view)"),route.index("requestOwnedBuiltinEditor(fresh,recenter)"))
+        self.assertLess(route.index("requestOwnedBuiltinEditor(fresh,recenter)"),route.index("inlineFxClip?.openExact("))
+
     def test_vocal_throw_routes_to_owned_alpha_peer_outside_browser_popup(self):
         legacy_id="armix.builtin.vocal-throw.v1"
         popup=(ROOT/"web/approved-floating-fx-bridge.js").read_text(encoding="utf-8")
@@ -420,7 +450,7 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertNotIn("juce::DocumentWindow",surface)
         self.assertNotIn("juce::WebBrowserComponent",surface)
 
-    def test_inline_fx_clip_single_native_webview_and_exact_instance(self):
+    def test_inline_fx_clip_fallback_and_exact_instance(self):
         bridge=(ROOT/"web/approved-native-bridge.js").read_text(encoding="utf-8")
         self.assertIn('const inlineFxClip=connected &&',bridge)
         self.assertIn('typeof document.createElement==="function"',bridge)
@@ -428,8 +458,10 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn('root.style.setProperty("translate",next.x+',bridge)
         self.assertIn("fxRackVM.refreshEditorNavigationLease(view,editor",bridge)
         self.assertIn("inlineFxClip?.openExact(",bridge)
-        self.assertNotIn('action:"floatingBuiltinOpen"',bridge)
-        self.assertIn('if(action=="floatingBuiltinOpen")return;',HOST)
+        self.assertIn('if(requestOwnedBuiltinEditor(fresh,recenter))return true;',bridge)
+        self.assertIn('arMixOwnedBuiltinFxCatalogs',HOST)
+        self.assertIn('return false;',bridge.split('function requestOwnedBuiltinEditor',1)[1].split('backend.emitEvent',1)[0])
+        self.assertIn('if(action=="floatingBuiltinOpen")return openFloatingBuiltin(args);',HOST)
         self.assertIn("event.stopImmediatePropagation(); // prevent old viewport-clamped",bridge)
         self.assertIn("event.altKey",bridge)
         self.assertIn("event.shiftKey",bridge)
