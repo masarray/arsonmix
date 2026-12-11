@@ -427,7 +427,7 @@ class OwnerOriginalSvgLayersTests(unittest.TestCase):
         # Cross-FX snapshot: do not create another bypass vocabulary or tint.
         visual=(ROOT/'engine/builtin_fx/ImerSipP92VisualSkin.h').read_text()
         editor=(ROOT/'engine/builtin_fx/ImerSipP92Editor.h').read_text()
-        for token in ('"BYPASSED"','0xb803060a','0xeeffa53c'):
+        for token in ('"BYPASSED"','0xb803060a','builtInFxBypassAmber'):
             self.assertIn(token,visual)
         self.assertIn('void paintOverChildren(juce::Graphics& g) override',editor)
         self.assertIn('std::optional<bool> hostBypassed_',editor)

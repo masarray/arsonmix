@@ -2,6 +2,8 @@
 #pragma once
 #include "NativeOwnedFloatingWindow.h"
 #include "FloatingCaptionDrag.h"
+#include "ArSonFloatingCloseButton.h"
+#include "FxCaptionPowerControl.h"
 #include "../engine/builtin_fx/VocalThrow.h"
 #include "BinaryData.h"
 #include <array>
@@ -45,9 +47,6 @@ public:
         setWantsKeyboardFocus(true);
         // Shell is exactly the exported asymmetric 715x288.5 metal silhouette.
         setSize(715,289);
-        int closeSize=0;
-        if(const auto* data=BinaryData::getNamedResource("vt6close_svg",closeSize))
-            closeGlyph_=juce::Drawable::createFromImageData(data,std::size_t(closeSize));
         art_={image("vt6chassis_png"),image("vt6engravedtitle_png"),image("vt6serieslabel_png"),
               image("vt6throwchrome_png"),image("vt6throwplunger_png"),image("vt6throwlettering_png"),
               image("vt6throwletteringlit_png"),image("vt6throwringlit_png"),image("vt6mixrotor_png"),
@@ -68,10 +67,12 @@ public:
                 for(int x=0;x<getWidth();++x)
                     dragMask_[std::size_t(y*getWidth()+x)]=pixels.getPixelColour(x,y).getAlpha();
         }
-        close_.bind(*this,"Close",closeBox,[this]{hide();});
+        close_.setBounds(closeBox.withSizeKeepingCentre(24,24));close_.onClick=[this]{hide();};addAndMakeVisible(close_);
         trigger_.bind(*this,"THROW",triggerBox,[this]{accept({});});
         tap_.bind(*this,"TAP",{440,164,34,26},[this]{tap();});
-        bypass_.bind(*this,"FX ON",powerBox,[this]{if(state_&&power_&&!power_(!state_->bypass))warn("FX state changed");});
+        bypass_.setBounds(powerBox.withSizeKeepingCentre(24,24));
+        bypass_.onClick=[this]{if(state_&&power_&&!power_(!state_->bypass))warn("FX state changed");};
+        addAndMakeVisible(bypass_);
         details_.bind(*this,"DETAILS",{570,245,65,27},[this]{detailsVisible_=!detailsVisible_;sync();});
         const std::array<const char*,4> divisions{{"1/4","1/8","1/8 D","1/2"}};
         const std::array<int,4> xs{{84,122,160,208}};
@@ -237,10 +238,16 @@ public:
         layer(g,8,{531,75,128,128});paintMix(g);
         label(g,"RHYTHM",{28,245,53,27},9,0xff322721);
         label(g,"MODE",{329,245,49,27},9,0xff322721);
-        if(state_&&state_->bypass)label(g,"BYPASSED",{256,117,204,53},29,0xffffdbbc);
+
     }
 private:
     using R=juce::Rectangle<int>;
+    void paintOverChildren(juce::Graphics& g) override {
+        if(!state_||!state_->bypass)return;
+        juce::Graphics::ScopedSaveState clip(g);
+        g.excludeClipRegion(bypass_.getBounds());
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds().reduced(22,14),50,armix::ui::BuiltInFxBypass::insert);
+    }
     static inline const R closeBox{664,21,27,27},powerBox{645,245,46,27},
                        triggerBox{63,88,114,114},mixBox{538,81,115,115},mixArea{527,74,136,147},
                        performanceArea{54,79,132,143},lcdArea{223,79,269,128};
@@ -262,19 +269,17 @@ private:
                 }
                 return;
             }
-            const bool close=this==&view_->close_;
             const bool on=getToggleState()||down;
-            const auto edge=juce::Colour(close&&(over||down)?0xfffa8676:on?0xffd79d66:0xff847068);
+            const auto edge=juce::Colour(on?0xffd79d66:over?0xffa9958a:0xff847068);
             auto r=getLocalBounds().toFloat().reduced(1);
             if(down)r=r.translated(0,1);
             if(on){g.setColour(edge.withAlpha(.35f));g.drawRoundedRectangle(r.expanded(.7f),6.f,1.3f);}
             g.setGradientFill(juce::ColourGradient(
-                juce::Colour(close&&(over||down)?0xff63332c:on?0xff55382b:0xff3a4650),
+                juce::Colour(on?0xff55382b:0xff3a4650),
                 0,r.getY(),juce::Colour(on?0xff211916:0xff141a22),0,r.getBottom(),false));
             g.fillRoundedRectangle(r,5.f);
             g.setColour(edge.withMultipliedAlpha(isEnabled()?1.f:.5f));g.drawRoundedRectangle(r,5.f,1.f);
-            if(close&&view_->closeGlyph_)view_->closeGlyph_->drawWithin(g,r.reduced(5),juce::RectanglePlacement::centred,1.f);
-            else view_->label(g,getButtonText(),r.toNearestInt(),10,isEnabled()?0xfffae2cb:0xff978574);
+            view_->label(g,getButtonText(),r.toNearestInt(),10,isEnabled()?0xfffae2cb:0xff978574);
             if(hasKeyboardFocus(false)){g.setColour(edge.brighter());g.drawRoundedRectangle(r.reduced(1.4f),4,1);}
         }
     private:
@@ -438,7 +443,9 @@ private:
         auto next=read_();
         if(!next){hide();return;}
         const bool changed=!state_||!sameSnapshot(*state_,*next);
+        const bool bypassChanged=!state_||state_->bypass!=next->bypass;
         state_=std::move(next);
+        if(bypassChanged)repaint();
         const auto& s=*state_;
         const auto light=lightState(s);
         const bool lightChanged=light_!=light;
@@ -453,9 +460,8 @@ private:
         trigger_.setEnabled(s.canThrow&&!s.bypass&&!s.blocked);
         range_.setEnabled(s.canSet);
         tap_.setEnabled(s.canSet);
-        bypass_.setEnabled(bool(power_)&&s.canSet&&s.canPower);
-        bypass_.setButtonText(s.bypass?"FX OFF":"FX ON");
-        bypass_.setToggleState(!s.bypass,juce::dontSendNotification);
+        const auto gate=armix::ui::builtInFxBypass(true,s.bypass,false,false);
+        bypass_.present(armix::ui::captionPowerFromReadback(true,gate),bool(power_)&&s.canSet&&s.canPower);
         details_.setToggleState(detailsVisible_,juce::dontSendNotification);
         for(int i=0;i<4;++i){
             rhythm_[std::size_t(i)].setEnabled(s.canSet);
@@ -597,8 +603,9 @@ private:
     Services services_;
     std::optional<Snapshot> state_;
     std::array<juce::Image,10> art_{};
-    std::unique_ptr<juce::Drawable> closeGlyph_;
-    Key close_,trigger_,tap_,bypass_,details_;
+    armix::ui::FloatingCloseButton close_{"Close Vocal Throw"};
+    armix::ui::FxCaptionPowerControl bypass_{"Vocal Throw FX power"};
+    Key trigger_,tap_,details_;
     std::array<Key,4> rhythm_{};
     Key hitMode_;
     std::array<Key,6> minus_{},plus_{};

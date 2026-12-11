@@ -6,6 +6,7 @@
 #include "HarmonyV3Layout.h"
 #include "HarmonyScalePlan.h"
 #include "HarmonyControlUX.h"
+#include "../../../src/FxCaptionPowerControl.h"
 #include <BinaryData.h>
 #include <functional>
 #include <memory>
@@ -85,7 +86,7 @@ public:
         key_.onChange=[this]{if(canEdit(0)&&key_.getSelectedId()>0)write(0,float(key_.getSelectedId()-1),true);refresh();};
         scale_.onChange=[this]{if(canEdit(1)&&scale_.getSelectedId()>0)write(1,float(scale_.getSelectedId()-1),true);refresh();};
         preset_.onChange=[this]{recall(preset_.getSelectedId());};
-        for(auto* b:{&ab_,&bypass_}){
+        for(juce::TextButton* b:{&ab_,static_cast<juce::TextButton*>(&bypass_)}){
             b->setLookAndFeel(&skin_);addAndMakeVisible(*b);
             b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
             b->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff24576a));
@@ -116,7 +117,7 @@ public:
             dials_[i].setLookAndFeel(nullptr);
         }
         for(auto* box:{&preset_,&key_,&scale_,&mode_})box->setLookAndFeel(nullptr);
-        for(auto* b:{&ab_,&bypass_})b->setLookAndFeel(nullptr);
+        for(juce::TextButton* b:{&ab_,static_cast<juce::TextButton*>(&bypass_)})b->setLookAndFeel(nullptr);
         for(auto& b:voice_)b.setLookAndFeel(nullptr);
         for(auto& b:entry_)b.setLookAndFeel(nullptr);
     }
@@ -136,7 +137,7 @@ public:
         key_.setBounds(rect(layout::key));scale_.setBounds(rect(layout::scale));mode_.setBounds(rect(layout::mode));
         for(std::size_t i=0;i<dials_.size();++i)dials_[i].setBounds(rect(layout::dials[i]));
         for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
-        bypass_.setBounds(rect(layout::bypass));
+        bypass_.setBounds(rect(layout::bypass).withSizeKeepingCentre(24,24));
         for(std::size_t i=0;i<layout::lcds.size();++i)entry_[i].setBounds(rect(layout::lcds[i]));
         entry_[6].setBounds(402,449,112,20);entry_[7].setBounds(526,449,112,20);
     }
@@ -194,7 +195,11 @@ public:
         text(g,"LP  "+frequency(float(dials_[7].getValue())),526,449,112,20,12.f,0xffbcecf7);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
+    void paintOverChildren(juce::Graphics& g) override {
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),48,bypassGate_);
+    }
 private:
+    armix::ui::BuiltInFxBypass bypassGate_=armix::ui::BuiltInFxBypass::none;
     friend struct HarmonyV2EditorVisualProbe;
     static juce::Rectangle<int> rect(layout::Rect r){return {r.x,r.y,r.w,r.h};}
     static juce::Image loadImage(const char* name){
@@ -513,8 +518,10 @@ private:
         const auto power=readPower_?readPower_():HostPower{};
         bypass_.setEnabled(ok&&power.valid&&!power.rack&&!power.global&&bool(writePower_));
         bypass_.setTooltip(power.global?"Global FX off":power.rack?"Rack FX off":!power.valid?"FX offline":power.slot?"Enable Harmony":"Bypass Harmony");
-        bypass_.setToggleState(power.slot||power.rack||power.global,juce::dontSendNotification);
-        if(changed)repaint();
+        const auto nextGate=armix::ui::builtInFxBypass(power.valid,power.slot,power.rack,power.global);
+        bypass_.present(armix::ui::captionPowerFromReadback(power.valid,nextGate),bypass_.isEnabled());
+        const bool gateChanged=bypassGate_!=nextGate;bypassGate_=nextGate;
+        if(changed||gateChanged)repaint();
     }
     void timerCallback() override {
         if(!isShowing()){model_.reset();visual_={};presentationFresh_=false;lastFrameMs_=lastTickMs_=0;return;}
@@ -551,7 +558,8 @@ private:
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
     std::array<juce::TextButton,8> entry_{};
-    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_,bypass_;
+    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_;
+    armix::ui::FxCaptionPowerControl bypass_{"FX power"};
     std::function<bool()> access_;std::function<bool(bool)> writePower_;std::function<HostPower()> readPower_;
     std::function<std::vector<UserPreset>()> listPresets_;std::function<juce::String(const juce::String&)> savePreset_;
     std::function<std::optional<Values>(const juce::String&)> recallPreset_;

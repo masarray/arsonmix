@@ -2,6 +2,8 @@
 #pragma once
 #include "EditorViewModel.h"
 #include "../../../src/ArSonWindowChrome.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
+#include "../../../src/FxCaptionPowerControl.h"
 #include <BenderArtwork.h>
 #include <functional>
 namespace armix::builtin_fx {
@@ -182,9 +184,10 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
     const bender_ui::Artwork& art_;
     std::array<bender_ui::Dial,4> voice_;
     std::array<bender_ui::Dial,5> motion_;
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,18.f};
+    armix::ui::FloatingCloseButton close_{"Close FLUX editor"};
+    armix::ui::FxCaptionPowerControl power_{"FX power"};
     juce::ComponentDragger windowDrag_;bool draggingWindow_=false,draggingSequence_=false;unsigned sequenceGestureSource_=0;
-    bender_ui::SpriteButton previous_{"Previous preset"},preset_{"Preset"},next_{"Next preset"},power_{"FX power"},ab_{"Compare A/B"},settings_{"Settings"},link_{"Link pitch and formant"},flatten_{"Flatten"},note_{"Flatten note"},expand_{"Edit Motion"};
+    bender_ui::SpriteButton previous_{"Previous preset"},preset_{"Preset"},next_{"Next preset"},ab_{"Compare A/B"},settings_{"Settings"},link_{"Link pitch and formant"},flatten_{"Flatten"},note_{"Flatten note"},expand_{"Edit Motion"};
     std::array<bender_ui::SpriteButton,4> tabs_{{bender_ui::SpriteButton("M1"),bender_ui::SpriteButton("M2"),bender_ui::SpriteButton("Amplitude"),bender_ui::SpriteButton("Pitch tracking")}};
     bender_ui::SpriteButton lfo_{"LFO"},seq_{"Sequencer"},wave_{"Waveform"},sync_{"Sync division"},dest_{"Destination"},tempo_{"Tempo sync"},bipolar_{"Bipolar"};
     std::array<float,108> contour_{},amHistory_{},ptHistory_{};
@@ -225,7 +228,8 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
     void setDial(bender_ui::Dial& d,double lo,double hi,double step,double val){if(d.isMouseButtonDown())return;if(d.getMinimum()!=lo||d.getMaximum()!=hi||d.getInterval()!=step)d.setRange(lo,hi,step);d.setValue(val,juce::dontSendNotification);}
     void refresh(){
         updating_=true;const auto s=vm_.state();const int host=readPower_?readPower_():-1;const bool access=!readPower_||host>=0;shownRevision_=p_.core().port.revision();shownApplied_=p_.core().appliedRevision();shownHost_=host;
-        power_.setEnabled(host==0||host==1);power_.readback(host==0?"ACTIVE":host==1?"BYPASS":host==2?"RACK OFF":"--",host==0?1:-1);
+        const auto gate=armix::ui::builtInFxBypass(host>=0,host==1,host==2,false);
+        power_.present(armix::ui::captionPowerFromReadback(host>=0,gate),host==0||host==1);
         const auto index=vm_.presetIndex();preset_.readback(index<0?"Custom":arsonmix::bender::presetNames[unsigned(index)]);ab_.readback(vm_.isB()?"B / A":"A / B",vm_.isB()?1:-1);link_.readback({},s.link?1:-1);flatten_.readback({},s.voice.flatten?1:-1);note_.readback(bender_ui::note(s.voice.flattenNote));expand_.readback(vm_.expanded?"CLOSE MOTION":"EDIT MOTION");
         for(auto* b:std::initializer_list<bender_ui::SpriteButton*>{&previous_,&preset_,&next_,&ab_,&settings_,&link_,&flatten_,&note_})b->setEnabled(access);
         for(auto& d:voice_)d.setEnabled(access);
@@ -324,8 +328,8 @@ class BenderNativeEditor final:public juce::AudioProcessorEditor,private juce::T
     }
 public:
     explicit BenderNativeEditor(BenderProcessor& p):AudioProcessorEditor(p),p_(p),vm_(p.core()),art_(bender_ui::artwork()){
-        using namespace bender_ui;for(auto* b:std::initializer_list<SpriteButton*>{&previous_,&preset_,&next_,&power_,&ab_,&settings_,&link_,&flatten_,&note_,&expand_,&tabs_[0],&tabs_[1],&tabs_[2],&tabs_[3],&lfo_,&seq_,&wave_,&sync_,&dest_,&tempo_,&bipolar_})addAndMakeVisible(*b);
-        addAndMakeVisible(close_);close_.setName("Close editor");close_.setTitle("Close FLUX editor");close_.setComponentID("flux.close");close_.setArtwork(art_.close[0],art_.close[1],art_.close[2]);close_.useHardwareFocusTone(true);
+        using namespace bender_ui;for(auto* b:std::initializer_list<SpriteButton*>{&previous_,&preset_,&next_,&ab_,&settings_,&link_,&flatten_,&note_,&expand_,&tabs_[0],&tabs_[1],&tabs_[2],&tabs_[3],&lfo_,&seq_,&wave_,&sync_,&dest_,&tempo_,&bipolar_})addAndMakeVisible(*b);
+        addAndMakeVisible(power_);addAndMakeVisible(close_);close_.setName("Close editor");close_.setComponentID("flux.close");
         close_.onClick=[this]{juce::PopupMenu::dismissAllActiveMenus();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         for(unsigned i=0;i<4;++i){auto& d=voice_[i];addAndMakeVisible(d);d.use(art_.neutral_cobalt_cap);d.setName(i==0?"Pitch":i==1?"Formant":i==2?"Fine cents":"Mix");d.setRange(i<2?-12:i==2?-100:0,i<2?12:i==2?100:1,i==2?1:.01);d.onValueChange=[this,i]{if(updating_||(readPower_&&readPower_()<0))return;if(i==2)vm_.fine(float(voice_[i].getValue()));else vm_.setVoice(i==3?2:i,float(voice_[i].getValue()));repaint();};}
         voice_[2].onDragStart=[this]{vm_.beginFine();};voice_[2].onDragEnd=[this]{vm_.endFine();refresh();};
@@ -387,10 +391,14 @@ public:
             val[4]=signedText(s.routes[i][vm_.destination]*(vm_.destination==2?100:1))+(vm_.destination==2?"%":" st");constexpr int xs[]{881,1056,1230,1403,1577};for(int j=0;j<5;++j){label(g,names[j],rect(xs[j],motionY+111,143,39),11);lcd(art_.motion_glass,xs[j],motionY+294,143,58,val[j],12);}label(g,val[4],rect(1507,motionY+394,163,54),12);label(g,i==0?(m.sequence?"M1   STEP SEQUENCER":"M1   MOTION GENERATOR"):i==1?(m.sequence?"M2   STEP SEQUENCER":"M2   MOTION GENERATOR"):i==2?"AM ENVELOPE / NORM":"PT TRACKING / NORM",rect(82,motionY+34,465,40),12);
         }
     }
+    void paintOverChildren(juce::Graphics& g) override {
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds().reduced(14),35,
+            armix::ui::builtInFxBypass(shownHost_>=0,shownHost_==1,shownHost_==2,false));
+    }
     void resized()override{
         using namespace bender_ui;
         placeFace(previous_,art_.prev,704,21,62,78);placeFace(preset_,art_.preset_face,772,21,420,78,false,1);placeFace(next_,art_.next,1198,21,62,78);
-        placeSwitch(power_,0,1273,21,146,78);placeSwitch(ab_,0,1431,21,146,78);placeFace(settings_,art_.settings,1590,21,62,78);close_.setBounds(rect(1667,21,82,78));
+        power_.setBounds(rect(1273,21,146,78).withSizeKeepingCentre(24,24));placeSwitch(ab_,0,1431,21,146,78);placeFace(settings_,art_.settings,1590,21,62,78);close_.setBounds(rect(1667,21,82,78).withSizeKeepingCentre(24,24));
         placeSwitch(link_,1,548,245,115,124);placeSwitch(flatten_,2,1139,468,104,108);placeFace(note_,art_.flatten_selector,1246,483,153,75,false,2);placeFace(expand_,art_.expand_face,1460,695,268,79);
         constexpr int tabX[]{294,510,723,936};for(int i=0;i<4;++i)placeSwitch(tabs_[i],3,tabX[i],692,204,84);
         voice_[0].setBounds(rect(183,255,287,287));voice_[1].setBounds(rect(751,274,249,249));voice_[2].setBounds(rect(559,467,95,95));voice_[3].setBounds(rect(1458,457,131,131));
