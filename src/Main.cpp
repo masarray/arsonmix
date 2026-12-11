@@ -5843,8 +5843,10 @@ private:
             auto& doc=pending.capture.document;
             doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
                 logicalMixer_.workspace().document().id;
-            doc.resumeMain=pending.resumeMain && !operatorOutputMuted_ &&
-                !pending.capture.usedRecoveryCheckpoint&&!pending.capture.hasUnavailableState;
+            // No active playback at capture time does not mean the user
+            // muted MAIN. Keep explicit uncertain-checkpoint recovery gated.
+            doc.resumeMain=(pending.capture.usedRecoveryCheckpoint||pending.capture.hasUnavailableState)
+                ?std::optional<bool>{false}:checkpointMainIntent(pending.resumeMain);
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
             doc.soundPadBank=soundPad_.captureBank();
@@ -8659,7 +8661,13 @@ private:
     // A closed output gate is not a saved STOP. Preserve actual hold intent
     // separately from a pending first sound or a transient device handoff.
     std::optional<bool> checkpointMainIntent(bool continuing) const {
-        if(operatorOutputMuted_)return false;
+        if(operatorOutputMuted_) {
+            // A workspace/Show transaction hold expires on app restart;
+            // don't turn it into an explicit, permanent saved mute.
+            if(outputHoldReason_=="OPERATOR_STOP" || outputHoldReason_=="SAVED_MUTED" ||
+               outputHoldReason_=="CHECKPOINT_RECOVERY")return false;
+            return std::nullopt;
+        }
         if(continuing)return true;
         return std::nullopt;
     }

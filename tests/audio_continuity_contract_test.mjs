@@ -99,7 +99,14 @@ test('automatic checkpoints cannot overwrite saved MAIN and device binding durin
   assert.match(admit,/SaveAction::reject/);
   assert.match(save,/doc\.resumeMain=checkpointMainIntent\(resumeMain \|\| engine_\.wantsMainContinuation\(\)\)/);
   assert.match(main,/doc\.resumeMain=checkpointMainIntent\(engine_\.wantsMainContinuation\(\)\)/);
-  assert.match(main,/checkpointMainIntent\(bool continuing\) const \{\s*if\(operatorOutputMuted_\)return false;\s*if\(continuing\)return true;\s*return std::nullopt;/);
+  const intent=main.split('std::optional<bool> checkpointMainIntent(bool continuing) const')[1]
+      .split('autoMainCheckedRevision_')[0];
+  assert.match(intent,/if\(operatorOutputMuted_\)[\s\S]*?outputHoldReason_=="OPERATOR_STOP" \|\| outputHoldReason_=="SAVED_MUTED" \|\|[\s\S]*?outputHoldReason_=="CHECKPOINT_RECOVERY"\)return false;[\s\S]*?return std::nullopt;/);
+  assert.match(intent,/if\(continuing\)return true;\s*return std::nullopt;/);
+  for(const transient of ['SHOW_RECALL','IO_RESET','NEW_SESSION','SESSION_ARCHIVED','FX_PLAYBACK_UNVERIFIED'])
+    assert.doesNotMatch(intent,new RegExp(transient));
+  assert.match(main,/pending\.capture\.usedRecoveryCheckpoint\|\|pending\.capture\.hasUnavailableState\)\s*\?std::optional<bool>\{false\}:checkpointMainIntent\(pending\.resumeMain\)/);
+  assert.match(sessionRecovery,/context\.source==Source::head && !doc\.outputs\.secondaryMain\(\) && doc\.resumeMain\.value_or\(true\)/);
   const persistence=main.split('if (deviceSettingsDirty_)')[1]
       .split('if (timerTicks_')[0];
   assert.match(persistence,/activeDevice != nullptr && activeDevice->isOpen\(\)/);
