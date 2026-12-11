@@ -318,7 +318,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/approved-gui-python.txt" "${Python3_EXEC
 set(ARMIX_BRAND_DIR "${CMAKE_CURRENT_BINARY_DIR}/brand_icons")
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_brand_icons.py"
-            --source "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/brand-source-128.png"
+            --source "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/brand-master-1024.png"
             --out "${ARMIX_BRAND_DIR}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     RESULT_VARIABLE ARMIX_BRAND_STATUS)
