@@ -276,17 +276,7 @@ public:
                               bool hover,bool down) override {
         if(flagship_&&SonKuFlagshipV2Skin::headerButton(b)){flagship_->drawHeaderButton(g,b,hover,down);return;}
         if(b.getComponentID()=="sonku.power"){
-            const auto bounds=b.getLocalBounds().toFloat().reduced(.5f);
-            const auto ink=sonkuColour(!b.isEnabled()?0x6b7981:b.getToggleState()?0x73d9d0:0xa6b6bd);
-            g.setColour(sonkuColour(down?0x263941:hover?0x21323a:0x1c262d));
-            g.fillRoundedRectangle(bounds,5.f);
-            g.setColour(sonkuColour(hover?0x4c6870:0x34464e));g.drawRoundedRectangle(bounds,5.f,1.f);
-            const auto cx=bounds.getCentreX(),cy=bounds.getCentreY();
-            g.setColour(ink);
-            {juce::Path ring;ring.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
-                g.strokePath(ring,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-                g.drawLine(cx,cy-7.5f,cx,cy-1.f,1.8f);
-            }
+            SonKuFlagshipV2Skin::drawHeaderButton(g,b,hover,down);
             return;
         }
         if(flagship_&&SonKuFlagshipV2Skin::keyRow(b)>=0){flagship_->drawKey(g,b,hover,down);return;}
@@ -926,7 +916,7 @@ private:
         motion_.setToggleState(state_.valid&&bool(s.getProperty("moving",false)),juce::dontSendNotification);
         direction_.setToggleState(state_.valid&&bool(s.getProperty("clockwise",true)),juce::dontSendNotification);
         powerButton_.setToggleState(state_.powered,juce::dontSendNotification);
-        if(sonkuFlagshipV2Enabled()){
+        {
             using PowerState=SonKuFlagshipV2Skin::PowerVisualState;
             const auto visual=!state_.valid?PowerState::unknown:state_.rackOff?PowerState::rackOff:
                 state_.powered?PowerState::on:PowerState::off;
