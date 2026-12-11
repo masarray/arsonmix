@@ -44,3 +44,21 @@ run and confirm the tested speaker is the default Windows multimedia endpoint.
 Exit 20 means incomplete mixer PCM; 21 is an inconclusive endpoint check;
 22 means direct fixture audio was detected. A zero count pertains only to the
 monitored device. Verify other output configurations separately.
+
+### Patched CEF qualification candidate (not a release runtime)
+
+Apply `cef_prearm_audio_69a489b.patch` at the root of the CEF source tree
+pinned to `69a489b1dd77e5af1f2523665120b4f882cd39d6` (Chromium
+156.0.8078.129). Build the Windows SDK from that source, not the stock SDK,
+then configure this standalone probe with that SDK and
+`-DARMIX_CEF_PREARM_QUALIFICATION=ON`. Keep this runtime outside public packages.
+Run the same `--resume-audio` diagnostic against stock and candidate runtimes.
+The candidate must show complete mixer PCM and zero direct endpoint tone on
+both starts, with a valid Windows endpoint measurement. Also confirm normal
+navigation and playback, unchanged MAIN, and clean browser shutdown on Windows.
+
+The candidate starts the existing CEF per-page loopback before loading content,
+waits for its first PCM packet (it may be silence), and keeps that one capture
+stream across pauses. If no capture arrives within eight seconds or it fails,
+only the test browser closes. No synthetic keepalive sound, global mute or
+new mixer route is used. Stock/package configurations are unchanged by default.
