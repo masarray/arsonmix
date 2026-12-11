@@ -15,15 +15,22 @@ public:
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff171c1f));
         addAndMakeVisible(previous);addAndMakeVisible(next);
         panelRibbonGlass(previous);panelRibbonGlass(next);
+        addChildComponent(chooseDevice);panelRibbonGlass(chooseDevice);
+        chooseDevice.onClick=[this]{if(onDeviceSetup)onDeviceSetup();};
         previous.onClick=[this]{if(page){--page;refresh();}};
         next.onClick=[this]{if((page+1)*perPage<total){++page;refresh();}};
     }
     ~NativeAudioInputMatrix()override{table.setModel(nullptr);setLookAndFeel(nullptr);}
     void setSuspended(bool state){suspended=state;}
+    std::function<void()> onDeviceSetup;
     void refresh(){
         const auto& p=bank.routingProjection();const auto& snapshot=bank.routingSnapshot();
         const auto installed=verifiedPhysicalPins(snapshot,output);
         total=installed.size();if(page*perPage>=total)page=0;
+        const auto backend=snapshot.getProperty("device",{}).getProperty("backend",{}).toString();
+        sharedOutputs=output&&backend.isNotEmpty()&&backend!="ASIO";
+        chooseDevice.setVisible(!output&&total==0&&bool(onDeviceSetup));
+        chooseDevice.setEnabled(!suspended);
         std::vector<std::pair<int,juce::String>> visible;
         auto it=installed.begin();std::advance(it,std::min(total,page*perPage));
         for(;it!=installed.end()&&visible.size()<perPage;++it)visible.emplace_back(it->first,it->second);
@@ -102,6 +109,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds();auto info=a.removeFromTop(output?83:46);
+        if(!output&&total==0)chooseDevice.setBounds(info.removeFromRight(160).reduced(0,8));
         next.setBounds(info.removeFromRight(33).reduced(1,8));previous.setBounds(info.removeFromRight(33).reduced(1,8));
         table.setBounds(a.withHeight(std::min(a.getHeight(),38+35*static_cast<int>(rows.size()))));
         if(initialized){
@@ -121,9 +129,11 @@ public:
         g.drawText(output?"Output patch matrix":"Input patch matrix",0,0,getWidth(),21,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa4c4d0));
         const bool internal=std::any_of(rows.begin(),rows.end(),[](const auto& row){return row.internal;});
-        const auto hint=context.ready?(output?"Select a compatible pair.":"Click a pin or open Source / pair."):
+        const auto hint=context.ready?(output?(sharedOutputs?
+            "MAIN uses the selected Windows device. Per-channel EXT needs a compatible ASIO pair.":"Select a compatible output pair."):
+            (total==0?"No hardware inputs enabled. You can still choose an internal source or application.":"Click a pin or open Source / pair.")):
             internal?"Choose an internal source. Physical pins need a verified audio route.":"Waiting for verified routing or a pending change.";
-        g.drawText(hint,0,21,std::max(0,getWidth()-70),22,juce::Justification::centredLeft);
+        g.drawFittedText(hint,0,21,std::max(0,getWidth()-(chooseDevice.isVisible()?171:70)),22,juce::Justification::centredLeft,1);
     }
 private:
     struct Context{
@@ -139,10 +149,10 @@ private:
     const bool output;
     NativePanelLook look;
     juce::TableListBox table;
-    juce::TextButton previous{"<"},next{">"};
+    juce::TextButton previous{"<"},next{">"},chooseDevice{"Choose input device…"};
     static constexpr size_t perPage=6;
     size_t page=0,total=0;
-    bool initialized=false,suspended=false;
+    bool initialized=false,suspended=false,sharedOutputs=false;
     Context context;
     std::vector<std::pair<int,juce::String>> pins;
     std::vector<Row> rows;
@@ -170,9 +180,15 @@ private:
         b->setTitle(r.name+(source?" source / pair":" pin "+juce::String(pin+1)));
         b->setComponentID(juce::String(output?"audio.out.":"audio.in.")+decimalText(r.id)+(source?".source":".pin."+juce::String(pin)));
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(selected?0xff316680:0xff152832));
-        b->setEnabled(r.editable||(source&&r.internal));
-        b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,bus=r.bus,stamp,pin,b]{
+        // Shared Windows output pins are readback, not routable pairs.
+        // MAIN's source cell links to the real device selector instead.
+        const bool deviceLink=source&&output&&r.bus=="MAIN"&&!r.editable&&!suspended&&bool(onDeviceSetup);
+        b->setEnabled(r.editable||(source&&r.internal)||deviceLink);
+        b->setTooltip(deviceLink?"Choose the MAIN playback device":source&&output&&!r.editable?
+                      "No compatible physical output pair":juce::String{});
+        b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,bus=r.bus,stamp,pin,b,deviceLink]{
             if(!safe||!safe->isShowing())return;
+            if(deviceLink){if(safe->onDeviceSetup)safe->onDeviceSetup();return;}
             if(safe->output)safe->bank.openPinCrosspoint(id,true,pin,bus,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
             else if(pin<0)safe->bank.openMatrixInputChoices(id,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
             else if(safe->bank.commitMatrixInput(id,pin,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster))safe->refresh();

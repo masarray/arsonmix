@@ -12,6 +12,7 @@
 #include "NativeGroupConfirmation.h"
 #include "NativeFxStereoMeter.h"
 #include "NativeFxManager.h"
+#include "NativeFxShortcutPanel.h"
 #include "NativeAuxiliaryWindow.h"
 #include "NativeFaderPanel.h"
 #include "NativeWireLayer.h"
@@ -1470,8 +1471,8 @@ public:
             if(label.isNotEmpty())menu.addItem(i+1,label);
         }
         const int count=labels->size();
-        const auto bounds=picker->strip->routeMenuBounds(0);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(picker->strip.getComponent())
+        const auto bounds=picker->strip?picker->strip->routeMenuBounds(0):picker->anchor->getScreenBounds();
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(picker->anchor.getComponent())
             .withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
             [safe=juce::Component::SafePointer<NativeMixerBank>(this),target=*picker,lease,count](int choice){
                 if(!safe||choice<1||choice>count)return;
@@ -2360,6 +2361,7 @@ private:
         menu.addSeparator();
         add(menu,juce::String::fromUTF8("Save FX\xE2\x80\xA6"),"FILE_SAVE_SINGLE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"SAVE_SINGLE"));
         add(menu,juce::String::fromUTF8("Deactivate and save\xE2\x80\xA6"),"FILE_DEACTIVATE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"DEACTIVATE"));
+        addRackFileActions(menu,c,actions);
         return menu;
     }
     auto pointerMenu(juce::Point<int> at){
@@ -2428,10 +2430,14 @@ private:
         for(const auto& strip:strips)if(strip->identity()==c.id){
             anchor=strip->localAreaToGlobal(strip->row(Row::effects).withHeight(27));break;
         }
-        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),anchor,nullptr);
+        auto* captureCard=dynamic_cast<NativeFxShortcutPanel*>(panel.get());
+        auto* owner=getTopLevelComponent();
+        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),
+            owner?owner->getLocalArea(nullptr,anchor):anchor,owner);
         static NativePanelLook popupLook;
         box.setLookAndFeel(&popupLook);box.setArrowSize(0.f);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
+        if(captureCard)captureCard->startCapture();
     }
     void showFxRack(std::uint64_t id,juce::Point<int> at){
         const auto* c=projection.find(id);
@@ -2453,13 +2459,18 @@ private:
             actions.push_back({"ADD_PICKER",{},id,c->effects.size(),{}});
             menu.addItem(int(actions.size()),juce::String::fromUTF8("Add FX\xE2\x80\xA6"),rackReady()&&projection.allows(*c,"LOAD_INSERT"));
         }
+        addRackFileActions(menu,*c,actions);
+        if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext(),at);
+    }
+    void addRackFileActions(juce::PopupMenu& menu,const ChannelView& c,std::vector<FxMenuAction>& actions){
         menu.addSeparator();
         const auto file=[&](const juce::String& title,const juce::String& op){
-            actions.push_back({"FILE_"+op,{},id,0,{}});
-            menu.addItem(int(actions.size()),title,rackReady()&&FxRackFileIntent::allows(projection,*c,op));
+            actions.push_back({"FILE_"+op,{},c.id,0,{}});
+            menu.addItem(int(actions.size()),title,rackReady()&&FxRackFileIntent::allows(projection,c,op));
         };
-        file(juce::String::fromUTF8("Save rack…"),"SAVE");file(juce::String::fromUTF8("Open rack (replace)…"),"OPEN");file(juce::String::fromUTF8("Insert saved FX…"),"INSERT");
-        if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext(),at);
+        file(juce::String::fromUTF8("Save FX Rack…"),"SAVE");
+        file(juce::String::fromUTF8("Open FX Rack (replace)…"),"OPEN");
+        file(juce::String::fromUTF8("Insert Saved FX…"),"INSERT");
     }
     void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup,juce::Point<int> at){
         const auto* c=projection.find(id);
@@ -2500,14 +2511,17 @@ private:
         return s.getProperty("driverReadbackStale",false)!=juce::var(false)||verifiedPhysicalPins(s,false)!=opened;
     }
     struct ApplicationPicker {
+        juce::Component::SafePointer<juce::Component> anchor;
         juce::Component::SafePointer<NativeMixerStrip> strip;
+        juce::String anchorId;
         MenuContext context;
         std::uint64_t channel{};
     };
     std::optional<ApplicationPicker> applicationPicker;
     juce::String applicationInputRequest;
     bool applicationPickerCurrent(const ApplicationPicker& target)const{
-        return target.strip&&target.strip->isShowing()&&target.strip->identity()==target.channel&&
+        return target.anchor&&target.anchor->isShowing()&&target.anchor->getComponentID()==target.anchorId&&
+            (!target.strip||target.strip->identity()==target.channel)&&projection.find(target.channel)&&
             matches(target.context)&&bool(physicalSnapshot.getProperty("applicationInputAvailable",false));
     }
     void showApplicationInputStatus(juce::String message){
@@ -2606,7 +2620,7 @@ private:
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
         if(ext&&choices.size()==1)menu.addItem(45001,"No free stereo output pair",false,false);
         constexpr int customStereoId=45000,appListId=45002,appStopId=45003;
-        if(!ext&&stripAnchor&&pin<0&&row&&row->role=="INPUT"&&
+        if(!ext&&anchor&&(stripAnchor||includeInternal)&&pin<0&&row&&row->role=="INPUT"&&
            bool(physicalSnapshot.getProperty("applicationInputAvailable",false))){
             menu.addItem(appListId,"From Application...");
             const auto graph=physicalSnapshot.getProperty("graph",{});
@@ -2629,9 +2643,9 @@ private:
                 if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
                 if(!ext&&(n==appListId||n==appStopId)){
-                    if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
-                        safe->sendApplicationInput({juce::Component::SafePointer<NativeMixerStrip>(strip),context,id},
-                            n==appListId?"applicationInputList":"applicationInputStop");
+                    auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());
+                    safe->sendApplicationInput({target,juce::Component::SafePointer<NativeMixerStrip>(strip),targetId,context,id},
+                        n==appListId?"applicationInputList":"applicationInputStop");
                     return;
                 }
                 if(!ext&&n==customStereoId){safe->showCustomStereoMenu(id,target,context);return;}

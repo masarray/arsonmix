@@ -4,19 +4,27 @@
 #include "../ArSonFloatingCloseButton.h"
 
 namespace armix::native_mixer {
-// A selector (not a global key capture) cannot accidentally invoke an
-// existing mixer/PANIC shortcut while the operator is editing its binding.
+// FX captures only keys delivered to this focused card. SoundPad keeps its
+// existing explicit selector. Both save through the same registry.
 class NativeFxShortcutPanel final : public juce::Component {
 public:
     using Commit = std::function<juce::String(int,int,bool)>;
+    using Capture = std::function<bool(bool)>;
+    using MapKey = std::function<std::pair<int,int>(const juce::KeyPress&)>;
     enum class Target { fx, soundPad };
-    NativeFxShortcutPanel(juce::String title,int currentKey,int currentModifiers,Commit commit,Target target=Target::fx)
-        : apply(std::move(commit)) {
+    NativeFxShortcutPanel(juce::String title,int currentKey,int currentModifiers,Commit commit,Target target=Target::fx,
+        Capture capture={},MapKey mapKey={})
+        : apply(std::move(commit)),capture_(std::move(capture)),mapKey_(std::move(mapKey)),
+          currentVk_(currentKey),currentMods_(currentModifiers) {
         setLookAndFeel(&look);
         const bool pad=target==Target::soundPad;
         heading.setText((pad?juce::String("SoundPad shortcut | "):juce::String::fromUTF8("FX shortcut \xc2\xb7 "))+title,juce::dontSendNotification);
         feedback.setText(pad?"Choose one shortcut for this pad. Saving does not play a sample.":
             "Reuse a shortcut on compatible FX to control them together.",juce::dontSendNotification);
+        if(capture_){
+            configureCaptureCard(title);
+            return;
+        }
         if(pad){close.setTitle("Close SoundPad shortcut");close.setTooltip("Close SoundPad shortcut");}
         key.setName("Shortcut key");
         key.setTextWhenNothingSelected("Select key");
@@ -51,13 +59,40 @@ public:
         close.setComponentID(pad?"soundpad.shortcut.close":"fx.shortcut.close");
         setSize(434,164);
     }
-    ~NativeFxShortcutPanel()override{setLookAndFeel(nullptr);}
+    ~NativeFxShortcutPanel()override{if(capturing_)capture_(false);setLookAndFeel(nullptr);}
+    void startCapture(){
+        if(capture_&&isShowing()){grabKeyboardFocus();if(!capturing_&&hasKeyboardFocus(true))capturing_=capture_(true);}
+    }
+    void focusGained(FocusChangeType)override{if(capture_&&!capturing_)capturing_=capture_(true);}
+    void focusLost(FocusChangeType)override{if(capturing_){capturing_=false;capture_(false);}}
+    bool keyPressed(const juce::KeyPress& pressed)override{
+        if(!capture_)return false;
+        if(!capturing_)return true;
+        if(!mapKey_)return true;
+        const auto [vk,mods]=mapKey_(pressed);
+        if(vk<=0)return true;
+        currentVk_=vk;currentMods_=mods;
+        chord.setText(chordLabel(currentVk_,currentMods_),juce::dontSendNotification);
+        feedback.setText("Ready to save",juce::dontSendNotification);
+        save.setEnabled(true);
+        return true;
+    }
     void resized()override{
         auto area=getLocalBounds().reduced(12,8);
         auto header=area.removeFromTop(25);
         constexpr int size=armix::ui::FloatingCloseButton::extent;
         close.setBounds(header.removeFromRight(size).withSizeKeepingCentre(size,size));
-        heading.setBounds(header.withTrimmedRight(6));key.setBounds(area.removeFromTop(26));
+        heading.setBounds(header.withTrimmedRight(6));
+        if(capture_){
+            targetLabel.setBounds(area.removeFromTop(22));
+            chord.setBounds(area.removeFromTop(29));
+            feedback.setBounds(area.removeFromTop(26));
+            cancel.setBounds(area.removeFromRight(63));area.removeFromRight(4);
+            save.setBounds(area.removeFromRight(60));area.removeFromRight(4);
+            remove.setBounds(area.removeFromRight(72));
+            return;
+        }
+        key.setBounds(area.removeFromTop(26));
         auto row=area.removeFromTop(28);
         for(auto* button:modifiers)button->setBounds(row.removeFromLeft(79));
         feedback.setBounds(area.removeFromTop(29));
@@ -65,26 +100,62 @@ public:
         remove.setBounds(area.removeFromRight(98));
     }
 private:
+    static juce::String chordLabel(int vk,int mods){
+        juce::String out;
+        for(const auto& [bit,name]:std::initializer_list<std::pair<int,const char*>>{{2,"Ctrl + "},{1,"Alt + "},{4,"Shift + "},{8,"Win + "}})
+            if(mods&bit)out+=name;
+        if((vk>='A'&&vk<='Z')||(vk>='0'&&vk<='9'))return out+juce::String::charToString(vk);
+        if(vk>=0x70&&vk<=0x87)return out+"F"+juce::String(vk-0x6f);
+        if(vk>=0x60&&vk<=0x69)return out+"Numpad "+juce::String(vk-0x60);
+        for(const auto& [keyCode,name]:std::initializer_list<std::pair<int,const char*>>{
+            {8,"Backspace"},{9,"Tab"},{13,"Enter"},{27,"Esc"},{32,"Space"},{33,"Page Up"},{34,"Page Down"},
+            {35,"End"},{36,"Home"},{37,"Left"},{38,"Up"},{39,"Right"},{40,"Down"},
+            {45,"Insert"},{46,"Delete"},{106,"Numpad *"},{107,"Numpad +"},{109,"Numpad -"},{110,"Numpad ."},{111,"Numpad /"}})
+            if(vk==keyCode)return out+name;
+        return out+"Key 0x"+juce::String::toHexString(vk).toUpperCase();
+    }
+    void configureCaptureCard(const juce::String& title){
+        setWantsKeyboardFocus(true);
+        heading.setText(currentVk_?"Change Hotkey":"Assign Hotkey",juce::dontSendNotification);
+        targetLabel.setText(title,juce::dontSendNotification);
+        chord.setText(currentVk_?chordLabel(currentVk_,currentMods_):
+                      juce::String("Press any key or combination"),juce::dontSendNotification);
+        chord.setColour(juce::Label::backgroundColourId,juce::Colour(0xff162a33));
+        feedback.setText("Compatible FX can share a hotkey",juce::dontSendNotification);
+        for(auto* c:std::initializer_list<juce::Component*>{&heading,&targetLabel,&chord,&feedback,&save,&remove,&cancel,&close})
+            addAndMakeVisible(*c);
+        for(auto* c:std::initializer_list<juce::Component*>{&save,&remove,&cancel,&close})
+            c->setMouseClickGrabsKeyboardFocus(false);
+        save.setEnabled(currentVk_!=0);remove.setVisible(currentVk_!=0);
+        close.setComponentID("fx.shortcut.close");
+        save.onClick=[this]{submit(false);};remove.onClick=[this]{submit(true);};
+        cancel.onClick=close.onClick=[this]{dismiss();};
+        setSize(286,145);
+    }
     void dismiss(){
         if(auto* box=findParentComponentOfClass<juce::CallOutBox>())box->dismiss();
     }
     void submit(bool clear){
-        const auto vk=key.getSelectedId();
+        const auto vk=capture_?currentVk_:key.getSelectedId();
         if(!clear&&vk==0)return;
-        int flags=0;
-        for(std::size_t i=0;i<modifiers.size();++i)
+        int flags=capture_?currentMods_:0;
+        if(!capture_)for(std::size_t i=0;i<modifiers.size();++i)
             if(modifiers[i]->getToggleState())flags|=1<<i;
         const auto error=apply(vk,flags,clear);
         if(error.isEmpty())dismiss();
         else feedback.setText(error,juce::dontSendNotification);
     }
     NativePanelLook look;
-    juce::Label heading,feedback;
+    juce::Label heading,targetLabel,chord,feedback;
     juce::ComboBox key;
     juce::ToggleButton alt{"Alt"},ctrl{"Ctrl"},shift{"Shift"},win{"Win"};
     std::array<juce::ToggleButton*,4> modifiers{};
     juce::TextButton save{"Save"},remove{"Remove"},cancel{"Cancel"};
     armix::ui::FloatingCloseButton close{"Close FX shortcut"};
     Commit apply;
+    Capture capture_;
+    MapKey mapKey_;
+    int currentVk_{},currentMods_{};
+    bool capturing_=false;
 };
 }

@@ -261,8 +261,10 @@ public:
     void bindInputs(NativeMixerBank& bank){
         if(inputsMatrix)return;
         inputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank);
+        inputsMatrix->onDeviceSetup=[this]{setPage(Page::device);};
         addChildComponent(*inputsMatrix);inputsTab.setVisible(true);
         outputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank,true);
+        outputsMatrix->onDeviceSetup=[this]{setPage(Page::device);};
         addChildComponent(*outputsMatrix);outputsTab.setVisible(true);resized();
     }
     std::function<void()> onHidden,onPresented,onInventory,onReport,onPerformance,onInspect,onCrackle;

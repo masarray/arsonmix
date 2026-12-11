@@ -249,6 +249,12 @@ private:
         for(auto* b:ribbonButtons()){
             ribbon.addChildComponent(*b);b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
         }
+        const auto dlmsCommands=dlmsButtons();
+        for(std::size_t i=0;i<dlmsCommands.size();++i){
+            auto* b=dlmsCommands[i];
+            b->getProperties().set("armixGlassPill",true);b->getProperties().set("armixDesktopV6",true);
+            b->onClick=[this,i]{if(nativeSelected&&currentWorkflow==Workflow::dlms&&onDlmsSection)onDlmsSection(unsigned(i));};
+        }
         ribbon.addChildComponent(routingViewport);
         routingViewport.setViewedComponent(&routingCommands,false);
         routingViewport.setScrollBarsShown(false,true,false,true);
@@ -524,6 +530,7 @@ public:
         if(!nativeActive()||!onBodyWorkspace)return;
         selectWorkflow(Workflow::dlms);onBodyWorkspace(BodyWorkspace::dlms);
     }
+    std::function<void(unsigned)> onDlmsSection;
     void dlmsClosed(){if(currentWorkflow==Workflow::dlms)selectWorkflow(Workflow::mixer);}
     void openAudioIo(){if(nativeActive()){if(currentWorkflow!=Workflow::dlms)selectWorkflow(Workflow::audioIo);native.closeRouting();audioPanel.open();}}
     void presentAudioIoRecovery(bool firstSetup=false){
@@ -602,11 +609,17 @@ public:
         // stay in host coordinates; JUCE maps pointer events through the transform.
         const auto scale=armix::ui::mixer_zoom::effectivePercent(mixerPreferredZoom,
             mixerArea.getHeight(),armix::ui::mixer_zoom::svgBodyDesignHeight)/100.0f;
+        // The ribbon is painted by the host at full size, while the bank's
+        // command row is scaled. Reserve the missing height before laying out
+        // the strips so the ribbon cannot cover the channel captions.
+        const auto unscaledRibbon=NativeMixerBank::workflowRibbonHeight;
+        const int ribbonDelta=int(std::ceil(float(unscaledRibbon)*(1.0f-scale)));
+        const auto bodyArea=mixerArea.withTrimmedTop(std::clamp(ribbonDelta,0,mixerArea.getHeight()));
         const auto transform=juce::AffineTransform::scale(scale)
-            .translated(mixerArea.getX()*(1-scale),mixerArea.getY()*(1-scale));
+            .translated(bodyArea.getX()*(1-scale),bodyArea.getY()*(1-scale));
         if(native.getTransform()!=transform)native.setTransform(transform);
-        const auto logicalMixerArea=mixerArea.withSize(
-            int(std::floor(mixerArea.getWidth()/scale)),int(std::floor(mixerArea.getHeight()/scale)));
+        const auto logicalMixerArea=bodyArea.withSize(
+            int(std::floor(bodyArea.getWidth()/scale)),int(std::floor(bodyArea.getHeight()/scale)));
         // Keep the compact bank and pinned MAIN selected in shell coordinates;
         // a height-driven body transform must not change its breakpoints.
         native.setResponsiveBounds(logicalMixerArea,channelCapacity,padOpen?soundPad.get():nullptr);
@@ -718,6 +731,7 @@ private:
         else browserViewport.setViewPosition(0,0);
         workflowFxPower.setVisible(show&&i==Workflow::fx);plugins.setVisible(show&&i==Workflow::fx);fxPerformance.setVisible(show&&i==Workflow::fx);
         routingViewport.setVisible(show&&i==Workflow::routing);
+        for(auto* b:dlmsButtons())b->setVisible(show&&i==Workflow::dlms);
         if(i!=Workflow::routing)routingViewport.setViewPosition(0,0);
         showSave.setVisible(show&&i==Workflow::scenes);showBrowse.setVisible(show&&i==Workflow::scenes);
         if(i!=Workflow::scenes)showLibrary.hide();
@@ -744,7 +758,8 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,7> workflowTabs(){return {&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&browserTab,&dlmsTab};}
-    std::array<juce::TextButton*,5> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse};}
+    std::array<juce::TextButton*,9> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
+    std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
     void layoutRoutingRibbon(){
@@ -862,7 +877,7 @@ private:
             for(int dy:{-4,0,4})g.drawHorizontalLine(centre+dy,15.f,25.f);
             if(wordmark.isValid()){
                 // Match the painted wordmark to the Inter tab captions, not the PNG's alpha-box midpoint.
-                constexpr int wordmarkOpticalInsetY=3;
+                constexpr int wordmarkOpticalInsetY=2;
                 const auto ink=face.withTrimmedLeft(35).withWidth(78).withSizeKeepingCentre(78,26)
                     .translated(0,wordmarkOpticalInsetY);
                 g.setColour(juce::Colours::white);
@@ -913,6 +928,7 @@ private:
     RibbonCommand workflowFxPower{"FX",RibbonCommand::Glyph::power},
         plugins{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins};
     juce::TextButton fxPerformance{"Performance"},showSave{"Save Show"},showBrowse{"Browse Shows"};
+    juce::TextButton dlmsCrossover{"Crossover"},dlmsInputPeq{"Input PEQ"},dlmsAfs{"AFS"},dlmsRouting{"Routing"};
     NativeAudioRibbonReadback ioReadback;
     juce::Component ioCommands;
     juce::Viewport ioViewport;

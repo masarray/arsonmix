@@ -43,10 +43,10 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         void closeButtonPressed()override{setVisible(false);if(onDismiss)onDismiss();}
     };
     std::unique_ptr<AfsWindow> afsFloat_;
-    bool afsInlineActive_=false;
+    bool afsInlineActive_=false,hostedRibbon_=false;
     bool floatingAfsVisible()const{return afsFloat_&&afsFloat_->isVisible();}
     R afsBounds()const{
-        const int y=dlmsHeaderHeight(getWidth())+8;
+        const int y=(hostedRibbon_?0:dlmsHeaderHeight(getWidth()))+8;
         const int bottom=focus_?getHeight()-footer-6:geo_.bank.y-37;
         const int x=geo_.main.w>0?geo_.graph.x:8;
         return {x,y,std::max(0,getWidth()-x-8),std::max(0,bottom-y)};
@@ -798,7 +798,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     float yDb(double db)const{return float(plot().getY()+(3.-std::clamp(db,-60.,3.))*plot().getHeight()/63.);}
     bool fresh()const{return lastFrameMs_>=0.&&juce::Time::getMillisecondCounterHiRes()-lastFrameMs_<=250.;}
     void rebuild(){
-        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_);
+        const auto* d=design();geo_=embeddedLayout(getWidth(),getHeight(),d?int(d->outputs.size()):0,first_,focus_,offset_,hostedRibbon_);
         if(!dspId_.empty()&&geo_.fits)geo_=contextEditorLayout(geo_,344);
         prepareCompMeter();
         first_=geo_.firstOutput;designRev_=model_.revision();
@@ -941,6 +941,22 @@ public:
     juce::Component::SafePointer<juce::Component> floatingOwner;
     std::function<void()> onExit;
     std::function<bool(const juce::KeyPress&)> onZoomKey;
+    void setHostedRibbon(bool hosted){
+        if(hostedRibbon_==hosted)return;
+        hostedRibbon_=hosted;resized();repaint();
+    }
+    void selectHostedSection(unsigned section){
+        if(!hostedRibbon_||!isShowing()||!design()||!geo_.fits)return;
+        if(section!=2)closeAfs();
+        switch(section){
+            case 0:closeDsp();break;
+            case 1:openSelectedDsp(Module::inputPeq);break;
+            case 2:openAfs();break;
+            case 3:openSelectedDsp(Module::routing);break;
+            default:break;
+        }
+        grabKeyboardFocus();
+    }
     void present(){
         if(!design())commit(Editor::newStereoFourWay(),model_.revision());
         setVisible(true);toFront(false);grabKeyboardFocus();refresh();startTimerHz(24);
@@ -1150,8 +1166,8 @@ public:
         g.fillAll(juce::Colour(0xff17191b));
         g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         const auto* d=design();if(!geo_.fits){key(g,{8,4,std::min(100,std::max(1,getWidth()-16)),dlmsCommandHeight},"Mixer");text(g,"Enlarge mixer for DLMS",{14,38,getWidth()-28,44},14.f);return;}
-        metal(g,{8,4,getWidth()-16,dlmsHeaderHeight(getWidth())-2});
-        if(d){
+        if(!hostedRibbon_)metal(g,{8,4,getWidth()-16,dlmsHeaderHeight(getWidth())-2});
+        if(d&&!hostedRibbon_){
             key(g,chainKey(3),"Crossover",!afsInlineActive_&&dspId_.empty());
             key(g,chainKey(1),"Input EQ",!dspId_.empty()&&module_==Module::inputPeq);
             key(g,chainKey(2),"AFS",afsInlineActive_||floatingAfsVisible());
@@ -1419,13 +1435,13 @@ public:
             if(at.y>=m.getY()+menuHeader&&at.y<m.getBottom()-menuFooter)chooseMenuRow(menuScroll_+(at.y-m.getY()-menuHeader)/menuPitch);
             return;
         }menuId_.clear();repaint();}
-        if(geo_.fits&&chainKey(0).contains(at)){openSelectedDsp(Module::routing);return;}
+        if(!hostedRibbon_&&geo_.fits&&chainKey(0).contains(at)){openSelectedDsp(Module::routing);return;}
         if(!dspId_.empty()&&dspRect().contains(at)){dspClick(at);return;}
         if(entryActive_)cancelEntry();
         const auto* d=design();gestureRev_=model_.revision();
         if(!d){if(R(12,6,136,26).contains(at))commit(Editor::newStereoFourWay(),gestureRev_);return;}
         if(!geo_.fits)return;
-        for(int n:{1,2,3})if(chainKey(n).contains(at)){
+        if(!hostedRibbon_)for(int n:{1,2,3})if(chainKey(n).contains(at)){
             if(n!=2)closeAfs();
             switch(n){case 0:openSelectedDsp(Module::routing);break;
                 case 1:openSelectedDsp(Module::inputPeq);break;
@@ -1450,7 +1466,7 @@ public:
                 refresh();}else {engine_.updateDlmsPendingMute(p.outputId,!outputMuted(p.outputId));repaint(muteKey(i));}}else if(faderBay(strip(i)).contains(at)){trim_=i;trimId_=p.outputId;gainStart_=p.gainDb;startY_=at.y;}return;}
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override {
-        if(chainKey(2).contains(e.getPosition())&&design()){openAfs(true);return;}
+        if(!hostedRibbon_&&chainKey(2).contains(e.getPosition())&&design()){openAfs(true);return;}
         if(afsInlineActive_||!dspId_.empty()||!menuId_.empty())return;
         const auto* d=design();if(!d||!geo_.fits)return;
         const auto at=e.getPosition();

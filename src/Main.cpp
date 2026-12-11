@@ -1835,6 +1835,12 @@ public:
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
         dlmsWorkspaceActive_=active;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(dlmsWindow_)dlmsWindow_->setHostedRibbon(nativeMixerHost_&&nativeMixerHost_->nativeActive());
+        if(nativeMixerHost_)nativeMixerHost_->onDlmsSection=[this](unsigned section){
+            if(dlmsWorkspaceActive_&&dlmsWindow_)dlmsWindow_->selectHostedSection(section);
+        };
+#endif
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
         if(dlmsViewport_)dlmsViewport_->setVisible(active);
         if(updateLayout)resized();
@@ -5635,6 +5641,7 @@ private:
     }
 
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(_WIN32)
+    bool nativeFxShortcutCapturing_=false;
     std::unique_ptr<juce::Component> nativeFxShortcutPanel(
         std::uint64_t channel,int slot,const juce::String& instance,const juce::String& title) {
         using namespace armix::hotkey;
@@ -5686,6 +5693,34 @@ private:
                 if(safe->nativeMixerHost_)
                     safe->nativeMixerHost_->notice(clear?"FX shortcut removed":"FX shortcut saved",false);
                 return juce::String{};
+            },armix::native_mixer::NativeFxShortcutPanel::Target::fx,[safe](bool start){
+                if(!safe)return false;
+                const bool eligible=start&&safe->hotkeys_.captureWindowForeground();
+                const bool wasNative=safe->nativeFxShortcutCapturing_;
+                safe->nativeFxShortcutCapturing_=eligible;
+                if(wasNative||eligible)safe->hotkeys_.setCaptureMode(eligible);
+                safe->hotkeyPollTimer_.sync();
+                return eligible;
+            },[](const juce::KeyPress& pressed){
+                const auto code=pressed.getKeyCode();
+                int vk=0;
+                // JUCE Windows extended key codes retain their VK in the low word.
+                const auto extended=juce::KeyPress::F1Key^VK_F1;
+                if(code&extended)vk=code&~extended;
+                else if(code==juce::KeyPress::returnKey)vk=VK_RETURN;
+                else if(code==juce::KeyPress::escapeKey)vk=VK_ESCAPE;
+                else if(code==juce::KeyPress::backspaceKey)vk=VK_BACK;
+                else if(code==juce::KeyPress::tabKey)vk=VK_TAB;
+                else if(code>0&&code<=0xffff){
+                    const auto translated=::VkKeyScanW(static_cast<WCHAR>(code));
+                    if(translated!=-1)vk=translated&0xff;
+                }
+                if(vk<=0||vk>0xfe||vk==VK_CONTROL||vk==VK_SHIFT||vk==VK_MENU||
+                   vk==VK_LWIN||vk==VK_RWIN)vk=0;
+                const auto mods=pressed.getModifiers();
+                const bool win=(::GetKeyState(VK_LWIN)&0x8000)||(::GetKeyState(VK_RWIN)&0x8000);
+                return std::pair{vk,(mods.isAltDown()?1:0)|(mods.isCtrlDown()?2:0)|
+                    (mods.isShiftDown()?4:0)|(win?8:0)};
             });
     }
 #endif
@@ -21571,8 +21606,14 @@ private:
                 hotkeys_.attach(peer->getNativeHandle());
                 attachAudioPowerNotifications(peer->getNativeHandle());
             } else if(hotkeys_.attached())hotkeys_.detach();
-            if(hotkeys_.captureMode())
-                hotkeys_.reconcileCaptureFocus(browser_.isShowing()&&hotkeys_.captureWindowForeground());
+            if(hotkeys_.captureMode()){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                const bool nativeCapture=nativeFxShortcutCapturing_&&nativeMixerHost_&&nativeMixerHost_->nativeActive();
+#else
+                constexpr bool nativeCapture=false;
+#endif
+                hotkeys_.reconcileCaptureFocus((nativeCapture||browser_.isShowing())&&hotkeys_.captureWindowForeground());
+            }
             hotkeyPollTimer_.sync();
             if(wasCapturing&&!hotkeys_.captureMode()&&browser_.loaded)
                 browser_.emitEventIfBrowserIsVisible("arMixHotkeyCaptureRevoked",juce::var());
