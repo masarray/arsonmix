@@ -70,7 +70,7 @@ test('application menu matches the WebView text em and row scale without restyli
   const menus=read('src/native_mixer/NativeSvgMenu.h');
   assert.match(web,/font:400 12px\/1\.2 "Segoe UI"/);
   assert.match(web,/min-height:28px!important;height:28px/);
-  assert.match(menus,/cssSize\(12\.f\)/);
+  assert.match(menus,/cssSize\(application\?12\.f:14\.f\)/);
   assert.match(menus,/cssSize\(11\.f\)/);
   assert.match(menus,/flyout\?244:224/);
   assert.match(menus,/class StripRouteSvgMenuLook final/);

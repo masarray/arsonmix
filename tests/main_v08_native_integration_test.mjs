@@ -294,8 +294,8 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
 test("native modal siblings keep precedence across Record, DLMS, and explicit YouTube navigation",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
  assert.match(shell,/std::array<juce::Component\*,4>\{&audioPanel,&project,&groupConfirm,&showLibrary\}\)\s*overlay->setAlwaysOnTop\(true\);/);
- assert.match(shell,/if\(result==14\)safe->showMixerWorkflow\(0\);\s*safe->onBrowser\(result-13\);/);
- assert.match(shell,/quickYouTube\.onClick=\[this\]\{\s*if\(!onBrowser\)return;\s*showMixerWorkflow\(0\);\s*onBrowser\(1\);/);
+ assert.match(shell,/if\(result==14\)safe->showMixerWorkflow\(Workflow::mixer\);\s*safe->onBrowser\(result-13\);/);
+ assert.match(shell,/quickYouTube\.onClick=\[this\]\{\s*if\(!onBrowser\)return;\s*showMixerWorkflow\(Workflow::mixer\);\s*onBrowser\(1\);/);
  const dock=read('src/browser/WebViewBrowserHost.h');
  assert.match(dock,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
  assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor\)workspace_\.place\(area,g\)/);
@@ -304,9 +304,9 @@ test("native modal siblings keep precedence across Record, DLMS, and explicit Yo
 
 test("selecting a native ribbon workflow restores the mixer body under that ribbon",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
- assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*if\(i==5&&nativeActive\(\)\)\{openAudioIo\(\);return;\}\s*if\(i==6\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(i\);/);
- assert.match(shell,/void showMixerWorkflow\(std::size_t i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
- assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(3\);native\.toggleRoutesNavigator\(true\);\};/);
+ assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*const auto workflow=static_cast<Workflow>\(i\);\s*if\(workflow==Workflow::audioIo&&nativeActive\(\)\)\{showMixerWorkflow\(workflow\);openAudioIo\(\);return;\}\s*if\(workflow==Workflow::dlms\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(workflow\);/);
+ assert.match(shell,/void showMixerWorkflow\(Workflow i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
+ assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(Workflow::routing\);native\.toggleRoutesNavigator\(true\);\};/);
  assert.match(main,/if\(editorPlacement_\.desired!=Placement::hidden&&editorPlacement_\.desired!=Placement::floating\)\s*setAudioEditorPlacement\(Placement::hidden\);/);
 });
 
@@ -341,10 +341,10 @@ test("native file menu reuses canonical session operations",()=>{
 
 test("native DLMS tab uses the canonical workspace and top shortcuts remain real controls",()=>{
  const shell=read("src/native_mixer/NativeMixerPilotWindow.h");
- assert.match(shell,/selectWorkflow\(6\);onBodyWorkspace\(BodyWorkspace::dlms\);/);
+ assert.match(shell,/selectWorkflow\(Workflow::dlms\);onBodyWorkspace\(BodyWorkspace::dlms\);/);
  assert.match(shell,/quickSoundPad\.setToggleState\(true,juce::dontSendNotification\)/);
  assert.match(shell,/quickSoundPad\.setToggleState\(false,juce::dontSendNotification\)/);
- assert.match(shell,/showMixerWorkflow\(0\);onBrowser\(1\);/);
+ assert.match(shell,/showMixerWorkflow\(Workflow::mixer\);onBrowser\(1\);/);
  assert.match(shell,/attachOwnedFloatingWindow\(window,\*owner\)/);
 });
 
