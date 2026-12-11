@@ -121,11 +121,11 @@ jobs:
           ref: 8f9a0fdb0729b4c91deb6b55636a6dd43bcea516
           persist-credentials: false
           path: frozen-oracle-source
-      # Verified github-pages deployment 8370911908 (job 147265918075).
+      # Verified github-pages run 48736719538 (deploy job 149819088841).
       # Do not let public build.json choose its own Git source.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: d40255e8f78beea560250d8234ad1450636c71cd
+          ref: cbbad5cae1611120c463c74b923e1bf8ad2ef878
           persist-credentials: false
           path: live-oracle-source
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
