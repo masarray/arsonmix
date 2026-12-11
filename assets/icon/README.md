@@ -1,13 +1,11 @@
-# ArSonMix approved application icon
+# ArSonMix approved application icon — PRISM METAL
 
-The exact owner-supplied 1254 × 1254 RGBA image is archived unchanged as [brand-master-1254.png](brand-master-1254.png). SHA-256: `04d3be499e404d72518871f7d5062e6a2e57d2a5a12b83190d05d51c940a22da`.
+Owner approved 11 December 2026: AURORA PRISM METAL, full bleed. The circular stereo LED meter / silver fader artwork uses the entire 1024 × 1024 canvas, with transparent corners and no additional padding. Figma master: https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=856-13348 .
 
-This is the approved MUTE / SOLO / PFL channel-strip symbol with stereo meters, silver fader and transparent alpha. Do not redesign it, create alternative product marks or flatten its exterior transparency.
+- `brand-master-1024.png` is the canonical owner-approved PNG export (Git blob `fae6ce23727521482575eba1607368968f3277da`). All resolutions derive directly from it using alpha-aware area resampling; no enlarged 128px source.
+- `brand-source-128.png` is retained as a derived compatibility asset, not a second source. `brand-512.png` supplies the README and website hero.
+- `brand-master-1254.png` remains unchanged as an archived previous identity; it is not used to generate the new icon.
+- `python scripts/sync_brand_assets.py` regenerates the committed PNG/ICO package; `--check` independently verifies exact RGBA pixels for all PNG and ICO frames and unchanged web manifest/hero alias. PNG compression differences are immaterial.
+- CMake/JUCE embeds the same generated 256px and 32px resources; the existing Inno Setup icon and site favicon paths use the committed package. The independent compiled PE icon gate remains required for Windows binary delivery.
 
-- `brand-512.png` is a high-quality Lanczos downsample **directly from the original 1254px master**. It supplies the website hero and main README; site/brand-512.png is the same file.
-- `brand-source-128.png` is a master-derived favicon/taskbar source, not a lossless original.
-- `python scripts/generate_brand_icons.py --out build/brand_icons` creates ICO (16/24/32/48/64/128/256), favicon PNG, Apple and Android assets, and scaled PNGs from the 128px source.
-- `python scripts/sync_brand_assets.py --check` verifies all committed icon derivatives, site favicons and the 512px brand visual.
-- JUCE CMake embeds Windows EXE/taskbar icons; Pages exposes site/favicon.ico, Apple/Android assets, and the high-resolution brand image. The logo does not imply installer availability.
-
-Changing branding files must not modify DSP, VST3, audio routing or the one approved /preview/ mixer GUI.
+Branding-only change; original AURORA V4 splash, approved mixer GUI, DSP and audio routing remain untouched.

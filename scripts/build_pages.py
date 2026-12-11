@@ -45,9 +45,9 @@ build_academy(dst, public_url)
 publish_home_locale(dst)
 # One logo source, one deterministic build for all web/PWA/favicon resources.
 subprocess.run([sys.executable,str(ROOT/'scripts/generate_brand_icons.py'),
-                '--source',str(ROOT/'assets/icon/brand-source-128.png'),
+                '--source',str(ROOT/'assets/icon/brand-master-1024.png'),
                 '--out',str(dst)],check=True)
-# High-quality 512px asset from the actual uploaded 1254px original.
+# High-quality 512px asset derived directly from the approved PRISM METAL master.
 shutil.copy2(ROOT/'assets/icon/brand-512.png',dst/'brand-512.png')
 
 subprocess.run([sys.executable,str(ROOT/'scripts/build_ui_css.py'),'--check'],check=True)
