@@ -1618,6 +1618,24 @@ int runBankProbe(int argc,char** argv){
               requests.front().getProperty("value",{}).isVoid(),"MAIN MON opens inventory only; no driver apply or audio stop");
         check(host.nativeSurface().isVisible()&&bank->routingProjection().main==p->main&&
               bank->routingProjection().revision==p->revision,"MON opens over same accepted mixer route");
+        using Workspace=NativeMixerHostSurface::BodyWorkspace;
+        auto workspace=Workspace::mixer;
+        int browserCommand=-1;
+        host.onBodyWorkspace=[&](Workspace next){workspace=next;};
+        host.onBrowser=[&](int command){browserCommand=command;};
+        host.setSize(host.getWidth()+1,host.getHeight()); // layout with the browser available
+        juce::Button* dlms=nullptr;
+        juce::Button* youtube=nullptr;
+        for(auto* child:host.getChildren())if(auto* button=dynamic_cast<juce::Button*>(child)){
+            if(button->getButtonText()=="DLMS")dlms=button;
+            if(button->getButtonText()=="YouTube")youtube=button;
+        }
+        check(dlms&&youtube&&youtube->isVisible(),"DLMS tab and optional Browser shortcut are distinct");
+        dlms->onClick();
+        check(dlms->getToggleState()&&workspace==Workspace::dlms,"DLMS selects the shared body workspace");
+        youtube->onClick();
+        check(!dlms->getToggleState()&&workspace==Workspace::mixer&&browserCommand==1&&requests.size()==1,
+              "YouTube returns to the Mixer ribbon and opens the browser without changing audio I/O");
         std::cout<<"PASS: native strip IN/OUT/EXT hit targets and MAIN MON settings with read-only inventory\n";
         return 0;
     }
@@ -2104,7 +2122,8 @@ int runBankProbe(int argc,char** argv){
         const auto find=[&](auto&& self,juce::Component& parent,const juce::String& name)->juce::Button*{
             for(auto* c:parent.getChildren()){
                 if(!c->isVisible())continue;
-                if(auto* b=dynamic_cast<juce::Button*>(c);b&&(b->getButtonText()==name||b->getComponentID()==name)&&b->isVisible())return b;
+                if(auto* b=dynamic_cast<juce::Button*>(c);b&&(b->getButtonText()==name||b->getComponentID()==name)&&b->isVisible()
+                   &&!(name=="SoundPad"&&b->getProperties().contains("armixIconOnly")))return b;
                 if(auto* b=self(self,*c,name))return b;
             }
             return nullptr;
@@ -2766,7 +2785,8 @@ int runBankProbe(int argc,char** argv){
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
         check(stopped==1,"panic callback independent of renderer");
-        for(int w:{680,720,960,1049,1050,1440,1680,1920}){
+        host.onBrowser=[](int){};
+        for(int w:{555,680,720,960,1049,1050,1440,1680,1920}){
             host.setSize(w,900);
             const auto mixer=host.nativeSurface().getBounds();
             check(mixer.getY()==34,"one compact title row at every supported width");
@@ -2777,19 +2797,19 @@ int runBankProbe(int argc,char** argv){
                 for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
                 controls.push_back(bounds);
             }
-            check(controls.size()==std::size_t(w>1000?11:10),"six workflow tabs, app menu, captions and wide quick Player");
+            check(controls.size()==14,"seven tabs, app menu, captions and all three header shortcuts");
             std::vector<juce::Rectangle<int>> lenses;
             for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child)){
                 lenses.push_back(tab->faceBounds());
             }
             std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
-            check(lenses.size()==6,"all six WebView workflow tabs");
+            check(lenses.size()==7,"six baseline workflows plus direct DLMS");
             for(std::size_t i=1;i<lenses.size();++i){
                 check(lenses[i-1].getRight()-lenses[i].getX()==22,"tab lenses overlap by 22px; hit boxes remain disjoint");
                 if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"WebView desktop lens pitch");
             }
         }
-        auto* tab=findButton("Player");
+        auto* tab=dynamic_cast<NativeWorkflowTab*>(findButton("Player"));
         auto* open=findButton("Open Player");
         auto* matrixButton=findButton("Matrix");
         auto* mixerTab=findButton("Mixer");

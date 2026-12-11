@@ -378,8 +378,7 @@ private:
                         if(safe->onBrowser){
                             // An explicit YouTube request must reveal its dock,
                             // not start navigation behind Record/DLMS.
-                            if(result==14&&safe->onBodyWorkspace)
-                                safe->onBodyWorkspace(BodyWorkspace::mixer);
+                            if(result==14)safe->showMixerWorkflow(0);
                             safe->onBrowser(result-13);
                         }
                         return;
