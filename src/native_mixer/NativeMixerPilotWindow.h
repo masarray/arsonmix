@@ -520,7 +520,9 @@ public:
         if(native.getTransform()!=transform)native.setTransform(transform);
         const auto logicalMixerArea=mixerArea.withSize(
             int(std::floor(mixerArea.getWidth()/scale)),int(std::floor(mixerArea.getHeight()/scale)));
-        native.setResponsiveBounds(logicalMixerArea,geometry.dockWidth>0?
+        // Keep the compact bank and pinned MAIN selected in shell coordinates;
+        // a height-driven body transform must not change its breakpoints.
+        native.setResponsiveBounds(logicalMixerArea,padOpen?
             std::optional<std::size_t>{geometry.mainBank}:std::nullopt,
             padOpen?soundPad.get():nullptr,geometry.dockWidth);
         const auto ioArea=getLocalBounds().reduced(12);

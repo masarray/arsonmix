@@ -1409,8 +1409,7 @@ public:
                          std::optional<std::size_t> requestedCapacity={},
                          NativeSoundPadStrip* requestedPad=nullptr,int padDockWidth=0) {
         const auto previousViewportHeight = viewportHeight;
-        const bool capacityChanged=viewportBankCapacity!=requestedCapacity||soundPad!=requestedPad||soundPadReserve!=padDockWidth;
-        soundPadReserve=padDockWidth;
+        const bool capacityChanged=viewportBankCapacity!=requestedCapacity||soundPad!=requestedPad;
         if(requestedPad!=soundPad){
             if(soundPad)removeChildComponent(soundPad);
             soundPad=requestedPad;
@@ -1425,9 +1424,16 @@ public:
         viewportBankCapacity=requestedCapacity;
         const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight());
         const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
+        // The host-selected dock mode is based on shell width. Reserve its
+        // cell here in the actual logical content coordinates, after scrollbar.
+        const int cells=requestedCapacity ? static_cast<int>(*requestedCapacity)+2 : 0;
+        const int reserve=padDockWidth>0&&cells>0
+            ? (std::max(0,contentWidth-28)+cells/2)/cells : padDockWidth;
+        const bool reserveChanged=soundPadReserve!=reserve;
+        soundPadReserve=reserve;
         if (contentWidth != getWidth() || contentHeight != getHeight())
             setSize(contentWidth, contentHeight);
-        else if (previousViewportHeight != viewportHeight || capacityChanged)
+        else if (previousViewportHeight != viewportHeight || capacityChanged || reserveChanged)
             resized();
     }
     std::function<void(FoldState)> onFoldChanged;

@@ -116,12 +116,20 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             const NativeMixerStrip* main=nullptr;
             for(auto* child:bank.getChildren())
                 if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&(!main||strip->getX()>main->getX()))main=strip;
-            check(main&&dock.getParentComponent()==&bank&&host.nativeSurface().getWidth()==size.x,"dock shares the track viewport, ribbons and status use full width");
+            const auto rendered=host.getLocalArea(&host.nativeSurface(),host.nativeSurface().getLocalBounds());
+            check(main&&dock.getParentComponent()==&bank&&rendered.getX()==0&&
+                  std::abs(rendered.getWidth()-size.x)<=1,
+                  "dock shares the track viewport; transformed mixer spans the shell width");
+            const auto& ribbon=bank.mixerRibbonViewport();
+            const auto commandLane=host.getLocalArea(&ribbon,ribbon.getLocalBounds());
+            check(commandLane.getX()>=0&&commandLane.getRight()<=size.x&&commandLane.getWidth()>size.x-115,
+                  "height-only fit never shrinks or scales the command lane");
             check(dockBounds.getY()==main->getY()&&dockBounds.getBottom()==main->getBottom()
                   &&dock.getTransform().isIdentity(),"SoundPad header/footer align with MAIN without raster scaling");
             if(plan.overlay)check(dockBounds.getRight()==main->getX(),"compact overlay preserves MAIN");
             else check(dockBounds.getX()==main->getRight()&&dockBounds.getRight()==bank.getWidth()&&
-                       dockBounds.getWidth()==plan.dockWidth,"SoundPad occupies one aligned desktop channel cell");
+                       std::abs(dockBounds.getWidth()-main->getWidth())<=2,
+                       "SoundPad occupies one MAIN-width cell in the transformed bank");
             const NativeFaderPanel *padFader=nullptr,*mainFader=nullptr;
             for(auto* child:dock.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))padFader=panel;
             for(auto* child:main->getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))mainFader=panel;
@@ -151,7 +159,9 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"native docked SoundPad raster");
         }
         host.hideSoundPad();
-        check(!dock.isVisible()&&host.nativeSurface().getWidth()==host.getWidth(),"closing the dock restores the full mixer layout");
+        check(host.soundPadStrip()==nullptr&&
+              std::abs(host.getLocalArea(&host.nativeSurface(),host.nativeSurface().getLocalBounds()).getWidth()-host.getWidth())<=1,
+              "closing retires the owned dock and restores the full mixer layout");
         host.setVisible(false);
 
     }
