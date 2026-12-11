@@ -36,6 +36,19 @@ struct NativeDeviceEndpoints {
             (separate||capture==playback);
     }
 };
+// Carry endpoint intent, not old pin indices or clock settings, between
+// Windows Audio modes that actually advertise the same devices.
+inline std::optional<NativeDeviceEndpoints> carryWindowsAudioEndpoints(
+        const juce::var& types,const juce::String& backend,bool previousSeparate,
+        const juce::String& capture,const juce::String& playback){
+    if(!previousSeparate||!backend.startsWith("Windows Audio"))return {};
+    const auto next=NativeDeviceEndpoints::typeFor(types,backend);
+    if(next.getProperty("separate",{})!=juce::var(true))return {};
+    const auto ins=deviceNames(next.getProperty("inputs",{}));
+    const auto outs=deviceNames(next.getProperty("outputs",{}));
+    if(!outs.contains(playback)||(capture.isNotEmpty()&&!ins.contains(capture)))return {};
+    return NativeDeviceEndpoints{backend,capture,playback};
+}
 // Same conservative suggestion as the integrated WebView: only one named,
 // non-generic duplex ASIO candidate on first setup; no device is opened here.
 inline juce::String firstSetupAsioCandidate(const juce::var& inventory){
@@ -209,7 +222,13 @@ public:
         close.setComponentID("audio.io.close");
         apply.setComponentID("audio.io.apply");
         openPerformance.setComponentID("audio.io.performance.open");
-        backend.onChange=[this]{endpoints(false);};
+        backend.onChange=[this]{
+            // The backend text has changed, but the endpoint controls still
+            // hold the previous explicit draft until endpoints() rebuilds them.
+            const auto carry=carryWindowsAudioEndpoints(inventory.getProperty("types",{}),
+                backend.getText(),separate,captureName(),playback.getText());
+            endpoints(false,carry?&*carry:nullptr);
+        };
         capture.onChange=[this]{if(!separate)select(playback,capture.getText());formats();};
         playback.onChange=[this]{if(!separate)select(capture,playback.getText());formats();};
         refresh.onClick=[this]{requestInventory();};

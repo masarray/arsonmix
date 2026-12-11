@@ -2855,6 +2855,27 @@ int runBankProbe(int argc,char** argv){
         check(!nativeDeviceRequest(inventory,"ASIO","A","B",48000,256,"bad").isObject(),"duplex mismatch rejected");
         const auto next=nativeDeviceRequest(inventory,"ASIO","B","B",48000,256,"new");
         check(next.isObject()&&next.getProperty("config",{}).getProperty("sampleRate",{})==juce::var(0.)&&next.getProperty("config",{}).getProperty("enabledOutputs",{}).getArray()->isEmpty(),"new endpoint uses driver defaults");
+        const auto modes=juce::JSON::parse(R"JSON([{"name":"Windows Audio","separate":true,
+            "inputs":["Virtual Cable","Logi Mic"],"outputs":["Virtual Cable","Logi Speakers"]},
+            {"name":"Windows Audio (Low Latency Mode)","separate":true,
+            "inputs":["Logi Mic"],"outputs":["Logi Speakers"]}])JSON");
+        const auto shared=carryWindowsAudioEndpoints(modes,"Windows Audio",true,"Logi Mic","Logi Speakers");
+        check(shared&&shared->capture=="Logi Mic"&&shared->playback=="Logi Speakers",
+            "changing WASAPI mode keeps both matching device choices, not first-listed Virtual Cable or None");
+        const auto lowLatency=carryWindowsAudioEndpoints(modes,"Windows Audio (Low Latency Mode)",true,juce::String{},"Logi Speakers");
+        check(lowLatency&&lowLatency->capture.isEmpty()&&lowLatency->playback=="Logi Speakers",
+            "intentional output-only choice stays output-only across Windows Audio modes");
+        const auto modeInventory=inventory.clone();
+        modeInventory.getDynamicObject()->setProperty("types",modes);
+        const auto request=nativeDeviceRequest(modeInventory,shared->backend,shared->capture,shared->playback,48000,256,"mode-change");
+        const auto modeConfig=request.getProperty("config",{});
+        check(request.isObject()&&modeConfig.getProperty("captureDevice",{}).toString()=="Logi Mic"&&
+            modeConfig.getProperty("enabledInputs",{}).getArray()->isEmpty()&&
+            modeConfig.getProperty("sampleRate",{})==juce::var(0.),
+            "same endpoints across backends reach canonical Apply without old pin numbers or clocks");
+        check(!carryWindowsAudioEndpoints(modes,"Windows Audio",true,"Removed Mic","Logi Speakers")&&
+            !carryWindowsAudioEndpoints(modes,"Windows Audio",false,"Logi Mic","Logi Speakers"),
+            "a missing microphone or non-separate backend does not fabricate endpoint continuity");
         auto stale=inventory.clone();stale.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(!nativeDeviceRequest(stale,"ASIO","A","A",48000,256,"stale").isObject(),"stalled driver cannot admit Apply");
     }
