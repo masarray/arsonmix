@@ -3,6 +3,7 @@
 #include "../src/EmbeddedInterLookAndFeel.h"
 #include "NativePanelLook.h"
 #include "MixerRibbonGeometry.h"
+#include "NativeMatrixPlacement.h"
 #include <iostream>
 #include <cmath>
 #include <cstdlib>
@@ -23,6 +24,15 @@ int main(int argc,char** argv) {
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--wire")return runWirePanelProbe(argc-1,argv+1);
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--bank")return runBankProbe(argc-1,argv+1);
     try {
+        const juce::Rectangle<int> desktop(8,46,1560,840);
+        const auto centred=matrixPlacement(desktop);
+        require(centred.getCentre()==desktop.getCentre(),"Matrix opens centred by default");
+        require(matrixPlacement(desktop,{80,42})==centred.translated(80,42),"Matrix follows titlebar drag");
+        const auto offscreen=matrixPlacement(desktop,{-10000,10000});
+        require(offscreen.getX()==desktop.getX()&&offscreen.getBottom()==desktop.getBottom(),
+                "Matrix keeps its header and Close inside the mixer");
+        const juce::Rectangle<int> compact(8,46,690,400);
+        require(matrixPlacement(compact,{80,42})==compact,"Matrix reflows to the available pane");
         HardwareArtwork assets;
         const auto keys=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize);
         const auto pfl=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::pfl_png,NativeMixerArtworkBinary::pfl_pngSize);

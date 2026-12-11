@@ -4,6 +4,8 @@
 #include "NativeCrosspointMatrix.h"
 #include "NativePhysicalPinMatrix.h"
 #include "NativePanelLook.h"
+#include "NativeMatrixPlacement.h"
+#include <optional>
 #include "../ArSonFloatingCloseButton.h"
 
 namespace armix::native_mixer {
@@ -35,7 +37,25 @@ public:
     }
     ~NativeRoutingMatrix()override{stopTimer();table.setModel(nullptr);setLookAndFeel(nullptr);}
     void open(){setVisible(true);toFront(false);refresh();startTimerHz(4);}
-    void hide(){stopTimer();setVisible(false);}
+    void hide(){dragOffset.reset();stopTimer();setVisible(false);}
+    void setWorkspaceBounds(juce::Rectangle<int> bounds){
+        workspace=bounds;
+        setBounds(matrixPlacement(workspace,preferredOffset));
+    }
+    void mouseDown(const juce::MouseEvent& event)override{
+        if(event.eventComponent==this&&event.mods.isLeftButtonDown()&&event.y>=0&&event.y<headerHeight)
+            dragOffset=event.getPosition();
+    }
+    void mouseDrag(const juce::MouseEvent& event)override{
+        auto* parent=getParentComponent();
+        if(!dragOffset||parent==nullptr||!event.mouseWasDraggedSinceMouseDown())return;
+        const auto next=event.getEventRelativeTo(parent).getPosition()-*dragOffset;
+        const auto centrePosition=matrixPlacement(workspace).getPosition();
+        const auto bounded=matrixPlacement(workspace,next-centrePosition);
+        preferredOffset=bounded.getPosition()-centrePosition;
+        setTopLeftPosition(bounded.getPosition());
+    }
+    void mouseUp(const juce::MouseEvent&)override{dragOffset.reset();}
     void refresh(){
         if(!isShowing())return;
         if(crossMode){crosspoints.refresh();return;}
@@ -44,10 +64,10 @@ public:
         if(next==rows)return;
         rows=std::move(next);table.updateContent();table.repaint();
     }
-    void visibilityChanged()override{if(!isShowing())stopTimer();}
+    void visibilityChanged()override{if(!isShowing()){dragOffset.reset();stopTimer();}}
     void resized()override{
         auto area=getLocalBounds().reduced(8,0);
-        auto bar=area.removeFromTop(39);close.setBounds(bar.removeFromRight(26).withSizeKeepingCentre(24,24));
+        auto bar=area.removeFromTop(headerHeight);close.setBounds(bar.removeFromRight(26).withSizeKeepingCentre(24,24));
         auto tabs=area.removeFromTop(34);
         const auto tabWidth=std::min(148,tabs.getWidth()/3);
         view.setBounds(tabs.removeFromLeft(tabWidth).reduced(3,3));
@@ -61,9 +81,13 @@ public:
         const auto a=getLocalBounds();
         bank.routingArtwork().drawUtilityMetal(g,a);
         g.setColour(juce::Colour(0xffe9f5ff));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(17.f,true));
-        g.drawFittedText("Routing Matrix",a.reduced(14,0).removeFromTop(39).withTrimmedRight(30),juce::Justification::centredLeft,1,.9f);
+        g.drawFittedText("Routing Matrix",a.reduced(14,0).removeFromTop(headerHeight).withTrimmedRight(30),juce::Justification::centredLeft,1,.9f);
     }
 private:
+    static constexpr int headerHeight=39;
+    juce::Rectangle<int> workspace;
+    juce::Point<int> preferredOffset;
+    std::optional<juce::Point<int>> dragOffset;
     NativePanelLook look;
     armix::ui::FloatingCloseButton close{"Close Routing Matrix"};
     NativeMixerBank& bank;

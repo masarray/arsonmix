@@ -60,7 +60,7 @@ public:
         viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();
         auto room=getLocalBounds().withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
             .withTrimmedBottom(NativeMixerBank::statusHeight).reduced(8,6);
-        matrix.setBounds(room.withSizeKeepingCentre(std::min(1180,room.getWidth()),std::min(640,room.getHeight())));
+        matrix.setWorkspaceBounds(room);
         // Logical I/O keeps its separate dialog dimensions and transaction model.
         logicalPanel.setBounds(room.withSizeKeepingCentre(std::min(960,room.getWidth()),std::min(460,room.getHeight())));
     }
