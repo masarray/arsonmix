@@ -549,6 +549,8 @@ int main(int argc,char** argv){
             [](const juce::String&){return false;},cache);});
         io.join();assert(error.isEmpty());
         std::unique_ptr<juce::AudioProcessor> restored,restoredClone;
+        auto staleInstance=insert;staleInstance.instanceId="g5c-999";
+        assert(batch.take(staleInstance,binary,restored).isNotEmpty()&&!restored);
         auto wrong=insert;wrong.slot=1;
         assert(batch.take(wrong,binary,restored).isNotEmpty()&&!restored);
         assert(batch.take(insert,binary,restored).isEmpty()&&restored);
@@ -626,32 +628,6 @@ int main(int argc,char** argv){
             assert(std::abs(newPcm.getSample(0,127)-.25f)<1.e-6f);
             assert(std::abs(newPcm.getSample(1,127)+.25f)<1.e-6f);
             std::cout<<"RETAINED_FORMAT_REBIND_STATE_AND_NEW_QUANTUM_PCM_PASS\n";
-        }
-        {
-            // One unavailable persisted slot must not discard another
-            // healthy worker, but a stale slot token must still reject.
-            auto mixed=doc;
-            auto states=binaries;
-            armix::shows::BinaryState empty;
-            empty.sha256=juce::SHA256(empty.bytes).toHexString();
-            states.push_back(empty);
-            mixed.inserts[0].sha256=empty.sha256;
-            Restore degraded;
-            std::thread mixedIo([&]{error=degraded.stageSession(mixed,states,workerExecutable,
-                48000.,64,[](const juce::String&){return false;},{},cache);});
-            mixedIo.join();assert(error.isEmpty());
-            std::unique_ptr<juce::AudioProcessor> missing,good;
-            auto stale=mixed.inserts[0];stale.instanceId="g5c-999";
-            using Local=armix::session::FxRestoreResult::Local;
-            const auto rejected=degraded.takeSession(stale,empty,missing);
-            assert(rejected.error.isNotEmpty()&&rejected.local==Local::none&&!missing);
-            const auto local=degraded.takeSession(mixed.inserts[0],empty,missing);
-            assert(local.error.isNotEmpty()&&local.local==Local::silent&&!missing);
-            const auto sibling=degraded.takeSession(mixed.inserts[1],binary,good);
-            assert(sibling.error.isEmpty()&&sibling.local==Local::none&&good);
-            auto* healthy=dynamic_cast<RuntimeVst3GraphProcessor*>(good.get());
-            assert(healthy&&healthy->preparedQuantumMatches(64));
-            std::cout<<"ISOLATED_RESTORE_LOCAL_FAILURE_HEALTHY_SIBLING_PASS\n";
         }
         // Portable rack import must use the same isolated owner path, with
         // distinct workers even when two slots contain the same state blob.

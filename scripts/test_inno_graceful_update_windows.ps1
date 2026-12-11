@@ -41,7 +41,7 @@ $dependencyPolicy=Get-Content -Raw -LiteralPath $webviewPolicy
 $diagnosticPolicy=Get-Content -Raw -LiteralPath $startupPolicy
 if ($setupPolicy -match '(?im)^\s*MinVersion\s*=' -or
     $dependencyPolicy -match '(?i)CurrentBuildNumber|Is64BitOperatingSystem' -or
-    $diagnosticPolicy -notmatch '\$SafeWebViewProfile -and \$exe\)') {
+    $diagnosticPolicy -notmatch '\$SafeWebViewProfile -and \$exe -and \$requiresWebView\)') {
     throw 'ArSonMix must not impose a product-specific OS build admission gate'
 }
 Write-Host 'ARSONMIX_NO_PRODUCT_OS_GATE_PASS'

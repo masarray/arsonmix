@@ -198,7 +198,7 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
   const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
   assert.match(service,/vendor&&\(!LiveAudioEngine::runtimeVst3IsolationRequired\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
   assert.ok(service.indexOf('Binding::apply(preflight')<service.indexOf('mixerSessionWorker_.rackArchive('));
-  assert.match(service,/job->batch\.stageSession\(job->doc,job->states/);
+  assert.match(service,/job->batch.stage\(job->doc,job->states/);
   assert.match(service,/currentWorkspace.workspaceToken\(\)!=token\|\|currentWorkspace.revision\(\)!=revision/);
   assert.match(service,/safe->offlineAutoAttemptWorkspace_!=token/);
   assert.match(service,/safe->retainedOfflineLastActivityMs_!=activity/);
