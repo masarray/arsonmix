@@ -186,6 +186,62 @@ static void verifyPhysicalAndVirtualSharedDeckWithNoPhysicalPinSpoofing() {
     invalid.sources[1].kind=DynamicSourceKind::physical;
     assert(!DynamicPreparedMixerBlock::compile(roster,invalid,rejected,err));
 }
+// A virtual source may share a strip with an incoming WIRE. Preserve
+// both the live sample deadline and alignment history as sources disappear.
+static void verifySourceStarvationWithWireAndAlignment() {
+    constexpr int n=4;
+    for(const auto policy:{MainLatencyPolicy::independentChannels,MainLatencyPolicy::aligned}) {
+        const bool aligned=policy==MainLatencyPolicy::aligned;
+        DynamicChannelRoster roster;
+        const std::array edits{
+            create(0,ChannelRole::input,"LIVE",ProcessingFormat::stereo),
+            create(1,ChannelRole::input,"WIRE",ProcessingFormat::stereo),
+            create(2,ChannelRole::input,"PLAYER",ProcessingFormat::stereo),
+            create(3,ChannelRole::main,"MAIN",ProcessingFormat::stereo)};
+        auto added=roster.edit(0,edits);
+        assert(added.ok()&&added.createdIds.size()==4);
+        const auto live=added.createdIds[0],wire=added.createdIds[1],
+                   player=added.createdIds[2],main=added.createdIds[3];
+        const std::array wires{connect(live,main),connect(wire,player),connect(player,main)};
+        assert(roster.edit(1,wires).ok());
+        DynamicGraphRequest req;
+        req.physicalInputs=4;req.maxFrames=n;
+        req.sources={{live,0,1,true},{wire,2,3,true},
+                     {player,-1,-1,true,DynamicSourceKind::playerDeck,1}};
+        DynamicPreparedMixerBlock graph;DynamicGraphError err;
+        assert(DynamicPreparedMixerBlock::compile(roster,req,graph,err));
+        const int pad=aligned?7:0;
+        assert(graph.prepareLatency([&](ChannelId id)noexcept{return id==wire?7:0;},
+                                    req.maxScratchBytes,err,SidechainTimingPolicy::requireCoincidence,policy));
+        std::array<float,n> dryL{},dryR{},wireL{},wireR{},outL{},outR{};
+        std::array<float,n> mediaL{0,0,0,.25f},mediaR{0,0,0,-.125f};
+        const float* pins[]={dryL.data(),dryR.data(),wireL.data(),wireR.data()};
+        const std::array full{DynamicPlayerPcmBlock{1,mediaL.data(),mediaR.data()}};
+        const std::array oneSide{DynamicPlayerPcmBlock{1,nullptr,mediaR.data()}};
+        const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+        const auto before=allocations;
+        for(int block=0;block<6;++block) {
+            // The incoming WIRE must still be mixed when its local deck has
+            // no PCM. Keep it silent in the explicit alignment fixture:
+            // the declared FX delay is not emulated by this no-op callback.
+            wireL.fill(aligned?0.f:.0625f);wireR.fill(aligned?0.f:-.03125f);
+            dryL.fill(0.f);dryR.fill(0.f);
+            if(block==0){dryL[2]=.5f;dryR[2]=-.25f;}
+            const auto decks=block==0?std::span<const DynamicPlayerPcmBlock>(full):
+                block==3?std::span<const DynamicPlayerPcmBlock>(oneSide):
+                std::span<const DynamicPlayerPcmBlock>{};
+            assert(graph.process(pins,4,outL.data(),outR.data(),n,fx,nullptr,nullptr,{},{},decks));
+            assert(allocations==before);
+            for(int f=0;f<n;++f) {
+                const int t=block*n+f;
+                const auto l=wireL[f]+(t==2+pad?.5f:0.f)+(t==3+pad?.25f:0.f);
+                const auto r=wireR[f]+(t==2+pad?-.25f:0.f)
+                                   +(t==3+pad||t==15+pad?-.125f:0.f);
+                assert(near(outL[f],l)&&near(outR[f],r));
+            }
+        }
+    }
+}
 static void verifyPlayerOutputTrim() {
     armix::player::PlayerOutputTrim trim;
     std::array<float,64> l{},r{};
@@ -204,6 +260,7 @@ static void verifyPlayerOutputTrim() {
 }
 int main() {
     verifyPlayerOutputTrim();
+    verifySourceStarvationWithWireAndAlignment();
     verifyFirstSoundOwnedRouteAndIdempotence();
     verifyPhysicalAndVirtualSharedDeckWithNoPhysicalPinSpoofing();
 }

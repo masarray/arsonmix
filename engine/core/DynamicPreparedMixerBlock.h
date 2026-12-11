@@ -1775,18 +1775,26 @@ public:
             // once per sample. Shared decks do NOT advance any producer FIFO.
             if(lane.playerDeckId!=0) {
                 const DynamicPlayerPcmBlock* found=nullptr;
-                for(const auto& deck:playerPcm)
-                    if(deck.deckId==lane.playerDeckId&&deck.deckId!=parkedApplicationPcmSourceId) {found=&deck;break;}
-                // Even when the worker runs dry, advance the prepared PDC
-                // delay with silence: otherwise returning music would release
-                // stale buffered frames at the wrong callback time.
-                auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
+                if(lane.playerDeckId!=parkedApplicationPcmSourceId)
+                    for(const auto& deck:playerPcm)
+                        if(deck.deckId==lane.playerDeckId) {found=&deck;break;}
+                const auto* left=found?found->left:nullptr;
+                const auto* right=found?found->right:nullptr;
+                auto* const delay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
-                for(int f=0;f<frames;++f) {
-                    float vl=(found&&found->left)?found->left[f]:0.f;
-                    float vr=(found&&found->right)?found->right[f]:0.f;
-                    if(physicalDelay)physicalDelay->process(vl,vr);
-                    l[f]+=vl;r[f]+=vr;
+                if(delay) {
+                    // Alignment history must advance even during starvation.
+                    // Skipping these silent inputs would replay stale PCM late.
+                    for(int f=0;f<frames;++f) {
+                        float vl=left?left[f]:0.f,vr=right?right[f]:0.f;
+                        delay->process(vl,vr);
+                        l[f]+=vl;r[f]+=vr;
+                    }
+                } else {
+                    // No source samples means no work here; still process
+                    // incoming WIREs, inserts, and tails on this same lane.
+                    if(left) for(int f=0;f<frames;++f)l[f]+=left[f];
+                    if(right)for(int f=0;f<frames;++f)r[f]+=right[f];
                 }
             }
             if(lane.format==ProcessingFormat::mono)
