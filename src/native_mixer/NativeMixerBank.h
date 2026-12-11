@@ -307,7 +307,8 @@ public:
             if(wireFaceChanged||wireAdmissionChanged)repaint(row(Row::wire));
         }
     }
-    std::function<void(std::uint64_t)> onWireMenu,onOutMenu,onInMenu,onExtMenu,onVisualSelect;
+    std::function<void(std::uint64_t)> onOutMenu,onInMenu,onExtMenu,onVisualSelect;
+    std::function<void(std::uint64_t,juce::Point<int>)> onWireMenu;
     void setVisualSelected(bool next){if(chosen!=next){chosen=next;repaint();}}
     void paintOverChildren(juce::Graphics& g)override{
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
@@ -552,7 +553,7 @@ public:
             if(onControlMenu)onControlMenu(channel.id,"SET_PAN",e.getScreenPosition());return;
         }
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
-            if(onWireMenu)onWireMenu(channel.id);return;
+            if(onWireMenu)onWireMenu(channel.id,e.getScreenPosition());return;
         }
         if (fold.effects && processingView() == ProcessingView::effects &&
             (e.mods.isLeftButtonDown()||e.mods.isPopupMenu())) {
@@ -2326,14 +2327,18 @@ private:
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
         if(!projection.find(id)||!isShowing())return;
         const bool identity=action=="EDIT_IDENTITY";
-        if(!identity&&!projection.admitted)return;
+        // Beta.6 does not teach a channel fader from the Sends-on-Faders view.
+        if(!identity&&(!projection.admitted||(action=="SET_FADER"&&sof)))return;
         auto menu=makeMixerSvgMenu();
         menu.addItem(1,identity?juce::String::fromUTF8("Edit channel…"):juce::String::fromUTF8("MIDI Learn…"));
         const auto context=menuContext();
         juce::Component::SafePointer<NativeMixerBank> safe(this);
         menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity](int n){
             if(n!=1||!safe||!safe->matchesFxContext(context)||!safe->projection.find(id))return;
-            if(!identity){safe->openMidiLearn(id,action);return;}
+            if(!identity){
+                if(action!="SET_FADER"||!safe->sof)safe->openMidiLearn(id,action);
+                return;
+            }
             if(safe->onIntent){
                 auto request=std::make_unique<juce::DynamicObject>();
                 request->setProperty("action","nativeChannelIdentityOpen");request->setProperty("channelId",decimalText(id));
@@ -2576,7 +2581,7 @@ private:
             else if(n>1&&std::size_t(n-2)<targets.size())safe->send(id,"WIRE_ROUTE_ONLY",decimalText(targets[std::size_t(n-2)]),0);
         });
     }
-    void showConnectMenu(std::uint64_t id){
+    void showConnectMenu(std::uint64_t id,juce::Point<int> screenPoint){
         if(!wireReady())return;
         const auto links=navigatorLinks(id);
         select(id);dismissWireBusChoice();
@@ -2588,8 +2593,8 @@ private:
         }
         if(targets.empty())return;
         const auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
-        const auto anchor=getLocalPoint(nullptr,juce::Desktop::getMousePosition());
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,anchor,targets=std::move(targets)](int n){
+        const auto anchor=getLocalPoint(nullptr,screenPoint);
+        menu.showMenuAsync(pointerMenu(screenPoint),[safe,context,id,anchor,targets=std::move(targets)](int n){
             if(!safe||!safe->wireMatches(context)||!safe->wireReady()||n<=0||std::size_t(n)>targets.size())return;
             const auto [target,link]=targets[std::size_t(n-1)];
             if(link==NavigatorLink::choice)safe->proposeWireBus(id,target,anchor);
@@ -2719,7 +2724,7 @@ private:
                 request->setProperty("channelId",decimalText(id));
                 onIntent(juce::var(request.release()));
             };
-            s->onWireMenu=[this](auto id){showConnectMenu(id);};
+            s->onWireMenu=[this](auto id,auto screenPoint){showConnectMenu(id,screenPoint);};
             s->onOutMenu=[this,strip=s.get()](auto id){showOutMenu(id,strip);};
             s->onInMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,false,strip);};
             s->onExtMenu=[this,strip=s.get()](auto id){

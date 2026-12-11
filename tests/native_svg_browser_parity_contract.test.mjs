@@ -94,3 +94,16 @@ test('recent Browser pages are local, bounded, and saved in one debounced write'
   assert.match(work,/p->setProperty\("recent",recent\)/);
   assert.match(work,/getNumBytesAsUTF8\(\)<2048&&armix::browser::isHttpAddress/);
 });
+
+test('SVG Wire Connect respects the event pointer; SoF cannot teach channel fader MIDI',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  assert.match(bank,/onWireMenu\(channel\.id,e\.getScreenPosition\(\)\)/);
+  const connect=bank.split('void showConnectMenu(')[1].split('bool selectedParallelSend')[0];
+  assert.match(connect,/getLocalPoint\(nullptr,screenPoint\)/);
+  assert.match(connect,/showMenuAsync\(pointerMenu\(screenPoint\)/);
+  assert.doesNotMatch(connect,/getMousePosition/);
+  assert.match(connect,/wireMatches\(context\)/);
+  const control=bank.split('void showControlMenu(')[1].split('void showFxActions')[0];
+  assert.match(control,/action=="SET_FADER"&&sof/);
+  assert.match(control,/action!="SET_FADER"\|\|!safe->sof/);
+});
