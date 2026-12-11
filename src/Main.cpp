@@ -12960,6 +12960,13 @@ private:
                     // verified MAIN/secondary continuation service resume.
                     if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&
                        !vendorSafeRecoveryActive()) {
+                        // An FX-specific receipt can arrive late while the
+                        // actual same-epoch PCM/output route is already healthy.
+                        if(!operatorOutputMuted_&&!directCallbackStalled_&&engine_.secondaryResumeReady()&&
+                           engine_.verifiedMainPlaybackObserved()&&engine_.liveOutputArmFault(false).isEmpty()){
+                            diagnostics_.record("RACK_RECEIPT_DEFERRED","Verified output retained");
+                            return finishRackTransition("Rack installed. Audio stays active; FX readback is delayed.");
+                        }
                         const bool resume=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
                         const auto stream=engine_.captureSecondaryResumeIntent();
                         engine_.setOutputMuted(true);
@@ -12973,15 +12980,17 @@ private:
                         emitApprovedNativeSnapshot();
                         return finishRackTransition("Rack installed; waiting for verified playback recovery.");
                     }
-                    setOutputHoldReason("FX_PLAYBACK_UNVERIFIED");
+                    // A real topology/driver fault may suspend hardware, but
+                    // is not user Mute. Preserve explicit RUNNING intent and
+                    // authorization provenance for the normal recovery worker.
                     autoMainEpoch_=0;
                     cancelSecondaryContinuity();
-                    engine_.setMonitorEnabled(false);
+                    engine_.setOutputMuted(true);
                     engine_.disarmSecondaryOutput();
-                    diagnostics_.record("OUTPUT_MUTE","ON | FX rack playback could not be verified");
+                    diagnostics_.record("MAIN_RECOVERY_PENDING","Waiting for a verified route after rack transition");
                     emitApprovedNativeSnapshot();
                 }
-                return finishRackTransition("Rack installed but playback could not be verified. Review Audio I/O, then Resume from the Mixer.");
+                return finishRackTransition("Rack installed. Waiting for the audio route to recover.");
             }
             return finishRackTransition("Audio changed or the fade did not complete. Previous rack retained.");
         }

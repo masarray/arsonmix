@@ -708,14 +708,16 @@ test('verified MAIN authorization survives temporary publication mute but not ST
 
 test('late committed rack callback waits for exact native readback without clearing RUNNING',()=>{
  const s=main.split('void serviceRackTransition()')[1].split('void runRackFileOperation(')[0];
- const late=s.slice(s.indexOf('if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&'),s.indexOf('setOutputHoldReason("FX_PLAYBACK_UNVERIFIED")'));
+ const late=s.slice(s.indexOf('if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&'),s.indexOf('// A real topology/driver fault may suspend hardware'));
  assert.match(late,/!vendorSafeRecoveryActive\(\)/);
  assert.doesNotMatch(late,/hasRuntimeFxFault\(\)/);
  assert.match(s,/\(!job\.committed&&engine_\.hasRuntimeFxFault\(\)\)/);
  assert.match(late,/engine_\.setOutputMuted\(true\)/);
  assert.match(late,/if\(resume\)requestAutomaticMain\(false\)/);
  assert.match(late,/engine_\.finishPhysicalBusPatchFade\(resume\|\|stream.has_value\(\)\)/);
- assert.doesNotMatch(late,/setMonitorEnabled\(false\)|setOutputHoldReason/);
+ assert.doesNotMatch(s,/setMonitorEnabled\(false\)|setOutputHoldReason/);
+ assert.match(late,/verifiedMainPlaybackObserved\(\)&&engine_\.liveOutputArmFault\(false\)\.isEmpty\(\)[\s\S]*?Verified output retained/);
+ assert.match(s,/cancelSecondaryContinuity\(\);\s*engine_\.setOutputMuted\(true\);\s*engine_\.disarmSecondaryOutput\(\);/);
  const vendor=main.split('void serviceVendorStreamRecovery()')[1].split('void ')[0];
  assert.match(vendor,/!engine_\.verifiedMainPlaybackObserved\(\)/);
 });
