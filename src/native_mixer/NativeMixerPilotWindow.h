@@ -187,7 +187,7 @@ private:
         setOpaque(true);
         if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
         addChildComponent(native);
-        for(auto* button:std::array<juce::TextButton*,3>{&file,&mode,&stop}){
+        for(auto* button:std::array<juce::TextButton*,3>{&file,&mode,&resumeAudio}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
         }
         for(auto* tab:workflowTabs()){
@@ -286,7 +286,8 @@ private:
         sceneSoundPad.onClick=[this]{dispatchAudioIo("nativeAuxSoundPad");};
         showSave.setTitle("Save Show from the verified mixer while outputs are disarmed");
         showLibrary.setRibbonSaveFace(showSave);
-        panelDanger(stop);stop.setTitle("Emergency stop audio");
+        panelPrimary(resumeAudio);resumeAudio.setTitle("Resume MAIN audio");
+        resumeAudio.setTooltip("Restore sound to the current verified MAIN output");
         quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         mode.setTitle("Return to the native mixer");
@@ -347,7 +348,7 @@ private:
             notice(expected->live?"Archiving current mixer. Preparing New Project.":"Preparing project operation.",false);
             dispatchFile(expected->confirmedRequest());
         };
-        stop.onClick=[this]{if(onPanic)onPanic();};
+        resumeAudio.onClick=[this]{if(outputHeld&&onResumeAudio)onResumeAudio();};
         file.setTitle(juce::String::fromUTF8("ArSonMix — session and tools menu"));
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
@@ -414,7 +415,7 @@ private:
     }
 public:
     ~NativeMixerHostSurface()override{
-        for(auto* b:std::array<juce::TextButton*,3>{&file,&mode,&stop})b->setLookAndFeel(nullptr);
+        for(auto* b:std::array<juce::TextButton*,3>{&file,&mode,&resumeAudio})b->setLookAndFeel(nullptr);
         for(auto* shortcut:{&quickPlayer,&quickSoundPad,&quickYouTube})shortcut->setLookAndFeel(nullptr);
         audioIoWindow.reset();
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
@@ -451,7 +452,7 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         if(legacy)legacy->setVisible(!next);
         native.setVisible(next);
-        file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);quickSoundPad.setVisible(next);quickYouTube.setVisible(next);stop.setVisible(true);
+        file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);quickSoundPad.setVisible(next);quickYouTube.setVisible(next);resumeAudio.setVisible(next&&outputHeld);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
         if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.hide();native.closeRouting();native.closeFxManager();hideSoundPad();}
@@ -509,9 +510,18 @@ public:
     void deviceApplyAck(const juce::var& v){audioPanel.acceptAck(v);}
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
-    std::function<void()> onPanic;
-    void setOutputState(bool main,bool secondary,bool driverStalled=false){
-        const auto next=driverStalled?"AUDIO DRIVER NOT RESPONDING":main?(secondary?"MAIN + EXT armed":"MAIN armed"):(secondary?"EXT armed":"MAIN not armed");
+    std::function<void()> onResumeAudio;
+    void setOutputState(bool main,bool secondary,bool driverStalled=false,bool held=false,bool signal=false){
+        const bool layoutChanged=held!=outputHeld;
+        outputHeld=held;
+        const auto now=juce::Time::getMillisecondCounter();
+        if(signal&&!held&&!driverStalled)lastOutputSignal=now;
+        if(held||driverStalled)lastOutputSignal=0;
+        const bool recentSignal=lastOutputSignal!=0&&(now-lastOutputSignal)<1000;
+        const auto next=held?"MAIN paused":driverStalled?"AUDIO DRIVER NOT RESPONDING":
+            recentSignal?"Audio output active":main?(secondary?"MAIN + EXT ready":"MAIN ready"):
+            (secondary?"EXT ready":"Audio standby");
+        if(layoutChanged){resumeAudio.setVisible(nativeSelected&&outputHeld);resized();}
         if(outputState!=next){outputState=next;refreshStatus();}
     }
     void notice(const juce::String& message,bool error){
@@ -529,11 +539,11 @@ public:
                 quickYouTube.setVisible(bool(onBrowser));
                 for(auto* b:{&quickYouTube,&quickSoundPad,&quickPlayer})
                     if(b->isVisible())b->setBounds(bar.removeFromRight(28).withHeight(32).reduced(2,4));
-                // This is the exact same stop callback, not a second command.
-                stop.setBounds(getWidth()-36,headerHeight+8,26,25);
-                stop.toFront(false);
-            }else{
-                stop.setBounds(bar.removeFromRight(112).reduced(2,4));
+                // Recovery only: the playing mixer has no click-to-stop control.
+                if(resumeAudio.isVisible()){
+                    resumeAudio.setBounds(getWidth()-116,headerHeight+7,108,27);
+                    resumeAudio.toFront(false);
+                }
             }
             if(nativeSelected){
                 file.setBounds(bar.removeFromLeft(129).withHeight(32));
@@ -550,10 +560,10 @@ public:
         const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;
         const auto geometry=responsiveBankGeometry(mixerArea.getWidth(),padOpen);
-        // Preserve an unobstructed fixed STOP target. Limit only the command
-        // lanes; the strip bank, MAIN and footer still own the complete area.
-        const int ribbonInset=nativeSelected&&stop.isVisible()
-            ? std::clamp(area.getRight()-stop.getX()+4,0,area.getWidth()) : 0;
+        // The recovery button only reserves space while actually present.
+        // The strip bank, MAIN and footer still own the complete area.
+        const int ribbonInset=nativeSelected&&resumeAudio.isVisible()
+            ? std::clamp(area.getRight()-resumeAudio.getX()+4,0,area.getWidth()) : 0;
         // Docking changes the strip bank only. All workflows, including
         // Mixer, own one full-width host ribbon above the Browser/splitter.
         native.routingBank().layoutHostedMixerRibbon(area.getWidth(),ribbonInset);
@@ -685,8 +695,8 @@ private:
     void refreshStatus(){
         ribbon.status=noticeError&&noticeText.isNotEmpty()?noticeText:
             outputState;
-        ribbon.warning=noticeError||outputState=="AUDIO DRIVER NOT RESPONDING";
-        const auto status=noticeText.isEmpty()?outputState:outputState+" | "+noticeText;
+        ribbon.warning=noticeError||outputHeld||outputState=="AUDIO DRIVER NOT RESPONDING";
+        const auto status=!noticeError||noticeText.isEmpty()?outputState:outputState+" | "+noticeText;
         file.setTooltip(status);native.setHostStatus(status);
         ribbon.repaint();repaint(0,0,getWidth(),headerHeight);
     }
@@ -820,7 +830,9 @@ private:
             }
         }
     };
-    juce::TextButton mode{"RETURN TO NATIVE MIXER"},stop{"!"};
+    juce::TextButton mode{"RETURN TO NATIVE MIXER"},resumeAudio{"Resume audio"};
+    bool outputHeld=false;
+    juce::uint32 lastOutputSignal=0;
     Shortcut quickPlayer{"Player",Shortcut::Glyph::player},quickSoundPad{"SoundPad",Shortcut::Glyph::pads},
              quickYouTube{"YouTube",Shortcut::Glyph::youtube};
     using RibbonCommand=NativeMixerBank::RibbonCommand;

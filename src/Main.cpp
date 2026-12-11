@@ -1521,9 +1521,13 @@ public:
             });
 #endif
         nativeMixerHost_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
-        nativeMixerHost_->onPanic=[this]{
-            if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
-            armix::hotkey::Mapping mapping;mapping.operation="PANIC_MUTE";fireNativeHotkey(mapping);
+        nativeMixerHost_->onResumeAudio=[this]{
+            if(updaterProbeMode_||sessionLifecycleShuttingDown_||!operatorOutputMuted_)return;
+            auto request=std::make_unique<juce::DynamicObject>();
+            request->setProperty("action","monitor");
+            request->setProperty("value",true);
+            onAction(juce::var(request.release())); // existing verified MAIN arm
+            if(!operatorOutputMuted_)nativeMixerHost_->notice({},false);
         };
 #if defined(_WIN32)
         nativeMixerHost_->onWindow=[this](auto command){
@@ -22367,7 +22371,11 @@ private:
             recoveryEpisode!=0&&!startupAudioSetupPresented_);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_){
-            nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),callbackFault);
+            const bool outputSignal=!callbackFault&&juce::jmax(
+                double(state.getProperty("driverBufferPeakLeft",0.0)),
+                double(state.getProperty("driverBufferPeakRight",0.0)))>0.00001;
+            nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),
+                callbackFault,operatorOutputMuted_,outputSignal);
             // Opening this nonmodal panel only reads inventory. A later
             // distinct recovery episode can offer it once without nagging.
             if(nativeGuiReady_&&isShowing()){

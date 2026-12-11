@@ -1672,7 +1672,22 @@ public:
         const auto controlStatus=gate.status=="NATIVE_WIRE_FEEDBACK_CYCLE"
             ?juce::String("WIRE would create feedback. Check existing routes and FX sidechain sources.")
             :gate.status;
-        const auto detail=(projection.admitted?"Mixer - "+(physical.status.isNotEmpty()?physical.status+" | ":juce::String{})+(rackGate.pending?"FX "+rackGate.status:editor.hasPending()?editor.status:controlStatus.isNotEmpty()?controlStatus:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.hasPending()?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(editor.status.isNotEmpty()?editor.status:gate.status.isNotEmpty()&&gate.status!="Unavailable"?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):juce::String("No admitted ChannelId graph - read-only"));
+        juce::StringArray parts;
+        const auto append=[&parts](const juce::String& message,const juce::String& prefix={}){
+            // These are idle/unmounted command latches, not PCM or FX health.
+            if(message.isEmpty()||message=="Unavailable"||message=="Accepted"||
+               message=="Ready"||message=="FX editor opened")return;
+            parts.addIfNotAlreadyThere(prefix+message);
+        };
+        if(hostStatus.isNotEmpty())parts.add(hostStatus);
+        if(projection.admitted){
+            append(physical.status);append(controlStatus);
+            append(rackGate.status,"FX action: ");append(editor.status);
+        }else if(projection.logicalOnly)parts.add(projection.logicalToken.isNotEmpty()?
+            "Offline workspace - editable":"Offline workspace - read-only");
+        else parts.add("Mixer controls syncing");
+        append(fileGate.status);
+        const auto detail=parts.joinIntoString("  |  ");
         g.setColour(juce::Colour(0xff292b2c));g.fillRect(footer);
         g.setColour(juce::Colour(0xff111111));g.drawHorizontalLine(footer.getY(),float(footer.getX()),float(footer.getRight()));
         footer=footer.reduced(11,0);
@@ -1689,11 +1704,10 @@ public:
         }else{
             auto guard=footer.removeFromRight(106);
             g.setColour(juce::Colour(projection.admitted?0xff9ec8d0:0xffd8b981));
-            g.drawText(projection.admitted?"LIVE MIXER":"NO LIVE AUDIO",guard,juce::Justification::centredRight,true);
+            g.drawText(projection.admitted?"LIVE MIXER":"WORKSPACE",guard,juce::Justification::centredRight,true);
         }
         g.setColour(juce::Colour(0xff9aa0a2));
-        g.drawFittedText(fileGate.status.isNotEmpty()?fileGate.status:hostStatus.isNotEmpty()?hostStatus+"  |  "+detail:detail,
-            footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
+        g.drawFittedText(detail,footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:

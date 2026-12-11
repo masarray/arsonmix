@@ -48,8 +48,9 @@ class LandingReleaseContract(unittest.TestCase):
             html = (base / "index.html").read_text("utf-8")
             js = (base / "downloads.js").read_text("utf-8")
             css = (base / "landing.css").read_text("utf-8")
-            self.assertIn('<link rel="icon" href="./favicon.ico?v=brand-20261107"', html)
-            self.assertIn("apple-touch-icon.png", html)
+            for icon in ("favicon.ico", "favicon-16x16.png", "favicon-32x32.png", "apple-touch-icon.png"):
+                self.assertIn(f'href="./{icon}?v=prism-metal-20261211"', html)
+                self.assertTrue((base / icon).is_file(), icon)
             self.assertIn("site.webmanifest", html)
             self.assertIn('src="./arsonmix-128.png"', html)
             self.assertIn('src="./brand-512.png"', html)

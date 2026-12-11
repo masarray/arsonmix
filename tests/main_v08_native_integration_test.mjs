@@ -360,3 +360,16 @@ test('native context menu keeps the click coordinate and MIDI Learn uses authori
  assert.match(main,/if\(action=="nativeAuxMidi"\)\{openNativeMidi\(request\);return;\}/);
  assert.match(midi,/row\.getProperty\("channelId",\{\}\)==id&&row\.getProperty\("operation",\{\}\)==op&&\s*row\.getProperty\("insertId",\{\}\)\.toString\(\)==insert&&row\.getProperty\("admitted",\{\}\)==juce::var\(true\)/);
 });
+
+test("native ribbon cannot stop audio and explicitly restores verified MAIN from a held session",()=>{
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ assert.doesNotMatch(host,/stop\{"!"\}|onPanic|Emergency stop audio/);
+ assert.match(host,/resumeAudio\.setVisible\(nativeSelected&&outputHeld\)/);
+ assert.match(host,/if\(outputHeld&&onResumeAudio\)onResumeAudio\(\)/);
+ assert.match(main,/onResumeAudio=\[this\]\{[\s\S]*?if\([^\n]*!operatorOutputMuted_\)return;[\s\S]*?setProperty\("action","monitor"\);\s*request->setProperty\("value",true\);\s*onAction/);
+ assert.match(main,/driverBufferPeakLeft[\s\S]{0,105}driverBufferPeakRight[\s\S]{0,230}callbackFault,operatorOutputMuted_,outputSignal/);
+ assert.match(host,/held\?"MAIN paused"[\s\S]{0,125}recentSignal\?"Audio output active"/);
+ assert.match(bank,/message=="Unavailable"\|\|message=="Accepted"/);
+ assert.match(bank,/append\(rackGate\.status,"FX action: "\)/);
+});

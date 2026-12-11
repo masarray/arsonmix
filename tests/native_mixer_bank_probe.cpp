@@ -1643,7 +1643,7 @@ int runBankProbe(int argc,char** argv){
         int dispatched=0,stops=0;
         juce::var lastRequest;
         NativeMixerHostSurface host([&](juce::var q){++dispatched;lastRequest=std::move(q);});
-        host.onPanic=[&]{++stops;};
+        host.onResumeAudio=[&]{++stops;};
         int changes=0;host.onModeChanged=[&](bool){++changes;};
         host.setVisible(true);host.setSize(768,1032);
         check(host.nativeSurface().isVisible(),"native-only host starts without even a compatibility Component");
@@ -2136,6 +2136,7 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(file);
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"whole-window raster");
         };
+        host.setOutputState(false,false,false,true);
         for(const int width:{555,768,1050,1920}){
             host.setSize(width,1032);
             for(const char* label:{"Mixer","Player","FX Rack","Routing","Scenes","Audio I/O"}){
@@ -2147,10 +2148,10 @@ int runBankProbe(int argc,char** argv){
                 check(host.getComponentAt(point)==tab,"host workflow tab centre receives hit");
                 tab->onClick();
                 check(tab->getToggleState()&&changes==0&&host.nativeSurface().isVisible(),"native commands do not switch the renderer");
-                auto* stop=find(find,host,"!");
-                check(stop!=nullptr,"emergency STOP retained in every workflow");
+                auto* stop=find(find,host,"Resume audio");
+                check(stop!=nullptr,"Resume audio appears in every workflow during a hold");
                 check(host.getComponentAt(host.getLocalPoint(stop,stop->getLocalBounds().getCentre()))==stop,
-                      "emergency STOP independently reachable");
+                      "Resume audio is independently reachable");
                 if(width==768||width==1920)
                     raster("native-host-"+juce::String(width)+"-"+juce::String(label).replaceCharacter('/','-')+".png");
                 if(juce::String(label)=="Scenes"){
@@ -2170,7 +2171,7 @@ int runBankProbe(int argc,char** argv){
                     const auto rect=host.getLocalArea(pad,pad->getLocalBounds());
                     check(clip.contains(rect)&&host.getComponentAt(rect.getCentre())==pad&&
                           clip.getRight()+4<=host.getLocalArea(stop,stop->getLocalBounds()).getX(),
-                          "Audio I/O SoundPad reachable after scrolling and does not collide with STOP");
+                          "Audio I/O SoundPad reachable after scrolling and does not collide with Resume audio");
                     lane->setViewPosition(0,0);
                 }
                 if(juce::String(label)=="Routing"){
@@ -2182,14 +2183,14 @@ int runBankProbe(int argc,char** argv){
                     const auto box=host.getLocalArea(pad,pad->getLocalBounds());
                     check(clip.contains(box)&&host.getComponentAt(box.getCentre())==pad&&
                           clip.getRight()+4<=host.getLocalArea(stop,stop->getLocalBounds()).getX(),
-                          "compact Routing SoundPad is reachable after scrolling and cannot overlap fixed STOP");
+                          "compact Routing SoundPad is reachable after scrolling and cannot overlap Resume audio");
                     lane->setViewPosition(0,0);
                 }
                 if(juce::String(label)=="FX Rack"){
                     for(const auto& caption:juce::StringArray{"mixer.workflow.fx.power","mixer.workflow.fx.plugins","SoundPad"}){
                         auto* button=find(find,host,caption);
                         check(button&&host.getComponentAt(host.getLocalPoint(button,button->getLocalBounds().getCentre()))==button,
-                              "each FX workflow control receives pointer without STOP overlap");
+                              "each FX workflow control receives pointer without overlap");
                     }
                 }
                 if(juce::String(label)=="Mixer"){
@@ -2199,7 +2200,7 @@ int runBankProbe(int argc,char** argv){
                         const auto clip=host.getLocalArea(viewport,viewport->getLocalBounds());
                         const auto visible=host.getLocalArea(pad,pad->getLocalBounds()).getIntersection(clip);
                         const auto stopBox=host.getLocalArea(stop,stop->getLocalBounds());
-                        check(clip.getRight()+4<=stopBox.getX(),"ribbon lane leaves a reserved gap before fixed STOP");
+                        check(clip.getRight()+4<=stopBox.getX(),"ribbon lane leaves a reserved gap before Resume audio");
                         if(!visible.isEmpty())
                             check(host.getComponentAt(visible.getCentre())==pad,"visible SoundPad region receives only SoundPad");
                         const auto previous=viewport->getViewPosition();
@@ -2242,7 +2243,7 @@ int runBankProbe(int argc,char** argv){
             ack.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
             check(panel.receive("arMixNativeShowSaveAck",ack)&&sent==1,"closing never cancels, replays or refuses the correlated receipt");
         }
-        check(stops==0,"workflow navigation must not submit emergency output");
+        check(stops==0,"workflow navigation must not submit audio recovery");
         check(dispatched==0,"switching workflow never dispatches an audio or file action");
         selectTab("FX Rack");
         auto* ribbonPower=find(find,host,"mixer.workflow.fx.power");
@@ -2291,7 +2292,7 @@ int runBankProbe(int argc,char** argv){
         aux->onClick();group->onClick();
         check(dispatched==4&&!aux->isEnabled()&&!group->isEnabled()&&lastRequest.getProperty("purpose",{})==juce::var("AUX"),
               "Routing sends exactly one canonical create and awaits readback");
-        std::cout<<"PASS: whole native host workflow hit targets, fixed STOP clearance and rasters\n";
+        std::cout<<"PASS: whole native host workflow hit targets, recovery button clearance and rasters\n";
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-ribbon"){
@@ -2770,21 +2771,26 @@ int runBankProbe(int argc,char** argv){
             return find(find,host);
         };
         auto* mode=findButton("RETURN TO NATIVE MIXER");
-        auto* panic=findButton("!");
-        check(mode&&!mode->isVisible()&&panic&&panic->isVisible()&&panic->isEnabled(),"compatibility no longer crowds the native header; panic remains");
-        int stopped=0;host.onPanic=[&]{++stopped;};
+        auto* resume=findButton("Resume audio");
+        check(mode&&!mode->isVisible()&&resume&&!resume->isVisible()&&!findButton("!"),
+              "normal mixer has no global stop button and no recovery prompt");
+        int resumed=0;host.onResumeAudio=[&]{++resumed;};
         const auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto time=juce::Time::getCurrentTime();
-        const auto position=panic->getLocalBounds().getCentre().toFloat();
-        const auto event=[&](juce::ModifierKeys mods){return juce::MouseEvent(source,position,mods,0,0,0,0,0,panic,panic,time,position,time,1,false);};
-        auto& panicComponent=static_cast<juce::Component&>(*panic);
-        panicComponent.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
-        panicComponent.mouseUp(event({}));
+        resume->onClick();check(resumed==0,"no recovery command in normal playback");
+        host.setOutputState(false,false,false,true);
+        check(resume->isVisible()&&resume->isEnabled(),"explicit hold exposes recovery");
+        const auto position=resume->getLocalBounds().getCentre().toFloat();
+        const auto event=[&](juce::ModifierKeys mods){return juce::MouseEvent(source,position,mods,0,0,0,0,0,resume,resume,time,position,time,1,false);};
+        auto& resumeComponent=static_cast<juce::Component&>(*resume);
+        resumeComponent.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        resumeComponent.mouseUp(event({}));
+        check(resumed==1&&resume->isVisible(),"one explicit resume; stays available pending real readback");
+        host.setOutputState(true,false,false,false);
         host.showNative(false);
-        check(compatibility.isVisible()&&!host.nativeSurface().isVisible()&&panic->isVisible(),"explicit compatibility; panic retained");
+        check(compatibility.isVisible()&&!host.nativeSurface().isVisible()&&!resume->isVisible(),"explicit compatibility; no stranded recovery button");
         host.showNative(true);
-        check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
-        check(stopped==1,"panic callback independent of renderer");
+        check(!compatibility.isVisible()&&host.nativeSurface().isVisible()&&!resume->isVisible(),"verified MAIN hides recovery");
         host.onBrowser=[](int){};
         for(int w:{555,680,720,960,1049,1050,1440,1680,1920}){
             host.setSize(w,900);
