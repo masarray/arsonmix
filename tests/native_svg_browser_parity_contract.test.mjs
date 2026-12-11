@@ -176,3 +176,12 @@ test('Patch Matrix axes are presentation-only and share the approved gray chassi
  assert.match(route,/bank\.routingArtwork\(\)\.drawUtilityMetal\(g,a\)/);
  assert.match(route,/armix::ui::FloatingCloseButton close/);
 });
+
+test('SVG hardware patch commits only an unambiguous input to the canonical source owner',()=>{
+ const nativeBank=read('src/native_mixer/NativeMixerBank.h');
+ assert.match(nativeBank,/if\(!output&&commitMatrixInput\(id,pin,epoch,workspace,revision,roster,true\)\)return;\s*showPhysicalMenu/);
+ assert.match(nativeBank,/uniquePhysicalPick&&!remove&&std::find_if\(std::next\(it\),choices\.end\(\),matchPin\)!=choices\.end\(\)/);
+ assert.match(nativeBank,/physical\.begin\(projection,physicalSnapshot,id,false,choice,now\(\)\)/);
+ assert.match(nativeBank,/if\(!output\|\|\(bus!="MAIN"&&bus!="MONITOR"\)\)return;/);
+ assert.match(main,/engine_\.patchNativeInputSource\(/);
+});
