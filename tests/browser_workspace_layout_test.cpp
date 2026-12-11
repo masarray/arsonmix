@@ -1,9 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/browser/BrowserWorkspaceLayout.h"
 #include "../src/browser/BrowserAddressPolicy.h"
+#include "../engine/browser/BrowserRecoveryBudget.h"
 #include <cassert>
 using namespace armix::browser;
+static int checkBrowserRecovery(){
+    armix::browser::BrowserRecoveryBudget budget;
+    budget.begin();
+    if(budget.claim(25000,true))return 1; // failed startup is not restarted
+    budget.observedFrame(25001);
+    if(budget.claim(25002,false)||!budget.claim(25003,true))return 2; // visible only
+    if(budget.claim(25004,true))return 3; // retiring process cannot queue twice
+    budget.begin();
+    if(budget.claim(50000,true))return 4; // replacement never became usable
+    budget.observedFrame(50001);
+    budget.observedFrame(70000); // animation does not move the stable timestamp
+    if(budget.claim(110000,true)||!budget.claim(110001,true))return 5;
+    budget.begin();
+    budget.observedFrame(112000);
+    if(budget.claim(112001,true))return 6; // consecutive crashes don't loop
+    budget.reset(); // deliberate Close ends this user's session
+    budget.begin();
+    budget.observedFrame(115000);
+    if(!budget.claim(115001,true))return 7;
+    return 0;
+}
 int main(){
+    if(const int result=checkBrowserRecovery())return result;
     static_assert(browserToolbarHeight==36&&browserToolbarControlHeight==28);
     assert(resolveAddress(" YOUTUBE ")==youtubeHome);
     assert(resolveAddress("youtube music")=="https://music.youtube.com/");
