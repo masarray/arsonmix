@@ -628,8 +628,6 @@ public:
         viewport.onStatus=[this]{updateStatus();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
         reload.onClick=[this]{reloadPage();};home.onClick=[this]{navigate("https://www.youtube.com/");};
-        dockL.onClick=[this]{if(onDock)onDock(BrowserDock::left);};dockR.onClick=[this]{if(onDock)onDock(BrowserDock::right);};
-        floatButton.onClick=[this]{if(onFloat)onFloat();};
         zoomMinus.onClick=[this]{session.send(Action::zoom,-1);};
         zoomReset.onClick=[this]{session.send(Action::zoom,0);};
         zoomPlus.onClick=[this]{session.send(Action::zoom,1);};
@@ -642,12 +640,10 @@ public:
             m.addItem(2,"Reload");
             m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
-            if(!armix::browser::browserToolbarGeometry(getWidth()).expanded){
-                m.addSeparator();m.addSectionHeader("Browser placement");
-                m.addItem(5,"Dock left",true,dockL.getToggleState());
-                m.addItem(6,"Dock right",true,dockR.getToggleState());
-                m.addItem(7,floatButton.getButtonText());
-            }
+            m.addSeparator();m.addSectionHeader("Browser placement");
+            m.addItem(5,"Dock left",true,!toolbarFloating_&&toolbarDock_==BrowserDock::left);
+            m.addItem(6,"Dock right",true,!toolbarFloating_&&toolbarDock_==BrowserDock::right);
+            m.addItem(7,toolbarFloating_?"Dock back":"Float");
             if(!saved.isEmpty()){m.addSeparator();for(int i=0;i<saved.size();++i)m.addItem(100+i,saved[i]);}
             if(!history.isEmpty()){
                 m.addSeparator();m.addSectionHeader("Recent pages");
@@ -719,9 +715,7 @@ public:
         viewport.refreshSession();updateStatus();
     }
     void setPresentation(bool floating,BrowserDock side){
-        dockL.setToggleState(!floating&&side==BrowserDock::left,juce::dontSendNotification);
-        dockR.setToggleState(!floating&&side==BrowserDock::right,juce::dontSendNotification);
-        floatButton.setButtonText(floating?"Dock back":"Float");
+        toolbarFloating_=floating;toolbarDock_=side;
     }
     void paint(juce::Graphics& g)override{
         // Actual approved mixer grain, shared decoder and chassis paint.
@@ -738,10 +732,6 @@ public:
         const auto rect=[](armix::browser::Bounds b){return juce::Rectangle<int>{b.x,b.y,b.w,b.h};};
         const std::array<juce::TextButton*,4> navigation{&back,&forward,&reload,&home};
         for(std::size_t i=0;i<navigation.size();++i)navigation[i]->setBounds(rect(nav.navigation[i]));
-        const auto placement=[&](juce::TextButton& b,armix::browser::Bounds bounds){
-            b.setVisible(nav.expanded);b.setBounds(rect(bounds));
-        };
-        placement(floatButton,nav.floating);placement(dockR,nav.dockRight);placement(dockL,nav.dockLeft);
         more.setBounds(rect(nav.more));closeButton.setBounds(rect(nav.close));address.setBounds(rect(nav.address));
         auto foot=r.removeFromBottom(24).reduced(2,1);
         zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
@@ -766,7 +756,7 @@ public:
     BrowserRuntimeSession session;juce::StringArray bookmarks,recent;
 private:
     using Action=BrowserRuntimeSession::Action;
-    std::array<juce::TextButton*,12> buttons(){return {&back,&forward,&reload,&home,&more,&closeButton,&dockL,&dockR,&floatButton,&zoomMinus,&zoomReset,&zoomPlus};}
+    std::array<juce::TextButton*,9> buttons(){return {&back,&forward,&reload,&home,&more,&closeButton,&zoomMinus,&zoomReset,&zoomPlus};}
     void setAddress(juce::String url){
         // Hide only the redundant secure scheme. Copy current address still
         // returns the complete accepted URL; HTTP remains explicit.
@@ -818,11 +808,12 @@ private:
     }
     BrowserChromeLook look;
     BrowserGlassButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
-        more{"Menu"},closeButton{"Hide Browser"},dockL{"Dock L"},dockR{"Dock R"},floatButton{"Float"},
+        more{"Menu"},closeButton{"Hide Browser"},
         zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
     int lastZoom_=-1;
     juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl,lastDraft_,lastObservedUrl_;
-    bool audioIntentSent_=false;
+    bool audioIntentSent_=false,toolbarFloating_=false;
+    BrowserDock toolbarDock_=BrowserDock::right;
 };
 
 // The model remains the only layout state; presentation never owns audio.

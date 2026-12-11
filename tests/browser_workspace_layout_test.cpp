@@ -30,7 +30,6 @@ int main(){
     assert(completeAddress("https://").empty());
     for(int w=480;w<=3840;++w){
         const auto bar=browserToolbarGeometry(w);
-        assert(bar.expanded==(w>=620));
         int right=0;
         const auto fit=[&](Bounds b){
             assert(b.x>=right&&b.y==4&&b.h==browserToolbarControlHeight&&b.w>0);
@@ -40,8 +39,8 @@ int main(){
         fit(bar.address);assert(bar.address.w>=100);
         fit(bar.more);
         fit(bar.close);
-        if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
-        else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
+        // Placement actions live in More at every width; address gets all available space.
+        assert(bar.address.w==w-223);
         assert(right==w-6);
         // Device-pixel projection of logical geometry at common Windows scale factors.
         // This proves rounding and non-overlap, not actual monitor DPI transitions.
@@ -55,7 +54,6 @@ int main(){
             };
             for(auto q:bar.navigation)checkPixels(q);
             checkPixels(bar.address);checkPixels(bar.more);checkPixels(bar.close);
-            if(bar.expanded){checkPixels(bar.dockLeft);checkPixels(bar.dockRight);checkPixels(bar.floating);}
         }
     }
     BrowserWorkspaceLayout s;

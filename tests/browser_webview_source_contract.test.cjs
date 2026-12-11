@@ -91,6 +91,8 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  assert.match(css,/\.app\[data-armix-browser-docked\] > :is\(\.console-pane,\.status-bar\)\s*\{/);
  assert.doesNotMatch(host,/DockCaption|shellOwnsWindowButtons/);
  assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
+ assert.doesNotMatch(toolbar,/dockL\.onClick|dockR\.onClick|floatButton\.onClick|nav\.expanded/);
+ assert.match(toolbar,/m\.addSectionHeader\("Browser placement"\);[\s\S]*?m\.addItem\(5,"Dock left"[\s\S]*?m\.addItem\(6,"Dock right"[\s\S]*?m\.addItem\(7,toolbarFloating_\?"Dock back":"Float"\);/);
 });
 
 test("Inline popups hide the whole Browser presentation without manipulating media",()=>{
