@@ -55,3 +55,7 @@ add_custom_command(TARGET browser_workspace POST_BUILD
 add_executable(browser_workspace_smoke browser_workspace_smoke_win.cpp)
 target_compile_features(browser_workspace_smoke PRIVATE cxx_std_20)
 target_link_libraries(browser_workspace_smoke PRIVATE ole32)
+
+add_executable(resume_tone_detector_test resume_tone_detector_test.cpp)
+target_compile_features(resume_tone_detector_test PRIVATE cxx_std_20)
+add_test(NAME resume_tone_detector COMMAND resume_tone_detector_test)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "resume_endpoint_probe_win.h"
 #include "../../engine/browser/BrowserProcessJobWin.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
 #include "../../engine/core/DynamicPreparedMixerBlock.h"
@@ -72,7 +73,10 @@ int wmain(int argc,wchar_t** argv){
     const auto fx=[](ChannelId,float*,float*,int)noexcept{};
     bool graphOk=true,micOnly=false,browserHeard=false;
     std::uint64_t pulseSignalFrames=0;
+    probe::ResumeEndpointProbe endpointProbe;
+    auto endpointResult=resumeFixture?endpointProbe.start():E_NOTIMPL;
     const auto render=[&]{
+        if(resumeFixture&&SUCCEEDED(endpointResult))endpointResult=endpointProbe.poll(true);
         const bool active=ingress.pull(l.data(),r.data(),480);
         const std::array<DynamicPlayerPcmBlock,1> block{{{armix::browser::sourceId,l.data(),r.data()}}};
         const auto view=active?std::span<const DynamicPlayerPcmBlock>(block):std::span<const DynamicPlayerPcmBlock>{};
@@ -131,9 +135,13 @@ int wmain(int argc,wchar_t** argv){
     if(resumeFixture){
         // Optional exact-runtime diagnostic. The interval leaves at least
         // two seconds of real silence between the two user-initiated bursts.
-        std::array<std::uint64_t,2> measured{};
+        std::array<std::uint64_t,2> measured{},endpointWindows{};
+        const auto baselineEndpointWindows=endpointProbe.toneWindows;
         for(std::size_t i=0;i<measured.size();++i){
             pulseSignalFrames=0;
+            if(SUCCEEDED(endpointResult))endpointResult=endpointProbe.poll(false);
+            endpointProbe.resetWindow();
+            const auto startEndpointWindows=endpointProbe.toneWindows;
             Mail::Event click{};click.op=Mail::Op::mouseDown;
             click.a=320;click.b=240;click.d=1;click.modifiers=16;
             if(!m.push(click))return finish(20);
@@ -142,6 +150,7 @@ int wmain(int argc,wchar_t** argv){
             const auto clicked=GetTickCount64();
             if(!wait([&]{return GetTickCount64()-clicked>=4000;}))return finish(20);
             measured[i]=pulseSignalFrames;
+            endpointWindows[i]=endpointProbe.toneWindows-startEndpointWindows;
         }
         constexpr std::uint64_t expected=48000;
         const bool complete=graphOk&&std::all_of(measured.begin(),measured.end(),[](auto n){
@@ -150,7 +159,17 @@ int wmain(int argc,wchar_t** argv){
         std::ofstream("browser-resume-pcm-receipt.json")
             <<"{\"expectedFrames\":"<<expected<<",\"firstSignalFrames\":"<<measured[0]
             <<",\"resumeSignalFrames\":"<<measured[1]<<",\"mixerPcmComplete\":"<<(complete?"true":"false")
-            <<",\"directEndpointMeasured\":false}\n";
+            <<",\"directEndpointMeasured\":"<<(SUCCEEDED(endpointResult)?"true":"false")
+            <<",\"endpointHresult\":"<<endpointResult
+            <<",\"endpointBaselineToneWindows\":"<<baselineEndpointWindows
+            <<",\"endpointFirstToneWindows\":"<<endpointWindows[0]
+            <<",\"endpointResumeToneWindows\":"<<endpointWindows[1]<<"}\n";
+        if(FAILED(endpointResult)||baselineEndpointWindows!=0){
+            faultStage="resume-endpoint-inconclusive";return finish(21);
+        }
+        if(endpointWindows[0]!=0||endpointWindows[1]!=0){
+            faultStage="resume-direct-endpoint-leak";return finish(22);
+        }
         faultStage="resume-pcm-coverage";
         return finish(complete?0:20);
     }

@@ -36,7 +36,11 @@ inputs with more than two seconds of silence between them. The receipt
 `browser-resume-pcm-receipt.json` reports signal samples through the canonical
 mixer graph for cold start and after silence, allowing ±2% for chunk boundaries.
 No public website is needed. This opt-in diagnostic is not a new release gate.
-It does **not** measure direct Windows speaker output; verify local leakage
-separately with the Browser channel muted (use low volume), or with an
-independent endpoint recording. Do not use a green PCM receipt as proof of
-speaker isolation.
+The diagnostic also polls WASAPI loopback on the current default multimedia
+output, without rendering MAIN to that device. It reports 10 ms windows
+matching the fixture tone at cold start and resume, plus a pre-play baseline
+and the WASAPI HRESULT. PCM is not saved. Keep competing audio off during the
+run and confirm the tested speaker is the default Windows multimedia endpoint.
+Exit 20 means incomplete mixer PCM; 21 is an inconclusive endpoint check;
+22 means direct fixture audio was detected. A zero count pertains only to the
+monitored device. Verify other output configurations separately.
