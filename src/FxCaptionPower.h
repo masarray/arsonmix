@@ -34,7 +34,7 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     g.setColour(juce::Colour(0x81060b0f));
     g.fillRoundedRectangle(r.translated(0,.85f),radius);
     const auto head=juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
-        active?(hover?0xff326b7eu:0xff285969u):0xff343e44u);
+        active?(down?0xff244f5du:hover?0xff326b7eu:0xff285969u):0xff343e44u);
     const auto foot=juce::Colour(bypassed?0xff392820u:active?0xff214653u:0xff1b2429u);
     g.setGradientFill(juce::ColourGradient(head,r.getX(),r.getY(),
         foot,r.getX(),r.getBottom(),false));
@@ -67,6 +67,19 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     g.setColour(ink);
     g.strokePath(symbol,stroke(1.55f*scale));
 }
+// Kept for the flagship palette inspection and existing native test API.
+struct SonKuCaptionInk { juce::Colour top,bottom,border,ink; };
+inline SonKuCaptionInk sonKuCaptionInk(FxCaptionPower state,bool enabled,bool hover,bool down) {
+    hover=enabled&&hover;down=enabled&&down;
+    const bool bypassed=state==FxCaptionPower::bypassed||state==FxCaptionPower::inheritedBypass;
+    const bool active=state==FxCaptionPower::active;
+    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?0xffadf8ffu:0xff7d8b90u);
+    return {juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
+                active?(down?0xff244f5du:hover?0xff326b7eu:0xff285969u):0xff343e44u),
+            juce::Colour(bypassed?0xff392820u:active?0xff214653u:0xff1b2429u),
+            ink.withAlpha(active?.92f:hover?.74f:.58f),ink};
+}
+
 // Keep existing editor call sites on the same renderer. Disabling a command
 // suppresses pointer feedback, not the last accepted ON/OFF indication.
 inline void paintSonKuCaptionPower(juce::Graphics& g,juce::Rectangle<float> r,

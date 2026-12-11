@@ -202,8 +202,8 @@ int main(int argc,char** argv){
                 std::cout<<key->getComponentID()<<" changed pixels idle/hover/press "<<ih<<"/"<<hd<<"/"<<id<<"\n";
                 require(ih>100&&hd>100&&id>100,"distinct rendered idle hover and pressed colors");
             }
-            require(Skin::iconPalette(PS::rackOff,false,true,true).ink==sonkuColour(0xf0c483),"rack bypass amber");
-            require(Skin::iconPalette(PS::unknown,false,true,true).ink==sonkuColour(0x8498a4),"unavailable grey");
+            require(Skin::iconPalette(PS::rackOff,false,true,true).ink==juce::Colour(builtInFxBypassAmber),"rack bypass shares the global amber");
+            require(Skin::iconPalette(PS::unknown,false,true,true).ink==sonkuColour(0x7d8b90),"unavailable grey");
         }
         snapshot(*face,dir,"large");
         std::ofstream metrics(dir.getChildFile("focused-process.csv").getFullPathName().toStdString());
