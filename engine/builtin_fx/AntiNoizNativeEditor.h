@@ -2,6 +2,7 @@
 #pragma once
 #include "AntiNoizProcessor.h"
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include <NativeAntiNoizArtwork.h>
@@ -29,10 +30,10 @@ public:
     };
     explicit AntiNoizNativeEditor(P& p):AudioProcessorEditor(p),processor(p){
         setOpaque(true);
-        for(auto& b:{&power,&program,&save,&lcd,&pro,&learn,&learn2,&clear,&audition,
+        for(auto& b:{&program,&save,&lcd,&pro,&learn,&learn2,&clear,&audition,
                      &manual,&gate,&spectral,&fixed,&smart})
             mount(*b);
-        power.setComponentID("an.power");power.setButtonText(juce::String::fromUTF8("\xe2\x8f\xbb"));power.power=true;power.setToggleable(true);
+        power.setComponentID("an.power");addAndMakeVisible(power);
         program.setComponentID("an.program");save.setComponentID("an.save");lcd.setComponentID("an.lcd");lcd.flat=true;
         pro.setComponentID("an.pro");learn.setComponentID("an.learn");learn2.setComponentID("an.learn-pro");
         clear.setComponentID("an.clear");audition.setComponentID("an.audition");
@@ -205,16 +206,16 @@ private:
     } look;
     struct Button final:juce::Button{
         explicit Button(const char* text=""):juce::Button(text){}
-        bool flat=false,power=false;
+        bool flat=false;
         void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
             const auto r=getLocalBounds().toFloat().reduced(.5f);
             if(flat){if(hasKeyboardFocus(false)){g.setColour(juce::Colour(0x0dc7f1ea));g.fillRoundedRectangle(r,4);}return;}
-            auto a=juce::Colour(getToggleState()?0xff375c50:power?0xff4b383c:0xff46545c);
-            const auto b=juce::Colour(getToggleState()?0xff203d35:power?0xff31272e:0xff242e35);
+            auto a=juce::Colour(getToggleState()?0xff375c50:0xff46545c);
+            const auto b=juce::Colour(getToggleState()?0xff203d35:0xff242e35);
             if(pressed)a=a.darker(.28f);else if(hover)a=a.brighter(.13f);
             g.setGradientFill(juce::ColourGradient(a,0,0,b,0,r.getBottom(),false));g.fillRoundedRectangle(r,3.f);
             g.setColour(juce::Colour(hover?0xff788b8e:0xff36454b));g.drawRoundedRectangle(r,3.f,1.f);
-            label(g,getButtonText(),getLocalBounds().reduced(3,0),power?16.f:11.f,power,juce::Justification::centred,
+            label(g,getButtonText(),getLocalBounds().reduced(3,0),11.f,false,juce::Justification::centred,
                 juce::Colour(isEnabled()?(getToggleState()?0xffc0f5df:0xffd5dfe1):0xff859190));
         }
     };
@@ -346,7 +347,9 @@ private:
         toggle(manual,s.manual.enabled,editable&&quiet);toggle(gate,s.manual.gate,editable&&quiet&&s.manual.enabled);
         toggle(smart,s.manual.smartVoice,editable&&quiet&&s.manual.enabled);
         toggle(spectral,s.spectralEnabled,editable&&quiet);toggle(fixed,s.spectralManual,editable&&quiet&&s.spectralEnabled);
-        toggle(power,s.enabled&&retained()&&hostGate()==B::none,editable&&quiet&&!blocked());
+        const auto acceptedBypass=hostGate()==B::none&&!s.enabled?B::insert:hostGate();
+        power.present(armix::ui::captionPowerFromReadback(retained(),acceptedBypass),
+            editable&&quiet&&!blocked());
         lcd.setEnabled(!capturing());learn.setEnabled(allowed(K::learn));learn2.setEnabled(learn.isEnabled());
         clear.setEnabled(allowed(K::clearProfile));audition.setEnabled(allowed(K::audition));audition.setToggleState(activeAudition(),juce::dontSendNotification);
         const char* learnLabel=capturing()?"Capturing":"Learn noise";learn.setButtonText(learnLabel);learn2.setButtonText(learnLabel);
@@ -447,7 +450,8 @@ private:
     std::array<Param,15> parameters;
     std::array<Button,4> modes;
     std::array<Button,3> tabs;
-    Button power,program,save{"Save preset"},lcd,pro,learn{"Learn noise"},learn2{"Learn noise"},
+    armix::ui::FxCaptionPowerControl power{"Anti Noiz power"};
+    Button program,save{"Save preset"},lcd,pro,learn{"Learn noise"},learn2{"Learn noise"},
            clear{"Reset profile"},audition{"Noise only / 2s"},manual{"Manual"},gate{"Gate"},spectral{"On"},fixed{"Fixed profile"},smart{"Smart Voice"};
     juce::TextEditor presetName;
     armix::ui::FloatingCloseButton close;

@@ -65,4 +65,42 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     g.setColour(ink);
     g.strokePath(symbol,stroke(1.55f*scale));
 }
+inline juce::Colour captionColour(unsigned rgb) {return juce::Colour(0xff000000u|rgb);}
+struct SonKuCaptionInk {juce::Colour top,bottom,border,ink;};
+inline SonKuCaptionInk sonKuCaptionInk(FxCaptionPower state,bool enabled,bool hover,bool down) {
+    const auto palette=[](unsigned top,unsigned bottom,unsigned border,unsigned ink){
+        return SonKuCaptionInk{captionColour(top),captionColour(bottom),captionColour(border),captionColour(ink)};
+    };
+    auto p=state==FxCaptionPower::active?palette(0x335c51,0x204539,0x428969,0x76f0b9):
+        state==FxCaptionPower::bypassed?palette(0x533b42,0x3a3039,0x83525a,0xe99b9f):
+        state==FxCaptionPower::inheritedBypass?palette(0x544737,0x41382d,0x846948,0xf0c483):
+        palette(0x3a4751,0x2b3941,0x4b5d66,0x8498a4);
+    if(enabled&&(down||hover)){
+        // Distinct momentary feedback within the currently accepted state hue.
+        // Do not preview the opposite ON/OFF state before acknowledgement.
+        p.top=down?p.top.darker(.20f):p.top.brighter(.17f);
+        p.bottom=down?p.bottom.darker(.23f):p.bottom.brighter(.17f);
+        p.border=p.border.brighter(down?.35f:.20f);
+        p.ink=p.ink.interpolatedWith(juce::Colours::white,down?.34f:.18f);
+    }
+    return p;
+}
+// 8D-SonKu flagship caption, shared without loading SonKu art or DSP.
+inline void paintSonKuCaptionPower(juce::Graphics& g,juce::Rectangle<float> r,
+FxCaptionPower state,bool enabled,bool hover,bool down,bool focus) {
+    const auto p=sonKuCaptionInk(state,enabled,hover,down);
+    const auto face=r.reduced(.8f);
+    g.setGradientFill(juce::ColourGradient(p.top,0.f,face.getY(),p.bottom,0.f,face.getBottom(),false));
+    g.fillRoundedRectangle(face,4.f);
+    g.setColour(p.border);g.drawRoundedRectangle(face,4.f,1.f);
+    if(enabled&&down){g.setColour(juce::Colours::black.withAlpha(.20f));g.drawRoundedRectangle(face.reduced(1.1f),3.f,1.f);}
+    if(focus){g.setColour(captionColour(0x9cdbe7));g.drawRoundedRectangle(face.reduced(2.f),2.f,.9f);}
+    const auto cx=r.getCentreX(),cy=r.getCentreY();
+    g.setColour(p.ink);
+    // Preserve the approved 20px Power artwork; Close uses shared chrome.
+    juce::Path icon;
+    icon.addCentredArc(cx,cy+.625f,6.875f,6.875f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
+    icon.startNewSubPath(cx,cy-9.375f);icon.lineTo(cx,cy-1.25f);
+    g.strokePath(icon,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+}
 } // namespace armix::ui

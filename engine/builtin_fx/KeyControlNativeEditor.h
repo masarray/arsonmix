@@ -2,6 +2,7 @@
 #pragma once
 #include "KeyControlProcessor.h"
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include <NativeKeyControlArtwork.h>
 #include <cmath>
@@ -23,9 +24,10 @@ public:
         setup(down,"Lower one semitone","key.down",[this]{step(-1);});
         setup(up,"Raise one semitone","key.up",[this]{step(1);});
         setup(reset,"Reset pitch","key.reset",[this]{send(0);});
-        setup(power,"KeyControl power","key.power",[this]{if(retained()&&host.canEdit&&host.canEdit()&&host.toggle)host.toggle();},true);
-        for(auto* b:{&down,&up,&reset,&power})addAndMakeVisible(*b);
-        power.setToggleable(true);
+        power.setComponentID("key.power");
+        power.onClick=[this]{if(retained()&&host.canEdit&&host.canEdit()&&host.toggle)host.toggle();};
+        for(auto* b:{&down,&up,&reset})addAndMakeVisible(*b);
+        addAndMakeVisible(power);
         wheel.setComponentID("key.wheel");wheel.setTitle("KeyControl pitch wheel");
         wheel.setWantsKeyboardFocus(true);addAndMakeVisible(wheel);
         close.onClick=[this]{if(auto* window=findParentComponentOfClass<juce::DocumentWindow>())window->closeButtonPressed();};
@@ -43,8 +45,8 @@ public:
         if(waiting||!editable)wheel.cancel();
         wheel.setEnabled(editable&&!waiting);down.setEnabled(editable&&!waiting&&accepted>-6);
         up.setEnabled(editable&&!waiting&&accepted<6);reset.setEnabled(editable&&!waiting);
-        power.setEnabled(editable&&bypass!=Bypass::rack&&bypass!=Bypass::global);
-        power.setToggleState(bypass==Bypass::none&&retainedNow,juce::dontSendNotification);
+        power.present(armix::ui::captionPowerFromReadback(retainedNow,bypass),
+            editable&&bool(host.toggle)&&bypass!=Bypass::rack&&bypass!=Bypass::global);
         if(accepted!=key||bypass!=gate||retainedNow!=live||waiting!=pending){
             key=accepted;gate=bypass;live=retainedNow;pending=waiting;
             wheel.setDescription(live?format(key)+" semitones":"No active KeyControl insert");
@@ -64,7 +66,7 @@ public:
     void resized()override{
         down.setBounds(18,79,62,116);up.setBounds(600,79,62,116);
         wheel.setBounds(90,56,500,140);reset.setBounds(423,213,70,36);
-        power.setBounds(616,7,26,24);close.setBounds(647,7,24,24);
+        power.setBounds(618,7,power.extent,power.extent);close.setBounds(647,7,close.extent,close.extent);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff14171a));g.drawImageAt(face(),0,0);
@@ -77,20 +79,9 @@ public:
 private:
     struct Button final:juce::Button {
         Button():juce::Button(""){}
-        bool powerFace=false;
         void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
             auto b=getLocalBounds().toFloat().reduced(.5f);
-            if(powerFace){
-                const bool active=getToggleState();
-                const auto c=juce::Colour(active?0xff76f0b9:0xffe99b9f);
-                auto top=juce::Colour(active?0xff335c51:0xff533b42);
-                if(hover)top=top.brighter(.14f);
-                if(pressed)top=top.darker(.23f);
-                g.setGradientFill(juce::ColourGradient(top,0,0,top.darker(.30f),0,b.getHeight(),false));g.fillRoundedRectangle(b,4);
-                g.setColour(c.withAlpha(isEnabled()?.95f:.46f));
-                juce::Path p;p.addCentredArc(13,12,5,5,0,.58f,juce::MathConstants<float>::twoPi-.58f,true);
-                g.strokePath(p,juce::PathStrokeType(1.4f));g.drawLine(13,5,13,12,1.4f);
-            }else if(hover||pressed||hasKeyboardFocus(false)){
+            if(hover||pressed||hasKeyboardFocus(false)){
                 g.setColour(juce::Colour(pressed?0x57000000:0x18ffe1a7));g.fillRoundedRectangle(b.reduced(1.f),6);
             }
         }
@@ -148,9 +139,9 @@ private:
         static const auto img=juce::ImageFileFormat::loadFrom(NativeKeyControlArtworkBinary::key_v61_face_png,NativeKeyControlArtworkBinary::key_v61_face_pngSize);
         return img;
     }
-    static void setup(Button& b,const char* title,const char* id,std::function<void()> invoke,bool powerFace=false){
+    static void setup(Button& b,const char* title,const char* id,std::function<void()> invoke){
         b.setComponentID(id);b.setButtonText(title);b.setTitle(title);b.setWantsKeyboardFocus(true);
-        b.onClick=std::move(invoke);b.powerFace=powerFace;
+        b.onClick=std::move(invoke);
     }
     void drawDrum(juce::Graphics& g,float value){
         juce::Graphics::ScopedSaveState clip(g);
@@ -186,7 +177,8 @@ private:
     }
     KeyControlProcessor& processor;
     Host host;
-    Button down,up,reset,power;
+    Button down,up,reset;
+    armix::ui::FxCaptionPowerControl power{"KeyControl power"};
     Wheel wheel;
     armix::ui::FloatingCloseButton close;
     Bypass gate=Bypass::none;

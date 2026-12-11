@@ -64,7 +64,7 @@ assert.match(chrome, /MixerCaptionButton \(int kind, float glyphSize = 12\.0f\)/
 assert.match(chrome, /b\.getCentreX\(\) - size\*\.5f, b\.getCentreY\(\) - size\*\.5f, size, size/);
 assert.match(chrome, /juce::jmin\(b\.getWidth\(\),b\.getHeight\(\)\)-4\.0f/);
 const deq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
-assert.match(deq,/MixerCaptionButton close_\{juce::DocumentWindow::closeButton,16\.f\}/);
+assert.match(deq,/FloatingCloseButton close_\{"Close Dynamic EQ"\}/);
 assert.match(deq,/close_\.setBounds\(rect\(922,15,24,24\)/);
 // Exact semantic hover/pressed palette of the REAL JUCE caption, not WebView.
 const palette = chrome.slice(chrome.indexOf('static CaptionPalette paletteFor'),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include "HarmoniceKeyDeckLook.h"
@@ -57,8 +58,9 @@ public:
         mount(program,"Custom","program",[this]{presetMenu();},false);program.dropdown=true;
         mount(save,"SAVE AS","save",[this]{openForm(0);},false);
         mount(manage,"...","manage",[this]{manageMenu();},false);manage.setTitle("Manage user preset");
-        mount(power,{},"power",[this]{if(canEdit()&&host.toggle&&gate()!=B::rack&&gate()!=B::global)host.toggle();},true);
-        power.power=true;power.setTitle("Harmonice power");
+        power.setComponentID("power");
+        power.onClick=[this]{if(canEdit()&&host.toggle&&gate()!=B::rack&&gate()!=B::global)host.toggle();};
+        addAndMakeVisible(power);
         close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         addAndMakeVisible(close);
         mount(confirm,"Save","preset-confirm",[this]{commitForm();},false);confirm.light=true;
@@ -123,7 +125,8 @@ public:
         if(!ready||!harmony)choices.hideGuide();
         if(!ready)choices.hide();
         const auto b=gate();
-        power.setEnabled(access&&b!=B::global&&b!=B::rack);set(power,live&&b==B::none);
+        power.present(armix::ui::captionPowerFromReadback(live,b),
+            access&&bool(host.toggle)&&b!=B::global&&b!=B::rack);
         program.setEnabled(steady);save.setEnabled(steady&&!!host.write);
         manage.setVisible(selectedId.isNotEmpty()&&!!host.write);
         manage.setEnabled(steady&&manage.isVisible());
@@ -169,7 +172,7 @@ public:
     }
     void resized()override{
         program.setBounds(336,7,358,27);save.setBounds(707,7,78,27);manage.setBounds(796,7,27,27);
-        power.setBounds(896,7,76,27);close.setBounds(997,8,24,24);
+        power.setBounds(968,8,power.extent,power.extent);close.setBounds(997,8,close.extent,close.extent);
         for(int i=0;i<4;++i){
             constexpr std::array<int,4> voiceX{{835,880,925,970}};
             voices[i].setBounds(voiceX[unsigned(i)],90,39,27);
@@ -248,7 +251,7 @@ private:
     };
     struct Button final:juce::Button {
         Button():juce::Button(""){}
-        bool light=false,power=false,dropdown=false,piano=false,sharp=false,modeKey=false;
+        bool light=false,dropdown=false,piano=false,sharp=false,modeKey=false;
         void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
             using namespace keydeck;
             const bool on=getToggleState(),hot=isEnabled()&&(hover||hasKeyboardFocus(false));
@@ -274,15 +277,8 @@ private:
                 g.strokePath(chevron,juce::PathStrokeType(1.f),juce::AffineTransform::translation(at.x-4,at.y-3));
                 if(light)box.removeFromLeft(5);
             }
-            if(power){
-                const float cx=r.getCentreX()-10,cy=r.getCentreY();
-                juce::Path p;p.addCentredArc(cx,cy+.4f,3.25f,3.25f,0,.62f,juce::MathConstants<float>::twoPi-.62f,true);
-                g.setColour(ink(on?0xffc7ead8:0xffc5a18d));
-                g.strokePath(p,juce::PathStrokeType(1.f));g.drawLine(cx,cy-4.5f,cx,cy,.9f);
-                box.removeFromLeft(15);
-            }
             if(piano){box.removeFromTop(getHeight()-(sharp?18:23));box.removeFromBottom(4);}
-            const auto name=power?juce::String(on?"ON":"OFF"):getButtonText();
+            const auto name=getButtonText();
             keydeck::text(g,name,box,piano?9.f:10.f,c,true,
                           light&&dropdown?juce::Justification::centredLeft:juce::Justification::centred);
         }
@@ -453,7 +449,8 @@ private:
     std::array<Button,4> voices;
     std::array<Button,2> mode,scale;
     std::array<juce::Slider,4> dials;
-    Button tune,source,program,save,manage,power,confirm,cancel;
+    Button tune,source,program,save,manage,confirm,cancel;
+    armix::ui::FxCaptionPowerControl power{"Harmonice power"};
     armix::ui::FloatingCloseButton close;
     juce::TextEditor name;
     PresetForm formPanel{*this};

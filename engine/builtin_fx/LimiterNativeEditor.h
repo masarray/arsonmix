@@ -2,6 +2,7 @@
 #pragma once
 #include "LimiterProcessor.h"
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include <NativeLimiterArtwork.h>
@@ -37,10 +38,11 @@ public:
             d.setTextValueSuffix(i==0?" dB":i==3?" ms":" dBFS");d.setWantsKeyboardFocus(true);
             d.onValueChange=[this,i]{edit(i,dials[i].getValue());};addAndMakeVisible(d);
         }
-        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&power,&savePreset,&cancelPreset,&saveAs,&morePresets}){
+        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&savePreset,&cancelPreset,&saveAs,&morePresets}){
             b->setLookAndFeel(&look);b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);
         }
-        for(auto* b:{&natural,&punch,&smooth,&automatic,&lock,&pin,&advanced,&power})b->setToggleable(true);
+        addAndMakeVisible(power);
+        for(auto* b:{&natural,&punch,&smooth,&automatic,&lock,&pin,&advanced})b->setToggleable(true);
         automatic.setComponentID("limiter.auto");lock.setComponentID("limiter.output-lock");pin.setComponentID("limiter.analysis.pin");
         reset.setComponentID("limiter.analysis.reset");preset.setComponentID("limiter.preset");delivery.setComponentID("limiter.delivery");
         power.setComponentID("limiter.power");advanced.setComponentID("limiter.advanced");
@@ -77,7 +79,7 @@ public:
         setHostVisible(false);
         for(auto& d:dials)d.setLookAndFeel(nullptr);
         for(auto* d:{&customLufs,&customTp})d->setLookAndFeel(nullptr);
-        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&power,&savePreset,&cancelPreset,&saveAs,&morePresets})
+        for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&savePreset,&cancelPreset,&saveAs,&morePresets})
             b->setLookAndFeel(nullptr);
     }
     void bindHost(Host h){host=std::move(h);refreshHostState();}
@@ -280,10 +282,11 @@ private:
     juce::Slider customLufs,customTp;
     juce::TextButton preset{"Preset"},natural{"Natural"},punch{"Punch"},smooth{"Smooth"},automatic{"Auto"},
         delivery{"Balanced"},lock{"Lock gain & ceiling on preset recall"},pin{"Pin analysis"},reset{"Reset"},
-        advanced{"Metering & options"},power{juce::String::fromUTF8("\xe2\x8f\xbb")},
+        advanced{"Metering & options"},
         savePreset{"Save"},cancelPreset{"Cancel"},saveAs{"+ Save As"},
         morePresets{juce::String::fromUTF8("\xe2\x80\xa6")};
     juce::TextEditor presetName;
+    armix::ui::FxCaptionPowerControl power{"Limiter power"};
     armix::ui::FloatingCloseButton close{"Close Limiter"};
     Bypass bypass=Bypass::none;
     std::array<P::Meter,256> history{};
@@ -403,8 +406,8 @@ private:
         reset.setEnabled(editable&&bool(host.analysis));
         const auto next=host.bypass?host.bypass():Bypass::none;
         if(next!=bypass){bypass=next;repaint();}
-        power.setEnabled(editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
-        power.setToggleState(editable&&bypass==Bypass::none,juce::dontSendNotification);
+        power.present(armix::ui::captionPowerFromReadback(retained()&&bool(host.bypass),bypass),
+            editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
     }
     void clearHistory(){write=count=0;maxGr=0;presented={};repaint();}
     void timerCallback()override{

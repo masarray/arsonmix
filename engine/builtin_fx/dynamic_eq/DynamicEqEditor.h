@@ -4,7 +4,7 @@
 #include "DynamicEqEditorModel.h"
 #include "DynamicEqVisualMotion.h"
 #include "../../../src/MixerLedMeter.h"
-#include "../../../src/ArSonWindowChrome.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <DynamicEqArtworkData.h>
 #include <functional>
@@ -639,9 +639,9 @@ private:
         const auto b=rect(626,14,62,26);const bool on=!bypassed()&&powerAvailable();
         buttonSurface(g,b,on,powerAvailable());
         using Power=armix::ui::FxCaptionPower;
-        armix::ui::paintFxCaptionPower(g,rect(629,15,23,24),
+        armix::ui::paintSonKuCaptionPower(g,rect(629,15,23,24),
             hostPower_==2?Power::inheritedBypass:!powerAvailable()?Power::unavailable:
-            on?Power::active:Power::bypassed,false,false,false);
+            on?Power::active:Power::bypassed,powerAvailable(),hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
         label(g,hostPower_==2?"RACK":hostPower_<0?"--":"FX",rect(651,16,32,22),10.5f,on?accent():muted());
     }
     void drawHeader(juce::Graphics& g){
@@ -1007,7 +1007,7 @@ private:
     P auditionStart_{};float auditionHzX_=0.f;
     std::function<bool(bool)> setHostPower_;
     std::function<int()> readHostPower_;
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};
+    armix::ui::FloatingCloseButton close_{"Close Dynamic EQ"};
     juce::ComponentDragger windowDrag_;
     MotionTimer motionTimer_{*this};
     Drag drag_=Drag::none;

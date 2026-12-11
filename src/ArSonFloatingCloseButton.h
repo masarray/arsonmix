@@ -43,8 +43,10 @@ public:
             g.fillRoundedRectangle(face.reduced(1.f),3.f);
         }
         g.setColour(juce::Colour(0xfff4f8fau));
-        g.fillPath(icon_,juce::AffineTransform::scale(iconExtent/24.f)
-                   .translated((face.getWidth()-iconExtent)*.5f,(face.getHeight()-iconExtent)*.5f));
+        const auto glyphExtent=juce::jlimit(0.f,iconExtent,juce::jmin(face.getWidth(),face.getHeight())-2.f);
+        if(glyphExtent>0.f)
+            g.fillPath(icon_,juce::AffineTransform::scale(glyphExtent/24.f)
+                       .translated((face.getWidth()-glyphExtent)*.5f,(face.getHeight()-glyphExtent)*.5f));
         if(!enabled)g.endTransparencyLayer();
     }
 private:

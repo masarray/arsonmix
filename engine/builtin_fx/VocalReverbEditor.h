@@ -233,9 +233,9 @@ public:
         } else if(id=="armix.reverb.power") {
             using P=armix::ui::FxCaptionPower;
             const auto state=b.getProperties().getWithDefault("armixFxState","unknown").toString();
-            armix::ui::paintFxCaptionPower(g,rect,state=="on"?P::active:
+            armix::ui::paintSonKuCaptionPower(g,rect,state=="on"?P::active:
                 state=="off"?P::bypassed:state=="rack-off"?P::inheritedBypass:P::unavailable,
-                b.isEnabled()&&hover,b.isEnabled()&&down,b.hasKeyboardFocus(false));
+                b.isEnabled(),hover,down,b.hasKeyboardFocus(false));
         } else if(id=="armix.reverb.preset.previous"||
                   id=="armix.reverb.preset.next") {
             // Lucide chevron-left/right, canonical 24x24 polyline,

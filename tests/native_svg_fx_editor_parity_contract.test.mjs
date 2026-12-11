@@ -44,3 +44,25 @@ test('native splash waits for the real mixer workspace and PFL still paints with
   assert.match(bank,/pfl\.setAcceptedFace\(p\.pflRequested==c\.id\?KeyFace::on:KeyFace::off\)/);
   assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\)\)/);
 });
+
+test('8D SonKu and default native FX captions use the same accepted Power face',()=>{
+  const stem='engine/builtin_fx/';
+  const painter=read('src/FxCaptionPower.h');
+  const control=read('src/FxCaptionPowerControl.h');
+  const sonku=read('src/SonKuFlagshipV2Skin.h');
+  const close=read('src/ArSonFloatingCloseButton.h');
+  assert.match(close,/jmin\(face\.getWidth\(\),face\.getHeight\(\)\)-2\.f/);
+  assert.match(sonku,/paintSonKuCaptionPower\(g,r,sharedPowerState\(state\)/);
+  assert.match(control,/paintSonKuCaptionPower\(g,getLocalBounds\(\)\.toFloat\(\),state_,isEnabled\(\)/);
+  assert.match(control,/state_==FxCaptionPower::active,juce::dontSendNotification/);
+  assert.doesNotMatch(control,/setClickingTogglesState\(true\)/);
+  for(const val of ['0x76f0b9','0xe99b9f','0xf0c483','0x8498a4'])assert.ok(painter.includes(val));
+  for(const name of ['KeyControl','Enhancer','Limiter','LegacyHarmony','AntiNoiz']){
+    const editor=read(stem+name+'NativeEditor.h');
+    assert.match(editor,/FxCaptionPowerControl power\{/);
+    assert.match(editor,/power\.present\(armix::ui::captionPowerFromReadback\(/);
+    assert.match(editor,/FloatingCloseButton close/);
+  }
+  assert.match(read('src/audio_editor/NativeAudioEditorWorkspace.h'),
+    /setLookAndFeel\(&caption_\);\s*setUsingNativeTitleBar\(false\);\s*setTitleBarButtonsRequired\(allButtons,false\);/);
+});

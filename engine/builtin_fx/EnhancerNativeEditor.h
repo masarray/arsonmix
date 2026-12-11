@@ -3,6 +3,7 @@
 #include "EnhancerProcessor.h"
 #include "enhancer/Presets.h"
 #include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include <NativeEnhancerArtwork.h>
@@ -40,13 +41,14 @@ public:
             v.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),13.f,juce::Font::plain));v.setJustificationType(juce::Justification::centred);
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
-        for(auto* k:{&prev,&next,&preset,&power,&smart}){
+        for(auto* k:{&prev,&next,&preset,&smart}){
             k->setLookAndFeel(&look);k->setWantsKeyboardFocus(true);addAndMakeVisible(*k);
         }
+        addAndMakeVisible(power);
         prev.setTitle("Previous preset");next.setTitle("Next preset");preset.setTitle("Factory preset");
         power.setTitle("Enhancer rack power");smart.setTitle("Smart adaptive protection");
         smart.setComponentID("smart");power.setComponentID("enhancer.power");
-        smart.setToggleable(true);power.setToggleable(true);
+        smart.setToggleable(true);
         prev.onClick=[this]{step(-1);};next.onClick=[this]{step(1);};
         preset.onClick=[this]{showPresets();};
         smart.onClick=[this]{auto p=shown();p.smart=!p.smart;request(p);};
@@ -57,7 +59,7 @@ public:
     ~EnhancerNativeEditor()override {
         stopTimer();
         for(auto& k:knobs)k.setLookAndFeel(nullptr);
-        for(auto* k:{&prev,&next,&preset,&power,&smart})k->setLookAndFeel(nullptr);
+        for(auto* k:{&prev,&next,&preset,&smart})k->setLookAndFeel(nullptr);
     }
     void bindHost(Host h){host=std::move(h);update();}
     bool choosePreset(unsigned index){
@@ -122,7 +124,8 @@ public:
     void resized()override{
         auto top=getLocalBounds().removeFromTop(header);
         auto a=top.withTrimmedRight(15).removeFromRight(56).withSizeKeepingCentre(56,24);
-        power.setBounds(a.removeFromLeft(25));close.setBounds(a.removeFromRight(24));
+        close.setBounds(a.removeFromRight(close.extent));a.removeFromRight(5);
+        power.setBounds(a.removeFromRight(power.extent));
         a=top.withSizeKeepingCentre(std::clamp(getWidth()/3,171,265),29);
         prev.setBounds(a.removeFromLeft(26));next.setBounds(a.removeFromRight(26));preset.setBounds(a);
         for(unsigned i=0;i<5;++i){
@@ -167,8 +170,7 @@ private:
             g.setColour(juce::Colour(b.hasKeyboardFocus(false)?0xffe0c17f:0xff6a5633));g.drawRoundedRectangle(r,3,1);
         }
         void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool)override{
-            const bool livePower=b.getComponentID()=="enhancer.power"&&b.getToggleState();
-            g.setColour(juce::Colour(!b.isEnabled()?0xff756e5e:livePower?0xff70d8a0:b.getToggleState()?0xfff3d391:0xffc6a46c));
+            g.setColour(juce::Colour(!b.isEnabled()?0xff756e5e:b.getToggleState()?0xfff3d391:0xffc6a46c));
             g.setFont(juce::FontOptions(12.f,juce::Font::bold));
             g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(2),juce::Justification::centred,1);
         }
@@ -210,7 +212,8 @@ private:
     std::array<juce::Slider,6> knobs;
     std::array<juce::Label,6> values;
     juce::TextButton prev{juce::String::fromUTF8("\xe2\x80\xb9")},next{juce::String::fromUTF8("\xe2\x80\xba")},preset{"Factory preset"},
-        power{juce::String::fromUTF8("\xe2\x8f\xbb")},smart{"SMART"};
+        smart{"SMART"};
+    armix::ui::FxCaptionPowerControl power{"Enhancer rack power"};
     armix::ui::FloatingCloseButton close{"Close Enhancer"};
     Parameters accepted;std::optional<Parameters> flight,draft;
     armix::ui::BuiltInFxBypass state=armix::ui::BuiltInFxBypass::none;
@@ -308,8 +311,8 @@ private:
         const auto label=index<0?juce::String("Custom"):juce::String(std::string(enhancer::presets[std::size_t(index)].name));
         if(preset.getButtonText()!=label)preset.setButtonText(label);
         smart.setToggleState(p.smart,juce::dontSendNotification);
-        power.setToggleState(available&&state==armix::ui::BuiltInFxBypass::none,juce::dontSendNotification);
-        power.setEnabled(available&&bool(host.toggle)&&state!=armix::ui::BuiltInFxBypass::global&&state!=armix::ui::BuiltInFxBypass::rack);
+        power.present(armix::ui::captionPowerFromReadback(bool(host.bypass),state),
+            available&&bool(host.toggle)&&state!=armix::ui::BuiltInFxBypass::global&&state!=armix::ui::BuiltInFxBypass::rack);
         for(auto* b:{&prev,&next,&preset,&smart})b->setEnabled(available);
     }
     void paintMeters(juce::Graphics& g,juce::Rectangle<int> cell){
