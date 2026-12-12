@@ -643,7 +643,7 @@ private:
         using Power=armix::ui::FxCaptionPower;
         armix::ui::paintSonKuCaptionPower(g,rect(629,15,23,24),
             hostPower_==2?Power::inheritedBypass:!powerAvailable()?Power::unavailable:
-            on?Power::active:Power::bypassed,hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
+            on?Power::active:Power::bypassed,powerAvailable(),hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
         label(g,hostPower_==2?"RACK":hostPower_<0?"--":"FX",rect(651,16,32,22),10.5f,on?accent():muted());
     }
     void drawHeader(juce::Graphics& g){

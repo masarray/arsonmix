@@ -3724,8 +3724,13 @@ int runBankProbe(int argc,char** argv){
         check(submitted==beforePlayer+2&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer")&&
               playerTab->getToggleState()&&open&&open->isShowing()&&queue&&queue->isShowing(),
               "desktop Player tab opens the existing Player and presents its ribbon");
+        const auto openPoint=shell.getLocalPoint(open,open->getLocalBounds().getCentre());
+        check(shell.getComponentAt(openPoint)==open,"Player ribbon Open receives the real pointer target");
+        open->onClick();
+        check(submitted==beforePlayer+3&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
+              "Player ribbon Open requests the same owned window");
         queue->onClick();
-        check(submitted==beforePlayer+3&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayerQueue"),
+        check(submitted==beforePlayer+4&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayerQueue"),
               "Player ribbon Queue requests the existing queue without changing audio setup");
         shell.setSize(555,780);
         auto* ioTab=findTab(findTab,shell,"Audio I/O");

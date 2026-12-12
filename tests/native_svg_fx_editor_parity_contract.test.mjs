@@ -58,6 +58,9 @@ test('8D SonKu and default native FX captions use the same accepted Power face',
   assert.match(control,/paintSonKuCaptionPower\(g,getLocalBounds\(\)\.toFloat\(\),state_,isEnabled\(\)/);
   assert.match(control,/state_==FxCaptionPower::active,juce::dontSendNotification/);
   assert.doesNotMatch(control,/setClickingTogglesState\(true\)/);
+  const dynamicEq=read(stem+'dynamic_eq/DynamicEqEditor.h');
+  assert.match(dynamicEq,/paintSonKuCaptionPower\(g,rect\(629,15,23,24\),\s*[^;]*powerAvailable\(\),hoverAlpha\(b\)>0\.f,pressAlpha\(b\)>0\.f,false\)/);
+
   const overlay=read('src/NativeBuiltInFxBypassOverlay.h');
   assert.match(overlay,/builtInFxBypassAmber=0xffffa53cu/);
   assert.match(overlay,/g\.setColour\(juce::Colour\(builtInFxBypassAmber\)\)/);
