@@ -26,6 +26,7 @@ public:
         int profile=0;
         float customLufs=-16,customDbtp=-1;
         bool outputLock=false;
+        bool operator==(const Delivery&) const noexcept=default;
     };
     struct Target {const char* name;float lufs,dbtp;};
     static constexpr std::array<Target,6> targets{{

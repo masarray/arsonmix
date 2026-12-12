@@ -47,6 +47,24 @@ int main(){
         unity.process(a.data(),b.data(),n);for(unsigned i=0;i<n;++i)check(std::bit_cast<unsigned>(a[i])==std::bit_cast<unsigned>(c[i])&&std::bit_cast<unsigned>(b[i])==std::bit_cast<unsigned>(d[i]),"bitwise unity");
         a.fill(0);b.fill(0);a[17]=2;unity.process(a.data(),b.data(),n);for(unsigned i=0;i<n;++i)check((a[i]!=0)==(i==17),"zero latency impulse");
     }
+    // A continuous ramp into the ceiling isolates knee onset from release.
+    // At a rising peak the gain follows the causal curve immediately. Check
+    // both join slopes, stereo link, and strict bound without new latency.
+    for(auto style:{Style::natural,Style::punch,Style::smooth}){
+        constexpr unsigned nKnee=701;
+        std::array<float,nKnee> l{},r{};
+        Settings s{0,0,180,style,false};const auto p=prep(s,48000);Core c;c.prepare(p);
+        const int join=350;
+        for(unsigned i=0;i<nKnee;++i){l[i]=.825f+.0005f*i;r[i]=-.5f*l[i];}
+        c.process(l.data(),r.data(),nKnee);
+        check(l.front()==.825f&&l.back()==1.f,"unity and hard ceiling outside knee");
+        check(l[join]<1.f&&l[join]>.96f,"restrained knee depth at ceiling");
+        for(unsigned i=1;i+1<nKnee;++i){
+            const double slopeChange=std::abs(double(l[i+1])-2.*l[i]+l[i-1]);
+            check(slopeChange<.000004,"no hard corner through limiting onset");
+            check(l[i]>=l[i-1]&&l[i]<=1.f&&r[i]==-.5f*l[i],"monotonic bounded linked knee");
+        }
+    }
     // Optional telemetry is independent per channel and must not alter PCM.
     { Core off,on; auto p=prep({6,-1,180,Style::natural,true},48000);
       check(off.prepare(p)&&on.prepare(p),"stereo meter prepare");

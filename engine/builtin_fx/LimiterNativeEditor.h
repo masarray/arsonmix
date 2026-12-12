@@ -2,7 +2,7 @@
 #pragma once
 #include "LimiterProcessor.h"
 #include "../../src/ArSonFloatingCloseButton.h"
-#include "../../src/FxCaptionPowerControl.h"
+#include "../../src/NativeTitaniumFxControls.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include <NativeLimiterArtwork.h>
@@ -15,6 +15,7 @@ namespace armix::builtin_fx {
 class LimiterNativeEditor final : public juce::AudioProcessorEditor,private juce::Timer {
     using P=LimiterProcessor;
     using Bypass=armix::ui::BuiltInFxBypass;
+    using Lamp=armix::ui::titanium_fx::KnobLamp;
 public:
     struct UserPreset {juce::String id,name;};
     struct Host {
@@ -33,7 +34,7 @@ public:
             auto& d=dials[i];d.setComponentID(ids[i]);d.setTitle(names[i]);d.setName(names[i]);
             d.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             d.setRotaryParameters(float(juce::MathConstants<double>::pi*1.25),float(juce::MathConstants<double>::pi*2.75),true);
-            d.setLookAndFeel(&look);d.setTextBoxStyle(juce::Slider::TextBoxBelow,false,64,21);
+            d.setLookAndFeel(&look);d.setTextBoxStyle(juce::Slider::TextBoxBelow,false,78,22);
             d.setRange(lo[i],hi[i],i==3?1.:.1);d.setNumDecimalPlacesToDisplay(i==3?0:1);
             d.setTextValueSuffix(i==0?" dB":i==3?" ms":" dBFS");d.setWantsKeyboardFocus(true);
             d.onDragStart=[this,i]{dragging[i]=true;};
@@ -84,7 +85,7 @@ public:
         for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&savePreset,&cancelPreset,&saveAs,&morePresets})
             b->setLookAndFeel(nullptr);
     }
-    void bindHost(Host h){host=std::move(h);refreshHostState();}
+    void bindHost(Host h){host=std::move(h);lastControls.reset();refreshHostState();repaint(0,0,getWidth(),top);}
     void refreshHostState(){sync();}
     void setHostVisible(bool showing){
         if(showing==active)return;
@@ -117,48 +118,64 @@ public:
         auto b=getLocalBounds();
         g.fillAll(juce::Colour(0xff141a1d));
         g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xe8080c0f),b.getTopLeft().toFloat(),
-            juce::Colour(0xe60a1013),b.getBottomRight().toFloat(),false));g.fillRect(b);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x9e1d242a),b.getTopLeft().toFloat(),
+            juce::Colour(0xc913191d),b.getBottomRight().toFloat(),false));g.fillRect(b);
         g.setColour(juce::Colour(0xff57646b));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1);
         auto header=b.removeFromTop(top);
         label(g,"LIMITER",header.withTrimmedLeft(11).withWidth(78),15.f,0xffdcebe8,juce::Justification::centredLeft);
-        label(g,host.channel,header.withTrimmedLeft(100).withWidth(125),10.f,0xff9db3bb,juce::Justification::centredLeft);
+        const auto channel=header.withTrimmedLeft(91).withRight(preset.getX()-5);
+        if(channel.getWidth()>=28)label(g,host.channel,channel,9.f,0xffb5c5cb,juce::Justification::centredLeft);
         auto panel=plotBounds(); const auto pane=panels();
         const auto chart=panel.reduced(10,6).withTrimmedTop(20).withTrimmedBottom(32).withTrimmedRight(24);
-        lcd(g,panel);if(g.clipRegionIntersects(chart))drawPlot(g,chart);
-        const std::array<int,5> marks{0,-12,-24,-48,-60};
-        for(int db:marks){
-            const int y=chart.getY()+chart.getHeight()*(-db)/60;
-            label(g,juce::String(db),{chart.getRight()+2,y-5,21,10},8.f,0xff9fb5bd,juce::Justification::centredLeft);
+        if(g.clipRegionIntersects(panel)){
+            lcd(g,panel);if(g.clipRegionIntersects(chart))drawPlot(g,chart);
+            const std::array<int,5> marks{0,-12,-24,-48,-60};
+            for(int db:marks){
+                const int y=chart.getY()+chart.getHeight()*(-db)/60;
+                label(g,juce::String(db),{chart.getRight()+2,y-5,21,10},8.f,0xff9fb5bd,juce::Justification::centredLeft);
+            }
+            for(int sec=3;sec>=0;--sec){
+                const int x=chart.getX()+(3-sec)*(chart.getWidth()-20)/3;
+                label(g,sec?juce::String(-sec)+"s":juce::String("now"),{x,chart.getBottom()+2,24,12},
+                    8.f,0xff9db1b9,juce::Justification::centredLeft);
+            }
+            const auto plotHead=panel.withTrimmedLeft(12).withHeight(23);
+            label(g,"DRIVEN",plotHead.withWidth(66),9.f,0xff7599a9);
+            label(g,"LIMITED",plotHead.withTrimmedLeft(70).withWidth(72),9.f,0xff82e1d2);
+            label(g,"GAIN REDUCTION",plotHead.withTrimmedLeft(146).withWidth(110),9.f,0xffe6aa72);
+            label(g,"MAX GR  "+reading(maxGr,maxGr>0)+" dB",panel.withTrimmedTop(panel.getHeight()-25).withTrimmedLeft(9).withWidth(127),10.f,0xffe6aa72);
+            label(g,"3 s",panel.withTrimmedTop(panel.getHeight()-25).removeFromRight(38),9.f,0xff9db1b9);
         }
-        for(int sec=3;sec>=0;--sec){
-            const int x=chart.getX()+(3-sec)*(chart.getWidth()-20)/3;
-            label(g,sec?juce::String(-sec)+"s":juce::String("now"),{x,chart.getBottom()+2,24,12},
-                8.f,0xff9db1b9,juce::Justification::centredLeft);
+        if(g.clipRegionIntersects(pane.deck)){
+            const auto tray=pane.deck.toFloat();
+            g.setColour(juce::Colour(0xe305090c));g.fillRoundedRectangle(tray.translated(0.f,2.f),6.f);
+            auto satin=juce::ColourGradient(juce::Colour(0xff414a50),tray.getTopLeft(),
+                juce::Colour(0xff232a30),tray.getBottomLeft(),false);
+            satin.addColour(.14,juce::Colour(0xff343d43));g.setGradientFill(satin);g.fillRoundedRectangle(tray,6.f);
+            g.setColour(juce::Colour(0xff66747c));g.drawHorizontalLine(pane.deck.getY()+1,tray.getX()+7,tray.getRight()-7);
+            for(unsigned i=0;i<dials.size();++i){
+                auto r=dials[i].getBounds();
+                label(g,names[i],r.withY(r.getY()-16).withHeight(15),10.f,i==1?0xffeec197:0xffc2d7dd);
+            }
+            label(g,"AUTO RELEASE",automatic.getBounds().translated(0,-19),9.f,0xffb5cbd2);
         }
-        const auto plotHead=panel.withTrimmedLeft(12).withHeight(23);
-        label(g,"DRIVEN",plotHead.withWidth(66),9.f,0xff7599a9);
-        label(g,"LIMITED",plotHead.withTrimmedLeft(70).withWidth(72),9.f,0xff82e1d2);
-        label(g,"GAIN REDUCTION",plotHead.withTrimmedLeft(146).withWidth(110),9.f,0xffe6aa72);
-        label(g,"MAX GR  "+reading(maxGr,maxGr>0)+" dB",panel.withTrimmedTop(panel.getHeight()-25).withTrimmedLeft(9).withWidth(127),10.f,0xffe6aa72);
-        label(g,"3 s",panel.withTrimmedTop(panel.getHeight()-25).removeFromRight(38),9.f,0xff9db1b9);
-        for(unsigned i=0;i<dials.size();++i){
-            auto r=dials[i].getBounds();
-            label(g,names[i],r.withY(r.getY()-16).withHeight(15),10.f,i==1?0xffeec197:0xffc2d7dd);
+        if(g.clipRegionIntersects(pane.right)){
+            auto meters=pane.right;
+            const auto cellWidth=meters.getWidth()/3;
+            meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),juce::String::fromUTF8("IN \xc2\xb7 L/R"),false,presented.inputL,presented.inputR);
+            meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),"GR",true,float(gr(presented)),0);
+            meter(g,meters.reduced(2,0),juce::String::fromUTF8("OUT \xc2\xb7 L/R"),false,presented.outputL,presented.outputR);
         }
-        label(g,"AUTO RELEASE",automatic.getBounds().translated(0,-19),9.f,0xffb5cbd2);
-        auto meters=pane.right;
-        auto row=meters.removeFromBottom(52);
-        const auto cellWidth=meters.getWidth()/3;
-        meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),juce::String::fromUTF8("IN \xc2\xb7 L/R"),false,presented.inputL,presented.inputR);
-        meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),"GR",true,float(gr(presented)),0);
-        meter(g,meters.reduced(2,0),juce::String::fromUTF8("OUT \xc2\xb7 L/R"),false,presented.outputL,presented.outputR);
-        const auto w=row.getWidth()/3;
-        metric(g,row.removeFromLeft(w),"S LUFS",analysis.shortTerm,analysis.shortTermValid);
-        metric(g,row.removeFromLeft(w),"I LUFS",analysis.integrated,analysis.integratedValid);
-        metric(g,row,"TP dBTP",analysis.windowPeak,analysis.windowPeakValid);
-        label(g,statusText(),pane.status.withTrimmedLeft(182),10.f,0xffa4bcc4,juce::Justification::centredLeft);
-        if(expanded){
+        if(g.clipRegionIntersects(pane.readouts)){
+            auto row=pane.readouts;
+            const auto w=row.getWidth()/3;
+            metric(g,row.removeFromLeft(w),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid);
+            metric(g,row.removeFromLeft(w),"INTEGRATED / LUFS",analysis.integrated,analysis.integratedValid);
+            metric(g,row,"TRUE PEAK / dBTP",analysis.windowPeak,analysis.windowPeakValid);
+        }
+        if(g.clipRegionIntersects(pane.status))
+            label(g,statusText(),pane.status.withTrimmedLeft(182),10.f,0xffa4bcc4,juce::Justification::centredLeft);
+        if(expanded&&g.clipRegionIntersects(pane.options)){
             auto option=pane.options;
             const auto dst=processor.target();
             label(g,"DELIVERY TARGET / ADVISORY",option.withHeight(18).withWidth(173),9.f,0xffb4cbd1);
@@ -190,11 +207,11 @@ public:
         presetName.setBounds(save.reduced(1));
         reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
         auto pane=panels();
-        auto deck=pane.left.withTrimmedTop(16).withTrimmedBottom(2).removeFromBottom(deckHeight-18);
+        auto deck=pane.deck.reduced(11,4).withTrimmedTop(13);
         const int column=deck.getWidth()/5;
-        for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(78,a.getWidth()-2);
-            d.setBounds(a.withSizeKeepingCentre(kw,std::min(102,a.getHeight())));}
-        automatic.setBounds(deck.withSizeKeepingCentre(std::min(88,deck.getWidth()-2),27));
+        for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(90,a.getWidth()-4);
+            d.setBounds(a.withSizeKeepingCentre(kw,std::min(102,a.getHeight()-2)));}
+        automatic.setBounds(deck.withSizeKeepingCentre(std::min(102,deck.getWidth()-6),32));
         advanced.setBounds(pane.status.withWidth(172).reduced(2,1));
         auto option=pane.options;
         delivery.setBounds(option.withTrimmedTop(20).withWidth(170).withHeight(23));
@@ -215,17 +232,21 @@ private:
         static const Art a{juce::ImageFileFormat::loadFrom(limiter_metal_jpg,limiter_metal_jpgSize),
             juce::ImageFileFormat::loadFrom(limiter_cap_png,limiter_cap_pngSize)};return a;
     }
-    struct Areas{juce::Rectangle<int> left,right,status,options;};
+    struct Areas{juce::Rectangle<int> left,right,deck,readouts,status,options;};
     Areas panels()const{
-        auto b=getLocalBounds().reduced(9,0).withTrimmedTop(top+7).withTrimmedBottom(5);
+        auto b=getLocalBounds().reduced(getWidth()<680?12:22,0).withTrimmedTop(top+13).withTrimmedBottom(5);
         auto options=expanded?b.removeFromBottom(advancedHeight):juce::Rectangle<int>{};
-        const auto status=b.removeFromBottom(24);b.removeFromBottom(5);
-        auto right=b.removeFromRight(std::clamp(getWidth()*3/10,164,234));b.removeFromRight(7);return {b,right,status,options};
+        const auto status=b.removeFromBottom(24);
+        const auto readouts=b.removeFromBottom(43);b.removeFromBottom(8);
+        const auto deck=b.removeFromBottom(deckHeight-4);b.removeFromBottom(9);
+        auto right=b.removeFromRight(std::clamp(getWidth()*3/10,164,236));b.removeFromRight(10);
+        return {b,right,deck,readouts,status,options};
     }
-    juce::Rectangle<int> plotBounds()const{return panels().left.withTrimmedBottom(deckHeight);}
+    juce::Rectangle<int> plotBounds()const{return panels().left;}
+    static juce::Font face(float size){return armix::ui::EmbeddedInterLookAndFeel::font(size,true,true);}
     static void label(juce::Graphics& g,juce::String text,juce::Rectangle<int> b,float size,juce::uint32 colour,
                       juce::Justification align=juce::Justification::centred){
-        g.setColour(juce::Colour(colour));g.setFont(juce::FontOptions(size,juce::Font::bold));
+        g.setColour(juce::Colour(colour));g.setFont(face(size));
         g.drawFittedText(text,b,align,1,.7f);
     }
     static void lcd(juce::Graphics& g,juce::Rectangle<int> b){
@@ -239,36 +260,23 @@ private:
             setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffd7efea));}
         juce::Label* createSliderTextBox(juce::Slider& d)override{
             auto* l=juce::LookAndFeel_V4::createSliderTextBox(d);
-            l->setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),13.f,juce::Font::plain));return l;
+            l->setFont(face(12.f));return l;
         }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
-            auto r=b.getLocalBounds().toFloat().reduced(1);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(down?0xff102127:over?0xff314a51:b.getToggleState()?0xff254b4b:0xff202d33),r.getTopLeft(),
-                juce::Colour(0xff0c151a),r.getBottomLeft(),false));g.fillRoundedRectangle(r,3);
-            g.setColour(juce::Colour(b.hasKeyboardFocus(false)?0xff9bded7:0xff486069));g.drawRoundedRectangle(r,3,1);
+            const auto ink=juce::Colour(b.getComponentID()=="limiter.auto"?0xff6fe7ba:0xff64cef1);
+            (void)armix::ui::titanium_fx::paintKey(g,b.getLocalBounds().toFloat(),ink,
+                b.getToggleState(),b.isEnabled(),over,down,b.hasKeyboardFocus(false));
         }
-        void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool)override{
-            label(g,b.getButtonText(),b.getLocalBounds().reduced(3,1),10.f,
-                !b.isEnabled()?0xff7d8b8e:b.getToggleState()?0xff9de8d9:0xffc7d9db);
+        void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool over,bool down)override{
+            label(g,b.getButtonText(),b.getLocalBounds().reduced(4,1).translated(0,down?1:0),10.5f,
+                !b.isEnabled()?0xff9ca6ac:b.getToggleState()||down?0xffb3f5e7:over?0xfff3f9fa:0xffd2dce0);
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float n,float a,float z,juce::Slider& s)override{
-            const float dd=float(std::min(w,h));auto b=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).withSizeKeepingCentre(dd,dd).reduced(3);
-            const float r=b.getWidth()*.5f;const auto c=b.getCentre();
-            if(r<8.f)return;
-            const bool amber=s.getComponentID()=="limiter.threshold";
-            const auto glow=juce::Colour(amber?0xffedb27c:0xff86e3d2).withMultipliedAlpha(s.isEnabled()?1.f:.44f);
-            auto arc=[&](float end,float width,juce::Colour i){
-                juce::Path p;p.addCentredArc(c.x,c.y,r-1,r-1,0,a,end,true);g.setColour(i);
-                g.strokePath(p,juce::PathStrokeType(width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            };
-            g.setColour(juce::Colour(0xff101719));g.fillEllipse(b.translated(0,2));
-            arc(z,4.f,juce::Colour(0xff253339));
-            const auto angle=a+(z-a)*n;
-            if(n>.001f){arc(angle,6.f,glow.withMultipliedAlpha(.19f));arc(angle,2.9f,glow);}
-            const auto cap=b.reduced(r*.25f);g.drawImage(art().cap,cap,juce::RectanglePlacement::stretchToFit);
-            g.setColour(juce::Colour(0xffd1edec));
-            g.drawLine(juce::Line<float>(c.getPointOnCircumference(r*.42f,angle),c.getPointOnCircumference(r*.67f,angle)),2.f);
-            if(s.hasKeyboardFocus(false)){g.setColour(glow.withMultipliedAlpha(.6f));g.drawEllipse(b,1.f);}
+            const auto id=s.getComponentID();
+            const auto colour=juce::Colour(id=="limiter.threshold"?0xffffb46d:id=="limiter.ceiling"?0xffff8aa0:
+                id=="limiter.release"?0xff70dba9:0xff71e0f6);
+            armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
+                s.isEnabled()?Lamp::bright:Lamp::inactive,float(std::min({w,h,76})));
         }
     } look;
     struct Dial final:juce::Slider{
@@ -301,7 +309,8 @@ private:
     juce::String statusText()const{
         return juce::String(processor.getLatencySamples())+" SAMPLES   "+
             (message.isNotEmpty()?message:processor.timedOut()?"Waiting for audio":
-                processor.pending()&&!continuousEdit?"Applying...":"");
+                processor.pending()&&!continuousEdit?"Applying...":
+                analysis.windowPeakValid&&analysis.windowPeak>0.0?"True peak above 0 dBTP / lower ceiling or gain":"");
     }
     void invalidateStatus(){
         auto value=statusText();
@@ -324,7 +333,7 @@ private:
     }
     bool setDelivery(P::Delivery d){
         if(!available()||processor.pending()||!processor.setDelivery(d)){sync();return false;}
-        message.clear();sync();repaint();return true;
+        message.clear();sync();if(expanded)repaint(panels().options);return true;
     }
     void showPresetSave(bool visible){
         presetName.setVisible(visible);savePreset.setVisible(visible);cancelPreset.setVisible(visible);
@@ -383,7 +392,18 @@ private:
         }
         submit(s,true);
     }
+    struct ControlPresentation {
+        P::Selection desired,accepted;
+        P::Delivery delivery;
+        std::array<bool,4> owned;
+        Bypass bypass;
+        bool editable,pending,continuous,expanded,pinned,powerReadback,hasAnalysis,canSave;
+        bool operator==(const ControlPresentation&)const noexcept=default;
+    };
+    std::optional<ControlPresentation> lastControls;
     void sync(){
+        // The plot timer may tick often without a new control receipt. Do not
+        // reproject its meter-only frames onto sliders and child controls.
         juce::ScopedValueSetter<bool> g(syncing,true);
         const auto s=processor.desired().settings;
         const auto a=processor.accepted();const auto d=processor.delivery();
@@ -391,13 +411,23 @@ private:
         const bool gesture=std::any_of(dragging.begin(),dragging.end(),[](bool value){return value;});
         if(!pending&&!gesture)continuousEdit=false;
         const bool editable=available(),discrete=editable&&(!pending||continuousEdit);
+        const auto next=host.bypass?host.bypass():Bypass::none;
+        const bool powerReadback=retained()&&bool(host.bypass);
+        std::array<bool,4> owned{};
+        for(unsigned i=0;i<dials.size();++i)
+            owned[i]=dragging[i]||dials[i].isMouseButtonDown()||(dials[i].hasKeyboardFocus(true)&&!dials[i].hasKeyboardFocus(false));
+        const ControlPresentation state{{s,-1},a,d,owned,next,editable,pending,continuousEdit,expanded,
+            processor.pinned(),powerReadback,bool(host.analysis),bool(host.save)};
+        invalidateStatus();
+        if(lastControls==state)return;
+        lastControls=state;
         auto& threshold=dials[1];const auto min=double(s.ceilingDb)-18.,max=double(s.ceilingDb)+12.;
-        if(!dragging[1]&&std::abs(threshold.getMinimum()-min)>.002)threshold.setRange(min,max,.1);
+        if(!owned[1]&&std::abs(threshold.getMinimum()-min)>.002)threshold.setRange(min,max,.1);
         const std::array<double,4> values{s.gainDb,s.ceilingDb-s.gainDb,s.ceilingDb,s.releaseMs};
         const auto def=limiter::presets.front().settings;
         for(unsigned i=0;i<4;++i){
             auto& dial=dials[i];dial.setEnabled(editable&&(i!=3||!s.autoRelease));
-            if(!dragging[i]&&!dial.isMouseButtonDown())dial.setValue(values[i],juce::dontSendNotification);
+            if(!owned[i])dial.setValue(values[i],juce::dontSendNotification);
             const double defaults[]{def.gainDb,s.ceilingDb-def.gainDb,def.ceilingDb,def.releaseMs};
             dial.setDoubleClickReturnValue(true,defaults[i]);
         }
@@ -420,10 +450,8 @@ private:
         pin.setEnabled(discrete&&bool(host.analysis));
         saveAs.setEnabled(discrete&&bool(host.save));
         reset.setEnabled(editable&&bool(host.analysis));
-        const auto next=host.bypass?host.bypass():Bypass::none;
         if(next!=bypass){bypass=next;repaint(0,top,getWidth(),getHeight()-top);}
-        invalidateStatus();
-        power.present(armix::ui::captionPowerFromReadback(retained()&&bool(host.bypass),bypass),
+        power.present(armix::ui::captionPowerFromReadback(powerReadback,bypass),
             editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
     }
     void clearHistory(){
@@ -444,18 +472,23 @@ private:
         else if(idleFrames<7&&++idleFrames==7){presented={};meterChanged=true;}
         if(host.analysis)(void)processor.openAnalysis();
         const auto next=processor.analysisReading();
-        const bool analysisChanged=analysis.frames!=next.frames||analysis.state!=next.state||
+        const bool analysisChanged=analysis.state!=next.state||
             analysis.generation!=next.generation||analysis.segment!=next.segment||
             analysis.shortTermValid!=next.shortTermValid||analysis.integratedValid!=next.integratedValid||
             analysis.windowPeakValid!=next.windowPeakValid||
             (next.shortTermValid&&analysis.shortTerm!=next.shortTerm)||
             (next.integratedValid&&analysis.integrated!=next.integrated)||
             (next.windowPeakValid&&analysis.windowPeak!=next.windowPeak);
+        const bool detailsChanged=analysisChanged||analysis.momentaryValid!=next.momentaryValid||
+            analysis.lraValid!=next.lraValid||analysis.truePeakValid!=next.truePeakValid||
+            (next.momentaryValid&&analysis.momentary!=next.momentary)||
+            (next.lraValid&&analysis.lra!=next.lra)||(next.truePeakValid&&analysis.truePeak!=next.truePeak);
         analysis=next;sync();
         const auto pane=panels();
-        if(meterChanged||analysisChanged)repaint(pane.right);
+        if(meterChanged)repaint(pane.right);
+        if(analysisChanged)repaint(pane.readouts);
         if(updated)repaint(plotBounds());
-        if(expanded&&analysisChanged)repaint(pane.options);
+        if(expanded&&detailsChanged)repaint(pane.options);
     }
     void drawPlot(juce::Graphics& g,juce::Rectangle<int> bounds){
         if(bounds.isEmpty())return;
@@ -466,17 +499,25 @@ private:
         if(count<2||processor.acceptedSampleRate()<=0)return;
         for(unsigned lane=0;lane<3;++lane){
             juce::Path trace;bool start=true;double elapsed=0;
+            float left=b.getRight();
             for(std::size_t k=0;k<count&&elapsed<=historySeconds;++k){
                 const auto& m=history[(write+history.size()-1-k)%history.size()];
                 const auto x=b.getRight()-float(elapsed/historySeconds)*b.getWidth();
                 const auto db=lane==0?peak(m.driven):lane==1?peak(m.output):gr(m);
                 const auto frac=lane==2?std::clamp(db/12.,0.,1.):std::clamp(-db/60.,0.,1.);
                 const auto y=b.getY()+float(frac)*b.getHeight();
+                left=x;
                 if(start){trace.startNewSubPath(x,y);start=false;}else trace.lineTo(x,y);
                 elapsed+=double(m.frames)/processor.acceptedSampleRate();
             }
-            g.setColour(juce::Colour(lane==0?0xff7599a9:lane==1?0xff82e1d2:0xffe6aa72));
-            g.strokePath(trace,juce::PathStrokeType(1.3f));
+            const auto ink=juce::Colour(lane==0?0xff8aa4b4:lane==1?0xff77ead6:0xffffb36a);
+            if(lane!=0&&!trace.isEmpty()){
+                const auto y=lane==2?b.getY():b.getBottom();
+                auto filled=trace;filled.lineTo(left,y);filled.lineTo(b.getRight(),y);filled.closeSubPath();
+                g.setGradientFill(juce::ColourGradient(ink.withAlpha(.22f),b.getX(),b.getY(),
+                    ink.withAlpha(.02f),b.getX(),b.getBottom(),false));g.fillPath(filled);
+            }
+            g.setColour(ink);g.strokePath(trace,juce::PathStrokeType(1.3f));
         }
     }
     static void meter(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& title,bool reduction,float left,float right){
@@ -498,8 +539,11 @@ private:
                 const auto n=reduction?t*24.f:-60.f+t*60.f;
                 const bool lit=reduction?left>0.f&&level>=n:(lane?right:left)>0.f&&level>=n;
                 const auto y=reduction?face.getY()+dy*j:face.getBottom()-dy*(j+1);
-                g.setColour(juce::Colour(lit?(reduction?0xffe7ae76:j>=16?0xffdabd65:0xff62bfae):0xff20333a));
-                g.fillRect(face.getX()+float(lane)*(bar+3.f),y,bar,std::max(1.f,dy-2));
+                const auto cell=juce::Rectangle<float>(face.getX()+float(lane)*(bar+3.f),y,bar,std::max(1.f,dy-2));
+                const auto ink=juce::Colour(lit?(reduction?0xffffb366:j>=16?0xffebcc6f:0xff65d6bd):0xff223337);
+                if(lit){g.setColour(ink.withAlpha(.14f));g.fillRect(cell.expanded(.8f,.45f));}
+                g.setColour(ink);g.fillRect(cell);
+                if(lit){g.setColour(ink.brighter(.25f));g.fillRect(cell.withHeight(1.f));}
             }
         }
         label(g,reading(dbL,left>0.f),b.withTrimmedTop(b.getHeight()-22),10.f,0xffb3d8d1);

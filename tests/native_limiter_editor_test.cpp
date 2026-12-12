@@ -37,6 +37,11 @@ int main(int argc,char** argv){
     const auto presetBefore=preset.getButtonText();
     gain.onDragStart();
     gain.setValue(6,juce::sendNotificationSync);gain.setValue(7,juce::sendNotificationSync);
+    for(int i=0;i<4;++i){
+        native->refreshHostState();
+        check(gain.isEnabled()&&eq(gain.getValue(),7)&&preset.getButtonText()==presetBefore,
+              "interleaved editor refresh cannot overwrite the user-owned knob or flash its preset");
+    }
     gain.onDragEnd();
     check(p.pending()&&p.accepted()==original,"two drag edits coalesce but no optimistic accepted state");
     check(eq(gain.getValue(),7)&&preset.isEnabled()&&preset.getButtonText()==presetBefore,
@@ -80,6 +85,14 @@ int main(int argc,char** argv){
     juce::Thread::sleep(55);juce::Timer::callPendingTimersSynchronously();
     auto face=native->createComponentSnapshot(native->getLocalBounds(),true,1.f);
     check(face.isValid()&&face.getWidth()==780,"actual native renderer");
+    for(const auto width:{590,780}){
+        native->setSize(width,width==590?413:470);
+        const auto bounds=native->getLocalBounds();
+        for(const auto* dial:{&gain,&threshold,&ceiling,&release})
+            check(bounds.contains(dial->getBounds())&&dial->getHeight()>=86,"control geometry survives compact layout");
+        check(!gain.getBounds().intersects(threshold.getBounds())&&
+              !ceiling.getBounds().intersects(release.getBounds()),"rotary controls do not overlap");
+    }
     if(argc==2){
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
         check(!file.exists()||file.deleteFile(),"remove stale raster");juce::FileOutputStream o(file);
