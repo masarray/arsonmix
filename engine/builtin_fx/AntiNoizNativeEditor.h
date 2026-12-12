@@ -85,7 +85,7 @@ public:
         sync();
         if(serial!=observation.serial){
             repaint(display);
-            if(expanded)repaint(19,415,532,164);
+            if(expanded)repaint(19,415+proShift,532,164);
         }
     }
     bool recallFactory(unsigned i){
@@ -113,25 +113,29 @@ public:
         armix::ui::titanium_fx::paintCaption(g,getWidth());
         label(g,"Anti Noiz",{16,0,140,36},13.f,true,juce::Justification::centredLeft,juce::Colour(0xffe5f3f9));
         label(g,"ADAPTIVE DENOISER",{118,0,160,36},9.f,false,juce::Justification::centredLeft,juce::Colour(0xff94aab4));
-        label(g,"PROGRAM",{17,74,80,24},10.f);
+        label(g,"PROGRAM",{17,52,67,24},10.f);
         if(g.clipRegionIntersects(display))drawDisplay(g);
         if(!expanded)for(unsigned i=0;i<dials.size();++i){
             const int x=17+int(i)*272;
-            const auto panel=juce::Rectangle<float>{float(x),292.f,266.f,123.f};
+            const auto panel=juce::Rectangle<float>{float(x),250.f,266.f,116.f};
             if(!g.clipRegionIntersects(panel.getSmallestIntegerContainer()))continue;
             bevel(g,panel,5.f);
             g.setGradientFill(juce::ColourGradient(juce::Colour(0xff222d33),panel.getTopLeft(),
                 juce::Colour(0xff3b484f),panel.getBottomLeft(),false));
             g.fillRoundedRectangle(panel.reduced(2.f),3.5f);
-            label(g,mainSpecs[i].name,{x,295,266,18},11.f,true,juce::Justification::centred);
+            label(g,mainSpecs[i].name,{x,253,266,18},11.f,true,juce::Justification::centred);
             const bool expander=processor.acceptedSettings().manual.enabled;
             const auto hint=i==0?(expander?"Quiet signals below this level are reduced":"Expander off in this preset")
                                 :"Maximum reduction between phrases";
-            label(g,hint,{x,394,266,16},10.f,false,juce::Justification::centred,
+            label(g,hint,{x,347,266,16},10.f,false,juce::Justification::centred,
                 juce::Colour(0xffadc2cc));
         }
         label(g,"SOURCE",{16,sourceY(),62,30},10.f);
-        if(expanded&&g.clipRegionIntersects({19,415,532,231}))drawProfessional(g);
+        if(expanded&&g.clipRegionIntersects({19,415+proShift,532,231})){
+            juce::Graphics::ScopedSaveState detail(g);
+            g.setOrigin(0,proShift);
+            drawProfessional(g);
+        }
         const auto footer=juce::Rectangle<int>{16,footerY()-5,540,39};
         bevel(g,footer.toFloat(),5.f);
         label(g,status,{129,footerY(),316,29},10.f);
@@ -174,7 +178,8 @@ private:
         {"lift","Max threshold lift"," dB",0,24,1,nullptr,&D::smartMaxLiftDb,2}}};
     static constexpr std::array tabNames{"Expander","Spectral","Sidechain"};
     static constexpr std::array factoryNames{"Default","Vocal / Gentle","Vocal / Live","Gate / Pause mute","Smart / Room noise","Spectral / Learn"};
-    static inline const juce::Rectangle<int> display{17,111,538,173};
+    static constexpr int proShift=-44; // Align the advanced deck just below the same LCD.
+    static inline const juce::Rectangle<int> display{17,90,538,151};
 
     static S factory(unsigned i){
         if(i==0)return anti_noiz::NativeSession::roomStarter();
@@ -357,30 +362,30 @@ private:
             [safe,saved=std::move(saved)](int i){if(!safe||i<=0)return;if(i<100)(void)safe->recallFactory(unsigned(i-1));
                 else if(unsigned(i-100)<saved.size())(void)safe->recallUser(saved[unsigned(i-100)].id);});
     }
-    int sourceY()const{return expanded?295:427;}
-    int footerY()const{return expanded?(tab==0?791:tab==1?680:630):507;}
+    int sourceY()const{return expanded?295+proShift:376;}
+    int footerY()const{return expanded?(tab==0?738:tab==1?665:594)+proShift:463;}
     void layout(){
-        setSize(572,footerY()+57);
+        setSize(572,footerY()+42);
         armix::ui::titanium_fx::layoutCaption(getWidth(),power,close);
-        program.setBounds(84,70,375,32);presetName.setBounds(program.getBounds());save.setBounds(466,70,88,32);
+        program.setBounds(84,48,375,32);presetName.setBounds(program.getBounds());save.setBounds(466,48,88,32);
         lcd.setBounds(display);
         for(unsigned i=0;i<dials.size();++i){
             auto& slider=dials[i].slider;
-            slider.setBounds(91+int(i)*272,313,118,79);slider.setVisible(!expanded);
+            slider.setBounds(91+int(i)*272,270,118,77);slider.setVisible(!expanded);
         }
         for(unsigned i=0;i<modes.size();++i)modes[i].setBounds(84+int(i)*117,sourceY(),116,30);
-        pro.setBounds(17,expanded?336:466,538,32);
-        for(unsigned i=0;i<tabs.size();++i){tabs[i].setBounds(26+int(i)*173,368,171,32);tabs[i].setVisible(expanded);}
-        auto flag=[&](Button& b,int x,int y,bool yes){b.setBounds(x,y,75,23);b.setVisible(expanded&&yes);};
+        pro.setBounds(17,expanded?336+proShift:416,538,32);
+        for(unsigned i=0;i<tabs.size();++i){tabs[i].setBounds(26+int(i)*173,368+proShift,171,32);tabs[i].setVisible(expanded);}
+        auto flag=[&](Button& b,int x,int y,bool yes){b.setBounds(x,y+proShift,75,23);b.setVisible(expanded&&yes);};
         flag(manual,392,416,tab==0);flag(gate,473,416,tab==0);flag(spectral,392,416,tab==1);flag(fixed,473,416,tab==1);flag(smart,473,416,tab==2);
         std::array<unsigned,3> row{};
         for(unsigned i=0;i<parameters.size();++i){
             auto& w=parameters[i];const int page=proSpecs[i].page;const auto at=row[unsigned(page)]++;
-            const int x=19+int(at%2)*268,y=(page==0?591:page==1?503:483)+int(at/2)*32;
+            const int x=19+int(at%2)*268,y=(page==0?591:page==1?503:483)+int(at/2)*32+proShift;
             w.name.setBounds(x,y,100,23);w.slider.setBounds(x+99,y,159,23);
             const bool show=expanded&&page==tab;w.name.setVisible(show);w.slider.setVisible(show);
         }
-        learn2.setBounds(19,590,96,26);clear.setBounds(120,590,101,26);audition.setBounds(226,590,151,26);
+        learn2.setBounds(19,590+proShift,96,26);clear.setBounds(120,590+proShift,101,26);audition.setBounds(226,590+proShift,151,26);
         for(auto* b:{&learn2,&clear,&audition})b->setVisible(expanded&&tab==1);
         learn.setBounds(17,footerY(),101,29);
         repaint();
@@ -435,7 +440,7 @@ private:
             juce::String::fromUTF8(expanded?"▾  Professional controls":"▸  Professional controls"));
         if(paintedExpander!=s.manual.enabled){
             paintedExpander=s.manual.enabled;
-            if(!expanded)repaint(17,394,266,16);
+            if(!expanded)repaint(17,347,266,16);
         }
         const auto nextGate=retained()?acceptedBypass:B::none;
         if(nextGate!=paintedGate){paintedGate=nextGate;
@@ -455,13 +460,13 @@ private:
         g.setColour(juce::Colour(0x2aa3d0de));
         g.drawHorizontalLine(juce::roundToInt(glass.getY())+1,glass.getX()+5,glass.getRight()-5);
         const bool valid=live()&&hostGate()==B::none&&!observation.rackBypassed&&processor.acceptedSettings().enabled;
-        label(g,spectrum?"NOISE SPECTRUM  dBFS/bin":"GAIN REDUCTION  dB",{29,118,300,21},11.f,true);
-        label(g,capturing()?"Capturing":spectrum?"Tap for GR":"Tap for spectrum",{416,118,125,21},10.f,false,juce::Justification::centredRight);
-        label(g,juce::String(modeName(valid?observation.effectiveMode:processor.acceptedSettings().mode))+(valid?" / Live":" / Offline"),{29,137,340,18},10.f);
+        label(g,spectrum?"NOISE SPECTRUM  dBFS/bin":"GAIN REDUCTION  dB",{29,97,300,21},11.f,true);
+        label(g,capturing()?"Capturing":spectrum?"Tap for GR":"Tap for spectrum",{416,97,125,21},10.f,false,juce::Justification::centredRight);
+        label(g,juce::String(modeName(valid?observation.effectiveMode:processor.acceptedSettings().mode))+(valid?" / Live":" / Offline"),{29,116,340,18},10.f);
         if(spectrum)drawSpectrum(g,valid);else{
             for(int row=0;row<2;++row){
                 const auto reduction=valid?-db(row==0?observation.spectralGain:observation.residualGain):0.f;
-                const int y=161+row*34;
+                const int y=140+row*34;
                 label(g,row==0?"Spectral reduction":"Pause expander",{29,y,320,15},11.f);
                 label(g,valid?juce::String(reduction,1)+" dB":juce::String::fromUTF8("—"),{463,y,77,15},11.f,false,juce::Justification::centredRight);
                 for(int i=0;i<24;++i){
@@ -479,16 +484,16 @@ private:
         const auto learnState=observation.learnStatus;
         const auto s=processor.acceptedSettings();
         label(g,!valid?"No live telemetry":observation.profile?"Noise profile learned":
-              s.manual.enabled?"Pause expander active":"No noise profile",{29,257,218,19},10.f);
+              s.manual.enabled?"Pause expander active":"No noise profile",{29,214,218,19},10.f);
 
         label(g,!valid?juce::String::fromUTF8("Learn —"):learnState==P::LearnStatus::Rejected?"No usable capture":
               capturing()?juce::String(int(observation.spectrum.progress*100))+"% noise captured":learnState==P::LearnStatus::Accepted?"Learn: accepted":"Learn optional",
-              {276,257,170,19},10.f,false,juce::Justification::centredRight);
+              {276,214,170,19},10.f,false,juce::Justification::centredRight);
         label(g,valid?juce::String(observation.latency)+" samples":juce::String::fromUTF8("Latency —"),
-              {450,257,90,19},10.f,false,juce::Justification::centredRight);
+              {450,214,90,19},10.f,false,juce::Justification::centredRight);
     }
     void drawSpectrum(juce::Graphics& g,bool valid){
-        const juce::Rectangle<float> plot{30,156,512,87};const auto& sp=observation.spectrum;
+        const juce::Rectangle<float> plot{30,135,512,71};const auto& sp=observation.spectrum;
         auto y=[&](float d){return plot.getBottom()-juce::jlimit(0.f,1.f,(d+120.f)/120.f)*plot.getHeight();};
         for(int i=0;i<5;++i){g.setColour(juce::Colour(0xff243b3e));g.drawHorizontalLine(int(y(-30.f*float(i))),plot.getX(),plot.getRight());}
         auto curve=[&](const auto& a,juce::Colour ink){
@@ -503,7 +508,7 @@ private:
         };
         if(valid&&sp.inputValid)curve(sp.input,juce::Colour(0xff89e1cb));
         if(valid&&sp.noiseValid)curve(sp.noise,juce::Colour(0xffffba76));
-        if(!valid||(!sp.inputValid&&!sp.noiseValid))label(g,"Waiting for live spectrum",{30,175,512,24},11.f,false,juce::Justification::centred);
+        if(!valid||(!sp.inputValid&&!sp.noiseValid))label(g,"Waiting for live spectrum",{30,154,512,24},11.f,false,juce::Justification::centred);
     }
     void drawProfessional(juce::Graphics& g){
         const auto s=processor.acceptedSettings();

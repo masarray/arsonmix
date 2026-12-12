@@ -52,12 +52,19 @@ int main(int argc,char** argv){
         check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,out),"native raster rendered");
     };
     const auto dryRender=snap();
-    check(dryRender.getWidth()==572&&dryRender.getHeight()==564,"compact companion face");
+    check(dryRender.getWidth()==572&&dryRender.getHeight()==505,"compact companion face");
     if(argc==2)write(dryRender,argv[1]);
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
     auto& threshold=find<juce::Slider>(*face,"an.pause-threshold");
     auto& program=find<juce::Button>(*face,"an.program");
     auto& pause=find<juce::Slider>(*face,"an.silence");
+    auto& lcd=find<juce::Button>(*face,"an.lcd");
+    auto& learn=find<juce::Button>(*face,"an.learn");
+    check(program.getHeight()==32&&program.getBottom()+10==lcd.getY()&&
+          lcd.getBottom()+29==threshold.getY()&&threshold.getBottom()+29==find<juce::Button>(*face,"an.mode-0").getY()&&
+          threshold.getBounds().getRight()<pause.getX()&&learn.getHeight()==29&&
+          face->getHeight()-learn.getBottom()==13,
+          "compact native grid has no clipping or shrunken hit targets");
     check(p.acceptedSettings().manual.enabled&&threshold.isEnabled()&&near(float(threshold.getValue()),-50.f)&&
           pause.isEnabled()&&near(float(pause.getValue()),18.f),
           "Default applies the pause expander without Learn and keeps the main dial usable");
@@ -80,13 +87,13 @@ int main(int argc,char** argv){
     settle();
     check(p.acceptedSettings().manual.enabled&&p.acceptedSettings().manual.gate&&near(p.acceptedSettings().manual.rangeDb,96.f),
           "factory Gate preset preserved exactly");
-    press("an.pro");check(face->getHeight()==848,"expanded expander");
+    press("an.pro");check(face->getHeight()==736,"expanded expander");
     check(!find<juce::Slider>(*face,"an.pause-threshold").isVisible()&&find<juce::Slider>(*face,"an.threshold").isVisible()&&!find<juce::Slider>(*face,"an.ratio").isEnabled(),
         "Gate and expander control ownership");
     if(argc==2)write(snap(),juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-expander.png").getFullPathName());
-    press("an.tab-1");check(find<juce::Slider>(*face,"an.noise-offset").isVisible(),"spectral page mounted");
+    press("an.tab-1");check(face->getHeight()==663,"compact Spectral page");check(find<juce::Slider>(*face,"an.noise-offset").isVisible(),"spectral page mounted");
     if(argc==2)write(snap(),juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-spectral.png").getFullPathName());
-    press("an.tab-2");check(find<juce::Slider>(*face,"an.hpf").isVisible()&&
+    press("an.tab-2");check(face->getHeight()==592,"compact Sidechain page");check(find<juce::Slider>(*face,"an.hpf").isVisible()&&
         !find<juce::Slider>(*face,"an.margin").isEnabled(),"sidechain margin requires Smart Voice");
     if(argc==2)write(snap(),juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-sidechain.png").getFullPathName());
     check(face->recallUser("saved"),"existing shared user preset callback used");
