@@ -33,10 +33,19 @@ int main(int argc,char** argv){
     auto& release=find<juce::Slider>(*native,"limiter.release");
     auto& automatic=find<juce::TextButton>(*native,"limiter.auto");
     const auto original=p.accepted();
+    auto& preset=find<juce::TextButton>(*native,"limiter.preset");
+    const auto presetBefore=preset.getButtonText();
+    gain.onDragStart();
     gain.setValue(6,juce::sendNotificationSync);gain.setValue(7,juce::sendNotificationSync);
+    gain.onDragEnd();
     check(p.pending()&&p.accepted()==original,"two drag edits coalesce but no optimistic accepted state");
-    p.consumeRealtimeEdits();p.serviceControl();p.consumeRealtimeEdits();p.serviceControl();
-    check(!p.pending()&&eq(p.accepted().settings.gainDb,7),"terminal callback accepted latest gain");
+    check(eq(gain.getValue(),7)&&preset.isEnabled()&&preset.getButtonText()==presetBefore,
+          "release preserves the newest knob value without preset flicker");
+    p.consumeRealtimeEdits();p.serviceControl();native->refreshHostState();
+    check(p.pending()&&eq(p.accepted().settings.gainDb,6)&&eq(gain.getValue(),7)&&preset.getButtonText()==presetBefore,
+          "first receipt updates engine, not the newer knob position");
+    p.consumeRealtimeEdits();p.serviceControl();native->refreshHostState();
+    check(!p.pending()&&eq(p.accepted().settings.gainDb,7)&&eq(gain.getValue(),7),"terminal callback accepted latest gain");
     ceiling.setValue(-3,juce::sendNotificationSync);p.consumeRealtimeEdits();p.serviceControl();
     threshold.setValue(-12,juce::sendNotificationSync);p.consumeRealtimeEdits();p.serviceControl();
     check(eq(p.accepted().settings.gainDb,9)&&eq(p.accepted().settings.ceilingDb,-3),

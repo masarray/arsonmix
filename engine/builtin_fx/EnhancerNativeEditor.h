@@ -35,6 +35,8 @@ public:
             k.setRange(i==5?-12.:0.,i==5?6.:1.,i==5?.1:.01);k.setWantsKeyboardFocus(true);
             const auto initial=Parameters{};
             k.setDoubleClickReturnValue(true,get(initial,i));
+            k.onDragStart=[this,i]{dragging[i]=true;};
+            k.onDragEnd=[this,i]{dragging[i]=false;update();};
             k.onValueChange=[this,i]{edit(i,float(knobs[i].getValue()));};
             addAndMakeVisible(k);
             v.setColour(juce::Label::textColourId,juce::Colour(0xffa6d3e0));
@@ -67,7 +69,7 @@ public:
         return request(enhancer::presets[index].params);
     }
     void setHostVisible(bool up){
-        if(up){update();startTimerHz(24);}else{stopTimer();draft.reset();}
+        if(up){update();startTimerHz(24);}else{stopTimer();dragging.fill(false);knobEdit=false;draft.reset();}
     }
     void paint(juce::Graphics& g)override{
         const auto b=getLocalBounds();
@@ -97,7 +99,9 @@ public:
                     juce::RectanglePlacement::centred);g.setOpacity(1.f);
             }
         };
-        drawTube(tubes.removeFromLeft((tubes.getWidth()-6)/2));tubes.removeFromLeft(6);drawTube(tubes);
+        if(g.clipRegionIntersects(tubes)){
+            drawTube(tubes.removeFromLeft((tubes.getWidth()-6)/2));tubes.removeFromLeft(6);drawTube(tubes);
+        }
         engrave(g,"HARMONIC",col(0,1).withTrimmedTop(13).withHeight(23));
         engrave(g,"SIGNATURE VOICING",col(1,5).withTrimmedTop(13).withHeight(23));
         engrave(g,"MUSICAL FINISHER",col(5,6).withTrimmedTop(13).withHeight(23));
@@ -118,7 +122,8 @@ public:
         }
         engrave(g,message.isEmpty()?juce::String("ARSONMIX"):message,foot.withTrimmedLeft(88).withTrimmedRight(150));
         engrave(g,"TRIM",foot.withTrimmedRight(139).removeFromRight(38));
-        paintMeters(g,col(6,7).withTrimmedTop(38).withTrimmedBottom(25));
+        const auto meters=col(6,7).withTrimmedTop(38).withTrimmedBottom(25);
+        if(g.clipRegionIntersects(meters))paintMeters(g,meters);
     }
     void paintOverChildren(juce::Graphics& g)override{armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),header,state);}
     void resized()override{
@@ -241,8 +246,19 @@ private:
         g.setColour(juce::Colour(0xffc9c5bb));g.setFont(juce::FontOptions(10.f,juce::Font::bold));
         g.drawFittedText(text,r,juce::Justification::centred,1,.8f);
     }
+    std::array<bool,ids.size()> dragging{};
+    bool knobEdit=false;
+    bool gestureActive()const{
+        return std::any_of(dragging.begin(),dragging.end(),[](bool value){return value;});
+    }
+    void setMessage(juce::String next){
+        if(message==next)return;
+        message=std::move(next);
+        repaint(getLocalBounds().removeFromBottom(footer).withTrimmedLeft(88).withTrimmedRight(150));
+    }
     void edit(unsigned i,float v){
         if(syncing)return;
+        knobEdit=true;
         auto p=shown();switch(i){case 0:p.amount=v;break;case 1:p.bass=v;break;case 2:p.body=v;break;
             case 3:p.detail=v;break;case 4:p.width=v;break;default:p.trimDb=v;break;}
         request(p);
@@ -255,16 +271,16 @@ private:
         }
         // Detached edits have a synchronous CONTROL receipt. Do not lose
         // the final knob turn when the user closes before the next UI tick.
-        message.clear();
+        setMessage({});
         if(host.detached)drain();
-        update();repaint();return !host.detached||message.isEmpty();
+        update();return !host.detached||message.isEmpty();
     }
     void drain(){
         if(!draft||flight||!host.submit)return;
         if(!host.canEdit||!host.canEdit()){draft.reset();update();return;}
         const auto nextValue=*draft;draft.reset();
         if(draftBase!=processor.revision()){
-            message="State changed; adjust again";update();repaint();return;
+            setMessage("State changed; adjust again");update();return;
         }
         if(same(nextValue,accepted))return;
         if(draftBase==std::numeric_limits<std::uint64_t>::max())return;
@@ -272,11 +288,11 @@ private:
         const auto completion=[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this)](bool ok){
             if(!safe)return;
             safe->flight.reset();
-            if(!ok){safe->draft.reset();safe->message="Edit not accepted";}
-            safe->update();safe->repaint();
+            if(!ok){safe->draft.reset();safe->setMessage("Edit not accepted");}
+            safe->update();
         };
         if(!host.submit(nextValue,draftBase,completion)){
-            flight.reset();message="Mixer busy; try again";update();repaint();
+            flight.reset();setMessage("Mixer busy; try again");update();
         }
     }
     int factoryIndex(Parameters p)const{
@@ -300,16 +316,22 @@ private:
         const bool available=host.canEdit&&host.canEdit();
         const auto previous=state;
         state=host.bypass?host.bypass():armix::ui::BuiltInFxBypass::none;
-        if(previous!=state)repaint();
+        if(previous!=state)repaint(0,header,getWidth(),getHeight()-header);
         juce::ScopedValueSetter<bool> guard(syncing,true);
         for(unsigned i=0;i<knobs.size();++i){
-            auto& k=knobs[i];if(!k.isMouseButtonDown())k.setValue(get(p,i),juce::dontSendNotification);
+            auto& k=knobs[i];
+            if(!dragging[i]&&!k.isMouseButtonDown())k.setValue(get(p,i),juce::dontSendNotification);
             k.setEnabled(available);
-            values[i].setText(i==5?juce::String(get(p,i),1)+" dB":juce::String(juce::roundToInt(get(p,i)*100))+"%",juce::dontSendNotification);
+            const auto v=k.getValue();
+            values[i].setText(i==5?juce::String(v,1)+" dB":juce::String(juce::roundToInt(v*100))+"%",juce::dontSendNotification);
         }
-        const auto index=factoryIndex(p);
-        const auto label=index<0?juce::String("Custom"):juce::String(std::string(enhancer::presets[std::size_t(index)].name));
-        if(preset.getButtonText()!=label)preset.setButtonText(label);
+        const bool drag=gestureActive();
+        if(!drag&&!draft&&!flight)knobEdit=false;
+        if(!drag&&!knobEdit){
+            const auto index=factoryIndex(p);
+            const auto label=index<0?juce::String("Custom"):juce::String(std::string(enhancer::presets[std::size_t(index)].name));
+            if(preset.getButtonText()!=label)preset.setButtonText(label);
+        }
         smart.setToggleState(p.smart,juce::dontSendNotification);
         power.present(armix::ui::captionPowerFromReadback(bool(host.bypass),state),
             available&&bool(host.toggle)&&state!=armix::ui::BuiltInFxBypass::global&&state!=armix::ui::BuiltInFxBypass::rack);

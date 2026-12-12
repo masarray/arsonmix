@@ -28,8 +28,16 @@ int main(int argc,char** argv){
     auto* trim=control<juce::Slider>(*view,"trimDb");
     auto* smart=control<juce::TextButton>(*view,"smart");
     control<juce::TextButton>(*view,"enhancer.power")->onClick();check(power==1,"power routes to host only");
+    juce::TextButton* preset=nullptr;
+    for(auto* child:view->getChildren())
+        if(child->getTitle()=="Factory preset")preset=dynamic_cast<juce::TextButton*>(child);
+    check(preset&&preset->isEnabled(),"native preset control is accessible");
+    const auto initialPreset=preset->getButtonText();
+    amount->onDragStart();
     amount->setValue(.77,juce::sendNotificationSync);trim->setValue(-3,juce::sendNotificationSync);smart->onClick();
-    check(p.accepted().amount==.65f&&sent==0,"draft only before publisher");
+    amount->onDragEnd();
+    check(p.accepted().amount==.65f&&sent==0&&preset->getButtonText()==initialPreset,"draft does not change the accepted preset");
+
     view->setHostVisible(true);
     const auto tick=[](){juce::Thread::sleep(55);juce::Timer::callPendingTimersSynchronously();};
     tick();check(sent==1&&pending&&p.accepted().trimDb==0,"one coalesced edit; no optimistic persistence");
@@ -57,11 +65,20 @@ int main(int argc,char** argv){
     p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"foreign receipt is accepted");
     tick();check(sent==2&&p.accepted().amount==.65f&&p.accepted().width==.47f,
                  "stale native draft does not overwrite the independent edit");
+    const auto presetBefore=preset->getButtonText();
+    amount->onDragStart();
     amount->setValue(.72,juce::sendNotificationSync);
     tick();check(sent==3&&pending,"next user gesture remains usable");
+    amount->setValue(.81,juce::sendNotificationSync);
+    amount->onDragEnd();
+    check(std::abs(amount->getValue()-.81)<.001&&preset->getButtonText()==presetBefore,"release keeps knob and preset stable");
+    p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"engine accepts earlier draft");
+    reply=std::exchange(pending,{});reply(true);
+    check(std::abs(amount->getValue()-.81)<.001&&preset->getButtonText()==presetBefore,"earlier receipt cannot rewind knob or preset");
+    tick();check(sent==4&&pending,"latest drag value follows the earlier receipt");
     view->setHostVisible(false);owned.reset();
     p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"closing window does not cancel an admitted PCM edit");
     reply=std::exchange(pending,{});reply(true);
     auto reopened=armix::ui::createHostedAudioEditor(p);
-    check(reopened&&control<juce::Slider>(*reopened,"amount")->getValue()==.72,"reopen reads accepted state");
+    check(reopened&&std::abs(control<juce::Slider>(*reopened,"amount")->getValue()-.81)<.001,"reopen reads accepted state");
 }

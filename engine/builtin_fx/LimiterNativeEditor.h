@@ -36,6 +36,8 @@ public:
             d.setLookAndFeel(&look);d.setTextBoxStyle(juce::Slider::TextBoxBelow,false,64,21);
             d.setRange(lo[i],hi[i],i==3?1.:.1);d.setNumDecimalPlacesToDisplay(i==3?0:1);
             d.setTextValueSuffix(i==0?" dB":i==3?" ms":" dBFS");d.setWantsKeyboardFocus(true);
+            d.onDragStart=[this,i]{dragging[i]=true;};
+            d.onDragEnd=[this,i]{dragging[i]=false;sync();};
             d.onValueChange=[this,i]{edit(i,dials[i].getValue());};addAndMakeVisible(d);
         }
         for(auto* b:{&preset,&natural,&punch,&smooth,&automatic,&delivery,&lock,&pin,&reset,&advanced,&savePreset,&cancelPreset,&saveAs,&morePresets}){
@@ -94,7 +96,7 @@ public:
                 if(host.analysis){processor.openAnalysis();processor.beginMeterHistory();}
             }
             sync();startTimerHz(25);
-        }else{stopTimer();processor.endMeterHistory();processor.closeAnalysis();}
+        }else{stopTimer();dragging.fill(false);continuousEdit=false;processor.endMeterHistory();processor.closeAnalysis();}
     }
     bool choosePreset(unsigned i){
         if(!available()||processor.pending())return false;
@@ -123,7 +125,7 @@ public:
         label(g,host.channel,header.withTrimmedLeft(100).withWidth(125),10.f,0xff9db3bb,juce::Justification::centredLeft);
         auto panel=plotBounds(); const auto pane=panels();
         const auto chart=panel.reduced(10,6).withTrimmedTop(20).withTrimmedBottom(32).withTrimmedRight(24);
-        lcd(g,panel);drawPlot(g,chart);
+        lcd(g,panel);if(g.clipRegionIntersects(chart))drawPlot(g,chart);
         const std::array<int,5> marks{0,-12,-24,-48,-60};
         for(int db:marks){
             const int y=chart.getY()+chart.getHeight()*(-db)/60;
@@ -155,9 +157,7 @@ public:
         metric(g,row.removeFromLeft(w),"S LUFS",analysis.shortTerm,analysis.shortTermValid);
         metric(g,row.removeFromLeft(w),"I LUFS",analysis.integrated,analysis.integratedValid);
         metric(g,row,"TP dBTP",analysis.windowPeak,analysis.windowPeakValid);
-        const auto status=juce::String(processor.getLatencySamples())+" SAMPLES   "+
-            (message.isNotEmpty()?message:processor.timedOut()?"Waiting for audio":processor.pending()?"Applying...":"");
-        label(g,status,pane.status.withTrimmedLeft(182),10.f,0xffa4bcc4,juce::Justification::centredLeft);
+        label(g,statusText(),pane.status.withTrimmedLeft(182),10.f,0xffa4bcc4,juce::Justification::centredLeft);
         if(expanded){
             auto option=pane.options;
             const auto dst=processor.target();
@@ -295,7 +295,18 @@ private:
     P::Meter presented;
     P::Analysis::Reading analysis;
     juce::String message;
-    bool syncing=false,active=false,expanded=false;
+    bool syncing=false,active=false,expanded=false,continuousEdit=false;
+    std::array<bool,4> dragging{};
+    juce::String paintedStatus;
+    juce::String statusText()const{
+        return juce::String(processor.getLatencySamples())+" SAMPLES   "+
+            (message.isNotEmpty()?message:processor.timedOut()?"Waiting for audio":
+                processor.pending()&&!continuousEdit?"Applying...":"");
+    }
+    void invalidateStatus(){
+        auto value=statusText();
+        if(value!=paintedStatus){paintedStatus=std::move(value);repaint(panels().status);}
+    }
     int idleFrames=0;
     bool retained()const{return host.retained&&host.retained();}
     bool available()const{return retained()&&host.canEdit&&host.canEdit()&&processor.isReady();}
@@ -352,11 +363,13 @@ private:
     }
     bool didSubmit(P::Submit s){
         const bool ok=s!=P::Submit::busy&&s!=P::Submit::rejected;
-        message=ok?juce::String{}:juce::String("Edit not accepted");sync();repaint(panels().status);return ok;
+        message=ok?juce::String{}:juce::String("Edit not accepted");sync();return ok;
     }
     void submit(P::Settings s,bool continuous){
         if(!available()){sync();return;}
-        (void)didSubmit(processor.submit({s,-1},continuous));
+        const auto outcome=processor.submit({s,-1},continuous);
+        if(continuous&&(outcome==P::Submit::queued||outcome==P::Submit::coalesced))continuousEdit=true;
+        (void)didSubmit(outcome);
     }
     void style(int i){auto s=processor.desired().settings;s.style=static_cast<limiter::Style>(i);submit(s,false);}
     void edit(unsigned i,double value){
@@ -374,14 +387,17 @@ private:
         juce::ScopedValueSetter<bool> g(syncing,true);
         const auto s=processor.desired().settings;
         const auto a=processor.accepted();const auto d=processor.delivery();
-        const bool editable=available(),discrete=editable&&!processor.pending();
+        const bool pending=processor.pending();
+        const bool gesture=std::any_of(dragging.begin(),dragging.end(),[](bool value){return value;});
+        if(!pending&&!gesture)continuousEdit=false;
+        const bool editable=available(),discrete=editable&&(!pending||continuousEdit);
         auto& threshold=dials[1];const auto min=double(s.ceilingDb)-18.,max=double(s.ceilingDb)+12.;
-        if(std::abs(threshold.getMinimum()-min)>.002)threshold.setRange(min,max,.1);
+        if(!dragging[1]&&std::abs(threshold.getMinimum()-min)>.002)threshold.setRange(min,max,.1);
         const std::array<double,4> values{s.gainDb,s.ceilingDb-s.gainDb,s.ceilingDb,s.releaseMs};
         const auto def=limiter::presets.front().settings;
         for(unsigned i=0;i<4;++i){
             auto& dial=dials[i];dial.setEnabled(editable&&(i!=3||!s.autoRelease));
-            if(!dial.isMouseButtonDown())dial.setValue(values[i],juce::dontSendNotification);
+            if(!dragging[i]&&!dial.isMouseButtonDown())dial.setValue(values[i],juce::dontSendNotification);
             const double defaults[]{def.gainDb,s.ceilingDb-def.gainDb,def.ceilingDb,def.releaseMs};
             dial.setDoubleClickReturnValue(true,defaults[i]);
         }
@@ -392,7 +408,7 @@ private:
         punch.setToggleState(int(a.settings.style)==1,juce::dontSendNotification);
         smooth.setToggleState(int(a.settings.style)==2,juce::dontSendNotification);
         const auto name=a.preset>=0?juce::String(limiter::presets[std::size_t(a.preset)].name):juce::String("Custom");
-        if(preset.getButtonText()!=name)preset.setButtonText(name);
+        if(!gesture&&!continuousEdit&&preset.getButtonText()!=name)preset.setButtonText(name);
         lock.setToggleState(d.outputLock,juce::dontSendNotification);pin.setToggleState(processor.pinned(),juce::dontSendNotification);
         delivery.setButtonText(processor.target().name);
         for(auto* b:{&delivery,&lock,&pin})b->setVisible(expanded);
@@ -405,11 +421,14 @@ private:
         saveAs.setEnabled(discrete&&bool(host.save));
         reset.setEnabled(editable&&bool(host.analysis));
         const auto next=host.bypass?host.bypass():Bypass::none;
-        if(next!=bypass){bypass=next;repaint();}
+        if(next!=bypass){bypass=next;repaint(0,top,getWidth(),getHeight()-top);}
+        invalidateStatus();
         power.present(armix::ui::captionPowerFromReadback(retained()&&bool(host.bypass),bypass),
             editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
     }
-    void clearHistory(){write=count=0;maxGr=0;presented={};repaint();}
+    void clearHistory(){
+        write=count=0;maxGr=0;presented={};repaint(plotBounds());repaint(panels().right);
+    }
     void timerCallback()override{
         if(!retained()){
             processor.pinAnalysis(false);setHostVisible(false);sync();repaint();return;
@@ -420,13 +439,23 @@ private:
             presented=m;history[write]=m;write=(write+1)%history.size();count=std::min(count+1,history.size());
             maxGr=std::max(maxGr,gr(m));updated=true;
         }
-        if(updated)idleFrames=0;else if(++idleFrames==7){presented={};idleFrames=7;}
-        if(idleFrames>7)idleFrames=7;
+        bool meterChanged=updated;
+        if(updated)idleFrames=0;
+        else if(idleFrames<7&&++idleFrames==7){presented={};meterChanged=true;}
         if(host.analysis)(void)processor.openAnalysis();
-        analysis=processor.analysisReading();sync();
-        const auto pane=panels();repaint(pane.right);repaint(pane.status);
+        const auto next=processor.analysisReading();
+        const bool analysisChanged=analysis.frames!=next.frames||analysis.state!=next.state||
+            analysis.generation!=next.generation||analysis.segment!=next.segment||
+            analysis.shortTermValid!=next.shortTermValid||analysis.integratedValid!=next.integratedValid||
+            analysis.windowPeakValid!=next.windowPeakValid||
+            (next.shortTermValid&&analysis.shortTerm!=next.shortTerm)||
+            (next.integratedValid&&analysis.integrated!=next.integrated)||
+            (next.windowPeakValid&&analysis.windowPeak!=next.windowPeak);
+        analysis=next;sync();
+        const auto pane=panels();
+        if(meterChanged||analysisChanged)repaint(pane.right);
         if(updated)repaint(plotBounds());
-        if(expanded)repaint(pane.options);
+        if(expanded&&analysisChanged)repaint(pane.options);
     }
     void drawPlot(juce::Graphics& g,juce::Rectangle<int> bounds){
         if(bounds.isEmpty())return;
