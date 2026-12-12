@@ -22,6 +22,13 @@ struct CompressorSettings final {
     float mix=1.0f;
 };
 
+// User-facing starting point for a NEW mixer insert. Keep CompressorSettings{}
+// as the legacy/low-level seed; serialized Shows still restore every value.
+inline constexpr CompressorSettings channelCompressorFactoryDefault{
+    .thresholdDb=-20.f,.ratio=2.5f,.attackMs=15.f,.releaseMs=150.f,
+    .kneeDb=8.f,.makeupDb=2.5f,.mix=1.f
+};
+
 class ChannelCompressor final {
 public:
     static constexpr int addedLatencySamples=0;

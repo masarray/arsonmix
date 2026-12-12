@@ -418,9 +418,9 @@ static void testFactoryPresetPhraseContrast(){
     constexpr int frames=64;
     constexpr double pi=3.141592653589793;
     double leastLift=100.,maxLift=0.,leastControl=100.;
-    for(const auto& entry:armix::builtin_fx::compressor_presets::factory){
+    const auto checkSetting=[&](const CompressorSettings& s){
         ChannelCompressor c;
-        check(c.stageUnpublished(entry.settings)&&c.prepare(rate));
+        check(c.stageUnpublished(s)&&c.prepare(rate));
         double softIn=0.,softOut=0.,loudIn=0.,loudOut=0.;
         float maxGR=0.f;
         for(int b=0;b<570;++b){
@@ -448,8 +448,10 @@ static void testFactoryPresetPhraseContrast(){
         leastLift=std::min(leastLift,softGain);
         maxLift=std::max(maxLift,softGain);
         leastControl=std::min(leastControl,softGain-loudGain);
-    }
-    std::printf("Factory phrase contrast: soft lift %.2f..%.2f dB; least dynamic gap reduction %.2f dB\n",
+    };
+    checkSetting(armix::builtin_fx::channelCompressorFactoryDefault);
+    for(const auto& entry:armix::builtin_fx::compressor_presets::factory)checkSetting(entry.settings);
+    std::printf("Default and factory phrase contrast: soft lift %.2f..%.2f dB; least dynamic gap reduction %.2f dB\n",
                 leastLift,maxLift,leastControl);
 }
 int main(){

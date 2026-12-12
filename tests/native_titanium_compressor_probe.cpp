@@ -55,12 +55,12 @@ int main(int argc,char** argv){
         if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getName()=="Compressor power")power=b;
     }
     if(!expect(readCount==1&&editCount==0&&sliders==7&&threshold&&ratio&&threshold->isEnabled()&&
-               std::abs(threshold->getValue()+18)<.001&&power,"controls did not bind to accepted processor state"))return 1;
+               std::abs(threshold->getValue()-channelCompressorFactoryDefault.thresholdDb)<.001&&power,"controls did not bind to accepted processor state"))return 1;
     if(!expect(threshold->getBounds()==juce::Rectangle<int>{38,173,56,56},
                "Threshold must retain the larger touch target centered between caption and readout"))return 1;
-    auto settings=p.acceptedSettings();settings.thresholdDb=-32.f;settings.mix=.45f;
+    auto settings=p.acceptedSettings();settings.thresholdDb=-32.f;settings.mix=.45f;settings.ratio=3.f;settings.kneeDb=6.f;
     pending=true;
-    if(!expect(p.queueSettings(settings,27)&&p.acceptedSettings().thresholdDb==-18.f,"queued edit appeared as accepted prematurely"))return 1;
+    if(!expect(p.queueSettings(settings,27)&&p.acceptedSettings().thresholdDb==channelCompressorFactoryDefault.thresholdDb,"queued edit appeared as accepted prematurely"))return 1;
     juce::AudioBuffer<float> pcm(2,128);pcm.clear();juce::MidiBuffer midi;
     p.processBlock(pcm,midi);ChannelCompressorProcessor::Completion receipt;
     if(!expect(p.pollCompletion(receipt)&&receipt.requestId==27&&receipt.applied,"audio owner did not acknowledge change"))return 1;

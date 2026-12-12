@@ -26,6 +26,9 @@ public:
       : juce::AudioProcessor(BusesProperties()
           .withInput("Input",juce::AudioChannelSet::stereo(),true)
           .withOutput("Output",juce::AudioChannelSet::stereo(),true)) {
+        // Seed before prepareToPlay: the first audio block and the UI both
+        // use the factory values. A saved state may override them pre-publish.
+        (void)core_.stageUnpublished(accepted_);
         setLatencySamples(ChannelCompressor::addedLatencySamples);
     }
     const juce::String getName() const override {return "Compressor";}
@@ -233,7 +236,7 @@ private:
     ChannelCompressor core_{};
     FxSpsc<Edit,32> queued_{};
     FxSpsc<Completion,32> completion_{};
-    CompressorSettings accepted_{};
+    CompressorSettings accepted_=channelCompressorFactoryDefault;
     std::atomic<float> meter_{0.f};
     std::atomic<float> inputPeak_{0.f},outputPeak_{0.f};
     std::atomic<std::uint64_t> processedBlocks_{0};

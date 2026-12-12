@@ -44,6 +44,34 @@ static void compareBlock(ChannelCompressorProcessor& p,ChannelCompressor& refere
         armix::builtin_fx::peakToDbfs(reference.outputPeak()))<.001f);
     check(std::abs(p.observedGainReductionDb()-reference.gainReductionDb())<.001f);
 }
+static void testFactoryInsertAndSavedLegacyOverride() {
+    using armix::builtin_fx::channelCompressorFactoryDefault;
+    ChannelCompressorProcessor fresh;
+    check(equals(fresh.acceptedSettings(),channelCompressorFactoryDefault));
+    fresh.prepareToPlay(48000.,128);
+    fresh.sealForRealtime();
+    juce::AudioBuffer<float> quiet(2,128);
+    for(int ch=0;ch<2;++ch)for(int i=0;i<128;++i)quiet.setSample(ch,i,.01f);
+    juce::MidiBuffer midi;
+    fresh.processBlock(quiet,midi);
+    const float expected=.01f*std::pow(10.f,channelCompressorFactoryDefault.makeupDb/20.f);
+    check(std::abs(quiet.getSample(0,0)-expected)<1.e-6f);
+    check(fresh.observedGainReductionDb()==0.f&&fresh.getLatencySamples()==0);
+    // V1 Show state written using the legacy zero-makeup values remains exact.
+    ChannelCompressorProcessor legacy;
+    const CompressorSettings legacySettings{};
+    check(legacy.applyUnpublishedSettings(legacySettings));
+    juce::MemoryBlock state;
+    legacy.getStateInformation(state);
+    ChannelCompressorProcessor restored;
+    restored.prepareToPlay(48000.,128);
+    check(restored.restoreUnpublishedState(state.getData(),int(state.getSize())));
+    restored.sealForRealtime();
+    check(equals(restored.acceptedSettings(),legacySettings));
+    ChannelCompressor oldDsp;
+    check(oldDsp.prepare(48000.));
+    compareBlock(restored,oldDsp,128);
+}
 static void testUnpolledAckNeverRevertsAppliedDSP() {
     for(double startRate:{44100.,48000.,96000.}) {
         ChannelCompressorProcessor processor;
@@ -151,6 +179,7 @@ static void testColdShowRestoreAndRestart() {
     compareBlock(recovered,expected,128);
 }
 int main() {
+    testFactoryInsertAndSavedLegacyOverride();
     testUnpolledAckNeverRevertsAppliedDSP();
     testColdShowRestoreAndRestart();
     std::puts("PASS: native Compressor JUCE restart / ACK / Show / PCM parity");

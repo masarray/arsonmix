@@ -209,7 +209,7 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
         return true;
     };
     preset.setButtonText(state&&chosenPreset&&matches(chosenPreset->second)?chosenPreset->first:
-        state&&matches(Settings{})?"Default...":"Presets...");
+        state&&matches(channelCompressorFactoryDefault)?"Default":"Presets...");
     preset.setEnabled(state&&state->canEdit&&bool(host.edit));
     save.setEnabled(state&&state->canEdit&&!state->pending&&!draft&&bool(host.save));
     power.present(armix::ui::captionPowerFromReadback(state.has_value(),
@@ -258,7 +258,7 @@ void NativeTitaniumCompressorEditor::choosePreset(){
         const bool selected=chosenPreset&&chosenPreset->first==juce::String::fromUTF8(entry.name);
         (entry.group==Group::vocal?vocal:live).addItem(firstFactoryId+int(i),text,true,selected);
     }
-    menu.addItem(1,"Reset (0 dB makeup)");
+    menu.addItem(1,"Default");
     menu.addSeparator();
     menu.addSubMenu("Vocal",vocal);
     menu.addSubMenu("Live",live);
@@ -274,7 +274,7 @@ void NativeTitaniumCompressorEditor::choosePreset(){
             if(!safe||!safe->isShowing()||r<=0||!safe->host.read)return;
             const auto current=safe->host.read();
             if(!current||!current->canEdit)return;
-            if(r==1){safe->chosenPreset.reset();safe->addDraft(Settings{});}
+            if(r==1){safe->chosenPreset.reset();safe->addDraft(channelCompressorFactoryDefault);}
             else if(r>=firstFactoryId&&r<firstFactoryId+int(factory.size())){
                 const auto& entry=factory[std::size_t(r-firstFactoryId)];
                 safe->chosenPreset=std::pair{juce::String::fromUTF8(entry.name),entry.settings};
