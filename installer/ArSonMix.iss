@@ -112,6 +112,12 @@ Source: "..\third_party\signalsmith\LICENSE-LINEAR.txt"; Flags: dontcopy
 Source: "..\web\assets\fonts\OFL-LICENSE-Inter.txt"; Flags: dontcopy
 ; VB-CABLE vendor notice is already inside the vendor [Files] payload.
 Source: "{#SourceRoot}\FactoryFX\*"; DestDir: "{app}\FactoryFX"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+[INI]
+; A fresh generation for every successful install/update, including reinstall
+; of the same binary. Separate from Studio and Browser preferences.
+Filename: "{app}\browser-welcome.ini"; Section: "Setup"; Key: "Generation"; String: "{code:BrowserWelcomeGeneration}"
+[UninstallDelete]
+Type: files; Name: "{app}\browser-welcome.ini"
 [Icons]
 Name: "{autoprograms}\ArSonMix"; Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"
 ; Keep a single normal launcher; group non-destructive support actions separately.
@@ -146,6 +152,14 @@ Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginal
 ; legacy versions with no shutdown handshake, verify the EXE is replaceable.
 ; Never force silently, skip an occupied file, or erase Studio.
 [Code]
+function BrowserSetupTicks(): LongWord;
+  external 'GetTickCount@kernel32.dll stdcall';
+
+function BrowserWelcomeGeneration(Param: String): String;
+begin
+  Result := GetDateTimeString('yyyymmddhhnnss', '', '') + '-' + IntToStr(BrowserSetupTicks());
+end;
+
 function CloseWinHandle(EventHandle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 function OpenExclusiveFile(Path: string; DesiredAccess, ShareMode: LongWord;

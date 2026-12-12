@@ -599,6 +599,23 @@ public:
     }
 };
 
+inline juce::String browserSetupGeneration(){
+#if defined(_WIN32)
+    // Inno writes beside the installed EXE; a portable in another folder
+    // never inherits an unrelated Windows install's welcome state.
+    const auto marker=juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("browser-welcome.ini");
+    wchar_t stamp[64]{};
+    const auto len=GetPrivateProfileStringW(L"Setup",L"Generation",L"",stamp,
+        DWORD(std::size(stamp)),marker.getFullPathName().toWideCharPointer());
+    if(len>0&&len<std::size(stamp)-1){
+        const juce::String token(stamp);
+        if(token.containsOnly("0123456789-"))return token;
+    }
+#endif
+    return {};
+}
+
 class BrowserPanel final:public juce::Component {
 public:
     BrowserPanel():viewport(session){
@@ -626,7 +643,7 @@ public:
         zoomMinus.setTitle("Zoom out (Ctrl+-)");zoomPlus.setTitle("Zoom in (Ctrl++)");
         zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
         zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
-        address.setTitle("Browser address or search");setAddress("https://www.youtube.com/");
+        address.setTitle("Browser address or search");setAddress(savedAddress());
         address.onReturnKey=[this]{navigate(address.getText());};
         address.onTextChange=[this]{completeDraft();};
         // Uncommitted inline completions must not masquerade as the loaded page.
@@ -635,7 +652,7 @@ public:
             if(address.getHighlightedRegion().getStart()==lastDraft_.length()&&
                !address.getHighlightedRegion().isEmpty()){
                 address.setText(lastDraft_,false);address.setCaretPosition(lastDraft_.length());
-            }else setAddress(currentUrl.isNotEmpty()?currentUrl:juce::String("https://www.youtube.com/"));
+            }else setAddress(savedAddress());
         };
         viewport.onAddress=[this](const auto& url){
             if(url==lastObservedUrl_||!validHistoryUrl(url))return;
@@ -651,7 +668,7 @@ public:
         viewport.onInteraction=[this]{showSavedPage(true);};
         viewport.onStatus=[this]{updateStatus();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
-        reload.onClick=[this]{reloadPage();};home.onClick=[this]{navigate("https://www.youtube.com/");};
+        reload.onClick=[this]{reloadPage();};home.onClick=[this]{openShortcut(armix::browser::youtubeWelcome);};
         zoomMinus.onClick=[this]{session.send(Action::zoom,-1);};
         zoomReset.onClick=[this]{session.send(Action::zoom,0);};
         zoomPlus.onClick=[this]{session.send(Action::zoom,1);};
@@ -693,7 +710,7 @@ public:
                 });
         };
         status.setFont(juce::FontOptions(10.f));status.setColour(juce::Label::textColourId,juce::Colour(0xffa6aaad));
-        back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("YouTube home");more.setTitle("Browser menu and bookmarks");
+        back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("8D-SonKu demo on YouTube");more.setTitle("Browser menu and bookmarks");
     }
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
     std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide,onQuietHide,onClose,onAudioStarted;
@@ -715,13 +732,13 @@ public:
     void showSavedPage(bool requestAudio){
         const bool alreadyActive=session.running()||session.reopenPending();
         ensureStarted(requestAudio);
-        if(!alreadyActive&&currentUrl.isNotEmpty()&&currentUrl!="https://www.youtube.com/")
-            session.send(Action::navigate,0,0,0,0,0,currentUrl);
+        if(!alreadyActive)
+            session.send(Action::navigate,0,0,0,0,0,savedAddress());
     }
     void openYouTube(){
         if(currentUrl.startsWithIgnoreCase("https://www.youtube.com/")||
            currentUrl.startsWithIgnoreCase("https://youtube.com/"))showSavedPage(true);
-        else navigate("https://www.youtube.com/");
+        else navigate(armix::browser::youtubeWelcome);
     }
     void openShortcut(const juce::String& url){
         if(currentUrl==url)showSavedPage(true);
@@ -730,12 +747,12 @@ public:
     void restoreAddress(const juce::String& value){
         currentUrl=armix::browser::isHttpAddress(value.toStdString())&&value.getNumBytesAsUTF8()<2048
             ?juce::String::fromUTF8(armix::browser::resolveAddress(value.toStdString()).c_str())
-            :juce::String("https://www.youtube.com/");
+            :juce::String(armix::browser::youtubeWelcome);
         setAddress(currentUrl);
     }
-    juce::String savedAddress()const{return currentUrl.isNotEmpty()?currentUrl:juce::String("https://www.youtube.com/");}
+    juce::String savedAddress()const{return currentUrl.isNotEmpty()?currentUrl:juce::String(armix::browser::youtubeWelcome);}
     void closeRuntime(){
-        session.closeByUser();audioIntentSent_=false;currentUrl.clear();setAddress("https://www.youtube.com/");
+        session.closeByUser();audioIntentSent_=false;setAddress(savedAddress());
         viewport.refreshSession();updateStatus();
     }
     void setPresentation(bool floating,BrowserDock side){
@@ -813,7 +830,7 @@ private:
     void reloadPage(){
         if(!session.running()){
             // Explicit retry uses the visible address if automatic recovery did
-            // not restore it. Close clears that address.
+            // not restore it. Closing preserves that address for the next open.
             navigate(currentUrl.isNotEmpty()?currentUrl:address.getText());
             return;
         }
@@ -932,6 +949,7 @@ public:
                 if(normalBounds_.getWidth()<480||normalBounds_.getHeight()<340||
                    normalBounds_.getWidth()>3840||normalBounds_.getHeight()>2160)normalBounds_={};
                 panel_.restoreAddress(p.getProperty("url","").toString());
+                seenWelcome_=p.getProperty("welcomeGeneration","").toString();
             }
             const auto savedRecent=p.getProperty("recent",{});
             if(const auto* list=savedRecent.getArray())
@@ -941,6 +959,14 @@ public:
             if(const auto* list=savedBookmarks.getArray())for(const auto& v:*list)
                 if(panel_.bookmarks.size()<64&&BrowserPanel::validHistoryUrl(v.toString()))
                     panel_.bookmarks.addIfNotAlreadyThere(v.toString());
+        }
+        setupWelcome_=browserSetupGeneration();
+        if(armix::browser::browserWelcomePending(setupWelcome_.toStdString(),seenWelcome_.toStdString())){
+            // Show the welcome once, without resetting dock, size, or bookmarks.
+            restoreVisible_=true;
+            if(panel_.savedAddress()!=armix::browser::youtubeWelcome)
+                panel_.rememberAddress(panel_.savedAddress());
+            panel_.restoreAddress({});
         }
     }
     ~NativeBrowserWorkspace(){stopTimer();if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
@@ -1074,6 +1100,8 @@ private:
         stopTimer();scheduleSave();if(prefs_.getFullPathName().isEmpty())return;
         auto p=std::make_unique<juce::DynamicObject>();p->setProperty("schema",1);
         p->setProperty("visible",model.visible);p->setProperty("url",panel_.savedAddress());
+        const auto& generation=startupApplied_&&setupWelcome_.isNotEmpty()?setupWelcome_:seenWelcome_;
+        if(generation.isNotEmpty())p->setProperty("welcomeGeneration",generation);
         p->setProperty("side",model.side==BrowserDock::left?"left":"right");
         p->setProperty("ratio",model.browserRatio);p->setProperty("floating",model.placement==armix::browser::Placement::floating);
         p->setProperty("bounds",normalBounds_.toString());juce::Array<juce::var> urls;for(const auto& u:panel_.bookmarks)urls.add(u);p->setProperty("bookmarks",urls);
@@ -1082,6 +1110,7 @@ private:
             prefs_.replaceWithText(juce::JSON::toString(juce::var(p.release()),true));
     }
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
+    juce::String setupWelcome_,seenWelcome_;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
     juce::Rectangle<int> body_,normalBounds_;bool floating_{},startupApplied_{},restoreVisible_=true;
     bool foregroundOccluded_{};

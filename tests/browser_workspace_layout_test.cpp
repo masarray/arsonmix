@@ -29,6 +29,12 @@ int main(){
     if(const int result=checkBrowserRecovery())return result;
     static_assert(browserToolbarHeight==36&&browserToolbarControlHeight==28);
     assert(resolveAddress(" YOUTUBE ")==youtubeHome);
+    assert(resolveAddress(youtubeWelcome)==youtubeWelcome);
+    assert(std::string_view(youtubeWelcome).find("autoplay")==std::string_view::npos);
+    static_assert(!browserWelcomePending("", "old-install"));
+    static_assert(browserWelcomePending("new-install", ""));
+    static_assert(browserWelcomePending("new-install", "old-install"));
+    static_assert(!browserWelcomePending("new-install", "new-install"));
     assert(resolveAddress("youtube music")=="https://music.youtube.com/");
     assert(resolveAddress("Spotify.com")=="https://open.spotify.com/");
     assert(resolveAddress("apple music")=="https://music.apple.com/");
