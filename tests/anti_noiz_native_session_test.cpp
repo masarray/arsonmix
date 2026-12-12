@@ -9,6 +9,18 @@
 #include <limits>
 using namespace armix::builtin_fx::anti_noiz;
 void check(bool ok,const char* why){if(!ok){std::cerr<<why<<'\n';std::abort();}}
+static void testThresholdDirection(){
+    auto expander=NativeSession::roomStarter().manual;
+    const auto low=ManualExpander::cut(-54.f,expander);
+    expander.thresholdDb+=6.f;
+    check(ManualExpander::cut(-54.f,expander)>low&&ManualExpander::cut(-20.f,expander)==0.f,
+          "clockwise threshold expands more quiet sound, not normal speech");
+    const auto gain=[](float offset){
+        return ManualSpectral::target(4.f,std::pow(10.f,-offset/10.f),.2f,.72f);
+    };
+    check(gain(-6.f)>gain(0.f)&&gain(0.f)>gain(6.f)&&gain(6.f)>=.2f,
+          "clockwise spectral threshold offset yields stronger suppression within the reduction cap");
+}
 static void testRoomStarterWithoutLearn(){
     for(auto role:{Core::SourceRole::Unknown,Core::SourceRole::SpeechMic}){
         constexpr int frames=128,rate=48000;
@@ -46,6 +58,7 @@ static void testRoomStarterWithoutLearn(){
     }
 }
 int main(){
+    testThresholdDirection();
     testRoomStarterWithoutLearn();
     Core::Settings s;s.mode=Core::Mode::Voice;s.cleanDb=18;s.silenceDb=0;s.musicProtect=.75f;
     const auto bytes=NativeState::encode(s);

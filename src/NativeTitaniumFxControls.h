@@ -18,6 +18,32 @@ inline void paintCaption(juce::Graphics& g,int width){
         juce::Colour(0xff0c151d),0.f,float(captionHeight-1),false));
     g.fillRect(0,0,width,captionHeight-1);
 }
+// Satin glass control with a short press travel and a small, clipped lamp.
+// An idle colour hint is visible without spill; glow costs two local strokes.
+inline juce::Colour paintKey(juce::Graphics& g,juce::Rectangle<float> bounds,juce::Colour colour,
+                              bool selected,bool enabled,bool hover,bool down,bool focused){
+    hover&=enabled;down&=enabled;focused&=enabled;
+    const bool lit=selected||down;
+    const auto face=bounds.reduced(1.5f).withTrimmedBottom(1.f).translated(0.f,down?1.f:0.f);
+    constexpr float radius=4.f;
+    const auto pigment=colour.withMultipliedSaturation(enabled?1.f:.55f);
+    g.setColour(juce::Colour(0xff111619));g.fillRoundedRectangle(face.translated(0.f,1.f),radius);
+    if(lit){
+        g.setColour(pigment.withAlpha(.15f));g.drawRoundedRectangle(face.expanded(.7f),radius+.7f,2.f);
+    }
+    auto top=juce::Colour(0xff363d42).interpolatedWith(pigment,lit?.27f:hover?.18f:.06f);
+    auto bottom=juce::Colour(0xff14191d).interpolatedWith(pigment,lit?.12f:.04f);
+    if(down){top=top.darker(.18f);bottom=bottom.darker(.1f);}
+    auto depth=juce::ColourGradient(top,face.getTopLeft(),bottom,face.getBottomLeft(),false);
+    depth.addColour(.28,top.interpolatedWith(bottom,.58f));
+    g.setGradientFill(depth);g.fillRoundedRectangle(face,radius);
+    g.setColour(juce::Colour(0xff475056).interpolatedWith(pigment,lit?.80f:hover||focused?.60f:enabled?.20f:.05f));
+    g.drawRoundedRectangle(face.reduced(.5f),radius-.5f,1.f);
+    g.setColour(pigment.withAlpha(lit?.47f:hover?.28f:.12f));
+    g.drawHorizontalLine(juce::roundToInt(face.getY()+2.f),face.getX()+5.f,face.getRight()-5.f);
+    if(lit)return pigment.interpolatedWith(juce::Colours::white,.47f);
+    return enabled?juce::Colour(0xffdce8eb).interpolatedWith(pigment,hover?.35f:.09f):juce::Colour(0xff849098);
+}
 // One painter for the approved compressor cap (baked contact shadow),
 // engraved outer track, illuminated arc and fixed-body moving pointer.
 inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,

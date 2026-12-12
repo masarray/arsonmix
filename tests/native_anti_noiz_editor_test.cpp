@@ -3,6 +3,7 @@
 #include "../src/NativeOwnedFloatingWindow.h"
 #include <cstdlib>
 #include <iostream>
+#include <random>
 using namespace armix::builtin_fx;
 using P=AntiNoizProcessor;
 using K=P::Control::Kind;
@@ -57,17 +58,17 @@ int main(int argc,char** argv){
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
     auto& threshold=find<juce::Slider>(*face,"an.pause-threshold");
     auto& program=find<juce::Button>(*face,"an.program");
-    auto& pause=find<juce::Slider>(*face,"an.silence");
+    auto& denoise=find<juce::Slider>(*face,"an.denoise-threshold");
     auto& lcd=find<juce::Button>(*face,"an.lcd");
     auto& learn=find<juce::Button>(*face,"an.learn");
     check(program.getHeight()==32&&program.getBottom()+10==lcd.getY()&&
           lcd.getBottom()+29==threshold.getY()&&threshold.getBottom()+29==find<juce::Button>(*face,"an.mode-0").getY()&&
-          threshold.getBounds().getRight()<pause.getX()&&learn.getHeight()==29&&
+          threshold.getBounds().getRight()<denoise.getX()&&learn.getHeight()==29&&
           face->getHeight()-learn.getBottom()==13,
           "compact native grid has no clipping or shrunken hit targets");
     check(p.acceptedSettings().manual.enabled&&threshold.isEnabled()&&near(float(threshold.getValue()),-50.f)&&
-          pause.isEnabled()&&near(float(pause.getValue()),18.f),
-          "Default applies the pause expander without Learn and keeps the main dial usable");
+          !denoise.isEnabled()&&near(float(denoise.getValue()),0.f)&&near(p.acceptedSettings().manual.rangeDb,18.f),
+          "Expander starts immediately; Denoise is inactive without a learned profile");
     const auto presetBefore=program.getButtonText();
     threshold.onDragStart();
     threshold.setValue(-48,juce::sendNotificationSync);threshold.setValue(-46,juce::sendNotificationSync);
@@ -105,6 +106,24 @@ int main(int argc,char** argv){
     press("an.pro");
     juce::AudioBuffer<float> pcm(2,128);pcm.clear();juce::MidiBuffer midi;p.processBlock(pcm,midi);
     face->refresh();check(find<juce::Button>(*face,"an.learn").isEnabled(),"learn uses real live observation");
+    auto& learnedDenoise=find<juce::Slider>(*face,"an.denoise-threshold");
+    check(!learnedDenoise.isEnabled(),"Denoise cannot submit an offset without a learned profile");
+    press("an.learn");settle();
+    std::mt19937 gen(9);
+    std::uniform_real_distribution<float> noise(-.003f,.003f);
+    for(int block=0;block<1125;++block){
+        for(int ch=0;ch<2;++ch)for(int i=0;i<128;++i)pcm.setSample(ch,i,noise(gen));
+        p.processBlock(pcm,midi);
+        if(block%31==0)face->refresh();
+    }
+    face->refresh();
+    check(learnedDenoise.isEnabled()&&!p.acceptedSettings().spectralManual,
+          "learned profile enables the actual dial without switching adaptive mode by itself");
+    learnedDenoise.setValue(6,juce::sendNotificationSync);
+    check(!p.acceptedSettings().spectralManual,"mode is not fabricated before engine receipt");
+    settle();
+    check(p.acceptedSettings().spectralManual&&near(p.acceptedSettings().noiseOffsetDb,6.f)&&
+          near(p.acceptedSettings().cleanDb,11.5f),"clockwise uses the real profile offset, not the reduction cap");
     const auto count=serial;press("an.lcd");check(serial==count,"LCD view switch submits no audio edit");
     gate=B::rack;face->refresh();const auto off=snap();
     check(!find<juce::Button>(*face,"an.learn").isEnabled()&&!find<juce::Button>(*face,"an.power").isEnabled(),
