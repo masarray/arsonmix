@@ -125,7 +125,8 @@ int main(){
     }
     {
         auto p=r.prepare(2);auto e=r.open(*p,2);
-        adjust(*e,"an.clean",32);
+        adjust(*e,"an.pause-threshold",-41);
+        adjust(*e,"an.denoise-threshold",7.5);
         check(!control<juce::Button>(*e,"an.learn").isEnabled()&&!control<juce::Button>(*e,"an.audition").isEnabled(),"no offline input or audition");
         r.persist(2,*p);
     }
@@ -151,7 +152,9 @@ int main(){
     auto harmonic=r.prepare(0);const auto h=static_cast<ChannelHarmonyProcessor&>(*harmonic).acceptedSettings();
     check(h.key==3&&h.guideChannelId==9007199254741099ULL&&std::abs(h.wet-.63f)<.0001f,"Harmonice Guide and wet restore");
     auto pitch=r.prepare(1);check(static_cast<KeyControlProcessor&>(*pitch).acceptedKey()==1,"KeyControl recalled");
-    auto noise=r.prepare(2);check(std::abs(static_cast<AntiNoizProcessor&>(*noise).acceptedSettings().cleanDb-32.f)<.001f,"Anti Noiz recalled");
+    auto noise=r.prepare(2);const auto noiz=static_cast<AntiNoizProcessor&>(*noise).acceptedSettings();
+    check(std::abs(noiz.manual.thresholdDb+41.f)<.001f&&std::abs(noiz.noiseOffsetDb-7.5f)<.001f&&noiz.spectralManual,
+          "Anti Noiz Expander and Denoise settings and manual profile are recalled");
     auto enhance=r.prepare(3);check(std::abs(static_cast<EnhancerProcessor&>(*enhance).accepted().detail-.81f)<.001f,"Enhancer last edit recalled");
     auto limit=r.prepare(4);check(std::abs(static_cast<LimiterProcessor&>(*limit).accepted().settings.gainDb-7.2f)<.001f,"Limiter recalled");
     check(r.folder.deleteRecursively(),"remove temporary workspace");

@@ -2187,11 +2187,14 @@ int runBankProbe(int argc,char** argv){
         host.setOutputState(false,false,false,true);
         for(const int width:{555,768,1050,1920}){
             host.setSize(width,1032);
+            const bool wide=width>=1050;
             for(const char* label:{"Mixer","Audio I/O","Effects","Routing","Scenes","Browser"}){
                 juce::Button* tab=nullptr;
                 for(auto* c:host.getChildren())
                     if(auto* t=dynamic_cast<NativeWorkflowTab*>(c);t&&t->getButtonText()==label)tab=t;
-                check(tab&&tab->isVisible(),"all workflow tabs have a real target");
+                const bool expected=wide||juce::String(label)=="Mixer"||juce::String(label)=="Audio I/O"||juce::String(label)=="Browser";
+                check(tab!=nullptr&&tab->isVisible()==expected,"workflow tab visibility matches compact/wide layout");
+                if(!expected)continue;
                 const auto point=host.getLocalPoint(tab,tab->getLocalBounds().getCentre());
                 check(host.getComponentAt(point)==tab,"host workflow tab centre receives hit");
                 tab->onClick();
@@ -2291,7 +2294,12 @@ int runBankProbe(int argc,char** argv){
             check(panel.receive("arMixNativeShowSaveAck",ack)&&sent==1,"closing never cancels, replays or refuses the correlated receipt");
         }
         check(stops==0,"workflow navigation must not submit audio recovery");
-        check(dispatched==0,"switching workflow never dispatches an audio or file action");
+        check(dispatched==0,"mixer workflows do not dispatch audio or file commands");
+        selectTab("Player");
+        check(dispatched==1&&lastRequest.getProperty("action",{})==juce::var("nativeAuxPlayer")&&
+              find(find,host,"Open Player")&&find(find,host,"Queue"),
+              "desktop Player tab opens the existing Player and presents its ribbon");
+        dispatched=0;
         selectTab("Effects");
         auto* ribbonPower=find(find,host,"mixer.workflow.fx.power");
         auto* performance=find(find,host,"Performance");
@@ -2900,19 +2908,21 @@ int runBankProbe(int argc,char** argv){
                 for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
                 controls.push_back(bounds);
             }
-            check(controls.size()==14,"seven tabs, app menu, captions and all three header shortcuts");
+            const bool wide=w>=960;
+            check(controls.size()==(wide?15u:11u),"responsive tabs, app menu, captions and all three header shortcuts");
             std::vector<juce::Rectangle<int>> lenses;
             std::vector<std::pair<int,juce::String>> ordered;
-            for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child)){
+            for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child);tab&&tab->isVisible()){
                 lenses.push_back(tab->faceBounds());ordered.emplace_back(tab->getX(),tab->getButtonText());
             }
             std::sort(ordered.begin(),ordered.end());
             juce::StringArray names;
             for(const auto& item:ordered)names.add(item.second);
-            check(names==juce::StringArray{"Mixer","Audio I/O","Effects","Routing","Scenes","Browser","DLMS"},
-                  "exact workflow display order and captions");
+            const auto expected=wide?juce::StringArray{"Mixer","Audio I/O","Effects","Routing","Scenes","Player","Browser","DLMS"}:
+                juce::StringArray{"Mixer","Audio I/O","Browser","DLMS"};
+            check(names==expected,"exact responsive workflow display order and captions");
             std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
-            check(lenses.size()==7,"six baseline workflows plus direct DLMS");
+            check(lenses.size()==(wide?8u:4u),"eight desktop or four compact workflow lenses");
             for(std::size_t i=1;i<lenses.size();++i){
                 check(lenses[i-1].getRight()-lenses[i].getX()==22,"tab lenses overlap by 22px; hit boxes remain disjoint");
                 if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"WebView desktop lens pitch");

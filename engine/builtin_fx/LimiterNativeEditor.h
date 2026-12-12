@@ -462,11 +462,14 @@ private:
         write=count=0;maxGr=0;presented={};meterLanes={};
         repaint(plotBounds());repaint(panels().right);
     }
-    void timerCallback()override{
+    // The test peer drives the same consumer without relying on the host
+    // OS timer to fire while its message loop is not running.
+    friend struct LimiterNativeEditorTestPeer;
+    void timerCallback()override{ servicePresentation(juce::Time::getMillisecondCounterHiRes()); }
+    void servicePresentation(double now){
         if(!retained()){
             processor.pinAnalysis(false);setHostVisible(false);sync();repaint();return;
         }
-        const auto now=juce::Time::getMillisecondCounterHiRes();
         P::Meter m;bool updated=false,meterChanged=false;
         for(unsigned i=0;i<8&&processor.popMeter(m);++i){
             if(count&&m.serial!=presented.serial)clearHistory();
