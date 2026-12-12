@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeTitaniumCompressorEditor.h"
 #include "NativeTitaniumCompressorAssets.h"
+#include "NativeTitaniumFxControls.h"
 #include "NativeCompressorPresets.h"
 #include "EmbeddedInterLookAndFeel.h"
 #include "native_mixer/NativeMixerMeterArtwork.h"
@@ -117,7 +118,7 @@ void NativeTitaniumCompressorEditor::resized(){
     for(size_t i=0;i<knobs.size();++i)knobs[i].setBounds(controls[i].centreX-28,controls[i].captionY+17,56,56);
     preset.setBounds(246,7,175,24);save.setBounds(429,7,77,24);
     presetName.setBounds(246,7,260,24);
-    power.setBounds(733,7,24,24);close.setBounds(761,7,24,24);
+    armix::ui::titanium_fx::layoutCaption(getWidth(),power,close);
 }
 void NativeTitaniumCompressorEditor::mouseDown(const juce::MouseEvent& e){
     draggingTitle=e.y<36&&e.mods.isLeftButtonDown();
@@ -319,7 +320,7 @@ void NativeTitaniumCompressorEditor::paint(juce::Graphics& g){
         juce::Graphics::ScopedSaveState layer(g);g.reduceClipRegion(0,36,w,h-36);g.setOpacity(.16f);
         g.drawImage(metal,juce::Rectangle<float>(0,36,float(w),float(h-36)),juce::RectanglePlacement::stretchToFit);
     }
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff333f49),0.f,0.f,juce::Colour(0xff0c151d),0.f,36.f,false));g.fillRect(0,0,w,36);
+    armix::ui::titanium_fx::paintCaption(g,w);
     label(g,"Compressor",{16,0,90,36},13,juce::Colour(0xffe5f3f9),juce::Justification::centredLeft);
     if(!state)label(g,"No active instance",{516,0,150,36},10);
     g.setColour(juce::Colour(0xff6b7f89));g.drawRect(136,42,411,327);
@@ -334,7 +335,7 @@ void NativeTitaniumCompressorEditor::paint(juce::Graphics& g){
     g.setColour(juce::Colour(0xff576871));g.drawRect(getLocalBounds());
 }
 void NativeTitaniumCompressorEditor::paintOverChildren(juce::Graphics& g){
-    if(state)armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),37,state->bypass);
+    if(state)armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),armix::ui::titanium_fx::captionHeight,state->bypass);
 }
 void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
     const auto x=[](float db){return float(plot.getX())+(db+60.f)*float(plot.getWidth())/60.f;};
@@ -439,21 +440,8 @@ void NativeTitaniumCompressorEditor::paintScale(juce::Graphics& g){
     }
 }
 void NativeTitaniumCompressorEditor::KnobLook::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,juce::Slider& s){
-    const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(56.f,56.f);
-    const auto c=b.getCentre();const float r=25.f;
-    g.setColour(juce::Colour(0xff5a6c75));juce::Path path;path.addCentredArc(c.x,c.y,r,r,0,from,to,true);g.strokePath(path,juce::PathStrokeType(1.2f));
-    auto ink=s.findColour(juce::Slider::rotarySliderFillColourId);
-    if(f>0){
-        juce::Path arc;arc.addCentredArc(c.x,c.y,r,r,0,from,from+f*(to-from),true);
-        g.setColour(ink.withAlpha(.11f));g.strokePath(arc,juce::PathStrokeType(5.5f));
-        g.setColour(ink.withAlpha(.20f));g.strokePath(arc,juce::PathStrokeType(3.8f));
-        g.setColour(ink);g.strokePath(arc,juce::PathStrokeType(1.5f));
-    }
-    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f,54.f).translated(0.f,2.f));
-    const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
-    const juce::Line<float> pointer{off(9),off(17)};
-    g.setColour(ink.withAlpha(.21f));g.drawLine(pointer,3.6f);
-    g.setColour(ink);g.drawLine(pointer,1.6f);
+    armix::ui::titanium_fx::paintKnob(g,x,y,w,h,f,from,to,
+        s.findColour(juce::Slider::rotarySliderFillColourId),cap);
 }
 juce::AudioProcessorEditor* ChannelCompressorProcessor::createEditor(){return new NativeTitaniumCompressorEditor(*this);}
 }

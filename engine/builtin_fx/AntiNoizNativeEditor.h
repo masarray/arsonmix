@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "AntiNoizProcessor.h"
-#include "../../src/ArSonFloatingCloseButton.h"
-#include "../../src/FxCaptionPowerControl.h"
+#include "../../src/NativeTitaniumFxControls.h"
 #include "../../src/FxParameterGesture.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
@@ -68,7 +67,7 @@ public:
         clear.onClick=[this]{command(K::clearProfile);};
         audition.onClick=[this]{command(K::audition);};
         close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
-        addAndMakeVisible(close);layout();sync();
+        close.setComponentID("an.close");addAndMakeVisible(close);layout();sync();
     }
     ~AntiNoizNativeEditor()override{
         stopTimer();
@@ -101,40 +100,50 @@ public:
     }
     void paint(juce::Graphics& g)override{
         auto b=getLocalBounds();
-        g.fillAll(juce::Colour(0xff252d32));
-        g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xd92c373e),0,0,juce::Colour(0xed11191d),0,float(b.getHeight())*.65f,false));
-        g.fillRect(b);g.setColour(juce::Colour(0xff566469));g.drawRoundedRectangle(b.toFloat().reduced(.5f),5.f,1.f);
-        const auto header=juce::Rectangle<float>{1.f,1.f,570.f,58.f};
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff3b4850),header.getTopLeft(),
-            juce::Colour(0xff1b242a),header.getBottomLeft(),false));
-        g.fillRoundedRectangle(header,5.f);
-        g.setColour(juce::Colour(0x534e6872));g.drawHorizontalLine(59,15.f,557.f);
-        label(g,"ANTI NOIZ",{17,13,210,28},23.f,true);label(g,"ARSONMIX / ADAPTIVE DENOISER",{17,42,290,17},10.f);
+        const auto deck=b.withTrimmedTop(36);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff54616a),0,36,
+            juce::Colour(0xff29343b),0,float(b.getBottom()),false));
+        g.fillRect(deck);
+        {
+            juce::Graphics::ScopedSaveState brushed(g);g.reduceClipRegion(deck);g.setOpacity(.16f);
+            g.drawImage(art().metal,deck.toFloat(),juce::RectanglePlacement::stretchToFit);
+        }
+        g.setColour(juce::Colour(0xff10191f));g.drawRect(b);
+        g.setColour(juce::Colour(0x285facba));g.drawVerticalLine(1,37.f,float(b.getBottom()-1));
+        armix::ui::titanium_fx::paintCaption(g,getWidth());
+        label(g,"Anti Noiz",{16,0,140,36},13.f,true,juce::Justification::centredLeft,juce::Colour(0xffe5f3f9));
+        label(g,"ADAPTIVE DENOISER",{118,0,160,36},9.f,false,juce::Justification::centredLeft,juce::Colour(0xff94aab4));
         label(g,"PROGRAM",{17,74,80,24},10.f);
         if(g.clipRegionIntersects(display))drawDisplay(g);
         if(!expanded)for(unsigned i=0;i<dials.size();++i){
-            const int x=18+int(i)*180;
-            const auto panel=juce::Rectangle<float>{float(x+5),291.f,170.f,181.f};
+            const int x=17+int(i)*272;
+            const auto panel=juce::Rectangle<float>{float(x),292.f,266.f,123.f};
             if(!g.clipRegionIntersects(panel.getSmallestIntegerContainer()))continue;
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff28373d),panel.getTopLeft(),
-                juce::Colour(0xff19252a),panel.getBottomLeft(),false));
-            g.fillRoundedRectangle(panel,6.f);
-            g.setColour(juce::Colour(0xff1c272e));g.drawRoundedRectangle(panel.reduced(.5f),5.5f,1.f);
-            label(g,i==1?"PAUSE REDUCTION":mainSpecs[i].name,{x,295,180,18},12.f,true,juce::Justification::centred);
+            bevel(g,panel,5.f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff222d33),panel.getTopLeft(),
+                juce::Colour(0xff3b484f),panel.getBottomLeft(),false));
+            g.fillRoundedRectangle(panel.reduced(2.f),3.5f);
+            label(g,mainSpecs[i].name,{x,295,266,18},11.f,true,juce::Justification::centred);
+            const bool expander=processor.acceptedSettings().manual.enabled;
+            const auto hint=i==0?(expander?"Quiet signals below this level are reduced":"Expander off in this preset")
+                                :"Maximum reduction between phrases";
+            label(g,hint,{x,394,266,16},10.f,false,juce::Justification::centred,
+                juce::Colour(0xffadc2cc));
         }
         label(g,"SOURCE",{16,sourceY(),62,30},10.f);
         if(expanded&&g.clipRegionIntersects({19,415,532,231}))drawProfessional(g);
-        label(g,status,{124,footerY(),331,29},10.f);
+        const auto footer=juce::Rectangle<int>{16,footerY()-5,540,39};
+        bevel(g,footer.toFloat(),5.f);
+        label(g,status,{129,footerY(),316,29},10.f);
         label(g,"STEREO LINK",{452,footerY(),102,29},10.f,false,juce::Justification::centredRight);
     }
     void paintOverChildren(juce::Graphics& g)override{
         auto gate=hostGate();
         if(gate==B::none&&retained()&&!processor.acceptedSettings().enabled)gate=B::insert;
-        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),60,gate);
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),armix::ui::titanium_fx::captionHeight,gate);
     }
     void mouseDown(const juce::MouseEvent& e)override{
-        moving=e.mods.isLeftButtonDown()&&e.y<60;
+        moving=e.mods.isLeftButtonDown()&&e.y<armix::ui::titanium_fx::captionHeight;
         if(moving)if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())dragger.startDraggingComponent(w,e);
     }
     void mouseDrag(const juce::MouseEvent& e)override{
@@ -143,11 +152,10 @@ public:
     void mouseUp(const juce::MouseEvent&)override{moving=false;}
 private:
     struct Spec{const char* id;const char* name;const char* unit;float lo,hi,step;float S::*root;float D::*detail;int page;};
-    static constexpr std::array<Spec,3> mainSpecs{{
-        {"clean","CLEAN"," dB",0,40,.5f,&S::cleanDb,nullptr,-1},
-        {"silence","PAUSE REDUCTION"," dB",0,48,.5f,&S::silenceDb,nullptr,-1},
-        {"music","MUSIC PROTECT","%",0,1,.01f,&S::musicProtect,nullptr,-1}}};
-    static constexpr std::array<Spec,15> proSpecs{{
+    static constexpr std::array<Spec,2> mainSpecs{{
+        {"pause-threshold","PAUSE THRESHOLD"," dBFS",-80,0,1,nullptr,&D::thresholdDb,-1},
+        {"silence","PAUSE REDUCTION"," dB",0,48,.5f,&S::silenceDb,nullptr,-1}}};
+    static constexpr std::array<Spec,16> proSpecs{{
         {"threshold","Threshold"," dBFS",-80,0,1,nullptr,&D::thresholdDb,0},
         {"ratio","Ratio",":1",1,20,.5f,nullptr,&D::ratio,0},
         {"range","Range"," dB",0,96,1,nullptr,&D::rangeDb,0},
@@ -159,6 +167,7 @@ private:
         {"noise-offset","Noise threshold"," dB",-20,20,.5f,&S::noiseOffsetDb,nullptr,1},
         {"artifact","Artifact control","%",0,1,.01f,&S::artifactControl,nullptr,1},
         {"vocal","Vocal protection","%",0,1,.01f,&S::vocalProtection,nullptr,1},
+        {"music","Music protection","%",0,1,.01f,&S::musicProtect,nullptr,1},
         {"hpf","Detector HPF"," Hz",20,500,10,nullptr,&D::hpHz,2},
         {"lpf","Detector LPF"," Hz",1000,20000,100,nullptr,&D::lpHz,2},
         {"margin","Noise margin"," dB",3,18,1,nullptr,&D::smartMarginDb,2},
@@ -191,6 +200,12 @@ private:
         g.setColour(ink);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,bold));
         g.drawFittedText(text,r,juce::Justification(align),1,.66f);
     }
+    static void bevel(juce::Graphics& g,juce::Rectangle<float> r,float radius){
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff111b21),r.getTopLeft(),
+            juce::Colour(0xff818d95),r.getBottomLeft(),false));
+        g.fillRoundedRectangle(r,radius);
+        g.setColour(juce::Colour(0xff10171c));g.fillRoundedRectangle(r.reduced(1.f),radius-1.f);
+    }
     struct Look final:juce::LookAndFeel_V4{
         Look(){
             setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0e2027));
@@ -199,24 +214,15 @@ private:
             setColour(juce::Slider::trackColourId,juce::Colour(0xff467970));
             setColour(juce::Slider::thumbColourId,juce::Colour(0xff92c9bd));
         }
+        juce::Label* createSliderTextBox(juce::Slider& slider)override{
+            auto* l=juce::LookAndFeel_V4::createSliderTextBox(slider);
+            l->setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true,true));
+            return l;
+        }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s)override{
-            const auto c=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).getCentre();
-            const float r=juce::jmin(float(w),float(h))*.41f;
-            const auto live=juce::Colour(s.isEnabled()?0xff9be7d1:0xff52716d);
-            juce::Path track;track.addCentredArc(c.x,c.y,r,r,0.f,start,end,true);
-            g.setColour(juce::Colour(0xff40555c));g.strokePath(track,juce::PathStrokeType(1.35f));
-            const float a=juce::jmap(pos,start,end);
-            if(pos>0.f){
-                juce::Path value;value.addCentredArc(c.x,c.y,r,r,0.f,start,a,true);
-                if(s.isEnabled()){g.setColour(live.withAlpha(.18f));g.strokePath(value,juce::PathStrokeType(4.2f));}
-                g.setColour(live);g.strokePath(value,juce::PathStrokeType(2.f));
-            }
-            g.drawImage(art().knob,juce::Rectangle<float>(c.x-r*.86f,c.y-r*.86f,1.72f*r,1.72f*r),
-                        juce::RectanglePlacement::centred,false);
-            const auto at=[&](float radius){return c+juce::Point<float>{std::sin(a)*radius,-std::cos(a)*radius};};
-            const juce::Line<float> pointer{at(r*.34f),at(r*.54f)};
-            if(s.isEnabled()){g.setColour(live.withAlpha(.22f));g.drawLine(pointer,4.f);}
-            g.setColour(live);g.drawLine(pointer,1.75f);
+            const auto ink=s.isEnabled()?s.findColour(juce::Slider::rotarySliderFillColourId)
+                :juce::Colour(0xff52716d);
+            armix::ui::titanium_fx::paintKnob(g,x,y,w,h,pos,start,end,ink,art().knob);
         }
     } look;
     struct Button final:juce::Button{
@@ -246,7 +252,7 @@ private:
         else s.manual.*spec.detail=value;
     }
     static bool enabled(Spec spec,const S& s){
-        if(spec.root==&S::cleanDb)return s.spectralEnabled;
+        if(spec.root==&S::cleanDb||spec.root==&S::musicProtect)return s.spectralEnabled;
 
         if(spec.page==1)return s.spectralEnabled&&s.spectralManual;
         if(spec.detail){
@@ -314,10 +320,14 @@ private:
         const bool percentage=spec.unit[0]=='%';const double k=percentage?100.:1.;
         s.setComponentID("an."+juce::String(spec.id));s.setTitle(spec.name);s.setWantsKeyboardFocus(true);
         s.setLookAndFeel(&look);s.setSliderStyle(dial?juce::Slider::RotaryHorizontalVerticalDrag:juce::Slider::LinearHorizontal);
+        if(dial)s.setColour(juce::Slider::rotarySliderFillColourId,
+            juce::Colour(index==1?0xffe0b761:0xff80d6ca));
         s.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,juce::MathConstants<float>::pi*2.75f,true);
         s.setTextBoxStyle(dial?juce::Slider::TextBoxBelow:juce::Slider::TextBoxRight,false,dial?88:77,24);
         s.setTextValueSuffix(spec.unit);s.setRange(spec.lo*k,spec.hi*k,spec.step*k);
-        s.setDoubleClickReturnValue(true,get(S{},spec)*k);
+        s.setDoubleClickReturnValue(true,get(dial?factory(0):S{},spec)*k);
+        if(dial)s.setTooltip(index==0?"Set just above the room noise. Lower it if quiet words are cut."
+                                     :"Sets the maximum attenuation between phrases. Does not remove noise during speech.");
         const auto id=dial?index:dialCount+index;
         s.onDragStart=[this,id]{edits.begin(id);};
         s.onDragEnd=[this,id]{edits.end(id);refresh();};
@@ -327,7 +337,7 @@ private:
         };
         addAndMakeVisible(s);
         widget.name.setText(spec.name,juce::dontSendNotification);
-        widget.name.setFont(juce::Font(juce::FontOptions(10.f)));widget.name.setColour(juce::Label::textColourId,juce::Colour(0xffb0c7cc));
+        widget.name.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f));widget.name.setColour(juce::Label::textColourId,juce::Colour(0xffb0c7cc));
         widget.name.setInterceptsMouseClicks(false,false);
         if(!dial)addChildComponent(widget.name);
     }
@@ -347,19 +357,19 @@ private:
             [safe,saved=std::move(saved)](int i){if(!safe||i<=0)return;if(i<100)(void)safe->recallFactory(unsigned(i-1));
                 else if(unsigned(i-100)<saved.size())(void)safe->recallUser(saved[unsigned(i-100)].id);});
     }
-    int sourceY()const{return expanded?295:486;}
-    int footerY()const{return expanded?(tab==0?791:tab==1?680:630):567;}
+    int sourceY()const{return expanded?295:427;}
+    int footerY()const{return expanded?(tab==0?791:tab==1?680:630):507;}
     void layout(){
         setSize(572,footerY()+57);
-        power.setBounds(503,24,24,24);close.setBounds(531,24,24,24);
-        program.setBounds(84,74,375,26);presetName.setBounds(program.getBounds());save.setBounds(466,74,88,26);
+        armix::ui::titanium_fx::layoutCaption(getWidth(),power,close);
+        program.setBounds(84,70,375,32);presetName.setBounds(program.getBounds());save.setBounds(466,70,88,32);
         lcd.setBounds(display);
         for(unsigned i=0;i<dials.size();++i){
             auto& slider=dials[i].slider;
-            slider.setBounds(49+int(i)*180,315,118,124);slider.setVisible(!expanded);
+            slider.setBounds(91+int(i)*272,313,118,79);slider.setVisible(!expanded);
         }
         for(unsigned i=0;i<modes.size();++i)modes[i].setBounds(84+int(i)*117,sourceY(),116,30);
-        pro.setBounds(17,expanded?336:527,538,32);
+        pro.setBounds(17,expanded?336:466,538,32);
         for(unsigned i=0;i<tabs.size();++i){tabs[i].setBounds(26+int(i)*173,368,171,32);tabs[i].setVisible(expanded);}
         auto flag=[&](Button& b,int x,int y,bool yes){b.setBounds(x,y,75,23);b.setVisible(expanded&&yes);};
         flag(manual,392,416,tab==0);flag(gate,473,416,tab==0);flag(spectral,392,416,tab==1);flag(fixed,473,416,tab==1);flag(smart,473,416,tab==2);
@@ -411,7 +421,8 @@ private:
         audition.setTitle("Soundcheck only: replaces channel output, including sends, for two seconds");
         const auto same=[&](const S& f){
             if(f.mode!=s.mode||f.spectralManual!=s.spectralManual||f.spectralEnabled!=s.spectralEnabled||f.manual.enabled!=s.manual.enabled||
-                f.manual.gate!=s.manual.gate||f.manual.smartVoice!=s.manual.smartVoice)return false;
+                f.manual.gate!=s.manual.gate||f.manual.smartVoice!=s.manual.smartVoice||
+                std::abs(f.silenceDb-s.silenceDb)>.0001f)return false;
             for(auto spec:mainSpecs)if(std::abs(get(f,spec)-get(s,spec))>.0001f)return false;
             for(auto spec:proSpecs)if(std::abs(get(f,spec)-get(s,spec))>.0001f)return false;
             return true;
@@ -422,13 +433,27 @@ private:
         program.setEnabled(editable&&stableChrome);
         save.setEnabled(editable&&stableChrome&&bool(host.savePreset));pro.setButtonText(
             juce::String::fromUTF8(expanded?"▾  Professional controls":"▸  Professional controls"));
+        if(paintedExpander!=s.manual.enabled){
+            paintedExpander=s.manual.enabled;
+            if(!expanded)repaint(17,394,266,16);
+        }
         const auto nextGate=retained()?acceptedBypass:B::none;
-        if(nextGate!=paintedGate){paintedGate=nextGate;repaint(0,60,getWidth(),getHeight()-60);}
+        if(nextGate!=paintedGate){paintedGate=nextGate;
+            constexpr auto top=armix::ui::titanium_fx::captionHeight;
+            repaint(0,top,getWidth(),getHeight()-top);
+        }
     }
     static float db(float a,float floor=-96.f){return std::max(floor,20.f*std::log10(std::max(1.e-9f,a)));}
     void drawDisplay(juce::Graphics& g){
-        const auto r=display.toFloat();g.setGradientFill(juce::ColourGradient(juce::Colour(0xff111b1d),r.getTopLeft(),juce::Colour(0xff020607),r.getBottomRight(),false));
-        g.fillRoundedRectangle(r,6);g.setColour(juce::Colour(0xff030709));g.drawRoundedRectangle(r.reduced(.5f),5.5f,1);
+        const auto r=display.toFloat();
+        bevel(g,r,7.f);
+        const auto glass=r.reduced(3.f);
+        auto tone=juce::ColourGradient(juce::Colour(0xff22333c),glass.getTopLeft(),
+            juce::Colour(0xff060b10),glass.getBottomLeft(),false);
+        tone.addColour(.19,juce::Colour(0xff111f27));
+        g.setGradientFill(tone);g.fillRoundedRectangle(glass,4.f);
+        g.setColour(juce::Colour(0x2aa3d0de));
+        g.drawHorizontalLine(juce::roundToInt(glass.getY())+1,glass.getX()+5,glass.getRight()-5);
         const bool valid=live()&&hostGate()==B::none&&!observation.rackBypassed&&processor.acceptedSettings().enabled;
         label(g,spectrum?"NOISE SPECTRUM  dBFS/bin":"GAIN REDUCTION  dB",{29,118,300,21},11.f,true);
         label(g,capturing()?"Capturing":spectrum?"Tap for GR":"Tap for spectrum",{416,118,125,21},10.f,false,juce::Justification::centredRight);
@@ -443,8 +468,11 @@ private:
                     const auto cell=juce::Rectangle<float>{float(30+i*21),float(y+16),19.f,8.f};
                     const bool lit=reduction>float(i)*4.f;
                     if(lit){g.setColour(juce::Colour(0x4282d6c1));g.fillRoundedRectangle(cell.expanded(.6f),2.f);}
-                    g.setColour(juce::Colour(lit?0xff82d6c1:0xff192a33));
-                    g.fillRoundedRectangle(cell,1.4f);
+                    g.setColour(juce::Colour(0xff060c10));g.fillRoundedRectangle(cell.expanded(.4f),1.5f);
+                    g.setColour(juce::Colour(lit?(row==0?0xff82d6c1:0xffe0b761):0xff1f2f39));
+                    g.fillRoundedRectangle(cell,1.2f);
+                    if(lit){g.setColour(juce::Colour(0x88f2fff9));
+                        g.drawHorizontalLine(int(cell.getY()+1),cell.getX()+1.5f,cell.getRight()-1.5f);}
                 }
             }
         }
@@ -512,19 +540,19 @@ private:
     P::Snapshot observation{};
     armix::ui::FxParameterGesture<mainSpecs.size()+proSpecs.size()> edits;
     B paintedGate=B::none;
-    std::array<Param,3> dials;
-    std::array<Param,15> parameters;
+    std::array<Param,mainSpecs.size()> dials;
+    std::array<Param,proSpecs.size()> parameters;
     std::array<Button,4> modes;
     std::array<Button,3> tabs;
     armix::ui::FxCaptionPowerControl power{"Anti Noiz power"};
     Button program,save{"Save preset"},lcd,pro,learn{"Learn noise"},learn2{"Learn noise"},
            clear{"Reset profile"},audition{"Noise only / 2s"},manual{"Manual"},gate{"Gate"},spectral{"On"},fixed{"Fixed profile"},smart{"Smart Voice"};
     juce::TextEditor presetName;
-    armix::ui::FloatingCloseButton close;
+    armix::ui::FloatingCloseButton close{"Close Anti Noiz"};
     juce::ComponentDragger dragger;
     juce::String status;
     int tab=0;
-    bool spectrum=false,expanded=false,syncing=false,naming=false,moving=false;
+    bool spectrum=false,expanded=false,syncing=false,naming=false,moving=false,paintedExpander=false;
 };
 inline juce::AudioProcessorEditor* AntiNoizProcessor::createEditor(){return new AntiNoizNativeEditor(*this);}
 }

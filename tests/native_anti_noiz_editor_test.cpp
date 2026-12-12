@@ -39,6 +39,11 @@ int main(int argc,char** argv){
         auto callback=std::move(notify);notify={};callback(true);
     };
     face->bindHost(host);
+    auto& power=find<armix::ui::FxCaptionPowerControl>(*face,"an.power");
+    auto& close=find<armix::ui::FloatingCloseButton>(*face,"an.close");
+    check(power.getBounds()==juce::Rectangle<int>(510,7,24,24) &&
+          close.getBounds()==juce::Rectangle<int>(538,7,24,24),
+          "real Anti Noiz editor uses the Titanium caption buttons and bounds");
     auto snap=[&]{return face->createComponentSnapshot(face->getLocalBounds(),true,1.f);};
     auto write=[&](const juce::Image& image,const juce::String& path){
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(path);
@@ -47,27 +52,28 @@ int main(int argc,char** argv){
         check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,out),"native raster rendered");
     };
     const auto dryRender=snap();
-    check(dryRender.getWidth()==572&&dryRender.getHeight()==624,"fixed companion face");
+    check(dryRender.getWidth()==572&&dryRender.getHeight()==564,"compact companion face");
     if(argc==2)write(dryRender,argv[1]);
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
-    auto& clean=find<juce::Slider>(*face,"an.clean");
+    auto& threshold=find<juce::Slider>(*face,"an.pause-threshold");
     auto& program=find<juce::Button>(*face,"an.program");
     auto& pause=find<juce::Slider>(*face,"an.silence");
-    check(p.acceptedSettings().manual.enabled&&pause.isEnabled()&&near(float(pause.getValue()),18.f),
+    check(p.acceptedSettings().manual.enabled&&threshold.isEnabled()&&near(float(threshold.getValue()),-50.f)&&
+          pause.isEnabled()&&near(float(pause.getValue()),18.f),
           "Default applies the pause expander without Learn and keeps the main dial usable");
     const auto presetBefore=program.getButtonText();
-    clean.onDragStart();
-    clean.setValue(18,juce::sendNotificationSync);clean.setValue(20,juce::sendNotificationSync);
-    clean.setValue(21.5,juce::sendNotificationSync);
+    threshold.onDragStart();
+    threshold.setValue(-48,juce::sendNotificationSync);threshold.setValue(-46,juce::sendNotificationSync);
+    threshold.setValue(-45,juce::sendNotificationSync);
     face->refresh();
-    check(near(p.acceptedSettings().cleanDb,14.f)&&serial==1,"no optimistic state, one in-flight plus latest dial");
-    clean.onDragEnd();
-    check(near(float(clean.getValue()),21.5f)&&program.isEnabled()&&program.getButtonText()==presetBefore,
+    check(near(p.acceptedSettings().manual.thresholdDb,-50.f)&&serial==1,"no optimistic state, one in-flight plus latest dial");
+    threshold.onDragEnd();
+    check(near(float(threshold.getValue()),-45.f)&&program.isEnabled()&&program.getButtonText()==presetBefore,
           "release holds the draft and keeps preset chrome stable before ACK");
-    settle();check(near(p.acceptedSettings().cleanDb,18.f)&&serial==2,"coalesced edit submits after receipt");
-    check(near(float(clean.getValue()),21.5f)&&program.isEnabled()&&program.getButtonText()==presetBefore,
+    settle();check(near(p.acceptedSettings().manual.thresholdDb,-48.f)&&serial==2,"coalesced edit submits after receipt");
+    check(near(float(threshold.getValue()),-45.f)&&program.isEnabled()&&program.getButtonText()==presetBefore,
           "earlier ACK cannot rewind a newer dial draft");
-    settle();check(near(p.acceptedSettings().cleanDb,21.5f)&&near(float(clean.getValue()),21.5f),
+    settle();check(near(p.acceptedSettings().manual.thresholdDb,-45.f)&&near(float(threshold.getValue()),-45.f),
           "coalesced latest value accepted without a final jump");
     press("an.audition");check(serial==2,"no Noise Only without live qualified profile");
     check(face->recallFactory(3),"select factory");
@@ -75,7 +81,7 @@ int main(int argc,char** argv){
     check(p.acceptedSettings().manual.enabled&&p.acceptedSettings().manual.gate&&near(p.acceptedSettings().manual.rangeDb,96.f),
           "factory Gate preset preserved exactly");
     press("an.pro");check(face->getHeight()==848,"expanded expander");
-    check(!find<juce::Slider>(*face,"an.clean").isVisible()&&find<juce::Slider>(*face,"an.threshold").isVisible()&&!find<juce::Slider>(*face,"an.ratio").isEnabled(),
+    check(!find<juce::Slider>(*face,"an.pause-threshold").isVisible()&&find<juce::Slider>(*face,"an.threshold").isVisible()&&!find<juce::Slider>(*face,"an.ratio").isEnabled(),
         "Gate and expander control ownership");
     if(argc==2)write(snap(),juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-expander.png").getFullPathName());
     press("an.tab-1");check(find<juce::Slider>(*face,"an.noise-offset").isVisible(),"spectral page mounted");
@@ -86,7 +92,10 @@ int main(int argc,char** argv){
     check(face->recallUser("saved"),"existing shared user preset callback used");
     editor.reset();settle();check(near(p.acceptedSettings().cleanDb,11.5f),"close retains audio receipt");
     editor=armix::ui::createHostedAudioEditor(p);face=dynamic_cast<AntiNoizNativeEditor*>(editor.get());check(face,"reopen");face->bindHost(host);
-    check(near(float(find<juce::Slider>(*face,"an.clean").getValue()),11.5f),"reopen reflects accepted state");
+    press("an.pro");press("an.tab-1");
+    check(near(float(find<juce::Slider>(*face,"an.reduction").getValue()),11.5f)&&
+        find<juce::Slider>(*face,"an.music").isVisible(),"reopen reflects accepted spectral value under Pro");
+    press("an.pro");
     juce::AudioBuffer<float> pcm(2,128);pcm.clear();juce::MidiBuffer midi;p.processBlock(pcm,midi);
     face->refresh();check(find<juce::Button>(*face,"an.learn").isEnabled(),"learn uses real live observation");
     const auto count=serial;press("an.lcd");check(serial==count,"LCD view switch submits no audio edit");
