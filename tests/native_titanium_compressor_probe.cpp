@@ -77,6 +77,9 @@ int main(int argc,char** argv){
                brightness(enabled,441,320)>brightness(enabled,441,84)+.25f&&
                brightness(enabled,475,320)>brightness(enabled,475,84)+.25f,
                "GR must light from 0 dB down; IN and OUT must light from bottom up"))return 1;
+    const auto bezel=enabled.getPixelAt(480,55);
+    if(!expect(bezel.getRed()<24&&bezel.getGreen()<24&&bezel.getBlue()<24,
+               "Compressor meter bezel must stay near-black, not gray"))return 1;
     const auto wedge=enabled.getPixelAt(393,140);
     const auto fill=enabled.getPixelAt(389,246);
     if(!expect(wedge.getRed()>wedge.getBlue()&&fill.getGreen()>fill.getRed(),

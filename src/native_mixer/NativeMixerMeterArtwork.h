@@ -6,18 +6,19 @@
 namespace armix::native_mixer::meter_art {
 // Shared V51 recessed hardware meter, independent of signal semantics.
 inline constexpr int meterPitch=14,meterCell=12,meterWidth=6,laneWidth=10;
-inline void box(juce::Graphics& g, juce::Rectangle<float> lens, int wellWidth){
+enum class Trim { mixer,matteBlack };
+inline void box(juce::Graphics& g, juce::Rectangle<float> lens, int wellWidth,Trim trim=Trim::mixer){
     g.setColour(juce::Colour(0xff0a1013));g.fillRoundedRectangle(lens,5);
-    g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
+    g.setColour(juce::Colour(trim==Trim::matteBlack?0xff05090c:0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
     auto well=lens.withWidth(float(wellWidth)).reduced(1,1);
     g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
-    g.setColour(juce::Colour(0xff16252e));g.drawRoundedRectangle(well.reduced(.5f),3.5f,1.f);
+    g.setColour(juce::Colour(trim==Trim::matteBlack?0xff030609:0xff16252e));g.drawRoundedRectangle(well.reduced(.5f),3.5f,1.f);
     g.setColour(juce::Colour(0xff020609));
     g.fillRect(lens.getX()+wellWidth,lens.getY()+3.f,1.f,lens.getHeight()-6.f);
 }
-inline void lane(juce::Graphics& g, int x, int top, int height){
+inline void lane(juce::Graphics& g, int x, int top, int height, Trim trim=Trim::mixer){
     g.setColour(juce::Colour(0xff030b11));g.fillRect(x,top,laneWidth,height);
-    g.setColour(juce::Colour(0xff20303a));g.fillRect(x,top,1,height);
+    g.setColour(juce::Colour(trim==Trim::matteBlack?0xff030609:0xff20303a));g.fillRect(x,top,1,height);
     g.setColour(juce::Colours::black);g.fillRect(x+laneWidth-1,top,1,height);
     g.setColour(juce::Colour(0xff26343b));g.fillRect(x+2,top,meterWidth,height);
 }

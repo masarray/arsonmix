@@ -61,12 +61,12 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
         meterDeck=juce::Image(juce::Image::ARGB,meterBounds.getWidth(),meterBounds.getHeight(),true);
         juce::Graphics deck(meterDeck);
         deck.setOrigin(-meterBounds.getPosition());
-        meter::box(deck,meterBounds.toFloat(),meterBounds.getWidth()-9);
+        meter::box(deck,meterBounds.toFloat(),meterBounds.getWidth()-9,meter::Trim::matteBlack);
         for(int i=0;i<3;++i){
             const int x=laneX(i);
             meterLabel(deck,i==0?"IN":i==1?"OUT":"GR",{x-10,59,30,16},
                   juce::Colour(i==2?0xffffcb75:0xffc8e0e9));
-            meter::lane(deck,x,meterTop,meterHeight);
+            meter::lane(deck,x,meterTop,meterHeight,meter::Trim::matteBlack);
         }
         const int rail=laneX(2)+meter::laneWidth+2;
         for(int db:{0,12,24,36}){
@@ -366,12 +366,15 @@ void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
             g.fillPath(gr);
         }
     }
+    static const auto tickFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(8.5f,false,true);
     for(int a=-60;a<=0;a+=12){
         g.setColour(juce::Colour(0xff29424e));
         g.drawHorizontalLine(int(y(float(a))),float(plot.getX()),float(plot.getRight())+1);
         g.drawVerticalLine(int(x(float(a))),float(plot.getY()),float(plot.getBottom())+1);
-        label(g,juce::String(a),{147,int(y(float(a)))-7,24,13},10,juce::Colour(0xff8faeb8),juce::Justification::centredRight);
-        label(g,juce::String(a),{int(x(float(a)))-15,plot.getBottom()+2,30,14},10,juce::Colour(0xff8faeb8));
+        const juce::String tick(a);
+        g.setColour(juce::Colour(0xff8faeb8));g.setFont(tickFont);
+        g.drawFittedText(tick,{147,int(y(float(a)))-7,24,13},juce::Justification::centredRight,1);
+        g.drawFittedText(tick,{int(x(float(a)))-15,plot.getBottom()+2,30,14},juce::Justification::centred,1);
     }
     label(g,"OUTPUT dB",{180,64,110,20},12,juce::Colour(0xffa7c8d5),juce::Justification::centredLeft);
     label(g,"INPUT",{340,64,65,20},12,juce::Colour(0xffa7c8d5),juce::Justification::centredRight);
