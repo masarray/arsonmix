@@ -38,7 +38,9 @@ public:
     void resized()override;
     void mouseDown(const juce::MouseEvent&)override;
     void mouseDrag(const juce::MouseEvent&)override;
-    void mouseUp(const juce::MouseEvent&)override{draggingThreshold=false;draggingTitle=false;}
+    void mouseUp(const juce::MouseEvent&)override;
+    void mouseMove(const juce::MouseEvent&)override;
+    void mouseExit(const juce::MouseEvent&)override;
 private:
     using Settings=CompressorSettings;
     using Rect=juce::Rectangle<int>;
@@ -72,6 +74,10 @@ private:
     void paintScale(juce::Graphics&);
     static Rect readoutBounds(const Control& c){return {c.centreX-39,c.captionY+76,78,20};}
     const Settings* presentedSettings()const noexcept;
+    enum class GraphControl { none,threshold,ratio };
+    GraphControl graphHandleAt(juce::Point<float>)const noexcept;
+    static juce::Point<float> transferPoint(float,const Settings&)noexcept;
+    void presentGraphPointer(GraphControl);
     static float transfer(float,const Settings&)noexcept;
     static juce::String valueText(std::size_t,float);
     KnobLook look;
@@ -87,7 +93,10 @@ private:
     std::optional<std::pair<juce::String,Settings>> chosenPreset;
     double lastMeterMs=0.;
     std::uint64_t lastMeterSerial=0;
-    bool draggingTitle=false,draggingThreshold=false;
+    bool draggingTitle=false;
+    GraphControl graphDrag=GraphControl::none,graphHover=GraphControl::none;
+    juce::Point<float> graphAnchor;
+    float graphStart=0.f;
     juce::ComponentDragger dragger;
 };
 }

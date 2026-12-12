@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeTitaniumCompressorEditor.h"
 #include "NativeTitaniumCompressorAssets.h"
+#include "NativeCompressorPresets.h"
 #include "EmbeddedInterLookAndFeel.h"
 #include "native_mixer/NativeMixerMeterArtwork.h"
 #include <cmath>
@@ -100,29 +101,58 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
 NativeTitaniumCompressorEditor::~NativeTitaniumCompressorEditor(){stopTimer();setLookAndFeel(nullptr);}
 void NativeTitaniumCompressorEditor::resized(){
     for(size_t i=0;i<knobs.size();++i)knobs[i].setBounds(controls[i].centreX-28,controls[i].captionY+17,56,56);
-    preset.setBounds(264,7,130,24);save.setBounds(402,7,77,24);
-    presetName.setBounds(264,7,215,24);
+    preset.setBounds(246,7,175,24);save.setBounds(429,7,77,24);
+    presetName.setBounds(246,7,260,24);
     power.setBounds(733,7,24,24);close.setBounds(761,7,24,24);
 }
 void NativeTitaniumCompressorEditor::mouseDown(const juce::MouseEvent& e){
     draggingTitle=e.y<36&&e.mods.isLeftButtonDown();
     if(draggingTitle&&getTopLevelComponent()!=this)dragger.startDraggingComponent(getTopLevelComponent(),e);
-    draggingThreshold=false;
-    if(state&&state->canEdit&&e.mods.isLeftButtonDown()){
+    graphDrag=e.mods.isLeftButtonDown()?graphHandleAt(e.position):GraphControl::none;
+    if(graphDrag!=GraphControl::none){
         const auto& shown=*presentedSettings();
-        const auto t=shown.thresholdDb;
-        const auto at=juce::Point<float>{
-            float(plot.getX())+(t+60.f)*float(plot.getWidth())/60.f,
-            float(plot.getBottom())-(transfer(t,shown)+60.f)*float(plot.getHeight())/60.f};
-        draggingThreshold=at.getDistanceFrom(e.position)<9.f;
+        graphAnchor=e.position;
+        graphStart=graphDrag==GraphControl::threshold?shown.thresholdDb:shown.ratio;
+        presentGraphPointer(graphDrag);
     }
 }
 void NativeTitaniumCompressorEditor::mouseDrag(const juce::MouseEvent& e){
     if(draggingTitle&&getTopLevelComponent()!=this)dragger.dragComponent(getTopLevelComponent(),e,nullptr);
-    if(draggingThreshold&&state&&state->canEdit){
-        const auto x=juce::jlimit(0.f,1.f,(e.position.x-float(plot.getX()))/float(plot.getWidth()));
-        markEdit(1,std::round((x*60.f-60.f)*10.f)*.1f);
-    }
+    if(!state||!state->canEdit||graphDrag==GraphControl::none)return;
+    const bool threshold=graphDrag==GraphControl::threshold;
+    const auto delta=e.position-graphAnchor;
+    const float candidate=threshold?graphStart+delta.x*(60.f/float(plot.getWidth()))
+        :graphStart*std::exp2(juce::jlimit(-8.f,8.f,delta.y/56.f));
+    const auto& control=controls[threshold?1:0];
+    const auto next=juce::jlimit(control.low,control.high,std::round(candidate*10.f)/10.f);
+    const auto* shown=presentedSettings();
+    if(shown&&std::abs(shown->*control.member-next)>.005f)markEdit(threshold?1:0,next);
+}
+void NativeTitaniumCompressorEditor::mouseUp(const juce::MouseEvent& e){
+    graphDrag=GraphControl::none;draggingTitle=false;presentGraphPointer(graphHandleAt(e.position));
+}
+void NativeTitaniumCompressorEditor::mouseMove(const juce::MouseEvent& e){presentGraphPointer(graphHandleAt(e.position));}
+void NativeTitaniumCompressorEditor::mouseExit(const juce::MouseEvent&){
+    if(graphDrag==GraphControl::none)presentGraphPointer(GraphControl::none);
+}
+juce::Point<float> NativeTitaniumCompressorEditor::transferPoint(float db,const Settings& s)noexcept{
+    return {float(plot.getX())+(db+60.f)*float(plot.getWidth())/60.f,
+            float(plot.getBottom())-(transfer(db,s)+60.f)*float(plot.getHeight())/60.f};
+}
+NativeTitaniumCompressorEditor::GraphControl NativeTitaniumCompressorEditor::graphHandleAt(juce::Point<float> pointer)const noexcept{
+    if(!state||!state->canEdit||!host.edit)return GraphControl::none;
+    const auto& s=*presentedSettings();
+    const auto th=transferPoint(s.thresholdDb,s).getDistanceFrom(pointer);
+    const auto ra=transferPoint(0.f,s).translated(12.f,0.f).getDistanceFrom(pointer);
+    if(th<=10.f&&th<=ra)return GraphControl::threshold;
+    return ra<=10.f?GraphControl::ratio:GraphControl::none;
+}
+void NativeTitaniumCompressorEditor::presentGraphPointer(GraphControl mode){
+    if(graphHover==mode)return;
+    graphHover=mode;
+    setMouseCursor(mode==GraphControl::threshold?juce::MouseCursor::LeftRightResizeCursor:
+                   mode==GraphControl::ratio?juce::MouseCursor::UpDownResizeCursor:juce::MouseCursor::NormalCursor);
+    repaint(plot.expanded(20));
 }
 void NativeTitaniumCompressorEditor::markEdit(std::size_t i,float x){
     if(!state||!state->canEdit||!host.edit)return;
@@ -130,8 +160,9 @@ void NativeTitaniumCompressorEditor::markEdit(std::size_t i,float x){
     chosenPreset.reset();value.*controls[i].member=x;
     if(!ChannelCompressor::validSettings(value))return;
     addDraft(value);
+    if(graphDrag!=GraphControl::none)knobs[i].setValue(x,juce::dontSendNotification);
     repaint(readoutBounds(controls[i]));
-    if(i<3)repaint(plot.expanded(5));
+    if(i<3)repaint(plot.expanded(20));
 }
 const NativeTitaniumCompressorEditor::Settings* NativeTitaniumCompressorEditor::presentedSettings()const noexcept{
     return state?(draft?&*draft:submitted?&*submitted:&state->accepted):nullptr;
@@ -139,7 +170,7 @@ const NativeTitaniumCompressorEditor::Settings* NativeTitaniumCompressorEditor::
 void NativeTitaniumCompressorEditor::addDraft(Settings v){if(ChannelCompressor::validSettings(v))draft=v;}
 void NativeTitaniumCompressorEditor::timerCallback(){sync(false);}
 void NativeTitaniumCompressorEditor::sync(bool initial){
-    if(!initial&&!isShowing()&&host.read){draft.reset();submitted.reset();draggingThreshold=false;draggingTitle=false;return;}
+    if(!initial&&!isShowing()&&host.read){draft.reset();submitted.reset();graphDrag=GraphControl::none;presentGraphPointer(GraphControl::none);draggingTitle=false;return;}
     const auto previous=state;
     const auto* before=presentedSettings();
     const auto previousShown=before?std::optional<Settings>(*before):std::nullopt;
@@ -158,12 +189,14 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
         k.setEnabled(state&&state->canEdit);
     }
     const auto matches=[this](const Settings& target){
-        for(const auto& c:controls)if(std::abs(state->accepted.*c.member-target.*c.member)>.0001f)return false;
+        const auto* shown=presentedSettings();
+        if(!shown)return false;
+        for(const auto& c:controls)if(std::abs(shown->*c.member-target.*c.member)>.0001f)return false;
         return true;
     };
     preset.setButtonText(state&&chosenPreset&&matches(chosenPreset->second)?chosenPreset->first:
         state&&matches(Settings{})?"Default...":"Presets...");
-    preset.setEnabled(state&&state->canEdit&&host.list&&host.load);
+    preset.setEnabled(state&&state->canEdit&&bool(host.edit));
     save.setEnabled(state&&state->canEdit&&!state->pending&&!draft&&bool(host.save));
     power.present(armix::ui::captionPowerFromReadback(state.has_value(),
         state ? state->bypass : armix::ui::BuiltInFxBypass::none),
@@ -185,7 +218,7 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
                     curveChanged|=i<3;
                 }
             }
-            if(curveChanged)repaint(plot.expanded(5));
+            if(curveChanged)repaint(plot.expanded(20));
         }
     }
     if(bodyChanged)repaint();
@@ -200,16 +233,43 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
     }
 }
 void NativeTitaniumCompressorEditor::choosePreset(){
-    if(!state||!host.list||!host.load)return;
-    auto items=host.list();auto menu=armix::native_mixer::makeMixerSvgMenu();menu.addItem(1,"Default");
-    if(!items.empty()){menu.addSeparator();for(size_t i=0;i<items.size();++i)menu.addItem(int(i+2),items[i].name);}
+    using namespace compressor_presets;
+    if(!state||!state->canEdit||!host.edit)return;
+    auto menu=armix::native_mixer::makeMixerSvgMenu();
+    auto vocal=armix::native_mixer::makeMixerSvgMenu();
+    auto live=armix::native_mixer::makeMixerSvgMenu();
+    for(std::size_t i=0;i<factory.size();++i){
+        const auto& entry=factory[i];
+        const auto text=juce::String::fromUTF8(entry.name)+"   +"+juce::String(entry.settings.makeupDb,1)+" dB";
+        const bool selected=chosenPreset&&chosenPreset->first==juce::String::fromUTF8(entry.name);
+        (entry.group==Group::vocal?vocal:live).addItem(firstFactoryId+int(i),text,true,selected);
+    }
+    menu.addItem(1,"Reset (0 dB makeup)");
+    menu.addSeparator();
+    menu.addSubMenu("Vocal",vocal);
+    menu.addSubMenu("Live",live);
+    auto items=host.list&&host.load?host.list():std::vector<Preset>{};
+    if(!items.empty()){
+        auto user=armix::native_mixer::makeMixerSvgMenu();
+        for(size_t i=0;i<items.size();++i)user.addItem(firstUserId+int(i),items[i].name);
+        menu.addSeparator();menu.addSubMenu("User presets",user);
+    }
     auto safe=juce::Component::SafePointer<NativeTitaniumCompressorEditor>(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset),
         [safe,items=std::move(items)](int r){
-            if(!safe||!safe->isShowing()||r<=0||!safe->host.read||!safe->host.read()||!safe->host.load)return;
+            if(!safe||!safe->isShowing()||r<=0||!safe->host.read)return;
+            const auto current=safe->host.read();
+            if(!current||!current->canEdit)return;
             if(r==1){safe->chosenPreset.reset();safe->addDraft(Settings{});}
-            else if(size_t(r-2)<items.size())if(auto v=safe->host.load(items[size_t(r-2)].id)){
-                safe->chosenPreset=std::pair{items[size_t(r-2)].name,*v};safe->addDraft(*v);
+            else if(r>=firstFactoryId&&r<firstFactoryId+int(factory.size())){
+                const auto& entry=factory[std::size_t(r-firstFactoryId)];
+                safe->chosenPreset=std::pair{juce::String::fromUTF8(entry.name),entry.settings};
+                safe->addDraft(entry.settings);
+            }else if(r>=firstUserId&&std::size_t(r-firstUserId)<items.size()&&safe->host.load){
+                const auto& item=items[std::size_t(r-firstUserId)];
+                if(auto v=safe->host.load(item.id)){
+                    safe->chosenPreset=std::pair{item.name,*v};safe->addDraft(*v);
+                }
             }
         });
 }
@@ -247,7 +307,7 @@ void NativeTitaniumCompressorEditor::paint(juce::Graphics& g){
     }
     g.setGradientFill(juce::ColourGradient(juce::Colour(0xff333f49),0.f,0.f,juce::Colour(0xff0c151d),0.f,36.f,false));g.fillRect(0,0,w,36);
     label(g,"Compressor",{16,0,90,36},13,juce::Colour(0xffe5f3f9),juce::Justification::centredLeft);
-    if(!state)label(g,"No active instance",{505,0,166,36},10);
+    if(!state)label(g,"No active instance",{516,0,150,36},10);
     g.setColour(juce::Colour(0xff6b7f89));g.drawRect(136,42,411,327);
     g.setColour(juce::Colour(0xff3d4f59));g.fillRect(137,43,409,325);
     g.setColour(juce::Colour(0xff111e25));g.fillRect(146,51,391,309);
@@ -307,9 +367,22 @@ void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
     if(!settings)return;
     g.setColour(juce::Colour(0x2480f1df));g.strokePath(curve,juce::PathStrokeType(4.f));
     g.setColour(juce::Colour(0xff80f1df));g.strokePath(curve,juce::PathStrokeType(1.65f));
-    const auto cx=x(settings->thresholdDb),cy=y(transfer(settings->thresholdDb,*settings));
-    g.fillEllipse(cx-4,cy-4,8,8);
-    g.setColour(juce::Colour(0xffdcfff8));g.drawEllipse(cx-4,cy-4,8,8,1.f);
+    auto handle=[&](juce::Point<float> p,juce::Colour colour,GraphControl control,float radius){
+        const bool hot=graphHover==control||graphDrag==control;
+        const auto r=radius+(hot?1.f:0.f);
+        const juce::Rectangle<float> cell{p.x-r,p.y-r,r*2.f,r*2.f};
+        g.setColour(juce::Colour(0xff142530));g.fillEllipse(cell);
+        g.setColour(colour);g.drawEllipse(cell,hot?2.f:1.4f);
+    };
+    const auto anchor=transferPoint(0.f,*settings);
+    const auto ratio=anchor.translated(12.f,0.f);
+    const auto teal=juce::Colour(0xff85f5df);
+    const auto amber=juce::Colour(0xffffcc78);
+    g.setColour(teal.withAlpha(.6f));g.drawLine({anchor,ratio},1.f);
+    handle(transferPoint(settings->thresholdDb,*settings),amber,GraphControl::threshold,6.f);
+    handle(ratio,teal,GraphControl::ratio,5.f);
+    label(g,juce::String::fromUTF8("THRESHOLD \xe2\x86\x94"),{269,344,84,13},9,amber);
+    label(g,juce::String::fromUTF8("RATIO \xe2\x86\x95"),{365,344,54,13},9,teal);
 }
 void NativeTitaniumCompressorEditor::paintMeters(juce::Graphics& g){
     g.drawImageAt(meterDeck,meterBounds.getX(),meterBounds.getY());

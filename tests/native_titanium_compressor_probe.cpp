@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/NativeTitaniumCompressorEditor.h"
 #include "../src/NativeOwnedFloatingWindow.h"
+#include "../src/NativeCompressorPresets.h"
+#include <numbers>
+#include <set>
 #include <iostream>
 
 static bool expect(bool passed,const char* text){
@@ -9,6 +12,26 @@ static bool expect(bool passed,const char* text){
 int main(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     using namespace armix::builtin_fx;
+    std::set<std::string> factoryNames;
+    for(const auto& entry:compressor_presets::factory){
+        ChannelCompressor processor;
+        if(!expect(factoryNames.insert(entry.name).second&&entry.settings.makeupDb>0.f&&
+                   processor.stageUnpublished(entry.settings)&&processor.prepare(48000.),
+                   "Factory preset names must be unique and makeup positive"))return 1;
+        std::array<float,1024> tone{};
+        for(size_t i=0;i<tone.size();++i)
+            tone[i]=.01f*std::sin(2.f*std::numbers::pi_v<float>*float(i)/48.f);
+        processor.processMono(tone.data(),tone.size());
+        float peak=0.f;
+        for(float v:tone){
+            if(!expect(std::isfinite(v),"Factory preset produced a non-finite sample"))return 1;
+            peak=std::max(peak,std::abs(v));
+        }
+        const auto expected=.01f*(1.f-entry.settings.mix+
+            entry.settings.mix*std::pow(10.f,entry.settings.makeupDb/20.f));
+        if(!expect(std::abs(peak-expected)<.00001f&&peak>.01f,
+                   "Factory makeup must actually raise a quiet vocal-level signal"))return 1;
+    }
     ChannelCompressorProcessor p;p.prepareToPlay(48000,128);
     auto owned=armix::ui::createHostedAudioEditor(p);
     auto* e=dynamic_cast<NativeTitaniumCompressorEditor*>(owned.get());
@@ -26,12 +49,12 @@ int main(int argc,char** argv){
         h.power=[&](bool next){bypassed=next;return true;};e->bindHost(std::move(h));
     };
     attach();
-    juce::Slider* threshold=nullptr;juce::Button* power=nullptr;int sliders=0;
+    juce::Slider* threshold=nullptr;juce::Slider* ratio=nullptr;juce::Button* power=nullptr;int sliders=0;
     for(auto* c:e->getChildren()){
-        if(auto* s=dynamic_cast<juce::Slider*>(c)){++sliders;if(s->getComponentID()=="titanium.comp.THRESHOLD")threshold=s;}
+        if(auto* s=dynamic_cast<juce::Slider*>(c)){++sliders;if(s->getComponentID()=="titanium.comp.THRESHOLD")threshold=s;if(s->getComponentID()=="titanium.comp.RATIO")ratio=s;}
         if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getName()=="Compressor power")power=b;
     }
-    if(!expect(readCount==1&&editCount==0&&sliders==7&&threshold&&threshold->isEnabled()&&
+    if(!expect(readCount==1&&editCount==0&&sliders==7&&threshold&&ratio&&threshold->isEnabled()&&
                std::abs(threshold->getValue()+18)<.001&&power,"controls did not bind to accepted processor state"))return 1;
     if(!expect(threshold->getBounds()==juce::Rectangle<int>{38,173,56,56},
                "Threshold must retain the larger touch target centered between caption and readout"))return 1;
@@ -60,6 +83,23 @@ int main(int argc,char** argv){
     auto disabled=e->createComponentSnapshot(e->getLocalBounds());
     if(!expect(bypassed&&disabled.getPixelAt(170,220).getBrightness()<enabled.getPixelAt(170,220).getBrightness()&&
         disabled.getPixelAt(14,15)==enabled.getPixelAt(14,15),"accepted bypass must shade body, not titlebar"))return 1;
+    bypassed=false;attach();
+    const auto gesture=[&](juce::Point<float> start,juce::Point<float> end){
+        const auto now=juce::Time::getCurrentTime();
+        const auto src=juce::Desktop::getInstance().getMainMouseSource();
+        const auto event=[&](juce::Point<float> point,int flags,bool drag){
+            return juce::MouseEvent(src,point,juce::ModifierKeys(flags),0.f,0.f,0.f,0.f,0.f,e,e,now,start,now,1,drag);
+        };
+        e->mouseDown(event(start,juce::ModifierKeys::leftButtonModifier,false));
+        e->mouseDrag(event(end,juce::ModifierKeys::leftButtonModifier,true));
+        e->mouseUp(event(end,0,true));
+    };
+    gesture({283,227},{306,227});
+    if(!expect(std::abs(threshold->getValue()+26.)<.01&&std::abs(ratio->getValue()-3.)<.01,
+               "Threshold handle should change only threshold, without waiting for audio ACK"))return 1;
+    gesture({418,171},{418,227});
+    if(!expect(std::abs(ratio->getValue()-6.)<.01&&std::abs(threshold->getValue()+26.)<.01,
+               "Ratio handle should change only ratio, without replacing the queued threshold"))return 1;
     valid=false;attach();
     if(!expect(!threshold->isEnabled()&&!power->isEnabled()&&editCount==0,"stale instance left controls enabled or submitted work"))return 1;
     if(argc>1){
