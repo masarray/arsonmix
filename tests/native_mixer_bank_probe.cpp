@@ -4182,7 +4182,36 @@ int runBankProbe(int argc,char** argv){
         check(!ChannelIdentityDraft::read(fixture,"1"),"identity never resolves an ordinal alias");
         NativeChannelIdentityPanel panel;
         panel.begin(*draft);
-        check(panel.getWidth()==302&&panel.getHeight()==304&&panel.getNumChildComponents()==45,"native editable name, legacy and instrument icons, colors and actions");
+        const auto findChoice=[&](const juce::String& label)->juce::Button*{
+            for(auto* child:panel.getChildren())
+                if(auto* button=dynamic_cast<juce::Button*>(child);
+                   button!=nullptr&&(button->getTitle()==label||button->getButtonText()==label))
+                    return button;
+            return nullptr;
+        };
+        juce::TextEditor* nameField=nullptr;
+        for(auto* child:panel.getChildren())
+            if(child->getTitle()=="Channel name")
+                nameField=dynamic_cast<juce::TextEditor*>(child);
+        auto* generalTab=findChoice("General");
+        auto* instrumentsTab=findChoice("Instruments");
+        auto* note=findChoice("Note");
+        auto* kendang=findChoice("Kendang");
+        auto* color=findChoice("Electric Cyan");
+        auto* apply=findChoice("Apply");
+        auto* cancel=findChoice("Cancel");
+        check(nameField&&nameField->isVisible()&&!nameField->isReadOnly()&&nameField->getText()=="Host Vocal"&&
+              generalTab&&instrumentsTab&&apply&&apply->isEnabled()&&cancel&&cancel->isVisible()&&
+              note&&note->isVisible()&&kendang&&!kendang->isVisible()&&color&&color->isVisible(),
+              "identity opens with editable name, general icons, colors and visible actions");
+        if(instrumentsTab&&generalTab&&note&&kendang&&color){
+            instrumentsTab->onClick();
+            check(instrumentsTab->getToggleState()&&kendang->isVisible()&&!note->isVisible()&&color->isVisible(),
+                  "identity switches to instrument icons without hiding channel colors");
+            generalTab->onClick();
+            check(generalTab->getToggleState()&&note->isVisible()&&!kendang->isVisible(),
+                  "identity switches back to saved general icon choices");
+        }
         auto edit=*draft;edit.name="Backing Vocal";edit.color="#b92e41";edit.icon="inst:contrabass";
         check(store.apply(edit.request(),fixture).isEmpty(),"native identity request saves through canonical store");
         auto stale=*draft;stale.name="Stale draft";
