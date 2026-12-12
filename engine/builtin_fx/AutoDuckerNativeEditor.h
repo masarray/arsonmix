@@ -2,6 +2,7 @@
 #pragma once
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/FxCaptionPowerControl.h"
+#include "../../src/FxParameterGesture.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
@@ -29,8 +30,13 @@ public:
             knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             knob.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             knob.setDoubleClickReturnValue(true,AutoDuckerSettings{}.*field.member);
-            knob.onValueChange=[this,i]{if(!knobs_[i].isMouseButtonDown())commitKnob(i);};
-            knob.onDragEnd=[this,i]{commitKnob(i);};
+            knob.onDragStart=[this,i]{edits_.begin(i);};
+            knob.onDragEnd=[this,i]{edits_.end(i);refresh();};
+            knob.onValueChange=[this,i]{
+                if(!access_||!access_())return;
+                edits_.queue(i,static_cast<float>(knobs_[i].getValue()));
+                repaint(knobReadout(i));flushEdits();
+            };
             addAndMakeVisible(knob);
         }
         preset_.addItemList({"Custom","Radio","Gentle","Announcement"},1);
@@ -126,7 +132,7 @@ public:
             const int x=11+static_cast<int>(i<5?i:i-5)*138;
             label(g,juce::String::fromUTF8(fields_[i].name).toUpperCase(),{x,i<5?199:371,138,23},10,juce::Justification::centred);
             box(g,{static_cast<float>(x+38),i<5?292.f:459.f,72,22},0xff101d23);
-            label(g,juce::String(state_.dynamics.*fields_[i].member,fields_[i].step<1?1:0),
+            label(g,juce::String(knobs_[i].getValue(),fields_[i].step<1?1:0),
                   {x+38,i<5?292:459,72,22},11,juce::Justification::centred);
         }
     }
@@ -162,42 +168,61 @@ private:
         if(selection==4){s.depthDb=20;s.attackMs=8;s.holdMs=350;s.releaseMs=650;}
         return s;
     }
-    void commitKnob(std::size_t i) {
+    static juce::Rectangle<int> knobReadout(std::size_t i){return {49+int(i<5?i:i-5)*138,i<5?292:459,72,22};}
+    void setStatus(juce::String next){
+        if(status_!=next){status_=std::move(next);repaint(21,143,347,30);}
+    }
+    void flushEdits(){
+        if(pending_||!access_||!access_()||!queue_||!fx_.stateSnapshotQuiescent())return;
+        const auto edit=edits_.take();
+        if(!edit)return;
         auto next=fx_.acceptedSettings();
-        next.dynamics.*fields_[i].member=static_cast<float>(knobs_[i].getValue());
-        submit(next);
+        next.dynamics.*fields_[edit->index].member=edit->value;
+        if(queue_(next)){pending_=next.dynamics;return;}
+        edits_.complete();setStatus("Edit rejected");
     }
     void submit(Settings next) {
         const bool ok=access_&&access_()&&queue_&&fx_.stateSnapshotQuiescent()&&queue_(next);
-        status_=ok?"Waiting for audio":"Edit rejected";
+        setStatus(ok?"Waiting for audio":"Edit rejected");
         if(ok)pending_=next.dynamics;
         refresh();
     }
     void timerCallback() override {refresh();}
     void refresh() {
         const bool live=access_&&access_();
-        const bool ready=live&&fx_.stateSnapshotQuiescent();
         if(live){
-            state_=fx_.acceptedSettings();
+            const auto state=fx_.acceptedSettings();
+            if(state.sources!=state_.sources||state.count!=state_.count)repaint(11,49,366,134);
+            state_=state;
+            const auto serial=meter_.serial;
             (void)fx_.readMeter(meter_);
-            if(ready&&pending_) {
-                status_=matches(state_.dynamics,*pending_)?"":"Edit rejected";
-                pending_.reset();
+            if(serial!=meter_.serial)repaint(11,49,698,134);
+            if(fx_.stateSnapshotQuiescent()&&pending_) {
+                setStatus(matches(state_.dynamics,*pending_)?"":"Edit rejected");
+                pending_.reset();edits_.complete();
             }
+            flushEdits();
         }
+        const bool ready=live&&(fx_.stateSnapshotQuiescent()||edits_.active());
         for(std::size_t i=0;i<knobs_.size();++i){
-            if(!knobs_[i].isMouseButtonDown())knobs_[i].setValue(state_.dynamics.*fields_[i].member,juce::dontSendNotification);
-            knobs_[i].setEnabled(ready);
+            auto& knob=knobs_[i];
+            if(!edits_.owns(i)&&!knob.isMouseButtonDown()){
+                const auto previous=knob.getValue();
+                knob.setValue(state_.dynamics.*fields_[i].member,juce::dontSendNotification);
+                if(knob.getValue()!=previous)repaint(knobReadout(i));
+            }
+            knob.setEnabled(live);
         }
         int choice=1;
         for(int i=2;i<=4;++i)if(matches(state_.dynamics,factory(i)))choice=i;
-        preset_.setSelectedId(choice,juce::dontSendNotification);
+        if(!edits_.active())preset_.setSelectedId(choice,juce::dontSendNotification);
         preset_.setEnabled(ready);
         editSources_.setEnabled(ready&&bool(sources_)&&bool(setSources_));
         const auto p=readPower_?readPower_():Power{};
+        const auto previousGate=bypass_;
         bypass_=armix::ui::builtInFxBypass(p.valid,p.slot,p.rack,p.global);
         power_.present(armix::ui::captionPowerFromReadback(p.valid,bypass_),p.valid&&!p.rack&&!p.global);
-        repaint();
+        if(previousGate!=bypass_)repaint(0,39,getWidth(),getHeight()-39);
     }
     static bool matches(const AutoDuckerSettings& lhs,const AutoDuckerSettings& rhs) {
         return std::all_of(fields_.begin(),fields_.end(),[&](const auto& field){
@@ -221,8 +246,9 @@ private:
                     std::sort(selection.begin(),selection.end());
                     next.sources={};next.count=static_cast<std::uint32_t>(selection.size());
                     std::copy(selection.begin(),selection.end(),next.sources.begin());
-                    safe->status_=safe->setSources_(next);
+                    safe->setStatus(safe->setSources_(next));
                     safe->sourceLabels_=std::move(list);
+                    safe->repaint(11,49,366,134);
                     safe->refresh();
                     return;
                 }
@@ -265,6 +291,7 @@ private:
     Settings state_{};
     AutoDuckerProcessor::Meter meter_{};
     std::optional<AutoDuckerSettings> pending_;
+    armix::ui::FxParameterGesture<fields_.size()> edits_;
     juce::String name_,status_;
     bool advancedOpen_=false;
 };

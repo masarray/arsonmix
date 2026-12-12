@@ -97,13 +97,30 @@ void exercise(const char* capture) {
     const juce::File capturePath(capture);
     captureFace(*first,capturePath.getSiblingFile(capturePath.getFileNameWithoutExtension()+"-active.png"));
     auto& amount=control<juce::Slider>(*first,"Amount");
+    auto& preset=control<juce::ComboBox>(*first,"de-Ezzer preset");
+    auto* face=dynamic_cast<NativeEditor*>(first.get());
+    check(face!=nullptr,"exercise the real de-Ezzer editor");
+    const auto presetBefore=preset.getSelectedId();
+    amount.onDragStart();
+    amount.setValue(.54,juce::sendNotificationSync);
+    const auto firstSequence=pending;
+    amount.setValue(.60,juce::sendNotificationSync);
     amount.setValue(.68,juce::sendNotificationSync);
-    check(pending!=0&&dsp.readback().settings.amount==.5f,"Edit must wait for PCM ACK");
+    amount.onDragEnd();
+    check(firstSequence!=0&&pending==firstSequence&&dsp.readback().settings.amount==.5f,
+          "only the first value can be in flight before the audio receipt");
+    check(std::abs(amount.getValue()-.68)<.001&&amount.isEnabled()&&preset.isEnabled()&&preset.getSelectedId()==presetBefore,
+          "knob draft and preset chrome survive drag release before receipt");
+    (void)render(held);
+    armix::builtin_fx::de_ezzer::Ack ack{};
+    check(dsp.pollAck(ack)&&ack.sequence==firstSequence&&ack.actual.settings.amount==.54f,"host accepts the earlier edit");
+    face->setHostVisible(true);
+    check(pending!=firstSequence&&std::abs(amount.getValue()-.68)<.001&&preset.getSelectedId()==presetBefore,
+          "earlier receipt cannot rewind the pending value");
     control<juce::Button>(*first,"Close de-Ezzer").onClick();
     check(!window.isVisible(),"Shared close should hide editor window");
     window.clearContentComponent();first.reset();
     (void)render(held);
-    armix::builtin_fx::de_ezzer::Ack ack{};
     check(dsp.pollAck(ack)&&ack.sequence==pending&&ack.actual.settings.amount==.68f,
           "Host must settle audio ACK after editor destruction");
     auto reopened=open();
@@ -184,11 +201,15 @@ void exerciseDucker(const char* capture) {
     auto first=open();
     captureFace(*first,juce::File(capture),720,377);
     auto& depth=control<juce::Slider>(*first,juce::String::fromUTF8("Depth · dB"));
+    auto* face=dynamic_cast<AutoDuckerNativeEditor*>(first.get());
+    check(face!=nullptr,"exercise the actual Ducker editor");
+    depth.onDragStart();
+    depth.setValue(16,juce::sendNotificationSync);
+    const auto earlier=sequence;
     depth.setValue(20,juce::sendNotificationSync);
-    check(dsp.acceptedSettings().dynamics.depthDb==12&&!dsp.stateSnapshotQuiescent(),"Ducker control waits for PCM");
-    control<juce::Button>(*first,"Close Auto Ducker").onClick();
-    check(!window.isVisible(),"Ducker shared close");
-    window.clearContentComponent();first.reset();
+    depth.onDragEnd();
+    check(dsp.acceptedSettings().dynamics.depthDb==12&&!dsp.stateSnapshotQuiescent()&&
+          depth.isEnabled()&&depth.getValue()==20&&sequence==earlier,"Ducker holds the draft until PCM ACK");
     std::array<float,frames> left{},right{},key{};
     const std::array<AutoDuckerKeyEntry,1> entries{{{1,0,{key.data(),key.data()}}}};
     const auto render=[&](int block) {
@@ -202,9 +223,17 @@ void exerciseDucker(const char* capture) {
     };
     render(0);
     AutoDuckerProcessor::Completion ack{};
+    check(dsp.pollCompletion(ack)&&ack.applied&&ack.requestId==earlier&&ack.settings.dynamics.depthDb==16,
+          "Ducker accepts the earlier drag update first");
+    face->setHostVisible(true);
+    check(sequence!=earlier&&depth.getValue()==20,"earlier Ducker ACK cannot rewind the knob");
+    control<juce::Button>(*first,"Close Auto Ducker").onClick();
+    check(!window.isVisible(),"Ducker shared close");
+    window.clearContentComponent();first.reset();
+    render(1);
     check(dsp.pollCompletion(ack)&&ack.applied&&ack.requestId==sequence&&ack.settings.dynamics.depthDb==20,
         "Ducker ACK must settle after editor close");
-    for(int i=1;i<30;++i)render(i);
+    for(int i=2;i<30;++i)render(i);
     check(std::abs(left.back())<.1f&&std::abs(right.back())<.2f,"Post-fader source ducks both PCM channels");
     auto reopened=open();
     check(control<juce::Slider>(*reopened,juce::String::fromUTF8("Depth · dB")).getValue()==20,"Ducker close/reopen accepted state");

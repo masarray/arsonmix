@@ -3,6 +3,7 @@
 #include "AntiNoizProcessor.h"
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/FxCaptionPowerControl.h"
+#include "../../src/FxParameterGesture.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include <NativeAntiNoizArtwork.h>
@@ -77,15 +78,16 @@ public:
     void bindHost(Host h){host=std::move(h);refresh();}
     void setHostVisible(bool visible){if(visible){refresh();startTimerHz(12);}else stopTimer();}
     void refresh(){
+        const auto serial=observation.serial;
         if(retained())observation=processor.readObservation();
-        else {observation={};pending.reset();}
+        else {observation={};edits.reset();}
         if(capturing())spectrum=true;
-        if(pending&&canEdit()&&processor.stateSnapshotQuiescent()){
-            const auto next=*pending;pending.reset();
-            // Amend only the named field against the freshest accepted settings.
-            if(enabled(next.spec,processor.acceptedSettings()))sendEdit(next.spec,next.value);
-        }
+        flushEdits();
         sync();
+        if(serial!=observation.serial){
+            repaint(display);
+            if(expanded)repaint(19,415,532,164);
+        }
     }
     bool recallFactory(unsigned i){
         if(i>=factoryNames.size())return false;
@@ -105,7 +107,7 @@ public:
         g.fillRect(b);g.setColour(juce::Colour(0xff566469));g.drawRoundedRectangle(b.toFloat().reduced(.5f),5.f,1.f);
         label(g,"ANTI NOIZ",{17,13,210,28},23.f,true);label(g,"ARSONMIX / ADAPTIVE DENOISER",{17,42,290,17},10.f);
         label(g,"PROGRAM",{17,74,80,24},10.f);
-        drawDisplay(g);
+        if(g.clipRegionIntersects(display))drawDisplay(g);
         if(!expanded)for(unsigned i=0;i<dials.size();++i){
             const int x=18+int(i)*180;
             if(i){g.setColour(juce::Colour(0x990c1114));g.drawVerticalLine(x,296,464);}
@@ -114,7 +116,7 @@ public:
             label(g,mainMax[i],{x+106,454,45,15},10.f,false,juce::Justification::centredRight);
         }
         label(g,"SOURCE",{16,sourceY(),62,30},10.f);
-        if(expanded)drawProfessional(g);
+        if(expanded&&g.clipRegionIntersects({19,415,532,231}))drawProfessional(g);
         label(g,status,{124,footerY(),331,29},10.f);
         label(g,"STEREO LINK",{452,footerY(),102,29},10.f,false,juce::Justification::centredRight);
     }
@@ -220,7 +222,7 @@ private:
         }
     };
     struct Param{juce::Slider slider;juce::Label name;};
-    struct Pending{Spec spec;float value;};
+    static constexpr auto dialCount=mainSpecs.size();
     static float get(const S& s,Spec spec){return spec.root?s.*spec.root:s.manual.*spec.detail;}
     static void put(S& s,Spec spec,float value){if(spec.root)s.*spec.root=value;else s.manual.*spec.detail=value;}
     static bool enabled(Spec spec,const S& s){
@@ -256,23 +258,38 @@ private:
         if(!allowed(kind)||!host.submit)return false;
         const auto safe=juce::Component::SafePointer<AntiNoizNativeEditor>(this);
         const bool sent=host.submit(kind,s,[safe](bool applied){if(safe){
-            safe->status=applied?juce::String{}:"Change not applied";
-            if(!applied)safe->pending.reset();
+            safe->setStatus(applied?juce::String{}:"Change not applied");
             safe->refresh();
         }});
-        if(sent)status=juce::String::fromUTF8("Applying…");
+        if(sent)setStatus(juce::String::fromUTF8("Applying…"));
         sync();return sent;
     }
     void command(K kind){(void)send(kind,processor.acceptedSettings());}
     template<class Edit>void discrete(Edit edit){auto s=processor.acceptedSettings();edit(s);(void)send(K::settings,s);}
-    void sendEdit(Spec spec,float value){discrete([&](S& s){put(s,spec,value);});}
-    void change(Spec spec,float value){
-        if(syncing||!canEdit()||!enabled(spec,processor.acceptedSettings()))return;
-        if(!processor.stateSnapshotQuiescent()){pending=Pending{spec,value};return;}
-        sendEdit(spec,value);
+    void setStatus(juce::String next){
+        if(status!=next){status=std::move(next);repaint(124,footerY(),331,29);}
+    }
+    void flushEdits(){
+        if(!allowed(K::settings)||!host.submit)return;
+        const auto next=edits.take();
+        if(!next)return;
+        const auto spec=next->index<dialCount?mainSpecs[next->index]:proSpecs[next->index-dialCount];
+        auto settings=processor.acceptedSettings();
+        const auto safe=juce::Component::SafePointer<AntiNoizNativeEditor>(this);
+        if(enabled(spec,settings)){
+            put(settings,spec,next->value);
+            if(host.submit(K::settings,settings,[safe](bool applied){if(safe){
+                safe->edits.complete();
+                safe->setStatus(applied?juce::String{}:"Change not applied");
+                safe->refresh();
+                if(safe->expanded)safe->repaint(19,415,532,164);
+            }}))return;
+        }
+        edits.complete();
+        setStatus("Change not applied");
     }
     void mount(Button& b){b.setWantsKeyboardFocus(true);addAndMakeVisible(b);}
-    void configure(Param& widget,unsigned,Spec spec,bool dial){
+    void configure(Param& widget,unsigned index,Spec spec,bool dial){
         auto& s=widget.slider;
         const bool percentage=spec.unit[0]=='%';const double k=percentage?100.:1.;
         s.setComponentID("an."+juce::String(spec.id));s.setTitle(spec.name);s.setWantsKeyboardFocus(true);
@@ -281,7 +298,13 @@ private:
         s.setTextBoxStyle(dial?juce::Slider::TextBoxBelow:juce::Slider::TextBoxRight,false,dial?88:77,24);
         s.setTextValueSuffix(spec.unit);s.setRange(spec.lo*k,spec.hi*k,spec.step*k);
         s.setDoubleClickReturnValue(true,get(S{},spec)*k);
-        s.onValueChange=[this,&s,spec,k]{change(spec,float(s.getValue()/k));};
+        const auto id=dial?index:dialCount+index;
+        s.onDragStart=[this,id]{edits.begin(id);};
+        s.onDragEnd=[this,id]{edits.end(id);refresh();};
+        s.onValueChange=[this,&s,id,spec,k]{
+            if(syncing||!canEdit()||!enabled(spec,processor.acceptedSettings()))return;
+            edits.queue(id,float(s.getValue()/k));flushEdits();sync();
+        };
         addAndMakeVisible(s);
         widget.name.setText(spec.name,juce::dontSendNotification);
         widget.name.setFont(juce::Font(juce::FontOptions(10.f)));widget.name.setColour(juce::Label::textColourId,juce::Colour(0xffb0c7cc));
@@ -335,23 +358,28 @@ private:
     void sync(){
         const juce::ScopedValueSetter<bool> hold(syncing,true);
         const auto s=processor.acceptedSettings();const bool editable=canEdit(),quiet=processor.stateSnapshotQuiescent();
-        auto set=[&](Param& w,Spec spec){
+        const bool stableChrome=quiet||edits.active();
+        auto set=[&](Param& w,Spec spec,std::size_t id){
             const auto k=spec.unit[0]=='%'?100.:1.;
-            if(quiet&&!w.slider.isMouseButtonDown())w.slider.setValue(get(s,spec)*k,juce::dontSendNotification);
-            w.slider.setEnabled(editable&&enabled(spec,s));};
-        for(unsigned i=0;i<dials.size();++i)set(dials[i],mainSpecs[i]);
-        for(unsigned i=0;i<parameters.size();++i)set(parameters[i],proSpecs[i]);
-        for(unsigned i=0;i<modes.size();++i){modes[i].setEnabled(editable&&quiet);modes[i].setToggleState(M(i)==s.mode,juce::dontSendNotification);}
+            if(quiet&&!edits.owns(id)&&!w.slider.isMouseButtonDown())w.slider.setValue(get(s,spec)*k,juce::dontSendNotification);
+            w.slider.setEnabled(editable&&(edits.owns(id)||enabled(spec,s)));};
+        for(unsigned i=0;i<dials.size();++i)set(dials[i],mainSpecs[i],i);
+        for(unsigned i=0;i<parameters.size();++i)set(parameters[i],proSpecs[i],dialCount+i);
+        for(unsigned i=0;i<modes.size();++i){modes[i].setEnabled(editable&&stableChrome);modes[i].setToggleState(M(i)==s.mode,juce::dontSendNotification);}
         for(unsigned i=0;i<tabs.size();++i)tabs[i].setToggleState(int(i)==tab,juce::dontSendNotification);
         const auto toggle=[](Button& b,bool v,bool enabled){b.setToggleState(v,juce::dontSendNotification);b.setEnabled(enabled);};
-        toggle(manual,s.manual.enabled,editable&&quiet);toggle(gate,s.manual.gate,editable&&quiet&&s.manual.enabled);
-        toggle(smart,s.manual.smartVoice,editable&&quiet&&s.manual.enabled);
-        toggle(spectral,s.spectralEnabled,editable&&quiet);toggle(fixed,s.spectralManual,editable&&quiet&&s.spectralEnabled);
+        toggle(manual,s.manual.enabled,editable&&stableChrome);toggle(gate,s.manual.gate,editable&&stableChrome&&s.manual.enabled);
+        toggle(smart,s.manual.smartVoice,editable&&stableChrome&&s.manual.enabled);
+        toggle(spectral,s.spectralEnabled,editable&&stableChrome);toggle(fixed,s.spectralManual,editable&&stableChrome&&s.spectralEnabled);
         const auto acceptedBypass=hostGate()==B::none&&!s.enabled?B::insert:hostGate();
         power.present(armix::ui::captionPowerFromReadback(retained(),acceptedBypass),
-            editable&&quiet&&!blocked());
-        lcd.setEnabled(!capturing());learn.setEnabled(allowed(K::learn));learn2.setEnabled(learn.isEnabled());
-        clear.setEnabled(allowed(K::clearProfile));audition.setEnabled(allowed(K::audition));audition.setToggleState(activeAudition(),juce::dontSendNotification);
+            editable&&stableChrome&&!blocked());
+        lcd.setEnabled(!capturing());
+        if(!edits.active()){
+            learn.setEnabled(allowed(K::learn));learn2.setEnabled(learn.isEnabled());
+            clear.setEnabled(allowed(K::clearProfile));audition.setEnabled(allowed(K::audition));
+        }
+        audition.setToggleState(activeAudition(),juce::dontSendNotification);
         const char* learnLabel=capturing()?"Capturing":"Learn noise";learn.setButtonText(learnLabel);learn2.setButtonText(learnLabel);
         audition.setButtonText(activeAudition()?"Stop noise audition":"Noise only / 2s");
         audition.setTitle("Soundcheck only: replaces channel output, including sends, for two seconds");
@@ -364,10 +392,12 @@ private:
         };
         const char* title="Custom";
         for(unsigned i=0;i<factoryNames.size();++i)if(same(factory(i))){title=factoryNames[i];break;}
-        program.setButtonText(juce::String(title)+juce::String::fromUTF8("  ▾"));program.setEnabled(editable&&quiet);
-        save.setEnabled(editable&&quiet&&bool(host.savePreset));pro.setButtonText(
+        if(!edits.active())program.setButtonText(juce::String(title)+juce::String::fromUTF8("  ▾"));
+        program.setEnabled(editable&&stableChrome);
+        save.setEnabled(editable&&stableChrome&&bool(host.savePreset));pro.setButtonText(
             juce::String::fromUTF8(expanded?"▾  Professional controls":"▸  Professional controls"));
-        repaint();
+        const auto nextGate=retained()?acceptedBypass:B::none;
+        if(nextGate!=paintedGate){paintedGate=nextGate;repaint(0,60,getWidth(),getHeight()-60);}
     }
     static float db(float a,float floor=-96.f){return std::max(floor,20.f*std::log10(std::max(1.e-9f,a)));}
     void drawDisplay(juce::Graphics& g){
@@ -445,7 +475,8 @@ private:
     P& processor;
     Host host;
     P::Snapshot observation{};
-    std::optional<Pending> pending;
+    armix::ui::FxParameterGesture<mainSpecs.size()+proSpecs.size()> edits;
+    B paintedGate=B::none;
     std::array<Param,3> dials;
     std::array<Param,15> parameters;
     std::array<Button,4> modes;

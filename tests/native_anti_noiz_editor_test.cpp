@@ -51,10 +51,21 @@ int main(int argc,char** argv){
     if(argc==2)write(dryRender,argv[1]);
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
     auto& clean=find<juce::Slider>(*face,"an.clean");
-    clean.setValue(18,juce::sendNotificationSync);clean.setValue(21.5,juce::sendNotificationSync);
+    auto& program=find<juce::Button>(*face,"an.program");
+    const auto presetBefore=program.getButtonText();
+    clean.onDragStart();
+    clean.setValue(18,juce::sendNotificationSync);clean.setValue(20,juce::sendNotificationSync);
+    clean.setValue(21.5,juce::sendNotificationSync);
+    face->refresh();
     check(near(p.acceptedSettings().cleanDb,14.f)&&serial==1,"no optimistic state, one in-flight plus latest dial");
+    clean.onDragEnd();
+    check(near(float(clean.getValue()),21.5f)&&program.isEnabled()&&program.getButtonText()==presetBefore,
+          "release holds the draft and keeps preset chrome stable before ACK");
     settle();check(near(p.acceptedSettings().cleanDb,18.f)&&serial==2,"coalesced edit submits after receipt");
-    settle();check(near(p.acceptedSettings().cleanDb,21.5f),"coalesced latest value accepted");
+    check(near(float(clean.getValue()),21.5f)&&program.isEnabled()&&program.getButtonText()==presetBefore,
+          "earlier ACK cannot rewind a newer dial draft");
+    settle();check(near(p.acceptedSettings().cleanDb,21.5f)&&near(float(clean.getValue()),21.5f),
+          "coalesced latest value accepted without a final jump");
     press("an.audition");check(serial==2,"no Noise Only without live qualified profile");
     check(face->recallFactory(3),"select factory");
     settle();

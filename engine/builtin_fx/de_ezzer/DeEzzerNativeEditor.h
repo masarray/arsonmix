@@ -2,6 +2,7 @@
 #pragma once
 #include "../../../src/ArSonFloatingCloseButton.h"
 #include "../../../src/FxCaptionPowerControl.h"
+#include "../../../src/FxParameterGesture.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
@@ -50,11 +51,14 @@ public:
             slider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             slider.setRange(0,i==2?18:1,i==2?.1:.01);
             slider.setDoubleClickReturnValue(true,i==2?8.:.5);
-            slider.onValueChange=[this,i] {
-                if(knobs_[i].isMouseButtonDown())return;
-                commitKnob(i);
+            slider.onDragStart=[this,i]{edits_.begin(i);};
+            slider.onDragEnd=[this,i]{edits_.end(i);refresh();};
+            slider.onValueChange=[this,i]{
+                if(!access_||!access_())return;
+                edits_.queue(i,static_cast<float>(knobs_[i].getValue()));
+                repaint(knobReadout(i));
+                flushEdits();
             };
-            slider.onDragEnd=[this,i]{commitKnob(i);};
             addAndMakeVisible(slider);
         }
         auto_.onClick=[this]{auto s=snapshot_.settings;s.mode=Mode::Auto;change(s);};
@@ -136,7 +140,7 @@ public:
         text(g,"de-Ezzer",{13,0,84,38},19,0xffedf0ed);
         text(g,"VOCAL DE-ESSER",{96,0,150,38},9);
         text(g,"PRESET",{13,45,45,26},9);
-        const std::array<float,3> raw{snapshot_.settings.amount*100,snapshot_.settings.sensitivity*100,snapshot_.settings.rangeDb};
+        const std::array<double,3> raw{knobs_[0].getValue()*100,knobs_[1].getValue()*100,knobs_[2].getValue()};
         for(int i=0;i<3;++i) {
             const int x=12+i*205;
             text(g,juce::String(names_[i]).toUpperCase(),{x,87,205,22},10,0xffedf0ed,juce::Justification::centred);
@@ -146,7 +150,7 @@ public:
         }
         text(g,"DETECTOR",{12,230,55,28},9);
         text(g,"SHAPE",{324,230,55,28},9);
-        drawAnalysis(g);
+        if(g.clipRegionIntersects(analysisArea))drawAnalysis(g);
         text(g,"FX LISTEN",{22,447,167,20},9,0xffe5cb9c);
         text(g,cue_.available?"Audition in this channel":"Enable this insert to audition",{342,447,277,20},10,0xffc3d0cb,juce::Justification::centredRight);
         text(g,juce::String::fromUTF8("Zero added sample delay  ·  Stereo linked"),{13,507,330,22},9);
@@ -234,13 +238,18 @@ private:
                 weak->refreshPresetMenu();
         }),true);
     }
-    void commitKnob(std::size_t index) {
-        auto s=snapshot_.settings;
-        const auto raw=static_cast<float>(knobs_[index].getValue());
-        if(index==0)s.amount=raw;
-        else if(index==1)s.sensitivity=raw;
-        else s.rangeDb=raw;
-        change(s);
+    static inline const juce::Rectangle<int> analysisArea{12,263,616,174};
+    static juce::Rectangle<int> knobReadout(std::size_t i){return {75+int(i)*205,189,80,23};}
+    void flushEdits() {
+        if(pending_||!access_||!access_()||!submit_||!processor_.stateSnapshotQuiescent())return;
+        const auto next=edits_.take();
+        if(!next)return;
+        auto settings=processor_.readback().settings;
+        if(next->index==0)settings.amount=next->value;
+        else if(next->index==1)settings.sensitivity=next->value;
+        else settings.rangeDb=next->value;
+        pending_=submit_(settings);
+        if(!pending_){edits_.complete();rejected_=true;}
     }
     void change(Settings settings) {
         if(access_&&access_()&&submit_&&pending_==0)
@@ -251,6 +260,11 @@ private:
     void timerCallback() override {refresh();}
     void refresh() {
         const bool live=access_&&access_();
+        const auto previousGate=bypass_;
+        const auto previousCue=cue_.available;
+        const auto previousFrames=snapshot_.frames;
+        const auto previousObservation=snapshot_.observation.valid;
+        const auto previousReduction=snapshot_.gainReductionDb;
         if(live) {
             if(isShowing())processor_.requestAnalysis();
             snapshot_=processor_.readback();
@@ -261,26 +275,31 @@ private:
             }
             if(pending_&&processor_.stateSnapshotQuiescent()) {
                 rejected_=snapshot_.appliedSequence!=pending_;
-                pending_=0;
+                pending_=0;edits_.complete();
             }
+            flushEdits();
         }
         const auto p=readPower_?readPower_():Power{};
         const bool available=p.valid&&(bool(writePower_)||live);
         bypass_=armix::ui::builtInFxBypass(available,p.slot||(!writePower_&&!snapshot_.settings.enabled),p.rack,p.global);
-        power_.present(armix::ui::captionPowerFromReadback(available,bypass_),available&&!pending_);
+        const bool editable=live&&(!pending_||edits_.active());
+        power_.present(armix::ui::captionPowerFromReadback(available,bypass_),available&&!p.rack&&!p.global);
         cue_=readCue_&&isShowing()?readCue_():Cue{};
         const std::array<juce::TextButton*,4> cueButtons{&mix_,&ess_,&sidechain_,&delta_};
         for(std::size_t i=0;i<cueButtons.size();++i) {
             cueButtons[i]->setEnabled(cue_.available);
             cueButtons[i]->setToggleState(i==static_cast<std::size_t>(cue_.applied),juce::dontSendNotification);
         }
-        const bool editable=live&&!pending_;
         const auto s=snapshot_.settings;
         const std::array<float,3> raw{s.amount,s.sensitivity,s.rangeDb};
         for(std::size_t i=0;i<knobs_.size();++i) {
             auto& knob=knobs_[i];
-            if(!knob.isMouseButtonDown())knob.setValue(raw[i],juce::dontSendNotification);
-            knob.setEnabled(editable);
+            if(!edits_.owns(i)&&!knob.isMouseButtonDown()){
+                const auto previous=knob.getValue();
+                knob.setValue(raw[i],juce::dontSendNotification);
+                if(knob.getValue()!=previous)repaint(knobReadout(i));
+            }
+            knob.setEnabled(live);
         }
         for(auto* button:{&auto_,&voice_,&shelf_,&focused_})button->setEnabled(editable);
         auto_.setToggleState(s.mode==Mode::Auto,juce::dontSendNotification);
@@ -293,11 +312,16 @@ private:
             if(s.amount==f.amount&&s.sensitivity==f.sensitivity&&s.rangeDb==f.rangeDb&&s.mode==f.mode&&s.shape==f.shape)
                 choice=i;
         }
-        preset_.setSelectedId(choice,juce::dontSendNotification);
+        if(!edits_.active())preset_.setSelectedId(choice,juce::dontSendNotification);
         preset_.setEnabled(editable);
-        status_=!live?"Disconnected":pending_?"Waiting for audio":rejected_?"Edit rejected":
-            p.rack||p.global?"Rack bypassed":p.slot?"Bypassed":!s.enabled?"DSP bypassed":"Live";
-        repaint();
+        const juce::String status=!live?"Disconnected":pending_&&!edits_.active()?"Waiting for audio":
+            rejected_&&!edits_.active()?"Edit rejected":p.rack||p.global?"Rack bypassed":p.slot?"Bypassed":
+            !s.enabled?"DSP bypassed":"Live";
+        if(status!=status_){status_=status;repaint(355,507,272,22);}
+        if(previousCue!=cue_.available)repaint(342,447,277,20);
+        if(previousFrames!=snapshot_.frames||previousObservation!=snapshot_.observation.valid||
+           previousReduction!=snapshot_.gainReductionDb)repaint(analysisArea);
+        if(previousGate!=bypass_)repaint(0,38,getWidth(),getHeight()-38);
     }
     static void panel(juce::Graphics& g,juce::Rectangle<float> box,juce::uint32 top,juce::uint32 bottom) {
         g.setGradientFill(juce::ColourGradient(juce::Colour(top),0,box.getY(),juce::Colour(bottom),0,box.getBottom(),false));
@@ -384,6 +408,7 @@ private:
     std::uint64_t lastHistoryFrame_=0;
     juce::String status_;
     std::uint64_t pending_=0;
+    armix::ui::FxParameterGesture<names_.size()> edits_;
     bool rejected_=false;
 };
 
