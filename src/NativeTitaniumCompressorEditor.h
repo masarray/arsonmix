@@ -42,18 +42,21 @@ public:
 private:
     using Settings=CompressorSettings;
     using Rect=juce::Rectangle<int>;
-    struct Control {const char* label;float Settings::* member;float low,high,step;int x,y;bool log;};
+    struct Control {const char* label;float Settings::* member;float low,high,step;int centreX,captionY;bool log;};
     static constexpr std::array<Control,7> controls{{
-        {"RATIO",&Settings::ratio,1,20,.1f,12,62,true},
-        {"THRESHOLD",&Settings::thresholdDb,-60,0,.1f,12,167,false},
-        {"KNEE",&Settings::kneeDb,0,24,.1f,12,271,false},
-        {"GAIN",&Settings::makeupDb,-12,24,.1f,562,86,false},
-        {"MIX",&Settings::mix,0,1,.01f,676,86,false},
-        {"ATTACK",&Settings::attackMs,.1f,100,.1f,562,182,true},
-        {"RELEASE",&Settings::releaseMs,10,2000,1,676,182,true}
+        {"RATIO",&Settings::ratio,1,20,.1f,66,54,true},
+        {"THRESHOLD",&Settings::thresholdDb,-60,0,.1f,66,156,false},
+        {"KNEE",&Settings::kneeDb,0,24,.1f,66,258,false},
+        {"GAIN",&Settings::makeupDb,-12,24,.1f,615,72,false},
+        {"MIX",&Settings::mix,0,1,.01f,729,72,false},
+        {"ATTACK",&Settings::attackMs,.1f,100,.1f,615,174,true},
+        {"RELEASE",&Settings::releaseMs,10,2000,1,729,174,true}
     }};
     struct KnobLook final:armix::native_mixer::NativePanelLook{
         juce::Image cap;
+        juce::Font getTextButtonFont(juce::TextButton&,int)override{
+            return armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+        }
         void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&)override;
     };
     static inline const Rect plot{176,107,230,222};
@@ -67,6 +70,8 @@ private:
     void paintGraph(juce::Graphics&);
     void paintMeters(juce::Graphics&);
     void paintScale(juce::Graphics&);
+    static Rect readoutBounds(const Control& c){return {c.centreX-39,c.captionY+76,78,20};}
+    const Settings* presentedSettings()const noexcept;
     static float transfer(float,const Settings&)noexcept;
     static juce::String valueText(std::size_t,float);
     KnobLook look;

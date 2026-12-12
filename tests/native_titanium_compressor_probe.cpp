@@ -33,6 +33,8 @@ int main(int argc,char** argv){
     }
     if(!expect(readCount==1&&editCount==0&&sliders==7&&threshold&&threshold->isEnabled()&&
                std::abs(threshold->getValue()+18)<.001&&power,"controls did not bind to accepted processor state"))return 1;
+    if(!expect(threshold->getBounds()==juce::Rectangle<int>{38,173,56,56},
+               "Threshold must retain the larger touch target centered between caption and readout"))return 1;
     auto settings=p.acceptedSettings();settings.thresholdDb=-32.f;settings.mix=.45f;
     pending=true;
     if(!expect(p.queueSettings(settings,27)&&p.acceptedSettings().thresholdDb==-18.f,"queued edit appeared as accepted prematurely"))return 1;
@@ -50,6 +52,10 @@ int main(int argc,char** argv){
                brightness(enabled,441,320)>brightness(enabled,441,84)+.25f&&
                brightness(enabled,475,320)>brightness(enabled,475,84)+.25f,
                "GR must light from 0 dB down; IN and OUT must light from bottom up"))return 1;
+    const auto wedge=enabled.getPixelAt(393,140);
+    const auto fill=enabled.getPixelAt(389,246);
+    if(!expect(wedge.getRed()>wedge.getBlue()&&fill.getGreen()>fill.getRed(),
+               "Transfer plot must separate amber reduction above from teal transfer below"))return 1;
     power->onClick();attach();
     auto disabled=e->createComponentSnapshot(e->getLocalBounds());
     if(!expect(bypassed&&disabled.getPixelAt(170,220).getBrightness()<enabled.getPixelAt(170,220).getBrightness()&&

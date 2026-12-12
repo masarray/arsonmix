@@ -30,7 +30,7 @@ juce::Image decode(const char* data,int bytes){
 }
 void label(juce::Graphics& g,const juce::String& s,juce::Rectangle<int> box,float size=11,
            juce::Colour face=juce::Colour(0xffbad2dc),juce::Justification flag=juce::Justification::centred){
-    g.setColour(face);g.setFont(juce::FontOptions(size));g.drawFittedText(s,box,flag,1,.8f);
+    g.setColour(face);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,true));g.drawFittedText(s,box,flag,1,.8f);
 }
 }
 NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressorProcessor& fx)
@@ -65,6 +65,8 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
         auto& k=knobs[i];const auto& c=controls[i];
         k.setTitle(c.label);k.setComponentID("titanium.comp."+juce::String(c.label));
         k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,
+                              juce::MathConstants<float>::pi*2.75f,true);
         k.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         k.setRange(c.low,c.high,c.step);
         if(c.log)k.setSkewFactorFromMidPoint(std::sqrt(c.low*c.high));
@@ -81,6 +83,7 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
     presetName.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff507381));
     presetName.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff83d5de));
     presetName.setColour(juce::TextEditor::textColourId,juce::Colour(0xfff3fbff));
+    presetName.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
     presetName.setInputRestrictions(64);
     presetName.onReturnKey=[this]{finishSave(true);};
     presetName.onEscapeKey=[this]{finishSave(false);};
@@ -96,7 +99,7 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
 }
 NativeTitaniumCompressorEditor::~NativeTitaniumCompressorEditor(){stopTimer();setLookAndFeel(nullptr);}
 void NativeTitaniumCompressorEditor::resized(){
-    for(size_t i=0;i<knobs.size();++i)knobs[i].setBounds(controls[i].x,controls[i].y+24,44,44);
+    for(size_t i=0;i<knobs.size();++i)knobs[i].setBounds(controls[i].centreX-28,controls[i].captionY+17,56,56);
     preset.setBounds(264,7,130,24);save.setBounds(402,7,77,24);
     presetName.setBounds(264,7,215,24);
     power.setBounds(733,7,24,24);close.setBounds(761,7,24,24);
@@ -106,10 +109,11 @@ void NativeTitaniumCompressorEditor::mouseDown(const juce::MouseEvent& e){
     if(draggingTitle&&getTopLevelComponent()!=this)dragger.startDraggingComponent(getTopLevelComponent(),e);
     draggingThreshold=false;
     if(state&&state->canEdit&&e.mods.isLeftButtonDown()){
-        const auto t=state->accepted.thresholdDb;
+        const auto& shown=*presentedSettings();
+        const auto t=shown.thresholdDb;
         const auto at=juce::Point<float>{
             float(plot.getX())+(t+60.f)*float(plot.getWidth())/60.f,
-            float(plot.getBottom())-(transfer(t,state->accepted)+60.f)*float(plot.getHeight())/60.f};
+            float(plot.getBottom())-(transfer(t,shown)+60.f)*float(plot.getHeight())/60.f};
         draggingThreshold=at.getDistanceFrom(e.position)<9.f;
     }
 }
@@ -123,13 +127,22 @@ void NativeTitaniumCompressorEditor::mouseDrag(const juce::MouseEvent& e){
 void NativeTitaniumCompressorEditor::markEdit(std::size_t i,float x){
     if(!state||!state->canEdit||!host.edit)return;
     auto value=draft.value_or(submitted.value_or(state->accepted));
-    chosenPreset.reset();value.*controls[i].member=x;addDraft(value);
+    chosenPreset.reset();value.*controls[i].member=x;
+    if(!ChannelCompressor::validSettings(value))return;
+    addDraft(value);
+    repaint(readoutBounds(controls[i]));
+    if(i<3)repaint(plot.expanded(5));
+}
+const NativeTitaniumCompressorEditor::Settings* NativeTitaniumCompressorEditor::presentedSettings()const noexcept{
+    return state?(draft?&*draft:submitted?&*submitted:&state->accepted):nullptr;
 }
 void NativeTitaniumCompressorEditor::addDraft(Settings v){if(ChannelCompressor::validSettings(v))draft=v;}
 void NativeTitaniumCompressorEditor::timerCallback(){sync(false);}
 void NativeTitaniumCompressorEditor::sync(bool initial){
     if(!initial&&!isShowing()&&host.read){draft.reset();submitted.reset();draggingThreshold=false;draggingTitle=false;return;}
     const auto previous=state;
+    const auto* before=presentedSettings();
+    const auto previousShown=before?std::optional<Settings>(*before):std::nullopt;
     state=host.read?host.read():std::optional<State>{};
     if(!state){draft.reset();submitted.reset();chosenPreset.reset();}
     if(state&&!state->pending)submitted.reset();
@@ -140,8 +153,8 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
     }
     for(size_t i=0;i<knobs.size();++i){
         auto& k=knobs[i];
-        if(state&&!k.isMouseButtonDown())
-            k.setValue(draft.value_or(submitted.value_or(state->accepted)).*controls[i].member,juce::dontSendNotification);
+        if(const auto* shown=presentedSettings();shown&&!k.isMouseButtonDown())
+            k.setValue(shown->*controls[i].member,juce::dontSendNotification);
         k.setEnabled(state&&state->canEdit);
     }
     const auto matches=[this](const Settings& target){
@@ -163,8 +176,17 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
     bool bodyChanged=initial||previous.has_value()!=state.has_value();
     if(previous&&state){
         bodyChanged|=previous->bypass!=state->bypass;
-        for(const auto& c:controls)
-            bodyChanged|=previous->accepted.*c.member!=state->accepted.*c.member;
+        if(const auto* shown=presentedSettings();previousShown&&shown){
+            bool curveChanged=false;
+            for(size_t i=0;i<controls.size();++i){
+                const auto& c=controls[i];
+                if((*previousShown).*c.member!=shown->*c.member){
+                    repaint(readoutBounds(c));
+                    curveChanged|=i<3;
+                }
+            }
+            if(curveChanged)repaint(plot.expanded(5));
+        }
     }
     if(bodyChanged)repaint();
     else if(previous&&state){
@@ -232,9 +254,9 @@ void NativeTitaniumCompressorEditor::paint(juce::Graphics& g){
     if(g.clipRegionIntersects({146,51,280,309}))paintGraph(g);
     if(g.clipRegionIntersects(meterBounds))paintMeters(g);
     if(g.clipRegionIntersects({0,36,136,h-36})||g.clipRegionIntersects({548,36,w-548,h-36}))paintScale(g);
-    label(g,"SIDECHAIN",{562,289,64,31},9,juce::Colour(0xffbdcdd3),juce::Justification::centredLeft);
-    g.setColour(juce::Colour(0xff263c43));g.fillRoundedRectangle(642.f,293.f,136.f,27.f,4.f);
-    label(g,"INTERNAL / STEREO LINK",{642,293,136,27},9);
+    label(g,"SIDECHAIN",{562,303,64,31},9,juce::Colour(0xffbdcdd3),juce::Justification::centredLeft);
+    g.setColour(juce::Colour(0xff263c43));g.fillRoundedRectangle(642.f,307.f,136.f,27.f,4.f);
+    label(g,"INTERNAL / STEREO LINK",{642,307,136,27},9);
     g.setColour(juce::Colour(0xff576871));g.drawRect(getLocalBounds());
 }
 void NativeTitaniumCompressorEditor::paintOverChildren(juce::Graphics& g){
@@ -243,6 +265,33 @@ void NativeTitaniumCompressorEditor::paintOverChildren(juce::Graphics& g){
 void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
     const auto x=[](float db){return float(plot.getX())+(db+60.f)*float(plot.getWidth())/60.f;};
     const auto y=[](float db){return float(plot.getBottom())-(db+60.f)*float(plot.getHeight())/60.f;};
+    const auto* settings=presentedSettings();
+    juce::Path curve;
+    if(settings){
+        // Transfer glow below the curve; theoretical gain reduction is the
+        // gap to unity above the curve. The GR LED still shows live DSP telemetry.
+        juce::Path gr;
+        const auto startDb=juce::jlimit(-60.f,0.f,settings->thresholdDb-settings->kneeDb*.5f);
+        gr.startNewSubPath(x(startDb),y(startDb));
+        for(int i=0;i<=120;++i){
+            const float db=-60.f+float(i)*.5f;
+            const auto p=juce::Point<float>{x(db),y(transfer(db,*settings))};
+            if(i==0)curve.startNewSubPath(p);else curve.lineTo(p);
+            if(db>startDb)gr.lineTo(p);
+        }
+        auto transferFill=curve;
+        transferFill.lineTo(x(0),y(-60));transferFill.closeSubPath();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x4a23dccb),0,y(0),
+            juce::Colour(0x0b158e98),0,y(-60),false));
+        g.fillPath(transferFill);
+        if(settings->ratio>1.f&&startDb<0.f){
+            gr.lineTo(x(0),y(0));gr.closeSubPath();
+            const float lower=std::max(y(transfer(0,*settings)),y(0)+1.f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x4dffbd60),0,y(0),
+                juce::Colour(0x20d58239),0,lower,false));
+            g.fillPath(gr);
+        }
+    }
     for(int a=-60;a<=0;a+=12){
         g.setColour(juce::Colour(0xff29424e));
         g.drawHorizontalLine(int(y(float(a))),float(plot.getX()),float(plot.getRight())+1);
@@ -254,11 +303,13 @@ void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
     label(g,"INPUT",{340,64,65,20},12,juce::Colour(0xffa7c8d5),juce::Justification::centredRight);
     g.setColour(juce::Colour(0xff355260));const float dash[]{4,5};
     g.drawDashedLine({x(-60),y(-60),x(0),y(0)},dash,2,1.f);
-    if(!state)return;
-    juce::Path path;const auto& v=state->accepted;
-    for(int i=0;i<=120;++i){float d=-60.f+float(i)*.5f;auto k=juce::Point<float>{x(d),y(transfer(d,v))};if(i==0)path.startNewSubPath(k);else path.lineTo(k);}
-    g.setColour(juce::Colour(0xff83e3e4));g.strokePath(path,juce::PathStrokeType(1.8f));
-    const auto cx=x(v.thresholdDb),cy=y(transfer(v.thresholdDb,v));g.fillEllipse(cx-4,cy-4,8,8);
+    label(g,"GAIN REDUCTION",{294,87,110,13},9,juce::Colour(0xffe0aa67));
+    if(!settings)return;
+    g.setColour(juce::Colour(0x2480f1df));g.strokePath(curve,juce::PathStrokeType(4.f));
+    g.setColour(juce::Colour(0xff80f1df));g.strokePath(curve,juce::PathStrokeType(1.65f));
+    const auto cx=x(settings->thresholdDb),cy=y(transfer(settings->thresholdDb,*settings));
+    g.fillEllipse(cx-4,cy-4,8,8);
+    g.setColour(juce::Colour(0xffdcfff8));g.drawEllipse(cx-4,cy-4,8,8,1.f);
 }
 void NativeTitaniumCompressorEditor::paintMeters(juce::Graphics& g){
     g.drawImageAt(meterDeck,meterBounds.getX(),meterBounds.getY());
@@ -280,17 +331,26 @@ void NativeTitaniumCompressorEditor::paintMeters(juce::Graphics& g){
     }
 }
 void NativeTitaniumCompressorEditor::paintScale(juce::Graphics& g){
+    const auto* shown=presentedSettings();
+    static const auto numeral=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,false,true);
     for(size_t i=0;i<controls.size();++i){
         const auto& c=controls[i];
-        label(g,c.label,{c.x, c.y,108,24},10,juce::Colour(i==1?0xffdfbb7b:0xffc1d4db));
-        const auto box=juce::Rectangle<int>{c.x+50,c.y+32,i<=2?63:53,27};
-        g.setColour(juce::Colour(0xff122129));g.fillRoundedRectangle(box.toFloat(),3.f);
-        label(g,state?valueText(i,state->accepted.*c.member):"--",box,11,juce::Colour(0xffe3eff3));
+        const Rect caption{c.centreX-52,c.captionY,104,15};
+        if(g.clipRegionIntersects(caption))
+            label(g,c.label,caption,10,juce::Colour(i==1?0xffdfbb7b:0xffc9dce2));
+        const auto box=readoutBounds(c);
+        if(!g.clipRegionIntersects(box))continue;
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff102029),0,float(box.getY()),
+            juce::Colour(0xff172b33),0,float(box.getBottom()),false));
+        g.fillRoundedRectangle(box.toFloat(),4.f);
+        g.setColour(juce::Colour(0xff304852));g.drawRoundedRectangle(box.toFloat().reduced(.5f),3.5f,1.f);
+        g.setColour(juce::Colour(0xffe8f6fa));g.setFont(numeral);
+        g.drawFittedText(shown?valueText(i,shown->*c.member):"--",box,juce::Justification::centred,1,.85f);
     }
 }
 void NativeTitaniumCompressorEditor::KnobLook::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,juce::Slider& s){
-    const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(43.f,43.f);
-    const auto c=b.getCentre();const float r=20.f;
+    const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(56.f,56.f);
+    const auto c=b.getCentre();const float r=25.f;
     g.setColour(juce::Colour(0xff5a6c75));juce::Path path;path.addCentredArc(c.x,c.y,r,r,0,from,to,true);g.strokePath(path,juce::PathStrokeType(1.2f));
     auto ink=s.findColour(juce::Slider::rotarySliderFillColourId);
     if(f>0){
@@ -298,9 +358,9 @@ void NativeTitaniumCompressorEditor::KnobLook::drawRotarySlider(juce::Graphics& 
         g.setColour(ink.withAlpha(.20f));g.strokePath(arc,juce::PathStrokeType(4.f));
         g.setColour(ink);g.strokePath(arc,juce::PathStrokeType(1.5f));
     }
-    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(34.f,34.f));
+    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f,54.f).translated(0.f,2.f));
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
-    g.setColour(ink);g.drawLine({off(6),off(13)},1.4f);
+    g.setColour(ink);g.drawLine({off(9),off(17)},1.6f);
 }
 juce::AudioProcessorEditor* ChannelCompressorProcessor::createEditor(){return new NativeTitaniumCompressorEditor(*this);}
 }
