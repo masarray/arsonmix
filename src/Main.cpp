@@ -2547,7 +2547,7 @@ private:
                 diagnostics_.record("AUDIO_TEST_MODE","MAIN_OUTPUT_TONE · native Audio I/O");
                 emitApprovedNativeSnapshot();emitNotice("MAIN test tone active. Use low speaker volume.");return;
             }
-            if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
+            if(action=="nativeAuxPerformance"){openPerformanceWindow(request);return;}
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){
                 if(nativeMixerHost_->soundPadShowing())nativeMixerHost_->hideSoundPad();
@@ -7781,7 +7781,6 @@ private:
 #if JUCE_WINDOWS
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         if(!scope.isObject())return;
-        performanceWindowScope_=scope;
         auto relay=[this](const juce::String& name,const juce::var& payload){
             if(name=="arMixPerformanceWindowReady"){
 #if JUCE_WEB_BROWSER
@@ -7824,13 +7823,19 @@ private:
                 nativePerformanceWindow_->panel.dispatch=[relay](const juce::var& q){relay("arMixPerformanceWindowIntent",q);};
                 nativePerformanceWindow_->onHidden=[this]{stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};};
             }
-            nativePerformanceWindow_->panel.setScope(scope);
+            // A second right-click can raise the existing window, but must
+            // not change the target of a capture already in progress.
+            if(!nativePerformanceWindow_->panel.busy()){
+                performanceWindowScope_=scope;
+                nativePerformanceWindow_->panel.setScope(scope);
+            }
             if(!nativePerformanceWindow_->present()){nativePerformanceWindow_->hide();emitNotice("Unable to open native Performance Monitor",true);}
             return;
         }
         if(nativePerformanceWindow_&&nativePerformanceWindow_->ready())nativePerformanceWindow_->hide();
 #endif
 #if JUCE_WEB_BROWSER
+        performanceWindowScope_=scope;
         if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,std::move(relay));
         if(!performanceWindow_->present()){performanceWindow_->hide();emitNotice("Unable to open Performance Monitor",true);}
 #endif

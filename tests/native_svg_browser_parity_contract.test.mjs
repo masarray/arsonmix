@@ -237,3 +237,16 @@ test('mixer context menus request a transparent peer, paint an opaque fallback a
   assert.match(bank,/withTargetScreenArea\(\{at.x,at.y,1,1\}\)/);
   assert.match(pad,/void showMenu\([\s\S]*?auto menu=makeContextSvgMenu\(true\)/);
 });
+
+test('SVG Performance Check carries the exact strip or FX instance to the existing monitor',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const scope=bank.split('void openScopedPerformance(')[1].split('void showControlMenu(')[0];
+  assert.match(scope,/!projection\.admitted/);
+  assert.match(scope,/setProperty\("channelId",decimalText\(id\)\)/);
+  assert.match(scope,/setProperty\("instanceId",instance\)/);
+  assert.match(scope,/setProperty\("workspaceGeneration",decimalText\(projection\.workspace\)\)/);
+  assert.match(bank,/identity&&n==performanceItem\)\{safe->openScopedPerformance\(id\)/);
+  assert.match(bank,/effects\[action\.slot\]\.instance!=action\.instance\)return;\s*if\(action\.op=="PERFORMANCE_SLOT"\)\{safe->openScopedPerformance\(c->id,action\.instance\)/);
+  assert.match(main,/action=="nativeAuxPerformance"\)\{openPerformanceWindow\(request\)/);
+  assert.match(main,/!nativePerformanceWindow_->panel\.busy\(\)\)\{\s*performanceWindowScope_=scope;\s*nativePerformanceWindow_->panel\.setScope\(scope\)/);
+});

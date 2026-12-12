@@ -2410,6 +2410,7 @@ private:
             target.addItem(int(actions.size()),label,enabled&&insert.instance.isNotEmpty());
         };
         add(menu,"Open editor","OPEN_EDITOR",{},FxEditorIntent::hasAuthority(projection)&&!editor.pendingFor(c.id,slot)&&!rackGate.pending);
+        if(projection.admitted)add(menu,"Performance Check","PERFORMANCE_SLOT",{},true);
         if(insert.bypassed)add(menu,*insert.bypassed?"Enable FX":"Bypass FX","FX_SLOT_POWER",!*insert.bypassed,rackReady()&&projection.allows(c,"FX_SLOT_POWER"));
         if(projection.admitted&&insert.bypassed)add(menu,juce::String::fromUTF8("MIDI Learn…"),"MIDI_SLOT",{},true);
         if(projection.admitted&&editFxShortcut&&insert.bypassed)add(menu,juce::String::fromUTF8("Assign or edit FX shortcut…"),"HOTKEY_SLOT",{},true);
@@ -2444,6 +2445,16 @@ private:
         request->setProperty("channelLabel",target->name);
         onIntent(juce::var(request.release()));
     }
+    void openScopedPerformance(std::uint64_t id,const juce::String& instance={}){
+        const auto* target=projection.find(id);
+        if(!onIntent||!projection.admitted||!target||!target->known||target->role=="MONITOR")return;
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("action","nativeAuxPerformance");
+        request->setProperty("channelId",decimalText(id));
+        request->setProperty("instanceId",instance);
+        request->setProperty("workspaceGeneration",decimalText(projection.workspace));
+        onIntent(juce::var(request.release()));
+    }
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
         const auto* channel=projection.find(id);
         if(!channel||!channel->known||!isShowing())return;
@@ -2453,7 +2464,11 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             projection.allows(*channel,editOp);
         auto menu=makeContextSvgMenu();
-        if(identity)menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
+        constexpr int performanceItem=3;
+        if(identity){
+            menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
+            if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
+        }
         else if(action=="SET_PFL")menu.addItem(1,"PFL does not support MIDI or shortcuts yet",false);
         else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
         else{
@@ -2469,6 +2484,7 @@ private:
                safe->projection.roster!=context.roster||safe->projection.logicalToken!=context.logicalToken)return;
             const auto* target=safe->projection.find(id);
             if(!target||!target->known)return;
+            if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
             if(n==2){
                 safe->showFxShortcut(*target,-1,action);return;
             }
@@ -2500,6 +2516,7 @@ private:
             if(action.op=="HOTKEY_RACK"){safe->showFxShortcut(*c,-1);return;}
             if(action.op=="MIDI_RACK"){safe->openMidiLearn(c->id,"SET_FX_RACK_BYPASS");return;}
             if(action.slot>=c->effects.size()||c->effects[action.slot].instance!=action.instance)return;
+            if(action.op=="PERFORMANCE_SLOT"){safe->openScopedPerformance(c->id,action.instance);return;}
             if(action.op=="HOTKEY_SLOT"){safe->showFxShortcut(*c,static_cast<int>(action.slot));return;}
             if(action.op=="MIDI_SLOT"){safe->openMidiLearn(c->id,"SET_FX_SLOT_BYPASS",action.instance);return;}
             if(action.op=="OPEN_EDITOR")safe->openFxEditor(action.channel,action.slot,action.instance);
