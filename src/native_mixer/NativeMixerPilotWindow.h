@@ -348,6 +348,11 @@ private:
         resumeAudio.getProperties().set("armixDesktopV6",true);
         resumeAudio.setTitle("Resume MAIN audio");
         resumeAudio.setTooltip("Restore sound to the current verified MAIN output");
+        // The persistent shortcut and desktop Player tab intentionally share
+        // a caption. Give the three actions stable, unambiguous identities.
+        quickPlayer.setComponentID("mixer.header.player");
+        playerOpen.setComponentID("mixer.ribbon.player.open");
+        playerQueue.setComponentID("mixer.ribbon.player.queue");
         quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         playerOpen.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};

@@ -2295,11 +2295,6 @@ int runBankProbe(int argc,char** argv){
         }
         check(stops==0,"workflow navigation must not submit audio recovery");
         check(dispatched==0,"mixer workflows do not dispatch audio or file commands");
-        selectTab("Player");
-        check(dispatched==1&&lastRequest.getProperty("action",{})==juce::var("nativeAuxPlayer")&&
-              find(find,host,"Open Player")&&find(find,host,"Queue"),
-              "desktop Player tab opens the existing Player and presents its ribbon");
-        dispatched=0;
         selectTab("Effects");
         auto* ribbonPower=find(find,host,"mixer.workflow.fx.power");
         auto* performance=find(find,host,"Performance");
@@ -3704,11 +3699,35 @@ int runBankProbe(int argc,char** argv){
             for(auto* child:c.getChildren())if(auto* found=self(self,*child,name))return found;
             return nullptr;
         };
+        const auto findPlayerAction=[](auto&& self,juce::Component& c,const char* id)->juce::Button*{
+            if(c.getComponentID()==id)return dynamic_cast<juce::Button*>(&c);
+            for(auto* child:c.getChildren())if(auto* found=self(self,*child,id))return found;
+            return nullptr;
+        };
         auto* playerTab=findTab(findTab,shell,"Player");
-        check(playerTab&&playerTab->isShowing(),"Player titlebar shortcut is available with no audio device");
+        auto* playerShortcut=findPlayerAction(findPlayerAction,shell,"mixer.header.player");
+        check(playerTab&&!playerTab->isVisible()&&playerShortcut&&playerShortcut->isShowing(),
+              "compact shell hides the Player tab, not the titlebar shortcut");
+        const auto shortcutPoint=shell.getLocalPoint(playerShortcut,playerShortcut->getLocalBounds().getCentre());
+        check(shell.getComponentAt(shortcutPoint)==playerShortcut,"compact Player shortcut owns its titlebar hit target");
+        const int beforePlayer=submitted;
+        playerShortcut->onClick();
+        check(submitted==beforePlayer+1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
+              "Player shortcut dispatches owned window request without a ready audio device");
+        shell.setSize(1200,780);
+        check(playerTab->isShowing()&&playerShortcut->isShowing(),"desktop presents the Player tab and shortcut");
+        const auto tabPoint=shell.getLocalPoint(playerTab,playerTab->getLocalBounds().getCentre());
+        check(shell.getComponentAt(tabPoint)==playerTab,"desktop Player tab owns its hit target");
         playerTab->onClick();
-        check(recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
-              "Player shortcut dispatches owned window request without waiting for transport readback");
+        auto* open=findPlayerAction(findPlayerAction,shell,"mixer.ribbon.player.open");
+        auto* queue=findPlayerAction(findPlayerAction,shell,"mixer.ribbon.player.queue");
+        check(submitted==beforePlayer+2&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer")&&
+              playerTab->getToggleState()&&open&&open->isShowing()&&queue&&queue->isShowing(),
+              "desktop Player tab opens the existing Player and presents its ribbon");
+        queue->onClick();
+        check(submitted==beforePlayer+3&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayerQueue"),
+              "Player ribbon Queue requests the existing queue without changing audio setup");
+        shell.setSize(555,780);
         auto* ioTab=findTab(findTab,shell,"Audio I/O");
         check(ioTab&&ioTab->isShowing(),"Audio I/O workflow remains available");
         const int beforeIo=submitted;ioTab->onClick();
