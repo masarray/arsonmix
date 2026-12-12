@@ -92,11 +92,48 @@ static void testRoomStarterWithoutLearn(){
               "restore preserves old expander settings");
     }
 }
+static void testAutomaticRoomProfile(){
+    constexpr int rate=48000,frames=128;
+    std::array<float,frames> block{};
+    auto simulate=[&](Core::SourceRole role,int scenario){
+        NativeSession fx(true);
+        if(scenario==3)check(fx.restore(NativeState::encode(NativeSession::roomStarter())),"restore room parameters");
+        check(fx.prepare(rate,1,role)&&!fx.observed().profile,"no profile claimed without measured input");
+        std::mt19937 rng(39);
+        std::uniform_real_distribution<float> noise(-.0025f,.0025f);
+        NativeSession::Snapshot snapshot;
+        bool sawLearning=false;
+        for(int i=0;i<rate*5/frames;++i){
+            for(auto& value:block)value=scenario==2?0.f:noise(rng)*(scenario==1?30.f:1.f);
+            if(scenario==4&&sawLearning){
+                check(fx.submit({17,Control::Kind::learn,{}}),"explicit Learn during automatic acquisition");
+                fx.consume();
+                Control::Completion ack;
+                check(fx.poll(ack)&&ack.applied&&ack.state.learning,"explicit Learn takes ownership cleanly");
+                return true;
+            }
+            rtprobe::begin();fx.process(block.data(),nullptr,frames);const auto allocations=rtprobe::end();
+            check(rtprobe::empty(allocations),"automatic profile allocates nothing on AUDIO");
+            while(fx.pollTelemetry(snapshot))sawLearning|=snapshot.learning;
+        }
+        if(scenario==0&&role==Core::SourceRole::SpeechMic)
+            return sawLearning&&snapshot.profile&&snapshot.spectrum.noiseValid&&
+                snapshot.learnStatus==NativeSession::LearnStatus::Accepted&&fx.latency()==256;
+        return !sawLearning&&!snapshot.profile;
+    };
+    check(simulate(Core::SourceRole::SpeechMic,0),"fresh mic automatically qualifies measured background");
+    check(simulate(Core::SourceRole::SpeechMic,1),"loud foreground cannot become the room profile");
+    check(simulate(Core::SourceRole::SpeechMic,2),"digital silence cannot become the room profile");
+    check(simulate(Core::SourceRole::SpeechMic,3),"restore never reopens automatic profile capture");
+    check(simulate(Core::SourceRole::SpeechMic,4),"operator Learn supersedes automatic capture");
+    check(simulate(Core::SourceRole::Music,0),"music cannot trigger automatic room profile");
+}
 int main(){
     testThresholdDirection();
     testSpectralEditsKeepExpanderTimeline();
     testAuditionReturnsOverFiveMilliseconds();
     testRoomStarterWithoutLearn();
+    testAutomaticRoomProfile();
     Core::Settings s;s.mode=Core::Mode::Voice;s.cleanDb=18;s.silenceDb=0;s.musicProtect=.75f;
     const auto bytes=NativeState::encode(s);
     Core::Settings decoded;check(NativeState::decode(bytes,decoded)&&decoded.cleanDb==18,"state codec");

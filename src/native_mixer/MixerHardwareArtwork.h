@@ -450,18 +450,45 @@ inline void paintChannelIdentityPlate(juce::Graphics& g,juce::Rectangle<int> r,j
     g.fillRect(r.withTop(r.getBottom()-seam-1).withHeight(1));
     g.setColour(accent);g.fillRect(r.withTop(r.getBottom()-seam));
 }
+// Alpha masks are decoded/clipped once, on the GUI thread. The mixer then
+// uses the same tint and geometry in the picker and both channel captions.
+inline constexpr int instrumentIconCell=48, instrumentIconColumns=7, instrumentIconRows=3;
+static_assert(appearance::instrumentIcons.size()<=instrumentIconColumns*instrumentIconRows);
+inline const auto& instrumentIconPngCells(){
+    static const auto cells=[]{
+        std::array<juce::Image,appearance::instrumentIcons.size()> out;
+        const auto atlas=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::instrument_icons_png,
+                                                       NativeMixerArtworkBinary::instrument_icons_pngSize);
+        if(!atlas.isValid()||atlas.getWidth()!=instrumentIconColumns*instrumentIconCell||
+           atlas.getHeight()!=instrumentIconRows*instrumentIconCell)return out;
+        for(std::size_t i=0;i<out.size();++i)
+            out[i]=atlas.getClippedImage({int(i%instrumentIconColumns)*instrumentIconCell,
+                                         int(i/instrumentIconColumns)*instrumentIconCell,
+                                         instrumentIconCell,instrumentIconCell});
+        return out;
+    }();
+    return cells;
+}
 inline bool paintInstrumentIcon(juce::Graphics& g,const juce::String& id,
                                 juce::Rectangle<int> box,float pixels=15.f){
     if(!id.startsWith("inst:"))return false;
     const auto i=appearance::findInstrumentIcon(id.toRawUTF8());
-    if(i>=appearance::instrumentIcons.size())return false;
+    if(i>=appearance::instrumentIcons.size()||box.isEmpty())return false;
+    const auto size=std::min(pixels,float(std::min(box.getWidth(),box.getHeight())));
+    if(size<=0.f)return false;
+    const auto& mask=instrumentIconPngCells()[i];
+    if(mask.isValid()){
+        g.drawImage(mask,box.toFloat().withSizeKeepingCentre(size,size),juce::RectanglePlacement::centred,true);
+        return true;
+    }
+    // Keep an exact vector fallback if an embedded resource cannot decode.
     static const auto paths=[]{
         std::array<juce::Path,appearance::instrumentIcons.size()> out;
         for(std::size_t index=0;index<out.size();++index)
             out[index]=juce::Drawable::parseSVGPath(appearance::instrumentIcons[index].svgPath);
         return out;
     }();
-    const float zoom=std::min(pixels,float(std::min(box.getWidth(),box.getHeight())))/24.f;
+    const float zoom=size/24.f;
     const auto center=box.toFloat().getCentre();
     g.strokePath(paths[i],juce::PathStrokeType(1.65f*zoom,juce::PathStrokeType::curved,
                 juce::PathStrokeType::rounded),juce::AffineTransform::scale(zoom).translated(

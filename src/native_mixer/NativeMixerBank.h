@@ -169,7 +169,9 @@ public:
         const bool captionChanged=next!=tenths;
         tenths=next;peakTenths=peak;
         if(captionChanged){
-            caption=next?juce::String(*next/10.0,1):juce::String::fromUTF8("\xe2\x80\x94");
+            digits=formatted(tenths);
+            caption="LUFS [ "+digits+" ]";
+            bracketed="[ "+digits+" ]";
             setDescription(loudnessLabel());
             repaint();
         }
@@ -178,48 +180,106 @@ public:
     void mouseEnter(const juce::MouseEvent&)override{
         auto* host=getTopLevelComponent();
         if(!host||host==this)return;
-        if(callout.getParentComponent()!=host)host->addChildComponent(callout);
+        auto limit=host->getLocalBounds();
+        if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getScreenBounds().getCentre().toFloat()))
+            limit=limit.getIntersection(host->getLocalArea(nullptr,display->userBounds.getLargestIntegerWithin()));
+        limit=limit.reduced(2);
         const auto anchor=host->getLocalArea(this,getLocalBounds());
-        const auto limit=host->getLocalBounds().reduced(4);
-        const int width=std::min(236,limit.getWidth());
-        if(width<=0||limit.getHeight()<26)return;
-        const int x=juce::jlimit(limit.getX(),limit.getRight()-width,anchor.getRight()-width);
-        const int y=juce::jlimit(limit.getY(),limit.getBottom()-26,anchor.getY()-30);
-        callout.setBounds(x,y,width,26);
+        if(!anchor.intersects(limit))return;
+        constexpr int height=49,gap=2;
+        const int width=std::min(248,limit.getWidth());
+        if(width<168||limit.getHeight()<height)return;
+        const int middle=anchor.getCentreX();
+        const int x=juce::jlimit(limit.getX(),limit.getRight()-width,middle-width/2);
+        const int above=anchor.getY()-height-gap,below=anchor.getBottom()+gap;
+        const bool downward=above>=limit.getY();
+        const int y=downward?above:below;
+        if(y<limit.getY()||y+height>limit.getBottom())return;
+        if(callout.getParentComponent()!=host)host->addChildComponent(callout);
+        callout.setBounds(x,y,width,height);
+        callout.setPointer(middle-x,downward);
         callout.setText(getTooltip(),juce::dontSendNotification);
         callout.setVisible(true);callout.toFront(false);
     }
     void mouseExit(const juce::MouseEvent&)override{callout.setVisible(false);}
     void visibilityChanged()override{if(!isShowing())callout.setVisible(false);}
     juce::String getTooltip()override{
-        return "Loudness: "+loudnessLabel()+"  |  True Peak: "+
-            (peakTenths?juce::String(*peakTenths/10.0,1)+" dBTP":juce::String::fromUTF8("\xe2\x80\x94"));
+        return "Loudness: "+loudnessLabel()+juce::String::fromUTF8(" \xc2\xb7 ")+formatted(peakTenths)+" dB TP";
     }
     void paint(juce::Graphics& g) override{
         const auto bezel=getLocalBounds().toFloat().reduced(0.5f);
         g.setColour(juce::Colour(0xff424b4e));g.fillRoundedRectangle(bezel,4.f);
         g.setColour(juce::Colour(0xff0b1113));g.fillRoundedRectangle(bezel.reduced(1.f),3.f);
-        g.setColour(juce::Colour(tenths?0xffa9e5e0:0xff85989a));
-        static const auto font=armix::ui::EmbeddedInterLookAndFeel::font(12.f,true);
-        g.setFont(font);
-        g.drawFittedText(caption,getLocalBounds().reduced(3,0),juce::Justification::centred,1,0.85f);
+        static const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(8.5f,true);
+        static const auto number=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f,true);
+        auto text=getLocalBounds().reduced(2,1);
+        const auto ink=juce::Colour(tenths?0xffa9e5e0:0xff85989a);
+        g.setColour(ink);
+        if(text.getWidth()>=65){
+            g.setFont(number);
+            g.drawFittedText(caption,text,juce::Justification::centred,1,.82f);
+        }else{
+            text=text.withSizeKeepingCentre(text.getWidth(),std::min(22,text.getHeight()));
+            g.setFont(heading);
+            g.setColour(ink.withMultipliedAlpha(.82f));
+            g.drawFittedText("LUFS",text.removeFromTop(9),juce::Justification::centred,1,.85f);
+            g.setColour(ink);
+            g.setFont(number);
+            g.drawFittedText(bracketed,text,juce::Justification::centred,1,.74f);
+        }
     }
 private:
     class LoudnessCallout final:public juce::Label{
     public:
-        LoudnessCallout(){setInterceptsMouseClicks(false,false);setWantsKeyboardFocus(false);setAccessible(false);}
-        void paint(juce::Graphics& g)override{
-            const auto r=getLocalBounds().toFloat().reduced(.5f);
-            g.setColour(juce::Colour(0xff101417));g.fillRoundedRectangle(r,5.f);
-            g.setColour(juce::Colour(0xff314148));g.drawRoundedRectangle(r,5.f,1.f);
-            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
-            g.setColour(juce::Colour(0xffebf3f6));
-            g.drawFittedText(getText(),getLocalBounds().reduced(5,0),juce::Justification::centred,1,.8f);
+        LoudnessCallout(){
+            setComponentID("strip-main-loudness-callout");
+            setInterceptsMouseClicks(false,false);setWantsKeyboardFocus(false);setAccessible(false);
         }
+        void setPointer(int x,bool pointsDown){
+            if(x==pointerX&&pointsDown==down)return;
+            pointerX=x;down=pointsDown;rebuildFace();
+        }
+        void resized()override{juce::Label::resized();rebuildFace();}
+        void paint(juce::Graphics& g)override{
+            // A few alpha layers approximate the reference shadow without any
+            // per-value blur or allocation; the face path changes only on layout.
+            for(int i=3;i>0;--i){
+                g.setColour(juce::Colour::fromRGBA(0,0,0,juce::uint8(7+(4-i)*4)));
+                g.fillRoundedRectangle(body.expanded(float(i)).translated(0.f,2.f),9.f+float(i));
+            }
+            g.setColour(juce::Colour(0xff1d2523));g.fillPath(face);
+            g.setColour(juce::Colour(0xffeb8576));
+            g.fillEllipse(body.getX()+10.f,body.getCentreY()-2.25f,4.5f,4.5f);
+            static const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f);
+            g.setColour(juce::Colour(0xffedf2ee));g.setFont(font);
+            g.drawFittedText(getText(),body.getLargestIntegerWithin().withTrimmedLeft(23).withTrimmedRight(8),
+                             juce::Justification::centredLeft,1,.65f);
+        }
+    private:
+        void rebuildFace(){
+            body={5.f,down?5.f:11.f,float(std::max(0,getWidth()-10)),33.f};
+            const auto tip=float(juce::jlimit(17,std::max(17,getWidth()-17),pointerX));
+            const float base=down?body.getBottom()-1.f:body.getY()+1.f;
+            const float point=down?body.getBottom()+6.f:body.getY()-6.f;
+            face.clear();face.addRoundedRectangle(body,8.5f);
+            // Keep both closed parts clockwise so their tiny overlap fills seamlessly.
+            if(down)face.addTriangle(tip-5.f,base,tip+5.f,base,tip,point);
+            else face.addTriangle(tip,point,tip+5.f,base,tip-5.f,base);
+        }
+        juce::Path face;
+        juce::Rectangle<float> body;
+        int pointerX=0;
+        bool down=true;
     } callout;
-    juce::String loudnessLabel()const{return caption+" LUFS";}
+    static juce::String formatted(std::optional<int> tenths){
+        if(!tenths)return juce::String::fromUTF8("\xe2\x80\x94");
+        auto value=juce::String(*tenths/10.0,1);
+        if(*tenths<0)value=juce::String::fromUTF8("\xe2\x88\x92")+value.substring(1);
+        return value;
+    }
+    juce::String loudnessLabel()const{return digits+" LUFS";}
     std::optional<int> tenths,peakTenths;
-    juce::String caption=juce::String::fromUTF8("\xe2\x80\x94");
+    juce::String digits=formatted({}),caption="LUFS [ "+digits+" ]",bracketed="[ "+digits+" ]";
 };
 
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {

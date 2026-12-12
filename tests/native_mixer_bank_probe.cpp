@@ -3579,10 +3579,26 @@ int runBankProbe(int argc,char** argv){
             return false;
         };
         auto* meter=masterStrip->findChildWithID("strip-main-integrated-lufs");
+        const auto initialTip=juce::String::fromUTF8("Loudness: \xe2\x88\x92""14.2 LUFS \xc2\xb7 \xe2\x88\x92""1.1 dB TP");
         check(meter&&meter->isVisible()&&!meter->getBounds().isEmpty()&&
-              meter->getDescription()=="-14.2 LUFS"&&dynamic_cast<juce::TooltipClient*>(meter)&&
-              dynamic_cast<juce::TooltipClient*>(meter)->getTooltip()=="Loudness: -14.2 LUFS  |  True Peak: -1.1 dBTP",
-              "MAIN renders a read-only concise numeric LUFS meter");
+              meter->getDescription()==juce::String::fromUTF8("\xe2\x88\x92""14.2 LUFS")&&
+              dynamic_cast<juce::TooltipClient*>(meter)&&dynamic_cast<juce::TooltipClient*>(meter)->getTooltip()==initialTip,
+              "MAIN delivers measured LUFS and true peak without a fallback value");
+        const auto hoverPos=meter->getLocalBounds().getCentre().toFloat();
+        const auto hoverTime=juce::Time::getCurrentTime();
+        const auto hover=juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),hoverPos,
+            juce::ModifierKeys{},0,0,0,0,0,meter,meter,hoverTime,hoverPos,hoverTime,0,false);
+        meter->mouseEnter(hover);
+        auto* tip=dynamic_cast<juce::Label*>(meterBank.findChildWithID("strip-main-loudness-callout"));
+        check(tip&&tip->isVisible()&&tip->getText()==initialTip&&!tip->hitTest(12,12)&&
+              meterBank.getLocalBounds().contains(tip->getBounds())&&tip->getHeight()==49,
+              "MAIN tooltip appears on the real hover path, inside the host and transparent to input");
+        root->setProperty("nativeMainTruePeakDbtp",-.7);
+        meterBank.acceptSnapshot(measured);
+        check(tip->isVisible()&&tip->getText()==juce::String::fromUTF8("Loudness: \xe2\x88\x92""14.2 LUFS \xc2\xb7 \xe2\x88\x92""0.7 dB TP"),
+              "MAIN tooltip refreshes live true peak without resetting the hover");
+        meter->mouseExit(hover);
+        check(!tip->isVisible(),"MAIN tooltip disappears on mouse exit");
         check(!hasSolo(*masterStrip)&&hasSolo(*inputStrip)&&
               !inputStrip->findChildWithID("strip-main-integrated-lufs")->isVisible(),
               "SOLO remains on ordinary strips only");
@@ -4226,9 +4242,18 @@ int runBankProbe(int argc,char** argv){
             row.getProperty("instrumentIcon",{}).toString()=="inst:contrabass","old builds retain valid fallback");
         for(const auto& icon:armix::appearance::instrumentIcons)
             check(!juce::Drawable::parseSVGPath(icon.svgPath).isEmpty(),"every instrument has vector artwork");
+        for(const auto& mask:instrumentIconPngCells()){
+            check(mask.isValid()&&mask.getWidth()==48&&mask.getHeight()==48,"embedded instrument PNG cell is available");
+            int clear=0,ink=0;
+            for(int y=0;y<mask.getHeight();++y)for(int x=0;x<mask.getWidth();++x){
+                const auto alpha=mask.getPixelAt(x,y).getAlpha();
+                clear+=alpha==0;ink+=alpha>0;
+            }
+            check(clear>100&&ink>100,"instrument PNG cell is nonempty and transparent");
+        }
         auto image=juce::Image(juce::Image::ARGB,24,24,true);juce::Graphics iconGraphics(image);
         iconGraphics.setColour(juce::Colours::white);
-        check(paintInstrumentIcon(iconGraphics,"inst:contrabass",{0,0,24,24},20.f),"resolved strip vector");
+        check(paintInstrumentIcon(iconGraphics,"inst:contrabass",{0,0,24,24},20.f),"resolved strip instrument PNG");
         int visible=0;for(int y=0;y<24;++y)for(int x=0;x<24;++x)
             if(image.getPixelAt(x,y).getAlpha()>0)++visible;
         check(visible>=12,"instrument renders without emoji fonts");

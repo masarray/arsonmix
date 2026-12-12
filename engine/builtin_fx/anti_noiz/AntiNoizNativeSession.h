@@ -15,8 +15,7 @@ public:
         std::uint64_t serial=0;
         Core::Spectrum spectrum{};
     };
-    // Broadband starting profile for a fresh native mic insert. It is NOT
-    // a learned spectral profile, and never marks spectral Learn complete.
+    // Immediate pause cleanup; spectral authority still requires measured input.
     static constexpr Core::Settings roomStarter() noexcept {
         Core::Settings s{};
         s.silenceDb=0.f; // one pause path, not two gates in series
@@ -27,7 +26,8 @@ public:
         return s;
     }
     explicit NativeSession(bool startWithRoomProfile=false) noexcept
-        : accepted_(startWithRoomProfile?roomStarter():Core::Settings{}) {}
+        : accepted_(startWithRoomProfile?roomStarter():Core::Settings{}),
+          freshRoomStarter_(startWithRoomProfile) {}
     bool prepare(double rate,int channels,Core::SourceRole role=Core::SourceRole::Unknown) {
         if(sealed_||pending_)return false;
         ready_=false;
@@ -37,6 +37,9 @@ public:
         fx_=std::move(next);rate_=rate;channels_=channels;
         status_=LearnStatus::Idle;rackBypassed_=fully_=preConsumed_=false;
         interval_=static_cast<int>(rate/20.);remaining_=1;serial_=0;
+        autoRemaining_=freshRoomStarter_&&(role==Core::SourceRole::Unknown||role==Core::SourceRole::SpeechMic)
+            ? static_cast<int>(rate*12.) : 0;
+        autoQuiet_=autoWindowCount_=0;autoPower_={};autoLearning_=false;
         observed_=nativeSnapshot();ready_=true;return true;
     }
     void release() noexcept {ready_=false;}
@@ -52,7 +55,9 @@ public:
         Core::Settings s;
         if(!NativeState::decode(bytes,s))return false;
         if(ready_&&!fx_->stageUnpublished(s))return false;
-        accepted_=s;if(ready_)observed_=nativeSnapshot();return true;
+        accepted_=s;freshRoomStarter_=false;autoRemaining_=autoQuiet_=0;autoLearning_=false;
+        if(ready_)observed_=nativeSnapshot();
+        return true;
     }
     bool submit(Control::Command c) noexcept {
         if(!ready_||pending_||!c.id||!fx_->submit(c))return false;
@@ -71,7 +76,7 @@ public:
     Snapshot observed() const noexcept {return observed_;}
     void onBypass(bool requested,bool fully) noexcept {
         if(!ready_)return;
-        if(requested&&!rackBypassed_)fx_->cancelAudition();
+        if(requested&&!rackBypassed_){fx_->cancelAudition();autoRemaining_=0;autoLearning_=false;}
         if(requested&&!rackBypassed_&&fx_->learning()){
             fx_->cancelNativeLearn();status_=LearnStatus::Cancelled;
         }
@@ -80,7 +85,11 @@ public:
     void consume() noexcept {
         if(!ready_)return;
         const bool before=fx_->learning(),hadProfile=fx_->hasProfile();
-        if(rackBypassed_)fx_->consumeWhileRackBypassed();else fx_->consume();
+        if(rackBypassed_)fx_->consumeWhileRackBypassed();
+        else if(fx_->consume(autoLearning_)){
+            // Accepted user commands own the profile decision from here on.
+            autoLearning_=false;autoRemaining_=0;
+        }
         const bool after=fx_->learning();
         if(!before&&after)status_=LearnStatus::Learning;
         if(before&&!after)status_=LearnStatus::Cancelled;
@@ -90,12 +99,15 @@ public:
         if(!ready_||n<=0)return;
         const bool consumed=preConsumed_;preConsumed_=false;
         if(!consumed)consume();
+        serviceAutoProfile(l,r,n);
         const bool before=fx_->learning();
         // Fully bypassed: reuse the existing delayed-unity WOLA fast path.
         // During the host fade, keep normal wet DSP; the host owns crossfade.
         fx_->processNativeAudio(l,r,n,fully_);
-        if(before&&!fx_->learning())
+        if(before&&!fx_->learning()){
             status_=fx_->lastNativeLearnQualified()?LearnStatus::Accepted:LearnStatus::Rejected;
+            if(autoLearning_){autoLearning_=false;autoRemaining_=0;}
+        }
         if(n>=remaining_){
             remaining_=interval_-(n-remaining_)%interval_;
             ++serial_;
@@ -103,11 +115,46 @@ public:
         }else remaining_-=n;
     }
 private:
+    void serviceAutoProfile(const float* l,const float* r,int n) noexcept {
+        if(!autoRemaining_||rackBypassed_||!l||(channels_==2&&!r))return;
+        autoRemaining_-=std::min(autoRemaining_,n);
+        constexpr float maxPeak=.01122f; // -39 dBFS
+        constexpr float maxPower=1.e-5f; // -50 dBFS over a 50 ms window
+        constexpr float minPower=1.5849e-8f; // -78 dBFS: not a muted input
+        const int window=static_cast<int>(rate_*.05);
+        bool usable=autoRemaining_!=0;
+        for(int i=0;i<n&&usable;++i){
+            const float left=l[i],right=channels_==2?r[i]:left;
+            usable=std::abs(left)<=maxPeak&&std::abs(right)<=maxPeak;
+            autoPower_[0]+=double(left)*left;autoPower_[1]+=double(right)*right;
+            if(++autoWindowCount_==window){
+                const auto power=std::max(autoPower_[0],autoPower_[1])/double(window);
+                usable=usable&&power>=minPower&&power<=maxPower;
+                autoPower_={};autoWindowCount_=0;
+                if(usable&&!autoLearning_)autoQuiet_+=window;
+            }
+        }
+        if(!usable){
+            autoQuiet_=autoWindowCount_=0;autoPower_={};
+            if(autoLearning_){
+                fx_->cancelNativeLearn();
+                autoLearning_=false;status_=LearnStatus::Idle;
+            }
+            return;
+        }
+        if(autoLearning_)return;
+        if(autoQuiet_>=static_cast<int>(rate_*.5)&&fx_->beginNativeLearn()){
+            autoLearning_=true;status_=LearnStatus::Learning;
+        }
+    }
     Snapshot nativeSnapshot() const noexcept {
         return {fx_->snapshot(),status_,rackBypassed_,serial_,fx_->spectrum()};
     }
     std::unique_ptr<Control> fx_;
     Core::Settings accepted_{};
+    bool freshRoomStarter_=false,autoLearning_=false;
+    int autoRemaining_=0,autoQuiet_=0,autoWindowCount_=0;
+    std::array<double,2> autoPower_{};
     Snapshot observed_{};
     // Native path uses this extended telemetry queue instead of Control's
     // standalone queue; no duplicate publication or readback authority.

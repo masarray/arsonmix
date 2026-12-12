@@ -39,9 +39,10 @@ public:
     }
     bool poll(Completion& c) noexcept {return done_.pop(c);}
     bool pollTelemetry(Snapshot& s) noexcept {return telemetry_.pop(s);}
-    void consume() noexcept {
+    bool consume(bool cancelAutomaticLearn=false) noexcept {
         Packet c;
-        if(!core_.ready()||!done_.canPush()||!commands_.pop(c))return;
+        if(!core_.ready()||!done_.canPush()||!commands_.pop(c))return false;
+        if(cancelAutomaticLearn)core_.cancelNativeLearn();
         bool ok=false;
         if(c.kind==Kind::settings&&(!c.fence||c.fence->load(std::memory_order_acquire)==c.generation))ok=core_.applySettings(c.prepared);
         if(c.kind==Kind::learn&&core_.settings().enabled&&core_.effectiveMode()!=Core::Mode::Music)
@@ -49,6 +50,7 @@ public:
         if(c.kind==Kind::clearProfile)ok=core_.clearProfile();
         if(c.kind==Kind::audition)ok=core_.audition();
         (void)done_.push({c.id,ok,snapshot()});
+        return true;
     }
     void process(float* l,float* r,int n) noexcept {
         consume();core_.process(l,r,n);
@@ -70,6 +72,7 @@ public:
         return core_.ready()&&commands_.empty()&&done_.empty()&&telemetry_.empty()&&core_.setSettings(s);
     }
     Core::Spectrum spectrum() const noexcept {return core_.spectrum();}
+    bool beginNativeLearn() noexcept {return core_.beginLearn();}
     bool learning() const noexcept {return core_.learning();}
     bool lastNativeLearnQualified() const noexcept {return core_.lastNativeLearnQualified();}
     void cancelNativeLearn() noexcept {core_.cancelNativeLearn();}
