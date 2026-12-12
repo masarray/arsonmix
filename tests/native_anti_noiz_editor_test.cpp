@@ -52,6 +52,9 @@ int main(int argc,char** argv){
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
     auto& clean=find<juce::Slider>(*face,"an.clean");
     auto& program=find<juce::Button>(*face,"an.program");
+    auto& pause=find<juce::Slider>(*face,"an.silence");
+    check(p.acceptedSettings().manual.enabled&&pause.isEnabled()&&near(float(pause.getValue()),18.f),
+          "Default applies the pause expander without Learn and keeps the main dial usable");
     const auto presetBefore=program.getButtonText();
     clean.onDragStart();
     clean.setValue(18,juce::sendNotificationSync);clean.setValue(20,juce::sendNotificationSync);

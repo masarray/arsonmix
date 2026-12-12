@@ -9,7 +9,44 @@
 #include <limits>
 using namespace armix::builtin_fx::anti_noiz;
 void check(bool ok,const char* why){if(!ok){std::cerr<<why<<'\n';std::abort();}}
+static void testRoomStarterWithoutLearn(){
+    for(auto role:{Core::SourceRole::Unknown,Core::SourceRole::SpeechMic}){
+        constexpr int frames=128,rate=48000;
+        NativeSession fx(true);
+        check(fx.acceptedSettings().manual.enabled&&fx.acceptedSettings().manual.thresholdDb==-50.f,
+              "native fresh insert uses room starter settings");
+        check(fx.prepare(rate,1,role)&&fx.latency()==256,"room starter keeps existing PDC");
+        check(!fx.observed().profile,"room starter is not a learned spectral profile");
+        double outPause=0.,outVoice=0.,inPause=0.,inVoice=0.;
+        NativeSession::Snapshot meter;
+        std::array<float,frames> block{};
+        for(int b=0;b<640;++b){
+            const double level=b<350?.0009:.045;
+            for(int i=0;i<frames;++i)
+                block[i]=float(level*std::sin(2.*std::numbers::pi_v<double>*320.*(b*frames+i)/rate));
+            const auto dry=block;
+            fx.process(block.data(),nullptr,frames);
+            while(fx.pollTelemetry(meter))check(!meter.profile,"room starter must never spoof learned telemetry");
+            for(int i=0;i<frames;++i){
+                check(std::isfinite(block[i]),"room starter produced invalid audio");
+                if(b>=250&&b<345){inPause+=double(dry[i])*dry[i];outPause+=double(block[i])*block[i];}
+                if(b>=540){inVoice+=double(dry[i])*dry[i];outVoice+=double(block[i])*block[i];}
+            }
+        }
+        const auto pause=10.*std::log10(outPause/inPause), voice=10.*std::log10(outVoice/inVoice);
+        check(pause<=-10.&&pause>-19.&&std::abs(voice)<.25,"room starter reduces pauses without cutting steady voice");
+        std::cout<<"ROOM_STARTER,"<<int(role)<<",PAUSE_DB="<<pause<<",VOICE_DB="<<voice<<'\n';
+        Core::Settings previous{};
+        previous.manual.enabled=false;previous.silenceDb=9.f;
+        NativeSession restored(true);
+        check(restored.restore(NativeState::encode(previous))&&restored.prepare(rate,1,role),
+              "existing Shows can override the new insert profile");
+        check(!restored.acceptedSettings().manual.enabled&&restored.acceptedSettings().silenceDb==9.f,
+              "restore preserves old expander settings");
+    }
+}
 int main(){
+    testRoomStarterWithoutLearn();
     Core::Settings s;s.mode=Core::Mode::Voice;s.cleanDb=18;s.silenceDb=0;s.musicProtect=.75f;
     const auto bytes=NativeState::encode(s);
     Core::Settings decoded;check(NativeState::decode(bytes,decoded)&&decoded.cleanDb==18,"state codec");

@@ -145,7 +145,11 @@ public:
     }
     void setStateInformation(const void* data,int bytes) override {(void)restoreUnpublishedState(data,bytes);}
 private:
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+    anti_noiz::NativeSession session_{true};
+#else
     anti_noiz::NativeSession session_;
+#endif
     Core::SourceRole sourceRole_=Core::SourceRole::Unknown;
     bool sealed_=false;
 };

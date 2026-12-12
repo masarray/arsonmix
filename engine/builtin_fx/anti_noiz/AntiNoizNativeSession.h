@@ -15,6 +15,19 @@ public:
         std::uint64_t serial=0;
         Core::Spectrum spectrum{};
     };
+    // Broadband starting profile for a fresh native mic insert. It is NOT
+    // a learned spectral profile, and never marks spectral Learn complete.
+    static constexpr Core::Settings roomStarter() noexcept {
+        Core::Settings s{};
+        s.silenceDb=0.f; // one pause path, not two gates in series
+        s.manual.enabled=true;
+        s.manual.thresholdDb=-50.f;s.manual.ratio=2.5f;s.manual.rangeDb=18.f;
+        s.manual.attackMs=3.f;s.manual.holdMs=145.f;s.manual.releaseMs=220.f;
+        s.manual.kneeDb=8.f;s.vocalProtection=.72f;
+        return s;
+    }
+    explicit NativeSession(bool startWithRoomProfile=false) noexcept
+        : accepted_(startWithRoomProfile?roomStarter():Core::Settings{}) {}
     bool prepare(double rate,int channels,Core::SourceRole role=Core::SourceRole::Unknown) {
         if(sealed_||pending_)return false;
         ready_=false;

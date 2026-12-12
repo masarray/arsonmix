@@ -105,15 +105,23 @@ public:
         g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xd92c373e),0,0,juce::Colour(0xed11191d),0,float(b.getHeight())*.65f,false));
         g.fillRect(b);g.setColour(juce::Colour(0xff566469));g.drawRoundedRectangle(b.toFloat().reduced(.5f),5.f,1.f);
+        const auto header=juce::Rectangle<float>{1.f,1.f,570.f,58.f};
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff3b4850),header.getTopLeft(),
+            juce::Colour(0xff1b242a),header.getBottomLeft(),false));
+        g.fillRoundedRectangle(header,5.f);
+        g.setColour(juce::Colour(0x534e6872));g.drawHorizontalLine(59,15.f,557.f);
         label(g,"ANTI NOIZ",{17,13,210,28},23.f,true);label(g,"ARSONMIX / ADAPTIVE DENOISER",{17,42,290,17},10.f);
         label(g,"PROGRAM",{17,74,80,24},10.f);
         if(g.clipRegionIntersects(display))drawDisplay(g);
         if(!expanded)for(unsigned i=0;i<dials.size();++i){
             const int x=18+int(i)*180;
-            if(i){g.setColour(juce::Colour(0x990c1114));g.drawVerticalLine(x,296,464);}
-            label(g,mainSpecs[i].name,{x,435,180,18},12.f,false,juce::Justification::centred);
-            label(g,"0",{x+36,454,24,15},10.f);
-            label(g,mainMax[i],{x+106,454,45,15},10.f,false,juce::Justification::centredRight);
+            const auto panel=juce::Rectangle<float>{float(x+5),291.f,170.f,181.f};
+            if(!g.clipRegionIntersects(panel.getSmallestIntegerContainer()))continue;
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff28373d),panel.getTopLeft(),
+                juce::Colour(0xff19252a),panel.getBottomLeft(),false));
+            g.fillRoundedRectangle(panel,6.f);
+            g.setColour(juce::Colour(0xff1c272e));g.drawRoundedRectangle(panel.reduced(.5f),5.5f,1.f);
+            label(g,i==1?"PAUSE REDUCTION":mainSpecs[i].name,{x,295,180,18},12.f,true,juce::Justification::centred);
         }
         label(g,"SOURCE",{16,sourceY(),62,30},10.f);
         if(expanded&&g.clipRegionIntersects({19,415,532,231}))drawProfessional(g);
@@ -137,7 +145,7 @@ private:
     struct Spec{const char* id;const char* name;const char* unit;float lo,hi,step;float S::*root;float D::*detail;int page;};
     static constexpr std::array<Spec,3> mainSpecs{{
         {"clean","CLEAN"," dB",0,40,.5f,&S::cleanDb,nullptr,-1},
-        {"silence","SILENCE"," dB",0,48,.5f,&S::silenceDb,nullptr,-1},
+        {"silence","PAUSE REDUCTION"," dB",0,48,.5f,&S::silenceDb,nullptr,-1},
         {"music","MUSIC PROTECT","%",0,1,.01f,&S::musicProtect,nullptr,-1}}};
     static constexpr std::array<Spec,15> proSpecs{{
         {"threshold","Threshold"," dBFS",-80,0,1,nullptr,&D::thresholdDb,0},
@@ -155,12 +163,12 @@ private:
         {"lpf","Detector LPF"," Hz",1000,20000,100,nullptr,&D::lpHz,2},
         {"margin","Noise margin"," dB",3,18,1,nullptr,&D::smartMarginDb,2},
         {"lift","Max threshold lift"," dB",0,24,1,nullptr,&D::smartMaxLiftDb,2}}};
-    static constexpr std::array mainMax{"40 dB","48 dB","100%"};
     static constexpr std::array tabNames{"Expander","Spectral","Sidechain"};
     static constexpr std::array factoryNames{"Default","Vocal / Gentle","Vocal / Live","Gate / Pause mute","Smart / Room noise","Spectral / Learn"};
     static inline const juce::Rectangle<int> display{17,111,538,173};
 
     static S factory(unsigned i){
+        if(i==0)return anti_noiz::NativeSession::roomStarter();
         S s;
         if(i==1){s.mode=M::Singing;s.cleanDb=8;s.silenceDb=0;s.manual.enabled=true;s.manual.thresholdDb=-55;
             s.manual.ratio=2;s.manual.rangeDb=18;s.manual.holdMs=150;s.manual.releaseMs=250;s.manual.kneeDb=6;}
@@ -180,7 +188,7 @@ private:
     static const Art& art(){static const Art a;return a;}
     static void label(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> r,float size=11,bool bold=false,int align=juce::Justification::centredLeft,
                       juce::Colour ink=juce::Colour(0xffc1d7d8)){
-        g.setColour(ink);g.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
+        g.setColour(ink);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,bold));
         g.drawFittedText(text,r,juce::Justification(align),1,.66f);
     }
     struct Look final:juce::LookAndFeel_V4{
@@ -194,16 +202,21 @@ private:
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s)override{
             const auto c=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).getCentre();
             const float r=juce::jmin(float(w),float(h))*.41f;
-            for(int i=0;i<27;++i){
-                const float a=juce::jmap(float(i)/26.f,start+.052f,end-.052f);
-                juce::Path p;p.addCentredArc(c.x,c.y,r,r,0.f,a-.047f,a+.047f,true);
-                g.setColour(juce::Colour(s.isEnabled()&&float(i)/26.f<=pos?0xff9be7d1:0xff344952));
-                g.strokePath(p,juce::PathStrokeType(3.f));
+            const auto live=juce::Colour(s.isEnabled()?0xff9be7d1:0xff52716d);
+            juce::Path track;track.addCentredArc(c.x,c.y,r,r,0.f,start,end,true);
+            g.setColour(juce::Colour(0xff40555c));g.strokePath(track,juce::PathStrokeType(1.35f));
+            const float a=juce::jmap(pos,start,end);
+            if(pos>0.f){
+                juce::Path value;value.addCentredArc(c.x,c.y,r,r,0.f,start,a,true);
+                if(s.isEnabled()){g.setColour(live.withAlpha(.18f));g.strokePath(value,juce::PathStrokeType(4.2f));}
+                g.setColour(live);g.strokePath(value,juce::PathStrokeType(2.f));
             }
-            g.drawImage(art().knob,juce::Rectangle<float>(c.x-r*.78f,c.y-r*.78f,1.56f*r,1.56f*r),
+            g.drawImage(art().knob,juce::Rectangle<float>(c.x-r*.86f,c.y-r*.86f,1.72f*r,1.72f*r),
                         juce::RectanglePlacement::centred,false);
-            const float a=juce::jmap(pos,start,end);const juce::Point<float> dot(c.x+std::sin(a)*r*.48f,c.y-std::cos(a)*r*.48f);
-            g.setColour(juce::Colour(s.isEnabled()?0xffa6e3d4:0xff69817b));g.fillEllipse(dot.x-3,dot.y-3,6,6);
+            const auto at=[&](float radius){return c+juce::Point<float>{std::sin(a)*radius,-std::cos(a)*radius};};
+            const juce::Line<float> pointer{at(r*.34f),at(r*.54f)};
+            if(s.isEnabled()){g.setColour(live.withAlpha(.22f));g.drawLine(pointer,4.f);}
+            g.setColour(live);g.drawLine(pointer,1.75f);
         }
     } look;
     struct Button final:juce::Button{
@@ -223,11 +236,18 @@ private:
     };
     struct Param{juce::Slider slider;juce::Label name;};
     static constexpr auto dialCount=mainSpecs.size();
-    static float get(const S& s,Spec spec){return spec.root?s.*spec.root:s.manual.*spec.detail;}
-    static void put(S& s,Spec spec,float value){if(spec.root)s.*spec.root=value;else s.manual.*spec.detail=value;}
+    static float get(const S& s,Spec spec){
+        if(spec.root==&S::silenceDb&&s.manual.enabled)return s.manual.rangeDb;
+        return spec.root?s.*spec.root:s.manual.*spec.detail;
+    }
+    static void put(S& s,Spec spec,float value){
+        if(spec.root==&S::silenceDb&&s.manual.enabled)s.manual.rangeDb=value;
+        else if(spec.root)s.*spec.root=value;
+        else s.manual.*spec.detail=value;
+    }
     static bool enabled(Spec spec,const S& s){
         if(spec.root==&S::cleanDb)return s.spectralEnabled;
-        if(spec.root==&S::silenceDb)return !s.manual.enabled;
+
         if(spec.page==1)return s.spectralEnabled&&s.spectralManual;
         if(spec.detail){
             if(!s.manual.enabled)return false;
@@ -336,7 +356,7 @@ private:
         lcd.setBounds(display);
         for(unsigned i=0;i<dials.size();++i){
             auto& slider=dials[i].slider;
-            slider.setBounds(49+int(i)*180,292,118,135);slider.setVisible(!expanded);
+            slider.setBounds(49+int(i)*180,315,118,124);slider.setVisible(!expanded);
         }
         for(unsigned i=0;i<modes.size();++i)modes[i].setBounds(84+int(i)*117,sourceY(),116,30);
         pro.setBounds(17,expanded?336:527,538,32);
@@ -363,6 +383,12 @@ private:
             const auto k=spec.unit[0]=='%'?100.:1.;
             if(quiet&&!edits.owns(id)&&!w.slider.isMouseButtonDown())w.slider.setValue(get(s,spec)*k,juce::dontSendNotification);
             w.slider.setEnabled(editable&&(edits.owns(id)||enabled(spec,s)));};
+        auto& pause=dials[1].slider;
+        const auto range=s.manual.enabled?96.f:48.f;
+        if(!edits.owns(1)&&!pause.isMouseButtonDown()&&pause.getMaximum()!=range){
+            pause.setRange(0.f,range,.5f);
+            pause.setDoubleClickReturnValue(true,s.manual.enabled?factory(0).manual.rangeDb:0.f);
+        }
         for(unsigned i=0;i<dials.size();++i)set(dials[i],mainSpecs[i],i);
         for(unsigned i=0;i<parameters.size();++i)set(parameters[i],proSpecs[i],dialCount+i);
         for(unsigned i=0;i<modes.size();++i){modes[i].setEnabled(editable&&stableChrome);modes[i].setToggleState(M(i)==s.mode,juce::dontSendNotification);}
@@ -402,7 +428,7 @@ private:
     static float db(float a,float floor=-96.f){return std::max(floor,20.f*std::log10(std::max(1.e-9f,a)));}
     void drawDisplay(juce::Graphics& g){
         const auto r=display.toFloat();g.setGradientFill(juce::ColourGradient(juce::Colour(0xff111b1d),r.getTopLeft(),juce::Colour(0xff020607),r.getBottomRight(),false));
-        g.fillRoundedRectangle(r,3);g.setColour(juce::Colour(0xff758c8e));g.drawRoundedRectangle(r.reduced(.5f),3,1);
+        g.fillRoundedRectangle(r,6);g.setColour(juce::Colour(0xff030709));g.drawRoundedRectangle(r.reduced(.5f),5.5f,1);
         const bool valid=live()&&hostGate()==B::none&&!observation.rackBypassed&&processor.acceptedSettings().enabled;
         label(g,spectrum?"NOISE SPECTRUM  dBFS/bin":"GAIN REDUCTION  dB",{29,118,300,21},11.f,true);
         label(g,capturing()?"Capturing":spectrum?"Tap for GR":"Tap for spectrum",{416,118,125,21},10.f,false,juce::Justification::centredRight);
@@ -411,15 +437,24 @@ private:
             for(int row=0;row<2;++row){
                 const auto reduction=valid?-db(row==0?observation.spectralGain:observation.residualGain):0.f;
                 const int y=161+row*34;
-                label(g,row==0?"Deepest spectral cut":"Residual expander",{29,y,320,15},11.f);
+                label(g,row==0?"Spectral reduction":"Pause expander",{29,y,320,15},11.f);
                 label(g,valid?juce::String(reduction,1)+" dB":juce::String::fromUTF8("—"),{463,y,77,15},11.f,false,juce::Justification::centredRight);
-                for(int i=0;i<24;++i){g.setColour(juce::Colour(reduction>float(i)*4.f?0xff82d6c1:0xff1a3239));g.fillRect(30+i*21,y+16,19,8);}
+                for(int i=0;i<24;++i){
+                    const auto cell=juce::Rectangle<float>{float(30+i*21),float(y+16),19.f,8.f};
+                    const bool lit=reduction>float(i)*4.f;
+                    if(lit){g.setColour(juce::Colour(0x4282d6c1));g.fillRoundedRectangle(cell.expanded(.6f),2.f);}
+                    g.setColour(juce::Colour(lit?0xff82d6c1:0xff192a33));
+                    g.fillRoundedRectangle(cell,1.4f);
+                }
             }
         }
         const auto learnState=observation.learnStatus;
-        label(g,!valid?"No live telemetry":observation.profile?"Profile ready":"No profile",{29,257,190,19},10.f);
+        const auto s=processor.acceptedSettings();
+        label(g,!valid?"No live telemetry":observation.profile?"Noise profile learned":
+              s.manual.enabled?"Pause expander active":"No noise profile",{29,257,218,19},10.f);
+
         label(g,!valid?juce::String::fromUTF8("Learn —"):learnState==P::LearnStatus::Rejected?"No usable capture":
-              capturing()?juce::String(int(observation.spectrum.progress*100))+"% noise captured":learnState==P::LearnStatus::Accepted?"Learn: accepted":"Learn: idle",
+              capturing()?juce::String(int(observation.spectrum.progress*100))+"% noise captured":learnState==P::LearnStatus::Accepted?"Learn: accepted":"Learn optional",
               {276,257,170,19},10.f,false,juce::Justification::centredRight);
         label(g,valid?juce::String(observation.latency)+" samples":juce::String::fromUTF8("Latency —"),
               {450,257,90,19},10.f,false,juce::Justification::centredRight);
