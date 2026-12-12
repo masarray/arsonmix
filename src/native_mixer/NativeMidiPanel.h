@@ -207,14 +207,15 @@ public:
             const auto d=selectedRow(device,devices);
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
             g.setColour(juce::Colour(0xffe6f3f6));
-            g.drawFittedText(t.getProperty("label","MIDI control").toString(),a.removeFromTop(25),juce::Justification::centredLeft,1,.92f);
+            g.drawFittedText(t.getProperty("label",quickLearnTarget.getProperty("channelLabel","MIDI control")).toString(),a.removeFromTop(25),juce::Justification::centredLeft,1,.92f);
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f));
             g.setColour(juce::Colour(0xffbce3ec));
             auto hint=busy()?juce::String("Waiting for MIDI..."):
                 phase=="armed"?juce::String("Move a fader or knob, or press a button."):
                 phase=="candidate"?juce::String("Already assigned. Replace this mapping?"):
                 phase=="pending"?juce::String("Saving MIDI mapping..."):
-                !t.isObject()?juce::String("This mixer control is not available for Learn."):
+                !t.isObject()?(bool(quickLearnTarget.getProperty("offlineWorkspace",false))?
+                    juce::String("Start audio to learn this control."):juce::String("This mixer control is not available for Learn.")):
                 !bool(d.getProperty("connected",false))?juce::String("Connect a MIDI controller, then Refresh."):
                 !bool(d.getProperty("enabled",false))?juce::String("Enable your controller to start learning."):
                 message.isNotEmpty()?message:juce::String("Press Learn, then move your controller.");

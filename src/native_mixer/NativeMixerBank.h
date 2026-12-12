@@ -225,6 +225,7 @@ public:
             if(e.eventComponent==&fader||fader.isParentOf(e.eventComponent))action="SET_FADER";
             else if(e.eventComponent==&mute)action="SET_MUTE";
             else if(e.eventComponent==&solo)action="SET_SOLO";
+            else if(e.eventComponent==&pfl)action="SET_PFL";
             else if(e.eventComponent==&rackPower)action="SET_FX_RACK_BYPASS";
             if(action&&onControlMenu)onControlMenu(channel.id,action,e.getScreenPosition());
         };
@@ -590,7 +591,16 @@ public:
         if(e.mods.isPopupMenu()&&identity){
             if(onControlMenu)onControlMenu(channel.id,"EDIT_IDENTITY",e.getScreenPosition());return;
         }
-        if(e.mods.isPopupMenu()&&panEnabled&&row(Row::pan).contains(e.getPosition())){
+        // JUCE can deliver a disabled child hit to its parent. Preserve the
+        // context gesture without enabling the underlying left-click command.
+        if(e.mods.isPopupMenu()&&e.eventComponent==this){
+            const auto at=e.getPosition();
+            const auto hits=[at](const juce::Component& c){return c.isVisible()&&c.getBounds().contains(at);};
+            const char* op=hits(fader)?"SET_FADER":hits(mute)?"SET_MUTE":hits(solo)?"SET_SOLO":
+                hits(pfl)?"SET_PFL":hits(rackPower)?"SET_FX_RACK_BYPASS":nullptr;
+            if(op){if(onControlMenu)onControlMenu(channel.id,op,e.getScreenPosition());return;}
+        }
+        if(e.mods.isPopupMenu()&&row(Row::pan).contains(e.getPosition())){
             if(onControlMenu)onControlMenu(channel.id,"SET_PAN",e.getScreenPosition());return;
         }
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
@@ -1157,7 +1167,7 @@ public:
     std::function<void(juce::var)> onIntent;
     std::function<juce::var(bool includeScanFolders)> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
-        std::uint64_t, int, const juce::String&, const juce::String&)>;
+        std::uint64_t, int, const juce::String&, const juce::String&, const juce::String&)>;
     FxShortcutEditor editFxShortcut;
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
@@ -2423,27 +2433,47 @@ private:
         return juce::PopupMenu::Options().withTargetComponent(getTopLevelComponent()).withTargetScreenArea({at.x,at.y,1,1});
     }
     void openMidiLearn(std::uint64_t channel,const juce::String& operation,const juce::String& insert={}){
-        if(!onIntent||!projection.admitted||!projection.find(channel))return;
+        const auto* target=projection.find(channel);
+        if(!onIntent||!target||!target->known)return;
         auto request=std::make_unique<juce::DynamicObject>();
         request->setProperty("action","nativeAuxMidi");
         request->setProperty("channelId",decimalText(channel));
         request->setProperty("operation",operation);
         request->setProperty("insertId",insert);
+        request->setProperty("offlineWorkspace",projection.logicalOnly);
+        request->setProperty("channelLabel",target->name);
         onIntent(juce::var(request.release()));
     }
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
-        if(!projection.find(id)||!isShowing())return;
+        const auto* channel=projection.find(id);
+        if(!channel||!channel->known||!isShowing())return;
         const bool identity=action=="EDIT_IDENTITY";
-        // Beta.6 does not teach a channel fader from the Sends-on-Faders view.
-        if(!identity&&(!projection.admitted||(action=="SET_FADER"&&sof)))return;
+        const bool hotkey=action=="SET_MUTE"||action=="SET_SOLO"||action=="SET_FX_RACK_BYPASS";
+        const auto editOp=action=="SET_FX_RACK_BYPASS"?juce::String("FX_RACK_POWER"):action;
+        const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
+            projection.allows(*channel,editOp);
         auto menu=makeContextSvgMenu();
-        menu.addItem(1,identity?juce::String::fromUTF8("Edit channel…"):juce::String::fromUTF8("MIDI Learn…"));
+        if(identity)menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
+        else if(action=="SET_PFL")menu.addItem(1,"PFL does not support MIDI or shortcuts yet",false);
+        else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
+        else{
+            menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
+            if(hotkey)menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
+        }
         const auto context=menuContext();
+        const bool offline=projection.logicalOnly;
         juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity](int n){
-            if(n!=1||!safe||!safe->matchesFxContext(context)||!safe->projection.find(id))return;
+        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity,offline](int n){
+            if(n<=0||!safe||!safe->isShowing()||safe->projection.logicalOnly!=offline||
+               safe->projection.workspace!=context.workspace||safe->projection.epoch!=context.epoch||
+               safe->projection.roster!=context.roster||safe->projection.logicalToken!=context.logicalToken)return;
+            const auto* target=safe->projection.find(id);
+            if(!target||!target->known)return;
+            if(n==2){
+                safe->showFxShortcut(*target,-1,action);return;
+            }
             if(!identity){
-                if(action!="SET_FADER"||!safe->sof)safe->openMidiLearn(id,action);
+                if(action!="SET_PFL"&&(action!="SET_FADER"||!safe->sof))safe->openMidiLearn(id,action);
                 return;
             }
             if(safe->onIntent){
@@ -2476,10 +2506,12 @@ private:
             else safe->send(action.channel,action.op,action.value,action.slot);
         });
     }
-    void showFxShortcut(const ChannelView& c,int slot){
+    void showFxShortcut(const ChannelView& c,int slot,const juce::String& control={}){
         if(!editFxShortcut||fxPicker||!isShowing())return;
-        const auto name=slot<0?c.name+juce::String::fromUTF8(" \xC2\xB7 FX rack"):c.name+juce::String::fromUTF8(" \xC2\xB7 ")+c.effects[std::size_t(slot)].name;
-        auto panel=editFxShortcut(c.id,slot,slot<0?juce::String{}:c.effects[std::size_t(slot)].instance,name);
+        const auto label=control=="SET_MUTE"?juce::String("Mute"):control=="SET_SOLO"?juce::String("Solo"):
+            slot<0?juce::String("FX rack"):c.effects[std::size_t(slot)].name;
+        const auto name=c.name+juce::String::fromUTF8(" \xC2\xB7 ")+label;
+        auto panel=editFxShortcut(c.id,slot,slot<0?juce::String{}:c.effects[std::size_t(slot)].instance,name,control);
         if(!panel)return;
         auto anchor=getScreenBounds().withHeight(commandHeight);
         for(const auto& strip:strips)if(strip->identity()==c.id){

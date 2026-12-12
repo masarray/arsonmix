@@ -1516,8 +1516,8 @@ public:
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
 #if defined(_WIN32)
         nativeMixerHost_->nativeSurface().setFxShortcutEditor(
-            [this](auto channel,int slot,const auto& instance,const auto& name) {
-                return nativeFxShortcutPanel(channel,slot,instance,name);
+            [this](auto channel,int slot,const auto& instance,const auto& name,const auto& operation) {
+                return nativeFxShortcutPanel(channel,slot,instance,name,operation);
             });
 #endif
         nativeMixerHost_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
@@ -5619,7 +5619,7 @@ private:
             browser_.emitEventIfBrowserIsVisible("arMixHotkeyRegistry",state);
     }
 
-    juce::String registerNativeHotkey(const juce::var& supplied) {
+    juce::String registerNativeHotkey(const juce::var& supplied,bool nativeLogicalCard=false) {
         juce::String error;
         const bool session=supplied.getProperty("scope","").toString()=="SESSION";
         const auto sessionId=session && mixerSessionId_.isEmpty()
@@ -5629,8 +5629,15 @@ private:
         if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
             error="HOTKEY_SESSION_CHANGED";
         else {
+            const auto accepted=session?approvedNativeSnapshot():juce::var{};
+            bool verifiedLogical=false;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(_WIN32)
+            verifiedLogical=nativeLogicalCard&&canEditLogicalShortcut(accepted,supplied);
+#else
+            juce::ignoreUnused(nativeLogicalCard);
+#endif
             plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
-                supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
+                supplied,accepted,sessionId,verifiedLogical);
             error=plan.error;
         }
         if(error.isEmpty() && session) {
@@ -5648,8 +5655,19 @@ private:
 
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(_WIN32)
     bool nativeFxShortcutCapturing_=false;
+    static bool canEditLogicalShortcut(const juce::var& snapshot,const juce::var& supplied) {
+        using namespace armix::native_mixer;
+        const auto p=MixerProjection::read(snapshot);
+        const auto id=decimalId(supplied.getProperty("channelId",{}));
+        const auto* row=p&&id?p->find(*id):nullptr;
+        const auto op=supplied.getProperty("operation",{}).toString();
+        return p&&p->logicalOnly&&p->logicalToken.isNotEmpty()&&row&&
+            (op=="SET_MUTE"||op=="SET_SOLO"||op=="SET_FX_RACK_BYPASS")&&
+            p->allows(*row,op=="SET_FX_RACK_BYPASS"?juce::String("FX_RACK_POWER"):op);
+    }
     std::unique_ptr<juce::Component> nativeFxShortcutPanel(
-        std::uint64_t channel,int slot,const juce::String& instance,const juce::String& title) {
+        std::uint64_t channel,int slot,const juce::String& instance,const juce::String& title,
+        const juce::String& operation) {
         using namespace armix::hotkey;
         if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||
            sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
@@ -5659,11 +5677,13 @@ private:
         mapping.scope="SESSION";
         mapping.sessionId=session;
         mapping.channelId=juce::String(std::to_string(channel));
-        mapping.operation=slot<0?"SET_FX_RACK_BYPASS":"SET_FX_SLOT_BYPASS";
+        mapping.operation=operation.isEmpty()?(slot<0?"SET_FX_RACK_BYPASS":"SET_FX_SLOT_BYPASS"):operation;
         mapping.slot=slot;
         mapping.insertId=instance;
-        if(NativeHotkeyCommandPlan::registrationError(Registry::encode(mapping),
-            approvedNativeSnapshot()).isNotEmpty())return {};
+        const auto accepted=approvedNativeSnapshot();
+        const auto encoded=Registry::encode(mapping);
+        const bool logical=canEditLogicalShortcut(accepted,encoded);
+        if(NativeHotkeyCommandPlan::registrationError(encoded,accepted,logical).isNotEmpty())return {};
         const auto sameTarget=[mapping](const Mapping& row){
             return row.channelId==mapping.channelId&&row.operation==mapping.operation&&
                    row.insertId==mapping.insertId;
@@ -5672,12 +5692,13 @@ private:
             for(const auto& row:hotkeys_.sessionEntries())
                 if(sameTarget(row)){mapping=row;break;}
         const auto original=mapping;
+        const auto workspace=workspaceGeneration_;
         juce::Component::SafePointer<ConsoleWindow> safe(this);
         return std::make_unique<armix::native_mixer::NativeFxShortcutPanel>(
-            title,mapping.vk,mapping.modifiers,[safe,session,original,sameTarget](int vk,int mods,bool clear){
+            title,mapping.vk,mapping.modifiers,[safe,session,workspace,original,sameTarget](int vk,int mods,bool clear){
                 const juce::String changed="Mixer or shortcut changed. Reopen this editor.";
                 if(!safe||!safe->nativeMixerHost_||!safe->nativeMixerHost_->nativeActive()||
-                   safe->sessionLifecycleShuttingDown_||safe->mixerSessionId_!=session)
+                   safe->sessionLifecycleShuttingDown_||safe->mixerSessionId_!=session||safe->workspaceGeneration_!=workspace)
                     return changed;
                 bool found=false;
                 if(safe->hotkeys_.activeSession()==session)
@@ -5689,7 +5710,7 @@ private:
                 if(found!=(original.vk!=0))return changed;
                 auto next=original;next.vk=vk;next.modifiers=mods;
                 const auto error=clear?safe->hotkeys_.remove(original.id):
-                    safe->registerNativeHotkey(Registry::encode(next));
+                    safe->registerNativeHotkey(Registry::encode(next),true);
                 safe->hotkeyPollTimer_.sync();
                 if(error=="HOTKEY_ALREADY_MAPPED")
                     return juce::String("Already used by an incompatible target. Distinct FX can share.");
@@ -5697,9 +5718,10 @@ private:
                     return juce::String("Couldn't save the shortcut. Previous shortcuts are unchanged.");
                 if(error.isNotEmpty())return changed;
                 if(safe->nativeMixerHost_)
-                    safe->nativeMixerHost_->notice(clear?"FX shortcut removed":"FX shortcut saved",false);
+                    safe->nativeMixerHost_->notice(clear?"Shortcut removed":"Shortcut saved",false);
                 return juce::String{};
-            },armix::native_mixer::NativeFxShortcutPanel::Target::fx,[safe](bool start){
+            },operation=="SET_MUTE"||operation=="SET_SOLO"?armix::native_mixer::NativeFxShortcutPanel::Target::mixer:
+                armix::native_mixer::NativeFxShortcutPanel::Target::fx,[safe](bool start){
                 if(!safe)return false;
                 const bool eligible=start&&safe->hotkeys_.captureWindowForeground();
                 const bool wasNative=safe->nativeFxShortcutCapturing_;

@@ -2794,6 +2794,42 @@ int runBankProbe(int argc,char** argv){
         check(q->find(1)->peakL==-60&&q->edges.front().tap=="PRE_FADER","offline never invents PCM or legacy PRE tap");
         NativeMixerBank bank;bank.setVisible(true);bank.setSize(626,866);bank.acceptSnapshot(offline);
         check(bank.visibleStrips()==2&&bank.logicalOnly(),"offline workspace rendered as native strips");
+        {
+            // Exercise the parent hit route used when a JUCE button is
+            // disabled. No host graph mutation should occur on right-click.
+            struct ContextWindow final:juce::Component{} window;
+            window.setSize(626,866);
+            NativeMixerBank offlineBank;offlineBank.setBounds(window.getLocalBounds());
+            window.addAndMakeVisible(offlineBank);
+            window.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+            window.setVisible(true);offlineBank.acceptSnapshot(offline);
+            NativeMixerStrip* strip=nullptr;
+            for(auto* child:offlineBank.getChildren())
+                if(auto* c=dynamic_cast<NativeMixerStrip*>(child);c&&c->identity()==1)strip=c;
+            check(strip&&offlineBank.isShowing(),"offline context peer");
+            std::vector<juce::String> hits;
+            strip->onControlMenu=[&](std::uint64_t id,juce::String op,juce::Point<int>){
+                check(id==1,"context retains stable strip identity");hits.push_back(op);
+            };
+            const auto keyRow=strip->row(Row::keys).reduced(5,5);
+            const int w=(keyRow.getWidth()-8)/3;
+            const auto effect=strip->row(Row::effects).reduced(7,4).removeFromTop(24).removeFromRight(24);
+            for(const auto point:{strip->row(Row::fader).getCentre(),
+                                  juce::Point<int>{keyRow.getX()+w/2,keyRow.getCentreY()},
+                                  juce::Point<int>{keyRow.getX()+w+4+w/2,keyRow.getCentreY()},
+                                  juce::Point<int>{keyRow.getRight()-w/2,keyRow.getCentreY()},
+                                  effect.getCentre()}){
+                const auto pos=point.toFloat();
+                const auto time=juce::Time::getCurrentTime();
+                const auto mouse=juce::Desktop::getInstance().getMainMouseSource();
+                strip->mouseDown(juce::MouseEvent(mouse,pos,juce::ModifierKeys::rightButtonModifier,
+                    0,0,0,0,0,strip,strip,time,pos,time,1,false));
+            }
+            check(hits==std::vector<juce::String>{"SET_FADER","SET_MUTE","SET_SOLO","SET_PFL","SET_FX_RACK_BYPASS"},
+                  "offline parent context hit routes all five controls once");
+            window.removeFromDesktop();
+        }
+
         auto* logical=offline.getProperty("logicalMixer",{}).getDynamicObject();
         auto* capabilities=logical->getProperty("graph").getProperty("capabilities",{}).getDynamicObject();
         capabilities->setProperty("supportedOps",juce::var(juce::Array<juce::var>{"SET_FADER","SET_PROCESSING_FORMAT"}));

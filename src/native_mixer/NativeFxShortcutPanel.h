@@ -11,7 +11,7 @@ public:
     using Commit = std::function<juce::String(int,int,bool)>;
     using Capture = std::function<bool(bool)>;
     using MapKey = std::function<std::pair<int,int>(const juce::KeyPress&)>;
-    enum class Target { fx, soundPad };
+    enum class Target { fx, soundPad, mixer };
     NativeFxShortcutPanel(juce::String title,int currentKey,int currentModifiers,Commit commit,Target target=Target::fx,
         Capture capture={},MapKey mapKey={})
         : apply(std::move(commit)),capture_(std::move(capture)),mapKey_(std::move(mapKey)),
@@ -21,6 +21,7 @@ public:
         const bool pad=target==Target::soundPad;
         heading.setText((pad?juce::String("SoundPad shortcut | "):juce::String::fromUTF8("FX shortcut \xc2\xb7 "))+title,juce::dontSendNotification);
         feedback.setText(pad?"Choose one shortcut for this pad. Saving does not play a sample.":
+            target==Target::mixer?"Choose a keyboard shortcut for this mixer control.":
             "Reuse a shortcut on compatible FX to control them together.",juce::dontSendNotification);
         if(capture_){
             configureCaptureCard(title);
