@@ -167,7 +167,7 @@ int main(){
             bypass=off?HostBypass::slot:HostBypass::none;
             return true;
         },[&]{return bypass;});
-        auto* insertPower=dynamic_cast<juce::TextButton*>(editor->findChildWithID("vd.insertPower"));CHECK(insertPower);
+        auto* insertPower=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.insertPower"));CHECK(insertPower);
         CHECK(!insertPower->isEnabled()&&!insertPower->getToggleState()&&!hit->isEnabled());
         insertPower->onClick();CHECK(powerRequests==0);
         bypass=HostBypass::none;singer->refresh();
