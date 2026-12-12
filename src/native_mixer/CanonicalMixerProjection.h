@@ -126,6 +126,7 @@ struct MixerProjection {
     bool admitted=false,logicalOnly=false,liveRosterVerified=false,mainAvailable=false,pflAvailable=false,pflSelectable=false,pflSettled=false;
     juce::String logicalToken;
     std::optional<bool> globalFxBypassed;
+    std::optional<double> mainIntegratedLufs;
     std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
     std::unordered_set<std::uint64_t> pflEligible;
     juce::StringArray ops;
@@ -284,6 +285,10 @@ struct MixerProjection {
             g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
             mainDb&&*mainDb>=-60.01&&*mainDb<=10.01&&sm.getProperty("mute",{}).isBool();
         if(p.mainAvailable)p.legacyRevision=*lr;
+        if(p.liveRosterVerified && g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")){
+            const auto lufs=finiteNumber(s.getProperty("nativeMainIntegratedLufs",{}));
+            if(lufs&&*lufs>=-70.0&&*lufs<=20.0)p.mainIntegratedLufs=lufs;
+        }
         // PFL mirrors the verified independent MONITOR contract. The
         // callback receipt remains the only authority for the blue key.
         const auto cue=s.getProperty("nativePfl",{}),enabled=d.getProperty("enabledOutputs",{});

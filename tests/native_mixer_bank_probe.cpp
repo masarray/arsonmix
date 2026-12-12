@@ -3460,6 +3460,48 @@ int runBankProbe(int argc,char** argv){
     bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
     {
+        auto measured=juce::JSON::parse(juce::JSON::toString(snapshot));
+        auto* root=measured.getDynamicObject();
+        const auto graph=measured.getProperty("graph",{});
+        auto session=std::make_unique<juce::DynamicObject>();
+        session->setProperty("authority","CHANNEL_ID");
+        session->setProperty("deviceEpoch",measured.getProperty("device",{}).getProperty("epoch",{}));
+        session->setProperty("routeRevision",graph.getProperty("revision",{}));
+        session->setProperty("rosterRevision",graph.getProperty("rosterRevision",{}));
+        root->setProperty("mixerSession",juce::var(session.release()));
+        root->setProperty("nativeMainIntegratedLufs",-14.24);
+        const auto live=MixerProjection::read(measured);
+        check(live&&live->mainIntegratedLufs==-14.24,"MAIN consumes only accepted integrated LUFS");
+        NativeMixerBank meterBank;meterBank.setSize(626,866);meterBank.setVisible(true);
+        meterBank.acceptSnapshot(measured);
+        NativeMixerStrip* masterStrip=nullptr;NativeMixerStrip* inputStrip=nullptr;
+        for(auto* child:meterBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child)){
+            if(strip->identity()==live->main)masterStrip=strip;
+            else inputStrip=strip;
+        }
+        check(masterStrip&&inputStrip,"LUFS probe has MAIN and ordinary strip");
+        const auto hasSolo=[](const NativeMixerStrip& strip){
+            for(auto* child:strip.getChildren())
+                if(child->getTitle()=="Solo"&&child->isVisible())return true;
+            return false;
+        };
+        auto* meter=masterStrip->findChildWithID("strip-main-integrated-lufs");
+        check(meter&&meter->isVisible()&&!meter->getBounds().isEmpty()&&
+              meter->getDescription()=="-14.2 LUFS"&&!meter->hitTest(2,2),
+              "MAIN renders a read-only concise numeric LUFS meter");
+        check(!hasSolo(*masterStrip)&&hasSolo(*inputStrip)&&
+              !inputStrip->findChildWithID("strip-main-integrated-lufs")->isVisible(),
+              "SOLO remains on ordinary strips only");
+        root->setProperty("nativeMainIntegratedLufs","-14.2");
+        meterBank.acceptSnapshot(measured);
+        check(meter->getDescription()==juce::String::fromUTF8("\xe2\x80\x94 LUFS"),
+              "missing or invalid loudness clears previous reading, never fakes zero");
+        root->setProperty("nativeMainIntegratedLufs",-12.0);
+        measured.getProperty("mixerSession",{}).getDynamicObject()->setProperty("deviceEpoch","90");
+        const auto stale=MixerProjection::read(measured);
+        check(stale&&!stale->mainIntegratedLufs,"stale device authority cannot show a LUFS reading");
+    }
+    {
         NativeMixerStrip* strip=nullptr;
         for(auto* child:bank.getChildren())if(auto* c=dynamic_cast<NativeMixerStrip*>(child))
             if(c->identity()==9007199254740993ULL)strip=c;

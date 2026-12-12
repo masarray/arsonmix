@@ -6599,6 +6599,13 @@ private:
             obj->setProperty("physicalBusSecondaryArmed",engine_.secondaryArmed());
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             const auto diagnosticRoute=engine_.diagnosticRoute();
+            // Observational only: reuse the same worker measurement as the
+            // existing engine status; never infer LUFS from peak/RMS.
+            if(!showCheckpoint && authority=="CHANNEL_ID" &&
+               diagnosticRoute==armix::diagnostics::Route::normal &&
+               !directCallbackStalled_ && bool(live.getProperty("connected",false)) &&
+               live.hasProperty("masterLufs"))
+                obj->setProperty("nativeMainIntegratedLufs",live.getProperty("masterLufs",{}));
             obj->setProperty("nativeAudioMainToneActive",diagnosticRoute==armix::diagnostics::Route::mainOutputTone);
             obj->setProperty("nativeAudioMainToneAvailable",diagnosticRoute==armix::diagnostics::Route::normal&&
                 engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&!engine_.isOutputMuted()&&

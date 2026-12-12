@@ -151,6 +151,38 @@ public:
         if(hasKeyboardFocus(false))drawMixerControlFocus(g,getLocalBounds().toFloat().reduced(1.f));
     }
 };
+// Read-only numeric display, not a hardware key. The cached displayed tenth
+// prevents repaint/string churn on identical native snapshots.
+class MainIntegratedLufsDisplay final:public juce::Component {
+public:
+    MainIntegratedLufsDisplay(){
+        setComponentID("strip-main-integrated-lufs");
+        setTitle("MAIN integrated LUFS");
+        setDescription(caption);
+        setInterceptsMouseClicks(false,false);
+    }
+    void setReading(std::optional<double> value){
+        const auto next=value?std::optional<int>(juce::roundToInt(*value*10.0)):std::nullopt;
+        if(next==tenths)return;
+        tenths=next;
+        caption=next?juce::String(*next/10.0,1)+" LUFS":juce::String::fromUTF8("\xe2\x80\x94 LUFS");
+        setDescription(caption);
+        repaint();
+    }
+    void paint(juce::Graphics& g) override{
+        const auto bezel=getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(juce::Colour(0xff424b4e));g.fillRoundedRectangle(bezel,4.f);
+        g.setColour(juce::Colour(0xff0b1113));g.fillRoundedRectangle(bezel.reduced(1.f),3.f);
+        g.setColour(juce::Colour(tenths?0xffa9e5e0:0xff85989a));
+        static const auto font=armix::ui::EmbeddedInterLookAndFeel::font(12.f,true);
+        g.setFont(font);
+        g.drawFittedText(caption,getLocalBounds().reduced(3,0),juce::Justification::centred,1,0.85f);
+    }
+private:
+    std::optional<int> tenths;
+    juce::String caption=juce::String::fromUTF8("\xe2\x80\x94 LUFS");
+};
+
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
 public:
     using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
@@ -159,6 +191,7 @@ public:
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),formatKey(a),phaseKey(a){
         for(auto* c:std::array<juce::Component*,8>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey,&phaseKey})addAndMakeVisible(*c);
+        addChildComponent(mainLufs);
         const auto bindRoute=[this](StripRouteKey& key,const char* id,auto callback){
             key.setComponentID(id);addChildComponent(key);
             key.onClick=[this,callback]{
@@ -282,6 +315,9 @@ public:
         phaseKey.setEnabled(p.allows(c,"SET_INPUT_POLARITY"));
         phaseKey.setToggleState(c.polarityInverted.value_or(false),juce::dontSendNotification);
         pfl.setVisible(!v.main);
+        solo.setVisible(!v.main);
+        mainLufs.setVisible(v.main);
+        if(v.main)mainLufs.setReading(p.mainIntegratedLufs);
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
         pfl.setAcceptedFace(p.pflRequested==c.id?KeyFace::on:KeyFace::off);
@@ -369,9 +405,13 @@ public:
     void resized()override{
         auto r=row(Row::keys).reduced(5,5);
         if(channel.role=="MAIN"){
-            r=r.withSizeKeepingCentre(std::min(93,r.getWidth()),29);
-            mute.setBounds(r.removeFromLeft(44));r.removeFromLeft(4);solo.setBounds(r);pfl.setBounds({});
+            r=r.withSizeKeepingCentre(std::min(116,r.getWidth()),29);
+            mute.setBounds(r.removeFromLeft(std::min(44,r.getWidth()/2)));
+            r.removeFromLeft(4);
+            mainLufs.setBounds(r);
+            solo.setBounds({});pfl.setBounds({});
         }else{
+            mainLufs.setBounds({});
             const auto w=(r.getWidth()-8)/3;
             mute.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);
             solo.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);pfl.setBounds(r);
@@ -755,6 +795,7 @@ private:
         }
     } visualMouse;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
+    MainIntegratedLufsDisplay mainLufs;
     RackPowerKey rackPower;RackAccessKey rackAccess;StripFormatKey formatKey;StripPhaseKey phaseKey;
     StripRouteKey routeIn{"IN"},routeOut{"OUT"},routeExt{"EXT"};
     juce::Rectangle<int> routeFieldBounds(int field)const{
