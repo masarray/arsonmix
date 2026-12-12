@@ -42,8 +42,8 @@ int main(int argc,char** argv){
     face->bindHost(host);
     auto& power=find<armix::ui::FxCaptionPowerControl>(*face,"an.power");
     auto& close=find<armix::ui::FloatingCloseButton>(*face,"an.close");
-    check(power.getBounds()==juce::Rectangle<int>(510,7,24,24) &&
-          close.getBounds()==juce::Rectangle<int>(538,7,24,24),
+    check(power.getBounds()==juce::Rectangle<int>(418,7,24,24) &&
+          close.getBounds()==juce::Rectangle<int>(446,7,24,24),
           "real Anti Noiz editor uses the Titanium caption buttons and bounds");
     auto snap=[&]{return face->createComponentSnapshot(face->getLocalBounds(),true,1.f);};
     auto write=[&](const juce::Image& image,const juce::String& path){
@@ -53,10 +53,10 @@ int main(int argc,char** argv){
         check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,out),"native raster rendered");
     };
     const auto dryRender=snap();
-    check(dryRender.getWidth()==572&&dryRender.getHeight()==505,"compact companion face");
+    check(dryRender.getWidth()==480&&dryRender.getHeight()==529,"compact companion face");
     const auto blue=[&](int x,int y){return int(dryRender.getPixelAt(x,y).getBlue());};
-    check(blue(34,275)>blue(8,275)+12&&blue(535,275)>blue(564,275)+12&&
-          blue(281,292)>blue(285,292)+3,
+    check(blue(34,275)>blue(8,275)+12&&blue(445,275)>blue(472,275)+12&&
+          blue(235,292)>blue(239,292)+3,
           "shared lighter Titanium deck has a recessed center reveal against the mixer chassis");
     if(argc==2)write(dryRender,argv[1]);
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
@@ -66,8 +66,9 @@ int main(int argc,char** argv){
     auto& lcd=find<juce::Button>(*face,"an.lcd");
     auto& learn=find<juce::Button>(*face,"an.learn");
     check(program.getHeight()==32&&program.getBottom()+10==lcd.getY()&&
-          lcd.getBottom()+29==threshold.getY()&&threshold.getBottom()+29==find<juce::Button>(*face,"an.mode-0").getY()&&
-          threshold.getBounds().getRight()<denoise.getX()&&learn.getHeight()==29&&
+          lcd.getBottom()+29==threshold.getY()&&threshold.getBottom()+26==find<juce::Button>(*face,"an.mode-0").getY()&&
+          threshold.getBounds().getCentreX()==127&&denoise.getBounds().getCentreX()==353&&
+          threshold.getWidth()==134&&threshold.getHeight()==104&&learn.getHeight()==29&&
           face->getHeight()-learn.getBottom()==13,
           "compact native grid has no clipping or shrunken hit targets");
     check(p.acceptedSettings().manual.enabled&&threshold.isEnabled()&&near(float(threshold.getValue()),-50.f)&&
@@ -92,7 +93,7 @@ int main(int argc,char** argv){
     settle();
     check(p.acceptedSettings().manual.enabled&&p.acceptedSettings().manual.gate&&near(p.acceptedSettings().manual.rangeDb,96.f),
           "factory Gate preset preserved exactly");
-    press("an.pro");check(face->getHeight()==736,"expanded expander");
+    press("an.pro");check(face->getWidth()==572&&face->getHeight()==736,"expanded expander");
     check(!find<juce::Slider>(*face,"an.pause-threshold").isVisible()&&find<juce::Slider>(*face,"an.threshold").isVisible()&&!find<juce::Slider>(*face,"an.ratio").isEnabled(),
         "Gate and expander control ownership");
     if(argc==2)write(snap(),juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-expander.png").getFullPathName());
@@ -133,7 +134,19 @@ int main(int argc,char** argv){
     gate=B::rack;face->refresh();const auto off=snap();
     check(!find<juce::Button>(*face,"an.learn").isEnabled()&&!find<juce::Button>(*face,"an.power").isEnabled(),
         "rack bypass blocks Learn and upstream Power");
-    check(off.getPixelAt(445,7)==dryRender.getPixelAt(445,7)&&off.getPixelAt(205,124)!=dryRender.getPixelAt(205,124),"bypass only dims body");
+    check(off.getPixelAt(398,7)==dryRender.getPixelAt(398,7)&&off.getPixelAt(205,124)!=dryRender.getPixelAt(205,124),"bypass only dims body");
+    const auto amberCount=[&](juce::Rectangle<int> area){
+        int count=0;
+        for(int y=area.getY();y<area.getBottom();++y)for(int x=area.getX();x<area.getRight();++x){
+            const auto c=off.getPixelAt(x,y);
+            if(c.getRed()>145&&int(c.getRed())-int(c.getGreen())>35&&
+               int(c.getGreen())-int(c.getBlue())>35)++count;
+        }
+        return count;
+    };
+    check(amberCount({418,7,24,24})>6&&amberCount({90,240,300,85})>100,
+          "accepted bypass keeps the amber caption control and large amber BYPASSED text");
+    if(argc==2)write(off,juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-bypassed.png").getFullPathName());
     gate=B::insert;face->refresh();press("an.power");check(slotEnables==1,"slot power delegates to existing rack authority");
     gate=B::none;face->refresh();press("an.power");settle();check(!p.acceptedSettings().enabled,"DSP power independently accepted");
     retained=false;face->refresh();check(!face->recallFactory(0),"invalidated lease cannot write");

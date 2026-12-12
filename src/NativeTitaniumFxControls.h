@@ -48,9 +48,10 @@ inline juce::Colour paintKey(juce::Graphics& g,juce::Rectangle<float> bounds,juc
 // engraved outer track, illuminated arc and fixed-body moving pointer.
 enum class KnobLamp { titanium, bright, inactive };
 inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,
-                      juce::Colour ink,const juce::Image& cap,KnobLamp lamp=KnobLamp::titanium){
-    const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(56.f,56.f);
-    const auto c=b.getCentre();const float r=25.f;
+                      juce::Colour ink,const juce::Image& cap,KnobLamp lamp=KnobLamp::titanium,float diameter=56.f){
+    const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(diameter,diameter);
+    const auto c=b.getCentre();
+    const float scale=diameter/56.f,r=25.f*scale;
     g.setColour(juce::Colour(0xff5a6c75));juce::Path path;path.addCentredArc(c.x,c.y,r,r,0,from,to,true);g.strokePath(path,juce::PathStrokeType(1.2f));
     const bool bright=lamp==KnobLamp::bright;
     const bool on=lamp!=KnobLamp::inactive;
@@ -60,9 +61,9 @@ inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float fr
         g.setColour(ink.withAlpha(bright?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(bright?4.3f:3.8f));
         g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(bright?1.8f:1.5f));
     }
-    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f,54.f).translated(0.f,2.f));
+    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f*scale,54.f*scale).translated(0.f,2.f*scale));
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
-    const juce::Line<float> pointer{off(9),off(17)};
+    const juce::Line<float> pointer{off(9.f*scale),off(17.f*scale)};
     if(on){g.setColour(ink.withAlpha(bright?.36f:.21f));g.drawLine(pointer,bright?5.2f:3.6f);}
     g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.58f):ink);
     g.drawLine(pointer,bright?1.9f:1.6f);

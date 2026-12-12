@@ -275,9 +275,16 @@ private:
     }
     void renderUnity() noexcept {
         // Algebraically equivalent unity WOLA, with the same delay and overlap.
-        for(int c=0;c<channels_;++c)for(int i=0;i<n_;++i) {
-            const int j=(pos_+i)&ringMask_;
-            out_[c][j]+=in_[c][j]*win_[i]*win_[i];
+        // Split at the ring wrap once per channel, not once per sample.
+        // These contiguous spans vectorize while preserving multiplication
+        // and accumulation order, including across a learned-mask handover.
+        const auto mix=[](float* dst,const float* input,const float* win,int count) noexcept {
+            for(int i=0;i<count;++i)dst[i]+=(input[i]*win[i])*win[i];
+        };
+        const int first=n_-pos_;
+        for(int c=0;c<channels_;++c){
+            mix(out_[c].data()+pos_,in_[c].data()+pos_,win_.data(),first);
+            mix(out_[c].data(),in_[c].data(),win_.data()+first,pos_);
         }
         mask_.fill(1); expansion_=1;
     }
