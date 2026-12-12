@@ -87,14 +87,21 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
         return juce::var(pins);
     };
     const bool seed=seedStarter&&capture.isNotEmpty()&&inventory.getProperty("starterInputsAllowed",{})==juce::var(true);
-    auto inputs=same?allPins("inputNames",capture.isNotEmpty()):juce::var(juce::Array<juce::var>{});
-    auto outputs=same?allPins("outputNames",true):juce::var(juce::Array<juce::var>{});
-    if(same&&outputs.getArray()->size()<2)return {};
+    // An ASIO4ALL driver can advertise pins from several WDM devices.
+    // A format-only Apply must not activate devices outside the live masks.
+    // New endpoints still use the normal driver-default open.
+    const bool asio4all=backend=="ASIO"&&playback.startsWithIgnoreCase("ASIO4ALL");
+    const auto emptyPins=juce::var(juce::Array<juce::var>{});
+    const auto inputs=!same?emptyPins:asio4all?active.getProperty("enabledInputs",{}):
+        allPins("inputNames",capture.isNotEmpty());
+    const auto outputs=!same?emptyPins:asio4all?active.getProperty("enabledOutputs",{}):
+        allPins("outputNames",true);
+    if(!inputs.isArray()||!outputs.isArray()||(same&&outputs.size()<2))return {};
     auto config=std::make_unique<juce::DynamicObject>();
     config->setProperty("backend",backend);config->setProperty("captureDevice",capture);config->setProperty("playbackDevice",playback);
     config->setProperty("sampleRate",same?rate:0.);config->setProperty("bufferSize",same?buffer:0);
     config->setProperty("enabledInputs",inputs);config->setProperty("enabledOutputs",outputs);
-    config->setProperty("enableAllDevicePins",true);
+    config->setProperty("enableAllDevicePins",!asio4all);
     if(seed)config->setProperty("seedStarterInputs",true);
     auto request=std::make_unique<juce::DynamicObject>();
     request->setProperty("action","audioDeviceApply");request->setProperty("requestId",requestId);

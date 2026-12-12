@@ -3060,6 +3060,33 @@ int runBankProbe(int argc,char** argv){
         check(!nativeDeviceRequest(inventory,"ASIO","A","B",48000,256,"bad").isObject(),"duplex mismatch rejected");
         const auto next=nativeDeviceRequest(inventory,"ASIO","B","B",48000,256,"new");
         check(next.isObject()&&next.getProperty("config",{}).getProperty("sampleRate",{})==juce::var(0.)&&next.getProperty("config",{}).getProperty("enabledOutputs",{}).getArray()->isEmpty(),"new endpoint discovers its own pins without reusing the previous endpoint indices");
+        {
+            const juce::String driver("Asio4All v2");
+            auto aggregate=inventory.clone();
+            auto* active=aggregate.getProperty("active",{}).getDynamicObject();
+            active->setProperty("captureDevice",driver);
+            active->setProperty("playbackDevice",driver);
+            const auto types=juce::JSON::parse(R"JSON([{"name":"ASIO","separate":false,
+                "inputs":["A","Asio4All v2"],"outputs":["A","Asio4All v2"]}])JSON");
+            aggregate.getDynamicObject()->setProperty("types",types);
+            const auto existing=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-format");
+            const auto existingConfig=existing.getProperty("config",{});
+            check(existing.isObject()&&existingConfig.getProperty("enableAllDevicePins",{})==juce::var(false)&&
+                existingConfig.getProperty("enabledInputs",{})==active->getProperty("enabledInputs")&&
+                existingConfig.getProperty("enabledOutputs",{})==active->getProperty("enabledOutputs")&&
+                existingConfig.getProperty("bufferSize",{})==juce::var(512),
+                "ASIO4ALL format Apply carries exact accepted noncontiguous pins without expanding endpoints");
+            active->setProperty("enabledInputs",juce::var(juce::Array<juce::var>{}));
+            const auto noCapture=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-no-capture");
+            check(noCapture.isObject()&&noCapture.getProperty("config",{}).getProperty("enabledInputs",{}).size()==0,
+                "ASIO4ALL format Apply preserves intentionally inactive inputs");
+            active->setProperty("open",false);
+            const auto first=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-new");
+            const auto firstConfig=first.getProperty("config",{});
+            check(first.isObject()&&firstConfig.getProperty("enableAllDevicePins",{})==juce::var(false)&&
+                firstConfig.getProperty("enabledOutputs",{}).size()==0&&firstConfig.getProperty("bufferSize",{})==juce::var(0),
+                "first ASIO4ALL open uses driver defaults without an all-pins reopen");
+        }
         const auto modes=juce::JSON::parse(R"JSON([{"name":"Windows Audio","separate":true,
             "inputs":["Virtual Cable","Logi Mic"],"outputs":["Virtual Cable","Logi Speakers"]},
             {"name":"Windows Audio (Low Latency Mode)","separate":true,
