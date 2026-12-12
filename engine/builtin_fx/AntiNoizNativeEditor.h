@@ -218,27 +218,28 @@ private:
     }
     static void drawKnobDeck(juce::Graphics& g){
         // One continuous titanium insert against the darker mixer chassis.
+        // Both surfaces share a neutral blue-grey hue; depth comes from tone.
         // Paint static optics only where invalidated; no new image/filter.
         const auto plate=knobDeck.toFloat();
         g.setColour(juce::Colour(0xdb080c10));g.fillRoundedRectangle(plate.translated(0.f,1.f).withHeight(117.f),7.f);
-        auto rim=juce::ColourGradient(juce::Colour(0xff8b9da6),0.f,plate.getY(),
-            juce::Colour(0xff48545d),0.f,plate.getBottom(),false);
-        rim.addColour(.22,juce::Colour(0xff4b5a64));rim.addColour(.7,juce::Colour(0xff232d34));
+        auto rim=juce::ColourGradient(juce::Colour(0xff78838e),0.f,plate.getY(),
+            juce::Colour(0xff454e58),0.f,plate.getBottom(),false);
+        rim.addColour(.22,juce::Colour(0xff4c555f));rim.addColour(.7,juce::Colour(0xff262c33));
         g.setGradientFill(rim);g.fillRoundedRectangle(plate,7.f);
-        g.setColour(juce::Colour(0xff182027));g.fillRoundedRectangle(plate.reduced(1.f),6.f);
+        g.setColour(juce::Colour(0xff1a2026));g.fillRoundedRectangle(plate.reduced(1.f),6.f);
         const auto face=plate.reduced(2.f);
-        auto titanium=juce::ColourGradient(juce::Colour(0xff495960),0.f,face.getY(),
-            juce::Colour(0xff252e35),0.f,face.getBottom(),false);
-        titanium.addColour(.23,juce::Colour(0xff3e4951));titanium.addColour(.73,juce::Colour(0xff303a42));
+        auto titanium=juce::ColourGradient(juce::Colour(0xff484e54),0.f,face.getY(),
+            juce::Colour(0xff292f35),0.f,face.getBottom(),false);
+        titanium.addColour(.23,juce::Colour(0xff3d454d));titanium.addColour(.73,juce::Colour(0xff323a43));
         g.setGradientFill(titanium);g.fillRoundedRectangle(face,5.f);
         const juce::Point<float> light{face.getCentreX()-64.f,face.getY()};
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x24c1e0eb),light,
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x21d1dce7),light,
             juce::Colours::transparentBlack,light.translated(248.f,0.f),true));
         g.fillRoundedRectangle(face,5.f);
-        g.setColour(juce::Colour(0x50d6edf4));g.drawHorizontalLine(253,26.f,546.f);
-        const auto shadow=juce::Colour(0xff0d141b);
+        g.setColour(juce::Colour(0x42d9e2ea));g.drawHorizontalLine(253,26.f,546.f);
+        const auto shadow=juce::Colour(0xff11171d);
         auto reveal=juce::ColourGradient(shadow.withAlpha(0.f),0.f,266.f,shadow.withAlpha(0.f),0.f,350.f,false);
-        reveal.addColour(.30,shadow.withAlpha(.42f));reveal.addColour(.70,shadow.withAlpha(.42f));
+        reveal.addColour(.30,shadow.withAlpha(.37f));reveal.addColour(.70,shadow.withAlpha(.37f));
         g.setGradientFill(reveal);g.fillRect(285,266,2,84);
     }
     struct Look final:juce::LookAndFeel_V4{
