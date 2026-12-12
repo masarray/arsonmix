@@ -115,9 +115,7 @@ Source: "{#SourceRoot}\FactoryFX\*"; DestDir: "{app}\FactoryFX"; Flags: ignoreve
 [INI]
 ; A fresh generation for every successful install/update, including reinstall
 ; of the same binary. Separate from Studio and Browser preferences.
-Filename: "{app}\browser-welcome.ini"; Section: "Setup"; Key: "Generation"; String: "{code:BrowserWelcomeGeneration}"
-[UninstallDelete]
-Type: files; Name: "{app}\browser-welcome.ini"
+Filename: "{app}\browser-welcome.ini"; Section: "Setup"; Key: "Generation"; String: "{code:BrowserWelcomeGeneration}"; Flags: uninsdeleteentry uninsdeletesectionifempty
 [Icons]
 Name: "{autoprograms}\ArSonMix"; Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"
 ; Keep a single normal launcher; group non-destructive support actions separately.
