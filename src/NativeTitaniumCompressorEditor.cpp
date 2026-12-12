@@ -12,6 +12,20 @@ namespace meter=armix::native_mixer::meter_art;
 const juce::Rectangle<int> meterBounds{426,55,111,301};
 constexpr int meterRows=18,meterHeight=meterRows*meter::meterPitch,meterTop=79;
 constexpr int laneX(int i){return 437+i*34;}
+// Cache a one-pixel halo on each edge of the lit LED strip. Padding
+// is transparent in the etched gaps; inactive LEDs use the unchanged deck.
+juce::Image opticalLedRamp(const juce::Image& raw,bool topDown){
+    const int w=raw.getWidth(),h=raw.getHeight();
+    juce::Image lit(juce::Image::ARGB,w+2,h,true);
+    for(int y=0;y<h;++y){
+        for(int x=0;x<w;++x)lit.setPixelAt(x+1,y,raw.getPixelAt(x,y));
+        const int phase=(topDown?y:h-1-y)%meter::meterPitch;
+        if(phase>=meter::meterCell)continue;
+        const auto glow=raw.getPixelAt(w/2,y).withAlpha(.24f);
+        lit.setPixelAt(0,y,glow);lit.setPixelAt(w+1,y,glow);
+    }
+    return lit;
+}
 float cleanMeter(float v,float fallback){return std::isfinite(v)?v:fallback;}
 void meterLabel(juce::Graphics& g,const juce::String& s,juce::Rectangle<int> box,juce::Colour ink,bool scale=false){
     static const auto text=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true,true);
@@ -42,8 +56,8 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
     {
         auto levels=meter::layers(meterHeight);
         auto reduction=meter::layers(meterHeight,true);
-        levelRamp=std::move(levels.first);levelGrille=std::move(levels.second);
-        reductionRamp=std::move(reduction.first);reductionGrille=std::move(reduction.second);
+        levelRamp=opticalLedRamp(levels.first,false);levelGrille=std::move(levels.second);
+        reductionRamp=opticalLedRamp(reduction.first,true);reductionGrille=std::move(reduction.second);
         meterDeck=juce::Image(juce::Image::ARGB,meterBounds.getWidth(),meterBounds.getHeight(),true);
         juce::Graphics deck(meterDeck);
         deck.setOrigin(-meterBounds.getPosition());
@@ -394,8 +408,8 @@ void NativeTitaniumCompressorEditor::paintMeters(juce::Graphics& g){
         const int height=meter::meterPitch*(gr?reductionCells(v):levelCells(v));
         if(height>0){
             juce::Graphics::ScopedSaveState clip(g);
-            if(g.reduceClipRegion(x+2,gr?meterTop:meterTop+meterHeight-height,meter::meterWidth,height))
-                g.drawImageAt(gr?reductionRamp:levelRamp,x+2,meterTop);
+            if(g.reduceClipRegion(x+1,gr?meterTop:meterTop+meterHeight-height,meter::meterWidth+2,height))
+                g.drawImageAt(gr?reductionRamp:levelRamp,x+1,meterTop);
         }
         g.drawImageAt(gr?reductionGrille:levelGrille,x+2,meterTop);
         meterLabel(g,gr?juce::String(shownTenth(v)==0?0.f:-v,1):
@@ -428,12 +442,15 @@ void NativeTitaniumCompressorEditor::KnobLook::drawRotarySlider(juce::Graphics& 
     auto ink=s.findColour(juce::Slider::rotarySliderFillColourId);
     if(f>0){
         juce::Path arc;arc.addCentredArc(c.x,c.y,r,r,0,from,from+f*(to-from),true);
-        g.setColour(ink.withAlpha(.20f));g.strokePath(arc,juce::PathStrokeType(4.f));
+        g.setColour(ink.withAlpha(.11f));g.strokePath(arc,juce::PathStrokeType(5.5f));
+        g.setColour(ink.withAlpha(.20f));g.strokePath(arc,juce::PathStrokeType(3.8f));
         g.setColour(ink);g.strokePath(arc,juce::PathStrokeType(1.5f));
     }
     if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f,54.f).translated(0.f,2.f));
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
-    g.setColour(ink);g.drawLine({off(9),off(17)},1.6f);
+    const juce::Line<float> pointer{off(9),off(17)};
+    g.setColour(ink.withAlpha(.21f));g.drawLine(pointer,3.6f);
+    g.setColour(ink);g.drawLine(pointer,1.6f);
 }
 juce::AudioProcessorEditor* ChannelCompressorProcessor::createEditor(){return new NativeTitaniumCompressorEditor(*this);}
 }

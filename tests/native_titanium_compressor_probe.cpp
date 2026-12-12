@@ -72,6 +72,8 @@ int main(int argc,char** argv){
     const auto brightness=[](const juce::Image& im,int x,int y){return im.getPixelAt(x,y).getBrightness();};
     if(!expect(brightness(enabled,509,84)>brightness(quiet,509,84)+.25f&&
                enabled.getPixelAt(509,320)==quiet.getPixelAt(509,320)&&
+               enabled.getPixelAt(506,84)!=quiet.getPixelAt(506,84)&&
+               enabled.getPixelAt(506,320)==quiet.getPixelAt(506,320)&&
                brightness(enabled,441,320)>brightness(enabled,441,84)+.25f&&
                brightness(enabled,475,320)>brightness(enabled,475,84)+.25f,
                "GR must light from 0 dB down; IN and OUT must light from bottom up"))return 1;
