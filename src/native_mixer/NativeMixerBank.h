@@ -2752,7 +2752,7 @@ private:
         if(!wireReady())return;
         const auto links=navigatorLinks(id);
         select(id);dismissWireBusChoice();
-        auto menu=makeMixerSvgMenu();std::vector<std::pair<std::uint64_t,NavigatorLink>> targets;
+        auto menu=makeContextSvgMenu(true);std::vector<std::pair<std::uint64_t,NavigatorLink>> targets;
         for(const auto& c:projection.channels){
             const auto row=links.find(c.id);
             if(row==links.end()||(row->second!=NavigatorLink::send&&row->second!=NavigatorLink::choice))continue;

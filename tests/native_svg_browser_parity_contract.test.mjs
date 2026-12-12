@@ -219,3 +219,21 @@ test('Titlebar shortcuts light their own glyph while pressed without changing th
   assert.match(native,/quickSoundPad\.setToggleable\(true\)/);
   assert.match(native,/for\(auto\* caption:captionButtons\(\)\)caption->useNeonPressedFace\(true\)/);
 });
+
+test('mixer context menus request a transparent peer, paint an opaque fallback and retain JUCE interactions',()=>{
+  const look=read('src/native_mixer/NativeSvgMenu.h');
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const pad=read('src/native_mixer/NativeSoundPadStrip.h');
+  assert.match(look,/transparentContext\(contextWidth!=0&&juce::Desktop::canUseSemiTransparentWindows\(\)\)/);
+  assert.match(look,/setColour\(juce::PopupMenu::backgroundColourId,\s*transparentContext\?juce::Colours::transparentBlack:juce::Colour\(body\)\)/);
+  assert.match(look,/if\(!transparentContext\)g.fillAll\(juce::Colour\(0xff171f24\)\)/);
+  assert.match(look,/if\(contextWidth\) return armix::ui::EmbeddedInterLookAndFeel::cssSize\(12\.f\)/);
+  assert.match(look,/juce::DropShadow\(juce::Colours::black\.withAlpha\(\.36f\),7,\{0,5\}\)/);
+  assert.match(look,/contextDown\?0xff203943:0xff27434f/);
+  assert.match(look,/popup\.addMouseListener\(&feedback,true\)/);
+  assert.match(look,/event\.eventComponent->repaint\(\)/);
+  assert.match(bank,/void showControlMenu\([\s\S]*?auto menu=makeContextSvgMenu\(\)/);
+  assert.match(bank,/void showConnectMenu\([\s\S]*?auto menu=makeContextSvgMenu\(true\)/);
+  assert.match(bank,/withTargetScreenArea\(\{at.x,at.y,1,1\}\)/);
+  assert.match(pad,/void showMenu\([\s\S]*?auto menu=makeContextSvgMenu\(true\)/);
+});

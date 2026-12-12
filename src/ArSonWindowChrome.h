@@ -137,11 +137,12 @@ public:
     }
 
 private:
-    static constexpr auto* closePath_="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z";
     struct CaptionPalette
     {
         juce::Colour hoverFace, hoverEdge, pressedFace, pressedEdge;
     };
+
+    static constexpr auto* closePath_="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z";
 
     // Each action has one authoritative native palette. A dark hover
     // identifies the action without flashing; a bright press confirms it.

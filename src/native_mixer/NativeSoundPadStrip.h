@@ -296,7 +296,7 @@ private:
         const auto p=row(id);if(!p.isObject())return;
         const auto epoch=state.getProperty("epoch",{}),gen=p.getProperty("generation",{});
         const auto view=presentation;const bool loaded=bool(p.getProperty("loaded",false));
-        auto menu=makeMixerSvgMenu();menu.addItem(1,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
+        auto menu=makeContextSvgMenu(true);menu.addItem(1,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
         menu.addItem(2,"Stop pad",loaded);menu.addItem(3,"Loop",loaded,bool(p.getProperty("loop",false)));
         menu.addItem(4,juce::String::fromUTF8("Pad settings…"),bool(onSetup));
         if(editShortcut)menu.addItem(5,juce::String::fromUTF8("Keyboard shortcut…"));

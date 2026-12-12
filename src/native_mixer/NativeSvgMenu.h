@@ -12,23 +12,43 @@ public:
     enum class Face { utility, routing, application, applicationFlyout, contextSingle, contextRack };
     explicit NativeSvgMenuLook(Face face=Face::utility)
         :routingMetal(face==Face::routing),application(face==Face::application||face==Face::applicationFlyout),
-         flyout(face==Face::applicationFlyout),contextWidth(face==Face::contextSingle?148:face==Face::contextRack?184:0){
-        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(body));
+         flyout(face==Face::applicationFlyout),contextWidth(face==Face::contextSingle?148:face==Face::contextRack?184:0),
+         transparentContext(contextWidth!=0&&juce::Desktop::canUseSemiTransparentWindows()){
+        // JUCE MenuWindow uses backgroundColourId to choose the peer opacity.
+        // An opaque ID makes JUCE fill the peer white BEFORE our rounded paint.
+        setColour(juce::PopupMenu::backgroundColourId,
+            transparentContext?juce::Colours::transparentBlack:juce::Colour(body));
         setColour(juce::PopupMenu::textColourId,juce::Colour(0xffd1e3ed));
         setColour(juce::PopupMenu::headerTextColourId,juce::Colour(0xffd1e8f2));
         setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(lit));
         setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffe7f6fa));
     }
     int getPopupMenuBorderSize() override{return contextWidth?4:routingMetal?7:5;}
+    std::unique_ptr<juce::DropShadower> createDropShadowerForComponent(juce::Component& component) override{
+        if(contextWidth){
+            // Let the peer own one drop shadow; no extra painted shadow,
+            // oversized hit area, clipping, or desktop placement override.
+            return std::make_unique<juce::DropShadower>(
+                juce::DropShadow(juce::Colours::black.withAlpha(.36f),7,{0,5}));
+        }
+        return juce::LookAndFeel_V4::createDropShadowerForComponent(component);
+    }
+    void preparePopupMenuWindow(juce::Component& popup) override{
+        juce::LookAndFeel_V4::preparePopupMenuWindow(popup);
+        if(contextWidth){
+            static ContextPressFeedback feedback;
+            popup.addMouseListener(&feedback,true);
+        }
+    }
     // CSS 12px is an em size; FontOptions(12) instead specifies JUCE's full
     // ascent + descent, shrinking the visible glyphs. Use the embedded Inter em.
     juce::Font getPopupMenuFont() override{
-        if(contextWidth) return armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f);
+        if(contextWidth) return armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f);
         return armix::ui::EmbeddedInterLookAndFeel::cssSize(application?12.f:14.f);
     }
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int standard,int& w,int& h) override{
         if(contextWidth){
-            // Figma 871:13284: one logical scale, exact row height, width grows with real captions.
+            // Figma 950:13825: 148×37 one-row face; long captions widen menus.
             h=separator?6:29;
             w=separator?0:juce::jmax(contextWidth-2*getPopupMenuBorderSize(),
                 juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+52);
@@ -46,7 +66,8 @@ public:
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h) override{
         const juce::Rectangle<float> shell(.5f,.5f,float(w)-1.f,float(h)-1.f);
         if(contextWidth){
-            g.fillAll(juce::Colours::transparentBlack);
+            // A non-composited fallback still paints every corner dark.
+            if(!transparentContext)g.fillAll(juce::Colour(0xff171f24));
             g.setColour(juce::Colour(0xff171f24));
             g.fillRoundedRectangle(shell,6.f);
             return;
@@ -86,9 +107,10 @@ public:
             g.drawHorizontalLine(a.getCentreY(),float(a.getX()+4),float(a.getRight()-4));
             return;
         }
+        const bool contextDown=contextWidth&&active&&hover&&juce::ModifierKeys::currentModifiers.isLeftButtonDown();
         if(contextWidth){
             if(active&&(hover||ticked)){
-                g.setColour(juce::Colour(0xff27434f));
+                g.setColour(juce::Colour(contextDown?0xff203943:0xff27434f));
                 g.fillRoundedRectangle(a.toFloat(),3.f);
             }
         }else if(application){
@@ -105,7 +127,8 @@ public:
             g.setColour(juce::Colour(0xff8ec5d0));g.fillRoundedRectangle(a.toFloat().withWidth(2.f).reduced(0,5.f),1.f);
         }
         auto label=a.reduced(contextWidth?10:8,0);
-        const auto ink=contextWidth&&!custom?juce::Colour(active?0xffe4eef3:0xff8a9ba4):
+        const auto ink=contextWidth&&!custom?juce::Colour(!active?0xff8a9ba4:
+            contextDown?0xffc9e7f1:hover?0xffedf7fc:0xffd9e5eb):
             (custom?*custom:juce::Colour(application?(active&&hover?0xffeffaff:0xffdce9ef):0xffd1e3ed))
                 .withMultipliedAlpha(active?1.f:(application?.45f:.52f));
         if(icon){
@@ -134,6 +157,18 @@ public:
 private:
     const bool routingMetal,application,flyout;
     const int contextWidth;
+    const bool transparentContext;
+    struct ContextPressFeedback final:juce::MouseListener {
+        // Stock JUCE repaints on highlight changes, not down/up within one
+        // highlighted row. Invalidate the event target only and never fire
+        // or consume the click; JUCE still owns release/keyboard selection.
+        void mouseDown(const juce::MouseEvent& event) override {refresh(event);}
+        void mouseUp(const juce::MouseEvent& event) override {refresh(event);}
+    private:
+        static void refresh(const juce::MouseEvent& event){
+            if(event.eventComponent!=nullptr)event.eventComponent->repaint();
+        }
+    };
     static void stroke(juce::Graphics& g,const juce::Path& p,juce::AffineTransform t,juce::Colour ink){
         g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),t);
     }
