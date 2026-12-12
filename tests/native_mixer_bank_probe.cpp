@@ -20,7 +20,7 @@
 using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePath){
-    const auto click = [](juce::Component& button) {
+    const auto click = [](juce::Component& button,std::function<void()> afterDown={}) {
         const auto source = juce::Desktop::getInstance().getMainMouseSource();
         const auto position = button.getLocalBounds().getCentre().toFloat();
         const auto time = juce::Time::getCurrentTime();
@@ -29,6 +29,7 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
                                     time, position, time, 1, false);
         };
         button.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        if(afterDown)afterDown();
         button.mouseUp(event({}));
     };
     {
@@ -60,13 +61,35 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         auto* first=dynamic_cast<juce::Button*>(strip.getChildComponent(0));
         check(first&&first->getTitle()=="Pad 1"&&first->getBounds()==juce::Rectangle<int>(5,28,78,76),"approved two-column mechanical cap geometry");
         juce::var last;
-        strip.dispatch=[&](const juce::var& q){last=q;};
+        int dispatches=0;
+        strip.dispatch=[&](const juce::var& q){last=q;++dispatches;};
         click(*first);
         check(last.getProperty("action",{}).toString()=="soundPadLoad"&&last.getProperty("pad",{})==juce::var(0),"empty cap loads bank sample without firing");
         strip.changePage(1);check(first->getTitle()=="Pad 11","SoundPad two pages use the same controls");
-        click(*first);
+        const int beforePress=dispatches;
+        click(*first,[&]{
+            check(dispatches==beforePress+1&&last.getProperty("action",{}).toString()=="soundPadTrigger",
+                  "SoundPad plays immediately on primary press, before release");
+        });
+        check(dispatches==beforePress+1,"SoundPad release does not trigger twice");
         check(last.getProperty("action",{}).toString()=="soundPadTrigger"&&last.getProperty("pad",{})==juce::var(10)&&
               last.getProperty("epoch",{}).toString()=="7"&&last.getProperty("generation",{}).toString()=="60","occupied cap uses canonical prepared generation, not a router");
+        const auto standby=first->createComponentSnapshot(first->getLocalBounds(),true,1.f);
+        check(!first->getToggleState(),"trigger admission alone must not be shown as playing");
+        auto* voice=(*fixture.getProperty("pads",{}).getArray())[10].getDynamicObject();
+        voice->setProperty("active",true);strip.receive(fixture);
+        const auto playing=first->createComponentSnapshot(first->getLocalBounds(),true,1.f);
+        const auto idleFace=standby.getPixelAt(18,32),liveFace=playing.getPixelAt(18,32);
+        check(first->getToggleState()&&idleFace.getGreen()>204&&
+              idleFace.getRed()-idleFace.getGreen()<36&&
+              liveFace.getRed()-liveFace.getGreen()>idleFace.getRed()-idleFace.getGreen()+30&&
+              playing.getPixelAt(1,32).getRed()>standby.getPixelAt(1,32).getRed()+25,
+              "white tinted idle cap lights its colored face and socket only on active playback");
+        voice->setProperty("active",false);strip.receive(fixture);
+        const auto done=first->createComponentSnapshot(first->getLocalBounds(),true,1.f);
+        check(!first->getToggleState()&&done.getPixelAt(18,32)==idleFace&&
+              done.getPixelAt(1,32)==standby.getPixelAt(1,32),
+              "EOF or Stop readback restores the exact standby face");
         NativeFaderPanel* fader=nullptr;
         for(auto* child:strip.getChildren())if(auto* f=dynamic_cast<NativeFaderPanel*>(child))fader=f;
         check(fader&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey)),"SoundPad fader keyboard uses native taper");
@@ -90,9 +113,9 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         strip.changePage(0);
         if(evidencePath){
             auto raster=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
-            check(raster.getPixelAt(25,65).getRed()>raster.getPixelAt(25,65).getGreen()+20&&
-                  raster.getPixelAt(101,224).getBlue()>raster.getPixelAt(101,224).getRed()+16,
-                  "differentiated translucent silicone faces in the real native painter");
+            const auto empty=raster.getPixelAt(25,65);
+            check(empty.getGreen()>210&&std::abs(empty.getRed()-empty.getBlue())<18,
+                  "empty cap is neutral off-white in the assembled native strip");
             auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(evidencePath)).getSiblingFile("native-soundpad-strip.png");
             check(!file.exists()||file.deleteFile(),"stale SoundPad render");
             juce::FileOutputStream stream(file);

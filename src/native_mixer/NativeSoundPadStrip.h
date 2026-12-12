@@ -11,18 +11,23 @@ namespace armix::native_mixer {
 class NativeSoundPadStrip final : public juce::Component {
     class Cap final : public juce::Button {
     public:
-        Cap():Button("SoundPad"){setWantsKeyboardFocus(true);}
+        Cap():Button("SoundPad"){
+            setWantsKeyboardFocus(true);
+            setTriggeredOnMouseDown(true); // one trigger per press, never on release
+        }
         std::function<void()> menu;
         void update(juce::String text,juce::Colour hue,const juce::Drawable* icon,
-                    const juce::Drawable* loopIcon,bool playing,bool preparing){
-            if(label==text&&tone==hue&&glyph==icon&&loop==loopIcon&&active==playing&&loading==preparing)return;
-            label=std::move(text);tone=hue;glyph=icon;loop=loopIcon;active=playing;loading=preparing;
+                    const juce::Drawable* loopIcon,bool occupied,bool playing,bool preparing){
+            if(label==text&&tone==hue&&glyph==icon&&loop==loopIcon&&loaded==occupied&&
+               active==playing&&loading==preparing)return;
+            label=std::move(text);tone=hue;glyph=icon;loop=loopIcon;
+            loaded=occupied;active=playing;loading=preparing;
             setTitle(label);setDescription(loading?"Loading":active?"Playing":juce::String{});
             setToggleState(active,juce::dontSendNotification);repaint();
         }
         void mouseDown(const juce::MouseEvent& e)override{
             if(e.mods.isPopupMenu()){if(menu)menu();return;}
-            Button::mouseDown(e);
+            if(e.mods.isLeftButtonDown())Button::mouseDown(e);
         }
         void mouseUp(const juce::MouseEvent& e)override{
             if(!e.mods.isPopupMenu())Button::mouseUp(e);
@@ -41,23 +46,35 @@ class NativeSoundPadStrip final : public juce::Component {
             g.setColour(juce::Colour(0xff24282a));g.drawRoundedRectangle(r.reduced(.5f),5,1);
             auto silicone=r.reduced(2,1).withTrimmedBottom(2);
             if(down)silicone.translate(0,1);
-            const auto tint=loading?tone.interpolatedWith(juce::Colour(0xffa2a3a1),.4f):
-                    (active||down?tone.withMultipliedSaturation(1.24f):tone);
+            // The pressed reflection is mechanical feedback. The lamp itself
+            // is driven only by the render owner's active playback readback.
+            const auto white=juce::Colour(loading&&!active?0xffe3e4e1:0xfff1f1ed);
+            const auto light=tone.withMultipliedSaturation(1.24f);
+            const auto tint=active?light:white.interpolatedWith(tone,
+                !loaded?0.f:down&&!loading?.33f:hover?.17f:.13f);
+            if(active){
+                // Two inexpensive edge layers, clipped to this cap's socket.
+                g.setColour(light.withAlpha(.25f));g.drawRoundedRectangle(silicone.expanded(1.2f),5.6f,2.4f);
+                g.setColour(light.withAlpha(.58f));g.drawRoundedRectangle(silicone.expanded(.25f),5.f,1.5f);
+            }
             const auto mix=[&](juce::uint32 c,float fraction){return tint.interpolatedWith(juce::Colour(c),fraction);};
             const auto p=silicone.withTrimmedBottom(2.f);
             juce::ColourGradient edge(mix(0xfffff4e7,.30f),0,p.getY(),mix(0xff182027,.55f),0,silicone.getBottom(),false);
-            edge.addColour(.42,mix(0xff382c37,.21f));g.setGradientFill(edge);g.fillRoundedRectangle(silicone,5);
+            edge.addColour(.42,mix(0xff8b9092,.25f));g.setGradientFill(edge);g.fillRoundedRectangle(silicone,5);
             const auto c=p.getCentre().translated(.5f,7.f);
-            juce::ColourGradient face(mix(0xff342d3a,.04f),c.x,c.y,mix(0xffffffff,hover?.28f:.22f),c.x+43,c.y,true);
+            juce::ColourGradient face(tint,c.x,c.y,mix(0xfffffaf6,hover?.30f:.25f),c.x+43,c.y,true);
             face.addColour(.67,mix(0xffffffff,.08f));g.setGradientFill(face);g.fillRoundedRectangle(p,4.5f);
             juce::ColourGradient rim(juce::Colour(0xaffff7ea),0,p.getY(),juce::Colour(0x1afff6ee),0,p.getBottom(),false);
             rim.addColour(.18,juce::Colour(0x50fffdf6));rim.addColour(.76,juce::Colour(0x08ffffff));
             g.setGradientFill(rim);g.drawRoundedRectangle(p.reduced(.8f),4,1.45f);
             const bool focus=hasKeyboardFocus(false);
-            if(focus||active){
-                g.setGradientFill(juce::ColourGradient(juce::Colour(0x70fffff7),c.x,c.y,
-                    juce::Colour(0x00fffff7),c.x+35,c.y,true));
-                g.fillRoundedRectangle(p.reduced(2.f),4);
+            if(active){
+                g.setGradientFill(juce::ColourGradient(tint.interpolatedWith(juce::Colours::white,.55f).withAlpha(.30f),c.x,c.y,
+                    light.withAlpha(0.f),c.x+35,c.y,true));
+                g.fillRoundedRectangle(p.reduced(1.f),4);
+            }
+            if(focus){
+                g.setColour(juce::Colour(0xffc9edf4));g.fillEllipse(r.getCentreX()-.65f,r.getBottom()-2,1.3f,1.3f);
             }
             const float capScale=std::min({1.f,r.getWidth()/78.f,r.getHeight()/76.f});
             if(getHeight()<29){
@@ -76,7 +93,7 @@ class NativeSoundPadStrip final : public juce::Component {
         juce::String label;
         juce::Colour tone{0xffe9838d};
         const juce::Drawable *glyph=nullptr,*loop=nullptr;
-        bool active=false,loading=false;
+        bool loaded=false,active=false,loading=false;
     };
     class Tool final:public juce::Button {
     public:
@@ -344,7 +361,8 @@ private:
                 hue=juce::Colour::fromString("ff"+raw.substring(1));
             const auto* icon=glyphs->find(p.getProperty("icon","wave").toString());
             cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs->find("wave"),
-                bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)));
+                bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,
+                bool(p.getProperty("loaded",false)),bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)));
             cap.setEnabled(p.isObject());
         }
         prev.setEnabled(page>0);next.setEnabled(page<1);
