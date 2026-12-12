@@ -54,6 +54,10 @@ int main(int argc,char** argv){
     };
     const auto dryRender=snap();
     check(dryRender.getWidth()==572&&dryRender.getHeight()==505,"compact companion face");
+    const auto blue=[&](int x,int y){return int(dryRender.getPixelAt(x,y).getBlue());};
+    check(blue(34,275)>blue(8,275)+12&&blue(535,275)>blue(564,275)+12&&
+          blue(281,292)>blue(285,292)+3,
+          "shared lighter Titanium deck has a recessed center reveal against the mixer chassis");
     if(argc==2)write(dryRender,argv[1]);
     auto press=[&](const char* id){find<juce::Button>(*face,id).onClick();};
     auto& threshold=find<juce::Slider>(*face,"an.pause-threshold");

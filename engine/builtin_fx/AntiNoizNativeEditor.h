@@ -124,19 +124,16 @@ public:
         label(g,"Anti Noiz",{16,0,140,36},13.f,true,juce::Justification::centredLeft,juce::Colour(0xffe5f3f9));
         label(g,"PRESET",{17,52,67,24},10.f);
         if(g.clipRegionIntersects(display))drawDisplay(g);
-        if(!expanded)for(unsigned i=0;i<dials.size();++i){
-            const int x=17+int(i)*272;
-            const auto panel=juce::Rectangle<float>{float(x),250.f,266.f,116.f};
-            if(!g.clipRegionIntersects(panel.getSmallestIntegerContainer()))continue;
-            bevel(g,panel,5.f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff22272b),panel.getTopLeft(),
-                juce::Colour(0xff303539),panel.getBottomLeft(),false));
-            g.fillRoundedRectangle(panel.reduced(2.f),3.5f);
-            label(g,mainSpecs[i].name,{x,253,266,18},11.f,true,juce::Justification::centred);
-            const auto hint=i==0?(paintedExpander?"":"Expander off in this preset")
-                                :paintedDenoiseHint;
-            label(g,hint,{x,347,266,16},10.f,false,juce::Justification::centred,
-                juce::Colour(0xffadc2cc));
+        if(!expanded&&g.clipRegionIntersects(knobDeck.withHeight(knobDeck.getHeight()+2))){
+            drawKnobDeck(g);
+            for(unsigned i=0;i<dials.size();++i){
+                const int x=17+int(i)*272;
+                label(g,mainSpecs[i].name,{x,253,266,18},11.f,true,juce::Justification::centred);
+                const auto hint=i==0?(paintedExpander?"":"Expander off in this preset")
+                                    :paintedDenoiseHint;
+                label(g,hint,{x,347,266,16},10.f,false,juce::Justification::centred,
+                    juce::Colour(0xffadc2cc));
+            }
         }
         label(g,"SOURCE",{16,sourceY(),62,30},10.f);
         if(expanded&&g.clipRegionIntersects({19,415+proShift,532,231})){
@@ -188,6 +185,7 @@ private:
     static constexpr std::array factoryNames{"Default","Vocal / Gentle","Vocal / Live","Gate / Pause mute","Smart / Room noise","Spectral / Learn"};
     static constexpr int proShift=-44; // Align the advanced deck just below the same LCD.
     static inline const juce::Rectangle<int> display{17,90,538,151};
+    static inline const juce::Rectangle<int> knobDeck{17,250,538,116};
 
     static S factory(unsigned i){
         if(i==0)return anti_noiz::NativeSession::roomStarter();
@@ -217,6 +215,31 @@ private:
             juce::Colour(0xff818d95),r.getBottomLeft(),false));
         g.fillRoundedRectangle(r,radius);
         g.setColour(juce::Colour(0xff10171c));g.fillRoundedRectangle(r.reduced(1.f),radius-1.f);
+    }
+    static void drawKnobDeck(juce::Graphics& g){
+        // One continuous titanium insert against the darker mixer chassis.
+        // Paint static optics only where invalidated; no new image/filter.
+        const auto plate=knobDeck.toFloat();
+        g.setColour(juce::Colour(0xdb080c10));g.fillRoundedRectangle(plate.translated(0.f,1.f).withHeight(117.f),7.f);
+        auto rim=juce::ColourGradient(juce::Colour(0xff8b9da6),0.f,plate.getY(),
+            juce::Colour(0xff48545d),0.f,plate.getBottom(),false);
+        rim.addColour(.22,juce::Colour(0xff4b5a64));rim.addColour(.7,juce::Colour(0xff232d34));
+        g.setGradientFill(rim);g.fillRoundedRectangle(plate,7.f);
+        g.setColour(juce::Colour(0xff182027));g.fillRoundedRectangle(plate.reduced(1.f),6.f);
+        const auto face=plate.reduced(2.f);
+        auto titanium=juce::ColourGradient(juce::Colour(0xff495960),0.f,face.getY(),
+            juce::Colour(0xff252e35),0.f,face.getBottom(),false);
+        titanium.addColour(.23,juce::Colour(0xff3e4951));titanium.addColour(.73,juce::Colour(0xff303a42));
+        g.setGradientFill(titanium);g.fillRoundedRectangle(face,5.f);
+        const juce::Point<float> light{face.getCentreX()-64.f,face.getY()};
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x24c1e0eb),light,
+            juce::Colours::transparentBlack,light.translated(248.f,0.f),true));
+        g.fillRoundedRectangle(face,5.f);
+        g.setColour(juce::Colour(0x50d6edf4));g.drawHorizontalLine(253,26.f,546.f);
+        const auto shadow=juce::Colour(0xff0d141b);
+        auto reveal=juce::ColourGradient(shadow.withAlpha(0.f),0.f,266.f,shadow.withAlpha(0.f),0.f,350.f,false);
+        reveal.addColour(.30,shadow.withAlpha(.42f));reveal.addColour(.70,shadow.withAlpha(.42f));
+        g.setGradientFill(reveal);g.fillRect(285,266,2,84);
     }
     struct Look final:juce::LookAndFeel_V4{
         Look(){
