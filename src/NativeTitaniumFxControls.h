@@ -24,10 +24,18 @@ inline juce::Colour paintKey(juce::Graphics& g,juce::Rectangle<float> bounds,juc
                               bool selected,bool enabled,bool hover,bool down,bool focused){
     hover&=enabled;down&=enabled;focused&=enabled;
     const bool lit=selected||down;
-    const auto face=bounds.reduced(1.5f).withTrimmedBottom(1.f).translated(0.f,down?1.f:0.f);
+    const auto resting=bounds.reduced(1.5f).withTrimmedBottom(2.f);
+    const auto face=resting.translated(0.f,down?1.f:0.f);
     constexpr float radius=4.f;
     const auto pigment=colour.withMultipliedSaturation(enabled?1.f:.55f);
-    g.setColour(juce::Colour(0xff111619));g.fillRoundedRectangle(face.translated(0.f,1.f),radius);
+    // Keep the socket fixed while the cap travels. Two inexpensive local
+    // shapes give the cap a soft foot and a darker line of contact.
+    const auto socket=resting.expanded(.65f,0.f).translated(0.f,1.75f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0x30050a0e),0.f,socket.getY(),
+        juce::Colour(0xd703070a),0.f,socket.getBottom(),false));
+    g.fillRoundedRectangle(socket,radius+.65f);
+    g.setColour(juce::Colour(0xbf05090c));
+    g.fillRoundedRectangle(resting.reduced(.15f,0.f).translated(0.f,down?1.2f:2.f),radius);
     if(lit){
         g.setColour(pigment.withAlpha(.15f));g.drawRoundedRectangle(face.expanded(.7f),radius+.7f,2.f);
     }
