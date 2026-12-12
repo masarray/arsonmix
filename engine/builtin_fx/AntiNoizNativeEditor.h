@@ -62,7 +62,7 @@ public:
         fixed.onClick=[this]{discrete([](S& s){s.spectralManual=!s.spectralManual;});};
         power.onClick=[this]{if(!canEdit())return;if(hostGate()==B::insert){if(host.enableSlot)host.enableSlot();return;}
             if(!blocked())discrete([](S& s){s.enabled=!s.enabled;});};
-        lcd.setTitle("Switch between gain reduction and noise spectrum");lcd.onClick=[this]{if(!capturing()){spectrum=!spectrum;repaint(display);}};
+        lcd.setTitle("Switch between gain reduction and noise spectrum");lcd.setTooltip("Click to switch between meters and spectrum.");lcd.onClick=[this]{if(!capturing()){spectrum=!spectrum;repaint(display);}};
         pro.onClick=[this]{expanded=!expanded;layout();sync();};
         program.onClick=[this]{openPresets();};save.onClick=[this]{showSave(!naming);};
         presetName.setComponentID("an.preset-name");presetName.setTitle("Name user preset");presetName.setInputRestrictions(60);
@@ -122,8 +122,7 @@ public:
         g.setColour(juce::Colour(0x32101213));g.drawVerticalLine(b.getRight()-2,37.f,float(b.getBottom()-2));
         armix::ui::titanium_fx::paintCaption(g,getWidth());
         label(g,"Anti Noiz",{16,0,140,36},13.f,true,juce::Justification::centredLeft,juce::Colour(0xffe5f3f9));
-        label(g,"ADAPTIVE DENOISER",{118,0,160,36},9.f,false,juce::Justification::centredLeft,juce::Colour(0xff94aab4));
-        label(g,"PROGRAM",{17,52,67,24},10.f);
+        label(g,"PRESET",{17,52,67,24},10.f);
         if(g.clipRegionIntersects(display))drawDisplay(g);
         if(!expanded)for(unsigned i=0;i<dials.size();++i){
             const int x=17+int(i)*272;
@@ -134,7 +133,7 @@ public:
                 juce::Colour(0xff303539),panel.getBottomLeft(),false));
             g.fillRoundedRectangle(panel.reduced(2.f),3.5f);
             label(g,mainSpecs[i].name,{x,253,266,18},11.f,true,juce::Justification::centred);
-            const auto hint=i==0?(paintedExpander?"Threshold for quiet sounds":"Expander off in this preset")
+            const auto hint=i==0?(paintedExpander?"":"Expander off in this preset")
                                 :paintedDenoiseHint;
             label(g,hint,{x,347,266,16},10.f,false,juce::Justification::centred,
                 juce::Colour(0xffadc2cc));
@@ -148,7 +147,6 @@ public:
         const auto footer=juce::Rectangle<int>{16,footerY()-5,540,39};
         bevel(g,footer.toFloat(),5.f);
         label(g,status,{129,footerY(),316,29},10.f);
-        label(g,"STEREO LINK",{452,footerY(),102,29},10.f,false,juce::Justification::centredRight);
     }
     void paintOverChildren(juce::Graphics& g)override{
         auto gate=hostGate();
@@ -235,8 +233,10 @@ private:
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s)override{
             const auto ink=s.isEnabled()?s.findColour(juce::Slider::rotarySliderFillColourId)
-                :juce::Colour(0xff52716d);
-            armix::ui::titanium_fx::paintKnob(g,x,y,w,h,pos,start,end,ink,art().knob);
+                :juce::Colour(0xff718089);
+            using Lamp=armix::ui::titanium_fx::KnobLamp;
+            armix::ui::titanium_fx::paintKnob(g,x,y,w,h,pos,start,end,ink,art().knob,
+                s.isEnabled()?Lamp::bright:Lamp::inactive);
         }
     } look;
     struct Button final:juce::Button{
@@ -268,7 +268,7 @@ private:
         if(!live()||!observation.profile)return "Learn Noise first";
         if(s.cleanDb<=0.f)return "Set Reduction in Pro";
         if(hostGate()!=B::none||!s.enabled)return "Denoise bypassed";
-        return s.spectralManual?"Threshold relative to learned noise":"Turn to use the learned profile";
+        return s.spectralManual?"":"Turn to use the learned profile";
     }
     bool denoiseReady(const S& s)const {
         return s.spectralEnabled&&s.enabled&&s.cleanDb>0.f&&live()&&observation.profile&&
@@ -475,6 +475,26 @@ private:
         }
     }
     static float db(float a,float floor=-96.f){return std::max(floor,20.f*std::log10(std::max(1.e-9f,a)));}
+    static const juce::Image& litMeterSegment(int row){
+        static const auto sprites=[]{
+            std::array<juce::Image,2> r;
+            for(int i=0;i<2;++i){
+                auto& image=r[std::size_t(i)];
+                image=juce::Image(juce::Image::ARGB,23,12,true);
+                juce::Graphics p(image);
+                const auto ink=juce::Colour(i==0?0xff54ffdb:0xffffbb53);
+                const juce::Rectangle<float> lens{2.f,2.f,19.f,8.f};
+                p.setColour(ink.withAlpha(.14f));p.fillRoundedRectangle(lens.expanded(1.4f),2.6f);
+                p.setColour(ink.withAlpha(.31f));p.fillRoundedRectangle(lens.expanded(.65f),1.8f);
+                auto glass=juce::ColourGradient(ink.interpolatedWith(juce::Colours::white,.67f),0.f,2.f,
+                    ink.darker(.26f),0.f,10.f,false);
+                glass.addColour(.30,ink.interpolatedWith(juce::Colours::white,.19f));
+                p.setGradientFill(glass);p.fillRoundedRectangle(lens,1.2f);
+            }
+            return r;
+        }();
+        return sprites[std::size_t(row)];
+    }
     void drawDisplay(juce::Graphics& g){
         const auto r=display.toFloat();
         bevel(g,r,7.f);
@@ -487,53 +507,57 @@ private:
         g.drawHorizontalLine(juce::roundToInt(glass.getY())+1,glass.getX()+5,glass.getRight()-5);
         const bool valid=live()&&hostGate()==B::none&&!observation.rackBypassed&&processor.acceptedSettings().enabled;
         label(g,spectrum?"NOISE SPECTRUM  dBFS/bin":"GAIN REDUCTION  dB",{29,97,300,21},11.f,true);
-        label(g,capturing()?"Capturing":spectrum?"Tap for GR":"Tap for spectrum",{416,97,125,21},10.f,false,juce::Justification::centredRight);
-        label(g,juce::String(modeName(valid?observation.effectiveMode:processor.acceptedSettings().mode))+(valid?" / Live":" / Offline"),{29,116,340,18},10.f);
+        label(g,spectrum?"Meters":"Spectrum",{416,97,125,21},10.f,false,juce::Justification::centredRight);
         if(spectrum)drawSpectrum(g,valid);else{
             for(int row=0;row<2;++row){
                 const auto reduction=valid?-db(row==0?observation.spectralGain:observation.residualGain):0.f;
-                const int y=140+row*34;
+                const int y=131+row*36;
                 label(g,row==0?"Denoise":"Expander",{29,y,320,15},11.f);
-                label(g,valid?juce::String(reduction,1)+" dB":juce::String::fromUTF8("—"),{463,y,77,15},11.f,false,juce::Justification::centredRight);
+                label(g,valid?juce::String(reduction,1)+" dB":juce::String::fromUTF8("—"),{463,y,77,15},11.f,true,juce::Justification::centredRight);
                 for(int i=0;i<24;++i){
-                    const auto cell=juce::Rectangle<float>{float(30+i*21),float(y+16),19.f,8.f};
+                    const int x=30+i*21;
                     const bool lit=reduction>float(i)*4.f;
-                    if(lit){g.setColour(juce::Colour(0x4282d6c1));g.fillRoundedRectangle(cell.expanded(.6f),2.f);}
+                    if(lit){g.drawImageAt(litMeterSegment(row),x-2,y+14);continue;}
+                    const auto cell=juce::Rectangle<float>{float(x),float(y+16),19.f,8.f};
                     g.setColour(juce::Colour(0xff060c10));g.fillRoundedRectangle(cell.expanded(.4f),1.5f);
-                    g.setColour(juce::Colour(lit?(row==0?0xff82d6c1:0xffe0b761):0xff1f2f39));
-                    g.fillRoundedRectangle(cell,1.2f);
-                    if(lit){g.setColour(juce::Colour(0x88f2fff9));
-                        g.drawHorizontalLine(int(cell.getY()+1),cell.getX()+1.5f,cell.getRight()-1.5f);}
+                    g.setColour(juce::Colour(0xff1f2f39));g.fillRoundedRectangle(cell,1.2f);
                 }
             }
         }
         const auto learnState=observation.learnStatus;
-        const auto s=processor.acceptedSettings();
-        label(g,!valid?"No live telemetry":observation.profile?"Noise profile learned":
-              s.manual.enabled?"Pause expander active":"No noise profile",{29,214,218,19},10.f);
-
-        label(g,!valid?juce::String::fromUTF8("Learn —"):learnState==P::LearnStatus::Rejected?"No usable capture":
-              capturing()?juce::String(int(observation.spectrum.progress*100))+"% noise captured":learnState==P::LearnStatus::Accepted?"Learn: accepted":"Learn optional",
-              {276,214,170,19},10.f,false,juce::Justification::centredRight);
-        label(g,valid?juce::String(observation.latency)+" samples":juce::String::fromUTF8("Latency —"),
-              {450,214,90,19},10.f,false,juce::Justification::centredRight);
+        if(capturing())label(g,juce::String(int(observation.spectrum.progress*100))+"% noise captured",
+                            {29,214,512,19},10.f);
+        else if(learnState==P::LearnStatus::Rejected)label(g,"No usable capture. Learn during a quiet pause.",
+                            {29,214,512,19},10.f);
+        else if(!valid&&!spectrum)label(g,"No live input",{29,214,512,19},10.f);
     }
     void drawSpectrum(juce::Graphics& g,bool valid){
-        const juce::Rectangle<float> plot{30,135,512,71};const auto& sp=observation.spectrum;
+        const juce::Rectangle<float> plot{30,124,512,82};const auto& sp=observation.spectrum;
         auto y=[&](float d){return plot.getBottom()-juce::jlimit(0.f,1.f,(d+120.f)/120.f)*plot.getHeight();};
-        for(int i=0;i<5;++i){g.setColour(juce::Colour(0xff243b3e));g.drawHorizontalLine(int(y(-30.f*float(i))),plot.getX(),plot.getRight());}
+        for(int i=0;i<5;++i){g.setColour(juce::Colour(0x64384a53));g.drawHorizontalLine(int(y(-30.f*float(i))),plot.getX(),plot.getRight());}
+        // Cache the log-frequency geometry. Reuse one path per trace for
+        // the two small halos and the sharp core; no image blur or new clock.
+        static const auto logBins=[]{
+            std::array<float,257> bins{};
+            for(std::size_t i=1;i<bins.size();++i)bins[i]=std::log(float(i));
+            return bins;
+        }();
         auto curve=[&](const auto& a,juce::Colour ink){
-            if(sp.bins<2||sp.bins>int(a.size()))return;
+            if(sp.bins<3||sp.bins>int(a.size())||sp.bins>int(logBins.size()))return;
+            const float slope=plot.getWidth()/logBins[std::size_t(sp.bins-1)];
             juce::Path path;
+            path.preallocateSpace(sp.bins*3);
             for(int j=1;j<sp.bins;++j){
-                const float x=plot.getX()+std::log(float(j))/std::log(float(sp.bins-1))*plot.getWidth();
+                const float x=plot.getX()+logBins[std::size_t(j)]*slope;
                 const auto at=juce::Point<float>{x,y(10.f*std::log10(std::max(1.e-12f,a[std::size_t(j)])))};
                 if(j==1)path.startNewSubPath(at);else path.lineTo(at);
             }
-            g.setColour(ink);g.strokePath(path,juce::PathStrokeType(1.15f));
+            g.setColour(ink.withAlpha(.12f));g.strokePath(path,juce::PathStrokeType(5.f));
+            g.setColour(ink.withAlpha(.27f));g.strokePath(path,juce::PathStrokeType(2.8f));
+            g.setColour(ink.interpolatedWith(juce::Colours::white,.29f));g.strokePath(path,juce::PathStrokeType(1.25f));
         };
-        if(valid&&sp.inputValid)curve(sp.input,juce::Colour(0xff89e1cb));
-        if(valid&&sp.noiseValid)curve(sp.noise,juce::Colour(0xffffba76));
+        if(valid&&sp.inputValid)curve(sp.input,juce::Colour(0xff55fadd));
+        if(valid&&sp.noiseValid)curve(sp.noise,juce::Colour(0xffffb75a));
         if(!valid||(!sp.inputValid&&!sp.noiseValid))label(g,"Waiting for live spectrum",{30,154,512,24},11.f,false,juce::Justification::centred);
     }
     void drawProfessional(juce::Graphics& g){

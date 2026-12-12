@@ -124,6 +124,7 @@ int main(int argc,char** argv){
     settle();
     check(p.acceptedSettings().spectralManual&&near(p.acceptedSettings().noiseOffsetDb,6.f)&&
           near(p.acceptedSettings().cleanDb,11.5f),"clockwise uses the real profile offset, not the reduction cap");
+    if(argc==2)write(snap(),juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("anti-noiz-native-live-glow.png").getFullPathName());
     const auto count=serial;press("an.lcd");check(serial==count,"LCD view switch submits no audio edit");
     gate=B::rack;face->refresh();const auto off=snap();
     check(!find<juce::Button>(*face,"an.learn").isEnabled()&&!find<juce::Button>(*face,"an.power").isEnabled(),

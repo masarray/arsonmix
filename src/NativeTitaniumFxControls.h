@@ -46,21 +46,25 @@ inline juce::Colour paintKey(juce::Graphics& g,juce::Rectangle<float> bounds,juc
 }
 // One painter for the approved compressor cap (baked contact shadow),
 // engraved outer track, illuminated arc and fixed-body moving pointer.
+enum class KnobLamp { titanium, bright, inactive };
 inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,
-                      juce::Colour ink,const juce::Image& cap){
+                      juce::Colour ink,const juce::Image& cap,KnobLamp lamp=KnobLamp::titanium){
     const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(56.f,56.f);
     const auto c=b.getCentre();const float r=25.f;
     g.setColour(juce::Colour(0xff5a6c75));juce::Path path;path.addCentredArc(c.x,c.y,r,r,0,from,to,true);g.strokePath(path,juce::PathStrokeType(1.2f));
-    if(f>0){
+    const bool bright=lamp==KnobLamp::bright;
+    const bool on=lamp!=KnobLamp::inactive;
+    if(f>0&&on){
         juce::Path arc;arc.addCentredArc(c.x,c.y,r,r,0,from,from+f*(to-from),true);
-        g.setColour(ink.withAlpha(.11f));g.strokePath(arc,juce::PathStrokeType(5.5f));
-        g.setColour(ink.withAlpha(.20f));g.strokePath(arc,juce::PathStrokeType(3.8f));
-        g.setColour(ink);g.strokePath(arc,juce::PathStrokeType(1.5f));
+        g.setColour(ink.withAlpha(bright?.18f:.11f));g.strokePath(arc,juce::PathStrokeType(bright?6.5f:5.5f));
+        g.setColour(ink.withAlpha(bright?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(bright?4.3f:3.8f));
+        g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(bright?1.8f:1.5f));
     }
     if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f,54.f).translated(0.f,2.f));
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
     const juce::Line<float> pointer{off(9),off(17)};
-    g.setColour(ink.withAlpha(.21f));g.drawLine(pointer,3.6f);
-    g.setColour(ink);g.drawLine(pointer,1.6f);
+    if(on){g.setColour(ink.withAlpha(bright?.36f:.21f));g.drawLine(pointer,bright?5.2f:3.6f);}
+    g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.58f):ink);
+    g.drawLine(pointer,bright?1.9f:1.6f);
 }
 } // namespace armix::ui::titanium_fx
