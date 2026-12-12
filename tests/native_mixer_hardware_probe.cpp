@@ -45,6 +45,32 @@ int main(int argc,char** argv) {
         rackMenu.getIdealPopupMenuItemSize("Move to the assigned lead vocal processing group rack",false,48,menuWidth,menuHeight);
         require(menuWidth+2*rackMenu.getPopupMenuBorderSize()>184&&menuHeight==29,
                 "Long context captions expand horizontally rather than adding a second scale");
+        // Exercise the painter used by both native context-menu peers. A
+        // composited peer must leave corners clear; the opaque fallback must
+        // paint them graphite, never expose JUCE's default white background.
+        const bool canComposite=juce::Desktop::canUseSemiTransparentWindows();
+        for(auto* menuLook:{&clickMenu,&rackMenu}){
+            const auto peerColour=menuLook->findColour(juce::PopupMenu::backgroundColourId);
+            require(peerColour.isOpaque()!=canComposite,"Context popup peer opacity follows desktop capability");
+            juce::Image face(juce::Image::ARGB,184,37,true);
+            juce::Graphics faceGraphics(face);
+            menuLook->drawPopupMenuBackground(faceGraphics,184,37);
+            const auto graphite=juce::Colour(0xff171f24);
+            require(face.getPixelAt(0,0)==(canComposite?juce::Colours::transparentBlack:graphite),
+                    "Context menu corner is transparent or graphite, never white");
+            require(face.getPixelAt(92,18)==graphite,"Context menu body stays opaque graphite");
+            const juce::Rectangle<int> rowBounds(4,4,176,29);
+            auto paintRow=[&](bool active,bool highlighted){
+                menuLook->drawPopupMenuItem(faceGraphics,rowBounds,false,active,highlighted,false,false,
+                    {},{},nullptr,nullptr);
+            };
+            paintRow(false,true);
+            require(face.getPixelAt(92,18)==graphite,"Disabled context item does not light up");
+            paintRow(true,true);
+            const auto highlighted=face.getPixelAt(92,18);
+            require(highlighted==juce::Colour(0xff27434f)||highlighted==juce::Colour(0xff203943),
+                    "Active context item uses the shared hover or press face");
+        }
         HardwareArtwork assets;
         const auto keys=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize);
         const auto pfl=juce::ImageFileFormat::loadFrom(NativeMixerArtworkBinary::pfl_png,NativeMixerArtworkBinary::pfl_pngSize);

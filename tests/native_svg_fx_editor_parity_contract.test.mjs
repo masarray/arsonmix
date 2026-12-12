@@ -51,12 +51,19 @@ test('8D SonKu and default native FX captions use the same accepted Power face',
   const control=read('src/FxCaptionPowerControl.h');
   const sonku=read('src/SonKuFlagshipV2Skin.h');
   const close=read('src/ArSonFloatingCloseButton.h');
-  assert.match(close,/jmin\(face\.getWidth\(\),face\.getHeight\(\)\)-2\.f/);
+  assert.match(close,/iconExtent=22\.f/);
+  assert.match(close,/const auto extent=juce::jmin\(iconExtent,juce::jmin\(hit\.getWidth\(\),hit\.getHeight\(\)\)-2\.f\)/);
+  assert.match(close,/hit\.withSizeKeepingCentre\(extent,extent\)/);
   assert.match(sonku,/paintSonKuCaptionPower\(g,r,sharedPowerState\(state\)/);
   assert.match(control,/paintSonKuCaptionPower\(g,getLocalBounds\(\)\.toFloat\(\),state_,isEnabled\(\)/);
   assert.match(control,/state_==FxCaptionPower::active,juce::dontSendNotification/);
   assert.doesNotMatch(control,/setClickingTogglesState\(true\)/);
-  for(const val of ['0x76f0b9','0xe99b9f','0xf0c483','0x8498a4'])assert.ok(painter.includes(val));
+  const overlay=read('src/NativeBuiltInFxBypassOverlay.h');
+  assert.match(overlay,/builtInFxBypassAmber=0xffffa53cu/);
+  assert.match(overlay,/g\.setColour\(juce::Colour\(builtInFxBypassAmber\)\)/);
+  assert.match(painter,/const auto ink=juce::Colour\(bypassed\?builtInFxBypassAmber:active\?0xffadf8ffu:0xff7d8b90u\)/);
+  assert.match(painter,/\(active\|\|bypassed\)\?ink\.withAlpha\(/);
+  assert.match(painter,/if\(active\) \{\s*const auto cyan=juce::Colour\(figmaGreen\?0xff38f568u:0xff23dcffu\)/);
   for(const name of ['KeyControl','Enhancer','Limiter','LegacyHarmony','AntiNoiz']){
     const editor=read(stem+name+'NativeEditor.h');
     assert.match(editor,/FxCaptionPowerControl power\{/);
