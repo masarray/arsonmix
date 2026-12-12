@@ -87,7 +87,7 @@ test('quiet close keeps the CEF session and immediately gates only Browser PCM',
   assert.match(ingress,/if\(\(state&1u\)\|\|state!=preparedPresentation_\.load/);
   assert.match(ingress,/source_\.stop\(\);mailbox->discardQueued\(\);observed_=0;/);
   assert.match(host,/Presentation::nativeMixer&&workspace_\.hasRetainedPage\(\)\)workspace_\.showCurrentPage\(\);/);
-  assert.match(work,/if\(!alreadyActive&&currentUrl\.isNotEmpty\(\)/);
+  assert.match(work,/if\(!alreadyActive\)\s*session\.send\(Action::navigate,0,0,0,0,0,savedAddress\(\)\);/);
 });
 test('recent Browser pages are local, bounded, and saved in one debounced write',()=>{
   const work=read('src/browser/NativeBrowserWorkspace.h');
@@ -125,7 +125,7 @@ test('SVG application input shares the asynchronous worker, never an optimistic 
 
 test('Browser ribbon is contextual and music sources reuse the existing runtime',()=>{
   const workspace=read('src/browser/NativeBrowserWorkspace.h');
-  assert.match(native,/return \{&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&browserTab,&dlmsTab\}/);
+  assert.match(native,/return \{&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&browserTab,&dlmsTab\}/);
   assert.match(native,/browserViewport\.setVisible\(show&&i==Workflow::browser\)/);
   assert.match(native,/onBrowser\(browserVisible&&browserVisible\(\)\?3:0\)/);
   assert.match(main,/browserHost_->openShortcut\(url\)/);
@@ -186,4 +186,36 @@ test('SVG hardware patch commits only an unambiguous input to the canonical sour
  assert.match(nativeBank,/physical\.begin\(projection,physicalSnapshot,id,false,choice,now\(\)\)/);
  assert.match(nativeBank,/if\(!output\|\|\(bus!="MAIN"&&bus!="MONITOR"\)\)return;/);
  assert.match(main,/engine_\.patchNativeInputSource\(/);
+});
+
+test('Player uses the existing native transport and compact tabs retain menu access',()=>{
+  assert.match(native,/if\(workflow==Workflow::player\)dispatchAudioIo\("nativeAuxPlayer"\)/);
+  assert.match(native,/&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover/);
+  assert.match(native,/for\(auto\* button:ribbonButtons\(\)\)if\(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible\(\)\)\{[\s\S]*?button->setBounds\(tools.removeFromLeft\(width\)\)/);
+  assert.match(main,/if\(action=="nativeAuxPlayer"\)\{openNativePlayer\(\);return;\}/);
+  assert.match(native,/compactWorkflows=!showWideWorkflows\(available\)/);
+  assert.match(native,/!compactWorkflows\|\|workflow==Workflow::mixer\|\|workflow==Workflow::audioIo\|\|\s*workflow==Workflow::browser\|\|workflow==Workflow::dlms/);
+  for(const [id,label] of [[19,'Effects'],[20,'Routing'],[21,'Scenes']])
+    assert.ok(native.includes('menu.addItem('+id+',"'+label+'"'));
+  assert.match(native,/quickPlayer\.onClick=\[this\]\{dispatchAudioIo\("nativeAuxPlayer"\)/);
+});
+
+test('Browser and Mixer status bars share a shell-space band independent of mixer zoom',()=>{
+  const browser=read('src/browser/NativeBrowserWorkspace.h');
+  const geometry=read('src/native_mixer/MixerRibbonGeometry.h');
+  assert.match(geometry,/mixerStatusBarHeight=20/);
+  assert.match(browser,/removeFromBottom\(mixerStatusBarHeight\)/);
+  assert.match(browser,/getHeight\(\)-mixerStatusBarHeight/);
+  assert.match(native,/mixerArea\.withTrimmedBottom\(std::min\(mixerArea\.getHeight\(\),mixerStatusBarHeight\)\)/);
+  assert.match(native,/native\.routingBank\(\)\.drawStatusFooter\(g,mixerFooterBounds\)/);
+  assert.match(native,/int\(std::floor\(bodyWithoutFooter\.getHeight\(\)\/scale\)\)/);
+});
+
+test('Titlebar shortcuts light their own glyph while pressed without changing their actions',()=>{
+  const shortcut=native.split('class Shortcut final:public juce::TextButton')[1].split('juce::TextButton mode')[0];
+  assert.match(shortcut,/const bool lit=down&&isEnabled\(\)/);
+  assert.match(shortcut,/if\(lit\)\{[\s\S]*?accent\.withAlpha\(\.60f\)/);
+  assert.match(shortcut,/g.setColour\(lit\?accent\.interpolatedWith\(juce::Colours::white,\.60f\)/);
+  assert.match(native,/quickSoundPad\.setToggleable\(true\)/);
+  assert.match(native,/for\(auto\* caption:captionButtons\(\)\)caption->useNeonPressedFace\(true\)/);
 });

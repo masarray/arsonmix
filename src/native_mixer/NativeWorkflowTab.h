@@ -8,7 +8,7 @@
 namespace armix::native_mixer {
 class NativeWorkflowTab final : public juce::Button {
 public:
-    enum class Workflow : std::size_t { mixer, audioIo, fx, routing, scenes, browser, dlms };
+    enum class Workflow : std::size_t { mixer, audioIo, fx, routing, scenes, player, browser, dlms };
     static constexpr int svgWidth=126,svgHeight=32,overlap=22,designAdvance=svgWidth-overlap;
     NativeWorkflowTab(const char* title,Workflow workflow)
         :juce::Button(title){juce::ignoreUnused(workflow);setTitle(title);setWantsKeyboardFocus(true);setToggleable(true);}

@@ -1548,7 +1548,7 @@ public:
     }
     std::function<void(FoldState)> onFoldChanged;
     static constexpr int workflowRibbonHeight=42;
-    static constexpr int statusHeight=20;
+    static constexpr int statusHeight=mixerStatusBarHeight;
     int stripDeckTop()const noexcept{return commandHeight;}
     std::function<void()> onStatusChanged,onOpenAudioIo,onOpenSecondaryOutputs;
     void useExternalFooter(){externalFooter=true;}

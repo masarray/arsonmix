@@ -17,8 +17,11 @@ class NativeSoundPadStrip final : public juce::Component {
         }
         std::function<void()> menu;
         void update(juce::String text,juce::Colour hue,const juce::Drawable* icon,
-                    const juce::Drawable* loopIcon,bool occupied,bool playing,bool preparing){
-            if(label==text&&tone==hue&&glyph==icon&&loop==loopIcon&&loaded==occupied&&
+                    const juce::Drawable* loopIcon,bool occupied,bool playing,bool preparing,std::uint64_t sequence){
+            const bool newVoice=sequence!=lastPlayback;
+            lastPlayback=sequence;
+            if(playing||newVoice)playbackSeenSincePress=true;
+            if(!newVoice&&label==text&&tone==hue&&glyph==icon&&loop==loopIcon&&loaded==occupied&&
                active==playing&&loading==preparing)return;
             label=std::move(text);tone=hue;glyph=icon;loop=loopIcon;
             loaded=occupied;active=playing;loading=preparing;
@@ -27,11 +30,15 @@ class NativeSoundPadStrip final : public juce::Component {
         }
         void mouseDown(const juce::MouseEvent& e)override{
             if(e.mods.isPopupMenu()){if(menu)menu();return;}
-            if(e.mods.isLeftButtonDown())Button::mouseDown(e);
+            if(e.mods.isLeftButtonDown()){
+                playbackSeenSincePress=false;
+                Button::mouseDown(e);
+            }
         }
         void mouseUp(const juce::MouseEvent& e)override{
             if(!e.mods.isPopupMenu())Button::mouseUp(e);
         }
+        void rejectPress(){if(!playbackSeenSincePress){playbackSeenSincePress=true;repaint();}}
         bool keyPressed(const juce::KeyPress& k)override{
             if(k==juce::KeyPress(juce::KeyPress::F10Key,juce::ModifierKeys::shiftModifier,0)){
                 if(menu)menu();return true;
@@ -46,13 +53,14 @@ class NativeSoundPadStrip final : public juce::Component {
             g.setColour(juce::Colour(0xff24282a));g.drawRoundedRectangle(r.reduced(.5f),5,1);
             auto silicone=r.reduced(2,1).withTrimmedBottom(2);
             if(down)silicone.translate(0,1);
-            // The pressed reflection is mechanical feedback. The lamp itself
-            // is driven only by the render owner's active playback readback.
+            // Click shares the live lamp appearance for immediate feedback.
+            // Render readback then owns the lamp even if playback ends
+            // before the mouse is released.
+            const bool lit=active||(down&&loaded&&!loading&&!playbackSeenSincePress);
             const auto white=juce::Colour(loading&&!active?0xffe3e4e1:0xfff1f1ed);
             const auto light=tone.withMultipliedSaturation(1.24f);
-            const auto tint=active?light:white.interpolatedWith(tone,
-                !loaded?0.f:down&&!loading?.33f:hover?.17f:.13f);
-            if(active){
+            const auto tint=lit?light:white.interpolatedWith(tone,!loaded?0.f:hover?.22f:.13f);
+            if(lit){
                 // Two inexpensive edge layers, clipped to this cap's socket.
                 g.setColour(light.withAlpha(.25f));g.drawRoundedRectangle(silicone.expanded(1.2f),5.6f,2.4f);
                 g.setColour(light.withAlpha(.58f));g.drawRoundedRectangle(silicone.expanded(.25f),5.f,1.5f);
@@ -68,7 +76,7 @@ class NativeSoundPadStrip final : public juce::Component {
             rim.addColour(.18,juce::Colour(0x50fffdf6));rim.addColour(.76,juce::Colour(0x08ffffff));
             g.setGradientFill(rim);g.drawRoundedRectangle(p.reduced(.8f),4,1.45f);
             const bool focus=hasKeyboardFocus(false);
-            if(active){
+            if(lit){
                 g.setGradientFill(juce::ColourGradient(tint.interpolatedWith(juce::Colours::white,.55f).withAlpha(.30f),c.x,c.y,
                     light.withAlpha(0.f),c.x+35,c.y,true));
                 g.fillRoundedRectangle(p.reduced(1.f),4);
@@ -93,7 +101,8 @@ class NativeSoundPadStrip final : public juce::Component {
         juce::String label;
         juce::Colour tone{0xffe9838d};
         const juce::Drawable *glyph=nullptr,*loop=nullptr;
-        bool loaded=false,active=false,loading=false;
+        std::uint64_t lastPlayback=0;
+        bool loaded=false,active=false,loading=false,playbackSeenSincePress=false;
     };
     class Tool final:public juce::Button {
     public:
@@ -169,9 +178,12 @@ public:
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
         if(id.isEmpty())return;
-        for(auto& request:requests)if(request==id){
-            request.clear();
-            if(v.getProperty("ok",false)!=juce::var(true))setDescription("Sample trigger was not admitted. Check its route or sample.");
+        for(std::size_t i=0;i<requests.size();++i)if(requests[i]==id){
+            requests[i].clear();
+            if(v.getProperty("ok",false)!=juce::var(true)){
+                if(i/10==std::size_t(page))caps[i%10].rejectPress();
+                setDescription("Sample trigger was not admitted. Check its route or sample.");
+            }
             return;
         }
     }
@@ -362,7 +374,8 @@ private:
             const auto* icon=glyphs->find(p.getProperty("icon","wave").toString());
             cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs->find("wave"),
                 bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,
-                bool(p.getProperty("loaded",false)),bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)));
+                bool(p.getProperty("loaded",false)),bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)),
+                decimalId(p.getProperty("lastTrigger",{}),true).value_or(0));
             cap.setEnabled(p.isObject());
         }
         prev.setEnabled(page>0);next.setEnabled(page<1);

@@ -155,7 +155,7 @@ function BrowserSetupTicks(): LongWord;
 
 function BrowserWelcomeGeneration(Param: String): String;
 begin
-  Result := GetDateTimeString('yyyymmddhhnnss', '', '') + '-' + IntToStr(BrowserSetupTicks());
+  Result := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(BrowserSetupTicks());
 end;
 
 function CloseWinHandle(EventHandle: THandle): Boolean;

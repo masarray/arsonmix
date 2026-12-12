@@ -254,7 +254,11 @@ try {
     $setupArgs=@("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/NOCLOSEAPPLICATIONS","/DIR=$install")
     $firstLog=Join-Path $work "vbcable-silent-install.log"
     $first=Start-Process -FilePath $setup -ArgumentList ($setupArgs+('/LOG="'+$firstLog+'"')) -Wait -PassThru
+    if($first.ExitCode -ne 0){Show-UpgradeDiagnostics $firstLog}
     Assert-Condition ($first.ExitCode -eq 0) ("First test install exit="+$first.ExitCode)
+    $welcomeFile=Join-Path $install "browser-welcome.ini"
+    $firstWelcome=Get-Content -LiteralPath $welcomeFile -Raw
+    Assert-Condition ($firstWelcome -match '(?m)^Generation=\d{14}-\d+\s*$') "Missing Browser welcome generation after first install"
     $firstLogText=Get-Content -LiteralPath $firstLog -Raw
     # Installed payload may be logged. A Parameters entry would mean execution.
     Assert-Condition ($firstLogText -notmatch '(?im)^.*Parameters:.*ArSonMixVBCableInstall\.ps1') "Silent Inno setup executed the driver helper"
@@ -331,6 +335,8 @@ try {
     Write-Host "INNO_UPGRADE_DIAG exit=$($upgrade.ExitCode) exited=$exited marker=$markerText hashOk=$($newHash -eq $fixtureHash)"
     Show-UpgradeDiagnostics $log
     Assert-Condition ($upgrade.ExitCode -eq 0) "Silent Inno upgrade returned error"
+    $nextWelcome=Get-Content -LiteralPath $welcomeFile -Raw
+    Assert-Condition ($nextWelcome -match '(?m)^Generation=\d{14}-\d+\s*$' -and $nextWelcome -ne $firstWelcome) "Reinstall did not refresh Browser welcome generation"
     $acceptedSaves=@("WM_CLOSE_SAVED","RM_QUERY_SAVED","RM_ENDSESSION_SAVED","INSTALLER_HANDSHAKE_SAVED")
     Assert-Condition ($exited -and $marker -and ($acceptedSaves -contains $markerText)) "Inno did not request a saved, graceful Windows session close"
     Assert-Condition ($newHash -eq $fixtureHash) "Updated installed fixture hash mismatch"

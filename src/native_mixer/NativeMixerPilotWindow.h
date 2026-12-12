@@ -31,7 +31,10 @@ public:
         layoutPreferences(std::move(preferences)){
         bank.onIntent=std::move(dispatch);
         bank.useExternalFooter();
-        bank.onStatusChanged=[this]{repaint(getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));};
+        bank.onStatusChanged=[this]{
+            if(onHostedFooterChanged)onHostedFooterChanged();
+            else repaint(getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));
+        };
         viewport.setScrollBarsShown(true,false);
         viewport.setViewedComponent(&bank,false);
         addAndMakeVisible(viewport);
@@ -53,11 +56,16 @@ public:
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
     void paint(juce::Graphics& g)override{
-        bank.drawStatusFooter(g,getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));
+        if(!onHostedFooterChanged)
+            bank.drawStatusFooter(g,getLocalBounds().removeFromBottom(NativeMixerBank::statusHeight));
     }
     void resized()override{
-        viewport.setBounds(getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));layoutViewport();
+        viewport.setBounds(onHostedFooterChanged?getLocalBounds():getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));
+        layoutViewport();
     }
+    // Hosted chrome is not part of the height-scaled mixer body. Standalone
+    // surfaces retain their own status footer.
+    std::function<void()> onHostedFooterChanged;
     // Commit the rectangle and bank budget together. Applying an
     // intermediate width first would reflow channel selection twice.
     void setResponsiveBounds(juce::Rectangle<int> bounds,std::optional<std::size_t> capacity,
@@ -213,6 +221,7 @@ private:
         setOpaque(true);
         if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
         addChildComponent(native);
+        native.onHostedFooterChanged=[this]{if(nativeSelected)repaint(mixerFooterBounds);};
         for(auto* button:std::array<juce::TextButton*,3>{&file,&mode,&resumeAudio}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
         }
@@ -242,6 +251,7 @@ private:
         minimise.onClick=[this]{if(onWindow)onWindow(WindowCommand::minimise);};
         maximise.onClick=[this]{if(onWindow)onWindow(WindowCommand::maximise);};
         close.onClick=[this]{if(onWindow)onWindow(WindowCommand::close);};
+        for(auto* caption:captionButtons())caption->useNeonPressedFace(true);
         addChildComponent(ribbon);
         auto& mixerBank=native.routingBank();
         ribbon.addChildComponent(mixerBank.mixerRibbonViewport());
@@ -340,6 +350,8 @@ private:
         resumeAudio.setTooltip("Restore sound to the current verified MAIN output");
         quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
+        playerOpen.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
+        playerQueue.onClick=[this]{dispatchAudioIo("nativeAuxPlayerQueue");};
         mode.setTitle("Return to the native mixer");
         mode.onClick=[this]{switchRenderer();};
         addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());audioPanel.bindInputs(native.routingBank());
@@ -373,6 +385,7 @@ private:
             if(workflow==Workflow::audioIo&&nativeActive()){showMixerWorkflow(workflow);openAudioIo();return;}
             if(workflow==Workflow::dlms){openDlms();return;}
             showMixerWorkflow(workflow);
+            if(workflow==Workflow::player)dispatchAudioIo("nativeAuxPlayer");
         };
         audioPanel.onPresented=[this]{presentAudioIoWindow();if(onAudioIoPresented)onAudioIoPresented();};
         audioPanel.onHidden=[this]{if(audioIoWindow)audioIoWindow->setVisible(false);};
@@ -416,6 +429,12 @@ private:
                 menu.addSeparator();menu.addSectionHeader("Workspaces");
                 menu.addItem(16,"Mixer");menu.addItem(17,"Record");menu.addItem(18,"DLMS");
             }
+            if(compactWorkflows){
+                menu.addSeparator();menu.addSectionHeader("Mixer tabs");
+                menu.addItem(19,"Effects",true,currentWorkflow==Workflow::fx);
+                menu.addItem(20,"Routing",true,currentWorkflow==Workflow::routing);
+                menu.addItem(21,"Scenes",true,currentWorkflow==Workflow::scenes);
+            }
             if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
             if(onBrowser){
                 menu.addSeparator();
@@ -425,7 +444,12 @@ private:
             }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>18)return;
+                    if(!safe||!safe->nativeActive()||result<1||result>21)return;
+                    if(result>=19){
+                        constexpr std::array<Workflow,3> overflow{Workflow::fx,Workflow::routing,Workflow::scenes};
+                        safe->showMixerWorkflow(overflow[std::size_t(result-19)]);return;
+                    }
+                    if(!safe->dispatchFile)return;
                     if(result>=16){
                         if(result==18)safe->openDlms();
                         else if(result==16)safe->showMixerWorkflow(Workflow::mixer);
@@ -608,9 +632,19 @@ public:
                 file.setBounds(centredChrome(bar.removeFromLeft(129),32));
                 const auto tabs=workflowTabs();
                 const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
+                compactWorkflows=!showWideWorkflows(available);
+                const int count=compactWorkflows?4:static_cast<int>(tabs.size());
                 const auto preferred=getWidth()<=760?80:getWidth()<=1200?90:NativeWorkflowTab::designAdvance;
-                const int advance=std::min(available/static_cast<int>(tabs.size()),preferred);
-                for(auto* tab:tabs)tab->setBounds(centredChrome(bar.removeFromLeft(advance),NativeWorkflowTab::svgHeight));
+                const int advance=std::min(available/count,preferred);
+                for(std::size_t i=0;i<tabs.size();++i){
+                    auto* tab=tabs[i];
+                    const auto workflow=static_cast<Workflow>(i);
+                    const bool visible=!compactWorkflows||workflow==Workflow::mixer||workflow==Workflow::audioIo||
+                                       workflow==Workflow::browser||workflow==Workflow::dlms;
+                    tab->setVisible(visible);
+                    tab->setBounds(visible?centredChrome(bar.removeFromLeft(advance),NativeWorkflowTab::svgHeight)
+                                          :juce::Rectangle<int>{});
+                }
                 bar.removeFromLeft(NativeWorkflowTab::overlap);
             }else mode.setBounds(bar.removeFromRight(190).reduced(2,4));
             statusBounds=bar.reduced(4,0);
@@ -636,8 +670,13 @@ public:
         const auto transform=juce::AffineTransform::scale(scale)
             .translated(mixerArea.getX()*(1-scale),mixerArea.getY()*(1-scale));
         if(native.getTransform()!=transform)native.setTransform(transform);
-        const auto logicalMixerArea=mixerArea.withSize(
-            int(std::floor(mixerArea.getWidth()/scale)),int(std::floor(mixerArea.getHeight()/scale)));
+        const auto bodyWithoutFooter=mixerArea.withTrimmedBottom(std::min(mixerArea.getHeight(),mixerStatusBarHeight));
+        const auto newFooter=mixerArea.withTop(bodyWithoutFooter.getBottom());
+        if(mixerFooterBounds!=newFooter){
+            repaint(mixerFooterBounds.getUnion(newFooter));mixerFooterBounds=newFooter;
+        }
+        const auto logicalMixerArea=bodyWithoutFooter.withSize(
+            int(std::floor(bodyWithoutFooter.getWidth()/scale)),int(std::floor(bodyWithoutFooter.getHeight()/scale)));
         // Keep the compact bank and pinned MAIN selected in shell coordinates;
         // a height-driven body transform must not change its breakpoints.
         native.setResponsiveBounds(logicalMixerArea,channelCapacity,padOpen?soundPad.get():nullptr,deckTop);
@@ -700,13 +739,15 @@ public:
         }else armix::ribbon_glass::drawBand(g,title,true);
         if(nativeSelected){
             const auto tabs=workflowTabs();
-            for(auto it=tabs.rbegin();it!=tabs.rend();++it)(*it)->paintFace(g);
+            for(auto it=tabs.rbegin();it!=tabs.rend();++it)if((*it)->isVisible())(*it)->paintFace(g);
             NativeWorkflowTab::paintWebFace(g,file.getBounds().withWidth(151).toFloat(),juce::Colour(0xff654b38),
                 juce::Colour(0xff473428),juce::Colour(0xff2e241e),juce::Colour(0xff88705c));
             // Centered tab faces touch this seam; keep the approved rail above their antialias fringe.
             g.setColour(juce::Colour(0xff2fa9c8));
             g.drawHorizontalLine(title.getBottom()-1,0,float(getWidth()));
         }
+        if(nativeSelected&&!mixerFooterBounds.isEmpty())
+            native.routingBank().drawStatusFooter(g,mixerFooterBounds);
         if(!nativeSelected&&statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
             g.setColour(juce::Colour((outputState=="AUDIO DRIVER NOT RESPONDING")?0xffd6b77b:0xff95d8ab));
@@ -715,7 +756,8 @@ public:
     }
 private:
     int mixerPreferredZoom=100;
-    juce::Rectangle<int> browserMixerBody;
+    juce::Rectangle<int> browserMixerBody,mixerFooterBounds;
+    bool compactWorkflows=false;
     static constexpr int headerHeight=34;
     static juce::Rectangle<int> centredChrome(juce::Rectangle<int> lane,int height){
         return lane.withSizeKeepingCentre(lane.getWidth(),height);
@@ -752,6 +794,7 @@ private:
         for(auto* b:dlmsButtons())b->setVisible(show&&i==Workflow::dlms);
         if(i!=Workflow::routing)routingViewport.setViewPosition(0,0);
         showSave.setVisible(show&&i==Workflow::scenes);showBrowse.setVisible(show&&i==Workflow::scenes);
+        playerOpen.setVisible(show&&i==Workflow::player);playerQueue.setVisible(show&&i==Workflow::player);
         if(i!=Workflow::scenes)showLibrary.hide();
         ioViewport.setVisible(show&&i==Workflow::audioIo);
         if(i!=Workflow::audioIo)ioViewport.setViewPosition(0,0);
@@ -775,8 +818,8 @@ private:
         if(!legacy||audioPanel.busy())return;
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
-    std::array<NativeWorkflowTab*,7> workflowTabs(){return {&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&browserTab,&dlmsTab};}
-    std::array<juce::TextButton*,9> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
+    std::array<NativeWorkflowTab*,8> workflowTabs(){return {&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&browserTab,&dlmsTab};}
+    std::array<juce::TextButton*,11> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
@@ -857,7 +900,8 @@ private:
     NativeShowPanel showLibrary;
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},ioTab{"Audio I/O",Workflow::audioIo},
         fxTab{"Effects",Workflow::fx},routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},
-        browserTab{"Browser",Workflow::browser},dlmsTab{"DLMS",Workflow::dlms};
+        playerTab{"Player",Workflow::player},browserTab{"Browser",Workflow::browser},dlmsTab{"DLMS",Workflow::dlms};
+    juce::TextButton playerOpen{"Open Player"},playerQueue{"Queue"};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
     juce::Component browserCommands;
@@ -922,11 +966,20 @@ private:
             const auto c=face.getCentre();
             const bool on=getToggleState();
             const auto magenta=juce::Colour(0xfff299dd);
+            const auto cyan=juce::Colour(0xff55d9f3);
+            const auto accent=juce::Colour(glyph==Glyph::youtube?0xffff6169:glyph==Glyph::pads?0xfff299dd:0xff55d9f3);
+            const bool lit=down&&isEnabled();
             armix::ribbon_glass::drawKey(g,face.reduced(.5f),isEnabled(),on,over,down,
-                hasKeyboardFocus(false),glyph==Glyph::pads?magenta:juce::Colour(0xff55d9f3),true);
-            g.setColour((on?magenta:juce::Colour(glyph==Glyph::youtube?0xffff9e9f:0xffd8e8ec))
-                         .withMultipliedAlpha(down?.72f:1.f));
+                hasKeyboardFocus(false),lit?accent:glyph==Glyph::pads?magenta:cyan,true);
             const float x=c.x,y=c.y+(down?1.f:0.f);
+            if(lit){
+                const juce::Point<float> centre{x,y};
+                g.setGradientFill(juce::ColourGradient(accent.withAlpha(.60f),centre,
+                    accent.withAlpha(0.f),centre.translated(12.f,0.f),true));
+                g.fillRoundedRectangle(face.reduced(1.5f),4.f);
+            }
+            g.setColour(lit?accent.interpolatedWith(juce::Colours::white,.60f):
+                on?magenta:juce::Colour(glyph==Glyph::youtube?0xffff9e9f:0xffd8e8ec));
             if(glyph==Glyph::pads){
                 for(float i:{-7.f,1.f})for(float j:{-7.f,1.f})
                     g.drawRoundedRectangle(x+i,y+j,6.f,6.f,1.4f,1.2f);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "BrowserWorkspaceLayout.h"
+#include "../native_mixer/MixerRibbonGeometry.h"
 #include "BrowserAddressPolicy.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
 #if defined(_WIN32)
@@ -764,7 +765,7 @@ public:
         drawBrowserChassis(g,getLocalBounds());
         g.setColour(juce::Colour(0xff151719));
         g.drawHorizontalLine(armix::browser::browserToolbarHeight-1,0.f,float(getWidth()));
-        g.drawHorizontalLine(getHeight()-24,0.f,float(getWidth()));
+        g.drawHorizontalLine(getHeight()-mixerStatusBarHeight,0.f,float(getWidth()));
     }
     void resized()override{
         auto r=getLocalBounds();
@@ -774,7 +775,7 @@ public:
         const std::array<juce::TextButton*,4> navigation{&back,&forward,&reload,&home};
         for(std::size_t i=0;i<navigation.size();++i)navigation[i]->setBounds(rect(nav.navigation[i]));
         more.setBounds(rect(nav.more));closeButton.setBounds(rect(nav.close));address.setBounds(rect(nav.address));
-        auto foot=r.removeFromBottom(24).reduced(2,1);
+        auto foot=r.removeFromBottom(mixerStatusBarHeight).reduced(2,1);
         zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
         zoomReset.setBounds(foot.removeFromRight(46));foot.removeFromRight(4);
         zoomMinus.setBounds(foot.removeFromRight(26));foot.removeFromRight(6);
