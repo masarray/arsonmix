@@ -119,6 +119,7 @@ public:
         }
         fft_.prepare(n_);
         prepareTiming();
+        auditionStep_=200.f/float(rate_);
         context_.prepare(rate_,hop_);
         manual_.prepare(rate_,channels_,n_);manualActive_=false;
         voiceGain_.prepare(rate_,hop_);
@@ -134,7 +135,9 @@ public:
     bool setSettings(Settings s) noexcept {return applySettings(prepareSettings(s));}
     bool applySettings(const PreparedSettings& p) noexcept {
         if(!p.valid_)return false;
-        cancelAudition();
+        // Settings acceptance stays at the block boundary. Let an active
+        // Noise Only audition hand back to the aligned wet stream in 5 ms.
+        auditionRemaining_=0;
         const auto s=p.settings_;
         const auto next=resolveMode(s.mode,sourceRole_);
         if(profile_.learning()&&(s.manual.hpHz!=settings_.manual.hpHz||s.manual.lpHz!=settings_.manual.lpHz))cancelNativeLearn();
@@ -157,14 +160,14 @@ public:
     }
     bool beginLearn() noexcept {
         if(!ready_||!profile_.begin())return false;
-        cancelAudition();manual_.beginReference();
+        auditionRemaining_=0;manual_.beginReference();
         if(!profile_.valid()){context_.reset();voiceGain_.reset();tonalIdle_=false;powerValid_=false;}
         tonal_.begin(profile_.valid());return true;
     }
     // Audio-owned transient commands; preserve WOLA timeline on reset.
     bool clearProfile() noexcept {
         if(!ready_)return false;
-        cancelAudition();profile_.clear();manual_.clearReference();tonal_.clear();tonalIdle_=false;
+        auditionRemaining_=0;profile_.clear();manual_.clearReference();tonal_.clear();tonalIdle_=false;
         context_.reset();voiceGain_.reset();powerValid_=false;
         return true;
     }
@@ -198,8 +201,9 @@ public:
     // In-place mono/stereo, arbitrary partitions. Invalid layout leaves audio unchanged.
     void process(float* left,float* right,int samples) noexcept {
         if(!ready_||!left||(channels_==2&&(!right||left==right))||samples<=0)return;
+        float* const p[2]={left,right};
+        const bool useManual=settings_.enabled&&settings_.manual.enabled&&effectiveMode_!=Mode::Music;
         for(int i=0;i<samples;++i) {
-            float* const p[2]={left,right};
             const bool preview=auditionActive();
             float dry[2]={};
             for(int c=0;c<channels_;++c) {
@@ -219,7 +223,6 @@ public:
                 tonal_.apply(left[i],channels_==2?right[i]:unused,1.f-cleanFloor_);
             }
             if(preview)for(int c=0;c<channels_;++c)dry[c]-=p[c][i];
-            const bool useManual=settings_.enabled&&settings_.manual.enabled&&effectiveMode_!=Mode::Music;
             if(useManual){
                 const float gain=manual_.step(in_[0][pos_],channels_==2?in_[1][pos_]:0.f);
                 left[i]*=gain;if(channels_==2)right[i]*=gain;
@@ -230,7 +233,7 @@ public:
                 if(gain==1.f){manual_.reset();manualActive_=false;}
             }
             if(preview){
-                const float target=auditionRemaining_>0?1.f:0.f,step=200.f/float(rate_);
+                const float target=auditionRemaining_>0?1.f:0.f,step=auditionStep_;
                 auditionMix_=target>auditionMix_?std::min(target,auditionMix_+step):std::max(target,auditionMix_-step);
                 for(int c=0;c<channels_;++c)p[c][i]+=auditionMix_*(dry[c]-p[c][i]);
                 if(auditionRemaining_>0)--auditionRemaining_;
@@ -425,7 +428,7 @@ private:
     ManualExpander manual_{};
     bool manualActive_=false;
     int auditionRemaining_=0;
-    float auditionMix_=0;
+    float auditionMix_=0,auditionStep_=200.f/48000.f;
     float inverseNoiseScale_=1.f;
     TonalNoise tonal_{};
     bool tonalIdle_=false;

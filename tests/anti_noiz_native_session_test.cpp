@@ -21,6 +21,41 @@ static void testThresholdDirection(){
     check(gain(-6.f)>gain(0.f)&&gain(0.f)>gain(6.f)&&gain(6.f)>=.2f,
           "clockwise spectral threshold offset yields stronger suppression within the reduction cap");
 }
+static void testSpectralEditsKeepExpanderTimeline(){
+    Core ref,edited;
+    const auto defaults=NativeSession::roomStarter();
+    check(ref.setSettings(defaults)&&edited.setSettings(defaults)&&ref.prepare(48000,1)&&edited.prepare(48000,1),
+          "independent cold spectral control comparison");
+    std::array<float,127> a{},b{};
+    for(int block=0;block<1100;++block){
+        for(int i=0;i<127;++i){
+            const int at=block*127+i;
+            const double amp=at%24000<4600?.075:at%16000<7000?.0016:.0044;
+            a[i]=float(amp*std::sin(.11*at));b[i]=a[i];
+        }
+        if(block%3==1){auto s=defaults;s.noiseOffsetDb=float(block%39-19);check(edited.setSettings(s),"spectral-only setup");}
+        ref.process(a.data(),nullptr,127);edited.process(b.data(),nullptr,127);
+        check(a==b&&ref.residualGain()==edited.residualGain(),"spectral-only edits cannot retime the expander");
+    }
+}
+static void testAuditionReturnsOverFiveMilliseconds(){
+    constexpr int rate=48000, frames=128;
+    Core core;auto settings=NativeSession::roomStarter();
+    settings.mode=Core::Mode::Voice;settings.spectralManual=true;
+    check(core.setSettings(settings)&&core.prepare(rate,1)&&core.beginLearn(),"audition setup");
+    std::array<float,frames> a{};std::mt19937 gen(9);
+    std::uniform_real_distribution<float> noise(-.003f,.003f);
+    auto process=[&](int n){for(int i=0;i<n;++i)a[i]=noise(gen);core.process(a.data(),nullptr,n);};
+    for(int i=0;i<3*rate/frames;++i)process(frames);
+    check(core.hasProfile()&&core.audition(),"trusted profile starts Noise Only");
+    for(int i=0;i<5;++i)process(frames);
+    settings.noiseOffsetDb=2.f;
+    check(core.setSettings(settings)&&core.auditionActive(),"setting edit does not cut a live audition instantly");
+    process(frames);
+    check(core.auditionActive(),"ramp spans the block boundary");
+    for(int i=0;i<2;++i)process(frames);
+    check(!core.auditionActive(),"audition returns to the wet path in the bounded ramp");
+}
 static void testRoomStarterWithoutLearn(){
     for(auto role:{Core::SourceRole::Unknown,Core::SourceRole::SpeechMic}){
         constexpr int frames=128,rate=48000;
@@ -59,6 +94,8 @@ static void testRoomStarterWithoutLearn(){
 }
 int main(){
     testThresholdDirection();
+    testSpectralEditsKeepExpanderTimeline();
+    testAuditionReturnsOverFiveMilliseconds();
     testRoomStarterWithoutLearn();
     Core::Settings s;s.mode=Core::Mode::Voice;s.cleanDb=18;s.silenceDb=0;s.musicProtect=.75f;
     const auto bytes=NativeState::encode(s);
