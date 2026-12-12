@@ -5,6 +5,8 @@
 #include "../../src/NativeTitaniumFxControls.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
+#include "../../src/native_mixer/NativeMixerMeterArtwork.h"
+#include "../../src/MixerLedMeterPolicy.h"
 #include <NativeLimiterArtwork.h>
 #include <functional>
 
@@ -159,13 +161,7 @@ public:
             }
             label(g,"AUTO RELEASE",automatic.getBounds().translated(0,-19),9.f,0xffb5cbd2);
         }
-        if(g.clipRegionIntersects(pane.right)){
-            auto meters=pane.right;
-            const auto cellWidth=meters.getWidth()/3;
-            meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),juce::String::fromUTF8("IN \xc2\xb7 L/R"),false,presented.inputL,presented.inputR);
-            meter(g,meters.removeFromLeft(cellWidth).reduced(2,0),"GR",true,float(gr(presented)),0);
-            meter(g,meters.reduced(2,0),juce::String::fromUTF8("OUT \xc2\xb7 L/R"),false,presented.outputL,presented.outputR);
-        }
+        if(g.clipRegionIntersects(pane.right))paintMeterBox(g,pane.right);
         if(g.clipRegionIntersects(pane.readouts)){
             auto row=pane.readouts;
             const auto w=row.getWidth()/3;
@@ -207,6 +203,7 @@ public:
         presetName.setBounds(save.reduced(1));
         reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
         auto pane=panels();
+        prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
         auto deck=pane.deck.reduced(11,4).withTrimmedTop(13);
         const int column=deck.getWidth()/5;
         for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(90,a.getWidth()-4);
@@ -316,7 +313,14 @@ private:
         auto value=statusText();
         if(value!=paintedStatus){paintedStatus=std::move(value);repaint(panels().status);}
     }
-    int idleFrames=0;
+    struct ReadoutLane {
+        armix::ui::meter::LaneState cells;
+        int tenth=-960;
+    };
+    std::array<ReadoutLane,5> meterLanes{}; // IN L/R, shared GR, OUT L/R
+    juce::Image meterDeck,levelRamp,levelGrille,reductionRamp,reductionGrille;
+    int meterRows=0,ledY=0;
+    std::array<int,5> ledX{};
     bool retained()const{return host.retained&&host.retained();}
     bool available()const{return retained()&&host.canEdit&&host.canEdit()&&processor.isReady();}
     static double gr(const P::Meter& m){return -20.*std::log10(std::clamp(double(m.minimumGain),.0000001,1.));}
@@ -455,21 +459,23 @@ private:
             editable&&bool(host.toggle)&&bypass!=Bypass::global&&bypass!=Bypass::rack);
     }
     void clearHistory(){
-        write=count=0;maxGr=0;presented={};repaint(plotBounds());repaint(panels().right);
+        write=count=0;maxGr=0;presented={};meterLanes={};
+        repaint(plotBounds());repaint(panels().right);
     }
     void timerCallback()override{
         if(!retained()){
             processor.pinAnalysis(false);setHostVisible(false);sync();repaint();return;
         }
-        P::Meter m;bool updated=false;
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        P::Meter m;bool updated=false,meterChanged=false;
         for(unsigned i=0;i<8&&processor.popMeter(m);++i){
             if(count&&m.serial!=presented.serial)clearHistory();
             presented=m;history[write]=m;write=(write+1)%history.size();count=std::min(count+1,history.size());
             maxGr=std::max(maxGr,gr(m));updated=true;
+            // Drain in order so short peaks in earlier packets are not lost.
+            meterChanged|=updateMeterBox(true,m,now);
         }
-        bool meterChanged=updated;
-        if(updated)idleFrames=0;
-        else if(idleFrames<7&&++idleFrames==7){presented={};meterChanged=true;}
+        if(!updated)meterChanged=updateMeterBox(false,presented,now);
         if(host.analysis)(void)processor.openAnalysis();
         const auto next=processor.analysisReading();
         const bool analysisChanged=analysis.state!=next.state||
@@ -520,33 +526,82 @@ private:
             g.setColour(ink);g.strokePath(trace,juce::PathStrokeType(1.3f));
         }
     }
-    static void meter(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& title,bool reduction,float left,float right){
-        lcd(g,b);label(g,title,b.withHeight(23),9.f,0xffb6c9cd);
-        const auto face=b.withTrimmedTop(25).withTrimmedBottom(27).reduced(7,0).toFloat();
-        const auto dbL=reduction?double(left):peak(left),dbR=peak(right);
-        constexpr int steps=19;
-        const float dy=face.getHeight()/steps;
-        const float bar=std::min(8.f,face.getWidth()*.17f);
-        for(int tick=0;tick<=4;++tick){
-            const auto y=face.getY()+float(tick)*face.getHeight()*.25f;
-            const int x=int(face.getX())+(reduction?14:24);
-            label(g,juce::String(tick*(reduction?6:-15)),{x,int(y)-4,21,10},8.f,0xff9eb3ba);
+    void prepareMeterBox(int w,int h){
+        using namespace armix::native_mixer::meter_art;
+        if(w<=0||h<64)return;
+        if(meterDeck.isValid()&&meterDeck.getWidth()==w&&meterDeck.getHeight()==h)return;
+        const int rows=std::max(1,(h-52)/meterPitch);
+        const int height=rows*meterPitch;
+        ledY=26+(h-52-height)/2;
+        if(rows!=meterRows){
+            meterRows=rows;
+            auto [level,grille]=layers(height);
+            auto [reduction,grGrille]=layers(height,true);
+            levelRamp=opticalLedRamp(level,false);levelGrille=std::move(grille);
+            reductionRamp=opticalLedRamp(reduction,true);reductionGrille=std::move(grGrille);
+            meterLanes={};
         }
-        for(unsigned lane=0;lane<(reduction?1u:2u);++lane){
-            const auto level=lane?dbR:dbL;
-            for(int j=0;j<steps;++j){
-                const auto t=float(j)/float(steps-1);
-                const auto n=reduction?t*24.f:-60.f+t*60.f;
-                const bool lit=reduction?left>0.f&&level>=n:(lane?right:left)>0.f&&level>=n;
-                const auto y=reduction?face.getY()+dy*j:face.getBottom()-dy*(j+1);
-                const auto cell=juce::Rectangle<float>(face.getX()+float(lane)*(bar+3.f),y,bar,std::max(1.f,dy-2));
-                const auto ink=juce::Colour(lit?(reduction?0xffffb366:j>=16?0xffebcc6f:0xff65d6bd):0xff223337);
-                if(lit){g.setColour(ink.withAlpha(.14f));g.fillRect(cell.expanded(.8f,.45f));}
-                g.setColour(ink);g.fillRect(cell);
-                if(lit){g.setColour(ink.brighter(.25f));g.fillRect(cell.withHeight(1.f));}
-            }
+        meterDeck=juce::Image(juce::Image::ARGB,w,h,true);
+        juce::Graphics g(meterDeck);
+        const int group=2*w/5;
+        box(g,{0.f,0.f,float(w),float(h)},w-1,Trim::matteBlack);
+        label(g,"IN",{0,3,group,17},10.f,0xffd2e5eb);
+        label(g,"GR",{group,3,w-2*group,17},10.f,0xffffcb75);
+        label(g,"OUT",{w-group,3,group,17},10.f,0xffd2e5eb);
+        const std::array<int,5> c{group/4,3*group/4,w/2,w-group+group/4,w-group+3*group/4};
+        const char* names[]{"L","R","","L","R"};
+        for(unsigned i=0;i<c.size();++i){
+            ledX[i]=c[i]-laneWidth/2;
+            label(g,names[i],{c[i]-7,17,14,11},8.f,0xffa2bac5);
+            lane(g,ledX[i],ledY,height,Trim::matteBlack);
         }
-        label(g,reading(dbL,left>0.f),b.withTrimmedTop(b.getHeight()-22),10.f,0xffb3d8d1);
+        for(int tick=0;tick<=3;++tick){
+            const int y=ledY+tick*height/3;
+            label(g,juce::String(-20*tick),{group/2-10,y-4,20,9},7.5f,0xff9ab0ba);
+            label(g,juce::String(-20*tick),{w-group/2-10,y-4,20,9},7.5f,0xff9ab0ba);
+        }
+    }
+    bool updateMeterBox(bool fresh,const P::Meter& m,double now){
+        if(meterRows<=0)return false;
+        const auto level=[](float v){return v>0.f&&std::isfinite(v)?float(20.*std::log10(v)):-96.f;};
+        const auto db=fresh?std::array<float,5>{level(m.inputL),level(m.inputR),float(gr(m)),
+            level(m.outputL),level(m.outputR)}:std::array<float,5>{};
+        bool changed=false;
+        for(unsigned i=0;i<db.size();++i){
+            auto& row=meterLanes[i];
+            const auto normalized=i==2?-60.f+60.f*std::clamp(db[i]/36.f,0.f,1.f):db[i];
+            const int lit=row.cells.lit,held=row.cells.peak;
+            (void)row.cells.observe(fresh,normalized,now,meterRows);
+            const int quiet=i==2?0:-960;
+            const int next=fresh?juce::roundToInt(10.f*db[i]):
+                (now-row.cells.lastFrame>100.?quiet:row.tenth);
+            changed|=lit!=row.cells.lit||held!=row.cells.peak||next!=row.tenth;
+            row.tenth=next;
+        }
+        return changed;
+    }
+    void paintMeterBox(juce::Graphics& g,juce::Rectangle<int> b)const{
+        using namespace armix::native_mixer::meter_art;
+        if(meterDeck.isNull())return;
+        g.drawImageAt(meterDeck,b.getX(),b.getY());
+        const int height=meterRows*meterPitch,top=b.getY()+ledY;
+        for(unsigned i=0;i<meterLanes.size();++i){
+            const bool reduction=i==2;
+            const int x=b.getX()+ledX[i];
+            const auto state=meterLanes[i];
+            const auto& ramp=reduction?reductionRamp:levelRamp;
+            const auto blit=[&](int first,int length){
+                if(length>0)g.drawImage(ramp,x+1,top+first,meterWidth+2,length,0,first,meterWidth+2,length);
+            };
+            const int lit=state.cells.lit*meterPitch,held=state.cells.peak*meterPitch;
+            blit(reduction?0:height-lit,lit);
+            // Draw one complete held LED even after the live bar falls.
+            if(held>lit)blit(reduction?held-meterPitch:height-held,meterPitch);
+            g.drawImageAt(reduction?reductionGrille:levelGrille,x+2,top);
+            const auto number=reduction?juce::String(state.tenth<=0?0.f:-float(state.tenth)/10.f,1):
+                state.tenth<=-840?juce::String::fromUTF8("\xe2\x88\x92\xe2\x88\x9e"):juce::String(float(state.tenth)/10.f,1);
+            label(g,number,{x-12,b.getBottom()-21,34,16},9.5f,reduction?0xffffcb75:0xffd2e5eb);
+        }
     }
 };
 inline juce::AudioProcessorEditor* LimiterProcessor::createEditor(){return new LimiterNativeEditor(*this);}

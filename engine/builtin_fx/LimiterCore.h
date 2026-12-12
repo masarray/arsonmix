@@ -22,7 +22,7 @@ inline bool validSettings(const Settings& s) noexcept {
 }
 struct Preset { const char* id; const char* name; Settings settings; };
 inline constexpr std::array<Preset,6> presets{{
-    {"balanced-live-stream","Balanced Live Stream",{0,-1,180,Style::natural,true}},
+    {"balanced-live-stream","Balanced Live Stream",{3,-2,180,Style::natural,true}},
     {"clean-peak-control","Clean Peak Control",{0,-1,180,Style::natural,false}},
     {"transparent-master","Transparent Master",{0,-1,250,Style::smooth,true}},
     {"punchy-drums","Punchy Drums",{0,-1,100,Style::punch,true}},
@@ -98,6 +98,16 @@ public:
     bool ready() const noexcept { return active_.rate_!=0; }
     // Non-overlapping stereo channel buffers; caller owns their lifetime.
     Summary process(float* left,float* right,unsigned frames,bool stereoMeter=false) noexcept {
+        return stereoMeter?render<true,true>(left,right,frames):render<true,false>(left,right,frames);
+    }
+    // The closed editor does not need per-block extrema. The render recurrence
+    // and finite-input handling remain identical; no second DSP implementation.
+    void processUnmetered(float* left,float* right,unsigned frames) noexcept {
+        (void)render<false,false>(left,right,frames);
+    }
+private:
+    template<bool measure,bool stereoMeter>
+    Summary render(float* left,float* right,unsigned frames) noexcept {
         Summary m;
         if (!ready() || !left || !right) return m;
         double drive=drive_, g=gain_, density=density_;
@@ -108,12 +118,12 @@ public:
         for (unsigned i=0;i<frames;++i) {
             if (remaining) { drive+=driveStep_; if (!--remaining) drive=active_.drive_; }
             double l=left[i], r=right[i];
-            if (!std::isfinite(l)) {l=0; ++m.invalidSamples;}
-            if (!std::isfinite(r)) {r=0; ++m.invalidSamples;}
-            if(stereoMeter){m.inputL=std::max(m.inputL,std::abs(l));m.inputR=std::max(m.inputR,std::abs(r));}
+            if (!std::isfinite(l)) {l=0; if constexpr(measure)++m.invalidSamples;}
+            if (!std::isfinite(r)) {r=0; if constexpr(measure)++m.invalidSamples;}
+            if constexpr(stereoMeter){m.inputL=std::max(m.inputL,std::abs(l));m.inputR=std::max(m.inputR,std::abs(r));}
             l*=drive; r*=drive; // double handles every finite float even at +18 dB
             const double peak=std::max(std::abs(l),std::abs(r));
-            m.drivenPeak=std::max(m.drivenPeak,peak);
+            if constexpr(measure)m.drivenPeak=std::max(m.drivenPeak,peak);
             double safe=1.;
             if(peak>=kneeEnd) safe=ceiling/peak;
             else if(peak>kneeStart){
@@ -137,14 +147,16 @@ public:
             const float outL=static_cast<float>(std::clamp(l*g,-ceiling,ceiling));
             const float outR=static_cast<float>(std::clamp(r*g,-ceiling,ceiling));
             left[i]=outL; right[i]=outR;
-            m.outputPeak=std::max(m.outputPeak,std::max(std::abs(double(outL)),std::abs(double(outR))));
-            if(stereoMeter){m.outputL=std::max(m.outputL,std::abs(double(outL)));m.outputR=std::max(m.outputR,std::abs(double(outR)));}
-            m.minimumGain=std::min(m.minimumGain,g);
+            if constexpr(measure){
+                const double ol=std::abs(double(outL)),orr=std::abs(double(outR));
+                m.outputPeak=std::max(m.outputPeak,std::max(ol,orr));
+                if constexpr(stereoMeter){m.outputL=std::max(m.outputL,ol);m.outputR=std::max(m.outputR,orr);}
+                m.minimumGain=std::min(m.minimumGain,g);
+            }
         }
         drive_=drive; gain_=g; density_=density; remaining_=remaining;
         return m;
     }
-private:
     Prepared active_{};
     double drive_=1, driveStep_=0, gain_=1, density_=0;
     unsigned remaining_=0;

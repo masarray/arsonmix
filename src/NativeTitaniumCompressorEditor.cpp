@@ -13,20 +13,6 @@ namespace meter=armix::native_mixer::meter_art;
 const juce::Rectangle<int> meterBounds{426,55,111,301};
 constexpr int meterRows=18,meterHeight=meterRows*meter::meterPitch,meterTop=79;
 constexpr int laneX(int i){return 437+i*34;}
-// Cache a one-pixel halo on each edge of the lit LED strip. Padding
-// is transparent in the etched gaps; inactive LEDs use the unchanged deck.
-juce::Image opticalLedRamp(const juce::Image& raw,bool topDown){
-    const int w=raw.getWidth(),h=raw.getHeight();
-    juce::Image lit(juce::Image::ARGB,w+2,h,true);
-    for(int y=0;y<h;++y){
-        for(int x=0;x<w;++x)lit.setPixelAt(x+1,y,raw.getPixelAt(x,y));
-        const int phase=(topDown?y:h-1-y)%meter::meterPitch;
-        if(phase>=meter::meterCell)continue;
-        const auto glow=raw.getPixelAt(w/2,y).withAlpha(.24f);
-        lit.setPixelAt(0,y,glow);lit.setPixelAt(w+1,y,glow);
-    }
-    return lit;
-}
 float cleanMeter(float v,float fallback){return std::isfinite(v)?v:fallback;}
 void meterLabel(juce::Graphics& g,const juce::String& s,juce::Rectangle<int> box,juce::Colour ink,bool scale=false){
     static const auto text=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true,true);
@@ -57,8 +43,8 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
     {
         auto levels=meter::layers(meterHeight);
         auto reduction=meter::layers(meterHeight,true);
-        levelRamp=opticalLedRamp(levels.first,false);levelGrille=std::move(levels.second);
-        reductionRamp=opticalLedRamp(reduction.first,true);reductionGrille=std::move(reduction.second);
+        levelRamp=meter::opticalLedRamp(levels.first,false);levelGrille=std::move(levels.second);
+        reductionRamp=meter::opticalLedRamp(reduction.first,true);reductionGrille=std::move(reduction.second);
         meterDeck=juce::Image(juce::Image::ARGB,meterBounds.getWidth(),meterBounds.getHeight(),true);
         juce::Graphics deck(meterDeck);
         deck.setOrigin(-meterBounds.getPosition());

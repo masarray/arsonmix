@@ -44,4 +44,19 @@ inline std::pair<juce::Image,juce::Image> layers(int height,bool reduction=false
         grille.fillRect(0,reduction?height-y-(meterPitch-meterCell):y,meterWidth,meterPitch-meterCell);
     return {std::move(meterRamp),std::move(meterGrille)};
 }
+// Cache a one-pixel halo on each edge of the lit LED strip. Padding
+// is transparent in the etched gaps; inactive LEDs use the unchanged deck.
+inline juce::Image opticalLedRamp(const juce::Image& raw,bool topDown){
+    const int w=raw.getWidth(),h=raw.getHeight();
+    juce::Image lit(juce::Image::ARGB,w+2,h,true);
+    for(int y=0;y<h;++y){
+        for(int x=0;x<w;++x)lit.setPixelAt(x+1,y,raw.getPixelAt(x,y));
+        const int phase=(topDown?y:h-1-y)%meterPitch;
+        if(phase>=meterCell)continue;
+        const auto glow=raw.getPixelAt(w/2,y).withAlpha(.24f);
+        lit.setPixelAt(0,y,glow);lit.setPixelAt(w+1,y,glow);
+    }
+    return lit;
+}
+
 }

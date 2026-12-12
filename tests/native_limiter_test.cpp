@@ -75,6 +75,41 @@ int main(){
       check(std::abs(m.outputL-4*m.outputR)<1e-6&&m.outputL==m.outputPeak,"independent output peaks");
       check(m.minimumGain<1,"shared limiting gain");
     }
+    // A fresh stream preset gives an audible lift at ordinary input levels,
+    // but it is deliberately not an AGC or a fixed-LUFS promise.
+    for(double rate:{44100.,48000.,96000.,192000.}){
+        const auto p=prep(presets.front().settings,rate);
+        Core stereo,noMeter;
+        check(stereo.prepare(p)&&noMeter.prepare(p),"default stream prepare");
+        double powerBefore=0,powerAfter=0;
+        for(unsigned i=0;i<n;++i){
+            a[i]=float(.25*std::sin(6.283185307179586*997*i/rate));b[i]=.35f*a[i];
+            powerBefore+=double(a[i])*a[i];
+        }
+        c=a;d=b;
+        const auto quiet=stereo.process(a.data(),b.data(),n,true);
+        noMeter.processUnmetered(c.data(),d.data(),n);
+        for(unsigned i=0;i<n;++i)powerAfter+=double(a[i])*a[i];
+        const double lift=10.*std::log10(powerAfter/powerBefore);
+        check(std::abs(lift-3.)<.001&&quiet.minimumGain==1.,"3 dB lift without limiting moderate input");
+        check(a==c&&b==d,"meter branches agree on moderate input");
+        Settings changed=presets.front().settings;changed.gainDb=7;
+        const auto edit=prep(changed,rate);
+        check(stereo.apply(edit)&&noMeter.apply(edit),"drive ramp active");
+        for(unsigned i=0;i<n;++i){a[i]=random(rng);b[i]=random(rng);}
+        a[3]=NAN;b[7]=INFINITY;c=a;d=b;
+        auto hot=stereo.process(a.data(),b.data(),n,true);
+        track=true;
+        for(unsigned i=0;i<n;){
+            const auto block=std::min(n-i,1u+unsigned(rng()%129u));
+            noMeter.processUnmetered(c.data()+i,d.data()+i,block);i+=block;
+        }
+        track=false;
+        check(hot.minimumGain<1.&&hot.outputPeak<=p.ceiling()&&hot.invalidSamples==2,"hot peaks bounded with telemetry");
+        for(unsigned i=0;i<n;++i)
+            check(std::bit_cast<unsigned>(a[i])==std::bit_cast<unsigned>(c[i])&&
+                  std::bit_cast<unsigned>(b[i])==std::bit_cast<unsigned>(d[i]),"unmetered PCM bitwise with ramp and invalid input");
+    }
     check(allocations==0,"callback allocations");
     // Fixed release: 63.2% of the linear gain deficit after one time constant.
     Core release;Settings s{0,0,100,Style::natural,false};auto p=prep(s,48000);release.prepare(p);

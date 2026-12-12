@@ -114,7 +114,9 @@ public:
         const auto n=static_cast<unsigned>(pcm.getNumSamples());
         const bool meterActive=!bypassRequested_&&!fullyBypassed_&&meterEnabled_.load(std::memory_order_acquire);
         const auto meterGeneration=meterGeneration_.load(std::memory_order_acquire);
-        const auto block=core_.process(l,r,n,meterActive);
+        limiter::Summary block;
+        if(meterActive)block=core_.process(l,r,n,true);
+        else core_.processUnmetered(l,r,n);
         if(bypassRequested_||fullyBypassed_)return;
         armix::dsp::NativeInsertAnalysisScope::publish(this,l,r,static_cast<int>(n));
         if(!meterActive||!meterEnabled_.load(std::memory_order_acquire)||meterGeneration!=meterGeneration_.load(std::memory_order_acquire)){interval_={};intervalFrames_=0;return;}
@@ -305,7 +307,9 @@ private:
     FxSpsc<Edit,2> edits_{};
     FxSpsc<Receipt,2> receipts_{};
     FxSpsc<Meter,8> meters_{};
-    Selection accepted_{},inFlightSelection_{};
+    // Only a newly inserted processor starts from the factory settings.
+    // Serialized sessions restore explicit parameters, even legacy preset 0.
+    Selection accepted_{limiter::presets.front().settings,0},inFlightSelection_{};
     std::optional<Selection> pending_{};
     Delivery delivery_{};
     std::shared_ptr<Analysis> analysis_{};

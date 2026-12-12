@@ -79,12 +79,34 @@ int main(int argc,char** argv){
     find<juce::TextButton>(*native,"limiter.advanced").onClick();
     juce::AudioBuffer<float> pcm(2,128);juce::MidiBuffer midi;
     for(int block=0;block<40;++block){
-        for(int ch=0;ch<2;++ch)for(int i=0;i<128;++i)pcm.setSample(ch,i,.50f*std::sin(float(i+block*128)*.35f));
+        for(int ch=0;ch<2;++ch)for(int i=0;i<128;++i)pcm.setSample(ch,i,(ch==0?.50f:.018f)*std::sin(float(i+block*128)*.35f));
         p.processBlock(pcm,midi);
     }
     juce::Thread::sleep(55);juce::Timer::callPendingTimersSynchronously();
     auto face=native->createComponentSnapshot(native->getLocalBounds(),true,1.f);
     check(face.isValid()&&face.getWidth()==780,"actual native renderer");
+    // Default renderer at 780 x 470: independently driven stereo LED lanes.
+    // Count lit colour, not labels, down each optical lane center.
+    const auto litPixels=[](const juce::Image& image,int x){
+        int count=0;
+        for(int y=82;y<220;++y){
+            const auto pixel=image.getPixelAt(x,y);
+            if(std::max(pixel.getRed(),pixel.getGreen())>100 &&
+               int(std::max(pixel.getRed(),pixel.getGreen()))-int(pixel.getBlue())>48)++count;
+        }
+        return count;
+    };
+    const int right=780-22-(780*3/10),group=2*(780*3/10)/5;
+    const int inL=right+group/4,inR=right+3*group/4;
+    const int outL=right+780*3/10-group+group/4,outR=right+780*3/10-group+3*group/4;
+    check(litPixels(face,inL)>litPixels(face,inR)&&litPixels(face,outL)>litPixels(face,outR),
+          "real stereo meter renders separate left and right levels");
+    for(int i=0;i<40;++i){pcm.clear();p.processBlock(pcm,midi);}
+    juce::Thread::sleep(55);juce::Timer::callPendingTimersSynchronously();
+    const auto held=native->createComponentSnapshot(native->getLocalBounds(),true,1.f);
+    check(litPixels(held,inL)>0&&litPixels(held,inL)<litPixels(face,inL)&&
+          litPixels(held,outL)>0&&litPixels(held,outL)<litPixels(face,outL),
+          "silence leaves a held LED after both live level bars fall");
     for(const auto width:{590,780}){
         native->setSize(width,width==590?413:470);
         const auto bounds=native->getLocalBounds();
