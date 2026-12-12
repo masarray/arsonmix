@@ -15,10 +15,11 @@ int main(int argc,char** argv){
     if(!expect(p.hasEditor()&&e&&e->getWidth()==795&&e->getHeight()==377,"actual factory did not open Titanium Compressor"))return 1;
     bool valid=true,pending=false,bypassed=false;
     int readCount=0,editCount=0;
+    float gr=0.f;
     auto read=[&]() -> std::optional<NativeTitaniumCompressorEditor::State>{
         ++readCount;if(!valid)return {};
         return NativeTitaniumCompressorEditor::State{p.acceptedSettings(),
-            armix::ui::builtInFxBypass(true,bypassed,false,false),true,bypassed,pending,true,-12.f,-13.f,3.f,1};
+            armix::ui::builtInFxBypass(true,bypassed,false,false),true,bypassed,pending,true,-12.f,-13.f,gr,1};
     };
     auto attach=[&]{
         NativeTitaniumCompressorEditor::Host h;h.read=read;h.edit=[&](const auto&){++editCount;return false;};
@@ -40,7 +41,15 @@ int main(int argc,char** argv){
     if(!expect(p.pollCompletion(receipt)&&receipt.requestId==27&&receipt.applied,"audio owner did not acknowledge change"))return 1;
     pending=false;attach();
     if(!expect(std::abs(threshold->getValue()+32)<.001,"UI did not follow accepted control receipt"))return 1;
+    const auto quiet=e->createComponentSnapshot(e->getLocalBounds());
+    gr=8.f;attach();
     auto enabled=e->createComponentSnapshot(e->getLocalBounds());
+    const auto brightness=[](const juce::Image& im,int x,int y){return im.getPixelAt(x,y).getBrightness();};
+    if(!expect(brightness(enabled,509,84)>brightness(quiet,509,84)+.25f&&
+               enabled.getPixelAt(509,320)==quiet.getPixelAt(509,320)&&
+               brightness(enabled,441,320)>brightness(enabled,441,84)+.25f&&
+               brightness(enabled,475,320)>brightness(enabled,475,84)+.25f,
+               "GR must light from 0 dB down; IN and OUT must light from bottom up"))return 1;
     power->onClick();attach();
     auto disabled=e->createComponentSnapshot(e->getLocalBounds());
     if(!expect(bypassed&&disabled.getPixelAt(170,220).getBrightness()<enabled.getPixelAt(170,220).getBrightness()&&

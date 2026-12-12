@@ -1,10 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeTitaniumCompressorEditor.h"
 #include "NativeTitaniumCompressorAssets.h"
+#include "EmbeddedInterLookAndFeel.h"
+#include "native_mixer/NativeMixerMeterArtwork.h"
 #include <cmath>
 
 namespace armix::builtin_fx {
 namespace {
+namespace meter=armix::native_mixer::meter_art;
+const juce::Rectangle<int> meterBounds{426,55,111,301};
+constexpr int meterRows=18,meterHeight=meterRows*meter::meterPitch,meterTop=79;
+constexpr int laneX(int i){return 437+i*34;}
+float cleanMeter(float v,float fallback){return std::isfinite(v)?v:fallback;}
+void meterLabel(juce::Graphics& g,const juce::String& s,juce::Rectangle<int> box,juce::Colour ink,bool scale=false){
+    static const auto text=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true,true);
+    static const auto ticks=armix::ui::EmbeddedInterLookAndFeel::cssSize(8.f,true,true);
+    g.setFont(scale?ticks:text);
+    g.setColour(ink);
+    g.drawFittedText(s,box,juce::Justification::centred,1,.85f);
+}
+int shownTenth(float v){return juce::roundToInt(10.f*v);}
+float levelDb(float v){return juce::jlimit(-96.f,24.f,cleanMeter(v,-96.f));}
+float grDb(float v){return juce::jlimit(0.f,120.f,cleanMeter(v,0.f));}
+int levelCells(float v){return juce::roundToInt(meterRows*juce::jlimit(0.f,1.f,(v+60.f)/60.f));}
+int reductionCells(float v){return static_cast<int>(std::ceil(meterRows*juce::jlimit(0.f,1.f,v/36.f)));}
+
 juce::Image decode(const char* data,int bytes){
     return juce::ImageFileFormat::loadFrom(data,static_cast<size_t>(bytes));
 }
@@ -18,6 +38,28 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
     using namespace NativeTitaniumCompressorAssets;
     metal=decode(compressor_brushed_jpg,compressor_brushed_jpgSize);
     look.cap=decode(compressor_knob_png,compressor_knob_pngSize);
+    {
+        auto levels=meter::layers(meterHeight);
+        auto reduction=meter::layers(meterHeight,true);
+        levelRamp=std::move(levels.first);levelGrille=std::move(levels.second);
+        reductionRamp=std::move(reduction.first);reductionGrille=std::move(reduction.second);
+        meterDeck=juce::Image(juce::Image::ARGB,meterBounds.getWidth(),meterBounds.getHeight(),true);
+        juce::Graphics deck(meterDeck);
+        deck.setOrigin(-meterBounds.getPosition());
+        meter::box(deck,meterBounds.toFloat(),meterBounds.getWidth()-9);
+        for(int i=0;i<3;++i){
+            const int x=laneX(i);
+            meterLabel(deck,i==0?"IN":i==1?"OUT":"GR",{x-10,59,30,16},
+                  juce::Colour(i==2?0xffffcb75:0xffc8e0e9));
+            meter::lane(deck,x,meterTop,meterHeight);
+        }
+        const int rail=laneX(2)+meter::laneWidth+2;
+        for(int db:{0,12,24,36}){
+            const int y=meterTop+db*meterHeight/36;
+            deck.setColour(juce::Colour(0xff6e573b));deck.drawHorizontalLine(y,float(rail),float(rail+3));
+            meterLabel(deck,juce::String(db==0?0:-db),{rail+3,y-5,17,10},juce::Colour(0xffc2a276),true);
+        }
+    }
     setLookAndFeel(&look);
     for(size_t i=0;i<knobs.size();++i){
         auto& k=knobs[i];const auto& c=controls[i];
@@ -87,6 +129,7 @@ void NativeTitaniumCompressorEditor::addDraft(Settings v){if(ChannelCompressor::
 void NativeTitaniumCompressorEditor::timerCallback(){sync(false);}
 void NativeTitaniumCompressorEditor::sync(bool initial){
     if(!initial&&!isShowing()&&host.read){draft.reset();submitted.reset();draggingThreshold=false;draggingTitle=false;return;}
+    const auto previous=state;
     state=host.read?host.read():std::optional<State>{};
     if(!state){draft.reset();submitted.reset();chosenPreset.reset();}
     if(state&&!state->pending)submitted.reset();
@@ -117,7 +160,22 @@ void NativeTitaniumCompressorEditor::sync(bool initial){
         lastMeterSerial=state->meterSerial;lastMeterMs=now;
     }
     if(state&&now-lastMeterMs>300.){state->inputDb=state->outputDb=-96;state->reduction=0;}
-    repaint();
+    bool bodyChanged=initial||previous.has_value()!=state.has_value();
+    if(previous&&state){
+        bodyChanged|=previous->bypass!=state->bypass;
+        for(const auto& c:controls)
+            bodyChanged|=previous->accepted.*c.member!=state->accepted.*c.member;
+    }
+    if(bodyChanged)repaint();
+    else if(previous&&state){
+        const auto changed=[](float before,float after,auto normalize,auto segments){
+            return shownTenth(normalize(before))!=shownTenth(normalize(after))||
+                   segments(normalize(before))!=segments(normalize(after));
+        };
+        if(changed(previous->inputDb,state->inputDb,levelDb,levelCells)||
+           changed(previous->outputDb,state->outputDb,levelDb,levelCells)||
+           changed(previous->reduction,state->reduction,grDb,reductionCells))repaint(meterBounds);
+    }
 }
 void NativeTitaniumCompressorEditor::choosePreset(){
     if(!state||!host.list||!host.load)return;
@@ -171,7 +229,9 @@ void NativeTitaniumCompressorEditor::paint(juce::Graphics& g){
     g.setColour(juce::Colour(0xff6b7f89));g.drawRect(136,42,411,327);
     g.setColour(juce::Colour(0xff3d4f59));g.fillRect(137,43,409,325);
     g.setColour(juce::Colour(0xff111e25));g.fillRect(146,51,391,309);
-    paintGraph(g);paintMeters(g);paintScale(g);
+    if(g.clipRegionIntersects({146,51,280,309}))paintGraph(g);
+    if(g.clipRegionIntersects(meterBounds))paintMeters(g);
+    if(g.clipRegionIntersects({0,36,136,h-36})||g.clipRegionIntersects({548,36,w-548,h-36}))paintScale(g);
     label(g,"SIDECHAIN",{562,289,64,31},9,juce::Colour(0xffbdcdd3),juce::Justification::centredLeft);
     g.setColour(juce::Colour(0xff263c43));g.fillRoundedRectangle(642.f,293.f,136.f,27.f,4.f);
     label(g,"INTERNAL / STEREO LINK",{642,293,136,27},9);
@@ -201,17 +261,22 @@ void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
     const auto cx=x(v.thresholdDb),cy=y(transfer(v.thresholdDb,v));g.fillEllipse(cx-4,cy-4,8,8);
 }
 void NativeTitaniumCompressorEditor::paintMeters(juce::Graphics& g){
+    g.drawImageAt(meterDeck,meterBounds.getX(),meterBounds.getY());
     for(int i=0;i<3;++i){
-        const int x=435+i*37;label(g,i==0?"IN":i==1?"OUT":"GR",{x-7,59,28,16},9);
-        g.setColour(juce::Colour(0xff24434f));g.drawRect(x,79,14,259);
-        float v=state?(i==0?state->inputDb:i==1?state->outputDb:state->reduction):(i==2?0.f:-96.f);
-        auto f=i==2?juce::jlimit(0.f,1.f,v/36.f):juce::jlimit(0.f,1.f,(v+60.f)/60.f);
-        for(int cell=0;cell<18;++cell){
-            bool lit=(float(cell)+.25f)/18.f<f;
-            g.setColour(juce::Colour(lit?(i==2?0xffdfb65c:0xff71c6ae):0xff08141b));
-            g.fillRoundedRectangle(float(x+4),float(322-cell*14),6.f,11.f,1.f);
+        const bool gr=i==2;
+        const int x=laneX(i);
+        const float v=gr?grDb(state?state->reduction:0.f)
+                        :levelDb(state?(i==0?state->inputDb:state->outputDb):-96.f);
+        const int height=meter::meterPitch*(gr?reductionCells(v):levelCells(v));
+        if(height>0){
+            juce::Graphics::ScopedSaveState clip(g);
+            if(g.reduceClipRegion(x+2,gr?meterTop:meterTop+meterHeight-height,meter::meterWidth,height))
+                g.drawImageAt(gr?reductionRamp:levelRamp,x+2,meterTop);
         }
-        label(g,i==2?juce::String(v,1):v< -84.f?"--":juce::String(v,1),{x-11,338,36,18},9);
+        g.drawImageAt(gr?reductionGrille:levelGrille,x+2,meterTop);
+        meterLabel(g,gr?juce::String(shownTenth(v)==0?0.f:-v,1):
+                   v< -84.f?juce::String::fromUTF8("\xe2\x88\x92\xe2\x88\x9e"):juce::String(v,1),
+                   {x-11,337,32,16},juce::Colour(gr?0xffffcb75:0xffd2e5eb));
     }
 }
 void NativeTitaniumCompressorEditor::paintScale(juce::Graphics& g){

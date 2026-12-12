@@ -75,7 +75,7 @@ private:
     juce::TextEditor presetName;
     armix::ui::FxCaptionPowerControl power{"Compressor power"};
     armix::ui::FloatingCloseButton close{"Close Compressor"};
-    juce::Image metal;
+    juce::Image metal,meterDeck,levelRamp,reductionRamp,levelGrille,reductionGrille;
     Host host;
     std::optional<State> state;
     std::optional<Settings> draft,submitted;

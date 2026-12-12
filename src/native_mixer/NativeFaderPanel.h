@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMixerMeterArtwork.h"
 #include "MixerHardwareArtwork.h"
 #include "../EmbeddedInterLookAndFeel.h"
 #include "MixerLayoutModel.h"
@@ -199,7 +200,8 @@ private:
     juce::Image deck,meterRamp,meterGrille;
     // Approved /preview/ V51, mixer-meter-display.css + paintMeter. All
     // positions are logical pixels; the overlay never moves with the signal.
-    static constexpr int meterPitch=14,meterCell=12,meterWidth=6,laneWidth=10;
+    static constexpr int meterPitch=meter_art::meterPitch,meterCell=meter_art::meterCell,
+        meterWidth=meter_art::meterWidth,laneWidth=meter_art::laneWidth;
     static constexpr int boxY=43,opticalShift=1,meterTop=boxY+19+opticalShift;
     struct MeterFace {
         int live=0,held=0;
@@ -360,40 +362,11 @@ private:
         const int height=meterHeight(),bottom=meterBottom();
         const auto columns=levelFaderColumns(getWidth());
         const juce::Rectangle<float> lens(float(columns.meterX),float(boxY),float(columns.meterWidth),float(getHeight()-boxY-6));
-        // WebView has two optical surfaces: a black numeral rail and
-        // a separate blue-black LED well, not one cyan instrument slab.
-        g.setColour(juce::Colour(0xff0a1013));g.fillRoundedRectangle(lens,5);
-        g.setColour(juce::Colour(0xff314b57));g.drawRoundedRectangle(lens.reduced(.5f),4.5f,1);
-        auto well=lens.withWidth(float(columns.wellWidth)).reduced(1,1);
-        g.setColour(juce::Colour(0xff06121a));g.fillRoundedRectangle(well,4);
-        g.setColour(juce::Colour(0xff16252e));g.drawRoundedRectangle(well.reduced(.5f),3.5f,1.f);
-        g.setColour(juce::Colour(0xff020609));
-        g.fillRect(lens.getX()+columns.wellWidth,lens.getY()+3.f,1.f,lens.getHeight()-6.f);
-        for(int lane=0;lane<(state.stereo?2:1);++lane){
-            const int x=meterX(lane);
-            g.setColour(juce::Colour(0xff030b11));g.fillRect(x,meterTop,laneWidth,height);
-            g.setColour(juce::Colour(0xff20303a));g.fillRect(x,meterTop,1,height);
-            g.setColour(juce::Colours::black);g.fillRect(x+laneWidth-1,meterTop,1,height);
-            g.setColour(juce::Colour(0xff26343b));g.fillRect(x+2,meterTop,meterWidth,height);
-        }
-        // Paint the continuously colored bed and stationary etched mask once
-        // per deck geometry, not per level telemetry or for each L/R lane.
-        meterRamp=juce::Image(juce::Image::RGB,meterWidth,height,true);
-        juce::Graphics ramp(meterRamp);
-        juce::ColourGradient spectrum(juce::Colour(0xff139b3d),0,float(height),
-            juce::Colour(0xffe83e2e),0,0,false);
-        spectrum.addColour(.24,juce::Colour(0xff37d443));spectrum.addColour(.43,juce::Colour(0xff68ed35));
-        spectrum.addColour(.62,juce::Colour(0xffcce732));spectrum.addColour(.74,juce::Colour(0xfff1d82d));
-        spectrum.addColour(.85,juce::Colour(0xffffab22));spectrum.addColour(.94,juce::Colour(0xfff87824));
-        ramp.setGradientFill(spectrum);ramp.fillAll();
-        meterGrille=juce::Image(juce::Image::ARGB,meterWidth,height,true);
-        juce::Graphics grille(meterGrille);
-        juce::ColourGradient edge(juce::Colour(0x16ffffff),0,0,juce::Colour(0x88000000),float(meterWidth),0,false);
-        edge.addColour(.44,juce::Colours::transparentBlack);
-        grille.setGradientFill(edge);grille.fillAll();
-        grille.setColour(juce::Colour(0xff02070b));
-        for(int y=height-meterPitch;y+meterPitch-meterCell>0;y-=meterPitch)
-            grille.fillRect(0,y,meterWidth,meterPitch-meterCell);
+        meter_art::box(g,lens,columns.wellWidth);
+        for(int lane=0;lane<(state.stereo?2:1);++lane)meter_art::lane(g,meterX(lane),meterTop,height);
+        auto layers=meter_art::layers(height);
+        meterRamp=std::move(layers.first);
+        meterGrille=std::move(layers.second);
         const auto scale=meterScaleLegend(columns);
         const int scaleX=scale.tickX;
         for(int db:{0,-6,-12,-18,-24,-36,-48,-60}){
