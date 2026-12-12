@@ -112,7 +112,11 @@ public:
                 cleaned.getDynamicObject()->setProperty(field,value);
         }
         if(supplied.getProperty("scope","").toString()=="SESSION") {
-            result.error=registrationError(supplied,accepted,verifiedLogicalEdit);
+            // WebView stays on the default live-only path. Only the verified
+            // native shortcut card can request logical workspace registration.
+            result.error=verifiedLogicalEdit
+                ? registrationError(supplied,accepted,true)
+                : registrationError(supplied,accepted);
             if(result.error.isNotEmpty())return result;
             // Nonempty client session is an expectation, never authority.
             // Empty is allowed for the first mapping before native allocation.
