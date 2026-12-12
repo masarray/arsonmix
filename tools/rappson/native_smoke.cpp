@@ -88,8 +88,8 @@ int main() {
         window.setContentNonOwned(&editor,true);window.centreWithSize(window.getWidth(),window.getHeight());window.setVisible(true);
         auto* drag=editor.control("smart.window.drag");
         auto* preset=editor.control("preset.browser");
-        auto* close=editor.control("smart.window.close");
-        REQUIRE_OR_FAIL(drag&&preset&&close,83);
+        auto* close=dynamic_cast<armix::ui::FloatingCloseButton*>(editor.control("smart.window.close"));
+        REQUIRE_OR_FAIL(drag&&preset&&close&&close->getWidth()==24&&close->getHeight()==24,83);
         REQUIRE_OR_FAIL(editor.getComponentAt(40,20)==drag&&editor.getComponentAt(180,20)==drag,84);
         REQUIRE_OR_FAIL(editor.getComponentAt(430,20)!=drag&&editor.getComponentAt(835,20)!=drag,85);
         const auto before=window.getScreenPosition();

@@ -99,7 +99,14 @@ test('automatic checkpoints cannot overwrite saved MAIN and device binding durin
   assert.match(admit,/SaveAction::reject/);
   assert.match(save,/doc\.resumeMain=checkpointMainIntent\(resumeMain \|\| engine_\.wantsMainContinuation\(\)\)/);
   assert.match(main,/doc\.resumeMain=checkpointMainIntent\(engine_\.wantsMainContinuation\(\)\)/);
-  assert.match(main,/checkpointMainIntent\(bool continuing\) const \{\s*if\(operatorOutputMuted_\)return false;\s*if\(continuing\)return true;\s*return std::nullopt;/);
+  const intent=main.split('std::optional<bool> checkpointMainIntent(bool continuing) const')[1]
+      .split('autoMainCheckedRevision_')[0];
+  assert.match(intent,/if\(operatorOutputMuted_\)[\s\S]*?outputHoldReason_=="OPERATOR_STOP" \|\| outputHoldReason_=="SAVED_MUTED" \|\|[\s\S]*?outputHoldReason_=="CHECKPOINT_RECOVERY"\)return false;[\s\S]*?return std::nullopt;/);
+  assert.match(intent,/if\(continuing\)return true;\s*return std::nullopt;/);
+  for(const transient of ['SHOW_RECALL','IO_RESET','NEW_SESSION','SESSION_ARCHIVED','FX_PLAYBACK_UNVERIFIED'])
+    assert.doesNotMatch(intent,new RegExp(transient));
+  assert.match(main,/pending\.capture\.usedRecoveryCheckpoint\|\|pending\.capture\.hasUnavailableState\)\s*\?std::optional<bool>\{false\}:checkpointMainIntent\(pending\.resumeMain\)/);
+  assert.match(sessionRecovery,/context\.source==Source::head && !doc\.outputs\.secondaryMain\(\) && doc\.resumeMain\.value_or\(true\)/);
   const persistence=main.split('if (deviceSettingsDirty_)')[1]
       .split('if (timerTicks_')[0];
   assert.match(persistence,/activeDevice != nullptr && activeDevice->isOpen\(\)/);
@@ -504,7 +511,7 @@ test('same-format physical source retarget preserves output generation and requi
 });
 
 
-test('R1 admits physical input changes only when the live candidate preserves the graph timeline',()=>{
+test('R1 admits a local input source handoff only when the live candidate retains routing and PDC',()=>{
  const entry=engine.split('LiveDryRoutingLab::NativeBusResult patchNativeInputSource(')[1].split('bool nativeLogicalEditMatches(')[0];
  const live=entry.slice(entry.indexOf('if(!lateSecondaryGate&&!allOutputsDisarmed())'),entry.indexOf('const auto oldSfx='));
  assert.match(live,/captureProducerTicket/);
@@ -512,9 +519,16 @@ test('R1 admits physical input changes only when the live candidate preserves th
  assert.doesNotMatch(live,/setOutputMuted|disarmSecondaryOutput|editNativeInputTopology/);
  const graph=read('engine/core/DynamicPreparedMixerBlock.h');
  assert.match(graph,/sourceTimelines_!=old.sourceTimelines_/);
+ assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|\s*\(!waking&&wasScheduled!=nowScheduled\)/);
+ assert.match(graph,/!runtimeLatencyRetime&&latencySamples_!=old.latencySamples_/);
+ assert.match(graph,/!delayEqual\(edgeDelays_,e,old.edgeDelays_,k\)/);
+ const patch=read('src/LiveDryRoutingLab.h').split('NativeBusResult patchNativeInputSource(')[1].split('// Definitions are CONTROL metadata')[0];
+ const occupied=patch.indexOf('p.id!=channel&&p.kind==DynamicSourceKind::playerDeck');
+ assert.ok(occupied>=0&&occupied<patch.indexOf('inputs.erase('));
+ assert.match(patch,/if\(live\)fx.sourceJoin=channel/);
  assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|\s*\(!waking&&wasScheduled!=nowScheduled\)\)/);
  assert.match(graph,/!changingSource&&\(n.monoPan!=o.monoPan\|\|n.inputStereo!=o.inputStereo\|\|n.playerDeckId!=o.playerDeckId/);
- assert.match(graph,/if\(changingSource\|\|\(plan.rackJoin.value&&lanes_\[i\].id==plan.rackJoin\)\)/);
+ assert.match(graph,/if\(changingSource\|\|\(plan.rackJoin.value&&lanes_\[i\].id==plan.rackJoin\)\|\|/);
  assert.match(main,/const bool liveEdit=!engine_\.allOutputsDisarmed\(\)\|\|liveSwitch/);
 });
 
@@ -701,14 +715,16 @@ test('verified MAIN authorization survives temporary publication mute but not ST
 
 test('late committed rack callback waits for exact native readback without clearing RUNNING',()=>{
  const s=main.split('void serviceRackTransition()')[1].split('void runRackFileOperation(')[0];
- const late=s.slice(s.indexOf('if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&'),s.indexOf('setOutputHoldReason("FX_PLAYBACK_UNVERIFIED")'));
+ const late=s.slice(s.indexOf('if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&'),s.indexOf('// A real topology/driver fault may suspend hardware'));
  assert.match(late,/!vendorSafeRecoveryActive\(\)/);
  assert.doesNotMatch(late,/hasRuntimeFxFault\(\)/);
  assert.match(s,/\(!job\.committed&&engine_\.hasRuntimeFxFault\(\)\)/);
  assert.match(late,/engine_\.setOutputMuted\(true\)/);
  assert.match(late,/if\(resume\)requestAutomaticMain\(false\)/);
  assert.match(late,/engine_\.finishPhysicalBusPatchFade\(resume\|\|stream.has_value\(\)\)/);
- assert.doesNotMatch(late,/setMonitorEnabled\(false\)|setOutputHoldReason/);
+ assert.doesNotMatch(s,/setMonitorEnabled\(false\)|setOutputHoldReason/);
+ assert.match(late,/verifiedMainPlaybackObserved\(\)&&engine_\.liveOutputArmFault\(false\)\.isEmpty\(\)[\s\S]*?Verified output retained/);
+ assert.match(s,/cancelSecondaryContinuity\(\);\s*engine_\.setOutputMuted\(true\);\s*engine_\.disarmSecondaryOutput\(\);/);
  const vendor=main.split('void serviceVendorStreamRecovery()')[1].split('void ')[0];
  assert.match(vendor,/!engine_\.verifiedMainPlaybackObserved\(\)/);
 });
@@ -1709,7 +1725,7 @@ test('P0 successful device restore consumes startup checkpoint authority before 
  const startup=main.split('if(!mixerSessionStartupInspected_ && !pendingStartupAsioSettings_')[1];
  assert.ok(startup.indexOf('mixerSessionStartupInspected_=true;')<startup.indexOf('mixerSessionRecoveryPending_=true;'));
  const apply=main.split('case Apply::Outcome::accepted:')[1].split('case Apply::Outcome::topologyChanged:')[0];
- assert.match(apply,/requestAutomaticMain\(false\);\s*resumeStream\(false\);/);
+ assert.match(apply,/if\(!preserveOutputIntent\|\|previousMonitor\)requestAutomaticMain\(false\);\s*else autoMainEpoch_=0;\s*resumeStream\(false\);/);
  const service=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain(')[0];
  assert.match(service,/if\(mixerSessionRecoveryPending_\)return;/); // never bypass a real outstanding restore
  assert.match(service,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);

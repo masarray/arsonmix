@@ -2943,7 +2943,7 @@ public:
     }
     bool cancelPlayerPendingTransition() noexcept {
         if(!playerDeck_.cancelPendingTransition())return false;
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         return true;
     }
     bool playerTransitionFailed() const noexcept {
@@ -2954,7 +2954,7 @@ public:
             if(playerDeck_.transitionFailed() ||
                (!playerDeck_.transitionPending() &&
                 !playerDeck_.transitionActive()))
-                playerPendingFile_={};
+                playerPendingFile_= juce::File{};
             return false;
         }
         if(playerPendingFile_!=juce::File{}) {
@@ -2962,7 +2962,7 @@ public:
             playerCueIn_=playerPendingCueIn_;
             playerCueOut_=playerPendingCueOut_;
         }
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         return true;
     }
     bool setPlayerCueRange(double in,double out) noexcept {
@@ -2972,7 +2972,7 @@ public:
     }
     void playerPause() noexcept {playerDeck_.pause();}
     void playerStop() noexcept {
-        playerPendingFile_={};
+        playerPendingFile_= juce::File{};
         playerDeck_.stop();
     }
     bool playerSeekSeconds(double seconds) noexcept {
@@ -3733,7 +3733,8 @@ public:
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
             return fail;
-        return dryRoutingLab_.editNativeFxRack(ep,revision,roster,source,slot,token,target,position);
+        return dryRoutingLab_.editNativeFxRack(ep,revision,roster,source,slot,token,target,position,
+            allOutputsDisarmed()&&!wantsMainContinuation());
     }
     bool retainsRoutedFxEditor(std::uint64_t epoch,
             const armix::mixer::LiveChannelFxGraph::InstanceLease& owner) const noexcept {
@@ -4564,6 +4565,10 @@ public:
     // CONTROL only: the existing callback watchdog owns this observation.
     // It is not a new RT fence or hardware authorization.
     void setDriverReadbackBlocked(bool blocked) noexcept { driverReadbackBlocked_=blocked; }
+    // Cheap generation fence: never query a driver or assemble GUI status.
+    std::uint64_t currentDeviceGeneration() const noexcept {
+        return deviceStartCount_.load(std::memory_order_acquire);
+    }
     juce::var status()
     {
         dryRoutingLab_.poll(); // off-RT reclaim after callback quiescence

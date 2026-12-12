@@ -1858,7 +1858,11 @@ test("Native FX GUI routes through ChannelId PCM with no operator MONITOR ritual
  assert.match(main,/engine_\.installNativeVst3\(/);
  assert.match(contract,/if \(operation === "LOAD_INSERT"\)/);
  assert.match(contract,/ch\.inserts\[payload\.slot\]\?\.catalogId===payload\.catalogId/);
- assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true,nullptr,nullptr,false,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(ep\)\)/);
+ const attach=lab.slice(lab.indexOf("NativeBusResult attachNativeInsert("),lab.indexOf("NativeBusResult editNativeFxRack("));
+ assert.match(attach,/expectedEpoch,epoch\(\),explicitlyDisarmed,std::move\(fx\),false,true,nullptr,nullptr,\s*zeroLatencyDynamics&&!explicitlyDisarmed,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(expectedEpoch\)\)/);
+ const move=lab.slice(lab.indexOf("NativeBusResult editNativeFxRack("),lab.indexOf("// Exact current owner + revision"));
+ assert.match(move,/const bool continuousMove=target\.value&&!outputsDisarmed;[\s\S]*?fx\.rackJoin=source;[\s\S]*?if\(target!=source\)fx\.rackMoveDestination=target;/);
+ assert.match(move,/sameEpochExternalCount\(ep\)\);[\s\S]*?if\(!committed\.ok\(\)\)[\s\S]*?return reply;/);
  assert.match(pub,/verifiedInternalFxOnly/);
  for(const [start,end] of [
    ["installNativeBuiltInFx(","bool selectNativeMusicTempoSource("],
@@ -4197,7 +4201,11 @@ test("O2 independent per-track external ASIO transactions and clear rejected ACK
 test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Monitor click",()=>{
  const native=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
  const routing=read("src/LiveDryRoutingLab.h");
- const start=native.indexOf('if(action=="routingExternalOutput")');
+ // Anchor the actual mutating handler, not the earlier BUSY receipt router.
+ const start=native.indexOf('if(action=="routingExternalOutput") {');
+ assert.equal(native.indexOf('if(action=="routingExternalOutput") {',start+1),-1,"one mutating EXT handler");
+ const busyReceipt=native.indexOf('if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);');
+ if(busyReceipt>=0)assert.ok(busyReceipt<start,"busy receipt remains separate from physical mutation");
  const end=native.indexOf('if(action=="routingChannelPatch")',start);
  assert.ok(start>=0&&end>start,"real native external-output action is present");
  const control=native.slice(start,end);
@@ -8586,16 +8594,30 @@ test("no stock JUCE device selector survives in the production host",()=>{
 
 test("startup recovery and update use branded non-modal native notice, not stock JUCE",()=>{
  const host=read("src/Main.cpp");
+ const floatingChrome=read("src/ArSonFloatingCloseButton.h");
+ const mixerChrome=read("src/ArSonWindowChrome.h");
+ assert.match(host,/#include "ArSonFloatingCloseButton\.h"/);
+ assert.match(host,/#include "ArSonWindowChrome\.h"/);
+ assert.match(floatingChrome,/class FloatingCaptionLookAndFeel : public juce::LookAndFeel_V4[\s\S]*?createDocumentWindowButton\(int kind\) override[\s\S]*?if\(kind==juce::DocumentWindow::closeButton\)return new FloatingCloseButton;/);
+ assert.match(mixerChrome,/class MixerCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton \(int kind\) override[\s\S]*?return new MixerCaptionButton \(kind\);/);
+ assert.match(host,/armix::ui::MixerCaptionLookAndFeel mixerCaption_;/);
+ assert.match(host,/setLookAndFeel\s*\(&mixerCaption_\);/);
+ const assertNoticeCaption=(notice)=>{
+  assert.match(notice,/armix::ui::FloatingCaptionLookAndFeel caption_;/);
+  assert.match(notice,/setLookAndFeel\(&caption_\);/);
+  assert.match(notice,/setLookAndFeel\(nullptr\);/);
+  assert.match(notice,/ArSonNoticeButton/);
+ };
  assert.doesNotMatch(host,/juce::NativeMessageBox::showAsync|juce::AlertWindow/);
  const recovery=host.slice(host.indexOf("class ArSonRecoveryNotice"),host.indexOf("class Browser final"));
- assert.match(recovery,/MixerCaptionLookAndFeel/);assert.match(recovery,/ArSonNoticeButton/);
+ assertNoticeCaption(recovery);
  assert.match(recovery,/clearContentComponent\(\)/);assert.match(recovery,/MessageManager::callAsync/);
  assert.match(recovery,/if\(accepted\)juce::URL/);
  const archive=host.slice(host.indexOf('if(commandLine.trim()=="--archive-mixer-session"'),host.indexOf("// Paint the approved dark native splash"));
  assert.match(archive,/if\(!accepted\)\{systemRequestedQuit\(\);return;\}/);
  assert.match(archive,/quarantineForStartupRecovery/);
  const update=host.slice(host.indexOf("class ArSonMixUpdateNotice"),host.indexOf("class ConsoleApp"));
- assert.match(update,/MixerCaptionLookAndFeel/);assert.match(update,/ArSonNoticeButton/);
+ assertNoticeCaption(update);
  assert.match(update,/onAccept_ && onAccept_\(\)/);
 });
 
@@ -9044,7 +9066,7 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.match(helper,/emitFxAddResult\(static_cast<int>\(args\.getProperty\("requestId",0\)\)/);
  assert.match(helper,/if\(!catalog_\.busy\(\)\)\{[\s\S]*?setProperty\("rejected",true\)/);
  assert.match(helper,/emitEventIfBrowserIsVisible\("arMixScanProgress",progress\)/);
- assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"[\s\S]*?emitCatalog\(\)/);
+ assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"\|\|action=="setPluginListed"[\s\S]*?emitCatalog\(\)/);
  assert.doesNotMatch(helper,/scanDefaults\(|tryBegin\(|setFavorite\(|removeDirectory\(|chooseImport\(/);
  const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
  assert.match(busy,/else if\(rejectPluginCatalogAction\(action,args,/);
@@ -9601,8 +9623,13 @@ test("Show confirmations are correlated and bounded; worker completion waits for
    assert.ok(end>start);
    const block=native.slice(start,end);
    assert.match(block,/const auto requestId=args.getProperty\("requestId",\{\}\)/);
-   assert.equal((block.match(/setProperty\("requestId",requestId\)/g)||[]).length,2);
+   assert.match(block,new RegExp('rejectNativeShowReceipt\\("arMixNativeShow'+action+'Ack",requestId,'));
+   assert.match(block,/setProperty\("requestId",requestId\)/);
  }
+ const receipt=native.slice(native.indexOf('void publishNativeShowReceipt'),native.indexOf('// ChannelId Show uses'));
+ assert.match(receipt,/nativeMixerHost_->showReceipt\(event,ack\)[\s\S]*?if\(browser_\.loaded\)/,
+   'native Show receipts do not depend on allocating WebView first');
+ assert.match(receipt,/rejectNativeShowReceipt[\s\S]*?setProperty\("requestId",id\)/);
  assert.match(worker,/if\(isThreadRunning\(\)\) \{\s*juce::Timer::callAfterDelay\(1,/);
  assert.match(worker,/if\(done\)done\(std::move\(\*delivered\)\)/);
  assert.match(bridge,/showPending!==null\|\|hardware\?\.raw\?\.nativeShowBusy===true/);
@@ -9674,11 +9701,23 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  assert.equal(writes,0);assert.equal(picker.value,"music");assert.equal(picker.disabled,false);
  state.drag=null;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
- const beforeTransport=writes;
  state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
- assert.equal(picker.disabled,false);assert.equal(writes,beforeTransport);
- // Ordinary transport holds the command admission fence, not the visual
- // availability. Only timeout recovery actually disables the selector.
+ assert.equal(picker.disabled,false,"transport hold must not flicker the preset control");assert.equal(writes,1);
+ const listeners={};state.root={addEventListener:(type,fn,opts)=>{assert.equal(opts.capture,true);listeners[type]=fn;}};
+ const fenceStart=source.indexOf('for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","keydown","keyup","wheel","input"])');
+ const fenceEnd=source.indexOf('$("skPreset").addEventListener("change"',fenceStart);
+ assert.ok(fenceStart>=0&&fenceEnd>fenceStart,"capture admission fence present");
+ vm.runInNewContext(source.slice(fenceStart,fenceEnd),state);
+ function attempt(type,key="",inside=true){
+  let blocked=false,prevented=false;
+  listeners[type]({type,key,target:{closest:()=>inside},cancelable:true,preventDefault:()=>{prevented=true;},stopImmediatePropagation:()=>{blocked=true;}});
+  return blocked&&prevented;
+ }
+ for(const type of Object.keys(listeners))assert.equal(attempt(type),true,"hold blocks "+type);
+ assert.equal(Object.keys(listeners).length,9);
+ assert.equal(attempt("keydown","Tab"),false);assert.equal(attempt("click","",false),false);
+ state.pending=null;assert.equal(attempt("click"),false);
+ assert.match(source,/!presetAvailable\(draft\)\|\|!preset\|\|pending\?\.holdOrbitPhase/);
  state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
  assert.equal(picker.disabled,true);
  state.pending=null;state.renderPresetPicker({renderMode:9});

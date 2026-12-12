@@ -26,7 +26,7 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
   // x64 payload compatibility is real; product-specific OS build gating is not.
   assert.doesNotMatch(iss, /^\s*MinVersion\s*=/im);
   assert.doesNotMatch(read('installer/ArSonMixWebView2Prerequisite.ps1'), /CurrentBuildNumber|Is64BitOperatingSystem/);
-  assert.match(read('installer/ArSonMixStartupDiagnostics.ps1'), /if \(\$SafeWebViewProfile -and \$exe\)/);
+  assert.match(read('installer/ArSonMixStartupDiagnostics.ps1'), /if \(\$SafeWebViewProfile -and \$exe -and \$requiresWebView\)/);
   assert.doesNotMatch(iss, /^\[UninstallDelete\]/m);
   assert.doesNotMatch(iss, /^Source:.*portable_mode\.txt/m);
   assert.doesNotMatch(iss, /taskkill|Stop-Process|TerminateProcess|CloseApplications=force/i);

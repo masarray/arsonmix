@@ -10,11 +10,11 @@ else()
   option(ARMIX_NATIVE_BENDER_CANDIDATE "Opt-in private FLUX V3.4 native candidate; not public distribution" OFF)
 endif()
 option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
-# Dynamic EQ private candidate on the approved WebView mixer.
+# Dynamic EQ private FIELD candidate; never changes the public product profile.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
-  option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable native Dynamic EQ in WebView FIELD" ON)
+  option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable native Dynamic EQ in private FIELD" ON)
   if(NOT ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
-    message(FATAL_ERROR "WebView FIELD requires native Dynamic EQ")
+    message(FATAL_ERROR "FIELD requires native Dynamic EQ")
   endif()
 else()
   option(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE "Enable private native Dynamic EQ candidate" OFF)
@@ -264,6 +264,24 @@ if (MSVC AND WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+# Compiled qualification surface, never opened by default.
+option(ARMIX_NATIVE_MIXER_PILOT "Compile native mixer qualification surface" ON)
+option(ARMIX_NATIVE_MIXER_PRIMARY "Launch native mixer as primary surface in dedicated development FIELD" OFF)
+if(ARMIX_NATIVE_MIXER_PRIMARY AND NOT ARMIX_NATIVE_MIXER_PILOT)
+  message(FATAL_ERROR "Native primary requires native mixer components")
+endif()
+# An explicit engineering profile, not a change to public WebView packaging.
+option(ARMIX_NATIVE_WEBVIEW_FREE "Exclude legacy WebView code and UI resources from the native FIELD executable" OFF)
+if(ARMIX_NATIVE_WEBVIEW_FREE AND (NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BETA_QUALIFICATION OR
+                                  ARMIX_M9_PRIVATE_RC OR ARMIX_RELEASE_TAG))
+  message(FATAL_ERROR "Browser-free profile requires the dedicated native mixer and cannot qualify a public WebView build")
+endif()
+set(ARMIX_HAS_WEB_BROWSER 1)
+set(ARMIX_NEEDS_WEBVIEW2 ${WIN32})
+if(ARMIX_NATIVE_WEBVIEW_FREE)
+  set(ARMIX_HAS_WEB_BROWSER 0)
+  set(ARMIX_NEEDS_WEBVIEW2 FALSE)
+endif()
 if (NOT DEFINED JUCE_ROOT)
   message(FATAL_ERROR "Pass -DJUCE_ROOT=C:/path/to/JUCE (8.0.15+ required)")
 endif()
@@ -280,7 +298,7 @@ if(NOT ARMIX_WAVESHELL_PATCH_RESULT EQUAL 0)
   message(FATAL_ERROR "JUCE WaveShell VST3 host fix not verified: ${ARMIX_WAVESHELL_PATCH_ERROR}")
 endif()
 message(STATUS "${ARMIX_WAVESHELL_PATCH_MESSAGE}")
-if(WIN32)
+if(WIN32 AND ARMIX_HAS_WEB_BROWSER)
   execute_process(
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_webview_mixer_zoom.py"
               --juce-root "${JUCE_ROOT}"
@@ -324,10 +342,8 @@ target_compile_definitions(ARMixArVerbCore PRIVATE ARVERB_BUILD_VERSION="1.0.1")
 # static Inter-Regular.ttf subset (Bluesky Social source, documented below). Generated as a UNIQUE JUCE resource namespace:
 # native application never relies on users installing a Windows font, and
 # neither test nor installer fetches a font at build or runtime.
-juce_add_binary_data(ARMixReverbInterFont
-    NAMESPACE ARMixReverbInter
-    HEADER_NAME ARMixReverbInterBinary.h
-    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/reverb/Inter-Regular.ttf")
+include(cmake/EmbeddedInter.cmake)
+armix_embed_inter("${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Standalone, explicit-only p50/p95/p99 CPU profile across ASIO-like blocks.
 # Synthetic/offline results are informational, NEVER a device FAT gate.
@@ -351,13 +367,14 @@ juce_add_gui_app(ARMixConsole
     # This is a FREE Info.plist attribute, not a paid Apple signing entitlement.
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Allow ArSonMix to receive audio from microphone and connected audio interfaces."
-    NEEDS_WEB_BROWSER TRUE
-    NEEDS_WEBVIEW2 ${WIN32}
+    NEEDS_WEB_BROWSER ${ARMIX_HAS_WEB_BROWSER}
+    NEEDS_WEBVIEW2 ${ARMIX_NEEDS_WEBVIEW2}
     NEEDS_CURL FALSE)
 
 # The approved operator GUI is generated from the EXACT Pages sources at
 # configure time. Never compile legacy web/index.html or console-native.html.
 # User-approved /preview/ iframe uses preview-v2 DOM + PNG-button variant.
+if(ARMIX_HAS_WEB_BROWSER)
 set(ARMIX_APPROVED_GUI_DIR "${CMAKE_CURRENT_BINARY_DIR}/approved_gui")
 file(GLOB_RECURSE ARMIX_APPROVED_GUI_SOURCE_INPUTS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-v2/*"
@@ -400,6 +417,13 @@ message(STATUS "${ARMIX_GUI_BUNDLE_LOG}")
 file(GLOB_RECURSE ARMIX_APPROVED_GUI_BINARIES CONFIGURE_DEPENDS
     "${ARMIX_APPROVED_GUI_DIR}/assets/*")
 list(SORT ARMIX_APPROVED_GUI_BINARIES)
+set(ARMIX_WEB_UI_RESOURCES
+    "${ARMIX_APPROVED_GUI_DIR}/index.html"
+    "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
+    "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES})
+else()
+    set(ARMIX_NATIVE_MENU_ARTWORK "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-wordmark-chromium.png")
+endif()
 # Generate only the active, independent Guitar FX hardware layers before
 # globs are evaluated. Never embed deprecated prototype pictures or pictures
 # of non-playable modules (no chorus/reverb/etc in this native rig).
@@ -555,9 +579,8 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-plunger.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/vocal-throw-afterglow/vt6-throw-ring-lit.png"
     ${ARMIX_SONKU_NATIVE_ARTWORK}
-    "${ARMIX_APPROVED_GUI_DIR}/index.html"
-    "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
-    "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES}
+    ${ARMIX_WEB_UI_RESOURCES}
+    ${ARMIX_NATIVE_MENU_ARTWORK}
     ${ARMIX_GUITAR_SKIN_PNGS}
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/slider_eq_grp.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/geq31_knob_black.png"
@@ -595,7 +618,60 @@ if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
   include(cmake/AntiValsNative.cmake)
   armix_enable_native_antivals(ARMixConsole)
 endif()
-target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
+if(ARMIX_HAS_WEB_BROWSER)
+  target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
+endif()
+if(ARMIX_NATIVE_WEBVIEW_FREE)
+  include(cmake/NativeAntiNoizArtwork.cmake)
+  include(cmake/NativeLegacyHarmonyArtwork.cmake)
+  armix_enable_native_legacy_harmony_editor("${CMAKE_CURRENT_SOURCE_DIR}")
+  armix_enable_native_anti_noiz_editor("${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(ARMixConsole PRIVATE NativeAntiNoizAssets NativeLegacyHarmonyAssets)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_ANTI_NOIZ_EDITOR=1 ARMIX_NATIVE_LEGACY_HARMONY_EDITOR=1)
+endif()
+if(ARMIX_NATIVE_WEBVIEW_FREE AND ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+  include(cmake/NativeKeyControlArtwork.cmake)
+  armix_enable_native_key_control_editor("${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(ARMixConsole PRIVATE NativeKeyControlAssets)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_KEYCONTROL_EDITOR=1)
+endif()
+if(ARMIX_NATIVE_WEBVIEW_FREE AND ARMIX_NATIVE_LIMITER_CANDIDATE)
+  include(cmake/NativeLimiterArtwork.cmake)
+  armix_enable_native_limiter_editor("${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(ARMixConsole PRIVATE NativeLimiterAssets)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_LIMITER_EDITOR=1)
+endif()
+if(ARMIX_NATIVE_WEBVIEW_FREE AND ARMIX_NATIVE_ENHANCER_CANDIDATE)
+  include(cmake/NativeEnhancerArtwork.cmake)
+  armix_enable_native_enhancer_editor("${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(ARMixConsole PRIVATE NativeEnhancerAssets)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_ENHANCER_EDITOR=1)
+endif()
+if(ARMIX_NATIVE_MIXER_PILOT)
+  include(cmake/NativeMixerArtwork.cmake)
+  armix_stage_native_mixer_artwork("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/native-mixer-artwork")
+  target_link_libraries(ARMixConsole PRIVATE NativeMixerArtwork)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PILOT=1)
+  if(ARMIX_NATIVE_MIXER_PRIMARY)
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PRIMARY=1)
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_TITANIUM_COMP=1)
+    target_sources(ARMixConsole PRIVATE src/NativeTitaniumCompressorEditor.cpp)
+    juce_add_binary_data(ARMixTitaniumCompArtwork HEADER_NAME NativeTitaniumCompressorAssets.h
+      NAMESPACE NativeTitaniumCompressorAssets SOURCES
+      assets/fx/titanium-compressor/compressor_knob.png
+      assets/fx/titanium-compressor/compressor_brushed.jpg
+      assets/fx/titanium-compressor/compressor_power.svg)
+    target_link_libraries(ARMixConsole PRIVATE ARMixTitaniumCompArtwork)
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_TITANIUM_EQ=1)
+    target_sources(ARMixConsole PRIVATE src/NativeTitaniumEqEditor.cpp)
+    juce_add_binary_data(ARMixTitaniumEqArtwork HEADER_NAME NativeTitaniumEqAssets.h
+      NAMESPACE NativeTitaniumEqAssets SOURCES
+      assets/fx/titanium-eq/eq_knob.png
+      assets/fx/titanium-eq/eq_brushed.jpg
+      assets/fx/titanium-eq/eq_power.svg)
+    target_link_libraries(ARMixConsole PRIVATE ARMixTitaniumEqArtwork)
+  endif()
+endif()
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
 if(ARMIX_BROWSER_WORKSPACE)
@@ -615,16 +691,18 @@ if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
   target_link_libraries(ARMixConsole PRIVATE ARMixDynamicEqArtwork)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE=1)
 endif()
-if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-  # Both fonts already ship as checked-in static OFL assets. Doto weight 900.
-  # Target-specific opt-in: no resource dependencies for unrelated FX tests.
+if(ARMIX_NATIVE_RAPPSON_CANDIDATE OR ARMIX_NATIVE_OPTIC_CANDIDATE)
+  # Both editors use the same existing checked-in OFL face; OPTIC must not
+  # require enabling the unrelated RappSon processor to get its font.
   juce_add_binary_data(ARMixRappSonDoto NAMESPACE RappSonFonts HEADER_NAME RappSonFonts.h
       SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Doto.ttf")
   target_link_libraries(ARMixConsole PRIVATE ARMixRappSonDoto)
+endif()
+if(ARMIX_NATIVE_RAPPSON_CANDIDATE)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_RAPPSON_SHARED_INTER=1)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_RAPPSON_CANDIDATE=1 RAPPSON_EMBED_DIGITAL_FONT=1)
 endif()
-# The trusted portable FIELD lane must include this private WebView FX.
+# The trusted portable FIELD lane must include the private Multiband candidate.
 if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
   option(ARMIX_NATIVE_MULTIBAND_CANDIDATE "Enable Multiband V4.1 in private FIELD" ON)
   if(NOT ARMIX_NATIVE_MULTIBAND_CANDIDATE)
@@ -700,8 +778,11 @@ endif()
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
 set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
-if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
-  message(FATAL_ERROR "Multiband V4.1 is a private WebView candidate; not admitted to release or SVG mixer")
+if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND
+   (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR
+    ((ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY) AND
+     NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))))
+  message(FATAL_ERROR "Multiband requires a private WebView or browser-free FIELD profile")
 endif()
 if(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][456]$")
   if(NOT WIN32 OR NOT ARMIX_BROWSER_WORKSPACE OR NOT ARMIX_NATIVE_BENDER_CANDIDATE OR
@@ -721,8 +802,9 @@ option(ARMIX_M9_PRIVATE_RC "Version the private M9 Windows release candidate" OF
 if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "Dynamic EQ is private candidate, not public-release admitted")
 endif()
-if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY))
-  message(FATAL_ERROR "Dynamic EQ candidate requires the approved WebView mixer")
+if(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE AND (ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY)
+   AND NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))
+  message(FATAL_ERROR "Dynamic EQ requires a private WebView or browser-free FIELD profile")
 endif()
 unset(ARMIX_M9_RC_APP_VERSION CACHE)
 unset(ARMIX_M9_PUBLIC_APP_VERSION CACHE)
@@ -795,7 +877,7 @@ else()
     OUTPUT_VARIABLE ARMIX_EXACT_SOURCE_TAG
     OUTPUT_STRIP_TRAILING_WHITESPACE
     RESULT_VARIABLE ARMIX_EXACT_TAG_STATUS ERROR_QUIET)
-  if(ARMIX_EXACT_TAG_STATUS EQUAL 0 AND
+  if(NOT ARMIX_NATIVE_WEBVIEW_FREE AND ARMIX_EXACT_TAG_STATUS EQUAL 0 AND
      ARMIX_EXACT_SOURCE_TAG MATCHES "${ARMIX_RELEASE_TAG_PATTERN}")
     string(SUBSTRING "${ARMIX_EXACT_SOURCE_TAG}" 1 -1 ARMIX_APP_VERSION)
   elseif(ARMIX_BUILD_SOURCE_SHA MATCHES "^[0-9a-f]+$")
@@ -806,7 +888,7 @@ endif()
 message(STATUS "ArSonMix executable version: ${ARMIX_APP_VERSION}")
 # One JUCE mixer/PCM host on all three desktops. Device backends are OS owned.
 target_compile_definitions(ARMixConsole PRIVATE
-    JUCE_WEB_BROWSER=1
+    JUCE_WEB_BROWSER=${ARMIX_HAS_WEB_BROWSER}
     JUCE_USE_CURL=0
     JUCE_PLUGINHOST_VST3=1
     JUCE_APPLICATION_NAME_STRING="AR MIX Studio"
@@ -928,11 +1010,10 @@ if(ARMIX_IMMERSIB_RELEASE_CANDIDATE)
 endif()
 
 if(WIN32)
-  # Windows retains its proven ASIO-first / WASAPI / static WebView2 distribution.
-  # Never link Windows loader or sound APIs into macOS/Linux builds.
+  # ASIO/WASAPI remain independent of the optional Windows browser loader.
   target_compile_definitions(ARMixConsole PRIVATE
-      JUCE_USE_WIN_WEBVIEW2=1
-      JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
+      JUCE_USE_WIN_WEBVIEW2=${ARMIX_HAS_WEB_BROWSER}
+      JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=${ARMIX_HAS_WEB_BROWSER}
       JUCE_ASIO=1 JUCE_WASAPI=1 JUCE_DIRECTSOUND=1)
   # Dedicated INITGUID TU supplies PKEY_AudioEndpoint_FormFactor and
   # PKEY_AudioEngine_DeviceFormat to the Windows MMDevice discovery path.
@@ -952,6 +1033,57 @@ target_link_libraries(ARMixConsole PRIVATE
     juce::juce_recommended_warning_flags)
 
 include(CTest)
+option(ARMIX_TITANIUM_COMP_TEST "Build the standalone native Titanium Compressor factory and render probe" OFF)
+if(ARMIX_TITANIUM_COMP_TEST)
+  if(NOT ARMIX_NATIVE_MIXER_PRIMARY)
+    message(FATAL_ERROR "Titanium Compressor probe requires the native primary profile")
+  endif()
+  enable_testing()
+  add_executable(ARMixTitaniumCompressorProbe tests/native_titanium_compressor_probe.cpp
+    src/NativeTitaniumCompressorEditor.cpp)
+  target_compile_features(ARMixTitaniumCompressorProbe PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixTitaniumCompressorProbe PRIVATE ARMIX_NATIVE_TITANIUM_COMP=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixTitaniumCompressorProbe PRIVATE ARMixTitaniumCompArtwork NativeMixerArtwork
+    juce::juce_gui_basics juce::juce_audio_processors)
+  add_test(NAME TitaniumCompressorNativeFactoryAndAcceptedState COMMAND ARMixTitaniumCompressorProbe)
+endif()
+option(ARMIX_TITANIUM_EQ_TEST "Build the standalone native Titanium EQ factory and PCM-bank probe" OFF)
+if(ARMIX_TITANIUM_EQ_TEST)
+  if(NOT ARMIX_NATIVE_MIXER_PRIMARY)
+    message(FATAL_ERROR "Titanium EQ probe requires the native primary profile")
+  endif()
+  enable_testing()
+  add_executable(ARMixTitaniumEqProbe tests/native_titanium_eq_probe.cpp
+    src/NativeTitaniumEqEditor.cpp)
+  target_compile_features(ARMixTitaniumEqProbe PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixTitaniumEqProbe PRIVATE ARMIX_NATIVE_TITANIUM_EQ=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixTitaniumEqProbe PRIVATE ARMixTitaniumEqArtwork NativeMixerArtwork
+    juce::juce_gui_basics juce::juce_audio_processors)
+  add_test(NAME TitaniumEqNativeFactoryAndAtomicBank COMMAND ARMixTitaniumEqProbe)
+endif()
+# Owner audition only: the existing official FIELD lane exports ENV and
+# explicitly configures BUILD_TESTING=OFF. A recycled cache may not leak
+# this sonic profile into a tagged, qualification, or normal test build.
+set(_armix_immersib_balance_default OFF)
+if(WIN32 AND MSVC AND "$ENV{FIELD_PREVIEW}" STREQUAL "true" AND ARMIX_IMMERSIB_RELEASE_CANDIDATE)
+  set(_armix_immersib_balance_default ON)
+endif()
+option(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD "Audition unapproved ImmerSIB Natural Balance in Windows FIELD"
+       ${_armix_immersib_balance_default})
+if(ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD)
+  if(NOT _armix_immersib_balance_default OR BUILD_TESTING OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8
+     OR NOT ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH OR ARMIX_RELEASE_TAG
+     OR ARMIX_M9_PRIVATE_RC OR ARMIX_M9_BETA_QUALIFICATION OR NOT ARMIX_APP_VERSION MATCHES "-dev($|\\+)")
+    message(FATAL_ERROR "ImmerSIB Natural Balance is an untagged x64 MSVC FIELD-only audition, never FAT/release")
+  endif()
+  set(_armix_immersib_balance_header "${CMAKE_CURRENT_SOURCE_DIR}/engine/builtin_fx/immersib_audition/ImmerSIBNaturalBalanceField.h")
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=1)
+  target_compile_options(ARMixConsole PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/FI${_armix_immersib_balance_header}>")
+  target_sources(ARMixConsole PRIVATE engine/builtin_fx/immersib_audition/ImmerSIBNaturalBalanceFieldIdentity.cpp)
+  target_link_options(ARMixConsole PRIVATE "/INCLUDE:armix_immersib_natural_balance_field_identity")
+  message(STATUS "ImmerSIB acoustic profile: NATURAL_BALANCE_PRIVATE_FIELD_AUDITION_V2")
+endif()
+unset(_armix_immersib_balance_default)
 if(BUILD_TESTING AND WIN32)
   add_executable(ARMixApplicationInputCaptureTest tests/windows_application_audio_capture_test.cpp)
   target_compile_features(ARMixApplicationInputCaptureTest PRIVATE cxx_std_20)

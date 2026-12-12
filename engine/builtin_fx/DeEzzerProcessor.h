@@ -23,8 +23,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
-    bool hasEditor() const override {return false;} // one approved WebView editor
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
+    bool hasEditor() const override {return false;}
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
                layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -54,6 +59,11 @@ public:
     bool isReady() const noexcept {return ready_;}
     bool queue(const de_ezzer::Command& cmd) noexcept {if(midiPending()||!ready_||!insert_.submit(cmd))return false;
         submittedSequence_=std::max(submittedSequence_,cmd.sequence);return true;}
+    std::uint64_t queueNativeEditor(de_ezzer::Settings settings) noexcept {
+        if(!stateSnapshotQuiescent()||submittedSequence_==std::numeric_limits<std::uint64_t>::max())return 0;
+        const auto next=submittedSequence_+1;
+        return queue({identity(),next,settings,de_ezzer::Audition::Normal})?next:0;
+    }
     void settleDetachedStateStep() override {
         de_ezzer::Ack ack{};(void)pollAck(ack);consumeRealtimeEdits();(void)pollAck(ack);
     }
@@ -123,3 +133,7 @@ private:
     bool ready_=false,fullyBypassed_=false;
 };
 } // namespace armix::builtin_fx
+
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#include "de_ezzer/DeEzzerNativeEditor.h"
+#endif

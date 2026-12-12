@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/LimiterProcessor.h"
+#include "../src/NativeOwnedFloatingWindow.h"
+#include <cstdlib>
+#include <iostream>
+namespace armix::builtin_fx {
+struct LimiterNativeEditorTestPeer {
+    static void service(LimiterNativeEditor& editor,double now){editor.servicePresentation(now);}
+    static juce::Rectangle<int> lane(const LimiterNativeEditor& editor,unsigned index){
+        const auto pane=editor.panels().right;
+        using namespace armix::native_mixer::meter_art;
+        return {pane.getX()+editor.ledX[index]+2,pane.getY()+editor.ledY,meterWidth,
+                editor.meterRows*meterPitch};
+    }
+};
+}
+using namespace armix::builtin_fx;
+namespace {
+void check(bool ok,const char* reason){if(!ok){std::cerr<<reason<<'\n';std::exit(1);}}
+template<class T>T& find(juce::Component& root,const char* id){
+    auto* x=dynamic_cast<T*>(root.findChildWithID(id));check(x,"control is mounted");return *x;
+}
+bool eq(double a,double b){return std::abs(a-b)<1e-4;}
+}
+int main(int argc,char** argv){
+    juce::ScopedJuceInitialiser_GUI gui;
+    LimiterProcessor p;p.prepareToPlay(48000.,128);p.sealForRealtime();
+    auto editor=armix::ui::createHostedAudioEditor(p);
+    auto* native=dynamic_cast<LimiterNativeEditor*>(editor.get());check(native,"actual browser-free Limiter factory");
+    int power=0;
+    bool admitted=true;
+    armix::ui::BuiltInFxBypass bypass=armix::ui::BuiltInFxBypass::none;
+    const auto analysis=std::make_shared<LimiterProcessor::Analysis>();
+    native->bindHost({[&]{return admitted;},[]{return true;},[&]{return bypass;},[&]{++power;},"Vocal",analysis,{}, {},
+        [](const juce::String& id)->std::optional<LimiterProcessor::Settings>{
+            if(id!="stored")return {};
+            auto s=limiter::presets.front().settings;s.gainDb=12.f;s.ceilingDb=-15.f;
+            s.style=limiter::Style::punch;return s;
+        }});
+    native->setHostVisible(true);
+    auto& gain=find<juce::Slider>(*native,"limiter.gain");
+    auto& ceiling=find<juce::Slider>(*native,"limiter.ceiling");
+    auto& threshold=find<juce::Slider>(*native,"limiter.threshold");
+    auto& release=find<juce::Slider>(*native,"limiter.release");
+    auto& automatic=find<juce::TextButton>(*native,"limiter.auto");
+    const auto original=p.accepted();
+    auto& preset=find<juce::TextButton>(*native,"limiter.preset");
+    const auto presetBefore=preset.getButtonText();
+    gain.onDragStart();
+    gain.setValue(6,juce::sendNotificationSync);gain.setValue(7,juce::sendNotificationSync);
+    for(int i=0;i<4;++i){
+        native->refreshHostState();
+        check(gain.isEnabled()&&eq(gain.getValue(),7)&&preset.getButtonText()==presetBefore,
+              "interleaved editor refresh cannot overwrite the user-owned knob or flash its preset");
+    }
+    gain.onDragEnd();
+    check(p.pending()&&p.accepted()==original,"two drag edits coalesce but no optimistic accepted state");
+    check(eq(gain.getValue(),7)&&preset.isEnabled()&&preset.getButtonText()==presetBefore,
+          "release preserves the newest knob value without preset flicker");
+    p.consumeRealtimeEdits();p.serviceControl();native->refreshHostState();
+    check(p.pending()&&eq(p.accepted().settings.gainDb,6)&&eq(gain.getValue(),7)&&preset.getButtonText()==presetBefore,
+          "first receipt updates engine, not the newer knob position");
+    p.consumeRealtimeEdits();p.serviceControl();native->refreshHostState();
+    check(!p.pending()&&eq(p.accepted().settings.gainDb,7)&&eq(gain.getValue(),7),"terminal callback accepted latest gain");
+    ceiling.setValue(-3,juce::sendNotificationSync);p.consumeRealtimeEdits();p.serviceControl();
+    threshold.setValue(-12,juce::sendNotificationSync);p.consumeRealtimeEdits();p.serviceControl();
+    check(eq(p.accepted().settings.gainDb,9)&&eq(p.accepted().settings.ceilingDb,-3),
+          "linked threshold alters gain and never moves the independent ceiling");
+    if(p.accepted().settings.autoRelease){automatic.onClick();p.consumeRealtimeEdits();p.serviceControl();}
+    juce::Thread::sleep(45);juce::Timer::callPendingTimersSynchronously();
+    check(release.isEnabled(),"manual switch enables release");release.setValue(125,juce::sendNotificationSync);
+    p.consumeRealtimeEdits();p.serviceControl();check(eq(p.accepted().settings.releaseMs,125),"manual release settles from actual processor");
+    find<juce::TextButton>(*native,"limiter.advanced").onClick();
+    check(native->chooseTarget(5),"custom delivery uses processor target table");
+    find<juce::Slider>(*native,"limiter.target-lufs").setValue(-19,juce::sendNotificationSync);
+    find<juce::Slider>(*native,"limiter.target-dbtp").setValue(-2.1,juce::sendNotificationSync);
+    check(eq(p.target().lufs,-19)&&eq(p.target().dbtp,-2.1)&&eq(p.accepted().settings.ceilingDb,-3),
+          "delivery targets are advisory, not limiter threshold writes");
+    find<juce::TextButton>(*native,"limiter.output-lock").onClick();
+    check(native->choosePreset(0),"factory preset accepted");
+    p.consumeRealtimeEdits();p.serviceControl();
+    check(eq(p.accepted().settings.gainDb,9)&&eq(p.accepted().settings.ceilingDb,-3),"preset lock preserves gain and ceiling");
+    check(!native->chooseUserPreset("missing")&&native->chooseUserPreset("stored"),"user preset load needs an existing record");
+    p.consumeRealtimeEdits();p.serviceControl();
+    check(p.accepted().settings.style==limiter::Style::punch&&eq(p.accepted().settings.gainDb,9)&&
+          eq(p.accepted().settings.ceilingDb,-3),"user preset uses accepted output lock");
+    find<juce::TextButton>(*native,"limiter.analysis.reset").onClick();
+    check(!p.pending(),"analysis reset does not queue parameter edits");
+    find<juce::TextButton>(*native,"limiter.power").onClick();check(power==1,"power reaches existing host");
+    find<juce::TextButton>(*native,"limiter.advanced").onClick();
+    const auto snap=[&]{return native->createComponentSnapshot(native->getLocalBounds(),true,1.f);};
+    const auto idle=snap();
+    juce::AudioBuffer<float> pcm(2,128);juce::MidiBuffer midi;
+    for(int block=0;block<40;++block){
+        for(int ch=0;ch<2;++ch)for(int i=0;i<128;++i)pcm.setSample(ch,i,(ch==0?.50f:.018f)*std::sin(float(i+block*128)*.35f));
+        p.processBlock(pcm,midi);
+    }
+    const auto now=juce::Time::getMillisecondCounterHiRes();
+    LimiterNativeEditorTestPeer::service(*native,now);
+    const auto face=snap();
+    check(face.isValid()&&face.getWidth()==780,"actual native renderer");
+    const auto litPixels=[&](const juce::Image& image,unsigned index){
+        const auto bounds=LimiterNativeEditorTestPeer::lane(*native,index);
+        check(!bounds.isEmpty()&&image.getBounds().contains(bounds),"meter lane is inside the actual native raster");
+        int count=0;
+        for(int y=bounds.getY();y<bounds.getBottom();++y)
+            if(image.getPixelAt(bounds.getCentreX(),y)!=idle.getPixelAt(bounds.getCentreX(),y))++count;
+        return count;
+    };
+    const auto inL=litPixels(face,0),inR=litPixels(face,1);
+    const auto outL=litPixels(face,3),outR=litPixels(face,4);
+    if(!(inL>inR&&inR>0&&outL>outR&&outR>0))
+        std::cerr<<"Stereo lane pixels (IN L/R; OUT L/R): "<<inL<<'/'<<inR<<"; "<<outL<<'/'<<outR<<'\n';
+    check(inL>inR&&inR>0&&outL>outR&&outR>0,
+          "real stereo meter renders separate nonzero left and right levels");
+    for(int i=0;i<96;++i){pcm.clear();p.processBlock(pcm,midi);}
+    LimiterNativeEditorTestPeer::service(*native,now+50.);
+    const auto held=snap();
+    check(litPixels(held,0)>0&&litPixels(held,0)<inL&&
+          litPixels(held,3)>0&&litPixels(held,3)<outL,
+          "silence leaves a held LED after both live level bars fall");
+    for(const auto width:{590,780}){
+        native->setSize(width,width==590?413:470);
+        const auto bounds=native->getLocalBounds();
+        for(const auto* dial:{&gain,&threshold,&ceiling,&release})
+            check(bounds.contains(dial->getBounds())&&dial->getHeight()>=86,"control geometry survives compact layout");
+        check(!gain.getBounds().intersects(threshold.getBounds())&&
+              !ceiling.getBounds().intersects(release.getBounds()),"rotary controls do not overlap");
+    }
+    if(argc==2){
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
+        check(!file.exists()||file.deleteFile(),"remove stale raster");juce::FileOutputStream o(file);
+        check(o.openedOk()&&juce::PNGImageFormat().writeImageToStream(face,o),"save native raster");
+    }
+    bypass=armix::ui::BuiltInFxBypass::insert;native->refreshHostState();
+    const auto dim=native->createComponentSnapshot(native->getLocalBounds(),true,1.f);
+    check(face.getPixelAt(437,4)==dim.getPixelAt(437,4)&&face.getPixelAt(200,90)!=dim.getPixelAt(200,90),
+          "bypass only dims the body");
+    gain.setValue(4,juce::sendNotificationSync);check(p.pending(),"edit queued before window closes");
+    native->setHostVisible(false);editor.reset();p.consumeRealtimeEdits();p.serviceControl();
+    auto reopened=armix::ui::createHostedAudioEditor(p);
+    check(reopened&&eq(find<juce::Slider>(*reopened,"limiter.gain").getValue(),4),"real accepted ACK survives close/reopen");
+    std::cout<<"PASS: native Limiter factory, coalesced controls, threshold, release, delivery, recall lock, close/reopen and bypass\n";
+}

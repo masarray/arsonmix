@@ -58,7 +58,9 @@ test('native has six consistent empty inserts and one DSP reorder per drop',()=>
  assert.match(bridge,/window\.__arMixOpenChannelPatch\?\.\(id,"input"\)/);
  assert.doesNotMatch(bridge,/openPicker\(el,id,Math.max\(0,slot\)\)/);
  // Only the two narrowly identified helpers may coexist with the mixer.
- assert.match(native,/moreThanOneInstanceAllowed\(\) override \{\s*const auto args=getCommandLineParameterArray\(\);\s*#if defined\(_WIN32\) && JUCE_PLUGINHOST_VST3\s*if \(armix::vst::RuntimeVst3Worker::isWorker\(args\)\) return true;\s*#endif\s*return armix::vst::ScanIsolation::isWorker\(args\);\s*\}/);
+ assert.match(native,/moreThanOneInstanceAllowed\(\) override \{[\s\S]*?return true;[\s\S]*?const auto args=getCommandLineParameterArray\(\);[\s\S]*?return armix::vst::ScanIsolation::isWorker\(args\);/);
+ assert.match(native,/juceAppLock_ArSonMix/);
+ assert.match(native,/InterProcessLock/);
  const init=native.slice(native.indexOf('void initialise (const juce::String& commandLine) override'));
  const helper=init.indexOf('if (armix::vst::RuntimeVst3Worker::isWorker(args))');
  assert.ok(helper>=0&&helper<init.indexOf('if (armix::vst::ScanIsolation::isWorker(args))'));
@@ -206,7 +208,11 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(restore,/safe->restoreDeviceMixerSession\(std::move\(job->doc\),job->states,\s*plan\.replacePristineStartup,plan\.bindingMode,&factory,allowFxHold\)/);
  assert.match(restore,/const auto result=finish\(failure\)/);
  assert.match(restore,/startupIsolatedRestorePending_=true;\s*mixerSessionRecoveryPending_=true;/);
- assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_\.loaded/);
+ assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && mixerPresentationReady\(\) &&\s*juce::Time::getMillisecondCounter\(\)-startupFxGuardTick_>=15000u\) \{\s*if\(startupFxGuard_->complete\(\)\)startupFxGuard_\.reset\(\);/);
+ const readiness=native.slice(native.indexOf('bool mixerPresentationReady()'),native.indexOf('void emitApprovedNativeSnapshot()'));
+ assert.match(readiness,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)[\s\S]*?return nativeGuiReady_;\s*#else\s*return browser_\.loaded;\s*#endif/);
+ assert.doesNotMatch(readiness,/nativeGuiReady_\s*\|\|\s*browser_\.loaded/);
+ assert.match(native,/if\(!presentNativeMixerPrimary\(\)\)\{[\s\S]*?stopTimer\(\);engine_\.stop\(\);setEnabled\(false\);[\s\S]*?return;\s*\}\s*nativeGuiReady_=true;/);
  assert.match(native,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
 });
 

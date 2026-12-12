@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/ChannelCompressor.h"
 #include "../engine/builtin_fx/CompressorMeterMath.h"
+#include "../src/NativeCompressorPresets.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -410,7 +411,51 @@ static void testExactIdle(){
         check(!c.tryExactIdle(l.data(),r.data(),64));
     }
 }
+// A deterministic voiced-envelope fixture, not a listening verdict. Check
+// that makeup lifts softer phrases while compression closes the dynamic gap.
+static void testFactoryPresetPhraseContrast(){
+    constexpr double rate=48000.;
+    constexpr int frames=64;
+    constexpr double pi=3.141592653589793;
+    double leastLift=100.,maxLift=0.,leastControl=100.;
+    const auto checkSetting=[&](const CompressorSettings& s){
+        ChannelCompressor c;
+        check(c.stageUnpublished(s)&&c.prepare(rate));
+        double softIn=0.,softOut=0.,loudIn=0.,loudOut=0.;
+        float maxGR=0.f;
+        for(int b=0;b<570;++b){
+            std::array<float,frames> block{};
+            for(int i=0;i<frames;++i){
+                const double t=(b*frames+i)/rate;
+                const double ramp=std::clamp((t-.24)/.035,0.,1.);
+                const double level=.014+.56*(.5-.5*std::cos(pi*ramp));
+                const double phase=2.*pi*170.*t;
+                block[i]=float(level*(.84*std::sin(phase)+.16*std::sin(2.*phase+.38)));
+            }
+            const auto dry=block;
+            c.processMono(block.data(),block.size());
+            maxGR=std::max(maxGR,c.gainReductionDb());
+            for(int i=0;i<frames;++i){
+                const auto y=block[i];
+                check(std::isfinite(y)&&std::abs(y)<1.f);
+                if(b>=130&&b<175){softIn+=double(dry[i])*dry[i];softOut+=double(y)*y;}
+                if(b>=520){loudIn+=double(dry[i])*dry[i];loudOut+=double(y)*y;}
+            }
+        }
+        const double softGain=10.*std::log10(softOut/softIn);
+        const double loudGain=10.*std::log10(loudOut/loudIn);
+        check(softGain>.95&&softGain-loudGain>.15&&maxGR>.15f);
+        leastLift=std::min(leastLift,softGain);
+        maxLift=std::max(maxLift,softGain);
+        leastControl=std::min(leastControl,softGain-loudGain);
+    };
+    checkSetting(armix::builtin_fx::channelCompressorFactoryDefault);
+    for(const auto& entry:armix::builtin_fx::compressor_presets::factory)checkSetting(entry.settings);
+    std::printf("Default and factory phrase contrast: soft lift %.2f..%.2f dB; least dynamic gap reduction %.2f dB\n",
+                leastLift,maxLift,leastControl);
+}
 int main(){
+    testFactoryPresetPhraseContrast();
     testExactIdle();
     testColdShowSeedAndRealtimeRestart();
     testMeasuredPeakDbfs();

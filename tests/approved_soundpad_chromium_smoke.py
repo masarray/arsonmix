@@ -400,7 +400,17 @@ def exercise(browser,out,evidence,width,height):
     page.get_by_role("button",name="Change color…",exact=True).click()
     page.get_by_role("button",name="Default color",exact=True).click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadColor",pad=0,value="")
-    page.locator('.sp-pager [data-op="close"]').click()
+    close = page.get_by_role("button", name="Close SoundPad", exact=True)
+    assert close.evaluate("""b => {
+        const r = b.getBoundingClientRect(), row = b.parentNode.getBoundingClientRect();
+        const glyph = getComputedStyle(b, '::after');
+        return r.width === 24 && r.height === 24 && r.top >= row.top &&
+            r.bottom <= row.bottom && glyph.backgroundImage.includes('data:image/svg+xml');
+    }""")
+    page.keyboard.press("Tab")
+    close.focus()
+    assert close.evaluate("b => getComputedStyle(b, '::after').backgroundImage.includes('radial-gradient')")
+    close.press("Space")
     page.wait_for_function("()=>document.querySelector('.console-body').dataset.soundPadDock==='none'")
     restored=geometry(page)
     assert restored["capacity"]==before["capacity"] and abs(restored["strip"]-before["strip"])<=1,(before,restored)

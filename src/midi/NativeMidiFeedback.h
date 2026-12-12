@@ -157,11 +157,11 @@ public:
         const auto it=std::find_if(outputs_.begin(),outputs_.end(),[&](const FeedbackOutput& row){return row.id==output;});
         if(it==outputs_.end())return false;
         input_=input;output_=output;channel_=channel;mode_=mode;expected_=it->info;request_=request;sent_.clear();sending_.clear();echoes_.clear();
-        openPending_=true;message_="Opening MIDI output…";dirty_=true;invalidate();return true;
+        openPending_=true;message_=juce::String::fromUTF8("Opening MIDI output\xe2\x80\xa6");dirty_=true;invalidate();return true;
     }
     bool disable(const juce::String& request){
         if(!ready_||openPending_||closePending_)return false;
-        request_=request;ready_=false;closePending_=true;invalidate();message_="Closing MIDI output…";dirty_=true;return true;
+        request_=request;ready_=false;closePending_=true;invalidate();message_=juce::String::fromUTF8("Closing MIDI output\xe2\x80\xa6");dirty_=true;return true;
     }
     void shutdown(){invalidate();lane_.shutdown();}
     auto takeCompletion(){auto c=std::move(completion_);completion_.reset();return c;}

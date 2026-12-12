@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=f=>readFileSync(new URL('../'+f, import.meta.url),'utf8').replace(/\r\n/g,'\n');
+const main=read('src/Main.cpp');
+test('only caption background can start host drag for the four unhandled native FX',()=>{
+  const window=main.split('class PluginEditorWindow final')[1].split('class BuiltinFxDesktopWindow')[0];
+  assert.match(window,/event\.eventComponent==ownedEditor_\.get\(\)&&event\.y>=0&&event\.y<unhandledCaptionHeight\(\)/);
+  assert.equal((window.match(/event\.source\.getScreenPosition\(\)\.roundToInt\(\)/g)||[]).length,2);
+  for(const [name,height] of [['de_ezzer::NativeEditor',38],['AutoDuckerNativeEditor',39],['LimiterNativeEditor',39],['EnhancerNativeEditor',51]])
+    assert.ok(window.includes(name+'*>(editor))return '+height));
+  assert.match(window,/mouseUp\(const juce::MouseEvent& event\) override \{\s*nativeCaptionDrag_\.end\(\)/);
+  const eq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
+  assert.match(eq,/rect\(9,9,942,36\)\.contains\(p\)&&!headerCommandAt\(p\)/);
+  assert.match(eq,/const int command=headerCommandAt\(p\);[\s\S]*?command==8\)togglePower\(\)/);
+});
+test('popup Power writes the same durable logical rack intent, not a detached processor setting',()=>{
+  const writer=main.split('bool submitLogicalSlotPower(')[1].split('void bindLogicalEditorRackPower')[0];
+  for(const token of ['SET_FX_SLOT_BYPASS','workspaceToken','insertId','baseRevision','handleLogicalMixerIntent'])
+    assert.ok(writer.includes(token));
+  assert.match(main,/bindLogicalEditorRackPower\(\*preparedView,logicalVendorEditor_->processor\.get\(\)\)/);
+  assert.match(main,/h\.power=\[this,get\]\(bool bypass\)\{return setLogicalEditorFxPower\(get\(\),bypass\);\}/);
+  assert.match(main,/p->canPower&&submitLogicalSlotPower\(state->insert,bypass\)/);
+  const de=read('engine/builtin_fx/de_ezzer/DeEzzerNativeEditor.h');
+  assert.match(de,/if\(writePower_\)\{[\s\S]*?state\.valid&&!state\.rack&&!state\.global\)\(void\)writePower_\(!state\.slot\)/);
+});
+test('native FIELD docs and diagnostic do not require WebView2 for a matching native executable',()=>{
+  const s=read('installer/ArSonMixStartupDiagnostics.ps1');
+  assert.match(s,/exeSha256 -ieq \$exeSha[\s\S]*?NO_WEBVIEW2_RUNTIME[\s\S]*?\$requiresWebView = \$false/);
+  assert.match(s,/\$requiresWebView -and \(-not \$webViewHealthy/);
+  assert.match(s,/\$SafeWebViewProfile -and \$exe -and \$requiresWebView/);
+  assert.match(read('scripts/package_native_windows.ps1'),/if \(\$NativeSvgField\) \{"docs\/NATIVE_SVG_FIELD_README.md"\} else \{"README.md"\}/);
+});
+
+test('native splash waits for the real mixer workspace and PFL still paints without MON',()=>{
+  const source=readFileSync('src/Main.cpp','utf8').replace(/\r\n/g,'\n');
+  const bank=readFileSync('src/native_mixer/NativeMixerBank.h','utf8');
+  assert.doesNotMatch(source,/NATIVE_STARTUP_SHELL_READY/);
+  assert.match(source,/const bool ready = workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_/);
+  assert.match(source,/const bool graceExpired = [^;]* >= 8000u/);
+  assert.match(source,/if \(!workspaceAvailable\)\s*nativeMixerHost_->presentAudioIoRecovery/);
+  assert.match(source,/nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_[^;]*visibleStrips\(\) > 0/);
+  assert.match(source,/nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_/);
+  assert.match(bank,/pfl\.setAcceptedFace\(p\.pflRequested==c\.id\?KeyFace::on:KeyFace::off\)/);
+  assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\)\)/);
+});
+
+test('8D SonKu and default native FX captions use the same accepted Power face',()=>{
+  const stem='engine/builtin_fx/';
+  const painter=read('src/FxCaptionPower.h');
+  const control=read('src/FxCaptionPowerControl.h');
+  const sonku=read('src/SonKuFlagshipV2Skin.h');
+  const close=read('src/ArSonFloatingCloseButton.h');
+  assert.match(close,/iconExtent=22\.f/);
+  assert.match(close,/const auto extent=juce::jmin\(iconExtent,juce::jmin\(hit\.getWidth\(\),hit\.getHeight\(\)\)-2\.f\)/);
+  assert.match(close,/hit\.withSizeKeepingCentre\(extent,extent\)/);
+  assert.match(sonku,/paintSonKuCaptionPower\(g,r,sharedPowerState\(state\)/);
+  assert.match(control,/paintSonKuCaptionPower\(g,getLocalBounds\(\)\.toFloat\(\),state_,isEnabled\(\)/);
+  assert.match(control,/state_==FxCaptionPower::active,juce::dontSendNotification/);
+  assert.doesNotMatch(control,/setClickingTogglesState\(true\)/);
+  const dynamicEq=read(stem+'dynamic_eq/DynamicEqEditor.h');
+  assert.match(dynamicEq,/paintSonKuCaptionPower\(g,rect\(629,15,23,24\),\s*[^;]*powerAvailable\(\),hoverAlpha\(b\)>0\.f,pressAlpha\(b\)>0\.f,false\)/);
+
+  const overlay=read('src/NativeBuiltInFxBypassOverlay.h');
+  assert.match(overlay,/builtInFxBypassAmber=0xffffa53cu/);
+  assert.match(overlay,/g\.setColour\(juce::Colour\(builtInFxBypassAmber\)\)/);
+  assert.match(painter,/const auto ink=juce::Colour\(bypassed\?builtInFxBypassAmber:active\?0xffadf8ffu:0xff7d8b90u\)/);
+  assert.match(painter,/\(active\|\|bypassed\)\?ink\.withAlpha\(/);
+  assert.match(painter,/if\(active\) \{\s*const auto cyan=juce::Colour\(figmaGreen\?0xff38f568u:0xff23dcffu\)/);
+  for(const name of ['KeyControl','Enhancer','Limiter','LegacyHarmony','AntiNoiz']){
+    const editor=read(stem+name+'NativeEditor.h');
+    assert.match(editor,/FxCaptionPowerControl power\{/);
+    assert.match(editor,/power\.present\(armix::ui::captionPowerFromReadback\(/);
+    assert.match(editor,/FloatingCloseButton close/);
+  }
+  assert.match(read('src/audio_editor/NativeAudioEditorWorkspace.h'),
+    /setLookAndFeel\(&caption_\);\s*setUsingNativeTitleBar\(false\);\s*setTitleBarButtonsRequired\(allButtons,false\);/);
+});

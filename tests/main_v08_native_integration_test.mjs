@@ -257,3 +257,119 @@ test('splash phase profiling reuses the existing diagnostic without new disk wri
  assert.doesNotMatch(model,/juce::|#include|std::thread/);
  assert.match(read('CMakeLists.txt'),/add_test\(NAME StartupSplashCheckpointTiming COMMAND ARMixStartupSplashProgressTests\)/);
 });
+
+test("dedicated native FIELD starts without constructing or negotiating a WebView",()=>{
+ const source=readFileSync('src/Main.cpp','utf8');
+ const relay=source.slice(source.indexOf('class NativeMixerEventRelay'),source.indexOf('class PluginEditorWindow'));
+ assert.match(relay,/static constexpr bool created\(\) noexcept \{ return false; \}/);
+ assert.match(relay,/if\(onNativeEvent\)onNativeEvent\(event,payload\)/);
+ assert.doesNotMatch(relay,/WebBrowserComponent|make_unique<Browser>|goToURL|openCompatibility/);
+ assert.doesNotMatch(source,/browser_\.openCompatibility\(/);
+ assert.match(source,/make_unique<armix::native_mixer::NativeMixerHostSurface>\(\s*\[this\]\(juce::var request\)\{dispatchNativeMixerIntent/);
+ assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*, browser_ \(\s*webViewOptions/);
+ assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*browser_\.goToURL/);
+ // Windows always mounts the dock shell for Record/DLMS, even without CEF.
+ // Browser controls remain capability-gated. Neither path creates the legacy WebView.
+ const nativeAttach=source.slice(source.indexOf('nativeMixerHost_->showNative(true);'),
+                                source.indexOf('setName("ArSonMix - Native SVG / JUCE FIELD")'));
+ assert.match(nativeAttach,/^nativeMixerHost_->showNative\(true\);/);
+ assert.match(nativeAttach,/#if defined\(_WIN32\)\s*browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>\(\*nativeMixerHost_,\s*engine_\.browserInput\(\),settingsDirectory\(\),armix::browser::WebViewBrowserHost::Presentation::nativeMixer\);/);
+ assert.match(nativeAttach,/setContentNonOwned\(browserHost_\.get\(\),false\);\s*#else\s*setContentNonOwned\(nativeMixerHost_\.get\(\),false\);\s*#endif/);
+ assert.doesNotMatch(nativeAttach,/browser_\.goToURL|webViewOptions|JUCE_WEB_BROWSER/);
+ const featureGate=nativeAttach.slice(nativeAttach.indexOf('if(armix::browser::WebViewBrowserHost::featureAvailable())'));
+ assert.match(featureGate,/^if\(armix::browser::WebViewBrowserHost::featureAvailable\(\)\)\{[\s\S]*?nativeMixerHost_->onBrowser=\[this\]/);
+ assert.match(featureGate,/\};\s*\}\s*setContentNonOwned\(browserHost_\.get\(\),false\);/);
+ assert.doesNotMatch(nativeAttach.slice(0,nativeAttach.length-featureGate.length),/nativeMixerHost_->onBrowser=/);
+ const host=readFileSync('src/browser/WebViewBrowserHost.h','utf8');
+ assert.match(host,/#if !defined\(ARMIX_BROWSER_WORKSPACE\)\s*return false; \/\/ Dock shell remains available in non-CEF builds\./);
+ assert.match(source,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*writeStartupDiagnostic\("NATIVE_JUCE_STARTUP"\);\s*#else\s*writeStartupDiagnostic\("WEBVIEW_PROFILE_PREFLIGHT"\)/);
+ assert.match(source,/return nativeGuiReady_;\s*#else\s*return browser_\.loaded;/);
+ assert.doesNotMatch(source,/return nativeGuiReady_ \|\| browser_\.loaded/);
+ assert.match(source,/if \(!mixerPresentationReady\(\) \|\|\s*#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*\(!updaterProbeMode_ && !mixerWindowPresented_\) \|\|\s*#endif\s*mixerSessionWorker_/);
+ assert.match(source,/bool launchSmartUpdater \(bool applyStaged,bool checkNow=false\)\s*\{\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*juce::ignoreUnused\(applyStaged,checkNow\);return false;/);
+ assert.match(source,/browser_\.isShowing\(\)\|\|browser_\.created\(\)/);
+ assert.match(source,/result->setProperty\("visibleStrips",static_cast<int>\(strips\)\)/);
+});
+
+test("native modal siblings keep precedence across Record, DLMS, and explicit YouTube navigation",()=>{
+ const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(shell,/std::array<juce::Component\*,4>\{&audioPanel,&project,&groupConfirm,&showLibrary\}\)\s*overlay->setAlwaysOnTop\(true\);/);
+ assert.match(shell,/if\(result==14\)safe->showMixerWorkflow\(Workflow::mixer\);\s*safe->onBrowser\(result-13\);/);
+ assert.match(shell,/quickYouTube\.onClick=\[this\]\{\s*if\(!onBrowser\)return;\s*showMixerWorkflow\(Workflow::mixer\);\s*onBrowser\(1\);/);
+ const dock=read('src/browser/WebViewBrowserHost.h');
+ assert.match(dock,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
+ assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor\)workspace_\.place\(area,g\)/);
+ assert.match(dock,/if\(bodyView->getParentComponent\(\)!=&mixer_\)mixer_\.addChildComponent\(bodyView\);/);
+});
+
+test("selecting a native ribbon workflow restores the mixer body under that ribbon",()=>{
+ const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*const auto workflow=static_cast<Workflow>\(i\);\s*if\(workflow==Workflow::audioIo&&nativeActive\(\)\)\{showMixerWorkflow\(workflow\);openAudioIo\(\);return;\}\s*if\(workflow==Workflow::dlms\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(workflow\);/);
+ assert.match(shell,/void showMixerWorkflow\(Workflow i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
+ assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(Workflow::routing\);native\.toggleRoutesNavigator\(true\);\};/);
+ assert.match(main,/if\(editorPlacement_\.desired!=Placement::hidden&&editorPlacement_\.desired!=Placement::floating\)\s*setAudioEditorPlacement\(Placement::hidden\);/);
+});
+
+test("native primary explicitly retains the pinned shared mixer lock after worker dispatch",()=>{
+ const source=readFileSync('src/Main.cpp','utf8');
+ const start=source.indexOf('void initialise (const juce::String& commandLine) override');
+ const init=source.slice(start,source.indexOf('void timerCallback() override',start));
+ const lock=init.indexOf('nativeMixerInstanceLock_=std::make_unique<juce::InterProcessLock>("juceAppLock_ArSonMix")');
+ assert.ok(lock>init.indexOf('armix::vst::ScanIsolation::isWorker(args)'));
+ assert.ok(lock<init.indexOf('updateRunningMutex_ = ::CreateMutexW'));
+ assert.ok(lock<init.indexOf('splash_ = std::make_unique<ArSonMixStartupSplash>'));
+ assert.match(init,/if\(!nativeMixerInstanceLock_->enter\(0\)\)\{[\s\S]*?setApplicationReturnValue\(2\);[\s\S]*?showRecoveryNotice\("ArSonMix already running"[\s\S]*?return;\s*\}/);
+ assert.match(source,/std::unique_ptr<juce::InterProcessLock> nativeMixerInstanceLock_/);
+});
+test("normal native startup observes the real canonical surface and no-argument launch",()=>{
+ const source=readFileSync('src/Main.cpp','utf8');
+ assert.match(source,/!nativePrimaryStartupRecorded_&&!updaterProbeMode_&&\s*mixerSessionStartupInspected_&&nativeGuiReady_/);
+ assert.match(source,/receipt->setProperty\("noArguments",juce::JUCEApplication::getCommandLineParameterArray\(\).isEmpty\(\)\)/);
+ assert.match(source,/receipt->setProperty\("outputsDisarmed",engine_\.allOutputsDisarmed\(\)\)/);
+ const script=readFileSync('scripts/verify_native_mixer_normal_launch.ps1','utf8');
+ assert.match(script,/Start-Process -FilePath \$probeExe -WorkingDirectory \$copy -PassThru/);
+ assert.doesNotMatch(script,/-ArgumentList/);
+ assert.match(script,/startup-device-open\.pending/);
+ assert.match(script,/NATIVE_NORMAL_LAUNCH_COLLISION_FAILED/);
+});
+test("native file menu reuses canonical session operations",()=>{
+ const host=readFileSync('src/native_mixer/NativeMixerPilotWindow.h','utf8');
+ const source=readFileSync('src/Main.cpp','utf8');
+ assert.match(host,/menu\.showMenuAsync[\s\S]*?safe->nativeActive\(\)[\s\S]*?"nativeMixerFileOpen":"nativeMixerFileSave"[\s\S]*?safe->dispatchFile/);
+ assert.match(source,/if\(action=="nativeMixerFileSave"\|\|action=="nativeMixerFileOpen"\) \{\s*chooseMixerFile\(action=="nativeMixerFileSave"\)/);
+});
+
+test("native DLMS tab uses the canonical workspace and top shortcuts remain real controls",()=>{
+ const shell=read("src/native_mixer/NativeMixerPilotWindow.h");
+ assert.match(shell,/selectWorkflow\(Workflow::dlms\);onBodyWorkspace\(BodyWorkspace::dlms\);/);
+ assert.match(shell,/quickSoundPad\.setToggleState\(true,juce::dontSendNotification\)/);
+ assert.match(shell,/quickSoundPad\.setToggleState\(false,juce::dontSendNotification\)/);
+ assert.match(shell,/showMixerWorkflow\(Workflow::mixer\);onBrowser\(1\);/);
+ assert.match(shell,/attachOwnedFloatingWindow\(window,\*owner\)/);
+});
+
+test('native context menu keeps the click coordinate and MIDI Learn uses authoritative target identity',()=>{
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ const midi=read('src/native_mixer/NativeMidiPanel.h');
+ assert.match(bank,/onFxSlot\(id,i,instance,true,e\.getScreenPosition\(\)\)/);
+ assert.match(bank,/onFxRack\(channel\.id,e\.getScreenPosition\(\)\)/);
+ assert.match(bank,/withTargetScreenArea\(\{at\.x,at\.y,1,1\}\)/);
+ assert.match(bank,/showMenuAsync\(pointerMenu\(at\),/);
+ assert.match(bank,/action\.slot>=c->effects\.size\(\)\|\|c->effects\[action\.slot\]\.instance!=action\.instance/);
+ assert.match(bank,/openMidiLearn\(c->id,"SET_FX_SLOT_BYPASS",action\.instance\)/);
+ assert.match(main,/if\(action=="nativeAuxMidi"\)\{openNativeMidi\(request\);return;\}/);
+ assert.match(midi,/row\.getProperty\("channelId",\{\}\)==id&&row\.getProperty\("operation",\{\}\)==op&&\s*row\.getProperty\("insertId",\{\}\)\.toString\(\)==insert&&row\.getProperty\("admitted",\{\}\)==juce::var\(true\)/);
+});
+
+test("native ribbon cannot stop audio and explicitly restores verified MAIN from a held session",()=>{
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ assert.doesNotMatch(host,/stop\{"!"\}|onPanic|Emergency stop audio/);
+ assert.match(host,/resumeAudio\.setVisible\(nativeSelected&&outputHeld\)/);
+ assert.match(host,/if\(outputHeld&&onResumeAudio\)onResumeAudio\(\)/);
+ assert.match(main,/onResumeAudio=\[this\]\{[\s\S]*?if\([^\n]*!operatorOutputMuted_\)return;[\s\S]*?setProperty\("action","monitor"\);\s*request->setProperty\("value",true\);\s*onAction/);
+ assert.match(main,/driverBufferPeakLeft[\s\S]{0,105}driverBufferPeakRight[\s\S]{0,230}callbackFault,operatorOutputMuted_,outputSignal/);
+ assert.match(host,/held\?"MAIN paused"[\s\S]{0,125}recentSignal\?"Audio output active"/);
+ assert.match(bank,/message=="Unavailable"\|\|message=="Accepted"/);
+ assert.match(bank,/append\(rackGate\.status,"FX action: "\)/);
+});

@@ -1,0 +1,24 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="452" height="684" viewBox="0 0 452 684" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Crystal shoulder and lower shine &#194;&#183; fill only" clip-path="url(#clip0_0_179)">
+<path id="Vector" d="M24 0H428C444 0 452 8 452 24V660C452 676 444 684 428 684H24C8 684 0 676 0 660V24C0 8 8 0 24 0ZM25 8H427C438.333 8 444 13.6667 444 25V655C444 667.667 437.667 674 425 674H27C14.3333 674 8 667.667 8 655V25C8 13.6667 13.6667 8 25 8Z" fill-rule="evenodd" clip-rule="evenodd" fill="url(#paint0_linear_0_179)"/>
+<path id="Vector_2" d="M0 642V660C0 676 8 684 24 684H428C444 684 452 676 452 660V642C450.667 660.667 441 670 423 670H29C11 670 1.33333 660.667 0 642Z" fill="url(#paint1_linear_0_179)"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_179" x1="0" y1="0" x2="0" y2="684" gradientUnits="userSpaceOnUse">
+<stop stop-color="#EDF9FB" stop-opacity="0.3"/>
+<stop offset="0.041" stop-color="#D6EDF1" stop-opacity="0.14"/>
+<stop offset="0.18" stop-color="#B4D0D6" stop-opacity="0.04"/>
+<stop offset="0.78" stop-color="#B4CBD1" stop-opacity="0.055"/>
+<stop offset="1" stop-color="#D7ECF0" stop-opacity="0.25"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_179" x1="0" y1="653" x2="0" y2="684" gradientUnits="userSpaceOnUse">
+<stop stop-color="#D8F4F9" stop-opacity="0"/>
+<stop offset="0.47" stop-color="#CCEAF1" stop-opacity="0.07"/>
+<stop offset="0.79" stop-color="#E1F7FB" stop-opacity="0.24"/>
+<stop offset="1" stop-color="#F3FFFF" stop-opacity="0.44"/>
+</linearGradient>
+<clipPath id="clip0_0_179">
+<rect width="452" height="684" fill="white"/>
+</clipPath>
+</defs>
+</svg>

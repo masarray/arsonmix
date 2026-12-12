@@ -24,9 +24,9 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         require(editor&&editor->getWidth()==1040&&editor->getHeight()==560&&editor->assetsValid(),"native faceplate and exact asset sizes");
         editor->setVisible(true); // getComponentAt requires a visible root, even in offscreen smoke
         // Real component hit-testing, including the owner-reported right header.
-        for(auto p: {juce::Point<int>{20,20},{300,20},{558,20},{750,20},{900,20},{990,20},{1034,20}})
+        for(auto p: {juce::Point<int>{20,20},{300,20},{558,20},{750,20},{900,20},{960,20},{999,20},{1034,20}})
             require(editor->headerDraggableAt(p),"header background must drag across both sides");
-        for(auto p: {juce::Point<int>{323,24},{400,24},{541,24},{600,24},{650,24},{700,24},{950,24},{1012,24},{200,150},{310,365}})
+        for(auto p: {juce::Point<int>{323,24},{400,24},{541,24},{600,24},{650,24},{700,24},{985,24},{1013,24},{200,150},{310,365}})
             require(!editor->headerDraggableAt(p),"controls and plot must not drag window");
         {
             // Exercise the actual production editor down/drag/up implementation
@@ -54,10 +54,10 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
             };
             gesture({40.f,20.f},{25,17},true);
             gesture({800.f,20.f},{-31,13},true);
-            gesture({990.f,20.f},{19,-12},true);
+            gesture({960.f,20.f},{19,-12},true);
             gesture({400.f,24.f},{23,10},false); // preset button
-            gesture({950.f,24.f},{23,10},false); // power button
-            gesture({1012.f,24.f},{23,10},false); // close button
+            gesture({985.f,24.f},{23,10},false); // power button
+            gesture({1013.f,24.f},{23,10},false); // close button
             window.removeChildComponent(editor);
         }
         editor->bindHostPower([&](bool b){slot.bypassRequested.store(b);return true;},[&]{return slot.bypassRequested.load()?1:0;});

@@ -1,0 +1,34 @@
+--- a/libcef/browser/alloy/alloy_browser_host_impl.cc
++++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
+@@ -59,4 +59,11 @@
+ namespace {
+ 
++constexpr char kArmixPrearmAudioCapture[] = "armix-prearm-audio-capture";
++
++bool ArmixPrearmsAudio(bool windowless) {
++  return windowless && base::CommandLine::ForCurrentProcess()->HasSwitch(
++                           kArmixPrearmAudioCapture);
++}
++
+ static constexpr base::TimeDelta kRecentlyAudibleTimeout = base::Seconds(2);
+ 
+@@ -222,4 +229,10 @@
+   browser->platform_delegate_->NotifyBrowserCreated();
+ 
++  // ArSonBrowser loads its first media page only after a capture packet.
++  // This enables its existing WebContents loopback source mute beforehand.
++  if (ArmixPrearmsAudio(browser->IsWindowless())) {
++    browser->StartAudioCapturer();
++  }
++
+   return browser;
+ }
+@@ -1171,4 +1184,8 @@
+ 
+ void AlloyBrowserHostImpl::OnAudioStateChanged(bool audible) {
++  if (ArmixPrearmsAudio(IsWindowless())) {
++    // Keep the same loopback across silence. DestroyBrowser owns teardown.
++    return;
++  }
+   if (audible) {
+     if (recently_audible_timer_) {

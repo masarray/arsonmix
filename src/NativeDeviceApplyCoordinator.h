@@ -405,7 +405,7 @@ public:
         juce::String previousBackend,error;
         juce::StringArray originalInputNames,originalOutputNames;
         AudioSetupRecoveryPolicy::Plan recovery{};
-        bool canConfirmRetainedPins=false;
+        bool canConfirmRetainedPins=false,enableAllDevicePins=false;
     };
 
     // Snapshot and validate before suspending the installed engine. No
@@ -465,6 +465,8 @@ public:
         }
 
         const bool outputOnly=separate&&r.capture.isEmpty();
+        plan.enableAllDevicePins=config.getProperty("enableAllDevicePins",false)==juce::var(true)&&!r.assignMain;
+
         if(plan.recovery.reuseActivePins) {
             if(!parsePinMasks(input,output,plan.originalInputNames.size(),
                              plan.originalOutputNames.size(),outputOnly,
@@ -672,6 +674,27 @@ public:
             changedPins=error.isEmpty() && opened && opened->isOpen() &&
                 ((capturePins && opened->getInputChannelNames()!=freshInputs) ||
                  (playbackPins && opened->getOutputChannelNames()!=freshOutputs));
+        }
+        if(error.isEmpty()&&!changedPins&&plan.enableAllDevicePins&&opened&&opened->isOpen()){
+            const auto inNames=opened->getInputChannelNames(),outNames=opened->getOutputChannelNames();
+            auto full=candidate;
+            full.inputChannels.clear();full.outputChannels.clear();
+            if(r.capture.isNotEmpty())full.inputChannels.setRange(0,inNames.size(),true);
+            full.outputChannels.setRange(0,outNames.size(),true);
+            full.useDefaultInputChannels=false;full.useDefaultOutputChannels=false;
+            if(outNames.size()>=2&&(opened->getActiveInputChannels()!=full.inputChannels||
+                                    opened->getActiveOutputChannels()!=full.outputChannels)){
+                // Only the exact opened endpoint may contribute its pin indices.
+                // Do this once, before binding MAIN or publishing a success receipt.
+                full.sampleRate=opened->getCurrentSampleRate();
+                full.bufferSize=opened->getCurrentBufferSizeSamples();
+                phase("ENABLE_ALL_DEVICE_PINS");
+                error=openSelected(manager,r.backend,full,false,phase);
+                opened=manager.getCurrentAudioDevice();
+                changedPins=error.isEmpty()&&opened&&
+                    (opened->getInputChannelNames()!=inNames||opened->getOutputChannelNames()!=outNames);
+            }
+            candidate=std::move(full);
         }
         if(changedPins)
             error="ASIO pin layout changed. Output remains muted; review the new playback pins.";

@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright
 assets = Path(__file__).resolve().parents[2] / 'site/preview-v2/assets'
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path='/usr/bin/chromium' if Path('/usr/bin/chromium').is_file() else None, args=['--no-sandbox'])
-    page = browser.new_page(viewport={'width': 800, 'height': 600})
+    page = browser.new_page(viewport={'width': 800, 'height': 600}, reduced_motion='reduce')
     page.set_default_timeout(5000)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -151,6 +151,14 @@ with sync_playwright() as pw:
     assert page.locator('[data-power]').get_attribute('data-fx-state')=='off' # accepted state only
     page.evaluate('ack()')
     assert page.locator('[data-power]').get_attribute('data-fx-state')=='on'
+    power = page.locator('[data-power]')
+    page.locator('.lcd-title').first.hover()
+    assert chrome_parity('on')
+    rest = power.evaluate('(e)=>getComputedStyle(e).backgroundImage')
+    power.hover()
+    assert power.evaluate('(e)=>getComputedStyle(e).backgroundImage') != rest
+    assert power.get_attribute('data-fx-state')=='on'
+    page.locator('.lcd-title').first.hover()
     assert chrome_parity('on')
     page.evaluate('''()=>{let p={...adapter.context(),requestId:'fxpres-1'};delete p.slot;listeners.arMixBuiltinFxPresetResult({...p,instanceId:'other'});listeners.arMixBuiltinFxPresetResult(p);}''')
     assert page.evaluate('presetCalls.filter(x=>x[0]==="reply").length')==1

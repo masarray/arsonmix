@@ -9,5 +9,12 @@ target_compile_definitions(optic_native_smoke PRIVATE JUCE_USE_CURL=0 JUCE_WEB_B
 target_link_libraries(optic_native_smoke PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
 include("../../cmake/OpticV22Assets.cmake")
 armix_enable_optic_v22_assets(optic_native_smoke)
+# Production OPTIC shares these exact two approved embedded fonts.
+get_filename_component(ROOT "../.." ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+juce_add_binary_data(OpticSmokeInter NAMESPACE ARMixReverbInter HEADER_NAME ARMixReverbInterBinary.h
+    SOURCES "${ROOT}/assets/fx/reverb/Inter-Regular.ttf")
+juce_add_binary_data(OpticSmokeDoto NAMESPACE RappSonFonts HEADER_NAME RappSonFonts.h
+    SOURCES "${ROOT}/assets/fx/sonku-native/flagship-v2/Doto.ttf")
+target_link_libraries(optic_native_smoke PRIVATE OpticSmokeInter OpticSmokeDoto)
 enable_testing()
 add_test(NAME optic_native_smoke COMMAND optic_native_smoke)

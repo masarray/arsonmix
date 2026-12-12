@@ -7489,6 +7489,14 @@
       }
       controller?.subscribe();
     });
+    document.getElementById("pluginResults")?.addEventListener("click",event=>{
+      const button=event.target.closest?.('[data-plugin-action="hide"]');
+      if(!button)return;
+      const entry=nativeCatalog.get(button.dataset.pluginId);
+      event.preventDefault();event.stopImmediatePropagation();
+      if(entry?.source==="factory"||!entry||nativeFxCatalogScanning)return;
+      backend.emitEvent("arMixAction",{action:"setPluginListed",id:entry.id,listed:entry.hidden===true});
+    },true);
     function paintPluginScanFolders(folders, busy){
       const host=document.getElementById("pluginNativePaths");
       if(!host||!Array.isArray(folders))return;
@@ -7507,7 +7515,7 @@
         info.append(path,kind);row.append(info);
         if(folder.custom===true){
           const remove=document.createElement("button");
-          remove.type="button";remove.textContent="×";
+          remove.type="button";remove.textContent="Remove";
           remove.dataset.scanPath=folder.path;remove.disabled=busy;
           remove.setAttribute("aria-label","Remove scan folder "+folder.path);
           remove.onclick=async()=>{

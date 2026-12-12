@@ -22,6 +22,7 @@ struct CatalogEntry
     int uid = 0;
     int variant = 0;
     bool favorite = false; // Portable user preference; never inferred from vendor scanner.
+    bool hidden = false; // A user-removed listing; keep the descriptor for saved sessions.
     bool factory = false; // Verified app-managed binary, not user Vault.
     juce::String factoryProductId;
     juce::String factoryArtifactSha256; // Reviewed binary SHA; validated by Registry before reuse.
@@ -39,6 +40,7 @@ struct CatalogEntry
         o->setProperty ("uid", uid);
         o->setProperty ("variant", variant);
         o->setProperty ("favorite", favorite);
+        o->setProperty ("hidden", hidden);
         o->setProperty ("source", factory ? "factory" : "user");
         if (factory)
         {
@@ -58,6 +60,7 @@ struct CatalogEntry
         e.uid = static_cast<int> (v.getProperty ("uid", 0));
         e.variant = static_cast<int> (v.getProperty ("variant", 0));
         e.favorite = static_cast<bool> (v.getProperty ("favorite", false));
+        e.hidden = v.getProperty ("hidden", {}) == juce::var (true);
         e.factory = v.getProperty ("source", {}).toString() == "factory";
         e.factoryProductId = v.getProperty ("factoryProductId", {}).toString();
         e.factoryArtifactSha256 = v.getProperty ("factoryArtifactSha256", {}).toString();
@@ -153,6 +156,7 @@ public:
         }
         // Removal changes future scan scope. Existing rack, catalog and
         // favorite identities remain valid while the actual modules exist.
+        scanMessage_ = "Scan folder removed. Plugin files and existing inserts kept.";
         if (onChanged) onChanged();
         return {};
     }
@@ -264,6 +268,34 @@ public:
         return false;
     }
 
+    // Remove from the searchable library, not from the filesystem or rack.
+    // The same descriptor still resolves for session/preset recall.
+    juce::String setListed (const juce::String& id, bool listed)
+    {
+        if (busy()) return "Wait for the current VST3 scan to finish.";
+        const auto it = std::find_if (entries_.begin(), entries_.end(),
+            [&] (const CatalogEntry& e) { return !e.factory && e.key() == id; });
+        if (it == entries_.end()) return "The user VST3 listing is no longer available.";
+        const bool before = it->hidden;
+        if (before == !listed) return {};
+        it->hidden = !listed;
+        if (!save())
+        {
+            it->hidden = before;
+            return "Could not save the VST3 listing.";
+        }
+        scanMessage_ = listed ? "VST3 restored to the list."
+                              : "VST3 removed from the list. Files and existing inserts kept.";
+        if (onChanged) onChanged();
+        return {};
+    }
+
+    const CatalogEntry* findListed (const juce::String& id) const
+    {
+        const auto* entry = find (id);
+        return entry && !entry->hidden ? entry : nullptr;
+    }
+
     const CatalogEntry* find (const juce::String& id) const
     {
         for (const auto& entry : entries_)
@@ -272,30 +304,33 @@ public:
         return nullptr;
     }
 
-    juce::var snapshot() const
+    juce::var snapshot(bool includeScanFolders=true) const
     {
         auto o = std::make_unique<juce::DynamicObject>();
         juce::Array<juce::var> list;
         for (const auto& entry : entries_)
             list.add (entry.toVar());
         o->setProperty ("items", juce::var (list));
-        juce::Array<juce::var> folders;
-        const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
+        if(includeScanFolders)
         {
-            auto row = std::make_unique<juce::DynamicObject>();
-            row->setProperty ("path", path);
-            row->setProperty ("custom", custom);
-            row->setProperty ("enabled", enabled);
-            row->setProperty ("available", juce::File (path).isDirectory());
-            folders.add (juce::var (row.release()));
-        };
-        for (const auto& path : defaultFolders_)
-            addFolder (path, false, !disabledSystemFolders_.contains (
-                path, !juce::File::areFileNamesCaseSensitive()));
-        for (const auto& path : customFolders_)
-            if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
-                addFolder (path, true, true);
-        o->setProperty ("scanPaths", juce::var (folders));
+            juce::Array<juce::var> folders;
+            const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
+            {
+                auto row = std::make_unique<juce::DynamicObject>();
+                row->setProperty ("path", path);
+                row->setProperty ("custom", custom);
+                row->setProperty ("enabled", enabled);
+                row->setProperty ("available", juce::File (path).isDirectory());
+                folders.add (juce::var (row.release()));
+            };
+            for (const auto& path : defaultFolders_)
+                addFolder (path, false, !disabledSystemFolders_.contains (
+                    path, !juce::File::areFileNamesCaseSensitive()));
+            for (const auto& path : customFolders_)
+                if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
+                    addFolder (path, true, true);
+            o->setProperty ("scanPaths", juce::var (folders));
+        }
         o->setProperty ("scanning", busy());
         o->setProperty ("message", scanMessage_);
         o->setProperty ("count", static_cast<int> (entries_.size()));
@@ -524,9 +559,10 @@ private:
                 entries_.push_back (e);
             else
             {
-                const bool favorite = iter->favorite;
+                const bool favorite = iter->favorite, hidden = iter->hidden;
                 *iter = e;
                 iter->favorite = favorite; // Rescan must NEVER erase user favorites.
+                iter->hidden = hidden; // Rescan must not re-list an explicitly removed entry.
             }
         }
         std::sort (entries_.begin(), entries_.end(),

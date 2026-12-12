@@ -34,8 +34,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override {return false;}
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
         return b.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
                b.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -157,3 +162,7 @@ private:
     bool ready_=false,sealed_=false;
 };
 }
+
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+#include "KeyControlNativeEditor.h"
+#endif

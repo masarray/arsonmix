@@ -187,7 +187,7 @@ public:
         const auto operation=request.getProperty("operation","").toString();
         if(availability.vendorEditorOpen &&
            (operation=="REMOVE_FX_REFERENCE" || operation=="MOVE_FX_REFERENCE" || operation=="DELETE_CHANNEL" || operation=="REMOVE_BUS"))
-            return reply("Close the vendor FX editor before removing channels or inserts");
+            return reply("Close the vendor FX editor before moving FX or removing channels or inserts");
         const bool addFx=operation=="ADD_FX_REFERENCE";
         if(addFx && !canInsertFx(request.getProperty("payload",{})
                 .getProperty("catalogId","").toString()))

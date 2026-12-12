@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "resume_endpoint_probe_win.h"
 #include "../../engine/browser/BrowserProcessJobWin.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
 #include "../../engine/core/DynamicPreparedMixerBlock.h"
@@ -9,10 +10,12 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 using namespace armix::browser;
 using Mail=BrowserViewportMailbox;
 int wmain(int argc,wchar_t** argv){
-    if(argc!=2)return 1;
+    const bool resumeFixture=argc==3&&std::wstring_view(argv[2])==L"--resume-audio";
+    if(argc!=2&&!resumeFixture)return 1;
     GUID id{};if(FAILED(CoCreateGuid(&id)))return 2;
     wchar_t tag[40]{};if(!StringFromGUID2(id,tag,40))return 2;
     auto name=[&](const wchar_t* kind){return std::wstring(L"Local\\ArSonMix.Workspace.")+kind+tag;};
@@ -32,7 +35,8 @@ int wmain(int argc,wchar_t** argv){
     m.resize(640,480,1000);Mail::store(m.visible,1);
     auto exe=std::filesystem::absolute(argv[1]);
     std::wstring cmd=L"\""+exe.wstring()+L"\" --armix-ui-map="+un+L" --armix-pcm-map="+pn+
-        L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+L" --armix-workspace-fixture";
+        L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+
+        (resumeFixture?L" --armix-workspace-fixture --armix-workspace-resume-fixture":L" --armix-workspace-fixture");
     const auto log=std::filesystem::absolute("browser-workspace-cef.log");
     const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
     cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
@@ -68,14 +72,23 @@ int wmain(int argc,wchar_t** argv){
     const auto micSide=.2f*std::sqrt(.5f);
     const auto fx=[](ChannelId,float*,float*,int)noexcept{};
     bool graphOk=true,micOnly=false,browserHeard=false;
+    std::uint64_t pulseSignalFrames=0;
+    probe::ResumeEndpointProbe endpointProbe;
+    auto endpointResult=resumeFixture?endpointProbe.start():E_NOTIMPL;
     const auto render=[&]{
+        if(resumeFixture&&SUCCEEDED(endpointResult))endpointResult=endpointProbe.poll(true);
         const bool active=ingress.pull(l.data(),r.data(),480);
         const std::array<DynamicPlayerPcmBlock,1> block{{{armix::browser::sourceId,l.data(),r.data()}}};
         const auto view=active?std::span<const DynamicPlayerPcmBlock>(block):std::span<const DynamicPlayerPcmBlock>{};
         graphOk=graph.process(pins,1,mainL.data(),mainR.data(),480,fx,nullptr,nullptr,{},{},view)&&graphOk;
         const auto micSample=[&](float x){return std::abs(x-micSide)<1e-5f;};
         micOnly=std::all_of(mainL.begin(),mainL.end(),micSample)&&std::all_of(mainR.begin(),mainR.end(),micSample);
-        if(active&&!micOnly)browserHeard=true;
+        if(active&&!micOnly){
+            browserHeard=true;
+            if(resumeFixture)for(std::size_t i=0;i<mainL.size();++i)
+                if(std::abs(mainL[i]-micSide)>.04f&&std::abs(mainR[i]-micSide)>.04f)
+                    ++pulseSignalFrames;
+        }
         if(!active&&!micOnly)graphOk=false;
     };
     Mail* diagnosticMail=&m;
@@ -119,6 +132,47 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    if(resumeFixture){
+        // Optional exact-runtime diagnostic. The interval leaves at least
+        // two seconds of real silence between the two user-initiated bursts.
+        std::array<std::uint64_t,2> measured{},endpointWindows{};
+        const auto baselineEndpointWindows=endpointProbe.toneWindows;
+        for(std::size_t i=0;i<measured.size();++i){
+            pulseSignalFrames=0;
+            if(SUCCEEDED(endpointResult))endpointResult=endpointProbe.poll(false);
+            endpointProbe.resetWindow();
+            const auto startEndpointWindows=endpointProbe.toneWindows;
+            Mail::Event click{};click.op=Mail::Op::mouseDown;
+            click.a=320;click.b=240;click.d=1;click.modifiers=16;
+            if(!m.push(click))return finish(20);
+            click.op=Mail::Op::mouseUp;click.modifiers=0;
+            if(!m.push(click))return finish(20);
+            const auto clicked=GetTickCount64();
+            if(!wait([&]{return GetTickCount64()-clicked>=4000;}))return finish(20);
+            measured[i]=pulseSignalFrames;
+            endpointWindows[i]=endpointProbe.toneWindows-startEndpointWindows;
+        }
+        constexpr std::uint64_t expected=48000;
+        const bool complete=graphOk&&std::all_of(measured.begin(),measured.end(),[](auto n){
+            return n>=expected*98/100&&n<=expected*102/100;
+        });
+        std::ofstream("browser-resume-pcm-receipt.json")
+            <<"{\"expectedFrames\":"<<expected<<",\"firstSignalFrames\":"<<measured[0]
+            <<",\"resumeSignalFrames\":"<<measured[1]<<",\"mixerPcmComplete\":"<<(complete?"true":"false")
+            <<",\"directEndpointMeasured\":"<<(SUCCEEDED(endpointResult)?"true":"false")
+            <<",\"endpointHresult\":"<<endpointResult
+            <<",\"endpointBaselineToneWindows\":"<<baselineEndpointWindows
+            <<",\"endpointFirstToneWindows\":"<<endpointWindows[0]
+            <<",\"endpointResumeToneWindows\":"<<endpointWindows[1]<<"}\n";
+        if(FAILED(endpointResult)||baselineEndpointWindows!=0){
+            faultStage="resume-endpoint-inconclusive";return finish(21);
+        }
+        if(endpointWindows[0]!=0||endpointWindows[1]!=0){
+            faultStage="resume-direct-endpoint-leak";return finish(22);
+        }
+        faultStage="resume-pcm-coverage";
+        return finish(complete?0:20);
+    }
     // Read actual CEF host zoom, not a host-side optimistic percentage.
     faultStage="zoom-readback";
     if(!wait([&]{return Mail::load(m.zoomPercent)==100;}))return finish(17);

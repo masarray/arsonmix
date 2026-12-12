@@ -78,37 +78,21 @@ public:
     // AUDIO OWNER: no trig, allocations, locks, plugin work or OS calls.
     // Apply only one prevalidated control packet at a real block boundary.
     bool applyPreparedBand(const PreparedBandEdit& edit) noexcept {
-        if (!prepared_ || !edit.valid || edit.index>=bandCount ||
-            edit.sampleRate!=sampleRate_ ||
-            !validBand(edit.index,edit.band,maxFrequencyHz())) return false;
-        const auto kind=channelEqSlots[edit.index].kind;
-        const bool cut=kind==FilterKind::highPass||kind==FilterKind::lowPass;
-        const std::uint8_t expected=edit.band.enabled ?
-            static_cast<std::uint8_t>(cut && edit.band.slope==Slope::db24 ? 2 : 1) : 0;
-        if (edit.sections!=expected) return false;
-        Slot newSlot{};
-        newSlot.count=expected;
-        for(std::uint8_t i=0;i<expected;++i) {
-            const auto& values=edit.coefficients[i];
-            for(double v:values) if(!std::isfinite(v))return false;
-            auto& c=newSlot.section[i];
-            c.b0=values[0];c.b1=values[1];c.b2=values[2];
-            c.a1=values[3];c.a2=values[4];
-        }
-        const auto& old=current_.settings[edit.index];
-        if (old.enabled==edit.band.enabled && old.frequencyHz==edit.band.frequencyHz &&
-            old.gainDb==edit.band.gainDb && old.q==edit.band.q &&
-            old.slope==edit.band.slope) return true;
         Bank next=current_;
-        next.settings[edit.index]=edit.band;
-        next.slots[edit.index]=newSlot;
-        next.activeCount=0;
-        for (std::size_t i=0;i<bandCount;++i)
-            if(next.settings[i].enabled)
-                next.active[next.activeCount++]=static_cast<std::uint8_t>(i);
-        previous_=current_;
-        current_=next;
-        fadeRemaining_=fadeLength_;
+        bool changed=false;
+        if(!prepareNextSlot(edit,next,changed))return false;
+        if(changed)commitPreparedBank(next);
+        return true;
+    }
+
+    // Exactly one bank crossfade. If any slot fails validation, neither
+    // current targets nor filter histories are touched.
+    bool applyPreparedBank(const std::array<PreparedBandEdit,bandCount>& edits) noexcept {
+        Bank next=current_;
+        bool changed=false;
+        for(std::size_t i=0;i<bandCount;++i)
+            if(edits[i].index!=i||!prepareNextSlot(edits[i],next,changed))return false;
+        if(changed)commitPreparedBank(next);
         return true;
     }
 
@@ -331,6 +315,41 @@ private:
             if(--externalFadeRemaining_==0)externalWet_=externalTarget_;
         }
         return externalWet_;
+    }
+
+    bool prepareNextSlot(const PreparedBandEdit& edit,Bank& next,bool& changed) const noexcept {
+        if (!prepared_ || !edit.valid || edit.index>=bandCount ||
+            edit.sampleRate!=sampleRate_ ||
+            !validBand(edit.index,edit.band,maxFrequencyHz())) return false;
+        const auto kind=channelEqSlots[edit.index].kind;
+        const bool cut=kind==FilterKind::highPass||kind==FilterKind::lowPass;
+        const std::uint8_t expected=edit.band.enabled ?
+            static_cast<std::uint8_t>(cut && edit.band.slope==Slope::db24 ? 2 : 1) : 0;
+        if (edit.sections!=expected) return false;
+        Slot newSlot{};
+        newSlot.count=expected;
+        for(std::uint8_t i=0;i<expected;++i) {
+            const auto& values=edit.coefficients[i];
+            for(double v:values) if(!std::isfinite(v))return false;
+            auto& c=newSlot.section[i];
+            c.b0=values[0];c.b1=values[1];c.b2=values[2];
+            c.a1=values[3];c.a2=values[4];
+        }
+        const auto& old=next.settings[edit.index];
+        if(old.enabled==edit.band.enabled&&old.frequencyHz==edit.band.frequencyHz&&old.gainDb==edit.band.gainDb&&
+           old.q==edit.band.q&&old.slope==edit.band.slope)return true;
+        next.settings[edit.index]=edit.band;
+        next.slots[edit.index]=newSlot;
+        changed=true;
+        return true;
+    }
+    void commitPreparedBank(Bank& next) noexcept {
+        next.activeCount=0;
+        for(std::size_t i=0;i<bandCount;++i)
+            if(next.settings[i].enabled)next.active[next.activeCount++]=static_cast<std::uint8_t>(i);
+        previous_=current_;
+        current_=next;
+        fadeRemaining_=fadeLength_;
     }
 
     static bool validBand(std::size_t i, const Band& b, float maxHz) noexcept {

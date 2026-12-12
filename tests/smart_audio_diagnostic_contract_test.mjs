@@ -580,5 +580,6 @@ test("one CONTROL capture authority separates persistence work from real scope c
   assert.match(view,/cancelActive\(\);restoreReport\("STOPPED"\)/);
   assert.match(view,/scopeKey=key;target=/);
   assert.match(host,/if\(!browser_\.loaded&&!performanceJob_\)return/);
-  assert.match(host,/servicePerformance\(state\);\s*if\(!browser_\.loaded\)return/);
+  assert.match(host,/servicePerformance\(state\);\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*if\(!mixerPresentationReady\(\)\)return;[^\n]*\s*#else\s*if\(!browser_\.loaded\)return;/);
+  assert.match(host,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*if\(!mixerPresentationReady\(\)&&!performanceJob_\)return;\s*#else\s*if\(!browser_\.loaded&&!performanceJob_\)return;/);
 });

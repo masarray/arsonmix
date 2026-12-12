@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "FxCaptionPower.h"
 // Presentation only. Geometry follows flagship-v2/layout.json; no DSP state.
 namespace armix::ui {
 inline bool sonkuFlagshipV2Enabled() {
@@ -109,7 +110,7 @@ public:
         return juce::Font(juce::FontOptions(italicTypeface()).withHeight(height));
     }
     static bool headerButton(const juce::Button& b) {
-        const auto id=b.getComponentID();return id=="sonku.size"||id=="sonku.power"||id=="sonku.close";
+        const auto id=b.getComponentID();return id=="sonku.size"||id=="sonku.power";
     }
     static void drawHeaderSurface(juce::Graphics& g,juce::Rectangle<float> r,bool enabled,bool selected,bool hover,bool down,bool focus,bool danger=false) {
         r=r.reduced(1.5f);
@@ -125,56 +126,22 @@ public:
     // Semantic palette follows the canonical WebView mixer-contextual-buttons.css.
     // Power state is projected only from accepted host readback (never from mouse state).
     enum class PowerVisualState {off,on,rackOff,unknown};
-    struct HeaderInk {juce::Colour top,bottom,border,ink;};
-    static HeaderInk iconPalette(bool close,PowerVisualState state,bool enabled,bool hover,bool down) {
-        const auto palette=[](unsigned top,unsigned bottom,unsigned border,unsigned ink){
-            return HeaderInk{sonkuColour(top),sonkuColour(bottom),sonkuColour(border),sonkuColour(ink)};
-        };
-        if(close){
-            if(enabled&&down)return palette(0xef3e50,0xc52d40,0xee8b93,0xffffff);
-            if(enabled&&hover)return palette(0x633840,0x48292f,0xb27078,0xffffff);
-            if(!enabled)return palette(0x3a4751,0x2b3941,0x4b5d66,0x8498a4);
-            return palette(0x3e5866,0x293e4b,0x607d8c,0xe0edf2);
-        }
-        auto p=state==PowerVisualState::on?palette(0x335c51,0x204539,0x428969,0x76f0b9):
-            state==PowerVisualState::off?palette(0x533b42,0x3a3039,0x83525a,0xe99b9f):
-            state==PowerVisualState::rackOff?palette(0x544737,0x41382d,0x846948,0xf0c483):
-            palette(0x3a4751,0x2b3941,0x4b5d66,0x8498a4);
-        if(enabled&&(down||hover)){
-            // Distinct momentary feedback within the currently accepted state hue.
-            // Do not preview the opposite ON/OFF state before acknowledgement.
-            p.top=down?p.top.darker(.20f):p.top.brighter(.17f);
-            p.bottom=down?p.bottom.darker(.23f):p.bottom.brighter(.17f);
-            p.border=p.border.brighter(down?.35f:.20f);
-            p.ink=p.ink.interpolatedWith(juce::Colours::white,down?.34f:.18f);
-        }
-        return p;
+    static constexpr FxCaptionPower sharedPowerState(PowerVisualState state) noexcept {
+        return state==PowerVisualState::on?FxCaptionPower::active:
+            state==PowerVisualState::off?FxCaptionPower::bypassed:
+            state==PowerVisualState::rackOff?FxCaptionPower::inheritedBypass:FxCaptionPower::unavailable;
+    }
+    static SonKuCaptionInk iconPalette(PowerVisualState state,bool enabled,bool hover,bool down) {
+        return sonKuCaptionInk(sharedPowerState(state),enabled,hover,down);
     }
     static void drawHeaderButton(juce::Graphics& g,juce::Button& b,bool hover,bool down) {
-        const auto id=b.getComponentID();const bool power=id=="sonku.power",close=id=="sonku.close";
-        const bool selected=b.getToggleState(),enabled=b.isEnabled();
+        const bool enabled=b.isEnabled();
         const auto r=b.getLocalBounds().toFloat();
-        if(!power&&!close){drawHeaderSurface(g,r,enabled,selected,hover,down,b.hasKeyboardFocus(false));return;}
-        const auto state=static_cast<PowerVisualState>(static_cast<int>(b.getProperties().getWithDefault("sonkuPowerVisualState",3)));
-        const auto p=iconPalette(close,state,enabled,hover,down);
-        const auto face=r.reduced(.8f);
-        g.setGradientFill(juce::ColourGradient(p.top,0.f,face.getY(),p.bottom,0.f,face.getBottom(),false));
-        g.fillRoundedRectangle(face,4.f);
-        g.setColour(p.border);g.drawRoundedRectangle(face,4.f,1.f);
-        if(enabled&&down){g.setColour(juce::Colours::black.withAlpha(.20f));g.drawRoundedRectangle(face.reduced(1.1f),3.f,1.f);}
-        if(b.hasKeyboardFocus(false)){g.setColour(sonkuColour(0x9cdbe7));g.drawRoundedRectangle(face.reduced(2.f),2.f,.9f);}
-        const auto cx=r.getCentreX(),cy=r.getCentreY();
-        g.setColour(p.ink);
-        // Owner's optical viewports: power 20px, close 18px, identical 1.7px rounded strokes.
-        juce::Path icon;
-        if(power){
-            icon.addCentredArc(cx,cy+.625f,6.875f,6.875f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
-            icon.startNewSubPath(cx,cy-9.375f);icon.lineTo(cx,cy-1.25f);
-        }else{
-            icon.startNewSubPath(cx-6.1875f,cy-6.1875f);icon.lineTo(cx+6.1875f,cy+6.1875f);
-            icon.startNewSubPath(cx+6.1875f,cy-6.1875f);icon.lineTo(cx-6.1875f,cy+6.1875f);
+        if(b.getComponentID()!="sonku.power"){
+            drawHeaderSurface(g,r,enabled,b.getToggleState(),hover,down,b.hasKeyboardFocus(false));return;
         }
-        g.strokePath(icon,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        const auto state=static_cast<PowerVisualState>(static_cast<int>(b.getProperties().getWithDefault("sonkuPowerVisualState",3)));
+        paintSonKuCaptionPower(g,r,sharedPowerState(state),enabled,hover,down,b.hasKeyboardFocus(false));
     }
     static void drawHeaderButtonText(juce::Graphics& g,juce::TextButton& b) {
         if(b.getComponentID()!="sonku.size")return;

@@ -549,6 +549,8 @@ int main(int argc,char** argv){
             [](const juce::String&){return false;},cache);});
         io.join();assert(error.isEmpty());
         std::unique_ptr<juce::AudioProcessor> restored,restoredClone;
+        auto staleInstance=insert;staleInstance.instanceId="g5c-999";
+        assert(batch.take(staleInstance,binary,restored).isNotEmpty()&&!restored);
         auto wrong=insert;wrong.slot=1;
         assert(batch.take(wrong,binary,restored).isNotEmpty()&&!restored);
         assert(batch.take(insert,binary,restored).isEmpty()&&restored);

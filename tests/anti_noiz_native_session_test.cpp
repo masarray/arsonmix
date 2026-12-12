@@ -9,7 +9,94 @@
 #include <limits>
 using namespace armix::builtin_fx::anti_noiz;
 void check(bool ok,const char* why){if(!ok){std::cerr<<why<<'\n';std::abort();}}
+static void testThresholdDirection(){
+    auto expander=NativeSession::roomStarter().manual;
+    const auto low=ManualExpander::cut(-54.f,expander);
+    expander.thresholdDb+=6.f;
+    check(ManualExpander::cut(-54.f,expander)>low&&ManualExpander::cut(-20.f,expander)==0.f,
+          "clockwise threshold expands more quiet sound, not normal speech");
+    const auto gain=[](float offset){
+        return ManualSpectral::target(4.f,std::pow(10.f,-offset/10.f),.2f,.72f);
+    };
+    check(gain(-6.f)>gain(0.f)&&gain(0.f)>gain(6.f)&&gain(6.f)>=.2f,
+          "clockwise spectral threshold offset yields stronger suppression within the reduction cap");
+}
+static void testSpectralEditsKeepExpanderTimeline(){
+    Core ref,edited;
+    const auto defaults=NativeSession::roomStarter();
+    check(ref.setSettings(defaults)&&edited.setSettings(defaults)&&ref.prepare(48000,1)&&edited.prepare(48000,1),
+          "independent cold spectral control comparison");
+    std::array<float,127> a{},b{};
+    for(int block=0;block<1100;++block){
+        for(int i=0;i<127;++i){
+            const int at=block*127+i;
+            const double amp=at%24000<4600?.075:at%16000<7000?.0016:.0044;
+            a[i]=float(amp*std::sin(.11*at));b[i]=a[i];
+        }
+        if(block%3==1){auto s=defaults;s.noiseOffsetDb=float(block%39-19);check(edited.setSettings(s),"spectral-only setup");}
+        ref.process(a.data(),nullptr,127);edited.process(b.data(),nullptr,127);
+        check(a==b&&ref.residualGain()==edited.residualGain(),"spectral-only edits cannot retime the expander");
+    }
+}
+static void testAuditionReturnsOverFiveMilliseconds(){
+    constexpr int rate=48000, frames=128;
+    Core core;auto settings=NativeSession::roomStarter();
+    settings.mode=Core::Mode::Voice;settings.spectralManual=true;
+    check(core.setSettings(settings)&&core.prepare(rate,1)&&core.beginLearn(),"audition setup");
+    std::array<float,frames> a{};std::mt19937 gen(9);
+    std::uniform_real_distribution<float> noise(-.003f,.003f);
+    auto process=[&](int n){for(int i=0;i<n;++i)a[i]=noise(gen);core.process(a.data(),nullptr,n);};
+    for(int i=0;i<3*rate/frames;++i)process(frames);
+    check(core.hasProfile()&&core.audition(),"trusted profile starts Noise Only");
+    for(int i=0;i<5;++i)process(frames);
+    settings.noiseOffsetDb=2.f;
+    check(core.setSettings(settings)&&core.auditionActive(),"setting edit does not cut a live audition instantly");
+    process(frames);
+    check(core.auditionActive(),"ramp spans the block boundary");
+    for(int i=0;i<2;++i)process(frames);
+    check(!core.auditionActive(),"audition returns to the wet path in the bounded ramp");
+}
+static void testRoomStarterWithoutLearn(){
+    for(auto role:{Core::SourceRole::Unknown,Core::SourceRole::SpeechMic}){
+        constexpr int frames=128,rate=48000;
+        NativeSession fx(true);
+        check(fx.acceptedSettings().manual.enabled&&fx.acceptedSettings().manual.thresholdDb==-50.f,
+              "native fresh insert uses room starter settings");
+        check(fx.prepare(rate,1,role)&&fx.latency()==256,"room starter keeps existing PDC");
+        check(!fx.observed().profile,"room starter is not a learned spectral profile");
+        double outPause=0.,outVoice=0.,inPause=0.,inVoice=0.;
+        NativeSession::Snapshot meter;
+        std::array<float,frames> block{};
+        for(int b=0;b<640;++b){
+            const double level=b<350?.0009:.045;
+            for(int i=0;i<frames;++i)
+                block[i]=float(level*std::sin(2.*std::numbers::pi_v<double>*320.*(b*frames+i)/rate));
+            const auto dry=block;
+            fx.process(block.data(),nullptr,frames);
+            while(fx.pollTelemetry(meter))check(!meter.profile,"room starter must never spoof learned telemetry");
+            for(int i=0;i<frames;++i){
+                check(std::isfinite(block[i]),"room starter produced invalid audio");
+                if(b>=250&&b<345){inPause+=double(dry[i])*dry[i];outPause+=double(block[i])*block[i];}
+                if(b>=540){inVoice+=double(dry[i])*dry[i];outVoice+=double(block[i])*block[i];}
+            }
+        }
+        const auto pause=10.*std::log10(outPause/inPause), voice=10.*std::log10(outVoice/inVoice);
+        check(pause<=-10.&&pause>-19.&&std::abs(voice)<.25,"room starter reduces pauses without cutting steady voice");
+        std::cout<<"ROOM_STARTER,"<<int(role)<<",PAUSE_DB="<<pause<<",VOICE_DB="<<voice<<'\n';
+        Core::Settings previous{};
+        previous.manual.enabled=false;previous.silenceDb=9.f;
+        NativeSession restored(true);
+        check(restored.restore(NativeState::encode(previous))&&restored.prepare(rate,1,role),
+              "existing Shows can override the new insert profile");
+        check(!restored.acceptedSettings().manual.enabled&&restored.acceptedSettings().silenceDb==9.f,
+              "restore preserves old expander settings");
+    }
+}
 int main(){
+    testThresholdDirection();
+    testSpectralEditsKeepExpanderTimeline();
+    testAuditionReturnsOverFiveMilliseconds();
+    testRoomStarterWithoutLearn();
     Core::Settings s;s.mode=Core::Mode::Voice;s.cleanDb=18;s.silenceDb=0;s.musicProtect=.75f;
     const auto bytes=NativeState::encode(s);
     Core::Settings decoded;check(NativeState::decode(bytes,decoded)&&decoded.cleanDb==18,"state codec");

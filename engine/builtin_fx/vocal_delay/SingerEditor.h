@@ -2,11 +2,21 @@
 #pragma once
 #include "JuceVocalDelayProcessor.h"
 #include "VocalDelayHardwareSkin.h"
+#include "../../../src/FxCaptionPower.h"
 #include <functional>
 #include <optional>
 #include <vector>
 namespace armix::builtin_fx::vocal_delay {
 class SingerEditor final:public juce::AudioProcessorEditor,private juce::Timer{
+    class CaptionPower final:public juce::Button {
+    public:
+        CaptionPower():juce::Button("FX Power"){setTitle("Bypass Vocal Delay insert");setClickingTogglesState(false);}
+        armix::ui::FxCaptionPower accepted=armix::ui::FxCaptionPower::unavailable;
+        void paintButton(juce::Graphics& g,bool hover,bool down) override{
+            armix::ui::paintFxCaptionPower(g,getLocalBounds().toFloat(),accepted,
+                isEnabled()&&hover,isEnabled()&&down,isEnabled()&&hasKeyboardFocus(false));
+        }
+    };
 public:
     explicit SingerEditor(JuceVocalDelayProcessor& p):AudioProcessorEditor(p),processor_(p){
         setSize(620,300);setResizable(false,false);
@@ -38,6 +48,14 @@ public:
         configure(attack_,"vd.attack","DUCK ATTACK",2,100,1," ms");
         configure(release_,"vd.release","DUCK RELEASE",40,1000,1," ms");
         setupButton(power_,"vd.power");setupButton(tap_,"vd.tap");tap_.setButtonText("TAP");
+        captionPower_.setComponentID("vd.insertPower");addChildComponent(captionPower_);
+        captionPower_.onClick=[this]{
+            const auto state=hostBypass();
+            if(requestBypass_&&(state==HostBypass::none||state==HostBypass::slot)){
+                (void)requestBypass_(state==HostBypass::none);
+                refresh();
+            }
+        };
         setupButton(music_,"vd.music");music_.setButtonText("MUSIC");music_.setTooltip("Choose shared backing music source or return to manual timing. Stage presets follow an existing shared clock; no source is guessed.");
         music_.onClick=[this]{chooseMusicSource();};
         setupButton(save_,"vd.save");save_.setButtonText("SAVE");save_.setTooltip("Save the accepted sound to My Presets");
@@ -108,7 +126,10 @@ public:
     // slot ordinal is trusted after MOVE. UI may not edit a retired owner.
     void bindHostAccess(std::function<bool()> guard){hostAccess_=std::move(guard);refresh();}
     enum class HostBypass {none,slot,rack,global,unavailable};
-    void bindHostBypass(std::function<HostBypass()> read){readBypass_=std::move(read);refresh();}
+    void bindHostPower(std::function<bool(bool)> request,std::function<HostBypass()> read){
+        requestBypass_=std::move(request);readBypass_=std::move(read);
+        captionPower_.setVisible(bool(readBypass_));refresh();
+    }
     struct MusicSource {std::uint64_t id=0,epoch=0,revision=0;juce::String name;};
     void bindMusicSources(std::function<std::vector<MusicSource>()> list,
                           std::function<bool(const MusicSource&)> select){
@@ -157,9 +178,13 @@ public:
         g.setColour(juce::Colour(0xff829ca4));g.drawText(tempo,254,266,145,18,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff5fd7c3));g.drawText(statusLabel(),401,266,195,18,juce::Justification::centredRight);
     }
+    void paintOverChildren(juce::Graphics& g) override{
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),67,visualBypass(hostBypass()));
+    }
     void resized() override{
         preset_.setBounds(180,19,expertMode_?136:228,31);save_.setBounds(expertMode_?322:414,19,36,31);mode_.setBounds(366,19,92,31);
-        expert_.setBounds(466,19,67,31);power_.setBounds(541,19,53,31);
+        expert_.setBounds(466,19,67,31);power_.setBounds(536,19,51,31);
+        captionPower_.setBounds(getWidth()-31,22,24,24);
         mode_.setVisible(expertMode_);focus_.setBounds(expertMode_?366:250,235,110,25);algorithm_.setVisible(expertMode_);algorithm_.setBounds(250,235,110,25);expert_.setButtonText(expertMode_?"Singer":"Expert");
         auto ds=dials();
         for(std::size_t i=0;i<ds.size();++i){
@@ -211,6 +236,11 @@ public:
         focus_.setColour(juce::TextButton::buttonColourId,hardware::col(p.adaptiveFocus?0x27695c:0x41494d));
         mode_.setSelectedId(int(p.mode)+1,juce::dontSendNotification);
         algorithm_.setSelectedId(int(p.style)+1,juce::dontSendNotification);algorithm_.setEnabled(available);
+        const auto host=hostBypass();
+        const auto captionState=armix::ui::captionPowerFromReadback(host!=HostBypass::unavailable,visualBypass(host));
+        if(captionState!=captionPower_.accepted){captionPower_.accepted=captionState;captionPower_.repaint();}
+        captionPower_.setEnabled(bool(requestBypass_)&&(host==HostBypass::none||host==HostBypass::slot));
+        captionPower_.setToggleState(captionState==armix::ui::FxCaptionPower::active,juce::dontSendNotification);
         power_.setButtonText(p.enabled?"WET ON":"WET OFF");
         power_.setTooltip("Internal echo power. TAIL may continue; mixer rack bypass is separate.");
         music_.setEnabled(available&&!processor_.isDetached()&&bool(listMusic_)&&bool(selectMusic_));
@@ -223,6 +253,15 @@ public:
     }
 private:
     HostBypass hostBypass() const{return readBypass_?readBypass_():HostBypass::none;}
+    static armix::ui::BuiltInFxBypass visualBypass(HostBypass state) noexcept {
+        using B=armix::ui::BuiltInFxBypass;
+        switch(state){
+            case HostBypass::slot:return B::insert;
+            case HostBypass::rack:return B::rack;
+            case HostBypass::global:return B::global;
+            default:return B::none;
+        }
+    }
     juce::String statusLabel() const{
         if(!admitted_||!hostAvailable())return "UNAVAILABLE";
         if(processor_.isDetached())return "OFFLINE EDIT";
@@ -343,6 +382,8 @@ private:
     juce::Slider time_,feedback_,echo_,duck_,hp_,lp_,attack_,release_,bpm_;juce::ComboBox preset_,mode_,division_,algorithm_;
     juce::TextButton power_,tap_,expert_,smart_,focus_,hit_,tail_,save_,music_,stageToggle_,concertToggle_;
     std::array<juce::TextButton,stagePresetCount> stageButtons_;
+    CaptionPower captionPower_;
+    std::function<bool(bool)> requestBypass_;
     std::function<HostBypass()> readBypass_;
     std::function<std::vector<MusicSource>()> listMusic_;
     std::function<bool(const MusicSource&)> selectMusic_;

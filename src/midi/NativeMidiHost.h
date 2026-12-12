@@ -90,7 +90,7 @@ private:
         return t;
     }
     static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";case Param::inputTrim:return "SET_INPUT_GAIN";case Param::wireSum:return "SET_WIRE_SUM_GAIN";case Param::sendGain:return "SET_WIRE_GAIN";case Param::sendEnabled:return "SET_SEND_ENABLED";case Param::fxParameter:return "SET_FX_PARAMETER";case Param::fxParameterToggle:return "SET_FX_PARAMETER_TOGGLE";case Param::soundPadTrigger:return "TRIGGER_SOUND_PAD";case Param::playerPlay:return "PLAYER_PLAY";case Param::playerPause:return "PLAYER_PAUSE";case Param::playerStop:return "PLAYER_STOP";case Param::playerNext:return "PLAYER_NEXT";case Param::panic:return "PANIC_MUTE";case Param::streamArm:return "STREAM_ARM";case Param::streamDisarm:return "STREAM_DISARM";case Param::showRecall:return "SHOW_RECALL";}return "";}
-    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";case Param::fxParameter:return "FX Parameter";case Param::fxParameterToggle:return "FX Toggle";case Param::soundPadTrigger:return "SoundPad";case Param::playerPlay:return "Player Play";case Param::playerPause:return "Player Pause";case Param::playerStop:return "Player Stop";case Param::playerNext:return "Player Next";case Param::panic:return "PANIC · Stop all output";case Param::streamArm:return "STREAM · Arm";case Param::streamDisarm:return "STREAM · Disarm";case Param::showRecall:return "Show Recall";}return "";}
+    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";case Param::fxParameter:return "FX Parameter";case Param::fxParameterToggle:return "FX Toggle";case Param::soundPadTrigger:return "SoundPad";case Param::playerPlay:return "Player Play";case Param::playerPause:return "Player Pause";case Param::playerStop:return "Player Stop";case Param::playerNext:return "Player Next";case Param::panic:return "PANIC - Stop all output";case Param::streamArm:return "STREAM - Arm";case Param::streamDisarm:return "STREAM - Disarm";case Param::showRecall:return "Show Recall";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
     void note(const juce::String& msg){message_=msg;dirty_=true;}
     void ack(const juce::String& request,bool ok,const juce::String& msg={}){
@@ -125,8 +125,11 @@ private:
     bool trusted(const DeviceRow& d)const{
         const auto it=identities_.find(d.id);return it==identities_.end()||sameDevice(it->second,d.info);
     }
+    bool acceptedEndpointReady(const DeviceRow& d)const{
+        return d.inbox&&d.inbox->ready()&&trusted(d);
+    }
     bool deviceReady(uint64_t id)const{
-        return std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==id&&d.inbox&&d.inbox->ready()&&trusted(d);});
+        return std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==id&&acceptedEndpointReady(d);});
     }
     bool submitScan(DeviceJob j={}){
         if(scanBusy_||!device_.submit(std::move(j)))return false;
@@ -222,7 +225,7 @@ private:
         if(!t||submitted_||storeBusy_)return;
         const auto* rows=coordinator_.candidate(*t);if(!rows)return;
         if(disk_.submit(StoreJob{home_,loadedUuid_,session_,t,*rows,identities_})){
-            submitted_=t;storeBusy_=true;note("Saving mapping…");
+            submitted_=t;storeBusy_=true;note(juce::String::fromUTF8("Saving mapping\xe2\x80\xa6"));
         }
     }
     // A per-target revision, derived from real accepted raw value, not the
@@ -336,6 +339,9 @@ public:
     bool actionCurrent(const PendingAction& a){const auto* d=descriptor(a.target);return allowed_&&loaded_&&d&&d->admitted&&a.context==context_&&a.epoch==epoch_&&a.graph==graph_&&a.roster==roster_;}
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}
+    bool hasReadyInput()const{
+        return active()&&std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return acceptedEndpointReady(d);});
+    }
     bool hasShowMappings()const noexcept{
         return loaded_&&std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const auto& m){return m.target.param==Param::showRecall;});
     }
@@ -397,19 +403,19 @@ public:
                 const auto fx=engine.nativeMidiFxScalar(channel,Param::fxSlotBypass,insert);
                 if(fresh(fx)&&fx->fxBypassAvailable)
                     liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0,{},0,{},false,false},
-                        (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
+                        (row.getProperty("name",{}).toString()+juce::String::fromUTF8(" \xc2\xb7 ")+slot.getProperty("name",{}).toString()+juce::String::fromUTF8(" \xc2\xb7 Power")).substring(0,128));
             }
             if(browseFx_&&browseFx_->channel==*id){
                 for(const auto& option:engine.nativeMidiFxParameterList(channel,browseFx_->insert,epoch_,graph_,roster_)){
                     Target t{session_,*id,option.toggle?Param::fxParameterToggle:Param::fxParameter,browseFx_->insert,false,0,0,option.identity};
-                    if(valid(t))liveTargets.emplace(key(t),(row.getProperty("name",{}).toString()+" · "+juce::String(option.label)).substring(0,128));
+                    if(valid(t))liveTargets.emplace(key(t),(row.getProperty("name",{}).toString()+juce::String::fromUTF8(" \xc2\xb7 ")+juce::String(option.label)).substring(0,128));
                 }
             }
             const auto live=engine.nativeMidiScalar(channel);
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
             if(role=="MAIN"){
                 if(live->mainHost)for(auto p:{Param::fader,Param::mute})
-                    liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{},false,false},juce::String("MAIN · ")+suffix(p));
+                    liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{},false,false},juce::String::fromUTF8("MAIN \xc2\xb7 ")+suffix(p));
                 continue;
             }
             if(role=="INPUT")orderedInputs.push_back(*id);
@@ -418,7 +424,7 @@ public:
                 p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):
                 ops->contains(juce::var(op(p)))&&
                 (p!=Param::inputTrim||live->trimAvailable)&&(p!=Param::wireSum||live->sumAvailable)){
-                const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
+                const auto label=(row.getProperty("name",{}).toString()+juce::String::fromUTF8(" \xc2\xb7 ")+suffix(p)).substring(0,128);
                 liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{},false,false},label);
             }
         }
@@ -433,7 +439,7 @@ public:
                 for(const auto& option:engine.nativeMidiFxParameterList(typename Engine::MidiChannelId{focusedFx_->channel},focusedFx_->insert,epoch_,graph_,roster_)){
                     Target t{session_,1,option.toggle?Param::fxParameterToggle:Param::fxParameter,0,false,0,0,option.identity};
                     t.focused=true;
-                    if(valid(t)&&resolved(t))liveTargets.emplace(key(t),("Focus · "+juce::String(option.label)).substring(0,128));
+                    if(valid(t)&&resolved(t))liveTargets.emplace(key(t),(juce::String::fromUTF8("Focus \xc2\xb7 ")+juce::String(option.label)).substring(0,128));
                 }
             }
         }
@@ -442,7 +448,7 @@ public:
             const auto name=names.find(m.target.channel);
             if(name!=names.end()&&engine.nativeMidiFxParameterRead(m.target,epoch_,graph_,roster_)){
                 auto* d=descriptor(m.target);
-                liveTargets.emplace(key(m.target),d?d->label:(name->second+" · "+juce::String(m.target.fx.parameter.data())).substring(0,128));
+                liveTargets.emplace(key(m.target),d?d->label:(name->second+juce::String::fromUTF8(" \xc2\xb7 ")+juce::String(m.target.fx.parameter.data())).substring(0,128));
             }
         }
         const auto edges=g.getProperty("edges",{});
@@ -455,7 +461,7 @@ public:
             for(auto p:{Param::sendGain,Param::sendEnabled})if(ops->contains(juce::var(op(p)))){
                 const auto label=names.find(*from),destination=names.find(*to);
                 if(label==names.end()||destination==names.end())continue;
-                liveTargets.emplace(key(Target{session_,*from,p,0,false,*id,*to}),(label->second+" → "+destination->second+" · "+suffix(p)).substring(0,128));
+                liveTargets.emplace(key(Target{session_,*from,p,0,false,*id,*to}),(label->second+juce::String::fromUTF8(" \xe2\x86\x92 ")+destination->second+juce::String::fromUTF8(" \xc2\xb7 ")+suffix(p)).substring(0,128));
             }
         }
         if(surfaceChannels!=surfaceChannels_){surfaceChannels_=std::move(surfaceChannels);dirty_=true;}
@@ -469,13 +475,13 @@ public:
             Target slot{session_,i,p,0,true};const auto actual=resolved(slot);
             if(!actual)continue;
             const auto found=liveTargets.find(key(*actual));if(found==liveTargets.end())continue;
-            liveTargets.emplace(key(slot),"Bank "+token(i)+" · "+found->second);
+            liveTargets.emplace(key(slot),"Bank "+token(i)+juce::String::fromUTF8(" \xc2\xb7 ")+found->second);
         }
         if(selectedChannel_&&!bankMode_)for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo}){
             Target slot{session_,1,p};slot.selected=true;
             const auto actual=resolved(slot);if(!actual)continue;
             const auto found=liveTargets.find(key(*actual));if(found==liveTargets.end())continue;
-            liveTargets.emplace(key(slot),("Selected · "+found->second).substring(0,128));
+            liveTargets.emplace(key(slot),(juce::String::fromUTF8("Selected \xc2\xb7 ")+found->second).substring(0,128));
         }
         std::set<Key> retained;
         const auto retain=[&](const Registry& r){for(const auto& m:r.entries())
@@ -495,7 +501,7 @@ public:
         }
         // Restore mapped descriptors first. Never recycle a descriptor ID.
         for(const auto& k:retained)(void)ensure(target(session_,k),
-            "Unavailable · "+token(std::get<0>(k))+" · "+suffix(std::get<1>(k)));
+            juce::String::fromUTF8("Unavailable \xc2\xb7 ")+token(std::get<0>(k))+juce::String::fromUTF8(" \xc2\xb7 ")+suffix(std::get<1>(k)));
         for(const auto& [k,label]:liveTargets)if(auto* d=ensure(target(session_,k),label)){
             if(!d->admitted||d->label!=label)dirty_=true;
             d->admitted=true;d->label=label;
@@ -514,7 +520,7 @@ public:
         if(seed_.isObject()&&!seedWanted){seed_=juce::var{};seedUuid_.clear();}
         if(loaded_&&(loadedUuid_!=wantedUuid_||seedWanted)&&!storeBusy_&&!coordinator_.ticket()){
             loaded_=false;loadedUuid_.clear();targets_.clear();targetIds_.clear();
-            ++session_;bump();loadFailed_=false;message_="Loading MIDI mappings…";
+            ++session_;bump();loadFailed_=false;message_=juce::String::fromUTF8("Loading MIDI mappings\xe2\x80\xa6");
         }
         if(seedWanted&&!storeBusy_)loadFailed_=false;
         if(!loaded_&&!storeBusy_&&!coordinator_.ticket()&&!loadFailed_&&sessionUuid(wantedUuid_)){
@@ -636,7 +642,7 @@ public:
                 }
             }
         }else if(action=="showBrowse"&&loaded_&&allowed_&&coordinator_.phase()==LearnPhase::idle){
-            showBrowseRequested_=true;ok=true;note("Refreshing saved Shows…");
+            showBrowseRequested_=true;ok=true;note(juce::String::fromUTF8("Refreshing saved Shows\xe2\x80\xa6"));
         }else if(action=="fxBrowse"&&loaded_&&allowed_&&coordinator_.phase()==LearnPhase::idle){
             if(auto t=parseToken(p.getProperty("target",{})))if(auto* d=descriptor(*t);d&&d->admitted&&d->target.param==Param::fxSlotBypass){
                 browseFx_=d->target;ok=true;note("Select an admitted FX parameter.");
@@ -755,10 +761,10 @@ public:
         put(o,"surfaceChannels",juce::var(choices));put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
         put(o,"message",(!loaded_&&wantedUuid_.isEmpty()?juce::String("Save your mixer once to enable MIDI mapping."):message_).substring(0,128));
         if(loaded_)for(const auto& m:coordinator_.accepted().entries())
-            (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
+            (void)ensure(m.target,juce::String::fromUTF8("Unavailable \xc2\xb7 ")+token(m.target.channel)+juce::String::fromUTF8(" \xc2\xb7 ")+suffix(m.target.param));
         juce::Array<juce::var> ds,ts,ms;
         for(const auto& d:devices_)if(trusted(d)){
-            auto x=object();put(x,"id",token(d.id));put(x,"label",d.info.name.substring(0,128));put(x,"connected",true);put(x,"enabled",deviceReady(d.id));ds.add(x);
+            auto x=object();put(x,"id",token(d.id));put(x,"label",d.info.name.substring(0,128));put(x,"connected",true);put(x,"enabled",acceptedEndpointReady(d));ds.add(x);
         }
         if(loaded_)for(const auto& [id,info]:identities_){
             if(ds.size()>=16)break;
@@ -781,12 +787,12 @@ public:
             put(x,"label",d.label);put(x,"admitted",loaded_&&allowed_&&d.admitted);ts.add(x);
         }
         if(loaded_&&loadedUuid_==wantedUuid_)for(const auto& m:coordinator_.accepted().entries()){
-            auto* d=descriptor(m.target);if(!d)d=ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
+            auto* d=descriptor(m.target);if(!d)d=ensure(m.target,juce::String::fromUTF8("Unavailable \xc2\xb7 ")+token(m.target.channel)+juce::String::fromUTF8(" \xc2\xb7 ")+suffix(m.target.param));
             if(!d)continue;
             auto x=object();put(x,"id",token(m.id));put(x,"device",token(m.source.binding));put(x,"target",token(d->id));
             const auto identity=identities_.find(m.source.binding);
             if(identity!=identities_.end())put(x,"deviceLabel",identity->second.name.substring(0,128));
-            put(x,"label",d->label);put(x,"hardware",(m.source.family==Family::pitchBend?juce::String("Pitch Bend"):juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number)))+" · Ch "+juce::String(int(m.source.channel)+1));
+            put(x,"label",d->label);put(x,"hardware",(m.source.family==Family::pitchBend?juce::String("Pitch Bend"):juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number)))+juce::String::fromUTF8(" \xc2\xb7 Ch ")+juce::String(int(m.source.channel)+1));
             put(x,"mode",triggerParam(m.target.param)?"Trigger":binary(m.target.param)?"Toggle":relative(m.mode)?"Relative":"Pickup");
             put(x,"encoderMode",int(m.mode));put(x,"low",m.response.low);put(x,"high",m.response.high);put(x,"inverted",m.response.inverted);
             put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.source)?"Active":"Waiting for pickup");ms.add(x);

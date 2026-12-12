@@ -1,0 +1,252 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+const read = name => readFileSync(new URL('../'+name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const main=read('src/Main.cpp'), host=read('src/browser/WebViewBrowserHost.h'),
+  native=read('src/native_mixer/NativeMixerPilotWindow.h'), cmake=read('CMakeLists.txt'),
+  field=read('.github/workflows/native-mixer-hardware.yml');
+test('Windows SVG FIELD compiles the independent Browser but no WebView mixer',()=>{
+  assert.doesNotMatch(cmake,/if\(ARMIX_NATIVE_MIXER_PRIMARY AND ARMIX_BROWSER_WORKSPACE\)\s*message\(FATAL_ERROR/);
+  assert.match(field,/-DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON/);
+  assert.match(field,/-NativeSvgField -BrowserRuntimeStaging/);
+  const verify=read('scripts/verify_native_mixer_primary_startup.ps1');
+  for(const receipt of ['result','receipt']){
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);'));
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));'));
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());'));
+  }
+  assert.match(verify,/separateBrowserWorkspaceBuilt"\]\.Value -ne \$true/);
+  assert.match(verify,/browserRuntimeDelivery -eq "REQUIRED_PENDING_STAGE" -and[\s\S]*separateBrowserRuntimeAvailable -ne \$false[\s\S]*separateBrowserActionsAvailable -ne \$false/);
+  assert.match(main,/const bool browserMixerReady=nativeGuiReady_/);
+  assert.match(main,/browserHost_\.reset\(\);[^\n]*\n#endif\n        nativeMixerHost_\.reset\(\);/);
+});
+test('native CEF dock uses JUCE ownership and never enters the WebView peer path',()=>{
+  const plan=host.split('const auto dock=dockedBody(g);')[1].split('juce::Component* pane=nullptr;')[0];
+  assert.match(plan,/Presentation::nativeMixer[\s\S]*workspace_\.place\(area,g\)[\s\S]*onNativeMixerBody[\s\S]*return/);
+  assert.doesNotMatch(plan,/SetWindowPos|evaluateJavascript/);
+  assert.match(host,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
+  assert.match(plan,/nativePaneBelowRibbon\(g\.mixer,ribbon\)/);
+  assert.match(plan,/if\(!editor\)workspace_\.place\(area,g\)/);
+  assert.match(plan,/mixer_\.addChildComponent\(bodyView\)/);
+  assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
+  assert.match(native,/audioPanel\.toFront\(false\)/);
+  assert.match(native,/menu\.addItem\(14,"YouTube"\)/);
+});
+
+test('Record and DLMS bind the same session-owned workspace without creating a web surface',()=>{
+  assert.match(main,/nativeMixerHost_->onBodyWorkspace=[\s\S]*setDlmsWorkspace\(true\);[\s\S]*setAudioEditorPlacement\(Placement::full\)/);
+  assert.match(main,/clearContentComponent\(\);[\s\S]*browserHost_\.reset\(\);[^\n]*\n#endif\n        nativeMixerHost_\.reset\(\);/);
+});
+
+test('Browser startup is once per launch; manual intents still retry after a missing runtime',()=>{
+  const host=read('src/browser/WebViewBrowserHost.h');
+  const restore=host.slice(host.indexOf('void restoreStartup()'),host.indexOf('void openYouTube()'));
+  assert.match(restore,/if\(startupRestoreRequested_\)return;\s*startupRestoreRequested_=true;/);
+  assert.match(restore,/!workspace_\.wantsStartupVisible\(\)\|\|canUseRuntime\(\)/);
+  assert.match(restore,/beginPreparation\(Intent::restore\)/);
+  for(const [method,intent] of [['openYouTube','youtube'],['toggle','toggle']]){
+    const begin=host.indexOf('void '+method+'()');
+    const action=host.slice(begin,host.indexOf('\n    void ',begin+5));
+    assert.match(action,/startupRestoreRequested_=true/);
+    assert.ok(action.includes('beginPreparation(Intent::'+intent+')'));
+    assert.match(action,/stopPreparation\(\);setPreparationStatus\(\{\}\);[\s\S]*workspace_\./);
+  }
+  assert.match(host,/void close\(\)\{\s*startupRestoreRequested_=true;/);
+});
+
+test('docked Browser shrinks only the strip bank, not the Mixer command lane',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const probe=read('tests/native_mixer_bank_probe.cpp');
+  assert.match(native,/ribbon\.addChildComponent\(mixerBank\.mixerRibbonViewport\(\)\)/);
+  assert.match(native,/layoutHostedMixerRibbon\(area\.getWidth\(\),ribbonInset\)/);
+  assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
+  assert.match(bank,/hostedRibbonWidth\.value_or\(getWidth\(\)\)/);
+  assert.match(probe,/DockSide::right,DockSide::left/);
+  assert.match(probe,/getComponentAt\(soundPadPoint\)==soundPad/);
+});
+
+test('application menu matches the WebView text em and row scale without restyling routing',()=>{
+  const web=read('scripts/clean_ribbon_v6.css');
+  const menus=read('src/native_mixer/NativeSvgMenu.h');
+  assert.match(web,/font:400 12px\/1\.2 "Segoe UI"/);
+  assert.match(web,/min-height:28px!important;height:28px/);
+  assert.match(menus,/cssSize\(application\?12\.f:14\.f\)/);
+  assert.match(menus,/cssSize\(11\.f\)/);
+  assert.match(menus,/flyout\?244:224/);
+  assert.match(menus,/class StripRouteSvgMenuLook final/);
+  assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
+});
+
+test('quiet close keeps the CEF session and immediately gates only Browser PCM',()=>{
+  const work=read('src/browser/NativeBrowserWorkspace.h');
+  const ingress=read('engine/browser/BrowserEngineIngress.h');
+  assert.match(work,/closeButton\.onClick=\[this\]\{if\(onQuietHide\)onQuietHide\(\);\}/);
+  assert.match(host,/void toggle\(\)\{[\s\S]*?presentation_==Presentation::nativeMixer&&workspace_\.visible\(\)\)\{hideAndMute\(\);return;\}[\s\S]*?workspace_\.toggle\(\)/);
+  assert.match(main,/if\(action==3\)browserHost_->hideAndMute\(\);/);
+  assert.match(work,/void hideAndMute\(\)\{\s*panel_\.mutePresentation\(true\);\s*if\(onAudioCancelled\)onAudioCancelled\(\);\s*hide\(\);\s*\}/);
+  assert.match(ingress,/if\(\(state&1u\)\|\|state!=preparedPresentation_\.load/);
+  assert.match(ingress,/source_\.stop\(\);mailbox->discardQueued\(\);observed_=0;/);
+  assert.match(host,/Presentation::nativeMixer&&workspace_\.hasRetainedPage\(\)\)workspace_\.showCurrentPage\(\);/);
+  assert.match(work,/if\(!alreadyActive\)\s*session\.send\(Action::navigate,0,0,0,0,0,savedAddress\(\)\);/);
+});
+test('recent Browser pages are local, bounded, and saved in one debounced write',()=>{
+  const work=read('src/browser/NativeBrowserWorkspace.h');
+  assert.match(work,/if\(recent\.size\(\)>=12\)recent\.remove\(0\);/);
+  assert.match(work,/panel_\.onPreferences=\[this\]\{startTimer\(450\);\};/);
+  assert.match(work,/p->setProperty\("recent",recent\)/);
+  assert.match(work,/getNumBytesAsUTF8\(\)<2048&&armix::browser::isHttpAddress/);
+});
+
+test('SVG Wire Connect respects the event pointer; SoF cannot teach channel fader MIDI',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  assert.match(bank,/onWireMenu\(channel\.id,e\.getScreenPosition\(\)\)/);
+  const connect=bank.split('void showConnectMenu(')[1].split('bool selectedParallelSend')[0];
+  assert.match(connect,/getLocalPoint\(nullptr,screenPoint\)/);
+  assert.match(connect,/showMenuAsync\(pointerMenu\(screenPoint\)/);
+  assert.doesNotMatch(connect,/getMousePosition/);
+  assert.match(connect,/wireMatches\(context\)/);
+  const control=bank.split('void showControlMenu(')[1].split('void showFxActions')[0];
+  assert.match(control,/action=="SET_FADER"&&sof/);
+  assert.match(control,/action!="SET_FADER"\|\|!safe->sof/);
+});
+
+test('SVG application input shares the asynchronous worker, never an optimistic source label',()=>{
+ const bank=read('src/native_mixer/NativeMixerBank.h');
+ assert.match(bank,/menu\.addItem\(appListId,"From Application/);
+ assert.match(bank,/target\.strip->identity\(\)==target\.channel/);
+ assert.match(bank,/request!=applicationInputRequest/);
+ assert.match(bank,/applicationPickerCurrent\(target\)/);
+ assert.match(bank,/setProperty\("lease",lease\);request->setProperty\("index",index\)/);
+ assert.match(bank,/sendApplicationInput\(target,"applicationInputSelect",lease,choice-1\)/);
+ assert.match(main,/routingBank\(\)\.receiveApplicationInput\(event,payload\)/);
+ assert.match(main,/if\(action=="applicationInputList"\|\|action=="applicationInputSelect"\|\|action=="applicationInputStop"\)/);
+ assert.doesNotMatch(bank,/source\s*=\s*labels/);
+});
+
+test('Browser ribbon is contextual and music sources reuse the existing runtime',()=>{
+  const workspace=read('src/browser/NativeBrowserWorkspace.h');
+  assert.match(native,/return \{&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&browserTab,&dlmsTab\}/);
+  assert.match(native,/browserViewport\.setVisible\(show&&i==Workflow::browser\)/);
+  assert.match(native,/onBrowser\(browserVisible&&browserVisible\(\)\?3:0\)/);
+  assert.match(main,/browserHost_->openShortcut\(url\)/);
+  assert.match(host,/pending_==Intent::shortcut\)workspace_\.openShortcut\(pendingShortcut_\)/);
+  assert.match(workspace,/if\(currentUrl==url\)showSavedPage\(true\)/);
+  assert.match(native,/quickPlayer\.onClick=\[this\]\{dispatchAudioIo\("nativeAuxPlayer"\)/);
+});
+
+test('SoundPad keyboard shortcuts are native, pad-scoped, and use the existing registry',()=>{
+  const strip=read('src/native_mixer/NativeSoundPadStrip.h');
+  assert.match(strip,/Keyboard shortcut/);
+  assert.match(strip,/view!=safe->presentation/);
+  assert.match(strip,/now.getProperty\("generation",\{\}\)!=gen/);
+  assert.match(strip,/answer==5&&safe->pageIndex\(\)==id\/10/);
+  assert.match(main,/strip\.editShortcut=\[this\]\(int pad,const juce::String& title\)\{return nativeSoundPadShortcut\(pad,title\);/);
+  const edit=main.split('std::unique_ptr<juce::Component> nativeSoundPadShortcut')[1].split('void bindNativeSoundPadStrip')[0];
+  assert.match(edit,/scope="APP";mapping\.operation="TRIGGER_SOUND_PAD";mapping\.pad=pad/);
+  assert.match(edit,/soundPad_\.bankRevision\(\)!=bankRevision/);
+  assert.match(edit,/registerNativeHotkey\(Registry::encode\(next\)\)/);
+  assert.doesNotMatch(edit,/browser_|hotkeyTriggerRequest|soundPadTrigger/);
+});
+
+test('Routing Matrix defaults to signal crosspoints and separates physical patching',()=>{
+ const panel=read('src/native_mixer/NativeRoutingMatrix.h');
+ const cross=read('src/native_mixer/NativeCrosspointMatrix.h');
+ const pins=read('src/native_mixer/NativePhysicalPinMatrix.h');
+ assert.match(panel,/setView\(1\)/);
+ assert.match(panel,/Hardware patch/);
+ assert.match(cross,/addColumn\("FROM \/ TO"/);
+ assert.match(cross,/navigatorLinks\(row\.id\)/);
+ assert.match(cross,/NavigatorLink::feedback\)\s*row\.cells\[i\]=CrosspointFace::feedback/);
+ assert.match(cross,/source->out==destinations\[i\]\)\{row\.cells\[i\]=CrosspointFace::blocked/);
+ assert.match(cross,/safe->bank\.crosspoint\(from,to,primary,ep,w,r,rr\)/);
+ assert.match(pins,/inputSide\.onClick=\[this\]\{selectSide\(false\);\};outputSide\.onClick=\[this\]\{selectSide\(true\);\}/);
+ assert.match(pins,/safe->bank\.openPinCrosspoint/);
+ assert.doesNotMatch(panel,/openSelectedAudioDevice|setMonitorEnabled/);
+});
+
+test('Patch Matrix axes are presentation-only and share the approved gray chassis and close button',()=>{
+ const shared=read('src/native_mixer/NativePatchAxisHighlight.h');
+ const route=read('src/native_mixer/NativeRoutingMatrix.h');
+ const cross=read('src/native_mixer/NativeCrosspointMatrix.h');
+ const pins=read('src/native_mixer/NativePhysicalPinMatrix.h');
+ assert.match(shared,/return pointer\.valid\(\)\?pointer:keyboard/);
+ assert.match(shared,/rowLit\(cell\.row\)\|\|columnLit\(cell\.column\)/);
+ assert.match(shared,/focusGained[\s\S]*?keyboardAt\(cell\)/);
+ assert.doesNotMatch(shared,/engine_|onIntent|send\(/);
+ assert.match(cross,/bindAxis\(axes,row,column\)/);
+ assert.match(pins,/bindAxis\(axes,row,column\)/);
+ assert.match(route,/bank\.routingArtwork\(\)\.drawUtilityMetal\(g,a\)/);
+ assert.match(route,/armix::ui::FloatingCloseButton close/);
+});
+
+test('SVG hardware patch commits only an unambiguous input to the canonical source owner',()=>{
+ const nativeBank=read('src/native_mixer/NativeMixerBank.h');
+ assert.match(nativeBank,/if\(!output&&commitMatrixInput\(id,pin,epoch,workspace,revision,roster,true\)\)return;\s*showPhysicalMenu/);
+ assert.match(nativeBank,/uniquePhysicalPick&&!remove&&std::find_if\(std::next\(it\),choices\.end\(\),matchPin\)!=choices\.end\(\)/);
+ assert.match(nativeBank,/physical\.begin\(projection,physicalSnapshot,id,false,choice,now\(\)\)/);
+ assert.match(nativeBank,/if\(!output\|\|\(bus!="MAIN"&&bus!="MONITOR"\)\)return;/);
+ assert.match(main,/engine_\.patchNativeInputSource\(/);
+});
+
+test('Player uses the existing native transport and compact tabs retain menu access',()=>{
+  assert.match(native,/if\(workflow==Workflow::player\)dispatchAudioIo\("nativeAuxPlayer"\)/);
+  assert.match(native,/&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover/);
+  assert.match(native,/for\(auto\* button:ribbonButtons\(\)\)if\(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible\(\)\)\{[\s\S]*?button->setBounds\(tools.removeFromLeft\(width\)\)/);
+  assert.match(main,/if\(action=="nativeAuxPlayer"\)\{openNativePlayer\(\);return;\}/);
+  assert.match(native,/compactWorkflows=!showWideWorkflows\(available\)/);
+  assert.match(native,/!compactWorkflows\|\|workflow==Workflow::mixer\|\|workflow==Workflow::audioIo\|\|\s*workflow==Workflow::browser\|\|workflow==Workflow::dlms/);
+  for(const [id,label] of [[19,'Effects'],[20,'Routing'],[21,'Scenes']])
+    assert.ok(native.includes('menu.addItem('+id+',"'+label+'"'));
+  assert.match(native,/quickPlayer\.onClick=\[this\]\{dispatchAudioIo\("nativeAuxPlayer"\)/);
+});
+
+test('Browser and Mixer status bars share a shell-space band independent of mixer zoom',()=>{
+  const browser=read('src/browser/NativeBrowserWorkspace.h');
+  const geometry=read('src/native_mixer/MixerRibbonGeometry.h');
+  assert.match(geometry,/mixerStatusBarHeight=20/);
+  assert.match(browser,/removeFromBottom\(mixerStatusBarHeight\)/);
+  assert.match(browser,/getHeight\(\)-mixerStatusBarHeight/);
+  assert.match(native,/mixerArea\.withTrimmedBottom\(std::min\(mixerArea\.getHeight\(\),mixerStatusBarHeight\)\)/);
+  assert.match(native,/native\.routingBank\(\)\.drawStatusFooter\(g,mixerFooterBounds\)/);
+  assert.match(native,/int\(std::floor\(bodyWithoutFooter\.getHeight\(\)\/scale\)\)/);
+});
+
+test('Titlebar shortcuts light their own glyph while pressed without changing their actions',()=>{
+  const shortcut=native.split('class Shortcut final:public juce::TextButton')[1].split('juce::TextButton mode')[0];
+  assert.match(shortcut,/const bool lit=down&&isEnabled\(\)/);
+  assert.match(shortcut,/if\(lit\)\{[\s\S]*?accent\.withAlpha\(\.60f\)/);
+  assert.match(shortcut,/g.setColour\(lit\?accent\.interpolatedWith\(juce::Colours::white,\.60f\)/);
+  assert.match(native,/quickSoundPad\.setToggleable\(true\)/);
+  assert.match(native,/for\(auto\* caption:captionButtons\(\)\)caption->useNeonPressedFace\(true\)/);
+});
+
+test('mixer context menus request a transparent peer, paint an opaque fallback and retain JUCE interactions',()=>{
+  const look=read('src/native_mixer/NativeSvgMenu.h');
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const pad=read('src/native_mixer/NativeSoundPadStrip.h');
+  assert.match(look,/transparentContext\(contextWidth!=0&&juce::Desktop::canUseSemiTransparentWindows\(\)\)/);
+  assert.match(look,/setColour\(juce::PopupMenu::backgroundColourId,\s*transparentContext\?juce::Colours::transparentBlack:juce::Colour\(body\)\)/);
+  assert.match(look,/if\(!transparentContext\)g.fillAll\(juce::Colour\(0xff171f24\)\)/);
+  assert.match(look,/if\(contextWidth\) return armix::ui::EmbeddedInterLookAndFeel::cssSize\(12\.f\)/);
+  assert.match(look,/juce::DropShadow\(juce::Colours::black\.withAlpha\(\.36f\),7,\{0,5\}\)/);
+  assert.match(look,/contextDown\?0xff203943:0xff27434f/);
+  assert.match(look,/popup\.addMouseListener\(&feedback,true\)/);
+  assert.match(look,/event\.eventComponent->repaint\(\)/);
+  assert.match(bank,/void showControlMenu\([\s\S]*?auto menu=makeContextSvgMenu\(\)/);
+  assert.match(bank,/void showConnectMenu\([\s\S]*?auto menu=makeContextSvgMenu\(true\)/);
+  assert.match(bank,/withTargetScreenArea\(\{at.x,at.y,1,1\}\)/);
+  assert.match(pad,/void showMenu\([\s\S]*?auto menu=makeContextSvgMenu\(true\)/);
+});
+
+test('SVG Performance Check carries the exact strip or FX instance to the existing monitor',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const scope=bank.split('void openScopedPerformance(')[1].split('void showControlMenu(')[0];
+  assert.match(scope,/!projection\.admitted/);
+  assert.match(scope,/setProperty\("channelId",decimalText\(id\)\)/);
+  assert.match(scope,/setProperty\("instanceId",instance\)/);
+  assert.match(scope,/setProperty\("workspaceGeneration",decimalText\(projection\.workspace\)\)/);
+  assert.match(bank,/identity&&n==performanceItem\)\{safe->openScopedPerformance\(id\)/);
+  assert.match(bank,/effects\[action\.slot\]\.instance!=action\.instance\)return;\s*if\(action\.op=="PERFORMANCE_SLOT"\)\{safe->openScopedPerformance\(c->id,action\.instance\)/);
+  assert.match(main,/action=="nativeAuxPerformance"\)\{openPerformanceWindow\(request\)/);
+  assert.match(main,/!nativePerformanceWindow_->panel\.busy\(\)\)\{\s*performanceWindowScope_=scope;\s*nativePerformanceWindow_->panel\.setScope\(scope\)/);
+});

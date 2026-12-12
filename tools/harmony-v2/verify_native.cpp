@@ -30,7 +30,14 @@ struct HarmonyV2EditorVisualProbe {
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
         }
         const std::array<const juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
-        for(std::size_t i=0;i<controls.size();++i)if(controls[i]->getBounds()!=HarmonyV2Editor::rect(layout::hitTargets[i]))return false;
+        for(std::size_t i=0;i<controls.size();++i){
+            auto expected=HarmonyV2Editor::rect(layout::hitTargets[i]);
+            if(controls[i]==&e.bypass_){
+                constexpr int extent=armix::ui::FxCaptionPowerControl::extent;
+                expected=expected.withSizeKeepingCentre(extent,extent);
+            }
+            if(controls[i]->getBounds()!=expected)return false;
+        }
         return true;
     }
     static bool hitRouting(HarmonyV2Editor& e){
@@ -60,9 +67,9 @@ struct HarmonyV2EditorVisualProbe {
     static bool powerRouting(HarmonyV2Editor& e){
         HarmonyV2Editor::HostPower state{true,false,false,false};int writes=0;
         e.bindHostPower([&](bool bypass){++writes;state.slot=bypass;return true;},[&]{return state;});
-        const bool initiallyOn=e.bypass_.isEnabled()&&!e.bypass_.getToggleState();
-        e.bypass_.onClick();const bool off=state.slot&&e.bypass_.getToggleState()&&writes==1;
-        e.bypass_.onClick();const bool on=!state.slot&&!e.bypass_.getToggleState()&&writes==2;
+        const bool initiallyOn=e.bypass_.isEnabled()&&e.bypass_.getToggleState();
+        e.bypass_.onClick();const bool off=state.slot&&!e.bypass_.getToggleState()&&writes==1;
+        e.bypass_.onClick();const bool on=!state.slot&&e.bypass_.getToggleState()&&writes==2;
         state.rack=true;e.refresh();const bool rackBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
         state.rack=false;state.global=true;e.refresh();const bool globalBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
         const bool unchanged=writes==2;

@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativeAuxiliaryPanels.h"
+#include "NativeFaderPanel.h"
+#include "CanonicalMixerProjection.h"
+#include "../ArSonFloatingCloseButton.h"
+
+namespace armix::native_mixer {
+// Native presentation of the owner's 172 x 876 SoundPad design. The sole
+// runtime/controller already owns the sample bank, ChannelId and readback.
+class NativeSoundPadStrip final : public juce::Component {
+    class Cap final : public juce::Button {
+    public:
+        Cap():Button("SoundPad"){
+            setWantsKeyboardFocus(true);
+            setTriggeredOnMouseDown(true); // one trigger per press, never on release
+        }
+        std::function<void()> menu;
+        void update(juce::String text,juce::Colour hue,const juce::Drawable* icon,
+                    const juce::Drawable* loopIcon,bool occupied,bool playing,bool preparing,std::uint64_t sequence){
+            const bool newVoice=sequence!=lastPlayback;
+            lastPlayback=sequence;
+            if(playing||newVoice)playbackSeenSincePress=true;
+            if(!newVoice&&label==text&&tone==hue&&glyph==icon&&loop==loopIcon&&loaded==occupied&&
+               active==playing&&loading==preparing)return;
+            label=std::move(text);tone=hue;glyph=icon;loop=loopIcon;
+            loaded=occupied;active=playing;loading=preparing;
+            setTitle(label);setDescription(loading?"Loading":active?"Playing":juce::String{});
+            setToggleState(active,juce::dontSendNotification);repaint();
+        }
+        void mouseDown(const juce::MouseEvent& e)override{
+            if(e.mods.isPopupMenu()){if(menu)menu();return;}
+            if(e.mods.isLeftButtonDown()){
+                playbackSeenSincePress=false;
+                Button::mouseDown(e);
+            }
+        }
+        void mouseUp(const juce::MouseEvent& e)override{
+            if(!e.mods.isPopupMenu())Button::mouseUp(e);
+        }
+        void rejectPress(){if(!playbackSeenSincePress){playbackSeenSincePress=true;repaint();}}
+        bool keyPressed(const juce::KeyPress& k)override{
+            if(k==juce::KeyPress(juce::KeyPress::F10Key,juce::ModifierKeys::shiftModifier,0)){
+                if(menu)menu();return true;
+            }
+            return Button::keyPressed(k);
+        }
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            if(getWidth()<=0||getHeight()<=0)return;
+            // Fit the cap's face, not the entire mixer strip or meter deck.
+            auto r=getLocalBounds().toFloat();
+            g.setColour(juce::Colour(0xff101213));g.fillRoundedRectangle(r,5);
+            g.setColour(juce::Colour(0xff24282a));g.drawRoundedRectangle(r.reduced(.5f),5,1);
+            auto silicone=r.reduced(2,1).withTrimmedBottom(2);
+            if(down)silicone.translate(0,1);
+            // Click shares the live lamp appearance for immediate feedback.
+            // Render readback then owns the lamp even if playback ends
+            // before the mouse is released.
+            const bool lit=active||(down&&loaded&&!loading&&!playbackSeenSincePress);
+            const auto white=juce::Colour(loading&&!active?0xffe3e4e1:0xfff1f1ed);
+            const auto light=tone.withMultipliedSaturation(1.24f);
+            const auto tint=lit?light:white.interpolatedWith(tone,!loaded?0.f:hover?.22f:.13f);
+            if(lit){
+                // Two inexpensive edge layers, clipped to this cap's socket.
+                g.setColour(light.withAlpha(.25f));g.drawRoundedRectangle(silicone.expanded(1.2f),5.6f,2.4f);
+                g.setColour(light.withAlpha(.58f));g.drawRoundedRectangle(silicone.expanded(.25f),5.f,1.5f);
+            }
+            const auto mix=[&](juce::uint32 c,float fraction){return tint.interpolatedWith(juce::Colour(c),fraction);};
+            const auto p=silicone.withTrimmedBottom(2.f);
+            juce::ColourGradient edge(mix(0xfffff4e7,.30f),0,p.getY(),mix(0xff182027,.55f),0,silicone.getBottom(),false);
+            edge.addColour(.42,mix(0xff8b9092,.25f));g.setGradientFill(edge);g.fillRoundedRectangle(silicone,5);
+            const auto c=p.getCentre().translated(.5f,7.f);
+            juce::ColourGradient face(tint,c.x,c.y,mix(0xfffffaf6,hover?.30f:.25f),c.x+43,c.y,true);
+            face.addColour(.67,mix(0xffffffff,.08f));g.setGradientFill(face);g.fillRoundedRectangle(p,4.5f);
+            juce::ColourGradient rim(juce::Colour(0xaffff7ea),0,p.getY(),juce::Colour(0x1afff6ee),0,p.getBottom(),false);
+            rim.addColour(.18,juce::Colour(0x50fffdf6));rim.addColour(.76,juce::Colour(0x08ffffff));
+            g.setGradientFill(rim);g.drawRoundedRectangle(p.reduced(.8f),4,1.45f);
+            const bool focus=hasKeyboardFocus(false);
+            if(lit){
+                g.setGradientFill(juce::ColourGradient(tint.interpolatedWith(juce::Colours::white,.55f).withAlpha(.30f),c.x,c.y,
+                    light.withAlpha(0.f),c.x+35,c.y,true));
+                g.fillRoundedRectangle(p.reduced(1.f),4);
+            }
+            if(focus){
+                g.setColour(juce::Colour(0xffc9edf4));g.fillEllipse(r.getCentreX()-.65f,r.getBottom()-2,1.3f,1.3f);
+            }
+            const float capScale=std::min({1.f,r.getWidth()/78.f,r.getHeight()/76.f});
+            if(getHeight()<29){
+                g.setColour(juce::Colour(0xff253033));g.setFont(juce::FontOptions(8.f,juce::Font::bold));
+                g.drawFittedText(loading?"Loading":label,getLocalBounds().reduced(4,0),juce::Justification::centred,1,.72f);
+                return;
+            }
+            const float icon=20.f*capScale, centreY=r.getCentreY()+(down?1.f:0.f);
+            if(glyph)glyph->drawWithin(g,{r.getCentreX()-icon*.5f,centreY-18.6f*capScale,icon,icon},
+                                      juce::RectanglePlacement::centred,1.f);
+            if(loop)loop->drawWithin(g,{r.getRight()-17.f,6.f,10.f,10.f},juce::RectanglePlacement::centred,.7f);
+            g.setColour(juce::Colour(0xff253033));g.setFont(juce::FontOptions(std::max(8.f,10.f*capScale),juce::Font::bold));
+            g.drawFittedText(loading?"Loading":label,{5,static_cast<int>(centreY+3.f*capScale),std::max(0,getWidth()-10),13},juce::Justification::centred,1,.72f);
+        }
+    private:
+        juce::String label;
+        juce::Colour tone{0xffe9838d};
+        const juce::Drawable *glyph=nullptr,*loop=nullptr;
+        std::uint64_t lastPlayback=0;
+        bool loaded=false,active=false,loading=false,playbackSeenSincePress=false;
+    };
+    class Tool final:public juce::Button {
+    public:
+        Tool(const char* label,const char* shape):Button(label),path(juce::Drawable::parseSVGPath(shape)){setTitle(label);setWantsKeyboardFocus(true);}
+        void paintButton(juce::Graphics& g,bool over,bool down)override{
+            auto r=getLocalBounds().toFloat().reduced(.6f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(over?0xff41474b:0xff303436),0,r.getY(),juce::Colour(0xff202426),0,r.getBottom(),false));
+            g.fillRoundedRectangle(r,2);
+            g.setColour(juce::Colour(0xffd8dbda).withAlpha(isEnabled()?1.f:.45f));
+            const auto c=r.getCentre();
+            const auto p=juce::AffineTransform::scale(.43f).translated(c.x-5.16f,c.y-5.16f+(down?1.f:0.f));
+            g.strokePath(path,juce::PathStrokeType(1.35f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),p);
+            if(hasKeyboardFocus(false)){g.setColour(juce::Colour(0xffc9edf4));g.fillEllipse(c.x-.8f,r.getBottom()-2,1.6f,1.6f);}
+        }
+    private:
+        juce::Path path;
+    };
+public:
+    static constexpr int width=172,height=876,levelTop=485,levelHeight=359,footerHeight=32;
+    explicit NativeSoundPadStrip(const HardwareArtwork& a):artwork(a),level(a),
+        mute(a,KeyKind::mute,"Mute SoundPad"),solo(a,KeyKind::solo,"Solo SoundPad"),pfl(a,KeyKind::pfl,"PFL SoundPad"){
+        setSize(width,height);setOpaque(true);setTitle("ArSon SoundPad");
+        for(int i=0;i<10;++i){
+            auto& c=caps[std::size_t(i)];addAndMakeVisible(c);
+            c.onClick=[this,i]{trigger(page*10+i);};c.menu=[this,i]{showMenu(page*10+i,&caps[std::size_t(i)]);};
+        }
+        for(auto* c:std::array<juce::Component*,9>{&prev,&next,&stop,&move,&close,&mute,&solo,&pfl,&level})addAndMakeVisible(*c);
+        prev.onClick=[this]{changePage(0);};next.onClick=[this]{changePage(1);};
+        stop.onClick=[this]{emit(auxiliaryCommand("soundPadStopAll"));};
+        move.onClick=[this]{if(onMove)onMove();};close.onClick=[this]{if(onClose)onClose();};
+        mute.onClick=[this]{switchKey("mute");};solo.onClick=[this]{switchKey("solo");};pfl.onClick=[this]{switchKey("pfl");};
+        level.onIntent=[this](FaderIntent intent){sendFader(intent);};
+        refreshPads();
+    }
+    std::function<void(const juce::var&)> dispatch;
+    std::function<void()> onClose,onMove;
+    std::function<void(int)> onSetup;
+    std::function<std::unique_ptr<juce::Component>(int,const juce::String&)> editShortcut;
+    std::function<std::optional<ChannelIdentityFace>(std::uint64_t)> readIdentity;
+    int pageIndex()const noexcept{return page;}
+    void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;page=p;refreshPads();repaint(pageLabelBounds());}
+    void setDetached(bool detached){move.setTitle(detached?"Dock SoundPad":"Detach SoundPad");}
+    void receive(const juce::var& nextState){
+        const auto rows=nextState.getProperty("pads",{});
+        if(!rows.isArray()||rows.size()!=20)return;
+        const auto old=state.getProperty("fader",{});const auto f=nextState.getProperty("fader",{});
+        if(!sameContext(old,f)){level.cancelGesture();faderLease=juce::var{};}
+        const auto previousProblem=state.getProperty("error",{});
+        state=nextState;refreshPads();refreshLevel();
+        if(previousProblem!=state.getProperty("error",{}))setDescription(state.getProperty("error","").toString());
+    }
+    void advanceMeters(){
+        if(!isShowing())return;
+        if(refreshIdentity())refreshLevel();
+        else level.advanceMeterHold();
+    }
+    void placeScaled(float scale,juce::Point<int> parentOrigin){
+        setTransform(juce::AffineTransform::scale(scale).translated(float(parentOrigin.x),float(parentOrigin.y)));
+    }
+    // Docked presentation takes the exact shared bank row boundaries.
+    // Attached children do not get a scale transform, unlike the detached preview.
+    void placeInBank(juce::Rectangle<int> bounds,const Layout& rows){
+        const int nextKeys=static_cast<int>(std::round(rows.top(Row::keys)));
+        const int nextLevel=static_cast<int>(std::round(rows.top(Row::fader)));
+        const int nextFooter=static_cast<int>(std::round(rows.top(Row::footer)));
+        const bool changed=!inBank||keysY!=nextKeys||levelY!=nextLevel||footerY!=nextFooter;
+        inBank=true;keysY=nextKeys;levelY=nextLevel;footerY=nextFooter;
+        const bool resizedByBounds=getWidth()!=bounds.getWidth()||getHeight()!=bounds.getHeight();
+        setBounds(bounds);
+        if(changed&&!resizedByBounds){resized();repaint();}
+    }
+    void reset(){if(shortcutPopup)shortcutPopup->dismiss();shortcutPopup=nullptr;state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
+    void ack(const juce::var& v){
+        const auto id=v.getProperty("requestId",{}).toString();
+        if(id.isEmpty())return;
+        for(std::size_t i=0;i<requests.size();++i)if(requests[i]==id){
+            requests[i].clear();
+            if(v.getProperty("ok",false)!=juce::var(true)){
+                if(i/10==std::size_t(page))caps[i%10].rejectPress();
+                setDescription("Sample trigger was not admitted. Check its route or sample.");
+            }
+            return;
+        }
+    }
+    void resized()override{
+        if(inBank){
+            const auto w=getWidth();
+            // Same authored two-column × five-row CSS grid: distribute every
+            // extra body pixel among the rows, not between pad 10 and the pager.
+            const int gridWidth=std::max(0,w-12-4);
+            const int gridTop=28;
+            const int pagerTop=keysY-24;
+            const int gridHeight=std::max(0,pagerTop-gridTop-2-16);
+            for(int i=0;i<10;++i){
+                const int col=i%2,row=i/2;
+                const int x1=gridWidth*col/2,x2=gridWidth*(col+1)/2;
+                const int y1=gridHeight*row/5,y2=gridHeight*(row+1)/5;
+                caps[std::size_t(i)].setBounds(5+x1+4*col,gridTop+y1+4*row,x2-x1,y2-y1);
+            }
+            layoutPager(pagerTop);
+            auto r=juce::Rectangle<int>(0,keysY,w,levelY-keysY).reduced(5,5);
+            const auto part=(r.getWidth()-8)/3;
+            mute.setBounds(r.removeFromLeft(part));r.removeFromLeft(4);
+            solo.setBounds(r.removeFromLeft(part));r.removeFromLeft(4);pfl.setBounds(r);
+            level.setBounds(0,levelY,w-1,footerY-levelY);
+            return;
+        }
+        for(int i=0;i<10;++i)caps[std::size_t(i)].setBounds(i%2?87:5,28+80*(i/2),78,76);
+        layoutPager(422);
+        mute.setBounds(5,450,50,29);solo.setBounds(59,450,50,29);pfl.setBounds(113,450,50,29);
+        level.setBounds(0,levelTop,width-1,levelHeight);
+    }
+    void paint(juce::Graphics& g)override{
+        artwork.drawConsoleChassis(g,getLocalBounds());
+        const juce::Rectangle<int> footer(0,footerY,getWidth(),getHeight()-footerY);
+        paintChannelIdentityHeader(g,{0,0,getWidth()-1,25},face);
+        if(!inBank)artwork.drawFaderMetal(g,footer);
+        paintChannelIdentityFooter(g,inBank?footer.withTrimmedRight(1):footer,face,inBank);
+        artwork.drawSwitchSocket(g,{0,keysY,getWidth()-1,levelY-keysY});
+        g.setColour(juce::Colour(0xfffff3de));
+        g.setFont(juce::FontOptions(8.f));
+        g.drawText(juce::String(page+1)+" / 2",pageLabelBounds(),juce::Justification::centred);
+    }
+private:
+    void layoutPager(int top){
+        close.setVisible(!inBank);
+        const int extra=std::max(0,getWidth()-(inBank?84:108));
+        const int gap=extra/(inBank?4:5);
+        const int x=4,y=top+4;
+        prev.setBounds(x,y,15,15);
+        const int textX=prev.getRight()+gap;
+        pageText={textX,y,20,15};
+        next.setBounds(pageText.getRight()+gap,y,15,15);
+        stop.setBounds(next.getRight()+gap,y,15,15);
+        move.setBounds(stop.getRight()+gap,y,15,15);
+        close.setBounds(inBank?juce::Rectangle<int>{}:juce::Rectangle<int>{getWidth()-24,top,24,24});
+    }
+    juce::Rectangle<int> pageLabelBounds()const{return pageText;}
+    juce::Rectangle<int> pageText;
+    bool inBank=false;
+    int keysY=445,levelY=levelTop,footerY=height-footerHeight;
+    const HardwareArtwork& artwork;
+    struct SiliconeGlyphAtlas final:SoundPadGlyphAtlas {
+        SiliconeGlyphAtlas():SoundPadGlyphAtlas(juce::Colour(0xff253033)){}
+    };
+    juce::SharedResourcePointer<SiliconeGlyphAtlas> glyphs;
+    std::array<Cap,10> caps;
+    NativeFaderPanel level;
+    HardwareKey mute,solo,pfl;
+    Tool prev{"Previous SoundPad page","M15 4l-8 8 8 8"},next{"Next SoundPad page","M9 4l8 8-8 8"};
+    Tool stop{"Stop all SoundPad samples","M6 6h12v12H6z"},move{"Detach SoundPad","M7 17 17 7 M7 7h10v10"};
+    armix::ui::FloatingCloseButton close{"Close SoundPad"};
+    juce::var state,faderLease;
+    std::array<juce::String,20> requests;
+    std::uint64_t acceptedChannel=0;
+    ChannelIdentityFace face=channelIdentityFace("Sound FX",{},"INPUT",{});
+    bool refreshIdentity(){
+        const auto canonical=acceptedChannel&&readIdentity?readIdentity(acceptedChannel):std::optional<ChannelIdentityFace>{};
+        auto next=canonical.value_or(channelIdentityFace("Sound FX",{},"INPUT",{}));
+        if(next==face)return false;
+        face=std::move(next);
+        repaint(0,0,getWidth(),25);repaint(0,footerY,getWidth(),getHeight()-footerY);
+        return true;
+    }
+    int page=0;std::uint64_t presentation=0;juce::uint32 lastFader=0;
+    juce::Component::SafePointer<juce::CallOutBox> shortcutPopup;
+    static bool sameContext(const juce::var& a,const juce::var& b){
+        for(const auto* k:{"channel","deviceEpoch","graphRevision"})if(a.getProperty(k,{})!=b.getProperty(k,{}))return false;
+        return true;
+    }
+    void emit(const juce::var& q){if(dispatch&&q.isObject())dispatch(q);}
+    juce::var row(int i)const{
+        const auto rows=state.getProperty("pads",{});
+        if(!rows.isArray()||i<0||i>=rows.size())return {};
+        const auto p=rows[i];return p.getProperty("id",{})==juce::var(i)?p:juce::var{};
+    }
+    void padAction(const char* action,int id,const juce::var& value={}){
+        auto q=auxiliaryCommand(action);q.getDynamicObject()->setProperty("pad",id);
+        q.getDynamicObject()->setProperty("value",value);emit(q);
+    }
+    void trigger(int id){
+        const auto p=row(id);if(!p.isObject()||bool(p.getProperty("loading",false)))return;
+        if(p.getProperty("loaded",{})==juce::var(false)){padAction("soundPadLoad",id);return;}
+        auto request=soundPadTriggerRequest(state,id);
+        if(request.isObject()){
+            requests[std::size_t(id)]=request.getProperty("requestId",{}).toString();
+            emit(request);
+        }
+    }
+    void showMenu(int id,juce::Component* anchor){
+        const auto p=row(id);if(!p.isObject())return;
+        const auto epoch=state.getProperty("epoch",{}),gen=p.getProperty("generation",{});
+        const auto view=presentation;const bool loaded=bool(p.getProperty("loaded",false));
+        auto menu=makeContextSvgMenu(true);menu.addItem(1,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
+        menu.addItem(2,"Stop pad",loaded);menu.addItem(3,"Loop",loaded,bool(p.getProperty("loop",false)));
+        menu.addItem(4,juce::String::fromUTF8("Pad settings…"),bool(onSetup));
+        if(editShortcut)menu.addItem(5,juce::String::fromUTF8("Keyboard shortcut…"));
+        const auto screen=anchor?anchor->getScreenBounds():getScreenBounds();
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
+            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,epoch,gen,view,screen](int answer){
+                if(!safe||view!=safe->presentation||!safe->isShowing()||epoch!=safe->state.getProperty("epoch",{}))return;
+                const auto now=safe->row(id);if(!now.isObject()||now.getProperty("generation",{})!=gen)return;
+                if(answer==1)safe->padAction("soundPadLoad",id);
+                if(answer==2)safe->padAction("soundPadStop",id);
+                if(answer==3)safe->padAction("soundPadLoop",id,!bool(now.getProperty("loop",false)));
+                if(answer==4&&safe->onSetup)safe->onSetup(id);
+                if(answer==5&&safe->pageIndex()==id/10&&safe->editShortcut&&!safe->shortcutPopup){
+                    const auto name=now.getProperty("label","").toString();
+                    const auto padName="Pad "+juce::String(id+1)+(name.isNotEmpty()?" | "+name:juce::String{});
+                    if(auto panel=safe->editShortcut(id,padName)){
+                        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),screen,nullptr);
+                        static NativePanelLook look;box.setLookAndFeel(&look);box.setArrowSize(0.f);
+                        safe->shortcutPopup=&box;
+                    }
+                }
+            });
+    }
+    juce::var levelCommand(const char* action,const juce::var& f)const{
+        auto q=auxiliaryCommand(action);auto* o=q.getDynamicObject();
+        for(const auto* k:{"channel","deviceEpoch","graphRevision"})o->setProperty(k,f.getProperty(k,{}));
+        return q;
+    }
+    void switchKey(const char* kind){
+        const auto f=state.getProperty("fader",{});
+        if(!decimalId(f.getProperty("channel",{}))||!decimalId(f.getProperty("deviceEpoch",{}))||
+           !decimalId(f.getProperty("graphRevision",{})))return;
+        auto q=levelCommand("soundPadSwitch",f);q.getDynamicObject()->setProperty("kind",kind);
+        q.getDynamicObject()->setProperty("enabled",!bool(f.getProperty(juce::String(kind)=="pfl"?"pflRequested":kind,false)));emit(q);
+    }
+    void sendFader(FaderIntent i){
+        const auto f=state.getProperty("fader",{});
+        if(decimalId(f.getProperty("channel",{})).value_or(0)!=i.channel||!i.channel)return;
+        if(!faderLease.isObject())faderLease=f;
+        if(!sameContext(faderLease,f)){faderLease=juce::var{};return;}
+        const auto now=juce::Time::getMillisecondCounter();
+        if(!i.final&&now-lastFader<32)return;
+        lastFader=now;auto q=levelCommand("soundPadFader",faderLease);
+        if(i.final)faderLease=juce::var{};
+        q.getDynamicObject()->setProperty("db",double(i.db));emit(q);
+    }
+    void refreshLevel(){
+        const auto f=state.getProperty("fader",{});
+        FaderProjection nextFader;nextFader.channel=decimalId(f.getProperty("channel",{})).value_or(0);
+        acceptedChannel=nextFader.channel;refreshIdentity();nextFader.accent=face.accent;
+        nextFader.stereo=true;nextFader.meterEpoch=decimalId(f.getProperty("deviceEpoch",{})).value_or(0);
+        nextFader.meterWorkspace=decimalId(f.getProperty("graphRevision",{})).value_or(0);
+        nextFader.db=float(finiteNumber(f.getProperty("db",{})).value_or(-60.));
+        nextFader.available=nextFader.channel>0&&nextFader.meterEpoch>0&&nextFader.meterWorkspace>0;
+        if(f.getProperty("meterValid",false)==juce::var(true)){
+            nextFader.meterLeft=amplitudeDb(f.getProperty("peakL",{}));
+            nextFader.meterRight=amplitudeDb(f.getProperty("peakR",{}));
+            nextFader.clip=double(f.getProperty("peakL",0.))>=1.||double(f.getProperty("peakR",0.))>=1.;
+        }
+        level.setAccepted(nextFader);
+        mute.setIntentAvailable(nextFader.available);solo.setIntentAvailable(nextFader.available);
+        pfl.setIntentAvailable(nextFader.available&&bool(f.getProperty("pflAvailable",false)));
+        mute.setAcceptedFace(bool(f.getProperty("mute",false))?KeyFace::on:KeyFace::off);
+        solo.setAcceptedFace(bool(f.getProperty("solo",false))?KeyFace::on:KeyFace::off);
+        pfl.setAcceptedFace(bool(f.getProperty("pflApplied",false))?KeyFace::on:KeyFace::off);
+    }
+    void refreshPads(){
+        static constexpr juce::uint32 palette[]={0xffe9838d,0xffeab76e,0xffd6d875,0xff80d893,0xff71cddd,
+            0xff8c83d8,0xffa58ad0,0xffdd86bc,0xff86adb9,0xffd4aa8d};
+        for(int i=0;i<10;++i){
+            const auto id=page*10+i;const auto p=row(id);auto& cap=caps[std::size_t(i)];
+            auto hue=juce::Colour(palette[i]);const auto raw=p.getProperty("color","").toString();
+            if(raw.startsWithChar('#')&&raw.length()==7&&raw.substring(1).containsOnly("0123456789abcdefABCDEF"))
+                hue=juce::Colour::fromString("ff"+raw.substring(1));
+            const auto* icon=glyphs->find(p.getProperty("icon","wave").toString());
+            cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs->find("wave"),
+                bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,
+                bool(p.getProperty("loaded",false)),bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)),
+                decimalId(p.getProperty("lastTrigger",{}),true).value_or(0));
+            cap.setEnabled(p.isObject());
+        }
+        prev.setEnabled(page>0);next.setEnabled(page<1);
+    }
+};
+// Own its layout but not a second sample bank. The same strip is visible in
+// one presentation at a time and scales inside a modeless desktop peer.
+class NativeSoundPadFloatingPanel final:public juce::Component {
+public:
+    explicit NativeSoundPadFloatingPanel(const HardwareArtwork& art):strip(art){addAndMakeVisible(strip);strip.setDetached(true);}
+    NativeSoundPadStrip strip;
+    void reset(){strip.reset();}
+    void resized()override{
+        const float scale=std::min(float(getWidth())/NativeSoundPadStrip::width,float(getHeight())/NativeSoundPadStrip::height);
+        if(scale<=0.f)return;
+        strip.placeScaled(scale,{int((getWidth()-NativeSoundPadStrip::width*scale)*.5f),0});
+    }
+};
+
+}

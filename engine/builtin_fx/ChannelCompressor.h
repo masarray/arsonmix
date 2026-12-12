@@ -22,6 +22,13 @@ struct CompressorSettings final {
     float mix=1.0f;
 };
 
+// User-facing starting point for a NEW mixer insert. Keep CompressorSettings{}
+// as the legacy/low-level seed; serialized Shows still restore every value.
+inline constexpr CompressorSettings channelCompressorFactoryDefault{
+    .thresholdDb=-20.f,.ratio=2.5f,.attackMs=15.f,.releaseMs=150.f,
+    .kneeDb=8.f,.makeupDb=2.5f,.mix=1.f
+};
+
 class ChannelCompressor final {
 public:
     static constexpr int addedLatencySamples=0;
@@ -158,7 +165,7 @@ public:
             if(envelope_<1.0e-25f)envelope_=0.f; // denormal guard
             const auto& s=current_.settings;
             float reduction=0.f;
-            // Exact ratio/knee law, but use native base-2 transcedentals:
+            // Exact ratio/knee law, but use native base-2 transcendentals:
             // 20*log10(x) = 6.020599913279624*log2(x)
             // exp(-ln(10)/20*GR) = exp2(-log2(10)/20*GR).
             // A/B and PCM-reference tests bound numerical differences.
@@ -180,12 +187,16 @@ public:
                     reduction=bend*bend*bendScale*strength;
                 }
             }
-            // Even at MIX=0 the detector and GR meter must advance, but
-            // evaluating the unused wet attenuation is wasted CPU.
+            // Detectors and meters stay active at MIX=0. The endpoints
+            // need no blend arithmetic; only parallel mixes take that path.
             const float attenuation=reduction>0.f&&s.mix>0.f?
                 std::exp2(reduction*(-0.1660964047443681f)):1.f;
-            const float wetGain=attenuation*current_.makeupGain;
-            const float outputGain=(1.f-s.mix)+s.mix*wetGain;
+            float outputGain=1.f;
+            if(s.mix==1.f)outputGain=attenuation*current_.makeupGain;
+            else if(s.mix>0.f){
+                const float wetGain=attenuation*current_.makeupGain;
+                outputGain=(1.f-s.mix)+s.mix*wetGain;
+            }
             left[i]=dryL*outputGain;
             if(!mono)right[i]=dryR*outputGain;
             maxOutput=std::max(maxOutput,peak*std::abs(outputGain));

@@ -44,10 +44,11 @@ public:
         // CONTROL only: derive sidechain topology from exact owned FX state.
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
         void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
-        ChannelId rackJoin{}; // archive replacement only
-        ChannelId sourceJoin{}; // local physical input changes on same timeline
+        ChannelId rackJoin{}; // verified FX-local transition
+        ChannelId sourceJoin{}; // one strip source handoff on an unchanged timeline
+        ChannelId rackMoveDestination{}; // optional second joined rack, never a general live edit
         bool valid() const noexcept {
-            return (!owner&&!rackJoin.value&&!sourceJoin.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
+            return (!owner&&!rackJoin.value&&!sourceJoin.value&&!rackMoveDestination.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
                    (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
                     deviceEpoch>0&&graphRevision>0);
         }
@@ -138,7 +139,7 @@ public:
                         std::uint64_t proposedDeviceEpoch,
                         std::uint64_t activeDeviceEpoch,
                         bool allOutputsDisarmed,
-                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr,{},{}},bool verifiedInternalWireOnly=false,
+                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr,{},{},{}},bool verifiedInternalWireOnly=false,
                         bool verifiedInternalFxOnly=false,
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
@@ -166,6 +167,10 @@ public:
             !verifiedInternalFxOnly||verifiedInternalWireOnly||initialExternal||qualifiedInputMap||
             retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||runtimeRetime||
             (fx.rackJoin.value&&fx.sourceJoin.value)||!roster.find(localJoin))){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        if(fx.rackMoveDestination.value&&(!fx.rackJoin.value||
+           fx.rackMoveDestination==fx.rackJoin||!roster.find(fx.rackMoveDestination))){
             report.fault=Fault::invalidCandidate;return report;
         }
         if(runtimeRetime&&(allOutputsDisarmed||!continuousFx||!verifiedInternalFxOnly||
@@ -394,11 +399,14 @@ public:
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
                ((previous->inputMap||qualifiedInputMap)&&!carriedInputMap)||initialExternal||
                !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,
-                   wireAddition,wireRemoval,runtimeRetime,prepared->fx.sourceJoin)){
+                   wireAddition,wireRemoval,runtimeRetime,prepared->fx.sourceJoin,
+                   prepared->fx.rackMoveDestination.value?prepared->fx.rackJoin:ChannelId{},
+                   prepared->fx.rackMoveDestination)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
             if(prepared->fx.rackJoin.value)
                 prepared->continuity.rackJoin=prepared->fx.rackJoin;
+            prepared->continuity.rackMoveDestination=prepared->fx.rackMoveDestination;
             if(runtimeRetime)prepareRuntimeRetime(prepared->continuity.retimeFrames);
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);
@@ -816,6 +824,11 @@ public:
             [&](Prepared& active) noexcept {
                 return active.graph->setChannelInputGain(id,gain);
             });
+    }
+    bool setChannelPolarity(std::uint64_t epoch,std::uint64_t revision,ChannelId id,bool inverted) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept {
+            return active.graph->setChannelPolarity(id,inverted);
+        });
     }
     bool setChannelWireSumGain(std::uint64_t epoch,std::uint64_t revision,
                              ChannelId id,float gain) noexcept {

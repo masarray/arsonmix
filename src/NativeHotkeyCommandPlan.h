@@ -21,6 +21,9 @@ public:
         if (!static_cast<bool>(graph.getProperty("capabilities",{})
                                    .getProperty("callbackOwnsChannelIds",false)))
             return {};
+        return sessionChannel(graph,channelId);
+    }
+    static juce::var sessionChannel(const juce::var& graph,const juce::String& channelId) {
         const auto rows=graph.getProperty("channels",{});
         if (!rows.isArray())return {};
         for (const auto& row:*rows.getArray()) {
@@ -52,15 +55,18 @@ public:
     // Fail closed before any registry persistence or native OS registration.
     // ParamID admission remains owned by the existing VST3 parameter service.
     static juce::String registrationError(const juce::var& supplied,
-                                           const juce::var& accepted) {
-        const auto graph=accepted.getProperty("graph",{});
-        const auto row=admittedChannel(graph,
-                           supplied.getProperty("channelId","").toString());
+                                           const juce::var& accepted,bool verifiedLogicalEdit=false) {
+        const auto graph=verifiedLogicalEdit?accepted.getProperty("logicalMixer",{}).getProperty("graph",{}):
+            accepted.getProperty("graph",{});
+        const auto id=supplied.getProperty("channelId","").toString();
+        const auto row=verifiedLogicalEdit?sessionChannel(graph,id):admittedChannel(graph,id);
         if (!row.isObject())return "HOTKEY_CHANNEL_NOT_ADMITTED";
         const auto operation=supplied.getProperty("operation","").toString();
         const bool rack=operation=="SET_FX_RACK_BYPASS";
         const bool slot=operation=="SET_FX_SLOT_BYPASS";
         const bool param=operation.startsWith("SET_FX_PARAM_");
+        // Configuration only: never admit logical rows to live hotkey dispatch.
+        if(verifiedLogicalEdit&&(slot||param))return "HOTKEY_FX_INSTANCE_NOT_ADMITTED";
         if (rack && !row.getProperty("fxRackBypassed",{}).isBool())
             return "HOTKEY_FX_INSTANCE_NOT_ADMITTED";
         if (slot) {
@@ -95,7 +101,7 @@ public:
     struct Registration final {Mapping mapping; juce::String error;};
     static Registration planRegistration(const juce::var& supplied,
                                          const juce::var& accepted,
-                                         const juce::String& authoritativeSessionId) {
+                                         const juce::String& authoritativeSessionId,bool verifiedLogicalEdit=false) {
         Registration result;
         auto cleaned=juce::var(new juce::DynamicObject());
         for(const char* field:{"id","scope","sessionId","channelId",
@@ -106,7 +112,11 @@ public:
                 cleaned.getDynamicObject()->setProperty(field,value);
         }
         if(supplied.getProperty("scope","").toString()=="SESSION") {
-            result.error=registrationError(supplied,accepted);
+            // WebView stays on the default live-only path. Only the verified
+            // native shortcut card can request logical workspace registration.
+            result.error=verifiedLogicalEdit
+                ? registrationError(supplied,accepted,true)
+                : registrationError(supplied,accepted);
             if(result.error.isNotEmpty())return result;
             // Nonempty client session is an expectation, never authority.
             // Empty is allowed for the first mapping before native allocation.

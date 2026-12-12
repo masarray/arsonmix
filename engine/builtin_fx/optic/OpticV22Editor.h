@@ -4,6 +4,8 @@
 #include "OpticLiquidLightRenderer.h"
 #include "OpticV22ModulePopup.h"
 #include "../../../src/ArSonWindowChrome.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
+#include "../../../src/FxCaptionPowerControl.h"
 #include <functional>
 #include <optional>
 #include <cstdlib>
@@ -44,8 +46,9 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  Dial mix_,output_,tone_;
  std::array<Button,8> arrows_;
  std::array<Button,6> quick_;
- Button ab_,undo_,surprise_,power_,advanced_,performance_;
- armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton};
+ Button ab_,undo_,surprise_,advanced_,performance_;
+ armix::ui::FxCaptionPowerControl power_{"FX power"};
+ armix::ui::FloatingCloseButton close_{"Close Voice Changer"};
  juce::ComponentDragger dragger_;
  Layer libraryScrim_,library_,advancedPanel_,surprisePanel_,performancePanel_;
  juce::TextEditor search_,entry_;
@@ -108,7 +111,12 @@ class OpticV22Editor final:public juce::AudioProcessorEditor,private juce::Timer
  void timerCallback()override{
   if(seen_!=p_.port().revision())refresh();
   const int ps=readPower_?readPower_():-1;
-  if(ps!=powerState_){powerState_=ps;power_.setEnabled(ps==0||ps==1);power_.setButtonText(ps==0?"ON":ps==1?"OFF":"--");power_.setToggleState(ps==0,juce::dontSendNotification);repaint(793,20,58,44);repaint(26,74,848,113);}
+  if(ps!=powerState_){
+   powerState_=ps;
+   const auto gate=armix::ui::builtInFxBypass(ps>=0,ps==1,ps==2,false);
+   power_.present(armix::ui::captionPowerFromReadback(ps>=0,gate),ps==0||ps==1);
+   repaint();
+  }
   const bool visible=isShowing();
   // The owning window also explicitly suspends us on hide. A minimised
   // native peer can become non-showing without changing this child's flag.
@@ -210,7 +218,7 @@ public:
   button(*this,ab_,"A / B",{574,22,48,34},[this]{closeLayers();auto old=current();apply(alternate_);alternate_=old;bActive_=!bActive_;refresh();},true);ab_.setComponentID("optic.ab");
   button(*this,undo_,"Undo",{626,22,48,34},[this]{closeLayers();if(count_){auto s=history_[size_t(--count_)];apply(s,false);refresh();}},true);undo_.setComponentID("optic.undo");
   button(*this,surprise_,"Surprise",{686,22,100,34},[this]{closeLayers();randomBase_=current();surprisePanel_.setVisible(true);surprisePanel_.toFront(false);nextSurprise();},true);surprise_.setComponentID("optic.surprise");
-  button(*this,power_,"--",{817,22,29,34},[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}},true);power_.setComponentID("optic.power");power_.setEnabled(false);
+  addAndMakeVisible(power_);power_.setBounds(822,27,24,24);power_.onClick=[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}};power_.setComponentID("optic.power");power_.setEnabled(false);
   close_.setBounds(864,27,24,24);close_.setComponentID("optic.close");close_.setTitle("Close Voice Changer");close_.setDescription("Hide the editor without removing the effect");close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
   dial(*this,mix_,{464,513,54,54},3,0,100,.1,[this]{auto s=current();s.mix=float(mix_.getValue()*.01);apply(s);});mix_.setComponentID("optic.mix");mix_.setName("Mix");
   dial(*this,output_,{579,513,54,54},4,-24,6,.1,[this]{auto s=current();s.outputDb=float(output_.getValue());apply(s);});output_.setComponentID("optic.output");output_.setName("Output dB");output_.setSkewFactorFromMidPoint(0.0);
@@ -282,7 +290,7 @@ public:
   const auto& art=Art::get();g.fillAll(rgb(0x202630));g.drawImageAt(art.base,0,0);auto s=current();int f=factory(s);
   label(g,(f>=0?String(presets[size_t(f)].name):String(characters[size_t(s.character)].name)).toUpperCase(),{43,102,205,28},20,0xeaf3ff);
   const bool bypass=powerState_==1||powerState_==2;const bool live=meterLive_&&!bypass;
-  if(powerState_==0)art.put(g,Art::power_led,801,29);
+
   if(live)art.put(g,Art::signal_led,806,87);
   label(g,bypass?"BYPASS":!p_.stateSnapshotQuiescent()?"EDIT":live?"LIVE":"IDLE",{823,86,46,18},11,live?0x91f7ff:0x9baec8);
   // Figma V2.3 Liquid Light: dynamic native vector paths from actual PCM features.
@@ -293,6 +301,10 @@ public:
   label(g,"Amount "+String(s.effectAmount*100,1)+"%",{320,480,260,17},11,0xa0acbe,juce::Justification::centred);label(g,"Amount "+String(s.spaceAmount*100,1)+"%",{598,480,260,17},11,0xa0acbe,juce::Justification::centred);
   label(g,String(juce::roundToInt(s.mix*100))+"%",{523,533,58,23},16,0xe3edf8);label(g,String(s.outputDb,1)+" dB",{638,533,110,23},16,0xe3edf8);
   if(!art.valid)label(g,"VOICE CHANGER V2.2 ASSET ERROR",{43,156,400,20},12,0xffbf7d);
+ }
+ void paintOverChildren(juce::Graphics& g) override {
+  armix::ui::paintBuiltInFxBypass(g,getLocalBounds().reduced(12),48,
+      armix::ui::builtInFxBypass(powerState_>=0,powerState_==1,powerState_==2,false));
  }
 };
 inline juce::AudioProcessorEditor* OpticProcessor::createEditor(){return new OpticV22Editor(*this);}

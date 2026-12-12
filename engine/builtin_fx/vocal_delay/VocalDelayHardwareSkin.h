@@ -14,7 +14,7 @@ inline const juce::Image& knob(){
     }();return im;
 }
 inline juce::Colour col(unsigned rgb){return juce::Colour(0xff000000u|rgb);}
-inline juce::Font font(float size){return juce::Font(juce::FontOptions(size).withName("Segoe UI"));}
+inline juce::Font font(float size){return juce::Font(juce::FontOptions(size));}
 inline void inset(juce::Graphics& g,juce::Rectangle<float> r,float radius=4.f){
     g.setColour(col(0x15171a));g.fillRoundedRectangle(r,radius);
     g.setColour(col(0x51575c));g.drawRoundedRectangle(r, radius,1.f);

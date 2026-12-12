@@ -270,6 +270,22 @@ int main() {
             assert(grouped.activateSession(session,&rejected)=="DUPLICATE_IMPORTED_HOTKEY");
             assert(grouped.sessionEntries().size()==2);
         }
+#if defined(_WIN32)
+        // Exercise the actual Save/upsert path (not just imported .smix).
+        const auto savedHome=temp.getChildFile("shared-through-save");
+        {
+            Registry saving(savedHome);
+            assert(saving.activateSession(session).isEmpty());
+            assert(saving.upsert(slot).isEmpty());
+            assert(saving.upsert(second).isEmpty());
+            assert(saving.upsert(mixed)=="HOTKEY_ALREADY_MAPPED");
+        }
+        {
+            Registry reopened(savedHome);
+            assert(reopened.activateSession(session).isEmpty());
+            assert(reopened.sessionEntries().size()==2);
+        }
+#endif
         Registry grouped(home);
         assert(grouped.activateSession(session).isEmpty());
         assert(grouped.sessionEntries().size()==2);
@@ -457,6 +473,16 @@ int main() {
            Planner::Kind::ignore);
     assert(Planner::registrationError(Registry::encode(largeMute),badGraph)==
            "HOTKEY_CHANNEL_NOT_ADMITTED");
+    // Offline session mapping persists a verified identity, but never arms
+    // the callback or allows WebView to claim native logical admission.
+    auto logical=juce::var(new juce::DynamicObject());
+    logical.getDynamicObject()->setProperty("graph",graph);
+    badGraph.getDynamicObject()->setProperty("logicalMixer",logical);
+    assert(Planner::planRegistration(Registry::encode(largeMute),badGraph,session,true).error.isEmpty());
+    assert(Planner::planRegistration(Registry::encode(largeMute),badGraph,session).error=="HOTKEY_CHANNEL_NOT_ADMITTED");
+    assert(Planner::planRegistration(Registry::encode(largeSlot),badGraph,session,true).error=="HOTKEY_FX_INSTANCE_NOT_ADMITTED");
+    assert(Planner::dispatch(largeMute,badGraph,session,true,45).kind==Planner::Kind::ignore);
+
     assert(Planner::dispatch(largeMute,accepted,"different-session",true,46).kind==
            Planner::Kind::ignore);
     assert(Planner::dispatch(largeMute,accepted,session,false,46).kind==

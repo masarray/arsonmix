@@ -264,6 +264,7 @@ class DynamicPreparedMixerBlock final {
         std::atomic<std::uint64_t> state{Word::encode(1.f,1.f,false,false)};
         armix::dsp::RealtimeSlew64 appliedL{},appliedR{},gate{},inputApplied{},wireSumApplied{}; // AUDIO only
         std::atomic<float> inputGain{1.f}; // CONTROL writes, AUDIO reads
+        std::atomic<bool> polarityInverted{false};
         std::atomic<float> wireSumGain{1.f};
         // A topology retirement is NOT a persisted MUTE/fader edit.
         static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
@@ -361,6 +362,12 @@ public:
         if(found==controlIndex_.end() || lanes_[found->second].role!=ChannelRole::input)
             return false;
         channelTargets_[found->second].inputGain.store(gain,std::memory_order_release);
+        return true;
+    }
+    bool setChannelPolarity(ChannelId id,bool inverted) noexcept {
+        const auto found=controlIndex_.find(id.value);
+        if(!id.value||found==controlIndex_.end()||lanes_[found->second].role!=ChannelRole::input)return false;
+        channelTargets_[found->second].polarityInverted.store(inverted,std::memory_order_release);
         return true;
     }
     bool setChannelWireSumGain(ChannelId id,float gain) noexcept {
@@ -870,6 +877,7 @@ public:
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
         ChannelId rackJoin{}; // exact lane to de-click after continuity proof
+        ChannelId rackMoveDestination{}; // optional second exact lane
         ChannelId sourceJoin{}; // retain the prepared source of this lane
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
@@ -880,8 +888,22 @@ public:
     // Never inherit a half-adopted transition.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
-                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
+                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={},
+                           ChannelId rackMoveSource={},ChannelId rackMoveDestination={}) {
         const bool wireEdit=wireAddition||wireRemoval;
+        const bool rackTransfer=rackMoveSource.value&&rackMoveDestination.value;
+        if(rackTransfer&&(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||sourceEdit.value||
+           !controlIndex_.contains(rackMoveSource.value)||!controlIndex_.contains(rackMoveDestination.value)))
+            return false;
+        const auto movedRack=[&](ChannelId id){return id==rackMoveSource||id==rackMoveDestination;};
+        if(rackTransfer){
+            // Freeze the scheduling order of unrelated strips; a previously
+            // silent transfer endpoint may join/leave its old audible schedule.
+            std::vector<ChannelId> priorOrder,nextOrder;
+            for(auto i:old.renderOrder_)if(!movedRack(old.lanes_[i].id))priorOrder.push_back(old.lanes_[i].id);
+            for(auto i:renderOrder_)if(!movedRack(lanes_[i].id))nextOrder.push_back(lanes_[i].id);
+            if(priorOrder!=nextOrder)return false;
+        }
         std::vector<unsigned char> sourceActivation; // CONTROL only
         if(sourceEdit.value){
             if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
@@ -984,6 +1006,9 @@ public:
             }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
             const bool waking=sourceEdit.value&&sourceActivation[i];
+            // A single strip may replace a prepared deck source with capture
+            // (or vice versa). Both already supply device-rate stereo blocks;
+            // permit the handoff only under the same order/PDC/ring proof.
             if(changingSource&&(n.role!=ChannelRole::input||
                (!waking&&wasScheduled!=nowScheduled)))return false;
             if(n.role!=o.role||n.format!=o.format||
@@ -1005,6 +1030,7 @@ public:
                    newMix.mute!=oldMix.mute||newMix.solo!=oldMix.solo||
                    (!changingSource&&nextWord!=oldWord)||
                    channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+               channelTargets_[i].polarityInverted.load()!=old.channelTargets_[j].polarityInverted.load()||
                    channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
                 plan.lanes.push_back({i,j,true});
                 externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
@@ -1013,6 +1039,19 @@ public:
             if(sourceEdit.value&&wasScheduled&&initialAudible_[i]!=old.initialAudible_[j])
                 return false; // a newly reachable SOLO closure must not change a healthy lane
 
+            if(rackTransfer){
+                if(insertLatencies_[i]!=old.insertLatencies_[j]||
+                   n.keyLast-n.keyFirst!=o.keyLast-o.keyFirst)return false;
+                for(std::size_t k=0;k<n.keyLast-n.keyFirst;++k)
+                    if(postKeys_[n.keyFirst+k].id!=old.postKeys_[o.keyFirst+k].id)return false;
+                if(wasScheduled!=nowScheduled){
+                    if(!movedRack(n.id)||n.inputL>=0||n.playerDeckId||insertLatencies_[i]||
+                       n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
+                       !postKeyPublish_[i].empty()||!old.postKeyPublish_[j].empty())return false;
+                    externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
+                    continue;
+                }
+            }
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
@@ -1049,6 +1088,7 @@ public:
             if((nextWord!=oldWord&&(!changingSource||n.monoPan==o.monoPan||
                 nextMix.mute!=oldMix.mute||nextMix.solo!=oldMix.solo))||
                channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+               channelTargets_[i].polarityInverted.load()!=old.channelTargets_[j].polarityInverted.load()||
                channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
             std::size_t survivingEdges=0;
             for(std::size_t k=o.first;k<o.last;++k)
@@ -1151,7 +1191,8 @@ public:
             n.postFxL=o.postFxL;n.postFxR=o.postFxR;
             n.joinL=o.joinL;n.joinR=o.joinR;n.joinRemaining=o.joinRemaining;
             const bool changingSource=plan.sourceJoin.value&&lanes_[i].id==plan.sourceJoin;
-            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)){
+            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)||
+               (plan.rackMoveDestination.value&&lanes_[i].id==plan.rackMoveDestination)){
                 n.joinL=o.postFxL;n.joinR=o.postFxR;
                 n.joinRemaining=armix::dsp::RealtimeSlew64::samples;
             }
@@ -1252,7 +1293,7 @@ public:
                row.faderLinear<0.f || row.faderLinear>4.f ||
                !std::isfinite(row.inputGainLinear) || row.inputGainLinear<0.f ||
                row.inputGainLinear>16.f ||
-               (row.role!=ChannelRole::input && row.inputGainLinear!=1.f) ||
+               (row.role!=ChannelRole::input && (row.inputGainLinear!=1.f||row.polarityInverted)) ||
                !std::isfinite(row.wireSumGainLinear) || row.wireSumGainLinear<0.f || row.wireSumGainLinear>2.f ||
                ((row.role!=ChannelRole::input && row.role!=ChannelRole::group && row.role!=ChannelRole::fxReturn) && row.wireSumGainLinear!=1.f) ||
                !std::isfinite(row.pan) || row.pan< -1.f || row.pan>1.f ||
@@ -1506,7 +1547,8 @@ public:
             target.appliedR.reset(next.lanes_[i].gainR);
             target.gate.reset(next.initialAudible_[i]?1.f:0.f);
             target.inputGain.store(rows[i].inputGainLinear,std::memory_order_relaxed);
-            target.inputApplied.reset(rows[i].inputGainLinear);
+            target.polarityInverted.store(rows[i].polarityInverted,std::memory_order_relaxed);
+            target.inputApplied.reset(rows[i].polarityInverted?-rows[i].inputGainLinear:rows[i].inputGainLinear);
             target.wireSumGain.store(rows[i].wireSumGainLinear,std::memory_order_relaxed);
             target.wireSumApplied.reset(rows[i].wireSumGainLinear);
         }
@@ -1692,23 +1734,40 @@ public:
                 else if(!oldL&&newL&&fade.remaining)fade.returnRemaining=0;
                 auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
-                for(int f=0;f<frames;++f) {
-                    float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
-                    if(fade.remaining>0) {
-                        const float alpha=1.f-static_cast<float>(fade.remaining-1)/
-                            static_cast<float>(armix::dsp::RealtimeSlew64::samples);
-                        vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
-                        vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
-                        if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
+                // In a settled same-callback capture, leave the transition
+                // and alignment branches out of the inner sample loop. Keep
+                // the same finite-PCM boundary, including under fast-math.
+                if(oldL && fade.remaining==0 && fade.returnRemaining==0 && !physicalDelay) {
+                    if(oldL==oldR) {
+                        for(int f=0;f<frames;++f) {
+                            const auto sample=armix::rt::finitePcmOrZero(oldL[f]);
+                            l[f]+=sample;r[f]+=sample;
+                        }
+                    } else {
+                        for(int f=0;f<frames;++f) {
+                            l[f]+=armix::rt::finitePcmOrZero(oldL[f]);
+                            r[f]+=armix::rt::finitePcmOrZero(oldR[f]);
+                        }
                     }
-                    if(fade.returnRemaining>0&&(oldL||newL)) {
-                        const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
-                            armix::dsp::RealtimeSlew64::samples;
-                        vl*=gain;vr*=gain;
+                } else {
+                    for(int f=0;f<frames;++f) {
+                        float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
+                        if(fade.remaining>0) {
+                            const float alpha=1.f-static_cast<float>(fade.remaining-1)/
+                                static_cast<float>(armix::dsp::RealtimeSlew64::samples);
+                            vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
+                            vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
+                            if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
+                        }
+                        if(fade.returnRemaining>0&&(oldL||newL)) {
+                            const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
+                                armix::dsp::RealtimeSlew64::samples;
+                            vl*=gain;vr*=gain;
+                        }
+                        if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
+                        if(physicalDelay)physicalDelay->process(vl,vr);
+                        l[f]+=vl;r[f]+=vr;
                     }
-                    if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
-                    if(physicalDelay)physicalDelay->process(vl,vr);
-                    l[f]+=vl;r[f]+=vr;
                 }
             }
             // A silent/starved deck never blocks the mixer or microphone.
@@ -1716,18 +1775,26 @@ public:
             // once per sample. Shared decks do NOT advance any producer FIFO.
             if(lane.playerDeckId!=0) {
                 const DynamicPlayerPcmBlock* found=nullptr;
-                for(const auto& deck:playerPcm)
-                    if(deck.deckId==lane.playerDeckId&&deck.deckId!=parkedApplicationPcmSourceId) {found=&deck;break;}
-                // Even when the worker runs dry, advance the prepared PDC
-                // delay with silence: otherwise returning music would release
-                // stale buffered frames at the wrong callback time.
-                auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
+                if(lane.playerDeckId!=parkedApplicationPcmSourceId)
+                    for(const auto& deck:playerPcm)
+                        if(deck.deckId==lane.playerDeckId) {found=&deck;break;}
+                const auto* left=found?found->left:nullptr;
+                const auto* right=found?found->right:nullptr;
+                auto* const delay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
-                for(int f=0;f<frames;++f) {
-                    float vl=(found&&found->left)?found->left[f]:0.f;
-                    float vr=(found&&found->right)?found->right[f]:0.f;
-                    if(physicalDelay)physicalDelay->process(vl,vr);
-                    l[f]+=vl;r[f]+=vr;
+                if(delay) {
+                    // Alignment history must advance even during starvation.
+                    // Skipping these silent inputs would replay stale PCM late.
+                    for(int f=0;f<frames;++f) {
+                        float vl=left?left[f]:0.f,vr=right?right[f]:0.f;
+                        delay->process(vl,vr);
+                        l[f]+=vl;r[f]+=vr;
+                    }
+                } else {
+                    // No source samples means no work here; still process
+                    // incoming WIREs, inserts, and tails on this same lane.
+                    if(left) for(int f=0;f<frames;++f)l[f]+=left[f];
+                    if(right)for(int f=0;f<frames;++f)r[f]+=right[f];
                 }
             }
             if(lane.format==ProcessingFormat::mono)
@@ -1739,7 +1806,10 @@ public:
             // over existing scratch; no heap, lock, graph rebuild or extra FX.
             if(lane.role==ChannelRole::input){
                 auto& trim=channelTargets_[i];
-                trim.inputApplied.retarget(trim.inputGain.load(std::memory_order_acquire));
+                // Share the existing trim slew. Once settled there is no
+                // extra sample pass, callback, latency or graph publication.
+                const auto gain=trim.inputGain.load(std::memory_order_acquire);
+                trim.inputApplied.retarget(trim.polarityInverted.load(std::memory_order_acquire)?-gain:gain);
                 trim.inputApplied.applyStereo(l,r,frames);
             }
             {

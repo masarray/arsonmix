@@ -22,7 +22,7 @@ inline bool validSettings(const Settings& s) noexcept {
 }
 struct Preset { const char* id; const char* name; Settings settings; };
 inline constexpr std::array<Preset,6> presets{{
-    {"balanced-live-stream","Balanced Live Stream",{0,-1,180,Style::natural,true}},
+    {"balanced-live-stream","Balanced Live Stream",{3,-2,180,Style::natural,true}},
     {"clean-peak-control","Clean Peak Control",{0,-1,180,Style::natural,false}},
     {"transparent-master","Transparent Master",{0,-1,250,Style::smooth,true}},
     {"punchy-drums","Punchy Drums",{0,-1,100,Style::punch,true}},
@@ -40,6 +40,7 @@ class Prepared final {
     friend class Core;
     Settings settings_{};
     double rate_=0, drive_=1, ceiling_=1, fast_=0, slow_=0, density_=0;
+    double kneeStart_=1, kneeEnd_=1, kneeCurve_=0;
     unsigned rampSamples_=1;
 public:
     // Preparation belongs to control, never to the render callback.
@@ -53,6 +54,14 @@ public:
         const auto coefficient=[rate](double ms){return -std::expm1(-1000.0/(rate*ms));};
         constexpr double fastMs[]{60,40,80}, slowMs[]{300,180,350};
         const auto i=static_cast<unsigned>(s.style);
+        // Match slope at both joins: unity below C-w, sample ceiling above
+        // C+w. A short causal knee eases the onset of limiting without a
+        // lookahead buffer, saturation or relaxed sample ceiling.
+        constexpr double kneeFractions[]{.10,.05,.12};
+        const double w=p.ceiling_*kneeFractions[i];
+        p.kneeStart_=p.ceiling_-w;
+        p.kneeEnd_=p.ceiling_+w;
+        p.kneeCurve_=1./(4.*w);
         p.fast_=coefficient(s.autoRelease?fastMs[i]:s.releaseMs);
         p.slow_=coefficient(s.autoRelease?slowMs[i]:s.releaseMs);
         p.density_=s.autoRelease?coefficient(80):0;
@@ -89,22 +98,38 @@ public:
     bool ready() const noexcept { return active_.rate_!=0; }
     // Non-overlapping stereo channel buffers; caller owns their lifetime.
     Summary process(float* left,float* right,unsigned frames,bool stereoMeter=false) noexcept {
+        return stereoMeter?render<true,true>(left,right,frames):render<true,false>(left,right,frames);
+    }
+    // The closed editor does not need per-block extrema. The render recurrence
+    // and finite-input handling remain identical; no second DSP implementation.
+    void processUnmetered(float* left,float* right,unsigned frames) noexcept {
+        (void)render<false,false>(left,right,frames);
+    }
+private:
+    template<bool measure,bool stereoMeter>
+    Summary render(float* left,float* right,unsigned frames) noexcept {
         Summary m;
         if (!ready() || !left || !right) return m;
         double drive=drive_, g=gain_, density=density_;
         unsigned remaining=remaining_;
         const double ceiling=active_.ceiling_, fast=active_.fast_, slow=active_.slow_;
         const double densityCoeff=active_.density_;
+        const double kneeStart=active_.kneeStart_, kneeEnd=active_.kneeEnd_, kneeCurve=active_.kneeCurve_;
         for (unsigned i=0;i<frames;++i) {
             if (remaining) { drive+=driveStep_; if (!--remaining) drive=active_.drive_; }
             double l=left[i], r=right[i];
-            if (!std::isfinite(l)) {l=0; ++m.invalidSamples;}
-            if (!std::isfinite(r)) {r=0; ++m.invalidSamples;}
-            if(stereoMeter){m.inputL=std::max(m.inputL,std::abs(l));m.inputR=std::max(m.inputR,std::abs(r));}
+            if (!std::isfinite(l)) {l=0; if constexpr(measure)++m.invalidSamples;}
+            if (!std::isfinite(r)) {r=0; if constexpr(measure)++m.invalidSamples;}
+            if constexpr(stereoMeter){m.inputL=std::max(m.inputL,std::abs(l));m.inputR=std::max(m.inputR,std::abs(r));}
             l*=drive; r*=drive; // double handles every finite float even at +18 dB
             const double peak=std::max(std::abs(l),std::abs(r));
-            m.drivenPeak=std::max(m.drivenPeak,peak);
-            const double safe=peak>ceiling?ceiling/peak:1.0;
+            if constexpr(measure)m.drivenPeak=std::max(m.drivenPeak,peak);
+            double safe=1.;
+            if(peak>=kneeEnd) safe=ceiling/peak;
+            else if(peak>kneeStart){
+                const double over=peak-kneeStart;
+                safe=1.-(over*over*kneeCurve)/peak;
+            }
             if (densityCoeff!=0) {
                 // Demand duty cycle/depth changes slowly, not at individual bass cycles.
                 const double demand=std::min(1.0,4.0*(1.0-safe));
@@ -122,14 +147,16 @@ public:
             const float outL=static_cast<float>(std::clamp(l*g,-ceiling,ceiling));
             const float outR=static_cast<float>(std::clamp(r*g,-ceiling,ceiling));
             left[i]=outL; right[i]=outR;
-            m.outputPeak=std::max(m.outputPeak,std::max(std::abs(double(outL)),std::abs(double(outR))));
-            if(stereoMeter){m.outputL=std::max(m.outputL,std::abs(double(outL)));m.outputR=std::max(m.outputR,std::abs(double(outR)));}
-            m.minimumGain=std::min(m.minimumGain,g);
+            if constexpr(measure){
+                const double ol=std::abs(double(outL)),orr=std::abs(double(outR));
+                m.outputPeak=std::max(m.outputPeak,std::max(ol,orr));
+                if constexpr(stereoMeter){m.outputL=std::max(m.outputL,ol);m.outputR=std::max(m.outputR,orr);}
+                m.minimumGain=std::min(m.minimumGain,g);
+            }
         }
         drive_=drive; gain_=g; density_=density; remaining_=remaining;
         return m;
     }
-private:
     Prepared active_{};
     double drive_=1, driveStep_=0, gain_=1, density_=0;
     unsigned remaining_=0;

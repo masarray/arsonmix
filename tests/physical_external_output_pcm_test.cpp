@@ -1188,6 +1188,87 @@ static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(int busCount
     assert(h.publisher.latencySamples(h.epoch,3)==256);
     std::printf("LIVE_DORMANT_VC12_JOIN_THROUGH_%d_BUSES_MIC_EXTERNAL_AND_PDC_PRESERVED_PASS\n",busCount);
 }
+// Regression: a live stereo strip already playing Deck A can be repatched
+// to an authorized capture pair without muting the rest of the mixer.
+static void verifyLiveDeckAndCaptureUseOneSelectedStrip() {
+    Harness h(false,false,true,MainLatencyPolicy::independentChannels);
+    const auto addFx=[&](ChannelId id) {
+        ChannelEdit fx; fx.kind=ChannelEdit::Kind::addInsertReference;
+        fx.id=id;fx.text="fixture-retained";return fx;
+    };
+    assert(h.roster.edit(h.roster.revision(),std::array{addFx(h.voice),addFx(h.music)}).ok());
+    auto request=h.request;
+    const DynamicSourcePatch deck{h.music,-1,-1,true,DynamicSourceKind::playerDeck,1};
+    request.sources={{h.voice,0,1,true},deck};
+    struct RackState {ChannelId voice,music;int voiceCalls=0,musicCalls=0;};
+    auto bank=std::make_shared<RackState>(RackState{h.voice,h.music});
+    const auto plan=[&](std::uint64_t rev,bool sourceEdit) {
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.deviceEpoch=h.epoch;fx.graphRevision=rev;fx.sourceJoin=sourceEdit?h.music:ChannelId{};
+        fx.owner=bank;fx.context=bank.get();
+        fx.latency=+[](void* p,ChannelId id) noexcept {
+            const auto& x=*static_cast<RackState*>(p);
+            return id==x.voice?5253:id==x.music?256:0;
+        };
+        fx.render=+[](void* ptr,ChannelId id,float*,float*,int) noexcept {
+            auto& x=*static_cast<RackState*>(ptr);
+            if(id==x.voice)++x.voiceCalls;
+            if(id==x.music)++x.musicCalls;
+        };
+        return fx;
+    };
+    assert(h.publisher.commit(h.roster,request,1,h.epoch,h.epoch,true,plan(2,false)).ok());
+    assert(h.publisher.setExternalOutput(h.epoch,2,h.voice,2,3,8));
+    std::array<float,Harness::frames> left,right;
+    left.fill(.32f);right.fill(-.24f);
+    const std::array blocks{DynamicPlayerPcmBlock{1,left.data(),right.data()}};
+    DynamicProgrammeTap stream;stream.requested=h.voice;
+    const auto render=[&]{return h.render(8,&stream,Harness::frames,false,blocks);};
+    assert(render()&&render());
+    const auto before=h.output;
+    const std::vector<float> streamL(stream.left().begin(),stream.left().end());
+    const std::vector<float> streamR(stream.right().begin(),stream.right().end());
+    const auto stable=[&]{
+        assert(h.output[2]==before[2]&&h.output[3]==before[3]);
+        assert(stream.captured()==h.voice&&std::ranges::equal(streamL,stream.left())&&
+               std::ranges::equal(streamR,stream.right()));
+    };
+    const auto apply=[&](std::uint64_t rev,bool valid) {
+        return h.publisher.commit(h.roster,request,rev,h.epoch,h.epoch,false,
+            plan(rev+1,true),false,true,nullptr,nullptr,true,{},0,[&]{return valid;},
+            false,false,false,RetirementCommitMode::synchronous,{},8);
+    };
+    // Same physical stereo pair as the unrelated strip (e.g. two input
+    // pins exposed by ASIO), but no cross-lane PDC in independent mode.
+    request.sources[1]={h.music,0,1,true};
+    assert(!apply(2,false).ok());
+    assert(render()&&h.output==before);
+    assert(apply(2,true).ok());
+    const int oldVoiceCalls=bank->voiceCalls, oldMusicCalls=bank->musicCalls;
+    assert(render());stable();
+    assert(bank->voiceCalls==oldVoiceCalls+1&&bank->musicCalls==oldMusicCalls+1);
+    for(int c:{0,1,6,7})assert(h.output[c].front()==before[c].front());
+    assert(near(h.output[6].back(),h.input[0].back()));
+    assert(near(h.output[7].back(),h.input[1].back()));
+    assert(h.publisher.latencySamples(h.epoch,3)==5253);
+
+    // Unpatch a running insert strip without losing its FX or another path.
+    request.sources.pop_back();
+    assert(apply(3,true).ok());
+    assert(render());stable();
+    assert(near(h.output[6].back(),0.f)&&near(h.output[7].back(),0.f));
+    request.sources.push_back(deck);
+    // A source transaction must never mutate an unrelated capture.
+    request.sources[0].inputL=2;
+    assert(!apply(4,true).ok());
+    assert(render());stable();
+    request.sources[0].inputL=0;
+    assert(apply(4,true).ok());
+    assert(render());stable();
+    assert(near(h.output[6].back(),left.back())&&near(h.output[7].back(),right.back()));
+    std::puts("LIVE_DECK_CAPTURE_NONE_ON_SAME_STRIP_WITH_OTHER_PCM_AND_FX_PRESERVED_PASS");
+}
+
 static void verifyApplicationPcmJoinsWithoutInterruptingMic() {
     using Ingress=armix::device::ApplicationPcmIngress;
     Harness h(true,false,false,MainLatencyPolicy::independentChannels);
@@ -1284,6 +1365,7 @@ static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
 }
 
 int main() {
+    verifyLiveDeckAndCaptureUseOneSelectedStrip();
     verifyApplicationPcmJoinsWithoutInterruptingMic();
     for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);
     verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback();

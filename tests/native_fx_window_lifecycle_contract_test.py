@@ -36,8 +36,12 @@ class NativeFxWindowLifecycle(unittest.TestCase):
     def test_vendor_editor_initial_size_is_content_owned(self):
         ctor=HOST.split("PluginEditorWindow (const juce::String& title",1)[1].split(
             "void present (bool centreOnMixer",1)[0]
-        self.assertLess(ctor.index("setResizable (editor->isResizable(), false);"),
+        self.assertLess(ctor.index("setResizable (!geq&&editor->isResizable(), false);"),
                         ctor.index("setContentNonOwned (editor, true);"))
+        self.assertIn("auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;",ctor)
+        self.assertIn("}else setContentNonOwned (editor, true);",ctor)
+        self.assertLess(ctor.index("if(!editor->isResizable())"),
+                        ctor.index("setTitleBarButtonsRequired(closeButton|minimiseButton,false);"))
         self.assertIn("centreWithSize(getWidth(),getHeight());",ctor)
         self.assertNotIn("juce::jmax (380",ctor)
         self.assertNotIn("juce::jmax (300",ctor)
@@ -54,12 +58,25 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         repair=HOST.split("void refreshVisibleFloatingOwners() noexcept",1)[1].split(
             "void closePluginEditor()",1)[0]
         for owner in ("editorWindow_", "immersibEditorWindow_", "logicalVendorEditor_",
-                      "additionalFxEditors_", "floatingBuiltinFx_", "playerWindow_"):
+                      "additionalFxEditors_", "floatingBuiltinFx_", "playerWindow_",
+                      "sonkuNativeWindow_", "nativePlayerWindow_", "nativeMidiWindow_",
+                      "nativePerformanceWindow_", "nativeSoundPadWindow_", "nativeSoundPadDetached_",
+                      "nativeChannelIdentityWindow_", "midiWindow_", "performanceWindow_",
+                      "soundPadWindow_"):
             self.assertIn(owner,repair)
         self.assertIn("window&&window->isVisible()",repair)
         self.assertIn("attachOwnedFloatingWindow(*window,*this)",repair)
         for operation in ("setVisible(", "toFront(", "setSize(", "setBounds(", "present("):
             self.assertNotIn(operation,repair)
+
+    def test_both_ribbons_repair_owned_peers_after_maximise(self):
+        maximise=HOST.split("void toggleMixerMaximise()",1)[1].split("void ",1)[0]
+        self.assertLess(maximise.index("setFullScreen(!isFullScreen());"),
+                        maximise.index("refreshVisibleFloatingOwners();"))
+        native=HOST.split("case Command::maximise:",1)[1].split("case Command::close:",1)[0]
+        web=HOST.split('else if(operation=="TOGGLE_MAXIMISE")',1)[1].split("else if",1)[0]
+        self.assertIn("toggleMixerMaximise();",native)
+        self.assertIn("toggleMixerMaximise();",web)
 
     def test_mixer_owned_not_global_topmost(self):
         self.assertIn("attachOwnedFloatingWindow (*this, mixer)",HOST)
@@ -195,6 +212,13 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn('setTitleBarHeight(31);',HOST)
         self.assertIn('browser_.resized();',HOST)
         self.assertNotIn('requestFullscreen(',bridge)
+
+    def test_native_kiosk_exit_after_windows_focus_loss_uses_normal_restore(self):
+        toggle = HOST.split("void toggleOperatorFullscreen()", 1)[1].split("void ", 1)[0]
+        self.assertRegex(toggle, r"if\(desktop\.getKioskModeComponent\(\)==this\)\s+"
+                                r"desktop\.setKioskModeComponent\(nullptr,false\);")
+        self.assertRegex(HOST, r"if\(operatorFullscreen_&&juce::Desktop::getInstance\(\)"
+                              r"\.getKioskModeComponent\(\)!=this\)\s+toggleOperatorFullscreen\(\);")
 
     def test_multiple_exact_native_vendor_windows_and_retired_lease_cleanup(self):
         self.assertIn("struct AdditionalFxEditor final",HOST)
@@ -446,8 +470,8 @@ class NativeFxWindowLifecycle(unittest.TestCase):
 
     def test_all_editor_paths_use_one_host(self):
         self.assertEqual(HOST.count("std::make_unique<PluginEditorWindow>"),4)
-        self.assertIn("prepared.processor->getName(),std::move(editor),*this)",HOST)
-        self.assertIn("owner->processor->getName(),std::move(ownedEditor),*this)",HOST)
+        self.assertIn("prepared.processor->getName(),std::move(editor),*this,useNativeFxFaceSizing())",HOST)
+        self.assertEqual(HOST.count("owner->processor->getName(),std::move(ownedEditor),*this,useNativeFxFaceSizing())"),2)
         self.assertIn("processor->getName(), std::move(editor), *this",HOST)
         self.assertNotIn("std::make_unique<AudioSetupWindow>",HOST)
         self.assertNotIn("AudioDeviceSelectorComponent",HOST)

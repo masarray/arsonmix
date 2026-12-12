@@ -465,13 +465,13 @@ int main() {
     assert(algorithmSelect->getBounds().getBottom()<mainMix->getY()+40);
     assert(mainMix->getY()==reverb_ui::FaceplateLayout::heroTop && mainDecay->getY()==reverb_ui::FaceplateLayout::heroTop);
     auto* power=dynamic_cast<juce::TextButton*>(ui->findChildWithID("armix.reverb.power"));
-    auto* close=dynamic_cast<juce::TextButton*>(ui->findChildWithID("armix.reverb.close"));
+    auto* close=dynamic_cast<armix::ui::FloatingCloseButton*>(ui->findChildWithID("armix.reverb.close"));
     assert(power&&close&&power->isVisible()&&close->isVisible()&&!power->isEnabled());
     assert(power->getWidth()==26&&power->getHeight()==26);
-    assert(close->getWidth()==26&&close->getHeight()==26);
-    assert(power->getRight()+8==close->getX());
-    assert(power->getY()==close->getY()&&close->getRight()==ui->getWidth()-25);
-    assert(power->getButtonText().isEmpty()&&close->getButtonText().isEmpty());
+    assert(close->getWidth()==24&&close->getHeight()==24);
+    assert(power->getRight()+10==close->getX());
+    assert(power->getY()+1==close->getY()&&close->getRight()==ui->getWidth()-25);
+    assert(power->getButtonText().isEmpty()&&close->getTitle()=="Close Reverb-Sis");
     assert(power->getProperties().getWithDefault("armixFxState","").toString()=="unknown");
     assert(power->getBounds().getCentreY()==presetSelect->getBounds().getCentreY()-2);
     assert(close->getBounds().getCentreY()==power->getBounds().getCentreY());

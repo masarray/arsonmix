@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../src/NativeBuiltInFxBypassOverlay.h"
 // Only six approved concert venue photographs; all controls rendered by JUCE.
 // The rejected speaker/button/knob PNG kit must never return.
 #include <BinaryData.h>
@@ -83,7 +84,7 @@ public:
         g.setColour(juce::Colour(0xb8000307));
         g.drawText("BYPASSED",label.translated(0,4),
                    juce::Justification::centred,false);
-        g.setColour(juce::Colour(0xeeffa53c)); // vivid translucent amber
+        g.setColour(juce::Colour(armix::ui::builtInFxBypassAmber)); // Same accepted-bypass amber as Power
         g.drawText("BYPASSED",label,juce::Justification::centred,false);
     }
     void drawUnavailableVenueOverlay(juce::Graphics& g) const {

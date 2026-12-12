@@ -26,3 +26,39 @@ Music Player/SoundPad), MAIN/MON and browser failure isolation remain open.
 Native workspace target: Figma V7 https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=403-9098
 and #1049. One browser below full-width ribbon, splitter, pinned MAIN.
 Keep untrusted browser content separate from the privileged mixer WebView.
+
+### Optional Windows pause/resume audio diagnostic
+
+From the built CEF runtime directory, run
+`browser_workspace_smoke.exe ArSonBrowser.exe --resume-audio`.
+The offline fixture plays two 1-second coded stereo bursts on separate user
+inputs with more than two seconds of silence between them. The receipt
+`browser-resume-pcm-receipt.json` reports signal samples through the canonical
+mixer graph for cold start and after silence, allowing ±2% for chunk boundaries.
+No public website is needed. This opt-in diagnostic is not a new release gate.
+The diagnostic also polls WASAPI loopback on the current default multimedia
+output, without rendering MAIN to that device. It reports 10 ms windows
+matching the fixture tone at cold start and resume, plus a pre-play baseline
+and the WASAPI HRESULT. PCM is not saved. Keep competing audio off during the
+run and confirm the tested speaker is the default Windows multimedia endpoint.
+Exit 20 means incomplete mixer PCM; 21 is an inconclusive endpoint check;
+22 means direct fixture audio was detected. A zero count pertains only to the
+monitored device. Verify other output configurations separately.
+
+### Patched CEF qualification candidate (not a release runtime)
+
+Apply `cef_prearm_audio_69a489b.patch` at the root of the CEF source tree
+pinned to `69a489b1dd77e5af1f2523665120b4f882cd39d6` (Chromium
+156.0.8078.129). Build the Windows SDK from that source, not the stock SDK,
+then configure this standalone probe with that SDK and
+`-DARMIX_CEF_PREARM_QUALIFICATION=ON`. Keep this runtime outside public packages.
+Run the same `--resume-audio` diagnostic against stock and candidate runtimes.
+The candidate must show complete mixer PCM and zero direct endpoint tone on
+both starts, with a valid Windows endpoint measurement. Also confirm normal
+navigation and playback, unchanged MAIN, and clean browser shutdown on Windows.
+
+The candidate starts the existing CEF per-page loopback before loading content,
+waits for its first PCM packet (it may be silence), and keeps that one capture
+stream across pauses. If no capture arrives within eight seconds or it fails,
+only the test browser closes. No synthetic keepalive sound, global mute or
+new mixer route is used. Stock/package configurations are unchanged by default.

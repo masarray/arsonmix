@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../src/FxCaptionPowerControl.h"
 // Compact ImmerSIB concert scene + native JUCE control panel.
 // Scene photography is image-backed; all control surfaces and icons are JUCE.
 // Audio uses the existing SonKu PCM, host bypass, ACK, and IMRS state paths.
@@ -106,10 +107,8 @@ public:
             addAndMakeVisible(label);
         }
         power_.setComponentID("imersip.power");
-        power_.setButtonText({}); // Icon is drawn by the JUCE LookAndFeel.
         power_.setClickingTogglesState(false); // Host readback is authoritative.
         power_.setTooltip("FX state unavailable");
-        power_.setLookAndFeel(&skin_);
         power_.setEnabled(false); // no fake bypass authority
         power_.onClick=[this] {
             if(!requestBypass_ || !readHostPower_)return;
@@ -142,7 +141,6 @@ public:
         for(auto& slider:knobs_)slider.setLookAndFeel(nullptr);
         preset_.setLookAndFeel(nullptr);
         room_.setLookAndFeel(nullptr);
-        power_.setLookAndFeel(nullptr);
     }
     bool areVisualAssetsReady() const {return skin_.ready();}
     // Message-thread diagnostic for optional low-spec asset profiling.
@@ -253,6 +251,7 @@ public:
         place(labels_[5],884,484,139,22);
         place(knobs_[5],908,510,98,94);
         place(power_,1032,483,44,44);
+        power_.setBounds(power_.getBounds().withSizeKeepingCentre(24,24));
     }
 private:
     void applySliderEdit(int axis) {
@@ -349,8 +348,8 @@ private:
             hostLeaseWasValid_=true;
             hostBypassed_=bypassed;
         } else hostBypassed_.reset();
-        power_.setEnabled(enabled);
-        power_.setToggleState(valid && !bypassed,juce::dontSendNotification);
+        const auto gate=armix::ui::builtInFxBypass(valid,state.slotBypassed,state.rackBypassed,state.globalBypassed);
+        power_.present(armix::ui::captionPowerFromReadback(valid,gate),enabled);
         power_.setTooltip(!valid?"FX instance unavailable - reopen from rack":
             state.globalBypassed?"GLOBAL FX BYPASSED - enable mixer FX":
             state.rackBypassed?"FX RACK BYPASSED - enable rack power":
@@ -408,7 +407,7 @@ private:
     ImerSipP92Processor& fx_;
     ImerSipP92VisualSkin skin_;
     juce::ComboBox preset_{},room_{};
-    juce::TextButton power_{};
+    armix::ui::FxCaptionPowerControl power_{"ImmerSIB FX power"};
     std::array<juce::Slider,8> knobs_{};
     std::array<juce::Label,8> labels_{};
     std::function<bool(bool)> requestBypass_;

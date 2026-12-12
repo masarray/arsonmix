@@ -4,7 +4,9 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <BinaryData.h>
+#if JUCE_WEB_BROWSER
 #include "ApprovedGuiResources.h"
+#endif
 #include "EmbeddedLegalResources.h"
 #include "ApprovedConsoleNativeTransportV6.h"
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
@@ -33,12 +35,16 @@
 #include "NativeSessionToken.h"
 #include "ArSonMixStartupSplash.h"
 #include "ArSonWindowChrome.h"
+#include "ArSonFloatingCloseButton.h"
+#include "ArSonFixedFxFace.h"
 #include "ArSonWindowResizeGeometry.h"
 #include "ArSonWindowPlacement.h"
 #include "MixerZoomPolicy.h"
 #include "NativeOwnedFloatingWindow.h"
 #include "VocalThrowAfterglowWindow.h"
 #include "NativeFxFaceplateWindow.h"
+#include "FloatingCaptionDrag.h"
+#include "EmbeddedInterLookAndFeel.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
 #include "../engine/core/OrbitDistanceMapping.h"
@@ -62,12 +68,19 @@
 #endif
 #endif
 #include "PluginCatalog.h"
+#include "NativeMixerSessionFxIdentity.h"
 #include "StartupVst3RecoveryGuard.h"
 #include "RuntimeVendorCrashJournal.h"
 #include "RuntimeVst3Process.h"
 #include "PortableWorkspace.h"
 #include "BuiltInFxUserPresetStore.h"
 #include "BuiltInFxAcceptedSnapshot.h"
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+#include "NativeTitaniumCompressorEditor.h"
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+#include "NativeTitaniumEqEditor.h"
+#endif
 #include "StudioBackup.h"
 #include "NativeLiveShowCapture.h"
 #include "NativeDryShowRecall.h"
@@ -91,9 +104,22 @@
 #include "NativeFxControlRequest.h"
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
 #include "NativeLimiterWebControl.h"
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+#include "NativeDetachedBuiltInFx.h"
+#endif
 #endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+#include "native_mixer/NativeMixerPilotWindow.h"
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#include "native_mixer/NativeAuxiliaryWindow.h"
+#include "native_mixer/NativeFxShortcutPanel.h"
+#include "native_mixer/NativeChannelIdentityPanel.h"
+#include "native_mixer/NativePlayerPanel.h"
+#include "native_mixer/NativeMidiPanel.h"
+#endif
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
 #include "SonKuNativeFaceplate.h"
 #endif
@@ -145,6 +171,7 @@ juce::File machineSettingsDirectory()
     return armix::storage::PortableWorkspace::machineDataRoot();
 }
 
+#if JUCE_WEB_BROWSER
 std::optional<juce::WebBrowserComponent::Resource> assetFor (const juce::String& path)
 {
     const char* data = nullptr;
@@ -200,6 +227,7 @@ juce::WebBrowserComponent::Options webViewOptions(
 #endif
 }
 
+#endif
 void writeStartupDiagnostic(const juce::String& phase,const juce::String& detail={})
 {
 #if defined(_WIN32)
@@ -309,7 +337,7 @@ private:
             callback(accepted);
         });
     }
-    armix::ui::MixerCaptionLookAndFeel caption_;
+    armix::ui::FloatingCaptionLookAndFeel caption_;
     Panel panel_;
     std::function<void(bool)> onChoice_;
 };
@@ -356,6 +384,7 @@ void showMixerStartupError (const juce::String& detail, const juce::String& reas
 #endif
 }
 
+#if JUCE_WEB_BROWSER
 class Browser final : public juce::WebBrowserComponent
 {
 public:
@@ -396,60 +425,101 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+// Legacy event call sites still feed the same C++ child-window receipt
+// fanout. The SVG mixer does not own, construct or mount a browser.
+class NativeMixerEventRelay final : public juce::Component {
+public:
+    bool loaded=false;
+    std::function<void(const juce::String&,const juce::var&)> onNativeEvent;
+    static constexpr bool created() noexcept { return false; }
+    void emitEventIfBrowserIsVisible(const juce::String& event,const juce::var& payload){
+        if(onNativeEvent)onNativeEvent(event,payload);
+    }
+};
+#endif
+
 class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow, private juce::AsyncUpdater
 {
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
-                        juce::Component& mixer)
+                        juce::Component& mixer,bool svgFaceSizing=false)
         : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
-        // Reverb-Sis retains its existing native editor/lease but owns
-        // its own compact faceplate chrome, like other built-in FX.
-        const bool reverbFaceplate=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr;
-        const bool rappSonFaceplate=
-#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-            dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)!=nullptr;
-#else
-            false;
-#endif
-        const bool opticFaceplate=
+        // OPTIC V2.4 is the only faceplate that also owns the outer frame.
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
-            dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)!=nullptr;
+        const bool opticFaceplate=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)!=nullptr;
 #else
-            false;
+        constexpr bool opticFaceplate=false;
 #endif
-        const bool multibandFaceplate=
+        // Editors with their own shared faceplate Close get no second caption.
+        const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
+            dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            ||dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)!=nullptr
+            ||dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+            ||dynamic_cast<armix::builtin_fx::NativeTitaniumCompressorEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+            ||dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+            ||dynamic_cast<armix::builtin_fx::NativeTitaniumEqEditor*>(editor)!=nullptr
+#endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+            ||opticFaceplate
+#endif
 #if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-            dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr;
-#else
-            false;
+            ||dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)!=nullptr
 #endif
-        const bool dynamicEqFaceplate=
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+            ||dynamic_cast<armix::builtin_fx::LegacyHarmonyNativeEditor*>(editor)!=nullptr
+#endif
 #if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
-            dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)!=nullptr;
-#else
-            false;
+            ||dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)!=nullptr
 #endif
+            ;
         benderFaceplate_=
 #if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
             dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(editor)!=nullptr;
 #else
             false;
 #endif
+        const bool vendor=dynamic_cast<juce::AudioPluginInstance*>(editor->getAudioProcessor())!=nullptr;
         auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(editor);
         const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
         if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
         // Both full-bleed hardware faceplates use the same border policy.
         setContentOwnsChrome(opticFaceplate||benderFaceplate_);
         if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
-        if(reverbFaceplate||rappSonFaceplate||opticFaceplate||multibandFaceplate||dynamicEqFaceplate||benderFaceplate_||guitarFaceplate) {
+        if(editorHasClose||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
             setTitleBarHeight(0);
+        } else if(!vendor) {
+            setUsingNativeTitleBar(false);
+            setLookAndFeel(&floatingCaption_);
+            setTitleBarButtonsRequired(closeButton,false);
+            setTitleBarHeight(32);
         } else {
-            setUsingNativeTitleBar (true);
+            setUsingNativeTitleBar(true);
             if(!editor->isResizable())
                 setTitleBarButtonsRequired(closeButton|minimiseButton,false);
         }
@@ -457,10 +527,18 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        setResizable (editor->isResizable(), false);
-        // The RAII owner notifies the processor before deletion, including
-        // exceptions during construction. JUCE window is presentation only.
-        setContentNonOwned (editor, true);
+        auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
+        setResizable (!geq&&editor->isResizable(), false);
+        // The owning window controls layout, not the audio processor.
+        if(geq){
+            fixedFace_=std::make_unique<armix::ui::FixedFxFace>(*geq);
+            const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
+            const auto saved=prefs.existsAsFile()&&prefs.getSize()<=12?prefs.loadFileAsString().trim():juce::String{};
+            const int preferred=saved=="50"?50:saved=="75"?75:100;
+            const int applied=applyGeqFaceSize(preferred,false);
+            setContentNonOwned(fixedFace_.get(),true);
+            geq->bindHostFaceSize(applied,[this](int request){return applyGeqFaceSize(request,true);});
+        }else setContentNonOwned (editor, true);
         editor->addMouseListener(this,true); // descendant JUCE controls, not a new editor owner
         centreWithSize(getWidth(),getHeight());
         // A Win32-owned floating editor stays above THIS mixer, not every app.
@@ -497,9 +575,28 @@ public:
 #endif
     }
     void mouseDown(const juce::MouseEvent& event) override {
+        nativeCaptionDrag_.end();
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
-        if(event.mods.isLeftButtonDown())
-            (void)armix::ui::raiseOwnedFloatingWindow(*this,mixer_);
+        if(!event.mods.isLeftButtonDown())return;
+        (void)armix::ui::raiseOwnedFloatingWindow(*this,mixer_);
+        // Only the explicitly mapped, noninteractive editor-owned caption.
+        // Descendant controls and editors with their own drag retain ownership.
+        if(event.eventComponent==ownedEditor_.get()&&event.y>=0&&event.y<unhandledCaptionHeight()){
+            const auto pointer=event.source.getScreenPosition().roundToInt();
+            const auto window=getScreenPosition();
+            nativeCaptionDrag_.begin({pointer.x,pointer.y},{window.x,window.y});
+        }
+    }
+    void mouseDrag(const juce::MouseEvent& event) override {
+        if(event.eventComponent==this){juce::DocumentWindow::mouseDrag(event);return;}
+        if(!isShowing()||!event.mods.isLeftButtonDown()){nativeCaptionDrag_.end();return;}
+        const auto pointer=event.source.getScreenPosition().roundToInt();
+        if(const auto next=nativeCaptionDrag_.move({pointer.x,pointer.y}))
+            setTopLeftPosition(next->x,next->y);
+    }
+    void mouseUp(const juce::MouseEvent& event) override {
+        nativeCaptionDrag_.end();
+        if(event.eventComponent==this)juce::DocumentWindow::mouseUp(event);
     }
     bool keyPressed(const juce::KeyPress& key) override {
         // Unhandled Escape only; vendor text fields/menus keep first refusal.
@@ -510,15 +607,48 @@ public:
     }
     ~PluginEditorWindow() override {
         benderScale_.reset();cancelPendingUpdate();
-        if(auto* editor=ownedEditor_.get())editor->removeMouseListener(this);
+        if(auto* editor=ownedEditor_.get()){
+            editor->removeMouseListener(this);
+            if(fixedFace_)
+                static_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)->bindHostFaceSize(100,{});
+        }
         clearContentComponent();
+        fixedFace_.reset(); // detach transformed face before releasing its editor
+        setLookAndFeel(nullptr);
         ownedEditor_.reset(); // unregister active editor before the lease is released
     }
     bool presentationConfirmed() {
         return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
     }
     void visibilityChanged() override {
+        if(!isShowing())nativeCaptionDrag_.end();
         juce::DocumentWindow::visibilityChanged();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(auto* dez=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(ownedEditor_.get()))
+            dez->setHostVisible(isShowing());
+        if(auto* ducker=dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(ownedEditor_.get()))
+            ducker->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+        if(auto* lim=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(ownedEditor_.get()))
+            lim->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+        if(auto* harmony=dynamic_cast<armix::builtin_fx::LegacyHarmonyNativeEditor*>(ownedEditor_.get()))
+            harmony->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+        if(auto* an=dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(ownedEditor_.get()))
+            an->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+        if(auto* key=dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(ownedEditor_.get()))
+            key->setHostVisible(isShowing());
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        if(auto* enh=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(ownedEditor_.get()))
+            enh->setHostVisible(isShowing());
+#endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
         if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(ownedEditor_.get()))
             optic->setHostVisible(isShowing());
@@ -547,6 +677,41 @@ public:
         setVisible (false);
     }
 private:
+    int unhandledCaptionHeight()const noexcept {
+        auto* editor=ownedEditor_.get();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor))return 38;
+        if(dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor))return 39;
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+        if(dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor))return 39;
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        if(dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))return 51;
+#endif
+        juce::ignoreUnused(editor);
+        return 0;
+    }
+    armix::ui::FloatingCaptionDrag nativeCaptionDrag_;
+    int applyGeqFaceSize(int requested,bool savePreference){
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect(isVisible()?getScreenBounds():mixer_.getScreenBounds());
+        if(!display)display=displays.getPrimaryDisplay();
+        const auto borders=getContentComponentBorder();
+        const auto available=display?juce::Point<int>{display->userArea.getWidth()-borders.getLeftAndRight(),
+                                                     display->userArea.getHeight()-borders.getTopAndBottom()}:
+            juce::Point<int>{16384,16384};
+        const int applied=fixedFace_->fit(requested,available);
+        const auto origin=getPosition();
+        fixedFace_->apply(applied);
+        if(isVisible()&&display)
+            setTopLeftPosition(armix::ui::FixedFxFace::clampOrigin(origin,{getWidth(),getHeight()},display->userArea));
+        if(savePreference&&armix::ui::FixedFxFace::valid(requested)){
+            const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
+            (void)prefs.replaceWithText(juce::String(requested));
+        }
+        return applied;
+    }
     void handleAsyncUpdate() override {
 #if defined(_WIN32) && defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(benderFaceplate_&&isShowing())if(auto* peer=getPeer())
@@ -557,6 +722,8 @@ private:
     std::unique_ptr<juce::NativeScaleFactorNotifier> benderScale_;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
+    std::unique_ptr<armix::ui::FixedFxFace> fixedFace_;
+    armix::ui::FloatingCaptionLookAndFeel floatingCaption_;
     bool everPresented_=false;
 };
 
@@ -564,6 +731,7 @@ private:
 #include "../engine/builtin_fx/bender/FieldQualification.h"
 #endif
 
+#if JUCE_WEB_BROWSER
 // A real Windows/macOS owned desktop window. The sole /preview/ asset pack
 // supplies the built-in FX drawing and JS controls; ONLY this tiny WebView
 // draws the editor, not another mixer or any second DSP/PCM callback.
@@ -977,6 +1145,7 @@ private:
     juce::Component& mixer_;Relay relay_;Browser browser_;bool everPresented_=false;
 };
 
+#endif
 // A post-install GUI probe must not open the owner's last audio interface,
 // restore or overwrite the last .smix, or automatically resume live output.
 // Only the supervisor creates the canonical 36-character GUID env token.
@@ -990,6 +1159,22 @@ static bool isAutoUpdateHealthProbe()
 #endif
 }
 
+// Distinct native FIELD visual check. It traverses ordinary application
+// launch and uses a scratch workspace; the no-audio switch occurs only at
+// the guarded device-start boundary. Never accepts a production session.
+static bool isNativeFieldVisualProbe()
+{
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    const auto token=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_VISUAL_PROBE",{});
+    return juce::JUCEApplication::getCommandLineParameterArray().contains("--native-field-visual-check") &&
+        token.length()==36 && juce::Uuid(token).toDashedString()==token &&
+        juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{}).isNotEmpty();
+#else
+    return false;
+#endif
+}
+static bool isMixerNoAudioProbe(){return isAutoUpdateHealthProbe()||isNativeFieldVisualProbe();}
+
 class ConsoleWindow final : public juce::DocumentWindow, private juce::Timer, private juce::ChangeListener
 {
 public:
@@ -1001,8 +1186,10 @@ public:
           diagnostics_ (settingsDirectory().getChildFile ("diagnostics")),
           presets_ (settingsDirectory().getChildFile ("presets"), settingsDirectory()),
           onStartupStage_ (std::move (onStartupStage)),
-          onUpdateCenter_ (std::move (onUpdateCenter)),
-          browser_ (webViewOptions(mixerZoom_.factor(),[this](unsigned key,unsigned modifiers) {
+          onUpdateCenter_ (std::move (onUpdateCenter))
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
+          , browser_ (
+              webViewOptions(mixerZoom_.factor(),[this](unsigned key,unsigned modifiers) {
                   using namespace armix::ui::mixer_zoom;
                   if(sessionLifecycleShuttingDown_||!browser_.isShowing()||hotkeys_.captureMode())return 0.0;
                   const auto cmd=command(key,modifiers);
@@ -1053,7 +1240,12 @@ public:
                               safe->browser_.resized();
                       });
                   browser_.repaint();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                  // Compatibility readiness must not restart splash/device startup.
+                  emitCatalog();emitChain();emitApprovedNativeSnapshot();
+#else
                   if (onStartupStage_) onStartupStage_ (1);
+#endif
               })
               .withEventListener ("arMixStartupFramePresented", [this] (juce::var)
               {
@@ -1225,7 +1417,9 @@ public:
                       : "https://github.com/masarray/arsonmix";
                   juce::URL (source).launchInDefaultBrowser();
               })
-              .withResourceProvider (assetFor))
+              .withResourceProvider (assetFor)
+              )
+#endif
     {
         settingsDirectory().createDirectory();
         // Original native event publisher remains UNIQUE. Broadcast only
@@ -1236,9 +1430,15 @@ public:
             if(event=="arMixPlayerState"||event=="arMixPlayerActivity"||
                event=="arMixPlayerCatalogue"||event=="arMixPlayerMedia"||
                event=="arMixPlayerMediaReset"||event=="arMixPlayerCover") {
+#if JUCE_WEB_BROWSER
                 if(playerWindow_)playerWindow_->emit(event,payload);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(nativePlayerWindow_&&nativePlayerWindow_->ready())nativePlayerWindow_->panel.receive(event,payload);
+#endif
                 return;
             }
+#if JUCE_WEB_BROWSER
             const bool response=event.startsWith("arMixBuiltin") ||
                 event=="arMixNativeFxPowerAck" || event=="arMixGlobalFxAck" ||
                 event=="arMixLogicalAck";
@@ -1248,6 +1448,7 @@ public:
             for(const auto& owned:floatingBuiltinFx_)
                 if(owned && owned->window && owned->window->isVisible())
                     owned->window->emit(event,payload);
+#endif
         };
         hotkeys_.setHandler([this](const armix::hotkey::Mapping& mapping) {
             fireNativeHotkey(mapping);
@@ -1289,6 +1490,100 @@ public:
         setResizeLimits (armix::windowchrome::minimumMixerWidth, armix::windowchrome::minimumMixerHeight,
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
+            [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
+            settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+        nativeMixerHost_->setMixerPreferredZoom(mixerZoom_.preferredPercent());
+        nativeMixerHost_->setMenuWordmark (juce::ImageFileFormat::loadFrom (
+            BinaryData::aurorawordmarkchromium_png, static_cast<size_t> (BinaryData::aurorawordmarkchromium_pngSize)));
+        nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
+        nativeMixerHost_->onBodyWorkspace=[this](auto panel){
+            using Panel=armix::native_mixer::NativeMixerHostSurface::BodyWorkspace;
+            using Placement=armix::editor::Placement;
+            if(panel==Panel::dlms){setDlmsWorkspace(true);return;}
+            if(panel==Panel::record){
+                ensureAudioEditor();
+                setAudioEditorPlacement(Placement::full);
+                return;
+            }
+            const bool wasDlms=dlmsWorkspaceActive_;
+            if(wasDlms)setDlmsWorkspace(false,false);
+            if(editorPlacement_.desired!=Placement::hidden&&editorPlacement_.desired!=Placement::floating)
+                setAudioEditorPlacement(Placement::hidden);
+            else if(wasDlms)resized();
+        };
+        nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
+#if defined(_WIN32)
+        nativeMixerHost_->nativeSurface().setFxShortcutEditor(
+            [this](auto channel,int slot,const auto& instance,const auto& name,const auto& operation) {
+                return nativeFxShortcutPanel(channel,slot,instance,name,operation);
+            });
+#endif
+        nativeMixerHost_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
+        nativeMixerHost_->onResumeAudio=[this]{
+            if(updaterProbeMode_||sessionLifecycleShuttingDown_||!operatorOutputMuted_)return;
+            auto request=std::make_unique<juce::DynamicObject>();
+            request->setProperty("action","monitor");
+            request->setProperty("value",true);
+            onAction(juce::var(request.release())); // existing verified MAIN arm
+            if(!operatorOutputMuted_)nativeMixerHost_->notice({},false);
+        };
+#if defined(_WIN32)
+        nativeMixerHost_->onWindow=[this](auto command){
+            using Command=armix::native_mixer::NativeMixerHostSurface::WindowCommand;
+            if(!isEnabled()||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+            switch(command){
+                case Command::minimise:
+                    if(operatorFullscreen_)toggleOperatorFullscreen();
+                    setMinimised(true);break;
+                case Command::maximise:
+                    toggleMixerMaximise();nativeMixerHost_->repaint();break;
+                case Command::close:
+                    juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{if(safe)safe->closeButtonPressed();});
+                    break;
+                case Command::beginMove:
+                    if(!isFullScreen()&&!operatorFullscreen_&&(GetAsyncKeyState(VK_LBUTTON)&0x8000))if(auto* peer=getPeer()){
+                        auto hwnd=static_cast<HWND>(peer->getNativeHandle());
+                        ReleaseCapture();PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,0);
+                    }
+                    break;
+            }
+        };
+        setTitleBarHeight(0); // approved tabs, drag and caption share one native header
+#endif
+        // Select before attaching to the visible top-level peer.
+        nativeMixerHost_->showNative(true);
+#if defined(_WIN32)
+        browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(*nativeMixerHost_,
+            engine_.browserInput(),settingsDirectory(),armix::browser::WebViewBrowserHost::Presentation::nativeMixer);
+        browserHost_->onNativeMixerBody=[this](auto bounds){nativeMixerHost_->setBrowserMixerBody(bounds);};
+        browserHost_->setNativeRibbonBottom(nativeMixerHost_->browserRibbonBottom());
+        browserHost_->onAudioPrepare=[this]{queueBrowserMedia(false);};
+        browserHost_->onAudioRequested=[this]{queueBrowserMedia(true);};
+        browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;browserMediaPlaybackRequested_=false;};
+        if(armix::browser::WebViewBrowserHost::featureAvailable()){
+        nativeMixerHost_->browserMenuLabel=[this]{return browserHost_->browserMenuLabel();};
+        nativeMixerHost_->browserCanClose=[this]{return browserHost_->canClose();};
+        nativeMixerHost_->browserVisible=[this]{return browserHost_->visible();};
+        nativeMixerHost_->onBrowserShortcut=[this](const char* url){
+            if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_)browserHost_->openShortcut(url);
+        };
+        browserHost_->onStateChanged=[this]{if(nativeMixerHost_)nativeMixerHost_->refreshBrowserRibbon();};
+        nativeMixerHost_->onBrowser=[this](int action){
+            if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+            if(action==0)browserHost_->toggle();
+            if(action==1)browserHost_->openYouTube();
+            if(action==2)browserHost_->close();
+            if(action==3)browserHost_->hideAndMute();
+        };
+        }
+        setContentNonOwned(browserHost_.get(),false);
+#else
+        setContentNonOwned(nativeMixerHost_.get(),false);
+#endif
+        setName("ArSonMix - Native SVG / JUCE FIELD");
+#else
 #if defined(_WIN32)
         { // Native dock shell is independent of optional BrowserRuntime.
             browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>(browser_,engine_.browserInput(),settingsDirectory());
@@ -1305,6 +1600,7 @@ public:
             setContentNonOwned(&mixerShell_,false);
         }
 #endif
+#endif // ARMIX_NATIVE_MIXER_PRIMARY
         // Restore logical desktop bounds before the first WebView2 navigation.
         // The startup splash uses this same already-clamped window rectangle.
         const auto& bounds = openedMixerPlacement_;
@@ -1316,7 +1612,9 @@ public:
         // Begin WebView navigation BEFORE any synchronous JUCE driver setup.
         // Device startup on cold PCs otherwise blocks the very first GUI.
         webViewStartupTick_ = juce::Time::getMillisecondCounter();
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         browser_.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
+#endif
         startTimerHz (12);
         // The existing 12Hz message-thread tick starts the audio engine after
         // an authenticated GUI handshake and initial compositor paint.
@@ -1527,10 +1825,22 @@ public:
             dlmsWindow_=std::make_unique<armix::lms::ui::NativeDlmsWorkspace>(engine_);
             dlmsViewport_=std::make_unique<armix::lms::ui::NativeDlmsViewport>(*dlmsWindow_);
             dlmsWindow_->floatingOwner=this;
-            dlmsWindow_->onExit=[this]{setDlmsWorkspace(false);browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});};
+            dlmsWindow_->onExit=[this]{
+                setDlmsWorkspace(false);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->dlmsClosed();
+#endif
+                browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});
+            };
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
         dlmsWorkspaceActive_=active;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(dlmsWindow_)dlmsWindow_->setHostedRibbon(nativeMixerHost_&&nativeMixerHost_->nativeActive());
+        if(nativeMixerHost_)nativeMixerHost_->onDlmsSection=[this](unsigned section){
+            if(dlmsWorkspaceActive_&&dlmsWindow_)dlmsWindow_->selectHostedSection(section);
+        };
+#endif
         if(dlmsWindow_&&!active)dlmsWindow_->dismiss();
         if(dlmsViewport_)dlmsViewport_->setVisible(active);
         if(updateLayout)resized();
@@ -1547,7 +1857,11 @@ public:
             const int navigation=juce::jlimit(0,area.getHeight(),static_cast<int>(std::ceil(dlmsNavigationCss_*zoom)));
             if(dlmsViewport_)dlmsViewport_->setZoom(zoom);
             using P=armix::editor::Placement;
-            const int editorRibbon=juce::jlimit(navigation,area.getHeight(),juce::roundToInt(editorRibbonCss_*zoom));
+            int editorRibbon=juce::jlimit(navigation,area.getHeight(),juce::roundToInt(editorRibbonCss_*zoom));
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeMixerHost_&&nativeMixerHost_->nativeActive())
+                editorRibbon=juce::jmin(area.getHeight(),nativeMixerHost_->browserRibbonBottom());
+#endif
             const int mixerMinimum=std::max(288,juce::roundToInt(372*zoom)); // one strip + pinned MAIN at current scale
             const auto geo=editorPlacement_.geometry(area.getWidth(),area.getHeight(),navigation,editorRibbon,mixerMinimum);
             const bool embedded=audioEditorView_&&(geo.effective==P::full||geo.effective==P::dockLeft||geo.effective==P::dockRight);
@@ -1612,11 +1926,17 @@ public:
             // can obscure non-topmost editors and steal the desktop.
             setAlwaysOnTop(false);
         } else {
-            juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
+            auto& desktop=juce::Desktop::getInstance();
+            if(desktop.getKioskModeComponent()==this)
+                desktop.setKioskModeComponent(nullptr,false);
             setAlwaysOnTop(topmostBeforeOperatorFullscreen_);
             if(!maximisedBeforeOperatorFullscreen_)setFullScreen(false);
             else setFullScreen(true);
-            setTitleBarHeight(ribbonChromeActive_ ? 0 : 31);
+            bool integratedCaption=ribbonChromeActive_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            integratedCaption=integratedCaption||(nativeMixerHost_&&nativeMixerHost_->nativeActive());
+#endif
+            setTitleBarHeight(integratedCaption ? 0 : 31);
         }
         operatorFullscreen_=entering;
         // Native fullscreen/kiosk transitions can change peer styles or
@@ -1630,6 +1950,16 @@ public:
         browser_.emitEventIfBrowserIsVisible("arMixWindowFullscreenState",
                                              juce::var(reply.release()));
 #endif
+    }
+
+    // Both ribbons use the same ownership repair after the peer transition.
+    void toggleMixerMaximise() {
+        if(operatorFullscreen_) {
+            toggleOperatorFullscreen(); // Already repairs the owned peers.
+            return;
+        }
+        setFullScreen(!isFullScreen());
+        refreshVisibleFloatingOwners();
     }
 
     // Main window only. Retain the real native caption until the embedded
@@ -1694,8 +2024,7 @@ public:
             if(operatorFullscreen_)toggleOperatorFullscreen();
             setMinimised(true);
         } else if(operation=="TOGGLE_MAXIMISE") {
-            if(operatorFullscreen_)toggleOperatorFullscreen();
-            else setFullScreen(!isFullScreen());
+            toggleMixerMaximise();
         } else if(operation=="CLOSE") {
             // Same application quit path as the native caption, Alt+F4 and
             // normal shutdown: session checkpoint, plug-in teardown, audio stop.
@@ -1746,6 +2075,9 @@ public:
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
 #endif
         sessionLifecycleShuttingDown_=true;
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        nativeMixerPilot_.reset();
+#endif
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         pendingRuntimeInsert_.reset();pendingRuntimeEditors_.clear();pendingRuntimeSave_.reset();
@@ -1770,17 +2102,25 @@ public:
 #endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
-        dlmsViewport_.reset();dlmsWindow_.reset();
 #if defined(_WIN32)
         if(browserHost_)browserHost_->setBodyWorkspace(nullptr,nullptr,{},{});
 #endif
+        dlmsViewport_.reset();dlmsWindow_.reset();
         if(audioEditorFloat_)audioEditorFloat_->clearContentComponent();
         audioEditorFloat_.reset();audioEditorView_.reset();audioEditorService_.reset();
-        stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
+        stopPerformance("STOPPED");performanceCompletedJob_.reset();
+#if JUCE_WEB_BROWSER
+        performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativeSoundPadDetached_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();nativeChannelIdentityWindow_.reset();
+#endif
         soundPad_.finish();
+#if JUCE_WEB_BROWSER
         playerWindow_.reset(); // GUI only, before engine/relay teardown
+#endif
         closeAllPluginEditors();
         // Shutdown is the ONE place where the mixer event relay is detached.
         // Ordinary .smix Open, FX replace, preset recall and device changes
@@ -1827,7 +2167,13 @@ public:
         // on abnormal vendor termination (destructors never run).
         if(startupFxGuard_)(void)startupFxGuard_->complete();
         browser_.setVisible (false);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        clearContentComponent();
 #if defined(_WIN32)
+        browserHost_.reset(); // workspace children must retire before their native mixer owner
+#endif
+        nativeMixerHost_.reset();
+#elif defined(_WIN32)
         if(browserHost_){clearContentComponent();browserHost_.reset();}
 #endif
         if(getContentComponent()==&mixerShell_)clearContentComponent();
@@ -1885,9 +2231,11 @@ private:
 #endif
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
+#if JUCE_WEB_BROWSER
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
+#endif
     std::unique_ptr<armix::lms::ui::NativeDlmsWorkspace> dlmsWindow_;
     std::unique_ptr<armix::lms::ui::NativeDlmsViewport> dlmsViewport_;
     const juce::ComponentPeer* mixerWebPeer_{};
@@ -1905,6 +2253,14 @@ private:
     armix::editor::Placement editorEffective_=armix::editor::Placement::hidden;
     double editorRibbonCss_=76.;
     juce::String editorStatusKey_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>> nativePerformanceWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadFloatingPanel>> nativeSoundPadDetached_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>> nativePlayerWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>> nativeMidiWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeChannelIdentityPanel>> nativeChannelIdentityWindow_;
+#endif
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
@@ -1944,6 +2300,9 @@ private:
     bool startupPresentationRequested_ = false;
     bool startupPresentationReleased_ = false;
     juce::uint32 startupPresentationRequestTick_ = 0;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool nativeStartupWorkspaceStaged_ = false;
+#endif
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     // UI preference is machine-user scoped, not a .smix field or browser
     // profile setting. It survives switching to the safe WebView2 profile.
@@ -1996,7 +2355,221 @@ private:
         0
 #endif
     };
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    NativeMixerEventRelay browser_;
+#else
     Browser browser_;
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+    std::unique_ptr<armix::native_mixer::NativeMixerPilotWindow> nativeMixerPilot_;
+    bool nativeMixerPilotOffered_=false;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
+    bool nativeGuiReady_=false, nativePrimaryStartupRecorded_=false;
+    std::uint64_t nativeSetupRecoveryEpisode_=0;
+    void nativeMixerPresentationChanged(){
+        ribbonChromeActive_=false;lastRibbonWindowState_=-1;
+        if(!operatorFullscreen_)setTitleBarHeight(0);
+        consoleSubscribed_=true; // native subscriber, not a browser dependency
+        emitApprovedNativeSnapshot();
+    }
+    bool presentNativeMixerPrimary(){
+        if(!nativeMixerHost_)return false;
+        if(!nativeMixerHost_->nativeActive()){
+            nativeMixerHost_->showNative(true);
+            nativeMixerPresentationChanged();
+        }
+        return nativeMixerHost_->nativeActive();
+    }
+    bool verifyNativeStartupProbe(){
+        // Use the same presentation branch as normal double-click startup.
+        // No synthetic graph and no physical device open in the health probe.
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||browser_.isShowing()||browser_.created()||
+           !isShowing()||engine_.devices().getCurrentAudioDevice()!=nullptr)return false;
+        // Actual canonical, logical-only session readback, never a synthetic
+        // fixture or claimed PCM admission. The startup raster must show it.
+        nativeMixerHost_->nativeSurface().snapshot(approvedNativeSnapshot());
+        const auto strips=nativeMixerHost_->nativeSurface().visibleStrips();
+        if(strips==0)return false;
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+        // This is the actual app catalogue and native picker, not a fake
+        // entry, browser fallback or mutation of the startup session.
+        armix::native_mixer::NativeFxCatalogPicker picker("Add FX",
+            armix::native_mixer::readFxChoices(canonicalFxCatalog(false)),false,{});
+        if(!picker.verifyBuiltinSearch(armix::builtin_fx::MultibandProcessor::catalogIdentity,
+                "Multiband Dynamics",{"mult","multiband dynamics","dynamics"})){
+            diagnostics_.record("NATIVE_MULTIBAND_PICKER_PROBE","MULTIBAND_PICKER_FAILED");
+            return false;
+        }
+        diagnostics_.record("NATIVE_MULTIBAND_PICKER_PROBE","MULTIBAND_PICKER_PASS");
+#endif
+        const auto path=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{});
+        if(path.isEmpty())return true; // existing updater health probe
+        const juce::File dir(path);
+        if(!dir.createDirectory().wasOk())return false;
+        auto image=nativeMixerHost_->createComponentSnapshot(nativeMixerHost_->getLocalBounds(),true,1.f);
+        if(!image.isValid())return false;
+        const auto png=dir.getChildFile("native-startup.png");
+        if(png.exists()&&!png.deleteFile())return false;
+        {juce::FileOutputStream stream(png);
+         if(!stream.openedOk()||!juce::PNGImageFormat().writeImageToStream(image,stream))return false;}
+        auto result=std::make_unique<juce::DynamicObject>();
+        result->setProperty("sourceCommit",juce::String(ARMIX_BUILD_SOURCE_SHA));
+        result->setProperty("renderer","NATIVE_JUCE_PRIMARY");
+        result->setProperty("nativeShowing",nativeMixerHost_->nativeActive());
+        result->setProperty("legacyShowing",browser_.isShowing());
+        result->setProperty("browserCreated",browser_.created());
+        result->setProperty("browserCompiled",JUCE_WEB_BROWSER != 0);
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+        result->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);
+        result->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));
+        result->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());
+#endif
+
+        result->setProperty("browserReady",browser_.loaded);
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+        result->setProperty("nativeMultibandPickerVerified",true);
+#endif
+        if(isNativeFieldVisualProbe()){
+            // Exercise the shipped Player peer and Windows owner proof, with
+            // no media, transport subscription or audio device opened.
+            if(!presentNativePlayerWindow())return false;
+            auto* const player=nativePlayerWindow_.get();
+            player->closeButtonPressed();
+            if(player->ready()||!presentNativePlayerWindow()||nativePlayerWindow_.get()!=player)
+                return false;
+            player->closeButtonPressed();
+            result->setProperty("nativeOwnedPlayerOpenCloseReopen",!player->ready());
+        }
+        result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
+        result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
+        result->setProperty("executableName",juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName());
+        result->setProperty("visibleStrips",static_cast<int>(strips));
+        result->setProperty("logicalOnly",nativeMixerHost_->nativeSurface().logicalOnly());
+        result->setProperty("audioDeviceOpened",false);
+        result->setProperty("width",image.getWidth());result->setProperty("height",image.getHeight());
+        return dir.getChildFile("native-startup.json").replaceWithText(juce::JSON::toString(juce::var(result.release()),true));
+    }
+#endif
+    armix::native_mixer::NativeMixerSurface* nativeMixerTarget(){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive())return &nativeMixerHost_->nativeSurface();
+#endif
+        return nativeMixerPilot_&&nativeMixerPilot_->isShowing()?&nativeMixerPilot_->nativeSurface():nullptr;
+    }
+    bool deliverMixerPilotAck(const juce::var& ack){
+        if(auto* surface=nativeMixerTarget())return surface->ack(ack);
+        return false;
+    }
+    juce::var nativeNamedRecallLibrary(const juce::var& s){
+        // This on-demand metadata read never opens/scans a driver. Compare
+        // against the current engine epoch before consulting the one store.
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_||nativeShowBusy_||studioBackupBusy_||
+           deviceApply_.busy()||automaticDriverLifecycleBlocked()||!engine_.directRouteAuthorized())return {};
+        const auto live=engine_.status();
+        if(live.getProperty("driverReadbackStale",false)==juce::var(true))return {};
+        const auto epoch=live.getProperty("dryRoutingLab",{}).getProperty("epoch",{});
+        if(!(epoch.isInt()||epoch.isInt64())||juce::String(static_cast<juce::int64>(epoch))!=
+           s.getProperty("device",{}).getProperty("epoch",{}).toString())return {};
+        auto active=armix::native_mixer::namedRecallActive(s,true);
+        return active.isObject()?namedPatches_.snapshot(active):juce::var{};
+    }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    unsigned nativeMainToneSerial_=0;
+#endif
+    void dispatchNativeMixerIntent(juce::var request){
+        if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
+        if(request.getProperty("action",{}).isString()){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(request.getProperty("action",{}).toString()=="nativeAudioIoInventory"){
+                if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()){
+                    nativeMixerHost_->deviceInventoryRejected("Finish the active device or session operation first.");return;
+                }
+                emitDeviceInventory(false);return;
+            }
+#endif
+            const auto action=request.getProperty("action",{}).toString();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(action=="nativeAudioPinsApply"){applyCustomAudioDevice(request);return;}
+            if(action=="secondaryOutputEnable"||action=="secondaryOutputArm"){
+                const auto scope=juce::String(std::to_string(engine_.dryRoutingLabEpoch()))+
+                    "/"+juce::String(std::to_string(workspaceGeneration_));
+                const auto isArm=action=="secondaryOutputArm";
+                const auto current=isArm?engine_.status():juce::var{};
+                const auto expected=request.getProperty("expectedEndpoint",{}).toString();
+                const auto validTarget=isArm?(request.getProperty("value",{})==juce::var(true)&&expected.isNotEmpty()&&
+                    current.getProperty("secondaryOutputReady",{})==juce::var(true)&&
+                    current.getProperty("secondaryOutputFault",{})==juce::var(false)&&
+                    current.getProperty("secondaryOutputName",{})==juce::var(expected)&&!engine_.secondaryArmed()):
+                    request.getProperty("inventoryId",{}).toString().isNotEmpty();
+                if(request.getProperty("expectedScope",{})!=juce::var(scope)||!validTarget||
+                   !engine_.directRouteAuthorized()||engine_.independentClockActive()||
+                   engine_.hasPendingDirectRestore()||engine_.diagnosticRoute()!=armix::diagnostics::Route::normal){
+                    auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",request.getProperty("requestId",{}));ack->setProperty("action",action);
+                    ack->setProperty("ok",false);ack->setProperty("error","Device or session changed. Refresh and review playback output.");
+                    deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));return;
+                }
+            }
+            if(action=="nativeAudioMainTone"){
+                using Route=armix::diagnostics::Route;
+                const auto start=request.getProperty("start",{});
+                if(!start.isBool()||request.getProperty("deviceEpoch",{})!=
+                    juce::var(juce::String(std::to_string(engine_.dryRoutingLabEpoch()))))
+                    return emitNotice("Audio device changed · review the MAIN test again.",true);
+                // Never auto-stop an independent clock or substitute another
+                // diagnostic mode. Start with verified and explicitly armed MAIN only.
+                const auto route=engine_.diagnosticRoute();
+                if(!bool(start)){
+                    if(route!=Route::mainOutputTone)return;
+                    const auto error=engine_.setDiagnosticRoute(Route::normal);
+                    if(error.isNotEmpty())return emitNotice(error,true);
+                    ++nativeMainToneSerial_;deviceSettingsDirty_=true;
+                    emitApprovedNativeSnapshot();emitNotice("MAIN test tone stopped.");return;
+                }
+                auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
+                if(!lease||route!=Route::normal||engine_.independentClockActive()||engine_.hasPendingDirectRestore()||
+                    automaticDriverLifecycleBlocked()||!engine_.directRouteAuthorized()||!engine_.isMonitorEnabled()||engine_.isOutputMuted()||
+                    engine_.secondaryArmed()||
+                    nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy())
+                    return emitNotice("MAIN test unavailable · existing audio route retained.",true);
+                const auto error=engine_.setDiagnosticRoute(Route::mainOutputTone);
+                if(error.isNotEmpty())return emitNotice(error,true);
+                const auto serial=++nativeMainToneSerial_;
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                juce::Timer::callAfterDelay(8000,[safe,serial]{
+                    if(!safe||safe->sessionLifecycleShuttingDown_||safe->nativeMainToneSerial_!=serial||
+                       safe->engine_.diagnosticRoute()!=Route::mainOutputTone)return;
+                    const auto result=safe->engine_.setDiagnosticRoute(Route::normal);
+                    if(result.isNotEmpty())return safe->emitNotice(result,true);
+                    safe->deviceSettingsDirty_=true;safe->emitApprovedNativeSnapshot();safe->emitNotice("MAIN test tone stopped.");
+                });
+                diagnostics_.record("AUDIO_TEST_MODE","MAIN_OUTPUT_TONE · native Audio I/O");
+                emitApprovedNativeSnapshot();emitNotice("MAIN test tone active. Use low speaker volume.");return;
+            }
+            if(action=="nativeAuxPerformance"){openPerformanceWindow(request);return;}
+            if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
+            if(action=="nativeAuxSoundPad"){
+                if(nativeMixerHost_->soundPadShowing())nativeMixerHost_->hideSoundPad();
+                else openNativeSoundPad();
+                return;
+            }
+            if(action=="nativeAuxPlayer"){openNativePlayer();return;}
+            if(action=="nativeAuxPlayerQueue"){openNativePlayer(true);return;}
+            if(action=="nativeAuxMidi"){openNativeMidi(request);return;}
+#endif
+            if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
+               action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile"&&
+               action!="copyDiagnosticReport"&&action!="diagnosticMark"&&action!="secondaryOutputInventory")cancelPhysicalLoopback();
+            onAction(request);
+        }else{
+            cancelPhysicalLoopback();
+            if(request.getProperty("requestId",{}).toString().startsWith("logical-"))
+                handleLogicalMixerIntent(request);
+            else handleApprovedNativeControl(request);
+        }
+    }
+#endif
     juce::Component mixerShell_; // stable fallback shell even without BrowserRuntime
 #if defined(_WIN32)
     std::unique_ptr<armix::browser::WebViewBrowserHost> browserHost_;
@@ -2046,11 +2619,13 @@ private:
         juce::String workspaceToken,instanceId;
         std::unique_ptr<juce::AudioProcessor> processor;
         std::unique_ptr<PluginEditorWindow> window;
+        std::optional<juce::MemoryBlock> builtInOpenState;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         enum class RuntimePhase {starting,opening,editing,closing,capturing,saving};
         RuntimePhase phase=RuntimePhase::starting;
         std::unique_ptr<armix::vst::RuntimeVst3Process> runtime;
         bool openedOnce=false;
+        juce::var editorRequest; // Native correlated open, consumed by the worker receipt.
 #endif
     };
     std::optional<LogicalVendorEditor> logicalVendorEditor_;
@@ -2105,7 +2680,9 @@ private:
     bool nativeShowBusy_ = false;
     bool studioBackupBusy_ = false;
     std::unique_ptr<juce::FileChooser> chooser_, pluginScanFolderChooser_;
+#if JUCE_WEB_BROWSER
     std::unique_ptr<PlayerDesktopWindow> playerWindow_;
+#endif
     bool playerWindowCapabilityPublished_=false;
     std::unique_ptr<juce::FileChooser> playerFileChooser_;
     // PlayerShow v3: one active setlist projects into the existing native
@@ -2200,7 +2777,13 @@ private:
         int slot=-1;
         juce::uint32 started=0;
         bool timeoutReported=false;
+        std::function<bool()> desktopRetains{};
+        std::function<void(bool)> desktopCompletion{};
     } pendingNativeAntiNoiz_;
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+    std::uint64_t nativeDesktopAntiNoizSequence_=0;
+    std::vector<PendingNativeAntiNoiz> desktopAntiNoiz_;
+#endif
     struct PendingNativeDucker {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::var identity;
@@ -2224,6 +2807,8 @@ private:
         std::uint64_t instance=0,epoch=0,revision=0;
         juce::uint32 started=0;
         bool timeoutNotified=false;
+        std::function<bool()> nativeLease;
+        std::function<void(bool)> nativeCompletion;
     };
     // CONTROL only: one in-flight edit per actual processor, not one per FX type.
     std::vector<PendingNativeEnhancer> pendingNativeEnhancers_;
@@ -2233,8 +2818,14 @@ private:
         std::uint64_t sequence=0;
         juce::uint32 started=0;
         bool timeoutNotified=false;
+        // A retained desktop editor and WebView share this single receipt owner.
+        // A desktop receipt is not a WebView event.
+        std::function<bool()> desktopLease{};
     };
     std::vector<PendingNativeKeyControl> pendingNativeKeyControls_;
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+    std::uint64_t nativeDesktopKeySequence_=0;
+#endif
     struct PendingNativeHarmony {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -2291,6 +2882,7 @@ private:
     // LAST-declared window before its FIRST-declared owner.
     std::vector<std::unique_ptr<AdditionalFxEditor>> additionalFxEditors_;
     static constexpr std::size_t maxSimultaneousVendorEditors=16;
+#if JUCE_WEB_BROWSER
     struct FloatingBuiltinOwner final {
         juce::String channelId,instanceId,catalogId,workspaceToken;
         // Native ACK-authorized one-step logical revision migration.
@@ -2302,6 +2894,7 @@ private:
     std::vector<std::unique_ptr<FloatingBuiltinOwner>> floatingBuiltinFx_;
     std::uint64_t floatingFxRelayTick_=0;
     static constexpr std::size_t maxSimultaneousBuiltinWindows=16;
+#endif
     juce::String startupError_, lastAudioXml_;
     bool initialStateSent_ = false;
     bool consoleSubscribed_ = false; // Real snapshot subscription; not FAT certification
@@ -2353,7 +2946,7 @@ private:
     juce::uint32 webViewStartupTick_ = 0;
     juce::uint32 guiReadyTick_ = 0;
     bool audioEngineStarted_ = false;
-    const bool updaterProbeMode_ = isAutoUpdateHealthProbe();
+    const bool updaterProbeMode_ = isMixerNoAudioProbe();
     unsigned int timerTicks_ = 0;
     // Opt-in and bounded: message-thread timing only, NEVER the audio callback.
     struct GuiPerfStats
@@ -2818,6 +3411,9 @@ private:
 
     void emitNotice (const juce::String& message, bool error = false)
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_)nativeMixerHost_->notice(message,error);
+#endif
         auto o = std::make_unique<juce::DynamicObject>();
         o->setProperty ("text", message);
         o->setProperty ("error", error);
@@ -2833,16 +3429,19 @@ private:
         ack->setProperty("error",error);
         ack->setProperty("instanceId",args.getProperty("instanceId",{}));
         ack->setProperty("requestId",args.getProperty("requestId",juce::var()));
+        const auto receipt=juce::var(ack.release());
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(deliverMixerPilotAck(receipt))return;
+#endif
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-            "arMixRoutingFxEditorAck",juce::var(ack.release()));
+            "arMixRoutingFxEditorAck",receipt);
         if(!opened&&args.getProperty("requestId",juce::var()).isVoid())
             emitNotice(error,true);
     }
 
-    void emitCatalog()
+    juce::var canonicalFxCatalog(bool includeScanFolders=true)
     {
-        if(!browser_.loaded)return;
-        auto catalog=catalog_.snapshot();
+        auto catalog=catalog_.snapshot(includeScanFolders);
         juce::Array<juce::var> builtIns;
         for(const auto& fx:armix::builtin_fx::nativeBuiltInFx) {
             auto entry=std::make_unique<juce::DynamicObject>();
@@ -2853,7 +3452,11 @@ private:
             builtIns.add(juce::var(entry.release()));
         }
         catalog.getDynamicObject()->setProperty("builtIns",juce::var(builtIns));
-        browser_.emitEventIfBrowserIsVisible("arMixCatalog",catalog);
+        return catalog;
+    }
+    void emitCatalog()
+    {
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixCatalog",canonicalFxCatalog());
     }
 
     // Every plugin insert request gets a structured result. A toast behind
@@ -2911,7 +3514,7 @@ private:
                 browser_.emitEventIfBrowserIsVisible("arMixScanProgress",progress);
             }
         } else if(action=="removeScanFolder"||action=="setSystemScanFolderEnabled"||
-                   action=="restoreScanFolders"||action=="setPluginFavorite"){
+                   action=="restoreScanFolders"||action=="setPluginFavorite"||action=="setPluginListed"){
             emitCatalog(); // authoritative rollback of any optimistic presentation
         } else if(action!="addScanFolder"&&action!="importVst3"&&
                   action!="importVst3InPlace"&&action!="importVst3Bundle"&&
@@ -2951,9 +3554,25 @@ private:
         if(logicalVendorEditor_)repair(logicalVendorEditor_->window.get());
         for(const auto& item:additionalFxEditors_)
             if(item)repair(item->window.get());
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        repair(sonkuNativeWindow_.get());
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        repair(nativePlayerWindow_.get());
+        repair(nativeMidiWindow_.get());
+        repair(nativePerformanceWindow_.get());
+        repair(nativeSoundPadWindow_.get());
+        repair(nativeSoundPadDetached_.get());
+        repair(nativeChannelIdentityWindow_.get());
+#endif
+#if JUCE_WEB_BROWSER
         for(const auto& item:floatingBuiltinFx_)
             if(item)repair(item->window.get());
         repair(playerWindow_.get());
+        repair(midiWindow_.get());
+        repair(performanceWindow_.get());
+        repair(soundPadWindow_.get());
+#endif
     }
 
     void closePluginEditor() noexcept {
@@ -3015,7 +3634,9 @@ private:
         sonkuNativeWindow_.reset(); // native SonKu UI before PCM engine cleanup
         sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
 #endif
+#if JUCE_WEB_BROWSER
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
+#endif
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
         // helper used throughout the application's lifetime, not a destructor.
         // Each additional window's own destructor releases JUCE UI before
@@ -3038,10 +3659,12 @@ private:
         if(sonkuNativeWindow_&&(sonkuNativeChannel_==from||
            (to.isNotEmpty()&&sonkuNativeChannel_==to)))sonkuNativeWindow_.reset();
 #endif
+#if JUCE_WEB_BROWSER
         std::erase_if(floatingBuiltinFx_,[&](const auto& item){
             return item && (item->channelId==from ||
                 (to.isNotEmpty()&&item->channelId==to));
         });
+#endif
         if(routedEditorOwner_ && routedEditorOwner_->instanceId==token)
             closePluginEditor();
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
@@ -3053,6 +3676,7 @@ private:
         });
     }
 
+#if JUCE_WEB_BROWSER
     // FUX-1: only exact native published ChannelId/slot/instance can create
     // a separate WEBVIEW editor HWND. The six FX asset modules are the same
     // original /preview/ modules, not a second mixer or a JS DSP implementation.
@@ -3281,6 +3905,7 @@ private:
         emitFloatingBuiltinOpen(*floatingBuiltinFx_.back());
     }
 
+#endif
     void emitChain()
     {
         if (browser_.loaded)
@@ -3383,21 +4008,17 @@ private:
         insert.channel=channel;
         insert.slot=slot;
         insert.catalogId=juce::String(row->insertCatalogIds[slot]);
-        const bool builtin=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)!=nullptr;
-        if(!builtin) {
-            const auto* registered=catalog_.find(insert.catalogId);
-            if(!registered || (saved && (saved->uid!=registered->uid || saved->path!=registered->path)))
-                return "Installed VST3 identity unavailable: "+insert.catalogId;
-            insert.path=registered->path;
-            insert.uid=registered->uid;
-            insert.name=registered->name;
+        if(const auto error=resolveStoredFxIdentity(insert,saved==nullptr);error.isNotEmpty())
+            return error;
+        state=nullptr;
+        if(saved) {
+            const auto& states=workspace.states();
+            const auto found=std::find_if(states.begin(),states.end(),[&](const auto& entry){
+                return entry.sha256==insert.sha256;
+            });
+            if(found==states.end())return "Saved FX state unavailable";
+            state=&*found;
         }
-        const auto& states=workspace.states();
-        const auto found=std::find_if(states.begin(),states.end(),[&](const auto& state){
-            return state.sha256==insert.sha256;
-        });
-        if(saved && found==states.end())return "Saved FX state unavailable";
-        state=found==states.end()?nullptr:&*found;
         return {};
     }
 
@@ -3455,6 +4076,97 @@ private:
              (current!=nullptr && current->catalogId==fx.insert.catalogId &&
               current->sha256==fx.insert.sha256 &&
               current->uid==fx.insert.uid && current->path==fx.insert.path));
+    }
+
+    // Read detached editor Power from the accepted rack/document, never from
+    // the private editor processor. Use the same durable transaction for clicks.
+    armix::builtin_fx::GraphicEq31Editor::HostBypassState logicalEditorFxPower(
+            const juce::AudioProcessor* identity) const {
+        const auto& workspace=logicalMixer_.workspace();
+        if(!logicalVendorEditor_||logicalVendorEditor_->processor.get()!=identity||
+           logicalVendorEditor_->workspaceToken!=workspace.workspaceToken()||
+           !logicalVendorSourceCurrent(*logicalVendorEditor_))return {};
+        const auto& fx=logicalVendorEditor_->insert;
+        return {true,workspace.slotFxBypassed(fx.channel,fx.slot,workspace.storedFx(fx.channel,fx.slot)),
+                workspace.rackFxBypassed(fx.channel),false};
+    }
+
+    bool canSetLogicalEditorFxPower(const juce::AudioProcessor* identity)const{
+        const auto p=logicalEditorFxPower(identity);
+        return p.valid&&!p.rackBypassed&&!p.globalBypassed&&!sessionLifecycleShuttingDown_&&
+            !logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&!deviceApply_.busy()&&
+            !nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending();
+    }
+
+    bool setLogicalEditorFxPower(const juce::AudioProcessor* identity,bool bypass){
+        if(!canSetLogicalEditorFxPower(identity))return false;
+        const auto power=logicalEditorFxPower(identity);
+        if(power.slotBypassed==bypass)return true;
+        return submitLogicalSlotPower(logicalVendorEditor_->insert,bypass);
+    }
+    bool submitLogicalSlotPower(const armix::session::StoredInsert& fx,bool bypass){
+        const auto& workspace=logicalMixer_.workspace();
+        auto payload=std::make_unique<juce::DynamicObject>();
+        payload->setProperty("slot",static_cast<int>(fx.slot));
+        payload->setProperty("enabled",bypass);
+        auto q=std::make_unique<juce::DynamicObject>();
+        q->setProperty("action","nativeLogicalMixerIntent");
+        q->setProperty("requestId","logical-offline-power-"+juce::Uuid().toDashedString());
+        q->setProperty("operation","SET_FX_SLOT_BYPASS");
+        q->setProperty("baseRevision",juce::String(std::to_string(workspace.revision())));
+        q->setProperty("channelId",juce::String(std::to_string(fx.channel.value)));
+        q->setProperty("workspaceToken",workspace.workspaceToken());
+        q->setProperty("insertId",workspace.fxToken(fx.channel,fx.slot));
+        q->setProperty("payload",juce::var(payload.release()));
+        handleLogicalMixerIntent(juce::var(q.release()));
+        return true; // submitted only; the next durable readback owns the face
+    }
+
+    void bindLogicalEditorRackPower(juce::AudioProcessorEditor& editor,const juce::AudioProcessor* identity){
+        const auto set=[this,identity](bool bypass){return setLogicalEditorFxPower(identity,bypass);};
+        const auto read=[this,identity]{return logicalEditorFxPower(identity);};
+        const auto optical=[read]{const auto p=read();return !p.valid?-1:p.rackBypassed||p.globalBypassed?2:p.slotBypassed?1:0;};
+        juce::ignoreUnused(optical);
+        if(auto* fx=dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(&editor))
+            fx->bindHostPower(set,read);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::de_ezzer::NativeEditor::Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+#endif
+        if(auto* fx=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(&editor))
+            fx->bindHostPower(set,[read]{
+                using B=armix::builtin_fx::vocal_delay::SingerEditor::HostBypass;
+                const auto p=read();return !p.valid?B::unavailable:p.globalBypassed?B::global:
+                    p.rackBypassed?B::rack:p.slotBypassed?B::slot:B::none;
+            });
+        if(auto* fx=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::VocalReverbEditor::HostBypassState{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+        if(auto* fx=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(&editor))
+            fx->bindHostPower(set,[read]{
+                using O=armix::builtin_fx::GuitarRigEditor::HostOverlay;
+                const auto p=read();return !p.valid?O::unavailable:p.globalBypassed?O::global:p.rackBypassed?O::rack:p.slotBypassed?O::slot:O::none;
+            });
+        if(auto* fx=dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return arsonmix::harmony_v2::HarmonyV2Editor::HostPower{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+#if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+        if(auto* fx=dynamic_cast<armix::builtin_fx::ImerSipP92Editor*>(&editor))
+            fx->bindHostPower(set,[read]{const auto p=read();return armix::builtin_fx::ImerSipP92Editor::HostBypassState{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};});
+#endif
     }
 
     // Shared host-owned library, for both exact retained live inserts and
@@ -3732,6 +4444,7 @@ private:
             const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
             prepared.workspaceToken=workspace.workspaceToken();
             prepared.instanceId=request.getProperty("instanceId",{}).toString();
+            if(request.getProperty("requestId",{}).isString())prepared.editorRequest=request;
             const auto bytes=state?state->bytes:juce::MemoryBlock{};
             if(description){
                 if(startIsolatedLogicalEditor(prepared,*description,rate,bytes))return true;
@@ -3765,12 +4478,12 @@ private:
                         if(safe->startIsolatedLogicalEditor(*job,**discovered,rate,bytes))return;
                         failure="Isolated VST3 worker launch failed";
                     }
-                    safe->emitNotice("FX editor unavailable: "+failure,true);
+                    safe->emitLogicalEditorResult(request,false,"FX editor unavailable: "+failure);
                 }))return true;
                 error="Mixer session IO worker unavailable";
             }
         }
-        emitNotice("FX editor unavailable: "+error,true);return true;
+        emitLogicalEditorResult(request,false,"FX editor unavailable: "+error);return true;
     }
     void serviceIsolatedLogicalEditor(bool shutdown) {
         if(!logicalVendorEditor_||!logicalVendorEditor_->runtime)return;
@@ -3780,8 +4493,10 @@ private:
         using Result=Process::ControlResult;
         auto& fx=*logicalVendorEditor_;
         auto& worker=*fx.runtime;
-        const auto reject=[this](const juce::String& error){
-            logicalVendorEditor_.reset();emitNotice("Offline VST3: "+error+"; previous saved state retained.",true);
+        const auto reject=[this,&fx](const juce::String& error){
+            const auto request=fx.editorRequest;
+            logicalVendorEditor_.reset();
+            emitLogicalEditorResult(request,false,"Offline VST3: "+error+"; previous saved state retained.");
         };
         if(fx.phase==Phase::saving)return;
         if(fx.workspaceToken!=logicalMixer_.workspace().workspaceToken()||!logicalVendorSourceCurrent(fx)){
@@ -3809,6 +4524,10 @@ private:
             if(fx.phase==Phase::opening){
                 if(!worker.shared()->editorOpen.load(std::memory_order_acquire)){reject("editor did not open");return;}
                 fx.openedOnce=true;fx.phase=Phase::editing;
+                if(!fx.editorRequest.isVoid()){
+                    const auto request=std::exchange(fx.editorRequest,juce::var{});
+                    emitLogicalEditorResult(request,true,{});
+                }
             }else if(fx.phase==Phase::closing){
                 fx.phase=Phase::editing;
             }else{
@@ -3879,6 +4598,290 @@ private:
             });
     }
 
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+    std::uint64_t titaniumCompSequence_=0;
+    using TitaniumComp=armix::builtin_fx::NativeTitaniumCompressorEditor;
+    using CompProcessor=armix::builtin_fx::ChannelCompressorProcessor;
+    static juce::var titaniumCompSettings(const armix::builtin_fx::CompressorSettings& s) {
+        auto o=std::make_unique<juce::DynamicObject>();
+        o->setProperty("thresholdDb",s.thresholdDb);o->setProperty("ratio",s.ratio);
+        o->setProperty("attackMs",s.attackMs);o->setProperty("releaseMs",s.releaseMs);
+        o->setProperty("kneeDb",s.kneeDb);o->setProperty("makeupDb",s.makeupDb);o->setProperty("mix",s.mix);
+        return juce::var(o.release());
+    }
+    void bindTitaniumCompPresets(TitaniumComp::Host& h,std::function<CompProcessor*()> get) {
+        constexpr auto catalog=CompProcessor::catalogIdentity;
+        h.list=[this,get,catalog]{
+            std::vector<TitaniumComp::Preset> out;
+            if(get())for(const auto& p:builtinFxUserPresets_.enumerate(catalog))out.push_back({p.id,p.name});
+            return out;
+        };
+        h.save=[this,get,catalog](const juce::String& name){
+            auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            armix::storage::BuiltInFxUserPreset entry;
+            entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
+            entry.settings=armix::storage::BuiltInFxAcceptedSnapshot::acceptedSettings(p,catalog);
+            const auto error=builtinFxUserPresets_.saveNew(entry);
+            if(error.isNotEmpty())emitNotice("Compressor preset not saved: "+error,true);
+            return error.isEmpty();
+        };
+        h.load=[this,get,catalog](const juce::String& id)->std::optional<armix::builtin_fx::CompressorSettings>{
+            if(!get())return {};
+            armix::storage::BuiltInFxUserPreset entry;
+            const auto error=builtinFxUserPresets_.read(catalog,id,entry);
+            if(error.isNotEmpty()){emitNotice("Compressor preset not loaded: "+error,true);return {};}
+            const auto& o=entry.settings;
+            const auto number=[&o](const char* key){return float(o.getProperty(key,{}));};
+            armix::builtin_fx::CompressorSettings values{number("thresholdDb"),number("ratio"),number("attackMs"),
+                number("releaseMs"),number("kneeDb"),number("makeupDb"),number("mix")};
+            if(!armix::builtin_fx::ChannelCompressor::validSettings(values))return {};
+            return values;
+        };
+    }
+    void bindTitaniumCompLive(TitaniumComp& editor,armix::mixer::LiveChannelFxGraph::InstanceLease held,
+        std::uint64_t channel,std::size_t slot,juce::String token){
+        const auto id=armix::mixer::ChannelId{channel};
+        const auto power=[this,held,id,slot,token]{return engine_.retainedNativeFxPower(held,id,slot,token);};
+        const auto get=[held,power]() -> CompProcessor* {
+            return power().valid?dynamic_cast<CompProcessor*>(held->processor.get()):nullptr;
+        };
+        const auto canEdit=[this]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+        };
+        TitaniumComp::Host h;
+        h.read=[this,get,power,canEdit]() -> std::optional<TitaniumComp::State> {
+            auto* p=get();if(!p)return {};
+            const auto b=power();if(!b.valid)return {};
+            return TitaniumComp::State{p->acceptedSettings(),
+                armix::ui::builtInFxBypass(b.valid,b.slotBypassed,b.rackBypassed,b.globalBypassed),
+                canEdit(),b.slotBypassed,static_cast<bool>(pendingNativeComp_.owner)||!p->stateSnapshotQuiescent(),
+                canEdit(),p->observedInputPeakDbfs(),p->observedOutputPeakDbfs(),p->observedGainReductionDb(),
+                p->observedBlockSerial()};
+        };
+        h.edit=[this,get,canEdit,held,id,slot,token,channel](const auto& s){
+            auto* p=get();if(!p||!canEdit()||pendingNativeComp_.owner||!p->stateSnapshotQuiescent())return false;
+            const auto state=approvedNativeSnapshot();
+            const auto epoch=state.getProperty("device",{}).getProperty("epoch",{}),rev=state.getProperty("graph",{}).getProperty("revision",{});
+            auto q=std::make_unique<juce::DynamicObject>();
+            const auto request="comp-"+juce::String(std::to_string(++titaniumCompSequence_));
+            q->setProperty("action","nativeCompSet");q->setProperty("requestId",request);
+            q->setProperty("channelId",juce::String(std::to_string(channel)));q->setProperty("slot",int(slot));
+            q->setProperty("deviceEpoch",epoch);q->setProperty("graphRevision",rev);q->setProperty("instanceId",token);
+            q->setProperty("settings",titaniumCompSettings(s));
+            onAction(juce::var(q.release()));
+            return pendingNativeComp_.owner==held&&pendingNativeComp_.request==request;
+        };
+        h.power=[this,held,id,slot,token,canEdit](bool bypass){
+            if(!canEdit()||!engine_.bypassRetainedNativeFx(held,id,slot,token,bypass))return false;
+            emitApprovedNativeSnapshot();return true;
+        };
+        bindTitaniumCompPresets(h,get);editor.bindHost(std::move(h));
+    }
+    void bindTitaniumCompOffline(TitaniumComp& editor,juce::AudioProcessor* owner){
+        const auto get=[this,owner]() -> CompProcessor* {
+            if(!logicalVendorEditor_||logicalVendorEditor_->processor.get()!=owner||
+               mixerSessionWorker_.busy()||logicalMixer_.readOnly()||studioBackupBusy_||nativeShowBusy_||
+               !logicalVendorSourceCurrent(*logicalVendorEditor_))return nullptr;
+            return dynamic_cast<CompProcessor*>(owner);
+        };
+        TitaniumComp::Host h;
+        h.read=[this,get]() -> std::optional<TitaniumComp::State> {
+            auto* p=get();if(!p)return {};
+            const auto power=logicalEditorFxPower(p);
+            return TitaniumComp::State{p->acceptedSettings(),
+                armix::ui::builtInFxBypass(power.valid,power.slotBypassed,power.rackBypassed,power.globalBypassed),
+                canSetLogicalEditorFxPower(p),power.slotBypassed,mixerSessionWorker_.busy(),true};
+        };
+        h.power=[this,get](bool bypass){return setLogicalEditorFxPower(get(),bypass);};
+        h.edit=[get](const auto& s){auto* p=get();return p&&p->applyUnpublishedSettings(s);};
+        bindTitaniumCompPresets(h,get);editor.bindHost(std::move(h));
+    }
+#endif
+
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+    using TitaniumEq=armix::builtin_fx::NativeTitaniumEqEditor;
+    using EqProcessor=armix::builtin_fx::ChannelEqProcessor;
+    using EqBand=armix::builtin_fx::Band;
+    std::uint64_t titaniumEqSequence_=0;
+    static juce::var titaniumEqBand(const EqBand& b){
+        auto o=std::make_unique<juce::DynamicObject>();
+        o->setProperty("enabled",b.enabled);o->setProperty("frequencyHz",b.frequencyHz);
+        o->setProperty("gainDb",b.gainDb);o->setProperty("q",b.q);o->setProperty("slope",int(b.slope));
+        return juce::var(o.release());
+    }
+    void bindTitaniumEqPresets(TitaniumEq::Host& h,std::function<EqProcessor*()> get,
+        std::function<bool(const TitaniumEq::Bands&)> apply){
+        constexpr auto catalog=EqProcessor::catalogIdentity;
+        h.list=[this,get,catalog]{
+            std::vector<TitaniumEq::Preset> out;
+            if(get())for(const auto& p:builtinFxUserPresets_.enumerate(catalog))out.push_back({p.id,p.name});
+            return out;
+        };
+        h.save=[this,get,catalog](const juce::String& name){
+            auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            armix::storage::BuiltInFxUserPreset entry;
+            entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
+            entry.settings=armix::storage::BuiltInFxAcceptedSnapshot::acceptedSettings(p,catalog);
+            const auto error=builtinFxUserPresets_.saveNew(entry);
+            if(error.isNotEmpty())emitNotice("EQ preset not saved: "+error,true);
+            return error.isEmpty();
+        };
+        h.recall=[this,get,apply=std::move(apply),catalog](const juce::String& id){
+            auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            armix::storage::BuiltInFxUserPreset entry;
+            const auto error=builtinFxUserPresets_.read(catalog,id,entry);
+            if(error.isNotEmpty()){emitNotice("EQ preset not loaded: "+error,true);return false;}
+            const auto bands=entry.settings.getProperty("bands",{});
+            const auto* rows=bands.getArray();
+            if(!rows||rows->size()!=int(armix::builtin_fx::ChannelEq::bandCount))return false;
+            TitaniumEq::Bands loaded{};
+            for(std::size_t i=0;i<loaded.size();++i){
+                const auto& x=(*rows)[int(i)];
+                loaded[i]={bool(x.getProperty("enabled",false)),float(x.getProperty("frequencyHz",0)),
+                    float(x.getProperty("gainDb",0)),float(x.getProperty("q",0)),
+                    int(x.getProperty("slope",12))==24?armix::builtin_fx::Slope::db24:armix::builtin_fx::Slope::db12};
+            }
+            if(!apply(loaded)){emitNotice("EQ preset not applied: changed insert, busy control, or incompatible sample rate",true);return false;}
+            return true;
+        };
+    }
+    void bindTitaniumEqLive(TitaniumEq& editor,armix::mixer::LiveChannelFxGraph::InstanceLease held,
+        std::uint64_t channel,std::size_t slot,juce::String token){
+        const auto id=armix::mixer::ChannelId{channel};
+        const auto power=[this,held,id,slot,token]{return engine_.retainedNativeFxPower(held,id,slot,token);};
+        const auto get=[held,power]() -> EqProcessor* {
+            return power().valid?dynamic_cast<EqProcessor*>(held->processor.get()):nullptr;
+        };
+        const auto canEdit=[this]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending()&&
+                engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
+        };
+        TitaniumEq::Host h;
+        h.read=[this,get,power,canEdit]() -> std::optional<TitaniumEq::State>{
+            auto* p=get();if(!p)return {};
+            const auto b=power();if(!b.valid)return {};
+            const bool edit=canEdit();
+            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),edit,
+                static_cast<bool>(pendingNativeEq_.owner)||!p->stateSnapshotQuiescent(),edit,b.slotBypassed,
+                armix::ui::builtInFxBypass(b.valid,b.slotBypassed,b.rackBypassed,b.globalBypassed)};
+        };
+        h.edit=[this,get,canEdit,held,channel,slot,token](std::size_t i,const EqBand& band){
+            auto* p=get();if(!p||!canEdit()||pendingNativeEq_.owner||!p->stateSnapshotQuiescent())return false;
+            const auto s=approvedNativeSnapshot();
+            const auto epoch=s.getProperty("device",{}).getProperty("epoch",{}),rev=s.getProperty("graph",{}).getProperty("revision",{});
+            const auto request="eq-"+juce::String(std::to_string(++titaniumEqSequence_));
+            auto q=std::make_unique<juce::DynamicObject>();
+            q->setProperty("action","nativeEqSetBand");q->setProperty("requestId",request);
+            q->setProperty("channelId",juce::String(std::to_string(channel)));q->setProperty("slot",int(slot));
+            q->setProperty("deviceEpoch",epoch);q->setProperty("graphRevision",rev);q->setProperty("instanceId",token);
+            q->setProperty("bandIndex",int(i));q->setProperty("band",titaniumEqBand(band));
+            onAction(juce::var(q.release()));
+            return pendingNativeEq_.owner==held&&pendingNativeEq_.request==request;
+        };
+        h.power=[this,held,id,slot,token,canEdit](bool bypass){
+            if(!canEdit()||!engine_.bypassRetainedNativeFx(held,id,slot,token,bypass))return false;
+            emitApprovedNativeSnapshot();return true;
+        };
+        bindTitaniumEqPresets(h,get,[this,get,canEdit,held,id,channel,slot,token](const auto& bands){
+            auto* p=get();if(!p||!canEdit()||pendingNativeEq_.owner||!p->stateSnapshotQuiescent())return false;
+            const auto state=approvedNativeSnapshot();
+            const auto epoch=state.getProperty("device",{}).getProperty("epoch",{}),rev=state.getProperty("graph",{}).getProperty("revision",{});
+            std::uint64_t e=0,r=0;
+            if(!armix::console::approvedNativeId(epoch,e)||!armix::console::approvedNativeId(rev,r)||
+               engine_.leaseNativeVst3Editor(e,r,id,slot,token)!=held)return false;
+            const auto n=++titaniumEqSequence_;
+            if(!p->queuePresetBank(bands,n))return false;
+            pendingNativeEq_.owner=held;
+            pendingNativeEq_.request="eq-"+juce::String(std::to_string(n));
+            pendingNativeEq_.channelId=juce::String(std::to_string(channel));
+            pendingNativeEq_.deviceEpoch=epoch.toString();pendingNativeEq_.revision=rev.toString();
+            pendingNativeEq_.instanceId=token;pendingNativeEq_.slot=int(slot);
+            pendingNativeEq_.started=juce::Time::getMillisecondCounter();
+            return true;
+        });
+        editor.bindHost(std::move(h));
+    }
+    void bindTitaniumEqOffline(TitaniumEq& editor,juce::AudioProcessor* owner){
+        const auto get=[this,owner]() -> EqProcessor* {
+            if(!logicalVendorEditor_||logicalVendorEditor_->processor.get()!=owner||
+               mixerSessionWorker_.busy()||logicalMixer_.readOnly()||studioBackupBusy_||nativeShowBusy_||
+               !logicalVendorSourceCurrent(*logicalVendorEditor_))return nullptr;
+            return dynamic_cast<EqProcessor*>(owner);
+        };
+        TitaniumEq::Host h;
+        h.read=[this,get]() -> std::optional<TitaniumEq::State>{
+            auto* p=get();if(!p)return {};
+            const auto power=logicalEditorFxPower(p);
+            return TitaniumEq::State{p->acceptedBands(),p->acceptedSampleRate(),true,mixerSessionWorker_.busy(),canSetLogicalEditorFxPower(p),power.slotBypassed,
+                armix::ui::builtInFxBypass(power.valid,power.slotBypassed,power.rackBypassed,power.globalBypassed)};
+        };
+        h.power=[this,get](bool bypass){return setLogicalEditorFxPower(get(),bypass);};
+        h.edit=[get](std::size_t i,const EqBand& b){
+            auto* p=get();if(!p||i>=armix::builtin_fx::ChannelEq::bandCount)return false;
+            auto bank=p->acceptedBands();bank[i]=b;return p->applyUnpublishedBank(bank);
+        };
+        bindTitaniumEqPresets(h,get,[get](const auto& bands){
+            auto* p=get();return p&&p->applyUnpublishedBank(bands);
+        });
+        editor.bindHost(std::move(h));
+    }
+#endif
+
+    bool useNativeFxFaceSizing() const {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return nativeMixerHost_&&nativeMixerHost_->nativeActive();
+#else
+        return false;
+#endif
+    }
+
+    void emitLogicalEditorResult(const juce::var& request,bool opened,const juce::String& error){
+        if(request.getProperty("requestId",{}).isString())
+            emitRoutingFxEditorReceipt(request,opened,false,error);
+        else if(!opened)emitNotice(error,true);
+    }
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+    std::uint64_t detachedFxSequence_=0;
+    bool bindDetachedBuiltInFx(juce::AudioProcessorEditor& editor,LogicalVendorEditor& fx){
+        using namespace armix::ui;
+        if(!detached_fx::supports(fx.insert.catalogId))return false;
+        auto* identity=fx.processor.get();
+        const auto power=[this,identity]{return logicalEditorFxPower(identity);};
+        const auto retained=[power]{return power().valid;};
+        const auto access=[this,retained]{
+            return retained()&&!sessionLifecycleShuttingDown_&&!logicalMixer_.readOnly()&&
+                !mixerSessionWorker_.busy()&&!deviceApply_.busy()&&!nativeShowBusy_&&
+                !studioBackupBusy_&&!engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+        };
+        const auto id=fx.insert.channel;
+        const auto slot=fx.insert.slot;
+        const auto* row=logicalMixer_.workspace().document().roster.find(id);
+        juce::MemoryBlock opening;
+        identity->getStateInformation(opening);
+        if(opening.isEmpty())return false;
+        const bool bound=detached_fx::bind(editor,*identity,builtinFxUserPresets_,{
+            retained,access,[power]{const auto p=power();
+                return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+            [this,access,power,identity]{
+                if(access())(void)setLogicalEditorFxPower(identity,!power().slotBypassed);
+            },[this,retained,id]{
+                std::vector<detached_fx::Context::Source> channels;
+                if(!retained())return channels;
+                for(const auto& row:logicalMixer_.workspace().document().roster.channels()){
+                    using Role=armix::mixer::ChannelRole;
+                    if(row.id!=id&&(row.role==Role::input||row.role==Role::group)&&
+                       row.id.value<=std::uint64_t(std::numeric_limits<std::int64_t>::max()))
+                        channels.push_back({row.id.value,juce::String::fromUTF8(row.name.c_str())});
+                }
+                return channels;
+            },(row?juce::String::fromUTF8(row->name.c_str())+" / ":juce::String{})+"OFFLINE"
+        },detachedFxSequence_);
+        if(bound)fx.builtInOpenState=std::move(opening);
+        return bound;
+    }
+#endif
     using Afterglow = armix::ui::VocalThrowAfterglowWindow;
     using ThrowProcessor = armix::builtin_fx::VocalThrowProcessor;
     using ThrowLease = armix::mixer::LiveChannelFxGraph::InstanceLease;
@@ -4087,9 +5090,14 @@ private:
         };
         const auto read=[this,state,current]() -> std::optional<Afterglow::Snapshot> {
             if(!current())return {};
-            return Afterglow::Snapshot{state->accepted,false,false,false,
-                !state->saving&&!logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&
-                afterglowControlAvailable(),false};
+            const auto& w=logicalMixer_.workspace();
+            const auto& f=state->insert;
+            const bool slot=w.slotFxBypassed(f.channel,f.slot,w.storedFx(f.channel,f.slot));
+            const bool rack=w.rackFxBypassed(f.channel);
+            const bool editable=!state->saving&&!logicalMixer_.readOnly()&&!mixerSessionWorker_.busy()&&afterglowControlAvailable();
+            Afterglow::Snapshot result{state->accepted,false,false,false,editable,slot||rack};
+            result.canPower=editable&&!rack;
+            return result;
         };
         const auto submit=[this,state,current,channel,slot](std::optional<Afterglow::Settings> settings) {
             if(!settings||!current()||state->saving||logicalMixer_.readOnly()||
@@ -4119,7 +5127,10 @@ private:
             }))return true;
             state->saving=false;return false;
         };
-        auto next=std::make_unique<Afterglow>(*this,read,submit,Afterglow::Power{},makeAfterglowServices(read));
+        auto next=std::make_unique<Afterglow>(*this,read,submit,[this,state,read](bool bypass){
+            const auto p=read();
+            return p&&p->canPower&&submitLogicalSlotPower(state->insert,bypass);
+        },makeAfterglowServices(read));
         if(!next->present(static_cast<bool>(request.getProperty("recenter",false))))
             return "Vocal Throw window could not be displayed; saved FX unchanged";
         afterglowWindow_=std::move(next);afterglowOwner_.reset();afterglowOfflineToken_=target;
@@ -4130,7 +5141,7 @@ private:
         std::uint64_t channel=0;
         std::size_t slot=0;
         if(!logicalFxTarget(request,channel,slot)) {
-            emitNotice("FX editor unavailable: the selected FX slot changed",true);
+            emitLogicalEditorResult(request,false,"FX editor unavailable: the selected FX slot changed");
             return;
         }
         if(const auto* row=logicalMixer_.workspace().document().roster.find({channel});
@@ -4140,6 +5151,7 @@ private:
                 diagnostics_.record("VOCAL_THROW_OFFLINE_EDITOR_REJECTED",error);
                 emitNotice(error,true);
             }
+            emitLogicalEditorResult(request,error.isEmpty(),error);
             return;
         }
         const auto requestedInstance=request.getProperty("instanceId",{}).toString();
@@ -4153,9 +5165,15 @@ private:
                 existing.instanceId=requestedInstance;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                 if(existing.runtime){
-                    if(existing.phase==LogicalVendorEditor::RuntimePhase::editing&&
+                    using Phase=LogicalVendorEditor::RuntimePhase;
+                    if(existing.phase==Phase::editing&&
                        existing.runtime->beginControl(armix::vst::RuntimeVst3Shared::openEditor))
-                        existing.phase=LogicalVendorEditor::RuntimePhase::opening;
+                        existing.phase=Phase::opening;
+                    if(request.getProperty("requestId",{}).isString()){
+                        if((existing.phase==Phase::starting||existing.phase==Phase::opening)&&
+                           existing.editorRequest.isVoid())existing.editorRequest=request;
+                        else emitLogicalEditorResult(request,false,"FX editor is already handling a command");
+                    }
                     return;
                 }
 #endif
@@ -4163,16 +5181,16 @@ private:
                     if(static_cast<bool>(request.getProperty("recenter",false)))
                         existing.window->present(true);
                     else existing.window->present();
-                    if(!existing.window->presentationConfirmed())
-                        emitNotice("FX editor window could not be presented",true);
+                    const bool visible=existing.window->presentationConfirmed();
+                    emitLogicalEditorResult(request,visible,visible?juce::String{}:"FX editor window could not be presented");
                 }
                 return; // Exact same logical FX: refocus without losing state.
             }
-            emitNotice("Finish the currently open FX editor first",true);
+            emitLogicalEditorResult(request,false,"Finish the currently open FX editor first");
             return;
         }
         if(mixerSessionWorker_.busy() || logicalMixer_.readOnly()) {
-            emitNotice("Finish the current mixer save before opening FX",true);
+            emitLogicalEditorResult(request,false,"Finish the current mixer save before opening FX");
             return;
         }
         LogicalVendorEditor prepared;
@@ -4183,20 +5201,40 @@ private:
         if(error.isEmpty()) {
             try {
                 if(auto editor=armix::ui::createHostedAudioEditor(*prepared.processor)) {
+                    auto* preparedView=editor.get();
                     const juce::Component::SafePointer<armix::builtin_fx::vocal_delay::SingerEditor> preparedDelay(
                         dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::VocalReverbEditor> preparedReverb(
                         dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor.get()));
                     const juce::Component::SafePointer<arsonmix::harmony_v2::HarmonyV2Editor> preparedHarmonyV2(
                         dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor.get()));
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+                    const juce::Component::SafePointer<TitaniumComp> preparedComp(
+                        dynamic_cast<TitaniumComp*>(editor.get()));
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+                    const juce::Component::SafePointer<TitaniumEq> preparedEq(dynamic_cast<TitaniumEq*>(editor.get()));
+#endif
                     prepared.window=std::make_unique<PluginEditorWindow>(
-                        prepared.processor->getName(),std::move(editor),*this);
+                        prepared.processor->getName(),std::move(editor),*this,useNativeFxFaceSizing());
                     if(static_cast<bool>(request.getProperty("recenter",false)))
                         prepared.window->present(true); // first-open must also centre on mixer
                     prepared.workspaceToken=logicalMixer_.workspace().workspaceToken();
                     prepared.instanceId=requestedInstance;
                     const bool visible=prepared.window->presentationConfirmed();
                     logicalVendorEditor_=std::move(prepared);
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+                    bindDetachedBuiltInFx(*preparedView,*logicalVendorEditor_);
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+                    if(auto* comp=preparedComp.getComponent())
+                        bindTitaniumCompOffline(*comp,logicalVendorEditor_->processor.get());
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+                    if(auto* eq=preparedEq.getComponent())
+                        bindTitaniumEqOffline(*eq,logicalVendorEditor_->processor.get());
+#endif
+                    bindLogicalEditorRackPower(*preparedView,logicalVendorEditor_->processor.get());
                     if(auto* harmony=preparedHarmonyV2.getComponent()){
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&
@@ -4231,7 +5269,7 @@ private:
                             return dynamic_cast<armix::builtin_fx::VocalReverbProcessor*>(identity);
                         },true);
                     }
-                    if(!visible)emitNotice("FX editor window could not be presented",true);
+                    emitLogicalEditorResult(request,visible,visible?juce::String{}:"FX editor window could not be presented");
                     return;
                 }
                 error="This FX does not provide a vendor editor";
@@ -4239,7 +5277,7 @@ private:
                 error="Vendor editor could not be opened";
             }
         }
-        emitNotice("FX editor unavailable: "+error,true);
+        emitLogicalEditorResult(request,false,"FX editor unavailable: "+error);
     }
 
     void saveClosedLogicalVendorEditor(bool shutdown=false) {
@@ -4297,6 +5335,14 @@ private:
             emitNotice("Vendor FX could not provide its settings",true);
             if(!shutdown)fx.window->setVisible(true);
             return;
+        }
+        if(fx.builtInOpenState){
+            if(bytes==*fx.builtInOpenState){logicalVendorEditor_.reset();return;}
+            if(bytes.isEmpty()){
+                emitNotice("FX settings unavailable; previous mixer state retained",true);
+                if(!shutdown)fx.window->setVisible(true);
+                return;
+            }
         }
         if(!logicalMixer_.saveFx(fx.insert,std::move(bytes),[this](juce::String error){
                 if(error.isEmpty())logicalVendorEditor_.reset();
@@ -4573,6 +5619,140 @@ private:
             browser_.emitEventIfBrowserIsVisible("arMixHotkeyRegistry",state);
     }
 
+    juce::String registerNativeHotkey(const juce::var& supplied,bool nativeLogicalCard=false) {
+        juce::String error;
+        const bool session=supplied.getProperty("scope","").toString()=="SESSION";
+        const auto sessionId=session && mixerSessionId_.isEmpty()
+            ? juce::Uuid().toDashedString().toLowerCase() : mixerSessionId_;
+        using Planner=armix::hotkey::NativeHotkeyCommandPlan;
+        Planner::Registration plan;
+        if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
+            error="HOTKEY_SESSION_CHANGED";
+        else {
+            const auto accepted=session?approvedNativeSnapshot():juce::var{};
+            bool verifiedLogical=false;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(_WIN32)
+            verifiedLogical=nativeLogicalCard&&canEditLogicalShortcut(accepted,supplied);
+#else
+            juce::ignoreUnused(nativeLogicalCard);
+#endif
+            plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
+                supplied,accepted,sessionId,verifiedLogical);
+            error=plan.error;
+        }
+        if(error.isEmpty() && session) {
+            if(mixerSessionId_.isEmpty())mixerSessionId_=sessionId;
+            if(hotkeys_.activeSession()!=mixerSessionId_)
+                error=hotkeys_.activateSession(mixerSessionId_);
+        }
+        // VST3 ParamID ownership stays in its specialized service.
+        if(error.isEmpty()&&plan.mapping.operation.startsWith("SET_FX_PARAM_")&&
+           !fxParameterHotkeyAdmitted(plan.mapping))
+            error="HOTKEY_PARAMETER_ID_OR_INSTANCE_UNAVAILABLE";
+        if(error.isEmpty())error=hotkeys_.upsert(std::move(plan.mapping));
+        return error;
+    }
+
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(_WIN32)
+    bool nativeFxShortcutCapturing_=false;
+    static bool canEditLogicalShortcut(const juce::var& snapshot,const juce::var& supplied) {
+        using namespace armix::native_mixer;
+        const auto p=MixerProjection::read(snapshot);
+        const auto id=decimalId(supplied.getProperty("channelId",{}));
+        const auto* row=p&&id?p->find(*id):nullptr;
+        const auto op=supplied.getProperty("operation",{}).toString();
+        return p&&p->logicalOnly&&p->logicalToken.isNotEmpty()&&row&&
+            (op=="SET_MUTE"||op=="SET_SOLO"||op=="SET_FX_RACK_BYPASS")&&
+            p->allows(*row,op=="SET_FX_RACK_BYPASS"?juce::String("FX_RACK_POWER"):op);
+    }
+    std::unique_ptr<juce::Component> nativeFxShortcutPanel(
+        std::uint64_t channel,int slot,const juce::String& instance,const juce::String& title,
+        const juce::String& operation) {
+        using namespace armix::hotkey;
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||
+           sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
+        const auto session=mixerSessionId_;
+        Mapping mapping;
+        mapping.id="hk-"+juce::Uuid().toDashedString();
+        mapping.scope="SESSION";
+        mapping.sessionId=session;
+        mapping.channelId=juce::String(std::to_string(channel));
+        mapping.operation=operation.isEmpty()?(slot<0?"SET_FX_RACK_BYPASS":"SET_FX_SLOT_BYPASS"):operation;
+        mapping.slot=slot;
+        mapping.insertId=instance;
+        const auto accepted=approvedNativeSnapshot();
+        const auto encoded=Registry::encode(mapping);
+        const bool logical=canEditLogicalShortcut(accepted,encoded);
+        if(NativeHotkeyCommandPlan::registrationError(encoded,accepted,logical).isNotEmpty())return {};
+        const auto sameTarget=[mapping](const Mapping& row){
+            return row.channelId==mapping.channelId&&row.operation==mapping.operation&&
+                   row.insertId==mapping.insertId;
+        };
+        if(hotkeys_.activeSession()==session)
+            for(const auto& row:hotkeys_.sessionEntries())
+                if(sameTarget(row)){mapping=row;break;}
+        const auto original=mapping;
+        const auto workspace=workspaceGeneration_;
+        juce::Component::SafePointer<ConsoleWindow> safe(this);
+        return std::make_unique<armix::native_mixer::NativeFxShortcutPanel>(
+            title,mapping.vk,mapping.modifiers,[safe,session,workspace,original,sameTarget](int vk,int mods,bool clear){
+                const juce::String changed="Mixer or shortcut changed. Reopen this editor.";
+                if(!safe||!safe->nativeMixerHost_||!safe->nativeMixerHost_->nativeActive()||
+                   safe->sessionLifecycleShuttingDown_||safe->mixerSessionId_!=session||safe->workspaceGeneration_!=workspace)
+                    return changed;
+                bool found=false;
+                if(safe->hotkeys_.activeSession()==session)
+                    for(const auto& row:safe->hotkeys_.sessionEntries())if(sameTarget(row)){
+                        if(found||row.id!=original.id||row.vk!=original.vk||row.modifiers!=original.modifiers)
+                            return changed;
+                        found=true;
+                    }
+                if(found!=(original.vk!=0))return changed;
+                auto next=original;next.vk=vk;next.modifiers=mods;
+                const auto error=clear?safe->hotkeys_.remove(original.id):
+                    safe->registerNativeHotkey(Registry::encode(next),true);
+                safe->hotkeyPollTimer_.sync();
+                if(error=="HOTKEY_ALREADY_MAPPED")
+                    return juce::String("Already used by an incompatible target. Distinct FX can share.");
+                if(error=="HOTKEY_PERSISTENCE_FAILED")
+                    return juce::String("Couldn't save the shortcut. Previous shortcuts are unchanged.");
+                if(error.isNotEmpty())return changed;
+                if(safe->nativeMixerHost_)
+                    safe->nativeMixerHost_->notice(clear?"Shortcut removed":"Shortcut saved",false);
+                return juce::String{};
+            },operation=="SET_MUTE"||operation=="SET_SOLO"?armix::native_mixer::NativeFxShortcutPanel::Target::mixer:
+                armix::native_mixer::NativeFxShortcutPanel::Target::fx,[safe](bool start){
+                if(!safe)return false;
+                const bool eligible=start&&safe->hotkeys_.captureWindowForeground();
+                const bool wasNative=safe->nativeFxShortcutCapturing_;
+                safe->nativeFxShortcutCapturing_=eligible;
+                if(wasNative||eligible)safe->hotkeys_.setCaptureMode(eligible);
+                safe->hotkeyPollTimer_.sync();
+                return eligible;
+            },[](const juce::KeyPress& pressed){
+                const auto code=pressed.getKeyCode();
+                int vk=0;
+                // JUCE Windows extended key codes retain their VK in the low word.
+                const auto extended=juce::KeyPress::F1Key^VK_F1;
+                if(code&extended)vk=code&~extended;
+                else if(code==juce::KeyPress::returnKey)vk=VK_RETURN;
+                else if(code==juce::KeyPress::escapeKey)vk=VK_ESCAPE;
+                else if(code==juce::KeyPress::backspaceKey)vk=VK_BACK;
+                else if(code==juce::KeyPress::tabKey)vk=VK_TAB;
+                else if(code>0&&code<=0xffff){
+                    const auto translated=::VkKeyScanW(static_cast<WCHAR>(code));
+                    if(translated!=-1)vk=translated&0xff;
+                }
+                if(vk<=0||vk>0xfe||vk==VK_CONTROL||vk==VK_SHIFT||vk==VK_MENU||
+                   vk==VK_LWIN||vk==VK_RWIN)vk=0;
+                const auto mods=pressed.getModifiers();
+                const bool win=(::GetKeyState(VK_LWIN)&0x8000)||(::GetKeyState(VK_RWIN)&0x8000);
+                return std::pair{vk,(mods.isAltDown()?1:0)|(mods.isCtrlDown()?2:0)|
+                    (mods.isShiftDown()?4:0)|(win?8:0)};
+            });
+    }
+#endif
+
     void handleNativeHotkeyIntent(const juce::var& args) {
         const auto action=args.getProperty("operation","").toString();
         const auto requestId=args.getProperty("requestId","").toString();
@@ -4592,29 +5772,7 @@ private:
                 const auto id=args.getProperty("mappingId",{}).toString();
                 error=hotkeys_.remove(id);
             } else if(action=="REGISTER") {
-                const auto supplied=args.getProperty("mapping",{});
-                const bool session=supplied.getProperty("scope","").toString()=="SESSION";
-                const auto sessionId=session && mixerSessionId_.isEmpty()
-                    ? juce::Uuid().toDashedString().toLowerCase() : mixerSessionId_;
-                using Planner=armix::hotkey::NativeHotkeyCommandPlan;
-                Planner::Registration plan;
-                if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
-                    error="HOTKEY_SESSION_CHANGED";
-                else {
-                    plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
-                        supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
-                    error=plan.error;
-                }
-                if(error.isEmpty() && session) {
-                    if(mixerSessionId_.isEmpty())mixerSessionId_=sessionId;
-                    if(hotkeys_.activeSession()!=mixerSessionId_)
-                        error=hotkeys_.activateSession(mixerSessionId_);
-                }
-                // VST3 ParamID ownership stays in its specialized service.
-                if(error.isEmpty()&&plan.mapping.operation.startsWith("SET_FX_PARAM_")&&
-                   !fxParameterHotkeyAdmitted(plan.mapping))
-                    error="HOTKEY_PARAMETER_ID_OR_INSTANCE_UNAVAILABLE";
-                if(error.isEmpty())error=hotkeys_.upsert(std::move(plan.mapping));
+                error=registerNativeHotkey(args.getProperty("mapping",{}));
             } else error="UNSUPPORTED_HOTKEY_OPERATION";
         }
         hotkeyPollTimer_.sync();
@@ -4753,8 +5911,10 @@ private:
             auto& doc=pending.capture.document;
             doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
                 logicalMixer_.workspace().document().id;
-            doc.resumeMain=pending.resumeMain && !operatorOutputMuted_ &&
-                !pending.capture.usedRecoveryCheckpoint&&!pending.capture.hasUnavailableState;
+            // No active playback at capture time does not mean the user
+            // muted MAIN. Keep explicit uncertain-checkpoint recovery gated.
+            doc.resumeMain=(pending.capture.usedRecoveryCheckpoint||pending.capture.hasUnavailableState)
+                ?std::optional<bool>{false}:checkpointMainIntent(pending.resumeMain);
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
             doc.soundPadBank=soundPad_.captureBank();
@@ -5011,6 +6171,7 @@ private:
     // the revision-scoped logical instance ID changes. Rebind ONLY that same
     // owner from a successful correlated ACK; a same-catalog replacement,
     // browser guess, stale revision or unrelated mixer edit cannot steal it.
+#if JUCE_WEB_BROWSER
     void rekeyFloatingLogicalPower(const juce::var& request,const juce::var& ack) {
         const auto requestId=request.getProperty("requestId","").toString();
         if(request.getProperty("operation","").toString()!="SET_FX_SLOT_BYPASS" ||
@@ -5060,6 +6221,7 @@ private:
         }
     }
 
+#endif
     void handleLogicalMixerIntent(const juce::var& request) {
         if(retainedOfflineFxActive_)retainedOfflineLastActivityMs_=monotonicMilliseconds();
         // Durable logical workspace edits never grant PCM admission.
@@ -5092,12 +6254,20 @@ private:
                 (!catalog_.busy() && catalog_.find(key));
         },[this](const auto& workspace,auto channel,auto slot,auto& insert,auto& processor) {
             return prepareLogicalFx(workspace,channel,slot,insert,processor);
-        },[safe=juce::Component::SafePointer<ConsoleWindow>(this),
-           origin=request](juce::var ack) {
+        },[safe=juce::Component::SafePointer<ConsoleWindow>(this)
+#if JUCE_WEB_BROWSER
+           ,origin=request
+#endif
+           ](juce::var ack) {
             if(safe==nullptr)return;
             // Commit callback runs on CONTROL after durable .smix replacement.
             // ACK is required before changing any owned popup identity.
+#if JUCE_WEB_BROWSER
             safe->rekeyFloatingLogicalPower(origin,ack);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            safe->deliverMixerPilotAck(ack);
+#endif
             if(safe->browser_.loaded)
                 safe->browser_.emitEventIfBrowserIsVisible("arMixLogicalAck",std::move(ack));
         },
@@ -5279,7 +6449,7 @@ private:
                         // Retire it only now: the verified blank graph is active.
                         self.engine_.playerStop();
                         self.playerCurrent_=-1;self.playerPendingIndex_=-1;self.playerOutputPendingIndex_=-1;
-                        self.playerPendingQueueFile_={};self.playerAutoAdvanceGate_.rearm();
+                        self.playerPendingQueueFile_= juce::File{};self.playerAutoAdvanceGate_.rearm();
                         self.emitPlayerState();
                         ++self.workspaceGeneration_; // graph committed even if checkpoint fails
                         self.mixerSessionId_=newId;
@@ -5417,6 +6587,7 @@ private:
             obj->setProperty("outputHoldReason",outputHoldReason_);
             obj->setProperty("outputArmRevision",juce::String(std::to_string(engine_.outputArmRevision())));
             obj->setProperty("nativeShowBusy",nativeShowBusy_);
+            obj->setProperty("nativeShowOutputsDisarmed",engine_.allOutputsDisarmed());
             obj->setProperty("channelAppearance",channelAppearance_.snapshot(accepted.getProperty("graph",{})));
             obj->setProperty("waitingAsioInputs",live.getProperty("waitingAsioInputs",0));
             obj->setProperty("externalOutputs",
@@ -5448,6 +6619,21 @@ private:
             obj->setProperty("physicalBusPatchPending",
                 live.getProperty("dryRoutingLab",{}).getProperty("busPatchPending",false));
             obj->setProperty("physicalBusSecondaryArmed",engine_.secondaryArmed());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            const auto diagnosticRoute=engine_.diagnosticRoute();
+            // Observational only: reuse the same worker measurement as the
+            // existing engine status; never infer LUFS from peak/RMS.
+            if(!showCheckpoint && authority=="CHANNEL_ID" &&
+               diagnosticRoute==armix::diagnostics::Route::normal &&
+               !directCallbackStalled_ && bool(live.getProperty("connected",false)) &&
+               live.hasProperty("masterLufs"))
+                obj->setProperty("nativeMainIntegratedLufs",live.getProperty("masterLufs",{}));
+            obj->setProperty("nativeAudioMainToneActive",diagnosticRoute==armix::diagnostics::Route::mainOutputTone);
+            obj->setProperty("nativeAudioMainToneAvailable",diagnosticRoute==armix::diagnostics::Route::normal&&
+                engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&!engine_.isOutputMuted()&&
+                !engine_.secondaryArmed()&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.hasPendingDirectRestore()&&!automaticDriverLifecycleBlocked());
+#endif
             // Transient cue is never saved into a .smix or restored after an
             // epoch/graph change. The button uses the callback receipt only.
             if(authority=="CHANNEL_ID"&&!retainedOfflineFxActive_)
@@ -5467,6 +6653,12 @@ private:
             obj->setProperty("secondaryOutputName",live.getProperty("secondaryOutputName",""));
             obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
             obj->setProperty("secondaryOutputRecoveryName",secondaryRecoveryName());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            obj->setProperty("nativeSecondaryAvailable",engine_.directRouteAuthorized()&&
+                !engine_.independentClockActive()&&!engine_.hasPendingDirectRestore()&&
+                !automaticDriverLifecycleBlocked()&&!directCallbackStalled_&&
+                engine_.diagnosticRoute()==armix::diagnostics::Route::normal);
+#endif
             obj->setProperty("secondaryMainReady",streamReady);
             obj->setProperty("secondaryMainEndpoint",streamReady?
                 live.getProperty("secondaryOutputName",{}):juce::var(""));
@@ -5540,12 +6732,36 @@ private:
             if(soundPad_.midiPadReady(i))r.push_back({Param::soundPadTrigger,i+1,"SoundPad - Pad "+std::to_string(i+1)});
         return r;
     }
+    void deliverApprovedMixerAck(juce::var ack) {
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(deliverMixerPilotAck(ack))return;
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",ack);
+    }
+    void deliverNativeFxPowerAck(const juce::var& ack) {
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(deliverMixerPilotAck(ack))return;
+#endif
+        if (browser_.loaded) browser_.emitEventIfBrowserIsVisible("arMixNativeFxPowerAck", ack);
+    }
+    bool mixerPresentationReady() {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // Native-primary readiness is latched only after its real surface is
+        // presented. An explicit compatibility browser handshake cannot admit it.
+        return nativeGuiReady_;
+#else
+        return browser_.loaded;
+#endif
+    }
     void emitApprovedNativeSnapshot()
     {
-        if (consoleSubscribed_ && browser_.loaded){
+        if (consoleSubscribed_ && mixerPresentationReady()){
             const auto snapshot=approvedNativeSnapshot();
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(auto* surface=nativeMixerTarget())surface->snapshot(snapshot);
+#endif
         }
     }
     void acceptPortableMidi(const juce::String& id,const juce::var& data){
@@ -5554,6 +6770,41 @@ private:
         serviceMidi();
         if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
     }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    void openNativeMidi(const juce::var& quickTarget={}){
+        if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+#if JUCE_WEB_BROWSER
+        if(midiWindow_&&midiWindow_->isVisible())midiWindow_->hide();
+#endif
+        if(!nativeMidiWindow_){
+            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>;
+            nativeMidiWindow_=std::make_unique<Window>(*this,"MIDI & Control Surfaces",nativeMixerHost_->nativeSurface().artwork(),760,510);
+            nativeMidiWindow_->panel.dispatch=[this](const juce::var& q){
+                if(sessionLifecycleShuttingDown_||updaterProbeMode_)return;
+                // LIST cancels armed/candidate Learn before draining MIDI.
+                if(q.getProperty("action",{})!=juce::var("list"))serviceMidi();
+                midi_.intent(q,monotonicMilliseconds());serviceMidi();
+                if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
+            };
+            nativeMidiWindow_->beforeHide=[this]{nativeMidiWindow_->panel.cancelBeforeHide();};
+        }
+        const bool compact=quickTarget.getProperty("operation",{}).isString();
+        nativeMidiWindow_->panel.setQuickLearnTarget(quickTarget);
+        const auto mixerBounds=getScreenBounds();
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect(mixerBounds);
+        if(!display)display=displays.getPrimaryDisplay();
+        const auto work=display?display->userArea:mixerBounds.expanded(12);
+        const auto size=armix::native_mixer::midiWindowGeometry(compact,mixerBounds.getWidth(),
+            mixerBounds.getHeight(),work.getWidth(),work.getHeight());
+        nativeMidiWindow_->setName(compact?"MIDI Learn":"MIDI & Control Surfaces");
+        nativeMidiWindow_->setResizeLimits(size.minWidth,size.minHeight,size.maxWidth,size.maxHeight);
+        nativeMidiWindow_->setSize(size.width,size.height);
+        if(!nativeMidiWindow_->ready())armix::ui::placeFloatingEditor(*nativeMidiWindow_,*this,true);
+        if(!nativeMidiWindow_->present()){emitNotice("Unable to open native MIDI window",true);return;}
+        nativeMidiWindow_->panel.requestList();emitApprovedNativeSnapshot();
+    }
+#endif
     void serviceMidi(){
         if(!midi_.active()||sessionLifecycleShuttingDown_)return;
         const auto now=monotonicMilliseconds();
@@ -5564,6 +6815,9 @@ private:
         // Existing mixer checkpoint owns the persistent UUID. Do not mint
         // a competing session id in the MIDI lane or force a vendor save.
         midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now,operatorOutputMuted_);
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(auto* surface=nativeMixerTarget())surface->setMidiIndicatorReady(midi_.hasReadyInput());
+#endif
         engine_.serviceNativeMidiBuiltinFx();
         // Dispatch outside MIDI iteration: the authoritative action handlers
         // may publish a new snapshot or invalidate the entire graph.
@@ -5611,24 +6865,38 @@ private:
         if(midiPollTimer_.getTimerInterval()!=cadence)midiPollTimer_.startTimer(cadence);
         // Native GUI projection at the normal console cadence, ACKs promptly.
         // MIDI scalar state is read by the existing 12 Hz mixer publication.
-        if(browser_.loaded&&browser_.isShowing()){
+        const bool browserMidi=browser_.loaded&&browser_.isShowing();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool nativeMidi=nativeMidiWindow_&&nativeMidiWindow_->ready();
+#else
+        constexpr bool nativeMidi=false;
+#endif
+        if(browserMidi||nativeMidi){
             auto acks=midi_.takeAcks();
             if(!acks.empty()||now-lastMidiProjectionMs_>=80){
                 if(auto projection=midi_.projection();projection.isObject()){
 #if JUCE_WINDOWS
                     projection.getDynamicObject()->setProperty("desktopManager",true);
 #endif
-                    browser_.emitEventIfBrowserIsVisible("arMixMidiProjection",projection);
+                    if(browserMidi)browser_.emitEventIfBrowserIsVisible("arMixMidiProjection",projection);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                    if(nativeMidi)nativeMidiWindow_->panel.receive(projection);
+#endif
                     lastMidiProjectionMs_=now;
                 }
             }
-            for(const auto& ack:acks)browser_.emitEventIfBrowserIsVisible("arMixMidiAck",ack);
+            for(const auto& ack:acks){
+                if(browserMidi)browser_.emitEventIfBrowserIsVisible("arMixMidiAck",ack);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(nativeMidi)nativeMidiWindow_->panel.ack(ack);
+#endif
+            }
         }
     }
     std::uint64_t lastMidiProjectionMs_=0;
 
-    // UI-only native transaction. No PCM mutation; never arm an output.
-    void handleNativeChannelIdentitySet(const juce::var& request)
+    // UI-only native transaction shared by WebView and JUCE. No PCM mutation.
+    juce::String applyNativeChannelIdentity(const juce::var& request)
     {
         const auto v=request.getProperty("requestId",{});
         const auto id=v.isString()?v.toString():juce::String{};
@@ -5643,18 +6911,73 @@ private:
                 acceptedAppearanceRequests_.remove(0);
             error=channelAppearance_.apply(request,approvedNativeSnapshot());
         }
-        auto ack=std::make_unique<juce::DynamicObject>();
-        ack->setProperty("requestId",id);
-        ack->setProperty("ok",error.isEmpty());
-        ack->setProperty("error",error);
-        if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixChannelIdentityAck",juce::var(ack.release()));
         if(error.isEmpty()) {
             diagnostics_.record("NATIVE_CHANNEL_APPEARANCE_SAVED",
                 request.getProperty("channelId","").toString());
-            emitApprovedNativeSnapshot();
         } else diagnostics_.record("NATIVE_CHANNEL_APPEARANCE_REJECTED",error);
+        return error;
     }
+
+    void handleNativeChannelIdentitySet(const juce::var& request)
+    {
+        const auto error=applyNativeChannelIdentity(request);
+        auto ack=std::make_unique<juce::DynamicObject>();
+        const auto id=request.getProperty("requestId",{});
+        ack->setProperty("requestId",id.isString()?id.toString():juce::String{});
+        ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
+        if(browser_.loaded)
+            browser_.emitEventIfBrowserIsVisible("arMixChannelIdentityAck",juce::var(ack.release()));
+        if(error.isEmpty())emitApprovedNativeSnapshot();
+    }
+
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    void openNativeChannelIdentity(const juce::String& id)
+    {
+        using namespace armix::native_mixer;
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        auto draft=ChannelIdentityDraft::read(approvedNativeSnapshot(),id);
+        if(!draft)return;
+        if(!nativeChannelIdentityWindow_){
+            using Window=NativeAuxiliaryWindow<NativeChannelIdentityPanel>;
+            auto& art=nativeMixerHost_->nativeSurface().artwork();
+            nativeChannelIdentityWindow_=std::make_unique<Window>(*this,"Channel Identity",art,302,339);
+            auto& window=*nativeChannelIdentityWindow_;
+            window.setResizable(false,false);window.setTitleBarTextCentred(false);window.setTitleBarHeight(35);
+            window.setContentComponentSize(302,304);
+            window.panel.onCancel=[this]{nativeChannelIdentityWindow_->hide();};
+            window.panel.submit=[this](const ChannelIdentityDraft& edit){
+                auto& w=*nativeChannelIdentityWindow_;
+                if(!w.ready()||!nativeMixerHost_||!nativeMixerHost_->nativeActive()){w.hide();return;}
+                auto current=ChannelIdentityDraft::read(approvedNativeSnapshot(),edit.id);
+                if(!current||current->workspace!=edit.workspace||current->roster!=edit.roster||
+                   current->epoch!=edit.epoch||current->revision!=edit.revision){
+                    w.panel.reject("Channel state changed. Reopen to edit current values.");return;
+                }
+                if(!current->writable){w.panel.reject("Channel identity is read-only.");return;}
+                if(current->sameValues(edit)){w.hide();return;}
+                // Unrelated graph edits (gain, bypass, etc.) do not invalidate
+                // the identity draft: the roster, epoch and workspace still match.
+                auto commit=edit;commit.graph=current->graph;
+                const auto error=applyNativeChannelIdentity(commit.request());
+                if(error.isNotEmpty()){
+                    if(error=="CHANNEL_NAME_ALREADY_IN_USE")w.panel.reject("This channel name is already in use.");
+                    else if(error.startsWith("STALE_"))w.panel.reject("Channel state changed. Reopen to edit current values.");
+                    else w.panel.reject("Cannot save channel identity. Changes were not applied.");
+                    return;
+                }
+                const auto confirmed=ChannelIdentityDraft::read(approvedNativeSnapshot(),edit.id);
+                emitApprovedNativeSnapshot();
+                if(confirmed&&confirmed->sameValues(edit))w.hide();
+                else w.panel.reject("Channel identity was saved; reopen to confirm.");
+            };
+        }
+        auto& window=*nativeChannelIdentityWindow_;
+        if(window.ready()&&window.panel.channelId()==id){window.toFront(true);return;}
+        window.setName("CHANNEL IDENTITY - "+draft->title);
+        window.panel.begin(std::move(*draft));
+        if(window.present())window.panel.focusName();
+    }
+#endif
 
     // One native dispatcher; the source of truth is the already installed
     // ENGINE callback. This code executes on the JUCE message thread, not RT.
@@ -5673,7 +6996,7 @@ private:
             ack->setProperty("requestId",request.getProperty("requestId",{}));
             ack->setProperty("status","REJECTED");
             ack->setProperty("errorCode","AUDIO_DEVICE_APPLY_IN_PROGRESS");
-            browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",juce::var(ack.release()));
+            deliverApprovedMixerAck(juce::var(ack.release()));
             return;
         }
         const auto beforeLive=engine_.status();
@@ -5705,7 +7028,7 @@ private:
                 const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(catalogId);
                 // Native FX do not depend on third-party catalog scans.
                 const bool externalCatalog=builtIn==nullptr;
-                const auto* plugin=externalCatalog?catalog_.find(catalogId):nullptr;
+                const auto* plugin=externalCatalog?catalog_.findListed(catalogId):nullptr;
                 std::uint64_t ep=0,rev=0,roster=0,target=0;
                 if((externalCatalog&&(!plugin||catalog_.busy()))||nativeShowBusy_||
                    studioBackupBusy_||engine_.isGraphSwitchPending()) {
@@ -6154,9 +7477,9 @@ private:
                 ack->getProperty("errorCode").toString()+
                 " | secondaryArmed="+juce::String(engine_.secondaryArmed()?"YES":"NO"));
         }
-        if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",
-                                               juce::var(ack.release()));
+        if(operation=="APPLY_WIRE_TRANSACTION"&&!nativeStillAdmitted)
+            diagnostics_.record("NATIVE_WIRE_REJECTED",ack->getProperty("errorCode").toString());
+        deliverApprovedMixerAck(juce::var(ack.release()));
         // NEVER emit a same-handler optimistic snapshot. The approved browser
         // sends arMixConsoleSubscribe AFTER ACK and verifies a later producer
         // readback before moving fader/route UI from its accepted state.
@@ -6314,6 +7637,9 @@ private:
     }
     void emitDeviceInventory(bool explicitRescan){
         auto inventory=collectDeviceInventory(explicitRescan);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->deviceInventory(inventory);
+#endif
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",inventory);
     }
 
@@ -6455,11 +7781,11 @@ private:
 #if JUCE_WINDOWS
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         if(!scope.isObject())return;
-        performanceWindowScope_=scope;
-        if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,
-          [this](const juce::String& name,const juce::var& payload){
+        auto relay=[this](const juce::String& name,const juce::var& payload){
             if(name=="arMixPerformanceWindowReady"){
+#if JUCE_WEB_BROWSER
                 if(performanceWindow_)performanceWindow_->emit("arMixPerformanceWindowScope",performanceWindowScope_);
+#endif
             }else if(name=="arMixPerformanceWindowVisibility"){
                 if(!bool(payload.getProperty("visible",false))){
                     stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};
@@ -6485,8 +7811,34 @@ private:
                 args->setProperty("instanceId",payload.getProperty("instanceId",{}));
                 requestPerformance(juce::var(args.release()),action);
             }
-          });
+          };
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+#if JUCE_WEB_BROWSER
+            if(performanceWindow_&&performanceWindow_->isVisible())performanceWindow_->hide();
+#endif
+            if(!nativePerformanceWindow_){
+                using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>;
+                nativePerformanceWindow_=std::make_unique<Window>(*this,"Performance Monitor",nativeMixerHost_->nativeSurface().artwork(),850,440);
+                nativePerformanceWindow_->panel.dispatch=[relay](const juce::var& q){relay("arMixPerformanceWindowIntent",q);};
+                nativePerformanceWindow_->onHidden=[this]{stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};};
+            }
+            // A second right-click can raise the existing window, but must
+            // not change the target of a capture already in progress.
+            if(!nativePerformanceWindow_->panel.busy()){
+                performanceWindowScope_=scope;
+                nativePerformanceWindow_->panel.setScope(scope);
+            }
+            if(!nativePerformanceWindow_->present()){nativePerformanceWindow_->hide();emitNotice("Unable to open native Performance Monitor",true);}
+            return;
+        }
+        if(nativePerformanceWindow_&&nativePerformanceWindow_->ready())nativePerformanceWindow_->hide();
+#endif
+#if JUCE_WEB_BROWSER
+        performanceWindowScope_=scope;
+        if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,std::move(relay));
         if(!performanceWindow_->present()){performanceWindow_->hide();emitNotice("Unable to open Performance Monitor",true);}
+#endif
 #else
         juce::ignoreUnused(scope);
 #endif
@@ -6495,8 +7847,13 @@ private:
         auto v=std::make_unique<juce::DynamicObject>();
         v->setProperty("requestId",request);v->setProperty("state",state);v->setProperty("data",data);
         const juce::var message(v.release());
-        if(performanceWindow_&&performanceWindow_->ready())performanceWindow_->emit("arMixPerformanceCheck",message);
-        else if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",message);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativePerformanceWindow_&&nativePerformanceWindow_->ready()){nativePerformanceWindow_->panel.receive(message);return;}
+#endif
+#if JUCE_WEB_BROWSER
+        if(performanceWindow_&&performanceWindow_->ready()){performanceWindow_->emit("arMixPerformanceCheck",message);return;}
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",message);
     }
     void stopPerformance(const juce::String& reason) {
         if(!performanceJob_)return;
@@ -6508,7 +7865,13 @@ private:
     }
     const char* performanceInterruption(const PerformanceJob& job) const noexcept {
         armix::diagnostics::PerformanceCaptureScope scope;
-        scope.windowAvailable=browser_.loaded||(performanceWindow_&&performanceWindow_->ready());
+        scope.windowAvailable=browser_.loaded;
+#if JUCE_WEB_BROWSER
+        scope.windowAvailable=scope.windowAvailable||(performanceWindow_&&performanceWindow_->ready());
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        scope.windowAvailable=scope.windowAvailable||(nativePerformanceWindow_&&nativePerformanceWindow_->ready());
+#endif
         scope.exclusiveTransaction=job.exclusiveTransactionObserved||deviceApply_.busy();
         // Do not inspect the installed graph during a reentrant device lease.
         if(!scope.windowAvailable||scope.exclusiveTransaction)return scope.interruption();
@@ -7390,7 +8753,13 @@ private:
     // A closed output gate is not a saved STOP. Preserve actual hold intent
     // separately from a pending first sound or a transient device handoff.
     std::optional<bool> checkpointMainIntent(bool continuing) const {
-        if(operatorOutputMuted_)return false;
+        if(operatorOutputMuted_) {
+            // A workspace/Show transaction hold expires on app restart;
+            // don't turn it into an explicit, permanent saved mute.
+            if(outputHoldReason_=="OPERATOR_STOP" || outputHoldReason_=="SAVED_MUTED" ||
+               outputHoldReason_=="CHECKPOINT_RECOVERY")return false;
+            return std::nullopt;
+        }
         if(continuing)return true;
         return std::nullopt;
     }
@@ -7521,6 +8890,18 @@ private:
             });
     }
 
+    void publishPhysicalPatchAck(const char* event,const juce::var& ack){
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        (void)deliverMixerPilotAck(ack);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,ack);
+    }
+    void publishAudioDeviceApplyAck(const juce::var& ack){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_)nativeMixerHost_->deviceApplyAck(ack);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",ack);
+    }
     struct PendingDeviceApply {
         juce::var args;
         std::uint64_t queuedAt=0;
@@ -7537,7 +8918,7 @@ private:
         ack->setProperty("state",state);
         ack->setProperty("error",error);
         const juce::var result(ack.release());
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
+        publishAudioDeviceApplyAck(result);
     }
 
     bool explicitApplyTransitionPending() {
@@ -7590,6 +8971,7 @@ private:
         // JUCE device lifecycle runs on the message thread, including ASIO's
         // modal callbacks. Serialize transactions across nested dispatch.
         const auto id=args.getProperty("requestId",{}).toString().substring(0,64);
+        const bool preserveOutputIntent=args.getProperty("action",{}).toString()=="nativeAudioPinsApply";
         if(!resumed&&(deviceApply_.busy()||pendingDeviceApply_||
             (!automaticDriverLifecycleBlocked()&&explicitApplyTransitionPending()))) {
             const auto config=args.getProperty("config",{});
@@ -7622,7 +9004,7 @@ private:
             ack->setProperty("state","RECOVERY_REQUIRED");
             ack->setProperty("error","Audio callback has not returned. Mixer retained; retry after it recovers or restart the application.");
             const juce::var result(ack.release());
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
+            publishAudioDeviceApplyAck(result);
             return;
         }
         auto applying=deviceApply_.tryBegin(
@@ -7654,7 +9036,7 @@ private:
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
             const juce::var result(ack.release());
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",result);
+            publishAudioDeviceApplyAck(result);
         };
         const auto generation=args.getProperty("expectedDeviceGeneration",{});
         const auto hasPins=[&](const char* name) {
@@ -7664,7 +9046,7 @@ private:
         };
         // A queued endpoint-only selection can be revalidated by driver name.
         // Never reinterpret requested physical pin indices on a later device.
-        const bool revalidateSelection=resumed&&!hasPins("enabledInputs")&&!hasPins("enabledOutputs")&&
+        const bool revalidateSelection=resumed&&!preserveOutputIntent&&!hasPins("enabledInputs")&&!hasPins("enabledOutputs")&&
             config.getProperty("assignSelectedPlaybackPinsToMain",false)!=juce::var(true)&&
             config.getProperty("confirmRetainedPinMapping",false)!=juce::var(true);
         if(id.isEmpty()||!(generation.isDouble()||generation.isInt()||generation.isInt64())||
@@ -7683,10 +9065,27 @@ private:
         const auto prepared=Apply::prepare(engine_.devices(),config);
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
 
+        if(preserveOutputIntent){
+            // Hardware Pins owns only masks of the currently verified device.
+            // Neither endpoint changes, format changes nor a MAIN remap can
+            // enter through this native-only intent.
+            if(retainedOfflineFxActive_||mixerSessionRecoveryPending_||!engine_.hasBoundMixerRoute())
+                return send(false,"NEEDS_REMAP","Verify the mixer in Audio Device before changing its hardware pin mask.");
+            const auto active=currentDeviceSnapshot();
+            const auto& req=prepared.requested;
+            if(active.getProperty("driverReadbackStale",{})!=juce::var(false)||
+               active.getProperty("open",{})!=juce::var(true)||
+               req.assignMain||req.confirmRetainedPinMapping||req.backend!=active.getProperty("backend",{}).toString()||
+               req.capture!=active.getProperty("captureDevice",{}).toString()||
+               req.playback!=active.getProperty("playbackDevice",{}).toString()||
+               req.rate<=0.||req.block<=0.||req.rate!=double(active.getProperty("rate",{}))||
+               req.block!=double(active.getProperty("buffer",{})))
+                return send(false,"REJECTED","Hardware changed. Refresh Audio I/O before applying pins.");
+        }
         const auto& typeName=prepared.requested.backend;
         const bool starterRequested=args.getProperty("config",{}).getProperty("seedStarterInputs",false)==juce::var(true)&&
-            !prepared.requested.capture.isEmpty()&&smartStarterInputsAllowed()&&
-            !prepared.requested.confirmRetainedPinMapping&&id.startsWith("approved-io-");
+            !preserveOutputIntent&&!prepared.requested.capture.isEmpty()&&smartStarterInputsAllowed()&&
+            !prepared.requested.confirmRetainedPinMapping&&(id.startsWith("approved-io-")||id.startsWith("native-io-"));
         if(prepared.requested.confirmRetainedPinMapping) {
             if(engine_.secondaryArmed())return send(false,"NEEDS_REMAP",
                 "Disconnect additional output before confirming a changed physical pin mapping.");
@@ -7750,7 +9149,7 @@ private:
         const auto start=monotonicMilliseconds();
         const bool journaled=!Apply::isMappingOnly(prepared);
         const bool priorDeviceQuarantine=startupDeviceQuarantined_;
-        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,
+        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,preserveOutputIntent,
                                 journaled,priorDeviceQuarantine,starterRequested]
                 (const Apply::ApplyResult& result,bool readDevice=true) {
             if(journaled&&result.state!=Apply::Outcome::deferred)
@@ -7798,7 +9197,8 @@ private:
                     else emitNotice(juce::String(seeded)+" starter mono input route(s) prepared · review Inputs.",false);
                 }
                 startupAudioSetupMissingProfile_=false;
-                requestAutomaticMain(false);
+                if(!preserveOutputIntent||previousMonitor)requestAutomaticMain(false);
+                else autoMainEpoch_=0;
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
                 break;
@@ -7864,7 +9264,7 @@ private:
             },
             [this] {engine_.beginManualAudioSetup();},
             [this,previousMixerBound,send,typeName,start,streamGeneration,prepared,
-             finishLiveApply,priorDeviceQuarantine,journaled,&liveApplyDeferred](MixerBindingMode mode) -> Apply::BindResult {
+             finishLiveApply,priorDeviceQuarantine,journaled,preserveOutputIntent,previousMonitor,&liveApplyDeferred](MixerBindingMode mode) -> Apply::BindResult {
                 // Do not classify a new transaction using an old restore error.
                 mixerSessionError_.clear();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
@@ -7891,7 +9291,7 @@ private:
                         prepared.requested.playback==prepared.before.outputDeviceName;
                     auto parked=sameAsio?retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
                     const auto error=startOfflineRuntimeRestore(mode,false,
-                        [this,send,typeName,start,streamGeneration,priorDeviceQuarantine,journaled,parked=std::move(parked)]
+                        [this,send,typeName,start,streamGeneration,priorDeviceQuarantine,journaled,preserveOutputIntent,previousMonitor,parked=std::move(parked)]
                         (bool restored,const juce::String& failure) mutable {
                             if(journaled)finishExplicitDeviceTransaction(restored,priorDeviceQuarantine);
                             if(restored){
@@ -7901,7 +9301,7 @@ private:
                                 if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
                                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
                                 wasapiRecovery_.recovered();
-                                requestAutomaticMain(false); // same explicit Apply admission, including internal sources
+                                if(!preserveOutputIntent||previousMonitor)requestAutomaticMain(false); // same explicit Apply admission, including internal sources
                                 resumeRecoveredOfflineStream(parked,streamGeneration,asioRecoveryEpoch_);
                                 diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                                     typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
@@ -8088,6 +9488,15 @@ private:
     std::map<juce::String,std::wstring> secondaryPublishedIds_;
     std::optional<juce::var> pendingSecondaryStop_;
     std::uint64_t secondaryInventoryAt_=0;
+    void deliverSecondaryOutput(const juce::String& event,const juce::var& payload){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+            if(event=="arMixSecondaryOutputInventory")nativeMixerHost_->secondaryOutputInventory(payload);
+            else nativeMixerHost_->secondaryOutputAck(payload);
+        }
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,payload);
+    }
     void emitSecondaryInventory() {
         if(secondaryInventoryRequest_.isEmpty()||!secondaryInventoryCache_)return;
         const auto request=std::exchange(secondaryInventoryRequest_,juce::String{});
@@ -8117,7 +9526,7 @@ private:
         result->setProperty("preferredOutput",preferred);
         result->setProperty("hasSavedOutput",secondaryPreference_&&secondaryPreference_->prepare);
         result->setProperty("error",inventory.error);
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputInventory",juce::var(result.release()));
+        deliverSecondaryOutput("arMixSecondaryOutputInventory",juce::var(result.release()));
     }
     void requestSecondaryInventory(const juce::var& args) {
         const auto id=args.getProperty("requestId",{}).toString();
@@ -8406,9 +9815,8 @@ private:
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("requestId",args.getProperty("requestId",{}));
         ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPhysicalBusOutputAck",juce::var(ack.release()));
-        // The correlated NACK is sufficient: never query the vendor or
-        // broadcast a second notice from a rejected/reentrant request.
+        publishPhysicalPatchAck("arMixPhysicalBusOutputAck",juce::var(ack.release()));
+        // Rejected/reentrant controls resolve only the correlated NACK.
         if(error.isEmpty()&&!deviceApply_.busy()&&!directCallbackStalled_)
             emitApprovedNativeSnapshot();
     }
@@ -9088,7 +10496,7 @@ private:
         auto* processor=dynamic_cast<armix::builtin_fx::ChannelEqProcessor*>(
             pendingNativeEq_.owner->processor.get());
         if(!processor){pendingNativeEq_={};return;}
-        armix::builtin_fx::ChannelEqProcessor::Completion completion;
+        armix::builtin_fx::ChannelEqProcessor::Completion completion{};
         if(!processor->pollCompletion(completion)){
             if(juce::Time::getMillisecondCounter()-pendingNativeEq_.started<3000u)
                 return;
@@ -9243,11 +10651,13 @@ private:
         if(!completed&&proc&&proc->identity()==p.id) {
             // Retain a live outstanding lease rather than pretending a timeout
             // cancelled audio. A removed graph may abandon the old lease.
-            if(juce::Time::getMillisecondCounter()-p.started<3000u||deEzzerLease(p.request)==p.owner)return;
+            const bool retained=p.request.valid?deEzzerLease(p.request)==p.owner:
+                engine_.retainsRoutedFxEditor(p.request.epoch,p.owner);
+            if(juce::Time::getMillisecondCounter()-p.started<3000u||retained)return;
         }
         const bool matched=completed&&ack.requested==p.id&&ack.sequence==p.sequence&&
             deEzzerLease(p.request)==p.owner;
-        emitDeEzzerReply("arMixBuiltinDeEzzerAck",p.request,matched,
+        if(p.request.valid)emitDeEzzerReply("arMixBuiltinDeEzzerAck",p.request,matched,
             matched?"ack":nullptr,matched?armix::builtin_fx::de_ezzer::bridge::encode(ack):juce::var{});
         p={};
     }
@@ -9275,21 +10685,64 @@ private:
             armix::builtin_fx::enhancer::Control::Ack ack{};
             const bool completed=proc&&proc->pollAck(ack);
             const bool same=proc&&proc->instance()==p.instance&&proc->epoch()==p.epoch;
-            const bool current=same&&enhancerLease(p.request)==p.owner;
+            const bool current=same&&(p.nativeLease?p.nativeLease():enhancerLease(p.request)==p.owner);
+            const auto reply=[&](bool ok){
+                if(p.nativeCompletion)p.nativeCompletion(ok);
+                else emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,ok,
+                    ok?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
+            };
             if(!completed&&current){
                 if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
-                    p.timeoutNotified=true;
-                    emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,false);
+                    p.timeoutNotified=true;reply(false);
                 }
                 return false; // no invented cancellation of an audio-owned command
             }
             const bool matched=completed&&current&&ack.applied&&ack.epoch==p.epoch&&ack.revision==p.revision;
-            if(!p.timeoutNotified)
-                emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,matched,
-                    matched?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
+            if(!p.timeoutNotified)reply(matched);
             return true;
         });
     }
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+    void bindNativeEnhancer(armix::builtin_fx::EnhancerNativeEditor& face,
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner,std::uint64_t epoch,
+        armix::mixer::ChannelId channel,std::size_t slot,const juce::String& token){
+        using namespace armix::builtin_fx;
+        using armix::ui::builtInFxBypass;
+        const auto power=[this,owner,channel,slot,token]{
+            return engine_.retainedNativeFxPower(owner,channel,slot,token);
+        };
+        const auto lease=[this,owner,epoch,power]{
+            return engine_.retainsRoutedFxEditor(epoch,owner)&&power().valid;
+        };
+        const auto access=[this,lease]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                !engine_.independentClockActive()&&!engine_.isGraphSwitchPending()&&lease();
+        };
+        face.bindHost({access,
+            [this,owner,lease,access](enhancer::Parameters values,std::uint64_t base,EnhancerNativeEditor::Reply done){
+                auto* proc=dynamic_cast<EnhancerProcessor*>(owner->processor.get());
+                if(!proc||!proc->isReady()||!access()||!values.valid()||base!=proc->revision()||
+                   base==std::numeric_limits<std::uint64_t>::max()||!proc->stateSnapshotQuiescent()||
+                   pendingNativeEnhancers_.size()>=64||
+                   std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
+                       [&owner](const auto& pending){return pending.owner==owner;}))return false;
+                // Reserve on CONTROL before submitting. The existing timer,
+                // not the editor's lifetime, owns completion and persistence.
+                if(pendingNativeEnhancers_.capacity()<64)pendingNativeEnhancers_.reserve(64);
+                PendingNativeEnhancer pending{owner,{},proc->instance(),proc->epoch(),base+1,
+                    juce::Time::getMillisecondCounter(),false,lease,std::move(done)};
+                if(!proc->queue({pending.epoch,pending.revision,values}))return false;
+                pendingNativeEnhancers_.push_back(std::move(pending));return true;
+            },
+            [power]{const auto p=power();return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+            [this,owner,channel,slot,token,power,access]{
+                if(!access())return;
+                const auto p=power();
+                if(p.valid&&!p.globalBypassed&&!p.rackBypassed&&
+                   engine_.bypassRetainedNativeFx(owner,channel,slot,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+            }});
+    }
+#endif
     auto keyControlLease(const armix::builtin_fx::NativeFxControlRequest& r) {
         return r.valid&&!r.unbound?engine_.leaseNativeVst3Editor(r.epoch,r.revision,
             armix::mixer::ChannelId{r.channel},static_cast<std::size_t>(r.slot),
@@ -9318,7 +10771,8 @@ private:
             auto* proc=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(p.owner->processor.get());
             armix::builtin_fx::KeyControlProcessor::Completion ack{};
             const bool completed=proc&&proc->pollCompletion(ack);
-            const bool current=proc&&keyControlLease(p.request)==p.owner;
+            const bool current=proc&&(p.desktopLease?p.desktopLease():keyControlLease(p.request)==p.owner);
+            if(p.desktopLease)return completed||!current;
             if(!completed&&current){
                 if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
                     p.timeoutNotified=true;
@@ -9352,6 +10806,22 @@ private:
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(reply.release()));
     }
     void servicePendingNativeAntiNoiz() {
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+        // Same CONTROL service as the classic bridge. Browser-free windows
+        // keep one mailbox receipt per retained processor, never one rack-wide lock.
+        for(std::size_t i=0,remaining=desktopAntiNoiz_.size();remaining>0;--remaining){
+            auto& job=desktopAntiNoiz_[i];
+            auto* p=dynamic_cast<armix::builtin_fx::AntiNoizProcessor*>(job.owner->processor.get());
+            armix::builtin_fx::AntiNoizProcessor::Completion ack{};
+            const bool done=p&&p->pollCompletion(ack),current=p&&job.desktopRetains();
+            if(!done&&current){++i;continue;}
+            const bool matched=done&&current&&ack.applied&&ack.id==job.id;
+            auto notify=std::move(job.desktopCompletion);
+            desktopAntiNoiz_.erase(desktopAntiNoiz_.begin()+static_cast<std::ptrdiff_t>(i));
+            // A callback may append a follow-up, not invalidate an in-use iterator.
+            if(notify)notify(matched);
+        }
+#endif
         auto& job=pendingNativeAntiNoiz_;
         if(!job.owner)return;
         auto* p=dynamic_cast<armix::builtin_fx::AntiNoizProcessor*>(job.owner->processor.get());
@@ -9493,18 +10963,18 @@ private:
             D::Completion c{};
             if(d&&d->pollCompletion(c)){
                 const bool accepted=c.applied&&c.requestId==i->sequence;
-                emitDuckerReply(i->identity,"arMixBuiltinDuckerAck",
+                if(i->identity.hasProperty("requestId"))emitDuckerReply(i->identity,"arMixBuiltinDuckerAck",
                     accepted?"APPLIED":"REJECTED",accepted?"":"DSP_EDIT_REJECTED");
                 i=pendingNativeDuckers_.erase(i);continue;
             }
             if(!d||!engine_.retainsRoutedFxEditor(
                     static_cast<std::uint64_t>(i->identity.getProperty("deviceEpoch",{}).toString().getLargeIntValue()),i->owner)){
-                emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","REJECTED","INSTANCE_RETIRED");
+                if(i->identity.hasProperty("requestId"))emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","REJECTED","INSTANCE_RETIRED");
                 i=pendingNativeDuckers_.erase(i);continue;
             }
             if(!i->timeoutNotified&&juce::Time::getMillisecondCounter()-i->started>3000u){
                 i->timeoutNotified=true; // not a false rollback; still drain late completion
-                emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","PENDING","WAITING_FOR_AUDIO");
+                if(i->identity.hasProperty("requestId"))emitDuckerReply(i->identity,"arMixBuiltinDuckerAck","PENDING","WAITING_FOR_AUDIO");
             }
             ++i;
         }
@@ -9623,7 +11093,7 @@ private:
         ctx->setProperty("slot",slot);state.context=juce::var(ctx.release());
         return state;
     }
-    void openNativeSonKuPilot(const juce::var& args) {
+    void openNativeSonKuPilot(const juce::var& args,bool rackReceipt=false) {
         const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
         const auto channel=req.rawChannel.toString(),instance=req.rawInstance.toString(),epoch=req.rawEpoch.toString();
         const auto receipt=[&](bool ok,const char* reason=""){
@@ -9636,7 +11106,8 @@ private:
             ack->setProperty("skin",skin);
             diagnostics_.record(ok?"SONKU_NATIVE_EDITOR_PRESENTED":"SONKU_NATIVE_EDITOR_REJECTED",
                 juce::String("renderer=JUCE_SVG_PNG skin=")+skin+" instance="+instance+" request="+req.request+" reason="+juce::String(reason));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
+            if(rackReceipt)emitRoutingFxEditorReceipt(args,ok,false,juce::String(reason));
+            else if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
         };
         if(!sonkuNativeGuiEnabled())return receipt(false,"NATIVE_DISABLED");
         if(!req.valid||req.unbound)return receipt(false,"LIVE_IDENTITY_REQUIRED");
@@ -9924,6 +11395,111 @@ private:
             "arMixBuiltinHarmonySnapshot",juce::var(reply.release()));
     }
 
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+    struct LegacyHarmonyReceipt {
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
+        std::uint64_t epoch;
+    };
+    std::vector<LegacyHarmonyReceipt> legacyHarmonyReceipts_;
+    std::uint64_t legacyHarmonySequence_=0;
+    void serviceLegacyHarmonyReceipts(){
+        std::erase_if(legacyHarmonyReceipts_,[this](const auto& item){
+            auto& proc=static_cast<armix::builtin_fx::ChannelHarmonyProcessor&>(*item.owner->processor);
+            armix::builtin_fx::ChannelHarmonyProcessor::Completion ack{};
+            if(proc.pollCompletion(ack))return true;
+            return !engine_.isGraphSwitchPending()&&!engine_.retainsRoutedFxEditor(item.epoch,item.owner);
+        });
+    }
+    void bindLegacyHarmony(armix::builtin_fx::LegacyHarmonyNativeEditor& face,
+                           const armix::mixer::LiveChannelFxGraph::InstanceLease& owner,
+                           std::uint64_t epoch, std::uint64_t channelId,std::size_t slot,juce::String token){
+        using P=armix::builtin_fx::ChannelHarmonyProcessor;
+        using Face=armix::builtin_fx::LegacyHarmonyNativeEditor;
+        const armix::mixer::ChannelId channel{channelId};
+        const auto power=[this,owner,channel,slot,token]{return engine_.retainedNativeFxPower(owner,channel,slot,token);};
+        const auto retained=[this,owner,epoch,power]{return engine_.retainsRoutedFxEditor(epoch,owner)&&power().valid;};
+        const auto access=[this]{
+            return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                   !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                   !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+        };
+        const auto sources=[this,retained,channel]{
+            std::vector<Face::Source> result;
+            if(!retained())return result;
+            const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+            if(const auto* items=rows.getArray())for(const auto& row:*items){
+                const auto role=row.getProperty("role",{}).toString();
+                std::uint64_t id=0;
+                if((role=="INPUT"||role=="GROUP")&&armix::console::approvedNativeId(row.getProperty("id",{}),id)&&
+                   id!=channel.value&&id<=std::uint64_t(std::numeric_limits<std::int64_t>::max()))
+                    result.push_back({id,row.getProperty("name",{}).toString()});
+            }
+            return result;
+        };
+        const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+        juce::String label;
+        if(const auto* items=rows.getArray())for(const auto& row:*items)
+            if(row.getProperty("id",{}).toString()==juce::String(std::to_string(channelId))){
+                label=row.getProperty("name",{}).toString();break;
+            }
+        face.bindHost({label+"  /  FX "+juce::String(int(slot)+1),retained,access,
+            [this,owner,epoch,retained,access,sources](armix::harmony::Settings next){
+                auto& proc=static_cast<P&>(*owner->processor);
+                if(!retained()||!access()||!proc.stateSnapshotQuiescent()||
+                   legacyHarmonyReceipts_.size()>=64||std::any_of(legacyHarmonyReceipts_.begin(),
+                       legacyHarmonyReceipts_.end(),[&owner](const auto& q){return q.owner==owner;}))return false;
+                // A new binding must target today's INPUT / GROUP. A dormant
+                // existing ID may stay saved while adjusting another field.
+                const auto current=proc.acceptedSettings();
+                if(next.guideMode==1&&(current.guideMode!=1||next.guideChannelId!=current.guideChannelId)){
+                    const auto list=sources();
+                    if(std::none_of(list.begin(),list.end(),[&next](const auto& s){return s.id==next.guideChannelId;}))return false;
+                }
+                if(legacyHarmonyReceipts_.capacity()<64)legacyHarmonyReceipts_.reserve(64);
+                if(!proc.queueAccepted(next,++legacyHarmonySequence_))return false;
+                legacyHarmonyReceipts_.push_back({owner,epoch});return true;
+            },[power]{const auto p=power();return armix::ui::builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+            [this,owner,channel,slot,token,power,retained,access]{
+                if(!retained()||!access())return;
+                const auto p=power();
+                if(p.valid&&!p.rackBypassed&&!p.globalBypassed&&
+                   engine_.bypassRetainedNativeFx(owner,channel,slot,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+            },sources,[this,retained]{
+                std::vector<Face::Preset> result;
+                if(retained())for(const auto& item:builtinFxUserPresets_.enumerate(P::catalogIdentity))
+                    result.push_back({item.id,item.name});
+                return result;
+            },[this,retained](const juce::String& id)->std::optional<armix::harmony::Settings>{
+                armix::storage::BuiltInFxUserPreset p;
+                if(!retained()||builtinFxUserPresets_.read(P::catalogIdentity,id,p).isNotEmpty())return {};
+                const auto& v=p.settings;
+                armix::harmony::Settings s;
+                s.key=int(v.getProperty("key",0));s.scale=int(v.getProperty("scale",0));s.voices=int(v.getProperty("voices",3));
+                s.voiceMode=int(v.getProperty("voiceMode",0));s.correction=bool(v.getProperty("correction",false));
+                s.wet=float(v.getProperty("wet",.45));s.space=float(v.getProperty("space",.6));
+                s.color=float(v.getProperty("color",.5));s.gainDb=float(v.getProperty("gainDb",0.));
+                if(!armix::harmony::valid(s))return {};
+                return s;
+            },[this,owner,retained,access](int op,juce::String& id,const juce::String& name)->juce::String{
+                auto& proc=static_cast<P&>(*owner->processor);
+                if(!retained()||!access()||!proc.stateSnapshotQuiescent())return "Harmonice instance changed";
+                if(op==2)return builtinFxUserPresets_.rename(P::catalogIdentity,id,name);
+                if(op==3)return builtinFxUserPresets_.remove(P::catalogIdentity,id);
+                armix::storage::BuiltInFxUserPreset item;
+                if(op==1){
+                    if(const auto error=builtinFxUserPresets_.read(P::catalogIdentity,id,item);error.isNotEmpty())return error;
+                }else if(op==0){
+                    item.catalogId=P::catalogIdentity;item.name=name;item.category="My Presets";
+                }else return "Invalid preset action";
+                item.settings=armix::storage::BuiltInFxAcceptedSnapshot::acceptedSettings(&proc,P::catalogIdentity);
+                if(op==1)return builtinFxUserPresets_.overwrite(item);
+                const auto error=builtinFxUserPresets_.saveNew(item);
+                if(error.isEmpty())id=item.id;
+                return error;
+            }});
+    }
+#endif
+
     void servicePendingNativeHarmony() {
         if(!pendingNativeHarmony_.owner)return;
         auto* processor=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
@@ -10141,6 +11717,10 @@ private:
         if(pending)ack->setProperty("pending",true);
         ack->setProperty("state",mixerSessionStatus_);
         ack->setProperty("saved",mixerSessionId_.isNotEmpty());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive())
+            nativeMixerHost_->notice(error.isEmpty()?"Session "+operation+" complete":operation+": "+error,error.isNotEmpty());
+#endif
         if(browser_.loaded)
             browser_.emitEventIfBrowserIsVisible("arMixNativeSessionAck",
                 juce::var(ack.release()));
@@ -10160,10 +11740,27 @@ private:
             });
     }
 
+    juce::String resolveStoredFxIdentity(armix::session::StoredInsert& insert,bool captureIdentity) {
+        const auto* builtin=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
+        using External=decltype(catalog_.find(insert.catalogId));
+        External registered=nullptr;
+        const auto issue=armix::session::inspectFxIdentity(insert.catalogId,insert.path,insert.uid,
+            !captureIdentity,[builtin](const auto&){return builtin!=nullptr;},
+            [&](const auto& id){return registered=catalog_.find(id);});
+        if(issue!=armix::session::FxIdentityIssue::none)
+            return armix::session::describeFxIdentityIssue(issue,insert.catalogId);
+        if(captureIdentity && registered) {
+            insert.path=registered->path;
+            insert.uid=registered->uid;
+            insert.name=registered->name;
+        }
+        return {};
+    }
+
     juce::String resolveMixerSessionCatalog(armix::session::MixerSessionDocument& doc,
                                            bool captureIdentity) {
         for(auto& insert:doc.inserts) {
-            if(insert.stateUnavailable){
+            if(insert.stateUnavailable) {
                 if(captureIdentity)continue; // detached placeholder, never executable
                 return "Remove unavailable FX before Apply Audio I/O: "+insert.catalogId;
             }
@@ -10192,6 +11789,14 @@ private:
         if(!doc.logicalOnly)return {};
         armix::session::NativeLogicalMixerWorkspace workspace;
         if(!workspace.load(doc,states))return "Saved mixer graph is invalid";
+        for(const auto& row:doc.roster.channels())
+            for(std::size_t slot=0;slot<row.insertCatalogIds.size();++slot) {
+                if(workspace.storedFx(row.id,slot))continue;
+                armix::session::StoredInsert insert;
+                const armix::shows::BinaryState* state=nullptr;
+                if(const auto error=resolveLogicalFx(workspace,row.id,slot,insert,state);error.isNotEmpty())
+                    return error;
+            }
         for(const auto& row:doc.roster.channels()) {
             for(std::size_t slot=0;slot<row.insertCatalogIds.size();++slot) {
                 if(workspace.storedFx(row.id,slot))continue;
@@ -10337,18 +11942,12 @@ private:
             mixerSessionStatus_="LOGICAL_SESSION_SAVED_UNBOUND";
             return "Saved mixer is offline and awaiting verified device binding";
         }
-        std::vector<armix::session::StoredInsert> missingDefaults;
-        auto error=materializeLogicalFxForBinding(doc,states,missingDefaults);
-        if(error.isNotEmpty())return error;
-        // A disk SHA is NOT permission to instantiate executable code.
-        // Every external VST3 must still match today's verified catalog
-        // identity, exact UID and registered path. A moved or tampered
-        // binary needs an explicit catalog remap, never a blind load.
-        error=resolveMixerSessionCatalog(doc,false);
+        // Reject an incompatible stored identity before preparing any FX.
+        auto error=resolveMixerSessionCatalog(doc,false);
         if(error.isNotEmpty()) {
-            mixerSessionStatus_="NEEDS_VST3_REMAP";
+            mixerSessionStatus_="NEEDS_FX_COMPATIBILITY";
             mixerSessionError_=error;
-            diagnostics_.record("DYNAMIC_MIXER_VST3_REMAP_REQUIRED",error);
+            diagnostics_.record("DYNAMIC_MIXER_FX_COMPATIBILITY_REQUIRED",error);
             return error;
         }
         // Cold startup only: an unchanged named Windows playback mapping
@@ -10364,6 +11963,9 @@ private:
                current.outputs.valid()&&Policy::sameWasapiStartupPlayback(doc,current.live))
                 bindingMode=mode;
         }
+        std::vector<armix::session::StoredInsert> missingDefaults;
+        error=materializeLogicalFxForBinding(doc,states,missingDefaults);
+        if(error.isNotEmpty())return error;
         // Query current admission after FX preparation, immediately before
         // the engine is asked to publish a physical graph.
         const bool nativeAlreadyActive=isNativeMixerActive();
@@ -10885,6 +12487,7 @@ private:
                 },archived,archived?safe->soundPad_.captureBank():juce::var{}))safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN","Mixer session IO worker unavailable");
                 return;
             }
+            if(error.isEmpty())error=safe->resolveMixerSessionCatalog(doc,false);
             // Physical Open may construct vendor DLLs inside the logical FX
             // materialization step. Arm the marker BEFORE any preparation,
             // not merely before the final native graph restore.
@@ -10901,7 +12504,6 @@ private:
             }
             std::vector<armix::session::StoredInsert> missingDefaults;
             if(error.isEmpty())error=safe->materializeLogicalFxForBinding(doc,states,missingDefaults);
-            if(error.isEmpty())error=safe->resolveMixerSessionCatalog(doc,false);
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
             if(error.isEmpty()&&LiveAudioEngine::runtimeVst3IsolationRequired()&&
                (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
@@ -10981,8 +12583,13 @@ private:
             const auto id=doc.id;
             bool sameOutputs=false;
             const bool monitoring=engine.isMonitorEnabled()&&!vendorSafeRecoveryActive();
+            juce::StringArray held;
             error=engine.restoreNativeMixerSession(std::move(doc),states,true,&sameOutputs,
-                armix::session::MixerDeviceBindingPolicy::Mode::exact,external);
+                armix::session::MixerDeviceBindingPolicy::Mode::exact,external,false,showCompletion?nullptr:&held);
+            if(error.isEmpty()&&!held.isEmpty()){
+                diagnostics_.record("MIXER_OPEN_FX_HELD",held.joinIntoString(" | "));
+                emitNotice("Mixer opened. Some FX could not restore; see marked slots in the rack.",true);
+            }
             if(error.isEmpty()&&!sameOutputs)
                 engine.setMonitorEnabled(false); // revoke stale physical authorization
             if(monitoring&&sameOutputs&&error.isEmpty()&&
@@ -11035,6 +12642,22 @@ private:
 
     }
 
+    void publishNativeShowReceipt(const juce::String& event,juce::var ack){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // The native renderer may never have created a WebView. A worker
+        // receipt must still reach the originating Show library.
+        if(nativeMixerHost_)nativeMixerHost_->showReceipt(event,ack);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,std::move(ack));
+    }
+    void rejectNativeShowReceipt(const char* event,const juce::var& id,const juce::String& error){
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",id);
+        ack->setProperty("ok",false);
+        ack->setProperty("error",error);
+        publishNativeShowReceipt(event,juce::var(ack.release()));
+    }
+
     // ChannelId Show uses the exact accepted .smix graph + binary FX
     // authority. Legacy fixed-lane Shows remain readable on their old path.
     void finishChannelShow(const char* event,const juce::var& requestId,
@@ -11048,7 +12671,7 @@ private:
         ack->setProperty("error",error);
         ack->setProperty("showId",showId);
         ack->setProperty("snapshotId",snapshotId);
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(ack.release()));
+        publishNativeShowReceipt(event,juce::var(ack.release()));
         emitNotice(error.isEmpty()?"Verified ChannelId Show operation complete · OUTPUT remains MUTED":
                                   "ChannelId Show unchanged: "+error,error.isNotEmpty());
     }
@@ -11346,6 +12969,9 @@ private:
             receipt.getProperty("channelId",{})==args.getProperty("channelId",{});
     }
     void publishFxRackFileReceipt(const juce::var& receipt) {
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        (void)deliverMixerPilotAck(receipt);
+#endif
         if(browser_.loaded)
             browser_.emitEventIfBrowserIsVisible("arMixFxRackFileResult",receipt);
     }
@@ -11434,6 +13060,13 @@ private:
                     // verified MAIN/secondary continuation service resume.
                     if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&
                        !vendorSafeRecoveryActive()) {
+                        // An FX-specific receipt can arrive late while the
+                        // actual same-epoch PCM/output route is already healthy.
+                        if(!operatorOutputMuted_&&!directCallbackStalled_&&engine_.secondaryResumeReady()&&
+                           engine_.verifiedMainPlaybackObserved()&&engine_.liveOutputArmFault(false).isEmpty()){
+                            diagnostics_.record("RACK_RECEIPT_DEFERRED","Verified output retained");
+                            return finishRackTransition("Rack installed. Audio stays active; FX readback is delayed.");
+                        }
                         const bool resume=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
                         const auto stream=engine_.captureSecondaryResumeIntent();
                         engine_.setOutputMuted(true);
@@ -11447,15 +13080,17 @@ private:
                         emitApprovedNativeSnapshot();
                         return finishRackTransition("Rack installed; waiting for verified playback recovery.");
                     }
-                    setOutputHoldReason("FX_PLAYBACK_UNVERIFIED");
+                    // A real topology/driver fault may suspend hardware, but
+                    // is not user Mute. Preserve explicit RUNNING intent and
+                    // authorization provenance for the normal recovery worker.
                     autoMainEpoch_=0;
                     cancelSecondaryContinuity();
-                    engine_.setMonitorEnabled(false);
+                    engine_.setOutputMuted(true);
                     engine_.disarmSecondaryOutput();
-                    diagnostics_.record("OUTPUT_MUTE","ON | FX rack playback could not be verified");
+                    diagnostics_.record("MAIN_RECOVERY_PENDING","Waiting for a verified route after rack transition");
                     emitApprovedNativeSnapshot();
                 }
-                return finishRackTransition("Rack installed but playback could not be verified. Review Audio I/O, then Resume from the Mixer.");
+                return finishRackTransition("Rack installed. Waiting for the audio route to recover.");
             }
             return finishRackTransition("Audio changed or the fade did not complete. Previous rack retained.");
         }
@@ -11711,6 +13346,12 @@ private:
             });
     }
 
+    void publishNamedPresetReceipt(const char* event,const juce::var& data){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_)nativeMixerHost_->namedPresetReceipt(event,data);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,data);
+    }
     void chooseNamedIoProfile(const juce::var& args) {
         const auto request=args.getProperty("requestId",{}).toString();
         const auto op=args.getProperty("operation",{}).toString();
@@ -11720,7 +13361,7 @@ private:
             auto result=std::make_unique<juce::DynamicObject>();
             result->setProperty("requestId",request);result->setProperty("operation",op);
             result->setProperty("ok",false);result->setProperty("error",error);
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNamedProfileFileResult",juce::var(result.release()));
+            publishNamedPresetReceipt("arMixNamedProfileFileResult",juce::var(result.release()));
         };
         if((!save&&op!="OPEN")||namedIoFileChooser_||mixerFileDialogOpen_||fxRackFileChooser_||
            nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
@@ -11765,8 +13406,7 @@ private:
                     }
                 }
                 result->setProperty("ok",error.isEmpty());result->setProperty("error",error);
-                if(safe->browser_.loaded)safe->browser_.emitEventIfBrowserIsVisible(
-                    "arMixNamedProfileFileResult",juce::var(result.release()));
+                safe->publishNamedPresetReceipt("arMixNamedProfileFileResult",juce::var(result.release()));
                 // Do not destroy the native chooser from its own callback.
                 juce::MessageManager::callAsync([safe]{if(safe)safe->namedIoFileChooser_.reset();});
             });
@@ -11833,7 +13473,7 @@ private:
         playerAutoAdvanceGate_.rearm();
         playerLoopCurrent_=false;
         playerPendingIndex_=-1;
-        playerPendingQueueFile_={};
+        playerPendingQueueFile_= juce::File{};
         playerSelected_=playerLibrary_.empty()?-1:0;
         playerQueue_.clear();
         playerQueueEpoch_.changed(); // setlist switch invalidates drag token
@@ -11900,7 +13540,7 @@ private:
         engine_.playerStop();
         playerCurrent_=-1;
         playerPendingIndex_=-1;
-        playerPendingQueueFile_={};
+        playerPendingQueueFile_= juce::File{};
         playerOutputPendingIndex_=-1;
         playerLoopCurrent_=false;
         playerAutoAdvanceGate_.rearm();
@@ -12118,7 +13758,7 @@ private:
         if(playerCatalogueRequested_)emitPlayerCatalogue();
     }
     void publishPlayerWindowState(){
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS && JUCE_WEB_BROWSER
         if(!browser_.loaded||!browser_.isShowing())return;
         playerWindowCapabilityPublished_=true;
         auto state=std::make_unique<juce::DynamicObject>();
@@ -12129,6 +13769,33 @@ private:
         playerWindowCapabilityPublished_=true;
 #endif
     }
+    bool playerPresentationAvailable()const{
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativePlayerWindow_&&nativePlayerWindow_->ready())return true;
+#endif
+        return browser_.loaded;
+    }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool presentNativePlayerWindow(){
+        if(sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return false;
+#if JUCE_WEB_BROWSER
+        if(playerWindow_&&playerWindow_->isVisible())playerWindow_->hide();
+#endif
+        if(!nativePlayerWindow_){
+            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>;
+            nativePlayerWindow_=std::make_unique<Window>(*this,"ArSon Player",nativeMixerHost_->nativeSurface().artwork(),480,640);
+            nativePlayerWindow_->panel.dispatch=[this](const juce::var& q){onAction(q);};
+            nativePlayerWindow_->onHidden=[this]{publishPlayerWindowState();};
+        }
+        return nativePlayerWindow_->present();
+    }
+    void openNativePlayer(bool showQueue=false){
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        if(!presentNativePlayerWindow()){emitNotice("Unable to open native Player",true);return;}
+        if(showQueue)nativePlayerWindow_->panel.showQueue();
+        subscribePlayerPresentation();emitPlayerCatalogue();
+    }
+#endif
     void subscribePlayerPresentation(){
         playerActivityDirty_=true;emitPlayerState(true);
         juce::Array<juce::var> batch;
@@ -12140,10 +13807,14 @@ private:
         emitPlayerCover();
     }
     void handlePlayerWindow(const juce::var& args){
-#if JUCE_WINDOWS
+#if JUCE_WINDOWS && JUCE_WEB_BROWSER
         const auto operation=args.getProperty("operation","").toString();
         if(operation=="QUERY"){publishPlayerWindowState();return;}
         if(operation!="OPEN"||!browser_.loaded||sessionLifecycleShuttingDown_)return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){openNativePlayer();return;}
+        if(nativePlayerWindow_&&nativePlayerWindow_->ready())nativePlayerWindow_->hide();
+#endif
         if(!playerWindow_){
             playerWindow_=std::make_unique<PlayerDesktopWindow>(*this,
                 [this](const juce::var& request){onAction(request);},
@@ -12163,7 +13834,7 @@ private:
 #endif
     }
     void emitPlayerCatalogue(){
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         juce::Array<juce::var> rows;
         for(std::size_t i=0;i<playerCatalogue_.size();++i){
             auto row=std::make_unique<juce::DynamicObject>();
@@ -12176,7 +13847,7 @@ private:
         browser_.emitEventIfBrowserIsVisible("arMixPlayerCatalogue",juce::var(event.release()));
     }
     void emitPlayerMedia(const juce::Array<juce::var>& rows){
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         auto event=std::make_unique<juce::DynamicObject>();
         event->setProperty("schema","arsonmix.media.v1");event->setProperty("rows",juce::var(rows));
         browser_.emitEventIfBrowserIsVisible("arMixPlayerMedia",juce::var(event.release()));
@@ -12188,7 +13859,7 @@ private:
         browser_.emitEventIfBrowserIsVisible("arMixPlayerCover",juce::var(event.release()));
     }
     void pumpPlayerMedia(){
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         // Coalesce refresh while a bounded worker batch is in flight. Do
         // not reject the gesture or launch stale parallel workers.
         if(playerMediaRefreshRequested_){
@@ -12299,7 +13970,7 @@ private:
         return armix::player::PlayerShowTransitionPolicy::automatic(playerAutoNext_,mode,playerRepeat_);
     }
     void emitPlayerActivity(){
-        if(!browser_.loaded||!playerActivityDirty_)return;
+        if(!playerPresentationAvailable()||!playerActivityDirty_)return;
         auto event=std::make_unique<juce::DynamicObject>();
         event->setProperty("schema","arsonmix.activity.v1");
         event->setProperty("repeat",playerRepeat_);
@@ -12334,7 +14005,7 @@ private:
     }
     void emitPlayerState(bool includeLibrary=false,
                          bool includeTracks=true) {
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         using Projection=armix::player::PlayerStateProjection;
         const auto snapshot=Projection::build({
             playerLibrary_,playerTrackSettings_,playerSets_,playerQueue_,
@@ -12622,7 +14293,7 @@ private:
             Transition::nextIndex(playerCurrent_,playerSelected_,
             static_cast<int>(playerLibrary_.size()),queued);
         if(next<0) {
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
             engine_.playerStop();emitPlayerState();return;
         }
         const auto file=playerLibrary_[static_cast<std::size_t>(next)];
@@ -12777,15 +14448,147 @@ private:
     }
 #endif
 
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool canPresentNativeSoundPad(){
+        return !updaterProbeMode_&&!sessionLifecycleShuttingDown_&&nativeMixerHost_&&nativeMixerHost_->nativeActive();
+    }
+#if defined(_WIN32)
+    std::unique_ptr<juce::Component> nativeSoundPadShortcut(int pad,const juce::String& title){
+        using namespace armix::hotkey;
+        using Panel=armix::native_mixer::NativeFxShortcutPanel;
+        if(!canPresentNativeSoundPad()||pad<0||
+           std::size_t(pad)>=armix::soundpad::NativeSoundPadController::padCount)return {};
+        const auto findPad=[pad](const Registry& registry)->std::optional<Mapping>{
+            const auto snapshot=registry.snapshot();
+            const auto entries=snapshot.getProperty("entries",{});
+            if(auto* rows=entries.getArray())for(const auto& row:*rows){
+                Mapping item;
+                if(Registry::decode(row,item)&&item.scope=="APP"&&item.operation=="TRIGGER_SOUND_PAD"&&item.pad==pad)
+                    return item;
+            }
+            return std::nullopt;
+        };
+        const auto existing=findPad(hotkeys_);
+        Mapping mapping=existing.value_or(Mapping{});
+        if(!existing){mapping.id="hk-"+juce::Uuid().toDashedString();mapping.scope="APP";mapping.operation="TRIGGER_SOUND_PAD";mapping.pad=pad;}
+        const auto session=mixerSessionId_;
+        const auto bankRevision=soundPad_.bankRevision();
+        const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        return std::make_unique<Panel>(title,mapping.vk,mapping.modifiers,
+            [safe,findPad,mapping,session,bankRevision](int vk,int mods,bool clear)->juce::String{
+                const juce::String stale="SoundPad or shortcut changed. Open this editor again.";
+                if(!safe||!safe->canPresentNativeSoundPad()||safe->mixerSessionId_!=session||
+                   safe->soundPad_.bankRevision()!=bankRevision)return stale;
+                const auto now=findPad(safe->hotkeys_);
+                if(bool(now)!=(mapping.vk!=0)||(now&&(now->id!=mapping.id||now->vk!=mapping.vk||now->modifiers!=mapping.modifiers)))
+                    return stale;
+                auto next=mapping;next.vk=vk;next.modifiers=mods;
+                const auto error=clear?safe->hotkeys_.remove(mapping.id):
+                    safe->registerNativeHotkey(Registry::encode(next));
+                safe->hotkeyPollTimer_.sync();
+                if(error=="HOTKEY_ALREADY_MAPPED")return "That shortcut is already in use.";
+                if(error=="HOTKEY_PERSISTENCE_FAILED")return "Could not save; your old shortcut is unchanged.";
+                if(error.isNotEmpty())return "Choose a different key or modifier.";
+                safe->nativeMixerHost_->notice(clear?"SoundPad shortcut removed":"SoundPad shortcut saved",false);
+                return {};
+            },Panel::Target::soundPad);
+    }
+#endif
+    void bindNativeSoundPadStrip(armix::native_mixer::NativeSoundPadStrip& strip){
+        strip.dispatch=[this](const juce::var& q){onAction(q);};
+        strip.onSetup=[this](int pad){openNativeSoundPadSetup(pad);};
+#if defined(_WIN32)
+        strip.editShortcut=[this](int pad,const juce::String& title){return nativeSoundPadShortcut(pad,title);};
+#endif
+        strip.readIdentity=[this](std::uint64_t id){
+            return nativeMixerHost_->nativeSurface().acceptedIdentity(id);
+        };
+    }
+    void openNativeSoundPad(){
+        if(!canPresentNativeSoundPad())return;
+#if JUCE_WEB_BROWSER
+        if(soundPadWindow_&&soundPadWindow_->isVisible())soundPadWindow_->hide();
+#endif
+        auto& dock=nativeMixerHost_->showSoundPad();
+        if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready()){
+            dock.changePage(nativeSoundPadDetached_->panel.strip.pageIndex());
+            nativeSoundPadDetached_->hide();
+        }
+        bindNativeSoundPadStrip(dock);
+        dock.onClose=[this]{nativeMixerHost_->hideSoundPad();};
+        dock.onMove=[this]{openNativeSoundPadDetached();};
+        const bool prior=soundPadSubscribed_;
+        handleSoundPad("soundPadQuery",juce::var{});soundPadSubscribed_=prior;
+    }
+    void openNativeSoundPadDetached(){
+        if(!canPresentNativeSoundPad())return;
+        using namespace armix::native_mixer;
+        if(!nativeSoundPadDetached_){
+            using Window=NativeAuxiliaryWindow<NativeSoundPadFloatingPanel>;
+            const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+            const int available=display?display->userArea.getHeight():840;
+            const int h=juce::jlimit(300,NativeSoundPadStrip::height,available-52);
+            const int w=int(std::ceil(h*float(NativeSoundPadStrip::width)/NativeSoundPadStrip::height));
+            nativeSoundPadDetached_=std::make_unique<Window>(*this,"ArSon SoundPad",nativeMixerHost_->nativeSurface().artwork(),w+8,h+36);
+            nativeSoundPadDetached_->setResizable(false,false);
+            nativeSoundPadDetached_->setContentComponentSize(w,h);
+            auto& strip=nativeSoundPadDetached_->panel.strip;
+            bindNativeSoundPadStrip(strip);
+            strip.onMove=[this]{openNativeSoundPad();};
+            strip.onClose=[this]{nativeSoundPadDetached_->hide();};
+        }
+        if(!nativeSoundPadDetached_->present())return;
+        if(auto* dock=nativeMixerHost_->soundPadStrip())
+            nativeSoundPadDetached_->panel.strip.changePage(dock->pageIndex());
+        nativeMixerHost_->hideSoundPad();
+        publishSoundPad(true);
+    }
+    void openNativeSoundPadSetup(int pad){
+        if(!canPresentNativeSoundPad())return;
+        if(!nativeSoundPadWindow_){
+            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>;
+            nativeSoundPadWindow_=std::make_unique<Window>(*this,"SoundPad settings",nativeMixerHost_->nativeSurface().artwork(),460,480);
+            nativeSoundPadWindow_->panel.dispatch=[this](const juce::var& q){onAction(q);};
+        }
+        if(!nativeSoundPadWindow_->present())return;
+        publishSoundPad(true);
+        nativeSoundPadWindow_->panel.selectPad(pad);
+    }
+#endif
     void publishSoundPad(bool force=false){
-        const bool detached=soundPadWindow_&&soundPadWindow_->isVisible();
+        bool detached=false;
+#if JUCE_WEB_BROWSER
+        const bool legacyDetached=soundPadWindow_&&soundPadWindow_->isVisible();
+        detached=legacyDetached;
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool nativeDetached=nativeSoundPadDetached_&&nativeSoundPadDetached_->ready();
+        const bool nativeSetup=nativeSoundPadWindow_&&nativeSoundPadWindow_->ready();
+        const bool nativeDock=nativeMixerHost_&&nativeMixerHost_->soundPadShowing();
+        detached=detached||nativeDetached;
+        if(!soundPadSubscribed_&&!detached&&!nativeDock&&!nativeSetup)return;
+#else
         if(!soundPadSubscribed_&&!detached)return;
+#endif
         if(force||soundPadPublished_!=soundPad_.revision()){
             soundPadPublished_=soundPad_.revision();
             const auto state=soundPad_.snapshot(detached);
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
-            if(detached)soundPadWindow_->emit("arMixSoundPadState",state);
+#if JUCE_WEB_BROWSER
+            if(legacyDetached)soundPadWindow_->emit("arMixSoundPadState",state);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeDetached)nativeSoundPadDetached_->panel.strip.receive(state);
+            if(nativeSetup)nativeSoundPadWindow_->panel.receive(state);
+            if(nativeDock)nativeMixerHost_->soundPadStrip()->receive(state);
+#endif
         }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        else{
+            if(nativeDock)nativeMixerHost_->soundPadStrip()->advanceMeters();
+            if(nativeDetached)nativeSoundPadDetached_->panel.strip.advanceMeters();
+        }
+#endif
     }
     void handleSoundPad(const juce::String& action,const juce::var& args){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
@@ -12802,7 +14605,11 @@ private:
         }
         if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
         if(action=="soundPadDetach"){
-#if JUCE_WINDOWS
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(canPresentNativeSoundPad()){openNativeSoundPadDetached();return;}
+            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->hide();
+#endif
+#if JUCE_WINDOWS && JUCE_WEB_BROWSER
             if(!soundPadWindow_)soundPadWindow_=std::make_unique<SoundPadDesktopWindow>(*this,
                 [this](const juce::var& request){onAction(request);},
                 [this]{publishSoundPad(true);},[this]{soundPadSubscribed_=true;publishSoundPad(true);});
@@ -12811,7 +14618,15 @@ private:
 #endif
             return;
         }
-        if(action=="soundPadDock"){if(soundPadWindow_)soundPadWindow_->hide();return;}
+        if(action=="soundPadDock"){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(canPresentNativeSoundPad()){openNativeSoundPad();return;}
+            if(nativeSoundPadWindow_)nativeSoundPadWindow_->hide();
+#endif
+#if JUCE_WEB_BROWSER
+            if(soundPadWindow_)soundPadWindow_->hide();
+#endif
+            return;}
         if(action=="soundPadAssignHotkey"){
             const auto pad=args.getProperty("pad",{});
             if(!pad.isInt()||static_cast<int>(pad)<0||
@@ -12872,7 +14687,14 @@ private:
             ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
             const juce::var receipt(ack.release());
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
+#if JUCE_WEB_BROWSER
             if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->panel.ack(receipt);
+            if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
+            if(nativeMixerHost_&&nativeMixerHost_->soundPadShowing())nativeMixerHost_->soundPadStrip()->ack(receipt);
+#endif
         }else (void)soundPad_.command(action,args,allow);
         publishSoundPad();
     }
@@ -12923,7 +14745,14 @@ private:
     }
 #if defined(_WIN32)
     void publishApplicationInput(const char* event,std::unique_ptr<juce::DynamicObject> value) {
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(value.release()));
+        const juce::var payload(value.release());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&payload.getProperty("requestId",{}).toString().startsWith("app-in-svg-")){
+            nativeMixerHost_->nativeSurface().routingBank().receiveApplicationInput(event,payload);
+            return;
+        }
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,payload);
     }
     void applicationInputResult(const juce::String& request,const char* error) {
         auto result=std::make_unique<juce::DynamicObject>();
@@ -13201,7 +15030,7 @@ private:
         // device configuration, must not stop an admitted SFX voice.
         // Actual device lifecycle callbacks invalidate its PCM generation.
         if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
-           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall"||action=="routingDryShowRecover")
+           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall")
             engine_.soundPadStopAll();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         if(action=="nativeLimiterSnapshot"||action=="nativeLimiterCommand"||action=="nativeLimiterClose")return handleLimiterWeb(action,args);
@@ -13211,7 +15040,7 @@ private:
            args.getProperty("requestId",{})==pendingRetirementControl_->request.getProperty("requestId",{}))return;
         if(pendingRetirementControl_&&(action=="secondaryOutputStop"||action=="audioDeviceApply"||
            action=="audioSetup"||action=="audioDriverPanel"||action=="routingDryStop"||
-           action=="routingDryApply"||action=="routingDryShowRecall"||action=="routingDryShowRecover"||
+           action=="routingDryApply"||action=="routingDryShowRecall"||
            action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
            action=="nativeMixerOpenArchive"||
            ((action=="monitor"||action=="secondaryOutputArm")&&args.getProperty("value",{}).isBool()&&!bool(args.getProperty("value",{})))))
@@ -13271,7 +15100,7 @@ private:
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("action",action);
             ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             return emitNotice(error.isEmpty()?"Programme source selected · waiting for audio readback":error,error.isNotEmpty());
         }
         if(action=="routingNativePfl"){
@@ -13290,6 +15119,14 @@ private:
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",ok);
             ack->setProperty("error",ok?"":"PFL channel or mixer session changed");
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(nativeMixerTarget()){
+                const auto receipt=juce::var(ack.release());
+                if(deliverMixerPilotAck(receipt))return;
+                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePflAck",receipt);
+                return;
+            }
+#endif
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePflAck",juce::var(ack.release()));
             // ACK acknowledges the transient selection only. The next real
             // callback/snapshot, not this command, proves the blue key state.
@@ -13312,7 +15149,7 @@ private:
             return cancelPhysicalLoopback();
         const bool editorNavigation=action=="routingFxEditor"||
             action=="logicalVendorFxEditor"||action=="retainedFxOfflineOpen"||action=="fxEditor";
-        if (!editorNavigation && action!="audioDeviceInventory" && action!="secondaryOutputInventory" && action!="copyDiagnosticReport")
+        if (!editorNavigation && action!="audioDeviceInventory" && action!="secondaryOutputInventory" && action!="copyDiagnosticReport" && action!="diagnosticMark")
             cancelPhysicalLoopback();
         // An explicit destination command cancels stale recovery even when a
         // device transaction is busy. Ordinary mixer controls do not.
@@ -13334,7 +15171,7 @@ private:
         if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||
            action=="nativeMixerFileOpen"||action=="nativeMixerOpenArchive"||
            action=="routingDryStop"||action=="routingDryApply"||
-           action=="routingDryShowRecall"||action=="routingDryShowRecover") {
+           action=="routingDryShowRecall") {
             pendingVendorStream_.reset();
             cancelSecondaryContinuity();
             cancelStartupSecondaryPreparation();
@@ -13353,13 +15190,28 @@ private:
         if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent){
             // Never silently swallow an operator's correlated editor click.
             // Admission remains closed while hardware Apply owns the graph.
-            if(action=="routingFxEditor")
+            if(action=="routingFxEditor"||action=="logicalVendorFxEditor")
                 emitRoutingFxEditorReceipt(args,false,true,"FX editor unavailable: Audio I/O is applying");
+            else if(action=="routingGlobalFxBypass"){
+                juce::var ack(new juce::DynamicObject());
+                auto* reply=ack.getDynamicObject();
+                reply->setProperty("requestId",args.getProperty("requestId",{}));
+                reply->setProperty("ok",false);
+                reply->setProperty("error","Audio configuration is finishing");
+                publishPhysicalPatchAck("arMixGlobalFxAck",ack);
+            }
             else if(action=="retainedFxOfflineOpen")
                 emitRetainedFxOfflineAck(args.getProperty("requestId",{}),
                     "Audio configuration is finishing. Retry when ready.");
             else if(editorNavigation)
                 emitNotice("FX editor unavailable: Audio I/O is applying",true);
+            else if(action=="routingDryShowSave"||action=="routingDryShowList"||
+                    action=="routingDryShowRecall"||action=="routingDryShowRecover"){
+                const char* event=action=="routingDryShowSave"?"arMixNativeShowSaveAck":
+                    action=="routingDryShowList"?"arMixNativeShowListAck":
+                    action=="routingDryShowRecall"?"arMixNativeShowRecallAck":"arMixNativeShowRecoverAck";
+                rejectNativeShowReceipt(event,args.getProperty("requestId",{}),"Audio configuration is finishing. Retry when ready.");
+            }
             else if(action=="nativeMixerFileSave"||action=="nativeMixerFileOpen"||
                     action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||
                     action=="nativeMixerOpenArchive"){
@@ -13378,7 +15230,10 @@ private:
             else if(action=="routingPhysicalBusOutput")
                 emitPhysicalBusOutputAck(args,"BUS OUTPUT: audio transaction busy");
             else if(const auto receipt=deviceApply_.busyCommandReceipt(action,args);receipt.event){
-                if(browser_.loaded)
+                if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);
+                else if(action=="routingLogicalInputEdit"||action=="routingLogicalOutputEdit")
+                    publishPhysicalPatchAck(receipt.event,receipt.payload);
+                else if(browser_.loaded)
                     browser_.emitEventIfBrowserIsVisible(receipt.event,receipt.payload);
             }
             else if(action=="routingNativeSourcePatch"){
@@ -13387,7 +15242,7 @@ private:
                 ack->setProperty("channelId",args.getProperty("channelId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error","Audio configuration is finishing");
-                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativeSourceAck",juce::var(ack.release()));
+                publishPhysicalPatchAck("arMixNativeSourceAck",juce::var(ack.release()));
             } else if(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||
                       action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"){
                 const bool create=action=="routingNativeTrackCreate"||action=="routingNativeBusCreate";
@@ -13396,8 +15251,8 @@ private:
                 ack->setProperty("channelId",args.getProperty("channelId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error","Audio configuration is finishing");
-                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                    create?"arMixNativeBusAck":"arMixNativeTrackDeleteAck",juce::var(ack.release()));
+                publishPhysicalPatchAck(create?"arMixNativeBusAck":"arMixNativeTrackDeleteAck",
+                    juce::var(ack.release()));
             }
             else if(action=="secondaryOutputEnable"||action=="secondaryOutputConnect"||
                     action=="secondaryOutputArm"||action=="secondaryOutputStop"||
@@ -13406,7 +15261,7 @@ private:
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("action",action);ack->setProperty("ok",false);
                 ack->setProperty("error","Audio device is busy · try again");
-                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputAck",juce::var(ack.release()));
+                deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             }
             return;
         }
@@ -13414,7 +15269,7 @@ private:
         // discard it merely because the operator moved an unrelated fader.
         if(pendingVendorStream_ && (action.startsWith("nativeMixer")||
            action=="routingDryStop"||action=="routingDryApply"||
-           action=="routingDryShowRecall"||action=="routingDryShowRecover"||
+           action=="routingDryShowRecall"||
            action=="playerChooseOutput"))
             pendingVendorStream_.reset();
         const auto value = args.getProperty ("value", {});
@@ -13431,6 +15286,9 @@ private:
             // This is an explicit user-selected endpoint, never a fallback.
             playerOutputPendingIndex_=-1;
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixOpenAudioIO",juce::var(true));
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->openAudioIo();
+#endif
             return emitPlayerState();
         }
         if(action=="playerSubscribe"){subscribePlayerPresentation();return;}
@@ -13539,7 +15397,7 @@ private:
                    playerPendingIndex_==playerCurrent_ &&
                    engine_.cancelPlayerPendingTransition()) {
                     playerPendingIndex_=-1;
-                    playerPendingQueueFile_={};
+                    playerPendingQueueFile_= juce::File{};
                     playerAutomaticPending_=false;
                 }
                 playerLoopCurrent_=false;
@@ -13648,7 +15506,7 @@ private:
             playerFirstSound_.reset();
             playerAutomaticPending_=false;
             playerAutoAdvanceGate_.rearm();
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
             playerPendingIndex_=-1;
             engine_.playerPause();emitPlayerState();return;
         }
@@ -13658,7 +15516,7 @@ private:
             playerAutoAdvanceGate_.rearm();
             playerLoopCurrent_=false;
             playerOutputPendingIndex_=-1;
-            playerPendingQueueFile_={};
+            playerPendingQueueFile_= juce::File{};
             playerPendingIndex_=-1;
             playerError_.clear();
             engine_.playerStop();emitPlayerState();return;
@@ -13727,7 +15585,7 @@ private:
             action.startsWith ("import") || action.startsWith ("fx") ||
             action == "addCatalog" || action == "addScanFolder" || action == "removeScanFolder" ||
             action == "setSystemScanFolderEnabled" || action == "restoreScanFolders" ||
-            action == "scanVst3" || action == "routingDryApply" ||
+            action == "setPluginListed" || action == "scanVst3" || action == "routingDryApply" ||
             action == "routingFxBypass" ||
             action == "routingNativeFxRackBypass" ||
             action == "routingGlobalFxBypass" ||
@@ -13766,22 +15624,20 @@ private:
                 browser_.emitEventIfBrowserIsVisible(
                     "arMixRoutingFxRackAck",juce::var(ack.release()));
             }
-            if(action=="routingGlobalFxBypass" && browser_.loaded) {
+            if(action=="routingGlobalFxBypass") {
                 auto ack=std::make_unique<juce::DynamicObject>();
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error",reason);
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixGlobalFxAck",juce::var(ack.release()));
+                publishPhysicalPatchAck("arMixGlobalFxAck",juce::var(ack.release()));
             }
-            if((action=="routingNativeFxRackBypass" ||
-                action=="routingNativeFxInsertBypass") && browser_.loaded) {
+            if(action=="routingNativeFxRackBypass" ||
+               action=="routingNativeFxInsertBypass") {
                 auto ack=std::make_unique<juce::DynamicObject>();
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error",reason);
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixNativeFxPowerAck",juce::var(ack.release()));
+                deliverNativeFxPowerAck(juce::var(ack.release()));
             }
             return emitNotice(reason,true);
         }
@@ -14926,7 +16782,7 @@ private:
             const auto status=engine_.status().getProperty("dryRoutingLab",{});
             const auto actualEp=status.getProperty("epoch",{});
             const auto actualRev=status.getProperty("revision",{});
-            const auto* plugin=catalog_.find(id);
+            const auto* plugin=catalog_.findListed(id);
             juce::String error="FX INSERT: invalid/stale device, channel, slot or catalog";
             const bool tokens=
                 armix::console::nativeSessionTokenMatches(ep,actualEp) &&
@@ -15093,6 +16949,14 @@ private:
             ack->setProperty("parameter",name);
             ack->setProperty("error",applied?juce::String():
                 juce::String("Stale G0 route, invalid parameter or PCM authority changed"));
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(nativeMixerTarget()){
+                const auto receipt=juce::var(ack.release());
+                if(deliverMixerPilotAck(receipt))return;
+                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixM4ControlAck",receipt);
+                return;
+            }
+#endif
             if(browser_.loaded)
                 browser_.emitEventIfBrowserIsVisible("arMixM4ControlAck",
                     juce::var(ack.release()));
@@ -15193,9 +17057,7 @@ private:
             ack->setProperty("error",error);
             ack->setProperty("deviceEpoch",ep);
             ack->setProperty("graphRevision",rv);
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixExternalOutputAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixExternalOutputAck",juce::var(ack.release()));
             diagnostics_.record(error.isEmpty()?"EXTERNAL_OUTPUT_ACCEPTED":"EXTERNAL_OUTPUT_REJECTED",
                 error.isEmpty()?("channel="+channelText+" pair="+juce::String(left)+"/"+juce::String(right)):
                     ("channel="+channelText+" pair="+juce::String(left)+"/"+juce::String(right)+" · "+error));
@@ -15509,8 +17371,7 @@ private:
             ack->setProperty("bypassed",engine_.globalFxBypassed());
             ack->setProperty("error",applied?juce::String():
                 "Global FX requires a current accepted physical PCM epoch/revision");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixGlobalFxAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixGlobalFxAck",juce::var(ack.release()));
             if(applied) {
                 synchronizeOpenImmerSIBPower();
                 diagnostics_.record("GLOBAL_FX_AB",
@@ -15570,8 +17431,7 @@ private:
             ack->setProperty("bypassed",value);
             ack->setProperty("error",applied?juce::String():
                 "Native FX power rejected: stale device/revision, Show busy or instance mismatch");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixNativeFxPowerAck",juce::var(ack.release()));
+            deliverNativeFxPowerAck(juce::var(ack.release()));
             if(applied) {
                 synchronizeOpenImmerSIBPower();
                 // A native slot/rack ACK is not enough to repaint the
@@ -15703,7 +17563,7 @@ private:
             ack->setProperty("error",result.error?result.error:"LOGICAL_INPUT_UNKNOWN");
             ack->setProperty("logicalRevision",juce::String(std::to_string(engine_.logicalInputRevision())));
             ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixLogicalInputAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixLogicalInputAck",juce::var(ack.release()));
             return;
         }
         if(action=="routingLogicalOutputEdit"){
@@ -15761,7 +17621,7 @@ private:
             ack->setProperty("error",result.error?result.error:"LOGICAL_OUTPUT_UNKNOWN");
             ack->setProperty("logicalRevision",juce::String(std::to_string(engine_.logicalOutputRevision())));
             ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixLogicalOutputAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixLogicalOutputAck",juce::var(ack.release()));
             return;
         }
         if(action=="routingNativeSourcePatch"){
@@ -15962,9 +17822,7 @@ private:
                 juce::String(std::to_string(result.created.value)):juce::String());
             ack->setProperty("graphRevision",
                 juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixNativeBusAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixNativeBusAck",juce::var(ack.release()));
             if(valid&&result.accepted)
                 diagnostics_.record(track?"NATIVE_DAW_TRACK":"NATIVE_DAW_BUS",
                     track?"Created unpatched stereo input with MAIN output":
@@ -16367,6 +18225,22 @@ private:
                             "FX ERROR: this insert is quarantined; remove or replace it");
                         return;
                     }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+                    // The installed SonKu processor does not vend a generic
+                    // AudioProcessorEditor. The native rack must go through
+                    // the same owned SVG presenter and exact live lease as
+                    // its prior bridge, with a correlated rack receipt.
+                    if(nativeTarget&&nativeMixerHost_&&nativeMixerHost_->nativeActive()&&
+                       dynamic_cast<armix::builtin_fx::SonKuSpatialProcessor*>(owner->processor.get())
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+                       &&!dynamic_cast<armix::builtin_fx::ImerSipP92Processor*>(owner->processor.get())
+#endif
+                    ){
+                        auto q=args.clone();
+                        q.getDynamicObject()->setProperty("graphRevision",args.getProperty("revision",{}));
+                        return openNativeSonKuPilot(q,true);
+                    }
+#endif
                     if(dynamic_cast<ThrowProcessor*>(owner->processor.get())) {
                         const bool recenter=static_cast<bool>(args.getProperty("recenter",false));
                         opened=afterglowControlAvailable()&&presentLiveAfterglow(
@@ -16460,6 +18334,175 @@ private:
                             if(!keepOtherVendorWindow)closePluginEditor();
                         if(auto ownedEditor=armix::ui::createHostedAudioEditor(*owner->processor)) {
                             auto* editor=ownedEditor.get();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                            if(auto* face=dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)) {
+                                using Face=armix::builtin_fx::AutoDuckerNativeEditor;
+                                using D=armix::builtin_fx::AutoDuckerProcessor;
+                                const auto channel=armix::mixer::ChannelId{nativeChannel};
+                                const auto power=[this,owner,nativeTarget,channel,lane,slot,token]{
+                                    return nativeTarget?engine_.retainedNativeFxPower(owner,channel,
+                                        static_cast<std::size_t>(slot),token):engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                };
+                                const auto access=[this,power,owner,retainedEpoch]{
+                                    return !nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                                        !mixerSessionWorker_.busy()&&!engine_.independentClockActive()&&
+                                        !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                auto* proc=static_cast<D*>(owner->processor.get());
+                                const auto list=[this,access,nativeTarget,channel]{
+                                    std::vector<Face::Source> result;
+                                    if(!nativeTarget||!access())return result;
+                                    const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+                                    if(const auto* items=rows.getArray())for(const auto& row:*items){
+                                        const auto role=row.getProperty("role",{}).toString();
+                                        std::uint64_t id=0;
+                                        if((role=="INPUT"||role=="GROUP"||role=="FX_RETURN")&&
+                                           armix::console::approvedNativeId(row.getProperty("id",{}),id)&&id!=channel.value)
+                                            result.push_back({id,row.getProperty("name",{}).toString()});
+                                    }
+                                    return result;
+                                };
+                                juce::String name;
+                                const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+                                if(const auto* items=rows.getArray())for(const auto& row:*items)
+                                    if(row.getProperty("id",{}).toString()==juce::String(std::to_string(nativeChannel)))
+                                        name=row.getProperty("name",{}).toString();
+                                auto sequence=std::make_shared<std::uint64_t>();
+                                face->bind(access,[this,access,proc,owner,retainedEpoch,sequence](D::Settings next){
+                                    if(!access()||pendingNativeDuckers_.size()>=32||!proc->stateSnapshotQuiescent()||
+                                       *sequence==std::numeric_limits<std::uint64_t>::max()||
+                                       std::any_of(pendingNativeDuckers_.begin(),pendingNativeDuckers_.end(),
+                                                   [&](const auto& item){return item.owner==owner;}))return false;
+                                    auto identity=std::make_unique<juce::DynamicObject>();
+                                    identity->setProperty("deviceEpoch",juce::String(std::to_string(retainedEpoch)));
+                                    // Reserve before queueing so allocation cannot strand a live completion.
+                                    if(pendingNativeDuckers_.capacity()<32)pendingNativeDuckers_.reserve(32);
+                                    if(!proc->queueSettings(next,++*sequence))return false;
+                                    pendingNativeDuckers_.push_back({owner,juce::var(identity.release()),*sequence,
+                                        juce::Time::getMillisecondCounter(),false});
+                                    return true;
+                                },[access,power]{
+                                    if(!access())return Face::Power{};
+                                    const auto p=power();
+                                    return Face::Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};
+                                },[this,access,owner,nativeTarget,channel,lane,slot,token](bool bypass){
+                                    if(!access())return;
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(owner,channel,
+                                        static_cast<std::size_t>(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                },list,[this,access,owner,nativeTarget,channel,slot,token,proc](D::Settings next){
+                                    if(!nativeTarget||!access()||!proc->stateSnapshotQuiescent())
+                                        return juce::String("Auto Ducker is busy");
+                                    const auto error=engine_.setNativeDuckerSources(owner,channel,
+                                        static_cast<std::size_t>(slot),token,next);
+                                    if(error.isEmpty())emitApprovedNativeSnapshot();
+                                    return error;
+                                },name);
+                            }
+                            if(auto* face=dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)) {
+                                using Power=armix::builtin_fx::de_ezzer::NativeEditor::Power;
+                                const auto power=[this,owner,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(owner,armix::mixer::ChannelId{nativeChannel},
+                                        static_cast<std::size_t>(slot),token):engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                };
+                                const auto access=[this,power,owner,retainedEpoch]{
+                                    return !nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending()&&
+                                        engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                auto* proc=static_cast<armix::builtin_fx::DeEzzerProcessor*>(owner->processor.get());
+                                face->bind(access,[this,proc,owner,retainedEpoch,access](auto settings)->std::uint64_t {
+                                    if(!access()||pendingNativeDeEzzer_.owner)return 0;
+                                    const auto sequence=proc->queueNativeEditor(settings);
+                                    if(sequence){
+                                        armix::builtin_fx::NativeFxControlRequest nativeRequest;
+                                        nativeRequest.epoch=retainedEpoch;
+                                        pendingNativeDeEzzer_={owner,nativeRequest,proc->identity(),sequence,
+                                            juce::Time::getMillisecondCounter()};
+                                    }
+                                    return sequence;
+                                },[access,power]{
+                                    if(!access())return Power{};
+                                    const auto state=power();
+                                    return Power{state.valid,state.slotBypassed,state.rackBypassed,state.globalBypassed};
+                                });
+                                face->bindHostPower([this,owner,nativeTarget,nativeChannel,lane,slot,token,power](bool bypass){
+                                    const auto p=power();
+                                    if(!p.valid||p.rackBypassed||p.globalBypassed||sessionLifecycleShuttingDown_)return false;
+                                    const bool ok=nativeTarget?
+                                        engine_.bypassRetainedNativeFx(owner,{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
+                                },[power]{
+                                    const auto p=power();return Power{p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed};
+                                });
+                                using DeEzzer=armix::builtin_fx::DeEzzerProcessor;
+                                using Entry=armix::builtin_fx::de_ezzer::NativeEditor::UserPreset;
+                                using Settings=armix::builtin_fx::de_ezzer::Settings;
+                                face->bindPresets([this,access]{
+                                    std::vector<Entry> items;
+                                    if(access())for(const auto& row:builtinFxUserPresets_.enumerate(DeEzzer::catalogIdentity))
+                                        items.push_back({row.id,row.name});
+                                    return items;
+                                },[this,access](juce::String name,Settings settings){
+                                    if(!access())return false;
+                                    auto payload=armix::builtin_fx::de_ezzer::bridge::encode(settings);
+                                    payload.getDynamicObject()->removeProperty("enabled");
+                                    armix::storage::BuiltInFxUserPreset entry;
+                                    entry.catalogId=DeEzzer::catalogIdentity;
+                                    entry.name=std::move(name);
+                                    entry.category="My Presets";
+                                    entry.settings=std::move(payload);
+                                    const auto error=builtinFxUserPresets_.saveNew(entry);
+                                    if(error.isNotEmpty())emitNotice("de-Ezzer preset not saved: "+error,true);
+                                    return error.isEmpty();
+                                },[this,access](juce::String id)->std::optional<Settings> {
+                                    if(!access())return std::nullopt;
+                                    armix::storage::BuiltInFxUserPreset entry;
+                                    const auto error=builtinFxUserPresets_.read(DeEzzer::catalogIdentity,id,entry);
+                                    if(error.isNotEmpty()) {
+                                        emitNotice("de-Ezzer preset rejected: "+error,true);
+                                        return std::nullopt;
+                                    }
+                                    const auto& s=entry.settings;
+                                    namespace dez=armix::builtin_fx::de_ezzer;
+                                    return Settings{
+                                        static_cast<float>(s.getProperty("amount",{})),
+                                        static_cast<float>(s.getProperty("sensitivity",{})),
+                                        static_cast<float>(s.getProperty("rangeDb",{})),true,
+                                        s.getProperty("mode",{})==juce::var("Voice")?dez::Mode::Voice:dez::Mode::Auto,
+                                        s.getProperty("shape",{})==juce::var("Focused")?dez::Shape::Focused:dez::Shape::Shelf};
+                                });
+                                using CueMode=armix::builtin_fx::de_ezzer::CueMode;
+                                using CueState=armix::builtin_fx::de_ezzer::NativeEditor::Cue;
+                                const auto canListen=[this,power,owner,retainedEpoch,proc]{
+                                    if(!engine_.retainsRoutedFxEditor(retainedEpoch,owner))return false;
+                                    const auto state=power();
+                                    return state.valid&&!state.slotBypassed&&!state.rackBypassed&&
+                                        !state.globalBypassed&&proc->readback().settings.enabled;
+                                };
+                                face->bindCue([canListen,proc]{
+                                    if(!canListen()){
+                                        if(proc->requestedInline()!=CueMode::Mix)proc->setInline(CueMode::Mix);
+                                        return CueState{};
+                                    }
+                                    proc->renewInline();
+                                    return CueState{true,proc->appliedInline()};
+                                },[canListen,proc](CueMode mode){
+                                    if(mode==CueMode::Mix||canListen())proc->setInline(mode);
+                                });
+                            }
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_EQ)
+                            if(auto* eq=dynamic_cast<TitaniumEq*>(editor);eq&&nativeTarget)
+                                bindTitaniumEqLive(*eq,owner,nativeChannel,static_cast<std::size_t>(slot),token);
+#endif
+#if defined(ARMIX_NATIVE_TITANIUM_COMP)
+                            if(auto* comp=dynamic_cast<TitaniumComp*>(editor);comp&&nativeTarget)
+                                bindTitaniumCompLive(*comp,owner,nativeChannel,static_cast<std::size_t>(slot),token);
+#endif
 #if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
                             if(auto* bender=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(editor)){
                                 auto held=owner;
@@ -16490,51 +18533,40 @@ private:
                                     bindRappSonMusicSources(*rapp,proc,[power]{return power().valid;});
                             }
 #endif
+#if defined(ARMIX_NATIVE_OPTIC_CANDIDATE) || defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE) || defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+                            // Faceplate power shares the rack's accepted state and exact lease.
+                            const auto bindRackPower=[this,owner,nativeTarget,nativeChannel,lane,slot,token](auto& face) {
+                                face.bindHostPower(
+                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token](bool bypass) {
+                                        const bool applied=nativeTarget?
+                                            engine_.bypassRetainedNativeFx(owner,armix::mixer::ChannelId{nativeChannel},
+                                                static_cast<std::size_t>(slot),token,bypass):
+                                            engine_.bypassRetainedRoutedFx(owner,lane,slot,token,bypass);
+                                        if(applied)emitApprovedNativeSnapshot();
+                                        return applied;
+                                    },
+                                    [this,owner,nativeTarget,nativeChannel,lane,slot,token] {
+                                        const auto power=nativeTarget?
+                                            engine_.retainedNativeFxPower(owner,armix::mixer::ChannelId{nativeChannel},
+                                                static_cast<std::size_t>(slot),token):
+                                            engine_.retainedRoutedFxPower(owner,lane,slot,token);
+                                        if(!power.valid)return -1;
+                                        if(power.globalBypassed||power.rackBypassed)return 2;
+                                        return power.slotBypassed?1:0;
+                                    });
+                            };
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
-                            if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor)){
-                                auto held=owner;
-                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
-                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
-                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
-                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
-                                };
-                                optic->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
-                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
-                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
-                                    if(ok)emitApprovedNativeSnapshot();return ok;
-                                },readPower);
-                            }
+                            if(auto* optic=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(editor))
+                                bindRackPower(*optic);
 #endif
 #if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE)
-                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor)){
-                                auto held=owner;
-                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
-                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
-                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
-                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
-                                };
-                                multiband->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
-                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
-                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
-                                    if(ok)emitApprovedNativeSnapshot();return ok;
-                                },readPower);
-                            }
+                            if(auto* multiband=dynamic_cast<armix::builtin_fx::MultibandV41Editor*>(editor))
+                                bindRackPower(*multiband);
 #endif
 #if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
-                            if(auto* deq=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor)){
-                                auto held=owner;
-                                const auto readPower=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
-                                    const auto p=nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
-                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
-                                    return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;
-                                };
-                                deq->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
-                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
-                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
-                                    if(ok)emitApprovedNativeSnapshot();
-                                    return ok;
-                                },readPower);
-                            }
+                            if(auto* deq=dynamic_cast<armix::builtin_fx::DynamicEqNativeEditor*>(editor))
+                                bindRackPower(*deq);
+#endif
 #endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
                             if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
@@ -16609,15 +18641,191 @@ private:
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });
                             }
-                            // Vocal Delay owns only internal wet power/TAIL. Rack
-                            // bypass remains the existing independent hard safety gate.
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+                            if(nativeTarget)if(auto* harmony=dynamic_cast<armix::builtin_fx::LegacyHarmonyNativeEditor*>(editor))
+                                bindLegacyHarmony(*harmony,owner,retainedEpoch,nativeChannel,std::size_t(slot),token);
+#endif
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::AntiNoizNativeEditor*>(editor)){
+                                using P=armix::builtin_fx::AntiNoizProcessor;
+                                using Face=armix::builtin_fx::AntiNoizNativeEditor;
+                                using Codec=armix::builtin_fx::AntiNoizPortableSettings;
+                                using K=P::Control::Kind;
+                                const armix::mixer::ChannelId channel{nativeChannel};
+                                const auto index=std::size_t(slot);
+                                const auto power=[this,owner,channel,index,token]{
+                                    return engine_.retainedNativeFxPower(owner,channel,index,token);
+                                };
+                                const auto retained=[this,owner,retainedEpoch,power]{
+                                    return engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                const auto access=[this]{
+                                    return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                                        !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+                                };
+                                face->bindHost({retained,access,[power]{const auto p=power();
+                                    return armix::ui::builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);
+                                },[this,owner,channel,index,token,power,retained,access]{
+                                    if(!retained()||!access())return;
+                                    const auto p=power();
+                                    if(p.valid&&p.slotBypassed&&!p.globalBypassed&&!p.rackBypassed&&
+                                       engine_.bypassRetainedNativeFx(owner,channel,index,token,false))emitApprovedNativeSnapshot();
+                                },[this,owner,retained,retainedEpoch,access,power](K kind,P::Core::Settings setting,std::function<void(bool)> completion){
+                                    auto* p=dynamic_cast<P*>(owner->processor.get());
+                                    if(!p||!retained()||!access()||!p->stateSnapshotQuiescent()||desktopAntiNoiz_.size()>=64||
+                                       std::any_of(desktopAntiNoiz_.begin(),desktopAntiNoiz_.end(),[&](const auto& job){return job.owner==owner;}))
+                                        return false;
+                                    if(kind!=K::settings){
+                                        const auto state=power();
+                                        if(!state.valid||state.slotBypassed||state.rackBypassed||state.globalBypassed)return false;
+                                    }
+                                    if(desktopAntiNoiz_.capacity()<64)desktopAntiNoiz_.reserve(64);
+                                    if(++nativeDesktopAntiNoizSequence_==0)++nativeDesktopAntiNoizSequence_;
+                                    const auto serial=nativeDesktopAntiNoizSequence_;
+                                    PendingNativeAntiNoiz next;
+                                    next.owner=owner;next.id=serial;
+                                    next.desktopRetains=[this,owner,retainedEpoch]{
+                                        return engine_.isGraphSwitchPending()||engine_.retainsRoutedFxEditor(retainedEpoch,owner);
+                                    };
+                                    next.desktopCompletion=std::move(completion);
+                                    const bool queued=kind==K::learn?p->queueLearn(serial):kind==K::clearProfile?p->queueClearProfile(serial):
+                                        kind==K::audition?p->queueAudition(serial):p->queueSettings(setting,serial);
+                                    if(queued)desktopAntiNoiz_.push_back(std::move(next));
+                                    return queued;
+                                },[this,retained]{
+                                    std::vector<Face::Preset> out;
+                                    if(retained())for(const auto& item:builtinFxUserPresets_.enumerate(P::catalogIdentity))
+                                        out.push_back({item.id,item.name});
+                                    return out;
+                                },[this,retained,access](const juce::String& id)->std::optional<P::Core::Settings>{
+                                    armix::storage::BuiltInFxUserPreset item;P::Core::Settings parsed;
+                                    if(!retained()||!access()||builtinFxUserPresets_.read(P::catalogIdentity,id,item).isNotEmpty()||
+                                       !Codec::parseSettings(item.settings,parsed))return {};
+                                    return parsed;
+                                },[this,owner,retained,access](const juce::String& name){
+                                    auto* p=dynamic_cast<P*>(owner->processor.get());
+                                    if(!p||!retained()||!access()||!p->stateSnapshotQuiescent())return false;
+                                    armix::storage::BuiltInFxUserPreset item;
+                                    item.catalogId=P::catalogIdentity;item.name=name;item.category="My Presets";
+                                    item.settings=Codec::settings(p->acceptedSettings());
+                                    return builtinFxUserPresets_.saveNew(item).isEmpty();
+                                }});
+                            }
+#endif
+#if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)){
+                                using P=armix::builtin_fx::KeyControlProcessor;
+                                const armix::mixer::ChannelId channel{nativeChannel};
+                                const auto index=std::size_t(slot);
+                                const auto power=[this,owner,channel,index,token]{
+                                    return engine_.retainedNativeFxPower(owner,channel,index,token);
+                                };
+                                const auto retained=[this,owner,retainedEpoch,power]{
+                                    return engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                const auto access=[this]{
+                                    return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                                        !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+                                };
+                                face->bindHost({retained,access,[this,owner,retained,retainedEpoch,access](int value,std::uint64_t base){
+                                    if(!retained()||!access()||pendingNativeKeyControls_.size()>=64||
+                                       std::any_of(pendingNativeKeyControls_.begin(),pendingNativeKeyControls_.end(),
+                                           [&owner](const auto& p){return p.owner==owner;}))return false;
+                                    auto* proc=dynamic_cast<P*>(owner->processor.get());
+                                    if(!proc||proc->acceptedRevision()!=base||!proc->stateSnapshotQuiescent())return false;
+                                    // Prepare the retained job before queuing; after queue success the
+                                    // receipt can always be consumed even if the popup is gone.
+                                    PendingNativeKeyControl job{owner,{},++nativeDesktopKeySequence_,
+                                        juce::Time::getMillisecondCounter(),false,[this,owner,retainedEpoch]{
+                                            // Power/binding can be temporarily unavailable during graph
+                                            // publication; do not abandon a still-live PCM receipt.
+                                            return engine_.isGraphSwitchPending()||
+                                                engine_.retainsRoutedFxEditor(retainedEpoch,owner);
+                                        }};
+                                    if(pendingNativeKeyControls_.capacity()<64)pendingNativeKeyControls_.reserve(64);
+                                    if(!proc->queueKey(value,job.sequence))return false;
+                                    pendingNativeKeyControls_.push_back(std::move(job));return true;
+                                },[power]{const auto p=power();return armix::ui::builtInFxBypass(
+                                    p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);
+                                },[this,owner,channel,index,token,power,retained,access]{
+                                    if(!retained()||!access())return;
+                                    const auto p=power();
+                                    if(p.valid&&!p.globalBypassed&&!p.rackBypassed&&
+                                       engine_.bypassRetainedNativeFx(owner,channel,index,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+                                }});
+                            }
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor)){
+                                using armix::ui::builtInFxBypass;
+                                const armix::mixer::ChannelId channel{nativeChannel};
+                                const auto index=std::size_t(slot);
+                                const auto power=[this,owner,channel,index,token]{
+                                    return engine_.retainedNativeFxPower(owner,channel,index,token);
+                                };
+                                const auto retained=[this,owner,retainedEpoch,power]{
+                                    return engine_.retainsRoutedFxEditor(retainedEpoch,owner)&&power().valid;
+                                };
+                                const auto access=[this]{
+                                    return !sessionLifecycleShuttingDown_&&!nativeShowBusy_&&!studioBackupBusy_&&
+                                        !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+                                        !engine_.independentClockActive()&&!engine_.isGraphSwitchPending();
+                                };
+                                face->bindHost({retained,access,[power]{
+                                    const auto p=power();return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);
+                                },[this,owner,channel,index,token,power,retained,access]{
+                                    if(!retained()||!access())return;
+                                    const auto p=power();
+                                    if(p.valid&&!p.globalBypassed&&!p.rackBypassed&&
+                                       engine_.bypassRetainedNativeFx(owner,channel,index,token,!p.slotBypassed))emitApprovedNativeSnapshot();
+                                },nativeMixerHost_?[&]{
+                                    const auto identity=nativeMixerHost_->nativeSurface().acceptedIdentity(nativeChannel);
+                                    return identity?identity->name:juce::String{};
+                                }():juce::String{},engine_.limiterInsertAnalysis(),
+                                [this,retained]{
+                                    std::vector<armix::builtin_fx::LimiterNativeEditor::UserPreset> out;
+                                    if(retained())for(const auto& item:builtinFxUserPresets_.enumerate(armix::builtin_fx::LimiterProcessor::catalogIdentity))
+                                        out.push_back({item.id,item.name});
+                                    return out;
+                                },
+                                [this,owner,retained,access](const juce::String& name){
+                                    auto* p=dynamic_cast<armix::builtin_fx::LimiterProcessor*>(owner->processor.get());
+                                    if(!p||!retained()||!access()||!p->stateSnapshotQuiescent())return false;
+                                    armix::storage::BuiltInFxUserPreset entry;
+                                    entry.catalogId=armix::builtin_fx::LimiterProcessor::catalogIdentity;
+                                    entry.name=name;entry.category="My Presets";
+                                    entry.settings=LimiterWeb::settings(p->accepted().settings);
+                                    return builtinFxUserPresets_.saveNew(entry).isEmpty();
+                                },
+                                [this,retained,access](const juce::String& id)->std::optional<armix::builtin_fx::LimiterProcessor::Settings>{
+                                    armix::storage::BuiltInFxUserPreset item;
+                                    if(!retained()||!access()||builtinFxUserPresets_.read(
+                                        armix::builtin_fx::LimiterProcessor::catalogIdentity,id,item).isNotEmpty())return {};
+                                    return LimiterWeb::parse(item.settings);
+                                }});
+                            }
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))
+                                bindNativeEnhancer(*face,owner,retainedEpoch,armix::mixer::ChannelId{nativeChannel},
+                                                   std::size_t(slot),token);
+#endif
+                            // WET/TAIL are independent of the FX caption. Caption
+                            // requests only the retained insert's existing bypass.
                             if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor)) {
                                 auto held=owner;
                                 const auto access=[this,held,retainedEpoch]{return held&&
                                     !nativeShowBusy_&&!studioBackupBusy_&&!engine_.independentClockActive()&&
                                     !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,held);};
                                 delay->bindHostAccess(access);
-                                delay->bindHostBypass([this,held,nativeTarget,nativeChannel,lane,slot,token]{
+                                delay->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();
+                                    return ok;
+                                },[this,held,nativeTarget,nativeChannel,lane,slot,token]{
                                     const auto current=nativeTarget?
                                         engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},
                                             static_cast<std::size_t>(slot),token):
@@ -16731,6 +18939,16 @@ private:
                                             true);
                                         return ok;
                                     },readPower);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                                if(nativeTarget&&nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+                                    geq->bindHostStereoMeter([this,readPower,retainedEpoch,nativeChannel,slot,token]{
+                                        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||!readPower().valid)
+                                            return armix::builtin_fx::GraphicEq31Editor::StereoMeterSteps{};
+                                        return nativeMixerHost_->nativeSurface().readFxStereoMeter(
+                                            retainedEpoch,nativeChannel,static_cast<std::size_t>(slot),token);
+                                    });
+                                }
+#endif
 
                                 // Graphic EQ user presets use the SAME native
                                 // typed .armixfx store as PEQ/Compressor.
@@ -16852,7 +19070,7 @@ private:
                                 entry->slot=slot;entry->instanceId=token;
                                 entry->processor=owner->processor.get();
                                 entry->window=std::make_unique<PluginEditorWindow>(
-                                    owner->processor->getName(),std::move(ownedEditor),*this);
+                                    owner->processor->getName(),std::move(ownedEditor),*this,useNativeFxFaceSizing());
                                 if(static_cast<bool>(args.getProperty("recenter",false)))
                                     entry->window->present(true);
                                 createdWindow=entry->window.get();
@@ -16861,7 +19079,7 @@ private:
                                 shownOwner=owner;
                                 shownEpoch=retainedEpoch;
                                 shownWindow=std::make_unique<PluginEditorWindow>(
-                                    owner->processor->getName(),std::move(ownedEditor),*this);
+                                    owner->processor->getName(),std::move(ownedEditor),*this,useNativeFxFaceSizing());
                                 if(static_cast<bool>(args.getProperty("recenter",false)))
                                     shownWindow->present(true); // new HWND: centre on mixer too
                                 shownProcessor=owner->processor.get();
@@ -16926,14 +19144,7 @@ private:
             const auto requestId=args.getProperty("requestId",{});
             const auto updateShowId=value.isString()?value.toString():juce::String();
             const auto reject=[this,requestId](const juce::String& reason) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",reason);
-                    browser_.emitEventIfBrowserIsVisible("arMixNativeShowSaveAck",
-                        juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowSaveAck",requestId,reason);
                 emitNotice("Show not saved: "+reason,true);
             };
             if(updateShowId.isNotEmpty()&&!armix::shows::detail::uuid(updateShowId))
@@ -17036,16 +19247,14 @@ private:
                         safe->emitNotice("Verified Show saved with routed VST3 state: "+
                             result.name+". Use BROWSE SHOWS and RECALL while OUTPUT is muted.");
                     }
-                    if(safe->browser_.loaded) {
-                        auto ack=std::make_unique<juce::DynamicObject>();
-                        ack->setProperty("requestId",requestId);
-                        ack->setProperty("ok",result.ok());
-                        ack->setProperty("error",result.error);
-                        ack->setProperty("showId",result.ok()?result.showId:juce::String());
-                        ack->setProperty("snapshotId",result.ok()?result.snapshotId:juce::String());
-                        safe->browser_.emitEventIfBrowserIsVisible("arMixNativeShowSaveAck",
-                            juce::var(ack.release()));
-                    }
+                    auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
+                    ack->setProperty("ok",result.ok());
+                    ack->setProperty("error",result.error);
+                    ack->setProperty("showId",result.ok()?result.showId:juce::String());
+                    ack->setProperty("snapshotId",result.ok()?result.snapshotId:juce::String());
+                    safe->publishNativeShowReceipt("arMixNativeShowSaveAck",
+                        juce::var(ack.release()));
                 },updateShowId);
             if(!started)return reject("Native Show worker is busy. No session was modified.");
             nativeShowBusy_=true;
@@ -17055,14 +19264,7 @@ private:
         {
             const auto requestId=args.getProperty("requestId",{});
             auto rejectList=[this,requestId](const juce::String& error) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",error);
-                    browser_.emitEventIfBrowserIsVisible(
-                        "arMixNativeShowListAck",juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowListAck",requestId,error);
                 emitNotice("Native Show browse rejected: "+error,true);
             };
             if(nativeShowBusy_ || studioBackupBusy_)
@@ -17088,8 +19290,7 @@ private:
                         items.add(juce::var(row.release()));
                     }
                     ack->setProperty("items",juce::var(items));
-                    if(safe->browser_.loaded)
-                        safe->browser_.emitEventIfBrowserIsVisible(
+                    safe->publishNativeShowReceipt(
                             "arMixNativeShowListAck",juce::var(ack.release()));
                     if(result.error.isNotEmpty())
                         safe->emitNotice("Native Show browsing failed: "+result.error,true);
@@ -17106,14 +19307,7 @@ private:
             const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
             const auto reject=[this,requestId](const juce::String& error) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",error);
-                    browser_.emitEventIfBrowserIsVisible(
-                        "arMixNativeShowRecoverAck",juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowRecoverAck",requestId,error);
                 emitNotice("Show recovery unchanged: "+error,true);
             };
             if(!armix::shows::detail::uuid(id))
@@ -17130,15 +19324,13 @@ private:
                     if(result.ok())
                         safe->diagnostics_.record("NATIVE_SHOW_LKG_RECOVERED",result.showId);
                     else safe->diagnostics_.record("NATIVE_SHOW_LKG_REJECTED",result.error);
-                    if(safe->browser_.loaded) {
-                        auto ack=std::make_unique<juce::DynamicObject>();
-                        ack->setProperty("requestId",requestId);
-                        ack->setProperty("ok",result.ok());
-                        ack->setProperty("error",result.error);
-                        ack->setProperty("showId",result.showId);
-                        safe->browser_.emitEventIfBrowserIsVisible(
-                            "arMixNativeShowRecoverAck",juce::var(ack.release()));
-                    }
+                    auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
+                    ack->setProperty("ok",result.ok());
+                    ack->setProperty("error",result.error);
+                    ack->setProperty("showId",result.showId);
+                    safe->publishNativeShowReceipt(
+                        "arMixNativeShowRecoverAck",juce::var(ack.release()));
                     if(result.ok())
                         safe->emitNotice("Last verified Show restored on disk. OUTPUT stays MUTED; review and RECALL explicitly.");
                     else
@@ -17153,14 +19345,7 @@ private:
             const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
             auto reject=[this,requestId](const juce::String& error) {
-                if(browser_.loaded) {
-                    auto ack=std::make_unique<juce::DynamicObject>();
-                    ack->setProperty("requestId",requestId);
-                    ack->setProperty("ok",false);
-                    ack->setProperty("error",error);
-                    browser_.emitEventIfBrowserIsVisible(
-                        "arMixNativeShowRecallAck",juce::var(ack.release()));
-                }
+                rejectNativeShowReceipt("arMixNativeShowRecallAck",requestId,error);
                 emitNotice("Native DRY Show unchanged: "+error,true);
             };
             if(!armix::shows::detail::uuid(id))
@@ -17317,8 +19502,7 @@ private:
                     ack->setProperty("showId",result.showId);
                     ack->setProperty("state",safe->engine_.status().getProperty(
                         "dryRoutingLab",{}));
-                    if(safe->browser_.loaded)
-                        safe->browser_.emitEventIfBrowserIsVisible(
+                    safe->publishNativeShowReceipt(
                             "arMixNativeShowRecallAck",juce::var(ack.release()));
                     if(error.isNotEmpty())
                         safe->emitNotice("Native Show recall rejected: "+error,true);
@@ -17349,7 +19533,7 @@ private:
             ack->setProperty("ok",result.accepted);
             ack->setProperty("error",result.accepted?juce::String{}:juce::String(result.error));
             ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             if(result.accepted)emitApprovedNativeSnapshot();
             return emitNotice(result.accepted?"Headphone starter mix created · adjust MONITOR sends to taste":result.error,!result.accepted);
         }
@@ -17418,8 +19602,7 @@ private:
             // The ACK names the exact installed PCM revision, not controlRevision.
             // The GUI separately verifies the observed physical mapping and endpoint.
             ack->setProperty("graphRevision",route.getProperty("nativeBus",{}).getProperty("graphRevision",{}));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             return emitNotice(error.isNotEmpty()?error:
                 (bool(enable)?"Separate headphone mix selected · edit MONITOR sends in the mixer":
                 "Same mix selected · restoring verified outputs"),error.isNotEmpty());
@@ -17497,8 +19680,7 @@ private:
             ack->setProperty("ready",latest.getProperty("secondaryOutputReady",false));
             ack->setProperty("armed",latest.getProperty("secondaryOutputArmed",false));
             ack->setProperty("endpoint",latest.getProperty("secondaryOutputName",""));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixSecondaryOutputAck",juce::var(ack.release()));
+            deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
             diagnostics_.record(error.isEmpty()?"SECONDARY_OUTPUT_CHANGED":"SECONDARY_OUTPUT_REJECTED",
                 error.isNotEmpty()?error:action);
             return emitNotice(error.isNotEmpty()?error:
@@ -17577,13 +19759,13 @@ private:
         else if (action == "audioNamedPatchRead")
         {
             const auto request=args.getProperty("requestId",{}).toString();
-            if(request.startsWith("io-preset-")&&request.length()<=64&&browser_.loaded){
+            if(request.startsWith("io-preset-")&&request.length()<=64){
                 const auto active=currentDeviceSnapshot();
                 auto data=std::make_unique<juce::DynamicObject>();
                 data->setProperty("requestId",request);
                 data->setProperty("active",active);
                 data->setProperty("namedPatches",namedPatches_.snapshot(active));
-                browser_.emitEventIfBrowserIsVisible("arMixNamedPatchReadback",juce::var(data.release()));
+                publishNamedPresetReceipt("arMixNamedPatchReadback",juce::var(data.release()));
             }
         }
         else if (action == "audioNamedPatchEdit")
@@ -17598,7 +19780,7 @@ private:
             ack->setProperty("requestId",request);
             ack->setProperty("ok",error.isEmpty());
             ack->setProperty("error",error);
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNamedPatchAck",juce::var(ack.release()));
+            publishNamedPresetReceipt("arMixNamedPatchAck",juce::var(ack.release()));
         }
         else if (action == "audioDeviceInventory")
         {
@@ -17866,6 +20048,16 @@ private:
         {
             chooseImport (false, true); // Explicit external bundle reference.
         }
+        else if (action == "setPluginListed")
+        {
+            const auto id = args.getProperty ("id", {});
+            const auto listed = args.getProperty ("listed", {});
+            const auto error = id.isString() && id.toString().isNotEmpty() &&
+                id.toString().length() <= 4096 && listed.isBool()
+                ? catalog_.setListed (id.toString(), bool(listed))
+                : juce::String ("Invalid VST3 listing request.");
+            if (error.isNotEmpty()) (void)rejectPluginCatalogAction (action, args, error);
+        }
         else if (action == "setPluginFavorite")
         {
             // User-owned portable catalog preference, not a VST instance edit.
@@ -17886,7 +20078,7 @@ private:
                 return emitNotice (error, true);
             }
             const auto requestedId = args.getProperty ("id", {}).toString();
-            const auto* plugin = catalog_.find (requestedId);
+            const auto* plugin = catalog_.findListed (requestedId);
             const auto name = plugin != nullptr ? plugin->name : juce::String ("Unknown VST3");
             const auto started = juce::Time::getMillisecondCounter();
             juce::String error;
@@ -18477,9 +20669,11 @@ private:
            engine_.isGraphSwitchPending() || engine_.independentClockActive() ||
            engine_.hasPendingDirectRestore() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
+#if JUCE_WEB_BROWSER
         if(std::any_of(floatingBuiltinFx_.begin(),floatingBuiltinFx_.end(),[](const auto& held){
             return held && held->window && held->window->isVisible();
         }))return; // no interruption of an active offline editor
+#endif
         // Keep ordinary VST editor recovery protection in every build.
         if(editorWindow_&&editorWindow_->isVisible())return;
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
@@ -19423,8 +21617,32 @@ private:
 
     void timerCallback() override
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // The independent splash covers a staged, cloaked peer. A slow saved
+        // FX restore must not keep a usable workspace hidden indefinitely.
+        if (!updaterProbeMode_ && nativeGuiReady_ && !startupPresentationReleased_ && nativeMixerHost_)
+        {
+            const bool workspaceAvailable = nativeMixerHost_->nativeSurface().visibleStrips() > 0;
+            const bool ready = workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_;
+            const bool graceExpired = juce::Time::getMillisecondCounter() - guiReadyTick_ >= 8000u;
+            if (ready || graceExpired)
+            {
+                if (!workspaceAvailable)
+                    nativeMixerHost_->presentAudioIoRecovery(startupAudioSetupMissingProfile_);
+                startupPresentationReleased_ = true;
+                diagnostics_.record (ready ? "NATIVE_STARTUP_WORKSPACE_READY" : "NATIVE_STARTUP_RECOVERY_PRESENTED",
+                                     workspaceAvailable ? "Canonical mixer workspace staged" : "Audio I/O available; workspace still pending");
+                if (onStartupStage_) onStartupStage_ (2);
+            }
+        }
+#endif
         if(audioEditorService_)publishAudioEditorState(); // independent of deviceApply busy state
 #if defined(_WIN32)
+        // JUCE can exit kiosk mode on WM_ACTIVATEAPP before F11 arrives.
+        // Restore the saved window mode and publish the same state as an explicit exit.
+        if(operatorFullscreen_&&juce::Desktop::getInstance().getKioskModeComponent()!=this)
+            toggleOperatorFullscreen();
+
         // A startup splash can delay HWND creation; attach once the real JUCE
         // peer exists. Never install a low-level keyboard hook.
         if (!updaterProbeMode_) {
@@ -19433,8 +21651,14 @@ private:
                 hotkeys_.attach(peer->getNativeHandle());
                 attachAudioPowerNotifications(peer->getNativeHandle());
             } else if(hotkeys_.attached())hotkeys_.detach();
-            if(hotkeys_.captureMode())
-                hotkeys_.reconcileCaptureFocus(browser_.isShowing()&&hotkeys_.captureWindowForeground());
+            if(hotkeys_.captureMode()){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                const bool nativeCapture=nativeFxShortcutCapturing_&&nativeMixerHost_&&nativeMixerHost_->nativeActive();
+#else
+                constexpr bool nativeCapture=false;
+#endif
+                hotkeys_.reconcileCaptureFocus((nativeCapture||browser_.isShowing())&&hotkeys_.captureWindowForeground());
+            }
             hotkeyPollTimer_.sync();
             if(wasCapturing&&!hotkeys_.captureMode()&&browser_.loaded)
                 browser_.emitEventIfBrowserIsVisible("arMixHotkeyCaptureRevoked",juce::var());
@@ -19469,7 +21693,12 @@ private:
 #if defined(_WIN32)
         // Restore only after the real mixer has been presented and device
         // startup has returned. The updater probe never opens CEF or writes preferences.
-        if(browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable()&&browser_.loaded&&audioEngineStarted_&&mixerWindowPresented_&&
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool browserMixerReady=nativeGuiReady_;
+#else
+        const bool browserMixerReady=browser_.loaded;
+#endif
+        if(browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable()&&browserMixerReady&&audioEngineStarted_&&mixerWindowPresented_&&
            !updaterProbeMode_&&!sessionLifecycleShuttingDown_)
             browserHost_->restoreStartup();
 #endif
@@ -19502,6 +21731,9 @@ private:
         servicePendingNativeAntiNoiz();
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+        serviceLegacyHarmonyReceipts();
+#endif
         servicePendingNativeThrow();
         if(!pendingDeviceApply_)saveClosedLogicalVendorEditor();
         // The HWND must be logically visible for WebView2. DWM cloaks it
@@ -19520,7 +21752,20 @@ private:
             }
             webViewPeerWarmed_ = true;
             setVisible (true);
-            browser_.resized();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(!presentNativeMixerPrimary()){
+                diagnostics_.record("NATIVE_MIXER_PRIMARY_FAILED","Native surface did not become visible");
+                stopTimer();engine_.stop();setEnabled(false);
+                if(onStartupStage_)onStartupStage_(3);
+                return;
+            }
+            nativeGuiReady_=true;
+            consoleSubscribed_=true;
+            guiReadyTick_=juce::Time::getMillisecondCounter();
+            if(onStartupStage_)onStartupStage_(1);
+#else
+            browser_.resized(); // first visible HWND, not its pre-splash size
+#endif
         }
         publishRibbonWindowState();
         // Startup navigation may have queried while the WebView was hidden.
@@ -19529,6 +21774,7 @@ private:
             publishPlayerWindowState();
         // Existing message-thread 12 Hz timer: no extra worker or DSP work.
         // Never allow a hidden broken GUI to continue unattended audio.
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if (!browser_.loaded && !webViewStartupNoticeSent_ &&
             juce::Time::getMillisecondCounter() - webViewStartupTick_ > 25000u)
         {
@@ -19571,23 +21817,39 @@ private:
                 if (onStartupStage_) onStartupStage_ (2);
             }
         }
+#endif
         // Health probes verify WebView/native readiness without opening any
         // audio device, restoring plugins or writing a replacement .smix.
         if (updaterProbeMode_ && audioEngineStarted_)
             return;
-        // Interactive GUI presentation precedes normal device discovery. Reuse the
-        // existing timer; never add a worker or poll the audio callback.
+        // The SVG peer can stage its canonical workspace while cloaked. The
+        // legacy WebView path still needs its interactive shell presented first.
         if (!audioEngineStarted_)
         {
-            if (!browser_.loaded || (!updaterProbeMode_ && !mixerWindowPresented_) ||
+            if (!mixerPresentationReady() ||
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                (!updaterProbeMode_ && !mixerWindowPresented_) ||
+#endif
                 mixerSessionWorker_.busy() || logicalVendorEditor_ ||
                 juce::Time::getMillisecondCounter() - guiReadyTick_ < 150u)
                 return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            // Primary selection is a build contract, not an environment opt-in.
+            // It happens while the existing splash still owns first paint.
+            if(!presentNativeMixerPrimary()||(updaterProbeMode_&&!verifyNativeStartupProbe())){
+                diagnostics_.record("NATIVE_MIXER_PRIMARY_FAILED","Native presentation did not become the visible primary surface");
+                stopTimer();engine_.stop();setEnabled(false);
+                if(onStartupStage_)onStartupStage_(3);
+                if(updaterProbeMode_)juce::JUCEApplication::getInstance()->systemRequestedQuit();
+                else showRecoveryNotice("Native mixer startup failed","Native JUCE presentation failed. No audio started.","Close",{},[](bool){juce::JUCEApplication::getInstance()->systemRequestedQuit();});
+                return;
+            }
+#endif
             audioEngineStarted_ = true;
             if (updaterProbeMode_)
             {
                 diagnostics_.record ("UPDATER_GUI_PROBE", "Native bridge ready; device and session intentionally untouched");
-#if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
+#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && JUCE_WEB_BROWSER
                 // Private CI probe only: exercise the exact embedded WebView
                 // picker after the REAL native arMixCatalog publication. No
                 // hard-coded fallback entry, no device/session or insert.
@@ -19786,7 +22048,7 @@ private:
         }
         // Do not clear the marker as soon as constructors return: Waves and
         // other VST3 vendors may crash in their first audio callbacks.
-        if(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_.loaded &&
+        if(startupFxGuard_ && !startupIsolatedRestorePending_ && mixerPresentationReady() &&
            juce::Time::getMillisecondCounter()-startupFxGuardTick_>=15000u) {
             if(startupFxGuard_->complete())startupFxGuard_.reset();
         }
@@ -19928,7 +22190,11 @@ private:
         // A disconnected WebView still needs the 1 Hz safety/health trace.
         // Once the browser is ready, reuse the exact status read below:
         // no duplicate engine_.status() and NO second 1 Hz GUI snapshot.
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if (timerTicks_ % 12 == 0 && !mixerPresentationReady())
+#else
         if (timerTicks_ % 12 == 0 && !browser_.loaded)
+#endif
         {
             auto health = engine_.status();
             const auto cpu=sampleFooterHostCpuPercent();
@@ -19981,7 +22247,7 @@ private:
                                              playerPendingQueueFile_))
                         playerQueueEpoch_.changed();
                 }
-                playerPendingQueueFile_={};
+                playerPendingQueueFile_= juce::File{};
                 playerPendingIndex_=-1;playerAutomaticPending_=false;
                 playerError_.clear();
                 emitPlayerState(true,false);
@@ -19992,7 +22258,7 @@ private:
                 // decode error. Always release the UI pending latch, retain
                 // the queue and require explicit Play/Next after recovery.
                 const bool decodeFailed=engine_.playerTransitionFailed();
-                playerPendingQueueFile_={};
+                playerPendingQueueFile_= juce::File{};
                 playerPendingIndex_=-1;playerAutomaticPending_=false;
                 playerLoopCurrent_=false;
                 (void)playerAutoAdvanceGate_.claim();
@@ -20016,14 +22282,14 @@ private:
                 if(!activeCurrent ||
                    playerLibrary_[static_cast<std::size_t>(playerCurrent_)]!=playerPendingQueueFile_ ||
                    phase=="ERROR") {
-                    playerPendingQueueFile_={};
+                    playerPendingQueueFile_= juce::File{};
                 } else if(phase=="PLAYING" || phase=="ENDED") {
                     if(armix::player::PlayerShowTransitionPolicy::commitQueuedFront(
                            playerQueue_,playerPendingQueueFile_)) {
                         playerQueueEpoch_.changed();
                         emitPlayerState(true,false);
                     }
-                    playerPendingQueueFile_={};
+                    playerPendingQueueFile_= juce::File{};
                 }
             }
             int queued=-1;
@@ -20068,7 +22334,7 @@ private:
                         if(engine_.queuePlayerTransition(currentFile,
                            loop.key,loop.tempo,fade,loop.cueIn,loop.cueOut)) {
                             playerPendingIndex_=playerCurrent_;
-                            playerPendingQueueFile_={};
+                            playerPendingQueueFile_= juce::File{};
                             playerError_.clear();
                         } else {
                             playerError_="Loop standby failed; press Play or Next to retry";
@@ -20116,10 +22382,17 @@ private:
                 }
             }
             if(browser_.loaded && timerTicks_%3==0)emitPlayerState();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            else if(timerTicks_%3==0&&nativePlayerWindow_&&nativePlayerWindow_->ready())emitPlayerState();
+#endif
         }
-        // Only UI/status publication depends on WebView availability.
-        // No native playback continuity, cleanup or next-song ACK does.
+        // Only UI/status publication depends on a ready presentation.
+        // Native mixer and owned editors do not require WebView startup.
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(!mixerPresentationReady()&&!performanceJob_)return;
+#else
         if(!browser_.loaded&&!performanceJob_)return;
+#endif
         const double statusStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
         auto state = engine_.status();
         if(auto* streamState=state.getDynamicObject()) {
@@ -20160,11 +22433,36 @@ private:
                 "WINDOWS_PROCESS_CPU_ALL_LOGICAL_CORES_1HZ_NOT_AUDIO_CALLBACK_OR_SYSTEM_TOTAL");
             health->setProperty ("footerRamProvenance",
                 "WINDOWS_PROCESS_WORKING_SET_NOT_AUDIO_BUFFER_ALLOCATION");
+#if defined(ARMIX_NATIVE_MIXER_PILOT) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeMixerHost_&&nativeMixerHost_->nativeActive())
+                nativeMixerHost_->nativeSurface().setFooterHealth(state);
+#endif
             recordAudioPathTransition(state);
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (state,evidence.memory), true));
         }
         servicePerformance(state);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(!mixerPresentationReady())return; // native subscriber is independent of browser
+#else
         if(!browser_.loaded)return; // owned Performance Monitor has its own WebView
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PILOT) && !defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(!nativeMixerPilotOffered_&&consoleSubscribed_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
+            nativeMixerPilotOffered_=true;
+            if(juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_MIXER_PILOT",{})=="1"){
+                try {
+                    nativeMixerPilot_=std::make_unique<armix::native_mixer::NativeMixerPilotWindow>([this](juce::var request){
+                        dispatchNativeMixerIntent(std::move(request));
+                    }, settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+                    nativeMixerPilot_->setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
+                    nativeMixerPilot_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
+                    nativeMixerPilot_->setVisible(true);
+                }catch(const std::exception& e){
+                    diagnostics_.record("NATIVE_MIXER_PILOT_UNAVAILABLE",juce::String(e.what()));
+                }
+            }
+        }
+#endif
         retireStaleRoutedEditors();
         annotateRecovery (state);
         state.getDynamicObject()->setProperty("mixerSessionStatus",mixerSessionStatus_);
@@ -20204,6 +22502,7 @@ private:
         if(!deviceApply_.busy()&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
            !engine_.hasRetainedUnboundMixer())audioRecoveryPreviouslyBound_=true;
         const bool recoveryEligible=!setupNeeded&&!updaterProbeMode_&&audioEngineStarted_&&
+            (!startupAudioSetupMissingProfile_||audioRecoveryPreviouslyBound_)&&
             ((mixerSessionStartupInspected_&&(audioRecoveryPreviouslyBound_||
                startupAudioSetupMissingProfile_||mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
              (pendingStartupWasapi_&&wasapiRecovery_.attempts()>=2))&&
@@ -20230,6 +22529,25 @@ private:
             juce::String(std::to_string(recoveryEpisode)));
         state.getDynamicObject()->setProperty("audioRecoverySetupRequired",
             recoveryEpisode!=0&&!startupAudioSetupPresented_);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_){
+            const bool outputSignal=!callbackFault&&juce::jmax(
+                double(state.getProperty("driverBufferPeakLeft",0.0)),
+                double(state.getProperty("driverBufferPeakRight",0.0)))>0.00001;
+            nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),
+                callbackFault,operatorOutputMuted_,outputSignal);
+            // Opening this nonmodal panel only reads inventory. A later
+            // distinct recovery episode can offer it once without nagging.
+            if(nativeGuiReady_&&isShowing()){
+                if(setupNeeded)
+                    nativeMixerHost_->presentAudioIoRecovery(startupAudioSetupMissingProfile_);
+                else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_){
+                    nativeSetupRecoveryEpisode_=recoveryEpisode;
+                    nativeMixerHost_->presentAudioIoRecovery();
+                }
+            }
+        }
+#endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);
         // One authoritative 12 Hz console snapshot, NOT a second 1 Hz burst.
         // Keep continuous real meters, safe native ACK/readback, PATCH/ARM,
@@ -20247,6 +22565,42 @@ private:
 #endif
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(auto* surface=nativeMixerTarget())surface->snapshot(snapshot);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            // Require a real nonempty canonical projection before the next
+            // message-loop turn can reveal the window. Record only after reveal.
+            if (!updaterProbeMode_ && !startupPresentationReleased_)
+                nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_ && nativeGuiReady_ && nativeMixerHost_ &&
+                    nativeMixerHost_->nativeActive() && nativeMixerHost_->nativeSurface().visibleStrips() > 0;
+            if(!nativePrimaryStartupRecorded_&&!updaterProbeMode_&&
+               mixerSessionStartupInspected_&&nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_&&
+               nativeMixerHost_->nativeActive()&&nativeMixerHost_->nativeSurface().visibleStrips()>0&&getPeer()){
+                auto receipt=std::make_unique<juce::DynamicObject>();
+                receipt->setProperty("sourceCommit",juce::String(ARMIX_BUILD_SOURCE_SHA));
+                receipt->setProperty("renderer","NATIVE_JUCE_PRIMARY");
+                receipt->setProperty("noArguments",juce::JUCEApplication::getCommandLineParameterArray().isEmpty());
+                receipt->setProperty("nativeShowing",isShowing());
+                receipt->setProperty("browserCreated",browser_.created());
+                receipt->setProperty("browserReady",browser_.loaded);
+                receipt->setProperty("smartAudioIoShowing",nativeMixerHost_->audioIoShowing());
+#if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
+                receipt->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);
+                receipt->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));
+                receipt->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());
+#endif
+
+                receipt->setProperty("visibleStrips",int(nativeMixerHost_->nativeSurface().visibleStrips()));
+                receipt->setProperty("logicalOnly",nativeMixerHost_->nativeSurface().logicalOnly());
+                receipt->setProperty("audioDeviceOpened",engine_.devices().getCurrentAudioDevice()!=nullptr);
+                receipt->setProperty("outputsDisarmed",engine_.allOutputsDisarmed());
+                receipt->setProperty("deviceRecovery",startupDeviceQuarantined_);
+                receipt->setProperty("windowHandle",juce::String(std::to_string(reinterpret_cast<std::uintptr_t>(getPeer()->getNativeHandle()))));
+                diagnostics_.record("NATIVE_PRIMARY_NORMAL_STARTUP",juce::JSON::toString(juce::var(receipt.release()),true));
+                nativePrimaryStartupRecorded_=true;
+            }
+#endif
             if (timing)
             {
                 const double elapsed = juce::Time::getMillisecondCounterHiRes() - snapshotStart;
@@ -20313,7 +22667,7 @@ public:
     void closeButtonPressed() override { setVisible (false); }
 
 private:
-    armix::ui::MixerCaptionLookAndFeel caption_;
+    armix::ui::FloatingCaptionLookAndFeel caption_;
     struct Panel final : juce::Component
     {
         juce::String message;
@@ -20343,11 +22697,17 @@ public:
     const juce::String getApplicationVersion() override { return "0.5.0-native-catalog"; }
     // Prevent competing audio-device owners and WebView2 sessions.
     bool moreThanOneInstanceAllowed() override {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // Replace JUCE's automatic old-instance broadcast with the SAME
+        // application exclusion lock acquired explicitly in initialise.
+        return true;
+#else
         const auto args=getCommandLineParameterArray();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if (armix::vst::RuntimeVst3Worker::isWorker(args)) return true;
 #endif
         return armix::vst::ScanIsolation::isWorker(args);
+#endif
     }
     void anotherInstanceStarted (const juce::String&) override
     {
@@ -20363,6 +22723,7 @@ public:
     }
     void initialise (const juce::String& commandLine) override
     {
+        nativeTypography_.install();
 #if defined(ARMIX_DLMS_FIELD_SMOKE)
         if(commandLine.trim()=="--dlms-v71-smoke" && juce::SystemStats::getEnvironmentVariable("FIELD_PREVIEW",{})=="true"){
             const auto output=juce::File::getCurrentWorkingDirectory().getChildFile("dlms-qualification");
@@ -20440,12 +22801,29 @@ public:
             quit();
             return;
         }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // Exact pinned JUCE lock, held until app destruction, after the
+        // mixer and device owners have been destroyed. Workers are exempt.
+        nativeMixerInstanceLock_=std::make_unique<juce::InterProcessLock>("juceAppLock_ArSonMix");
+        if(!nativeMixerInstanceLock_->enter(0)){
+            nativeMixerInstanceLock_.reset();
+            recoveryOnly_=true;
+            setApplicationReturnValue(2);
+            if(isMixerNoAudioProbe()){quit();return;}
+            showRecoveryNotice("ArSonMix already running",
+                "Close the existing ArSonMix mixer before opening this native FIELD. "
+                "No other mixer was activated, no audio device was opened and no session was modified.",
+                "Close",{},[this](bool){systemRequestedQuit();});
+            return;
+        }
+#endif
 #if defined(_WIN32)
         const bool supervised=juce::SystemStats::getEnvironmentVariable("ARSONMIX_PORTABLE_SUPERVISED",{})=="1";
         if(!supervised && !isAutoUpdateHealthProbe() &&
            armix::storage::PortableWorkspace::hasManagedPayloadShape(appFolder)){
             setApplicationReturnValue(1);quit();return;
         }
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(!supervised && !isAutoUpdateHealthProbe() &&
            armix::storage::PortableWorkspace::launcherEnabledAt(appFolder)){
             const auto shell=juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
@@ -20462,6 +22840,7 @@ public:
                 setApplicationReturnValue(1);
             quit();return;
         }
+#endif
         // Per-user-session installer handshake. An Inno update requests the
         // ordinary JUCE quit path on the MESSAGE thread: the native mixer
         // persists accepted .smix state before the installer replaces the PE.
@@ -20513,9 +22892,9 @@ public:
         {
             if (splash_ && splash_->finished()) splash_.reset();
 #if defined(_WIN32)
-            if (isAutoUpdateHealthProbe())
+            if (isMixerNoAudioProbe())
             {
-                // Give the supervisor time to observe GUI_READY_NO_AUDIO,
+                // Give the verifier time to observe GUI_READY_NO_AUDIO,
                 // then quit by JUCE's ordinary message-thread teardown.
                 if (updateProbeCompleteTick_ != 0 &&
                     juce::Time::getMillisecondCounter() - updateProbeCompleteTick_ >= 3500u)
@@ -20538,6 +22917,9 @@ public:
             return;
         }
         startupAttempted_ = true;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        writeStartupDiagnostic("NATIVE_JUCE_STARTUP");
+#else
         writeStartupDiagnostic("WEBVIEW_PROFILE_PREFLIGHT");
         // Remain active only as a lightweight update handshake (4 Hz).
         // Do not touch audio-device selection, callback, or GUI geometry.
@@ -20571,6 +22953,10 @@ public:
             return;
         }
         writeStartupDiagnostic("WEBVIEW_AWAITING_GUI_READY");
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        startTimer(250);
+#endif
         window_ = std::make_unique<ConsoleWindow> ([this] (int stage)
         {
             if (splash_) splash_->setStage (stage);
@@ -20609,6 +22995,12 @@ public:
                     if (window_) window_->setVisible (false);
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
+                else if (isNativeFieldVisualProbe())
+                {
+                    // Dedicated FIELD validation leaves the actual native
+                    // window visible until the verifier's normal exit.
+                    updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
+                }
                 else if (stage == 2)
                 {
                     presentMixerOnStartup();
@@ -20642,7 +23034,7 @@ public:
         window_.reset();
         // Vendor processors, editors and driver owners have now been destroyed.
         // A GUI-only update health probe must not erase crash evidence.
-        if(hadMixerWindow&&!isAutoUpdateHealthProbe())
+        if(hadMixerWindow&&!isMixerNoAudioProbe())
             (void)armix::startup::RuntimeVendorCrashJournal::process().finishCleanExit();
         splash_.reset();
 #if defined(_WIN32)
@@ -20654,7 +23046,7 @@ public:
         // Avoid starting setup while Windows is signing out/shutting down:
         // Windows may terminate installer midway through file replacement.
         // A staged transaction remains available on the next normal exit.
-        if (hadMixerWindow && !recoveryOnly_ && !innoIsClosing && !isAutoUpdateHealthProbe() &&
+        if (hadMixerWindow && !recoveryOnly_ && !innoIsClosing && !isAutoUpdateHealthProbe() && !isNativeFieldVisualProbe() &&
             ::GetSystemMetrics (SM_SHUTTINGDOWN) == 0)
             launchSmartUpdater (true);
         if (installerShutdownEvent_ != nullptr)
@@ -20670,6 +23062,10 @@ public:
 #endif
     }
 private:
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    std::unique_ptr<juce::InterProcessLock> nativeMixerInstanceLock_;
+#endif
+    armix::ui::EmbeddedInterLookAndFeel nativeTypography_;
     bool scanWorkerMode_=false;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
     bool runtimeWorkerMode_=false;
@@ -20831,6 +23227,9 @@ private:
 #if defined(_WIN32)
     bool smartUpdaterPortableEligible() const
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return false; // development FIELD must never select canonical payload
+#endif
         const auto exe=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         const auto dir=exe.getParentDirectory();
         return exe.getFileName().equalsIgnoreCase("ArSonMix-GUI10CH-P012-Windows-x64.exe") &&
@@ -20842,6 +23241,9 @@ private:
     }
     bool smartUpdaterInstallEligible() const
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return false;
+#endif
         const auto installedExe=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         const auto installDir=installedExe.getParentDirectory();
         return installedExe.getFileName().equalsIgnoreCase("ArSonMix.exe") &&
@@ -20851,6 +23253,9 @@ private:
     }
     void serviceSmartUpdateAcknowledgement(bool explicitReview=false)
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        juce::ignoreUnused(explicitReview);return;
+#endif
         // The separately running updater has already staged and SHA-checked
         // both packages. Never claim a prompt can validate publisher identity.
         if (!window_) return;
@@ -20918,6 +23323,9 @@ private:
     }
     bool launchSmartUpdater (bool applyStaged,bool checkNow=false)
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        juce::ignoreUnused(applyStaged,checkNow);return false;
+#endif
         if(!applyStaged)lastSmartUpdateCheckTick_=juce::Time::getMillisecondCounter();
         // Windows per-user installation only: independent updater process.
         // On normal exit, apply only a previously prepared transaction.
@@ -20988,6 +23396,7 @@ private:
         return false;
     }
 #endif
+    juce::uint32 updateProbeCompleteTick_ = 0; // native health receipt can be compiled on any desktop
     bool startupAttempted_ = false;
 #if defined(_WIN32)
     HANDLE updateRunningMutex_ = nullptr;
@@ -20995,7 +23404,6 @@ private:
     int updatePromptTicks_ = 0;
     juce::uint32 lastSmartUpdateCheckTick_=0;
     std::unique_ptr<ArSonMixUpdateNotice> updateNotice_;
-    juce::uint32 updateProbeCompleteTick_ = 0;
     juce::String lastUpdatePromptedSha_;
 #endif
     std::unique_ptr<ArSonMixStartupSplash> splash_;

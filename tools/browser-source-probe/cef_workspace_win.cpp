@@ -9,6 +9,8 @@
 #include <cmath>
 #include <array>
 #include <algorithm>
+#include <atomic>
+#include <utility>
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_frame.h"
@@ -43,7 +45,10 @@ private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
 class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler {
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent):ui_(ui),audio_(audio),parent_(parent){
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl)
+        :ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
+         awaitPrearmedCapture_(!pendingInitialUrl_.empty()){
+
         readGeometry(Mail::load(ui_.geometry));
     }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
@@ -51,7 +56,9 @@ public:
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
-        browser_=b;Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol);
+        browser_=b;
+        if(awaitPrearmedCapture_)captureDeadline_=GetTickCount64()+8000;
+        else publishReady();
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
@@ -85,15 +92,42 @@ public:
     bool GetAudioParameters(CefRefPtr<CefBrowser>,CefAudioParameters& p)override{
         p.sample_rate=48000;p.channel_layout=CEF_CHANNEL_LAYOUT_STEREO;p.frames_per_buffer=480;return true;
     }
-    void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int n)override{audio_.transition(n==2&&p.sample_rate==48000);}
-    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t)override{audio_.push(pcm,n);}
-    void OnAudioStreamStopped(CefRefPtr<CefBrowser>)override{audio_.transition(false);}
-    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&)override{audio_.transition(false);}
+    void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int n)override{
+        const bool valid=n==2&&p.sample_rate==48000;
+        audio_.transition(valid);
+        if(awaitPrearmedCapture_){
+            auto expected=Capture::waiting;
+            capture_.compare_exchange_strong(expected,valid?Capture::started:Capture::lost);
+        }
+    }
+    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t)override{
+        audio_.push(pcm,n);
+        if(awaitPrearmedCapture_&&pcm&&n>0){
+            auto expected=Capture::started;
+            capture_.compare_exchange_strong(expected,Capture::streaming);
+        }
+    }
+    void OnAudioStreamStopped(CefRefPtr<CefBrowser>)override{captureStopped();}
+    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&)override{captureStopped();}
     void tick(){
         if(!browser_)return;
         Mail::store(ui_.heartbeat,static_cast<LONG64>(GetTickCount64()));
         auto host=browser_->GetHost();
         if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
+        if(awaitPrearmedCapture_){
+            const auto state=capture_.load();
+            if(state==Capture::lost||(!pendingInitialUrl_.empty()&&GetTickCount64()>=captureDeadline_)){
+                host->CloseBrowser(true);return;
+            }
+            if(!pendingInitialUrl_.empty()){
+                if(state!=Capture::streaming){CefPostDelayedTask(TID_UI,new Tick(this),16);return;}
+                auto frame=browser_->GetMainFrame();
+                if(!frame){CefPostDelayedTask(TID_UI,new Tick(this),16);return;}
+                frame->LoadURL(pendingInitialUrl_);
+                pendingInitialUrl_.clear();
+                publishReady();
+            }
+        }
         const auto geom=Mail::load(ui_.geometry);
         if(geom!=lastGeometry_){
             const auto oldScale=scale_;readGeometry(geom);
@@ -110,6 +144,14 @@ public:
         CefPostDelayedTask(TID_UI,new Tick(this),shown_?16:100);
     }
 private:
+    enum class Capture { waiting, started, streaming, lost };
+    void publishReady()noexcept{
+        Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol);
+    }
+    void captureStopped()noexcept{
+        if(awaitPrearmedCapture_)capture_.store(Capture::lost);
+        audio_.transition(false);
+    }
     void readGeometry(LONG64 geom)noexcept{
         lastGeometry_=geom;
         width_=std::clamp(int(geom&0xffff),1,Mail::maxWidth);
@@ -175,6 +217,10 @@ private:
         }
     }
     Mail& ui_;Pcm& audio_;HANDLE parent_;CefRefPtr<CefBrowser> browser_;
+    std::string pendingInitialUrl_;
+    const bool awaitPrearmedCapture_;
+    std::atomic<Capture> capture_{Capture::waiting};
+    ULONGLONG captureDeadline_=0;
     LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
     bool shown_=true,popupShown_=false,publishPending_=false;
     int viewW_{},viewH_{},popupW_{},popupH_{};CefRect popupRect_;
@@ -185,8 +231,13 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture){}
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture){}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
+#if defined(ARMIX_CEF_PREARM_QUALIFICATION)
+    void OnBeforeCommandLineProcessing(const CefString& type,CefRefPtr<CefCommandLine> command)override{
+        if(type.empty())command->AppendSwitch("armix-prearm-audio-capture");
+    }
+#endif
     void OnContextInitialized()override{
         Mail::store(ui_.startupStage,3);
         // CEF parser helpers can depend on Chromium FeatureList. Never call
@@ -202,15 +253,37 @@ addEventListener('click',e=>{
     document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});
 });
 </script>)HTML";
+        constexpr char resumeFixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>
+let context;
+addEventListener('click',async()=>{
+    context ??= new AudioContext({sampleRate:48000});
+    await context.resume();
+    const sampleRate=context.sampleRate;
+    const buffer=context.createBuffer(2,sampleRate,sampleRate);
+    for(let channel=0;channel<2;++channel){
+        const data=buffer.getChannelData(channel);
+        for(let i=0;i<data.length;++i)data[i]=i%96<48?.16:-.16;
+    }
+    const audio=context.createBufferSource();
+    audio.buffer=buffer;audio.connect(context.destination);audio.start();
+});
+</script>)HTML";
         const auto initial=fixture_?
-            "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
+            "data:text/html;base64,"+CefBase64Encode(resumeFixture_?resumeFixture:fixture,
+                resumeFixture_?sizeof(resumeFixture)-1:sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
         CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
         CefBrowserSettings settings;settings.windowless_frame_rate=30;
         Mail::store(ui_.startupStage,4);
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
+#if defined(ARMIX_CEF_PREARM_QUALIFICATION)
+        // Only a runtime compiled with the pinned CEF patch will send packets
+        // before a page plays. Stock runtimes can't accidentally pass this.
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,initial),"",settings,nullptr,nullptr))CefQuitMessageLoop();
+#else
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{}),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
+#endif
     }
 private:
-    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
+    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
@@ -232,6 +305,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     Mail::store(viewport.get()->startupStage,2);
-    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture")),sandbox)){CloseHandle(parent);return 5;}
+    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
+        cmd->HasSwitch("armix-workspace-resume-fixture")),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }

@@ -4,6 +4,7 @@
 #include "../../engine/audio_editor/WorkspacePlacement.h"
 #include "../../engine/audio_editor/ClipPixels.h"
 #include "../NativeOwnedFloatingWindow.h"
+#include "../ArSonFloatingCloseButton.h"
 #include "../MixerLedMeter.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -750,10 +751,17 @@ private:
 class FloatingWindow final:public juce::DocumentWindow{
 public:
     explicit FloatingWindow(Workspace& view):juce::DocumentWindow("ArSonMix Record",color(0xff30373b),allButtons,true){
-        setUsingNativeTitleBar(true);setResizable(true,false);setResizeLimits(760,420,8192,8192);
+        setLookAndFeel(&caption_);
+        setUsingNativeTitleBar(false);
+        setTitleBarButtonsRequired(allButtons,false);
+        setTitleBarHeight(36);
+        setResizable(true,false);setResizeLimits(760,420,8192,8192);
         setContentNonOwned(&view,false);centreWithSize(1456,720);
     }
+    ~FloatingWindow()override{setLookAndFeel(nullptr);}
     void closeButtonPressed()override{if(onHide)onHide();}
     std::function<void()> onHide;
+private:
+    armix::ui::FloatingCaptionLookAndFeel caption_;
 };
 } // namespace armix::editor::ui
