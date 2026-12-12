@@ -32,6 +32,7 @@ public:
         listed.setComponentID("fx.manager.listing");
         updateFolder.setComponentID("fx.manager.folderAction");
         paths.setComponentID("fx.manager.folders");
+        panelCenteredSearch(search);
         search.setName("Find effects");search.setInputRestrictions(120);
         search.setTextToShowWhenEmpty("Search effects or vendor...",juce::Colour(0xffa6bcc5));
         search.onTextChange=[this]{filter();};
@@ -99,10 +100,11 @@ public:
     void accept(const juce::var& snapshot){
         // Invalid readback must not masquerade as an empty verified catalogue.
         if(!snapshot.isObject()){
-            ready=false;syncButtons();syncStatus();return;
+            if(ready){ready=false;list.updateContent();}
+            syncButtons();syncStatus();return;
         }
-        ready=true;
-        const bool nextBusy=bool(snapshot.getProperty("scanning",false));
+        const bool availabilityChanged=!ready||busy!=bool(snapshot.getProperty("scanning",false));
+        ready=true;busy=bool(snapshot.getProperty("scanning",false));
         auto nextRows=readFxChoices(snapshot,false);
         auto nextFolders=readFolders(snapshot.getProperty("scanPaths",{}));
         if(nextRows!=rows){
@@ -121,7 +123,8 @@ public:
             if(!selectedId&&!folders.empty())selectedId=1;
             paths.setSelectedId(selectedId,juce::dontSendNotification);
         }
-        busy=nextBusy;message=snapshot.getProperty("message",{}).toString();
+        if(availabilityChanged)list.updateContent();
+        message=snapshot.getProperty("message",{}).toString();
         syncStatus();
         if(busy&&isShowing()){if(!isTimerRunning())startTimer(1250);}else stopTimer();
         syncButtons();
@@ -162,10 +165,14 @@ public:
         g.drawText("LIBRARY ACTIONS",library.reduced(12,0).withTrimmedTop(7).withHeight(20),juce::Justification::centredLeft);
         g.drawText("VST3 SCAN FOLDERS",library.reduced(12,0).withTrimmedTop(77).withHeight(20),juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa5c9d8));
-        columns(heading,[&](int i,juce::Rectangle<int> r){
+        const int rowWidth=list.getVisibleRowWidth();
+        columns(rowWidth>0?heading.withWidth(juce::jmin(heading.getWidth(),rowWidth)):heading,[&](int i,juce::Rectangle<int> r){
             static constexpr const char* labels[]{"Name","Vendor","Category","Format","Status"};
             g.drawText(labels[i],r,juce::Justification::centredLeft,true);
         });
+        const auto flags=flagColumn(heading.withWidth(rowWidth>0?juce::jmin(heading.getWidth(),rowWidth):heading.getWidth()));
+        paintPopupGlyph(g,PopupGlyph::star,flags.withWidth(flagWidth).toFloat(),juce::Colour(0xffa5c9d8));
+        paintPopupGlyph(g,PopupGlyph::ban,flags.withTrimmedLeft(flagWidth).toFloat(),juce::Colour(0xffa5c9d8));
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()
@@ -236,12 +243,57 @@ private:
         for(const auto& value:categories){category.addItem(value,id);if(value==keep)selectedId=id;++id;}
         category.setSelectedId(selectedId,juce::dontSendNotification);
     }
+    static constexpr int flagWidth=27;
+    static juce::Rectangle<int> flagColumn(juce::Rectangle<int> r){return r.removeFromRight(2*flagWidth);}
     template<class F>static void columns(juce::Rectangle<int> r,F draw){
-        r=r.reduced(6,0);
+        r=r.withTrimmedRight(2*flagWidth).reduced(6,0);
         const int width=r.getWidth();
         for(const auto [i,pct]:std::array<std::pair<int,int>,4>{{{0,34},{1,23},{2,16},{3,12}}})
             draw(i,r.removeFromLeft(width*pct/100).withTrimmedRight(4));
         draw(4,r);
+    }
+    class CatalogFlags final:public juce::Component{
+    public:
+        CatalogFlags(){
+            setInterceptsMouseClicks(false,true);
+            addAndMakeVisible(star);addAndMakeVisible(block);
+            panelUtilityHue(star,UtilityHue::yellow);panelUtilityHue(block,UtilityHue::orange);
+        }
+        void resized()override{
+            auto keys=flagColumn(getLocalBounds());
+            star.setBounds(keys.removeFromLeft(flagWidth).withSizeKeepingCentre(24,24));
+            block.setBounds(keys.withSizeKeepingCentre(24,24));
+        }
+        PopupGlyphButton star{PopupGlyph::star,"Favorite"},block{PopupGlyph::ban,"Remove from list"};
+    };
+    juce::Component* refreshComponentForRow(int i,bool,juce::Component* existing)override{
+        const auto* fx=item(i);
+        if(!fx){delete existing;return nullptr;}
+        auto* flags=static_cast<CatalogFlags*>(existing);
+        if(!flags)flags=new CatalogFlags;
+        // The row controls use the same catalog operations as the footer.
+        // Resolve a stable key again after the click, never trust a recycled row index.
+        const bool writable=ready&&bool(dispatch)&&!busy&&!fx->builtin;
+        flags->star.setEnabled(writable&&!fx->hidden);
+        flags->block.setEnabled(writable&&!fx->managed);
+        flags->star.setToggleState(fx->favorite,juce::dontSendNotification);
+        flags->block.setToggleState(fx->hidden,juce::dontSendNotification);
+        const auto starLabel=fx->favorite?"Remove favorite":"Add to favorites";
+        const auto blockLabel=fx->hidden?"Restore to list":"Remove from list";
+        flags->star.setTitle(starLabel);flags->star.setTooltip(starLabel);
+        flags->block.setTitle(blockLabel);flags->block.setTooltip(blockLabel);
+        const auto invoke=[safe=juce::Component::SafePointer<NativeFxManager>(this),id=fx->id](bool listing){
+            juce::MessageManager::callAsync([safe,id,listing]{
+                if(!safe||!safe->isShowing())return;
+                const auto found=std::find_if(safe->rows.begin(),safe->rows.end(),[&](const auto& row){return row.id==id;});
+                if(found==safe->rows.end()||found->builtin)return;
+                const auto hidden=found->hidden;
+                if(listing&&!found->managed)safe->run("setPluginListed","id",id,"listed",hidden);
+                if(!listing&&!hidden)safe->run("setPluginFavorite","id",id,"value",!found->favorite);
+            });
+        };
+        flags->star.onClick=[invoke]{invoke(false);};flags->block.onClick=[invoke]{invoke(true);};
+        return flags;
     }
     void paintListBoxItem(int i,juce::Graphics& g,int w,int h,bool selectedRow)override{
         const auto* fx=item(i);if(!fx)return;

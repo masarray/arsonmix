@@ -90,7 +90,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         updateAfsView();repaint();
     }
     juce::Image cap_,brushed_,editorCap_,speakerAsset_,buttonMetal_,faderSprite_;
-    juce::Point<int> pressedAt_{-1,-1},menuHover_{-1,-1};
+    juce::Point<int> pressedAt_{-1,-1},menuHover_{-1,-1},controlHover_{-1,-1};
     R cachedPlot_{};std::vector<double> cachedSplits_;int cachedWays_=0;
     juce::String menuDevice_;
     armix::ui::meter::PortraitLedPainter led_;
@@ -332,9 +332,14 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     R portKey(int i)const {const auto p=portPanel(i);return p.withHeight(stripAnatomy(strip(i).getHeight()).sourceH);}
     R pageKey(int n)const {const int x=getWidth()<480?100:184;return {x+n*34,geo_.bank.y-35,28,dlmsCommandHeight};}
     void pageButton(juce::Graphics& g,R r,bool next){
-        key(g,r,"");const float x=float(r.getCentreX()),y=float(r.getCentreY()),d=next?1.f:-1.f;
-        juce::Path p;p.startNewSubPath(x-3.f*d,y-5.f);p.lineTo(x+2.f*d,y);p.lineTo(x-3.f*d,y+5.f);
-        g.setColour(juce::Colour(0xff253033));g.strokePath(p,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        const auto tint=juce::Colour(0xff76d9ff);
+        key(g,r,"",false,true,tint,true,r.contains(controlHover_));
+        const auto cap=dlmsKeyCap(r);
+        const float x=float(cap.getCentreX()),y=float(cap.getCentreY()),d=next?1.f:-1.f;
+        // Lucide chevron-left/right: M9/15 18 L15/9 12 L9/15 6.
+        juce::Path p;p.startNewSubPath(x-3.f*d,y-6.f);p.lineTo(x+3.f*d,y);p.lineTo(x-3.f*d,y+6.f);
+        g.setColour(r.contains(controlHover_)||r.contains(pressedAt_)?tint:juce::Colour(0xffb9ccd4));
+        g.strokePath(p,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     void rackItem(juce::Graphics& g,R row,const juce::String& label,bool active,bool selected){
         key(g,row,label,active,true,juce::Colour(0xff85c8b3),false,selected);
@@ -940,6 +945,8 @@ public:
     }
     juce::Component::SafePointer<juce::Component> floatingOwner;
     std::function<void()> onExit;
+    std::function<void()> onTuningFocusChanged;
+    bool tuningFocused()const noexcept{return focus_;}
     std::function<bool(const juce::KeyPress&)> onZoomKey;
     void setHostedRibbon(bool hosted){
         if(hostedRibbon_==hosted)return;
@@ -961,7 +968,7 @@ public:
         if(!design())commit(Editor::newStereoFourWay(),model_.revision());
         setVisible(true);toFront(false);grabKeyboardFocus();refresh();startTimerHz(24);
     }
-    void dismiss(){pressedAt_={-1,-1};stopTimer();closeAfs();menuId_.clear();closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
+    void dismiss(){focus_=false;pressedAt_={-1,-1};stopTimer();closeAfs();menuId_.clear();closeDsp();split_=trim_=-1;divider_=false;setVisible(false);}
     void visibilityChanged()override{if(!isShowing()){pressedAt_={-1,-1};telemetry_.select(-1,-1);}}
     void resized()override {
         // Geometry invalidates active drag coordinates, not the typed value.
@@ -1177,8 +1184,8 @@ public:
         const int titleY=graphHeaderY();
         metal(g,{8,titleY,getWidth()-16,geo_.graph.y-titleY+geo_.graph.h+11});
         identity(g,{9,titleY+1,getWidth()-18,32},juce::Colour(0xff344a55),juce::Colour(0xff19262d));
-        key(g,linkKey(),linked_?"Link L/R":"Independent",linked_);
-        if(!bankFocus())key(g,focusKey(),focus_?"Outputs":"Focus");
+        key(g,linkKey(),linked_?"Link L/R":"Independent",linked_,true,juce::Colour(0xff73efbb),true,linkKey().contains(controlHover_));
+        if(!bankFocus())key(g,focusKey(),focus_?"Outputs":"Focus",focus_,true,juce::Colour(0xff83c8ff),true,focusKey().contains(controlHover_));
 
         const auto title=juce::String("Crossover");
         const int titleX=geo_.main.w>0?geo_.graph.x+4:18;
@@ -1215,7 +1222,7 @@ public:
             const auto count=paged?juce::String(first_+1)+"-"+juce::String(first_+geo_.visibleOutputs)+" / "+juce::String(int(d->outputs.size())):
                 juce::String(int(assigned))+" / "+juce::String(int(d->outputs.size()))+" assigned";
             text(g,count,{countX,bank.getY()-33,std::max(1,std::min(220,countEnd-countX)),26},getWidth()<480?10.f:12.f,juce::Colour(0xffa0b5bf));
-            if(bankFocus())key(g,focusKey(),"Focus tuning");
+            if(bankFocus())key(g,focusKey(),"Focus tuning",false,true,juce::Colour(0xff83c8ff),true,focusKey().contains(controlHover_));
             g.setColour(juce::Colour(0xff111416));g.fillRoundedRectangle(rect(geo_.splitter).toFloat(),2.f);
             juce::Graphics::ScopedSaveState clip(g);g.reduceClipRegion(bank);
             const auto selected=selectedId();
@@ -1452,7 +1459,7 @@ public:
                 case 8:openSelectedDsp(Module::outputMap);break;}return;
         }
         if(afsInlineActive_&&afsBounds().contains(at))return;
-        if(focusKey().contains(at)){focus_=!focus_;rebuild();repaint();return;}if(linkKey().contains(at)){linked_=!linked_;repaint();return;}
+        if(focusKey().contains(at)){focus_=!focus_;rebuild();repaint();if(onTuningFocusChanged)onTuningFocusChanged();return;}if(linkKey().contains(at)){linked_=!linked_;repaint();return;}
         if(!focus_&&rect(geo_.splitter).expanded(0,4).contains(at)){divider_=true;startY_=at.y;startOffset_=offset_;return;}
         if(dspId_.empty()&&plot().contains(at)){double nearest=18.;for(int i=0;i<int(d->crossoverHz.size());++i){const auto dist=std::abs(double(xHz(d->crossoverHz[static_cast<std::size_t>(i)]))-at.x);if(dist<nearest){split_=selectedSplit_=i;nearest=dist;}}return;}
         if(dspId_.empty())for(int i=0;i<int(d->crossoverHz.size());++i){auto row=boundaryRow(i,int(d->crossoverHz.size()));if(row.getBottom()<=inspectorRect().getBottom()&&row.contains(at)){split_=selectedSplit_=i;knobDrag_=true;knobStartHz_=d->crossoverHz[static_cast<std::size_t>(i)];startY_=at.y;return;}}
@@ -1480,12 +1487,20 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& e)override {if(delayDrag_){dragDelay(e.x,false);return;}if(plotDrag_){dragPlot(e.getPosition(),false);return;}if(dspKnob_){dragDspKnob(e.y,false);return;}if(divider_){offset_=startOffset_+e.y-startY_;rebuild();repaint();return;}if(split_>=0){moveBoundary(knobDrag_?knobStartHz_*std::exp2(double(startY_-e.y)/96.):hzAt(double(e.x-plot().getX())/std::max(1,plot().getWidth()),graphRate_));return;}if(trim_>=0)moveGain(gainStart_+double(startY_-e.y)*66./gainTravel(trim_));}
     void mouseUp(const juce::MouseEvent& e)override {const auto pressed=pressedAt_;pressedAt_={-1,-1};repaint(R(pressed.x-145,pressed.y-45,290,90));if(delayDrag_){dragDelay(e.x,true);delayDrag_.reset();repaint(dspRect());}if(plotDrag_){dragPlot(e.getPosition(),true);plotDrag_.reset();repaint(moduleGraph());}if(dspKnob_){dragDspKnob(e.y,true);dspKnob_.reset();}split_=trim_=-1;divider_=knobDrag_=false;trimId_.clear();}
+    void updateControlHover(juce::Point<int> at){
+        if(at==controlHover_)return;
+        const auto old=controlHover_;controlHover_=at;
+        if(!geo_.fits)return;
+        for(const auto r:{focusKey(),linkKey(),pageKey(0),pageKey(1)})
+            if(r.contains(old)!=r.contains(at))repaint(r);
+    }
     void mouseMove(const juce::MouseEvent& e)override {
+        updateControlHover(menuId_.empty()?e.getPosition():juce::Point<int>{-1,-1});
         if(menuId_.empty())return;
         const auto m=menuRect();
         if(m.contains(menuHover_)||m.contains(e.getPosition())){menuHover_=e.getPosition();repaint(m);}
     }
-    void mouseExit(const juce::MouseEvent&)override {if(!menuId_.empty()){menuHover_={-1,-1};repaint(menuRect());}}
+    void mouseExit(const juce::MouseEvent&)override {updateControlHover({-1,-1});if(!menuId_.empty()){menuHover_={-1,-1};repaint(menuRect());}}
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w)override {
         if(!menuId_.empty()){menuScroll_=std::clamp(menuScroll_+(w.deltaY<0?3:-3),0,std::max(0,menuItemCount()-menuRows()));repaint();return;}
         if(!dspId_.empty()&&dspRect().contains(e.getPosition())){if((module_==Module::routing||module_==Module::outputMap)&&design()&&w.deltaY!=0.f){mapFirst_=std::clamp(mapFirst_+(w.deltaY<0?1:-1),0,std::max(0,int(design()->outputs.size())-mapRows()));repaint();}return;}

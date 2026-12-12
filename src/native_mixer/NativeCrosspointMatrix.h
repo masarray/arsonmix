@@ -37,9 +37,11 @@ inline std::vector<CrosspointRow> crosspointRows(const MixerProjection& p,const 
 class NativeCrosspointMatrix final:public juce::Component,private juce::TableListBoxModel{
 public:
     explicit NativeCrosspointMatrix(NativeMixerBank& b):bank(b){
-        for(auto* button:{&prev,&next,&route,&sendMode}){
-            panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
+        setLookAndFeel(&look);
+        for(auto* button:std::array<juce::TextButton*,4>{&prev,&next,&route,&sendMode}){
+            panelUtilityAction(*button);addAndMakeVisible(*button);
         }
+        panelUtilityHue(route,UtilityHue::green);panelUtilityHue(sendMode,UtilityHue::cyan);
         prev.onClick=[this]{if(page>0){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         route.onClick=[this]{changeMode(true);};sendMode.onClick=[this]{changeMode(false);};
@@ -48,7 +50,7 @@ public:
         addAndMakeVisible(table);table.setModel(this);table.setRowHeight(34);table.setHeaderHeight(32);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff1d2022));
     }
-    ~NativeCrosspointMatrix()override{axes.repaint={};table.setModel(nullptr);}
+    ~NativeCrosspointMatrix()override{axes.repaint={};table.setModel(nullptr);setLookAndFeel(nullptr);}
     void paintOverChildren(juce::Graphics& g)override{drawPatchAxisHeader(g,*this,table,axes);}
     void visibilityChanged()override{if(!isShowing())axes.clear();}
     void refresh(){
@@ -95,7 +97,7 @@ public:
     }
     void resized()override{
         auto area=getLocalBounds();auto toolbar=area.removeFromTop(36);
-        prev.setBounds(toolbar.removeFromLeft(36).reduced(2,4));next.setBounds(toolbar.removeFromLeft(36).reduced(2,4));
+        prev.setBounds(toolbar.removeFromLeft(36).withSizeKeepingCentre(28,28));next.setBounds(toolbar.removeFromLeft(36).withSizeKeepingCentre(28,28));
         sendMode.setBounds(toolbar.removeFromRight(114).reduced(2,4));
         route.setBounds(toolbar.removeFromRight(105).reduced(2,4));
         legend=area.removeFromBottom(28).reduced(6,0);
@@ -123,7 +125,9 @@ private:
     NativeMixerBank& bank;std::size_t page=0,total=0,pageSize=8;
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;bool ready=false,primary=true;
     std::vector<std::uint64_t> destinations;juce::StringArray headers;std::vector<CrosspointRow> rows;
-    juce::TextButton prev{"<"},next{">"},route{"Primary out"},sendMode{"Parallel send"};PatchAxisFocus axes;juce::TableListBox table;
+    NativePanelLook look;
+    PopupGlyphButton prev{PopupGlyph::previous,"Previous destinations"},next{PopupGlyph::next,"Next destinations"};
+    juce::TextButton route{"Primary out"},sendMode{"Parallel send"};PatchAxisFocus axes;juce::TableListBox table;
     juce::Rectangle<int> legend;
     static juce::Colour ink(CrosspointFace face){
         return juce::Colour(face==CrosspointFace::primary?0xff65efbe:face==CrosspointFace::sendOn?0xff68d9ff:
@@ -142,9 +146,14 @@ private:
             const auto box=getLocalBounds().toFloat().reduced(3.f,3.f);
             const auto tint=ink(face);
             const bool patched=face==CrosspointFace::primary||face==CrosspointFace::sendOn||face==CrosspointFace::sendOff;
-            const auto fill=juce::Colour(0xff171d20).interpolatedWith(tint,patched?.20f:over&&isEnabled()?.14f:.055f);
+            const bool lit=face==CrosspointFace::primary||face==CrosspointFace::sendOn;
+            const auto fill=juce::Colour(0xff171d20).interpolatedWith(tint,lit?.35f:patched?.18f:over&&isEnabled()?.14f:.055f);
+            if(lit){
+                // Paint-only lit key: a single halo stroke, no image, blur or timer.
+                g.setColour(tint.withAlpha(.28f));g.drawRoundedRectangle(box.expanded(1.f),5.f,2.f);
+            }
             g.setColour(down?fill.brighter(.15f):fill);g.fillRoundedRectangle(box,4.f);
-            g.setColour(tint.withAlpha(patched?.72f:isEnabled()?.32f:.13f));
+            g.setColour(tint.withAlpha(lit?.96f:patched?.64f:isEnabled()?.32f:.13f));
             g.drawRoundedRectangle(box.reduced(.5f),4.f,1.f);paintAxes(g);
             if(hasKeyboardFocus(false)){
                 g.setColour(juce::Colour(0xffebf8ff));g.drawRoundedRectangle(box.reduced(2.f),3.f,1.1f);

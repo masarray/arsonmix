@@ -298,13 +298,13 @@ test("native modal siblings keep precedence across Record, DLMS, and explicit Yo
  assert.match(shell,/quickYouTube\.onClick=\[this\]\{\s*if\(!onBrowser\)return;\s*showMixerWorkflow\(Workflow::mixer\);\s*onBrowser\(1\);/);
  const dock=read('src/browser/WebViewBrowserHost.h');
  assert.match(dock,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
- assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor\)workspace_\.place\(area,g\)/);
+ assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor&&!tuning\)workspace_\.place\(area,g\)/);
  assert.match(dock,/if\(bodyView->getParentComponent\(\)!=&mixer_\)mixer_\.addChildComponent\(bodyView\);/);
 });
 
 test("selecting a native ribbon workflow restores the mixer body under that ribbon",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
- assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*const auto workflow=static_cast<Workflow>\(i\);\s*if\(workflow==Workflow::audioIo&&nativeActive\(\)\)\{showMixerWorkflow\(workflow\);openAudioIo\(\);return;\}\s*if\(workflow==Workflow::dlms\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(workflow\);/);
+ assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*const auto workflow=workflowTabs\(\)\[i\]->workflow\(\);\s*if\(workflow==Workflow::audioIo&&nativeActive\(\)\)\{showMixerWorkflow\(workflow\);openAudioIo\(\);return;\}\s*if\(workflow==Workflow::dlms\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(workflow\);/);
  assert.match(shell,/void showMixerWorkflow\(Workflow i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
  assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(Workflow::routing\);native\.toggleRoutesNavigator\(true\);\};/);
  assert.match(main,/if\(editorPlacement_\.desired!=Placement::hidden&&editorPlacement_\.desired!=Placement::floating\)\s*setAudioEditorPlacement\(Placement::hidden\);/);

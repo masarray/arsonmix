@@ -11,7 +11,8 @@ public:
     enum class Workflow : std::size_t { mixer, audioIo, fx, routing, scenes, player, browser, dlms };
     static constexpr int svgWidth=126,svgHeight=32,overlap=22,designAdvance=svgWidth-overlap;
     NativeWorkflowTab(const char* title,Workflow workflow)
-        :juce::Button(title){juce::ignoreUnused(workflow);setTitle(title);setWantsKeyboardFocus(true);setToggleable(true);}
+        :juce::Button(title),kind(workflow){setTitle(title);setWantsKeyboardFocus(true);setToggleable(true);}
+    Workflow workflow()const noexcept{return kind;}
 
     std::function<bool()> requestWindowMove;
 
@@ -65,6 +66,7 @@ public:
             juce::Colour(0xff53595d));
     }
 private:
+    const Workflow kind;
     bool moveArmed=false,moveConsumed=false;
     void buttonStateChanged() override {
         if(auto* parent=getParentComponent())parent->repaint(faceBounds());
@@ -81,7 +83,10 @@ private:
         }
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
         g.setColour(juce::Colour(selected?0xff071b24:hover||down?0xffeefaff:0xffe0edf3));
-        g.drawFittedText(getButtonText(),bounds.reduced(4,0),juce::Justification::centred,1,.83f);
+        // Center on the face's visible mass, not the left-biased flat cap.
+        const int opticalInset=juce::jmin(6,bounds.getWidth()/10);
+        g.drawFittedText(getButtonText(),bounds.reduced(4,0).withTrimmedLeft(2*opticalInset),
+                         juce::Justification::centred,1,.83f);
     }
 };
 }

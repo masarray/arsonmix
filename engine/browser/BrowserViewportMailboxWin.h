@@ -9,11 +9,12 @@ namespace armix::browser {
 struct BrowserViewportMailbox final {
     static constexpr LONG64 signature=0x41524d4958565058LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
-    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom};
+    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia};
     // Extend the key event in place. Older hosts still send phase=0, and
     // new hosts only send Win32 phases after the broker advertises support.
     enum class KeyPhase:int {legacy,down,text,up};
     static constexpr LONG64 nativeKeyProtocol=2;
+    static constexpr LONG64 pauseMediaProtocol=4; // appended event; mailbox layout is unchanged
     struct Event {Op op{};int a{},b{},c{},d{},modifiers{};char text[textSize]{};};
     alignas(64) volatile LONG64 magic{},geometry{},visible{},closing{},ready{},frameSerial{},read{},write{},startupStage{},heartbeat{},zoomPercent{};
     alignas(64) volatile LONG frameBusy{};

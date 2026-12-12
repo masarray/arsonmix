@@ -12,6 +12,7 @@
 #include "NativeMidiPanel.h"
 #include "NativeFxShortcutPanel.h"
 #include <chrono>
+#include <set>
 #if JUCE_LINUX
 #include <sys/resource.h>
 #endif
@@ -2949,8 +2950,8 @@ int runBankProbe(int argc,char** argv){
             std::sort(ordered.begin(),ordered.end());
             juce::StringArray names;
             for(const auto& item:ordered)names.add(item.second);
-            const auto expected=wide?juce::StringArray{"Mixer","Audio I/O","Effects","Routing","Scenes","Player","Browser","DLMS"}:
-                juce::StringArray{"Mixer","Audio I/O","Browser","DLMS"};
+            const auto expected=wide?juce::StringArray{"Mixer","Browser","Audio I/O","Effects","Routing","Scenes","Player","DLMS"}:
+                juce::StringArray{"Mixer","Browser","Audio I/O","DLMS"};
             check(names==expected,"exact responsive workflow display order and captions");
             std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
             check(lenses.size()==(wide?8u:4u),"eight desktop or four compact workflow lenses");
@@ -2994,9 +2995,9 @@ int runBankProbe(int argc,char** argv){
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
         check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
-        check(global->getBounds()==juce::Rectangle<int>(328,5,50,28)&&
-              filter->getBounds()==juce::Rectangle<int>(456,5,89,28)&&
-              add->getBounds()==juce::Rectangle<int>(552,5,91,28),"approved desktop WebView anchors for global FX, channel filter and Add Audio");
+        check(global->getBounds()==juce::Rectangle<int>(328,mixerRibbonControlY,50,NativeWorkflowTab::svgHeight)&&
+              filter->getBounds()==juce::Rectangle<int>(456,mixerRibbonControlY,89,NativeWorkflowTab::svgHeight)&&
+              add->getBounds()==juce::Rectangle<int>(552,mixerRibbonControlY,91,NativeWorkflowTab::svgHeight),"approved desktop WebView anchors for global FX, channel filter and Add Audio");
         // A nested child can keep its own visible flag even when its
         // workflow parent is hidden. Judge the complete host ancestry.
         const auto shownInHost=[&](const juce::Component* c){
@@ -3561,6 +3562,7 @@ int runBankProbe(int argc,char** argv){
         session->setProperty("rosterRevision",graph.getProperty("rosterRevision",{}));
         root->setProperty("mixerSession",juce::var(session.release()));
         root->setProperty("nativeMainIntegratedLufs",-14.24);
+        root->setProperty("nativeMainTruePeakDbtp",-1.1);
         const auto live=MixerProjection::read(measured);
         check(live&&live->mainIntegratedLufs==-14.24,"MAIN consumes only accepted integrated LUFS");
         NativeMixerBank meterBank;meterBank.setSize(626,866);meterBank.setVisible(true);
@@ -3578,7 +3580,8 @@ int runBankProbe(int argc,char** argv){
         };
         auto* meter=masterStrip->findChildWithID("strip-main-integrated-lufs");
         check(meter&&meter->isVisible()&&!meter->getBounds().isEmpty()&&
-              meter->getDescription()=="-14.2 LUFS"&&!meter->hitTest(2,2),
+              meter->getDescription()=="-14.2 LUFS"&&dynamic_cast<juce::TooltipClient*>(meter)&&
+              dynamic_cast<juce::TooltipClient*>(meter)->getTooltip()=="Loudness: -14.2 LUFS  |  True Peak: -1.1 dBTP",
               "MAIN renders a read-only concise numeric LUFS meter");
         check(!hasSolo(*masterStrip)&&hasSolo(*inputStrip)&&
               !inputStrip->findChildWithID("strip-main-integrated-lufs")->isVisible(),
@@ -4200,6 +4203,27 @@ int runBankProbe(int argc,char** argv){
         int visible=0;for(int y=0;y<24;++y)for(int x=0;x<24;++x)
             if(image.getPixelAt(x,y).getAlpha()>0)++visible;
         check(visible>=12,"instrument renders without emoji fonts");
+        // The popup and both mixer captions share font-independent drawing.
+        for(const auto& symbol:armix::appearance::Store::icons()){
+            auto glyph=juce::Image(juce::Image::ARGB,24,24,true);
+            juce::Graphics g(glyph);g.setColour(juce::Colours::white);
+            check(paintChannelIdentityGlyph(g,symbol,{0,0,24,24},18.f),"legacy saved icon resolves");
+            int ink=0;
+            for(int y=0;y<24;++y)for(int x=0;x<24;++x)
+                if(glyph.getPixelAt(x,y).getAlpha()>0)++ink;
+            check(ink>=12,"legacy saved icon produces visible pixels without a font");
+        }
+        const auto gridRows=[&](bool instruments){
+            std::set<int> ys;
+            for(auto* child:panel.getChildren()){
+                const auto& title=child->getTitle();
+                if(instruments ? (title=="Kick drum"||title=="Grand piano"||title=="Kendang") :
+                                 (title=="Electric Cyan"||title=="Coral"||title=="Jade"))
+                    ys.insert(child->getY());
+            }
+            return ys.size();
+        };
+        check(gridRows(true)==3&&gridRows(false)==3,"identity exposes three distinct instrument and color rows");
 
         auto legacyRename=*confirmed;legacyRename.name="String Bass";
         auto oldRequest=legacyRename.request();

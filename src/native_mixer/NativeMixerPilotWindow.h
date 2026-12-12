@@ -386,7 +386,7 @@ private:
         native.onSnapshot=[this](const juce::var& s){showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);};
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{
-            const auto workflow=static_cast<Workflow>(i);
+            const auto workflow=workflowTabs()[i]->workflow();
             if(workflow==Workflow::audioIo&&nativeActive()){showMixerWorkflow(workflow);openAudioIo();return;}
             if(workflow==Workflow::dlms){openDlms();return;}
             showMixerWorkflow(workflow);
@@ -643,7 +643,7 @@ public:
                 const int advance=std::min(available/count,preferred);
                 for(std::size_t i=0;i<tabs.size();++i){
                     auto* tab=tabs[i];
-                    const auto workflow=static_cast<Workflow>(i);
+                    const auto workflow=tab->workflow();
                     const bool visible=!compactWorkflows||workflow==Workflow::mixer||workflow==Workflow::audioIo||
                                        workflow==Workflow::browser||workflow==Workflow::dlms;
                     tab->setVisible(visible);
@@ -694,9 +694,9 @@ public:
             .withHeight(NativeMixerBank::workflowRibbonHeight));
         if(currentWorkflow==Workflow::browser){
             browserViewport.setBounds(ribbon.getLocalBounds());
-            constexpr std::array<int,5> widths{132,86,84,105,103};
+            constexpr std::array<int,5> widths{132,98,96,116,113};
             int x=13;const auto buttons=browserButtons();
-            for(std::size_t i=0;i<buttons.size();++i){buttons[i]->setBounds(x,6,widths[i],27);x+=widths[i]+7;}
+            for(std::size_t i=0;i<buttons.size();++i){buttons[i]->setBounds(x,mixerRibbonControlY,widths[i],mixerRibbonControlHeight);x+=widths[i]+7;}
             browserCommands.setSize(std::max(x,browserViewport.getWidth()),36);
         }
         if(currentWorkflow==Workflow::routing)layoutRoutingRibbon();
@@ -704,8 +704,8 @@ public:
             ioViewport.setBounds(ribbon.getLocalBounds());
             ioReadback.setBounds(0,0,525,34);
             const bool compact=getWidth()<=1000;
-            audioIo.setBounds(532,6,compact?81:87,27);
-            headphones.setBounds(compact?618:627,6,96,27);
+            audioIo.setBounds(532,mixerRibbonControlY,compact?81:87,mixerRibbonControlHeight);
+            headphones.setBounds(compact?618:627,mixerRibbonControlY,96,mixerRibbonControlHeight);
             ioCommands.setSize(std::max(headphones.getRight()+6,ioViewport.getWidth()),36);
         }
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
@@ -719,15 +719,15 @@ public:
         if(currentWorkflow==Workflow::fx){
             // Measured against the actual approved WebView FX workflow.
             const bool narrow=getWidth()<=1000;
-            workflowFxPower.setBounds(13,6,52,27);
-            plugins.setBounds(narrow?70:73,6,narrow?96:102,27);
-            fxPerformance.setBounds(narrow?171:183,6,100,27);
+            workflowFxPower.setBounds(13,mixerRibbonControlY,52,mixerRibbonControlHeight);
+            plugins.setBounds(narrow?70:73,mixerRibbonControlY,narrow?96:102,mixerRibbonControlHeight);
+            fxPerformance.setBounds(narrow?171:183,mixerRibbonControlY,100,mixerRibbonControlHeight);
             tools=ribbon.getLocalBounds().withTrimmedLeft(fxPerformance.getRight()+8)
-                .withTrimmedRight(12).withY(6).withHeight(27);
+                .withTrimmedRight(12).withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         }
         if(currentWorkflow==Workflow::scenes){
-            showSave.setBounds(13,6,84,27);showBrowse.setBounds(104,6,107,27);
-            tools=ribbon.getLocalBounds().withTrimmedLeft(219).withTrimmedRight(12).withY(6).withHeight(27);
+            showSave.setBounds(13,mixerRibbonControlY,84,mixerRibbonControlHeight);showBrowse.setBounds(104,mixerRibbonControlY,107,mixerRibbonControlHeight);
+            tools=ribbon.getLocalBounds().withTrimmedLeft(219).withTrimmedRight(12).withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         }
         ribbon.statusBounds=currentWorkflow==Workflow::routing||currentWorkflow==Workflow::audioIo||currentWorkflow==Workflow::browser?juce::Rectangle<int>{}:tools.reduced(9,0);
         if(!audioIoWindow&&audioPanel.isVisible())audioPanel.toFront(false);
@@ -789,7 +789,7 @@ private:
     void selectWorkflow(Workflow i){
         currentWorkflow=i;
         const auto tabs=workflowTabs();
-        for(std::size_t n=0;n<tabs.size();++n)tabs[n]->setToggleState(n==static_cast<std::size_t>(i),juce::dontSendNotification);
+        for(std::size_t n=0;n<tabs.size();++n)tabs[n]->setToggleState(tabs[n]->workflow()==i,juce::dontSendNotification);
         const bool show=nativeSelected;
         browserViewport.setVisible(show&&i==Workflow::browser);
         if(i==Workflow::browser)refreshBrowserRibbon();
@@ -823,7 +823,7 @@ private:
         if(!legacy||audioPanel.busy())return;
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
-    std::array<NativeWorkflowTab*,8> workflowTabs(){return {&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&browserTab,&dlmsTab};}
+    std::array<NativeWorkflowTab*,8> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&dlmsTab};}
     std::array<juce::TextButton*,11> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
@@ -836,7 +836,7 @@ private:
         const auto buttons=routingButtons();
         for(std::size_t i=0;i<buttons.size();++i){
             const auto w=widths[i]+(narrow?0:6);
-            buttons[i]->setBounds(x,6,w,27);
+            buttons[i]->setBounds(x,mixerRibbonControlY,w,mixerRibbonControlHeight);
             x+=w+(narrow?5:8);
         }
         routingCommands.setSize(std::max(x,routingViewport.getWidth()),36);
@@ -911,8 +911,29 @@ private:
     WorkflowRibbon ribbon;
     juce::Component browserCommands;
     juce::Viewport browserViewport;
-    NativeMixerBank::ScrollRibbonButton browserToggle{"Show Browser"},browserYouTube{"YouTube"},
-        browserSpotify{"Spotify"},browserSoundCloud{"SoundCloud"},browserApple{"Apple Music"};
+    NativeMixerBank::ScrollRibbonButton browserToggle{"Show Browser"};
+    class BrowserServiceButton final:public NativeMixerBank::ScrollRibbonButton{
+    public:
+        BrowserServiceButton(const char* label,const char* markup):ScrollRibbonButton(label){
+            getProperties().set("armixRibbonIconLeading",true);
+            if(auto xml=juce::parseXML(juce::String::fromUTF8(markup)))
+                icon=juce::Drawable::createFromSVG(*xml);
+        }
+    private:
+        void paintButton(juce::Graphics& g,bool over,bool down) override{
+            juce::TextButton::paintButton(g,over,down);
+            if(icon){
+                const auto y=(float(getHeight())-16.f)*.5f+
+                    armix::ribbon_glass::desktopKeyTravel(NativePanelLook::desktopKind(*this),isEnabled(),down);
+                icon->drawWithin(g,{7.f,y,16.f,16.f},juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
+            }
+        }
+        std::unique_ptr<juce::Drawable> icon;
+    };
+    BrowserServiceButton browserYouTube{"YouTube",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="5" fill="#ff454c"/><path d="M10 8l7 4-7 4z" fill="white"/></svg>)svg"},
+        browserSpotify{"Spotify",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#45e886"/><path d="M6 9c4-1 8-.5 12 2M6.7 12.4c3.2-.8 7-.3 10.2 1.6M7.7 15.4c2.7-.6 5.4-.2 8.1 1.2" fill="none" stroke="#11261e" stroke-width="1.55" stroke-linecap="round"/></svg>)svg"},
+        browserSoundCloud{"SoundCloud",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 17V9a4.6 4.6 0 0 1 8.5 1.8 3.2 3.2 0 1 1 1 6.2z" fill="#ff7d48"/><path d="M1.7 13v2m2-3.4v4.7m2-5.1v5.6m2-7.1v7.3" fill="none" stroke="#ff7d48" stroke-width="1.5" stroke-linecap="round"/></svg>)svg"},
+        browserApple{"Apple Music",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="#fa4768"/><path d="M10 16.5v-8l7-1.7v8.4M10 16.6c0 1-1.2 1.8-2.4 1.8S6 17.9 6 17s1-1.6 2.3-1.6c.9 0 1.7.5 1.7 1.2zm7-1.4c0 1-1.2 1.8-2.4 1.8s-1.6-.5-1.6-1.4 1-1.6 2.3-1.6c.9 0 1.7.5 1.7 1.2z" fill="white" stroke="white" stroke-width="1.2" stroke-linejoin="round"/></svg>)svg"};
     static constexpr std::array<const char*,4> browserShortcuts{
         "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/"};
     std::array<juce::TextButton*,5> browserButtons(){

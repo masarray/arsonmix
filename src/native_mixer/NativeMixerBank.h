@@ -153,21 +153,47 @@ public:
 };
 // Read-only numeric display, not a hardware key. The cached displayed tenth
 // prevents repaint/string churn on identical native snapshots.
-class MainIntegratedLufsDisplay final:public juce::Component {
+class MainIntegratedLufsDisplay final:public juce::Component,public juce::TooltipClient {
 public:
     MainIntegratedLufsDisplay(){
         setComponentID("strip-main-integrated-lufs");
         setTitle("MAIN integrated LUFS");
-        setDescription(caption);
-        setInterceptsMouseClicks(false,false);
+        setDescription(loudnessLabel());
     }
-    void setReading(std::optional<double> value){
-        const auto next=value?std::optional<int>(juce::roundToInt(*value*10.0)):std::nullopt;
-        if(next==tenths)return;
-        tenths=next;
-        caption=next?juce::String(*next/10.0,1)+" LUFS":juce::String::fromUTF8("\xe2\x80\x94 LUFS");
-        setDescription(caption);
-        repaint();
+    void setReading(std::optional<double> value,std::optional<double> truePeak){
+        const auto decimal=[](std::optional<double> x){
+            return x?std::optional<int>(juce::roundToInt(*x*10.0)):std::nullopt;
+        };
+        const auto next=decimal(value),peak=decimal(truePeak);
+        if(next==tenths&&peak==peakTenths)return;
+        const bool captionChanged=next!=tenths;
+        tenths=next;peakTenths=peak;
+        if(captionChanged){
+            caption=next?juce::String(*next/10.0,1):juce::String::fromUTF8("\xe2\x80\x94");
+            setDescription(loudnessLabel());
+            repaint();
+        }
+        if(callout.isVisible())callout.setText(getTooltip(),juce::dontSendNotification);
+    }
+    void mouseEnter(const juce::MouseEvent&)override{
+        auto* host=getTopLevelComponent();
+        if(!host||host==this)return;
+        if(callout.getParentComponent()!=host)host->addChildComponent(callout);
+        const auto anchor=host->getLocalArea(this,getLocalBounds());
+        const auto limit=host->getLocalBounds().reduced(4);
+        const int width=std::min(236,limit.getWidth());
+        if(width<=0||limit.getHeight()<26)return;
+        const int x=juce::jlimit(limit.getX(),limit.getRight()-width,anchor.getRight()-width);
+        const int y=juce::jlimit(limit.getY(),limit.getBottom()-26,anchor.getY()-30);
+        callout.setBounds(x,y,width,26);
+        callout.setText(getTooltip(),juce::dontSendNotification);
+        callout.setVisible(true);callout.toFront(false);
+    }
+    void mouseExit(const juce::MouseEvent&)override{callout.setVisible(false);}
+    void visibilityChanged()override{if(!isShowing())callout.setVisible(false);}
+    juce::String getTooltip()override{
+        return "Loudness: "+loudnessLabel()+"  |  True Peak: "+
+            (peakTenths?juce::String(*peakTenths/10.0,1)+" dBTP":juce::String::fromUTF8("\xe2\x80\x94"));
     }
     void paint(juce::Graphics& g) override{
         const auto bezel=getLocalBounds().toFloat().reduced(0.5f);
@@ -179,8 +205,21 @@ public:
         g.drawFittedText(caption,getLocalBounds().reduced(3,0),juce::Justification::centred,1,0.85f);
     }
 private:
-    std::optional<int> tenths;
-    juce::String caption=juce::String::fromUTF8("\xe2\x80\x94 LUFS");
+    class LoudnessCallout final:public juce::Label{
+    public:
+        LoudnessCallout(){setInterceptsMouseClicks(false,false);setWantsKeyboardFocus(false);setAccessible(false);}
+        void paint(juce::Graphics& g)override{
+            const auto r=getLocalBounds().toFloat().reduced(.5f);
+            g.setColour(juce::Colour(0xff101417));g.fillRoundedRectangle(r,5.f);
+            g.setColour(juce::Colour(0xff314148));g.drawRoundedRectangle(r,5.f,1.f);
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
+            g.setColour(juce::Colour(0xffebf3f6));
+            g.drawFittedText(getText(),getLocalBounds().reduced(5,0),juce::Justification::centred,1,.8f);
+        }
+    } callout;
+    juce::String loudnessLabel()const{return caption+" LUFS";}
+    std::optional<int> tenths,peakTenths;
+    juce::String caption=juce::String::fromUTF8("\xe2\x80\x94");
 };
 
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
@@ -318,7 +357,7 @@ public:
         pfl.setVisible(!v.main);
         solo.setVisible(!v.main);
         mainLufs.setVisible(v.main);
-        if(v.main)mainLufs.setReading(p.mainIntegratedLufs);
+        if(v.main)mainLufs.setReading(p.mainIntegratedLufs,p.mainTruePeakDbtp);
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
         pfl.setAcceptedFace(p.pflRequested==c.id?KeyFace::on:KeyFace::off);
@@ -406,10 +445,10 @@ public:
     void resized()override{
         auto r=row(Row::keys).reduced(5,5);
         if(channel.role=="MAIN"){
-            r=r.withSizeKeepingCentre(std::min(116,r.getWidth()),29);
-            mute.setBounds(r.removeFromLeft(std::min(44,r.getWidth()/2)));
-            r.removeFromLeft(4);
-            mainLufs.setBounds(r);
+            auto loudness=r.removeFromRight(juce::jlimit(36,52,r.getWidth()/3));
+            r.removeFromRight(4);
+            mute.setBounds(r);
+            mainLufs.setBounds(loudness);
             solo.setBounds({});pfl.setBounds({});
         }else{
             mainLufs.setBounds({});
@@ -547,7 +586,9 @@ public:
         const auto percent=juce::roundToInt(value*100.f);
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
-        paintChannelIdentityFooter(g,row(Row::footer).withTrimmedRight(1),face,true,chosen);
+        // Shave only the optical plate, keeping the footer pointer target stable.
+        const auto footer=row(Row::footer).withTrimmedRight(1).reduced(0,2);
+        paintChannelIdentityFooter(g,footer,face,true,chosen);
         if(groupMember){
             const auto box=row(Row::footer);
             g.setColour(juce::Colour(0x3c78d9ec));g.fillEllipse(float(box.getRight()-16),float(box.getCentreY()-6),12.f,12.f);
@@ -1969,7 +2010,7 @@ private:
             buttons[i]->setVisible(mixerRibbonVisible);
         }
         ribbonContent.segment={float(slots[3].x-3),float(mixerRibbonButtonY(3)-3),
-            float(slots[4].x+slots[4].width-slots[3].x+6),30.f};
+            float(slots[4].x+slots[4].width-slots[3].x+6),float(mixerRibbonControlHeight+6)};
         ribbonContent.repaint();
         if(!overflow)ribbonViewport.setViewPosition(0,0);
     }
@@ -2464,10 +2505,18 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             projection.allows(*channel,editOp);
         auto menu=makeContextSvgMenu();
-        constexpr int performanceItem=3;
+        constexpr int performanceItem=3, firstRackFileItem=4;
         if(identity){
             menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
             if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
+            if(projection.admitted&&channel->role!="MONITOR"){
+                menu.addSeparator();
+                for(std::size_t i=0;i<rackFileOptions.size();++i){
+                    const auto& [label,op]=rackFileOptions[i];
+                    menu.addItem(firstRackFileItem+static_cast<int>(i),juce::String::fromUTF8(label),
+                        rackReady()&&FxRackFileIntent::allows(projection,*channel,op));
+                }
+            }
         }
         else if(action=="SET_PFL")menu.addItem(1,"PFL does not support MIDI or shortcuts yet",false);
         else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
@@ -2485,6 +2534,12 @@ private:
             const auto* target=safe->projection.find(id);
             if(!target||!target->known)return;
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
+            if(identity&&n>=firstRackFileItem){
+                const auto i=static_cast<std::size_t>(n-firstRackFileItem);
+                if(i<rackFileOptions.size()&&safe->matchesFxContext(context))
+                    safe->startRackFile(id,rackFileOptions[i].second,0,{});
+                return;
+            }
             if(n==2){
                 safe->showFxShortcut(*target,-1,action);return;
             }
@@ -2566,15 +2621,16 @@ private:
         addRackFileActions(menu,*c,actions);
         if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext(),at);
     }
+    inline static constexpr std::array<std::pair<const char*,const char*>,3> rackFileOptions{{
+        {"Save FX Rack…","SAVE"},{"Open FX Rack (replace)…","OPEN"},{"Insert Saved FX…","INSERT"}
+    }};
     void addRackFileActions(juce::PopupMenu& menu,const ChannelView& c,std::vector<FxMenuAction>& actions){
         menu.addSeparator();
-        const auto file=[&](const juce::String& title,const juce::String& op){
-            actions.push_back({"FILE_"+op,{},c.id,0,{}});
-            menu.addItem(int(actions.size()),title,rackReady()&&FxRackFileIntent::allows(projection,c,op));
-        };
-        file(juce::String::fromUTF8("Save FX Rack…"),"SAVE");
-        file(juce::String::fromUTF8("Open FX Rack (replace)…"),"OPEN");
-        file(juce::String::fromUTF8("Insert Saved FX…"),"INSERT");
+        for(const auto& [title,op]:rackFileOptions){
+            actions.push_back({juce::String("FILE_")+op,{},c.id,0,{}});
+            menu.addItem(int(actions.size()),juce::String::fromUTF8(title),
+                rackReady()&&FxRackFileIntent::allows(projection,c,op));
+        }
     }
     void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup,juce::Point<int> at){
         const auto* c=projection.find(id);

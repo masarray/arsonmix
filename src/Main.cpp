@@ -1832,6 +1832,7 @@ public:
 #endif
                 browser_.emitEventIfBrowserIsVisible("arMixDlmsClosed",{});
             };
+            dlmsWindow_->onTuningFocusChanged=[this]{if(dlmsWorkspaceActive_)resized();};
             dlmsWindow_->onZoomKey=[this](const juce::KeyPress& k){return applyDlmsZoomKey(k);};
         }
         dlmsWorkspaceActive_=active;
@@ -1872,7 +1873,7 @@ public:
                     embedded?audioEditorView_.get():nullptr,geo,
                     [this,mixerMinimum](int x){
                         if(auto* c=getContentComponent()){editorPlacement_.drag(c->getWidth(),x,mixerMinimum);resized();}
-                    });
+                    },dlmsWorkspaceActive_&&dlmsWindow_&&dlmsWindow_->tuningFocused());
                 if(embedded&&browserHost_->audioEditorFullFallback())editorEffective_=P::full;
             }else
 #endif
@@ -6626,8 +6627,11 @@ private:
             if(!showCheckpoint && authority=="CHANNEL_ID" &&
                diagnosticRoute==armix::diagnostics::Route::normal &&
                !directCallbackStalled_ && bool(live.getProperty("connected",false)) &&
-               live.hasProperty("masterLufs"))
+               live.hasProperty("masterLufs")){
                 obj->setProperty("nativeMainIntegratedLufs",live.getProperty("masterLufs",{}));
+                if(live.hasProperty("masterDbtp"))
+                    obj->setProperty("nativeMainTruePeakDbtp",live.getProperty("masterDbtp",{}));
+            }
             obj->setProperty("nativeAudioMainToneActive",diagnosticRoute==armix::diagnostics::Route::mainOutputTone);
             obj->setProperty("nativeAudioMainToneAvailable",diagnosticRoute==armix::diagnostics::Route::normal&&
                 engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&!engine_.isOutputMuted()&&
@@ -11718,8 +11722,15 @@ private:
         ack->setProperty("state",mixerSessionStatus_);
         ack->setProperty("saved",mixerSessionId_.isNotEmpty());
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        if(nativeMixerHost_&&nativeMixerHost_->nativeActive())
-            nativeMixerHost_->notice(error.isEmpty()?"Session "+operation+" complete":operation+": "+error,error.isNotEmpty());
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()) {
+            const auto message=pending?
+                (file==juce::File{}?juce::String("Preparing mixer file…"):
+                    juce::String("Saving ")+file.getFileName()+"…"):
+                error.isNotEmpty()?operation+": "+error:
+                operation=="SAVE"&&file!=juce::File{}?juce::String("Saved ")+file.getFileName():
+                    "Session "+operation+" complete";
+            nativeMixerHost_->notice(message,error.isNotEmpty());
+        }
 #endif
         if(browser_.loaded)
             browser_.emitEventIfBrowserIsVisible("arMixNativeSessionAck",
@@ -13420,9 +13431,10 @@ private:
         const auto archiveRevision=logicalMixer_.workspace().revision();
         if(logicalVendorEditor_)return emitMixerSessionAck(save?"SAVE":"OPEN",
             "Close the vendor FX editor to save its settings first");
-        if(mixerFileDialogOpen_||fxRackFileChooser_)return;
-        if(portableMixerSaveTarget_)return; // the original operation owns the one terminal notice
         const auto operation=archived?"ARCHIVE":save?"SAVE":"OPEN";
+        if(mixerFileDialogOpen_||fxRackFileChooser_)
+            return emitMixerSessionAck(operation,"Finish the open file dialog first");
+        if(portableMixerSaveTarget_)return; // the original operation owns the one terminal notice
         if((!save&&mixerSessionWorker_.busy())||nativeShowBusy_||studioBackupBusy_)
             return emitMixerSessionAck(operation,"Mixer file operation already in progress");
         auto start=archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
@@ -13432,7 +13444,7 @@ private:
         }
         mixerFileDialogOpen_=true;
         mixerFileChooser_=std::make_unique<juce::FileChooser>(
-            archived?"Open archived mixer":save?"Save mixer":"Open mixer",start,"*.smix",true);
+            archived?"Open archived mixer":save?"Save mixer":"Open mixer",start,"*.smix",true,false,this);
         using BrowserFlags=juce::FileBrowserComponent;
         mixerFileChooser_->launchAsync(BrowserFlags::canSelectFiles |
             (save?(BrowserFlags::saveMode|BrowserFlags::warnAboutOverwriting):BrowserFlags::openMode),
@@ -13443,6 +13455,12 @@ private:
                 auto file=picker.getResult();
                 if(file==juce::File{})return;
                 if(!save)return safe->openMixerFile(file,archived,archiveToken,archiveRevision);
+                if(file.getFileExtension().isEmpty()){
+                    file=file.withFileExtension(".smix");
+                    // The OS confirmed the raw name, not a different existing file.
+                    if(file.exists())
+                        return safe->emitMixerSessionAck(operation,"Select the existing .smix file explicitly to overwrite it");
+                }
                 if(!file.hasFileExtension(".smix"))
                     return safe->emitMixerSessionAck(operation,"Use the .smix file extension");
                 safe->portableMixerSaveTarget_=file;

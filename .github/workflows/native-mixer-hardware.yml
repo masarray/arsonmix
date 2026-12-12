@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       requested: ${{ steps.cutover.outputs.requested }}
+      browser: ${{ steps.cutover.outputs.browser }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -47,6 +48,10 @@ jobs:
           case "$subject" in
             *'[native-svg-cutover]') echo 'requested=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'requested=false' >> "$GITHUB_OUTPUT" ;;
+          esac
+          case "$subject" in
+            *'[browser-runtime-field]'*) echo 'browser=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'browser=false' >> "$GITHUB_OUTPUT" ;;
           esac
   native-hardware:
     needs: cutover-request
@@ -320,3 +325,57 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  # Optional exact-source companion only when the Browser worker itself changed.
+  # Do not rebuild the mixer or upload the SDK transport; portable stays lean.
+  windows-browser-companion:
+    name: Windows BrowserRuntime companion (not public release)
+    needs: cutover-request
+    if: ${{ needs.cutover-request.outputs.requested == 'true' && needs.cutover-request.outputs.browser == 'true' }}
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build pinned CEF worker and verify real Windows viewport
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SOURCE_SHA) { throw 'BROWSER_FIELD_SOURCE_MISMATCH' }
+          node --test tests/browser_webview_source_contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = Join-Path $env:RUNNER_TEMP 'cef-sdk.tar.xz'
+          curl.exe --fail --show-error --silent --location --proto "=https" --proto-redir "=https" --connect-timeout 15 --max-time 220 --output $archive "https://cef-builds.spotifycdn.com/${env:CEF_SDK}.tar.xz"
+          if ($LASTEXITCODE -ne 0) { throw 'CEF_SDK_DOWNLOAD_FAILED' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:CEF_SDK_SHA256) { throw 'CEF_SDK_DIGEST_MISMATCH' }
+          tar.exe -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'CEF_SDK_EXTRACT_FAILED' }
+          $cef = Join-Path $env:RUNNER_TEMP $env:CEF_SDK
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'Browser viewport smoke timeout' }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+            if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+            throw "Browser viewport smoke failed: $($p.ExitCode)"
+          }
+          New-Item -ItemType Directory -Force runtime-stage | Out-Null
+          @{ sourceCommit = $env:EXPECTED_SOURCE_SHA; browserRuntimeDelivery = 'REQUIRED_PENDING_STAGE' } |
+            ConvertTo-Json | Set-Content -LiteralPath runtime-stage/BUILD_PROVENANCE.json -Encoding utf8
+          python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-BrowserRuntime-FIELD-${{ github.event.pull_request.head.sha }}
+          path: runtime-stage/BrowserRuntime/
+          if-no-files-found: error
+          retention-days: 14

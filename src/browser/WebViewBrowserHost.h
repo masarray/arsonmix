@@ -154,8 +154,8 @@ public:
         if(onStateChanged)onStateChanged();
     }
     void setBodyWorkspace(juce::Component* dlms,juce::Component* editor,
-                          armix::editor::Geometry geometry,std::function<void(int)> drag){
-        const bool changed=embeddedView_.getComponent()!=dlms||editorView_.getComponent()!=editor||
+                          armix::editor::Geometry geometry,std::function<void(int)> drag,bool focusTuning=false){
+        const bool changed=tuningFocus_!=focusTuning||embeddedView_.getComponent()!=dlms||editorView_.getComponent()!=editor||
             editorGeometry_.effective!=geometry.effective||editorGeometry_.editor!=geometry.editor||
             editorGeometry_.mixer!=geometry.mixer||editorGeometry_.splitter!=geometry.splitter;
         const auto detach=[](juce::Component* old,juce::Component* next){
@@ -164,6 +164,7 @@ public:
         detach(embeddedView_.getComponent(),dlms);
         detach(editorView_.getComponent(),editor);
         embeddedView_=dlms;editorView_=editor;editorGeometry_=geometry;editorSplitter_.drag=std::move(drag);
+        tuningFocus_=focusTuning;
         if(changed)resized();
     }
     bool audioEditorFullFallback()const noexcept{return editorFullFallback_;}
@@ -179,6 +180,13 @@ public:
         const auto base=workspace_.geometry(area);
         const int ribbon=juce::jlimit(0,area.getHeight(),ribbonBottom_);
         auto g=belowMixerRibbon(base,ribbon);
+        const bool tuning=embeddedView_.getComponent()!=nullptr&&tuningFocus_;
+        workspace_.setTuningOcclusion(tuning);
+        if(tuning){
+            // Suppress presentation only. Preserve playback, URL and dock preference.
+            g={};g.mixer={0,0,area.getWidth(),area.getHeight()};
+            workspace_.suspendDockPresentation();
+        }
         if(editor){
             g={};g.mixer={0,0,area.getWidth(),area.getHeight()};
             if(editorDock){
@@ -195,7 +203,7 @@ public:
             auto* const bodyView=editor?editor:embeddedView_.getComponent();
             const auto pane=nativePaneBelowRibbon(g.mixer,ribbon);
             const juce::Rectangle<int> mixerBody{pane.x,pane.y,pane.w,pane.h};
-            if(!editor)workspace_.place(area,g);
+            if(!editor&&!tuning)workspace_.place(area,g);
             const auto m=editorFull?armix::browser::Bounds{0,ribbon,area.getWidth(),area.getHeight()-ribbon}:g.mixer;
             if(onNativeMixerBody)onNativeMixerBody({m.x,m.y,m.w,m.h});
             if(bodyView){
@@ -305,7 +313,7 @@ public:
         bodyPane_.setVisible(bodyPeer);
         // Keep the Browser's peer, renderer, bounds and audio stable when only the body view changes.
         if(!pane&&dock.w>0&&dock.h>0){present.floating=true;present.browser={};present.splitter={};}
-        if(!editor)workspace_.place(area,present,pane);
+        if(!editor&&!tuning)workspace_.place(area,present,pane);
         if(editorDock&&bodyPeer){
             const auto s=editorGeometry_.splitter;
             if(editorSplitter_.getParentComponent()!=&bodyPane_)bodyPane_.addChildComponent(editorSplitter_);
@@ -487,6 +495,7 @@ private:
     juce::Component mixerPlane_;
     DockPane dockPane_,bodyPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
+    bool tuningFocus_{};
     juce::Component::SafePointer<juce::Component> embeddedView_;
     juce::Component::SafePointer<juce::Component> editorView_;
     armix::editor::Geometry editorGeometry_;

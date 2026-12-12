@@ -134,7 +134,8 @@ public:
             const auto r=b.getLocalBounds().toFloat();
             const auto face=r.withSizeKeepingCentre(r.getWidth()*(32.f/34.f),r.getHeight()*(32.f/34.f));
             if(face.getWidth()<12.f||face.getHeight()<9.f)return;
-            constexpr float radius=6.f;
+            const float radius=bool(b.getProperties().getWithDefault("armixUtilityRound",false))
+                ? std::min(face.getWidth(),face.getHeight())*.5f : 6.f;
             if(active||pressed){
                 // Deliberately bounded and paint-only; no recurring animation or blur.
                 g.setColour(lamp.withAlpha(pressed?.36f:.24f));
@@ -290,6 +291,49 @@ public:
     }
 };
 inline void panelUtilityAction(juce::Button& b,bool enabled=true){b.getProperties().set("armixUtilityAction",enabled);}
+// Shared hit-box/paint policy for small popup buttons. Lucide geometry is
+// kept in logical 24 units; cache the star path rather than parsing per row.
+enum class PopupGlyph { previous, next, star, ban };
+inline void paintPopupGlyph(juce::Graphics& g,PopupGlyph glyph,juce::Rectangle<float> area,juce::Colour ink,bool filled=false){
+    const float size=std::min({area.getWidth(),area.getHeight(),16.f});
+    if(size<=0.f)return;
+    area=area.withSizeKeepingCentre(size,size);
+    const auto map=juce::AffineTransform::scale(size/24.f).translated(area.getX(),area.getY());
+    static const auto star=juce::Drawable::parseSVGPath(
+        "M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z");
+    g.setColour(ink);
+    const juce::PathStrokeType stroke(2.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded);
+    if(glyph==PopupGlyph::star){
+        if(filled)g.fillPath(star,map);
+        g.strokePath(star,stroke,map);return;
+    }
+    juce::Path path;
+    if(glyph==PopupGlyph::ban){path.addEllipse(2.f,2.f,20.f,20.f);path.startNewSubPath(4.929f,4.929f);path.lineTo(19.071f,19.071f);}
+    else{
+        const bool previous=glyph==PopupGlyph::previous;
+        path.startNewSubPath(previous?15.f:9.f,6.f);
+        path.lineTo(previous?9.f:15.f,12.f);path.lineTo(previous?15.f:9.f,18.f);
+    }
+    g.strokePath(path,stroke,map);
+}
+class PopupGlyphButton final:public juce::TextButton{
+public:
+    PopupGlyphButton(PopupGlyph kind,const juce::String& title):juce::TextButton(title),glyph(kind){
+        panelUtilityAction(*this);getProperties().set("armixUtilityRound",true);
+    }
+    void paintButton(juce::Graphics& g,bool hover,bool down)override{
+        getLookAndFeel().drawButtonBackground(g,*this,findColour(buttonColourId),hover,down);
+        const auto accent=getToggleState()?glyph==PopupGlyph::star?0xffffdd75:0xffffa79c:0xffd9f0fa;
+        paintPopupGlyph(g,glyph,getLocalBounds().toFloat(),juce::Colour(isEnabled()?accent:0xff78919e),getToggleState());
+    }
+private: PopupGlyph glyph;
+};
+inline void panelCenteredSearch(juce::TextEditor& editor){
+    editor.setMultiLine(false,false);
+    editor.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f));
+    editor.setIndents(6,0);
+    editor.setJustification(juce::Justification::centredLeft);
+}
 inline void panelUtilityHue(juce::Button& b,UtilityHue hue){b.getProperties().set("armixUtilityHue",static_cast<int>(hue));}
 inline void panelSilicone(juce::Button& b){b.getProperties().set("armixSilicone",true);}
 inline void panelRibbonGlass(juce::Button& b){b.getProperties().set("armixRibbonGlass",true);}

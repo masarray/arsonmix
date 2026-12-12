@@ -14,7 +14,6 @@ public:
         table.setRowHeight(35);table.setHeaderHeight(34);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff171c1f));
         addAndMakeVisible(previous);addAndMakeVisible(next);
-        panelRibbonGlass(previous);panelRibbonGlass(next);
         addChildComponent(chooseDevice);panelRibbonGlass(chooseDevice);
         chooseDevice.onClick=[this]{if(onDeviceSetup)onDeviceSetup();};
         previous.onClick=[this]{if(page){--page;refresh();}};
@@ -110,7 +109,7 @@ public:
     void resized()override{
         auto a=getLocalBounds();auto info=a.removeFromTop(output?83:46);
         if(!output&&total==0)chooseDevice.setBounds(info.removeFromRight(160).reduced(0,8));
-        next.setBounds(info.removeFromRight(33).reduced(1,8));previous.setBounds(info.removeFromRight(33).reduced(1,8));
+        next.setBounds(info.removeFromRight(33).withSizeKeepingCentre(28,28));previous.setBounds(info.removeFromRight(33).withSizeKeepingCentre(28,28));
         table.setBounds(a.withHeight(std::min(a.getHeight(),38+35*static_cast<int>(rows.size()))));
         if(initialized){
             const int count=static_cast<int>(pins.size()),available=std::max(0,a.getWidth()-12);
@@ -149,7 +148,8 @@ private:
     const bool output;
     NativePanelLook look;
     juce::TableListBox table;
-    juce::TextButton previous{"<"},next{">"},chooseDevice{"Choose input device…"};
+    PopupGlyphButton previous{PopupGlyph::previous,"Previous pins"},next{PopupGlyph::next,"Next pins"};
+    juce::TextButton chooseDevice{"Choose input device…"};
     static constexpr size_t perPage=6;
     size_t page=0,total=0;
     bool initialized=false,suspended=false,sharedOutputs=false;

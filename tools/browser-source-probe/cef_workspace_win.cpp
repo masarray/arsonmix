@@ -21,6 +21,7 @@
 #include "include/cef_sandbox_win.h"
 #include "include/cef_task.h"
 #include "include/cef_parser.h"
+#include "include/cef_request_context.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
 
 namespace {
@@ -146,7 +147,7 @@ public:
 private:
     enum class Capture { waiting, started, streaming, lost };
     void publishReady()noexcept{
-        Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol);
+        Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol);
     }
     void captureStopped()noexcept{
         if(awaitPrearmedCapture_)capture_.store(Capture::lost);
@@ -175,6 +176,18 @@ private:
         std::memcpy(ui_.url,url_.data(),n);ui_.url[n]=0;
         InterlockedIncrement64(&ui_.frameSerial);ui_.releaseFrame();publishPending_=false;
     }
+    static void pausePageMedia(const CefRefPtr<CefBrowser>& browser){
+        // In-page pause preserves the retained URL and current playback position.
+        // A constant script has no page-to-native messaging or arbitrary eval input.
+        constexpr char pause[]=R"JS(document.querySelectorAll('video,audio').forEach(media=>{
+    if(!media.paused)media.pause();
+});)JS";
+        std::vector<CefString> frames;
+        browser->GetFrameIdentifiers(frames);
+        for(const auto& id:frames)
+            if(auto frame=browser->GetFrameByIdentifier(id);frame&&frame->IsValid())
+                frame->ExecuteJavaScript(pause,frame->GetURL(),0);
+    }
     void dispatch(const Mail::Event& e){
         auto b=browser_;if(!b)return;auto h=b->GetHost();
         using O=Mail::Op;
@@ -184,6 +197,7 @@ private:
             case O::back:if(b->CanGoBack())b->GoBack();break;
             case O::forward:if(b->CanGoForward())b->GoForward();break;
             case O::reload:b->Reload();break;
+            case O::pauseMedia:pausePageMedia(b);break;
             case O::mouseMove:case O::mouseLeave:h->SendMouseMoveEvent(mouse,e.op==O::mouseLeave);break;
             case O::mouseDown:case O::mouseUp:h->SendMouseClickEvent(mouse,e.c==2?MBT_RIGHT:e.c==1?MBT_MIDDLE:MBT_LEFT,e.op==O::mouseUp,std::clamp(e.d,1,3));break;
             case O::wheel:h->SendMouseWheelEvent(mouse,e.c,e.d);break;
@@ -273,13 +287,16 @@ addEventListener('click',async()=>{
                 resumeFixture_?sizeof(resumeFixture)-1:sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
         CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
         CefBrowserSettings settings;settings.windowless_frame_rate=30;
+        settings.background_color=CefColorSetARGB(255,20,25,29);
+        auto context=CefRequestContext::GetGlobalContext();
+        if(context)context->SetChromeColorScheme(CEF_COLOR_VARIANT_DARK,0);
         Mail::store(ui_.startupStage,4);
 #if defined(ARMIX_CEF_PREARM_QUALIFICATION)
         // Only a runtime compiled with the pinned CEF patch will send packets
         // before a page plays. Stock runtimes can't accidentally pass this.
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,initial),"",settings,nullptr,nullptr))CefQuitMessageLoop();
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,initial),"",settings,nullptr,context))CefQuitMessageLoop();
 #else
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{}),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{}),initial,settings,nullptr,context))CefQuitMessageLoop();
 #endif
     }
 private:

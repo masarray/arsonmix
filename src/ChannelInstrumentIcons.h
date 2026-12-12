@@ -24,6 +24,9 @@ inline constexpr std::array instrumentIcons{
     InstrumentIcon{"inst:trumpet","Trumpet","M3 8 H16 L22 5 V19 L16 16 H8 Q5 16 5 13 Q5 10 8 10 H17 M3 6 V10 M9 8 V5 M12 8 V5 M15 8 V5 M15 16 V19 H8"},
     InstrumentIcon{"inst:violin","Violin","M5 12 L8 11 L17 3 L20 4 L12 13 L13 15 Q12 17 9 17 Q9 20 6 21 Q2 21 3 17 Q4 15 5 15 Z M6 18 L17 6 M12 18 L21 9"},
     InstrumentIcon{"inst:percussion","Hand percussion","M6 8 C6 4 18 4 18 8 C18 12 6 12 6 8 Z M6 8 L9 16 L8 21 H16 L15 16 L18 8 M8 12 L11 15 L13 12 L16 13"},
+    InstrumentIcon{"inst:mic","Microphone","M12 3 C10 3 9 5 9 7 V12 C9 16 15 16 15 12 V7 C15 5 14 3 12 3 Z M6 11 V12 C6 20 18 20 18 12 V11 M12 18 V21 M9 21 H15"},
+    InstrumentIcon{"inst:vocal","Vocal","M3 15 Q7 14 10 11 Q13 13 15 14 L12 16 L8 17 M3 15 Q6 21 11 19 L15 17 M3 15 L10 15 M15 8 Q18 8 19 11 M17 5 Q21 5 22 10"},
+    InstrumentIcon{"inst:kendang","Kendang","M6 6 C1 7 1 17 6 18 C11 17 11 7 6 6 Z M6 6 Q13 5 19 8 C22 9 22 15 19 16 Q13 19 6 18 M10 8 L18 15 M10 16 L18 9 M15 7 L15 17"},
 };
 inline constexpr std::size_t findInstrumentIcon(std::string_view id) noexcept {
     for(std::size_t i=0;i<instrumentIcons.size();++i)

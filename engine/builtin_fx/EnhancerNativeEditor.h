@@ -8,6 +8,7 @@
 #include "../../src/native_mixer/NativeSvgMenu.h"
 #include <NativeEnhancerArtwork.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
 #include <functional>
 #include <optional>
 
@@ -155,13 +156,33 @@ private:
         juce::Image cold,warm,knob,grain;
         std::unique_ptr<juce::Drawable> brand;
     };
+    static juce::Image goldCap(juce::Image source){
+        // Bake the approved WebView sRGB color transform once on asset decode.
+        if(!source.isValid())return source;
+        const float angle=-juce::MathConstants<float>::pi/18.f;
+        const float c=std::cos(angle),s=std::sin(angle);
+        const auto unit=[](float value){return juce::jlimit(0.f,1.f,value);};
+        for(int y=0;y<source.getHeight();++y)for(int x=0;x<source.getWidth();++x){
+            const auto p=source.getPixelAt(x,y);
+            if(p.isTransparent())continue;
+            const auto r=p.getFloatRed(),g=p.getFloatGreen(),b=p.getFloatBlue();
+            const float sr=unit(.393f*r+.769f*g+.189f*b),sg=unit(.349f*r+.686f*g+.168f*b),sb=unit(.272f*r+.534f*g+.131f*b);
+            const float l=.213f*sr+.715f*sg+.072f*sb;
+            const float u=unit(l+1.85f*(sr-l)),v=unit(l+1.85f*(sg-l)),w=unit(l+1.85f*(sb-l));
+            const float rr=(.213f+.787f*c-.213f*s)*u+(.715f-.715f*c-.715f*s)*v+(.072f-.072f*c+.928f*s)*w;
+            const float gg=(.213f-.213f*c+.143f*s)*u+(.715f+.285f*c+.140f*s)*v+(.072f-.072f*c-.283f*s)*w;
+            const float bb=(.213f-.213f*c-.787f*s)*u+(.715f-.715f*c+.715f*s)*v+(.072f+.928f*c+.072f*s)*w;
+            source.setPixelAt(x,y,juce::Colour::fromFloatRGBA(unit(rr*1.16f),unit(gg*1.16f),unit(bb*1.16f),p.getFloatAlpha()));
+        }
+        return source;
+    }
     static const Art& art(){
         using namespace NativeEnhancerArtworkBinary;
         static const auto resources=[]{
             auto load=[](const void* bytes,int length){return juce::ImageFileFormat::loadFrom(bytes,size_t(length));};
             auto x=juce::parseXML(juce::String::fromUTF8(enhancer_wordmark_svg,enhancer_wordmark_svgSize));
             return Art{load(kt88cold_png,kt88cold_pngSize),load(kt88warm_png,kt88warm_pngSize),
-                load(enhancer_knob_png,enhancer_knob_pngSize),load(geq31brushedmetal_jpg,geq31brushedmetal_jpgSize),
+                goldCap(load(enhancer_knob_png,enhancer_knob_pngSize)),load(geq31brushedmetal_jpg,geq31brushedmetal_jpgSize),
                 x?juce::Drawable::createFromSVG(*x):nullptr};
         }();
         return resources;
@@ -189,7 +210,6 @@ private:
                 juce::Graphics::ScopedSaveState saved(g);
                 juce::Path face;face.addEllipse(cap);g.reduceClipRegion(face);
                 g.drawImage(art().knob,cap.expanded(cap.getWidth()*.13f),juce::RectanglePlacement::stretchToFit);
-                g.setColour(juce::Colour(0x48b37b28));g.fillEllipse(cap);
             }
             auto arc=[&](float sweep,float width,juce::Colour ink){
                 juce::Path p;p.addCentredArc(c.x,c.y,rad-2.f,rad-2.f,0,start,sweep,true);

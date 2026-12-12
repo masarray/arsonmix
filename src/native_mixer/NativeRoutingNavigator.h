@@ -104,6 +104,7 @@ public:
         mode.setComponentID("routes.mode");panelUtilityAction(mode);
         mode.onClick=[this]{selectMode(true,false);};
         search.setComponentID("routes.search");search.setTitle("Search mixer channels");
+        panelCenteredSearch(search);
         search.setInputRestrictions(96);
         search.setTextToShowWhenEmpty("Search CH, name, BUS, FX...",juce::Colour(0xffabc0cb));
         search.onTextChange=[this]{feedback.clear();refilter();};

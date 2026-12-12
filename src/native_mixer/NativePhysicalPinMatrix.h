@@ -50,7 +50,11 @@ inline std::vector<PinRow> pinRows(const MixerProjection& p,const juce::var& s,b
 class NativePhysicalPinMatrix final:public juce::Component,private juce::TableListBoxModel{
 public:
     explicit NativePhysicalPinMatrix(NativeMixerBank& b):bank(b){
-        for(auto* button:{&prev,&next,&inputSide,&outputSide}){panelSilicone(*button);addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));}
+        setLookAndFeel(&look);
+        for(auto* button:std::array<juce::TextButton*,4>{&prev,&next,&inputSide,&outputSide}){
+            panelUtilityAction(*button);addAndMakeVisible(*button);
+        }
+        panelUtilityHue(inputSide,UtilityHue::cyan);panelUtilityHue(outputSide,UtilityHue::green);
         prev.onClick=[this]{if(page){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         panelTab(inputSide,true);
@@ -59,7 +63,7 @@ public:
         addAndMakeVisible(table);table.setModel(this);table.setRowHeight(34);table.setHeaderHeight(32);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff1d2022));
     }
-    ~NativePhysicalPinMatrix()override{axes.repaint={};table.setModel(nullptr);}
+    ~NativePhysicalPinMatrix()override{axes.repaint={};table.setModel(nullptr);setLookAndFeel(nullptr);}
     void paintOverChildren(juce::Graphics& g)override{drawPatchAxisHeader(g,*this,table,axes);}
     void visibilityChanged()override{if(!isShowing())axes.clear();}
     void refresh(){
@@ -88,7 +92,7 @@ public:
     }
     void resized()override{
         auto a=getLocalBounds();auto t=a.removeFromTop(36);
-        prev.setBounds(t.removeFromLeft(36).reduced(2,4));next.setBounds(t.removeFromLeft(36).reduced(2,4));
+        prev.setBounds(t.removeFromLeft(36).withSizeKeepingCentre(28,28));next.setBounds(t.removeFromLeft(36).withSizeKeepingCentre(28,28));
         outputSide.setBounds(t.removeFromRight(104).reduced(2,4));
         inputSide.setBounds(t.removeFromRight(97).reduced(2,4));table.setBounds(a);fitTableColumns(table,headers.size(),158,65);
         const auto capacity=std::size_t(std::clamp((getWidth()-178)/75,1,8));
@@ -108,7 +112,9 @@ private:
     }
     std::uint64_t epoch=0,workspace=0,revision=0,roster=0;
     std::vector<int> pins;juce::StringArray headers;std::vector<PinRow> rows;juce::String lastStatus;
-    juce::TextButton prev{"<"},next{">"},inputSide{"Input patch"},outputSide{"Output patch"};PatchAxisFocus axes;juce::TableListBox table;
+    NativePanelLook look;
+    PopupGlyphButton prev{PopupGlyph::previous,"Previous pins"},next{PopupGlyph::next,"Next pins"};
+    juce::TextButton inputSide{"Input patch"},outputSide{"Output patch"};PatchAxisFocus axes;juce::TableListBox table;
     class PinPatchKey final:public PatchAxisKey {
         void paintButton(juce::Graphics& g,bool over,bool down)override{
             juce::TextButton::paintButton(g,over,down);paintAxes(g);

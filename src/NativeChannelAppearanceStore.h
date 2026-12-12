@@ -75,6 +75,8 @@ public:
     }
     static juce::String fallbackIcon(const juce::String& icon) {
         if(!isInstrument(icon))return icon;
+        if(icon=="inst:mic"||icon=="inst:vocal")return icons()[3];
+        if(icon=="inst:kendang")return icons()[6];
         const auto i=findInstrumentIcon(icon.toRawUTF8());
         if(i<=5||i==15)return icons()[6]; // drums / percussion
         if(i<=7)return icons()[5];        // keyboard / piano

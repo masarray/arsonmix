@@ -468,6 +468,40 @@ inline bool paintInstrumentIcon(juce::Graphics& g,const juce::String& id,
                     center.x-12.f*zoom,center.y-12.f*zoom));
     return true;
 }
+// Legacy Unicode values remain readable on the wire, but OS emoji font
+// availability must not decide whether a channel's glyph is visible.
+inline bool paintChannelIdentityGlyph(juce::Graphics& g,const juce::String& id,
+                                      juce::Rectangle<int> box,float pixels){
+    if(box.isEmpty())return false;
+    if(paintInstrumentIcon(g,id,box,pixels))return true;
+    const std::string_view symbol(id.toRawUTF8());
+    if(symbol=="\xF0\x9F\x8E\x99")return paintInstrumentIcon(g,"inst:mic",box,pixels);
+    if(symbol=="\xF0\x9F\x8E\xB8")return paintInstrumentIcon(g,"inst:acoustic-guitar",box,pixels);
+    if(symbol=="\xF0\x9F\x8E\xB9")return paintInstrumentIcon(g,"inst:keyboard",box,pixels);
+    if(symbol=="\xF0\x9F\xA5\x81")return paintInstrumentIcon(g,"inst:snare",box,pixels);
+    static const std::array paths{
+        juce::Drawable::parseSVGPath("M10 17 V5 L18 3 V8 L10 10 M10 17 C10 13 3 14 3 18 C3 22 10 21 10 17 Z"),
+        juce::Drawable::parseSVGPath("M9 17 V6 L20 3 V14 M9 10 L20 7 M9 17 C9 13 3 14 3 18 C3 22 9 21 9 17 Z M20 14 C20 10 14 11 14 15 C14 19 20 18 20 14 Z"),
+        juce::Drawable::parseSVGPath("M9 17 V6 L20 3 V14 M9 10 L20 7 M9 13 L20 10 M9 17 C9 13 3 14 3 18 C3 22 9 21 9 17 Z M20 14 C20 10 14 11 14 15 C14 19 20 18 20 14 Z"),
+        juce::Drawable::parseSVGPath("M4 15 V12 C4 2 20 2 20 12 V15 M4 14 H7 V20 H4 Z M17 14 H20 V20 H17 Z"),
+        juce::Drawable::parseSVGPath("M5 3 V21 M12 3 V21 M19 3 V21 M2 8 H8 M9 16 H15 M16 10 H22"),
+        juce::Drawable::parseSVGPath("M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9"),
+        juce::Drawable::parseSVGPath("M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 M12 6 A6 6 0 1 0 12 18 A6 6 0 1 0 12 6"),
+        juce::Drawable::parseSVGPath("M4 4 H20 V20 H4 Z M12 4 V20 M4 12 H20")
+    };
+    static constexpr std::array<std::string_view,8> keys{
+        "\xE2\x99\xA9","\xE2\x99\xAB","\xE2\x99\xAC","\xF0\x9F\x8E\xA7",
+        "\xE2\x96\xA5","\xE2\x97\x89","\xE2\x97\x8E","\xE2\x8A\x9E"};
+    const auto i=std::find(keys.begin(),keys.end(),symbol);
+    if(i==keys.end()&&!symbol.empty())return false;
+    const auto& path=paths[i==keys.end()?0:std::size_t(i-keys.begin())];
+    const float zoom=std::min(pixels,float(std::min(box.getWidth(),box.getHeight())))/24.f;
+    const auto center=box.toFloat().getCentre();
+    g.strokePath(path,juce::PathStrokeType(1.65f*zoom,juce::PathStrokeType::curved,
+                juce::PathStrokeType::rounded),juce::AffineTransform::scale(zoom).translated(
+                    center.x-12.f*zoom,center.y-12.f*zoom));
+    return true;
+}
 inline void paintIdentityCaption(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> box,
                                  juce::Justification justify,juce::Colour colour){
     g.setColour(juce::Colour(0x99000000));
@@ -487,11 +521,10 @@ inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,
     static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
     g.setFont(nameFont);
     paintIdentityCaption(g,face.name,text,juce::Justification::centred,juce::Colour(0xfff3f9fb));
-    // Retain the approved Unicode identity symbols at their CSS em sizes.
-    // Windows symbol glyphs are separate from embedded Inter caption text.
+    // Stable vector glyphs for supported IDs; font fallback only for unknown symbols.
     static const auto symbolFont=juce::Font(juce::FontOptions("Segoe UI Symbol","Regular",14.f).withPointHeight(14.f));
     g.setFont(symbolFont);g.setColour(juce::Colours::white);
-    if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,14.f))
+    if(!paintChannelIdentityGlyph(g,face.icon,icon,14.f))
         g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
 }
 inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,const ChannelIdentityFace& face,
@@ -506,7 +539,7 @@ inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,
                          juce::Justification::centred,juce::Colour(0xfff6fbff));
     static const auto symbolFont=juce::Font(juce::FontOptions("Segoe UI Symbol","Regular",15.f).withPointHeight(15.f));
     g.setColour(juce::Colours::white);g.setFont(symbolFont);
-    if(face.icon.isNotEmpty()&&!paintInstrumentIcon(g,face.icon,icon,15.f))
+    if(!paintChannelIdentityGlyph(g,face.icon,icon,15.f))
         g.drawFittedText(face.icon,icon,juce::Justification::centred,1);
 }
 

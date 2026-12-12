@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 const read = name => readFileSync(new URL('../'+name, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const main=read('src/Main.cpp'), host=read('src/browser/WebViewBrowserHost.h'),
   native=read('src/native_mixer/NativeMixerPilotWindow.h'), cmake=read('CMakeLists.txt'),
@@ -26,7 +27,7 @@ test('native CEF dock uses JUCE ownership and never enters the WebView peer path
   assert.doesNotMatch(plan,/SetWindowPos|evaluateJavascript/);
   assert.match(host,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
   assert.match(plan,/nativePaneBelowRibbon\(g\.mixer,ribbon\)/);
-  assert.match(plan,/if\(!editor\)workspace_\.place\(area,g\)/);
+  assert.match(plan,/if\(!editor&&!tuning\)workspace_\.place\(area,g\)/);
   assert.match(plan,/mixer_\.addChildComponent\(bodyView\)/);
   assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
   assert.match(native,/audioPanel\.toFront\(false\)/);
@@ -125,7 +126,7 @@ test('SVG application input shares the asynchronous worker, never an optimistic 
 
 test('Browser ribbon is contextual and music sources reuse the existing runtime',()=>{
   const workspace=read('src/browser/NativeBrowserWorkspace.h');
-  assert.match(native,/return \{&mixerTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&browserTab,&dlmsTab\}/);
+  assert.match(native,/return \{&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&dlmsTab\}/);
   assert.match(native,/browserViewport\.setVisible\(show&&i==Workflow::browser\)/);
   assert.match(native,/onBrowser\(browserVisible&&browserVisible\(\)\?3:0\)/);
   assert.match(main,/browserHost_->openShortcut\(url\)/);
@@ -249,4 +250,49 @@ test('SVG Performance Check carries the exact strip or FX instance to the existi
   assert.match(bank,/effects\[action\.slot\]\.instance!=action\.instance\)return;\s*if\(action\.op=="PERFORMANCE_SLOT"\)\{safe->openScopedPerformance\(c->id,action\.instance\)/);
   assert.match(main,/action=="nativeAuxPerformance"\)\{openPerformanceWindow\(request\)/);
   assert.match(main,/!nativePerformanceWindow_->panel\.busy\(\)\)\{\s*performanceWindowScope_=scope;\s*nativePerformanceWindow_->panel\.setScope\(scope\)/);
+});
+
+test('portable SVG mixer and channel file workflows report verified saves',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
+  const receipt=main.split('void emitMixerSessionAck(')[1].split('void finishMixerFileSave(')[0];
+  assert.match(chooser,/start,"\*\.smix",true,false,this\)/);
+  assert.match(chooser,/file\.withFileExtension\("\.smix"\);[\s\S]*?if\(file\.exists\(\)\)[\s\S]*?!file\.hasFileExtension\("\.smix"\)/);
+  assert.match(receipt,/const auto message=pending\?[\s\S]*?Saving [\s\S]*?Saved /);
+  assert.match(bank,/rackFileOptions\{\{[\s\S]*?"SAVE".*?"OPEN".*?"INSERT"/);
+  const control=bank.split('void showControlMenu(')[1].split('void showFxActions')[0];
+  assert.match(control,/rackReady\(\)&&FxRackFileIntent::allows\(projection,\*channel,op\)/);
+  assert.match(control,/safe->matchesFxContext\(context\)\)\s*safe->startRackFile\(id,rackFileOptions\[i\]\.second,0,\{\}\)/);
+});
+
+test('Browser X and ribbon share explicit media pause, not presentation-only occlusion',()=>{
+  const work=read('src/browser/NativeBrowserWorkspace.h');
+  const runtime=read('tools/browser-source-probe/cef_workspace_win.cpp');
+  assert.match(work,/if\(muted\)\{audioIntentSent_=false;session\.pausePageMedia\(\);\}/);
+  assert.match(work,/if\(!\(ready&Mail::pauseMediaProtocol\)\)/);
+  assert.match(work,/event\.op=Mail::Op::pauseMedia;\s*if\(m->push\(event\)\)pendingMediaPause_=false/);
+  assert.doesNotMatch(work.match(/void suspendDockPresentation\(\).*\n/)[0],/pause|mute|cancelAudio/i);
+  assert.match(runtime,/case O::pauseMedia:pausePageMedia\(b\);break;/);
+  assert.match(runtime,/SetChromeColorScheme\(CEF_COLOR_VARIANT_DARK,0\)/);
+  const script=runtime.match(/R"JS\(([\s\S]*?)\)JS"/)[1];
+  const audio={paused:false,currentTime:42,pause(){this.paused=true;}};
+  const video={paused:false,currentTime:7,pause(){this.paused=true;}};
+  const alreadyPaused={paused:true,pause(){assert.fail('do not re-pause inactive media');}};
+  runInNewContext(script,{document:{querySelectorAll(selector){
+    assert.equal(selector,'video,audio');
+    return [audio,video,alreadyPaused];
+  }}});
+  assert.equal(audio.paused,true);assert.equal(audio.currentTime,42);
+  assert.equal(video.paused,true);assert.equal(video.currentTime,7);
+});
+
+test('DLMS tuning spans the full workspace without pausing or changing browser preference',()=>{
+  const dlms=read('src/lms/NativeDlmsWorkspace.h');
+  const work=read('src/browser/NativeBrowserWorkspace.h');
+  assert.match(dlms,/focus_=!focus_;rebuild\(\);repaint\(\);if\(onTuningFocusChanged\)onTuningFocusChanged\(\)/);
+  assert.match(main,/dlmsWorkspaceActive_&&dlmsWindow_&&dlmsWindow_->tuningFocused\(\)/);
+  const tuning=host.split('workspace_.setTuningOcclusion(tuning);')[1].split('if(editor)')[0];
+  assert.match(tuning,/g\.mixer=\{0,0,area\.getWidth\(\),area\.getHeight\(\)\};\s*workspace_\.suspendDockPresentation\(\)/);
+  assert.doesNotMatch(tuning,/pause|mute|cancelAudio|workspace_\.close|workspace_\.hide/i);
+  assert.match(work,/floating_&&\(foregroundOccluded_\|\|tuningOccluded_\)/);
 });

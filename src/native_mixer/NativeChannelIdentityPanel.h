@@ -85,6 +85,13 @@ class NativeChannelIdentityPanel final:public juce::Component {
                 g.setColour(juce::Colour(selected?0xffa0cbd9:0xff354954));
                 g.drawRoundedRectangle(r,4.f,1.f);
             }
+            if(!swatch&&isEnabled()&&(selected||hover||down)){
+                const auto hue=juce::Colour(selected?0xff6ef4ff:0xff759cae);
+                g.setColour(hue.withAlpha(down?.42f:selected?.26f:.13f));
+                g.fillRoundedRectangle(r.reduced(1.f),3.f);
+                g.setColour(hue.withAlpha(down?.95f:selected?.73f:.45f));
+                g.drawRoundedRectangle(r,4.f,1.f);
+            }
             if(hasKeyboardFocus(false)){
                 const auto c=r.getCentre();
                 g.setGradientFill(juce::ColourGradient(juce::Colour(0x588be6fb),c.x,c.y,
@@ -92,7 +99,7 @@ class NativeChannelIdentityPanel final:public juce::Component {
                 g.fillRoundedRectangle(r.reduced(1.f),4.f);
             }
             g.setColour(juce::Colour(0xffedf8fd));g.setFont(juce::FontOptions(swatch?12.f:15.f));
-            if(!swatch&&paintInstrumentIcon(g,value,getLocalBounds(),19.f))return;
+            if(!swatch&&paintChannelIdentityGlyph(g,value,getLocalBounds(),19.f))return;
             g.drawFittedText(swatch?(selected?juce::String::fromUTF8("\xE2\x9C\x93"):juce::String{}):value,
                              getLocalBounds(),juce::Justification::centred,1);
         }
@@ -123,12 +130,21 @@ public:
         name.onReturnKey=[this]{attempt();};name.onEscapeKey=[this]{if(onCancel)onCancel();};
         const auto& glyphs=appearance::Store::icons();
         static constexpr const char* iconNames[]={"Note","Music","Notes","Microphone","Guitar","Piano","Drums","Headphones","Faders","Circle","Ring","Grid"};
-        static constexpr const char* palette[]={"#1699cd","#b92e41","#cf6b1e","#b28c27","#34a544","#168762",
-                                               "#0e95c9","#066fa9","#7140b5","#b52893","#c32974","#586889"};
-        static constexpr const char* colors[]={"Sky","Red","Copper","Gold","Green","Jade","Cyan","Blue","Violet","Magenta","Rose","Slate"};
+        static constexpr const char* palette[]={
+            "#00bfe8","#4b7cff","#665cff","#9859ef","#ce4de7","#ed4485",
+            "#f05058","#ef7437","#e99b32","#d7b52c","#90be35","#36b965",
+            "#18b892","#21aabd","#348cbd","#596f9f","#ad638f","#8290a1"};
+        static constexpr const char* colors[]={
+            "Electric Cyan","Cobalt","Indigo","Violet","Orchid","Hot Pink",
+            "Coral","Tangerine","Amber","Gold","Lime","Spring Green",
+            "Jade","Teal","Azure","Steel Blue","Rose","Silver Steel"};
+        static_assert(sizeof(palette)/sizeof(*palette)==std::tuple_size_v<decltype(swatches)>);
+        static_assert(sizeof(colors)==sizeof(palette));
         for(std::size_t i=0;i<icons.size();++i){
             auto& k=icons[i];k.value=glyphs[i];k.setTitle(iconNames[i]);k.setName(iconNames[i]);k.setToggleable(true);
             k.onClick=[this,i]{draft.icon=icons[i].value;refreshChoices();};addAndMakeVisible(k);
+        }
+        for(std::size_t i=0;i<swatches.size();++i){
             auto& c=swatches[i];c.value=palette[i];c.swatch=juce::Colour::fromString("ff"+c.value.substring(1));c.setTitle(colors[i]);c.setName(colors[i]);c.setToggleable(true);
             c.onClick=[this,i]{draft.color=swatches[i].value;refreshChoices();};addAndMakeVisible(c);
         }
@@ -140,13 +156,14 @@ public:
             addChildComponent(b);
         }
         for(auto* b:{&general,&instrument}){
-            panelSilicone(*b);b->setLookAndFeel(&actions);b->setToggleable(true);addAndMakeVisible(*b);
+            panelUtilityAction(*b);b->setLookAndFeel(&actions);b->setToggleable(true);addAndMakeVisible(*b);
         }
         general.onClick=[this]{showInstrumentChoices(false);};
         instrument.onClick=[this]{showInstrumentChoices(true);};
         showInstrumentChoices(false);
-        for(auto* b:{&cancel,&apply}){panelSilicone(*b);b->setLookAndFeel(&actions);addAndMakeVisible(*b);}
-        cancel.onClick=[this]{if(onCancel)onCancel();};apply.onClick=[this]{attempt();};
+        for(auto* b:{&cancel,&apply}){panelUtilityAction(*b);b->setLookAndFeel(&actions);addAndMakeVisible(*b);}
+        panelUtilityHue(cancel,UtilityHue::orange);panelUtilityHue(apply,UtilityHue::cyan);
+        panelPrimary(apply);cancel.onClick=[this]{if(onCancel)onCancel();};apply.onClick=[this]{attempt();};
     }
     ~NativeChannelIdentityPanel()override{
         for(auto* b:{&cancel,&apply,&general,&instrument})b->setLookAndFeel(nullptr);
@@ -157,7 +174,8 @@ public:
     void begin(ChannelIdentityDraft value){
         draft=std::move(value);resetStatus();name.setText(draft.name,false);name.setReadOnly(!draft.writable);
         apply.setEnabled(draft.writable);
-        for(auto* bank:{&icons,&swatches})for(auto& b:*bank)b.setEnabled(draft.writable);
+        for(auto& b:icons)b.setEnabled(draft.writable);
+        for(auto& b:swatches)b.setEnabled(draft.writable);
         for(auto& b:instruments)b.setEnabled(draft.writable);
         showInstrumentChoices(appearance::Store::isInstrument(draft.icon));
         if(!draft.writable)reject("Channel identity is read-only.");
@@ -169,29 +187,29 @@ public:
         HardwareArtwork::drawPopupChassis(g,getLocalBounds());
         g.setColour(juce::Colour(0xff3e5864));g.drawRect(getLocalBounds());
         g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.setColour(juce::Colour(0xff97b7c6));
-        for(const auto& [label,y]:std::array<std::pair<const char*,int>,3>{{{"NAME",8},{"ICON",62},{"CHANNEL COLOR",157}}})
+        for(const auto& [label,y]:std::array<std::pair<const char*,int>,3>{{{"NAME",8},{"ICON",62},{"CHANNEL COLOR",169}}})
             g.drawText(label,9,y,getWidth()-18,15,juce::Justification::centredLeft);
         g.setFont(juce::FontOptions(10.f));
         if(status.isNotEmpty())g.setColour(juce::Colour(0xffffbe9c));
         auto caption=juce::String("Name: up to 30 characters.");
         const auto index=appearance::findInstrumentIcon(draft.icon.toRawUTF8());
         if(index<appearance::instrumentIcons.size())caption="Selected: "+juce::String(appearance::instrumentIcons[index].label);
-        g.drawFittedText(status.isNotEmpty()?status:caption,{9,234,getWidth()-18,23},juce::Justification::centredLeft,1);
+        g.drawFittedText(status.isNotEmpty()?status:caption,{9,246,getWidth()-18,16},juce::Justification::centredLeft,1);
     }
     void resized()override{
         const auto gridWidth=getWidth()-20;
         name.setBounds(9,23,getWidth()-20,UtilityMetrics::field);
-        for(int i=0;i<12;++i){
-            const int x=9+(i%6)*(gridWidth+4)/6;
-            const int width=((i%6+1)*(gridWidth+4)/6)-((i%6)*(gridWidth+4)/6)-4;
-            icons[std::size_t(i)].setBounds(x,85+(i/6)*33,width,29);
-            swatches[std::size_t(i)].setBounds(x,173+(i/6)*31,width,24);
-        }
-        for(int i=0;i<int(instruments.size());++i){
-            const int left=(i%8)*(gridWidth+4)/8;
-            const int right=(i%8+1)*(gridWidth+4)/8;
-            instruments[std::size_t(i)].setBounds(9+left,85+(i/8)*33,right-left-4,29);
-        }
+        const auto place=[gridWidth](auto& choices,int columns,int top,int pitch,int height){
+            for(int i=0;i<int(choices.size());++i){
+                const int col=i%columns;
+                const int left=col*(gridWidth+4)/columns;
+                const int right=(col+1)*(gridWidth+4)/columns;
+                choices[std::size_t(i)].setBounds(9+left,top+(i/columns)*pitch,right-left-4,height);
+            }
+        };
+        place(icons,6,84,28,25);
+        place(instruments,7,84,28,25);
+        place(swatches,6,185,20,17);
         general.setBounds(76,58,100,26);instrument.setBounds(180,58,getWidth()-190,26);
         cancel.setBounds(getWidth()-171,263,77,UtilityMetrics::action);apply.setBounds(getWidth()-90,263,77,UtilityMetrics::action);
     }
@@ -202,7 +220,9 @@ public:
 private:
     NativePanelLook actions;
     Field name;
-    std::array<Choice,12> icons,swatches;
+    std::array<Choice,12> icons;
+    std::array<Choice,18> swatches;
+    static_assert(appearance::instrumentIcons.size()>14&&appearance::instrumentIcons.size()<=21);
     std::array<Choice,appearance::instrumentIcons.size()> instruments;
     juce::TextButton general{"General"},instrument{"Instruments"};
     juce::TextButton cancel{"Cancel"},apply{"Apply"};

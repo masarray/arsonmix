@@ -52,6 +52,12 @@ public:
         juce::ignoreUnused(muted);
 #endif
     }
+    // Visibility alone is not a media command (e.g. Focus Tuning).
+    void pausePageMedia(){
+#if defined(_WIN32)
+        if(running()){pendingMediaPause_=true;flushMediaPause();}
+#endif
+    }
     bool start(){
 #if defined(_WIN32)
         if(process_){
@@ -75,7 +81,7 @@ public:
             status="Unable to open browser profile";stop();return false;
         }
         auto command=exe.getFullPathName().quoted()+" --armix-pcm-map="+pcmName.quoted()+
-            " --armix-ui-map="+uiName.quoted()+" --armix-parent-pid="+juce::String(GetCurrentProcessId());
+            " --armix-ui-map="+uiName.quoted()+" --armix-parent-pid="+juce::String(GetCurrentProcessId())+" --force-dark-mode";
         if(profile_.getFullPathName().isNotEmpty())command+=" --armix-profile="+profile_.getFullPathName().quoted();
         std::wstring writable(command.toWideCharPointer());
         PROCESS_INFORMATION pi{};
@@ -131,7 +137,7 @@ public:
     }
     void stop()noexcept{
 #if defined(_WIN32)
-        restart_=false;automaticRestart_=false;pendingUrl_.clear();
+        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;
         if(process_&&!stopping_){
             stopping_=true;stopAt_=GetTickCount64();
             if(auto* m=ui_.get())Mail::store(m->closing,1);
@@ -224,6 +230,7 @@ public:
 private:
     void timerCallback()override{
 #if defined(_WIN32)
+        flushMediaPause();
         if(!process_){stopTimer();return;}
         const auto now=GetTickCount64();
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){
@@ -264,6 +271,18 @@ private:
     HANDLE process_{};
     armix::browser::BrowserProcessJob job_;
     bool attached_{},stopping_{},restart_{},automaticRestart_{},terminationRequested_{},desiredVisible_{};
+    bool pendingMediaPause_{};
+    void flushMediaPause(){
+        if(!pendingMediaPause_||!running())return;
+        if(auto* m=ui_.get()){
+            const auto ready=Mail::load(m->ready);
+            if(!ready)return; // runtime can still be starting
+            if(!(ready&Mail::pauseMediaProtocol)){pendingMediaPause_=false;return;}
+            Mail::Event event{};
+            event.op=Mail::Op::pauseMedia;
+            if(m->push(event))pendingMediaPause_=false; // retry a busy queue on the next UI tick
+        }
+    }
     armix::browser::BrowserRecoveryBudget recovery_;
     int desiredWidth_=800,desiredHeight_=600;
     float desiredScale_=1.f;
@@ -784,7 +803,7 @@ public:
     }
     void mutePresentation(bool muted){
         session.setPresentationMuted(muted);
-        if(muted)audioIntentSent_=false;
+        if(muted){audioIntentSent_=false;session.pausePageMedia();}
     }
     static bool validHistoryUrl(const juce::String& url){
         return url.getNumBytesAsUTF8()<2048&&armix::browser::isHttpAddress(url.toStdString());
@@ -1047,6 +1066,10 @@ public:
     void setForegroundOcclusion(bool occluded)noexcept{
         foregroundOccluded_=occluded;applyFloatingOcclusion();
     }
+    void setTuningOcclusion(bool occluded)noexcept{
+        if(tuningOccluded_==occluded)return;
+        tuningOccluded_=occluded;applyFloatingOcclusion();
+    }
     void suspendDockPresentation(){if(!floating_){preview_.setVisible(false);panel_.setVisible(false);divider_.setVisible(false);panel_.syncPresentation();}}
     void syncDockPresentation(){if(!floating_)panel_.syncPresentation();}
     armix::browser::WorkspaceGeometry geometry(juce::Rectangle<int> body)const noexcept{return model.geometry(body.getWidth(),body.getHeight());}
@@ -1087,7 +1110,7 @@ private:
 #if defined(_WIN32)
         const auto* peer=window_?window_->getPeer():nullptr;
         auto hwnd=peer?static_cast<HWND>(peer->getNativeHandle()):nullptr;
-        const bool occluded=floating_&&foregroundOccluded_;
+        const bool occluded=floating_&&(foregroundOccluded_||tuningOccluded_);
         if(!hwnd||(floatOcclusionPeer_==hwnd&&floatPeerOccluded_==occluded))return;
         if(setBrowserPeerOccluded(hwnd,occluded)){floatOcclusionPeer_=hwnd;floatPeerOccluded_=occluded;}
 #endif
@@ -1114,7 +1137,7 @@ private:
     juce::String setupWelcome_,seenWelcome_;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
     juce::Rectangle<int> body_,normalBounds_;bool floating_{},startupApplied_{},restoreVisible_=true;
-    bool foregroundOccluded_{};
+    bool foregroundOccluded_{},tuningOccluded_{};
 #if defined(_WIN32)
     HWND floatOcclusionPeer_{};bool floatPeerOccluded_{};
 #endif
