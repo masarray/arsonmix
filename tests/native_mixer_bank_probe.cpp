@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "../src/NativeHotkeyCommandPlan.h"
 #include "native_mixer_probe_peer.h"
 #include "NativeMixerPilotWindow.h"
 #include "../src/browser/BrowserWorkspaceLayout.h"
@@ -688,6 +689,32 @@ static void probeFxPowerUiStability(const juce::var& source){
             auto* projected=bank.routingProjection().find(strip->identity());
             check(projected&&bank.routingProjection().allows(*projected,"SET_PFL")&&
                   bank.routingProjection().pflApplied==strip->identity(),"fixture has genuinely armed PFL");
+            using Plan=armix::hotkey::NativeHotkeyCommandPlan;
+            armix::hotkey::Mapping hotkey;
+            hotkey.id="pfl-fixture";hotkey.scope="SESSION";
+            hotkey.sessionId=juce::Uuid().toDashedString().toLowerCase();
+            hotkey.channelId=decimalText(strip->identity());hotkey.operation="SET_PFL";hotkey.vk=0x50;hotkey.modifiers=2;
+            check(armix::hotkey::Registry::valid(hotkey)&&
+                  Plan::registrationError(armix::hotkey::Registry::encode(hotkey),state).isEmpty(),
+                  "PFL supports durable native session shortcut registration");
+            auto fired=Plan::dispatch(hotkey,state,hotkey.sessionId,true,1);
+            check(fired.kind==Plan::Kind::action&&fired.request.getProperty("action",{})==juce::var("routingNativePfl")&&
+                  fired.request.getProperty("channelId",{})==juce::var(hotkey.channelId)&&
+                  fired.request.getProperty("deviceEpoch",{})==juce::var("91")&&
+                  fired.request.getProperty("graphRevision",{})==juce::var("25")&&
+                  fired.request.getProperty("enabled",{})==juce::var(false),
+                  "PFL key toggles the already requested channel off via the GUI transport");
+            auto idle=juce::JSON::parse(juce::JSON::toString(state));
+            auto* cueIdle=idle.getProperty("nativePfl",{}).getDynamicObject();
+            cueIdle->setProperty("requested","");cueIdle->setProperty("applied","");
+            auto next=Plan::dispatch(hotkey,idle,hotkey.sessionId,true,2);
+            check(next.kind==Plan::Kind::action&&next.request.getProperty("enabled",{})==juce::var(true),
+                  "PFL key selects an eligible channel when the cue is idle");
+            cueIdle->setProperty("graphRevision","24");
+            check(Plan::dispatch(hotkey,idle,hotkey.sessionId,true,3).kind==Plan::Kind::ignore&&
+                  Plan::dispatch(hotkey,state,"other-show",true,4).kind==Plan::Kind::ignore,
+                  "PFL key cannot act on stale cue or another session");
+
         }
         const auto take=[&](){return strip->createComponentSnapshot(strip->getLocalBounds(),true,1.f);};
         const auto same=[](const juce::Image& a,const juce::Image& b,juce::Rectangle<int> r){

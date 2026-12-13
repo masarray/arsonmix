@@ -2560,10 +2560,10 @@ private:
         const auto* channel=projection.find(id);
         if(!channel||!channel->known||!isShowing())return;
         const bool identity=action=="EDIT_IDENTITY";
-        const bool hotkey=action=="SET_MUTE"||action=="SET_SOLO"||action=="SET_FX_RACK_BYPASS";
+        const bool hotkey=action=="SET_MUTE"||action=="SET_SOLO"||action=="SET_PFL"||action=="SET_FX_RACK_BYPASS";
         const auto editOp=action=="SET_FX_RACK_BYPASS"?juce::String("FX_RACK_POWER"):action;
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
-            projection.allows(*channel,editOp);
+            (action=="SET_PFL"?(projection.logicalOnly||projection.admitted):projection.allows(*channel,editOp));
         auto menu=makeContextSvgMenu();
         constexpr int performanceItem=3, firstRackFileItem=4;
         if(identity){
@@ -2578,7 +2578,8 @@ private:
                 }
             }
         }
-        else if(action=="SET_PFL")menu.addItem(1,"PFL does not support MIDI or shortcuts yet",false);
+        else if(action=="SET_PFL")
+            menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
         else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
         else{
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
@@ -2641,6 +2642,7 @@ private:
     void showFxShortcut(const ChannelView& c,int slot,const juce::String& control={}){
         if(!editFxShortcut||fxPicker||!isShowing())return;
         const auto label=control=="SET_MUTE"?juce::String("Mute"):control=="SET_SOLO"?juce::String("Solo"):
+            control=="SET_PFL"?juce::String("PFL"):
             slot<0?juce::String("FX rack"):c.effects[std::size_t(slot)].name;
         const auto name=c.name+juce::String::fromUTF8(" \xC2\xB7 ")+label;
         auto panel=editFxShortcut(c.id,slot,slot<0?juce::String{}:c.effects[std::size_t(slot)].instance,name,control);

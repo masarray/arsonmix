@@ -93,7 +93,7 @@ public:
                            m.operation=="SET_FX_PARAM_DOWN";
         const bool soundPad=m.operation=="TRIGGER_SOUND_PAD";
         const bool command=m.operation=="PANIC_MUTE" || soundPad ||
-                           m.operation=="SET_MUTE"||m.operation=="SET_SOLO"||
+                           m.operation=="SET_MUTE"||m.operation=="SET_SOLO"||m.operation=="SET_PFL"||
                            m.operation=="SET_FX_RACK_BYPASS"||fxSlot||fxParam;
         const bool hasInsert=m.slot>=0 && m.slot<8 && m.insertId.isNotEmpty() &&
                              m.insertId.length()<=128;

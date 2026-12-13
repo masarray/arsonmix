@@ -5662,6 +5662,9 @@ private:
         const auto id=decimalId(supplied.getProperty("channelId",{}));
         const auto* row=p&&id?p->find(*id):nullptr;
         const auto op=supplied.getProperty("operation",{}).toString();
+        if(op=="SET_PFL")
+            return p&&p->logicalOnly&&p->logicalToken.isNotEmpty()&&row&&
+                (row->role=="INPUT"||row->role=="GROUP"||row->role=="FX_RETURN");
         return p&&p->logicalOnly&&p->logicalToken.isNotEmpty()&&row&&
             (op=="SET_MUTE"||op=="SET_SOLO"||op=="SET_FX_RACK_BYPASS")&&
             p->allows(*row,op=="SET_FX_RACK_BYPASS"?juce::String("FX_RACK_POWER"):op);
@@ -5721,7 +5724,7 @@ private:
                 if(safe->nativeMixerHost_)
                     safe->nativeMixerHost_->notice(clear?"Shortcut removed":"Shortcut saved",false);
                 return juce::String{};
-            },operation=="SET_MUTE"||operation=="SET_SOLO"?armix::native_mixer::NativeFxShortcutPanel::Target::mixer:
+            },operation=="SET_MUTE"||operation=="SET_SOLO"||operation=="SET_PFL"?armix::native_mixer::NativeFxShortcutPanel::Target::mixer:
                 armix::native_mixer::NativeFxShortcutPanel::Target::fx,[safe](bool start){
                 if(!safe)return false;
                 const bool eligible=start&&safe->hotkeys_.captureWindowForeground();
@@ -5856,7 +5859,7 @@ private:
                 break;
             case Kind::action:
                 ++firedHotkeySerial_;
-                onAction(plan.request); // same FX dispatcher as GUI
+                onAction(plan.request); // same native dispatcher as GUI
                 break;
             case Kind::intent:
                 ++firedHotkeySerial_;

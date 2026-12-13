@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeHotkeyRegistry.h"
+#include "native_mixer/CanonicalMixerProjection.h"
 #include <cstdint>
 #include <charconv>
 #include "../engine/core/NativeFxBypassTarget.h"
@@ -77,6 +78,7 @@ public:
                 findFxSlot(row,token.toString())<0)
                 return "HOTKEY_FX_INSTANCE_NOT_ADMITTED";
         }
+        if(operation=="SET_PFL")return {}; // Session assignment; live admission uses the MONITOR cue.
         if (!rack && !slot && !param) {
             if (operation!="SET_MUTE" && operation!="SET_SOLO")
                 return "HOTKEY_ACTION_UNSUPPORTED";
@@ -193,6 +195,15 @@ public:
         const auto graph=accepted.getProperty("graph",{});
         const auto row=admittedChannel(graph,mapping.channelId);
         if (!row.isObject())return {};
+        if(mapping.operation=="SET_PFL"){
+            using namespace armix::native_mixer;
+            const auto projection=MixerProjection::read(accepted);
+            const auto id=decimalId(juce::var(mapping.channelId));
+            if(!projection||!id||!projection->admitted||projection->logicalOnly)return {};
+            MixerIntentGate gate;
+            auto request=gate.begin(*projection,*id,"SET_PFL",juce::var(projection->pflRequested!=*id),0.);
+            return request.isObject()?Dispatch{Kind::action,request}:Dispatch{};
+        }
         if (mapping.operation.startsWith("SET_FX_PARAM_"))
             return {Kind::parameter,{}};
         const bool rack=mapping.operation=="SET_FX_RACK_BYPASS";
