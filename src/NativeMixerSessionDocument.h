@@ -56,6 +56,7 @@ struct StoredExternalOutput final {
     // Never overwrite this when a .smix is rebound to a different device:
     // generic OUT 3/4 labels do not authorize a new physical amplifier.
     juce::String playbackDevice;
+    bool speakerProtected=false; // requires explicit re-arm against the current DLMS patch
 };
 struct StoredInsert final {
     ChannelId channel{};
@@ -378,7 +379,7 @@ struct MixerDeviceBindingPolicy final {
             std::span<const int> physicalByCallback,
             const juce::StringArray& physicalNames,
             const VerifiedNativeOutputs& hw) {
-        if(patch.playbackDevice.isEmpty() ||
+        if(patch.speakerProtected || patch.playbackDevice.isEmpty() ||
            patch.playbackDevice!=currentDevice ||
            !hw.valid() ||
            hw.activeOutputChannels!=static_cast<int>(physicalByCallback.size()) ||
@@ -1094,6 +1095,7 @@ public:
                 set(row,"rightName",patch.rightName);
                 if(patch.playbackDevice.isNotEmpty())
                     set(row,"playbackDevice",patch.playbackDevice);
+                if(patch.speakerProtected)set(row,"speakerProtected",true);
                 assignments.add(row);
             }
             if(!assignments.isEmpty())set(root,"externalOutputs",juce::var(assignments));
@@ -1342,6 +1344,9 @@ public:
                    !textField(get(item,"leftName"),patch.leftName,256) ||
                    !textField(get(item,"rightName"),patch.rightName,256))
                     return false;
+                const auto protectedIntent=get(item,"speakerProtected");
+                if(!protectedIntent.isVoid()&&!protectedIntent.isBool())return false;
+                patch.speakerProtected=protectedIntent==juce::var(true);
                 const auto origin=get(item,"playbackDevice");
                 if(!origin.isVoid() &&
                    !textField(origin,patch.playbackDevice,256))return false;

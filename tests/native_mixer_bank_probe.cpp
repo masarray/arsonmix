@@ -3194,6 +3194,16 @@ int runBankProbe(int argc,char** argv){
         const auto inputs=physicalChoices(*current,live,id,false),outputs=physicalChoices(*current,live,id,true);
         check(inputs.size()==5&&outputs.size()==2&&outputs[1].left==4&&outputs[1].right==5,"only enabled and unreserved physical endpoints");
         check(physicalChoices(*current,live,current->main,false).empty(),"MAIN cannot patch input");
+        root->setProperty("extWasapiDevices",juce::JSON::parse(R"JSON([{"endpointId":"e1","name":"IEM 1"},{"endpointId":"e1","name":"Duplicate"},{"endpointId":"","name":"Unknown"}])JSON"));
+        root->setProperty("extWasapiRoutes",juce::JSON::parse(R"JSON([{"channelId":"9007199254740993","endpointId":"e1","name":"IEM 1","state":"pending"}])JSON"));
+        const auto endpoints=wasapiExtChoices(*current,live,id);
+        check(endpoints.size()==1&&endpoints.front().id=="e1","WASAPI EXT deduplicates by verified endpoint ID");
+        check(wasapiExtChoices(*current,live,current->main).empty(),"MAIN is not a WASAPI EXT source");
+        check(physicalExtLabel(live,id).contains("connecting"),"EXT label does not report an unaccepted worker as live");
+        wasapiExtRoute(live,id).getDynamicObject()->setProperty("state","active");
+        check(physicalExtLabel(live,id)=="IEM 1","active WASAPI EXT displays selected device name");
+        root->removeProperty("extWasapiRoutes");
+        root->removeProperty("extWasapiDevices");
         const auto stripInputs=mixerInputChoices(*current,live,id);
         check(stripInputs.size()==inputs.size()+2&&stripInputs.back().label=="SoundPad"&&stripInputs.back().deckId=="2","strip IN adds capabilities without changing physical pin matrix");
         check(mixerInputChoices(*current,live,current->main).empty()&&mixerMainOutLabel(*current,live)=="A","MAIN shows accepted playback name and is not input-patchable");

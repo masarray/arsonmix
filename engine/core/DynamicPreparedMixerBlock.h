@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "ExternalStereoMix.h"
 #include "DynamicChannelRoster.h"
 #include "NativePcmSourceIdentity.h"
 #include "FxLifecyclePolicy.h"
@@ -1588,7 +1589,8 @@ public:
                  int hardwareOutputCount=0,bool allowUnmappedMonitor=false,
                  DynamicPflCapture* pfl=nullptr,
                  DynamicProgrammeTap* programme=nullptr,
-                 std::bitset<256>* occupiedOutputs=nullptr) noexcept {
+                 std::bitset<256>* occupiedOutputs=nullptr,
+                 ChannelPostFaderTap endpointTap={}) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -2116,6 +2118,10 @@ public:
                DynamicProgrammeTap::eligible(lane.role)){
                 const float* const l=scratch_.data()+lane.slot*2*block;
                 programme->capture(lane.id,l,l+block,frames);
+            }
+            if(endpointTap&&DynamicProgrammeTap::eligible(lane.role)){
+                const auto* l=scratch_.data()+lane.slot*2*block;
+                endpointTap.consume(endpointTap.context,lane.id.value,l,l+block,frames);
             }
             if(lane.inputL>=0){
                 const auto target=sourceBlockTargets_[i];

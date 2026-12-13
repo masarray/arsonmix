@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "RealtimeRoutePublisher.h"
+#include <algorithm>
+#include <array>
+#include <bitset>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <vector>
+
+namespace armix::mixer {
+// Borrowed callback-local view; no PCM ownership or repeat render.
+struct ChannelPostFaderTap {
+    void* context=nullptr;
+    void (*consume)(void*,std::uint64_t,const float*,const float*,int) noexcept=nullptr;
+    explicit operator bool() const noexcept{return context&&consume;}
+};
+
+// One primary graph, one mixed stereo stream per selected endpoint. The
+// endpoint reader/fifo has its own clock and receives PCM through finish().
+class ExternalStereoMix final {
+public:
+    static constexpr unsigned maxEndpoints=8,maxRoutes=256,maxFrames=8192;
+    struct Route {std::uint64_t channel=0;unsigned endpoint=0;};
+    using Tickets=std::array<std::uint64_t,maxEndpoints>;
+private:
+    struct Plan {
+        std::vector<Route> routes;
+        Tickets tickets; // exact per-endpoint worker authorization
+    };
+    using Store=armix::rt::RealtimeRoutePublisher<Plan>;
+    Store plans_;
+    struct Stereo {std::array<float,maxFrames> left,right;};
+    std::array<Stereo,maxEndpoints> scratch_; // single producer, one callback
+public:
+    // CONTROL only. Prepare before publication. Invalid retargets never
+    // disturb the previous mapping; empty is an explicit disconnect.
+    bool install(std::uint64_t epoch, std::span<const Route> routes,const Tickets& tickets) {
+        if(!epoch||routes.size()>maxRoutes||plans_.lastRevision()==std::numeric_limits<std::uint64_t>::max())return false;
+        auto draft=std::make_unique<Store::Snapshot>();
+        const auto previous=plans_.lastRevision();
+        draft->deviceEpoch=epoch;draft->graphRevision=previous+1;
+        draft->prepared=std::make_unique<Plan>();
+        auto& target=*draft->prepared;
+        target.routes.assign(routes.begin(),routes.end());
+        std::sort(target.routes.begin(),target.routes.end(),[](const auto& a,const auto& b){return a.channel<b.channel;});
+        std::uint64_t last=0;
+        for(const auto& r:target.routes){
+            if(!r.channel||r.channel==last||r.endpoint>=maxEndpoints||!tickets[r.endpoint])return false;
+            target.tickets[r.endpoint]=tickets[r.endpoint];last=r.channel;
+        }
+        return plans_.publish(std::move(draft),previous,epoch)==Store::Result::applied;
+    }
+    void clear() noexcept {plans_.unpublish();} // CONTROL
+    void pollRetirement() noexcept {(void)plans_.pollRetirement();} // CONTROL
+
+    class Block final {
+        ExternalStereoMix& owner_;
+        Store::ReadLease lease_;
+        const Plan* plan_=nullptr;
+        std::uint64_t epoch_=0;
+        int frames_=0,offset_=0,sliceFrames_=0;
+        std::bitset<maxEndpoints> touched_;
+        bool closed_=false;
+        static void capture(void* context,std::uint64_t id,const float* l,const float* r,int count)noexcept{
+            auto& self=*static_cast<Block*>(context);
+            if(self.closed_||!self.plan_||count!=self.sliceFrames_||!l||!r)return;
+            const auto& routes=self.plan_->routes;
+            const auto route=std::lower_bound(routes.begin(),routes.end(),id,[](const Route& row,std::uint64_t key){return row.channel<key;});
+            if(route==routes.end()||route->channel!=id)return;
+            auto& dest=self.owner_.scratch_[route->endpoint];
+            auto* const outL=dest.left.data()+self.offset_;
+            auto* const outR=dest.right.data()+self.offset_;
+            for(int i=0;i<count;++i){
+                const auto a=outL[i]+(std::isfinite(l[i])?l[i]:0.f);
+                const auto b=outR[i]+(std::isfinite(r[i])?r[i]:0.f);
+                outL[i]=std::isfinite(a)?a:0.f;
+                outR[i]=std::isfinite(b)?b:0.f;
+            }
+            self.touched_.set(route->endpoint);
+        }
+    public:
+        Block(ExternalStereoMix& owner,std::uint64_t epoch,int frames)noexcept:owner_(owner),lease_(owner.plans_.acquire(!epoch)),epoch_(epoch),frames_(frames){
+            if(frames<=0||frames>static_cast<int>(maxFrames))return;
+            if(const auto* s=lease_.get(epoch))if(!s->prepared->routes.empty())plan_=s->prepared.get();
+            if(plan_)for(unsigned i=0;i<maxEndpoints;++i)if(plan_->tickets[i]){
+                auto& dest=owner_.scratch_[i];
+                std::fill_n(dest.left.data(),frames,0.f);std::fill_n(dest.right.data(),frames,0.f);
+            }
+        }
+        // One matching quantum at a time from the same graph callback.
+        ChannelPostFaderTap slice(int offset,int count) noexcept{
+            if(!plan_||closed_||offset<0||count<=0||offset>frames_||count>frames_-offset)return {};
+            offset_=offset;sliceFrames_=count;return {this,&capture};
+        }
+        template<class Publish> void finish(bool ok,Publish&& publish) noexcept{
+            static_assert(noexcept(publish(unsigned{},std::uint64_t{},std::uint64_t{},nullptr,nullptr,int{})));
+            if(closed_)return;
+            closed_=true;
+            if(!plan_)return;
+            for(unsigned i=0;i<maxEndpoints;++i)if(const auto ticket=plan_->tickets[i]){
+                const auto& dest=owner_.scratch_[i];
+                const bool readable=ok&&touched_.test(i);
+                // Worker validates exact epoch and ticket; stale blocks cannot
+                // move to another speaker. A silent/failed graph still clocks
+                // the accepted ring, never replaying the previous PCM.
+                publish(i,epoch_,ticket,readable?dest.left.data():nullptr,
+                        readable?dest.right.data():nullptr,frames_);
+            }
+        }
+    };
+};
+}

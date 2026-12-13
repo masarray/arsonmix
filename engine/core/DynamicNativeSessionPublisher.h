@@ -575,7 +575,8 @@ public:
                     DynamicPflCapture* pfl=nullptr,std::uint64_t pflRoute=0,
                     DynamicProgrammeTap* programme=nullptr,
                     CallbackRender* callback=nullptr,
-                    std::bitset<256>* occupiedOutputs=nullptr) noexcept {
+                    std::bitset<256>* occupiedOutputs=nullptr,
+                    ChannelPostFaderTap endpointTap={}) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -690,7 +691,7 @@ public:
         const bool ok=snap->prepared->graph->process(
              physical,physicalCount,mainL,mainR,frames,
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
-              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme,occupiedOutputs);
+              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme,occupiedOutputs,endpointTap);
         if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
         if(!callback->deferredPfl_)pflMonitor_.finish(ok,monitorL,monitorR,frames);
         if(!ok) {

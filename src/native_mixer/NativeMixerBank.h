@@ -2786,6 +2786,12 @@ private:
             index>=0?"Connecting application audio...":"Stopping application audio...");
         auto dispatch=onIntent;dispatch(juce::var(request.release()));
     }
+    void refreshExtOutputDevices(){
+        if(!onIntent)return;
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("action","routingExternalWasapiInventory");
+        auto dispatch=onIntent;dispatch(juce::var(request.release()));
+    }
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false){
         if(!onIntent||busPatch.pending||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||fileGate.pending||now()-lastSnapshot>2500)return;
         if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
@@ -2814,51 +2820,69 @@ private:
         }
         auto choices=!ext&&(stripAnchor||includeInternal)&&pin<0?mixerInputChoices(projection,physicalSnapshot,id):physicalChoices(projection,physicalSnapshot,id,ext);
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
-        if(choices.empty()){
+        const auto wasapi=ext&&pin<0?wasapiExtChoices(projection,physicalSnapshot,id):std::vector<WasapiExtChoice>{};
+        const auto wasapiRoute=ext&&pin<0?wasapiExtRoute(physicalSnapshot,id):juce::var{};
+        constexpr int refreshExtDevices=45998;
+        if(choices.empty()&&wasapi.empty()&&!wasapiRoute.isObject()){
             if(!stripAnchor||!onOpenAudioIo||!projection.find(id))return;
             auto menu=makeStripRouteSvgMenu();
-            if(ext)menu.addSectionHeader("EXT: active ASIO output only");
+            if(ext){menu.addSectionHeader("EXT outputs");menu.addItem(refreshExtDevices,"Refresh playback devices");}
             menu.addItem(1,"Open Audio I/O...");
             const auto anchor=stripAnchor->routeMenuBounds(ext?2:0);
             const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor).withMinimumWidth(anchor.getWidth()),
                 [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,id](int choice){
-                    if(choice==1&&safe&&strip&&strip->isShowing()&&strip->identity()==id&&safe->onOpenAudioIo)
-                        safe->onOpenAudioIo();
+                    if(!safe||!strip||!strip->isShowing()||strip->identity()!=id)return;
+                    if(choice==1&&safe->onOpenAudioIo)safe->onOpenAudioIo();
+                    else if(choice==refreshExtDevices)safe->refreshExtOutputDevices();
                 });
             return;
         }
         auto menu=stripAnchor?makeStripRouteSvgMenu():makeRoutingSvgMenu();
-        if(ext){
+        if(ext&&!choices.empty()){
             const auto playback=physicalSnapshot.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
             menu.addSectionHeader(playback.isNotEmpty()?playback+juce::String::fromUTF8(" · ASIO"):
                 juce::String("Active ASIO output"));
-        }else if(!stripAnchor)menu.addSectionHeader(juce::String::fromUTF8("IN · Physical input"));
+        }else if(!ext&&!stripAnchor)menu.addSectionHeader(juce::String::fromUTF8("IN · Physical input"));
         // Presets are aliases for the exact same admitted physical choices.
         // Pin matrix clicks deliberately remain pin-specific.
         const auto named=pin<0&&readNamedPresets?
             namedRecallChoices(projection,physicalSnapshot,id,ext,readNamedPresets(physicalSnapshot)):std::vector<NamedRecallChoice>{};
-        menu.addItem(1,choices.front().label,true,physicalChoiceMatches(physicalSnapshot,id,ext,choices.front()));
+        constexpr int wasapiStart=46000,wasapiNone=45999;
+        if(wasapiRoute.isObject())
+            menu.addItem(wasapiNone,"None",true,false);
+        else if(!choices.empty())
+            menu.addItem(1,choices.front().label,true,physicalChoiceMatches(physicalSnapshot,id,ext,choices.front()));
+        else if(ext)
+            menu.addItem(wasapiNone,"None",false,true);
         if(!named.empty()){
             auto presets=makeRoutingSvgMenu();
             for(std::size_t i=0;i<named.size();++i){
                 const auto& n=named[i];
                 presets.addItem(int(choices.size()+i+1),n.name+juce::String::fromUTF8(" · ")+n.physical.label+(ext?" (confirm)":""),
-                    true,physicalChoiceMatches(physicalSnapshot,id,ext,n.physical));
+                    !wasapiRoute.isObject(),physicalChoiceMatches(physicalSnapshot,id,ext,n.physical));
             }
             menu.addSubMenu("Named presets",presets);menu.addSeparator();
         }
         auto internal=makeRoutingSvgMenu(),mono=makeRoutingSvgMenu(),stereo=makeRoutingSvgMenu();
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
-            const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
+            const auto label=c.label;
             auto& target=stripAnchor?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
-            target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
+            target.addItem(int(i+1),label,!wasapiRoute.isObject(),physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         if(internal.getNumItems()>0)menu.addSubMenu("Internal sources",internal);
         if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
-        if(ext&&choices.size()==1)menu.addItem(45001,"No free stereo output pair",false,false);
+        if(ext&&choices.size()==1&&wasapi.empty())menu.addItem(45001,"No free stereo output pair",false,false);
+        if(!wasapi.empty()){
+            menu.addSectionHeader("WASAPI");
+            const auto asio=physicalRow(physicalSnapshot.getProperty("externalOutputs",{}),id,"channelId");
+            for(std::size_t i=0;i<wasapi.size();++i)
+                menu.addItem(wasapiStart+int(i),wasapi[i].name,!asio.isObject(),
+                    wasapiRoute.getProperty("endpointId",{})==wasapi[i].id);
+        }
+        if(ext&&pin<0){menu.addSeparator();menu.addItem(refreshExtDevices,"Refresh playback devices");}
         constexpr int customStereoId=45000,appListId=45002,appStopId=45003;
         if(!ext&&anchor&&(stripAnchor||includeInternal)&&pin<0&&row&&row->role=="INPUT"&&
            bool(physicalSnapshot.getProperty("applicationInputAvailable",false))){
@@ -2878,10 +2902,33 @@ private:
             options=options.withTargetScreenArea(strip->routeMenuBounds(ext?2:0)).withMinimumWidth(strip->routeMenuBounds(ext?2:0).getWidth());
         const auto targetId=target->getComponentID();
         menu.showMenuAsync(options,
-            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,targetId,choices=std::move(choices),named](int n){
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,targetId,choices=std::move(choices),named,wasapi](int n){
                 if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||!safe->matches(context)||n<=0||!safe->routingReady())return;
                 if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
+                if(ext&&n==refreshExtDevices){safe->refreshExtOutputDevices();return;}
+                if(ext&&(n==wasapiNone||(n>=wasapiStart&&std::size_t(n-wasapiStart)<wasapi.size()))){
+                    const auto selectedWasapi=wasapiExtRoute(safe->physicalSnapshot,id);
+                    juce::String endpoint;
+                    if(n!=wasapiNone){
+                        const auto latest=wasapiExtChoices(safe->projection,safe->physicalSnapshot,id);
+                        const auto& chosen=wasapi[static_cast<std::size_t>(n-wasapiStart)];
+                        if(std::find(latest.begin(),latest.end(),chosen)==latest.end())return;
+                        endpoint=chosen.id;
+                    }else if(!selectedWasapi.isObject())return;
+                    auto request=std::make_unique<juce::DynamicObject>();
+                    request->setProperty("action","routingExternalWasapiOutput");
+                    request->setProperty("requestId","ext-wasapi-"+juce::Uuid().toDashedString());
+                    request->setProperty("channelId",decimalText(id));
+                    request->setProperty("deviceEpoch",decimalText(context.epoch));
+                    request->setProperty("revision",decimalText(context.revision));
+                    request->setProperty("rosterRevision",decimalText(context.roster));
+                    request->setProperty("workspaceGeneration",decimalText(context.workspace));
+                    request->setProperty("endpointId",endpoint);
+                    auto dispatch=safe->onIntent;
+                    if(dispatch)dispatch(juce::var(request.release()));
+                    return;
+                }
                 if(!ext&&(n==appListId||n==appStopId)){
                     auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());
                     safe->sendApplicationInput({target,juce::Component::SafePointer<NativeMixerStrip>(strip),targetId,context,id},

@@ -10,7 +10,7 @@ namespace armix::lms {
 // Single DLMS render over leased MAIN PCM; no device ownership.
 // Optional separately clocked playback is supplied as two bounded producer buffers.
 // CONTROL submits validated pin identities, AUDIO uses the leased MAIN PCM.
-// Occupied mixer destinations always take precedence, including fade targets.
+// MAIN/MONITOR retain exclusive pins. Explicit speaker-owned EXT feeds are processed here.
 class LiveSpeakerOutputStage final {
 public:
     static constexpr int maxPins=256,maxRoutes=32,fadeSamples=128;
@@ -41,10 +41,19 @@ private:
         std::array<std::uint64_t,maxPins> token{};
         std::array<float*,maxPins> buffers{};
         std::array<int,maxPins> destinationIndex{};
+        std::size_t destinationCount=0;
         std::vector<float> scratch;
         std::unique_ptr<PreparedSpeakerSystem> dsp;
-        bool render(const float* l,const float* r,int n,int tapIndex=-1,float* tap=nullptr,int limiter=-1) noexcept {
-            return dsp->process(epoch,revision,l,r,buffers.data(),count,n,true,tapIndex,tap,limiter);
+        bool render(const float* l,const float* r,int n,int tapIndex=-1,float* tap=nullptr,int limiter=-1,
+                    float* const* hardware=nullptr,const Occupied& shared={}) noexcept {
+            std::array<const float*,maxRoutes> feed{};
+            if(hardware&&shared.any())for(int pin=0;pin<physicalCount;++pin){
+                const int index=destinationIndex[static_cast<std::size_t>(pin)];
+                if(index>=0&&shared.test(static_cast<std::size_t>(pin)))
+                    feed[static_cast<std::size_t>(index)]=hardware[pin];
+            }
+            return dsp->process(epoch,revision,l,r,buffers.data(),count,n,true,tapIndex,tap,limiter,
+                shared.any()?std::span<const float* const>(feed.data(),destinationCount):std::span<const float* const>{});
         }
     };
     struct Transition {
@@ -81,6 +90,11 @@ private:
     unsigned peqTapCode_=0;
     std::atomic<int> limiterPin_{-1};
     std::array<std::atomic<std::uint64_t>,maxPins> authority_{};
+    // Once a physical EXT pin is explicitly shared with a speaker, never
+    // fall back to unfiltered audio on that pin during the same device lease.
+    std::array<std::atomic<std::uint64_t>,maxPins> externalProtectionEpoch_{};
+    std::array<std::atomic<std::uint64_t>,maxPins> externalShareEpoch_{};
+    std::atomic<std::uint64_t> hasProtectedExternalEpoch_{0};
     std::uint64_t revision_=0,token_=0;
     bool dirty_=false,failed_=false;
     static const OutputPatch* output(const OfflineSpeakerDraft& d,const std::string& id) noexcept {
@@ -133,11 +147,13 @@ private:
         for(std::size_t i=0;i<w.routes.size();++i){
             const auto& r=w.routes[i];auto patch=*output(w.design,r.outputId);
             patch.portIdentity=r.identity;patch.mute=r.mute;
+            patch.prepareAdditionalInput=r.ordinal<w.physicalCount;
             if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil((patch.delayMs+(patch.compressor.enabled?4.*double(patch.compressor.settings.attackMs):0.))*w.rate/1000.)));
             req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
             p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
             p->destinationIndex[static_cast<std::size_t>(r.ordinal)]=static_cast<int>(i);
         }
+        p->destinationCount=w.routes.size();
         // Delayed samples must also contain settled crossover history. Bound
         // the extra pre-roll to four cycles of the lowest validated split.
         if(p->historyFrames&&!w.design.crossoverHz.empty())
@@ -173,6 +189,12 @@ public:
             for(const auto& r:w.routes)if(!sameRoute(*desired_,w,r)){topologyChanged=true;break;}
             if(topologyChanged)afsRuntime_->invalidateAnalysis();
         }
+        if(desired_&&desired_->epoch==epoch)for(const auto& prior:desired_->routes){
+            const bool unchanged=std::any_of(w.routes.begin(),w.routes.end(),[&](const auto& route){
+                return route.ordinal==prior.ordinal&&route.outputId==prior.outputId&&route.identity==prior.identity;
+            });
+            if(!unchanged)externalShareEpoch_[static_cast<std::size_t>(prior.ordinal)].store(0,std::memory_order_release);
+        }
         revision_=w.revision;
         // A changed pin/band/mute immediately loses its old authorization.
         // Unchanged destinations continue while the latest DSP intent coalesces.
@@ -193,6 +215,7 @@ public:
     }
     void clear() noexcept {
         for(auto& a:authority_)a.store(0,std::memory_order_release);
+        for(auto& a:externalShareEpoch_)a.store(0,std::memory_order_release);
         desired_.reset();dirty_=false;failed_=false;publisher_.unpublish();current_.reset();
         if(afsRuntime_)++afsScope_;
         afsRuntime_.reset();afsEpoch_=0;afsRate_=0.;
@@ -286,6 +309,42 @@ public:
         auto lease=publisher_.acquire();
         if(const auto* s=lease.get(epoch);s&&s->prepared->afsRuntime)s->prepared->afsRuntime->process(nullptr,nullptr,0,false);
     }
+    bool externalPinProtected(std::uint64_t epoch,int ordinal) const noexcept {
+        return epoch&&ordinal>=0&&ordinal<maxPins&&
+            externalProtectionEpoch_[static_cast<std::size_t>(ordinal)].load(std::memory_order_acquire)==epoch;
+    }
+    void protectExternalPin(std::uint64_t epoch,int ordinal) noexcept {
+        if(!epoch||ordinal<0||ordinal>=maxPins)return;
+        externalProtectionEpoch_[static_cast<std::size_t>(ordinal)].store(epoch,std::memory_order_release);
+        externalShareEpoch_[static_cast<std::size_t>(ordinal)].store(epoch,std::memory_order_release);
+        hasProtectedExternalEpoch_.store(epoch,std::memory_order_release);
+    }
+    Occupied sharedExternalPins(std::uint64_t epoch,int count,const Occupied& used) const noexcept {
+        Occupied pins;
+        if(!epoch||hasProtectedExternalEpoch_.load(std::memory_order_acquire)!=epoch)return pins;
+        for(int i=0;i<std::min(count,maxPins);++i)
+            if(used.test(static_cast<std::size_t>(i))&&externalPinProtected(epoch,i))
+                pins.set(static_cast<std::size_t>(i));
+        return pins;
+    }
+    bool externalShareAuthorized(std::uint64_t epoch,int ordinal) const noexcept {
+        return epoch&&ordinal>=0&&ordinal<maxPins&&
+            externalShareEpoch_[static_cast<std::size_t>(ordinal)].load(std::memory_order_acquire)==epoch;
+    }
+    Occupied authorizedExternalFeed(std::uint64_t epoch,int count,const Occupied& protectedPins) const noexcept {
+        Occupied pins;
+        if(protectedPins.any())for(int i=0;i<std::min(count,maxPins);++i)
+            if(protectedPins.test(static_cast<std::size_t>(i))&&externalShareAuthorized(epoch,i))
+                pins.set(static_cast<std::size_t>(i));
+        return pins;
+    }
+    static void suppressUnprocessedExternal(float* const* hw,int count,int frames,
+                                             const Occupied& protectedPins,const Occupied& written) noexcept {
+        const auto blocked=protectedPins&~written;
+        if(hw&&frames>0&&blocked.any())for(int pin=0;pin<std::min(count,maxPins);++pin)
+            if(blocked.test(static_cast<std::size_t>(pin))&&hw[pin])
+                std::fill_n(hw[pin],frames,0.f);
+    }
     class Render final {
         LiveSpeakerOutputStage& owner_;Publisher::ReadLease lease_;Transition* t_=nullptr;
     public:
@@ -297,11 +356,12 @@ public:
             }
         }
         bool active() const noexcept {return t_!=nullptr;}
-        void process(const float* l,const float* r,float* const* hw,int physical,int n,const Occupied& occupied,
-                     const std::array<float*,extraChannels>& auxiliary={}) noexcept {
-            auto* t=t_;if(!t||!hw||!l||!r||physical<1||n<1||n>t->next->capacity)return;
+        Occupied process(const float* l,const float* r,float* const* hw,int physical,int n,const Occupied& occupied,
+                         const std::array<float*,extraChannels>& auxiliary={},const Occupied& shared={}) noexcept {
+            Occupied written;
+            auto* t=t_;if(!t||!hw||!l||!r||physical<1||n<1||n>t->next->capacity)return written;
             const int count=t->next->count;
-            if(physical!=t->next->physicalCount)return;
+            if(physical!=t->next->physicalCount)return written;
             const auto dst=[&](int pin) noexcept {
                 return pin<physical?hw[pin]:auxiliary[static_cast<std::size_t>(pin-physical)];
             };
@@ -344,9 +404,11 @@ public:
                     l=t->afsL.data();r=t->afsR.data();
                 }
             }
-            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex)){if(t->afsRuntime)t->afsRuntime->peqGap();return;}
+            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex,hw,shared)){
+                if(t->afsRuntime)t->afsRuntime->peqGap();return written;
+            }
             if(tapIndex>=0&&t->afsRuntime)t->afsRuntime->capturePeq(tapIntent,t->peqOutput.data(),nullptr,n);
-            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n);
+            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n,-1,nullptr,-1,hw,shared);
             for(int pin=0;pin<count;++pin){
                 const auto i=static_cast<std::size_t>(pin);
                 const auto token=owner_.authority_[i].load(std::memory_order_acquire);
@@ -357,6 +419,7 @@ public:
                     t->ramp[i]=0;t->peak[i].store(0.f,std::memory_order_release);
                     t->status[i].store(static_cast<int>(occupied.test(i)?Status::occupied:Status::missing),std::memory_order_release);continue;
                 }
+                written.set(i);
                 const auto* a=old?t->old->buffers[i]:nullptr;const auto* b=next?t->next->buffers[i]:nullptr;
                 auto& ramp=t->ramp[i];float peak=0.f;
                 for(int j=0;j<n;++j){
@@ -372,6 +435,7 @@ public:
             t->elapsed=std::min(transitionFrames,t->elapsed+n);t->frames.fetch_add(static_cast<std::uint64_t>(n),std::memory_order_release);
             t->appliedIntent.store(t->audioGainRevision,std::memory_order_release);
             if(t->elapsed>=transitionFrames)t->settled.store(true,std::memory_order_release);
+            return written;
         }
     };
 };

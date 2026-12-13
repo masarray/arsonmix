@@ -1995,6 +1995,12 @@ static void verifyIndependentAsioExternalRestoreProvenance() {
     };
     assert(same(loaded.externalOutputs[0]));
     assert(same(loaded.externalOutputs[1]));
+    auto protectedShow=doc;
+    protectedShow.externalOutputs[0].speakerProtected=true;
+    MixerSessionDocument protectedReload;
+    assert(Codec::decode(Codec::encode(protectedShow),protectedReload));
+    assert(protectedReload.externalOutputs[0].speakerProtected&&!same(protectedReload.externalOutputs[0]));
+    assert(!protectedReload.externalOutputs[1].speakerProtected&&same(protectedReload.externalOutputs[1]));
     auto ambiguous=doc.binding.outputNames;
     ambiguous.set(7,ambiguous[2]);
     assert(!MixerDeviceBindingPolicy::canRestoreExternalOutput(

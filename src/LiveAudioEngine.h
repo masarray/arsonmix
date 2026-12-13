@@ -34,6 +34,7 @@
 #include "../engine/device/JuceIndependentClockDevice.h"
 #include "../engine/device/LiveSecondaryOutputDevice.h"
 #include "../engine/device/DlmsWasapiSink.h"
+#include "../engine/device/ExtWasapiOutputBank.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/core/BusPatchEnvelope.h"
@@ -393,6 +394,7 @@ public:
         asioRegistrationScope_ = "NONE";
         secondaryOutput_.stop(); // stop independent OBS consumer before audio graph teardown
         clearDlmsWasapiEndpoint();
+        resetExtWasapi();
         independent_.close();
         detach();
         soundPadRate_.store(0,std::memory_order_release);
@@ -416,6 +418,8 @@ public:
     // (hardware or software). No second MIX/FX engine.
     juce::String connectSecondaryOutput(const juce::String& selected,
                                              const std::wstring& expectedEndpointId={}) {
+        if(extWasapi_.owns({selected.toWideCharPointer(),expectedEndpointId}))
+            return "This playback device is assigned to EXT";
         if(dlmsOwnsWasapiEndpoint(selected,expectedEndpointId))
             return "This playback device is reserved by DLMS. Select a different output for STREAM.";
         if(independent_.active() || routeReconfiguring_.load(std::memory_order_acquire) ||
@@ -434,9 +438,10 @@ public:
         const auto error=secondaryOutput_.open(selected,device->getName(),rate,period,expectedEndpointId);
         if(error.isNotEmpty())return error;
         // Recheck the actual ID before ARM. A native message can run during device open.
-        if(dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId())){
+        if(dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId())||
+           extWasapi_.owns({{},secondaryOutput_.endpointId()})){
             secondaryOutput_.stop();
-            return "This playback device is reserved by DLMS. Select a different output for STREAM.";
+            return "This playback device is assigned to DLMS or EXT. Select a different output for STREAM.";
         }
         auto* current=deviceManager_.getCurrentAudioDevice();
         if(!current || current!=device || dryRoutingLab_.epoch()!=epoch ||
@@ -2016,9 +2021,76 @@ public:
         return error;
     }
 
+    void scanExtWasapi(){extWasapi_.scan();}
+    juce::var extWasapiDevices() const {
+        juce::Array<juce::var> rows;
+        if(const auto inventory=extWasapi_.inventory())for(const auto& d:inventory->devices){
+            if(!extWasapiEndpointAllowed(d))continue;
+            auto row=std::make_unique<juce::DynamicObject>();
+            row->setProperty("name",juce::String(d.name.c_str()));
+            row->setProperty("endpointId",juce::String(d.id.c_str()));
+            rows.add(juce::var(row.release()));
+        }
+        return juce::var(rows);
+    }
+    juce::var extWasapiRoutes() const {
+        juce::Array<juce::var> rows;
+        if(!extWasapiOwnerCurrent())return juce::var(rows);
+        const auto emit=[&](const ExtWasapiRoute& route,bool accepted){
+            const auto* state=extWasapi_.state(route.choice);
+            auto row=std::make_unique<juce::DynamicObject>();
+            row->setProperty("channelId",juce::String(std::to_string(route.channel)));
+            row->setProperty("name",juce::String(route.device.name.c_str()));
+            row->setProperty("endpointId",juce::String(route.device.id.c_str()));
+            const auto message=route.error.isNotEmpty()?route.error:state?state->error:juce::String{};
+            row->setProperty("state",message.isNotEmpty()?"failed":accepted?"active":"pending");
+            row->setProperty("message",message);
+            rows.add(juce::var(row.release()));
+        };
+        for(const auto& r:extWasapiPending_)emit(r,false);
+        for(const auto& r:extWasapiAccepted_)
+            if(std::none_of(extWasapiPending_.begin(),extWasapiPending_.end(),[&](const auto& p){return p.channel==r.channel&&p.error.isEmpty();}))
+                emit(r,true);
+        return juce::var(rows);
+    }
+    juce::String setExtWasapiRoute(armix::mixer::ChannelId channel,std::uint64_t ep,
+            std::uint64_t revision,const juce::String& endpointId) {
+        if(!nativeTopologyMatches(ep,revision)||!channel.value)return "EXT: audio setup or channel changed";
+        if(!extWasapiOwnerCurrent())resetExtWasapi();
+        if(endpointId.isEmpty()){
+            auto next=extWasapiAccepted_;
+            std::erase_if(next,[channel](const auto& r){return r.channel==channel.value;});
+            if(!publishExtWasapi(ep,next))return "EXT: could not remove selected playback route";
+            extWasapiAccepted_=std::move(next);
+            std::erase_if(extWasapiPending_,[channel](const auto& r){return r.channel==channel.value;});
+            releaseUnusedExtWasapi();
+            return {};
+        }
+        if(!dryRoutingLab_.wasapiExtSourceEligible(channel))
+            return "EXT: clear this channel's direct ASIO or Logical Out assignment first";
+        const auto inventory=extWasapi_.inventory();
+        if(!inventory)return "EXT: playback device scan is still running";
+        const auto found=std::find_if(inventory->devices.begin(),inventory->devices.end(),
+            [&](const auto& device){return juce::String(device.id.c_str())==endpointId;});
+        if(found==inventory->devices.end()||!extWasapiEndpointAllowed(*found))
+            return "EXT: selected playback device is unavailable or in use";
+        auto* primary=deviceManager_.getCurrentAudioDevice();
+        if(!primary||!primary->isOpen())return "EXT: primary audio device unavailable";
+        const auto choice=extWasapi_.open(*found,primary->getName(),ep,primary->getCurrentSampleRate(),primary->getCurrentBufferSizeSamples());
+        if(!choice)return "EXT: could not start the playback worker";
+        std::erase_if(extWasapiPending_,[channel](const auto& r){return r.channel==channel.value;});
+        extWasapiPending_.push_back({channel.value,*found,choice,{}});
+        extWasapiEpoch_=ep;
+        extWasapiWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
+        releaseUnusedExtWasapi();
+        return {};
+    }
     juce::String setPhysicalExternalOutput(armix::mixer::ChannelId channel,
             std::uint64_t expectedEpoch,std::uint64_t expectedRevision,
             int physicalLeft,int physicalRight,bool confirmed) {
+        if((physicalLeft>=0||physicalRight>=0)&&extWasapiOwnerCurrent()&&
+           std::any_of(extWasapiAccepted_.begin(),extWasapiAccepted_.end(),[&](const auto& r){return r.channel==channel.value;}))
+            return "EXT: clear this channel's WASAPI assignment first";
         // Disconnect never claims a new physical pin. Keep the exact
         // epoch/graph/owner checks below, but do not require an audible
         // receipt from a different physical bus before removing a sink.
@@ -2324,6 +2396,10 @@ public:
         const auto setup=deviceManager_.getAudioDeviceSetup();
         const auto label=juce::String(target.name.c_str());
         const auto& binding=*acceptedMixerBinding_;
+        if(extWasapi_.owns(target)){
+            dlmsWasapiNotice_="This playback device is assigned to EXT.";
+            return false;
+        }
         if(secondaryOutput_.endpointId()==target.id){
             dlmsWasapiNotice_="This playback device is assigned to STREAM. Select a different DLMS output.";
             return false;
@@ -4560,7 +4636,7 @@ public:
     }
     // The shell control timer, not a status read or the RT callback, owns
     // async endpoint completion even when WebView and the DLMS tab are hidden.
-    void serviceDlmsEndpointControl() {pollDlmsWasapi();}
+    void serviceDlmsEndpointControl() {pollDlmsWasapi();pollExtWasapi();}
 
     // CONTROL only: the existing callback watchdog owns this observation.
     // It is not a new RT fence or hardware authorization.
@@ -5412,6 +5488,80 @@ private:
     armix::device::JuceIndependentClockDevice independent_;
     armix::device::LiveSecondaryOutputDevice secondaryOutput_;
     armix::device::DlmsWasapiSink dlmsWasapi_;
+    using ExtWasapiBank=armix::device::ExtWasapiOutputBank;
+    struct ExtWasapiRoute {std::uint64_t channel=0;ExtWasapiBank::Device device;ExtWasapiBank::Choice choice;juce::String error;};
+    ExtWasapiBank extWasapi_;
+    std::vector<ExtWasapiRoute> extWasapiAccepted_,extWasapiPending_;
+    std::uint64_t extWasapiEpoch_=0,extWasapiInventoryEpoch_=0; // CONTROL
+    std::atomic<std::uint64_t> extWasapiWorkspace_{0};
+    bool extWasapiOwnerCurrent()const noexcept {
+        return extWasapiEpoch_&&extWasapiEpoch_==dryRoutingLab_.epoch()&&
+            extWasapiWorkspace_.load(std::memory_order_acquire)==dryRoutingLab_.programmeWorkspace();
+    }
+    bool extWasapiEndpointAllowed(const ExtWasapiBank::Device& d) const {
+        if(!d.valid()||!acceptedMixerBinding_||!directFence_.permitted()||independent_.active()||
+           dlmsOwnsWasapiEndpoint({},d.id)||secondaryOutput_.endpointId()==d.id)return false;
+        const auto label=juce::String(d.name.c_str());
+        return acceptedMixerBinding_->playback!=label&&
+            !knownVirtualCableFeedbackPair(acceptedMixerBinding_->capture,label);
+    }
+    bool publishExtWasapi(std::uint64_t ep,const std::vector<ExtWasapiRoute>& routes){
+        std::vector<ExtWasapiBank::Mix::Route> next;
+        next.reserve(routes.size());
+        for(const auto& r:routes){
+            const auto* state=extWasapi_.state(r.choice);
+            if(state&&state->error.isEmpty()&&!state->opening)next.push_back({r.channel,r.choice.slot});
+        }
+        return extWasapi_.install(ep,next);
+    }
+    void resetExtWasapi(){
+        extWasapiWorkspace_.store(0,std::memory_order_release);
+        extWasapiEpoch_=0;
+        extWasapiAccepted_.clear();extWasapiPending_.clear();extWasapi_.clear();
+    }
+    void releaseUnusedExtWasapi(){
+        for(unsigned slot=0;slot<ExtWasapiBank::Mix::maxEndpoints;++slot){
+            const auto used=[slot](const auto& r){return r.choice.slot==slot&&r.error.isEmpty();};
+            if(std::none_of(extWasapiAccepted_.begin(),extWasapiAccepted_.end(),used)&&
+               std::none_of(extWasapiPending_.begin(),extWasapiPending_.end(),used))
+                extWasapi_.close(slot);
+        }
+    }
+    void pollExtWasapi(){
+#if JUCE_WINDOWS
+        if(const auto ep=dryRoutingLab_.epoch();ep&&attached_&&acceptedMixerBinding_&&
+           directFence_.permitted()&&extWasapiInventoryEpoch_!=ep){
+            extWasapiInventoryEpoch_=ep;
+            scanExtWasapi(); // one asynchronous inventory warmup on each clock epoch
+        }
+#endif
+        extWasapi_.poll();
+        if(!extWasapiOwnerCurrent()){
+            if(extWasapiEpoch_)resetExtWasapi();
+            return;
+        }
+        auto retained=extWasapiAccepted_;
+        std::erase_if(retained,[this](const auto& r){return !dryRoutingLab_.wasapiExtSourceEligible({r.channel});});
+        if(retained.size()!=extWasapiAccepted_.size()&&publishExtWasapi(extWasapiEpoch_,retained))
+            extWasapiAccepted_=std::move(retained);
+        for(auto& r:extWasapiPending_){
+            if(r.error.isNotEmpty())continue;
+            if(!dryRoutingLab_.wasapiExtSourceEligible({r.channel})||!extWasapiEndpointAllowed(r.device)){
+                r.error="EXT: channel or playback device changed";continue;
+            }
+            const auto* state=extWasapi_.state(r.choice);
+            if(!state){r.error="EXT: playback request superseded";continue;}
+            if(state->opening)continue;
+            if(state->error.isNotEmpty()){r.error=state->error;continue;}
+            auto next=extWasapiAccepted_;
+            std::erase_if(next,[&](const auto& a){return a.channel==r.channel;});
+            next.push_back(r);
+            if(!publishExtWasapi(extWasapiEpoch_,next))continue;
+            extWasapiAccepted_=std::move(next);r.channel=0;
+        }
+        std::erase_if(extWasapiPending_,[](const auto& r){return r.channel==0;});
+        releaseUnusedExtWasapi();
+    }
     struct DlmsWasapiPending {
         std::uint64_t serial=0,epoch=0;
         std::string id,identity;
@@ -5667,6 +5817,7 @@ private:
         loopback_.interrupted();
         secondaryOutput_.invalidateSource(); // source clock may have changed
         dlmsWasapi_.invalidateSource();
+        extWasapi_.invalidateSource();
         dryRoutingLab_.prepareDevice(d); // exact active mask, before callback
         if (!independent_.active())
         {
@@ -5745,6 +5896,7 @@ private:
         loopback_.interrupted();
         secondaryOutput_.invalidateSource(); // explicit reconnect required after device stop
         dlmsWasapi_.invalidateSource();
+        extWasapi_.invalidateSource();
         renderPressure_.breakSequence();cadence_.breakSequence();
         masterLoudness_.prepare (0.0); // clear validity across device epoch
         dryRoutingLab_.deviceStopped();
@@ -6081,6 +6233,9 @@ private:
                     !topologyPublicationMute_.load(std::memory_order_acquire),
                 secondaryTicket!=0,nativePcm);
             const bool outputPermitted=outputGate.renderMain;
+            const auto extWorkspace=extWasapiWorkspace_.load(std::memory_order_acquire);
+            const auto extEpoch=extWorkspace&&extWorkspace==dryRoutingLab_.programmeWorkspace()?outputLease.epoch:0;
+            auto extBlock=extWasapi_.begin(extEpoch,samples);
             const auto dlmsTicket=samples>0&&
                 samples<=LiveDryRoutingLab::Block::hardFrameLimit?
                 dlmsWasapi_.capture(outputLease.epoch):0;
@@ -6163,7 +6318,10 @@ private:
                          !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())?secondaryTicket:0,
                      &secondaryPflTap,programmeId!=0,outputGate.hardware&&
                          activeDiagnosticRoute==armix::diagnostics::Route::normal,
-                     requestRecorderMain?&recorderTap:nullptr,editorAudition?&editorMainReady:nullptr,dlmsAux);
+                     requestRecorderMain?&recorderTap:nullptr,editorAudition?&editorMainReady:nullptr,dlmsAux,
+                     outputGate.hardware&&!probePermit?&extBlock:nullptr);
+            extWasapi_.finish(extBlock,routed&&outputGate.hardware&&!probePermit&&
+                extWorkspace==dryRoutingLab_.programmeWorkspace()&&outputLease.epoch==dryRoutingLab_.epoch());
             if(dlmsTicket&&outputLease.epoch==dryRoutingLab_.epoch())
                 dlmsWasapi_.publish(outputLease.epoch,dlmsTicket,
                     routed?dlmsAux[0]:nullptr,routed?dlmsAux[1]:nullptr,samples);

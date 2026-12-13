@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 // O1: deterministic buffer-level proof. This does not certify physical FAT.
+#include "../engine/device/PreparedExtOutputBank.h"
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/FxMoveRamp.h"
 #include "../engine/core/DynamicNativeSessionPublisher.h"
@@ -88,7 +89,7 @@ struct Harness {
         assert(report.ok()&&report.revision==1);
     }
     bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false,
-                std::span<const DynamicPlayerPcmBlock> virtualSources={}) {
+                std::span<const DynamicPlayerPcmBlock> virtualSources={},ChannelPostFaderTap endpointTap={}) {
         auto fx=[this](ChannelId id,float* l,float* r,int n) noexcept {
             // Native insert once per BLOCK, even with MAIN+EXTERNAL fan-out.
             if(id==voice&&voiceMove)voiceMove->apply(l,r,n);
@@ -105,7 +106,7 @@ struct Harness {
             output[0].data(),output[1].data(),quantum,false,fx,
             monitor.value&&!missingMonitor?output[6].data():nullptr,
             monitor.value&&!missingMonitor?output[7].data():nullptr,{},{},virtualSources,
-            outputPointers.data(),activePorts,{},0,nullptr,nullptr,missingMonitor,nullptr,0,programme);
+            outputPointers.data(),activePorts,{},0,nullptr,nullptr,missingMonitor,nullptr,0,programme,nullptr,nullptr,endpointTap);
     }
 };
 static void verifyDisconnectedZeroDelayTapThenWake() {
@@ -1364,7 +1365,131 @@ static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
     std::puts("SILENT_NEW_WORKSPACE_SAME_CALLBACK_REJECT_ROLLBACK_AND_FIRST_INPUT_PASS");
 }
 
+static void verifyEndpointPostFaderFanout(){
+    Harness h;
+    auto mix=std::make_unique<ExternalStereoMix>();
+    constexpr int n=Harness::frames/2;
+    const ExternalStereoMix::Tickets tickets{101,202};
+    const std::array routes{ExternalStereoMix::Route{h.busA.value,0},
+        ExternalStereoMix::Route{h.busB.value,0},ExternalStereoMix::Route{h.voice.value,1}};
+    assert(mix->install(h.epoch,routes,tickets));
+    assert(!mix->install(h.epoch,std::array{routes.front(),routes.front()},tickets)); // unchanged
+    assert(!mix->install(h.epoch,std::array{ExternalStereoMix::Route{h.music.value,7}},tickets));
+    assert(h.render());
+    const auto reference=h.output;
+    h.callsA=h.callsB=0;
+    {
+        ExternalStereoMix::Block block(*mix,h.epoch,2*n);
+        for(int i=0;i<2;++i){
+            assert(h.render(8,nullptr,n,false,{},block.slice(i*n,n)));
+            for(int j=0;j<n;++j){assert(h.output[0][j]==reference[0][j]);assert(h.output[1][j]==reference[1][j]);}
+        }
+        assert(h.callsA==2&&h.callsB==2); // once per quantum despite three routed lanes
+        unsigned published=0;
+        block.finish(true,[&](unsigned endpoint,std::uint64_t epoch,std::uint64_t ticket,const float* l,const float* r,int count)noexcept{
+            assert(epoch==h.epoch&&count==2*n&&endpoint<2&&ticket==tickets[endpoint]);
+            assert(l&&r);
+            for(int i=0;i<count;++i){
+                assert(near(l[i],endpoint==0?.71f:.25f));
+                assert(near(r[i],endpoint==0?.32f:.10f));
+            }
+            ++published;
+        });
+        assert(published==2); // exactly one frame block per endpoint clock
+        block.finish(true,[&](unsigned,std::uint64_t,std::uint64_t,const float*,const float*,int)noexcept{assert(false);});
+    }
+    {
+        ExternalStereoMix::Block block(*mix,h.epoch,n);
+        assert(h.render(8,nullptr,n,false,{},block.slice(0,n)));
+        unsigned silenced=0;
+        block.finish(false,[&](unsigned,std::uint64_t,std::uint64_t,const float* l,const float* r,int)noexcept{
+            assert(!l&&!r);++silenced;
+        });
+        assert(silenced==2); // failed callback can never publish partial PCM
+    }
+    {
+        ExternalStereoMix::Block stale(*mix,h.epoch+1,n);
+        assert(!stale.slice(0,n));
+        stale.finish(true,[](unsigned,std::uint64_t,std::uint64_t,const float*,const float*,int)noexcept{assert(false);});
+    }
+    std::puts("EXT_WASAPI_PER_ENDPOINT_GRAPH_SUM_MAIN_UNCHANGED_PASS");
+}
+
+namespace {
+struct WorkerString:std::string{
+    using std::string::string;using std::string::operator=;
+    bool isEmpty()const{return empty();}
+    bool isNotEmpty()const{return !empty();}
+};
+// The bank uses only its production endpoint interface; this fixture tests
+// lifecycle/accepted state, not Windows COM audio or hardware timing.
+struct SimulatedEndpoint final {
+    struct Device{unsigned id=0;bool valid()const{return id!=0;}};
+    struct Result{std::uint64_t serial=0,epoch=0;WorkerString error;};
+    static inline unsigned workersOpened=0,blocks=0;
+    static inline bool rejectOpen=false;
+    static inline float lastL=0.f;
+    std::uint64_t serial=0,epoch=0,auth=0;
+    std::optional<Result> result;
+    void scan(){}
+    auto inventory()const{return 1;}
+    std::uint64_t connect(Device,const WorkerString&,std::uint64_t ep,double,int){
+        ++workersOpened;++serial;
+        if(rejectOpen){result=Result{serial,ep,"device busy"};return serial;}
+        epoch=ep;auth=serial;
+        result=Result{serial,epoch,{}};
+        return serial;
+    }
+    void clear(){epoch=auth=0;result.reset();}
+    void invalidateSource()noexcept{epoch=auth=0;}
+    auto takeResult(){return std::exchange(result,std::nullopt);}
+    bool ready(std::uint64_t e)const noexcept{return capture(e)!=0;}
+    std::uint64_t capture(std::uint64_t e)const noexcept{return e==epoch?auth:0;}
+    void publish(std::uint64_t ep,std::uint64_t t,const float* l,const float*,int) noexcept{
+        if(ep==epoch&&t==auth){++blocks;lastL=l?*l:0.f;}
+    }
+};
+}
+static void verifyEndpointWorkerHandoff(){
+    using Bank=armix::device::PreparedExtOutputBank<SimulatedEndpoint>;
+    auto bank=std::make_unique<Bank>();
+    auto a=bank->open({1},"main",9,48000.,128);
+    auto reused=bank->open({1},"main",9,48000.,128);
+    assert(a&&reused.request==a.request&&reused.slot==a.slot&&SimulatedEndpoint::workersOpened==1);
+    const std::array routes{Bank::Mix::Route{10,a.slot}};
+    assert(!bank->install(9,routes)); // asynchronous ACK required
+    bank->poll();
+    assert(bank->state(a)&&!bank->state(a)->opening&&bank->state(a)->error.isEmpty());
+    assert(bank->install(9,routes));
+    SimulatedEndpoint::rejectOpen=true;
+    auto rejected=bank->open({2},"main",9,48000.,128);
+    assert(rejected&&rejected.slot!=a.slot);
+    bank->poll();
+    assert(bank->state(rejected)->error=="device busy");
+    assert(!bank->install(9,std::array{Bank::Mix::Route{10,rejected.slot}}));
+    {
+        auto block=bank->begin(9,1);
+        const auto tap=block.slice(0,1);assert(tap);
+        float value=.25f;tap.consume(tap.context,10,&value,&value,1);
+        bank->finish(block,true);
+        assert(SimulatedEndpoint::blocks==1&&SimulatedEndpoint::lastL==.25f);
+    }
+    {
+        auto block=bank->begin(9,1);
+        const auto tap=block.slice(0,1);assert(tap);
+        float value=.9f;tap.consume(tap.context,10,&value,&value,1);
+        bank->invalidateSource(); // device restart while a block is in flight
+        bank->finish(block,true);
+        assert(SimulatedEndpoint::blocks==1); // old PCM cannot escape
+    }
+    bank->clear();
+    assert(!bank->begin(9,1).slice(0,1));
+    std::puts("EXT_WASAPI_ENDPOINT_REUSE_REJECT_ROLLBACK_EPOCH_REVOKE_PASS");
+}
+
 int main() {
+    verifyEndpointWorkerHandoff();
+    verifyEndpointPostFaderFanout();
     verifyLiveDeckAndCaptureUseOneSelectedStrip();
     verifyApplicationPcmJoinsWithoutInterruptingMic();
     for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);

@@ -6607,6 +6607,8 @@ private:
             obj->setProperty("waitingAsioInputs",live.getProperty("waitingAsioInputs",0));
             obj->setProperty("externalOutputs",
                 live.getProperty("dryRoutingLab",{}).getProperty("externalOutputs",{}));
+            obj->setProperty("extWasapiDevices",engine_.extWasapiDevices());
+            obj->setProperty("extWasapiRoutes",engine_.extWasapiRoutes());
             obj->setProperty("externalRevision",
                 live.getProperty("dryRoutingLab",{}).getProperty("nativeBus",{})
                     .getProperty("graphRevision",{}));
@@ -17051,6 +17053,29 @@ private:
             return;
         }
         if(action=="routingPhysicalBusOutput")return handlePhysicalBusOutput(args);
+        if(action=="routingExternalWasapiInventory"){engine_.scanExtWasapi();return;}
+        if(action=="routingExternalWasapiOutput"){
+            const auto channel=args.getProperty("channelId",{});
+            const auto ep=args.getProperty("deviceEpoch",{}),rev=args.getProperty("revision",{});
+            const auto endpoint=args.getProperty("endpointId",{});
+            const auto workspace=args.getProperty("workspaceGeneration",{});
+            const auto roster=args.getProperty("rosterRevision",{});
+            std::uint64_t raw=0,rr=0;
+            if(!armix::session::parseDecimal(channel,raw)||!armix::console::nativeSessionTokenValid(ep)||
+               !armix::console::nativeSessionTokenValid(rev)||!armix::session::parseDecimal(roster,rr)||
+               !engine_.nativeTopologyMatches(armix::console::nativeSessionTokenValue(ep),
+                   armix::console::nativeSessionTokenValue(rev),rr)||
+               workspace!=juce::var(juce::String(std::to_string(workspaceGeneration_)))||
+               !endpoint.isString()||endpoint.toString().length()>1024)
+                emitNotice("EXT: invalid device or channel selection",true);
+            else {
+                const auto error=engine_.setExtWasapiRoute({raw},armix::console::nativeSessionTokenValue(ep),
+                    armix::console::nativeSessionTokenValue(rev),endpoint.toString());
+                if(error.isNotEmpty())emitNotice(error,true);
+                emitApprovedNativeSnapshot();
+            }
+            return;
+        }
         if(action=="routingExternalOutput") {
             const auto requestId=args.getProperty("requestId",{}).toString();
             const auto channelText=args.getProperty("channelId",{}).toString();

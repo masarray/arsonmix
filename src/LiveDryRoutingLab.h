@@ -4234,7 +4234,8 @@ public:
             if(reserved[i]>=0&&reserved[i]<count)used.set(static_cast<std::size_t>(reserved[i]));
         for(const auto& row:nativeAccepted_.graph.roster.channels()){
             const auto pair=nativePublisher_.externalOutput(epoch(),nativeAccepted_.pcmRevision,row.id);
-            for(int ordinal:{pair.first,pair.second})if(ordinal>=0&&ordinal<count)
+            for(int ordinal:{pair.first,pair.second})if(ordinal>=0&&ordinal<count&&
+                !dlmsStage_.externalPinProtected(epoch(),ordinal))
                 used.set(static_cast<std::size_t>(ordinal));
         }
         result.reserve(static_cast<std::size_t>(count));
@@ -4519,6 +4520,7 @@ public:
         if(logicalOutputs_.assignedPort(channel.value))
             return "EXTERNAL OUT: channel owns a logical output; edit its logical reference";
         int left=-1,right=-1;
+        bool sharedLeft=false,sharedRight=false;
         armix::session::StoredExternalOutput candidate;
         candidate.channel=channel;
         if(!none) {
@@ -4546,6 +4548,16 @@ public:
             if(logicalOutputPairReserved(pins->deviceName,physicalLeft,physicalRight))
                 return "EXTERNAL OUT: physical pair reserved by logical output";
             if(!confirmed)return "EXTERNAL OUT: confirm the exact physical pair";
+            const auto dlmsOwns=[&](int pin){
+                if(dlmsStage_.desiredEpoch()!=expectedEpoch)return false;
+                const auto& routes=dlmsStage_.routes();
+                return std::any_of(routes.begin(),routes.end(),[&](const auto& route){return route.ordinal==pin;});
+            };
+            sharedLeft=dlmsOwns(left);sharedRight=dlmsOwns(right);
+            if((!sharedLeft&&dlmsStage_.externalPinProtected(expectedEpoch,left))||
+               (!sharedRight&&dlmsStage_.externalPinProtected(expectedEpoch,right)))
+                return "EXTERNAL OUT: confirm speaker routing in DLMS or choose another output pair";
+            candidate.speakerProtected=sharedLeft||sharedRight;
             candidate.left=physicalLeft;candidate.right=physicalRight;
             candidate.leftName=pins->outputNames[physicalLeft];
             candidate.rightName=pins->outputNames[physicalRight];
@@ -4563,6 +4575,9 @@ public:
         std::erase(verified,channel.value);
         if(!none)verified.push_back(channel.value);
         const auto outputCount=none?nativeAccepted_.hardware.activeOutputChannels:pins->outputCount;
+        // Publish the guard BEFORE the graph can observe the new pair.
+        if(sharedLeft)dlmsStage_.protectExternalPin(expectedEpoch,left);
+        if(sharedRight)dlmsStage_.protectExternalPin(expectedEpoch,right);
         if(!nativePublisher_.setExternalOutput(expectedEpoch,expectedRevision,
                 channel,left,right,outputCount))
             return "EXTERNAL OUT: native graph rejected; previous sound retained";
@@ -5478,6 +5493,11 @@ public:
         const auto* row=nativeAccepted_.graph.roster.find(id);
         return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role);
     }
+    bool wasapiExtSourceEligible(armix::mixer::ChannelId id) const noexcept {
+        return programmeSourceEligible(id)&&!logicalOutputs_.assignedPort(id.value)&&
+            std::none_of(externalOutputAssignments_.begin(),externalOutputAssignments_.end(),
+                [id](const auto& output){return output.channel==id;});
+    }
     bool programmeSourceRequestMatches(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId id) const noexcept {
         return nativeTopologyMatches(ep,rev)&&nativeAccepted_.graph.roster.revision()==roster&&
@@ -5742,7 +5762,8 @@ public:
                  bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false,
                  armix::editor::LogicalMainTap* recorderMainTap=nullptr,
                  bool* editorMainReady=nullptr,
-                 const std::array<float*,2>& dlmsAuxiliary={}) noexcept {
+                 const std::array<float*,2>& dlmsAuxiliary={},
+                 armix::mixer::ExternalStereoMix::Block* wasapiExt=nullptr) noexcept {
         if(editorMainReady)*editorMainReady=false;
         if(recorderMainTap)*recorderMainTap={};
         if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
@@ -6034,7 +6055,8 @@ public:
                      secondaryPflChannel.value?&secondaryPflSlice_:nullptr,
                      privateCueAllowed&&(!internalMain||splitMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback,
-                     dlmsRender.active()?&occupied:nullptr);
+                     &occupied,
+                     wasapiExt?wasapiExt->slice(offset,n):armix::mixer::ChannelPostFaderTap{});
                 if(processed) {
                     if(secondaryPflChannel.value)
                         secondaryPflValid=nativePublisher_.appendSecondaryPfl(
@@ -6133,13 +6155,23 @@ public:
             // The single leased graph has completed this slice, including
             // EXTERNAL fade ownership and MAIN gain/mute/mono. No output can
             // be stolen from MAIN/MONITOR, even if their PCM lives in scratch.
-            if(dlmsRender.active()&&epoch()==generation){
-                for(int i=0;i<4;++i){const int pin=nativePin(native,i);
-                    if(pin>=0&&pin<outputCount)occupied.set(static_cast<std::size_t>(pin));}
-                const auto at=[&](int side){return dlmsAuxiliary[side]?dlmsAuxiliary[side]+offset:nullptr;};
-                dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,occupied,
-                                   {{at(0),at(1)}});
+            auto shared=dlmsStage_.sharedExternalPins(generation,outputCount,occupied);
+            for(int i=0;i<4;++i){const int pin=nativePin(native,i);
+                if(pin>=0&&pin<outputCount){
+                    occupied.set(static_cast<std::size_t>(pin));
+                    shared.reset(static_cast<std::size_t>(pin));
+                }
             }
+            DlmsStage::Occupied written;
+            if(dlmsRender.active()&&epoch()==generation){
+                const auto at=[&](int side){return dlmsAuxiliary[side]?dlmsAuxiliary[side]+offset:nullptr;};
+                const auto feed=dlmsStage_.authorizedExternalFeed(generation,outputCount,shared);
+                written=dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,
+                                           occupied&~shared,{{at(0),at(1)}},feed);
+            }
+            // The borrowed hardware slice held EXT PCM only until DLMS consumed it.
+            // Never let it reach the speaker raw if the plan is missing/muted/stale.
+            DlmsStage::suppressUnprocessedExternal(outputSlices.data(),outputCount,n,shared,written);
         }
         if(channelIdRender&&(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation)){
             renderAudit_.failed(auditPath);silence();return true;
@@ -6399,6 +6431,7 @@ public:
         out->setProperty("busPatchPending",nativeBusPatchAwaitingCallback());
         out->setProperty("monitorSends",juce::var(liveMonitorSends));
         juce::Array<juce::var> external;
+        std::optional<DlmsStage::Readback> sharedReadback;
         for(const auto& patch:externalOutputAssignments_) {
             auto row=std::make_unique<juce::DynamicObject>();
             row->setProperty("channelId",juce::String(std::to_string(patch.channel.value)));
@@ -6406,6 +6439,7 @@ public:
             row->setProperty("physicalRight",patch.right);
             row->setProperty("leftName",patch.leftName);
             row->setProperty("rightName",patch.rightName);
+            row->setProperty("speakerProtected",patch.speakerProtected);
             const auto live=nativePublisher_.externalOutput(
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
             const auto applied=nativePublisher_.appliedExternalOutput(
@@ -6416,12 +6450,21 @@ public:
                 live.second<callbackOutputCount_.load(std::memory_order_acquire) &&
                 enabledOutputPorts_[live.first].load(std::memory_order_relaxed)==patch.left &&
                 enabledOutputPorts_[live.second].load(std::memory_order_relaxed)==patch.right;
+            bool suspended=false,speakerSilent=false,speakerPending=false;
+            if(verified&&patch.speakerProtected){
+                if(!sharedReadback)sharedReadback=dlmsStage_.readback(epoch());
+                for(int pin:{live.first,live.second})if(dlmsStage_.externalPinProtected(epoch(),pin)){
+                    suspended|=!dlmsStage_.externalShareAuthorized(epoch(),pin);
+                    const auto state=sharedReadback->status[static_cast<std::size_t>(pin)];
+                    speakerSilent|=state==DlmsStage::Status::muted;
+                    speakerPending|=state!=DlmsStage::Status::live||sharedReadback->pending;
+                }
+            }
             const bool silent=verified&&nativePublisher_.externalOutputDormant(
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
-            // A verified assignment on an unscheduled strip is complete,
-            // but never represents callback-observed PCM or a live signal.
-            row->setProperty("status",silent?"ASSIGNED_SILENT":
-                verified?(applied==live?"LIVE":"PENDING"):"NEEDS_REMAP");
+            // Label shared EXT as live only after the speaker render accepts it.
+            row->setProperty("status",suspended?"NEEDS_REMAP":(silent||speakerSilent)?"ASSIGNED_SILENT":
+                verified?(applied==live&&!speakerPending?"LIVE":"PENDING"):"NEEDS_REMAP");
             external.add(juce::var(row.release()));
         }
         out->setProperty("externalOutputs",juce::var(external));

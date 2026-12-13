@@ -335,7 +335,61 @@ void voltage_profile_safety_hpf_frequency() {
     assert(high>.97&&high<1.03);
 }
 
+
+// This verifies routing math and protection, not a Windows driver/port activation.
+static void additional_destination_input(){
+    auto r=base(2,false);
+    r.verifiedPorts={{"ASIO high 3",2},{"ASIO high 4",3}};
+    r.outputs.clear();
+    OutputPatch a;a.outputId="high";a.portIdentity="ASIO high 3";a.section=1;
+    a.mute=false;a.limiterEnabled=true;a.ceilingDbfs=-12.;a.confirmedSpeakerProfile=true;
+    a.delayMs=.125;a.peq={{2500.,1.,2.}};
+    auto b=a;b.outputId="other";b.portIdentity="ASIO high 4";
+    r.outputs={a,b};
+    auto reference=prepared(r),unrelated=prepared(r);
+    r.outputs[0].prepareAdditionalInput=true;
+    auto mixed=prepared(r);
+    assert(mixed->scratchBytes()>reference->scratchBytes());
+    constexpr int frames=128;
+    using Pcm=std::array<float,frames>;
+    Pcm main{},extra{},sum{},left{},right{},refA{},refB{},controlA{},controlB{};
+    std::array<float*,8> mapped{nullptr,nullptr,left.data(),right.data()},
+        ref{nullptr,nullptr,refA.data(),refB.data()},control{nullptr,nullptr,controlA.data(),controlB.data()};
+    std::array<const float*,2> feed{extra.data(),nullptr};
+    float maxChange=0.f,maxPeak=0.f;
+    for(int block=0;block<50;++block){
+        for(int i=0;i<frames;++i){
+            const auto t=double(block*frames+i)/r.sampleRate;
+            main[i]=float(.08*std::sin(2*pi*3000*t));
+            extra[i]=block<30?float(.95*std::sin(2*pi*80*t)+.52*std::sin(2*pi*5000*t)):0.f;
+            sum[i]=main[i]+extra[i];
+        }
+        if(block==3){extra[30]=std::numeric_limits<float>::quiet_NaN();sum[30]=main[30];}
+        feed[0]=block<30?extra.data():nullptr;
+        assert(mixed->process(r.deviceEpoch,r.graphRevision,main.data(),nullptr,mapped.data(),8,frames,true,-1,nullptr,-1,feed));
+        assert(reference->process(r.deviceEpoch,r.graphRevision,sum.data(),nullptr,ref.data(),8,frames,true));
+        assert(unrelated->process(r.deviceEpoch,r.graphRevision,main.data(),nullptr,control.data(),8,frames,true));
+        for(int i=0;i<frames;++i){
+            assert(std::abs(left[i]-refA[i])<2.e-5f); // equivalent to pre-crossover addition
+            assert(right[i]==controlB[i]); // no sibling bleed
+            maxPeak=std::max(maxPeak,std::abs(left[i]));
+            maxChange=std::max(maxChange,std::abs(left[i]-right[i]));
+        }
+    }
+    assert(maxChange>.15f&&maxPeak>.24f&&maxPeak<=float(std::pow(10.,-12./20.)));
+    left.fill(.123f);right.fill(.456f);
+    const auto untouched=[&]{return left.front()==.123f&&right.front()==.456f;};
+    feed={nullptr,extra.data()}; // unprepared route
+    assert(!mixed->process(r.deviceEpoch,r.graphRevision,main.data(),nullptr,mapped.data(),8,frames,true,-1,nullptr,-1,feed)&&untouched());
+    feed={left.data(),nullptr}; // driver-plane alias
+    assert(!mixed->process(r.deviceEpoch,r.graphRevision,main.data(),nullptr,mapped.data(),8,frames,true,-1,nullptr,-1,feed)&&untouched());
+    feed={extra.data(),nullptr};
+    assert(!mixed->process(r.deviceEpoch,r.graphRevision+1,main.data(),nullptr,mapped.data(),8,frames,true,-1,nullptr,-1,feed)&&untouched());
+}
+
 int main(){
+    additional_destination_input();
+
     validate();
     frequency(100.,1.,0.);
     frequency(1000.,.5,.5);

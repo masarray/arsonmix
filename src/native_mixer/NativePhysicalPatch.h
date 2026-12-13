@@ -122,7 +122,35 @@ inline juce::String mixerMainMonitorLabel(const MixerProjection& p,const juce::v
     if(name.isEmpty())return "None";
     return s.getProperty("physicalBusSecondaryArmed",{})==juce::var(true)?name:name+juce::String::fromUTF8(" · muted");
 }
+struct WasapiExtChoice {juce::String id,name;bool operator==(const WasapiExtChoice&)const=default;};
+inline std::vector<WasapiExtChoice> wasapiExtChoices(const MixerProjection& p,const juce::var& s,std::uint64_t id){
+    std::vector<WasapiExtChoice> choices;
+    const auto* row=p.find(id);
+    if(!row||!row->known||!physicalPatchAdmitted(p,s)||hasLogicalOutputReference(s,id)||
+       (row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN"))return choices;
+    const auto devices=s.getProperty("extWasapiDevices",{});
+    if(const auto* entries=devices.getArray())for(const auto& value:*entries){
+        const auto endpoint=value.getProperty("endpointId",{}).toString();
+        const auto name=value.getProperty("name",{}).toString();
+        if(choices.size()>=128)break;
+        if(endpoint.isEmpty()||endpoint.length()>2048||name.isEmpty())continue;
+        if(std::none_of(choices.begin(),choices.end(),[&](const auto& x){return x.id==endpoint;}))
+            choices.push_back({endpoint,name});
+    }
+    return choices;
+}
+inline juce::var wasapiExtRoute(const juce::var& s,std::uint64_t id){
+    return physicalRow(s.getProperty("extWasapiRoutes",{}),id,"channelId");
+}
 inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
+    const auto wasapi=wasapiExtRoute(s,id);
+    if(wasapi.isObject()){
+        const auto name=wasapi.getProperty("name",{}).toString();
+        const auto state=wasapi.getProperty("state",{}).toString();
+        if(state=="active")return name;
+        if(state=="pending")return name+juce::String::fromUTF8(" · connecting");
+        return name+juce::String::fromUTF8(" · reconnect");
+    }
     const auto rows=s.getProperty("externalOutputs",{});
     if(!rows.isArray())return "Unavailable";
     const auto row=physicalRow(rows,id,"channelId");
@@ -133,7 +161,8 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     if(state=="LIVE"&&s.getProperty("device",{}).getProperty("outputArmed",{})!=juce::var(true))state="MUTED";
     if(state=="ASSIGNED_SILENT")state="SILENT";
     if(state!="LIVE"&&state!="MUTED"&&state!="SILENT"&&state!="PENDING")state="REMAP";
-    return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+" "+state;
+    const bool dlms=row.getProperty("speakerProtected",{})==juce::var(true);
+    return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+(dlms?" DLMS ":" ")+state;
 }
 // Matrix rows are a display projection of the same accepted snapshot, not
 // a new routing authority. Physical labels never imply PCM is armed.
@@ -148,6 +177,8 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
     rows.reserve(p.channels.size());
     const bool admitted=physicalPatchAdmitted(p,s);
     const auto device=s.getProperty("device",{});
+    const auto wasapiDevices=s.getProperty("extWasapiDevices",{});
+    const bool hasWasapi=wasapiDevices.isArray()&&wasapiDevices.size()>0;
     const auto pinText=[&](const char* key){
         const auto pins=s.getProperty(key,{});
         if(!admitted||!pins.isArray())return juce::String("Unavailable");
@@ -168,7 +199,9 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
         row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
         row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
-        row.canExternal=ready&&admitted&&c.known&&routed&&!hasLogicalOutputReference(s,c.id)&&device.getProperty("backend",{})==juce::var("ASIO")&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray();
+        row.canExternal=ready&&admitted&&c.known&&routed&&!hasLogicalOutputReference(s,c.id)&&
+            ((device.getProperty("backend",{})==juce::var("ASIO")&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray())||
+             hasWasapi||wasapiExtRoute(s,c.id).isObject());
         rows.push_back(std::move(row));
     }
     return rows;
