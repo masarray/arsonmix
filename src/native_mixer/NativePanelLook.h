@@ -222,7 +222,7 @@ public:
         const auto ink=ribbonFace(b)?juce::Colour(!b.isEnabled()?0xff788893:danger(b)?0xfff3b1b7:accent(b)?0xffb5edfa:0xffe0edf1):
             cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
         g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
-        auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b)&&!ribbonFace(b))a.translate(0,1);
+        auto a=b.getLocalBounds().reduced(ribbonFace(b)?9:5,2);if(down&&b.isEnabled()&&!cellFace(b)&&!ribbonFace(b))a.translate(0,1);
         if(bool(b.getProperties().getWithDefault("armixOwnedDisclosureSvg",false))){
             // RibbonCommand owns the only chevron, anchored at a fixed right inset.
             a=b.getLocalBounds().withTrimmedLeft(8).withTrimmedRight(26);

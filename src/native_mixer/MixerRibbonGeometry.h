@@ -11,6 +11,7 @@ struct MixerRibbonSlot { int x{},width{}; };
 // Match the approved Figma button proportions without changing the ribbon lane or tabs.
 inline constexpr int mixerRibbonControlHeight=28,mixerRibbonControlY=5;
 inline constexpr int mixerStatusBarHeight=20;
+inline constexpr int mixerRibbonCaptionInset=9;
 inline constexpr int minimumWideWorkflowAdvance=76;
 constexpr bool showWideWorkflows(int availableHeaderWidth) noexcept {
     return availableHeaderWidth>=minimumWideWorkflowAdvance*9;
@@ -18,8 +19,8 @@ constexpr bool showWideWorkflows(int availableHeaderWidth) noexcept {
 constexpr bool showCompactRecordTab(int availableHeaderWidth) noexcept {return availableHeaderWidth>=300;}
 constexpr bool mixerRibbonUsesFigmaDesktop(int width) noexcept {return width>=1050;}
 constexpr std::array<MixerRibbonSlot,13> mixerRibbonSlots(int width) noexcept {
-    if(mixerRibbonUsesFigmaDesktop(width))return {{{13,28},{49,107},{164,28},{202,49},{253,66},{328,50},{386,61},
-        {456,89},{552,91},{649,98},{755,55},{818,71},{}}};
+    if(mixerRibbonUsesFigmaDesktop(width))return {{{13,28},{49,107},{164,28},{202,53},{257,76},{342,58},{408,66},
+        {482,89},{579,105},{692,112},{812,62},{882,81},{}}};
     // Beta.2 puts SoundPad next to Plugins. Keep it inside the
     // compact viewport before the fixed STOP, with MIDI still reachable
     // by scrolling rather than squeezed between those two primary tools.
@@ -35,7 +36,7 @@ static_assert(mixerRibbonSlots(626)[0].width==mixerRibbonButtonHeight(0)&&
 struct MixerRibbonInlineLayout { float iconX{},captionX{},captionWidth{}; };
 constexpr MixerRibbonInlineLayout mixerRibbonInlineLayout(float width,float requestedCaptionWidth,
     float iconWidth,float gap,bool trailing) noexcept {
-    const float available=std::max(0.f,width-8.f-iconWidth-gap);
+    const float available=std::max(0.f,width-2.f*mixerRibbonCaptionInset-iconWidth-gap);
     const float caption=std::clamp(requestedCaptionWidth,0.f,available);
     const float start=(width-iconWidth-gap-caption)*.5f;
     return trailing?MixerRibbonInlineLayout{start+caption+gap,start,caption}:

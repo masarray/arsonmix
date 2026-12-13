@@ -3240,9 +3240,9 @@ int runBankProbe(int argc,char** argv){
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
         check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
-        check(global->getBounds()==juce::Rectangle<int>(328,5,50,28)&&
-              filter->getBounds()==juce::Rectangle<int>(456,5,89,28)&&
-              add->getBounds()==juce::Rectangle<int>(552,5,91,28),"approved desktop ribbon anchors and compact button height");
+        check(global->getBounds()==juce::Rectangle<int>(342,5,58,28)&&
+              filter->getBounds()==juce::Rectangle<int>(482,5,89,28)&&
+              add->getBounds()==juce::Rectangle<int>(579,5,105,28),"approved desktop ribbon anchors and compact button height");
         auto* bankPrev=findButton("<");
         auto* bankNext=findButton(">");
         check(bankPrev&&bankNext&&bankPrev->getBounds()==juce::Rectangle<int>(13,5,28,28)&&
@@ -4267,9 +4267,9 @@ int runBankProbe(int argc,char** argv){
         data.getDynamicObject()->setProperty("scanning",false);manager.panel.refresh();
         check(scan->isEnabled()&&manager.ready(),"accepted completion leaves manager available");
         auto* removeListing=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.listing"));
-        auto* folderAction=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.folderAction"));
-        auto* folders=dynamic_cast<juce::ComboBox*>(manager.panel.findChildWithID("fx.manager.folders"));
-        check(removeListing&&folderAction&&folders,"visible library removal actions");
+        auto* folders=dynamic_cast<juce::ListBox*>(manager.panel.findChildWithID("fx.manager.folders"));
+        auto* folderAdd=dynamic_cast<juce::TextButton*>(manager.panel.findChildWithID("fx.manager.addFolder"));
+        check(removeListing&&folders&&folderAdd&&folderAdd->getTitle()=="Add VST3 scan folder","direct library and folder-list actions");
         search->setText("vendor b",false);search->onTextChange();list->selectRow(0);
         check(removeListing->isEnabled(),"selected user VST3 can be removed");
         removeListing->onClick();
@@ -4281,13 +4281,28 @@ int runBankProbe(int argc,char** argv){
         check(list->getModel()->getNumRows()==0&&readFxChoices(data,true).size()==2,"accepted removal updates manager and picker");
         auto row=juce::var(new juce::DynamicObject());row.getDynamicObject()->setProperty("path","C:/User/VST3");
         row.getDynamicObject()->setProperty("custom",true);row.getDynamicObject()->setProperty("enabled",true);
-        data.getDynamicObject()->setProperty("scanPaths",juce::var(juce::Array<juce::var>{row}));
+        data.getDynamicObject()->setProperty("scanPaths",juce::var(juce::Array<juce::var>{
+            data.getProperty("scanPaths",{})[0],row}));
         manager.panel.refresh();
-        check(!folders->getText().contains("C:/")&&folders->getTooltip()=="C:/User/VST3",
-              "Folder selector stays short and discloses the unmodified path on hover");
-        folderAction->onClick();
+        check(folders->getModel()->getNumRows()==2,"scan sources appear as separate rows");
+        auto* system=folders->getComponentForRowNumber(0);
+        auto* custom=folders->getComponentForRowNumber(1);
+        auto* systemPower=system?dynamic_cast<juce::TextButton*>(system->findChildWithID("fx.manager.folderAction")):nullptr;
+        auto* customRemove=custom?dynamic_cast<juce::TextButton*>(custom->findChildWithID("fx.manager.folderAction")):nullptr;
+        auto* pathHelp=custom?dynamic_cast<juce::SettableTooltipClient*>(custom):nullptr;
+        check(pathHelp&&pathHelp->getTooltip()=="C:/User/VST3"&&systemPower&&customRemove&&
+              systemPower->getTitle()=="Disable system folder"&&customRemove->getTitle()=="Remove scan folder",
+              "full path stays on hover; protected system rows toggle while custom rows can be removed");
+        customRemove->onClick();
         check(commands.back().getProperty("action",{})==juce::var("removeScanFolder")&&
-              commands.back().getProperty("path",{})==juce::var("C:/User/VST3"),"folder action is direct and exact");
+              commands.back().getProperty("path",{})==juce::var("C:/User/VST3"),
+              "custom bin removes the exact configured scan location, not the system folder");
+        systemPower->onClick();
+        check(commands.back().getProperty("action",{})==juce::var("setSystemScanFolderEnabled")&&
+              commands.back().getProperty("path",{})==juce::var("C:/Shared/VST3")&&
+              commands.back().getProperty("enabled",{})==juce::var(false),"system row cannot dispatch a deletion");
+        folderAdd->onClick();
+        check(commands.back().getProperty("action",{})==juce::var("addScanFolder"),"folder-plus opens the canonical chooser");
         search->setText("",false);search->onTextChange();
 
         if(argc>1){
@@ -4301,7 +4316,7 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(file);
             check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"save live Plugin Manager raster");
         }
-        check(commands.size()==4,"favorite, scan, unlist and folder removal dispatch exactly once each");
+        check(commands.size()==6,"favorite, scan, listing and all three folder actions dispatch exactly once");
         const auto beforeClose=commands.size();
         manager.hide();check(!manager.ready()&&commands.size()==beforeClose,"closing manager does not touch mixer commands");
         owner.removeFromDesktop();

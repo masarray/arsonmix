@@ -10,14 +10,14 @@ class NativeFxManager final:public juce::Component,private juce::ListBoxModel,pr
 public:
     explicit NativeFxManager(const HardwareArtwork& artwork):art(artwork){
         setLookAndFeel(&look);setOpaque(true);
-        for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&listed,&favorite,&reload,&loadFx}){
-            panelRibbonGlass(*b);
-            b->getProperties().set("armixGlassPill",true);
-            b->getProperties().set("armixDesktopV6",true);
-            addAndMakeVisible(*b);
+        for(auto* b:{&importFx,&scan,&addFolder,&listed,&favorite,&reload,&loadFx}){
+            panelUtilityAction(*b);addAndMakeVisible(*b);
         }
-        for(auto* c:std::array<juce::Component*,6>{&search,&category,&view,&paths,&status,&list})addAndMakeVisible(*c);
-        panelUtilityAction(loadFx);panelUtilityHue(loadFx,UtilityHue::green);
+        for(auto* c:std::array<juce::Component*,7>{&search,&category,&view,&folderList,&emptyFolders,&status,&list})addAndMakeVisible(*c);
+        panelUtilityHue(loadFx,UtilityHue::green);
+        panelUtilityHue(addFolder,UtilityHue::cyan);
+        panelUtilityHue(listed,UtilityHue::orange);
+        panelUtilityHue(favorite,UtilityHue::yellow);
         search.setComponentID("fx.manager.search");
         loadFx.setComponentID("fx.manager.load");
         loadFx.setTitle("Load selected FX into the displayed insert");
@@ -27,8 +27,16 @@ public:
         scan.setComponentID("fx.manager.scan");
         favorite.setComponentID("fx.manager.favorite");
         listed.setComponentID("fx.manager.listing");
-        updateFolder.setComponentID("fx.manager.folderAction");
-        paths.setComponentID("fx.manager.folders");
+        addFolder.setComponentID("fx.manager.addFolder");
+        addFolder.setTitle("Add VST3 scan folder");
+        addFolder.setTooltip("Add VST3 scan folder");
+        folderList.setComponentID("fx.manager.folders");
+        folderList.setName("VST3 scan folders");
+        folderList.setModel(&folderRows);folderList.setRowHeight(40);
+        folderList.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff192229));
+        emptyFolders.setInterceptsMouseClicks(false,false);
+        emptyFolders.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
+        emptyFolders.setColour(juce::Label::textColourId,juce::Colour(0xffa5bbc5));
         panelCenteredSearch(search);
         search.setName("Find effects");search.setInputRestrictions(120);
         search.setTextToShowWhenEmpty("Search effects or vendor...",juce::Colour(0xffa6bcc5));
@@ -37,7 +45,6 @@ public:
         view.setSelectedId(1,juce::dontSendNotification);
         updateCategories();
         category.onChange=view.onChange=[this]{filter();};
-        paths.setName("VST3 scan folders");paths.onChange=[this]{syncButtons();};
         status.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));status.setColour(juce::Label::textColourId,juce::Colour(0xffa7bdc6));
         list.setName("Effect inventory");list.setRowHeight(36);list.setModel(this);
         list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
@@ -52,17 +59,12 @@ public:
         };
         scan.onClick=[this]{run("scanVst3");};
         addFolder.onClick=[this]{run("addScanFolder");};
-        updateFolder.onClick=[this]{
-            const auto* p=selectedFolder();if(!p)return;
-            if(p->custom)run("removeScanFolder","path",p->path);
-            else run("setSystemScanFolderEnabled","path",p->path,"enabled",!p->enabled);
-        };
         listed.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,true);};
         favorite.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,false);};
         reload.onClick=[this]{refresh();};
         setSize(1080,544);
     }
-    ~NativeFxManager()override{reset();list.setModel(nullptr);setLookAndFeel(nullptr);}
+    ~NativeFxManager()override{reset();list.setModel(nullptr);folderList.setModel(nullptr);setLookAndFeel(nullptr);}
     std::function<juce::var()> read;
     std::function<void(juce::var)> dispatch;
     std::function<void()> onShortcut;
@@ -107,20 +109,9 @@ public:
             rows=std::move(nextRows);visible.clear();updateCategories();filter(id);
         }
         if(snapshot.getProperty("scanPaths",{}).isArray()&&nextFolders!=folders){
-            const auto path=selectedFolder()?selectedFolder()->path:juce::String{};
-            folders=std::move(nextFolders);paths.clear(juce::dontSendNotification);
-            int selectedId=0;
-            juce::StringArray displayNames;
-            for(std::size_t i=0;i<folders.size();++i){
-                const auto& f=folders[i];const int id=int(i+1);
-                auto name=folderName(f);
-                const auto stem=name;
-                for(int suffix=2;displayNames.contains(name);++suffix)name=stem+" · "+juce::String(suffix);
-                displayNames.add(name);paths.addItem(name,id);
-                if(f.path==path)selectedId=id;
-            }
-            if(!selectedId&&!folders.empty())selectedId=1;
-            paths.setSelectedId(selectedId,juce::dontSendNotification);
+            folders=std::move(nextFolders);
+            emptyFolders.setVisible(folders.empty());
+            resized();folderList.updateContent();folderList.repaint();
         }
         if(availabilityChanged)list.updateContent();
         message=snapshot.getProperty("message",{}).toString();
@@ -137,11 +128,14 @@ public:
         auto side=library.reduced(14,0).withTrimmedTop(34);
         auto row=side.removeFromTop(UtilityMetrics::field);
         importFx.setBounds(row.removeFromLeft((row.getWidth()-8)/2));row.removeFromLeft(8);scan.setBounds(row);
-        side.removeFromTop(35);
-        paths.setBounds(side.removeFromTop(UtilityMetrics::field));
-        side.removeFromTop(4);folderDetail=side.removeFromTop(20).reduced(4,0);
-        side.removeFromTop(8);updateFolder.setBounds(side.removeFromTop(UtilityMetrics::field));
-        side.removeFromTop(8);addFolder.setBounds(side.removeFromTop(UtilityMetrics::field));
+        side.removeFromTop(10);
+        auto scanHeader=side.removeFromTop(28);
+        addFolder.setBounds(scanHeader.removeFromRight(28));
+        folderHeading=scanHeader.withTrimmedRight(8);
+        side.removeFromTop(7);
+        folderList.setBounds(side.withTrimmedBottom(12).withHeight(juce::jmax(0,
+            juce::jmin(side.getHeight()-12,juce::jmax(40,int(folders.size())*40)))));
+        emptyFolders.setBounds(folderList.getBounds().reduced(6,0).withHeight(38));
         auto filters=area.removeFromTop(UtilityMetrics::field);
         view.setBounds(filters.removeFromRight(juce::jmin(139,filters.getWidth()/3)));
         filters.removeFromRight(7);category.setBounds(filters.removeFromRight(juce::jmin(126,filters.getWidth()/3)));
@@ -167,8 +161,7 @@ public:
         NativePanelLook::paintUtilityPlate(g,heading);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));g.setColour(juce::Colour(0xffb4cdd4));
         g.drawText("LIBRARY ACTIONS",library.reduced(14,0).withTrimmedTop(7).withHeight(20),juce::Justification::centredLeft);
-        g.drawText("VST3 SCAN FOLDERS",library.reduced(14,0).withTrimmedTop(76).withHeight(20),juce::Justification::centredLeft);
-        paintFolderDetail(g);
+        g.drawText("VST3 SCAN FOLDERS",folderHeading,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff8babb8));
         const int rowWidth=list.getVisibleRowWidth();
         columns(rowWidth>0?heading.withWidth(juce::jmin(heading.getWidth(),rowWidth)):heading,[&](int i,juce::Rectangle<int> r){
@@ -187,26 +180,28 @@ public:
 private:
     struct Folder{juce::String path;bool custom,enabled,available;bool operator==(const Folder&)const=default;};
 
-    enum class KeyGlyph { importFile, scan, folder, folderState, list, star, refresh, load };
+    enum class KeyGlyph { importFile, scan, folder, trash, power, list, star, refresh, load };
     class ManagerKey final:public juce::TextButton{
     public:
         ManagerKey(const char* caption,KeyGlyph image):TextButton(caption),glyph(image){}
+        void setGlyph(KeyGlyph next){if(glyph!=next){glyph=next;repaint();}}
     private:
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
             auto& look=getLookAndFeel();
             look.drawButtonBackground(g,*this,findColour(buttonColourId),hover,down);
             auto bounds=getLocalBounds().reduced(6,0);
             const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
-            const int width=juce::jmin(juce::roundToInt(juce::TextLayout::getStringWidth(font,getButtonText()))+2,
-                                       juce::jmax(0,bounds.getWidth()-19));
-            auto group=bounds.withSizeKeepingCentre(width+19,bounds.getHeight());
+            const bool labelled=getButtonText().isNotEmpty();
+            const int width=labelled?juce::jmin(juce::roundToInt(juce::TextLayout::getStringWidth(font,getButtonText()))+2,
+                                       juce::jmax(0,bounds.getWidth()-19)):0;
+            auto group=bounds.withSizeKeepingCentre(labelled?width+19:15,bounds.getHeight());
             if(isEnabled()&&down)group.translate(0,1);
             const auto icon=group.removeFromLeft(15).toFloat().withSizeKeepingCentre(15.f,15.f);
-            group.removeFromLeft(4);
+            if(labelled)group.removeFromLeft(4);
             const auto ink=juce::Colour(!isEnabled()?0xff82949c:getToggleState()?0xffffde8a:0xffe2edf1);
             drawKeyGlyph(g,icon,ink);
             g.setColour(ink);g.setFont(font);
-            g.drawFittedText(getButtonText(),group,juce::Justification::centredLeft,1,.86f);
+            if(labelled)g.drawFittedText(getButtonText(),group,juce::Justification::centredLeft,1,.82f);
         }
         void drawKeyGlyph(juce::Graphics& g,juce::Rectangle<float> a,juce::Colour ink)const{
             if(glyph==KeyGlyph::star||glyph==KeyGlyph::list){
@@ -216,10 +211,17 @@ private:
             juce::Path p;
             const auto move=[&](float x,float y){p.startNewSubPath(x,y);};
             const auto line=[&](float x,float y){p.lineTo(x,y);};
-            if(glyph==KeyGlyph::folder||glyph==KeyGlyph::folderState){
+            if(glyph==KeyGlyph::folder){
                 move(2,19);line(2,5);line(9,5);line(12,8);line(22,8);line(22,19);p.closeSubPath();
                 move(9,13.5f);line(15,13.5f);
-                if(glyph==KeyGlyph::folder){move(12,10.5f);line(12,16.5f);}
+                move(12,10.5f);line(12,16.5f);
+            }else if(glyph==KeyGlyph::trash){
+                move(3,6);line(21,6);move(8,6);line(8,3);line(16,3);line(16,6);
+                move(5,6);line(6,21);line(18,21);line(19,6);
+                move(10,10);line(10,17);move(14,10);line(14,17);
+            }else if(glyph==KeyGlyph::power){
+                p.addCentredArc(12,12,8,8,0,.73f,5.55f,true);
+                move(12,2);line(12,11);
             }else if(glyph==KeyGlyph::scan){
                 move(3,8);line(3,3);line(8,3);move(16,3);line(21,3);line(21,8);
                 move(21,16);line(21,21);line(16,21);move(8,21);line(3,21);line(3,16);
@@ -235,6 +237,63 @@ private:
             g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.25f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
         KeyGlyph glyph;
+    };
+    class ScanFolderRow final:public juce::Component,public juce::SettableTooltipClient{
+    public:
+        ScanFolderRow(){
+            panelUtilityAction(action);addAndMakeVisible(action);
+            action.setComponentID("fx.manager.folderAction");
+            setInterceptsMouseClicks(true,true);
+        }
+        void bind(const Folder& folder,bool authorized,int index,std::function<void()> changed){
+            title=folderName(folder)+(folder.enabled?(folder.available?"":" | Missing"):" | Off");
+            path=folder.path;parity=index%2!=0;
+            setTitle(title);setTooltip(path);
+            action.setGlyph(folder.custom?KeyGlyph::trash:KeyGlyph::power);
+            panelUtilityHue(action,folder.custom?UtilityHue::orange:UtilityHue::cyan);
+            const auto name=folder.custom?"Remove scan folder":folder.enabled?"Disable system folder":"Enable system folder";
+            action.setTitle(name);action.setTooltip(juce::String(name)+(folder.custom?" (does not delete files)":""));
+            action.setEnabled(authorized);action.setToggleState(!folder.custom&&folder.enabled,juce::dontSendNotification);
+            action.onClick=std::move(changed);resized();repaint();
+        }
+        void resized()override{
+            auto area=getLocalBounds().reduced(7,0);
+            action.setBounds(area.removeFromRight(25).withSizeKeepingCentre(25,25));
+            textBox=area.withTrimmedRight(6);
+            shortPath=compactFolderPath(path,pathFont,textBox.getWidth());
+        }
+        void paint(juce::Graphics& g)override{
+            g.fillAll(juce::Colour(parity?0xff202b32:0xff1c262c));
+            g.setColour(juce::Colour(0xff35424a));g.drawHorizontalLine(getHeight()-1,0.f,float(getWidth()));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));g.setColour(juce::Colour(0xffe0edf1));
+            g.drawText(title,textBox.withTrimmedTop(4).withHeight(16),juce::Justification::centredLeft,true);
+            g.setFont(pathFont);g.setColour(juce::Colour(0xffa5bbc5));
+            g.drawText(shortPath,textBox.withTrimmedTop(20).withHeight(16),juce::Justification::centredLeft,true);
+        }
+    private:
+        ManagerKey action{"",KeyGlyph::trash};
+        juce::Rectangle<int> textBox;
+        juce::Font pathFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
+        juce::String title,path,shortPath;
+        bool parity=false;
+    };
+    class FolderModel final:public juce::ListBoxModel{
+    public:
+        explicit FolderModel(NativeFxManager& panel):owner(panel){}
+        int getNumRows()override{return int(owner.folders.size());}
+        void paintListBoxItem(int,juce::Graphics&,int,int,bool)override{}
+        juce::Component* refreshComponentForRow(int i,bool,juce::Component* existing)override{
+            if(i<0||std::size_t(i)>=owner.folders.size()){delete existing;return nullptr;}
+            auto* row=static_cast<ScanFolderRow*>(existing);
+            if(!row)row=new ScanFolderRow;
+            const auto& f=owner.folders[std::size_t(i)];
+            row->bind(f,owner.folderActionsEnabled,i,[safe=juce::Component::SafePointer<NativeFxManager>(&owner),path=f.path]{
+                if(safe&&safe->isShowing())safe->changeScanFolder(path);
+            });
+            return row;
+        }
+    private:
+        NativeFxManager& owner;
     };
     class CatalogFlag final:public juce::TextButton{
     public:
@@ -255,13 +314,16 @@ private:
         PopupGlyph glyph;
     };
     const HardwareArtwork& art;NativePanelLook look;
-    ManagerKey importFx{"Import…",KeyGlyph::importFile},scan{"Scan VST3",KeyGlyph::scan},addFolder{"Add folder…",KeyGlyph::folder},
-        updateFolder{"Folder state",KeyGlyph::folderState},listed{"Remove from list",KeyGlyph::list},favorite{"Favorite",KeyGlyph::star},
+    ManagerKey importFx{"Import...",KeyGlyph::importFile},scan{"Scan VST3",KeyGlyph::scan},addFolder{"",KeyGlyph::folder},
+        listed{"Remove from list",KeyGlyph::list},favorite{"Favorite",KeyGlyph::star},
         reload{"Refresh",KeyGlyph::refresh},loadFx{"Load FX",KeyGlyph::load};
-    juce::TextEditor search;juce::ComboBox category,view,paths;juce::Label status;juce::ListBox list;
-    juce::Rectangle<int> library,inventory,heading,folderDetail;
+    juce::TextEditor search;juce::ComboBox category,view;juce::Label status;juce::ListBox list;
+    FolderModel folderRows{*this};
+    juce::ListBox folderList;
+    juce::Label emptyFolders{"empty scan folders","No scan folders"};
+    juce::Rectangle<int> library,inventory,heading,folderHeading;
     std::vector<FxCatalogChoice> rows;std::vector<Folder> folders;std::vector<std::size_t> visible;
-    juce::String message;bool ready=false,busy=false,listening=false,inside=false;
+    juce::String message;bool ready=false,busy=false,listening=false,inside=false,folderActionsEnabled=false;
     std::function<void(juce::String)> requestLoad;
     juce::String insertCaption,insertDetail;bool insertAvailable=false;
     unsigned focusTicket=0;
@@ -291,35 +353,24 @@ private:
         auto name=path.fromLastOccurrenceOf("/",false,false);
         if(name.isEmpty())name=path;
         if(!f.custom)name=path.containsIgnoreCase("/AppData/")?"User VST3":"System VST3";
-        else if(name.length()>24)name=name.substring(0,21)+"…";
-        return name+(f.enabled?f.available?"":" · Missing":" · Off");
+        return name;
     }
-    void paintFolderDetail(juce::Graphics& g)const{
-        const auto* folder=selectedFolder();
-        if(!folder){
-            g.setColour(juce::Colour(0xff81959e));
-            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
-            g.drawText("No folders configured",folderDetail,juce::Justification::centredLeft,true);
-            return;
-        }
-        const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
-        auto path=folder->path;
-        if(juce::TextLayout::getStringWidth(font,path)>float(folderDetail.getWidth())){
-            // Show drive and destination on one line; hover shows the full original path.
-            const auto root=path.length()>2&&path[1]==':'?path.substring(0,3):juce::String{};
-            const auto prefix=root+"…";
-            int start=juce::jmax(root.length(),path.length()-96);
-            while(start<path.length()&&juce::TextLayout::getStringWidth(font,prefix+path.substring(start))>float(folderDetail.getWidth()))++start;
-            path=prefix+path.substring(start);
-        }
-        g.setFont(font);g.setColour(juce::Colour(0xff9bb1bb));
-        g.drawText(path,folderDetail,juce::Justification::centredLeft,true);
+    static juce::String compactFolderPath(const juce::String& path,const juce::Font& font,int width){
+        if(juce::TextLayout::getStringWidth(font,path)<=float(width))return path;
+        const auto root=path.length()>2&&path[1]==':'?path.substring(0,3):juce::String{};
+        const auto prefix=root+"...";
+        int start=juce::jmax(root.length(),path.length()-96);
+        while(start<path.length()&&juce::TextLayout::getStringWidth(font,prefix+path.substring(start))>float(width))++start;
+        return prefix+path.substring(start);
+    }
+    void changeScanFolder(juce::String path){
+        const auto p=std::find_if(folders.begin(),folders.end(),[&](const Folder& row){return row.path==path;});
+        if(p==folders.end())return;
+        // Only the configured search location changes; no file-system deletion.
+        if(p->custom)run("removeScanFolder","path",p->path);
+        else run("setSystemScanFolderEnabled","path",p->path,"enabled",!p->enabled);
     }
     int getNumRows()override{return int(visible.size());}
-    const Folder* selectedFolder()const{
-        const auto i=paths.getSelectedId()-1;
-        return i>=0&&std::size_t(i)<folders.size()?&folders[std::size_t(i)]:nullptr;
-    }
     const FxCatalogChoice* item(int i)const{
         return i>=0&&std::size_t(i)<visible.size()&&visible[std::size_t(i)]<rows.size()?&rows[visible[std::size_t(i)]]:nullptr;
     }
@@ -425,13 +476,9 @@ private:
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
     }
     void syncButtons(){
-        const auto* p=selectedFolder();const auto* row=selected();const bool writable=ready&&bool(dispatch)&&!busy;
+        const auto* row=selected();const bool writable=ready&&bool(dispatch)&&!busy;
         for(auto* b:{&importFx,&scan,&addFolder})b->setEnabled(writable);
-        paths.setVisible(!folders.empty());updateFolder.setVisible(!folders.empty());
-        updateFolder.setEnabled(writable&&p);
-        updateFolder.setButtonText(!p?"Folder state":p->custom?"Remove scan folder":p->enabled?"Disable system folder":"Enable system folder");
-        updateFolder.setTooltip(p&&p->custom?"Stop scanning this folder. No plug-in files are deleted.":"Enable or disable scanning the selected system folder.");
-        paths.setTooltip(p?p->path:juce::String{});repaint(folderDetail);
+        if(folderActionsEnabled!=writable){folderActionsEnabled=writable;folderList.updateContent();}
         const bool writableRow=ready&&bool(dispatch)&&row&&(!busy||row->builtin);
         listed.setEnabled(writableRow&&!row->managed);
         listed.setButtonText(row&&row->hidden?"Restore to list":"Remove from list");

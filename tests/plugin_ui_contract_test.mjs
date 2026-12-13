@@ -340,7 +340,11 @@ test('native Plugin Manager separates quiet flags and readable folder labels fro
   assert.doesNotMatch(flag,/panelUtilityHue|drawButtonBackground/);
   assert.match(manager,/star.setToggleState\(fx->favorite,juce::dontSendNotification\)/);
   assert.match(manager,/block.setToggleState\(fx->hidden,juce::dontSendNotification\)/);
-  assert.match(manager,/paths.addItem\(name,id\)/);
-  assert.match(manager,/paths.setTooltip\(p\?p->path/);
-  assert.match(manager,/g.drawText\(path,folderDetail,juce::Justification::centredLeft,true\)/);
+  assert.match(manager,/folderList.setModel\(&folderRows\)/);
+  assert.match(manager,/setTooltip\(path\)/);
+  assert.match(manager,/folder.custom\?KeyGlyph::trash:KeyGlyph::power/);
+  assert.match(manager,/run\("addScanFolder"\)/);
+  assert.match(manager,/compactFolderPath\(path,pathFont,textBox.getWidth\(\)\)/);
+  assert.match(manager,/panelUtilityAction\(\*b\)/);
+  assert.doesNotMatch(manager,/Import…|Add folder…|panelRibbonGlass/);
 });

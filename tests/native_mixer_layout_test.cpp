@@ -15,7 +15,7 @@ int main(){
             const auto group=mixerRibbonInlineLayout(width,30.f,14.f,5.f,trailing);
             const float left=trailing?group.captionX:group.iconX;
             const float right=trailing?group.iconX+14.f:group.captionX+group.captionWidth;
-            check(left>=4.f&&right<=width-4.f&&left==width-right,"centred ribbon glyph/caption cluster");
+            check(left>=9.f&&right<=width-9.f&&left==width-right,"centred ribbon glyph/caption cluster");
         }
     }
     static_assert(panCapWidth == 18.f && panCapHeight == 40.f,
@@ -43,7 +43,7 @@ int main(){
     static_assert(!mixerRibbonUsesFigmaDesktop(628)&&!mixerRibbonUsesFigmaDesktop(1049)&&
                   mixerRibbonUsesFigmaDesktop(1050)&&mixerRibbonUsesFigmaDesktop(1920));
     const auto desktop=mixerRibbonSlots(1920);
-    check(desktop[1].x==49&&desktop[1].width==107&&desktop[7].width==89&&desktop[9].width==98,
+    check(desktop[1].x==49&&desktop[1].width==107&&desktop[7].width==89&&desktop[9].width==112,
           "Windows WebView ribbon dropdown and action spacing");
     for(int w=555;w<=1920;++w){
         const auto slots=mixerRibbonSlots(w);

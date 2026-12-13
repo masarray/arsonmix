@@ -2057,7 +2057,7 @@ public: // Shared ribbon hardware face for the host workflow lane.
             if(glyph==Glyph::disclosure){
                 static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);
                 const bool figma=kind==armix::ribbon_glass::DesktopKey::figmaDropdown;
-                captionAt(8.f,float(std::max(0,getWidth()-34)));
+                captionAt(float(mixerRibbonCaptionInset),float(std::max(0,getWidth()-36)));
                 draw(icon,float(getWidth()-(figma?21:18)),6.f);
                 return;
             }
@@ -2120,6 +2120,7 @@ private:
         const auto slots=mixerRibbonSlots(width);
         const bool desktop=mixerRibbonUsesFigmaDesktop(width);
         addAudio.setButtonText(desktop?"+ Audio Track":"+ Audio");
+        pluginRibbon.setButtonText(desktop?juce::String::fromUTF8("Plugins \xc2\xb7 F8"):juce::String("Plugins"));
         midiRibbon.setExplicitFocusOrder(desktop?11:12);
         padRibbon.setExplicitFocusOrder(desktop?12:11);
         for(auto* b:{&bankSelect,&filter}){
