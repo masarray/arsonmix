@@ -8732,6 +8732,15 @@ test("V6 native window resize keeps WebView out of the eight-direction grip",()=
 });
 
 
+test("SVG MAIN is full bleed while the Windows resize hit zones remain live",()=>{
+ const native=read("src/Main.cpp");
+ const border=native.slice(native.indexOf("    juce::BorderSize<int> getBorderThickness() const override"),
+                           native.indexOf("    WindowControlKind findControlAtPoint (juce::Point<float> point) const override"));
+ assert.match(border,/#if JUCE_WINDOWS && defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s+if \(!isUsingNativeTitleBar\(\)\)\s+return \{\};/);
+ assert.match(border,/#endif\s+if \(hasOperatorResizeGrip\(\)\)\s+return juce::BorderSize<int> \(armix::windowchrome::resizeEdge\)/);
+ assert.match(native,/if\(!content\|\|content->getBounds\(\)!=getLocalBounds\(\)\)\{\s+diagnostics_\.record\("NATIVE_MIXER_WINDOW_GEOMETRY"/);
+});
+
 test("V6 Player window owns only desktop presentation, never another player engine",()=>{
  const native=read("src/Main.cpp"),js=read("site/preview-v2/assets/arson-player.js"),bundle=read("scripts/build_approved_native_gui.py");
  const start=native.indexOf("class PlayerDesktopWindow final"),end=native.indexOf("// A post-install GUI probe",start);
