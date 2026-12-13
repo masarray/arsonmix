@@ -170,8 +170,6 @@ public:
         tenths=next;peakTenths=peak;
         if(captionChanged){
             digits=formatted(tenths);
-            caption="LUFS [ "+digits+" ]";
-            bracketed="[ "+digits+" ]";
             setDescription(loudnessLabel());
             repaint();
         }
@@ -186,12 +184,14 @@ public:
         limit=limit.reduced(2);
         const auto anchor=host->getLocalArea(this,getLocalBounds());
         if(!anchor.intersects(limit))return;
-        constexpr int height=49,gap=2;
+        constexpr int height=49;
+        // The face has transparent padding; place its pointer next to the LCD.
+        constexpr int edgeInset=3;
         const int width=std::min(248,limit.getWidth());
         if(width<168||limit.getHeight()<height)return;
         const int middle=anchor.getCentreX();
         const int x=juce::jlimit(limit.getX(),limit.getRight()-width,middle-width/2);
-        const int above=anchor.getY()-height-gap,below=anchor.getBottom()+gap;
+        const int above=anchor.getY()-height+edgeInset,below=anchor.getBottom()-edgeInset;
         const bool downward=above>=limit.getY();
         const int y=downward?above:below;
         if(y<limit.getY()||y+height>limit.getBottom())return;
@@ -206,27 +206,24 @@ public:
     juce::String getTooltip()override{
         return "Loudness: "+loudnessLabel()+juce::String::fromUTF8(" \xc2\xb7 ")+formatted(peakTenths)+" dB TP";
     }
+    juce::Rectangle<int> lcdBounds()const noexcept{
+        const auto row=getLocalBounds();
+        const int width=std::max(0,row.getWidth()-32);
+        return {row.getRight()-width,row.getCentreY()-std::min(20,row.getHeight())/2,
+                width,std::min(20,row.getHeight())};
+    }
     void paint(juce::Graphics& g) override{
-        const auto bezel=getLocalBounds().toFloat().reduced(0.5f);
+        const auto lcd=lcdBounds();
+        const auto bezel=lcd.toFloat().reduced(.5f);
         g.setColour(juce::Colour(0xff424b4e));g.fillRoundedRectangle(bezel,4.f);
         g.setColour(juce::Colour(0xff0b1113));g.fillRoundedRectangle(bezel.reduced(1.f),3.f);
-        static const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(8.5f,true);
-        static const auto number=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f,true);
-        auto text=getLocalBounds().reduced(2,1);
-        const auto ink=juce::Colour(tenths?0xffa9e5e0:0xff85989a);
-        g.setColour(ink);
-        if(text.getWidth()>=65){
-            g.setFont(number);
-            g.drawFittedText(caption,text,juce::Justification::centred,1,.82f);
-        }else{
-            text=text.withSizeKeepingCentre(text.getWidth(),std::min(22,text.getHeight()));
-            g.setFont(heading);
-            g.setColour(ink.withMultipliedAlpha(.82f));
-            g.drawFittedText("LUFS",text.removeFromTop(9),juce::Justification::centred,1,.85f);
-            g.setColour(ink);
-            g.setFont(number);
-            g.drawFittedText(bracketed,text,juce::Justification::centred,1,.74f);
-        }
+        static const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
+        static const auto number=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+        g.setFont(heading);g.setColour(juce::Colour(0xffd3d9da));
+        g.drawFittedText("LUFS :",getLocalBounds().withRight(lcd.getX()-3),
+                         juce::Justification::centredLeft,1,.82f);
+        g.setColour(juce::Colour(tenths?0xffa9e5e0:0xff85989a));g.setFont(number);
+        g.drawFittedText(digits,lcd.reduced(3,1),juce::Justification::centred,1,.78f);
     }
 private:
     class LoudnessCallout final:public juce::Label{
@@ -234,6 +231,7 @@ private:
         LoudnessCallout(){
             setComponentID("strip-main-loudness-callout");
             setInterceptsMouseClicks(false,false);setWantsKeyboardFocus(false);setAccessible(false);
+            setAlwaysOnTop(true);
         }
         void setPointer(int x,bool pointsDown){
             if(x==pointerX&&pointsDown==down)return;
@@ -279,7 +277,7 @@ private:
     }
     juce::String loudnessLabel()const{return digits+" LUFS";}
     std::optional<int> tenths,peakTenths;
-    juce::String digits=formatted({}),caption="LUFS [ "+digits+" ]",bracketed="[ "+digits+" ]";
+    juce::String digits=formatted({});
 };
 
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
@@ -505,7 +503,8 @@ public:
     void resized()override{
         auto r=row(Row::keys).reduced(5,5);
         if(channel.role=="MAIN"){
-            auto loudness=r.removeFromRight(juce::jlimit(36,52,r.getWidth()/3));
+            // Side-by-side label and LCD; preserve a usable MAIN Mute hitbox.
+            auto loudness=r.removeFromRight(std::clamp(r.getWidth()-46,0,76));
             r.removeFromRight(4);
             mute.setBounds(r);
             mainLufs.setBounds(loudness);

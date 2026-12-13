@@ -3605,7 +3605,7 @@ int runBankProbe(int argc,char** argv){
                 if(child->getTitle()=="Solo"&&child->isVisible())return true;
             return false;
         };
-        auto* meter=masterStrip->findChildWithID("strip-main-integrated-lufs");
+        auto* meter=dynamic_cast<MainIntegratedLufsDisplay*>(masterStrip->findChildWithID("strip-main-integrated-lufs"));
         const auto initialTip=juce::String::fromUTF8("Loudness: \xe2\x88\x92""14.2 LUFS \xc2\xb7 \xe2\x88\x92""1.1 dB TP");
         check(meter&&meter->isVisible()&&!meter->getBounds().isEmpty()&&
               meter->getDescription()==juce::String::fromUTF8("\xe2\x88\x92""14.2 LUFS")&&
@@ -3617,7 +3617,7 @@ int runBankProbe(int argc,char** argv){
             juce::ModifierKeys{},0,0,0,0,0,meter,meter,hoverTime,hoverPos,hoverTime,0,false);
         meter->mouseEnter(hover);
         auto* tip=dynamic_cast<juce::Label*>(meterBank.findChildWithID("strip-main-loudness-callout"));
-        check(tip&&tip->isVisible()&&tip->getText()==initialTip&&!tip->hitTest(12,12)&&
+        check(tip&&tip->isVisible()&&tip->isAlwaysOnTop()&&tip->getText()==initialTip&&!tip->hitTest(12,12)&&
               meterBank.getLocalBounds().contains(tip->getBounds())&&tip->getHeight()==49,
               "MAIN tooltip appears on the real hover path, inside the host and transparent to input");
         root->setProperty("nativeMainTruePeakDbtp",-.7);
@@ -3637,6 +3637,22 @@ int runBankProbe(int argc,char** argv){
         measured.getProperty("mixerSession",{}).getDynamicObject()->setProperty("deviceEpoch","90");
         const auto stale=MixerProjection::read(measured);
         check(stale&&!stale->mainIntegratedLufs,"stale device authority cannot show a LUFS reading");
+        for(const int bankWidth:{390,626,1600}){
+            meterBank.setSize(bankWidth,866);
+            const MainIntegratedLufsDisplay* display=nullptr;
+            const juce::Component* mainMute=nullptr;
+            for(auto* child:meterBank.getChildren())
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);strip&&strip->identity()==live->main)
+                    for(auto* control:strip->getChildren()){
+                        if(auto* lufs=dynamic_cast<MainIntegratedLufsDisplay*>(control))display=lufs;
+                        if(control->getTitle()=="Mute")mainMute=control;
+                    }
+            check(display&&mainMute,"MAIN retains the LUFS display and Mute when resized");
+            const auto lcd=display->lcdBounds();
+            check(lcd.getX()>=30&&lcd.getWidth()>=36&&lcd.getHeight()==20&&
+                  display->getLocalBounds().contains(lcd)&&mainMute->getWidth()>=42,
+                  "MAIN keeps the LUFS label outside the numeric LCD and preserves the Mute hitbox");
+        }
     }
     {
         NativeMixerStrip* strip=nullptr;
