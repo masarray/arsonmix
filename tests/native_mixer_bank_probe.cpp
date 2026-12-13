@@ -3045,7 +3045,8 @@ int runBankProbe(int argc,char** argv){
         open->onClick();check(browserCommand==0,"Show Browser restores the retained page");
         browserOpen=true;host.refreshBrowserRibbon();
         check(open->getButtonText()=="Hide Browser","label follows browser state");
-        open->onClick();check(browserCommand==3,"Hide Browser requests presentation mute without destroying runtime");
+        browserCommand=-1;
+        open->onClick();check(browserCommand==0,"Hide Browser requests only visibility toggle, not stop or presentation mute");
         findButton("Spotify")->onClick();
         check(browserShortcut=="https://open.spotify.com/","music shortcut uses the existing Browser workspace");
         rackTab->onClick();
