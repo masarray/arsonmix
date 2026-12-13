@@ -7,6 +7,8 @@
 #include "SoundPadStreamCache.h"
 
 namespace armix::soundpad {
+// Linear trim; old saved values remain bit-for-bit compatible.
+inline constexpr float maxPadGain=4.f;
 // Borrowed immutable, finite, device-rate stereo PCM. The native owner must
 // retain each clip until the render thread has retired it. No ownership or
 // cross-thread publication is performed here. ALL methods are render-owner
@@ -31,7 +33,7 @@ public:
     // Invalid commands leave the existing voice untouched. One voice per pad;
     // a retrigger replaces it with a bounded click-reduction transition.
     bool trigger(std::size_t pad, ClipView clip, float gain=1.f, bool loop=false) noexcept {
-        if(pad>=pads || !clip.valid() || !std::isfinite(gain) || gain<0.f || gain>1.f)
+        if(pad>=pads || !clip.valid() || !std::isfinite(gain) || gain<0.f || gain>maxPadGain)
             return false;
         auto& v=voices_[pad];
         // Toggle at the render owner, not from potentially stale UI readback.
@@ -41,8 +43,14 @@ public:
         faults_&=~(ActiveMask{1}<<pad);
         if(clip.stream)clip.stream->request(0);
         transition(v,static_cast<unsigned>(std::min<std::size_t>(fade_,clip.frames)));
-        v.clip=clip; v.position=0; v.gain=gain; v.loop=loop;
+        v.clip=clip; v.position=0; v.gain=v.gainTarget=gain; v.gainRemaining=0; v.loop=loop;
         return true;
+    }
+    void setGain(std::size_t pad,float gain) noexcept {
+        if(pad>=pads||!std::isfinite(gain)||gain<0.f||gain>maxPadGain)return;
+        auto& v=voices_[pad];
+        if(!v.clip.valid()||v.gainTarget==gain)return;
+        v.gainTarget=gain;v.gainRemaining=64;v.gainStep=(gain-v.gain)/64.f;
     }
     bool stop(std::size_t pad) noexcept {
         if(pad>=pads)return false;
@@ -93,6 +101,10 @@ public:
                         // Fail only this voice. Never wait for disk or stall the graph.
                         faults_|=ActiveMask{1}<<pad;stop(pad);
                     }else{
+                        if(v.gainRemaining){
+                            v.gain+=v.gainStep;
+                            if(!--v.gainRemaining)v.gain=v.gainTarget;
+                        }
                         l=sample.l*v.gain*envelope;r=sample.r*v.gain*envelope;
                         if(++v.position==v.clip.frames) {
                             v.position=0;
@@ -124,8 +136,8 @@ private:
     struct Voice final {
         ClipView clip{};
         std::size_t position=0;
-        float gain=1.f,lastL=0.f,lastR=0.f,fromL=0.f,fromR=0.f;
-        unsigned remaining=0,total=0;
+        float gain=1.f,gainTarget=1.f,gainStep=0.f,lastL=0.f,lastR=0.f,fromL=0.f,fromR=0.f;
+        unsigned remaining=0,total=0,gainRemaining=0;
         bool loop=false;
     };
     static void transition(Voice& v,unsigned frames) noexcept {

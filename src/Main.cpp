@@ -2234,6 +2234,14 @@ private:
     bool applicationListPending_{};
 #endif
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
+    struct SoundPadTake {
+        armix::editor::RecorderService* recorder{};
+        int pad=-1;
+        std::uint64_t session{},bankRevision{},padGeneration{},epoch{};
+        double started{},stopped{};
+        bool cancelled=false;
+    };
+    SoundPadTake soundPadTake_;
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
 #if JUCE_WEB_BROWSER
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
@@ -14645,6 +14653,76 @@ private:
         publishSoundPad(true);
     }
 #endif
+    void soundPadRecordNotice(const juce::String& message,bool error){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_)nativeMixerHost_->notice(message,error);
+#else
+        juce::ignoreUnused(message,error);
+#endif
+    }
+    void toggleSoundPadRecord(int pad){
+        if(soundPadTake_.recorder){
+            if(soundPadTake_.pad==pad&&!soundPadTake_.stopped){
+                soundPadTake_.recorder->stop();
+                soundPadTake_.stopped=juce::Time::getMillisecondCounterHiRes();
+            }
+            publishSoundPad(true);
+            return;
+        }
+        if(!engine_.directRouteAuthorized()||!engine_.hasBoundMixerRoute()||
+           engine_.independentClockActive()||engine_.diagnosticRoute()!=armix::diagnostics::Route::normal){
+            soundPadRecordNotice("Connect a live MAIN mix before recording.",true);return;
+        }
+        if(soundPadChooser_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_){
+            soundPadRecordNotice("Finish the current audio setup or file selection first.",true);return;
+        }
+        try{
+            auto& recorder=engine_.prepareSoundPadRecorder();
+            const auto folder=settingsDirectory().getChildFile("SoundPad recordings");
+            const auto session=recorder.record(armix::editor::ui::pathFor(folder));
+            if(!session){soundPadRecordNotice("SoundPad recorder is not ready.",true);return;}
+            soundPadTake_={&recorder,pad,session,soundPad_.bankRevision(),
+                soundPad_.padGeneration(static_cast<std::size_t>(pad)),engine_.dryRoutingLabEpoch(),
+                juce::Time::getMillisecondCounterHiRes()};
+            publishSoundPad(true);
+        }catch(const std::exception&){soundPadRecordNotice("Could not start the SoundPad recorder.",true);}
+    }
+    bool serviceSoundPadRecord(){
+        auto& take=soundPadTake_;
+        if(!take.recorder)return false;
+        using Phase=armix::editor::CapturePhase;
+        const auto snap=take.recorder->snapshot();
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const auto pad=static_cast<std::size_t>(take.pad);
+        const bool stale=take.bankRevision!=soundPad_.bankRevision()||
+            take.padGeneration!=soundPad_.padGeneration(pad)||take.epoch!=engine_.dryRoutingLabEpoch();
+        bool changed=false;
+        if(!take.stopped&&(stale||now-take.started>=30000.||
+               (snap.session==take.session&&snap.framesWritten==0&&now-take.started>=4000.))){
+            take.cancelled=stale;
+            take.recorder->stop();take.stopped=now;changed=true;
+        }
+        const bool finished=snap.session==take.session&&snap.desired==armix::editor::CaptureIntent::stopped&&
+            (snap.phase==Phase::ready||snap.phase==Phase::error);
+        const bool noStart=take.stopped&&snap.session!=take.session&&now-take.stopped>=2500.;
+        if(!finished&&!noStart)return changed;
+        // Keep the sealed take queued while another pad is being decoded.
+        // Never overwrite the previous clip or re-open a driver to import.
+        if(finished&&!stale&&snap.error.empty()&&!snap.sealed.empty()&&!soundPad_.sampleLoadReady()){
+            if(!take.stopped){take.stopped=now;return true;}
+            if(now-take.stopped<5000.)return changed;
+        }
+        auto files=take.recorder->takeCompleted();
+        bool accepted=false;
+        if(finished&&!stale&&!take.cancelled&&snap.error.empty()&&files.size()==1&&files.front().frames){
+            accepted=soundPad_.load(pad,armix::editor::ui::fileFor(files.front().file));
+        }
+        if(!accepted)soundPadRecordNotice(stale?"Audio or show changed; the pad was not replaced.":
+            files.empty()?"Nothing was recorded. Check the MAIN signal and try again.":
+            "Take kept in SoundPad recordings; the pad was not replaced.",true);
+        take={};
+        return true;
+    }
     void publishSoundPad(bool force=false){
         bool detached=false;
 #if JUCE_WEB_BROWSER
@@ -14662,6 +14740,10 @@ private:
         if(force||soundPadPublished_!=soundPad_.revision()){
             soundPadPublished_=soundPad_.revision();
             const auto state=soundPad_.snapshot(detached);
+            if(auto* o=state.getDynamicObject();o&&soundPadTake_.recorder){
+                o->setProperty("recordPad",soundPadTake_.pad);
+                o->setProperty("recordFinalizing",soundPadTake_.stopped>0);
+            }
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
 #if JUCE_WEB_BROWSER
             if(legacyDetached)soundPadWindow_->emit("arMixSoundPadState",state);
@@ -14723,10 +14805,23 @@ private:
             browser_.emitEventIfBrowserIsVisible("arMixSoundPadAssignHotkey",pad);
             return;
         }
+        if(action=="soundPadRecord"){
+            const auto raw=args.getProperty("pad",{});
+            if(raw.isInt()&&int(raw)>=0&&int(raw)<int(armix::soundpad::NativeSoundPadController::padCount))
+                toggleSoundPadRecord(int(raw));
+            return;
+        }
+        if(action=="soundPadClear"&&soundPadTake_.recorder&&args.getProperty("pad",{}).isInt()&&
+           int(args.getProperty("pad",-1))==soundPadTake_.pad){
+            soundPadTake_.cancelled=true;
+            soundPadTake_.recorder->stop();
+            if(!soundPadTake_.stopped)soundPadTake_.stopped=juce::Time::getMillisecondCounterHiRes();
+        }
         if(action=="soundPadLoad"){
             const auto raw=args.getProperty("pad",{});
             if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(armix::soundpad::NativeSoundPadController::padCount)||soundPadChooser_)return;
             const auto pad=static_cast<std::size_t>(static_cast<int>(raw));
+            if(soundPadTake_.recorder&&soundPadTake_.pad==int(pad))return;
             const auto bankRevision=soundPad_.bankRevision();
             soundPadChooser_=std::make_unique<juce::FileChooser>("Load SoundPad sample",
                 juce::File::getSpecialLocation(juce::File::userMusicDirectory),
@@ -21814,7 +21909,7 @@ private:
 #if defined(_WIN32)
         if(!updaterProbeMode_)serviceApplicationCapture();
 #endif
-        if(!updaterProbeMode_){soundPad_.service();publishSoundPad();}
+        if(!updaterProbeMode_){soundPad_.service();publishSoundPad(serviceSoundPadRecord());}
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         serviceLimiterWeb();
 #endif

@@ -166,6 +166,15 @@ public:
 
     // Control/message-thread facade; no recorder ownership in UI windows.
     armix::editor::RecorderService& audioEditorRecorder() noexcept {return audioEditorRecorder_;}
+    // CONTROL only. Keep the optional writer alive until after detach();
+    // the admitted callback borrows a stable pointer, never shared ownership.
+    armix::editor::RecorderService& prepareSoundPadRecorder(){
+        if(!soundPadRecorder_){
+            soundPadRecorder_=std::make_unique<armix::editor::RecorderService>();
+            soundPadRecorderRt_.store(soundPadRecorder_.get(),std::memory_order_release);
+        }
+        return *soundPadRecorder_;
+    }
     armix::editor::PreviewTransport& audioEditorPreview() noexcept {return audioEditorPreview_;}
 
     juce::AudioDeviceManager& devices() noexcept { return deviceManager_; }
@@ -3032,6 +3041,7 @@ public:
         return soundPad_.trigger(pad,generation,gain,loop);
     }
     SoundPadRuntime::Receipt soundPadClear(std::size_t pad) noexcept {return soundPad_.clear(pad);}
+    SoundPadRuntime::Receipt soundPadSetGain(std::size_t pad,float gain) noexcept {return soundPad_.setGain(pad,gain);}
     SoundPadRuntime::Receipt soundPadStop(std::size_t pad) noexcept {return soundPad_.stop(pad);}
     void soundPadStopAll() noexcept {soundPad_.stopAll();}
     void soundPadInvalidateBank() noexcept {soundPad_.invalidate();} // SoundPad only, not device/graph epoch
@@ -5954,6 +5964,8 @@ private:
         secondaryProgrammeWorkspace_{0},secondaryProgrammeAppliedTicket_{0};
     std::atomic_flag primaryCallbackLease_=ATOMIC_FLAG_INIT;
     armix::editor::RecorderService audioEditorRecorder_;
+    std::unique_ptr<armix::editor::RecorderService> soundPadRecorder_;
+    std::atomic<armix::editor::RecorderService*> soundPadRecorderRt_{nullptr};
     armix::editor::PreviewTransport audioEditorPreview_;
     armix::editor::MainAuditionMix editorMainMix_;
     std::array<std::array<float,maxFrames>,2> editorPreviewScratch_{};
@@ -6373,11 +6385,14 @@ private:
         const CompletedCallback completed{callbackCompletedCount_};
         const auto recorderTicket=audioEditorRecorder_.ticket();
         struct RecorderBlockReceipt {
-            armix::editor::RecorderService& recorder;
+            armix::editor::RecorderService* recorder;
             std::uint64_t ticket;
             bool delivered=false;
-            ~RecorderBlockReceipt(){if(ticket&&!delivered)recorder.unavailable(ticket);}
-        } recorderReceipt{audioEditorRecorder_,recorderTicket};
+            ~RecorderBlockReceipt(){if(recorder&&ticket&&!delivered)recorder->unavailable(ticket);}
+        } recorderReceipt{&audioEditorRecorder_,recorderTicket};
+        auto* padRecorder=soundPadRecorderRt_.load(std::memory_order_acquire);
+        const auto padTicket=padRecorder?padRecorder->ticket():0;
+        RecorderBlockReceipt padReceipt{padRecorder,padTicket};
         // Fail closed if JUCE silently rerouted ASIO/WASAPI after hotplug or
         // while the user is changing devices. Atomic gate only: no name hash,
         // allocations, OS calls or device restart on the realtime callback.
@@ -6588,7 +6603,7 @@ private:
             armix::editor::LogicalMainTap recorderTap;
             bool editorMainReady=false;
             const bool editorAudition=audioEditorPreview_.requested()||editorMainMix_.active();
-            const bool requestRecorderMain=recorderTicket&&nativePcm&&!probePermit&&
+            const bool requestRecorderMain=(recorderTicket||padTicket)&&nativePcm&&!probePermit&&
                 activeDiagnosticRoute==armix::diagnostics::Route::normal&&
                 !routeReconfiguring_.load(std::memory_order_acquire)&&
                 !topologyPublicationMute_.load(std::memory_order_acquire);
@@ -6615,9 +6630,12 @@ private:
             if(routed&&recorderTap.valid()&&recorderTap.frames==samples&&
                recorderTap.epoch==dryRoutingLab_.epoch()&&
                sampleRateHz_>=1.0&&sampleRateHz_<=384000.0){
-                recorderReceipt.delivered=audioEditorRecorder_.publish(recorderTicket,recorderTap.epoch,
-                    static_cast<unsigned>(sampleRateHz_+0.5),recorderTap.left,recorderTap.right,
-                    static_cast<unsigned>(samples));
+                const auto rate=static_cast<unsigned>(sampleRateHz_+0.5);
+                const auto frames=static_cast<unsigned>(samples);
+                if(recorderTicket)recorderReceipt.delivered=audioEditorRecorder_.publish(recorderTicket,
+                    recorderTap.epoch,rate,recorderTap.left,recorderTap.right,frames);
+                if(padTicket)padReceipt.delivered=padRecorder->publish(padTicket,
+                    recorderTap.epoch,rate,recorderTap.left,recorderTap.right,frames);
             }
             if(cycle.graph){
                 cycle.graph->routedMoveRamp.begin(0,0);

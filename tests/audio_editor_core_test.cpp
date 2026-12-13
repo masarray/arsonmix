@@ -221,7 +221,7 @@ int main(){
             }
             return false;
         };
-        svc.record(root);svc.record(root);
+        CHECK(svc.record(root)==1);CHECK(svc.record(root)==0);
         CHECK(waitFor([&]{return svc.ticket()!=0;}));const auto first=svc.ticket();
         float rl[4]{.125f,.25f,.375f,.5f},rr[4]{-.125f,-.25f,-.375f,-.5f};
         CHECK(svc.publish(first,20,48000,rl,rr,4));
@@ -244,6 +244,32 @@ int main(){
         CHECK(svc.takeCompleted().empty());
         svc.stop();
         CHECK(waitFor([&]{return !svc.ticket()&&svc.snapshot().desired==CaptureIntent::stopped;}));
+    }
+    {
+        // Same admitted MAIN PCM may be consumed by Record and an explicit
+        // SoundPad take. Stopping the pad never stops or steals Record.
+        RecorderService record,pad;
+        const auto waitFor=[](auto test){
+            for(int i=0;i<1000;++i){
+                if(test())return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            }
+            return false;
+        };
+        CHECK(record.record(root/"record-main")==1&&pad.record(root/"record-pad")==1);
+        CHECK(waitFor([&]{return record.ticket()&&pad.ticket();}));
+        const auto recordTicket=record.ticket(),padTicket=pad.ticket();
+        const float left[4]{.25f,.125f,.375f,.5f},right[4]{-.25f,-.125f,-.375f,-.5f};
+        CHECK(record.publish(recordTicket,27,48000,left,right,4));
+        CHECK(pad.publish(padTicket,27,48000,left,right,4));
+        pad.stop();
+        CHECK(record.ticket()==recordTicket&&!pad.publish(padTicket,27,48000,left,right,4));
+        CHECK(record.publish(recordTicket,27,48000,left,right,4));
+        record.stop();
+        CHECK(waitFor([&]{return record.snapshot().phase==CapturePhase::ready&&
+            record.snapshot().framesWritten==8&&pad.snapshot().phase==CapturePhase::ready&&pad.snapshot().framesWritten==4;}));
+        const auto r=record.takeCompleted(),p=pad.takeCompleted();
+        CHECK(r.size()==1&&p.size()==1&&r[0].frames==8&&p[0].frames==4&&r[0].file!=p[0].file);
     }
     {
         RecorderService recorder;PreviewTransport preview;preview.deviceRate(48000);

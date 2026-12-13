@@ -250,7 +250,7 @@
    const loopButton=menuButton("Loop Play",()=>{send("soundPadLoop",{pad:i,value:!p.loop});closeMenu(true);});
    loopButton.setAttribute("role","checkbox");loopButton.setAttribute("aria-checked",String(p.loop));
    loopButton.textContent=(p.loop?"✓  ":"    ")+"Loop Play";
-   menuButton("Pad level…",()=>{menu.replaceChildren();const input=document.createElement("input");input.type="range";input.min="0";input.max="1";input.step=".01";input.value=String(p.gain);input.setAttribute("aria-label","Pad level");menu.append(input);menuButton("Apply",()=>{send("soundPadGain",{pad:i,value:Number(input.value)});closeMenu(true);});input.focus();});
+   menuButton("Pad level…",()=>{menu.replaceChildren();const input=document.createElement("input");input.type="range";input.min="0";input.max="4";input.step=".01";input.value=String(p.gain);input.setAttribute("aria-label","Pad level");menu.append(input);menuButton("Apply",()=>{send("soundPadGain",{pad:i,value:Number(input.value)});closeMenu(true);});input.focus();});
    menuButton("Stop sample",()=>{send("soundPadStop",{pad:i});closeMenu(true);});
    menuButton("Clear pad",()=>{send("soundPadClear",{pad:i});closeMenu(true);});
    fitMenu(x,y);menu.firstChild?.focus();

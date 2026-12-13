@@ -97,12 +97,18 @@ public:
     }
     std::uint64_t generation(std::size_t pad) const noexcept {return pad<padCount?generation_[pad]:0;}
     Receipt trigger(std::size_t pad,std::uint64_t generation,float gain,bool loop=false) noexcept {
-        if(pad>=padCount || !std::isfinite(gain)||gain<0.f||gain>1.f)return {Result::invalid};
+        if(pad>=padCount || !std::isfinite(gain)||gain<0.f||gain>maxPadGain)return {Result::invalid};
         const auto ep=epoch();
         if(generation!=generation_[pad]||assignmentEpoch_[pad]!=ep)return {Result::stale};
         if(!current_[pad])return {Result::empty};
         if(current_[pad]->data->stream&&current_[pad]->data->stream->failed())return {Result::invalid};
         return enqueue(Kind::trigger,pad,generation,ep,gain,loop);
+    }
+    Receipt setGain(std::size_t pad,float gain) noexcept {
+        if(pad>=padCount||!std::isfinite(gain)||gain<0.f||gain>maxPadGain)return {Result::invalid};
+        const auto ep=epoch();
+        if(!current_[pad]||assignmentEpoch_[pad]!=ep)return {Result::accepted};
+        return enqueue(Kind::gain,pad,generation_[pad],ep,gain);
     }
     Receipt stop(std::size_t pad) noexcept {
         if(pad>=padCount)return {Result::invalid};
@@ -192,6 +198,7 @@ public:
                     rtLast_[cmd.pad]=cmd.seq;
                 break;
             case Kind::stop: kernel_.stop(cmd.pad);break;
+            case Kind::gain: if(a.generation==cmd.generation)kernel_.setGain(cmd.pad,cmd.gain);break;
             }
         }
         // A stop arriving during drain must not let an older trigger survive.
@@ -256,7 +263,7 @@ private:
         push({Kind::assign,pad,seq,seq,ep,{data.left.data(),data.right.data(),data.stream?data.stream->frames():data.left.size(),data.stream.get()},1.f});
         return {Result::accepted,seq};
     }
-    enum class Kind {assign,trigger,stop};
+    enum class Kind {assign,trigger,stop,gain};
     struct Command {Kind kind=Kind::assign;std::size_t pad=0;std::uint64_t seq=0,generation=0,epoch=0;ClipView clip{};float gain=1.f;bool loop=false;};
     struct Lease {std::unique_ptr<Clip> data;std::size_t bytes=0;std::uint64_t retireAt=0,epoch=0;};
     struct Assignment {ClipView clip{};std::uint64_t generation=0;};

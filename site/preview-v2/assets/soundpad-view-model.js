@@ -14,7 +14,7 @@
  const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0,mute:false,solo:false,pflAvailable:false,pflApplied:false,pflSettled:false,pflRequested:false},pads:Array.from({length:palette.length},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",color:"",gain:.25,loop:false,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
  function accept(old,raw){
    if(!raw||!id(raw.epoch)||!id(raw.revision)||!id(raw.applied)||!Array.isArray(raw.pads)||raw.pads.length!==palette.length||BigInt(raw.epoch)<BigInt(old.epoch)||BigInt(raw.revision)<BigInt(old.revision))return old;
-   if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&(p.color===undefined||validColor(p.color))&&(p.loop===undefined||typeof p.loop==="boolean")&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=1))return old;
+   if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&(p.color===undefined||validColor(p.color))&&(p.loop===undefined||typeof p.loop==="boolean")&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=4))return old;
    const f=raw.fader;const fader=f&&id(f.channel)&&id(f.deviceEpoch)&&id(f.graphRevision)&&Number.isFinite(f.db)&&f.db>=-60&&f.db<=10?{...f}:empty().fader;
    fader.meterValid=fader.channel!=="0"&&fader.meterValid===true&&
       Number.isFinite(fader.peakL)&&fader.peakL>=0&&Number.isFinite(fader.peakR)&&fader.peakR>=0;

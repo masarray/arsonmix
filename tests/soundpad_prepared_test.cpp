@@ -45,6 +45,15 @@ int main() {
         assert(m.render(l.data(),r.data(),1));
     }
     m.reset();
+    assert(m.trigger(2,clip,1.f,true));
+    assert(m.render(l.data(),r.data(),11));
+    m.setGain(2,2.f);
+    for(int i=0;i<7;++i)assert(m.render(l.data(),r.data(),11));
+    assert(m.activeMask()==(1u<<2)&&l[10]==.5f&&r[10]==-1.f);
+    m.setGain(2,44.f);
+    assert(m.render(l.data(),r.data(),11)&&l[10]==.5f);
+    m.reset();
+    m.reset();
     // Loop period is exact across arbitrary block boundaries, with no
     // one-shot end fade or extra voice; click again stops, third click starts.
     assert(m.trigger(0,clip,1.f,true));

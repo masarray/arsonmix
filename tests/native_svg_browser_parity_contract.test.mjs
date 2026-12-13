@@ -236,7 +236,7 @@ test('mixer context menus request a transparent peer, paint an opaque fallback a
   assert.match(bank,/void showControlMenu\([\s\S]*?auto menu=makeContextSvgMenu\(\)/);
   assert.match(bank,/void showConnectMenu\([\s\S]*?auto menu=makeContextSvgMenu\(true\)/);
   assert.match(bank,/withTargetScreenArea\(\{at.x,at.y,1,1\}\)/);
-  assert.match(pad,/void showMenu\([\s\S]*?auto menu=makeSoundPadContextMenu\(\)/);
+  assert.match(pad,/void showMoreMenu\([\s\S]*?auto menu=makeSoundPadContextMenu\(\)/);
 });
 
 test('SVG Performance Check carries the exact strip or FX instance to the existing monitor',()=>{
@@ -304,22 +304,23 @@ test('DLMS tuning spans the full workspace without pausing or changing browser p
   assert.match(work,/floating_&&\(foregroundOccluded_\|\|tuningOccluded_\)/);
 });
 
-test('SoundPad context actions and picker palettes match the assembled WebView',()=>{
+test('SoundPad opens one editor with direct actions and the approved palettes',()=>{
   const strip=read('src/native_mixer/NativeSoundPadStrip.h');
   const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
   const vm=read('site/preview-v2/assets/soundpad-view-model.js');
-  const order=['Replace sample','Assign hotkey','Rename','Change icon','Change color','Loop Play','Pad level','Stop sample','Clear pad'];
-  const menu=strip.slice(strip.indexOf('auto menu=makeSoundPadContextMenu()'),strip.indexOf('const auto stillCurrent='));
-  let cursor=0;
-  for(const label of order){const next=menu.indexOf(label,cursor);assert.ok(next>=cursor,label);cursor=next+label.length;}
-  assert.match(strip,/withTargetScreenArea\(\{at.x,at.y,1,1\}\)/);
-  for(const action of ['soundPadLoad','soundPadRename','soundPadIcon','soundPadColor','soundPadLoop','soundPadGain','soundPadStop','soundPadClear'])
-    assert.ok(strip.includes('"'+action+'"'),action);
+  assert.match(strip,/openPadEditor\(page\*10\+i,at\)/);
+  for(const label of ['Choose audio file','Record sound','Loop play','Pad volume','Icon','Color','Default color'])
+    assert.ok(pop.includes('"'+label+'"'),label);
+  for(const action of ['soundPadLoad','soundPadRecord','soundPadRename','soundPadIcon','soundPadColor','soundPadLoop','soundPadGain'])
+    assert.ok(pop.includes('"'+action+'"'),action);
+  assert.match(pop,/panelUtilityAction\(b\)/);
+  assert.match(pop,/updateRecording\(int recordPad,bool saving\)/);
+  assert.match(strip,/menu.addItem\(2,"Stop sample"\);menu.addItem\(3,"Clear pad"\)/);
   for(const [name,web] of [['soundPadDefaultColours','palette'],['soundPadSwatches','swatches']]){
     const quoted=pop.split(name+'{')[1].split('}')[0];
     const expected=vm.split(web+'=Object.freeze([')[1].split(']')[0];
     assert.deepEqual(quoted.match(/"#[0-9a-f]+"/g),expected.match(/"#[0-9a-f]+"/g));
   }
-  assert.match(pop,/std::array<std::unique_ptr<Tile>,32>/);
-  assert.match(pop,/std::exchange\(applyChange/);
+  assert.match(pop,/std::array<Tile,32> icons,colours/);
+  assert.match(main,/files.size\(\)==1[\s\S]*?soundPad_\.load/);
 });

@@ -52,7 +52,7 @@ struct BankCodec final {
             const auto path=rawPath.toString(),label=rawLabel.toString(),icon=rawIcon.toString(),color=rawColor.toString().toLowerCase();
             const auto gain=static_cast<double>(rawGain);
             if(path.length()>4096||(!path.isEmpty()&&!juce::File::isAbsolutePath(path))||
-               label.length()>64||!validIcon(icon)||!validColor(color)||!std::isfinite(gain)||gain<0.||gain>1.)return false;
+               label.length()>64||!validIcon(icon)||!validColor(color)||!std::isfinite(gain)||gain<0.||gain>maxPadGain)return false;
             next[static_cast<std::size_t>(i)]={path.isEmpty()?juce::File{}:juce::File(path),label,icon,color,static_cast<float>(gain),bool(loop)};
         }
         out=std::move(next);return true;

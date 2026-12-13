@@ -72,6 +72,10 @@ public:
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
     }
+    bool sampleLoadReady() const noexcept {return !preparing();}
+    std::uint64_t padGeneration(std::size_t pad) const noexcept {
+        return pad<padCount?pads_[pad].generation:0;
+    }
     bool midiPadReady(std::size_t i)const noexcept{return i<padCount&&ready(i);}
     juce::var hotkeyTriggerRequest(int pad,std::uint64_t requestSerial) const {
         if(pad<0||static_cast<std::size_t>(pad)>=padCount||!ready(static_cast<std::size_t>(pad)))return {};
@@ -176,8 +180,13 @@ public:
             const auto rawGain=request.getProperty("value",{});
             if(!(rawGain.isDouble()||rawGain.isInt()))return false;
             const auto gain=static_cast<float>(rawGain);
-            if(!std::isfinite(gain)||gain<0.f||gain>1.f)return false;
-            if(p.gain!=gain){p.gain=gain;dirty();}return true;
+            if(!std::isfinite(gain)||gain<0.f||gain>maxPadGain)return false;
+            if(p.gain!=gain){
+                if(engine_.soundPadSetGain(i,gain).result!=Runtime::Result::accepted){
+                    setError("Pad level is busy; try again.");return false;
+                }
+                p.gain=gain;dirty();
+            }return true;
         }
         return false;
     }

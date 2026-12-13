@@ -2,7 +2,10 @@
 #pragma once
 #include "NativePanelLook.h"
 #include "NativeSoundPadGlyphAtlas.h"
+#include "../ArSonFloatingCloseButton.h"
+#include "../../engine/soundpad/PreparedSoundPad.h"
 #include <utility>
+#include <cmath>
 
 namespace armix::native_mixer {
 // Visual parity with the assembled /preview/ SoundPad pickers. These are
@@ -62,106 +65,146 @@ class NativeSoundPadEditPopover final:public juce::Component{
         }
     };
 public:
-    enum class Mode { rename, icon, colour, level };
-    NativeSoundPadEditPopover(Mode mode,const juce::var& row,int id,std::function<void(const juce::var&)> commit)
-        :kind(mode),applyChange(std::move(commit)){
+    using Edit=std::function<void(const char*,const juce::var&)>;
+    NativeSoundPadEditPopover(const juce::var& row,int pad,Edit edit,std::function<void()> more)
+        :id(pad),send(std::move(edit)),openMore(std::move(more)){
         static NativePanelLook look;
         setLookAndFeel(&look);
-        setTitle(mode==Mode::rename?"Pad name":mode==Mode::icon?"Pad icon":mode==Mode::colour?"Pad color":"Pad level");
-        if(mode==Mode::icon||mode==Mode::colour){
-            const bool icons=mode==Mode::icon;
-            const auto current=icons?row.getProperty("icon","wave").toString():effectiveSoundPadColour(row,id);
-            for(unsigned i=0;i<tiles.size();++i){
-                auto& tile=*(tiles[i]=std::make_unique<Tile>());
-                const juce::String value=icons?soundPadGlyphSources[i].id:soundPadSwatches[i];
-                tile.setTitle(icons?value:"Color "+value);
-                if(icons){static SoundPadGlyphAtlas atlas;tile.glyph=atlas.find(value);}
-                else tile.tint=juce::Colour::fromString("ff"+value.substring(1));
-                tile.setToggleState(current.equalsIgnoreCase(value),juce::dontSendNotification);
-                if(tile.getToggleState())focusTarget=&tile;
-                tile.setExplicitFocusOrder(int(i)+1);
-                tile.onClick=[this,value]{finish(value);};addAndMakeVisible(tile);
-            }
-            if(!focusTarget)focusTarget=tiles.front().get();
+        setTitle("Pad "+juce::String(id+1));
+        panelCenteredSearch(name);name.setTitle("Pad name");
+        name.setInputRestrictions(64);
+        savedName=row.getProperty("label",getTitle()).toString();
+        name.setText(savedName,false);name.onReturnKey=[this]{commitName();};
+        name.onFocusLost=[this]{commitName();};
+        const auto make=[&](juce::TextButton& b,UtilityHue hue){
+            panelUtilityAction(b);panelUtilityHue(b,hue);addAndMakeVisible(b);
+        };
+        make(file,UtilityHue::blue);make(record,UtilityHue::orange);make(loop,UtilityHue::magenta);
+        make(reset,UtilityHue::cyan);make(moreButton,UtilityHue::blue);
+        for(auto* c:std::array<juce::Component*,4>{&name,&gain,&close,&source})addAndMakeVisible(*c);
+        close.onClick=[this]{
+            if(recording&&!finalizing)dispatch("soundPadRecord");
+            dismiss();
+        };
+        file.onClick=[this]{
+            commitName();auto load=send;dismiss();
+            if(load)juce::MessageManager::callAsync([load]{load("soundPadLoad",{});});
+        };
+        record.onClick=[this]{if(!finalizing)dispatch("soundPadRecord");};
+        loop.setToggleState(bool(row.getProperty("loop",false)),juce::dontSendNotification);
+        loop.onClick=[this]{
+            dispatch("soundPadLoop",!loop.getToggleState());
+        };
+        reset.onClick=[this]{selectColour(effectiveSoundPadColour({},id));dispatch("soundPadColor",juce::String{});};
+        moreButton.onClick=[this]{
+            commitName();auto menu=openMore;dismiss();
+            if(menu)juce::MessageManager::callAsync(std::move(menu));
+        };
+        source.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
+        source.setMinimumHorizontalScale(.84f);
+        source.setInterceptsMouseClicks(false,false);
+        gain.setTitle("Pad volume");
+        gain.setSliderStyle(juce::Slider::LinearHorizontal);
+        gain.setTextBoxStyle(juce::Slider::TextBoxRight,true,64,24);
+        gain.setRange(-60.,12.,.1);
+        gain.setColour(juce::Slider::trackColourId,juce::Colour(0xff72b7ea));
+        gain.textFromValueFunction=[](double v){return v<=-60.?juce::String("Off"):juce::String(v,1)+" dB";};
+        const auto linear=double(row.getProperty("gain",.25));
+        gain.setValue(linear>0.?20.*std::log10(linear):-60.,juce::dontSendNotification);
+        gain.onDragStart=[this]{dragging=true;};
+        gain.onDragEnd=[this]{dragging=false;commitVolume();};
+        gain.onValueChange=[this]{if(!dragging)commitVolume();};
+        gain.setDoubleClickReturnValue(true,0.);
+        static SoundPadGlyphAtlas atlas;
+        for(std::size_t i=0;i<icons.size();++i){
+            auto& icon=icons[i];const juce::String key=soundPadGlyphSources[i].id;
+            icon.glyph=atlas.find(key);icon.setTitle(key);
+            icon.onClick=[this,key]{selectIcon(key);dispatch("soundPadIcon",key);};
+            addAndMakeVisible(icon);
+            auto& swatch=colours[i];const juce::String hex=soundPadSwatches[i];
+            swatch.tint=juce::Colour::fromString("ff"+hex.substring(1));swatch.setTitle("Color "+hex);
+            swatch.onClick=[this,hex]{selectColour(hex);dispatch("soundPadColor",hex);};
+            addAndMakeVisible(swatch);
         }
-        if(mode!=Mode::icon){
-            if(mode==Mode::level){
-                gain.setSliderStyle(juce::Slider::LinearHorizontal);
-                gain.setTextBoxStyle(juce::Slider::TextBoxRight,false,42,22);
-                gain.setRange(0.,1.,.01);gain.setValue(double(row.getProperty("gain",.25)),juce::dontSendNotification);
-                gain.setTitle("Pad level");gain.setColour(juce::Slider::trackColourId,juce::Colour(0xff82bded));
-                addAndMakeVisible(gain);focusTarget=&gain;
-            }else{
-                field.setTitle(mode==Mode::rename?"Pad name":"Pad color (hex)");
-                field.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
-                field.setInputRestrictions(mode==Mode::rename?64:7);
-                field.setText(mode==Mode::rename?row.getProperty("label","").toString():effectiveSoundPadColour(row,id),false);
-                field.selectAll();
-                field.onReturnKey=[this]{apply();};
-                field.onTextChange=[this]{validate();};
-                addAndMakeVisible(field);focusTarget=&field;
-            }
-            applyButton.onClick=[this]{apply();};
-            applyButton.setExplicitFocusOrder(34);
-            addAndMakeVisible(applyButton);validate();
-        }
-        if(mode==Mode::colour){
-            restore.onClick=[this]{finish(juce::String{});};
-            restore.setExplicitFocusOrder(35);addAndMakeVisible(restore);
-        }
-        field.setExplicitFocusOrder(33);gain.setExplicitFocusOrder(33);
-        setSize(mode==Mode::colour||mode==Mode::icon?220:162,
-            mode==Mode::colour?184:mode==Mode::icon?112:62);
+        selectIcon(row.getProperty("icon","wave").toString());selectColour(effectiveSoundPadColour(row,id));
+        updateRecording(-1,false);
+        setSize(396,426);
     }
     ~NativeSoundPadEditPopover()override{setLookAndFeel(nullptr);}
-    void focusFirst(){
-        if(focusTarget)focusTarget->grabKeyboardFocus();
-        if(field.isVisible())field.selectAll();
+    void refreshLoop(bool enabled){loop.setToggleState(enabled,juce::dontSendNotification);}
+    void updateRecording(int recordPad,bool saving){
+        const bool thisPad=recordPad==id;
+        const auto status=thisPad?(saving?"Saving to this pad…":"Recording MAIN • up to 30 s"):
+            recordPad>=0?"Another pad is recording":"Recording source: MAIN mix";
+        const auto caption=thisPad?(saving?"Saving…":"Stop recording"):"Record sound";
+        if(record.getButtonText()!=juce::String::fromUTF8(caption))record.setButtonText(juce::String::fromUTF8(caption));
+        if(source.getText()!=juce::String::fromUTF8(status))source.setText(juce::String::fromUTF8(status),juce::dontSendNotification);
+        record.setEnabled(recordPad<0||(thisPad&&!saving));
+        file.setEnabled(!thisPad);moreButton.setEnabled(!thisPad);
+        record.setToggleState(thisPad&&!saving,juce::dontSendNotification);
+        recording=thisPad;finalizing=saving;
+    }
+    void paint(juce::Graphics& g)override{
+        const auto label=[&](const juce::String& s,juce::Rectangle<int> r,float size){
+            g.setColour(juce::Colour(0xffdbe6eb));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,true));
+            g.drawText(s,r,juce::Justification::centredLeft);
+        };
+        label(getTitle(),{12,4,150,25},16);
+        g.setColour(juce::Colour(0xff45545b));g.drawHorizontalLine(34,12.f,float(getWidth()-12));
+        label("Pad volume",{141,141,150,18},12);
+        label("Icon",{12,181,120,20},12);
+        label("Color",{12,300,120,24},12);
     }
     void resized()override{
-        auto r=getLocalBounds().reduced(4);
-        if(kind==Mode::icon||kind==Mode::colour){
-            const auto grid=r.removeFromTop(104);
-            for(unsigned i=0;i<tiles.size();++i){
-                const int col=int(i%8),row=int(i/8);
-                const auto x=[&](int c){return grid.getX()+grid.getWidth()*c/8;};
-                tiles[i]->setBounds(x(col),grid.getY()+row*26,x(col+1)-x(col),26);
-            }
-        }
-        if(kind==Mode::icon)return;
-        r.removeFromTop(2);
-        if(kind==Mode::level)gain.setBounds(r.removeFromTop(26));
-        else field.setBounds(r.removeFromTop(24));
-        r.removeFromTop(3);
-        if(kind==Mode::colour){
-            applyButton.setBounds(r.removeFromTop(22));r.removeFromTop(2);restore.setBounds(r.removeFromTop(22));
-        }else applyButton.setBounds(r.removeFromTop(21));
+        const int right=getWidth()-12;
+        close.setBounds(right-24,4,24,24);moreButton.setBounds(right-88,4,60,24);
+        name.setBounds(12,43,right-12,29);
+        file.setBounds(10,77,180,34);record.setBounds(204,77,182,34);
+        source.setBounds(12,113,right-12,21);
+        loop.setBounds(10,139,110,34);gain.setBounds(138,157,right-138,25);
+        reset.setBounds(right-109,295,109,28);
+        placeGrid(icons,205,23);placeGrid(colours,326,22);
     }
+    int pad()const noexcept{return id;}
 private:
-    void validate(){
-        const auto text=field.getText().trim();
-        const bool ok=kind==Mode::level||(kind==Mode::rename?text.isNotEmpty():validSoundPadHex(text));
-        applyButton.setEnabled(ok);
-        if(kind==Mode::colour)field.setColour(juce::TextEditor::focusedOutlineColourId,
-            juce::Colour(ok?0xff8ac8ed:0xffd99477));
+    void placeGrid(std::array<Tile,32>& grid,int top,int pitch){
+        const int width=getWidth()-24;
+        for(int i=0;i<32;++i){
+            const int x0=12+width*(i%8)/8,x1=12+width*(i%8+1)/8;
+            grid[std::size_t(i)].setBounds(x0,top+(i/8)*pitch,x1-x0,pitch);
+        }
     }
-    void apply(){
-        if(!applyButton.isEnabled())return;
-        if(kind==Mode::level)finish(gain.getValue());
-        else finish(kind==Mode::colour?field.getText().trim().toLowerCase():field.getText().trim());
+    void selectIcon(const juce::String& key){
+        for(auto& icon:icons)icon.setToggleState(icon.getTitle()==key,juce::dontSendNotification);
     }
-    void finish(const juce::var& value){
-        if(!applyChange)return;
-        auto commit=std::exchange(applyChange,{});
+    void selectColour(const juce::String& hex){
+        for(auto& c:colours)c.setToggleState(c.getTitle().equalsIgnoreCase("Color "+hex),juce::dontSendNotification);
+    }
+    void dispatch(const char* action,const juce::var& value={}){if(send)send(action,value);}
+    void commitName(){
+        const auto next=name.getText().trim();
+        if(next.isEmpty()){name.setText(savedName,false);return;}
+        if(next==savedName)return;
+        savedName=next;dispatch("soundPadRename",next);
+    }
+    void commitVolume(){
+        const auto value=gain.getValue();
+        dispatch("soundPadGain",value<=-60.?0.:std::min(double(armix::soundpad::maxPadGain),std::pow(10.,value/20.)));
+    }
+    void dismiss(){
         if(auto* box=findParentComponentOfClass<juce::CallOutBox>())box->dismiss();
-        commit(value);
     }
-    Mode kind;
-    std::function<void(const juce::var&)> applyChange;
-    juce::Component* focusTarget=nullptr;
-    std::array<std::unique_ptr<Tile>,32> tiles;
-    juce::TextEditor field;
+    int id;
+    Edit send;
+    std::function<void()> openMore;
+    juce::String savedName;
+    bool dragging=false,recording=false,finalizing=false;
+    juce::TextEditor name;
     juce::Slider gain;
-    juce::TextButton applyButton{"Apply"},restore{"Default color"};
+    juce::Label source;
+    std::array<Tile,32> icons,colours;
+    juce::TextButton file{"Choose audio file"},record{"Record sound"},loop{"Loop play"},
+        reset{"Default color"},moreButton{"More"};
+    armix::ui::FloatingCloseButton close{"Close pad editor"};
 };
 }
