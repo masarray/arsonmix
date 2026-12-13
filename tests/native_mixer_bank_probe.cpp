@@ -75,6 +75,28 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         button.mouseUp(event({}));
     };
     {
+        juce::Component parent,content;
+        parent.setSize(400,300);content.setSize(82,72);
+        juce::CallOutBox box(content,{3,48,14,18},&parent);
+        box.setSize(118,108);
+        juce::Path shape;
+        shape.startNewSubPath(18.f,14.f);shape.lineTo(100.f,14.f);shape.lineTo(100.f,91.f);
+        shape.lineTo(18.f,91.f);shape.lineTo(18.f,65.f);shape.lineTo(8.f,54.f);
+        shape.lineTo(18.f,43.f);shape.closeSubPath();
+        SoundPadCalloutLook look;
+        juce::Image shadow,frame(juce::Image::ARGB,118,108,true);
+        juce::Graphics render(frame);
+        look.drawCallOutBoxBackground(box,render,shape,shadow);
+        check(shadow.isValid()&&frame.getPixelAt(60,97).getAlpha()>10&&frame.getPixelAt(116,4).getAlpha()==0,
+              "anchored callout adds a compact downward shadow");
+        check(frame.getPixelAt(60,14).getBlue()>frame.getPixelAt(60,17).getBlue()+40&&
+              frame.getPixelAt(17,54)==frame.getPixelAt(19,54),
+              "the cyan rim lifts the panel but never strokes the notch joint");
+        const auto saved=shadow;
+        look.drawCallOutBoxBackground(box,render,shape,shadow);
+        check(shadow==saved,"hover repaint reuses the same at-rest callout shadow");
+    }
+    {
         const auto row=juce::JSON::parse(R"({"label":"Clap","icon":"clap","color":"#00e1bc","gain":0.34})");
         juce::String sent;juce::var effective;int actions=0;
         NativeSoundPadEditPopover panel(row,0,[&](const char* action,const juce::var& value){

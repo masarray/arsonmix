@@ -345,6 +345,9 @@ test('SoundPad contour is filled and stroked as one JUCE bubble',()=>{
   const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
   const face=pop.split('class SoundPadCalloutLook')[1].split('class NativeSoundPadEditPopover')[0];
   assert.match(face,/fillPath\(outline\)/);assert.match(face,/strokePath\(outline,/);
+  assert.match(face,/if\(cachedShadow.isNull\(\)\)\{/);
+  assert.match(face,/drawForPath\(underlay,outline\)/);
+  assert.match(face,/drawImageAt\(cachedShadow,0,0\)/);
   assert.doesNotMatch(face,/drawPopupChassis|drawRect|drawLine/);
 });
 
