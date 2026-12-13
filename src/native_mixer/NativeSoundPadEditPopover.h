@@ -40,6 +40,13 @@ inline juce::PopupMenu makeSoundPadContextMenu(){
     juce::PopupMenu m;m.setLookAndFeel(&look);return m;
 }
 
+// Dedicated to SoundPad: real JUCE bubble placement and hit testing,
+// with the same ArSonMix dark chassis as the other anchored inspectors.
+class SoundPadCalloutLook final:public NativePanelLook{
+public:
+    int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 12;}
+    float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 6.f;}
+};
 class NativeSoundPadEditPopover final:public juce::Component{
     class Tile final:public juce::Button{
     public:
@@ -56,7 +63,15 @@ class NativeSoundPadEditPopover final:public juce::Component{
                 }
                 glyph->drawWithin(g,r.withSizeKeepingCentre(15,15),juce::RectanglePlacement::centred,down?.78f:1.f);
             }else{
-                g.setColour(down?tint.darker(.24f):hover?tint.brighter(.18f):tint);g.fillRoundedRectangle(r.reduced(1),3);
+                const auto d=std::min(17.f,std::min(r.getWidth(),r.getHeight())-4.f);
+                const auto dot=r.withSizeKeepingCentre(d,d);
+                g.setColour(down?tint.darker(.22f):hover?tint.brighter(.16f):tint);
+                g.fillEllipse(dot);
+                if(selected||focus||hover){
+                    g.setColour(juce::Colour(selected||focus?0xffcee6ed:0x90d1e0e4));
+                    g.drawEllipse(dot.expanded(1.8f),1.f);
+                }
+                return;
             }
             if(selected||focus||hover){
                 g.setColour(juce::Colour(selected||focus?0xffc5f4fb:0x90eaf7fb));
@@ -128,7 +143,7 @@ public:
         }
         selectIcon(row.getProperty("icon","wave").toString());selectColour(effectiveSoundPadColour(row,id));
         updateRecording(-1,false);
-        setSize(396,426);
+        setSize(326,397);
     }
     ~NativeSoundPadEditPopover()override{setLookAndFeel(nullptr);}
     void refreshLoop(bool enabled){loop.setToggleState(enabled,juce::dontSendNotification);}
@@ -151,19 +166,19 @@ public:
         };
         label(getTitle(),{12,4,150,25},16);
         g.setColour(juce::Colour(0xff45545b));g.drawHorizontalLine(34,12.f,float(getWidth()-12));
-        label("Pad volume",{141,141,150,18},12);
-        label("Icon",{12,181,120,20},12);
-        label("Color",{12,300,120,24},12);
+        label("Pad volume",{126,129,150,17},12);
+        label("Icon",{12,167,120,20},12);
+        label("Color",{12,277,120,24},12);
     }
     void resized()override{
-        const int right=getWidth()-12;
+        const int right=getWidth()-12,half=getWidth()/2;
         close.setBounds(right-24,4,24,24);moreButton.setBounds(right-88,4,60,24);
-        name.setBounds(12,43,right-12,29);
-        file.setBounds(10,77,180,34);record.setBounds(204,77,182,34);
-        source.setBounds(12,113,right-12,21);
-        loop.setBounds(10,139,110,34);gain.setBounds(138,157,right-138,25);
-        reset.setBounds(right-109,295,109,28);
-        placeGrid(icons,205,23);placeGrid(colours,326,22);
+        name.setBounds(12,39,right-12,27);
+        file.setBounds(10,69,half-16,34);record.setBounds(half+4,69,half-14,34);
+        source.setBounds(12,105,right-12,21);
+        loop.setBounds(10,128,105,34);gain.setBounds(123,143,right-123,25);
+        reset.setBounds(right-104,275,104,26);
+        placeGrid(icons,186,22);placeGrid(colours,305,21);
     }
     int pad()const noexcept{return id;}
 private:

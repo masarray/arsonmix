@@ -62,7 +62,7 @@ class NativeSoundPadStrip final : public juce::Component {
             const auto light=tone.withMultipliedSaturation(1.26f);
             const auto tint=white.interpolatedWith(tone,!loaded?0.f:hover?.23f:.12f);
             const auto p=silicone.withTrimmedBottom(2.f);
-            const auto c=p.getCentre().translated(0.f,p.getHeight()*.07f);
+            const auto c=p.getCentre().translated(0.f,p.getHeight()*.04f);
             const auto focus=hasKeyboardFocus(false);
             if(lit){
                 // RGB under translucent silicone: light in the socket, a
@@ -74,10 +74,11 @@ class NativeSoundPadStrip final : public juce::Component {
                 g.setColour(led.withAlpha(.78f));g.drawRoundedRectangle(silicone.expanded(.15f),5.1f,1.35f);
                 g.setGradientFill(juce::ColourGradient(led,0.f,p.getY(),light.darker(.42f),0.f,silicone.getBottom(),false));
                 g.fillRoundedRectangle(silicone,5.f);
-                const auto core=light.interpolatedWith(juce::Colours::white,down?.52f:.43f);
+                const auto core=light.interpolatedWith(juce::Colours::white,down?.73f:.65f);
                 juce::ColourGradient transmission(core,c.x,c.y,light.darker(.17f),
                     c.x+std::max(1.f,std::hypot(p.getWidth(),p.getHeight())*.55f),c.y,true);
-                transmission.addColour(.48,light.interpolatedWith(juce::Colours::white,.21f));
+                transmission.addColour(.15,light.interpolatedWith(juce::Colours::white,.42f));
+                transmission.addColour(.43,light.interpolatedWith(juce::Colours::white,.17f));
                 transmission.addColour(.78,led);
                 g.setGradientFill(transmission);g.fillRoundedRectangle(p,4.5f);
                 const auto rim=led.interpolatedWith(juce::Colours::white,.56f);
@@ -335,7 +336,9 @@ private:
             },[safe,stillCurrent,id,at]{if(stillCurrent().isObject())safe->showMoreMenu(id,at);});
         padEditor=editor.get();
         refreshPadRecordState();
-        openPadPopover(std::move(editor),at);
+        // Full cap screen rectangle, not the raw cursor: the notch points
+        // at the selected pad and JUCE can flip sides at a screen edge.
+        openPadPopover(std::move(editor),caps[std::size_t(id%10)].getScreenBounds());
     }
     void showMoreMenu(int id,juce::Point<int> at){
         const auto p=row(id);if(!p.isObject())return;
@@ -346,7 +349,7 @@ private:
         menu.addItem(2,"Stop sample");menu.addItem(3,"Clear pad");
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&caps[std::size_t(id%10)])
             .withTargetScreenArea({at.x,at.y,1,1}),
-            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,view,gen,epoch,at](int answer){
+            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,view,gen,epoch](int answer){
                 if(!answer||!safe||view!=safe->presentation||safe->pageIndex()!=id/10||
                    !safe->isShowing()||epoch!=safe->state.getProperty("epoch",{}))return;
                 const auto now=safe->row(id);
@@ -356,13 +359,18 @@ private:
                 if(answer==1&&safe->editShortcut){
                     const auto name=now.getProperty("label","").toString();
                     const auto label="Pad "+juce::String(id+1)+(name.isNotEmpty()?" | "+name:juce::String{});
-                    if(auto panel=safe->editShortcut(id,label))safe->openPadPopover(std::move(panel),at);
+                    if(auto panel=safe->editShortcut(id,label))safe->openPadPopover(std::move(panel),safe->caps[std::size_t(id%10)].getScreenBounds());
                 }
             });
     }
-    void openPadPopover(std::unique_ptr<juce::Component> panel,juce::Point<int> at){
-        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),{at.x,at.y,1,1},nullptr);
-        static NativePanelLook look;box.setLookAndFeel(&look);box.setArrowSize(0.f);
+    void openPadPopover(std::unique_ptr<juce::Component> panel,juce::Rectangle<int> padScreen){
+        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),padScreen,nullptr);
+        static SoundPadCalloutLook look;
+        box.setLookAndFeel(&look);
+        box.setArrowSize(9.f);
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        if(const auto* screen=displays.getDisplayForRect(padScreen))
+            box.updatePosition(padScreen,screen->userBounds.getLargestIntegerWithin());
         padPopover=&box;
     }
     juce::var levelCommand(const char* action,const juce::var& f)const{

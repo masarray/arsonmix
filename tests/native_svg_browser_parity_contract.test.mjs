@@ -324,3 +324,13 @@ test('SoundPad opens one editor with direct actions and the approved palettes',(
   assert.match(pop,/std::array<Tile,32> icons,colours/);
   assert.match(main,/files.size\(\)==1[\s\S]*?soundPad_\.load/);
 });
+
+test('SoundPad one-pad editor is visibly anchored to the actual cap',()=>{
+  const strip=read('src/native_mixer/NativeSoundPadStrip.h');
+  const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
+  assert.match(strip,/openPadPopover\(std::move\(editor\),caps\[std::size_t\(id%10\)\].getScreenBounds\(\)\)/);
+  assert.match(strip,/setArrowSize\(9.f\)/);
+  assert.match(strip,/updatePosition\(padScreen,screen->userBounds.getLargestIntegerWithin\(\)\)/);
+  assert.match(pop,/fillEllipse\(dot\)/);
+  assert.match(pop,/setSize\(326,397\)/);
+});

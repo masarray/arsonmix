@@ -114,6 +114,21 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         fader->onDragEnd();check(sent=="soundPadGain"&&std::abs(double(effective)-1.995)<.002,"+6 dB raises the sample");
         name->setText("  Crowd  ",false);name->onReturnKey();
         check(sent=="soundPadRename"&&effective.toString()=="Crowd","Name commits trimmed text");
+        {
+            juce::Component host,body;
+            host.setSize(900,640);body.setSize(panel.getWidth(),panel.getHeight());
+            const juce::Rectangle<int> leftPad{35,282,78,76},rightPad{787,282,78,76};
+            SoundPadCalloutLook look;
+            juce::CallOutBox bubble(body,leftPad,&host);
+            bubble.setLookAndFeel(&look);bubble.setArrowSize(9.f);
+            bubble.updatePosition(leftPad,host.getLocalBounds());
+            check(host.getLocalBounds().contains(bubble.getBounds())&&bubble.getBounds().getCentreX()>leftPad.getRight(),
+                  "Pad callout fits on the right of a left-edge pad");
+            bubble.updatePosition(rightPad,host.getLocalBounds());
+            check(host.getLocalBounds().contains(bubble.getBounds())&&bubble.getBounds().getCentreX()<rightPad.getX(),
+                  "Pad callout flips left at the opposite edge");
+            bubble.setLookAndFeel(nullptr);
+        }
         if(evidencePath){
             panel.setVisible(true);
             auto filePath=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(evidencePath))
