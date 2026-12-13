@@ -571,8 +571,9 @@ public:
     std::function<void(const char*)> onBrowserShortcut;
     std::function<bool()> browserVisible;
     void refreshBrowserRibbon(){
-        const auto label=onBrowser?(browserVisible&&browserVisible()?"Hide Browser":"Show Browser"):"Browser unavailable";
-        browserToggle.setButtonText(label);
+        const bool visible=onBrowser&&browserVisible&&browserVisible();
+        browserToggle.setToggleState(visible,juce::dontSendNotification);
+        browserToggle.setButtonText(onBrowser?(visible?"Hide Browser":"Show Browser"):"Browser unavailable");
         browserToggle.setEnabled(bool(onBrowser));
         for(std::size_t i=1;i<browserButtons().size();++i)browserButtons()[i]->setEnabled(bool(onBrowserShortcut));
     }
@@ -920,7 +921,22 @@ private:
     WorkflowRibbon ribbon;
     juce::Component browserCommands;
     juce::Viewport browserViewport;
-    NativeMixerBank::ScrollRibbonButton browserToggle{"Show Browser"};
+    class BrowserVisibilityButton final:public NativeMixerBank::ScrollRibbonButton{
+    public:
+        BrowserVisibilityButton():ScrollRibbonButton("Show Browser"){}
+    private:
+        void paintButton(juce::Graphics& g,bool over,bool down) override{
+            juce::TextButton::paintButton(g,over,down);
+            if(!isEnabled()||!getToggleState())return;
+            auto lens=getLocalBounds().toFloat().withTrimmedBottom(2.f).reduced(2.f);
+            if(down)lens.translate(0.f,1.f);
+            // Small two-pass inset glow; no blur, animation or extra repaint loop.
+            g.setColour(juce::Colour(0x2365dcff));
+            g.drawRoundedRectangle(lens,lens.getHeight()*.5f,2.6f);
+            g.setColour(juce::Colour(0x8465dcff));
+            g.drawRoundedRectangle(lens,lens.getHeight()*.5f,.8f);
+        }
+    } browserToggle;
     class BrowserServiceButton final:public NativeMixerBank::ScrollRibbonButton{
     public:
         BrowserServiceButton(const char* label,const char* markup):ScrollRibbonButton(label){

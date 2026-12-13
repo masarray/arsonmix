@@ -335,9 +335,9 @@ test('SoundPad one-pad editor is visibly anchored to the actual cap',()=>{
   assert.match(strip,/setArrowSize\(9.f\)/);
   assert.match(strip,/updatePosition\(padScreen,screen->userBounds.getLargestIntegerWithin\(\)\)/);
   assert.match(pop,/fillEllipse\(dot\)/);
-  assert.match(pop,/setSize\(342,452\)/);
+  assert.match(pop,/setSize\(342,476\)/);
   assert.doesNotMatch(pop,/MAIN mix|Recording source:/);
-  assert.match(pop,/clear.setBounds\(right-29,423,29,25\)/);
+  assert.match(pop,/clear.setBounds\(footer.removeFromRight\(28\)\)/);
 });
 
 
@@ -373,7 +373,7 @@ test('SoundPad segments use the persisted mode and a dedicated horizontal volume
  const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
  const bank=read('src/NativeSoundPadBank.h'),controller=read('src/NativeSoundPadController.h');
  assert.match(pop,/styleKeys\(\).*return \{&latch,&pause,&replay,&play\}/);
- assert.match(pop,/gain.setBounds\(108,171,right-108,29\)/);
+ assert.match(pop,/gain.setBounds\(innerRow\(178,28\).withTrimmedLeft\(volumeLabelWidth\+gap\)\)/);
  assert.match(bank,/getProperty\("playbackStyle",int\(PlaybackStyle::replay\)\)/);
  assert.match(bank,/setProperty\("playbackStyle",int\(p.style\)\)/);
  assert.match(controller,/soundPadTrigger\(i,p.generation,p.gain,p.loop,p.style\)/);

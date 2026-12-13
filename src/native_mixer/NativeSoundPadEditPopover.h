@@ -307,7 +307,7 @@ public:
         }
         selectIcon(row.getProperty("icon","wave").toString());selectColour(effectiveSoundPadColour(row,id));
         updateRecording(-1,false);
-        setSize(342,452);
+        setSize(342,476);
     }
     ~NativeSoundPadEditPopover()override{setLookAndFeel(nullptr);}
     void refreshPlayback(const juce::var& row){
@@ -333,42 +333,50 @@ public:
             g.setColour(juce::Colour(0xffdbe6eb));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,true));
             g.drawText(s,r,juce::Justification::centredLeft);
         };
-        label(getTitle(),{12,4,150,25},16);
-        g.setColour(juce::Colour(0xff45545b));g.drawHorizontalLine(34,12.f,float(getWidth()-12));
-        g.drawHorizontalLine(205,12.f,float(getWidth()-12));
-        g.drawHorizontalLine(417,12.f,float(getWidth()-12));
-        label("Playback style",{12,111,180,18},12);
-        label("Pad volume",{12,173,104,25},12);
-        label("Icon",{12,208,120,20},12);
-        label("Color",{12,310,120,20},12);
+        const auto content=[this](int y,int h){return innerRow(y,h);};
+        label(getTitle(),content(6,24).withTrimmedRight(32),16);
+        g.setColour(juce::Colour(0xff45545b));
+        for(const int y:{34,211,435})g.drawHorizontalLine(y,float(inset),float(getWidth()-inset));
+        label("Playback style",content(118,16),12);
+        label("Pad volume",content(178,28).withWidth(volumeLabelWidth),12);
+        label("Icon",content(216,16),12);
+        label("Color",content(328,16),12);
         const auto rail=modeRail().toFloat();
         g.setColour(juce::Colour(0xff141d21));g.fillRoundedRectangle(rail,4.f);
         g.setColour(juce::Colour(0xff495b64));g.drawRoundedRectangle(rail.reduced(.5f),3.5f,1.f);
     }
     void resized()override{
-        const int right=getWidth()-12,half=getWidth()/2;
-        close.setBounds(right-24,4,24,24);
-        name.setBounds(12,39,right-12,27);
-        file.setBounds(10,69,half-16,34);record.setBounds(half+4,69,half-14,34);
+        close.setBounds(innerRow(6,24).removeFromRight(24));
+        name.setBounds(innerRow(40,28));
+        auto source=innerRow(76,32);
+        file.setBounds(source.removeFromLeft((source.getWidth()-gap)/2));
+        source.removeFromLeft(gap);record.setBounds(source);
         const auto rail=modeRail().reduced(1);
         for(int i=0;i<4;++i){
             const int x0=rail.getX()+rail.getWidth()*i/4,x1=rail.getX()+rail.getWidth()*(i+1)/4;
             styleKeys()[std::size_t(i)]->setBounds(x0,rail.getY(),x1-x0,rail.getHeight());
         }
-        loop.setBounds(right-35,131,35,28);
-        gain.setBounds(108,171,right-108,29);
-        reset.setBounds(10,423,104,25);
-        stop.setBounds(right-129,423,29,25);moreButton.setBounds(right-94,423,59,25);clear.setBounds(right-29,423,29,25);
-        placeGrid(icons,228,20);placeGrid(colours,332,20);
+        loop.setBounds(innerRow(140,28).removeFromRight(loopWidth));
+        gain.setBounds(innerRow(178,28).withTrimmedLeft(volumeLabelWidth+gap));
+        auto footer=innerRow(440,28);
+        reset.setBounds(footer.removeFromLeft(104));
+        clear.setBounds(footer.removeFromRight(28));footer.removeFromRight(gap);
+        if(moreButton.isVisible()){
+            moreButton.setBounds(footer.removeFromRight(58));footer.removeFromRight(gap);
+        }else moreButton.setBounds({});
+        stop.setBounds(footer.removeFromRight(28));
+        placeGrid(icons,238,20);placeGrid(colours,350,20);
     }
     int pad()const noexcept{return id;}
 private:
-    juce::Rectangle<int> modeRail()const noexcept{return {12,131,getWidth()-68,28};}
+    static constexpr int inset=14,gap=8,loopWidth=34,volumeLabelWidth=86;
+    juce::Rectangle<int> innerRow(int y,int h)const noexcept{return {inset,y,getWidth()-2*inset,h};}
+    juce::Rectangle<int> modeRail()const noexcept{return innerRow(140,28).withTrimmedRight(loopWidth+gap);}
     std::array<StyleKey*,4> styleKeys()noexcept{return {&latch,&pause,&replay,&play};}
     void placeGrid(std::array<Tile,32>& grid,int top,int pitch){
-        const int width=getWidth()-24;
+        const int width=getWidth()-2*inset;
         for(int i=0;i<32;++i){
-            const int x0=12+width*(i%8)/8,x1=12+width*(i%8+1)/8;
+            const int x0=inset+width*(i%8)/8,x1=inset+width*(i%8+1)/8;
             grid[std::size_t(i)].setBounds(x0,top+(i/8)*pitch,x1-x0,pitch);
         }
     }

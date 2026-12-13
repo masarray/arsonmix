@@ -92,6 +92,17 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         auto* cyan=button("Color #00e1bc");auto* reset=button("Default color");
         check(file&&record&&loop&&latch&&pause&&replay&&replay->getToggleState()&&play&&stop&&clear&&clap&&clap->getToggleState()&&drum&&cyan&&cyan->getToggleState()&&reset,
               "One Pad Editor shows source, Loop, selected icon and selected color");
+        for(auto* first:panel.getChildren()){
+            if(!first->isVisible())continue;
+            check(!first->getBounds().isEmpty()&&panel.getLocalBounds().contains(first->getBounds()),
+                  "Each visible Pad Settings control fits inside the callout");
+            for(auto* second:panel.getChildren())
+                if(first!=second&&second->isVisible())
+                    check(!first->getBounds().intersects(second->getBounds()),
+                          "Visible Pad Settings controls do not collide");
+        }
+        check(record->getX()-file->getRight()==8&&loop->getX()-play->getRight()==9,
+              "Source buttons and the independent Loop have deliberate gutters");
         check(actions==0,"Opening a pad editor does not play or record");
         record->onClick();check(actions==1&&sent=="soundPadRecord","Record targets this pad");
         panel.updateRecording(0,false);check(record->getToggleState()&&!file->isEnabled()&&button("Stop recording"),
@@ -3170,9 +3181,12 @@ int runBankProbe(int argc,char** argv){
         check(browserCommand<0&&browserShortcut.isEmpty(),"selecting Browser never navigates or starts audio");
         open->onClick();check(browserCommand==0,"Show Browser restores the retained page");
         browserOpen=true;host.refreshBrowserRibbon();
-        check(open->getButtonText()=="Hide Browser","label follows browser state");
+        check(open->getButtonText()=="Hide Browser"&&open->getToggleState(),"lit toggle follows actual Browser visibility");
         browserCommand=-1;
         open->onClick();check(browserCommand==0,"Hide Browser requests only visibility toggle, not stop or presentation mute");
+        browserOpen=false;host.refreshBrowserRibbon();
+        check(open->getButtonText()=="Show Browser"&&!open->getToggleState(),
+              "Hidden Browser clears the light without dispatching a playback action");
         findButton("Spotify")->onClick();
         check(browserShortcut=="https://open.spotify.com/","music shortcut uses the existing Browser workspace");
         auto* suno=findButton("Suno");
