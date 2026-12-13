@@ -1302,7 +1302,7 @@ public:
             }else{
                 const auto& port=menuPorts_[static_cast<std::size_t>(i-1)];
                 label=menuDevice_.isEmpty()?port.name:menuDevice_+" / "+port.name;
-                tag=driver=="ASIO"?"ASIO":driver.startsWith("Windows Audio")?"WASAPI":"Direct";
+                tag=port.sharesExternal?"SUM EXT":driver=="ASIO"?"ASIO":driver.startsWith("Windows Audio")?"WASAPI":"Direct";
             }
             auto bounds=row.reduced(11,0);
             if(used)tag="IN USE";

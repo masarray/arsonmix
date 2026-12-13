@@ -2389,7 +2389,7 @@ public:
                 return; // second side waits for the worker's ACK
             }
             if(dlmsPlaybackDevice()==intent.device&&dlmsDirectIdentity()==intent.identity)
-                (void)setDlmsRoute(dlmsDesignRevision(),ep,id,intent.pin,intent.port,intent.mute);
+                (void)setDlmsRoute(dlmsDesignRevision(),ep,id,intent.pin,intent.port,intent.mute,false);
             return;
         }
     }
@@ -2467,7 +2467,8 @@ public:
     }
     auto dlmsPorts() const {
         return acceptedMixerBinding_&&directFence_.permitted()&&!independent_.active()
-            ?dryRoutingLab_.dlmsPorts(acceptedMixerBinding_->outputNames):std::vector<LiveDryRoutingLab::DlmsPort>{};
+            ?dryRoutingLab_.dlmsPorts(acceptedMixerBinding_->outputNames,
+                acceptedMixerBinding_->backend=="ASIO"?acceptedMixerBinding_->playback:juce::String{}):std::vector<LiveDryRoutingLab::DlmsPort>{};
     }
     const auto& dlmsRoutes() const noexcept {return dryRoutingLab_.dlmsRoutes();}
     auto dlmsReadback() const noexcept {return dryRoutingLab_.dlmsReadback();}
@@ -2489,7 +2490,7 @@ public:
     bool setDlmsAfsMode(armix::lms::afs::Runtime::Mode m) noexcept {return dryRoutingLab_.setDlmsAfsMode(m);}
     bool editDlmsAfs(armix::lms::afs::Edit e,int slot,std::uint64_t gen) noexcept {return dryRoutingLab_.editDlmsAfs(e,slot,gen);}
     bool setDlmsAfsOptions(armix::lms::afs::Options options) noexcept {return dryRoutingLab_.setDlmsAfsOptions(options);}
-    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name,bool muted=true){
+    bool setDlmsRoute(std::uint64_t expected,std::uint64_t ep,const std::string& id,int physical,const juce::String& name,bool muted=true,bool explicitPatch=true){
         // Unassign always succeeds locally, without a driver call.
         if(physical<0){
             const bool ok=dryRoutingLab_.removeDlmsRoute(expected,id);
@@ -2512,7 +2513,7 @@ public:
         if(deviceManager_.getCurrentAudioDevice()!=device||
            !armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,binding)||
            acceptedMixerBinding_->outputNames!=binding.outputNames)return false;
-        const bool ok=dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name,muted);
+        const bool ok=dryRoutingLab_.setDlmsRoute(expected,pins,binding.rate,id,physical,name,muted,explicitPatch);
         if(ok){
             cancelPendingDlmsWasapi(id);dropUnusedDlmsWasapi();
             const auto identity=dlmsDirectIdentity();

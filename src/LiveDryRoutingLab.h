@@ -4221,8 +4221,8 @@ public:
         return true;
     }
     using DlmsStage=armix::lms::LiveSpeakerOutputStage;
-    struct DlmsPort {int physical=-1,ordinal=-1;juce::String name;bool occupied=false;};
-    std::vector<DlmsPort> dlmsPorts(const juce::StringArray& names) const {
+    struct DlmsPort {int physical=-1,ordinal=-1;juce::String name;bool occupied=false,sharesExternal=false;};
+    std::vector<DlmsPort> dlmsPorts(const juce::StringArray& names,const juce::String& shareAsioDevice={}) const {
         std::vector<DlmsPort> result;
         if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epoch())return result;
         const int count=callbackOutputCount_.load(std::memory_order_acquire);
@@ -4232,11 +4232,17 @@ public:
         const auto reserved=sink.reserved();
         for(std::size_t i=0;i<sink.reservedCount();++i)
             if(reserved[i]>=0&&reserved[i]<count)used.set(static_cast<std::size_t>(reserved[i]));
+        DlmsStage::Occupied canSum;
+        const auto ep=epoch();
         for(const auto& row:nativeAccepted_.graph.roster.channels()){
-            const auto pair=nativePublisher_.externalOutput(epoch(),nativeAccepted_.pcmRevision,row.id);
-            for(int ordinal:{pair.first,pair.second})if(ordinal>=0&&ordinal<count&&
-                !dlmsStage_.externalPinProtected(epoch(),ordinal))
-                used.set(static_cast<std::size_t>(ordinal));
+            const auto pair=nativePublisher_.externalOutput(ep,nativeAccepted_.pcmRevision,row.id);
+            // Only an accepted direct ASIO EXT is eligible; a logical alias
+            // or an unknown occupant keeps exclusive ownership of its pins.
+            const bool verified=shareAsioDevice.isNotEmpty()&&externalOutputEpoch_==ep&&
+                !logicalOutputs_.assignedPort(row.id.value)&&
+                std::find(externalOutputVerified_.begin(),externalOutputVerified_.end(),row.id.value)!=externalOutputVerified_.end();
+            for(int ordinal:{pair.first,pair.second})if(ordinal>=0&&ordinal<count)
+                (verified?canSum:used).set(static_cast<std::size_t>(ordinal));
         }
         result.reserve(static_cast<std::size_t>(count));
         for(int i=0;i<count;++i){
@@ -4244,7 +4250,10 @@ public:
             if(physical<0||physical>=names.size())continue;
             const auto name=names[physical];
             if(name.isEmpty()||armix::device::uniqueNamedPin(names,name)!=physical)continue;
-            result.push_back({physical,i,name,used.test(static_cast<std::size_t>(i))});
+            const auto index=static_cast<std::size_t>(i);
+            const bool occupied=used.test(index)||(shareAsioDevice.isNotEmpty()&&
+                logicalOutputPairReserved(shareAsioDevice,physical,physical));
+            result.push_back({physical,i,name,occupied,!occupied&&canSum.test(index)});
         }
         return result;
     }
@@ -4273,19 +4282,28 @@ public:
     // Route authority is an explicit selection against the current named device
     // inventory. Design and ordinary controls do not requery or reopen the driver.
     bool setDlmsRoute(std::uint64_t expected,const armix::device::JuceActivePortSnapshot& pins,
-                      double rate,const std::string& id,int physical,const juce::String& name,bool muted=true){
+                      double rate,const std::string& id,int physical,const juce::String& name,bool muted=true,bool explicitPatch=false){
         if(expected!=dlmsDesignRevision_||!dlmsDesign_||!channelIdPhysicalPcmActive()||
            !matchesSessionDevice(pins)||pins.epoch!=nativeAccepted_.deviceEpoch)return false;
         auto routes=dlmsStage_.desiredEpoch()==pins.epoch?dlmsStage_.routes():std::vector<DlmsStage::Route>{};
         std::erase_if(routes,[&](const auto& r){return r.outputId==id;});
-        const auto ports=dlmsPorts(pins.outputNames);
+        const auto ports=dlmsPorts(pins.outputNames,explicitPatch&&pins.typeName=="ASIO"?pins.deviceName:juce::String{});
         const auto it=std::find_if(ports.begin(),ports.end(),[&](const auto& p){
             return p.physical==physical&&p.name==name&&!p.occupied&&std::none_of(routes.begin(),routes.end(),[&](const auto& r){return r.ordinal==p.ordinal;});
         });
         if(it==ports.end())return false;
         const auto identity=(pins.typeName+"|"+pins.deviceName+"|"+name+"|"+juce::String(physical)).toStdString();
         routes.push_back({id,identity,it->ordinal,muted}); // preserve the selecting strip’s mute intent
-        return dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,*dlmsDesign_,std::move(routes),true);
+        if(!dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,
+            *dlmsDesign_,std::move(routes),true,it->sharesExternal?it->ordinal:-1))return false;
+        if(it->sharesExternal){
+            for(auto& patch:externalOutputAssignments_)
+                if(patch.playbackDevice==pins.deviceName&&(patch.left==physical||patch.right==physical)&&
+                   std::find(externalOutputVerified_.begin(),externalOutputVerified_.end(),patch.channel.value)!=externalOutputVerified_.end())
+                    patch.speakerProtected=true;
+            nativeControlDirty_=true;
+        }
+        return true;
     }
     int dlmsAuxFirstOrdinal() const noexcept {
         if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epoch())return -1;

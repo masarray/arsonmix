@@ -125,16 +125,31 @@ int main(){
     }
     // Renderer consumes the actual borrowed EXT hardware slice before its
     // final writes. MAIN and the unrelated speaker remain independent.
-    {
+    for(bool dlmsAfterExt:{false,true}){
         constexpr std::uint64_t ep=11;
         LiveSpeakerOutputStage sharedStage;
         auto config=source;
         config.outputs[0].limiterEnabled=true;config.outputs[0].ceilingDbfs=-12.;
         config.outputs[1].limiterEnabled=false;
-        assert(sharedStage.submit(ep,48000.,256,4,config,stereo));
-        sharedStage.poll(ep);
-        sharedStage.protectExternalPin(ep,2);
         auto busy=occupied;busy.set(2);
+        if(dlmsAfterExt){
+            // Old EXT is already writing this pin. A nonexistent or AUX
+            // destination may not accidentally arm or suppress its output.
+            assert(!sharedStage.submit(ep,48000.,256,4,config,stereo,true,1));
+            assert(!sharedStage.submit(ep,48000.,256,4,config,stereo,true,4));
+            assert(!sharedStage.externalPinProtected(ep,2));
+            assert(sharedStage.submit(ep,48000.,256,4,config,stereo,true,2));
+            // Between the accepted patch and the first compiled speaker
+            // plan no raw EXT may reach the newly designated speaker.
+            const auto guarded=sharedStage.sharedExternalPins(ep,4,busy);
+            buf[2].fill(.8f);buf[3].fill(.7f);
+            LiveSpeakerOutputStage::suppressUnprocessedExternal(hw.data(),4,256,guarded,{});
+            assert(guarded.count()==1&&guarded.test(2)&&buf[2].back()==0.f&&buf[3].back()==.7f);
+        }else{
+            assert(sharedStage.submit(ep,48000.,256,4,config,stereo));
+            sharedStage.protectExternalPin(ep,2);
+        }
+        sharedStage.poll(ep);
         const auto pinMask=sharedStage.sharedExternalPins(ep,4,busy);
         assert(pinMask.count()==1&&pinMask.test(2));
         assert(sharedStage.sharedExternalPins(ep+1,4,busy).none());
@@ -168,5 +183,5 @@ int main(){
         renderShared(.9f);
         assert(buf[2].back()==0.f); // never sends raw EXT when DLMS disappears
     }
-    std::puts("PASS DLMS primary/aux sink and protected EXT: mix, limiting, MAIN isolation and route revocation");
+    std::puts("PASS DLMS primary/aux sink and protected EXT: both patch orders, limiting, MAIN isolation and route revocation");
 }

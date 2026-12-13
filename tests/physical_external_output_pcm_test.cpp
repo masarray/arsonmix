@@ -4,6 +4,8 @@
 #endif
 // O1: deterministic buffer-level proof. This does not certify physical FAT.
 #include "../engine/device/PreparedExtOutputBank.h"
+#include "../engine/lms/LiveSpeakerOutputStage.h"
+#include "../engine/lms/OfflineSpeakerEditor.h"
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/FxMoveRamp.h"
 #include "../engine/core/DynamicNativeSessionPublisher.h"
@@ -293,6 +295,44 @@ static void verifySourceOnlyAndSharedSums() {
     assert(near(h.output[2][63],.07f));
     assert(near(h.output[3][63],.04f));
     assert(h.publisher.externalOutput(h.epoch,1,h.voice).first==-1);
+}
+static void verifyTwoExtSourcesJoinOneProtectedSpeakerPair() {
+    using armix::lms::LiveSpeakerOutputStage;
+    using armix::lms::OfflineSpeakerEditor;
+    Harness h(true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.voice,2,3,4));
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.music,2,3,4));
+    assert(h.render(4)&&near(h.output[2].back(),.32f)&&near(h.output[3].back(),.14f));
+    LiveSpeakerOutputStage stage;
+    auto design=OfflineSpeakerEditor::newStereoFourWay();
+    design.ways=1;design.crossoverHz.clear();design.outputs.resize(2);
+    for(auto& out:design.outputs){out.section=0;out.limiterEnabled=true;out.ceilingDbfs=-10.;}
+    assert(stage.submit(h.epoch,48000.,Harness::frames,4,design,
+        {{"OUT-1","ASIO:left",2,false},{"OUT-2","ASIO:right",3,false}},false,2));
+    assert(stage.submit(h.epoch,48000.,Harness::frames,4,design,
+        {{"OUT-1","ASIO:left",2,false},{"OUT-2","ASIO:right",3,false}},false,3));
+    stage.poll(h.epoch);
+    LiveSpeakerOutputStage::Occupied busy;
+    for(int pin:{0,1,2,3})busy.set(pin);
+    std::array<float,Harness::frames> feedL{},feedR{};
+    feedL.fill(.1f);feedR.fill(.05f);
+    const auto render=[&]{
+        assert(h.render(4));
+        const auto l=h.output[0],r=h.output[1];
+        const auto protectedPins=stage.sharedExternalPins(h.epoch,4,busy);
+        assert(protectedPins.count()==2);
+        LiveSpeakerOutputStage::Render lease(stage,h.epoch,true);
+        const auto written=lease.process(feedL.data(),feedR.data(),h.outputPointers.data(),4,Harness::frames,
+            busy&~protectedPins,{},stage.authorizedExternalFeed(h.epoch,4,protectedPins));
+        LiveSpeakerOutputStage::suppressUnprocessedExternal(h.outputPointers.data(),4,Harness::frames,protectedPins,written);
+        assert(h.output[0]==l&&h.output[1]==r);
+    };
+    for(int n=0;n<32;++n)render();
+    assert(near(h.output[2].back(),std::pow(10.f,-10.f/20.f))&&near(h.output[3].back(),.19f));
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.voice,-1,-1,4));
+    for(int n=0;n<400;++n)render();
+    assert(near(h.output[2].back(),.17f)&&near(h.output[3].back(),.09f));
+    std::puts("TWO_ASIO_EXT_SOURCES_AND_DLMS_SHARE_WITH_LIMITER_AND_MAIN_ISOLATION_PASS");
 }
 // Full eight-pin fixture: each destination receives a distinct accepted
 // ChannelId post-FX PCM signal. This is NOT a physical-device FAT.
@@ -1521,6 +1561,7 @@ int main() {
     verifyMainOnlyMuteAndFullGraphTransitions();
     verifyLegacyMoveKeepsOtherSinksLive();
     verifySourceOnlyAndSharedSums();
+    verifyTwoExtSourcesJoinOneProtectedSpeakerPair();
     verifyLiveFaderMuteAnd2PortBounds();
     std::puts("O1 physical external OUT: independent PCM, SRC ONLY, gain/mute, shared sum and stale target PASS");
     return 0;

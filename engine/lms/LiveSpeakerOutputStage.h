@@ -163,9 +163,9 @@ private:
     }
 public:
     bool submit(std::uint64_t epoch,double rate,int capacity,int physical,const OfflineSpeakerDraft& design,
-                std::vector<Route> routes,bool enableAuxSlots=false){
+                std::vector<Route> routes,bool enableAuxSlots=false,int explicitSharedOrdinal=-1){
         const int count=enableAuxSlots?destinationCount(physical):physical;
-        if(routes.empty()){clear();return true;}
+        if(routes.empty()){if(explicitSharedOrdinal!=-1)return false;clear();return true;}
         if(!epoch||count<1||count>maxPins||capacity<1||capacity>8192||routes.size()>maxRoutes||
            !std::isfinite(rate)||rate<8000.||rate>384000.||!OfflineSpeakerDraftPolicy::valid(design))return false;
         Intent w{epoch,revision_+1,rate,capacity,count,physical,design,std::move(routes),{}};
@@ -178,6 +178,8 @@ public:
                !names.insert(r.identity).second||!output(w.design,r.outputId))return false;
             used.set(static_cast<std::size_t>(r.ordinal));
         }
+        if(explicitSharedOrdinal!=-1&&(explicitSharedOrdinal<0||explicitSharedOrdinal>=physical||
+           !used.test(static_cast<std::size_t>(explicitSharedOrdinal))))return false;
         if(desired_&&desired_->epoch!=epoch)clear();
         for(const auto& r:w.routes)if(!r.mute){
             const auto i=static_cast<std::size_t>(r.ordinal);
@@ -199,6 +201,9 @@ public:
         // A changed pin/band/mute immediately loses its old authorization.
         // Unchanged destinations continue while the latest DSP intent coalesces.
         for(std::size_t i=0;i<authority_.size();++i)authority_[i].store(w.token[i],std::memory_order_release);
+        // Only an explicit, verified output patch can authorize an existing EXT
+        // contribution to this speaker. Revoke old route tokens before arming.
+        if(explicitSharedOrdinal>=0)protectExternalPin(epoch,explicitSharedOrdinal);
         const auto* installed=publisher_.controlPrepared(epoch,publisher_.lastRevision());
         const bool hot=desired_&&!dirty_&&!failed_&&installed&&installed->settled.load(std::memory_order_acquire)&&
             installed->gainCount==w.routes.size()&&sameDspExceptGain(*desired_,w);
