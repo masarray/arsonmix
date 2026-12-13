@@ -6850,6 +6850,15 @@ private:
             }
             if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending())continue;
             if(operatorOutputMuted_&&a.target.param!=P::playerPause&&a.target.param!=P::playerStop&&a.target.param!=P::streamDisarm&&a.target.param!=P::showRecall)continue;
+            if(a.target.param==P::pflToggle){
+                const auto pfl=engine_.nativePflSnapshot();
+                if(!armix::midi::midiPflEligible(pfl,a.epoch,a.graph,a.target.channel))continue;
+                const auto id=armix::mixer::ChannelId{a.target.channel};
+                const bool enable=pfl.getProperty("requested",{})!=juce::var(armix::midi::token(id.value));
+                cancelPhysicalLoopback();
+                (void)engine_.selectPfl(a.epoch,a.graph,id,enable);
+                continue;
+            }
             if(a.target.param==P::streamArm||a.target.param==P::streamDisarm){
                 const bool arm=a.target.param==P::streamArm;
                 if(arm==engine_.secondaryArmed()||engine_.secondarySelectedEndpointId().empty())continue;

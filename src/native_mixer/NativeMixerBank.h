@@ -2646,8 +2646,10 @@ private:
                 }
             }
         }
-        else if(action=="SET_PFL")
+        else if(action=="SET_PFL"){
+            menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"),!projection.logicalOnly&&projection.allows(*channel,action));
             menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
+        }
         else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
         else{
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
@@ -2673,7 +2675,8 @@ private:
                 safe->showFxShortcut(*target,-1,action);return;
             }
             if(!identity){
-                if(action!="SET_PFL"&&(action!="SET_FADER"||!safe->sof))safe->openMidiLearn(id,action);
+                if(action=="SET_PFL"&&(safe->projection.logicalOnly||!safe->projection.allows(*target,action)))return;
+                if(action!="SET_FADER"||!safe->sof)safe->openMidiLearn(id,action);
                 return;
             }
             if(safe->onIntent){
