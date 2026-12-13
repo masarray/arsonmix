@@ -58,6 +58,11 @@ struct StoredExternalOutput final {
     juce::String playbackDevice;
     bool speakerProtected=false; // requires explicit re-arm against the current DLMS patch
 };
+// Opaque machine-local Windows render endpoint; its label is presentation only.
+struct StoredWasapiExternalOutput final {
+    ChannelId channel{};
+    juce::String endpointId,label;
+};
 struct StoredInsert final {
     ChannelId channel{};
     std::size_t slot=0;
@@ -83,6 +88,7 @@ struct MixerSessionDocument final {
     armix::device::LogicalInputRegistry logicalInputs;
     armix::device::LogicalOutputRegistry logicalOutputs;
     std::vector<StoredExternalOutput> externalOutputs;
+    std::vector<StoredWasapiExternalOutput> wasapiExternalOutputs;
     std::vector<StoredInsert> inserts;
     std::vector<ChannelId> rackBypassed;
     // Logical-only per-slot bypass intentions; no fabricated FX processor
@@ -1100,6 +1106,20 @@ public:
             }
             if(!assignments.isEmpty())set(root,"externalOutputs",juce::var(assignments));
         }
+        if(!d.wasapiExternalOutputs.empty()) {
+            juce::Array<juce::var> assignments;
+            for(const auto& patch:d.wasapiExternalOutputs) {
+                if(!d.roster.find(patch.channel)||d.logicalOutputs.assignedPort(patch.channel.value)||
+                   std::any_of(d.externalOutputs.begin(),d.externalOutputs.end(),
+                       [&](const auto& p){return p.channel==patch.channel;}))continue;
+                auto row=object();
+                set(row,"channelId",decimal(patch.channel.value));
+                set(row,"endpointId",patch.endpointId);
+                set(row,"label",patch.label);
+                assignments.add(row);
+            }
+            if(!assignments.isEmpty())set(root,"wasapiExternalOutputs",juce::var(assignments));
+        }
         auto master=object();
         set(master,"gain",d.masterGain);set(master,"mute",d.masterMute);
         set(master,"mono",d.masterMono);set(root,"master",master);
@@ -1359,6 +1379,24 @@ public:
                 doc.externalOutputs.push_back(std::move(patch));
             }
         }
+        const auto wasapi=get(root,"wasapiExternalOutputs");
+        if(!wasapi.isVoid()) {
+            const auto* assignments=wasapi.getArray();
+            if(!assignments||assignments->size()>channels->size())return false;
+            std::set<std::uint64_t> seen;
+            for(const auto& patch:doc.externalOutputs)seen.insert(patch.channel.value);
+            for(const auto& item:*assignments) {
+                StoredWasapiExternalOutput patch;
+                if(!parseDecimal(get(item,"channelId"),patch.channel.value)||
+                   !seen.insert(patch.channel.value).second||
+                   !textField(get(item,"endpointId"),patch.endpointId,4096)||patch.endpointId.length()>1024||
+                   !textField(get(item,"label"),patch.label,1024))return false;
+                const auto* owner=doc.roster.find(patch.channel);
+                if(!owner||(owner->role!=ChannelRole::input&&owner->role!=ChannelRole::group&&
+                            owner->role!=ChannelRole::fxReturn))return false;
+                doc.wasapiExternalOutputs.push_back(std::move(patch));
+            }
+        }
         // Optional additive H1 field. Old .smix sessions decode unchanged.
         // Exact ChannelId ownership prevents rename/reorder/strip replacement
         // from silently retargeting an operator's global shortcut.
@@ -1523,6 +1561,7 @@ public:
             }
             std::set<std::uint64_t> seen;
             for(const auto& p:doc.externalOutputs)seen.insert(p.channel.value);
+            for(const auto& p:doc.wasapiExternalOutputs)seen.insert(p.channel.value);
             for(const auto& row:*refs.getArray()){
                 std::uint64_t channel=0,port=0;
                 const auto role=get(row,"role").toString();

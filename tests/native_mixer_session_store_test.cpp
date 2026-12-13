@@ -1972,6 +1972,36 @@ static void verifyHotkeyDocumentIdentityAndMigration() {
     assert(!Codec::decode(juce::JSON::toString(unsafe,false),decoded));
 }
 
+static void verifyWasapiExternalIntentExactIdentity() {
+    auto doc=makeSession();
+    const juce::String exact="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}";
+    const juce::String twin="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000002}";
+    doc.wasapiExternalOutputs={{{1},exact,"Headphones"},{{2},exact,"Headphones"},{{3},twin,"Headphones"}};
+    MixerSessionDocument decoded;
+    assert(Codec::decode(Codec::encode(doc),decoded));
+    assert(decoded.wasapiExternalOutputs.size()==3);
+    assert(decoded.wasapiExternalOutputs[0].channel.value==1&&decoded.wasapiExternalOutputs[0].endpointId==exact);
+    assert(decoded.wasapiExternalOutputs[1].endpointId==exact&&decoded.wasapiExternalOutputs[2].endpointId==twin);
+    assert(decoded.outputs.mainL==doc.outputs.mainL&&decoded.outputs.mainR==doc.outputs.mainR);
+    auto invalid=juce::JSON::parse(Codec::encode(doc));
+    invalid.getProperty("wasapiExternalOutputs",{}).getArray()->getReference(0)
+        .getDynamicObject()->setProperty("channelId","15");
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),decoded));
+    invalid=juce::JSON::parse(Codec::encode(doc));
+    invalid.getProperty("wasapiExternalOutputs",{}).getArray()->getReference(0)
+        .getDynamicObject()->setProperty("channelId","2");
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),decoded));
+    invalid=juce::JSON::parse(Codec::encode(doc));
+    invalid.getProperty("wasapiExternalOutputs",{}).getArray()->getReference(0)
+        .getDynamicObject()->setProperty("endpointId","");
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),decoded));
+    auto malicious=Codec::encode(doc);
+    malicious=malicious.replace(exact,exact+juce::String(R"(\u0000suffix)"));
+    assert(!Codec::decode(malicious,decoded)); // never match a truncated ID
+    doc.wasapiExternalOutputs.clear();
+    assert(Codec::decode(Codec::encode(doc),decoded)&&decoded.wasapiExternalOutputs.empty());
+}
+
 static void verifyIndependentAsioExternalRestoreProvenance() {
     auto doc=makeSession();
     doc.binding.outputMask="ff";
@@ -4082,6 +4112,7 @@ int main(){
     checkRecoveryPlan(d);
     checkSessionControlPlans();
     verifyExternalOutputPortableIntent();
+    verifyWasapiExternalIntentExactIdentity();
     verifyIndependentAsioExternalRestoreProvenance();
     const auto before=Codec::encode(d);
     MixerSessionDocument restored;

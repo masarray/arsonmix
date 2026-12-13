@@ -9,6 +9,7 @@ struct CheckpointStamp {
     float masterGain=0;
     bool masterMute=false,masterMono=false,resumeMain=false;
     std::uint64_t dlmsDesign=0; // detached speaker settings, not physical route authority
+    std::uint64_t wasapiExternalIntent=0; // CONTROL-only durable output selection
     bool operator==(const CheckpointStamp&) const noexcept = default;
 };
 class SessionCheckpointCadence final {

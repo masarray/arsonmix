@@ -2035,7 +2035,6 @@ public:
     }
     juce::var extWasapiRoutes() const {
         juce::Array<juce::var> rows;
-        if(!extWasapiOwnerCurrent())return juce::var(rows);
         const auto emit=[&](const ExtWasapiRoute& route,bool accepted){
             const auto* state=extWasapi_.state(route.choice);
             auto row=std::make_unique<juce::DynamicObject>();
@@ -2047,21 +2046,41 @@ public:
             row->setProperty("message",message);
             rows.add(juce::var(row.release()));
         };
-        for(const auto& r:extWasapiPending_)emit(r,false);
-        for(const auto& r:extWasapiAccepted_)
-            if(std::none_of(extWasapiPending_.begin(),extWasapiPending_.end(),[&](const auto& p){return p.channel==r.channel&&p.error.isEmpty();}))
-                emit(r,true);
+        if(extWasapiOwnerCurrent()){
+            for(const auto& r:extWasapiAccepted_)
+                if(std::none_of(extWasapiPending_.begin(),extWasapiPending_.end(),
+                    [&](const auto& p){return p.channel==r.channel&&p.error.isEmpty();}))
+                    emit(r,true);
+            for(const auto& r:extWasapiPending_)emit(r,false);
+        }
+        if(extWasapiIntentOwner_==dryRoutingLab_.programmeWorkspace())
+            for(const auto& wanted:extWasapiIntent_){
+                if(std::any_of(rows.begin(),rows.end(),[&](const auto& r){
+                    return r.getProperty("channelId",{}).toString()==juce::String(std::to_string(wanted.channel.value));
+                }))continue;
+                auto row=std::make_unique<juce::DynamicObject>();
+                row->setProperty("channelId",juce::String(std::to_string(wanted.channel.value)));
+                row->setProperty("name",wanted.label);
+                row->setProperty("endpointId",wanted.endpointId);
+                row->setProperty("state","failed");
+                row->setProperty("message","Waiting for the saved playback device");
+                rows.add(juce::var(row.release()));
+            }
         return juce::var(rows);
     }
     juce::String setExtWasapiRoute(armix::mixer::ChannelId channel,std::uint64_t ep,
             std::uint64_t revision,const juce::String& endpointId) {
         if(!nativeTopologyMatches(ep,revision)||!channel.value)return "EXT: audio setup or channel changed";
         if(!extWasapiOwnerCurrent())resetExtWasapi();
+        syncExtWasapiIntentOwner();
         if(endpointId.isEmpty()){
             auto next=extWasapiAccepted_;
             std::erase_if(next,[channel](const auto& r){return r.channel==channel.value;});
-            if(!publishExtWasapi(ep,next))return "EXT: could not remove selected playback route";
+            if(extWasapiOwnerCurrent()&&!publishExtWasapi(ep,next))
+                return "EXT: could not remove selected playback route";
             extWasapiAccepted_=std::move(next);
+            if(std::erase_if(extWasapiIntent_,[channel](const auto& r){return r.channel==channel;}))
+                ++extWasapiIntentRevision_;
             std::erase_if(extWasapiPending_,[channel](const auto& r){return r.channel==channel.value;});
             releaseUnusedExtWasapi();
             return {};
@@ -2074,22 +2093,18 @@ public:
             [&](const auto& device){return juce::String(device.id.c_str())==endpointId;});
         if(found==inventory->devices.end()||!extWasapiEndpointAllowed(*found))
             return "EXT: selected playback device is unavailable or in use";
-        auto* primary=deviceManager_.getCurrentAudioDevice();
-        if(!primary||!primary->isOpen())return "EXT: primary audio device unavailable";
-        const auto choice=extWasapi_.open(*found,primary->getName(),ep,primary->getCurrentSampleRate(),primary->getCurrentBufferSizeSamples());
-        if(!choice)return "EXT: could not start the playback worker";
-        std::erase_if(extWasapiPending_,[channel](const auto& r){return r.channel==channel.value;});
-        extWasapiPending_.push_back({channel.value,*found,choice,{}});
-        extWasapiEpoch_=ep;
-        extWasapiWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
-        releaseUnusedExtWasapi();
-        return {};
+        return startExtWasapiRoute(channel,ep,*found)
+            ?juce::String{}:juce::String("EXT: could not start the playback worker");
     }
     juce::String setPhysicalExternalOutput(armix::mixer::ChannelId channel,
             std::uint64_t expectedEpoch,std::uint64_t expectedRevision,
             int physicalLeft,int physicalRight,bool confirmed) {
-        if((physicalLeft>=0||physicalRight>=0)&&extWasapiOwnerCurrent()&&
-           std::any_of(extWasapiAccepted_.begin(),extWasapiAccepted_.end(),[&](const auto& r){return r.channel==channel.value;}))
+        if((physicalLeft>=0||physicalRight>=0)&&
+           ((extWasapiIntentOwner_==dryRoutingLab_.programmeWorkspace()&&
+              std::any_of(extWasapiIntent_.begin(),extWasapiIntent_.end(),[&](const auto& r){return r.channel==channel;}))||
+            (extWasapiOwnerCurrent()&&
+              std::any_of(extWasapiPending_.begin(),extWasapiPending_.end(),[&](const auto& r){
+                  return r.channel==channel.value&&r.error.isEmpty();}))))
             return "EXT: clear this channel's WASAPI assignment first";
         // Disconnect never claims a new physical pin. Keep the exact
         // epoch/graph/owner checks below, but do not require an audible
@@ -2530,6 +2545,7 @@ public:
         document.masterMono=masterMono_.load(std::memory_order_acquire);
         if(ep!=dryRoutingLab_.epoch()||!secondaryResumeReady())
             return "Live checkpoint device changed";
+        captureExtWasapiIntent(document);
         return {};
     }
 
@@ -2593,6 +2609,7 @@ public:
         document.masterGain=masterGain_.load(std::memory_order_acquire);
         document.masterMute=masterMute_.load(std::memory_order_acquire);
         document.masterMono=masterMono_.load(std::memory_order_acquire);
+        captureExtWasapiIntent(document);
         return {};
     }
 
@@ -2771,6 +2788,7 @@ public:
         // Graph publication is a temporary PHYSICAL silence, not a user MUTE.
         // Retain MAIN intent across the accepted ChannelId/FX rebind.
         if(monitoring&&!keepVerifiedMain)setOutputMuted(true);
+        auto wasapiIntent=std::move(document.wasapiExternalOutputs);
         const auto applied=dryRoutingLab_.restoreNativeMixerSession(
             std::move(document),std::move(bank),inspected.pins,
             allOutputsDisarmed(),replaceActive,keepVerifiedMain);
@@ -2781,6 +2799,12 @@ public:
         }
         acceptedWasapiBinding_=std::move(profile);
         acceptedMixerBinding_=std::move(inspected.live);
+        resetExtWasapi();
+        extWasapiIntentOwner_=dryRoutingLab_.programmeWorkspace();
+        extWasapiIntent_=std::move(wasapiIntent);
+        ++extWasapiIntentRevision_;
+        extWasapiRetryAt_=0;
+        extWasapiReconnectInventory_=false;
         if(!keepVerifiedMain){
             setMasterGainLinear(gain);
             setMasterMuted(mute);setMasterMono(mono);
@@ -3119,7 +3143,7 @@ public:
             dryRoutingLab_.sessionLiveControlRevision(),dryRoutingLab_.logicalInputRevision(),
             dryRoutingLab_.logicalOutputRevision(),masterGain_.load(std::memory_order_relaxed),
             masterMute_.load(std::memory_order_relaxed),masterMono_.load(std::memory_order_relaxed),
-            wantsMainContinuation(),dryRoutingLab_.dlmsDesignRevision()};
+            wantsMainContinuation(),dryRoutingLab_.dlmsDesignRevision(),extWasapiIntentRevision_};
     }
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return dryRoutingLab_.nativeTopologyMatches(ep,rev);
@@ -5492,6 +5516,83 @@ private:
     struct ExtWasapiRoute {std::uint64_t channel=0;ExtWasapiBank::Device device;ExtWasapiBank::Choice choice;juce::String error;};
     ExtWasapiBank extWasapi_;
     std::vector<ExtWasapiRoute> extWasapiAccepted_,extWasapiPending_;
+    std::vector<armix::session::StoredWasapiExternalOutput> extWasapiIntent_; // CONTROL only
+    std::uint64_t extWasapiIntentOwner_=0,extWasapiIntentRevision_=0;
+    juce::int64 extWasapiRetryAt_=0;
+    bool extWasapiReconnectInventory_=false;
+
+    void syncExtWasapiIntentOwner(){
+        const auto workspace=dryRoutingLab_.programmeWorkspace();
+        if(extWasapiIntentOwner_==workspace)return;
+        extWasapiIntent_.clear();
+        extWasapiIntentOwner_=workspace;
+        ++extWasapiIntentRevision_;
+        extWasapiRetryAt_=0;
+        extWasapiReconnectInventory_=false;
+    }
+    void captureExtWasapiIntent(armix::session::MixerSessionDocument& doc) const {
+        if(extWasapiIntentOwner_==dryRoutingLab_.programmeWorkspace())
+            doc.wasapiExternalOutputs=extWasapiIntent_;
+    }
+    bool startExtWasapiRoute(armix::mixer::ChannelId channel,std::uint64_t ep,const ExtWasapiBank::Device& device){
+        auto* primary=deviceManager_.getCurrentAudioDevice();
+        if(!primary||!primary->isOpen())return false;
+        const auto choice=extWasapi_.open(device,primary->getName(),ep,
+            primary->getCurrentSampleRate(),primary->getCurrentBufferSizeSamples());
+        if(!choice)return false;
+        std::erase_if(extWasapiPending_,[channel](const auto& r){return r.channel==channel.value;});
+        extWasapiPending_.push_back({channel.value,device,choice,{}});
+        extWasapiEpoch_=ep;
+        extWasapiWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
+        return true;
+    }
+    void rememberExtWasapiIntent(const ExtWasapiRoute& r){
+        const auto endpoint=juce::String(r.device.id.c_str());
+        auto previous=std::find_if(extWasapiIntent_.begin(),extWasapiIntent_.end(),
+            [&](const auto& i){return i.channel.value==r.channel;});
+        if(previous!=extWasapiIntent_.end()&&previous->endpointId==endpoint)return;
+        armix::session::StoredWasapiExternalOutput next{{r.channel},endpoint,
+            juce::String(r.device.name.c_str()).substring(0,256)};
+        if(previous==extWasapiIntent_.end())extWasapiIntent_.push_back(std::move(next));
+        else *previous=std::move(next);
+        ++extWasapiIntentRevision_;
+    }
+    void retryStoredExtWasapi(){
+#if JUCE_WINDOWS
+        const auto ep=dryRoutingLab_.epoch();
+        if(extWasapiIntent_.empty()||!dryRoutingLab_.nativeExtTopologyReady()||
+           !directFence_.permitted()||!acceptedMixerBinding_)return;
+        const auto needs=[&](const auto& wanted){
+            if(!dryRoutingLab_.wasapiExtSourceEligible(wanted.channel))return false;
+            if(std::any_of(extWasapiPending_.begin(),extWasapiPending_.end(),
+                [&](const auto& r){return r.channel==wanted.channel.value&&r.error.isEmpty();}))return false;
+            return std::none_of(extWasapiAccepted_.begin(),extWasapiAccepted_.end(),[&](const auto& r){
+                if(r.channel!=wanted.channel.value||juce::String(r.device.id.c_str())!=wanted.endpointId)return false;
+                const auto* state=extWasapi_.state(r.choice);
+                return state&&state->error.isEmpty()&&!state->opening;
+            });
+        };
+        if(std::none_of(extWasapiIntent_.begin(),extWasapiIntent_.end(),needs))return;
+        if(extWasapiReconnectInventory_){
+            const auto inventory=extWasapi_.inventory();
+            if(!inventory)return;
+            extWasapiReconnectInventory_=false;
+            for(const auto& wanted:extWasapiIntent_){
+                if(!needs(wanted))continue;
+                const auto device=std::find_if(inventory->devices.begin(),inventory->devices.end(),[&](const auto& d){
+                    return juce::String(d.id.c_str())==wanted.endpointId&&extWasapiEndpointAllowed(d);
+                });
+                if(device!=inventory->devices.end())startExtWasapiRoute(wanted.channel,ep,*device);
+            }
+            return;
+        }
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        if(now<extWasapiRetryAt_)return;
+        extWasapiRetryAt_=static_cast<juce::int64>(now)+5000;
+        extWasapiReconnectInventory_=true;
+        scanExtWasapi();
+#endif
+    }
     std::uint64_t extWasapiEpoch_=0,extWasapiInventoryEpoch_=0; // CONTROL
     std::atomic<std::uint64_t> extWasapiWorkspace_{0};
     bool extWasapiOwnerCurrent()const noexcept {
@@ -5536,10 +5637,14 @@ private:
         }
 #endif
         extWasapi_.poll();
-        if(!extWasapiOwnerCurrent()){
-            if(extWasapiEpoch_)resetExtWasapi();
-            return;
-        }
+        if(!extWasapiOwnerCurrent()&&extWasapiEpoch_)resetExtWasapi();
+        syncExtWasapiIntentOwner();
+        if(!extWasapiIntent_.empty()&&dryRoutingLab_.nativeExtTopologyReady()&&
+           std::erase_if(extWasapiIntent_,[this](const auto& wanted){
+               return !dryRoutingLab_.wasapiExtIntentEligible(wanted.channel);
+           }))++extWasapiIntentRevision_;
+        retryStoredExtWasapi();
+        if(!extWasapiOwnerCurrent())return;
         auto retained=extWasapiAccepted_;
         std::erase_if(retained,[this](const auto& r){return !dryRoutingLab_.wasapiExtSourceEligible({r.channel});});
         if(retained.size()!=extWasapiAccepted_.size()&&publishExtWasapi(extWasapiEpoch_,retained))
@@ -5557,7 +5662,9 @@ private:
             std::erase_if(next,[&](const auto& a){return a.channel==r.channel;});
             next.push_back(r);
             if(!publishExtWasapi(extWasapiEpoch_,next))continue;
-            extWasapiAccepted_=std::move(next);r.channel=0;
+            extWasapiAccepted_=std::move(next);
+            rememberExtWasapiIntent(r);
+            r.channel=0;
         }
         std::erase_if(extWasapiPending_,[](const auto& r){return r.channel==0;});
         releaseUnusedExtWasapi();

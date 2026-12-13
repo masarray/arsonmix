@@ -5493,10 +5493,19 @@ public:
         const auto* row=nativeAccepted_.graph.roster.find(id);
         return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role);
     }
-    bool wasapiExtSourceEligible(armix::mixer::ChannelId id) const noexcept {
-        return programmeSourceEligible(id)&&!logicalOutputs_.assignedPort(id.value)&&
+    bool nativeExtTopologyReady() const noexcept {
+        return nativeTopologyMatches(epoch(),nativeAccepted_.pcmRevision);
+    }
+    bool wasapiExtIntentEligible(armix::mixer::ChannelId id) const noexcept {
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role)&&
+            !logicalOutputs_.assignedPort(id.value)&&
             std::none_of(externalOutputAssignments_.begin(),externalOutputAssignments_.end(),
                 [id](const auto& output){return output.channel==id;});
+    }
+    bool wasapiExtSourceEligible(armix::mixer::ChannelId id) const noexcept {
+        return channelIdPhysicalPcmActive()&&!nativeAccepted_.hardware.secondaryMain()&&
+            wasapiExtIntentEligible(id);
     }
     bool programmeSourceRequestMatches(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId id) const noexcept {
