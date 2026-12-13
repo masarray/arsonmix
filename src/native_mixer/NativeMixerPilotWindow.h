@@ -573,7 +573,10 @@ public:
     void refreshBrowserRibbon(){
         const bool visible=onBrowser&&browserVisible&&browserVisible();
         browserToggle.setToggleState(visible,juce::dontSendNotification);
-        browserToggle.setButtonText(onBrowser?(visible?"Hide Browser":"Show Browser"):"Browser unavailable");
+        const auto caption=onBrowser?(visible?"Hide Browser":"Show Browser"):"Browser unavailable";
+        browserToggle.setButtonText(caption);
+        browserToggle.setTitle(caption);
+        browserToggle.setTooltip(visible?"Hide Browser · keep audio playing":"Show Browser");
         browserToggle.setEnabled(bool(onBrowser));
         for(std::size_t i=1;i<browserButtons().size();++i)browserButtons()[i]->setEnabled(bool(onBrowserShortcut));
     }
@@ -923,7 +926,7 @@ private:
     juce::Viewport browserViewport;
     class BrowserVisibilityButton final:public NativeMixerBank::ScrollRibbonButton{
     public:
-        BrowserVisibilityButton():ScrollRibbonButton("Show Browser"){}
+        BrowserVisibilityButton():ScrollRibbonButton("Show Browser"){setToggleable(true);}
     private:
         void paintButton(juce::Graphics& g,bool over,bool down) override{
             juce::TextButton::paintButton(g,over,down);
@@ -975,7 +978,7 @@ private:
             g.setColour(juce::Colour(isEnabled()?0xffe0edf1:0xff788893));
             g.drawFittedText(getButtonText(),caption,juce::Justification::centred,1,.8f);
         }
-        const juce::Font labelFont{armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f)};
+        const juce::Font labelFont{armix::ui::EmbeddedInterLookAndFeel::mixerHeaderCaption()};
         int labelWidth{};
         std::unique_ptr<juce::Drawable> icon;
     };

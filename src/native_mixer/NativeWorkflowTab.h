@@ -81,7 +81,7 @@ private:
                 centre.translated(27.f,0.f),true));
             g.fillEllipse(bounds.toFloat().reduced(5.f,3.f));
         }
-        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::mixerHeaderCaption());
         g.setColour(juce::Colour(selected?0xff071b24:hover||down?0xffeefaff:0xffe0edf3));
         // Center on the face's visible mass, not the left-biased flat cap.
         const int opticalInset=juce::jmin(6,bounds.getWidth()/10);

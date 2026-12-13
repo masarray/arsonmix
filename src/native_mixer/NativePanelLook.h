@@ -197,6 +197,7 @@ public:
         if(enabled&&b.hasKeyboardFocus(false))paintFocusGlow(g,area);
     }
     juce::Font getTextButtonFont(juce::TextButton& b,int height)override{
+        if(ribbonFace(b))return armix::ui::EmbeddedInterLookAndFeel::mixerHeaderCaption();
         return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f),cellFace(b)?juce::Font::plain:juce::Font::bold));
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
@@ -210,7 +211,7 @@ public:
             return;
         }
         const bool pill=bool(b.getProperties().getWithDefault("armixGlassPill",false));
-        g.setFont(pill?juce::Font(juce::FontOptions(11.f)):getTextButtonFont(b,b.getHeight()));
+        g.setFont(getTextButtonFont(b,b.getHeight()));
         if(siliconeFace(b)&&!cellFace(b)&&!ribbonFace(b)){
             const auto p=siliconePaint(b.isEnabled(),b.getToggleState(),false,down);
             g.setColour(juce::Colour(p.ink));

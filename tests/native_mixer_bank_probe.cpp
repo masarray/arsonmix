@@ -271,6 +271,23 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         check(dock.isVisible()&&!legacy.isVisible(),"native SoundPad is visible without WebView");
         auto& bank=host.nativeSurface().routingBank();
         bank.acceptSnapshot(snapshot);
+        click(dock);
+        check(dock.isVisuallySelected(),"Docked SoundPad can be selected without a playback action");
+        const auto verifyTrackSelection=[&]{
+            for(auto* child:bank.getChildren())if(auto* track=dynamic_cast<NativeMixerStrip*>(child)){
+                // An unused gutter in the key row has no menu of its own:
+                // even there, right-click must select this strip.
+                const auto point=track->row(Row::keys).getTopLeft().toFloat();
+                const auto t=juce::Time::getCurrentTime();
+                juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(),point,
+                    juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),0,0,0,0,0,track,track,t,point,t,1,false);
+                track->mouseDown(event);
+                check(track->isVisuallySelected()&&!dock.isVisuallySelected(),"Right-click selects the channel and clears SoundPad selection");
+                return true;
+            }
+            return false;
+        };
+        check(verifyTrackSelection(),"At least one regular track can receive context selection");
         bank.setFold({true,true,true,ProcessingView::gain},false);
         for(const auto& size:std::array<juce::Point<int>,7>{{{526,572},{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
             host.setSize(size.x,size.y);

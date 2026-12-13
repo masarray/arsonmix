@@ -444,6 +444,7 @@ public:
     }
     std::function<void(std::uint64_t)> onOutMenu,onInMenu,onExtMenu,onVisualSelect;
     std::function<void(std::uint64_t,juce::Point<int>)> onWireMenu;
+    bool isVisuallySelected()const noexcept{return chosen;}
     void setVisualSelected(bool next){if(chosen!=next){chosen=next;repaint();}}
     void paintOverChildren(juce::Graphics& g)override{
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
@@ -682,6 +683,7 @@ public:
            (row(Row::identity).contains(point)||row(Row::footer).contains(point)))onIdentity(channel.id);
     }
     void mouseDown(const juce::MouseEvent& e)override{
+        if(e.mods.isPopupMenu()&&onVisualSelect)onVisualSelect(channel.id);
         const bool identity=row(Row::identity).contains(e.getPosition())||row(Row::footer).contains(e.getPosition());
         if(e.mods.isLeftButtonDown()&&identity&&onGroupPick){
             const bool add=e.mods.isCtrlDown()||e.mods.isShiftDown()||e.mods.isCommandDown();
@@ -900,7 +902,7 @@ private:
         std::function<void()> notify;
         std::function<void(const juce::MouseEvent&)> context;
         void mouseDown(const juce::MouseEvent& e)override{
-            if(e.mods.isPopupMenu()){if(context)context(e);return;}
+            if(e.mods.isPopupMenu()){if(notify)notify();if(context)context(e);return;}
             if(e.mods.isLeftButtonDown()&&notify)notify();
         }
     } visualMouse;
@@ -1680,9 +1682,15 @@ public:
         commandHeight=std::max(1,requestedCommandHeight);
         const bool capacityChanged=viewportBankCapacity!=requestedCapacity||soundPad!=requestedPad;
         if(requestedPad!=soundPad){
-            if(soundPad)removeChildComponent(soundPad);
+            if(soundPad){
+                soundPad->onSelect={};soundPad->setVisualSelected(false);removeChildComponent(soundPad);
+            }
+            soundPadSelected=false;
             soundPad=requestedPad;
-            if(soundPad)addChildComponent(*soundPad);
+            if(soundPad){
+                soundPad->onSelect=[safe=juce::Component::SafePointer<NativeMixerBank>(this)]{if(safe)safe->selectSoundPad();};
+                addChildComponent(*soundPad);
+            }
         }
         viewportHeight = height;
         viewportBankCapacity=requestedCapacity;
@@ -2034,7 +2042,7 @@ public: // Shared ribbon hardware face for the host workflow lane.
                 draw(glyph==Glyph::back?left:right,(getWidth()-18.f)*.5f,18.f);
                 return;
             }
-            static const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f);
+            static const auto font=armix::ui::EmbeddedInterLookAndFeel::mixerHeaderCaption();
             const auto& caption=getButtonText();
             if(measuredCaption!=caption){
                 measuredCaption=caption;
@@ -2627,6 +2635,7 @@ private:
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
         const auto* channel=projection.find(id);
         if(!channel||!channel->known||!isShowing())return;
+        selectVisual(id);
         const bool identity=action=="EDIT_IDENTITY";
         const bool hotkey=action=="SET_MUTE"||action=="SET_SOLO"||action=="SET_PFL"||action=="SET_FX_RACK_BYPASS";
         const auto editOp=action=="SET_FX_RACK_BYPASS"?juce::String("FX_RACK_POWER"):action;
@@ -2740,6 +2749,7 @@ private:
     void showFxRack(std::uint64_t id,juce::Point<int> at){
         const auto* c=projection.find(id);
         if(!c||(!projection.admitted&&projection.logicalToken.isEmpty())||!c->known||c->role=="MONITOR")return;
+        selectVisual(id);
         auto menu=makeContextSvgMenu(true);std::vector<FxMenuAction> actions;
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
@@ -3136,7 +3146,8 @@ private:
     }
     bool selectAcceptedWire(std::uint64_t id){
         for(const auto& e:projection.edges)if(e.id==id&&e.enabled&&e.to!=projection.main){
-            if(selectedEdge!=id||selection!=e.from||visualSelection!=e.from){
+            if(selectedEdge!=id||selection!=e.from||visualSelection!=e.from||soundPadSelected){
+                soundPadSelected=false;if(soundPad)soundPad->setVisualSelected(false);
                 queue.dropUnfinished();selection=visualSelection=e.from;selectedEdge=id;
                 if(sof&&sof!=e.to)sof=e.primary?0:e.to;
                 layoutDirty=true;rebind();
@@ -3217,8 +3228,18 @@ private:
             groupMembers.size()>=2&&stripCreationReady(MixerStripKind::group,now()));
     }
     std::uint64_t visualSelection=0;
+    bool soundPadSelected=false;
+    void selectSoundPad(){
+        if(!soundPad||soundPadSelected)return;
+        soundPadSelected=true;
+        for(auto& strip:strips)strip->setVisualSelected(false);
+        soundPad->setVisualSelected(true);
+        if(fold.wire)refreshWireProjection(paintedLayout);
+    }
     void selectVisual(std::uint64_t id){
-        if(!id||id==visualSelection)return;
+        if(!id||!projection.find(id)||(id==visualSelection&&!soundPadSelected))return;
+        soundPadSelected=false;
+        if(soundPad)soundPad->setVisualSelected(false);
         visualSelection=id;
         for(auto& strip:strips)strip->setVisualSelected(strip->identity()==id);
         if(fold.wire)refreshWireProjection(paintedLayout);
@@ -3285,7 +3306,7 @@ private:
         for(i=0;i<strips.size();++i){
             const auto& row=*visible[i];
             const bool formatPending=pending&&pending->op=="SET_PROCESSING_FORMAT"&&pending->channel==row.id;
-            strips[i]->bind(projection,row,geometryBusy,(visualSelection?visualSelection:selection)==row.id,sof,
+            strips[i]->bind(projection,row,geometryBusy,!soundPadSelected&&(visualSelection?visualSelection:selection)==row.id,sof,
                 projection.admitted?physicalExtLabel(physicalSnapshot,row.id):juce::String("Unavailable"),
                 formatPending,row.role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
                 row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id));
@@ -3344,7 +3365,7 @@ private:
         layer.setBounds(0,top,getWidth(),std::max(0,h));
         // As in the approved WebView, inspecting a strip reveals accepted
         // cables without arming an OUT jack or changing the routing target.
-        const auto inspected=visualSelection?visualSelection:selection;
+        const auto inspected=soundPadSelected?0:visualSelection?visualSelection:selection;
         std::vector<WireVisual> paths;
         if(fold.wire&&inspected&&inspected!=projection.main){
             for(const auto& e:projection.edges){

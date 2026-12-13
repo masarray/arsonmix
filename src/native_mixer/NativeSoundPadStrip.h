@@ -62,7 +62,7 @@ class NativeSoundPadStrip final : public juce::Component {
             const auto light=tone.withMultipliedSaturation(1.26f);
             const auto tint=white.interpolatedWith(tone,!loaded?0.f:hover?.23f:.12f);
             const auto p=silicone.withTrimmedBottom(2.f);
-            const auto c=p.getCentre().translated(0.f,p.getHeight()*.04f);
+            const auto c=p.getCentre(); // align optical core to the center of the silicone face
             const auto focus=hasKeyboardFocus(false);
             if(lit){
                 // RGB under translucent silicone: light in the socket, a
@@ -137,6 +137,8 @@ public:
     explicit NativeSoundPadStrip(const HardwareArtwork& a):artwork(a),level(a),
         mute(a,KeyKind::mute,"Mute SoundPad"),solo(a,KeyKind::solo,"Solo SoundPad"),pfl(a,KeyKind::pfl,"PFL SoundPad"){
         setSize(width,height);setOpaque(true);setTitle("ArSon SoundPad");
+        selectionMouse.pick=[this]{requestSelection();};
+        addMouseListener(&selectionMouse,true);
         for(int i=0;i<10;++i){
             auto& c=caps[std::size_t(i)];addAndMakeVisible(c);
             c.onClick=[this,i]{trigger(page*10+i);};c.menu=[this,i](juce::Point<int> at){openPadEditor(page*10+i,at);};
@@ -149,9 +151,17 @@ public:
         level.onIntent=[this](FaderIntent intent){sendFader(intent);};
         refreshPads();
     }
-    ~NativeSoundPadStrip() override{dismissPadPopover();}
+    ~NativeSoundPadStrip() override{removeMouseListener(&selectionMouse);dismissPadPopover();}
     std::function<void(const juce::var&)> dispatch;
-    std::function<void()> onClose,onMove;
+    std::function<void()> onClose,onMove,onSelect;
+    bool isVisuallySelected()const noexcept{return selected;}
+    void setVisualSelected(bool value){
+        if(selected==value)return;
+        selected=value;repaint();
+    }
+    void mouseDown(const juce::MouseEvent& e)override{
+        if(e.mods.isLeftButtonDown()||e.mods.isPopupMenu())requestSelection();
+    }
     std::function<std::unique_ptr<juce::Component>(int,const juce::String&)> editShortcut;
     std::function<std::optional<ChannelIdentityFace>(std::uint64_t)> readIdentity;
     int pageIndex()const noexcept{return page;}
@@ -191,7 +201,7 @@ public:
         setBounds(bounds);
         if(changed&&!resizedByBounds){resized();repaint();}
     }
-    void reset(){dismissPadPopover();state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
+    void reset(){setVisualSelected(false);dismissPadPopover();state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
         if(id.isEmpty())return;
@@ -237,13 +247,24 @@ public:
         const juce::Rectangle<int> footer(0,footerY,getWidth(),getHeight()-footerY);
         paintChannelIdentityHeader(g,{0,0,getWidth()-1,25},face);
         if(!inBank)artwork.drawFaderMetal(g,footer);
-        paintChannelIdentityFooter(g,inBank?footer.withTrimmedRight(1):footer,face,inBank);
+        paintChannelIdentityFooter(g,inBank?footer.withTrimmedRight(1):footer,face,inBank,selected);
         artwork.drawSwitchSocket(g,{0,keysY,getWidth()-1,levelY-keysY});
         g.setColour(juce::Colour(0xfffff3de));
         g.setFont(juce::FontOptions(8.f));
         g.drawText(juce::String(page+1)+" / 2",pageLabelBounds(),juce::Justification::centred);
     }
+    void paintOverChildren(juce::Graphics& g)override{
+        if(selected){g.setColour(face.accent.withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
+    }
 private:
+    struct SelectionMouse final:juce::MouseListener{
+        std::function<void()> pick;
+        void mouseDown(const juce::MouseEvent& e)override{
+            if((e.mods.isLeftButtonDown()||e.mods.isPopupMenu())&&pick)pick();
+        }
+    } selectionMouse;
+    bool selected=false;
+    void requestSelection(){if(onSelect)onSelect();else setVisualSelected(true);}
     void layoutPager(int top){
         close.setVisible(!inBank);
         const int extra=std::max(0,getWidth()-(inBank?84:108));
@@ -319,6 +340,7 @@ private:
         }
     }
     void openPadEditor(int id,juce::Point<int> at){
+        requestSelection();
         const auto p=row(id);if(!p.isObject())return;
         dismissPadPopover();
         const auto epoch=state.getProperty("epoch",{}),gen=p.getProperty("generation",{});

@@ -23,6 +23,11 @@ public:
         result.setPointHeight(em);
         return result;
     }
+    // Tabs and ribbon controls share the same optical Inter em.
+    static const juce::Font& mixerHeaderCaption(){
+        static const auto caption=cssSize(12.f);
+        return caption;
+    }
     void install() noexcept { juce::LookAndFeel::setDefaultLookAndFeel(this); }
     ~EmbeddedInterLookAndFeel() override {
         if (&juce::LookAndFeel::getDefaultLookAndFeel() == this)

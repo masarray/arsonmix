@@ -378,3 +378,14 @@ test('SoundPad segments use the persisted mode and a dedicated horizontal volume
  assert.match(bank,/setProperty\("playbackStyle",int\(p.style\)\)/);
  assert.match(controller,/soundPadTrigger\(i,p.generation,p.gain,p.loop,p.style\)/);
 });
+
+test('native header shares one caption and right-click owner selection leaves routing authority alone',()=>{
+  const tab=read('src/native_mixer/NativeWorkflowTab.h'),bank=read('src/native_mixer/NativeMixerBank.h');
+  const look=read('src/native_mixer/NativePanelLook.h'),shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const pad=read('src/native_mixer/NativeSoundPadStrip.h');
+  for(const source of [tab,bank,look,shell])assert.match(source,/EmbeddedInterLookAndFeel::mixerHeaderCaption\(\)/);
+  assert.match(bank,/if\(e.mods.isPopupMenu\(\)&&onVisualSelect\)onVisualSelect\(channel.id\)/);
+  assert.match(bank,/soundPad->setVisualSelected\(true\)/);
+  assert.match(pad,/const auto c=p.getCentre\(\)/);
+  assert.match(shell,/browserToggle.setTitle\(caption\)/);
+});
