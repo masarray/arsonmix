@@ -1282,8 +1282,8 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();groupMembers.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
-        freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();groupMembers.clear();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        freshReceipt=freshScalarReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||activeWire->context.logicalToken!=p->logicalToken||
            (!p->admitted&&(!p->logicalOnly||p->logicalToken.isEmpty()))))cancelWireDraft();
@@ -1316,7 +1316,9 @@ public:
                 layer.beginAcceptedImpact(e->id);
             }
         }else if(completed&&removed)layer.beginAcceptedRetraction(*removed,removed->geometry.in);
+        juce::Component::SafePointer<NativeMixerBank> safe(this);
         drainScalar();
+        if(safe)safe->flushDeferredStrip();
     }
     bool acceptAck(const juce::var& a){
         if(globalFxIntent.acceptAck(a)){syncGlobalFx();return true;}
@@ -1327,8 +1329,9 @@ public:
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
         if(pflGate.acceptAck(a))return true;
+        const bool scalarReceipt=gate.pending&&scalarOp(gate.pending->op).has_value();
         if(!gate.acceptAck(a))return false;
-        freshReceipt=true;repaintStatus();return true;
+        freshReceipt=true;freshScalarReceipt=scalarReceipt;repaintStatus();return true;
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
@@ -1755,7 +1758,7 @@ public:
         syncGroupSelection();
     }
     std::optional<GroupSelectionIntent> groupSelection()const{
-        if(groupMembers.size()<2||!stripCreationReady(MixerStripKind::group,now()))return {};
+        if(groupMembers.size()<2||!stripCreationAvailable(MixerStripKind::group,now()))return {};
         GroupSelectionIntent next{projection.epoch,projection.workspace,projection.revision,projection.roster,
             projection.logicalToken,groupMembers,{}};
         for(const auto id:groupMembers){
@@ -1769,15 +1772,10 @@ public:
     bool createSelectedGroup(const GroupSelectionIntent& expected){
         const auto current=groupSelection();
         if(!current||*current!=expected)return false;
-        auto request=gate.beginCreateStrip(projection,MixerStripKind::group,now(),expected.ids);
-        if(!request.isObject())return false;
-        rebind();auto callback=onIntent;callback(request);return true;
+        return requestStripCreation(MixerStripKind::group,expected.ids);
     }
     void createWorkflowStrip(MixerStripKind kind){
-        const auto t=now();
-        if(!stripCreationReady(kind,t))return;
-        auto request=gate.beginCreateStrip(projection,kind,t);
-        if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
+        requestStripCreation(kind,{});
     }
     void setWorkflowGlobalFxFace(juce::Button& face){
         workflowGlobalFx=&face;
@@ -1960,7 +1958,7 @@ public:
         g.setColour(juce::Colour(0xff9aa0a2));
         g.drawFittedText(detail,footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
     juce::TextButton recoveryIo{"Audio I/O"};
@@ -1987,7 +1985,7 @@ private:
         const auto height = viewportHeight.value_or(getHeight());
         return solveLayout(std::max(0, height - chromeHeight()), fold, height+(externalFooter?statusHeight:0) < 800);
     }
-    bool freshReceipt=false,rackFreshReceipt=false,layoutDirty=true,wireProjectionDirty=false;
+    bool freshReceipt=false,freshScalarReceipt=false,rackFreshReceipt=false,layoutDirty=true,wireProjectionDirty=false;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
     juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam;
@@ -2273,6 +2271,8 @@ private:
         dispatch(id,op,std::move(value),edge);
     }
     struct MenuContext {std::uint64_t epoch,revision,roster,workspace;juce::String logicalToken;};
+    struct DeferredStrip {MixerStripKind kind;MenuContext context;std::vector<std::uint64_t> members;double deadline;};
+    std::optional<DeferredStrip> deferredStrip;
     struct BusProposal {MenuContext context;std::uint64_t source,target;};
     std::optional<BusProposal> busProposal;
     NativeWireBusChoice wireBusChoice{art};
@@ -2477,8 +2477,41 @@ private:
         auto request=editor.begin(projection,id,slot,instance,now());
         if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
     }
-    bool stripCreationReady(MixerStripKind kind,double t)const{
-        return onIntent&&rackReady()&&MixerIntentGate::canCreateStrip(projection,kind)&&t-lastSnapshot<=2500;
+    // Ribbon availability describes topology capability, not the occupancy
+    // of the scalar serialiser. Mute/Solo/Fader ACKs must never dim Add Track.
+    bool stripCreationAvailable(MixerStripKind kind,double t)const{
+        const bool topologyWrite=gate.pending&&!scalarOp(gate.pending->op);
+        return onIntent&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!rackGate.pending&&
+            !rackFreshReceipt&&!fileGate.pending&&!topologyWrite&&(!freshReceipt||freshScalarReceipt)&&
+            MixerIntentGate::canCreateStrip(projection,kind)&&t-lastSnapshot<=2500;
+    }
+    bool sendStripCreation(MixerStripKind kind,const std::vector<std::uint64_t>& members,double t){
+        if(!stripCreationAvailable(kind,t)||!rackReady())return false;
+        auto request=gate.beginCreateStrip(projection,kind,t,members);
+        if(!request.isObject())return false;
+        rebind();auto callback=onIntent;callback(request);return true;
+    }
+    bool requestStripCreation(MixerStripKind kind,const std::vector<std::uint64_t>& members){
+        const auto t=now();
+        if(!stripCreationAvailable(kind,t)||deferredStrip)return false;
+        if(rackReady())return sendStripCreation(kind,members,t);
+        // Like the ordinary graph gate, accept one deliberate creation at a
+        // time. Hold a click through the scalar ACK and revalidate its lease.
+        deferredStrip=DeferredStrip{kind,menuContext(),members,t+2500.};
+        return true;
+    }
+    void flushDeferredStrip(){
+        if(!deferredStrip)return;
+        const auto t=now();
+        const auto& c=deferredStrip->context;
+        if(t>deferredStrip->deadline||c.epoch!=projection.epoch||c.workspace!=projection.workspace||
+           c.roster!=projection.roster||c.logicalToken!=projection.logicalToken||
+           !MixerIntentGate::canCreateStrip(projection,deferredStrip->kind)){
+            deferredStrip.reset();return;
+        }
+        if(!stripCreationAvailable(deferredStrip->kind,t)||!rackReady())return;
+        auto pending=std::move(*deferredStrip);deferredStrip.reset();
+        sendStripCreation(pending.kind,pending.members,t);
     }
     bool rackReady()const{return !busPatch.pending&&!logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!fileGate.pending;}
     std::optional<FxManagerTarget> managerTarget;
@@ -3225,7 +3258,7 @@ private:
         for(auto& strip:strips)
             strip->paintGroupMember(std::find(groupMembers.begin(),groupMembers.end(),strip->identity())!=groupMembers.end());
         if(onGroupSelectionState)onGroupSelectionState(groupMembers.size(),
-            groupMembers.size()>=2&&stripCreationReady(MixerStripKind::group,now()));
+            groupMembers.size()>=2&&stripCreationAvailable(MixerStripKind::group,now()));
     }
     std::uint64_t visualSelection=0;
     bool soundPadSelected=false;
@@ -3317,9 +3350,9 @@ private:
         if(bankSelect.getButtonText()!=label)bankSelect.setButtonText(label);
         bankSelect.setEnabled(several);
         const auto t=now();
-        const bool trackAvailable=stripCreationReady(MixerStripKind::audio,t);
+        const bool trackAvailable=stripCreationAvailable(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
-        if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),sof||selectedSendDestination());
+        if(onRoutingState)onRoutingState(trackAvailable,stripCreationAvailable(MixerStripKind::aux,t),sof||selectedSendDestination());
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}

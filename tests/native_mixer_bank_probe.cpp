@@ -2534,7 +2534,8 @@ int runBankProbe(int argc,char** argv){
         bank.setSize(768,1032);
         bank.setVisible(true);
         int submitted=0;
-        bank.onIntent=[&](juce::var){++submitted;};
+        juce::var last;
+        bank.onIntent=[&](juce::var q){++submitted;last=std::move(q);};
         auto compact=juce::JSON::parse(juce::JSON::toString(snapshot,true));
         compact.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(
             R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
@@ -2614,6 +2615,43 @@ int runBankProbe(int argc,char** argv){
         check(!bar.isVisible()&&v->getViewPositionX()==0,"desktop hides scrollbar and restores leading edge");
         raster("native-ribbon-1920.png");
         check(submitted==0&&bank.visibleStrips()==initialStrips,"ribbon navigation sends no command or bank change");
+        NativeMixerStrip* first=nullptr;
+        for(auto* c:bank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(c);strip&&strip->identity()==9007199254740993ULL)first=strip;
+        check(first,"verified channel for ribbon scalar isolation");
+        const auto key=[&](const char* name)->juce::Button*{
+            for(auto* c:first->getChildren())if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getButtonText()==name)return b;
+            return nullptr;
+        };
+        auto* mute=key("Mute");auto* solo=key("Solo");add=button("+ Audio Track");
+        check(mute&&solo&&add&&add->isEnabled(),"Mute, Solo and Add Audio Track are real controls");
+        const auto face=add->createComponentSnapshot(add->getLocalBounds(),true,1.f);
+        const auto faceUnchanged=[&]{
+            const auto frame=add->createComponentSnapshot(add->getLocalBounds(),true,1.f);
+            if(!add->isEnabled()||frame.getBounds()!=face.getBounds())return false;
+            for(int y=0;y<face.getHeight();++y)for(int x=0;x<face.getWidth();++x)
+                if(face.getPixelAt(x,y)!=frame.getPixelAt(x,y))return false;
+            return true;
+        };
+        const auto reflect=[&](const char* control){
+            auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"25","rosterRevision":"9"})");
+            ack.getDynamicObject()->setProperty("requestId",last.getProperty("requestId",{}));
+            check(bank.acceptAck(ack)&&faceUnchanged(),"scalar ACK does not change the Add Track face");
+            compact.getProperty("graph",{}).getProperty("channels",{})[0].getProperty("controls",{}).getDynamicObject()->setProperty(control,true);
+            bank.acceptSnapshot(compact);
+        };
+        mute->onClick();
+        check(submitted==1&&last.getProperty("operation",{})==juce::var("SET_MUTE")&&faceUnchanged(),
+              "Mute in flight keeps Add Track pixel-identical");
+        reflect("mute");
+        check(faceUnchanged(),"Mute readback keeps Add Track pixel-identical");
+        solo->onClick();
+        check(submitted==2&&last.getProperty("operation",{})==juce::var("SET_SOLO")&&faceUnchanged(),
+              "Solo in flight keeps Add Track pixel-identical");
+        add->onClick();
+        check(submitted==2&&faceUnchanged(),"Add Track click waits behind Solo without dimming");
+        reflect("solo");
+        check(submitted==3&&last.getProperty("action",{})==juce::var("routingNativeTrackCreate")&&!add->isEnabled(),
+              "queued Add Track dispatches exactly once when scalar readback settles");
         std::cout<<"PASS: compact native ribbon wheel, Tab focus callback, scrollbar, hit-testing and raster\n";
         return 0;
     }
@@ -3219,12 +3257,16 @@ int runBankProbe(int argc,char** argv){
         auto body=NativeMixerHostSurface::BodyWorkspace::mixer;
         host.onBodyWorkspace=[&](auto next){body=next;};
         check(recordTab&&shownInHost(recordTab),"Record is a real tab at desktop width");
+        host.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        host.setVisible(true);
+        check(host.nativeActive(),"Record interaction uses an active native window");
         recordTab->onClick();
         check(body==NativeMixerHostSurface::BodyWorkspace::record&&recordTab->getToggleState(),
               "Record selects the existing Audio Editor workspace");
         host.recordClosed();
         check(mixerTab->getToggleState()&&!recordTab->getToggleState(),
               "Closing Record returns the selected tab to Mixer");
+        host.removeFromDesktop();
         rackTab->onClick();
         check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible()&&shownInHost(playerShortcut),
             "Effects tools replace Browser tools while Player remains available from titlebar");
