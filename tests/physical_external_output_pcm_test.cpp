@@ -1755,14 +1755,16 @@ struct SimulatedEndpoint final {
     struct Result{std::uint64_t serial=0,epoch=0;WorkerString error;};
     static inline unsigned workersOpened=0,blocks=0;
     static inline bool rejectOpen=false;
-    static inline float lastL=0.f;
+    static inline float lastL=0.f,lastR=0.f;
     std::uint64_t serial=0,epoch=0,auth=0;
     std::optional<Result> result;
     void scan(){}
     auto inventory()const{return 1;}
-    std::uint64_t connect(Device,const WorkerString&,std::uint64_t ep,double,int){
-        ++workersOpened;++serial;
-        if(rejectOpen){result=Result{serial,ep,"device busy"};return serial;}
+    std::uint64_t connect(Device,const WorkerString&,std::uint64_t ep,double,int,bool keepVerifiedStream=false){
+        const bool reuse=keepVerifiedStream&&ready(ep);
+        if(!reuse)++workersOpened;
+        ++serial;
+        if(!reuse&&rejectOpen){result=Result{serial,ep,"device busy"};return serial;}
         epoch=ep;auth=serial;
         result=Result{serial,epoch,{}};
         return serial;
@@ -1772,8 +1774,8 @@ struct SimulatedEndpoint final {
     auto takeResult(){return std::exchange(result,std::nullopt);}
     bool ready(std::uint64_t e)const noexcept{return capture(e)!=0;}
     std::uint64_t capture(std::uint64_t e)const noexcept{return e==epoch?auth:0;}
-    void publish(std::uint64_t ep,std::uint64_t t,const float* l,const float*,int) noexcept{
-        if(ep==epoch&&t==auth){++blocks;lastL=l?*l:0.f;}
+    void publish(std::uint64_t ep,std::uint64_t t,const float* l,const float* r,int) noexcept{
+        if(ep==epoch&&t==auth){++blocks;lastL=l?*l:0.f;lastR=r?*r:0.f;}
     }
 };
 }
@@ -1820,6 +1822,9 @@ static void verifyEndpointWorkerHandoff(){
     auto inFlight=bank->begin(9,1);
     const auto tap=inFlight.slice(0,1);
     float pcm=.9f;tap.consume(tap.context,10,&pcm,&pcm,1);
+    // Reproduce the case a live driver cannot be reopened on promotion.
+    const auto opens=SimulatedEndpoint::workersOpened;
+    SimulatedEndpoint::rejectOpen=true;
     const auto speaker=bank->open({1},"main",9,48000.,128,true);
     assert(speaker&&speaker.slot==raw.slot&&speaker.request!=raw.request);
     bank->finish(inFlight,true);
@@ -1829,6 +1834,8 @@ static void verifyEndpointWorkerHandoff(){
     assert(contributor&&contributor.request==speaker.request&&contributor.slot==speaker.slot);
     assert(!bank->install(9,std::array{Bank::Mix::Route{10,speaker.slot}})); // no raw fallback
     assert(bank->install(9,std::array{Bank::Mix::Route{10,speaker.slot}},speaker));
+    assert(SimulatedEndpoint::workersOpened==opens);
+    SimulatedEndpoint::rejectOpen=false;
     std::puts("EXT_WASAPI_ENDPOINT_REUSE_REJECT_ROLLBACK_EPOCH_REVOKE_PASS");
 }
 
@@ -1847,16 +1854,49 @@ static void verifyMultiSpeakerEndpointWorkerReuse(){
     const auto extB=bank->open({2,"B"},"MAIN",9,48000.,128);
     assert(secondBand.slot==speakerA.slot&&secondBand.request==speakerA.request);
     assert(extB.slot==speakerB.slot&&extB.request==speakerB.request);
-    assert(SimulatedEndpoint::workersOpened==3); // initial opens, one promotion, no duplicate renderer
+    assert(SimulatedEndpoint::workersOpened==2); // physical open once per endpoint, either order
     std::array<std::pair<Bank::Choice,unsigned>,Bank::Mix::maxSpeakerLanes> speakerRoutes{};
     speakerRoutes[0]={speakerA,0};speakerRoutes[1]={secondBand,0};speakerRoutes[2]={speakerB,1};
     const std::array routes{Bank::Mix::Route{10,speakerA.slot},Bank::Mix::Route{11,extB.slot}};
     assert(bank->install(9,routes,{},{},0,speakerRoutes));
-    auto block=bank->begin(9,1);
-    assert(block.laneStamp(0)==block.laneStamp(1)&&block.laneStamp(0)!=block.laneStamp(2));
     const float left=.1f,right=.2f;
-    block.installSpeakerLanes(0,1,{&left,&left,&right});
-    bank->finish(block,true);
+    {
+        auto block=bank->begin(9,1);
+        assert(block.laneStamp(0)==block.laneStamp(1)&&block.laneStamp(0)!=block.laneStamp(2));
+        block.installSpeakerLanes(0,1,{&left,&left,&right});
+        bank->finish(block,true);
+    }
+    // Compare the same endpoint and same stereo programme for both orders.
+    // Keep actual sink published PCM in the assertion, not just slot equality.
+    for(bool extFirst:{true,false}){
+        bank->clear();
+        SimulatedEndpoint::workersOpened=0;
+        const auto first=bank->open({1,"A"},"MAIN",9,48000.,128,!extFirst);
+        bank->poll();
+        SimulatedEndpoint::rejectOpen=true;
+        const auto second=bank->open({1,"A"},"MAIN",9,48000.,128,extFirst);
+        bank->poll();
+        assert(first.slot==second.slot&&SimulatedEndpoint::workersOpened==1);
+        const auto* state=bank->state(second);
+        assert(state&&state->speakerProtected&&!state->opening&&state->error.isEmpty());
+        speakerRoutes={};
+        speakerRoutes[0]={second,0};
+        speakerRoutes[1]={second,1};
+        assert(bank->install(9,std::array{Bank::Mix::Route{10,second.slot}},{},{},0,speakerRoutes));
+        auto rendered=bank->begin(9,1);
+        const float extL=.125f,extR=.25f;
+        const auto send=rendered.slice(0,1);
+        assert(send);
+        send.consume(send.context,10,&extL,&extR,1);
+        assert(*rendered.speakerLaneFeed(0,0,1)==extL);
+        assert(*rendered.speakerLaneFeed(1,0,1)==extR);
+        rendered.installSpeakerLanes(0,1,{&left,&right});
+        const auto before=SimulatedEndpoint::blocks;
+        bank->finish(rendered,true);
+        assert(SimulatedEndpoint::blocks==before+1);
+        assert(SimulatedEndpoint::lastL==left&&SimulatedEndpoint::lastR==right);
+        SimulatedEndpoint::rejectOpen=false;
+    }
     std::puts("DLMS_WASAPI_TWO_ENDPOINTS_BOTH_ASSIGNMENT_ORDERS_WORKER_REUSE_PASS");
 }
 

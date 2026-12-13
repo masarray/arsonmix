@@ -5,6 +5,9 @@ on:
     paths:
       - 'src/native_mixer/**'
       - 'src/Main.cpp'
+      - 'src/LiveAudioEngine.h'
+      - 'engine/device/PreparedExtOutputBank.h'
+      - 'engine/device/DlmsWasapiSink.h'
       - 'src/ArSonFloatingCloseButton.h'
       - 'scripts/verify_native_mixer_primary_startup.ps1'
       - 'tools/native_mixer_hardware/**'

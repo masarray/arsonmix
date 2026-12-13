@@ -35,11 +35,12 @@ public:
     auto inventory()const{return sinks_[0].inventory();}
     // CONTROL: retain/reuse the verified same endpoint; do not allow two
     // open workers for one endpoint. Caller fences primary/STREAM
-    // reservations separately. Promotion issues a new worker/PCM ticket,
+    // reservations separately. Promotion rekeys the existing worker/PCM ticket,
     // purging all previously queued raw EXT before any DLMS PCM is emitted.
     Choice open(Device device,const Name& primary,std::uint64_t epoch,double rate,int period,bool speaker=false){
         if(!device.valid()||!epoch||!std::isfinite(rate)||rate<8000.||rate>384000.||period<=0||period>8192)return {};
         unsigned free=Mix::maxEndpoints;
+        bool promoteInPlace=false;
         for(unsigned i=0;i<Mix::maxEndpoints;++i){
             auto& s=state_[i];
             if(s.request&&s.device.id==device.id){
@@ -47,13 +48,14 @@ public:
                 const bool promote=speaker&&!s.speakerProtected;
                 speaker|=s.speakerProtected;
                 if(!promote&&(s.opening||sinks_[i].ready(epoch)))return {i,s.request};
-                // Retry or promote through the existing writer, never a second sink.
+                // Keep the already verified stream open for a routing-only edit.
+                promoteInPlace=promote&&!s.opening&&s.error.isEmpty()&&sinks_[i].ready(epoch);
                 free=i;break;
             }
             if(!s.request&&free==Mix::maxEndpoints)free=i;
         }
         if(free==Mix::maxEndpoints)return {};
-        const auto serial=sinks_[free].connect(device,primary,epoch,rate,period);
+        const auto serial=sinks_[free].connect(device,primary,epoch,rate,period,promoteInPlace);
         if(serial)state_[free]={std::move(device),epoch,serial,true,speaker,speaker?++speakerSequence_:0,{}};
         return serial?Choice{free,serial}:Choice{};
     }

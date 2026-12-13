@@ -44,14 +44,17 @@ public:
         std::lock_guard l(mutex_);
         return inventory_;
     }
-    std::uint64_t connect(Device selected,juce::String primary,std::uint64_t epoch,double rate,int period){
+    std::uint64_t connect(Device selected,juce::String primary,std::uint64_t epoch,double rate,int period,bool keepVerifiedStream=false){
         std::lock_guard l(mutex_);
         if(!ensureWorker())return 0;
         const auto serial=++serial_;
+        // Only promote the still-current physical stream. The worker resets
+        // its FIFO before authorizing processed PCM, without reopening WASAPI.
+        keepVerifiedStream=keepVerifiedStream&&capture(epoch)!=0;
         epoch_.store(0,std::memory_order_release);
         output_.disarm();
         result_.reset();
-        command_=Command{serial,epoch,std::move(selected),std::move(primary),rate,period};
+        command_=Command{serial,epoch,std::move(selected),std::move(primary),rate,period,keepVerifiedStream};
         condition_.notify_one();
         return serial;
     }
@@ -100,6 +103,7 @@ private:
         Device selected;
         juce::String primary;
         double rate=0.;int period=0;
+        bool keepVerifiedStream=false;
     };
     bool ensureWorker()noexcept{
         if(worker_.joinable())return true;
@@ -148,7 +152,9 @@ private:
                 auto& c=*command;
                 const auto name=juce::String(c.selected.name.c_str());
                 auto error=apartmentError;
-                if(error.isEmpty())error=output_.open(name,c.primary,c.rate,c.period,c.selected.id);
+                if(error.isEmpty()&&(!c.keepVerifiedStream||close||output_.faulted()||!output_.ready()||
+                    output_.endpointId()!=c.selected.id))
+                    error=output_.open(name,c.primary,c.rate,c.period,c.selected.id);
                 if(error.isEmpty()&&!output_.arm(true))error="Could not start DLMS WASAPI output";
                 if(error.isNotEmpty())output_.stop();
                 bool current=false;

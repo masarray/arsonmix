@@ -2530,7 +2530,8 @@ public:
         }
         extWasapiEpoch_=epoch;
         extWasapiWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
-        // Promotion revokes the former raw ticket and flushes its FIFO.
+        // Promotion revokes the former raw ticket and flushes its FIFO on
+        // the existing verified stream; no driver reopen for a route edit.
         // Refresh every logical contributor to the same physical owner.
         for(auto& r:extWasapiAccepted_)if(r.device.id==target.id)r.choice=choice;
         for(auto& r:extWasapiPending_)if(r.device.id==target.id)r.choice=choice;
