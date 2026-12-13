@@ -270,7 +270,7 @@ private:
         browserToggle.onClick=[this]{
             // Browser controls belong to the shell; no mixer/audio readiness dependency.
             if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowser)
-                onBrowser(browserVisible&&browserVisible()?3:0);
+                onBrowser(0);
         };
         for(std::size_t i=0;i<browserShortcuts.size();++i)
             browserButtons()[i+1]->onClick=[this,i]{
@@ -925,7 +925,7 @@ private:
             if(icon){
                 const auto y=(float(getHeight())-16.f)*.5f+
                     armix::ribbon_glass::desktopKeyTravel(NativePanelLook::desktopKind(*this),isEnabled(),down);
-                icon->drawWithin(g,{7.f,y,16.f,16.f},juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
+                icon->drawWithin(g,{10.f,y,16.f,16.f},juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
             }
         }
         std::unique_ptr<juce::Drawable> icon;

@@ -1968,48 +1968,65 @@ public: // Shared ribbon hardware face for the host workflow lane.
             return xml?juce::Drawable::createFromSVG(*xml):nullptr;
         }
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
-            juce::TextButton::paintButton(g,hover,down);
-            const auto travel=float(armix::ribbon_glass::desktopKeyTravel(NativePanelLook::desktopKind(*this),isEnabled(),down));
-            // Leave the authored SVG viewport intact. drawWithin fits the ink
-            // bounds and enlarges chevrons/strokes beyond the WebView geometry.
-            const auto draw=[&](const std::unique_ptr<juce::Drawable>& icon,float x,float y,float opacity=1.f){
-                if(icon)icon->drawAt(g,x,y+travel,opacity*(isEnabled()?1.f:.42f));
+            // Use the same hardware face, but lay out its glyph and text as
+            // one cluster. Default TextButton text would paint a second time.
+            getLookAndFeel().drawButtonBackground(g,*this,
+                findColour(getToggleState()?juce::TextButton::buttonOnColourId:juce::TextButton::buttonColourId),hover,down);
+            const auto kind=NativePanelLook::desktopKind(*this);
+            const auto travel=float(armix::ribbon_glass::desktopKeyTravel(kind,isEnabled(),down));
+            const float centreY=(getHeight()-2.f)*.5f+travel;
+            const auto draw=[&](const std::unique_ptr<juce::Drawable>& icon,float x,float size,float opacity=1.f){
+                // Keep the authored SVG viewport; fitting tight ink would enlarge the glyph.
+                if(icon)icon->drawAt(g,x,centreY-size*.5f,opacity*(isEnabled()?1.f:.42f));
             };
             using namespace NativeMixerArtworkBinary;
-            const auto bankGlyphX=(getWidth()-18.f)*.5f;
-            const auto bankGlyphY=(getHeight()-20.f)*.5f; // centre of the face above its 2px sidewall
-            switch(glyph){
-                case Glyph::back: {
-                    static const auto icon=readIcon(bank_prev_svg,bank_prev_svgSize);draw(icon,bankGlyphX,bankGlyphY);break;
-                }
-                case Glyph::forward: {
-                    static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,bankGlyphX,bankGlyphY);break;
-                }
-                case Glyph::disclosure: {
-                    static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);
-                    const bool figma=NativePanelLook::desktopKind(*this)==armix::ribbon_glass::DesktopKey::figmaDropdown;
-                    draw(icon,float(getWidth()-(figma?21:18)),float(getHeight()-6)*.5f);break;
-                }
-                // These paths are the actual WebView/Figma glyphs, loaded once.
-                case Glyph::sof: {
-                    static const auto icon=readIcon(ribbon_sof_svg,ribbon_sof_svgSize);draw(icon,8.f,(getHeight()-14.f)*.5f,.9f);break;
-                }
-                case Glyph::plugins: {
-                    static const auto icon=readIcon(ribbon_plugins_svg,ribbon_plugins_svgSize);draw(icon,9.f,(getHeight()-16.f)*.5f);break;
-                }
-                case Glyph::midi: {
-                    const bool ready=bool(getProperties().getWithDefault("armixMidiReady",false));
-                    g.setColour(juce::Colour(ready?0xff70c99a:0xff74848c));
-                    g.fillEllipse(6.f,(getHeight()-5.f)*.5f+travel,5.f,5.f);
-                    break;
-                }
-                case Glyph::power: {
-                    static const auto icon=readIcon(ribbon_power_svg,ribbon_power_svgSize);
-                    draw(icon,getWidth()-19.f,(getHeight()-14.f)*.5f,getToggleState()?1.f:.72f);
-                    break;
-                }
+            if(glyph==Glyph::back||glyph==Glyph::forward){
+                static const auto left=readIcon(bank_prev_svg,bank_prev_svgSize);
+                static const auto right=readIcon(bank_next_svg,bank_next_svgSize);
+                draw(glyph==Glyph::back?left:right,(getWidth()-18.f)*.5f,18.f);
+                return;
+            }
+            static const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f);
+            const auto& caption=getButtonText();
+            if(measuredCaption!=caption){
+                measuredCaption=caption;
+                // Fractional side bearings get room on both edges.
+                measuredWidth=std::ceil(juce::TextLayout::getStringWidth(font,caption))+2.f;
+            }
+            const auto ink=juce::Colour(!isEnabled()?0xff788893:
+                NativePanelLook::accent(*this)?0xffb5edfa:0xffe0edf1);
+            const auto captionAt=[&](float x,float width){
+                g.setColour(ink);g.setFont(font);
+                const auto text=juce::Rectangle<float>(x,centreY-8.f,width,16.f).toNearestInt();
+                g.drawFittedText(caption,text,juce::Justification::centred,1,.75f);
+            };
+            if(glyph==Glyph::disclosure){
+                static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);
+                const bool figma=kind==armix::ribbon_glass::DesktopKey::figmaDropdown;
+                captionAt(8.f,float(std::max(0,getWidth()-34)));
+                draw(icon,float(getWidth()-(figma?21:18)),6.f);
+                return;
+            }
+            const float iconWidth=glyph==Glyph::midi?5.f:glyph==Glyph::plugins?16.f:14.f;
+            const auto layout=mixerRibbonInlineLayout(float(getWidth()),measuredWidth,iconWidth,5.f,glyph==Glyph::power);
+            captionAt(layout.captionX,layout.captionWidth);
+            if(glyph==Glyph::sof){
+                static const auto icon=readIcon(ribbon_sof_svg,ribbon_sof_svgSize);
+                draw(icon,layout.iconX,iconWidth,.9f);
+            }else if(glyph==Glyph::plugins){
+                static const auto icon=readIcon(ribbon_plugins_svg,ribbon_plugins_svgSize);
+                draw(icon,layout.iconX,iconWidth);
+            }else if(glyph==Glyph::midi){
+                const bool ready=bool(getProperties().getWithDefault("armixMidiReady",false));
+                g.setColour(juce::Colour(ready?0xff70c99a:0xff74848c));
+                g.fillEllipse(layout.iconX,centreY-iconWidth*.5f,iconWidth,iconWidth);
+            }else if(glyph==Glyph::power){
+                static const auto icon=readIcon(ribbon_power_svg,ribbon_power_svgSize);
+                draw(icon,layout.iconX,iconWidth,getToggleState()?1.f:.72f);
             }
         }
+        juce::String measuredCaption;
+        float measuredWidth=0.f;
     };
 private:
     RibbonCommand prev{"<",RibbonCommand::Glyph::back},bankSelect{"CH",RibbonCommand::Glyph::disclosure},

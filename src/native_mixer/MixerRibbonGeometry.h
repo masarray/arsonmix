@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 namespace armix::native_mixer {
@@ -29,6 +30,16 @@ constexpr int mixerRibbonButtonY(std::size_t i) noexcept {(void)i;return mixerRi
 constexpr int mixerRibbonButtonHeight(std::size_t i) noexcept {(void)i;return mixerRibbonControlHeight;}
 static_assert(mixerRibbonSlots(626)[0].width==mixerRibbonButtonHeight(0)&&
               mixerRibbonSlots(1920)[2].width==mixerRibbonButtonHeight(2));
+// Centre the combined ink group, not two independent left/right columns.
+struct MixerRibbonInlineLayout { float iconX{},captionX{},captionWidth{}; };
+constexpr MixerRibbonInlineLayout mixerRibbonInlineLayout(float width,float requestedCaptionWidth,
+    float iconWidth,float gap,bool trailing) noexcept {
+    const float available=std::max(0.f,width-8.f-iconWidth-gap);
+    const float caption=std::clamp(requestedCaptionWidth,0.f,available);
+    const float start=(width-iconWidth-gap-caption)*.5f;
+    return trailing?MixerRibbonInlineLayout{start+caption+gap,start,caption}:
+        MixerRibbonInlineLayout{start,start+iconWidth+gap,caption};
+}
 constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noexcept {
     int right=viewportWidth;
     for(const auto& s:mixerRibbonSlots(geometryWidth>0?geometryWidth:viewportWidth))

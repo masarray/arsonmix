@@ -82,7 +82,7 @@ test('quiet close keeps the CEF session and immediately gates only Browser PCM',
   const work=read('src/browser/NativeBrowserWorkspace.h');
   const ingress=read('engine/browser/BrowserEngineIngress.h');
   assert.match(work,/closeButton\.onClick=\[this\]\{if\(onQuietHide\)onQuietHide\(\);\}/);
-  assert.match(host,/void toggle\(\)\{[\s\S]*?presentation_==Presentation::nativeMixer&&workspace_\.visible\(\)\)\{hideAndMute\(\);return;\}[\s\S]*?workspace_\.toggle\(\)/);
+  assert.match(host,/void toggle\(\)\{[\s\S]*?const bool requestAudio=presentation_!=Presentation::nativeMixer;[\s\S]*?workspace_\.toggle\(requestAudio\)/);
   assert.match(main,/if\(action==3\)browserHost_->hideAndMute\(\);/);
   assert.match(work,/void hideAndMute\(\)\{\s*panel_\.mutePresentation\(true\);\s*if\(onAudioCancelled\)onAudioCancelled\(\);\s*hide\(\);\s*\}/);
   assert.match(ingress,/if\(\(state&1u\)\|\|state!=preparedPresentation_\.load/);
@@ -128,7 +128,7 @@ test('Browser ribbon is contextual and music sources reuse the existing runtime'
   const workspace=read('src/browser/NativeBrowserWorkspace.h');
   assert.match(native,/return \{&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&dlmsTab\}/);
   assert.match(native,/browserViewport\.setVisible\(show&&i==Workflow::browser\)/);
-  assert.match(native,/onBrowser\(browserVisible&&browserVisible\(\)\?3:0\)/);
+  assert.match(native,/browserToggle\.onClick=\[this\]\{[\s\S]*?onBrowser\(0\);/);
   assert.match(main,/browserHost_->openShortcut\(url\)/);
   assert.match(host,/pending_==Intent::shortcut\)workspace_\.openShortcut\(pendingShortcut_\)/);
   assert.match(workspace,/if\(currentUrl==url\)showSavedPage\(true\)/);
@@ -265,10 +265,17 @@ test('portable SVG mixer and channel file workflows report verified saves',()=>{
   assert.match(control,/safe->matchesFxContext\(context\)\)\s*safe->startRackFile\(id,rackFileOptions\[i\]\.second,0,\{\}\)/);
 });
 
-test('Browser X and ribbon share explicit media pause, not presentation-only occlusion',()=>{
+test('Browser X pauses explicitly; ribbon Show/Hide preserves retained playback',()=>{
   const work=read('src/browser/NativeBrowserWorkspace.h');
   const runtime=read('tools/browser-source-probe/cef_workspace_win.cpp');
   assert.match(work,/if\(muted\)\{audioIntentSent_=false;session\.pausePageMedia\(\);\}/);
+  const toggle=work.split('void toggle(bool requestAudio=true)')[1].split('bool hasRetainedPage()')[0];
+  assert.match(toggle,/if\(model\.visible\)\{hide\(\);return;\}/);
+  assert.match(toggle,/if\(requestAudio\)\{showCurrentPage\(\);return;\}/);
+  assert.match(toggle,/if\(!retained\)\{\s*panel_\.showSavedPage\(false\)/);
+  assert.doesNotMatch(toggle,/setPresentationMuted|hideAndMute|pausePageMedia|onAudioCancelled/);
+  assert.match(work,/if\(requestAudio&&!audioIntentSent_\)\{[\s\S]*?session\.setPresentationMuted\(false\)/);
+  assert.match(native,/icon->drawWithin\(g,\{10\.f,y,16\.f,16\.f\}/);
   assert.match(work,/if\(!\(ready&Mail::pauseMediaProtocol\)\)/);
   assert.match(work,/event\.op=Mail::Op::pauseMedia;\s*if\(m->push\(event\)\)pendingMediaPause_=false/);
   assert.doesNotMatch(work.match(/void suspendDockPresentation\(\).*\n/)[0],/pause|mute|cancelAudio/i);

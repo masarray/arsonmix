@@ -8,6 +8,16 @@ using namespace armix::native_mixer;
 void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
 int main(){
     static_assert(mixerRibbonControlHeight == 28);
+    // The optical cluster leaves identical margins whether the glyph leads
+    // or trails, without shrinking the actual ribbon hit target.
+    for(const float width:{49.f,61.f,98.f}){
+        for(const bool trailing:{false,true}){
+            const auto group=mixerRibbonInlineLayout(width,30.f,14.f,5.f,trailing);
+            const float left=trailing?group.captionX:group.iconX;
+            const float right=trailing?group.iconX+14.f:group.captionX+group.captionWidth;
+            check(left>=4.f&&right<=width-4.f&&left==width-right,"centred ribbon glyph/caption cluster");
+        }
+    }
     static_assert(panCapWidth == 18.f && panCapHeight == 40.f,
                   "Use the original PAN image at its unscaled dimensions");
     static_assert(panCapBodyCentreY == 13.5f &&

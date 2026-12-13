@@ -22,11 +22,11 @@ inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog,bool 
         if(!rows.isArray())return;
         for(const auto& row:*rows.getArray()){
             if(builtin&&row.getProperty("showInPicker",{})!=juce::var(true))continue;
-            const bool hidden=!builtin&&row.getProperty("hidden",{})==juce::var(true);
+            const bool hidden=row.getProperty("hidden",{})==juce::var(true);
             if(selectionOnly&&hidden)continue;
             const auto key=row.getProperty("id",{}).toString();
             const auto name=row.getProperty("name",{}).toString();
-            if(key.isEmpty()||key.getNumBytesAsUTF8()>256||name.isEmpty()||result.size()>=4096||
+            if(key.isEmpty()||key.getNumBytesAsUTF8()>4096||name.isEmpty()||result.size()>=4096||
                !ids.insert(key.toStdString()).second)continue;
             result.push_back({key,name,row.getProperty("vendor",{}).toString(),
                 row.getProperty("category",{}).toString(),builtin,row.getProperty("favorite",{})==juce::var(true),hidden,

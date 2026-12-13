@@ -7770,7 +7770,7 @@ test("P0 bounded editor retry stays on same owner and native failure class",()=>
 test("P0 native busy guard and all physical presentations produce explicit receipts",()=>{
  const m=read("src/Main.cpp"),w=read("src/NativeOwnedFloatingWindow.h");
  assert.match(m,/const bool outputIntent=action=="monitor"&&args\.getProperty\("value",\{\}\)\.isBool\(\)/);
- assert.match(m,/if\(deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent\)\{/);
+ assert.match(m,/if\(deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent && !catalogPreference\)\{/);
  const monitor=m.split('else if (action == "monitor" && value.isBool())')[1].split('else if (action == "dryTest"')[0];
  assert.match(monitor,/if \(arm && deviceApply_\.busy\(\)\)/);
  assert.match(monitor,/setOutputHoldReason\(arm\?nullptr:"OPERATOR_STOP"\)/);
@@ -9028,7 +9028,7 @@ test("Offline SOF unity reset uses the saved SEND path, not admitted PCM",()=>{
 
 test("Busy native device transaction sends correlated terminal NACKs without touching driver or graph",()=>{
  const native=read("src/Main.cpp"),coordinator=read("src/NativeDeviceApplyCoordinator.h");
- const start=native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)');
+ const start=native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent && !catalogPreference)');
  const end=native.indexOf('// Graph/epoch checks also reject stale deferred recovery.',start);
  assert.ok(start>=0&&end>start);
  const busy=native.slice(start,end);
@@ -9077,7 +9077,7 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.match(helper,/emitEventIfBrowserIsVisible\("arMixScanProgress",progress\)/);
  assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"\|\|action=="setPluginListed"[\s\S]*?emitCatalog\(\)/);
  assert.doesNotMatch(helper,/scanDefaults\(|tryBegin\(|setFavorite\(|removeDirectory\(|chooseImport\(/);
- const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
+ const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent && !catalogPreference)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
  assert.match(busy,/else if\(rejectPluginCatalogAction\(action,args,/);
  const studio=native.slice(native.indexOf('if ((studioBackupBusy_ || nativeShowBusy_) && (action.startsWith'),native.indexOf('// Native structural VST3 edits'));
  assert.match(studio,/if\(rejectPluginCatalogAction\(action,args,[\s\S]*?\)\)return;/);

@@ -125,13 +125,12 @@ public:
         workspace_.hideAndMute();
     }
     void toggle(){
-        // Decide from the current workspace, not an earlier ribbon label or
-        // availability of runtime files. Only the explicit More-menu action
-        // may hide a native Browser while keeping its feed live.
-        if(presentation_==Presentation::nativeMixer&&workspace_.visible()){hideAndMute();return;}
+        // Resolve current visibility here; neither the label nor a missing
+        // runtime file may turn the native ribbon toggle into a media command.
         startupRestoreRequested_=true;
-        if(canUseRuntime()){
-            stopPreparation();setPreparationStatus({});workspace_.toggle();
+        const bool requestAudio=presentation_!=Presentation::nativeMixer;
+        if(workspace_.visible()||canUseRuntime()){
+            stopPreparation();setPreparationStatus({});workspace_.toggle(requestAudio);
         }else if(worker_){stopPreparation();setPreparationStatus({});}
         else beginPreparation(Intent::toggle);
     }
@@ -477,7 +476,7 @@ private:
                 if(pending_==Intent::restore)workspace_.restoreStartup();
                 else if(pending_==Intent::youtube)workspace_.openYouTube();
                 else if(pending_==Intent::shortcut)workspace_.openShortcut(pendingShortcut_);
-                else workspace_.toggle();
+                else workspace_.toggle(presentation_!=Presentation::nativeMixer);
                 return;
             }
         }

@@ -63,6 +63,10 @@ int main(){
         PluginCatalog catalog(studio);
         const auto original=catalog.entries().front().key();
         assert(!customPath(catalog,folder.getFullPathName()));
+        assert(!catalog.builtInFavorite("fixture-builtin")&&!catalog.builtInHidden("fixture-builtin"));
+        assert(catalog.setBuiltInPreference("fixture-builtin",true,false));
+        assert(catalog.setBuiltInPreference("fixture-builtin",false,true));
+        assert(catalog.builtInFavorite("fixture-builtin")&&catalog.builtInHidden("fixture-builtin"));
         assert(catalog.addDirectory(folder).isEmpty());
         assert(customPath(catalog,folder.getFullPathName()));
         waitForScan(catalog);
@@ -104,6 +108,9 @@ int main(){
     }
     {
         PluginCatalog catalog(studio); // restart: same native persisted folder
+        assert(catalog.builtInFavorite("fixture-builtin")&&catalog.builtInHidden("fixture-builtin"));
+        assert(catalog.setBuiltInPreference("fixture-builtin",true,true));
+        assert(catalog.builtInFavorite("fixture-builtin")&&!catalog.builtInHidden("fixture-builtin"));
         const auto system=systemPath(catalog);
         assert(system.isNotEmpty()&&!systemEnabled(catalog,system));
         assert(customPath(catalog,folder.getFullPathName()));

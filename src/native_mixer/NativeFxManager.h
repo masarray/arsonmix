@@ -8,8 +8,6 @@ namespace armix::native_mixer {
 // only sends a selected key back to the mixer owner; it never owns scanning or DSP.
 class NativeFxManager final:public juce::Component,private juce::ListBoxModel,private juce::Timer,private juce::FocusChangeListener {
 public:
-    static constexpr int auxiliaryTitleHeight=46;
-    static constexpr const char* auxiliaryCaptionSubtitle="VST3 catalog / Built-in effects";
     explicit NativeFxManager(const HardwareArtwork& artwork):art(artwork){
         setLookAndFeel(&look);setOpaque(true);
         for(auto* b:{&importFx,&scan,&addFolder,&updateFolder,&listed,&favorite,&reload,&loadFx}){
@@ -36,7 +34,7 @@ public:
         search.setName("Find effects");search.setInputRestrictions(120);
         search.setTextToShowWhenEmpty("Search effects or vendor...",juce::Colour(0xffa6bcc5));
         search.onTextChange=[this]{filter();};
-        view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);view.addItem("Removed VST3",5);
+        view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);view.addItem("Removed",5);
         view.setSelectedId(1,juce::dontSendNotification);
         updateCategories();
         category.onChange=view.onChange=[this]{filter();};
@@ -60,9 +58,8 @@ public:
             if(p->custom)run("removeScanFolder","path",p->path);
             else run("setSystemScanFolderEnabled","path",p->path,"enabled",!p->enabled);
         };
-        listed.onClick=[this]{const auto* row=selected();if(row&&!row->builtin&&!row->managed)
-            run("setPluginListed","id",row->id,"listed",row->hidden);};
-        favorite.onClick=[this]{const auto* row=selected();if(row&&!row->builtin)run("setPluginFavorite","id",row->id,"value",!row->favorite);};
+        listed.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,true);};
+        favorite.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,false);};
         reload.onClick=[this]{refresh();};
         setSize(1080,544);
     }
@@ -81,7 +78,6 @@ public:
         }
         return captionChanged;
     }
-    juce::String currentAuxiliarySubtitle()const{return insertCaption.isNotEmpty()?insertCaption:auxiliaryCaptionSubtitle;}
     void reset(){
         stopTimer();++focusTicket;inside=false;
         if(listening){juce::Desktop::getInstance().removeFocusChangeListener(this);listening=false;}
@@ -273,7 +269,7 @@ private:
         if(!flags)flags=new CatalogFlags;
         // The row controls use the same catalog operations as the footer.
         // Resolve a stable key again after the click, never trust a recycled row index.
-        const bool writable=ready&&bool(dispatch)&&!busy&&!fx->builtin;
+        const bool writable=ready&&bool(dispatch)&&(!busy||fx->builtin);
         flags->star.setEnabled(writable&&!fx->hidden);
         flags->block.setEnabled(writable&&!fx->managed);
         flags->star.setToggleState(fx->favorite,juce::dontSendNotification);
@@ -285,11 +281,7 @@ private:
         const auto invoke=[safe=juce::Component::SafePointer<NativeFxManager>(this),id=fx->id](bool listing){
             juce::MessageManager::callAsync([safe,id,listing]{
                 if(!safe||!safe->isShowing())return;
-                const auto found=std::find_if(safe->rows.begin(),safe->rows.end(),[&](const auto& row){return row.id==id;});
-                if(found==safe->rows.end()||found->builtin)return;
-                const auto hidden=found->hidden;
-                if(listing&&!found->managed)safe->run("setPluginListed","id",id,"listed",hidden);
-                if(!listing&&!hidden)safe->run("setPluginFavorite","id",id,"value",!found->favorite);
+                safe->applyRowAction(id,listing);
             });
         };
         flags->star.onClick=[invoke]{invoke(false);};flags->block.onClick=[invoke]{invoke(true);};
@@ -304,6 +296,12 @@ private:
         const std::array<juce::String,5> values{fx->name,fx->vendor.isNotEmpty()?fx->vendor:fx->builtin?"ArSonMix":"-",
             fx->category,fx->builtin?"Built-in":"VST3",fx->hidden?"Removed":fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
         columns(cell,[&](int col,juce::Rectangle<int> r){g.drawText(values[std::size_t(col)],r,juce::Justification::centredLeft,true);});
+    }
+    void applyRowAction(juce::String id,bool listing){
+        const auto row=std::find_if(rows.begin(),rows.end(),[&](const auto& fx){return fx.id==id;});
+        if(row==rows.end()||(busy&&!row->builtin))return;
+        if(listing&&!row->managed)run("setPluginListed","id",id,"listed",row->hidden,row->builtin);
+        if(!listing&&!row->hidden)run("setPluginFavorite","id",id,"value",!row->favorite,row->builtin);
     }
     void loadSelected(){
         if(const auto* row=selected();row&&loadFx.isEnabled()&&requestLoad){
@@ -323,18 +321,21 @@ private:
         for(auto* b:{&importFx,&scan,&addFolder})b->setEnabled(writable);
         paths.setVisible(!folders.empty());updateFolder.setVisible(!folders.empty());
         updateFolder.setEnabled(writable&&p);
-        updateFolder.setButtonText(!p?"Folder state":p->custom?"Remove folder":p->enabled?"Disable system folder":"Enable system folder");
-        listed.setEnabled(writable&&row&&!row->builtin&&!row->managed);
+        updateFolder.setButtonText(!p?"Folder state":p->custom?"Remove scan folder":p->enabled?"Disable system folder":"Enable system folder");
+        updateFolder.setTooltip(p&&p->custom?"Stop scanning this folder. No plug-in files are deleted.":"Enable or disable scanning the selected system folder.");
+        paths.setTooltip(p?p->path:juce::String{});
+        const bool writableRow=ready&&bool(dispatch)&&row&&(!busy||row->builtin);
+        listed.setEnabled(writableRow&&!row->managed);
         listed.setButtonText(row&&row->hidden?"Restore to list":"Remove from list");
-        favorite.setEnabled(writable&&row&&!row->builtin&&!row->hidden);
+        favorite.setEnabled(writableRow&&!row->hidden);
         favorite.setButtonText(row&&row->favorite?"Remove favorite":"Favorite");
         favorite.setToggleState(row&&row->favorite,juce::dontSendNotification);
         loadFx.setEnabled(ready&&insertAvailable&&bool(requestLoad)&&row&&!row->hidden&&(!busy||row->builtin));
     }
     void timerCallback()override{if(isShowing())refresh();else stopTimer();}
     void run(const char* action,const char* key=nullptr,const juce::var& value={},
-             const char* key2=nullptr,const juce::var& value2={}){
-        if(!ready||busy||!dispatch)return;
+             const char* key2=nullptr,const juce::var& value2={},bool allowWhileScanning=false){
+        if(!ready||(busy&&!allowWhileScanning)||!dispatch)return;
         auto payload=std::make_unique<juce::DynamicObject>();payload->setProperty("action",action);
         if(key)payload->setProperty(key,value);
         if(key2)payload->setProperty(key2,value2);

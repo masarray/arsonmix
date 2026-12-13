@@ -745,8 +745,11 @@ public:
         }
         // Restoring a view is not an operator playback gesture. First actual
         // interaction uses the same existing MAIN/source coordinator once.
-        if(requestAudio&&!audioIntentSent_&&onAudioStarted){
-            audioIntentSent_=true;onAudioStarted();
+        if(requestAudio&&!audioIntentSent_){
+            // Actual in-page interaction can re-arm the feed after Browser X.
+            // Showing the existing view alone cannot re-arm or resume playback.
+            session.setPresentationMuted(false);
+            if(onAudioStarted){audioIntentSent_=true;onAudioStarted();}
         }
     }
     void showSavedPage(bool requestAudio){
@@ -1007,10 +1010,17 @@ public:
         }
         save();
     }
-    void toggle(){
+    void toggle(bool requestAudio=true){
         startupApplied_=true;
         if(model.visible){hide();return;}
-        showCurrentPage();
+        if(requestAudio){showCurrentPage();return;}
+        const bool retained=hasRetainedPage();
+        model.visible=true;change();
+        if(!retained){
+            panel_.showSavedPage(false);
+            if(audioSessionActive()&&onAudioPrepare)onAudioPrepare();
+        }
+        save();
     }
     bool hasRetainedPage(){return panel_.session.running()||panel_.session.reopenPending();}
     void showCurrentPage(){

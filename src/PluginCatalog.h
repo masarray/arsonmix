@@ -239,6 +239,23 @@ public:
         scan (juce::StringArray { file.getFullPathName() }, copyToVault);
     }
 
+    bool builtInFavorite (const juce::String& id) const { return builtInFavorites_.contains (id); }
+    bool builtInHidden (const juce::String& id) const { return hiddenBuiltIns_.contains (id); }
+
+    // The host validates the built-in identity against its canonical registry.
+    bool setBuiltInPreference (const juce::String& id, bool value, bool listing)
+    {
+        auto& set = listing ? hiddenBuiltIns_ : builtInFavorites_;
+        const bool enabled = listing ? !value : value;
+        if (set.contains (id) == enabled) return true;
+        auto previous = set;
+        if (enabled) set.add (id);
+        else set.removeString (id);
+        if (!save()) { set = std::move (previous); return false; }
+        if (onChanged) onChanged();
+        return true;
+    }
+
     // Preference writes only on the JUCE message thread, never during DSP processing.
     // Stored alongside each catalog variant so the Studio backup carries favorites.
     bool setFavorite (const juce::String& id, bool favorite)
@@ -655,6 +672,16 @@ private:
         if (auto* favorites = storedFactoryFavorites.getArray())
             for (const auto& id : *favorites)
                 factoryFavorites_.addIfNotAlreadyThere (id.toString());
+        const auto loadBuiltIns = [&json](const char* key, juce::StringArray& target)
+        {
+            const auto persisted = json.getProperty (key, {});
+            if (const auto* values = persisted.getArray())
+                for (const auto& id : *values)
+                    if (id.isString() && id.toString().isNotEmpty() && id.toString().length() <= 256 && target.size() < 256)
+                        target.addIfNotAlreadyThere (id.toString());
+        };
+        loadBuiltIns ("builtInFavorites", builtInFavorites_);
+        loadBuiltIns ("hiddenBuiltIns", hiddenBuiltIns_);
         scanMessage_ = "Ready - " + juce::String (entries_.size()) + " cached VST3 effects";
     }
 
@@ -686,13 +713,18 @@ private:
         juce::Array<juce::var> factoryFav;
         for (const auto& id : factoryFavorites_) factoryFav.add (id);
         o->setProperty ("factoryFavorites", juce::var (factoryFav));
+        juce::Array<juce::var> builtInFav, builtInHidden;
+        for (const auto& id : builtInFavorites_) builtInFav.add (id);
+        for (const auto& id : hiddenBuiltIns_) builtInHidden.add (id);
+        o->setProperty ("builtInFavorites", juce::var (builtInFav));
+        o->setProperty ("hiddenBuiltIns", juce::var (builtInHidden));
         return dataFolder_.getChildFile ("plugin-catalog.json")
             .replaceWithText (juce::JSON::toString (juce::var (o.release()), true));
     }
 
     juce::File dataFolder_;
     std::vector<CatalogEntry> entries_;
-    juce::StringArray defaultFolders_, customFolders_, disabledSystemFolders_, factoryFavorites_;
+    juce::StringArray defaultFolders_, customFolders_, disabledSystemFolders_, factoryFavorites_, builtInFavorites_, hiddenBuiltIns_;
     std::atomic<bool> alive_ { true }, scanning_ { false };
     std::shared_ptr<std::atomic<bool>> lifetime_ = std::make_shared<std::atomic<bool>> (true);
     mutable juce::CriticalSection progressLock_;

@@ -132,7 +132,7 @@ test('favorites sort to top, remain searchable and serialize in the portable cat
   assert.match(catalog,/iter->favorite = favorite/);
   assert.match(catalog,/bool setFavorite \(/);
   assert.match(native,/action == "setPluginFavorite"/);
-  assert.match(native,/catalog_\.setFavorite \(id, favorite\)/);
+  assert.match(native,/catalog_\.setFavorite \(key, bool\(setting\)\)/);
 });
 
 test('real routed FX rack remains separate from Routing and respects native apply/ACK',()=>{
@@ -318,4 +318,17 @@ test('Vocal Throw v1 is separately named in native hosts and old browser session
   assert.match(bridge,/id:"armix\.builtin\.vocal-throw\.v1",name:"Vocal Throw"/);
   assert.match(bridge,/id:"armix\.builtin\.vocal-delay\.v2",name:"Vocal Delay"/);
   assert.doesNotMatch(editor,/>VOCAL THROW</);
+});
+
+test('native Plugin Manager binds built-in and VST library actions to the accepted catalog',()=>{
+  const manager=read('src/native_mixer/NativeFxManager.h');
+  const picker=read('src/native_mixer/NativeFxCatalogPicker.h');
+  assert.match(manager,/safe->applyRowAction\(id,listing\)/);
+  assert.match(manager,/run\("setPluginListed","id",id,"listed",row->hidden,row->builtin\)/);
+  assert.match(manager,/run\("setPluginFavorite","id",id,"value",!row->favorite,row->builtin\)/);
+  assert.match(manager,/if\(p->custom\)run\("removeScanFolder","path",p->path\)/);
+  assert.doesNotMatch(manager,/auxiliaryTitleHeight|currentAuxiliarySubtitle/);
+  assert.match(picker,/if\(selectionOnly&&hidden\)continue/);
+  assert.match(native,/catalog_\.setBuiltInPreference \(key, bool\(setting\), listing\)/);
+  assert.match(native,/deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent && !catalogPreference/);
 });

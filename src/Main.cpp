@@ -3459,6 +3459,8 @@ private:
             entry->setProperty("name",fx.name);
             entry->setProperty("category",fx.category);
             entry->setProperty("showInPicker",fx.showInPicker);
+            entry->setProperty("favorite",catalog_.builtInFavorite(fx.id));
+            entry->setProperty("hidden",catalog_.builtInHidden(fx.id));
             builtIns.add(juce::var(entry.release()));
         }
         catalog.getDynamicObject()->setProperty("builtIns",juce::var(builtIns));
@@ -15217,7 +15219,9 @@ private:
         // ARM is handled below too, but rejected with its correlated ACK while
         // the transaction owns the physical route.
         const bool outputIntent=action=="monitor"&&args.getProperty("value",{}).isBool();
-        if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent){
+        const bool catalogPreference=action=="setPluginFavorite"||action=="setPluginListed"||
+            action=="removeScanFolder"||action=="setSystemScanFolderEnabled";
+        if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent && !catalogPreference){
             // Never silently swallow an operator's correlated editor click.
             // Admission remains closed while hardware Apply owns the graph.
             if(action=="routingFxEditor"||action=="logicalVendorFxEditor")
@@ -15615,7 +15619,7 @@ private:
             action.startsWith ("import") || action.startsWith ("fx") ||
             action == "addCatalog" || action == "addScanFolder" || action == "removeScanFolder" ||
             action == "setSystemScanFolderEnabled" || action == "restoreScanFolders" ||
-            action == "setPluginListed" || action == "scanVst3" || action == "routingDryApply" ||
+            action == "setPluginListed" || action == "setPluginFavorite" || action == "scanVst3" || action == "routingDryApply" ||
             action == "routingFxBypass" ||
             action == "routingNativeFxRackBypass" ||
             action == "routingGlobalFxBypass" ||
@@ -20078,23 +20082,30 @@ private:
         {
             chooseImport (false, true); // Explicit external bundle reference.
         }
-        else if (action == "setPluginListed")
+        else if (action == "setPluginListed" || action == "setPluginFavorite")
         {
+            const bool listing = action == "setPluginListed";
             const auto id = args.getProperty ("id", {});
-            const auto listed = args.getProperty ("listed", {});
-            const auto error = id.isString() && id.toString().isNotEmpty() &&
-                id.toString().length() <= 4096 && listed.isBool()
-                ? catalog_.setListed (id.toString(), bool(listed))
-                : juce::String ("Invalid VST3 listing request.");
+            const auto setting = args.getProperty (listing ? "listed" : "value", {});
+            juce::String error;
+            if (!id.isString() || id.toString().isEmpty() || id.toString().length() > 4096 || !setting.isBool())
+                error = "Invalid plug-in library request.";
+            else
+            {
+                const auto key = id.toString();
+                bool builtIn = false;
+                for (const auto& fx : armix::builtin_fx::nativeBuiltInFx)
+                    if (key == fx.id && fx.showInPicker) { builtIn = true; break; }
+                if (builtIn)
+                {
+                    if (!catalog_.setBuiltInPreference (key, bool(setting), listing))
+                        error = "Could not save the built-in effect preference.";
+                }
+                else if (listing) error = catalog_.setListed (key, bool(setting));
+                else if (!catalog_.setFavorite (key, bool(setting)))
+                    error = "Favorite not changed: effect unavailable or settings could not be saved.";
+            }
             if (error.isNotEmpty()) (void)rejectPluginCatalogAction (action, args, error);
-        }
-        else if (action == "setPluginFavorite")
-        {
-            // User-owned portable catalog preference, not a VST instance edit.
-            const auto id = args.getProperty ("id", {}).toString();
-            const bool favorite = static_cast<bool> (args.getProperty ("value", false));
-            if (!catalog_.setFavorite (id, favorite))
-                emitNotice ("Favorite not changed: plugin unavailable or settings could not be saved.", true);
         }
         else if (action == "addCatalog")
         {

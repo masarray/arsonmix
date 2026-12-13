@@ -39,6 +39,15 @@ public:
         panelPrimary(learn);panelDanger(cancel);
         for(auto* b:{&enable,&learn,&replace})panelUtilityHue(*b,UtilityHue::green);
         panelUtilityHue(cancel,UtilityHue::orange);
+        for(auto* b:{&refresh,&relearn,&remove,&configure,&browseFx,&browseShow,&pinChannel,&bankPrev,&bankNext,
+                     &bankOff,&feedbackOn,&feedbackOff,&profileSave,&profileLoad})panelUtilityAction(*b);
+        panelUtilityHue(remove,UtilityHue::orange);
+        panelUtilityHue(feedbackOn,UtilityHue::cyan);
+        device.setTitle("MIDI controller input");target.setTitle("Mixer control to map");mode.setTitle("MIDI encoder mode");
+        surface.setTitle("Control surface channel");output.setTitle("MIDI feedback output");
+        protocol.setTitle("MIDI feedback protocol");feedbackChannel.setTitle("MIDI feedback channel");
+        profile.setTitle("Saved MIDI profile");profileName.setTitle("MIDI profile name");
+        profileName.setTextToShowWhenEmpty("Profile name",juce::Colour(0xff9bafb7));
         addAndMakeVisible(low);addAndMakeVisible(high);addAndMakeVisible(inverted);addAndMakeVisible(profileName);
         profileName.setInputRestrictions(64);
         profileName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11191d));profileName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));
@@ -186,14 +195,24 @@ public:
             refresh.setBounds(row.removeFromRight(82).withSizeKeepingCentre(82,UtilityMetrics::action));
             row.removeFromRight(8);device.setBounds(row);return;
         }
-        auto a=getLocalBounds().reduced(10);a.removeFromTop(34);auto row=a.removeFromTop(28);refresh.setBounds(row.removeFromRight(85).reduced(2));enable.setBounds(row.removeFromRight(85).reduced(2));device.setBounds(row.reduced(2));
+        auto a=getLocalBounds().reduced(12,6);a.removeFromTop(26);
+        learnBand=a.removeFromTop(19);
+        auto row=a.removeFromTop(28);refresh.setBounds(row.removeFromRight(85).reduced(2));enable.setBounds(row.removeFromRight(85).reduced(2));device.setBounds(row.reduced(2));
         row=a.removeFromTop(28);learn.setBounds(row.removeFromRight(82).reduced(2));mode.setBounds(row.removeFromRight(130).reduced(2));target.setBounds(row.reduced(2));
         row=a.removeFromTop(28);split(row,{&cancel,&replace,&relearn,&remove,&configure,&browseFx,&browseShow});
         row=a.removeFromTop(28);inverted.setBounds(row.removeFromRight(95));low.setBounds(row.removeFromLeft(row.getWidth()/2));high.setBounds(row);
+        surfaceBand=a.removeFromTop(19);
         row=a.removeFromTop(28);bankOff.setBounds(row.removeFromRight(85).reduced(2));bankNext.setBounds(row.removeFromRight(70).reduced(2));bankPrev.setBounds(row.removeFromRight(70).reduced(2));pinChannel.setBounds(row.removeFromRight(95).reduced(2));surface.setBounds(row.reduced(2));
         row=a.removeFromTop(28);feedbackOff.setBounds(row.removeFromRight(76).reduced(2));feedbackOn.setBounds(row.removeFromRight(76).reduced(2));feedbackChannel.setBounds(row.removeFromRight(72).reduced(2));protocol.setBounds(row.removeFromRight(82).reduced(2));output.setBounds(row.reduced(2));
         row=a.removeFromTop(28);profileLoad.setBounds(row.removeFromRight(95).reduced(2));profile.setBounds(row.removeFromRight(row.getWidth()/2).reduced(2));profileSave.setBounds(row.removeFromRight(95).reduced(2));profileName.setBounds(row.reduced(2));
-        a.removeFromTop(4);a.removeFromBottom(48);table.setBounds(a);
+        a.removeFromTop(3);mappingBand=a.removeFromTop(19);a.removeFromBottom(42);table.setBounds(a);
+        const int w=std::max(0,a.getWidth()-18);
+        const std::array<int,5> weights{30,21,15,15,19};
+        auto& head=table.getHeader();int used=0;
+        for(std::size_t i=0;i<weights.size();++i){
+            const int bw=i+1==weights.size()?w-used:w*weights[i]/100;
+            head.setColumnWidth(int(i)+1,bw);used+=bw;
+        }
     }
     void paint(juce::Graphics& g)override{
         art.drawUtilityMetal(g,getLocalBounds());
@@ -221,15 +240,27 @@ public:
                 message.isNotEmpty()?message:juce::String("Press Learn, then move your controller.");
             g.drawFittedText(hint,a.removeFromTop(32),juce::Justification::centredLeft,2,.92f);return;
         }
-        auto a=getLocalBounds().reduced(10);
-        g.setFont(juce::FontOptions(14.f,juce::Font::bold));g.setColour(juce::Colour(0xffe2e9eb));auto top=a.removeFromTop(30);g.drawText("MIDI & CONTROL SURFACES",top.removeFromLeft(260),juce::Justification::centredLeft,true);
+        auto a=getLocalBounds().reduced(12,6);
+        auto top=a.removeFromTop(26);
+        auto caption=top.removeFromLeft(std::min(224,top.getWidth()/2));
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));g.setColour(juce::Colour(0xffe2eef3));
+        g.drawFittedText("MIDI mapping desk",caption,juce::Justification::centredLeft,1,.86f);
+        const auto section=[&g](juce::Rectangle<int> bounds,const juce::String& title){
+            g.setColour(juce::Colour(0xff202a2e));g.fillRoundedRectangle(bounds.toFloat().reduced(1.f,1.f),3.f);
+            g.setColour(juce::Colour(0xff93bcc8));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
+            g.drawFittedText(title,bounds.reduced(8,0),juce::Justification::centredLeft,1,.88f);
+        };
+        section(learnBand,"CONTROLLER INPUT / LEARN");
+        section(surfaceBand,"CONTROL SURFACE / FEEDBACK / PROFILES");
+        section(mappingBand,"ASSIGNED MAPPINGS");
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffb7e4e8));g.drawText(model.getProperty("phase","idle").toString().toUpperCase()+juce::String::fromUTF8(" \xc2\xb7 ")+model.getProperty("target","").toString(),top,juce::Justification::centredRight,true);
-        auto note=getLocalBounds().reduced(10).removeFromBottom(46);g.setColour(juce::Colour(0xffb9cbd1));
+        auto note=getLocalBounds().reduced(12,6).removeFromBottom(41);g.setColour(juce::Colour(0xffb9cbd1));
         g.drawText("Bank "+juce::String(int(model.getProperty("bankPage",0))+1)+"/"+model.getProperty("bankCount",0).toString()+juce::String::fromUTF8(" \xc2\xb7 ")+model.getProperty("feedback",{}).getProperty("message","").toString(),note.removeFromTop(18),juce::Justification::centredLeft,true);
         g.setColour(juce::Colour(0xffd6b77b));g.drawFittedText(message,note,juce::Justification::centredLeft,2);
     }
 private:
     const HardwareArtwork& art;NativePanelLook look;juce::TableListBox table;
+    juce::Rectangle<int> learnBand,surfaceBand,mappingBand;
     juce::ComboBox device,target,mode,surface,output,protocol,feedbackChannel,profile;
     juce::TextButton refresh{"REFRESH"},enable{"ENABLE"},learn{"LEARN"},cancel{"CANCEL"},replace{"REPLACE"},relearn{"RELEARN"},remove{"REMOVE"},configure{"APPLY"},pinChannel{"PIN CHANNEL"},bankPrev{juce::String::fromUTF8("BANK \xe2\x88\x92")},bankNext{"BANK +"},bankOff{"FIXED"},feedbackOn{"FB ON"},feedbackOff{"FB OFF"},profileSave{"SAVE PROFILE"},profileLoad{"LOAD PROFILE"},browseFx{"FX PARAM"},browseShow{"SHOWS"};
     juce::Slider low,high;juce::ToggleButton inverted{"Invert"};juce::TextEditor profileName;
