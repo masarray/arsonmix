@@ -704,9 +704,9 @@ public:
         if(currentWorkflow==Workflow::browser){
             browserViewport.setBounds(ribbon.getLocalBounds());
             constexpr std::array<int,6> widths{132,98,96,116,113,82};
-            int x=13;const auto buttons=browserButtons();
+            int x=10;const auto buttons=browserButtons();
             for(std::size_t i=0;i<buttons.size();++i){buttons[i]->setBounds(x,mixerRibbonControlY,widths[i],mixerRibbonControlHeight);x+=widths[i]+7;}
-            browserCommands.setSize(std::max(x,browserViewport.getWidth()),36);
+            browserCommands.setSize(std::max(x+3,browserViewport.getWidth()),36);
         }
         if(currentWorkflow==Workflow::routing)layoutRoutingRibbon();
         if(currentWorkflow==Workflow::audioIo){
@@ -924,26 +924,43 @@ private:
     class BrowserServiceButton final:public NativeMixerBank::ScrollRibbonButton{
     public:
         BrowserServiceButton(const char* label,const char* markup):ScrollRibbonButton(label){
-            getProperties().set("armixRibbonIconLeading",true);
+            prepareLabel();
             if(auto xml=juce::parseXML(juce::String::fromUTF8(markup)))
                 icon=juce::Drawable::createFromSVG(*xml);
         }
         BrowserServiceButton(const char* label,juce::Image pixels):ScrollRibbonButton(label){
-            getProperties().set("armixRibbonIconLeading",true);
+            prepareLabel();
             if(pixels.isValid()){
                 auto drawable=std::make_unique<juce::DrawableImage>();
                 drawable->setImage(pixels);icon=std::move(drawable);
             }
         }
     private:
+        // The glass face is shared with the ribbon. Draw the brand mark and caption
+        // as one centered group, not an icon pinned to the left of centered text.
+        void prepareLabel(){
+            getProperties().set("armixOwnsButtonCaption",true);
+            labelWidth=int(std::ceil(juce::TextLayout::getStringWidth(labelFont,getButtonText())))+2;
+        }
         void paintButton(juce::Graphics& g,bool over,bool down) override{
             juce::TextButton::paintButton(g,over,down);
-            if(icon){
-                const auto y=(float(getHeight())-16.f)*.5f+
-                    armix::ribbon_glass::desktopKeyTravel(NativePanelLook::desktopKind(*this),isEnabled(),down);
-                icon->drawWithin(g,{10.f,y,16.f,16.f},juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
+            constexpr int iconSize=16,gap=8;
+            const bool hasMark=icon!=nullptr;
+            const auto width=juce::jmin(labelWidth+(hasMark?iconSize+gap:0),getWidth());
+            const auto travel=armix::ribbon_glass::desktopKeyTravel(NativePanelLook::desktopKind(*this),isEnabled(),down);
+            const auto group=getLocalBounds().withSizeKeepingCentre(width,getHeight()).translated(0,travel);
+            auto caption=group;
+            if(hasMark&&group.getWidth()>iconSize+gap){
+                const auto mark=caption.removeFromLeft(iconSize).withSizeKeepingCentre(iconSize,iconSize);
+                caption.removeFromLeft(gap);
+                icon->drawWithin(g,mark.toFloat(),juce::RectanglePlacement::centred,isEnabled()?1.f:.42f);
             }
+            g.setFont(labelFont);
+            g.setColour(juce::Colour(isEnabled()?0xffe0edf1:0xff788893));
+            g.drawFittedText(getButtonText(),caption,juce::Justification::centred,1,.8f);
         }
+        const juce::Font labelFont{armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f)};
+        int labelWidth{};
         std::unique_ptr<juce::Drawable> icon;
     };
     BrowserServiceButton browserYouTube{"YouTube",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1" y="4" width="22" height="16" rx="5" fill="#ff454c"/><path d="M10 8l7 4-7 4z" fill="white"/></svg>)svg"},

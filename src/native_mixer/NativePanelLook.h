@@ -200,7 +200,8 @@ public:
         return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f),cellFace(b)?juce::Font::plain:juce::Font::bold));
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
-        if(bool(b.getProperties().getWithDefault("armixIconOnly",false)))return;
+        if(bool(b.getProperties().getWithDefault("armixIconOnly",false)) ||
+           bool(b.getProperties().getWithDefault("armixOwnsButtonCaption",false)))return;
         if(utilityFace(b)){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
             g.setColour(juce::Colour(b.isEnabled()?0xfff2f8ff:0xff9baab1));

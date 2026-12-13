@@ -275,7 +275,6 @@ test('Browser X pauses explicitly; ribbon Show/Hide preserves retained playback'
   assert.match(toggle,/if\(!retained\)\{\s*panel_\.showSavedPage\(false\)/);
   assert.doesNotMatch(toggle,/setPresentationMuted|hideAndMute|pausePageMedia|onAudioCancelled/);
   assert.match(work,/if\(requestAudio&&!audioIntentSent_\)\{[\s\S]*?session\.setPresentationMuted\(false\)/);
-  assert.match(native,/icon->drawWithin\(g,\{10\.f,y,16\.f,16\.f\}/);
   assert.match(work,/if\(!\(ready&Mail::pauseMediaProtocol\)\)/);
   assert.match(work,/event\.op=Mail::Op::pauseMedia;\s*if\(m->push\(event\)\)pendingMediaPause_=false/);
   assert.doesNotMatch(work.match(/void suspendDockPresentation\(\).*\n/)[0],/pause|mute|cancelAudio/i);
@@ -358,6 +357,16 @@ test('Suno shortcut uses the retained internal Browser and remains reachable at 
   assert.match(shell,/std::array<int,6> widths\{132,98,96,116,113,82\}/);
   assert.match(shell,/onBrowserShortcut\(browserShortcuts\[i\]\)/);
   assert.match(shell,/browserViewport.setScrollBarsShown\(false,true/);
+});
+
+test('Browser brand glyph and caption share a centered group on the original glass face',()=>{
+  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const button=shell.split('class BrowserServiceButton')[1].split('BrowserServiceButton browserYouTube')[0];
+  assert.match(button,/TextLayout::getStringWidth\(labelFont,getButtonText\(\)\)/);
+  assert.match(button,/iconSize=16,gap=8/);
+  assert.match(button,/withSizeKeepingCentre\(width,getHeight\(\)\).translated/);
+  assert.match(button,/caption.removeFromLeft\(gap\)/);
+  assert.doesNotMatch(button,/armixRibbonIconLeading|10\.f,y/);
 });
 
 test('SoundPad segments use the persisted mode and a dedicated horizontal volume row',()=>{
