@@ -19,7 +19,7 @@ public:
         return physical>0&&physical<=maxPins-extraChannels?physical+extraChannels:physical;
     }
     using Occupied=std::bitset<maxPins>;
-    struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;};
+    struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;std::uint64_t speakerStamp=0;};
     enum class Status:int {pending,live,occupied,missing,muted};
     struct Readback {
         std::uint64_t epoch=0,revision=0,appliedRevision=0,preparedRevision=0,frames=0;
@@ -41,19 +41,30 @@ private:
         std::array<std::uint64_t,maxPins> token{};
         std::array<float*,maxPins> buffers{};
         std::array<int,maxPins> destinationIndex{};
+        std::array<std::uint64_t,extraChannels> speakerStamps{};
         std::size_t destinationCount=0;
         std::vector<float> scratch;
         std::unique_ptr<PreparedSpeakerSystem> dsp;
         bool render(const float* l,const float* r,int n,int tapIndex=-1,float* tap=nullptr,int limiter=-1,
-                    float* const* hardware=nullptr,const Occupied& shared={}) noexcept {
+                    float* const* hardware=nullptr,const Occupied& shared={},
+                    const std::array<const float*,extraChannels>& auxiliaryFeed={},
+                    std::uint64_t stamp=0) noexcept {
             std::array<const float*,maxRoutes> feed{};
             if(hardware&&shared.any())for(int pin=0;pin<physicalCount;++pin){
                 const int index=destinationIndex[static_cast<std::size_t>(pin)];
                 if(index>=0&&shared.test(static_cast<std::size_t>(pin)))
                     feed[static_cast<std::size_t>(index)]=hardware[pin];
             }
+            bool hasFeed=shared.any();
+            for(int pin=physicalCount;pin<count;++pin){
+                const auto* pcm=auxiliaryFeed[static_cast<std::size_t>(pin-physicalCount)];
+                const int index=destinationIndex[static_cast<std::size_t>(pin)];
+                if(pcm&&index>=0&&speakerStamps[static_cast<std::size_t>(pin-physicalCount)]==stamp){
+                    feed[static_cast<std::size_t>(index)]=pcm;hasFeed=true;
+                }
+            }
             return dsp->process(epoch,revision,l,r,buffers.data(),count,n,true,tapIndex,tap,limiter,
-                shared.any()?std::span<const float* const>(feed.data(),destinationCount):std::span<const float* const>{});
+                hasFeed?std::span<const float* const>(feed.data(),destinationCount):std::span<const float* const>{});
         }
     };
     struct Transition {
@@ -103,7 +114,7 @@ private:
     }
     static bool sameRoute(const Intent& a,const Intent& b,const Route& r) noexcept {
         for(const auto& old:a.routes)if(old.ordinal==r.ordinal&&old.outputId==r.outputId&&
-            old.identity==r.identity&&old.mute==r.mute){
+            old.identity==r.identity&&old.mute==r.mute&&old.speakerStamp==r.speakerStamp){
             const auto* x=output(a.design,r.outputId);const auto* y=output(b.design,r.outputId);
             return x&&y&&x->section==y->section&&x->sourceSide==y->sourceSide;
         }
@@ -115,7 +126,7 @@ private:
            a.design.crossoverHz!=b.design.crossoverHz||a.design.inputPeq!=b.design.inputPeq||a.routes.size()!=b.routes.size())return false;
         for(std::size_t i=0;i<a.routes.size();++i){
             const auto& x=a.routes[i];const auto& y=b.routes[i];
-            if(x.outputId!=y.outputId||x.identity!=y.identity||x.ordinal!=y.ordinal||x.mute!=y.mute)return false;
+            if(x.outputId!=y.outputId||x.identity!=y.identity||x.ordinal!=y.ordinal||x.mute!=y.mute||x.speakerStamp!=y.speakerStamp)return false;
             const auto* p=output(a.design,x.outputId);const auto* q=output(b.design,y.outputId);
             if(!p||!q||p->section!=q->section||p->sourceSide!=q->sourceSide||p->delayMs!=q->delayMs||
                p->polarityInverted!=q->polarityInverted||p->limiterEnabled!=q->limiterEnabled||
@@ -147,11 +158,12 @@ private:
         for(std::size_t i=0;i<w.routes.size();++i){
             const auto& r=w.routes[i];auto patch=*output(w.design,r.outputId);
             patch.portIdentity=r.identity;patch.mute=r.mute;
-            patch.prepareAdditionalInput=r.ordinal<w.physicalCount;
+            patch.prepareAdditionalInput=r.ordinal<w.physicalCount||r.speakerStamp!=0;
             if(!r.mute)p->historyFrames=std::max(p->historyFrames,static_cast<int>(std::ceil((patch.delayMs+(patch.compressor.enabled?4.*double(patch.compressor.settings.attackMs):0.))*w.rate/1000.)));
             req.outputs.push_back(std::move(patch));req.verifiedPorts.push_back({r.identity,r.ordinal});
             p->buffers[static_cast<std::size_t>(r.ordinal)]=p->scratch.data()+i*static_cast<std::size_t>(w.capacity);
             p->destinationIndex[static_cast<std::size_t>(r.ordinal)]=static_cast<int>(i);
+            if(r.ordinal>=w.physicalCount)p->speakerStamps[static_cast<std::size_t>(r.ordinal-w.physicalCount)]=r.speakerStamp;
         }
         p->destinationCount=w.routes.size();
         // Delayed samples must also contain settled crossover history. Bound
@@ -362,13 +374,17 @@ public:
         }
         bool active() const noexcept {return t_!=nullptr;}
         Occupied process(const float* l,const float* r,float* const* hw,int physical,int n,const Occupied& occupied,
-                         const std::array<float*,extraChannels>& auxiliary={},const Occupied& shared={}) noexcept {
+                         const std::array<float*,extraChannels>& auxiliary={},const Occupied& shared={},
+                         const std::array<const float*,extraChannels>& auxiliaryFeed={},
+                         std::uint64_t stamp=0) noexcept {
             Occupied written;
             auto* t=t_;if(!t||!hw||!l||!r||physical<1||n<1||n>t->next->capacity)return written;
             const int count=t->next->count;
             if(physical!=t->next->physicalCount)return written;
             const auto dst=[&](int pin) noexcept {
-                return pin<physical?hw[pin]:auxiliary[static_cast<std::size_t>(pin-physical)];
+                if(pin<physical)return hw[pin];
+                const auto side=static_cast<std::size_t>(pin-physical);
+                return t->next->speakerStamps[side]==stamp?auxiliary[side]:nullptr;
             };
             const auto seq=t->gainSequence.load(std::memory_order_seq_cst);
             if(!(seq&1U)&&seq/2!=t->audioGainRevision){
@@ -409,15 +425,17 @@ public:
                     l=t->afsL.data();r=t->afsR.data();
                 }
             }
-            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex,hw,shared)){
+            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex,hw,shared,auxiliaryFeed,stamp)){
                 if(t->afsRuntime)t->afsRuntime->peqGap();return written;
             }
             if(tapIndex>=0&&t->afsRuntime)t->afsRuntime->capturePeq(tapIntent,t->peqOutput.data(),nullptr,n);
-            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n,-1,nullptr,-1,hw,shared);
+            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n,-1,nullptr,-1,hw,shared,auxiliaryFeed,stamp);
             for(int pin=0;pin<count;++pin){
                 const auto i=static_cast<std::size_t>(pin);
                 const auto token=owner_.authority_[i].load(std::memory_order_acquire);
-                const bool next=token&&t->next->token[i]==token,old=token&&oldOk&&t->old->token[i]==token;
+                const auto allowed=[&](const Plan& p){return pin<physical||p.speakerStamps[static_cast<std::size_t>(pin-physical)]==stamp;};
+                const bool next=token&&t->next->token[i]==token&&allowed(*t->next),
+                    old=token&&oldOk&&t->old->token[i]==token&&allowed(*t->old);
                 if(!next&&!old)continue;
                 auto* const dest=dst(pin);
                 if(occupied.test(i)||!dest){

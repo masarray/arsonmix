@@ -2633,12 +2633,14 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             (action=="SET_PFL"?(projection.logicalOnly||projection.admitted):projection.allows(*channel,editOp));
         auto menu=makeContextSvgMenu();
-        constexpr int performanceItem=3, firstRackFileItem=4;
+        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=7;
         if(identity){
             menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
             if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
             if(projection.admitted&&channel->role!="MONITOR"){
                 menu.addSeparator();
+                if(FxRackFileIntent::allows(projection,*channel,"SAVE_TRACK"))
+                    menu.addItem(saveTrackItem,juce::String::fromUTF8("Save Track Package…"),rackReady());
                 for(std::size_t i=0;i<rackFileOptions.size();++i){
                     const auto& [label,op]=rackFileOptions[i];
                     menu.addItem(firstRackFileItem+static_cast<int>(i),juce::String::fromUTF8(label),
@@ -2646,8 +2648,10 @@ private:
                 }
             }
         }
-        else if(action=="SET_PFL")
+        else if(action=="SET_PFL"){
+            menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"),!projection.logicalOnly&&projection.allows(*channel,action));
             menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
+        }
         else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
         else{
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
@@ -2663,6 +2667,10 @@ private:
             const auto* target=safe->projection.find(id);
             if(!target||!target->known)return;
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
+            if(identity&&n==saveTrackItem){
+                if(safe->matchesFxContext(context))safe->startRackFile(id,"SAVE_TRACK",0,{});
+                return;
+            }
             if(identity&&n>=firstRackFileItem){
                 const auto i=static_cast<std::size_t>(n-firstRackFileItem);
                 if(i<rackFileOptions.size()&&safe->matchesFxContext(context))
@@ -2673,7 +2681,8 @@ private:
                 safe->showFxShortcut(*target,-1,action);return;
             }
             if(!identity){
-                if(action!="SET_PFL"&&(action!="SET_FADER"||!safe->sof))safe->openMidiLearn(id,action);
+                if(action=="SET_PFL"&&(safe->projection.logicalOnly||!safe->projection.allows(*target,action)))return;
+                if(action!="SET_FADER"||!safe->sof)safe->openMidiLearn(id,action);
                 return;
             }
             if(safe->onIntent){
@@ -2872,7 +2881,10 @@ private:
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
         const auto wasapi=ext&&pin<0?wasapiExtChoices(projection,physicalSnapshot,id):std::vector<WasapiExtChoice>{};
         const auto wasapiRoute=ext&&pin<0?wasapiExtRoute(physicalSnapshot,id):juce::var{};
-        constexpr int refreshExtDevices=45998,inactiveInputStart=47000,captureStart=48000;
+        constexpr int refreshExtDevices=45998,inactiveInputStart=47000,captureStart=48000,auxLimiterItem=45997;
+        const auto auxLimiter=ext&&stripAnchor&&row&&row->role=="GROUP"?
+            physicalRow(physicalSnapshot.getProperty("graph",{}).getProperty("channels",{}),id,"id")
+                .getProperty("controls",{}).getProperty("auxOutputLimiter",{}):juce::var{};
         std::vector<PhysicalChoice> inactiveInputs;
         juce::StringArray captureDevices;
         if(!ext&&stripAnchor&&row&&row->role=="INPUT"&&onActivateStripInput&&physicalPatchAdmitted(projection,physicalSnapshot)){
@@ -2905,7 +2917,7 @@ private:
                         inactiveInputs.push_back({name,"MONO",pin,-1});
                 }
         }
-        if(choices.empty()&&wasapi.empty()&&!wasapiRoute.isObject()){
+        if(choices.empty()&&wasapi.empty()&&!wasapiRoute.isObject()&&!auxLimiter.isBool()){
             if(!stripAnchor||!projection.find(id))return;
             auto menu=makeStripRouteSvgMenu();
             if(ext){menu.addSectionHeader("EXT outputs");menu.addItem(refreshExtDevices,"Refresh playback devices");}
@@ -2930,7 +2942,8 @@ private:
         const auto named=pin<0&&readNamedPresets?
             namedRecallChoices(projection,physicalSnapshot,id,ext,readNamedPresets(physicalSnapshot)):std::vector<NamedRecallChoice>{};
         constexpr int wasapiStart=46000,wasapiNone=45999;
-        if(wasapiRoute.isObject())
+        if(wasapiRoute.isObject()&&(choices.empty()||
+           !physicalRow(physicalSnapshot.getProperty("externalOutputs",{}),id,"channelId").isObject()))
             menu.addItem(wasapiNone,"None",true,false);
         else if(!choices.empty())
             menu.addItem(1,choices.front().label,true,physicalChoiceMatches(physicalSnapshot,id,ext,choices.front()));
@@ -2941,7 +2954,7 @@ private:
             for(std::size_t i=0;i<named.size();++i){
                 const auto& n=named[i];
                 presets.addItem(int(choices.size()+i+1),n.name+juce::String::fromUTF8(" · ")+n.physical.label+(ext?" (confirm)":""),
-                    !wasapiRoute.isObject(),physicalChoiceMatches(physicalSnapshot,id,ext,n.physical));
+                    true,physicalChoiceMatches(physicalSnapshot,id,ext,n.physical));
             }
             menu.addSubMenu("Named presets",presets);menu.addSeparator();
         }
@@ -2950,7 +2963,7 @@ private:
             const auto& c=choices[i];
             const auto label=c.label;
             auto& target=stripAnchor?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
-            target.addItem(int(i+1),label,!wasapiRoute.isObject(),physicalChoiceMatches(physicalSnapshot,id,ext,c));
+            target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         for(std::size_t i=0;i<inactiveInputs.size();++i){
             const auto& input=inactiveInputs[i];
@@ -2963,12 +2976,15 @@ private:
         if(ext&&choices.size()==1&&wasapi.empty())menu.addItem(45001,"No free stereo output pair",false,false);
         if(!wasapi.empty()){
             menu.addSectionHeader("WASAPI");
-            const auto asio=physicalRow(physicalSnapshot.getProperty("externalOutputs",{}),id,"channelId");
             for(std::size_t i=0;i<wasapi.size();++i)
-                menu.addItem(wasapiStart+int(i),wasapi[i].name,!asio.isObject(),
+                menu.addItem(wasapiStart+int(i),wasapi[i].speaker?wasapi[i].name+" (SUM DLMS)":wasapi[i].name,true,
                     wasapiRoute.getProperty("endpointId",{})==wasapi[i].id);
         }
-        if(ext&&pin<0){menu.addSeparator();menu.addItem(refreshExtDevices,"Refresh playback devices");}
+        if(ext&&pin<0){
+            menu.addSeparator();
+            if(auxLimiter.isBool())menu.addItem(auxLimiterItem,"AUX EXT peak limiter (-2 dBFS)",true,bool(auxLimiter));
+            menu.addItem(refreshExtDevices,"Refresh playback devices");
+        }
         constexpr int customStereoId=45000,appListId=45002,appStopId=45003;
         if(!ext&&anchor&&(stripAnchor||includeInternal)&&pin<0&&row&&row->role=="INPUT"&&
            bool(physicalSnapshot.getProperty("applicationInputAvailable",false))){
@@ -2988,7 +3004,7 @@ private:
             options=options.withTargetScreenArea(strip->routeMenuBounds(ext?2:0)).withMinimumWidth(strip->routeMenuBounds(ext?2:0).getWidth());
         const auto targetId=target->getComponentID();
         menu.showMenuAsync(options,
-            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,targetId,choices=std::move(choices),named,wasapi,inactiveInputs=std::move(inactiveInputs),captureDevices](int n){
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,targetId,choices=std::move(choices),named,wasapi,inactiveInputs=std::move(inactiveInputs),captureDevices,auxLimiter](int n){
                 if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||n<=0)return;
                 if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                 if(!safe->matches(context)||!safe->routingReady()){
@@ -3004,6 +3020,20 @@ private:
                     return;
                 }
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
+                if(ext&&n==auxLimiterItem&&auxLimiter.isBool()){
+                    const auto current=physicalRow(safe->physicalSnapshot.getProperty("graph",{}).getProperty("channels",{}),id,"id")
+                        .getProperty("controls",{}).getProperty("auxOutputLimiter",{});
+                    if(current!=auxLimiter||!safe->onIntent)return;
+                    auto request=std::make_unique<juce::DynamicObject>();
+                    request->setProperty("action","routingAuxOutputLimiter");
+                    request->setProperty("channelId",decimalText(id));
+                    request->setProperty("deviceEpoch",decimalText(context.epoch));
+                    request->setProperty("revision",decimalText(context.revision));
+                    request->setProperty("rosterRevision",decimalText(context.roster));
+                    request->setProperty("workspaceGeneration",decimalText(context.workspace));
+                    request->setProperty("enabled",!bool(auxLimiter));
+                    safe->onIntent(juce::var(request.release()));return;
+                }
                 if(ext&&n==refreshExtDevices){safe->refreshExtOutputDevices();return;}
                 if(ext&&(n==wasapiNone||(n>=wasapiStart&&std::size_t(n-wasapiStart)<wasapi.size()))){
                     const auto selectedWasapi=wasapiExtRoute(safe->physicalSnapshot,id);

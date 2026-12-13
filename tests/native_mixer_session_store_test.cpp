@@ -75,6 +75,24 @@ static MixerSessionDocument makeSession() {
     return d;
 }
 
+static void checkAuxLimiterSessionRoundTrip() {
+    auto d=makeSession();
+    assert(!d.roster.find({16})->auxOutputLimiter);
+    const auto previous=d.roster.liveStateRevision();
+    assert(!d.roster.rememberLiveAuxOutputLimiter({1},true));
+    assert(d.roster.rememberLiveAuxOutputLimiter({16},true));
+    assert(d.roster.revision()==d.acceptedRevision&&d.roster.liveStateRevision()==previous+1);
+    const auto serialized=Codec::encode(d);
+    MixerSessionDocument reopened;
+    assert(Codec::decode(serialized,reopened));
+    assert(reopened.roster.find({16})->auxOutputLimiter);
+    assert(!reopened.roster.find({1})->auxOutputLimiter);
+    assert(Codec::encode(reopened)==serialized);
+    auto bad=juce::JSON::parse(serialized);
+    bad.getProperty("channels",{})[0].getDynamicObject()->setProperty("auxOutputLimiter",true);
+    assert(!Codec::decode(juce::JSON::toString(bad,false),reopened));
+}
+
 static void checkRecoveryPlan(const MixerSessionDocument& session) {
     auto doc=session;
     Recovery::Context context{BindingMode::exact,Recovery::Source::head,
@@ -1976,11 +1994,12 @@ static void verifyWasapiExternalIntentExactIdentity() {
     auto doc=makeSession();
     const juce::String exact="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}";
     const juce::String twin="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000002}";
-    doc.wasapiExternalOutputs={{{1},exact,"Headphones"},{{2},exact,"Headphones"},{{3},twin,"Headphones"}};
+    doc.wasapiExternalOutputs={{{1},exact,"Headphones",true},{{2},exact,"Headphones"},{{3},twin,"Headphones"}};
     MixerSessionDocument decoded;
     assert(Codec::decode(Codec::encode(doc),decoded));
     assert(decoded.wasapiExternalOutputs.size()==3);
     assert(decoded.wasapiExternalOutputs[0].channel.value==1&&decoded.wasapiExternalOutputs[0].endpointId==exact);
+    assert(decoded.wasapiExternalOutputs[0].speakerProtected&&!decoded.wasapiExternalOutputs[1].speakerProtected);
     assert(decoded.wasapiExternalOutputs[1].endpointId==exact&&decoded.wasapiExternalOutputs[2].endpointId==twin);
     assert(decoded.outputs.mainL==doc.outputs.mainL&&decoded.outputs.mainR==doc.outputs.mainR);
     auto invalid=juce::JSON::parse(Codec::encode(doc));
@@ -4054,6 +4073,7 @@ static void verifyDlmsLocalProfile(){
 }
 
 int main(){
+    checkAuxLimiterSessionRoundTrip();
     checkFxIdentityPreflight();
     verifyDlmsLocalProfile();
     verifyOutputOnlyWindowsStartupBinding();

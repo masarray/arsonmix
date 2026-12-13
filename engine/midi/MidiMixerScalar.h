@@ -55,7 +55,7 @@ inline double normalized(MixerScalar s,Param p) noexcept {
         case Param::wireSum:return s.sumAvailable?dbTravel(s.sum,-60,6):std::numeric_limits<double>::quiet_NaN();
         case Param::sendGain:return s.sendAvailable?dbTravel(s.sendLevel,-60,6):std::numeric_limits<double>::quiet_NaN();
         case Param::sendEnabled:return s.sendAvailable?(s.sendOn?1.:0.):std::numeric_limits<double>::quiet_NaN();
-        case Param::soundPadTrigger:case Param::playerPlay:case Param::playerPause:case Param::playerStop:case Param::playerNext:case Param::panic:case Param::streamArm:case Param::streamDisarm:case Param::showRecall:
+        case Param::soundPadTrigger:case Param::playerPlay:case Param::playerPause:case Param::playerStop:case Param::playerNext:case Param::panic:case Param::streamArm:case Param::streamDisarm:case Param::showRecall:case Param::pflToggle:
         case Param::fxParameter:case Param::fxParameterToggle:return std::numeric_limits<double>::quiet_NaN();}
     return 0;
 }

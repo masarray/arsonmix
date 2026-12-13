@@ -867,6 +867,7 @@ public:
     juce::String status;
     static bool allows(const MixerProjection& p,const ChannelView& c,const juce::String& op){
         if(!p.admitted||!c.known||c.role=="MONITOR")return false;
+        if(op=="SAVE_TRACK")return c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN";
         if(op=="SAVE"||op=="SAVE_SINGLE")return !c.effects.empty();
         if(op=="DEACTIVATE")return !c.effects.empty()&&p.allows(c,"REMOVE_INSERT");
         if(op=="OPEN")return p.allows(c,"LOAD_INSERT");
@@ -885,6 +886,7 @@ public:
         r->setProperty("operation",op);r->setProperty("channelId",decimalText(id));
         r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("graphRevision",decimalText(p.revision));
         r->setProperty("rosterRevision",decimalText(p.roster));
+        if(op=="SAVE_TRACK")r->setProperty("workspaceGeneration",decimalText(p.workspace));
         if(single){r->setProperty("slot",int(slot));r->setProperty("instanceId",instance);}
         pending=Pending{p.epoch,p.workspace,id,request,op};status="FX rack file: opening chooser";
         return juce::var(r.release());

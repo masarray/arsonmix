@@ -15,7 +15,7 @@ target_sources(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/tests/native_mixer
 target_include_directories(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/src/native_mixer")
 target_compile_features(ARMixNativeMixerHardwareProbe PRIVATE cxx_std_20)
 target_compile_definitions(ARMixNativeMixerHardwareProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_MIXER_PRIMARY=1)
-target_link_libraries(ARMixNativeMixerHardwareProbe PRIVATE NativeMixerArtwork juce::juce_gui_basics juce::juce_recommended_config_flags)
+target_link_libraries(ARMixNativeMixerHardwareProbe PRIVATE NativeMixerArtwork juce::juce_gui_basics juce::juce_cryptography juce::juce_recommended_config_flags)
 enable_testing()
 add_test(NAME NativeMixerHardwareSourcePixelsAndAcceptedState COMMAND ARMixNativeMixerHardwareProbe "${CMAKE_CURRENT_BINARY_DIR}/native-hardware.png")
 

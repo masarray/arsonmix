@@ -48,6 +48,7 @@ struct ChannelStripDefinition final {
     float inputGainLinear=1.f;
     float wireSumGainLinear=1.f; // incoming WIRE sum only, independent of GAIN and fader
     bool polarityInverted=false; // pre-insert input lane, after its source and WIRE sum
+    bool auxOutputLimiter=false; // GROUP direct EXT send only; opt-in
 };
 
 struct ChannelRosterBudget final {
@@ -152,6 +153,14 @@ public:
         auto& row=channels_[it->second];
         if(row.polarityInverted!=inverted)++liveStateRevision_;
         row.polarityInverted=inverted;
+        return true;
+    }
+    bool rememberLiveAuxOutputLimiter(ChannelId id,bool enabled) noexcept {
+        const auto it=index_.find(id.value);
+        if(it==index_.end()||channels_[it->second].role!=ChannelRole::group)return false;
+        auto& row=channels_[it->second];
+        if(row.auxOutputLimiter!=enabled)++liveStateRevision_;
+        row.auxOutputLimiter=enabled;
         return true;
     }
     bool rememberLiveWireSumGain(ChannelId id,float gain) noexcept {

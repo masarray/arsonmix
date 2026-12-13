@@ -8691,7 +8691,9 @@ test("Channel context menu exposes non-destructive FX save and real native recei
  assert.doesNotMatch(choose,/operatorOutputMuted_|setMonitorEnabled|disarmSecondaryOutput|fxRackConsent_/);
  assert.match(choose,/runRackFileOperation\(ep,rev,needsQuiet,false/);
  assert.match(choose,/prepareRackFile/);
- assert.match(choose,/rackArchive\(\[file,rack\]\{return Archive::save/);
+ assert.match(choose,/rackArchive\(\[file,rack,track,manifest\]\{\s*return track\?armix::storage::NativeTrackExport::save\(file,\*manifest,\*rack\):Archive::save\(file,\*rack\);/);
+ assert.match(choose,/const auto extension=juce::String\(track\?"\.zip":"\.arfx"\);/);
+ assert.match(choose,/file=file\.withFileExtension\(extension\);\s*if\(file\.exists\(\)\)return finish\("FAILED"/);
  const transition=n.slice(n.indexOf("void finishRackTransition("),n.indexOf("void chooseFxRackFile("));
  assert.match(transition,/physicalBusPatchFadeReady\(\)/);
  assert.match(transition,/rackOutputRevisionObserved\(job.epoch,job.revision\)/);
@@ -8701,7 +8703,6 @@ test("Channel context menu exposes non-destructive FX save and real native recei
  assert.match(choose,/retireStaleRoutedEditors\(\)/);
  assert.doesNotMatch(choose,/closeAllPluginEditors\(\)/);
  assert.match(n,/cancelPendingFxRackTransition\("Cancelled by emergency stop"\)/);
- assert.match(n,/file=file\.withFileExtension\("\.arfx"\)/);
  assert.match(b,/notice\?\.error===true\|\|rackReceipt/);
 });
 

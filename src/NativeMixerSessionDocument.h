@@ -62,6 +62,7 @@ struct StoredExternalOutput final {
 struct StoredWasapiExternalOutput final {
     ChannelId channel{};
     juce::String endpointId,label;
+    bool speakerProtected=false;
 };
 struct StoredInsert final {
     ChannelId channel{};
@@ -1116,6 +1117,7 @@ public:
                 set(row,"channelId",decimal(patch.channel.value));
                 set(row,"endpointId",patch.endpointId);
                 set(row,"label",patch.label);
+                if(patch.speakerProtected)set(row,"speakerProtected",true);
                 assignments.add(row);
             }
             if(!assignments.isEmpty())set(root,"wasapiExternalOutputs",juce::var(assignments));
@@ -1134,6 +1136,7 @@ public:
             set(ch,"inputGain",row.inputGainLinear);
             // Old documents default to normal; only non-default needs storage.
             if(row.polarityInverted)set(ch,"polarityInverted",true);
+            if(row.auxOutputLimiter)set(ch,"auxOutputLimiter",true);
             set(ch,"wireSumGain",row.wireSumGainLinear);
             set(ch,"pan",row.pan);set(ch,"mute",row.mute);set(ch,"solo",row.solo);
             juce::Array<juce::var> catalogs,sends;
@@ -1312,6 +1315,9 @@ public:
             const auto polarity=get(ch,"polarityInverted");
             if(!polarity.isVoid()&&(!strictBool(polarity,row.polarityInverted)||
                (row.polarityInverted&&row.role!=ChannelRole::input)))return false;
+            const auto auxLimit=get(ch,"auxOutputLimiter");
+            if(!auxLimit.isVoid()&&(!strictBool(auxLimit,row.auxOutputLimiter)||
+               row.role!=ChannelRole::group))return false;
             const auto wireSumGain=get(ch,"wireSumGain");
             if(!wireSumGain.isVoid()) {
                 if(!real(wireSumGain,n,0.,2.))return false;
@@ -1391,6 +1397,9 @@ public:
                    !seen.insert(patch.channel.value).second||
                    !textField(get(item,"endpointId"),patch.endpointId,4096)||patch.endpointId.length()>1024||
                    !textField(get(item,"label"),patch.label,1024))return false;
+                const auto protectedField=get(item,"speakerProtected");
+                if(!protectedField.isVoid()&&!protectedField.isBool())return false;
+                patch.speakerProtected=protectedField==juce::var(true);
                 const auto* owner=doc.roster.find(patch.channel);
                 if(!owner||(owner->role!=ChannelRole::input&&owner->role!=ChannelRole::group&&
                             owner->role!=ChannelRole::fxReturn))return false;

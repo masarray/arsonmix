@@ -21,34 +21,40 @@ public:
         Device device;
         std::uint64_t epoch=0,request=0; // CONTROL serial, not an audio ticket
         bool opening=false;
+        bool speakerProtected=false;
+        std::uint64_t speakerStamp=0;
         Name error;
     };
 private:
     Mix mix_;
     std::array<Sink,Mix::maxEndpoints> sinks_;
     std::array<State,Mix::maxEndpoints> state_{};
+    std::uint64_t speakerSequence_=0;
 public:
     void scan(){sinks_[0].scan();}
     auto inventory()const{return sinks_[0].inventory();}
     // CONTROL: retain/reuse the verified same endpoint; do not allow two
-    // open workers for one endpoint. Caller fences primary/STREAM/DLMS
-    // reservations identified separately by accepted endpoint ID.
-    Choice open(Device device,const Name& primary,std::uint64_t epoch,double rate,int period){
+    // open workers for one endpoint. Caller fences primary/STREAM
+    // reservations separately. Promotion issues a new worker/PCM ticket,
+    // purging all previously queued raw EXT before any DLMS PCM is emitted.
+    Choice open(Device device,const Name& primary,std::uint64_t epoch,double rate,int period,bool speaker=false){
         if(!device.valid()||!epoch||!std::isfinite(rate)||rate<8000.||rate>384000.||period<=0||period>8192)return {};
         unsigned free=Mix::maxEndpoints;
         for(unsigned i=0;i<Mix::maxEndpoints;++i){
             auto& s=state_[i];
             if(s.request&&s.device.id==device.id){
                 if(s.epoch!=epoch){close(i);free=i;break;}
-                if(s.opening||sinks_[i].ready(epoch))return {i,s.request};
-                // User explicitly retried a faulted endpoint in the same slot.
+                const bool promote=speaker&&!s.speakerProtected;
+                speaker|=s.speakerProtected;
+                if(!promote&&(s.opening||sinks_[i].ready(epoch)))return {i,s.request};
+                // Retry or promote through the existing writer, never a second sink.
                 free=i;break;
             }
             if(!s.request&&free==Mix::maxEndpoints)free=i;
         }
         if(free==Mix::maxEndpoints)return {};
         const auto serial=sinks_[free].connect(device,primary,epoch,rate,period);
-        if(serial)state_[free]={std::move(device),epoch,serial,true,{}};
+        if(serial)state_[free]={std::move(device),epoch,serial,true,speaker,speaker?++speakerSequence_:0,{}};
         return serial?Choice{free,serial}:Choice{};
     }
     bool owns(const Device& d)const noexcept{
@@ -74,17 +80,26 @@ public:
     // CONTROL commits a complete accepted ChannelId -> endpoint mapping
     // after the worker has ACKed; newly opened destinations cannot steal
     // PCM while pending (old accepted mapping remains intact).
-    bool install(std::uint64_t epoch,std::span<const Mix::Route> routes){
+    bool install(std::uint64_t epoch,std::span<const Mix::Route> routes,Choice speaker={}){
         Mix::Tickets tickets{};
+        Mix::EndpointMask protectedSpeakers;
+        std::uint64_t speakerStamp=0;
+        if(speaker){
+            const auto* s=state(speaker);
+            if(!s||!s->speakerProtected||s->opening||s->epoch!=epoch||s->error.isNotEmpty())return false;
+            tickets[speaker.slot]=sinks_[speaker.slot].capture(epoch);
+            if(!tickets[speaker.slot])return false;
+            protectedSpeakers.set(speaker.slot);speakerStamp=s->speakerStamp;
+        }
         for(auto r:routes){
             if(r.endpoint>=Mix::maxEndpoints)return false;
             if(tickets[r.endpoint])continue;
             const auto& s=state_[r.endpoint];
-            if(s.epoch!=epoch||!s.request||s.opening||s.error.isNotEmpty())return false;
+            if(s.epoch!=epoch||!s.request||s.opening||s.error.isNotEmpty()||s.speakerProtected)return false;
             tickets[r.endpoint]=sinks_[r.endpoint].capture(epoch);
             if(!tickets[r.endpoint])return false;
         }
-        return mix_.install(epoch,routes,tickets);
+        return mix_.install(epoch,routes,tickets,protectedSpeakers,speakerStamp);
     }
     void close(unsigned i){
         if(i>=Mix::maxEndpoints||!state_[i].request)return;

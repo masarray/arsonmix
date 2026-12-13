@@ -122,7 +122,7 @@ inline juce::String mixerMainMonitorLabel(const MixerProjection& p,const juce::v
     if(name.isEmpty())return "None";
     return s.getProperty("physicalBusSecondaryArmed",{})==juce::var(true)?name:name+juce::String::fromUTF8(" · muted");
 }
-struct WasapiExtChoice {juce::String id,name;bool operator==(const WasapiExtChoice&)const=default;};
+struct WasapiExtChoice {juce::String id,name;bool speaker=false;bool operator==(const WasapiExtChoice&)const=default;};
 inline std::vector<WasapiExtChoice> wasapiExtChoices(const MixerProjection& p,const juce::var& s,std::uint64_t id){
     std::vector<WasapiExtChoice> choices;
     const auto* row=p.find(id);
@@ -135,7 +135,7 @@ inline std::vector<WasapiExtChoice> wasapiExtChoices(const MixerProjection& p,co
         if(choices.size()>=128)break;
         if(endpoint.isEmpty()||endpoint.length()>2048||name.isEmpty())continue;
         if(std::none_of(choices.begin(),choices.end(),[&](const auto& x){return x.id==endpoint;}))
-            choices.push_back({endpoint,name});
+            choices.push_back({endpoint,name,value.getProperty("sharesDlms",{})==juce::var(true)});
     }
     return choices;
 }
@@ -144,16 +144,16 @@ inline juce::var wasapiExtRoute(const juce::var& s,std::uint64_t id){
 }
 inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     const auto wasapi=wasapiExtRoute(s,id);
-    if(wasapi.isObject()){
+    const auto rows=s.getProperty("externalOutputs",{});
+    const auto row=physicalRow(rows,id,"channelId");
+    if(wasapi.isObject()&&!row.isObject()){
         const auto name=wasapi.getProperty("name",{}).toString();
         const auto state=wasapi.getProperty("state",{}).toString();
         if(state=="active")return name;
         if(state=="pending")return name+juce::String::fromUTF8(" · connecting");
         return name+juce::String::fromUTF8(" · reconnect");
     }
-    const auto rows=s.getProperty("externalOutputs",{});
     if(!rows.isArray())return "Unavailable";
-    const auto row=physicalRow(rows,id,"channelId");
     if(!row.isObject())return "None";
     const auto l=row.getProperty("physicalLeft",{}),r=row.getProperty("physicalRight",{});
     if(!l.isInt()||!r.isInt())return "Needs remap";
@@ -162,7 +162,9 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     if(state=="ASSIGNED_SILENT")state="SILENT";
     if(state!="LIVE"&&state!="MUTED"&&state!="SILENT"&&state!="PENDING")state="REMAP";
     const bool dlms=row.getProperty("speakerProtected",{})==juce::var(true);
-    return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+(dlms?" DLMS ":" ")+state;
+    const auto change=wasapi.getProperty("state",{}).toString();
+    return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+(dlms?" DLMS ":" ")+state+
+        (change=="pending"?" (switching)":change=="failed"?" (switch failed)":"");
 }
 // Matrix rows are a display projection of the same accepted snapshot, not
 // a new routing authority. Physical labels never imply PCM is armed.

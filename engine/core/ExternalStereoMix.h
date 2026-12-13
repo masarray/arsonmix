@@ -25,10 +25,13 @@ public:
     static constexpr unsigned maxEndpoints=8,maxRoutes=256,maxFrames=8192;
     struct Route {std::uint64_t channel=0;unsigned endpoint=0;};
     using Tickets=std::array<std::uint64_t,maxEndpoints>;
+    using EndpointMask=std::bitset<maxEndpoints>;
 private:
     struct Plan {
         std::vector<Route> routes;
         Tickets tickets; // exact per-endpoint worker authorization
+        EndpointMask protectedSpeakers;
+        std::uint64_t speakerStamp=0;
     };
     using Store=armix::rt::RealtimeRoutePublisher<Plan>;
     Store plans_;
@@ -37,7 +40,7 @@ private:
 public:
     // CONTROL only. Prepare before publication. Invalid retargets never
     // disturb the previous mapping; empty is an explicit disconnect.
-    bool install(std::uint64_t epoch, std::span<const Route> routes,const Tickets& tickets) {
+    bool install(std::uint64_t epoch, std::span<const Route> routes,const Tickets& tickets,const EndpointMask& protectedSpeakers={},std::uint64_t stamp=0) {
         if(!epoch||routes.size()>maxRoutes||plans_.lastRevision()==std::numeric_limits<std::uint64_t>::max())return false;
         auto draft=std::make_unique<Store::Snapshot>();
         const auto previous=plans_.lastRevision();
@@ -46,6 +49,12 @@ public:
         auto& target=*draft->prepared;
         target.routes.assign(routes.begin(),routes.end());
         std::sort(target.routes.begin(),target.routes.end(),[](const auto& a,const auto& b){return a.channel<b.channel;});
+        if(protectedSpeakers.count()>1||(protectedSpeakers.any()!=bool(stamp)))return false; // one graph auxiliary pair
+        target.protectedSpeakers=protectedSpeakers;target.speakerStamp=stamp;
+        for(unsigned i=0;i<maxEndpoints;++i)if(protectedSpeakers.test(i)){
+            if(!tickets[i])return false;
+            target.tickets[i]=tickets[i];
+        }
         std::uint64_t last=0;
         for(const auto& r:target.routes){
             if(!r.channel||r.channel==last||r.endpoint>=maxEndpoints||!tickets[r.endpoint])return false;
@@ -64,6 +73,7 @@ public:
         int frames_=0,offset_=0,sliceFrames_=0;
         std::bitset<maxEndpoints> touched_;
         bool closed_=false;
+        int protectedFrames_=0;
         static void capture(void* context,std::uint64_t id,const float* l,const float* r,int count)noexcept{
             auto& self=*static_cast<Block*>(context);
             if(self.closed_||!self.plan_||count!=self.sliceFrames_||!l||!r)return;
@@ -84,7 +94,7 @@ public:
     public:
         Block(ExternalStereoMix& owner,std::uint64_t epoch,int frames)noexcept:owner_(owner),lease_(owner.plans_.acquire(!epoch)),epoch_(epoch),frames_(frames){
             if(frames<=0||frames>static_cast<int>(maxFrames))return;
-            if(const auto* s=lease_.get(epoch))if(!s->prepared->routes.empty())plan_=s->prepared.get();
+            if(const auto* s=lease_.get(epoch))if(!s->prepared->routes.empty()||s->prepared->protectedSpeakers.any())plan_=s->prepared.get();
             if(plan_)for(unsigned i=0;i<maxEndpoints;++i)if(plan_->tickets[i]){
                 auto& dest=owner_.scratch_[i];
                 std::fill_n(dest.left.data(),frames,0.f);std::fill_n(dest.right.data(),frames,0.f);
@@ -95,6 +105,33 @@ public:
             if(!plan_||closed_||offset<0||count<=0||offset>frames_||count>frames_-offset)return {};
             offset_=offset;sliceFrames_=count;return {this,&capture};
         }
+        // The one DLMS AUX pair is owned by the same endpoint as EXT, but
+        // post-fader material is only a private input to the speaker DSP.
+        // A missing, muted or stale speaker is silence, never raw EXT.
+        std::array<const float*,2> speakerFeed(int offset,int count) const noexcept {
+            if(const auto dst=speakerDestination(offset,count))
+                return {dst->left.data()+offset,dst->right.data()+offset};
+            return {};
+        }
+        std::uint64_t speakerStamp()const noexcept{return plan_?plan_->speakerStamp:0;}
+        void installSpeakerSlice(int offset,int count,const std::array<const float*,2>& processed) noexcept {
+            auto* dst=speakerDestination(offset,count);
+            if(!dst||offset!=protectedFrames_)return;
+            protectedFrames_+=count;
+            const auto side=[offset,count](const float* pcm,float* out){
+                if(pcm)std::copy_n(pcm,count,out+offset);
+                else std::fill_n(out+offset,count,0.f);
+            };
+            side(processed[0],dst->left.data());side(processed[1],dst->right.data());
+            for(unsigned i=0;i<maxEndpoints;++i)if(plan_->protectedSpeakers.test(i))touched_.set(i);
+        }
+    private:
+        Stereo* speakerDestination(int offset,int count) const noexcept {
+            if(!plan_||closed_||offset<0||count<=0||offset>frames_||count>frames_-offset)return nullptr;
+            for(unsigned i=0;i<maxEndpoints;++i)if(plan_->protectedSpeakers.test(i))return &owner_.scratch_[i];
+            return nullptr;
+        }
+    public:
         template<class Publish> void finish(bool ok,Publish&& publish) noexcept{
             static_assert(noexcept(publish(unsigned{},std::uint64_t{},std::uint64_t{},nullptr,nullptr,int{})));
             if(closed_)return;
@@ -102,7 +139,8 @@ public:
             if(!plan_)return;
             for(unsigned i=0;i<maxEndpoints;++i)if(const auto ticket=plan_->tickets[i]){
                 const auto& dest=owner_.scratch_[i];
-                const bool readable=ok&&touched_.test(i);
+                const bool readable=ok&&touched_.test(i)&&
+                    (!plan_->protectedSpeakers.test(i)||protectedFrames_==frames_);
                 // Worker validates exact epoch and ticket; stale blocks cannot
                 // move to another speaker. A silent/failed graph still clocks
                 // the accepted ring, never replaying the previous PCM.

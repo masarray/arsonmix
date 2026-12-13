@@ -306,11 +306,11 @@ test("Remembered application source restores only the selected image into an eli
  assert.equal(project("7",{sourceFormat:"MONO",portId:"in:1"}).input,"Hardware IN");
 });
 
-test("DLMS WASAPI gets post-crossover PCM through a separate render-only stream",()=>{
+test("DLMS WASAPI publishes only protected PCM through the shared render-only endpoint owner",()=>{
  const engine=read("src/LiveAudioEngine.h"), dry=read("src/LiveDryRoutingLab.h");
  const ws=read("src/lms/NativeDlmsWorkspace.h"), sink=read("engine/device/DlmsWasapiSink.h");
  const choice=engine.slice(engine.indexOf("bool selectDlmsWasapi("),engine.indexOf("juce::String dlmsPlaybackDevice()"));
- assert.match(choice,/dlmsWasapi_\.connect\(/);
+ assert.match(choice,/extWasapi_\.open\(target,device->getName\(\),epoch,rate,period,true\)/);
  assert.doesNotMatch(choice,/applyCustomAudioDevice|setAudioDeviceSetup|secondaryOutput_\.(?:open|arm|stop)\(/);
  assert.match(choice,/secondaryOutput_\.endpointId\(\)==target\.id/);
  const stream=engine.slice(engine.indexOf("juce::String connectSecondaryOutput("),engine.indexOf("bool hasSecondaryProgrammeSource()"));
@@ -318,7 +318,10 @@ test("DLMS WASAPI gets post-crossover PCM through a separate render-only stream"
  assert.ok(stream.indexOf("dlmsOwnsWasapiEndpoint(selected,expectedEndpointId)")<stream.indexOf("secondaryOutput_.open("));
  assert.match(stream,/dlmsOwnsWasapiEndpoint\(\{\},secondaryOutput_\.endpointId\(\)\)/);
  assert.match(engine,/matches\(dlmsWasapiPending_->target\).*matches\(dlmsWasapiAccepted_\)/);
- assert.match(engine,/dlmsWasapi_\.publish\(outputLease\.epoch,dlmsTicket/);
+ assert.match(engine,/extWasapi_\.finish\(extBlock,routed&&outputGate\.hardware/);
+ assert.doesNotMatch(engine,/DlmsWasapiSink dlmsWasapi_/);
+ assert.match(dry,/wasapiExt->speakerFeed\(offset,n\)/);
+ assert.match(dry,/wasapiExt->installSpeakerSlice\(offset,n,processed\)/);
  assert.match(dry,/dlmsAuxiliary\[side\]\?dlmsAuxiliary\[side\]\+offset/);
  assert.match(dry,/dlmsRender\.process\([^;]*\{\{at\(0\),at\(1\)\}\}/);
  assert.match(ws,/engine_\.keepDlmsDirectRoute\(id\)/);
@@ -337,7 +340,7 @@ test("DLMS worker owns COM and the real shell timer commits its selected endpoin
  assert.match(worker,/if\(error\.isEmpty\(\)\)error=output_\.open\(/);
  assert.match(worker.trimEnd(),/output_\.stop\(\);\s*\}$/);
  assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*engine_\.serviceDlmsEndpointControl\(\);/);
- assert.match(engine,/void serviceDlmsEndpointControl\(\) \{pollDlmsWasapi\(\);\}/);
+ assert.match(engine,/void serviceDlmsEndpointControl\(\) \{pollExtWasapi\(\);pollDlmsWasapi\(\);\}/);
  assert.match(engine,/dlmsWasapiFailed_=DlmsWasapiFailure\{p\.id,p\.label\};/);
  assert.match(ws,/pending\.label\+" \(opening\)"/);
  assert.match(ws,/pending\.label\+" \(unavailable\)"/);
@@ -359,6 +362,6 @@ test("DLMS persists the per-session design and output intent without serializing
  assert.match(recall,/dlmsPlaybackDevice\(\)==intent\.device&&dlmsDirectIdentity\(\)==intent\.identity/);
  assert.match(recall,/selectDlmsWasapi\(dlmsDesignRevision\(\),ep,id,target,intent\.pin,intent\.mute\)/);
  assert.doesNotMatch(recall,/armSecondaryOutput|setAudioDeviceSetup|requestMain/);
- assert.match(engine,/rememberDlmsWasapi\(p\.id,result->device,p\.side,p\.mute\)/);
+ assert.match(engine,/rememberDlmsWasapi\(p\.id,p\.target,p\.side,p\.mute\)/);
  assert.match(ws,/engine_\.dlmsSavedMute\(id\)/);
 });

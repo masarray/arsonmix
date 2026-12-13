@@ -6,6 +6,16 @@
 #include "NativeMidiProfile.h"
 #include "../../engine/midi/MidiMixerScalar.h"
 namespace armix::midi {
+// Resolve only a selectable cue in the same accepted epoch/graph as the mapping.
+// A different or stale PFL readback must never select a route.
+inline bool midiPflEligible(const juce::var& pfl,std::uint64_t epoch,
+                            std::uint64_t graph,std::uint64_t channel){
+    const auto eligible=pfl.getProperty("eligible",{});
+    const auto* rows=eligible.getArray();
+    return epoch&&graph&&channel&&rows&&pfl.getProperty("selectable",{})==juce::var(true)&&
+        pfl.getProperty("deviceEpoch",{})==juce::var(token(epoch))&&
+        pfl.getProperty("graphRevision",{})==juce::var(token(graph))&&rows->contains(juce::var(token(channel)));
+}
 template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class FeedbackWorker=FeedbackIo> class BasicNativeMidiHost {
     struct Descriptor {
         uint64_t id=0;Target target;juce::String label;
@@ -89,8 +99,8 @@ private:
         if(fixedMapped_.count(key(t)))return {};
         return t;
     }
-    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";case Param::inputTrim:return "SET_INPUT_GAIN";case Param::wireSum:return "SET_WIRE_SUM_GAIN";case Param::sendGain:return "SET_WIRE_GAIN";case Param::sendEnabled:return "SET_SEND_ENABLED";case Param::fxParameter:return "SET_FX_PARAMETER";case Param::fxParameterToggle:return "SET_FX_PARAMETER_TOGGLE";case Param::soundPadTrigger:return "TRIGGER_SOUND_PAD";case Param::playerPlay:return "PLAYER_PLAY";case Param::playerPause:return "PLAYER_PAUSE";case Param::playerStop:return "PLAYER_STOP";case Param::playerNext:return "PLAYER_NEXT";case Param::panic:return "PANIC_MUTE";case Param::streamArm:return "STREAM_ARM";case Param::streamDisarm:return "STREAM_DISARM";case Param::showRecall:return "SHOW_RECALL";}return "";}
-    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";case Param::fxParameter:return "FX Parameter";case Param::fxParameterToggle:return "FX Toggle";case Param::soundPadTrigger:return "SoundPad";case Param::playerPlay:return "Player Play";case Param::playerPause:return "Player Pause";case Param::playerStop:return "Player Stop";case Param::playerNext:return "Player Next";case Param::panic:return "PANIC - Stop all output";case Param::streamArm:return "STREAM - Arm";case Param::streamDisarm:return "STREAM - Disarm";case Param::showRecall:return "Show Recall";}return "";}
+    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";case Param::inputTrim:return "SET_INPUT_GAIN";case Param::wireSum:return "SET_WIRE_SUM_GAIN";case Param::sendGain:return "SET_WIRE_GAIN";case Param::sendEnabled:return "SET_SEND_ENABLED";case Param::fxParameter:return "SET_FX_PARAMETER";case Param::fxParameterToggle:return "SET_FX_PARAMETER_TOGGLE";case Param::soundPadTrigger:return "TRIGGER_SOUND_PAD";case Param::playerPlay:return "PLAYER_PLAY";case Param::playerPause:return "PLAYER_PAUSE";case Param::playerStop:return "PLAYER_STOP";case Param::playerNext:return "PLAYER_NEXT";case Param::panic:return "PANIC_MUTE";case Param::streamArm:return "STREAM_ARM";case Param::streamDisarm:return "STREAM_DISARM";case Param::showRecall:return "SHOW_RECALL";case Param::pflToggle:return "SET_PFL";}return "";}
+    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";case Param::fxParameter:return "FX Parameter";case Param::fxParameterToggle:return "FX Toggle";case Param::soundPadTrigger:return "SoundPad";case Param::playerPlay:return "Player Play";case Param::playerPause:return "Player Pause";case Param::playerStop:return "Player Stop";case Param::playerNext:return "Player Next";case Param::panic:return "PANIC - Stop all output";case Param::streamArm:return "STREAM - Arm";case Param::streamDisarm:return "STREAM - Disarm";case Param::showRecall:return "Show Recall";case Param::pflToggle:return "PFL";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
     void note(const juce::String& msg){message_=msg;dirty_=true;}
     void ack(const juce::String& request,bool ok,const juce::String& msg={}){
@@ -376,6 +386,7 @@ public:
         std::vector<uint64_t> orderedInputs;
         std::map<uint64_t,juce::String> names,surfaceChannels;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
+        const auto pfl=snapshot.getProperty("nativePfl",{});
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
             if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"&&role!="MAIN"&&role!="MONITOR"))continue;
@@ -417,6 +428,10 @@ public:
                 if(live->mainHost)for(auto p:{Param::fader,Param::mute})
                     liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{},false,false},juce::String::fromUTF8("MAIN \xc2\xb7 ")+suffix(p));
                 continue;
+            }
+            if(midiPflEligible(pfl,epoch_,graph_,*id)){
+                const auto label=(row.getProperty("name",{}).toString()+juce::String::fromUTF8(" \xc2\xb7 PFL")).substring(0,128);
+                liveTargets.emplace(key(Target{session_,*id,Param::pflToggle}),label);
             }
             if(role=="INPUT")orderedInputs.push_back(*id);
             surfaceChannels.emplace(*id,row.getProperty("name",{}).toString().substring(0,128));

@@ -13,7 +13,7 @@
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
 enum class Family : uint8_t { cc, note, pitchBend };
-enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle, soundPadTrigger, playerPlay, playerPause, playerStop, playerNext, panic, streamArm, streamDisarm, showRecall };
+enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle, soundPadTrigger, playerPlay, playerPause, playerStop, playerNext, panic, streamArm, streamDisarm, showRecall, pflToggle }; // Keep persisted parameter numbers append-only.
 struct Source {
     uint64_t binding=0;
     uint8_t channel=0, number=0;
@@ -66,7 +66,7 @@ struct Target {
         return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId && show==b.show && selected==b.selected && focused==b.focused;
     }
 };
-inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic||p==Param::streamArm||p==Param::streamDisarm||p==Param::showRecall;}
+inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic||p==Param::streamArm||p==Param::streamDisarm||p==Param::showRecall||p==Param::pflToggle;}
 inline bool binary(Param p) noexcept {return triggerParam(p)|| p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
 inline bool send(Param p)noexcept{return p==Param::sendGain||p==Param::sendEnabled;}
 inline bool fxParameter(Param p)noexcept{return p==Param::fxParameter||p==Param::fxParameterToggle;}

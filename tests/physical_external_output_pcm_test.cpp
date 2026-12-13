@@ -111,6 +111,75 @@ struct Harness {
             outputPointers.data(),activePorts,{},0,nullptr,nullptr,missingMonitor,nullptr,0,programme,nullptr,nullptr,endpointTap);
     }
 };
+static void verifyAuxExtLimiterIsolatedAndZeroLookahead() {
+    Harness h(false,true,true), baseline(false,true,true);
+    for(auto* route:{&h,&baseline}) {
+        assert(route->publisher.setExternalOutput(route->epoch,1,route->busA,2,3,8));
+        assert(route->publisher.setExternalOutput(route->epoch,1,route->busB,4,5,8));
+    }
+    assert(!h.publisher.setAuxOutputLimiter(h.epoch,1,h.main,true));
+    assert(!h.publisher.setAuxOutputLimiter(h.epoch,1,h.voice,true));
+    assert(!h.publisher.setAuxOutputLimiter(h.epoch-1,1,h.busA,true));
+    assert(h.publisher.setAuxOutputLimiter(h.epoch,1,h.busA,true));
+    assert(h.roster.rememberLiveAuxOutputLimiter(h.busA,true));
+    DynamicProgrammeTap beforeLimit;beforeLimit.requested=h.busA;
+    struct Sink {std::array<float,Harness::frames> l{},r{};std::uint64_t id=0;} sink;
+    sink.id=h.busA.value;
+    const auto consume=[](void* raw,std::uint64_t id,const float* l,const float* r,int frames) noexcept {
+        auto& target=*static_cast<Sink*>(raw);
+        if(id!=target.id)return;
+        std::copy_n(l,frames,target.l.data());std::copy_n(r,frames,target.r.data());
+    };
+    // The first quiet impulse retains its index and amplitude. The last
+    // hot sample is limited immediately, with the stereo ratio preserved.
+    bool foundImpulse=false;
+    for(auto* route:{&h,&baseline}) {
+        route->input[0].fill(0.f);route->input[1].fill(0.f);
+        route->input[0][17]=.25f;route->input[1][17]=.125f;
+        route->input[0][63]=1.5f;route->input[1][63]=.75f;
+    }
+    assert(h.render(8,&beforeLimit,Harness::frames,false,{},ChannelPostFaderTap{&sink,consume}));
+    assert(baseline.render());
+    for(int pin:{0,1,4,5,6,7})assert(h.output[pin]==baseline.output[pin]);
+    for(int i=0;i<Harness::frames;++i){
+        assert(std::abs(h.output[2][i])<=.794329f&&std::abs(h.output[3][i])<=.794329f);
+        assert(sink.l[i]==0.f&&sink.r[i]==0.f); // ASIO owns this AUX, so no duplicate WASAPI send
+    }
+    Harness worker(false,true,true);
+    worker.input=h.input;
+    assert(worker.publisher.setAuxOutputLimiter(worker.epoch,1,worker.busA,true));
+    assert(worker.render(8,nullptr,Harness::frames,false,{},ChannelPostFaderTap{&sink,consume}));
+    for(int i=0;i<Harness::frames;++i){
+        assert(std::abs(sink.l[i])<=.794329f&&std::abs(sink.r[i])<=.794329f);
+        assert(near(sink.l[i]*.5f,sink.r[i]));
+        if(sink.l[i]!=0.f&&!foundImpulse){
+            assert(i==17&&near(sink.l[i],.5f));foundImpulse=true;
+        }
+    }
+    assert(foundImpulse&&near(sink.l[63],.7943282f));
+    assert(near(h.output[2][63],.7943282f)&&near(h.output[3][63],.3971641f));
+    assert(beforeLimit.state()==DynamicProgrammeTap::State::rendered);
+    assert(near(beforeLimit.left()[63],3.f)&&near(beforeLimit.right()[63],1.5f));
+    assert(h.callsA==1&&h.callsB==1);
+    // A fresh publisher (same logical Show, different graph boot) restores
+    // the setting from its roster. Old Shows are bypassed by default.
+    DynamicNativeSessionPublisher fresh;
+    const auto restore=fresh.commit(h.roster,h.request,0,h.epoch,h.epoch,true);
+    assert(restore.ok()&&fresh.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+    std::array<std::array<float,Harness::frames>,6> freshOut{};
+    std::array<float*,6> freshPins{freshOut[0].data(),freshOut[1].data(),freshOut[2].data(),freshOut[3].data(),
+        freshOut[4].data(),freshOut[5].data()};
+    const auto noFx=[](ChannelId,float*,float*,int) noexcept {};
+    assert(fresh.render(h.epoch,h.inputPointers.data(),4,freshPins[0],freshPins[1],Harness::frames,
+        false,noFx,freshPins[4],freshPins[5],{},{},{},freshPins.data(),6));
+    assert(near(freshOut[2][63],.7943282f)&&near(freshOut[3][63],.3971641f));
+    assert(h.publisher.setAuxOutputLimiter(h.epoch,1,h.busA,false));
+    assert(h.render()&&baseline.render());
+    assert(h.output[0]==baseline.output[0]&&near(h.output[2][63],3.f));
+    assert(h.render()&&baseline.render());
+    for (int i=0;i<8;++i)assert(h.output[i]==baseline.output[i]);
+    std::puts("AUX_EXT_LIMITER_ISOLATION_ZERO_LOOKAHEAD_BYPASS_PASS");
+}
 static void verifyDisconnectedZeroDelayTapThenWake() {
     Harness h;
     for(int i=0;i<32;++i){
@@ -333,6 +402,70 @@ static void verifyTwoExtSourcesJoinOneProtectedSpeakerPair() {
     for(int n=0;n<400;++n)render();
     assert(near(h.output[2].back(),.17f)&&near(h.output[3].back(),.09f));
     std::puts("TWO_ASIO_EXT_SOURCES_AND_DLMS_SHARE_WITH_LIMITER_AND_MAIN_ISOLATION_PASS");
+}
+static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
+    using armix::lms::LiveSpeakerOutputStage;
+    using armix::lms::OfflineSpeakerEditor;
+    constexpr int frames=Harness::frames;
+    const auto h=std::make_unique<Harness>(true);
+    const auto mix=std::make_unique<ExternalStereoMix>();
+    constexpr unsigned endpoint=2;
+    constexpr std::uint64_t stamp=9132,ticket=22;
+    ExternalStereoMix::Tickets tickets{};tickets[endpoint]=ticket;
+    ExternalStereoMix::EndpointMask protectedSlot;protectedSlot.set(endpoint);
+    const std::array routes{ExternalStereoMix::Route{h->voice.value,endpoint},
+                            ExternalStereoMix::Route{h->music.value,endpoint}};
+    assert(mix->install(h->epoch,routes,tickets,protectedSlot,stamp));
+    LiveSpeakerOutputStage stage;
+    auto design=OfflineSpeakerEditor::newStereoFourWay();
+    design.ways=1;design.crossoverHz.clear();design.outputs.resize(2);
+    for(auto& out:design.outputs){out.section=0;out.limiterEnabled=true;out.ceilingDbfs=-10.;}
+    assert(stage.submit(h->epoch,48000.,frames,4,design,
+        {{"OUT-1","WASAPI:left",4,false,stamp},{"OUT-2","WASAPI:right",5,false,stamp}},true));
+    stage.poll(h->epoch);
+    std::array<float,frames> mainL{},mainR{},processedL{},processedR{};
+    mainL.fill(.1f);mainR.fill(.05f);
+    LiveSpeakerOutputStage::Occupied occupied;
+    occupied.set(0);occupied.set(1);
+    const auto render=[&](bool pass,bool skipSecond=false){
+        ExternalStereoMix::Block block(*mix,h->epoch,frames);
+        const auto tap=block.slice(0,frames);assert(tap&&block.speakerStamp());
+        assert(h->render(4,nullptr,frames,false,{},tap));
+        auto beforeMain=h->output[0];
+        const auto raw=block.speakerFeed(0,frames);
+        assert(raw[0]&&raw[1]&&near(raw[0][frames-1],.32f));
+        LiveSpeakerOutputStage::Render lease(stage,h->epoch,true);
+        const auto written=lease.process(mainL.data(),mainR.data(),h->outputPointers.data(),4,frames,occupied,
+            {{processedL.data(),processedR.data()}},{},raw,block.speakerStamp());
+        const auto pcmL=written.test(4)?processedL.data():nullptr;
+        const auto pcmR=written.test(5)?processedR.data():nullptr;
+        if(skipSecond)block.installSpeakerSlice(0,frames/2,{{pcmL,pcmR}});
+        else block.installSpeakerSlice(0,frames,{{pcmL,pcmR}});
+        assert(h->output[0]==beforeMain);
+        block.finish(true,[&](unsigned ep,std::uint64_t e,std::uint64_t t,const float* l,const float* r,int n)noexcept{
+            assert(ep==endpoint&&e==h->epoch&&t==ticket&&n==frames);
+            if(skipSecond){assert(!l&&!r);return;}
+            assert(l&&r);
+            if(!pass){assert(l[n-1]==0.f&&r[n-1]==0.f);return;}
+            assert(near(l[n-1],std::pow(10.f,-10.f/20.f))&&near(r[n-1],.19f));
+        });
+    };
+    for(int n=0;n<32;++n){
+        // Warm the stage and its limiter without asserting a ramp target.
+        if(n<31){
+            ExternalStereoMix::Block block(*mix,h->epoch,frames);
+            assert(h->render(4,nullptr,frames,false,{},block.slice(0,frames)));
+            LiveSpeakerOutputStage::Render lease(stage,h->epoch,true);
+            (void)lease.process(mainL.data(),mainR.data(),h->outputPointers.data(),4,frames,occupied,
+                {{processedL.data(),processedR.data()}},{},block.speakerFeed(0,frames),block.speakerStamp());
+        }else render(true);
+    }
+    render(false,true); // partial DSP receipt never leaks unprocessed PCM
+    assert(mix->install(h->epoch,routes,tickets,protectedSlot,stamp+1));
+    render(false); // endpoint and DSP plan disagree; neither stereo side plays
+    stage.clear();
+    render(false);
+    std::puts("WASAPI_EXT_DLMS_PROTECTED_SUM_TICKET_AND_MAIN_ISOLATION_PASS");
 }
 // Full eight-pin fixture: each destination receives a distinct accepted
 // ChannelId post-FX PCM signal. This is NOT a physical-device FAT.
@@ -1405,6 +1538,39 @@ static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
     std::puts("SILENT_NEW_WORKSPACE_SAME_CALLBACK_REJECT_ROLLBACK_AND_FIRST_INPUT_PASS");
 }
 
+static void verifyExclusiveExternalBackendTakeover(){
+    Harness h;
+    auto mix=std::make_unique<ExternalStereoMix>();
+    constexpr int n=Harness::frames;
+    const ExternalStereoMix::Tickets tickets{101};
+    assert(mix->install(h.epoch,std::array{ExternalStereoMix::Route{h.voice.value,0}},tickets));
+    assert(h.render());
+    const auto reference=h.output;
+    const auto slice=[&](bool wantsHardware,bool wantsWorker){
+        ExternalStereoMix::Block block(*mix,h.epoch,n);
+        assert(h.render(8,nullptr,n,false,{},block.slice(0,n)));
+        assert(h.output[0]==reference[0]&&h.output[1]==reference[1]);
+        assert((h.output[4][n/2]!=0.f)==wantsHardware);
+        bool published=false;
+        block.finish(true,[&](unsigned output,std::uint64_t,std::uint64_t,const float* l,const float* r,int frames)noexcept {
+            assert(output==0&&frames==n&&bool(l)==wantsWorker&&bool(r)==wantsWorker);
+            if(l)assert(near(l[0],.25f)&&near(r[0],.10f));
+            published=true;
+        });
+        assert(published);
+    };
+    slice(false,true); // old WASAPI is sounding while no ASIO proposal is accepted
+    assert(!h.publisher.setExternalOutput(h.epoch+1,h.revision,h.voice,4,5,8));
+    slice(false,true); // stale ASIO request cannot mute the current worker
+    assert(h.publisher.setExternalOutput(h.epoch,h.revision,h.voice,4,5,8));
+    slice(true,false); // old WASAPI plan lingers, but cannot double-send
+    slice(true,false);
+    assert(h.publisher.setExternalOutput(h.epoch,h.revision,h.voice,-1,-1,8));
+    slice(true,false); // do not enqueue while ASIO still fades out
+    slice(false,true);
+    std::puts("EXT_BACKEND_TAKEOVER_NO_DUAL_PCM_MAIN_EXACT_PASS");
+}
+
 static void verifyEndpointPostFaderFanout(){
     Harness h;
     auto mix=std::make_unique<ExternalStereoMix>();
@@ -1464,7 +1630,7 @@ struct WorkerString:std::string{
 // The bank uses only its production endpoint interface; this fixture tests
 // lifecycle/accepted state, not Windows COM audio or hardware timing.
 struct SimulatedEndpoint final {
-    struct Device{unsigned id=0;bool valid()const{return id!=0;}};
+    struct Device{unsigned id=0;std::string name;bool valid()const{return id!=0;}};
     struct Result{std::uint64_t serial=0,epoch=0;WorkerString error;};
     static inline unsigned workersOpened=0,blocks=0;
     static inline bool rejectOpen=false;
@@ -1491,6 +1657,8 @@ struct SimulatedEndpoint final {
 };
 }
 static void verifyEndpointWorkerHandoff(){
+    SimulatedEndpoint::workersOpened=0;SimulatedEndpoint::blocks=0;
+    SimulatedEndpoint::rejectOpen=false;
     using Bank=armix::device::PreparedExtOutputBank<SimulatedEndpoint>;
     auto bank=std::make_unique<Bank>();
     auto a=bank->open({1},"main",9,48000.,128);
@@ -1524,12 +1692,30 @@ static void verifyEndpointWorkerHandoff(){
     }
     bank->clear();
     assert(!bank->begin(9,1).slice(0,1));
+    SimulatedEndpoint::rejectOpen=false;
+    const auto raw=bank->open({1},"main",9,48000.,128);
+    bank->poll();
+    assert(raw&&bank->install(9,std::array{Bank::Mix::Route{10,raw.slot}}));
+    auto inFlight=bank->begin(9,1);
+    const auto tap=inFlight.slice(0,1);
+    float pcm=.9f;tap.consume(tap.context,10,&pcm,&pcm,1);
+    const auto speaker=bank->open({1},"main",9,48000.,128,true);
+    assert(speaker&&speaker.slot==raw.slot&&speaker.request!=raw.request);
+    bank->finish(inFlight,true);
+    assert(SimulatedEndpoint::blocks==1); // revoked raw producer ticket
+    bank->poll();
+    const auto contributor=bank->open({1},"main",9,48000.,128);
+    assert(contributor&&contributor.request==speaker.request&&contributor.slot==speaker.slot);
+    assert(!bank->install(9,std::array{Bank::Mix::Route{10,speaker.slot}})); // no raw fallback
+    assert(bank->install(9,std::array{Bank::Mix::Route{10,speaker.slot}},speaker));
     std::puts("EXT_WASAPI_ENDPOINT_REUSE_REJECT_ROLLBACK_EPOCH_REVOKE_PASS");
 }
 
 int main() {
+    verifyAuxExtLimiterIsolatedAndZeroLookahead();
     verifyEndpointWorkerHandoff();
     verifyEndpointPostFaderFanout();
+    verifyExclusiveExternalBackendTakeover();
     verifyLiveDeckAndCaptureUseOneSelectedStrip();
     verifyApplicationPcmJoinsWithoutInterruptingMic();
     for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);
@@ -1562,6 +1748,7 @@ int main() {
     verifyLegacyMoveKeepsOtherSinksLive();
     verifySourceOnlyAndSharedSums();
     verifyTwoExtSourcesJoinOneProtectedSpeakerPair();
+    verifyWasapiSpeakerSumAndWrongTicketSilence();
     verifyLiveFaderMuteAnd2PortBounds();
     std::puts("O1 physical external OUT: independent PCM, SRC ONLY, gain/mute, shared sum and stale target PASS");
     return 0;

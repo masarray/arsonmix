@@ -119,6 +119,7 @@ struct Engine {
         ++writes;scalar.mute=m;scalar.solo=s;return true;
     }
     bool setNativeBusMuteSolo(uint64_t ep,uint64_t rev,uint64_t id,bool m,bool s){return setNativeInputMuteSolo(ep,rev,id,m,s);}
+    bool pflReady=false;
 };
 static juce::var snapshot(Engine& e){
     auto o=object(),g=object(),d=object(),c=object(),s=object(),row=object();
@@ -140,6 +141,12 @@ static juce::var snapshot(Engine& e){
         auto wire=object();put(wire,"edgeId",token(e.edge));put(wire,"from",token(e.channel));put(wire,"to",token(e.destination));put(wire,"primaryOutput",false);
         juce::Array<juce::var> wires;wires.add(wire);put(g,"edges",juce::var(wires));}
     put(g,"channels",juce::var(rows));
+    if(e.pflReady){
+        auto pfl=object();put(pfl,"selectable",true);put(pfl,"deviceEpoch",token(e.scalar.epoch));
+        put(pfl,"graphRevision",token(e.scalar.graph));
+        juce::Array<juce::var> eligible;eligible.add(token(e.channel));put(pfl,"eligible",juce::var(eligible));
+        put(o,"nativePfl",pfl);
+    }
     put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
 }
 struct Rig {
@@ -527,6 +534,23 @@ int main(){
         r.note(127);r.tick();assert(r.fired.size()==1&&r.fired.back()==armix::midi::Param::panic);
         r.note(127);r.tick();assert(r.fired.size()==1);
         r.note(0);r.tick();r.note(127);r.tick();assert(r.fired.size()==2);
+    }
+    // Native strip PFL can be learned only for the live accepted identity.
+    {
+        Rig r(home);r.uuid="bbbbbbbb-cccc-4ccc-8ddd-eeeeeeeeeedf";
+        r.e.pflReady=true;r.start();
+        const auto pfl=snapshot(r.e).getProperty("nativePfl",{});
+        assert(midiPflEligible(pfl,r.e.scalar.epoch,r.e.scalar.graph,r.e.channel));
+        assert(!midiPflEligible(pfl,r.e.scalar.epoch,r.e.scalar.graph+1,r.e.channel));
+        r.learn("SET_PFL");r.note(127);r.note(0);
+        r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.note(127);r.tick();assert(r.fired.size()==1&&r.fired.back()==Param::pflToggle);
+        r.note(127);r.tick();assert(r.fired.size()==1&&r.e.writes==0);
+        r.note(0);r.tick();r.e.pflReady=false;r.tick();r.note(127);r.tick();
+        assert(r.fired.size()==1&&r.target("SET_PFL").isVoid());
+        juce::var saved;assert(MappingStore::portableSnapshot(home,r.uuid,saved));
+        StoreReply read;assert(MappingStore::decode(saved,StoreJob{{},r.uuid,2,{},Registry{},Identities{}},read));
+        assert(read.rows.entries().size()==1&&read.rows.entries().front().target.param==Param::pflToggle);
     }
     // Show UUID persists, an unsafe recall is ignored and a renamed or
     // replaced Show never resolves by its display label.

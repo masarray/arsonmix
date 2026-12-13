@@ -261,11 +261,42 @@ class DynamicPreparedMixerBlock final {
         return {gain*(pan>0.f?1.f-pan:1.f),
                 gain*(pan<0.f?1.f+pan:1.f)};
     }
+    struct AuxExtLimiter final {
+        static constexpr float ceiling=0.7943282347f; // -2 dBFS sample peak
+        float gain=1.f,releaseStep=0.f;
+        int disabling=0;
+        bool enabled=false;
+        bool pending(bool wanted) const noexcept {return wanted||enabled||disabling>0;}
+        void process(float* left,float* right,int frames,bool wanted,float release) noexcept {
+            if(wanted){enabled=true;disabling=0;}
+            else if(enabled){
+                enabled=false;disabling=64;
+                releaseStep=(1.f-gain)/64.f;
+            }
+            for(int f=0;f<frames;++f){
+                const auto l=armix::rt::finitePcmOrZero(left[f]),r=armix::rt::finitePcmOrZero(right[f]);
+                if(wanted){
+                    const auto peak=std::max(std::abs(l),std::abs(r));
+                    const auto safe=peak>ceiling?ceiling/peak:1.f;
+                    gain=std::min(safe,gain+(1.f-gain)*release);
+                    left[f]=std::clamp(l*gain,-ceiling,ceiling);
+                    right[f]=std::clamp(r*gain,-ceiling,ceiling);
+                }else if(disabling>0){
+                    gain+=releaseStep;
+                    if(--disabling==0)gain=1.f;
+                    left[f]=l*gain;right[f]=r*gain;
+                }else break; // fully bypassed: leave original PCM untouched
+            }
+        }
+    };
     struct ChannelTarget final {
         std::atomic<std::uint64_t> state{Word::encode(1.f,1.f,false,false)};
         armix::dsp::RealtimeSlew64 appliedL{},appliedR{},gate{},inputApplied{},wireSumApplied{}; // AUDIO only
         std::atomic<float> inputGain{1.f}; // CONTROL writes, AUDIO reads
         std::atomic<bool> polarityInverted{false};
+        static_assert(std::atomic<bool>::is_always_lock_free);
+        std::atomic<bool> auxOutputLimiter{false};
+        AuxExtLimiter auxExtLimiter; // AUDIO only
         std::atomic<float> wireSumGain{1.f};
         // A topology retirement is NOT a persisted MUTE/fader edit.
         static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
@@ -370,6 +401,16 @@ public:
         if(!id.value||found==controlIndex_.end()||lanes_[found->second].role!=ChannelRole::input)return false;
         channelTargets_[found->second].polarityInverted.store(inverted,std::memory_order_release);
         return true;
+    }
+    bool setAuxOutputLimiter(ChannelId id,bool enabled) noexcept {
+        const auto found=controlIndex_.find(id.value);
+        if(found==controlIndex_.end()||lanes_[found->second].role!=ChannelRole::group)return false;
+        channelTargets_[found->second].auxOutputLimiter.store(enabled,std::memory_order_release);
+        return true;
+    }
+    static float auxLimiterRelease(double rate) noexcept {
+        return std::isfinite(rate)&&rate>=8000.&&rate<=768000.?
+            static_cast<float>(-std::expm1(-1./(.18*rate))):.000115734f;
     }
     bool setChannelWireSumGain(ChannelId id,float gain) noexcept {
         if(!id.value || !std::isfinite(gain) || gain<0.f || gain>2.f)return false;
@@ -1187,6 +1228,7 @@ public:
             auto& n=channelTargets_[i];auto& o=old.channelTargets_[j];
             n.appliedL=o.appliedL;n.appliedR=o.appliedR;n.gate=o.gate;
             n.inputApplied=o.inputApplied;n.wireSumApplied=o.wireSumApplied;
+            n.auxExtLimiter=o.auxExtLimiter;
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             n.postFxL=o.postFxL;n.postFxR=o.postFxR;
@@ -1549,6 +1591,7 @@ public:
             target.gate.reset(next.initialAudible_[i]?1.f:0.f);
             target.inputGain.store(rows[i].inputGainLinear,std::memory_order_relaxed);
             target.polarityInverted.store(rows[i].polarityInverted,std::memory_order_relaxed);
+            target.auxOutputLimiter.store(rows[i].auxOutputLimiter,std::memory_order_relaxed);
             target.inputApplied.reset(rows[i].polarityInverted?-rows[i].inputGainLinear:rows[i].inputGainLinear);
             target.wireSumGain.store(rows[i].wireSumGainLinear,std::memory_order_relaxed);
             target.wireSumApplied.reset(rows[i].wireSumGainLinear);
@@ -1590,7 +1633,7 @@ public:
                  DynamicPflCapture* pfl=nullptr,
                  DynamicProgrammeTap* programme=nullptr,
                  std::bitset<256>* occupiedOutputs=nullptr,
-                 ChannelPostFaderTap endpointTap={}) noexcept {
+                 ChannelPostFaderTap endpointTap={},float auxRelease=.000115734f) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -1978,6 +2021,29 @@ public:
         // All input reads and native plugin calls are already complete. The
         // host must not clear these dedicated output buffers a second time.
         snapshotExternalTargets(); // also supplies coherent retirement evidence
+        // Internal edges, MAIN, MONITOR, PFL and meters have already read
+        // this scratch. Only the direct external taps receive this limit.
+        if(hardwareOutputs||endpointTap)for(const auto i:renderOrder_){
+            const auto& lane=lanes_[i];
+            if(lane.role!=ChannelRole::group)continue;
+            auto& target=channelTargets_[i];
+            const bool wanted=target.auxOutputLimiter.load(std::memory_order_acquire);
+            if(!target.auxExtLimiter.pending(wanted))continue;
+            auto* const l=scratch_.data()+lane.slot*2*block;
+            if(programme&&programme->requested==lane.id)programme->capture(lane.id,l,l+block,frames);
+            target.auxExtLimiter.process(l,l+block,frames,wanted,auxRelease);
+        }
+        if(endpointTap)for(const auto i:renderOrder_){
+            const auto& lane=lanes_[i];
+            const auto& fade=externalFades_[i];
+            // The opened WASAPI worker and ASIO pin fade are different
+            // clocks. Only hand the channel to WASAPI after the last
+            // slice that could carry samples to the old ASIO pair.
+            if(!DynamicProgrammeTap::eligible(lane.role)||externalBlockTargets_[i]!=noExternal||
+               fade.current!=noExternal||(fade.remaining>0&&fade.next!=noExternal))continue;
+            const auto* l=scratch_.data()+lane.slot*2*block;
+            endpointTap.consume(endpointTap.context,lane.id.value,l,l+block,frames);
+        }
         if(hardwareOutputs && hardwareOutputCount) {
             // A JUCE/ASIO callback ordinal must own a unique physical PCM
             // buffer. Two DIFFERENT EXTERNAL pairs can otherwise alias the
@@ -2072,7 +2138,20 @@ public:
                 }
                 for(int f=0;f<frames;++f) {
                     float l=src[f],r=srcR[f];
-                    if(externalDelay)externalDelay->process(l,r);
+                    if(externalDelay){
+                        externalDelay->process(l,r);
+                        // A delay ring can contain pre-toggle samples. Keep
+                        // that queued contribution within the enabled ceiling
+                        // without resetting history, clock, or peer outputs.
+                        if(channelTargets_[i].auxExtLimiter.enabled){
+                            const auto peak=std::max(std::abs(l),std::abs(r));
+                            if(peak>AuxExtLimiter::ceiling){
+                                const auto gain=AuxExtLimiter::ceiling/peak;
+                                l=std::clamp(l*gain,-AuxExtLimiter::ceiling,AuxExtLimiter::ceiling);
+                                r=std::clamp(r*gain,-AuxExtLimiter::ceiling,AuxExtLimiter::ceiling);
+                            }
+                        }
+                    }
                     float nextWeight=1.f,oldWeight=0.f;
                     if(fade.remaining>0) {
                         nextWeight=1.f-static_cast<float>(fade.remaining-1)/
@@ -2114,14 +2193,10 @@ public:
             // Receipt for a completed physical crossfade. An explicit
             // detach is intentional silence, not a failed/missing pin. Same loop as retirement.
             const auto& lane=lanes_[i];
-            if(programme&&programme->requested==lane.id&&
+            if(programme&&programme->state()==DynamicProgrammeTap::State::unavailable&&programme->requested==lane.id&&
                DynamicProgrammeTap::eligible(lane.role)){
                 const float* const l=scratch_.data()+lane.slot*2*block;
                 programme->capture(lane.id,l,l+block,frames);
-            }
-            if(endpointTap&&DynamicProgrammeTap::eligible(lane.role)){
-                const auto* l=scratch_.data()+lane.slot*2*block;
-                endpointTap.consume(endpointTap.context,lane.id.value,l,l+block,frames);
             }
             if(lane.inputL>=0){
                 const auto target=sourceBlockTargets_[i];

@@ -576,7 +576,7 @@ public:
                     DynamicProgrammeTap* programme=nullptr,
                     CallbackRender* callback=nullptr,
                     std::bitset<256>* occupiedOutputs=nullptr,
-                    ChannelPostFaderTap endpointTap={}) noexcept {
+                    ChannelPostFaderTap endpointTap={},float auxRelease=.000115734f) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -691,10 +691,11 @@ public:
         const bool ok=snap->prepared->graph->process(
              physical,physicalCount,mainL,mainR,frames,
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
-              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme,occupiedOutputs,endpointTap);
+              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme,occupiedOutputs,endpointTap,auxRelease);
         if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
         if(!callback->deferredPfl_)pflMonitor_.finish(ok,monitorL,monitorR,frames);
         if(!ok) {
+            if(programme)programme->reset();
             // A rejected physical callback (including aliased independent
             // amplifier buffers) emits silence, not a stale LIVE snapshot.
             // The approved GUI will report PENDING until a later successful
@@ -825,6 +826,11 @@ public:
             [&](Prepared& active) noexcept {
                 return active.graph->setChannelInputGain(id,gain);
             });
+    }
+    bool setAuxOutputLimiter(std::uint64_t epoch,std::uint64_t revision,ChannelId id,bool enabled) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept {
+            return active.graph->setAuxOutputLimiter(id,enabled);
+        });
     }
     bool setChannelPolarity(std::uint64_t epoch,std::uint64_t revision,ChannelId id,bool inverted) noexcept {
         return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept {

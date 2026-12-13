@@ -96,6 +96,11 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             if(!polarity.isBool()||role!="INPUT")return false;
             controls->setProperty("polarityInverted",polarity);
         }
+        const auto auxLimit=row.getProperty("auxOutputLimiter",{});
+        if(!auxLimit.isVoid()){
+            if(!auxLimit.isBool()||role!="GROUP")return false;
+            controls->setProperty("auxOutputLimiter",auxLimit);
+        }
         const auto sum=row.getProperty("wireSumGain",{});
         if(!sum.isVoid()) {
             double gain=0.;
