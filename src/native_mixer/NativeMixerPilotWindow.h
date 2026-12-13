@@ -703,7 +703,7 @@ public:
             .withHeight(NativeMixerBank::workflowRibbonHeight));
         if(currentWorkflow==Workflow::browser){
             browserViewport.setBounds(ribbon.getLocalBounds());
-            constexpr std::array<int,5> widths{132,98,96,116,113};
+            constexpr std::array<int,6> widths{132,98,96,116,113,82};
             int x=13;const auto buttons=browserButtons();
             for(std::size_t i=0;i<buttons.size();++i){buttons[i]->setBounds(x,mixerRibbonControlY,widths[i],mixerRibbonControlHeight);x+=widths[i]+7;}
             browserCommands.setSize(std::max(x,browserViewport.getWidth()),36);
@@ -943,10 +943,11 @@ private:
         browserSpotify{"Spotify",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#45e886"/><path d="M6 9c4-1 8-.5 12 2M6.7 12.4c3.2-.8 7-.3 10.2 1.6M7.7 15.4c2.7-.6 5.4-.2 8.1 1.2" fill="none" stroke="#11261e" stroke-width="1.55" stroke-linecap="round"/></svg>)svg"},
         browserSoundCloud{"SoundCloud",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 17V9a4.6 4.6 0 0 1 8.5 1.8 3.2 3.2 0 1 1 1 6.2z" fill="#ff7d48"/><path d="M1.7 13v2m2-3.4v4.7m2-5.1v5.6m2-7.1v7.3" fill="none" stroke="#ff7d48" stroke-width="1.5" stroke-linecap="round"/></svg>)svg"},
         browserApple{"Apple Music",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="#fa4768"/><path d="M10 16.5v-8l7-1.7v8.4M10 16.6c0 1-1.2 1.8-2.4 1.8S6 17.9 6 17s1-1.6 2.3-1.6c.9 0 1.7.5 1.7 1.2zm7-1.4c0 1-1.2 1.8-2.4 1.8s-1.6-.5-1.6-1.4 1-1.6 2.3-1.6c.9 0 1.7.5 1.7 1.2z" fill="white" stroke="white" stroke-width="1.2" stroke-linejoin="round"/></svg>)svg"};
-    static constexpr std::array<const char*,4> browserShortcuts{
-        "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/"};
-    std::array<juce::TextButton*,5> browserButtons(){
-        return {&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple};
+    BrowserServiceButton browserSuno{"Suno",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" fill="none" stroke="#f2a0e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="none" stroke="#f2a0e9" stroke-width="2"/><circle cx="18" cy="16" r="3" fill="none" stroke="#f2a0e9" stroke-width="2"/></svg>)svg"};
+    static constexpr std::array<const char*,5> browserShortcuts{
+        "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/","https://suno.com/"};
+    std::array<juce::TextButton*,6> browserButtons(){
+        return {&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno};
     }
     class MenuCap final:public juce::TextButton{
     public: MenuCap():juce::TextButton("ArSonMix"){}

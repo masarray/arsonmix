@@ -330,10 +330,12 @@ private:
             return now.isObject()&&now.getProperty("generation",{})==gen?now:juce::var{};
         };
         const auto safe=juce::Component::SafePointer<NativeSoundPadStrip>(this);
+        std::function<void()> more;
+        if(editShortcut)more=[safe,stillCurrent,id,at]{if(stillCurrent().isObject())safe->showMoreMenu(id,at);};
         auto editor=std::make_unique<NativeSoundPadEditPopover>(p,id,
             [safe,stillCurrent,id](const char* action,const juce::var& value){
                 if(stillCurrent().isObject())safe->padAction(action,id,value);
-            },[safe,stillCurrent,id,at]{if(stillCurrent().isObject())safe->showMoreMenu(id,at);});
+            },std::move(more));
         padEditor=editor.get();
         refreshPadRecordState();
         // Full cap screen rectangle, not the raw cursor: the notch points
@@ -346,7 +348,6 @@ private:
         const auto view=presentation;
         auto menu=makeSoundPadContextMenu();
         if(editShortcut)menu.addItem(1,juce::String::fromUTF8("Assign hotkey…"));
-        menu.addItem(2,"Stop sample");menu.addItem(3,"Clear pad");
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&caps[std::size_t(id%10)])
             .withTargetScreenArea({at.x,at.y,1,1}),
             [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,view,gen,epoch](int answer){
@@ -354,8 +355,6 @@ private:
                    !safe->isShowing()||epoch!=safe->state.getProperty("epoch",{}))return;
                 const auto now=safe->row(id);
                 if(!now.isObject()||now.getProperty("generation",{})!=gen)return;
-                if(answer==2){safe->padAction("soundPadStop",id);return;}
-                if(answer==3){safe->padAction("soundPadClear",id);return;}
                 if(answer==1&&safe->editShortcut){
                     const auto name=now.getProperty("label","").toString();
                     const auto label="Pad "+juce::String(id+1)+(name.isNotEmpty()?" | "+name:juce::String{});

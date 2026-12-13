@@ -46,8 +46,142 @@ class SoundPadCalloutLook final:public NativePanelLook{
 public:
     int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 12;}
     float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 6.f;}
+    void drawCallOutBoxBackground(juce::CallOutBox&,juce::Graphics& g,const juce::Path& outline,juce::Image&)override{
+        const auto r=outline.getBounds();
+        // One continuous border path for both body and notch. No chassis
+        // rectangle behind the notch, no separate triangle-base stroke.
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff282e32),0.f,r.getY(),
+            juce::Colour(0xff1d2327),0.f,r.getBottom(),false));
+        g.fillPath(outline);
+        g.setColour(juce::Colour(0xff47535a));g.strokePath(outline,juce::PathStrokeType(1.f));
+    }
 };
 class NativeSoundPadEditPopover final:public juce::Component{
+    enum class Glyph{open,record,loop,once,stop,clear};
+    static const juce::Drawable* actionGlyph(Glyph id){
+        // Lucide 0.456.0 (ISC), same licensed source as NativeSoundPadGlyphAtlas.
+        static constexpr const char* source[]={
+R"LUCIDE(<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#e9f4f8"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+</svg>)LUCIDE",
+R"LUCIDE(<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#e9f4f8"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <circle cx="12" cy="12" r="10" />
+  <circle cx="12" cy="12" r="1" />
+</svg>)LUCIDE",
+R"LUCIDE(<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#e9f4f8"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="m2 9 3-3 3 3" />
+  <path d="M13 18H7a2 2 0 0 1-2-2V6" />
+  <path d="m22 15-3 3-3-3" />
+  <path d="M11 6h6a2 2 0 0 1 2 2v10" />
+</svg>)LUCIDE",
+R"LUCIDE(<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#e9f4f8"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <polygon points="6 3 20 12 6 21 6 3" />
+</svg>)LUCIDE",
+R"LUCIDE(<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#e9f4f8"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <rect width="18" height="18" x="3" y="3" rx="2" />
+</svg>)LUCIDE",
+R"LUCIDE(<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="#ffac91"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M3 6h18" />
+  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+  <line x1="10" x2="10" y1="11" y2="17" />
+  <line x1="14" x2="14" y1="11" y2="17" />
+</svg>)LUCIDE"
+        };
+        static const auto icons=[]{
+            std::array<std::unique_ptr<juce::Drawable>,std::size(source)> out;
+            for(std::size_t i=0;i<out.size();++i)
+                if(const auto xml=juce::XmlDocument::parse(source[i]))out[i]=juce::Drawable::createFromSVG(*xml);
+            return out;
+        }();
+        return icons[std::size_t(id)].get();
+    }
+    class ActionKey final:public juce::TextButton{
+    public:
+        ActionKey(const char* text,Glyph icon,bool textVisible=true)
+            :TextButton(text),glyph(icon),caption(textVisible){setTitle(text);setTooltip(text);}
+        void setGlyph(Glyph next){if(next!=glyph){glyph=next;repaint();}}
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            auto& look=getLookAndFeel();
+            look.drawButtonBackground(g,*this,findColour(buttonColourId),hover,down);
+            const auto box=getLocalBounds().reduced(7,0);
+            const auto font=look.getTextButtonFont(*this,getHeight());
+            const int captionWidth=caption?std::max(0,std::min(box.getWidth()-19,
+                juce::roundToInt(juce::TextLayout::getStringWidth(font,getButtonText())))):0;
+            auto group=box.withSizeKeepingCentre(caption?captionWidth+19:15,box.getHeight());
+            auto icon=group.removeFromLeft(15).toFloat().withSizeKeepingCentre(15.f,15.f);
+            if(const auto* shape=actionGlyph(glyph))
+                shape->drawWithin(g,icon,juce::RectanglePlacement::centred,isEnabled()?1.f:.44f);
+            if(caption&&captionWidth){
+                group.removeFromLeft(4);g.setFont(font);
+                g.setColour(juce::Colour(isEnabled()?0xffe9f4f8:0xff9eaaae));
+                g.drawFittedText(getButtonText(),group,juce::Justification::centredLeft,1,.88f);
+            }
+        }
+    private:
+        Glyph glyph;
+        bool caption;
+    };
     class Tile final:public juce::Button{
     public:
         Tile():Button("SoundPad choice"){setWantsKeyboardFocus(true);}
@@ -94,9 +228,11 @@ public:
         const auto make=[&](juce::TextButton& b,UtilityHue hue){
             panelUtilityAction(b);panelUtilityHue(b,hue);addAndMakeVisible(b);
         };
-        make(file,UtilityHue::blue);make(record,UtilityHue::orange);make(loop,UtilityHue::magenta);
+        make(file,UtilityHue::blue);make(record,UtilityHue::orange);
+        make(once,UtilityHue::cyan);make(loop,UtilityHue::magenta);make(stop,UtilityHue::blue);
+        make(clear,UtilityHue::orange);
         make(reset,UtilityHue::cyan);make(moreButton,UtilityHue::blue);
-        for(auto* c:std::array<juce::Component*,4>{&name,&gain,&close,&source})addAndMakeVisible(*c);
+        for(auto* c:std::array<juce::Component*,3>{&name,&gain,&close})addAndMakeVisible(*c);
         close.onClick=[this]{
             if(recording&&!finalizing)dispatch("soundPadRecord");
             dismiss();
@@ -106,18 +242,25 @@ public:
             if(load)juce::MessageManager::callAsync([load]{load("soundPadLoad",{});});
         };
         record.onClick=[this]{if(!finalizing)dispatch("soundPadRecord");};
-        loop.setToggleState(bool(row.getProperty("loop",false)),juce::dontSendNotification);
-        loop.onClick=[this]{
-            dispatch("soundPadLoop",!loop.getToggleState());
+        refreshLoop(bool(row.getProperty("loop",false)));
+        once.onClick=[this]{if(loop.getToggleState())dispatch("soundPadLoop",false);};
+        loop.onClick=[this]{if(!loop.getToggleState())dispatch("soundPadLoop",true);};
+        stop.onClick=[this]{dispatch("soundPadStop");};
+        clear.onClick=[this]{
+            auto confirm=makeSoundPadContextMenu();confirm.addItem(1,"Clear this pad");confirm.addItem(2,"Cancel");
+            confirm.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&clear),
+                [safe=juce::Component::SafePointer<NativeSoundPadEditPopover>(this)](int id){
+                    if(id==1&&safe&&safe->isShowing()&&safe->clear.isEnabled()){
+                        safe->dispatch("soundPadClear");if(safe)safe->dismiss();
+                    }
+                });
         };
         reset.onClick=[this]{selectColour(effectiveSoundPadColour({},id));dispatch("soundPadColor",juce::String{});};
+        moreButton.setVisible(bool(openMore));
         moreButton.onClick=[this]{
             commitName();auto menu=openMore;dismiss();
             if(menu)juce::MessageManager::callAsync(std::move(menu));
         };
-        source.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
-        source.setMinimumHorizontalScale(.84f);
-        source.setInterceptsMouseClicks(false,false);
         gain.setTitle("Pad volume");
         gain.setSliderStyle(juce::Slider::LinearHorizontal);
         gain.setTextBoxStyle(juce::Slider::TextBoxRight,true,64,24);
@@ -143,19 +286,23 @@ public:
         }
         selectIcon(row.getProperty("icon","wave").toString());selectColour(effectiveSoundPadColour(row,id));
         updateRecording(-1,false);
-        setSize(326,397);
+        setSize(326,422);
     }
     ~NativeSoundPadEditPopover()override{setLookAndFeel(nullptr);}
-    void refreshLoop(bool enabled){loop.setToggleState(enabled,juce::dontSendNotification);}
+    void refreshLoop(bool enabled){
+        once.setToggleState(!enabled,juce::dontSendNotification);
+        loop.setToggleState(enabled,juce::dontSendNotification);
+    }
     void updateRecording(int recordPad,bool saving){
         const bool thisPad=recordPad==id;
-        const auto status=thisPad?(saving?"Saving to this pad…":"Recording MAIN • up to 30 s"):
-            recordPad>=0?"Another pad is recording":"Recording source: MAIN mix";
         const auto caption=thisPad?(saving?"Saving…":"Stop recording"):"Record sound";
-        if(record.getButtonText()!=juce::String::fromUTF8(caption))record.setButtonText(juce::String::fromUTF8(caption));
-        if(source.getText()!=juce::String::fromUTF8(status))source.setText(juce::String::fromUTF8(status),juce::dontSendNotification);
+        if(record.getButtonText()!=juce::String::fromUTF8(caption)){
+            record.setButtonText(juce::String::fromUTF8(caption));
+            record.setTitle(record.getButtonText());record.setTooltip(record.getButtonText());
+        }
+        record.setGlyph(thisPad&&!saving?Glyph::stop:Glyph::record);
         record.setEnabled(recordPad<0||(thisPad&&!saving));
-        file.setEnabled(!thisPad);moreButton.setEnabled(!thisPad);
+        file.setEnabled(!thisPad);clear.setEnabled(!thisPad);moreButton.setEnabled(!thisPad);
         record.setToggleState(thisPad&&!saving,juce::dontSendNotification);
         recording=thisPad;finalizing=saving;
     }
@@ -166,19 +313,22 @@ public:
         };
         label(getTitle(),{12,4,150,25},16);
         g.setColour(juce::Colour(0xff45545b));g.drawHorizontalLine(34,12.f,float(getWidth()-12));
-        label("Pad volume",{126,129,150,17},12);
-        label("Icon",{12,167,120,20},12);
-        label("Color",{12,277,120,24},12);
+        g.drawHorizontalLine(385,12.f,float(getWidth()-12));
+        label("Playback style",{12,114,114,17},12);
+        label("Pad volume",{138,114,160,17},12);
+        label("Icon",{12,165,120,20},12);
+        label("Color",{12,270,120,24},12);
     }
     void resized()override{
         const int right=getWidth()-12,half=getWidth()/2;
-        close.setBounds(right-24,4,24,24);moreButton.setBounds(right-88,4,60,24);
+        close.setBounds(right-24,4,24,24);
+        moreButton.setBounds(right-94,391,59,25);clear.setBounds(right-29,391,29,25);
         name.setBounds(12,39,right-12,27);
         file.setBounds(10,69,half-16,34);record.setBounds(half+4,69,half-14,34);
-        source.setBounds(12,105,right-12,21);
-        loop.setBounds(10,128,105,34);gain.setBounds(123,143,right-123,25);
-        reset.setBounds(right-104,275,104,26);
-        placeGrid(icons,186,22);placeGrid(colours,305,21);
+        once.setBounds(10,132,35,29);loop.setBounds(48,132,35,29);stop.setBounds(86,132,35,29);
+        gain.setBounds(135,134,right-135,25);
+        reset.setBounds(10,391,104,25);
+        placeGrid(icons,183,21);placeGrid(colours,298,21);
     }
     int pad()const noexcept{return id;}
 private:
@@ -216,10 +366,11 @@ private:
     bool dragging=false,recording=false,finalizing=false;
     juce::TextEditor name;
     juce::Slider gain;
-    juce::Label source;
     std::array<Tile,32> icons,colours;
-    juce::TextButton file{"Choose audio file"},record{"Record sound"},loop{"Loop play"},
-        reset{"Default color"},moreButton{"More"};
+    ActionKey file{"Choose audio file",Glyph::open},record{"Record sound",Glyph::record},
+        once{"One-shot",Glyph::once,false},loop{"Loop play",Glyph::loop,false},
+        stop{"Stop sample",Glyph::stop,false},clear{"Clear pad",Glyph::clear,false};
+    juce::TextButton reset{"Default color"},moreButton{"More"};
     armix::ui::FloatingCloseButton close{"Close pad editor"};
 };
 }

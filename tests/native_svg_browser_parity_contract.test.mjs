@@ -315,7 +315,9 @@ test('SoundPad opens one editor with direct actions and the approved palettes',(
     assert.ok(pop.includes('"'+action+'"'),action);
   assert.match(pop,/panelUtilityAction\(b\)/);
   assert.match(pop,/updateRecording\(int recordPad,bool saving\)/);
-  assert.match(strip,/menu.addItem\(2,"Stop sample"\);menu.addItem\(3,"Clear pad"\)/);
+  assert.match(pop,/once\{"One-shot",Glyph::once,false\},loop\{"Loop play",Glyph::loop,false\}/);
+  assert.match(pop,/stop.onClick=\[this\]\{dispatch\("soundPadStop"\);/);
+  assert.match(pop,/confirm.addItem\(1,"Clear this pad"\)[\s\S]*?dispatch\("soundPadClear"\)/);
   for(const [name,web] of [['soundPadDefaultColours','palette'],['soundPadSwatches','swatches']]){
     const quoted=pop.split(name+'{')[1].split('}')[0];
     const expected=vm.split(web+'=Object.freeze([')[1].split(']')[0];
@@ -332,5 +334,25 @@ test('SoundPad one-pad editor is visibly anchored to the actual cap',()=>{
   assert.match(strip,/setArrowSize\(9.f\)/);
   assert.match(strip,/updatePosition\(padScreen,screen->userBounds.getLargestIntegerWithin\(\)\)/);
   assert.match(pop,/fillEllipse\(dot\)/);
-  assert.match(pop,/setSize\(326,397\)/);
+  assert.match(pop,/setSize\(326,422\)/);
+  assert.doesNotMatch(pop,/MAIN mix|Recording source:/);
+  assert.match(pop,/clear.setBounds\(right-29,391,29,25\)/);
+});
+
+
+test('SoundPad contour is filled and stroked as one JUCE bubble',()=>{
+  const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
+  const face=pop.split('class SoundPadCalloutLook')[1].split('class NativeSoundPadEditPopover')[0];
+  assert.match(face,/fillPath\(outline\)/);assert.match(face,/strokePath\(outline,/);
+  assert.doesNotMatch(face,/drawPopupChassis|drawRect|drawLine/);
+});
+
+test('Suno shortcut uses the retained internal Browser and remains reachable at compact widths',()=>{
+  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+  assert.match(shell,/BrowserServiceButton browserSuno\{"Suno",R"svg\(<svg/);
+  assert.match(shell,/std::array<const char\*,5> browserShortcuts\{[\s\S]*?"https:\/\/suno.com\/"\}/);
+  assert.match(shell,/return \{&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno\}/);
+  assert.match(shell,/std::array<int,6> widths\{132,98,96,116,113,82\}/);
+  assert.match(shell,/onBrowserShortcut\(browserShortcuts\[i\]\)/);
+  assert.match(shell,/browserViewport.setScrollBarsShown\(false,true/);
 });

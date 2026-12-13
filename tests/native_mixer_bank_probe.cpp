@@ -86,9 +86,10 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             return static_cast<juce::Button*>(nullptr);
         };
         auto* file=button("Choose audio file");auto* record=button("Record sound");
-        auto* loop=button("Loop play");auto* clap=button("clap");auto* drum=button("drum");
+        auto* loop=button("Loop play");auto* once=button("One-shot");auto* stop=button("Stop sample");
+        auto* clear=button("Clear pad");auto* clap=button("clap");auto* drum=button("drum");
         auto* cyan=button("Color #00e1bc");auto* reset=button("Default color");
-        check(file&&record&&loop&&clap&&clap->getToggleState()&&drum&&cyan&&cyan->getToggleState()&&reset,
+        check(file&&record&&loop&&once&&once->getToggleState()&&stop&&clear&&clap&&clap->getToggleState()&&drum&&cyan&&cyan->getToggleState()&&reset,
               "One Pad Editor shows source, Loop, selected icon and selected color");
         check(actions==0,"Opening a pad editor does not play or record");
         record->onClick();check(actions==1&&sent=="soundPadRecord","Record targets this pad");
@@ -97,7 +98,9 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         panel.updateRecording(0,true);check(!record->isEnabled(),"Finalizing cannot start a second take");
         panel.updateRecording(-1,false);
         loop->onClick();check(sent=="soundPadLoop"&&bool(effective),"Loop is a direct intent");
-        panel.refreshLoop(true);check(loop->getToggleState(),"Loop reads the applied bank state");
+        panel.refreshLoop(true);check(loop->getToggleState()&&!once->getToggleState(),"Loop reads the applied bank state");
+        once->onClick();check(sent=="soundPadLoop"&&!bool(effective),"One-shot changes playback mode without playing");
+        stop->onClick();check(sent=="soundPadStop","Stop icon stops only this pad");
         drum->onClick();check(sent=="soundPadIcon"&&effective.toString()=="drum","Pick icon directly");
         cyan->onClick();check(sent=="soundPadColor"&&effective.toString()=="#00e1bc","Pick color directly");
         reset->onClick();check(sent=="soundPadColor"&&effective.isString()&&effective.toString().isEmpty(),"Default clears color override only");
@@ -3164,6 +3167,12 @@ int runBankProbe(int argc,char** argv){
         open->onClick();check(browserCommand==0,"Hide Browser requests only visibility toggle, not stop or presentation mute");
         findButton("Spotify")->onClick();
         check(browserShortcut=="https://open.spotify.com/","music shortcut uses the existing Browser workspace");
+        auto* suno=findButton("Suno");
+        check(suno&&shownInHost(suno),"Suno is in the Browser ribbon");
+        const int previousBrowserCommand=browserCommand;
+        suno->onClick();
+        check(browserShortcut=="https://suno.com/"&&browserCommand==previousBrowserCommand,
+              "Suno opens in the same workspace without issuing a playback or visibility command");
         rackTab->onClick();
         check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible()&&shownInHost(playerShortcut),
             "Effects tools replace Browser tools while Player remains available from titlebar");
