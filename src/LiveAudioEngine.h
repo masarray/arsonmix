@@ -460,11 +460,25 @@ public:
         if(secondaryOutput_.ready()&&!secondaryOutput_.faulted()&&secondaryOutput_.name()==selected&&
            (expectedEndpointId.empty()||secondaryOutput_.endpointId()==expectedEndpointId))
             return secondaryOutput_.armed()?juce::String{}:armSecondaryOutput(true);
+        // Failure to switch a MON destination must not discard the last
+        // working endpoint. Restore only its exact identity, never a default.
+        const auto prior=captureSecondaryResumeIntent();
+        const auto previousEpoch=dryRoutingLab_.epoch();
         const auto error=connectSecondaryOutput(selected,expectedEndpointId);
-        if(error.isNotEmpty())return error;
-        const auto armed=armSecondaryOutput(true);
-        if(armed.isNotEmpty())secondaryOutput_.stop();
-        return armed;
+        const auto result=error.isNotEmpty()?error:armSecondaryOutput(true);
+        if(result.isEmpty())return {};
+        if(error.isEmpty())secondaryOutput_.stop();
+        if(prior&&(!secondaryOutput_.ready()||secondaryOutput_.faulted())&&
+           dryRoutingLab_.epoch()==previousEpoch&&dryRoutingLab_.programmeWorkspace()==prior->workspace&&
+           secondaryProgrammeSource_.load(std::memory_order_acquire)==prior->source){
+            auto restore=connectSecondaryOutput(prior->name,prior->endpointId);
+            if(restore.isEmpty()){
+                restore=armSecondaryOutput(true);
+                if(restore.isNotEmpty())secondaryOutput_.stop();
+            }
+            if(restore.isNotEmpty())return result+"; previous monitor could not be restored: "+restore;
+        }
+        return result;
     }
     bool hasSecondaryProgrammeSource() const noexcept {
         return secondaryProgrammeSource_.load(std::memory_order_acquire)!=0;

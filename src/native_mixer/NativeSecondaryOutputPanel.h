@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativePanelLook.h"
+#include "NativeSvgMenu.h"
 #include <functional>
 #include <utility>
 
@@ -27,7 +28,7 @@ public:
         const bool changed=scope!=newScope;
         if(changed){
             scope=std::move(newScope);token.clear();readId.clear();pending={};endpoints.clear(juce::dontSendNotification);
-            message.clear();
+            message.clear();quickAnchor=nullptr;
         }
         accepted=s.getProperty("secondaryOutputName",{}).toString();
         ready=s.getProperty("secondaryMainReady",{})==juce::var(true);
@@ -43,6 +44,13 @@ public:
         sync();
         if(changed&&isShowing())read();
     }
+    void pickFromStrip(juce::Component& anchor,juce::Rectangle<int> bounds){
+        if(!dispatch)return;
+        quickAnchor=&anchor;quickBounds=bounds;
+        if(readId.isNotEmpty())return;
+        if(pending.id.isNotEmpty()){showQuickMenu();return;}
+        read();
+    }
     void read(bool force=false){
         if(!dispatch||readId.isNotEmpty()||pending.id.isNotEmpty())return;
         const auto id="svg-mon-i-"+juce::Uuid().toDashedString();readId=id;token.clear();message.clear();sync();repaint();
@@ -50,7 +58,7 @@ public:
         q->setProperty("action","secondaryOutputInventory");q->setProperty("requestId",id);q->setProperty("force",force);
         auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
         juce::Timer::callAfterDelay(8000,[safe,id]{if(safe&&safe->readId==id){
-            safe->readId.clear();safe->message="Playback inventory unavailable. Refresh to try again.";safe->sync();safe->repaint();
+            safe->readId.clear();safe->message="Playback devices unavailable. Try again.";safe->sync();safe->repaint();safe->showQuickMenu();
         }});
         dispatch(juce::var(q.release()));
     }
@@ -72,7 +80,7 @@ public:
                 token=id;
             }
         }
-        sync();repaint();
+        sync();repaint();showQuickMenu();
     }
     void ack(const juce::var& value){
         if(pending.id.isEmpty()||value.getProperty("requestId",{})!=juce::var(pending.id)||
@@ -108,6 +116,36 @@ private:
     juce::TextButton enable{"Enable output"},disconnect{"Disconnect"},refresh{"Refresh"};
     juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,message;
     bool ready=false,armed=false,recovering=false,fault=false,offered=false,saved=false,suspended=false;
+    juce::Component::SafePointer<juce::Component> quickAnchor;
+    juce::Rectangle<int> quickBounds;
+    void showQuickMenu(){
+        const auto anchor=std::exchange(quickAnchor,juce::Component::SafePointer<juce::Component>{});
+        if(!anchor||!anchor->isShowing())return;
+        auto menu=makeStripRouteSvgMenu();
+        juce::StringArray names;
+        if(pending.id.isNotEmpty()||suspended||!offered)
+            menu.addItem(1,"Monitor output is not ready",false);
+        else {
+            menu.addItem(1,"None",canDisconnect(),!ready&&!saved);
+            if(token.isNotEmpty())for(int i=0;i<endpoints.getNumItems();++i){
+                const auto name=endpoints.getItemText(i);
+                names.add(name);
+                menu.addItem(i+2,name,true,ready&&accepted==name&&armed);
+            }
+            if(names.isEmpty())menu.addItem(2,message.isNotEmpty()?message:"No separate playback device available",false);
+        }
+        auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
+        const auto expectedScope=scope,expectedToken=token;
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor.getComponent())
+            .withTargetScreenArea(quickBounds).withMinimumWidth(quickBounds.getWidth()),
+            [safe,anchor,names,expectedScope,expectedToken](int n){
+                if(!safe||!anchor||!anchor->isShowing()||safe->scope!=expectedScope||safe->suspended||
+                   !safe->offered||safe->pending.id.isNotEmpty())return;
+                if(n==1&&safe->canDisconnect())safe->send("secondaryOutputStop",{});
+                if(n>=2&&n<=names.size()+1&&safe->token==expectedToken)
+                    safe->send("secondaryOutputEnable",names[n-2]);
+            });
+    }
     struct Pending{juce::String id,action,name;bool acked=false;};
     Pending pending;
     bool canEnable()const{return offered&&!suspended&&!armed&&!recovering&&!fault&&pending.id.isEmpty()&&

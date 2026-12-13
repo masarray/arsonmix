@@ -336,7 +336,9 @@ private:
             button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);
             ioCommands.addAndMakeVisible(*button);
         }
-        headphones.onClick=[this]{if(nativeActive())audioPanel.openOutputs();};
+        headphones.onClick=[this]{
+            if(nativeActive())audioPanel.pickMonitorOutput(headphones,headphones.getScreenBounds());
+        };
         for(auto* button:{&showSave,&showBrowse}){
             button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);
         }
@@ -362,9 +364,16 @@ private:
         addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());audioPanel.bindInputs(native.routingBank());
         audioIo.onClick=[this]{openAudioIo();};
         native.setOpenAudioIo([this]{openAudioIo();});
-        native.routingBank().onOpenSecondaryOutputs=[this]{
-            if(nativeActive()){selectWorkflow(Workflow::audioIo);native.closeRouting();audioPanel.openOutputs();}
+        native.routingBank().onPickMainOutput=[this](auto& strip){if(nativeActive())audioPanel.pickMainOutput(strip);};
+        native.routingBank().onPickMonitorOutput=[this](auto& strip){if(nativeActive())audioPanel.pickMonitorOutput(strip);};
+        native.routingBank().onPickStripInput=[this](auto& strip){if(nativeActive())audioPanel.pickInput(strip);};
+        native.routingBank().onActivateStripInput=[this](auto channel,int pin,auto name){
+            if(nativeActive())audioPanel.activateInput(channel,pin,name);
         };
+        native.routingBank().onPickStripCaptureDevice=[this](auto channel,auto name){
+            if(nativeActive())audioPanel.activateCaptureDevice(channel,name);
+        };
+        audioPanel.onQuickStatus=[this](auto status){notice(status,false);};
         routing.onClick=[this]{if(nativeActive()){audioPanel.hide();native.openRouting();}};
         logical.onClick=[this]{if(nativeActive()){audioPanel.hide();native.openLogical();}};
         routes.onClick=[this]{if(nativeActive()){audioPanel.hide();native.toggleRoutesNavigator();}};

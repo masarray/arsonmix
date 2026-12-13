@@ -3170,6 +3170,17 @@ int runBankProbe(int argc,char** argv){
             "intentional output-only choice stays output-only across Windows Audio modes");
         const auto modeInventory=inventory.clone();
         modeInventory.getDynamicObject()->setProperty("types",modes);
+        auto pickerInventory=modeInventory.clone();
+        auto* pickerActive=pickerInventory.getProperty("active",{}).getDynamicObject();
+        pickerActive->setProperty("backend","Windows Audio");
+        pickerActive->setProperty("captureDevice","Logi Mic");
+        pickerActive->setProperty("playbackDevice","Logi Speakers");
+        const auto picker=quickMainOutputChoices(pickerInventory);
+        check(picker.size()==2&&picker[0].capture=="Logi Mic"&&picker[1].capture=="Logi Mic",
+            "MAIN OUT picker changes playback without silently changing the microphone");
+        pickerActive->setProperty("captureDevice","Unavailable mic");
+        check(quickMainOutputChoices(pickerInventory).empty(),
+            "MAIN OUT picker does not silently replace a selected missing microphone");
         const auto request=nativeDeviceRequest(modeInventory,shared->backend,shared->capture,shared->playback,48000,256,"mode-change");
         const auto modeConfig=request.getProperty("config",{});
         check(request.isObject()&&modeConfig.getProperty("captureDevice",{}).toString()=="Logi Mic"&&

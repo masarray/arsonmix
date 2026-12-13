@@ -108,6 +108,27 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
     request->setProperty("expectedDeviceGeneration",gen);request->setProperty("config",juce::var(config.release()));
     return juce::var(request.release());
 }
+// A strip choice describes the complete device intent. On Windows preserve the
+// capture device; switching to a duplex ASIO device explicitly selects that
+// interface for both directions. Never silently drop a selected capture.
+inline std::vector<NativeDeviceEndpoints> quickMainOutputChoices(const juce::var& inventory){
+    const auto active=inventory.getProperty("active",{}),types=inventory.getProperty("types",{});
+    const auto current=active.getProperty("backend",{}).toString();
+    const auto capture=active.getProperty("captureDevice",{}).toString();
+    std::vector<NativeDeviceEndpoints> choices;
+    const auto append=[&](const juce::String& backend){
+        const auto type=NativeDeviceEndpoints::typeFor(types,backend);
+        const bool separate=type.getProperty("separate",{})==juce::var(true);
+        for(const auto& out:deviceNames(type.getProperty("outputs",{}))){
+            NativeDeviceEndpoints choice{backend,separate?capture:out,out};
+            if(choice.offeredBy(types))choices.push_back(std::move(choice));
+        }
+    };
+    if(current.isNotEmpty())append(current);
+    if(current!="ASIO")append("ASIO");
+    if(current!="Windows Audio"&&(capture.isEmpty()||current.startsWith("Windows Audio")))append("Windows Audio");
+    return choices;
+}
 // Read-only counterpart to WebView setupLatencyReadback. Unknown clock or
 // missing driver hints must never look like zero added delay.
 inline juce::String nativeDeviceLatencyLabel(const juce::var& active,bool same){
@@ -268,6 +289,7 @@ public:
     void setArtwork(const HardwareArtwork* a){artwork=a;named.setArtwork(a);repaint();}
     void bindInputs(NativeMixerBank& bank){
         if(inputsMatrix)return;
+        routingBank=&bank;
         inputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank);
         inputsMatrix->onDeviceSetup=[this]{setPage(Page::device);};
         addChildComponent(*inputsMatrix);inputsTab.setVisible(true);
@@ -277,6 +299,7 @@ public:
     }
     std::function<void()> onHidden,onPresented,onInventory,onReport,onPerformance,onInspect,onCrackle;
     std::function<void(juce::var)> onApply;
+    std::function<void(juce::String)> onQuickStatus;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     // Request correlation also fences delayed timers and late ACKs after retry.
     bool expireApplyReceipt(const juce::String& id){
@@ -292,10 +315,76 @@ public:
         showAttention(first?backend:playback);
     }
     void openOutputs(){setPage(Page::outputs,false);open();}
+    void pickMonitorOutput(juce::Component& anchor,juce::Rectangle<int> bounds){secondary.pickFromStrip(anchor,bounds);}
+    void pickMonitorOutput(NativeMixerStrip& strip){secondary.pickFromStrip(strip,strip.routeMenuBounds(2));}
+    void pickInput(NativeMixerStrip& strip){
+        if(!routingBank)return;
+        if(quickCapture&&quickCapture->epoch.isNotEmpty())quickCapture.reset();
+        if(!onInventory||busy()||routingBank->logicalOnly()){routingBank->pickStripInput(strip);return;}
+        quickMainAnchor=nullptr;
+        quickInputAnchor=&strip;
+        quickInputId=strip.identity();
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        const auto ticket=++quickMainSerial;
+        juce::Timer::callAfterDelay(2500,[safe,ticket]{
+            if(safe&&safe->quickMainSerial==ticket)safe->finishQuickInput({});
+        });
+        onInventory();
+    }
+    void activateInput(std::uint64_t channel,int pin,const juce::String& name){
+        if(!onApply||!routingBank||!routingBank->routingReady()||busy()||!inventoryFresh)return;
+        auto draft=AudioPinDraft::read(inventory);
+        const auto& projection=routingBank->routingProjection();
+        if(!draft||!projection.find(channel)||pin<0||pin>=draft->names[0].size()||
+           draft->names[0][pin]!=name||draft->installed[0].test(std::size_t(pin))||
+           draft->opened.getProperty("deviceGeneration",{}).toString()!=decimalText(projection.epoch))return;
+        draft->staged[0].set(std::size_t(pin));
+        const auto id="svg-in-"+juce::Uuid().toDashedString();
+        const auto request=draft->request(id);
+        if(!request.isObject())return;
+        quickInputRoute=QuickInputRoute{channel,projection.workspace,pin,name};
+        requestedPins=std::move(draft);pinAckGeneration.reset();pending=id;sync();
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        juce::Timer::callAfterDelay(15000,[safe,id]{if(safe)safe->expireApplyReceipt(id);});
+        if(onQuickStatus)onQuickStatus("Enabling selected input...");
+        onApply(request);
+    }
+    void activateCaptureDevice(std::uint64_t channel,const juce::String& capture){
+        if(!onApply||!routingBank||!routingBank->routingReady()||!inventoryFresh||busy())return;
+        const auto active=inventory.getProperty("active",{});
+        const auto backend=active.getProperty("backend",{}).toString();
+        const auto playback=active.getProperty("playbackDevice",{}).toString();
+        const auto& projection=routingBank->routingProjection();
+        if(!projection.find(channel)||!backend.startsWith("Windows Audio")||
+           active.getProperty("captureDevice",{}).toString().isNotEmpty()||
+           active.getProperty("deviceGeneration",{}).toString()!=decimalText(projection.epoch))return;
+        const auto rid="svg-capture-"+juce::Uuid().toDashedString();
+        const auto request=nativeDeviceRequest(inventory,backend,capture,playback,0.,0,rid);
+        if(!request.isObject())return;
+        quickCapture=QuickCapture{channel,projection.workspace,capture,playback,backend,{}};
+        pending=rid;sync();
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        juce::Timer::callAfterDelay(30000,[safe,rid]{if(safe)safe->expireApplyReceipt(rid);});
+        if(onQuickStatus)onQuickStatus("Opening selected input device...");
+        onApply(request);
+    }
+    void pickMainOutput(NativeMixerStrip& strip){
+        if(busy()){showQuickMainOutput(strip,{}, "Audio device is applying a change");return;}
+        if(!onInventory)return;
+        quickInputAnchor=nullptr;
+        quickMainAnchor=&strip;
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        const auto ticket=++quickMainSerial;
+        juce::Timer::callAfterDelay(2500,[safe,ticket]{
+            if(safe&&safe->quickMainSerial==ticket)safe->finishQuickMain({}, "Playback devices unavailable");
+        });
+        onInventory();
+    }
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
     void hide(){endpointBaseline=selectedEndpoints();toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);if(onHidden)onHidden();}
     void rejectInventory(const juce::String& reason){
+        finishQuickMain({},reason);finishQuickInput({});
         // A transient read failure is not an empty device list. Keep the
         // last choices editable, but require fresh capabilities before Apply.
         if(busy())return;
@@ -352,6 +441,7 @@ public:
             "Review your device, then click Apply. Change inputs anytime in the mixer.":
             "Apply device to discover its hardware pins.";
         sync();body.repaint();repaint();
+        finishQuickMain(value,{});finishQuickInput(value);
     }
     bool acceptAck(const juce::var& ack){
         if(pending.isEmpty()||ack.getProperty("requestId",{}).toString()!=pending)return false;
@@ -375,9 +465,32 @@ public:
         pending.clear();
         const auto active=ack.getProperty("active",{});const auto error=ack.getProperty("error",{}).toString();
         const auto state=ack.getProperty("state",{}).toString();
+        if(quickCapture){
+            const auto verified=ack.getProperty("ok",{})==juce::var(true)&&
+                active.getProperty("captureDevice",{}).toString()==quickCapture->capture&&
+                active.getProperty("playbackDevice",{}).toString()==quickCapture->playback&&
+                active.getProperty("backend",{}).toString()==quickCapture->backend;
+            if(verified){
+                quickCapture->epoch=active.getProperty("deviceGeneration",{}).toString();
+                const auto expected=quickCapture->epoch;
+                const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+                juce::Timer::callAfterDelay(5000,[safe,expected]{
+                    if(safe&&safe->quickCapture&&safe->quickCapture->epoch==expected){
+                        safe->quickCapture.reset();
+                        if(safe->onQuickStatus)safe->onQuickStatus("Input device opened, but its signal pins were not confirmed.");
+                    }
+                });
+            }else{
+                quickCapture.reset();if(onQuickStatus)onQuickStatus(error.isNotEmpty()?error:juce::String("Input device was not confirmed."));
+            }
+        }
         const bool mixerFxFailed=error.startsWith("FX_PREPARE_FAILED:");
         message=mixerFxFailed?"Mixer FX could not be restored. "+error.fromFirstOccurrenceOf(": ",false,false):
             state+(error.isNotEmpty()?" - "+error:juce::String{});
+        if(quickMainRequest==ack.getProperty("requestId",{}).toString()){
+            quickMainRequest.clear();
+            if(onQuickStatus)onQuickStatus(error.isNotEmpty()?error:juce::String("MAIN output selected."));
+        }
         updateAcceptedDevice(active);
         latencyLine=nativeDeviceLatencyLabel(active,ack.getProperty("ok",{})==juce::var(true));
         rejected=ack.getProperty("ok",{})!=juce::var(true);
@@ -418,12 +531,36 @@ public:
         if(state.getProperty("schemaVersion",{})!=juce::var(6)||
            state.getProperty("driverReadbackStale",false)!=juce::var(false)||
            epoch.isEmpty()||epoch.length()>19||!epoch.containsOnly("0123456789"))return;
+        if(quickCapture&&quickCapture->epoch==epoch&&device.getProperty("captureDevice",{}).toString()==quickCapture->capture&&
+           device.getProperty("playbackDevice",{}).toString()==quickCapture->playback&&
+           device.getProperty("backend",{}).toString()==quickCapture->backend&&!captureRouteScheduled){
+            captureRouteScheduled=true;
+            const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+            juce::MessageManager::callAsync([safe,epoch]{
+                if(!safe)return;
+                safe->captureRouteScheduled=false;
+                if(!safe->quickCapture||safe->quickCapture->epoch!=epoch||!safe->routingBank||
+                   safe->routingBank->routingSnapshot().getProperty("device",{}).getProperty("epoch",{}).toString()!=epoch)return;
+                auto choice=*safe->quickCapture;
+                if(safe->routingBank->assignNewlyOpenedInput(choice.channel,choice.workspace,-1,{}))safe->quickCapture.reset();
+            });
+        }
         if(!requestedPins||!pinAckGeneration||!device.getProperty("epoch",{}).isString())return;
         const auto text=epoch.toStdString();juce::int64 number{};
         const auto parsed=std::from_chars(text.data(),text.data()+text.size(),number);
         if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||
            number<*pinAckGeneration||!requestedPins->matches(device,true))return;
+        const auto route=std::exchange(quickInputRoute,std::optional<QuickInputRoute>{});
         finishPins(true,"Hardware pins verified. Mixer routing and output state remain explicit.");
+        if(route){
+            const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+            juce::MessageManager::callAsync([safe,route,epoch]{
+                if(!safe||!safe->routingBank)return;
+                if(safe->routingBank->routingSnapshot().getProperty("device",{}).getProperty("epoch",{}).toString()==epoch&&
+                   safe->routingBank->assignNewlyOpenedInput(route->channel,route->workspace,route->pin,route->name))return;
+                if(safe->onQuickStatus)safe->onQuickStatus("Input enabled. Choose it again if the mixer changed during the switch.");
+            });
+        }
     }
     void setWindowCaption(bool value){windowCaption=value;close.setVisible(!value);resized();repaint();}
     void resized()override{
@@ -571,6 +708,76 @@ private:
             if(safe->isVisible()&&!safe->busy()&&!safe->inventoryFresh&&safe->onInventory)safe->onInventory();
         });
     }
+    NativeMixerBank* routingBank=nullptr;
+    juce::Component::SafePointer<NativeMixerStrip> quickMainAnchor,quickInputAnchor;
+    std::uint64_t quickInputId=0;
+    unsigned quickMainSerial=0;
+    juce::String quickMainRequest;
+    struct QuickInputRoute{ std::uint64_t channel,workspace;int pin;juce::String name; };
+    std::optional<QuickInputRoute> quickInputRoute;
+    struct QuickCapture{ std::uint64_t channel,workspace;juce::String capture,playback,backend,epoch; };
+    std::optional<QuickCapture> quickCapture;
+    bool captureRouteScheduled=false;
+    void finishQuickInput(const juce::var& v){
+        const auto strip=std::exchange(quickInputAnchor,juce::Component::SafePointer<NativeMixerStrip>{});
+        if(strip&&strip->isShowing()&&strip->identity()==quickInputId&&routingBank)routingBank->pickStripInput(*strip,v);
+    }
+    void finishQuickMain(const juce::var& v,const juce::String& error){
+        const auto strip=std::exchange(quickMainAnchor,juce::Component::SafePointer<NativeMixerStrip>{});
+        if(strip&&strip->isShowing())showQuickMainOutput(*strip,v,error);
+    }
+    void showQuickMainOutput(NativeMixerStrip& strip,const juce::var& v,const juce::String& error){
+        auto menu=makeStripRouteSvgMenu();
+        const auto choices=quickMainOutputChoices(v);
+        const auto active=v.getProperty("active",{});
+        const auto current=active.getProperty("backend",{}).toString();
+        const auto playbackName=active.getProperty("playbackDevice",{}).toString();
+        const auto inputsName=active.getProperty("captureDevice",{}).toString();
+        const auto previous=routingBank?busPairReadback(routingBank->routingSnapshot(),false).clone():juce::var{};
+        const auto pairs=routingBank&&v.isObject()?busPairs(routingBank->routingProjection(),routingBank->routingSnapshot(),false):std::vector<BusPair>{};
+        if(pairs.size()){
+            menu.addSectionHeader("MAIN output pair");
+            for(std::size_t i=0;i<pairs.size();++i)menu.addItem(int(1+i),pairs[i].label());
+        }
+        juce::String group;
+        for(std::size_t i=0;i<choices.size();++i){
+            const auto& choice=choices[i];
+            if(group!=choice.backend){group=choice.backend;menu.addSectionHeader(group=="ASIO"?"ASIO interface (input and output)":group);}
+            const bool selected=choice.backend==current&&choice.playback==playbackName&&choice.capture==inputsName&&
+                active.getProperty("open",{})==juce::var(true);
+            menu.addItem(1000+int(i),choice.playback,!selected,selected);
+        }
+        if(pairs.empty()&&choices.empty())
+            menu.addItem(1,error.isEmpty()?"No compatible playback device available":error,false);
+        const auto bounds=strip.routeMenuBounds(1);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&strip)
+            .withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
+            [safe=juce::Component::SafePointer<NativeAudioIoPanel>(this),
+             target=juce::Component::SafePointer<NativeMixerStrip>(&strip),id=strip.identity(),
+             choices,pairs,previous,generation=active.getProperty("deviceGeneration",{})](int n){
+                if(!safe||!target||!target->isShowing()||target->identity()!=id||n<=0)return;
+                if(n<1000&&std::size_t(n)<=pairs.size()){
+                    if(safe->routingBank&&!safe->routingBank->pickMainPair(pairs[std::size_t(n-1)],previous)&&safe->onQuickStatus)
+                        safe->onQuickStatus("MAIN routing changed. Choose the output again.");
+                    return;
+                }
+                if(n<1000||std::size_t(n-1000)>=choices.size()||!safe->onApply)return;
+                const auto latest=safe->inventory.getProperty("active",{});
+                const auto& choice=choices[std::size_t(n-1000)];
+                const auto requestId="svg-main-"+juce::Uuid().toDashedString();
+                const auto request=nativeDeviceRequest(safe->inventory,choice.backend,choice.capture,choice.playback,
+                    double(latest.getProperty("rate",0)),int(latest.getProperty("buffer",0)),requestId);
+                if(safe->busy()||!safe->inventoryFresh||generation!=latest.getProperty("deviceGeneration",{})||!request.isObject()){
+                    if(safe->onQuickStatus)safe->onQuickStatus("Audio device changed. Open OUT and choose again.");
+                    return;
+                }
+                safe->quickMainRequest=requestId;
+                safe->pending=requestId;safe->sync();
+                juce::Timer::callAfterDelay(30000,[safe,requestId]{if(safe)safe->expireApplyReceipt(requestId);});
+                if(safe->onQuickStatus)safe->onQuickStatus("Switching MAIN output...");
+                safe->onApply(request);
+            });
+    }
     const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;
     NativeSecondaryOutputPanel secondary;
@@ -635,6 +842,10 @@ private:
         body.repaint();
     }
     void finishPins(bool verified,const juce::String& text){
+        if(!verified&&(quickInputRoute||quickCapture||quickMainRequest.isNotEmpty())){
+            quickInputRoute.reset();quickCapture.reset();quickMainRequest.clear();
+            if(onQuickStatus)onQuickStatus(text);
+        }
         pending.clear();pinAckGeneration.reset();
         // Require fresh inventory before allowing another Apply. An ACK
         // or a graph snapshot does not replace the driver capability list.
