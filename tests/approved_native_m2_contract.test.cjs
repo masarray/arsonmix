@@ -8167,7 +8167,14 @@ test("FAST workflow directly opens active ASIO vendor panel and one native secon
  assert.match(vendor,/finishAudioSetupAndRecoverMixer\(\)/);
  assert.doesNotMatch(vendor,/AudioSetupWindow|setMonitorEnabled\(true\)/);
  const enable=e.slice(e.indexOf("juce::String enableSecondaryOutput("),e.indexOf("juce::String armSecondaryOutput("));
- assert.match(enable,/connectSecondaryOutput\(selected,expectedEndpointId\)/);assert.match(enable,/armSecondaryOutput\(true\)/);
+ assert.match(enable,/connectSecondaryOutput\(selected,expectedEndpointId,allowExtSum\)/);
+ assert.match(enable,/armSecondaryOutput\(true\)/);
+ const shared=e.slice(e.indexOf("if(allowExtSum||extWasapi_.owns"),e.indexOf("const auto error=secondaryOutput_.open(selected,device->getName()"));
+ assert.match(shared,/!allowExtSum\|\|!canShareWithExt\(selected,expectedEndpointId\)/);
+ assert.match(shared,/current.selection.id!=expectedEndpointId/);
+ assert.match(shared,/extWasapi_\.plainReady\(current.selection,epoch\)/);
+ assert.match(shared,/secondaryOutput_\.openShared\(selected,expectedEndpointId/);
+ assert.doesNotMatch(shared,/secondaryOutput_\.open\(/);
  assert.doesNotMatch(enable,/setMonitorEnabled|setOutputMuted/);
  assert.match(s,/createAudioIODeviceType_WASAPI\(juce::WASAPIDeviceMode::shared\)/);
  assert.match(s,/createDevice\(target,\{\}\)/);assert.doesNotMatch(s,/manager_\.initialise/);
@@ -8183,7 +8190,7 @@ test("FAST-U1 vendor restart restores only captured full endpoint identity once"
  assert.match(r,/outputArmRevision\(\)!=p.revision/);
  assert.match(r,/p.waitForMain&&!engine_.isMonitorEnabled\(\)/);
  assert.match(r,/pendingVendorStream_\.reset\(\);\s*const auto error=engine_.restoreSecondaryOutput/);
- assert.match(e,/connectSecondaryOutput\(intent.name,intent.endpointId\)/);
+ assert.match(e,/connectSecondaryOutput\(intent.name,intent.endpointId,intent.shareExt\)/);
  assert.match(s,/selected.selection.id!=expectedEndpointId/);
  assert.match(s,/endpointId_=selected.selection.id/);
  assert.doesNotMatch(r,/setMonitorEnabled|setOutputMuted/);
@@ -8290,7 +8297,7 @@ test("U3 Stop supersedes native opens and approved output selection pins invento
  const n=read("src/Main.cpp"),b=read("web/approved-native-bridge.js"),e=read("src/LiveAudioEngine.h");
  assert.match(n,/secondaryPublishedIds_\.emplace\(label,ep.id\)/);
  assert.match(n,/token!=secondaryPublishedInventory_/);
- assert.match(n,/engine_\.enableSecondaryOutput\(value.toString\(\),expected\)/);
+ assert.match(n,/engine_\.enableSecondaryOutput\(value\.toString\(\),expected,!expected\.empty\(\)&&\s*bool\(args\.getProperty\("allowExtSum",false\)\)\)/);
  assert.match(n,/engine_\.disarmSecondaryOutput\(\);\s*pendingSecondaryStop_=args/);
  assert.match(n,/generation!=secondaryRetry_\.generation\(\)/);
  assert.match(e,/secondaryOutput_\.endpointId\(\)==expectedEndpointId/);
@@ -8342,7 +8349,9 @@ test("U4 preserves authored monitor WIREs and reuses healthy prepared render aft
  const e=read("src/LiveAudioEngine.h");const f=e.slice(e.indexOf("juce::String restoreSecondaryOutput("),e.indexOf("void disarmSecondaryOutput()"));
  assert.match(f,/secondaryOutput_\.ready\(\)&&!secondaryOutput_\.faulted\(\)/);
  assert.match(f,/current.selection.id!=intent.endpointId/);
- assert.ok(f.indexOf("return armSecondaryOutput(true);")<f.indexOf("connectSecondaryOutput(intent.name,intent.endpointId)"));
+ const reuse=f.indexOf("return armSecondaryOutput(true);");
+ const reconnect=f.indexOf("connectSecondaryOutput(intent.name,intent.endpointId,intent.shareExt)");
+ assert.ok(reuse>=0&&reconnect>reuse);
 });
 
 
@@ -8666,7 +8675,9 @@ test("Session MON retains verified preference without implying output ARM",()=>{
  assert.deepEqual(pick(["Other"],"Speakers",true),{value:"__armix_saved_missing__",label:"Saved device unavailable · off",endpoint:""});
  assert.equal(pick(["CABLE Input"],"",false).value,"");
  const n=read("src/Main.cpp"), b=read("web/approved-native-bridge.js");
- assert.match(n,/preferenceSaved=rememberSecondaryPreference\(name,engine_\.secondarySelectedEndpointId\(\),true,engine_\.secondaryArmed\(\)\)/);
+ assert.match(n,/preferenceSaved=rememberSecondaryPreference\(name,engine_\.secondarySelectedEndpointId\(\),\s*true,engine_\.secondaryArmed\(\),engine_\.secondarySharesExt\(\)\)/);
+ assert.match(n,/setProperty\("shareExt",wanted\.shareExt\)/);
+ assert.match(n,/const bool shared=wanted\.shareExt&&engine_\.hasExtIntentForEndpoint\(wanted\.id\);\s*if\(shared&&!engine_\.canShareWithExt\(wanted\.name,wanted\.id\)\)return;/);
  assert.match(b,/active&&v\.name\?v\.name:saved\.value/);
  assert.match(b,/value==="__armix_saved__"\|\|value==="__armix_saved_missing__"\)return/);
 });
