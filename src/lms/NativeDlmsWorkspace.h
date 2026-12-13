@@ -365,11 +365,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
         const int first=engine_.dlmsWasapiFirstOrdinal(),side=externalSide();
         if(first<0||side<0||side>1||i<externalStartRow()||i>=menuItemCount())return false;
         const auto& target=menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())];
-        for(const auto& r:engine_.dlmsRoutes())
-            if(r.outputId!=menuId_&&r.ordinal>=first&&
-               (r.ordinal==first+side||engine_.dlmsWasapiBoundEndpoint()!=target.id))
-                return false;
-        return true;
+        return engine_.dlmsWasapiDestinationAllowed(target);
     }
     void loadExternalInventory(){
         if(menuExternalInventory_||!menuExternalAvailable_)return;
@@ -1298,14 +1294,15 @@ public:
             if(i==0)label="Unassign";
             else if(external){
                 label=juce::String(menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())].name.c_str());
-                tag=externalSide()==0?"WASAPI L":"WASAPI R";
+                tag=engine_.dlmsWasapiSharesExt(menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())])?"SUM EXT":
+                    externalSide()==0?"WASAPI L":"WASAPI R";
             }else{
                 const auto& port=menuPorts_[static_cast<std::size_t>(i-1)];
                 label=menuDevice_.isEmpty()?port.name:menuDevice_+" / "+port.name;
                 tag=port.sharesExternal?"SUM EXT":driver=="ASIO"?"ASIO":driver.startsWith("Windows Audio")?"WASAPI":"Direct";
             }
             auto bounds=row.reduced(11,0);
-            if(used)tag="IN USE";
+            if(used)tag="RESERVED";
             if(tag.isNotEmpty())text(g,tag,bounds.removeFromRight(std::min(86,bounds.getWidth()/3)),12.f,
                 juce::Colour(used?0xfff2cf8a:0xffc8dae1),juce::Justification::centredRight);
             text(g,label,bounds.withTrimmedRight(5),15.f,juce::Colour(used?0xffbacbd2:0xfff2f8fb));

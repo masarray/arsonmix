@@ -4326,16 +4326,18 @@ public:
         return physical>0&&DlmsStage::destinationCount(physical)>physical?physical:-1;
     }
     bool setDlmsAuxRoute(std::uint64_t expected,std::uint64_t ep,double rate,const std::string& id,
-                         int side,const std::string& identity,bool muted,std::uint64_t speakerStamp=0,bool refreshOtherSide=false){
+                         int lane,const std::string& identity,bool muted,std::uint64_t speakerStamp,
+                         std::span<const int> refreshedLanes={}){
         const auto first=dlmsAuxFirstOrdinal();
-        if(first<0||side<0||side>=DlmsStage::extraChannels||ep!=epoch()||
+        if(first<0||lane<0||first+lane>=DlmsStage::destinationCount(first)||ep!=epoch()||
            expected!=dlmsDesignRevision_||!dlmsDesign_)return false;
-        const auto ordinal=first+side;
+        const auto ordinal=first+lane;
         auto routes=dlmsStage_.desiredEpoch()==ep?dlmsStage_.routes():std::vector<DlmsStage::Route>{};
         std::erase_if(routes,[&](const auto& r){return r.outputId==id;});
         if(std::any_of(routes.begin(),routes.end(),[&](const auto& r){return r.ordinal==ordinal;}))return false;
-        if(refreshOtherSide&&speakerStamp)
-            for(auto& route:routes)if(route.ordinal>=first)route.speakerStamp=speakerStamp;
+        for(auto& route:routes)if(route.ordinal>=first&&
+            std::find(refreshedLanes.begin(),refreshedLanes.end(),route.ordinal-first)!=refreshedLanes.end())
+            route.speakerStamp=speakerStamp;
         routes.push_back({id,identity,ordinal,muted,speakerStamp});
         return dlmsStage_.submit(ep,rate,nativeAccepted_.graph.request.maxFrames,first,*dlmsDesign_,
                                  std::move(routes),true);
@@ -5816,7 +5818,7 @@ public:
                  bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false,
                  armix::editor::LogicalMainTap* recorderMainTap=nullptr,
                  bool* editorMainReady=nullptr,
-                 const std::array<float*,2>& dlmsAuxiliary={},
+                 const std::array<float*,DlmsStage::extraChannels>& dlmsAuxiliary={},
                  armix::mixer::ExternalStereoMix::Block* wasapiExt=nullptr,
                  bool* extGraphComplete=nullptr) noexcept {
         if(extGraphComplete)*extGraphComplete=false;
@@ -6221,20 +6223,24 @@ public:
             }
             DlmsStage::Occupied written;
             if(dlmsRender.active()&&epoch()==generation){
-                const auto at=[&](int side){return dlmsAuxiliary[side]?dlmsAuxiliary[side]+offset:nullptr;};
-                const auto feed=dlmsStage_.authorizedExternalFeed(generation,outputCount,shared);
-                const auto auxFeed=wasapiExt?wasapiExt->speakerFeed(offset,n):std::array<const float*,2>{};
-                written=dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,
-                                           occupied&~shared,{{at(0),at(1)}},feed,auxFeed,
-                                           wasapiExt?wasapiExt->speakerStamp():0);
-            }
-            if(wasapiExt&&wasapiExt->speakerStamp()){
-                std::array<const float*,2> processed{};
-                for(int side=0;side<DlmsStage::extraChannels;++side){
-                    if(outputCount+side<DlmsStage::maxPins&&written.test(static_cast<std::size_t>(outputCount+side))&&dlmsAuxiliary[side])
-                        processed[side]=dlmsAuxiliary[side]+offset;
+                std::array<float*,DlmsStage::extraChannels> dest{};
+                std::array<const float*,DlmsStage::extraChannels> auxFeed{};
+                DlmsStage::LaneStamps stamps{};
+                if(wasapiExt)for(unsigned lane=0;lane<dest.size();++lane)if(dlmsAuxiliary[lane]){
+                    dest[lane]=dlmsAuxiliary[lane]+offset;
+                    auxFeed[lane]=wasapiExt->speakerLaneFeed(lane,offset,n);
+                    stamps[lane]=wasapiExt->laneStamp(lane);
                 }
-                wasapiExt->installSpeakerSlice(offset,n,processed);
+                const auto feed=dlmsStage_.authorizedExternalFeed(generation,outputCount,shared);
+                written=dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,
+                                           occupied&~shared,dest,feed,auxFeed,stamps);
+            }
+            if(wasapiExt&&wasapiExt->hasSpeakers()){
+                std::array<const float*,DlmsStage::extraChannels> processed{};
+                for(int lane=0;lane<DlmsStage::extraChannels;++lane)
+                    if(outputCount+lane<DlmsStage::maxPins&&written.test(static_cast<std::size_t>(outputCount+lane))&&dlmsAuxiliary[lane])
+                        processed[lane]=dlmsAuxiliary[lane]+offset;
+                wasapiExt->installSpeakerLanes(offset,n,processed);
             }
             // The borrowed hardware slice held EXT PCM only until DLMS consumed it.
             // Never let it reach the speaker raw if the plan is missing/muted/stale.

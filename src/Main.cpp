@@ -10407,6 +10407,21 @@ private:
             if(message.isNotEmpty())result << " | " << message;
             result << "\n";
         }else result << "  No selected WASAPI EXT route.\n";
+        const auto& speakerRoutes=engine_.dlmsRoutes();
+        const auto speakerReadback=engine_.dlmsReadback();
+        result << "DLMS route readback (per-band, before endpoint summing):\n";
+        if(speakerRoutes.empty())result << "  No assigned DLMS output.\n";
+        for(const auto& route:speakerRoutes){
+            result << "  " << juce::String(route.outputId) << " -> " << juce::String(route.identity)
+                   << " | band mute=" << yesNo(route.mute);
+            if(!route.mute&&speakerReadback.epoch!=0&&route.ordinal>=0&&
+               route.ordinal<static_cast<int>(speakerReadback.status.size())){
+                const auto i=static_cast<std::size_t>(route.ordinal);
+                result << " | band live=" << yesNo(speakerReadback.status[i]==LiveDryRoutingLab::DlmsStage::Status::live)
+                       << " | band peak=" << juce::String(speakerReadback.peak[i],4);
+            }
+            result << "\n";
+        }
         result << "No automatic unmute, route rewrite or test tone is triggered by this report.\n\n";
         result << "=== DEVICE CAPABILITIES (backend-reported) ===\n";
         if (device != nullptr)

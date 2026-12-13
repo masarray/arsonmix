@@ -14,10 +14,11 @@ namespace armix::lms {
 class LiveSpeakerOutputStage final {
 public:
     static constexpr int maxPins=256,maxRoutes=32,fadeSamples=128;
-    static constexpr int extraChannels=2;
+    static constexpr int extraChannels=8;
     static constexpr int destinationCount(int physical) noexcept {
-        return physical>0&&physical<=maxPins-extraChannels?physical+extraChannels:physical;
+        return physical>0&&physical<=maxPins?std::min(maxPins,physical+extraChannels):physical;
     }
+    using LaneStamps=std::array<std::uint64_t,extraChannels>;
     using Occupied=std::bitset<maxPins>;
     struct Route {std::string outputId,identity;int ordinal=-1;bool mute=false;std::uint64_t speakerStamp=0;};
     enum class Status:int {pending,live,occupied,missing,muted};
@@ -48,7 +49,7 @@ private:
         bool render(const float* l,const float* r,int n,int tapIndex=-1,float* tap=nullptr,int limiter=-1,
                     float* const* hardware=nullptr,const Occupied& shared={},
                     const std::array<const float*,extraChannels>& auxiliaryFeed={},
-                    std::uint64_t stamp=0) noexcept {
+                    const LaneStamps& stamps={}) noexcept {
             std::array<const float*,maxRoutes> feed{};
             if(hardware&&shared.any())for(int pin=0;pin<physicalCount;++pin){
                 const int index=destinationIndex[static_cast<std::size_t>(pin)];
@@ -59,7 +60,7 @@ private:
             for(int pin=physicalCount;pin<count;++pin){
                 const auto* pcm=auxiliaryFeed[static_cast<std::size_t>(pin-physicalCount)];
                 const int index=destinationIndex[static_cast<std::size_t>(pin)];
-                if(pcm&&index>=0&&speakerStamps[static_cast<std::size_t>(pin-physicalCount)]==stamp){
+                if(pcm&&index>=0&&speakerStamps[static_cast<std::size_t>(pin-physicalCount)]==stamps[static_cast<std::size_t>(pin-physicalCount)]){
                     feed[static_cast<std::size_t>(index)]=pcm;hasFeed=true;
                 }
             }
@@ -376,7 +377,7 @@ public:
         Occupied process(const float* l,const float* r,float* const* hw,int physical,int n,const Occupied& occupied,
                          const std::array<float*,extraChannels>& auxiliary={},const Occupied& shared={},
                          const std::array<const float*,extraChannels>& auxiliaryFeed={},
-                         std::uint64_t stamp=0) noexcept {
+                         const LaneStamps& stamps={}) noexcept {
             Occupied written;
             auto* t=t_;if(!t||!hw||!l||!r||physical<1||n<1||n>t->next->capacity)return written;
             const int count=t->next->count;
@@ -384,7 +385,7 @@ public:
             const auto dst=[&](int pin) noexcept {
                 if(pin<physical)return hw[pin];
                 const auto side=static_cast<std::size_t>(pin-physical);
-                return t->next->speakerStamps[side]==stamp?auxiliary[side]:nullptr;
+                return t->next->speakerStamps[side]==stamps[side]?auxiliary[side]:nullptr;
             };
             const auto seq=t->gainSequence.load(std::memory_order_seq_cst);
             if(!(seq&1U)&&seq/2!=t->audioGainRevision){
@@ -425,15 +426,15 @@ public:
                     l=t->afsL.data();r=t->afsR.data();
                 }
             }
-            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex,hw,shared,auxiliaryFeed,stamp)){
+            if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex,hw,shared,auxiliaryFeed,stamps)){
                 if(t->afsRuntime)t->afsRuntime->peqGap();return written;
             }
             if(tapIndex>=0&&t->afsRuntime)t->afsRuntime->capturePeq(tapIntent,t->peqOutput.data(),nullptr,n);
-            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n,-1,nullptr,-1,hw,shared,auxiliaryFeed,stamp);
+            const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n,-1,nullptr,-1,hw,shared,auxiliaryFeed,stamps);
             for(int pin=0;pin<count;++pin){
                 const auto i=static_cast<std::size_t>(pin);
                 const auto token=owner_.authority_[i].load(std::memory_order_acquire);
-                const auto allowed=[&](const Plan& p){return pin<physical||p.speakerStamps[static_cast<std::size_t>(pin-physical)]==stamp;};
+                const auto allowed=[&](const Plan& p){return pin<physical||p.speakerStamps[static_cast<std::size_t>(pin-physical)]==stamps[static_cast<std::size_t>(pin-physical)];};
                 const bool next=token&&t->next->token[i]==token&&allowed(*t->next),
                     old=token&&oldOk&&t->old->token[i]==token&&allowed(*t->old);
                 if(!next&&!old)continue;

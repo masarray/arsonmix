@@ -438,7 +438,7 @@ static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
         assert(raw[0]&&raw[1]&&near(raw[0][frames-1],.32f));
         LiveSpeakerOutputStage::Render lease(stage,h->epoch,true);
         const auto written=lease.process(mainL.data(),mainR.data(),h->outputPointers.data(),4,frames,occupied,
-            {{processedL.data(),processedR.data()}},{},raw,block.speakerStamp());
+            {{processedL.data(),processedR.data()}},{},{raw[0],raw[1]},{block.speakerStamp(),block.speakerStamp()});
         const auto pcmL=written.test(4)?processedL.data():nullptr;
         const auto pcmR=written.test(5)?processedR.data():nullptr;
         if(skipSecond)block.installSpeakerSlice(0,frames/2,{{pcmL,pcmR}});
@@ -459,7 +459,8 @@ static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
             assert(h->render(4,nullptr,frames,false,{},block.slice(0,frames)));
             LiveSpeakerOutputStage::Render lease(stage,h->epoch,true);
             (void)lease.process(mainL.data(),mainR.data(),h->outputPointers.data(),4,frames,occupied,
-                {{processedL.data(),processedR.data()}},{},block.speakerFeed(0,frames),block.speakerStamp());
+                {{processedL.data(),processedR.data()}},{},{block.speakerLaneFeed(0,0,frames),block.speakerLaneFeed(1,0,frames)},
+                {block.speakerStamp(),block.speakerStamp()});
         }else render(true);
     }
     render(false,true); // partial DSP receipt never leaks unprocessed PCM
@@ -468,6 +469,81 @@ static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
     stage.clear();
     render(false);
     std::puts("WASAPI_EXT_DLMS_PROTECTED_SUM_TICKET_AND_MAIN_ISOLATION_PASS");
+}
+// Two processed left lanes share an endpoint, another left lane uses a
+// different clock, and MAIN stays silent without suppressing any EXT feed.
+static void verifyMultipleDlmsWasapiDestinations(){
+    using Stage=armix::lms::LiveSpeakerOutputStage;
+    constexpr int frames=Harness::frames;
+    constexpr unsigned a=1,b=3;
+    constexpr std::uint64_t stampA=101,stampB=202;
+    const auto h=std::make_unique<Harness>(true);
+    const auto mix=std::make_unique<ExternalStereoMix>();
+    ExternalStereoMix::Tickets tickets{};tickets[a]=11;tickets[b]=22;
+    ExternalStereoMix::EndpointMask shared;shared.set(a);shared.set(b);
+    ExternalStereoMix::SpeakerLanes lanes{};
+    lanes[0]={a,0,stampA};lanes[1]={a,0,stampA};lanes[2]={b,0,stampB};
+    const std::array routes{ExternalStereoMix::Route{h->voice.value,a},
+                            ExternalStereoMix::Route{h->music.value,b}};
+    assert(mix->install(h->epoch,routes,tickets,shared,0,ExternalStereoMix::maxEndpoints,0,lanes));
+
+    Stage stage;
+    auto draft=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
+    draft.stereo=false;draft.ways=1;draft.crossoverHz.clear();draft.outputs.resize(3);
+    for(auto& output:draft.outputs){
+        output.section=0;output.sourceSide=0;output.gainDb=0.;
+        output.limiterEnabled=true;output.ceilingDbfs=-10.;
+    }
+    const auto submit=[&](bool muted,bool reverse){
+        std::vector<Stage::Route> patches{{"OUT-1","Cable A|L|0",4,false,stampA},
+            {"OUT-2","Cable A|L|1",5,muted,stampA},{"OUT-3","Cable B|L|2",6,false,stampB}};
+        if(reverse)std::reverse(patches.begin(),patches.end());
+        assert(stage.submit(h->epoch,48000.,frames,4,draft,std::move(patches),true));
+        stage.poll(h->epoch);
+    };
+    std::array<float,frames> silent{},voice{},music{};
+    voice.fill(.12f);music.fill(.20f);
+    std::array<std::array<float,frames>,Stage::extraChannels> scratch{};
+    const auto render=[&](float expectedA,float expectedB){
+        ExternalStereoMix::Block block(*mix,h->epoch,frames);
+        auto tap=block.slice(0,frames);
+        tap.consume(tap.context,h->voice.value,voice.data(),silent.data(),frames);
+        tap.consume(tap.context,h->music.value,music.data(),silent.data(),frames);
+        std::array<float*,Stage::extraChannels> out{};
+        std::array<const float*,Stage::extraChannels> input{},processed{};
+        Stage::LaneStamps stamps{};
+        for(unsigned i=0;i<3;++i){
+            stamps[i]=block.laneStamp(i);out[i]=scratch[i].data();
+            input[i]=block.speakerLaneFeed(i,0,frames);
+        }
+        Stage::Occupied physical;
+        physical.set(0);physical.set(1);
+        Stage::Render lease(stage,h->epoch,true);
+        const auto written=lease.process(silent.data(),silent.data(),h->outputPointers.data(),
+            4,frames,physical,out,{},input,stamps);
+        for(unsigned i=0;i<3;++i)if(written.test(4+i))processed[i]=out[i];
+        block.installSpeakerLanes(0,frames,processed);
+        unsigned sent=0;
+        block.finish(true,[&](unsigned slot,std::uint64_t,std::uint64_t serial,const float* l,const float* r,int n)noexcept{
+            assert((slot==a&&serial==11)||(slot==b&&serial==22));
+            assert(l&&r&&r[n-1]==0.f);
+            if(expectedA>=0.f)assert(near(l[n-1],slot==a?expectedA:expectedB));
+            ++sent;
+        });
+        assert(sent==2);
+    };
+    for(bool reverse:{false,true}){
+        submit(false,reverse);
+        for(int n=0;n<32;++n)render(-1.f,0.f);
+        render(.24f,.20f);
+        submit(true,reverse);
+        for(int n=0;n<32;++n)render(-1.f,0.f);
+        render(.12f,.20f);
+    }
+    lanes[2].stamp+=1; // stale speaker plan cannot publish raw PCM to endpoint B
+    assert(mix->install(h->epoch,routes,tickets,shared,0,ExternalStereoMix::maxEndpoints,0,lanes));
+    render(.12f,0.f);
+    std::puts("MULTIPLE_DLMS_WASAPI_SUM_MUTE_ORDER_AND_STALE_ENDPOINT_PASS");
 }
 // Full eight-pin fixture: each destination receives a distinct accepted
 // ChannelId post-FX PCM signal. This is NOT a physical-device FAT.
@@ -1756,6 +1832,34 @@ static void verifyEndpointWorkerHandoff(){
     std::puts("EXT_WASAPI_ENDPOINT_REUSE_REJECT_ROLLBACK_EPOCH_REVOKE_PASS");
 }
 
+static void verifyMultiSpeakerEndpointWorkerReuse(){
+    using Bank=armix::device::PreparedExtOutputBank<SimulatedEndpoint>;
+    auto bank=std::make_unique<Bank>();
+    SimulatedEndpoint::workersOpened=0;
+    // EXT first on endpoint A; DLMS first on B. Repeat A for a second band.
+    const auto extA=bank->open({1,"A"},"MAIN",9,48000.,128);
+    bank->poll();
+    const auto speakerB=bank->open({2,"B"},"MAIN",9,48000.,128,true);
+    const auto speakerA=bank->open({1,"A"},"MAIN",9,48000.,128,true);
+    assert(speakerA.slot==extA.slot&&speakerA.request!=extA.request&&speakerA.slot!=speakerB.slot);
+    bank->poll();
+    const auto secondBand=bank->open({1,"A"},"MAIN",9,48000.,128,true);
+    const auto extB=bank->open({2,"B"},"MAIN",9,48000.,128);
+    assert(secondBand.slot==speakerA.slot&&secondBand.request==speakerA.request);
+    assert(extB.slot==speakerB.slot&&extB.request==speakerB.request);
+    assert(SimulatedEndpoint::workersOpened==3); // initial opens, one promotion, no duplicate renderer
+    std::array<std::pair<Bank::Choice,unsigned>,Bank::Mix::maxSpeakerLanes> speakerRoutes{};
+    speakerRoutes[0]={speakerA,0};speakerRoutes[1]={secondBand,0};speakerRoutes[2]={speakerB,1};
+    const std::array routes{Bank::Mix::Route{10,speakerA.slot},Bank::Mix::Route{11,extB.slot}};
+    assert(bank->install(9,routes,{},{},0,speakerRoutes));
+    auto block=bank->begin(9,1);
+    assert(block.laneStamp(0)==block.laneStamp(1)&&block.laneStamp(0)!=block.laneStamp(2));
+    const float left=.1f,right=.2f;
+    block.installSpeakerLanes(0,1,{&left,&left,&right});
+    bank->finish(block,true);
+    std::puts("DLMS_WASAPI_TWO_ENDPOINTS_BOTH_ASSIGNMENT_ORDERS_WORKER_REUSE_PASS");
+}
+
 static void verifyMonitorAndExtShareOneEndpoint(){
     SimulatedEndpoint::workersOpened=0;SimulatedEndpoint::blocks=0;
     SimulatedEndpoint::rejectOpen=false;
@@ -1801,6 +1905,7 @@ int main() {
     verifyMonitorAndExtShareOneEndpoint();
     verifyAuxExtLimiterIsolatedAndZeroLookahead();
     verifyEndpointWorkerHandoff();
+    verifyMultiSpeakerEndpointWorkerReuse();
     verifyEndpointPostFaderFanout();
     verifyBrowserOnlyExtToNative44100Endpoint();
     verifyExclusiveExternalBackendTakeover();
@@ -1837,6 +1942,7 @@ int main() {
     verifySourceOnlyAndSharedSums();
     verifyTwoExtSourcesJoinOneProtectedSpeakerPair();
     verifyWasapiSpeakerSumAndWrongTicketSilence();
+    verifyMultipleDlmsWasapiDestinations();
     verifyLiveFaderMuteAnd2PortBounds();
     std::puts("O1 physical external OUT: independent PCM, SRC ONLY, gain/mute, shared sum and stale target PASS");
     return 0;

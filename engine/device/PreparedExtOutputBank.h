@@ -91,7 +91,8 @@ public:
     // CONTROL commits a complete accepted ChannelId -> endpoint mapping
     // after the worker has ACKed; newly opened destinations cannot steal
     // PCM while pending (old accepted mapping remains intact).
-    bool install(std::uint64_t epoch,std::span<const Mix::Route> routes,Choice speaker={},Choice monitor={},std::uint64_t monitorGeneration=0){
+    bool install(std::uint64_t epoch,std::span<const Mix::Route> routes,Choice speaker={},Choice monitor={},std::uint64_t monitorGeneration=0,
+                 const std::array<std::pair<Choice,unsigned>,Mix::maxSpeakerLanes>& speakerRoutes={}){
         Mix::Tickets tickets{};
         Mix::EndpointMask protectedSpeakers;
         std::uint64_t speakerStamp=0;
@@ -101,6 +102,15 @@ public:
             tickets[speaker.slot]=sinks_[speaker.slot].capture(epoch);
             if(!tickets[speaker.slot])return false;
             protectedSpeakers.set(speaker.slot);speakerStamp=s->speakerStamp;
+        }
+        Mix::SpeakerLanes lanes{};
+        for(unsigned i=0;i<speakerRoutes.size();++i)if(const auto choice=speakerRoutes[i].first){
+            const auto* s=state(choice);
+            if(!s||!s->speakerProtected||s->opening||s->epoch!=epoch||s->error.isNotEmpty()||speakerRoutes[i].second>1)return false;
+            if(!tickets[choice.slot])tickets[choice.slot]=sinks_[choice.slot].capture(epoch);
+            if(!tickets[choice.slot])return false;
+            protectedSpeakers.set(choice.slot);
+            lanes[i]={choice.slot,speakerRoutes[i].second,s->speakerStamp};
         }
         if(monitorGeneration){
             const auto* s=state(monitor);
@@ -116,7 +126,7 @@ public:
             tickets[r.endpoint]=sinks_[r.endpoint].capture(epoch);
             if(!tickets[r.endpoint])return false;
         }
-        return mix_.install(epoch,routes,tickets,protectedSpeakers,speakerStamp,monitor.slot,monitorGeneration);
+        return mix_.install(epoch,routes,tickets,protectedSpeakers,speakerStamp,monitor.slot,monitorGeneration,lanes);
     }
     // Optional worker readback; CONTROL only, no device enumeration or reset.
     auto playbackReceipt(Choice c) const noexcept

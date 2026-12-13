@@ -22,7 +22,9 @@ struct ChannelPostFaderTap {
 // endpoint reader/fifo has its own clock and receives PCM through finish().
 class ExternalStereoMix final {
 public:
-    static constexpr unsigned maxEndpoints=8,maxRoutes=256,maxFrames=8192;
+    static constexpr unsigned maxEndpoints=8,maxRoutes=256,maxFrames=8192,maxSpeakerLanes=8;
+    struct SpeakerLane {unsigned endpoint,side;std::uint64_t stamp;};
+    using SpeakerLanes=std::array<SpeakerLane,maxSpeakerLanes>;
     struct Route {std::uint64_t channel=0;unsigned endpoint=0;};
     using Tickets=std::array<std::uint64_t,maxEndpoints>;
     using EndpointMask=std::bitset<maxEndpoints>;
@@ -31,7 +33,8 @@ private:
         std::vector<Route> routes;
         Tickets tickets; // exact per-endpoint worker authorization
         EndpointMask protectedSpeakers;
-        std::uint64_t speakerStamp=0, monitorGeneration=0;
+        SpeakerLanes lanes;
+        std::uint64_t monitorGeneration=0;
         unsigned monitorSlot=maxEndpoints;
     };
     using Store=armix::rt::RealtimeRoutePublisher<Plan>;
@@ -42,7 +45,8 @@ public:
     // CONTROL only. Prepare before publication. Invalid retargets never
     // disturb the previous mapping; empty is an explicit disconnect.
     bool install(std::uint64_t epoch, std::span<const Route> routes,const Tickets& tickets,const EndpointMask& protectedSpeakers={},std::uint64_t stamp=0,
-                 unsigned monitorSlot=maxEndpoints,std::uint64_t monitorGeneration=0) {
+                 unsigned monitorSlot=maxEndpoints,std::uint64_t monitorGeneration=0,
+                 SpeakerLanes lanes={}) {
         if(!epoch||routes.size()>maxRoutes||plans_.lastRevision()==std::numeric_limits<std::uint64_t>::max())return false;
         auto draft=std::make_unique<Store::Snapshot>();
         const auto previous=plans_.lastRevision();
@@ -51,12 +55,20 @@ public:
         auto& target=*draft->prepared;
         target.routes.assign(routes.begin(),routes.end());
         std::sort(target.routes.begin(),target.routes.end(),[](const auto& a,const auto& b){return a.channel<b.channel;});
-        if(protectedSpeakers.count()>1||(protectedSpeakers.any()!=bool(stamp)))return false; // one graph auxiliary pair
-        target.protectedSpeakers=protectedSpeakers;target.speakerStamp=stamp;
-        for(unsigned i=0;i<maxEndpoints;++i)if(protectedSpeakers.test(i)){
-            if(!tickets[i])return false;
-            target.tickets[i]=tickets[i];
+        if(stamp){
+            if(protectedSpeakers.count()!=1)return false;
+            for(unsigned i=0;i<maxEndpoints;++i)if(protectedSpeakers.test(i)){
+                lanes[0]={i,0,stamp};lanes[1]={i,1,stamp};break;
+            }
         }
+        EndpointMask mapped;
+        for(const auto& lane:lanes)if(lane.stamp){
+            if(lane.endpoint>=maxEndpoints||lane.side>1||!tickets[lane.endpoint])return false;
+            mapped.set(lane.endpoint);
+        }
+        if(mapped!=protectedSpeakers)return false;
+        target.protectedSpeakers=mapped;target.lanes=lanes;
+        for(unsigned i=0;i<maxEndpoints;++i)if(mapped.test(i))target.tickets[i]=tickets[i];
         if(monitorGeneration){
             if(monitorSlot>=maxEndpoints||protectedSpeakers.test(monitorSlot)||!tickets[monitorSlot])return false;
             target.monitorSlot=monitorSlot;
@@ -115,33 +127,46 @@ public:
             if(!plan_||closed_||offset<0||count<=0||offset>frames_||count>frames_-offset)return {};
             offset_=offset;sliceFrames_=count;return {this,&capture};
         }
-        // The one DLMS AUX pair is owned by the same endpoint as EXT, but
-        // post-fader material is only a private input to the speaker DSP.
-        // A missing, muted or stale speaker is silence, never raw EXT.
-        std::array<const float*,2> speakerFeed(int offset,int count) const noexcept {
-            if(const auto dst=speakerDestination(offset,count))
-                return {dst->left.data()+offset,dst->right.data()+offset};
-            return {};
+        bool hasSpeakers()const noexcept{return plan_&&plan_->protectedSpeakers.any();}
+        std::uint64_t laneStamp(unsigned lane)const noexcept{
+            return plan_&&lane<maxSpeakerLanes?plan_->lanes[lane].stamp:0;
         }
-        std::uint64_t speakerStamp()const noexcept{return plan_?plan_->speakerStamp:0;}
-        void installSpeakerSlice(int offset,int count,const std::array<const float*,2>& processed) noexcept {
-            auto* dst=speakerDestination(offset,count);
-            if(!dst||offset!=protectedFrames_)return;
+        std::uint64_t speakerStamp()const noexcept{return laneStamp(0);}
+        const float* speakerLaneFeed(unsigned lane,int offset,int count)const noexcept{
+            if(!laneStamp(lane)||closed_||offset<0||count<=0||offset>frames_||count>frames_-offset)return nullptr;
+            const auto route=plan_->lanes[lane];
+            const auto& pcm=owner_.scratch_[route.endpoint];
+            return (route.side?pcm.right.data():pcm.left.data())+offset;
+        }
+        std::array<const float*,2> speakerFeed(int offset,int count)const noexcept{
+            return {speakerLaneFeed(0,offset,count),speakerLaneFeed(1,offset,count)};
+        }
+        void installSpeakerLanes(int offset,int count,const std::array<const float*,maxSpeakerLanes>& processed) noexcept {
+            if(!hasSpeakers()||closed_||offset!=protectedFrames_||count<=0||count>frames_-offset)return;
             protectedFrames_+=count;
-            const auto side=[offset,count](const float* pcm,float* out){
-                if(pcm)std::copy_n(pcm,count,out+offset);
-                else std::fill_n(out+offset,count,0.f);
-            };
-            side(processed[0],dst->left.data());side(processed[1],dst->right.data());
-            for(unsigned i=0;i<maxEndpoints;++i)if(plan_->protectedSpeakers.test(i))touched_.set(i);
+            // The stage has already consumed all private EXT feeds for this slice.
+            // Replace raw PCM, then sum only processed lanes in their output side.
+            for(unsigned i=0;i<maxEndpoints;++i)if(plan_->protectedSpeakers.test(i)){
+                auto& dst=owner_.scratch_[i];
+                std::fill_n(dst.left.data()+offset,count,0.f);
+                std::fill_n(dst.right.data()+offset,count,0.f);
+                touched_.set(i);
+            }
+            for(unsigned lane=0;lane<maxSpeakerLanes;++lane){
+                const auto route=plan_->lanes[lane];
+                const auto* src=processed[lane];
+                if(!route.stamp||!src)continue;
+                auto& dst=owner_.scratch_[route.endpoint];
+                auto* out=(route.side?dst.right.data():dst.left.data())+offset;
+                for(int i=0;i<count;++i){
+                    const auto sum=out[i]+(std::isfinite(src[i])?src[i]:0.f);
+                    out[i]=std::isfinite(sum)?sum:0.f;
+                }
+            }
         }
-    private:
-        Stereo* speakerDestination(int offset,int count) const noexcept {
-            if(!plan_||closed_||offset<0||count<=0||offset>frames_||count>frames_-offset)return nullptr;
-            for(unsigned i=0;i<maxEndpoints;++i)if(plan_->protectedSpeakers.test(i))return &owner_.scratch_[i];
-            return nullptr;
+        void installSpeakerSlice(int offset,int count,const std::array<const float*,2>& processed) noexcept {
+            installSpeakerLanes(offset,count,{processed[0],processed[1]});
         }
-    public:
         // The independent MON permission and the endpoint plan must agree
         // on the same generation. A protected speaker slot cannot accept raw MON.
         bool monitor(std::uint64_t generation,const float* left,const float* right) noexcept{
