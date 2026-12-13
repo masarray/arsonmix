@@ -4157,6 +4157,12 @@ int runBankProbe(int argc,char** argv){
               favorite->getHeight()>=UtilityMetrics::field,"Plugin Manager field and footer height parity");
         search->setText("vendor b",false);search->onTextChange();
         check(list->getModel()->getNumRows()==1,"manager searches by verified vendor");
+        auto* rowFlags=list->getComponentForRowNumber(0);
+        check(rowFlags&&rowFlags->getNumChildComponents()==2,"Both row flags are real buttons");
+        auto* unstarred=dynamic_cast<juce::TextButton*>(rowFlags->findChildWithID("fx.manager.rowFavorite"));
+        auto* unblocked=dynamic_cast<juce::TextButton*>(rowFlags->findChildWithID("fx.manager.rowListing"));
+        check(unstarred&&unblocked&&!unstarred->getToggleState()&&!unblocked->getToggleState(),
+              "Idle inventory flags follow accepted state");
         list->selectRow(0);check(favorite->isEnabled(),"selected VST3 supports favorite");
         favorite->onClick();
         check(commands.size()==1&&commands.back().getProperty("action",{})==juce::var("setPluginFavorite")&&
@@ -4182,7 +4188,10 @@ int runBankProbe(int argc,char** argv){
         auto row=juce::var(new juce::DynamicObject());row.getDynamicObject()->setProperty("path","C:/User/VST3");
         row.getDynamicObject()->setProperty("custom",true);row.getDynamicObject()->setProperty("enabled",true);
         data.getDynamicObject()->setProperty("scanPaths",juce::var(juce::Array<juce::var>{row}));
-        manager.panel.refresh();folderAction->onClick();
+        manager.panel.refresh();
+        check(!folders->getText().contains("C:/")&&folders->getTooltip()=="C:/User/VST3",
+              "Folder selector stays short and discloses the unmodified path on hover");
+        folderAction->onClick();
         check(commands.back().getProperty("action",{})==juce::var("removeScanFolder")&&
               commands.back().getProperty("path",{})==juce::var("C:/User/VST3"),"folder action is direct and exact");
         search->setText("",false);search->onTextChange();

@@ -332,3 +332,15 @@ test('native Plugin Manager binds built-in and VST library actions to the accept
   assert.match(native,/catalog_\.setBuiltInPreference \(key, bool\(setting\), listing\)/);
   assert.match(native,/deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent && !catalogPreference/);
 });
+
+test('native Plugin Manager separates quiet flags and readable folder labels from canonical commands',()=>{
+  const manager=read('src/native_mixer/NativeFxManager.h');
+  const flag=manager.split('class CatalogFlag final')[1].split('const HardwareArtwork& art;')[0];
+  assert.match(flag,/active\|\|\(\(hover\|\|down\|\|focus\)&&enabled\)/);
+  assert.doesNotMatch(flag,/panelUtilityHue|drawButtonBackground/);
+  assert.match(manager,/star.setToggleState\(fx->favorite,juce::dontSendNotification\)/);
+  assert.match(manager,/block.setToggleState\(fx->hidden,juce::dontSendNotification\)/);
+  assert.match(manager,/paths.addItem\(name,id\)/);
+  assert.match(manager,/paths.setTooltip\(p\?p->path/);
+  assert.match(manager,/g.drawText\(path,folderDetail,juce::Justification::centredLeft,true\)/);
+});
