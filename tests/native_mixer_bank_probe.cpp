@@ -1876,7 +1876,8 @@ int runBankProbe(int argc,char** argv){
             check(list->getSelectedRow()==0,"existing FX catalogue row selected");
             const auto destination=juce::String::fromUTF8("Host \xc2\xb7 Insert 2");
             manager.setInsertTarget(destination,true,"");
-            check(manager.currentAuxiliarySubtitle()==destination,"caption shows verified destination");
+            check(load->getTooltip()=="Load into "+destination,
+                  "verified insertion target is available on Load without a titlebar subtitle");
             check(load->isEnabled(),"selected row and admitted insert enable Load");
             load->onClick();
             check(requestedKey=="armix.comp","selected built-in is forwarded by catalogue key");

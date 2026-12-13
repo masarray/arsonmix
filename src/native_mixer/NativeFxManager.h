@@ -331,6 +331,9 @@ private:
         favorite.setButtonText(row&&row->favorite?"Remove favorite":"Favorite");
         favorite.setToggleState(row&&row->favorite,juce::dontSendNotification);
         loadFx.setEnabled(ready&&insertAvailable&&bool(requestLoad)&&row&&!row->hidden&&(!busy||row->builtin));
+        const auto loadHelp=insertCaption.isNotEmpty()?"Load into "+insertCaption:juce::String("Load selected FX");
+        loadFx.setTooltip(loadHelp);
+        loadFx.setTitle(loadHelp);
     }
     void timerCallback()override{if(isShowing())refresh();else stopTimer();}
     void run(const char* action,const char* key=nullptr,const juce::var& value={},
