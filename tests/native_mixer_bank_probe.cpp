@@ -12,6 +12,7 @@
 #include "NativePlayerRibbon.h"
 #include "NativeMidiPanel.h"
 #include "NativeFxShortcutPanel.h"
+#include "../src/NativeTrackExport.h"
 #include <chrono>
 #include <set>
 #if JUCE_LINUX
@@ -21,6 +22,45 @@
 #include <cstdlib>
 using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
+static void probeTrackPackage(){
+    const auto snapshot=juce::JSON::parse(R"JSON({"graph":{"channels":[
+        {"id":"11","name":"Input","role":"INPUT","processingFormat":"MONO",
+         "source":{"endpointId":"private-device"},"controls":{"faderDb":-3.0,"pan":0.2,"mute":false,"solo":true}},
+        {"id":"12","name":"MAIN","role":"MAIN","processingFormat":"STEREO",
+         "controls":{"faderDb":0,"pan":0,"mute":false}}]},
+        "channelAppearance":{"entries":[{"id":"11","name":"Lead Vocal","color":"BLUE","instrumentIcon":"microphone"}]}})JSON");
+    using namespace armix::storage;
+    const auto manifest=NativeTrackExport::manifest(snapshot,"11");
+    const auto track=manifest.getProperty("track",{});
+    check(track.getProperty("name",{}).toString()=="Lead Vocal"&&
+        double(track.getProperty("controls",{}).getProperty("faderDb",{}))==-3.0,
+        "track export uses accepted controls and channel appearance");
+    check(!juce::JSON::toString(manifest).contains("private-device")&&
+        track.getProperty("controls",{}).getProperty("solo",{}).isVoid()&&
+        NativeTrackExport::manifest(snapshot,"12").isVoid(),
+        "track export excludes device identity, transient SOLO, and MAIN");
+    FxRackFile rack;
+    FxState fx;fx.catalogId="builtin-probe";fx.name="Probe";fx.bypass=true;
+    const unsigned char state[]{1,2,3,4};
+    fx.binary.append(state,sizeof(state));rack.effects.push_back(fx);rack.rackBypassed=true;
+    const auto file=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("track-export-"+juce::Uuid().toDashedString()+".zip");
+    check(NativeTrackExport::save(file,manifest,rack).isEmpty(),"track package write");
+    {
+        juce::ZipFile package(file);
+        check(package.getNumEntries()==2,"track package contains only metadata and rack");
+        std::unique_ptr<juce::InputStream> json{package.createStreamForEntry(package.getIndexOfFileName("track.json"))};
+        std::unique_ptr<juce::InputStream> binary{package.createStreamForEntry(package.getIndexOfFileName("rack.arfx"))};
+        check(bool(json)&&bool(binary),"track package entries are readable");
+        check(juce::JSON::parse(json->readEntireStreamAsString()).getProperty("schema",{}).toString()=="arsonmix.track-export.v1",
+            "track package JSON version");
+        juce::MemoryBlock encoded;binary->readIntoMemoryBlock(encoded);FxRackFile read;
+        check(NativeFxRackArchive::decode(encoded,read).isEmpty()&&read.effects.size()==1&&
+            read.rackBypassed&&read.effects.front().bypass&&read.effects.front().binary==fx.binary,
+            "track package contains an unchanged reusable ARFX rack");
+    }
+    check(file.deleteFile(),"track package fixture cleanup");
+}
 static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePath){
     const auto click = [](juce::Component& button,std::function<void()> afterDown={}) {
         const auto source = juce::Desktop::getInstance().getMainMouseSource();
@@ -4413,6 +4453,7 @@ int runBankProbe(int argc,char** argv){
         panel.reset();
         check(dir.deleteRecursively(),"identity fixture cleanup");
     }
+    probeTrackPackage();
     probeNativeSoundPad(snapshot,argc>1?argv[1]:nullptr);
     auto full=fullMixerFixture(snapshot);
     bank.setBounds(0,0,1680,860);
