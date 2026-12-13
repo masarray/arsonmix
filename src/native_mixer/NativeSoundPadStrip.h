@@ -315,7 +315,7 @@ private:
         if(padEditor){
             padEditor->updateRecording(int(state.getProperty("recordPad",-1)),
                 bool(state.getProperty("recordFinalizing",false)));
-            padEditor->refreshLoop(bool(row(padEditor->pad()).getProperty("loop",false)));
+            padEditor->refreshPlayback(row(padEditor->pad()));
         }
     }
     void openPadEditor(int id,juce::Point<int> at){

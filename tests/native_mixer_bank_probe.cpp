@@ -86,10 +86,11 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             return static_cast<juce::Button*>(nullptr);
         };
         auto* file=button("Choose audio file");auto* record=button("Record sound");
-        auto* loop=button("Loop play");auto* once=button("One-shot");auto* stop=button("Stop sample");
+        auto* loop=button("Loop play");auto* latch=button("Latch");auto* pause=button("Pause");
+        auto* replay=button("Replay");auto* play=button("Play");auto* stop=button("Stop sample");
         auto* clear=button("Clear pad");auto* clap=button("clap");auto* drum=button("drum");
         auto* cyan=button("Color #00e1bc");auto* reset=button("Default color");
-        check(file&&record&&loop&&once&&once->getToggleState()&&stop&&clear&&clap&&clap->getToggleState()&&drum&&cyan&&cyan->getToggleState()&&reset,
+        check(file&&record&&loop&&latch&&pause&&replay&&replay->getToggleState()&&play&&stop&&clear&&clap&&clap->getToggleState()&&drum&&cyan&&cyan->getToggleState()&&reset,
               "One Pad Editor shows source, Loop, selected icon and selected color");
         check(actions==0,"Opening a pad editor does not play or record");
         record->onClick();check(actions==1&&sent=="soundPadRecord","Record targets this pad");
@@ -98,8 +99,15 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         panel.updateRecording(0,true);check(!record->isEnabled(),"Finalizing cannot start a second take");
         panel.updateRecording(-1,false);
         loop->onClick();check(sent=="soundPadLoop"&&bool(effective),"Loop is a direct intent");
-        panel.refreshLoop(true);check(loop->getToggleState()&&!once->getToggleState(),"Loop reads the applied bank state");
-        once->onClick();check(sent=="soundPadLoop"&&!bool(effective),"One-shot changes playback mode without playing");
+        panel.refreshPlayback(juce::JSON::parse(R"({"loop":true,"playbackStyle":2})"));
+        check(loop->getToggleState()&&replay->getToggleState(),"Loop is independent from accepted playback style");
+        pause->onClick();check(sent=="soundPadPlaybackStyle"&&int(effective)==1,"Pause segment changes style without playing");
+        panel.refreshPlayback(juce::JSON::parse(R"({"loop":false,"playbackStyle":1})"));
+        check(!loop->getToggleState()&&pause->getToggleState()&&!replay->getToggleState(),"Segment reads actual bank state");
+        const auto a=latch->getBounds(),b=pause->getBounds(),c=replay->getBounds(),d=play->getBounds();
+        check(a.getRight()==b.getX()&&b.getRight()==c.getX()&&c.getRight()==d.getX(),
+              "Playback styles form one aligned segmented row");
+
         stop->onClick();check(sent=="soundPadStop","Stop icon stops only this pad");
         drum->onClick();check(sent=="soundPadIcon"&&effective.toString()=="drum","Pick icon directly");
         cyan->onClick();check(sent=="soundPadColor"&&effective.toString()=="#00e1bc","Pick color directly");
@@ -137,7 +145,7 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
             auto filePath=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(evidencePath))
                 .getSiblingFile("native-soundpad-editor.png");
             filePath.deleteFile();juce::FileOutputStream out(filePath);
-            juce::Image sample(juce::Image::RGB,412,442,true);
+            juce::Image sample(juce::Image::RGB,358,468,true);
             juce::Graphics g(sample);HardwareArtwork::drawPopupChassis(g,sample.getBounds());
             g.drawImageAt(panel.createComponentSnapshot(panel.getLocalBounds(),true),8,8);
             check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(sample,out),"write one-pad editor render");

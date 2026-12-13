@@ -3776,6 +3776,7 @@ static void checkSoundPadSessionBank(){
     Bank::Bank pads{};
     pads[0].file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("soundpad sample.wav");
     pads[0].label="Intro";pads[0].icon="guitar";pads[0].color="#19bfff";pads[0].gain=.75f;pads[0].loop=true;
+    pads[0].style=armix::soundpad::PlaybackStyle::pause;
     pads[19].icon="car";
     auto doc=makeSession();
     const auto legacy=Codec::encode(doc);
@@ -3788,6 +3789,13 @@ static void checkSoundPadSessionBank(){
     assert(Bank::decode(read.soundPadBank,restored));
     assert(restored[0].file==pads[0].file&&restored[0].label=="Intro"&&restored[0].loop&&restored[0].gain==.75f);
     assert(restored[0].icon=="guitar"&&restored[19].icon=="car"&&restored[0].color=="#19bfff");
+    assert(restored[0].style==armix::soundpad::PlaybackStyle::pause);
+    auto oldBank=Bank::encode(pads);
+    auto oldRows=oldBank.getProperty("pads",{});
+    (*oldRows.getArray())[0].getDynamicObject()->removeProperty("playbackStyle");
+    assert(Bank::decode(oldBank,restored)&&restored[0].style==armix::soundpad::PlaybackStyle::replay);
+    (*oldRows.getArray())[0].getDynamicObject()->setProperty("playbackStyle",9);
+    assert(!Bank::decode(oldBank,restored)&&restored[0].style==armix::soundpad::PlaybackStyle::replay);
     {
         juce::TemporaryFile file(juce::String(".smix"));
         std::vector<BinaryState> states;

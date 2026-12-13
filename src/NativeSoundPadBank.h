@@ -15,6 +15,7 @@ struct BankPad {
     juce::String label,icon="wave",color;
     float gain=.25f;
     bool loop=false;
+    PlaybackStyle style=PlaybackStyle::replay;
 };
 struct BankCodec final {
     static constexpr auto padCount=PreparedSoundPad::pads;
@@ -47,13 +48,14 @@ struct BankCodec final {
             const auto rawPath=row.getProperty("file",""),rawLabel=row.getProperty("label","");
             const auto rawIcon=row.getProperty("icon",""),rawColor=row.getProperty("color","");
             const auto rawGain=row.getProperty("gain",.25),loop=row.getProperty("loop",false);
+            const auto mode=row.getProperty("playbackStyle",int(PlaybackStyle::replay));
             if(!rawPath.isString()||!rawLabel.isString()||!rawIcon.isString()||!rawColor.isString()||
-               !(rawGain.isDouble()||rawGain.isInt()||rawGain.isInt64())||!loop.isBool())return false;
+               !(rawGain.isDouble()||rawGain.isInt()||rawGain.isInt64())||!loop.isBool()||!mode.isInt()||!validPlaybackStyle(int(mode)))return false;
             const auto path=rawPath.toString(),label=rawLabel.toString(),icon=rawIcon.toString(),color=rawColor.toString().toLowerCase();
             const auto gain=static_cast<double>(rawGain);
             if(path.length()>4096||(!path.isEmpty()&&!juce::File::isAbsolutePath(path))||
                label.length()>64||!validIcon(icon)||!validColor(color)||!std::isfinite(gain)||gain<0.||gain>maxPadGain)return false;
-            next[static_cast<std::size_t>(i)]={path.isEmpty()?juce::File{}:juce::File(path),label,icon,color,static_cast<float>(gain),bool(loop)};
+            next[static_cast<std::size_t>(i)]={path.isEmpty()?juce::File{}:juce::File(path),label,icon,color,static_cast<float>(gain),bool(loop),PlaybackStyle(int(mode))};
         }
         out=std::move(next);return true;
     }
@@ -65,6 +67,7 @@ struct BankCodec final {
             row->setProperty("file",p.file.getFullPathName());row->setProperty("label",p.label);
             row->setProperty("icon",p.icon);row->setProperty("color",p.color);
             row->setProperty("gain",static_cast<double>(p.gain));row->setProperty("loop",p.loop);
+            row->setProperty("playbackStyle",int(p.style));
             rows.add(juce::var(row.release()));
         }
         root->setProperty("pads",juce::var(rows));return juce::var(root.release());

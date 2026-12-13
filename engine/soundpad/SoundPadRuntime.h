@@ -96,13 +96,13 @@ public:
         return {Result::accepted,seq};
     }
     std::uint64_t generation(std::size_t pad) const noexcept {return pad<padCount?generation_[pad]:0;}
-    Receipt trigger(std::size_t pad,std::uint64_t generation,float gain,bool loop=false) noexcept {
-        if(pad>=padCount || !std::isfinite(gain)||gain<0.f||gain>maxPadGain)return {Result::invalid};
+    Receipt trigger(std::size_t pad,std::uint64_t generation,float gain,bool loop=false,PlaybackStyle style=PlaybackStyle::replay) noexcept {
+        if(pad>=padCount || !std::isfinite(gain)||gain<0.f||gain>maxPadGain||!validPlaybackStyle(int(style)))return {Result::invalid};
         const auto ep=epoch();
         if(generation!=generation_[pad]||assignmentEpoch_[pad]!=ep)return {Result::stale};
         if(!current_[pad])return {Result::empty};
         if(current_[pad]->data->stream&&current_[pad]->data->stream->failed())return {Result::invalid};
-        return enqueue(Kind::trigger,pad,generation,ep,gain,loop);
+        return enqueue(Kind::trigger,pad,generation,ep,gain,loop,style);
     }
     Receipt setGain(std::size_t pad,float gain) noexcept {
         if(pad>=padCount||!std::isfinite(gain)||gain<0.f||gain>maxPadGain)return {Result::invalid};
@@ -194,7 +194,7 @@ public:
             switch(cmd.kind){
             case Kind::assign: kernel_.stop(cmd.pad);kernel_.clearFault(cmd.pad);a={cmd.clip,cmd.generation};break;
             case Kind::trigger:
-                if(cmd.seq>seenStop_ && a.generation==cmd.generation && kernel_.trigger(cmd.pad,a.clip,cmd.gain,cmd.loop))
+                if(cmd.seq>seenStop_ && a.generation==cmd.generation && kernel_.trigger(cmd.pad,a.clip,cmd.gain,cmd.loop,cmd.style))
                     rtLast_[cmd.pad]=cmd.seq;
                 break;
             case Kind::stop: kernel_.stop(cmd.pad);break;
@@ -264,15 +264,15 @@ private:
         return {Result::accepted,seq};
     }
     enum class Kind {assign,trigger,stop,gain};
-    struct Command {Kind kind=Kind::assign;std::size_t pad=0;std::uint64_t seq=0,generation=0,epoch=0;ClipView clip{};float gain=1.f;bool loop=false;};
+    struct Command {Kind kind=Kind::assign;std::size_t pad=0;std::uint64_t seq=0,generation=0,epoch=0;ClipView clip{};float gain=1.f;bool loop=false;PlaybackStyle style=PlaybackStyle::replay;};
     struct Lease {std::unique_ptr<Clip> data;std::size_t bytes=0;std::uint64_t retireAt=0,epoch=0;};
     struct Assignment {ClipView clip{};std::uint64_t generation=0;};
     bool room() const noexcept {return write_.load(std::memory_order_relaxed)-read_.load(std::memory_order_acquire)<capacity;}
     void push(Command c) noexcept {const auto w=write_.load(std::memory_order_relaxed);commands_[w%capacity]=c;write_.store(w+1,std::memory_order_release);}
-    Receipt enqueue(Kind k,std::size_t pad,std::uint64_t gen,std::uint64_t ep,float gain,bool loop=false) noexcept {
+    Receipt enqueue(Kind k,std::size_t pad,std::uint64_t gen,std::uint64_t ep,float gain,bool loop=false,PlaybackStyle style=PlaybackStyle::replay) noexcept {
         if(!room())return {Result::full};
         if(next_==std::numeric_limits<std::uint64_t>::max())return {Result::exhausted};
-        const auto seq=next_++;push({k,pad,seq,gen,ep,{},gain,loop});return {Result::accepted,seq};
+        const auto seq=next_++;push({k,pad,seq,gen,ep,{},gain,loop,style});return {Result::accepted,seq};
     }
     void advanceEpoch(std::uint64_t ep) noexcept {
         kernel_.reset();for(auto& a:rt_)a={};rtLast_.fill(0);rtEpoch_=ep;

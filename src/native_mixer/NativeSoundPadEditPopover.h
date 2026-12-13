@@ -182,6 +182,23 @@ R"LUCIDE(<svg
         Glyph glyph;
         bool caption;
     };
+    class StyleKey final:public juce::TextButton{
+    public:
+        StyleKey(const char* title,const char* help):TextButton(title){setTitle(title);setTooltip(help);}
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            const auto r=getLocalBounds().toFloat().reduced(.4f,.35f);
+            const bool selected=getToggleState();
+            g.setColour(juce::Colour(selected?(down?0xff91c4d3:0xffb6dce5):
+                down?0xff182731:hover?0xff334751:0xff28343b));
+            g.fillRoundedRectangle(r,2.5f);
+            if(hasKeyboardFocus(false)){
+                g.setColour(juce::Colour(0xff77d5ed));g.drawRoundedRectangle(r.reduced(.5f),2.5f,1.f);
+            }
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
+            g.setColour(juce::Colour(selected?0xff13262d:0xffe0e9ee));
+            g.drawFittedText(getButtonText(),getLocalBounds().reduced(2,0),juce::Justification::centred,1);
+        }
+    };
     class Tile final:public juce::Button{
     public:
         Tile():Button("SoundPad choice"){setWantsKeyboardFocus(true);}
@@ -229,7 +246,8 @@ public:
             panelUtilityAction(b);panelUtilityHue(b,hue);addAndMakeVisible(b);
         };
         make(file,UtilityHue::blue);make(record,UtilityHue::orange);
-        make(once,UtilityHue::cyan);make(loop,UtilityHue::magenta);make(stop,UtilityHue::blue);
+        make(loop,UtilityHue::magenta);make(stop,UtilityHue::blue);
+        for(auto* key:styleKeys())addAndMakeVisible(*key);
         make(clear,UtilityHue::orange);
         make(reset,UtilityHue::cyan);make(moreButton,UtilityHue::blue);
         for(auto* c:std::array<juce::Component*,3>{&name,&gain,&close})addAndMakeVisible(*c);
@@ -242,9 +260,12 @@ public:
             if(load)juce::MessageManager::callAsync([load]{load("soundPadLoad",{});});
         };
         record.onClick=[this]{if(!finalizing)dispatch("soundPadRecord");};
-        refreshLoop(bool(row.getProperty("loop",false)));
-        once.onClick=[this]{if(loop.getToggleState())dispatch("soundPadLoop",false);};
-        loop.onClick=[this]{if(!loop.getToggleState())dispatch("soundPadLoop",true);};
+        refreshPlayback(row);
+        for(int i=0;i<4;++i)styleKeys()[std::size_t(i)]->onClick=[this,i]{
+            if(!styleKeys()[std::size_t(i)]->getToggleState())dispatch("soundPadPlaybackStyle",i);
+        };
+        loop.setTooltip("Loop: repeat until pressed again");
+        loop.onClick=[this]{dispatch("soundPadLoop",!loop.getToggleState());};
         stop.onClick=[this]{dispatch("soundPadStop");};
         clear.onClick=[this]{
             auto confirm=makeSoundPadContextMenu();confirm.addItem(1,"Clear this pad");confirm.addItem(2,"Cancel");
@@ -286,12 +307,13 @@ public:
         }
         selectIcon(row.getProperty("icon","wave").toString());selectColour(effectiveSoundPadColour(row,id));
         updateRecording(-1,false);
-        setSize(326,422);
+        setSize(342,452);
     }
     ~NativeSoundPadEditPopover()override{setLookAndFeel(nullptr);}
-    void refreshLoop(bool enabled){
-        once.setToggleState(!enabled,juce::dontSendNotification);
-        loop.setToggleState(enabled,juce::dontSendNotification);
+    void refreshPlayback(const juce::var& row){
+        const auto mode=int(row.getProperty("playbackStyle",int(armix::soundpad::PlaybackStyle::replay)));
+        for(int i=0;i<4;++i)styleKeys()[std::size_t(i)]->setToggleState(i==mode,juce::dontSendNotification);
+        loop.setToggleState(bool(row.getProperty("loop",false)),juce::dontSendNotification);
     }
     void updateRecording(int recordPad,bool saving){
         const bool thisPad=recordPad==id;
@@ -313,25 +335,36 @@ public:
         };
         label(getTitle(),{12,4,150,25},16);
         g.setColour(juce::Colour(0xff45545b));g.drawHorizontalLine(34,12.f,float(getWidth()-12));
-        g.drawHorizontalLine(385,12.f,float(getWidth()-12));
-        label("Playback style",{12,114,114,17},12);
-        label("Pad volume",{138,114,160,17},12);
-        label("Icon",{12,165,120,20},12);
-        label("Color",{12,270,120,24},12);
+        g.drawHorizontalLine(205,12.f,float(getWidth()-12));
+        g.drawHorizontalLine(417,12.f,float(getWidth()-12));
+        label("Playback style",{12,111,180,18},12);
+        label("Pad volume",{12,173,104,25},12);
+        label("Icon",{12,208,120,20},12);
+        label("Color",{12,310,120,20},12);
+        const auto rail=modeRail().toFloat();
+        g.setColour(juce::Colour(0xff141d21));g.fillRoundedRectangle(rail,4.f);
+        g.setColour(juce::Colour(0xff495b64));g.drawRoundedRectangle(rail.reduced(.5f),3.5f,1.f);
     }
     void resized()override{
         const int right=getWidth()-12,half=getWidth()/2;
         close.setBounds(right-24,4,24,24);
-        moreButton.setBounds(right-94,391,59,25);clear.setBounds(right-29,391,29,25);
         name.setBounds(12,39,right-12,27);
         file.setBounds(10,69,half-16,34);record.setBounds(half+4,69,half-14,34);
-        once.setBounds(10,132,35,29);loop.setBounds(48,132,35,29);stop.setBounds(86,132,35,29);
-        gain.setBounds(135,134,right-135,25);
-        reset.setBounds(10,391,104,25);
-        placeGrid(icons,183,21);placeGrid(colours,298,21);
+        const auto rail=modeRail().reduced(1);
+        for(int i=0;i<4;++i){
+            const int x0=rail.getX()+rail.getWidth()*i/4,x1=rail.getX()+rail.getWidth()*(i+1)/4;
+            styleKeys()[std::size_t(i)]->setBounds(x0,rail.getY(),x1-x0,rail.getHeight());
+        }
+        loop.setBounds(right-35,131,35,28);
+        gain.setBounds(108,171,right-108,29);
+        reset.setBounds(10,423,104,25);
+        stop.setBounds(right-129,423,29,25);moreButton.setBounds(right-94,423,59,25);clear.setBounds(right-29,423,29,25);
+        placeGrid(icons,228,20);placeGrid(colours,332,20);
     }
     int pad()const noexcept{return id;}
 private:
+    juce::Rectangle<int> modeRail()const noexcept{return {12,131,getWidth()-68,28};}
+    std::array<StyleKey*,4> styleKeys()noexcept{return {&latch,&pause,&replay,&play};}
     void placeGrid(std::array<Tile,32>& grid,int top,int pitch){
         const int width=getWidth()-24;
         for(int i=0;i<32;++i){
@@ -368,8 +401,9 @@ private:
     juce::Slider gain;
     std::array<Tile,32> icons,colours;
     ActionKey file{"Choose audio file",Glyph::open},record{"Record sound",Glyph::record},
-        once{"One-shot",Glyph::once,false},loop{"Loop play",Glyph::loop,false},
-        stop{"Stop sample",Glyph::stop,false},clear{"Clear pad",Glyph::clear,false};
+        loop{"Loop play",Glyph::loop,false},stop{"Stop sample",Glyph::stop,false},clear{"Clear pad",Glyph::clear,false};
+    StyleKey latch{"Latch","Press to start or stop"},pause{"Pause","Press again to pause or resume"},
+        replay{"Replay","Press again to replay from the beginning"},play{"Play","Plays to the end; extra presses are ignored"};
     juce::TextButton reset{"Default color"},moreButton{"More"};
     armix::ui::FloatingCloseButton close{"Close pad editor"};
 };

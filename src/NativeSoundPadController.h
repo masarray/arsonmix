@@ -133,11 +133,22 @@ public:
                 const auto error=engine_.prepareSoundPadRoute();
                 if(error.isNotEmpty()){setError(error);return false;}
             }
-            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain,p.loop);
+            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain,p.loop,p.style);
             if(r.result!=Runtime::Result::accepted){
                 setError(r.result==Runtime::Result::invalid?"SoundPad stream unavailable; reload sample":"Trigger rejected; retry when ready");return false;
             }
             lastAdmittedSequence_=r.sequence;setError({});return true;
+        }
+        if(action=="soundPadPlaybackStyle"){
+            const auto value=request.getProperty("value",{});
+            if(!value.isInt()||!validPlaybackStyle(int(value)))return false;
+            const auto next=PlaybackStyle(int(value));
+            if(next!=p.style){
+                // Keep the live voice running; only the next trigger uses
+                // the new style. Never send a synthetic playback request.
+                p.style=next;setError({});dirty();
+            }
+            return true;
         }
         if(action=="soundPadLoop"){
             const auto value=request.getProperty("value",{});
@@ -289,6 +300,7 @@ public:
             row->setProperty("color",p.color);
             row->setProperty("gain",static_cast<double>(p.gain));
             row->setProperty("loop",p.loop);
+            row->setProperty("playbackStyle",int(p.style));
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
             row->setProperty("loading",preparing()&&jobBankRevision_==bankRevision_&&jobPad_==i);

@@ -315,7 +315,9 @@ test('SoundPad opens one editor with direct actions and the approved palettes',(
     assert.ok(pop.includes('"'+action+'"'),action);
   assert.match(pop,/panelUtilityAction\(b\)/);
   assert.match(pop,/updateRecording\(int recordPad,bool saving\)/);
-  assert.match(pop,/once\{"One-shot",Glyph::once,false\},loop\{"Loop play",Glyph::loop,false\}/);
+  for(const name of ['Latch','Pause','Replay','Play'])assert.ok(pop.includes('{"'+name+'"'));
+  assert.match(pop,/dispatch\("soundPadPlaybackStyle",i\)/);
+  assert.match(pop,/dispatch\("soundPadLoop",!loop.getToggleState\(\)\)/);
   assert.match(pop,/stop.onClick=\[this\]\{dispatch\("soundPadStop"\);/);
   assert.match(pop,/confirm.addItem\(1,"Clear this pad"\)[\s\S]*?dispatch\("soundPadClear"\)/);
   for(const [name,web] of [['soundPadDefaultColours','palette'],['soundPadSwatches','swatches']]){
@@ -334,9 +336,9 @@ test('SoundPad one-pad editor is visibly anchored to the actual cap',()=>{
   assert.match(strip,/setArrowSize\(9.f\)/);
   assert.match(strip,/updatePosition\(padScreen,screen->userBounds.getLargestIntegerWithin\(\)\)/);
   assert.match(pop,/fillEllipse\(dot\)/);
-  assert.match(pop,/setSize\(326,422\)/);
+  assert.match(pop,/setSize\(342,452\)/);
   assert.doesNotMatch(pop,/MAIN mix|Recording source:/);
-  assert.match(pop,/clear.setBounds\(right-29,391,29,25\)/);
+  assert.match(pop,/clear.setBounds\(right-29,423,29,25\)/);
 });
 
 
@@ -356,4 +358,14 @@ test('Suno shortcut uses the retained internal Browser and remains reachable at 
   assert.match(shell,/std::array<int,6> widths\{132,98,96,116,113,82\}/);
   assert.match(shell,/onBrowserShortcut\(browserShortcuts\[i\]\)/);
   assert.match(shell,/browserViewport.setScrollBarsShown\(false,true/);
+});
+
+test('SoundPad segments use the persisted mode and a dedicated horizontal volume row',()=>{
+ const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
+ const bank=read('src/NativeSoundPadBank.h'),controller=read('src/NativeSoundPadController.h');
+ assert.match(pop,/styleKeys\(\).*return \{&latch,&pause,&replay,&play\}/);
+ assert.match(pop,/gain.setBounds\(108,171,right-108,29\)/);
+ assert.match(bank,/getProperty\("playbackStyle",int\(PlaybackStyle::replay\)\)/);
+ assert.match(bank,/setProperty\("playbackStyle",int\(p.style\)\)/);
+ assert.match(controller,/soundPadTrigger\(i,p.generation,p.gain,p.loop,p.style\)/);
 });

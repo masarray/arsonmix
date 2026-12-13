@@ -3036,9 +3036,10 @@ public:
         if(rate<=0||rate!=soundPadRate()||ep!=soundPadEpoch())return {SoundPadRuntime::Result::stale};
         return soundPad_.assign(pad,clip,ep);
     }
-    SoundPadRuntime::Receipt soundPadTrigger(std::size_t pad,std::uint64_t generation,float gain,bool loop=false) noexcept {
+    SoundPadRuntime::Receipt soundPadTrigger(std::size_t pad,std::uint64_t generation,float gain,bool loop=false,
+            armix::soundpad::PlaybackStyle style=armix::soundpad::PlaybackStyle::replay) noexcept {
         if(!soundPadCanTrigger())return {SoundPadRuntime::Result::stale};
-        return soundPad_.trigger(pad,generation,gain,loop);
+        return soundPad_.trigger(pad,generation,gain,loop,style);
     }
     SoundPadRuntime::Receipt soundPadClear(std::size_t pad) noexcept {return soundPad_.clear(pad);}
     SoundPadRuntime::Receipt soundPadSetGain(std::size_t pad,float gain) noexcept {return soundPad_.setGain(pad,gain);}
