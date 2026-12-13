@@ -928,6 +928,13 @@ private:
             if(auto xml=juce::parseXML(juce::String::fromUTF8(markup)))
                 icon=juce::Drawable::createFromSVG(*xml);
         }
+        BrowserServiceButton(const char* label,juce::Image pixels):ScrollRibbonButton(label){
+            getProperties().set("armixRibbonIconLeading",true);
+            if(pixels.isValid()){
+                auto drawable=std::make_unique<juce::DrawableImage>();
+                drawable->setImage(pixels);icon=std::move(drawable);
+            }
+        }
     private:
         void paintButton(juce::Graphics& g,bool over,bool down) override{
             juce::TextButton::paintButton(g,over,down);
@@ -943,7 +950,42 @@ private:
         browserSpotify{"Spotify",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#45e886"/><path d="M6 9c4-1 8-.5 12 2M6.7 12.4c3.2-.8 7-.3 10.2 1.6M7.7 15.4c2.7-.6 5.4-.2 8.1 1.2" fill="none" stroke="#11261e" stroke-width="1.55" stroke-linecap="round"/></svg>)svg"},
         browserSoundCloud{"SoundCloud",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 17V9a4.6 4.6 0 0 1 8.5 1.8 3.2 3.2 0 1 1 1 6.2z" fill="#ff7d48"/><path d="M1.7 13v2m2-3.4v4.7m2-5.1v5.6m2-7.1v7.3" fill="none" stroke="#ff7d48" stroke-width="1.5" stroke-linecap="round"/></svg>)svg"},
         browserApple{"Apple Music",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="#fa4768"/><path d="M10 16.5v-8l7-1.7v8.4M10 16.6c0 1-1.2 1.8-2.4 1.8S6 17.9 6 17s1-1.6 2.3-1.6c.9 0 1.7.5 1.7 1.2zm7-1.4c0 1-1.2 1.8-2.4 1.8s-1.6-.5-1.6-1.4 1-1.6 2.3-1.6c.9 0 1.7.5 1.7 1.2z" fill="white" stroke="white" stroke-width="1.2" stroke-linejoin="round"/></svg>)svg"};
-    BrowserServiceButton browserSuno{"Suno",R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13" fill="none" stroke="#f2a0e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" fill="none" stroke="#f2a0e9" stroke-width="2"/><circle cx="18" cy="16" r="3" fill="none" stroke="#f2a0e9" stroke-width="2"/></svg>)svg"};
+    static juce::Image officialSunoShortcutIcon(){
+        // First-party website favicon: https://cdn-o.suno.com/favicon.ico
+        // Original 32x32 pixels, losslessly embedded; attribution only.
+        static constexpr auto png=
+            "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"
+            "Ap31AAAAAElFTkSuQmCC";
+        juce::MemoryOutputStream bytes;
+        if(!juce::Base64::convertFromBase64(bytes,png))return {};
+        return juce::ImageFileFormat::loadFrom(bytes.getData(),bytes.getDataSize());
+    }
+    BrowserServiceButton browserSuno{"Suno",officialSunoShortcutIcon()};
     static constexpr std::array<const char*,5> browserShortcuts{
         "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/","https://suno.com/"};
     std::array<juce::TextButton*,6> browserButtons(){

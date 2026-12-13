@@ -349,7 +349,8 @@ test('SoundPad contour is filled and stroked as one JUCE bubble',()=>{
 
 test('Suno shortcut uses the retained internal Browser and remains reachable at compact widths',()=>{
   const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
-  assert.match(shell,/BrowserServiceButton browserSuno\{"Suno",R"svg\(<svg/);
+  assert.match(shell,/BrowserServiceButton browserSuno\{"Suno",officialSunoShortcutIcon\(\)\}/);
+  assert.match(shell,/https:\/\/cdn-o.suno.com\/favicon.ico/);
   assert.match(shell,/std::array<const char\*,5> browserShortcuts\{[\s\S]*?"https:\/\/suno.com\/"\}/);
   assert.match(shell,/return \{&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno\}/);
   assert.match(shell,/std::array<int,6> widths\{132,98,96,116,113,82\}/);
