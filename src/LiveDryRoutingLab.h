@@ -5817,7 +5817,9 @@ public:
                  armix::editor::LogicalMainTap* recorderMainTap=nullptr,
                  bool* editorMainReady=nullptr,
                  const std::array<float*,2>& dlmsAuxiliary={},
-                 armix::mixer::ExternalStereoMix::Block* wasapiExt=nullptr) noexcept {
+                 armix::mixer::ExternalStereoMix::Block* wasapiExt=nullptr,
+                 bool* extGraphComplete=nullptr) noexcept {
+        if(extGraphComplete)*extGraphComplete=false;
         if(editorMainReady)*editorMainReady=false;
         if(recorderMainTap)*recorderMainTap={};
         if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
@@ -6324,6 +6326,8 @@ public:
         if(editorMainReady&&channelIdRender&&!masterMuted&&!splitMain&&!missingMain&&
            !mixedNativeRevisions&&completedNativeRevision&&epoch()==generation)
             *editorMainReady=true;
+        if(extGraphComplete)*extGraphComplete=channelIdRender&&completedNativeRevision&&
+            !meterOnly&&!mixedNativeRevisions&&epoch()==generation;
         renderAudit_.completed(auditPath);
         return true;
     }

@@ -78,6 +78,19 @@ public:
         const auto ticket=output_.captureProducerTicket();
         return epoch_.load(std::memory_order_acquire)==epoch?ticket:0;
     }
+    struct PlaybackReceipt {
+        bool observed=false;
+        std::uint64_t pushed=0,rendered=0,substituted=0,underflow=0;
+    };
+    PlaybackReceipt playbackReceipt(std::uint64_t epoch) const noexcept {
+        const auto ticket=capture(epoch);
+        if(!ticket)return {};
+        const auto stats=output_.status();
+        const auto substituted=output_.substitutedFrames();
+        const bool observed=stats.pushedFrames>substituted&&output_.playbackObserved(ticket);
+        if(capture(epoch)!=ticket)return {};
+        return {observed,stats.pushedFrames,stats.renderedFrames,substituted,stats.underflowFrames};
+    }
     void publish(std::uint64_t epoch,Ticket ticket,const float* l,const float* r,int n) noexcept{
         if(epoch_.load(std::memory_order_acquire)==epoch)output_.publish(ticket,l,r,n);
     }

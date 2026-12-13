@@ -149,14 +149,14 @@ test('cold MON resumes saved playback intent only after verified restored MAIN',
  assert.match(s,/!engine_\.secondaryResumeReady\(\)/);
  assert.match(s,/!engine_\.hasBoundMixerRoute\(\)/);
  assert.match(s,/current.selection.id!=wanted.id/);
- assert.match(s,/engine_\.connectSecondaryOutput\(wanted.name,wanted.id\)/);
+ assert.match(s,/engine_\.connectSecondaryOutput\(wanted.name,wanted.id,shared\)/);
  assert.match(s,/coldMonitorAction\(wanted\.autoResume,operatorOutputMuted_,\s*engine_\.isMonitorEnabled\(\),engine_\.verifiedMainPlaybackObserved\(\)\)/);
  assert.match(s,/if\(action==ColdMonitorAction::wait\)return/);
  assert.match(s,/attempt\.poll\(engine_\.secondaryPlaybackTicket\(\),engine_\.dryRoutingLabEpoch\(\),/);
  assert.match(s,/engine_\.secondaryPlaybackObserved\(attempt.ticket\)/);
  assert.match(s,/receipt==ColdMonitorReceipt::playing[\s\S]*?SECONDARY_STARTUP_RESUMED/);
  assert.match(s,/startupSecondaryAttempt_=armix::device::ColdMonitorAttempt/);
- assert.match(s,/resume\?engine_\.enableSecondaryOutput\(wanted.name,wanted.id\)/);
+ assert.match(s,/resume\?engine_\.enableSecondaryOutput\(wanted.name,wanted.id,shared\)/);
  assert.doesNotMatch(s,/setMonitorEnabled/);
  assert.match(s,/generation!=startupSecondaryRetry_\.generation\(\)/);
  assert.match(s,/epoch!=engine_\.dryRoutingLabEpoch\(\)/);
@@ -172,8 +172,9 @@ test('an unopened MON is not a primary-start fault and substituted PCM is not a 
  const close=sink.split('void stop()')[1].split('bool arm(')[0];
  assert.ok(close.indexOf('expectedRunning_.store(false')<close.indexOf('admission_.revoke()'));
  const receipt=engine.split('bool secondaryPlaybackObserved(')[1].split('bool secondaryFaulted()')[0];
- assert.match(receipt,/secondaryProgrammeAppliedTicket_\.load\(std::memory_order_acquire\)==ticket/);
+ assert.match(receipt,/secondaryProgrammeAppliedTicket_\.load\(std::memory_order_acquire\)!=ticket\)return false/);
  assert.match(receipt,/secondaryOutput_\.playbackObserved\(ticket\)/);
+ assert.match(receipt,/extWasapi_\.playbackReceipt\(secondaryExtChoice_\)\.observed/);
  assert.match(main,/MON startup: pending=/);
 });
 
@@ -308,8 +309,8 @@ test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease
  assert.match(p,/Purpose::busOutputPatch/);
  assert.match(engine,/busPatchEnvelope_\.process\(outputs,outputChannels/);
  assert.match(engine,/monitorPatchEnvelope_\.processCapturedPair\(monitorPatch,\s*nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware\)/);
- assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)'));
- assert.ok(engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
+ assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('publishSecondary(nativeMain[0],nativeMain[1])'));
+ assert.ok(engine.indexOf('publishSecondary(nativeMain[0],nativeMain[1])')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
  // Service both transitions before the busy-lease return.
  assert.match(main,/servicePendingPhysicalBusPatch\(\);\s*serviceRackTransition\(\);\s*if\(deviceApply_\.busy\(\)\)\s*\{\s*observeNativeCallbackHeartbeat\(\);[^\n]*\n\s*return;/);
 });
@@ -339,7 +340,7 @@ test('FX file transition preserves the operator gates and the callback verifies 
  assert.match(capture,/\(!live&&!rackFileAllowed/);
  const choose=main.split('void chooseFxRackFile(')[1].split('void chooseNamedIoProfile(')[0];
  assert.doesNotMatch(choose,/setOutputHoldReason|operatorOutputMuted_\s*=|setMonitorEnabled\(/);
- assert.match(choose,/rackArchive\(\[file,rack\]\{return Archive::save/);
+ assert.match(choose,/rackArchive\(\[file,rack,track,manifest\]\{\s*return track\?armix::storage::NativeTrackExport::save\(file,\*manifest,\*rack\):Archive::save\(file,\*rack\)/);
 });
 
 
@@ -451,7 +452,7 @@ test('secondary PCM uses a render-start generation and reset waits for SC reader
  const device=read('engine/device/LiveSecondaryOutputDevice.h');
  const start=engine.indexOf('const auto secondaryTicket=secondaryOutput_.captureProducerTicket()');
  const render=engine.indexOf('const bool routed=dryRoutingLab_.process(',start);
- const publish=engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)',render);
+ const publish=engine.indexOf('publishSecondary(nativeMain[0],nativeMain[1])',render);
  assert.ok(start>=0&&render>start&&publish>render);
  const arm=device.split('bool arm(bool requested) {')[1].split('void disarm()')[0];
  assert.match(arm,/if\(!requested\) \{disarm\(\);return true;\}/);
@@ -484,7 +485,7 @@ test('authorized secondary callback without a complete native tap emits clocked 
  const device=read('engine/device/LiveSecondaryOutputDevice.h');
  const lab=read('src/LiveDryRoutingLab.h');
  const bridge=read('engine/device/AdaptiveClockBridge.h');
- assert.match(engine,/if\(outputGate\.secondary\)\s*\{[\s\S]*?if\(routed&&nativeMain\[0\]&&nativeMain\[1\]\)[\s\S]*?secondaryOutput_\.publish\(secondaryTicket,nullptr,nullptr,samples\)/);
+ assert.match(engine,/if\(outputGate\.secondary\)\s*\{[\s\S]*?if\(routed&&nativeMain\[0\]&&nativeMain\[1\]\)[\s\S]*?publishSecondary\(nullptr,nullptr\)/);
  assert.match(device,/if\(ticketValid\(ticket\)\)\s*\{\s*if\(left&&right\)/);
  assert.match(device,/bridge_\.pushSilence\(frames\);\s*substitutedFrames_\.fetch_add/);
  assert.match(device,/bridge_\.resetStopped\(\);[^\n]*\n\s*substitutedFrames_\.store\(0/);
@@ -536,14 +537,14 @@ test('custom secondary programme preserves generation, whole callback, and indep
  const start=engine.indexOf('const auto secondaryTicket=secondaryOutput_.captureProducerTicket()');
  const render=engine.indexOf('const bool routed=dryRoutingLab_.process(',start);
  const envelope=engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels',render);
- const publish=engine.indexOf('secondaryOutput_.publish(secondaryTicket,programmePcm[0],programmePcm[1],samples)',envelope);
+ const publish=engine.indexOf('publishSecondary(programmePcm[0],programmePcm[1])',envelope);
  const acknowledge=engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)',publish);
  assert.ok(start>=0&&render>start&&envelope>render&&publish>envelope&&acknowledge>publish);
  const selection=engine.split('juce::String selectSecondaryProgramme(')[1].split('juce::String armSecondaryOutput(')[0];
  assert.ok(selection.indexOf('secondaryOutput_.disarm()')<selection.indexOf('secondaryProgrammeSource_.store'));
  assert.match(selection,/if\(armed\)return armSecondaryOutput\(true\)/);
  const callback=engine.split('if(outputGate.secondary) {').at(-1).split('secondaryProgrammeAppliedTicket_.store')[0];
- assert.match(callback,/if\(programmeId\)[\s\S]*?if\(valid\)[\s\S]*?publish\(secondaryTicket,programmePcm\[0\],programmePcm\[1\],samples\)[\s\S]*?else[\s\S]*?publish\(secondaryTicket,nullptr,nullptr,samples\)/);
+ assert.match(callback,/if\(programmeId\)[\s\S]*?if\(valid\)[\s\S]*?publishSecondary\(programmePcm\[0\],programmePcm\[1\]\)[\s\S]*?else[\s\S]*?publishSecondary\(nullptr,nullptr\)/);
  assert.match(callback,/else if\(routed&&nativeMain\[0\]&&nativeMain\[1\]\)/);
  assert.match(main,/if\(engine_\.hasSecondaryProgrammeSource\(\)\)autoResume=false/);
 });
@@ -1741,8 +1742,11 @@ test('PFL admits Windows MON independently of primary MON pins',()=>{
  const pub=read('engine/core/DynamicNativeSessionPublisher.h');
  const renderStart=engine.indexOf('const auto secondaryTicket=secondaryOutput_.captureProducerTicket()');
  const render=engine.indexOf('const bool routed=dryRoutingLab_.process(',renderStart);
- const publish=engine.indexOf('secondaryOutput_.publish(secondaryTicket,secondaryPflTap[0],secondaryPflTap[1],samples)',render);
- assert.ok(renderStart>=0&&render>renderStart&&publish>render);
+ const publish=engine.indexOf('publishSecondary(secondaryPflTap[0],secondaryPflTap[1])',render);
+ const sharedFinish=engine.indexOf('extWasapi_.finish(extBlock,routed&&outputGate.hardware&&extScopeCurrent)',publish);
+ assert.ok(renderStart>=0&&render>renderStart&&publish>render&&sharedFinish>publish);
+ assert.match(engine.slice(render,sharedFinish),/extBlock\.monitor\(secondaryTicket,l,r\)/);
+ assert.match(engine.slice(render,sharedFinish),/secondaryOutput_\.publish\(secondaryTicket,l,r,samples\)/);
  assert.match(lab,/secondaryRoute\(\s*secondaryTicket,nativeAccepted_\.hardware\.secondaryMain\(\)\)/);
  assert.match(lab,/secondaryRoute\(secondaryPflTicket,splitMain\)/);
  assert.match(cue,/ticket&&[^\n]*!secondaryMain\?tag\|ticket:0/);

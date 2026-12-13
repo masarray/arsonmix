@@ -4,6 +4,8 @@
 #endif
 // O1: deterministic buffer-level proof. This does not certify physical FAT.
 #include "../engine/device/PreparedExtOutputBank.h"
+#include "../engine/device/AdaptiveClockBridge.h"
+#include "../engine/device/ClockBridgeSizing.h"
 #include "../engine/lms/LiveSpeakerOutputStage.h"
 #include "../engine/lms/OfflineSpeakerEditor.h"
 #include "../engine/core/BusPatchEnvelope.h"
@@ -1571,6 +1573,49 @@ static void verifyExclusiveExternalBackendTakeover(){
     std::puts("EXT_BACKEND_TAKEOVER_NO_DUAL_PCM_MAIN_EXACT_PASS");
 }
 
+static void verifyBrowserOnlyExtToNative44100Endpoint(){
+    using namespace armix::device;
+    Harness h(true,false);
+    // Runtime Browser is virtual deck 3. Its OUT is explicitly None;
+    // EXT is the only selected destination, with no microphone assigned.
+    auto request=h.request;
+    request.sources={{h.music,-1,-1,true,DynamicSourceKind::playerDeck,3}};
+    assert(h.publisher.commit(h.roster,request,1,h.epoch,h.epoch,true).ok());
+    constexpr int frames=Harness::frames, sinkFrames=441;
+    const auto sizing=ClockBridgeSizing::choose(48000.,44100.,480,sinkFrames,
+        AdaptiveClockBridge::taps,32768,24.);
+    AdaptiveClockBridge bridge;
+    assert(sizing.valid&&bridge.prepare(48000.,44100.,2,32768,sizing.targetMs));
+    auto mix=std::make_unique<ExternalStereoMix>();
+    assert(mix->install(h.epoch,std::array{ExternalStereoMix::Route{h.music.value,0}},
+        ExternalStereoMix::Tickets{101}));
+    std::array<float,frames> l{},r{};
+    l.fill(.22f);r.fill(-.11f);
+    const std::array browser{DynamicPlayerPcmBlock{3,l.data(),r.data()}};
+    std::array<float,sinkFrames> sinkL{},sinkR{};
+    float* sink[]={sinkL.data(),sinkR.data()};
+    const auto feed=[&]{
+        ExternalStereoMix::Block block(*mix,h.epoch,frames);
+        assert(h.render(2,nullptr,frames,false,browser,block.slice(0,frames)));
+        assert(h.output[0].back()==0.f&&h.output[1].back()==0.f);
+        block.finish(true,[&](unsigned output,std::uint64_t epoch,std::uint64_t ticket,
+            const float* pl,const float* pr,int count) noexcept {
+            assert(output==0&&epoch==h.epoch&&ticket==101&&pl&&pr);
+            const float* in[]={pl,pr};
+            assert(bridge.push(in,2,count)==count);
+        });
+    };
+    for(int i=0;i<30;++i)feed();
+    for(int tick=0;tick<24;++tick){
+        // Two 441-frame sink periods per fifteen 64-frame source quanta.
+        for(int i=0;i<7+tick%2;++i)feed();
+        bridge.pull(sink,2,sinkFrames);
+        assert(near(sinkL.back(),.22f,.001f)&&near(sinkR.back(),-.11f,.001f));
+    }
+    assert(bridge.status().underflowFrames==0&&bridge.status().overflowFrames==0);
+    std::puts("BROWSER_SOURCE_ONLY_EXT_48K_TO_44100_MAIN_SILENT_PASS");
+}
+
 static void verifyEndpointPostFaderFanout(){
     Harness h;
     auto mix=std::make_unique<ExternalStereoMix>();
@@ -1711,10 +1756,53 @@ static void verifyEndpointWorkerHandoff(){
     std::puts("EXT_WASAPI_ENDPOINT_REUSE_REJECT_ROLLBACK_EPOCH_REVOKE_PASS");
 }
 
+static void verifyMonitorAndExtShareOneEndpoint(){
+    SimulatedEndpoint::workersOpened=0;SimulatedEndpoint::blocks=0;
+    SimulatedEndpoint::rejectOpen=false;
+    using Bank=armix::device::PreparedExtOutputBank<SimulatedEndpoint>;
+    auto bank=std::make_unique<Bank>();
+    const auto endpoint=bank->open({1,"Hi-Fi Cable Input"},"MAIN",9,48000.,128);
+    bank->poll();
+    const auto monitor=bank->plainReady({1,"Hi-Fi Cable Input"},9);
+    assert(monitor&&monitor.request==endpoint.request);
+    assert(!bank->plainReady({2,"Hi-Fi Cable Input"},9));
+    assert(!bank->plainReady({1,"Hi-Fi Cable Output"},9));
+    assert(!bank->plainReady({1,"Hi-Fi Cable Input"},10));
+    const std::array ext{Bank::Mix::Route{20,endpoint.slot}};
+    assert(bank->install(9,ext,{},monitor,31));
+    const auto play=[&](float mon, float send, bool hardware, std::uint64_t generation){
+        auto block=bank->begin(9,1);
+        const auto tap=block.slice(0,1);assert(tap);
+        tap.consume(tap.context,20,&send,&send,1);
+        assert(block.monitor(generation,&mon,&mon)==(generation==31));
+        bank->finish(block,hardware);
+    };
+    play(.4f,.2f,true,31); assert(SimulatedEndpoint::blocks==1&&std::abs(SimulatedEndpoint::lastL-.6f)<1.e-6f);
+    play(.4f,.2f,false,31); assert(SimulatedEndpoint::blocks==2&&SimulatedEndpoint::lastL==.4f);
+    play(.4f,.2f,true,32); assert(SimulatedEndpoint::blocks==3&&SimulatedEndpoint::lastL==.2f);
+    // Deleting the last EXT route leaves the adopted MON destination live.
+    assert(bank->install(9,{}, {},monitor,31));
+    play(.4f,.9f,true,31); assert(SimulatedEndpoint::blocks==4&&SimulatedEndpoint::lastL==.4f);
+    assert(SimulatedEndpoint::workersOpened==1);
+    auto stale=bank->begin(9,1);
+    const float sample=.75f;
+    assert(stale.monitor(31,&sample,&sample));
+    bank->invalidateSource();
+    bank->finish(stale,true);
+    assert(SimulatedEndpoint::blocks==4);
+    const auto speaker=bank->open({1,"Hi-Fi Cable Input"},"MAIN",10,48000.,128,true);
+    bank->poll();
+    assert(speaker&&!bank->plainReady({1,"Hi-Fi Cable Input"},10));
+    assert(!bank->install(10,{},speaker,speaker,32)); // no raw MON on speaker DSP
+    std::puts("MON_EXT_SINGLE_ENDPOINT_GENERATION_SUM_PASS");
+}
+
 int main() {
+    verifyMonitorAndExtShareOneEndpoint();
     verifyAuxExtLimiterIsolatedAndZeroLookahead();
     verifyEndpointWorkerHandoff();
     verifyEndpointPostFaderFanout();
+    verifyBrowserOnlyExtToNative44100Endpoint();
     verifyExclusiveExternalBackendTakeover();
     verifyLiveDeckAndCaptureUseOneSelectedStrip();
     verifyApplicationPcmJoinsWithoutInterruptingMic();

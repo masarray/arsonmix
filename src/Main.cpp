@@ -9428,7 +9428,11 @@ private:
     std::optional<PendingVendorStream> pendingVendorStream_;
     // Machine-local preference is NOT ARM authority. Endpoint ID never leaves
     // native control. A portable show cannot silently select a different PC's sink.
-    struct SecondaryPreference { juce::String name; std::wstring id; bool prepare=true,autoResume=false; };
+    struct SecondaryPreference {
+        juce::String name;
+        std::wstring id;
+        bool prepare=true,autoResume=false,shareExt=false;
+    };
     std::optional<SecondaryPreference> secondaryPreference_;
     bool secondaryPreferenceLoaded_=false;
     bool secondaryPreferenceDirty_=false;
@@ -9456,7 +9460,9 @@ private:
         // verified running MAIN. v2 records explicit connect/disarm as off.
         const auto resume=data.getProperty("autoResume",version==juce::var(1)&&bool(prepare));
         if(!resume.isBool())return;
-        secondaryPreference_=SecondaryPreference{label,std::wstring(identity.toWideCharPointer()),bool(prepare),bool(prepare)&&bool(resume)};
+        const auto share=data.getProperty("shareExt",false);
+        secondaryPreference_=SecondaryPreference{label,std::wstring(identity.toWideCharPointer()),
+            bool(prepare),bool(prepare)&&bool(resume),share==juce::var(true)};
     }
     bool persistSecondaryPreference(bool immediate=false) {
         if(!secondaryPreferenceDirty_)return true;
@@ -9466,6 +9472,7 @@ private:
         auto data=std::make_unique<juce::DynamicObject>();
         data->setProperty("version",2);
         data->setProperty("autoResume",wanted.autoResume);
+        data->setProperty("shareExt",wanted.shareExt);
         data->setProperty("name",wanted.name);
         data->setProperty("endpointId",juce::String(wanted.id.c_str()));
         data->setProperty("prepareOnStartup",wanted.prepare);
@@ -9481,20 +9488,22 @@ private:
         secondaryPreferenceRetryAt_=now+5000;
         return false;
     }
-    bool rememberSecondaryPreference(const juce::String& name,const std::wstring& endpointId,bool prepare=true,bool autoResume=false) {
+    bool rememberSecondaryPreference(const juce::String& name,const std::wstring& endpointId,
+                                     bool prepare=true,bool autoResume=false,std::optional<bool> sharing={}) {
         // Custom programme selection is session-local until .smix source
         // persistence is introduced. Never auto-resume MAIN on next launch.
         if(engine_.hasSecondaryProgrammeSource())autoResume=false;
         loadSecondaryPreference();
         if(name.isEmpty()||name.length()>240||endpointId.empty()||endpointId.size()>2048)return false;
-        if(secondaryPreference_&&secondaryPreference_->name==name&&
-           secondaryPreference_->id==endpointId&&secondaryPreference_->prepare==prepare&&
-           secondaryPreference_->autoResume==(prepare&&autoResume))
+        const bool sameEndpoint=secondaryPreference_&&secondaryPreference_->name==name&&secondaryPreference_->id==endpointId;
+        const bool shareExt=prepare&&sharing.value_or(sameEndpoint&&secondaryPreference_->shareExt);
+        if(sameEndpoint&&secondaryPreference_->prepare==prepare&&
+           secondaryPreference_->autoResume==(prepare&&autoResume)&&secondaryPreference_->shareExt==shareExt)
             return persistSecondaryPreference(true);
         // The accepted operator intent changes immediately even if disk is
         // temporarily unavailable. Never resurrect the old selection in
         // this process, and retain the newest value for bounded retry.
-        SecondaryPreference next{name,endpointId,prepare,prepare&&autoResume};
+        SecondaryPreference next{name,endpointId,prepare,prepare&&autoResume,shareExt};
         secondaryPreference_=std::move(next);
         secondaryPreferenceDirty_=true;
         secondaryPreferenceRetryAt_=0;
@@ -9533,7 +9542,7 @@ private:
         const auto& inventory=*secondaryInventoryCache_;
         secondaryPublishedInventory_=request;
         secondaryPublishedIds_.clear();
-        juce::Array<juce::var> outputs;
+        juce::Array<juce::var> outputs,sharedExtOutputs;
         juce::String preferred;
         loadSecondaryPreference();
         // Only unique, selectable names. Full endpoint identity remains native.
@@ -9547,12 +9556,14 @@ private:
                label.length()>240||label==directName)continue;
             outputs.add(label);
             secondaryPublishedIds_.emplace(label,ep.id);
+            if(engine_.canShareWithExt(label,ep.id))sharedExtOutputs.add(label);
             if(secondaryPreference_&&secondaryPreference_->prepare&&label==secondaryPreference_->name&&ep.id==secondaryPreference_->id)
                 preferred=label;
         }
         auto result=std::make_unique<juce::DynamicObject>();
         result->setProperty("requestId",request);
         result->setProperty("outputs",juce::var(outputs));
+        result->setProperty("sharedExtOutputs",juce::var(sharedExtOutputs));
         result->setProperty("preferredOutput",preferred);
         result->setProperty("hasSavedOutput",secondaryPreference_&&secondaryPreference_->prepare);
         result->setProperty("error",inventory.error);
@@ -9648,6 +9659,10 @@ private:
         if(engine_.secondaryArmed()||(engine_.secondarySelectedEndpointId()==wanted.id&&!resume)) {
             cancelStartupSecondaryPreparation();return;
         }
+        // Let the saved EXT acquire its exact endpoint first. Opening MON
+        // separately here would win a race and strand EXT after restart.
+        const bool shared=wanted.shareExt&&engine_.hasExtIntentForEndpoint(wanted.id);
+        if(shared&&!engine_.canShareWithExt(wanted.name,wanted.id))return;
         startupSecondaryRetry_.fault(now);
         if(!startupSecondaryRetry_.due(now))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
@@ -9661,8 +9676,8 @@ private:
             return;
         }
         if(generation!=startupSecondaryRetry_.generation())return;
-        const auto error=current.ok()?(resume?engine_.enableSecondaryOutput(wanted.name,wanted.id):
-            engine_.connectSecondaryOutput(wanted.name,wanted.id)):current.error;
+        const auto error=current.ok()?(resume?engine_.enableSecondaryOutput(wanted.name,wanted.id,shared):
+            engine_.connectSecondaryOutput(wanted.name,wanted.id,shared)):current.error;
         if(generation!=startupSecondaryRetry_.generation()||pendingSecondaryStop_) {
             engine_.disconnectSecondaryOutput();
             cancelStartupSecondaryPreparation();
@@ -10289,9 +10304,9 @@ private:
         if(int(live.getProperty("deviceOutputChannels",0))<2)return "OUTPUT_PINS_MISSING";
         if(live.getProperty("productionRoutingState",{}).toString()!="NATIVE_ROUTE_ACCEPTED")
             return "NATIVE_ROUTE_UNBOUND";
-        if(bool(live.getProperty("masterMute",false)))return "MASTER_MUTED";
         if(!bool(live.getProperty("monitor",false)))
             return operatorOutputMuted_?"OPERATOR_OUTPUT_MUTED":"OUTPUT_NOT_ARMED";
+        if(bool(live.getProperty("masterMute",false)))return "MAIN_MUTED_CHECK_OTHER_OUTPUTS_SEPARATELY";
         if(int(live.getProperty("deviceInputChannels",0))>0&&
            int(live.getProperty("callbackInputChannels",0))==0)return "CAPTURE_CALLBACK_NO_INPUT";
         return "ROUTE_OPEN_CHECK_PCM";
@@ -10376,6 +10391,22 @@ private:
                << " | waiting for MON PCM=" << yesNo(startupSecondaryAttempt_.has_value())
                << " | MON routed PCM=" << yesNo(engine_.secondaryPlaybackObserved(engine_.secondaryPlaybackTicket()))
                << " | retries=" << static_cast<int>(startupSecondaryRetry_.attempts()) << "\n";
+        result << "WASAPI EXT route readback (endpoint-wide PCM, not acoustic output):\n";
+        const auto extRoutes=engine_.extWasapiRoutes();
+        if(const auto* rows=extRoutes.getArray();rows&&!rows->isEmpty())for(const auto& row:*rows){
+            result << "  Channel " << row.getProperty("channelId",{}).toString()
+                   << " -> " << row.getProperty("name",{}).toString()
+                   << " | " << row.getProperty("state",{}).toString();
+            if(row.hasProperty("endpointRenderedFrames"))
+                result << " | PCM observed=" << yesNo(bool(row.getProperty("endpointPcmObserved",false)))
+                       << " | pushed=" << row.getProperty("endpointPushedFrames",{}).toString()
+                       << " | render=" << row.getProperty("endpointRenderedFrames",{}).toString()
+                       << " | clocked silence=" << row.getProperty("endpointClockedSilenceFrames",{}).toString()
+                       << " | underflow=" << row.getProperty("endpointUnderflowFrames",{}).toString();
+            const auto message=row.getProperty("message",{}).toString();
+            if(message.isNotEmpty())result << " | " << message;
+            result << "\n";
+        }else result << "  No selected WASAPI EXT route.\n";
         result << "No automatic unmute, route rewrite or test tone is triggered by this report.\n\n";
         result << "=== DEVICE CAPABILITIES (backend-reported) ===\n";
         if (device != nullptr)
@@ -17109,7 +17140,13 @@ private:
             else {
                 const auto error=engine_.setExtWasapiRoute({raw},armix::console::nativeSessionTokenValue(ep),
                     armix::console::nativeSessionTokenValue(rev),endpoint.toString());
-                if(error.isNotEmpty())emitNotice(error,true);
+                if(error.isNotEmpty()){
+                    diagnostics_.record("WASAPI_EXT_REJECTED","channel="+channel.toString()+" | "+error);
+                    emitNotice(error,true);
+                }else{
+                    diagnostics_.record(endpoint.toString().isNotEmpty()?"WASAPI_EXT_REQUESTED":"WASAPI_EXT_CLEARED",
+                        "channel="+channel.toString());
+                }
                 emitApprovedNativeSnapshot();
             }
             return;
@@ -19732,7 +19769,8 @@ private:
                     // Legacy explicit named actions remain supported; approved
                     // GUI always sends the inventory token, never a raw ID.
                     if(error.isEmpty())error=action=="secondaryOutputEnable"?
-                        engine_.enableSecondaryOutput(value.toString(),expected):
+                        engine_.enableSecondaryOutput(value.toString(),expected,!expected.empty()&&
+                            bool(args.getProperty("allowExtSum",false))):
                         engine_.connectSecondaryOutput(value.toString(),expected);
                 }
             } else if(action=="secondaryOutputArm") {
@@ -19760,7 +19798,8 @@ private:
                     loadSecondaryPreference();
                     if(secondaryPreference_)preferenceSaved=rememberSecondaryPreference(
                         secondaryPreference_->name,secondaryPreference_->id,secondaryPreference_->prepare,false);
-                } else preferenceSaved=rememberSecondaryPreference(name,engine_.secondarySelectedEndpointId(),true,engine_.secondaryArmed());
+                } else preferenceSaved=rememberSecondaryPreference(name,engine_.secondarySelectedEndpointId(),
+                    true,engine_.secondaryArmed(),engine_.secondarySharesExt());
                 if(!preferenceSaved)emitNotice("Output changed, but MON selection could not be saved. Check settings folder permissions.",true);
             }
             if(error.isEmpty()&&action=="secondaryOutputStop") {
@@ -21792,7 +21831,9 @@ private:
         }
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
-        engine_.serviceDlmsEndpointControl(); // worker ACKs: no driver call or WebView dependency
+        const bool extSelected=engine_.serviceDlmsEndpointControl(); // worker ACKs, no driver calls
+        if(extSelected&&!operatorOutputMuted_&&!engine_.isMonitorEnabled())
+            requestAutomaticMain(false); // accepted EXT can be the only intended output
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
 #if defined(_WIN32)
         // Restore only after the real mixer has been presented and device

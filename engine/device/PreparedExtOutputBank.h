@@ -63,6 +63,17 @@ public:
                 (!d.name.empty()&&s.device.name==d.name));
         });
     }
+    // Select only a ready, plain endpoint by its verified MMDevice ID.
+    // Never alias the speaker DSP reservation or guess by display name.
+    Choice plainReady(const Device& d,std::uint64_t epoch) const noexcept{
+        for(unsigned i=0;i<Mix::maxEndpoints;++i){
+            const auto& s=state_[i];
+            if(s.request&&s.epoch==epoch&&s.device.id==d.id&&s.device.name==d.name&&
+               !s.speakerProtected&&!s.opening&&s.error.isEmpty()&&sinks_[i].ready(epoch))
+                return {i,s.request};
+        }
+        return {};
+    }
     void poll(){
         mix_.pollRetirement();
         for(unsigned i=0;i<Mix::maxEndpoints;++i){
@@ -80,7 +91,7 @@ public:
     // CONTROL commits a complete accepted ChannelId -> endpoint mapping
     // after the worker has ACKed; newly opened destinations cannot steal
     // PCM while pending (old accepted mapping remains intact).
-    bool install(std::uint64_t epoch,std::span<const Mix::Route> routes,Choice speaker={}){
+    bool install(std::uint64_t epoch,std::span<const Mix::Route> routes,Choice speaker={},Choice monitor={},std::uint64_t monitorGeneration=0){
         Mix::Tickets tickets{};
         Mix::EndpointMask protectedSpeakers;
         std::uint64_t speakerStamp=0;
@@ -91,6 +102,12 @@ public:
             if(!tickets[speaker.slot])return false;
             protectedSpeakers.set(speaker.slot);speakerStamp=s->speakerStamp;
         }
+        if(monitorGeneration){
+            const auto* s=state(monitor);
+            if(!s||s->epoch!=epoch||s->speakerProtected||s->opening||s->error.isNotEmpty())return false;
+            tickets[monitor.slot]=sinks_[monitor.slot].capture(epoch);
+            if(!tickets[monitor.slot])return false;
+        }
         for(auto r:routes){
             if(r.endpoint>=Mix::maxEndpoints)return false;
             if(tickets[r.endpoint])continue;
@@ -99,7 +116,15 @@ public:
             tickets[r.endpoint]=sinks_[r.endpoint].capture(epoch);
             if(!tickets[r.endpoint])return false;
         }
-        return mix_.install(epoch,routes,tickets,protectedSpeakers,speakerStamp);
+        return mix_.install(epoch,routes,tickets,protectedSpeakers,speakerStamp,monitor.slot,monitorGeneration);
+    }
+    // Optional worker readback; CONTROL only, no device enumeration or reset.
+    auto playbackReceipt(Choice c) const noexcept
+        requires requires(const Sink& s) { s.playbackReceipt(std::uint64_t{}); }
+    {
+        const auto* s=state(c);
+        using Receipt=decltype(std::declval<const Sink&>().playbackReceipt(std::uint64_t{}));
+        return s&&!s->opening&&s->error.isEmpty()?sinks_[c.slot].playbackReceipt(s->epoch):Receipt{};
     }
     void close(unsigned i){
         if(i>=Mix::maxEndpoints||!state_[i].request)return;

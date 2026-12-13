@@ -18,7 +18,7 @@ public:
         for(auto* b:{&enable,&disconnect,&refresh}){panelUtilityAction(*b);addAndMakeVisible(*b);}
         endpoints.onChange=[this]{sync();};
         enable.setComponentID("audio.io.secondary.enable");
-        enable.onClick=[this]{if(canEnable())send(ready?"secondaryOutputArm":"secondaryOutputEnable",ready?accepted:endpoints.getText());};
+        enable.onClick=[this]{if(canEnable())send(ready?"secondaryOutputArm":"secondaryOutputEnable",ready?accepted:endpointNames[endpoints.getSelectedItemIndex()]);};
         disconnect.onClick=[this]{if(canDisconnect())send("secondaryOutputStop",{});};
         refresh.onClick=[this]{read(true);};
         sync();
@@ -28,7 +28,7 @@ public:
         const bool changed=scope!=newScope;
         if(changed){
             scope=std::move(newScope);token.clear();readId.clear();pending={};endpoints.clear(juce::dontSendNotification);
-            message.clear();quickAnchor=nullptr;
+            message.clear();quickAnchor=nullptr;endpointNames.clear();sharedExt.clear();
         }
         accepted=s.getProperty("secondaryOutputName",{}).toString();
         ready=s.getProperty("secondaryMainReady",{})==juce::var(true);
@@ -65,18 +65,23 @@ public:
     void inventory(const juce::var& value){
         if(readId.isEmpty()||value.getProperty("requestId",{})!=juce::var(readId))return;
         const auto id=std::exchange(readId,juce::String{});
-        auto selected=endpoints.getText();
+        const auto selected=endpointNames[endpoints.getSelectedItemIndex()];
+        endpointNames.clear();sharedExt.clear();
         endpoints.clear(juce::dontSendNotification);
         message=value.getProperty("error",{}).toString();
         saved=value.getProperty("hasSavedOutput",{})==juce::var(true);
         if(message.isEmpty()){
             const auto outputs=value.getProperty("outputs",{});
             if(const auto* list=outputs.getArray()){
-                juce::StringArray names;
-                for(const auto& item:*list)if(item.isString()&&item.toString().isNotEmpty()&&item.toString().length()<=240)
-                    names.addIfNotAlreadyThere(item.toString());
-                endpoints.addItemList(names,1);
-                if(names.contains(selected))endpoints.setSelectedId(names.indexOf(selected)+1,juce::dontSendNotification);
+                const auto sum=value.getProperty("sharedExtOutputs",{});
+                if(const auto* options=sum.getArray())for(const auto& item:*options)
+                    if(item.isString())sharedExt.addIfNotAlreadyThere(item.toString());
+                for(const auto& item:*list)
+                    if(item.isString()&&item.toString().isNotEmpty()&&item.toString().length()<=240)
+                        endpointNames.addIfNotAlreadyThere(item.toString());
+                for(int i=0;i<endpointNames.size();++i)
+                    endpoints.addItem(displayName(endpointNames[i]),i+1);
+                if(endpointNames.contains(selected))endpoints.setSelectedId(endpointNames.indexOf(selected)+1,juce::dontSendNotification);
                 token=id;
             }
         }
@@ -113,6 +118,10 @@ public:
     }
 private:
     juce::ComboBox endpoints;
+    juce::StringArray endpointNames,sharedExt;
+    juce::String displayName(const juce::String& name)const{
+        return sharedExt.contains(name)?name+"  |  SUM EXT":name;
+    }
     juce::TextButton enable{"Enable output"},disconnect{"Disconnect"},refresh{"Refresh"};
     juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,message;
     bool ready=false,armed=false,recovering=false,fault=false,offered=false,saved=false,suspended=false;
@@ -128,9 +137,9 @@ private:
         else {
             menu.addItem(1,"None",canDisconnect(),!ready&&!saved);
             if(token.isNotEmpty())for(int i=0;i<endpoints.getNumItems();++i){
-                const auto name=endpoints.getItemText(i);
+                const auto name=endpointNames[i];
                 names.add(name);
-                menu.addItem(i+2,name,true,ready&&accepted==name&&armed);
+                menu.addItem(i+2,displayName(name),true,ready&&accepted==name&&armed);
             }
             if(names.isEmpty())menu.addItem(2,message.isNotEmpty()?message:"No separate playback device available",false);
         }
@@ -176,6 +185,7 @@ private:
             q->setProperty("value",true);q->setProperty("expectedEndpoint",name);q->setProperty("expectedScope",scope);
         }else if(name.isNotEmpty()){
             q->setProperty("value",name);q->setProperty("inventoryId",token);q->setProperty("expectedScope",scope);
+            if(sharedExt.contains(name))q->setProperty("allowExtSum",true);
         }
         auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
         juce::Timer::callAfterDelay(10000,[safe,id]{if(safe&&safe->pending.id==id){
