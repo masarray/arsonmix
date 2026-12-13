@@ -7,7 +7,8 @@ namespace armix::native_mixer {
 // Allow overflow instead of moving Add Audio after unrelated tools. The fixed
 // STOP target is reserved separately by the host.
 struct MixerRibbonSlot { int x{},width{}; };
-inline constexpr int mixerRibbonControlHeight=32,mixerRibbonControlY=3;
+// Match the approved Figma button proportions without changing the ribbon lane or tabs.
+inline constexpr int mixerRibbonControlHeight=28,mixerRibbonControlY=5;
 inline constexpr int mixerStatusBarHeight=20;
 inline constexpr int minimumWideWorkflowAdvance=76;
 constexpr bool showWideWorkflows(int availableHeaderWidth) noexcept {
@@ -26,6 +27,8 @@ constexpr std::array<MixerRibbonSlot,13> mixerRibbonSlots(int width) noexcept {
 constexpr bool mixerRibbonIsViewSegment(std::size_t i) noexcept {return i==3||i==4;}
 constexpr int mixerRibbonButtonY(std::size_t i) noexcept {(void)i;return mixerRibbonControlY;}
 constexpr int mixerRibbonButtonHeight(std::size_t i) noexcept {(void)i;return mixerRibbonControlHeight;}
+static_assert(mixerRibbonSlots(626)[0].width==mixerRibbonButtonHeight(0)&&
+              mixerRibbonSlots(1920)[2].width==mixerRibbonButtonHeight(2));
 constexpr int mixerRibbonContentWidth(int viewportWidth,int geometryWidth=0) noexcept {
     int right=viewportWidth;
     for(const auto& s:mixerRibbonSlots(geometryWidth>0?geometryWidth:viewportWidth))

@@ -7,7 +7,7 @@
 using namespace armix::native_mixer;
 void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
 int main(){
-    static_assert(mixerRibbonControlHeight == 32);
+    static_assert(mixerRibbonControlHeight == 28);
     static_assert(panCapWidth == 18.f && panCapHeight == 40.f,
                   "Use the original PAN image at its unscaled dimensions");
     static_assert(panCapBodyCentreY == 13.5f &&
@@ -50,7 +50,7 @@ int main(){
     check(mixerRibbonContentWidth(768)==839&&mixerRibbonContentWidth(1920)==1920,"Only overflow scrolls");
     const auto compact=mixerRibbonSlots(628);
     check(compact[8].x==530&&compact[8].width==75&&compact[9].x==610&&
-          mixerRibbonButtonHeight(3)==32&&mixerRibbonButtonY(3)==3,
+          mixerRibbonButtonHeight(3)==28&&mixerRibbonButtonY(3)==5,
           "Beta.2 compact Add Audio order and uniform ribbon height");
     const auto compactWithStop=mixerRibbonSlots(815);
     check(compactWithStop[11].x+compactWithStop[11].width<=815-40&&

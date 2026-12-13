@@ -1976,12 +1976,14 @@ public: // Shared ribbon hardware face for the host workflow lane.
                 if(icon)icon->drawAt(g,x,y+travel,opacity*(isEnabled()?1.f:.42f));
             };
             using namespace NativeMixerArtworkBinary;
+            const auto bankGlyphX=(getWidth()-18.f)*.5f;
+            const auto bankGlyphY=(getHeight()-20.f)*.5f; // centre of the face above its 2px sidewall
             switch(glyph){
                 case Glyph::back: {
-                    static const auto icon=readIcon(bank_prev_svg,bank_prev_svgSize);draw(icon,5.f,5.f);break;
+                    static const auto icon=readIcon(bank_prev_svg,bank_prev_svgSize);draw(icon,bankGlyphX,bankGlyphY);break;
                 }
                 case Glyph::forward: {
-                    static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,5.f,5.f);break;
+                    static const auto icon=readIcon(bank_next_svg,bank_next_svgSize);draw(icon,bankGlyphX,bankGlyphY);break;
                 }
                 case Glyph::disclosure: {
                     static const auto icon=readIcon(disclosure_svg,disclosure_svgSize);

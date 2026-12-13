@@ -3022,9 +3022,14 @@ int runBankProbe(int argc,char** argv){
         auto* add=findButton("+ Audio Track");
         auto* global=findButton("FX");
         check(filter&&add&&global,"desktop filter, + Audio Track and global FX are real ribbon controls");
-        check(global->getBounds()==juce::Rectangle<int>(328,mixerRibbonControlY,50,NativeWorkflowTab::svgHeight)&&
-              filter->getBounds()==juce::Rectangle<int>(456,mixerRibbonControlY,89,NativeWorkflowTab::svgHeight)&&
-              add->getBounds()==juce::Rectangle<int>(552,mixerRibbonControlY,91,NativeWorkflowTab::svgHeight),"approved desktop WebView anchors for global FX, channel filter and Add Audio");
+        check(global->getBounds()==juce::Rectangle<int>(328,5,50,28)&&
+              filter->getBounds()==juce::Rectangle<int>(456,5,89,28)&&
+              add->getBounds()==juce::Rectangle<int>(552,5,91,28),"approved desktop ribbon anchors and compact button height");
+        auto* bankPrev=findButton("<");
+        auto* bankNext=findButton(">");
+        check(bankPrev&&bankNext&&bankPrev->getBounds()==juce::Rectangle<int>(13,5,28,28)&&
+              bankNext->getBounds()==juce::Rectangle<int>(164,5,28,28),
+              "bank chevrons retain centred square bounds instead of stretching to tab height");
         // A nested child can keep its own visible flag even when its
         // workflow parent is hidden. Judge the complete host ancestry.
         const auto shownInHost=[&](const juce::Component* c){

@@ -120,7 +120,13 @@ inline void drawDesktopPill(juce::Graphics& g, juce::Rectangle<float> b, Desktop
         return enabled?c:juce::Colour(0xff101519).interpolatedWith(c,kind==DesktopKey::bank?.8f:.48f);
     };
     const float wall=kind==DesktopKey::segment?1.f:2.f;
-    const auto shaped=b.reduced(.5f,0.f).withTrimmedBottom(wall).translated(0.f,float(desktopKeyTravel(kind,enabled,down)));
+    auto shaped=b.reduced(.5f,0.f).withTrimmedBottom(wall);
+    if(kind==DesktopKey::bank){
+        // Centre a true circle in the cap area, even if a parent gives it a rectangular slot.
+        const auto diameter=std::min(shaped.getWidth(),shaped.getHeight());
+        shaped=shaped.withSizeKeepingCentre(diameter,diameter);
+    }
+    shaped.translate(0.f,float(desktopKeyTravel(kind,enabled,down)));
     const float radius=shaped.getHeight()*.5f;
     g.setColour(dim(juce::Colour(0xff344c5b)));
     g.fillRoundedRectangle(shaped.translated(0,down?1.f:wall),radius);
