@@ -1485,8 +1485,7 @@ public:
 #endif
         setIcon (approvedAppIcon());
         setResizable (true, false);
-        // Outer logical width leaves room for three bank strips + pinned MAIN
-        // after the native grip. The approved GUI owns all compact layout.
+        // The approved GUI owns the compact layout for three bank strips plus MAIN.
         setResizeLimits (armix::windowchrome::minimumMixerWidth, armix::windowchrome::minimumMixerHeight,
                          armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
@@ -1703,10 +1702,9 @@ public:
         return juce::DocumentWindow::keyPressed(key);
     }
 
-    // JUCE 8.0.15 performs native borderless WM_NCHITTEST, but a WebView2
-    // child HWND can cover that client area. Reserve an actual native grip
-    // around the content and expose its eight resize directions to the peer.
-    // No WebView drag messages, HWND subclass or audio/control polling.
+    // The Windows peer owns hit-testing independently of the painted frame.
+    // Legacy WebView2 needs a reserved edge because its child HWND can
+    // otherwise cover the grip; the native mixer does not need that border.
     bool hasOperatorResizeGrip() const
     {
 #if JUCE_WINDOWS
@@ -1718,6 +1716,10 @@ public:
 
     juce::BorderSize<int> getBorderThickness() const override
     {
+#if JUCE_WINDOWS && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if (!isUsingNativeTitleBar())
+            return {}; // Full bleed; findControlAtPoint still owns Windows resize zones.
+#endif
         if (hasOperatorResizeGrip())
             return juce::BorderSize<int> (armix::windowchrome::resizeEdge);
         return juce::DocumentWindow::getBorderThickness();
@@ -2387,6 +2389,13 @@ private:
         // No synthetic graph and no physical device open in the health probe.
         if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||browser_.isShowing()||browser_.created()||
            !isShowing()||engine_.devices().getCurrentAudioDevice()!=nullptr)return false;
+#if JUCE_WINDOWS
+        const auto* content=getContentComponent();
+        if(!content||content->getBounds()!=getLocalBounds()){
+            diagnostics_.record("NATIVE_MIXER_WINDOW_GEOMETRY","Content must meet all four client edges");
+            return false;
+        }
+#endif
         // Actual canonical, logical-only session readback, never a synthetic
         // fixture or claimed PCM admission. The startup raster must show it.
         nativeMixerHost_->nativeSurface().snapshot(approvedNativeSnapshot());
