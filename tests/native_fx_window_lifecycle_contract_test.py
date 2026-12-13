@@ -60,7 +60,7 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         for owner in ("editorWindow_", "immersibEditorWindow_", "logicalVendorEditor_",
                       "additionalFxEditors_", "floatingBuiltinFx_", "playerWindow_",
                       "sonkuNativeWindow_", "nativePlayerWindow_", "nativeMidiWindow_",
-                      "nativePerformanceWindow_", "nativeSoundPadWindow_", "nativeSoundPadDetached_",
+                      "nativePerformanceWindow_", "nativeSoundPadDetached_",
                       "nativeChannelIdentityWindow_", "midiWindow_", "performanceWindow_",
                       "soundPadWindow_"):
             self.assertIn(owner,repair)

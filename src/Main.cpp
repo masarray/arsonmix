@@ -2119,7 +2119,7 @@ public:
         soundPadWindow_.reset();
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativeSoundPadDetached_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();nativeChannelIdentityWindow_.reset();
+        nativePerformanceWindow_.reset();nativeSoundPadDetached_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();nativeChannelIdentityWindow_.reset();
 #endif
         soundPad_.finish();
 #if JUCE_WEB_BROWSER
@@ -2259,7 +2259,6 @@ private:
     juce::String editorStatusKey_;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>> nativePerformanceWindow_;
-    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadFloatingPanel>> nativeSoundPadDetached_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>> nativePlayerWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>> nativeMidiWindow_;
@@ -3574,7 +3573,6 @@ private:
         repair(nativePlayerWindow_.get());
         repair(nativeMidiWindow_.get());
         repair(nativePerformanceWindow_.get());
-        repair(nativeSoundPadWindow_.get());
         repair(nativeSoundPadDetached_.get());
         repair(nativeChannelIdentityWindow_.get());
 #endif
@@ -14599,7 +14597,6 @@ private:
 #endif
     void bindNativeSoundPadStrip(armix::native_mixer::NativeSoundPadStrip& strip){
         strip.dispatch=[this](const juce::var& q){onAction(q);};
-        strip.onSetup=[this](int pad){openNativeSoundPadSetup(pad);};
 #if defined(_WIN32)
         strip.editShortcut=[this](int pad,const juce::String& title){return nativeSoundPadShortcut(pad,title);};
 #endif
@@ -14615,6 +14612,7 @@ private:
         auto& dock=nativeMixerHost_->showSoundPad();
         if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready()){
             dock.changePage(nativeSoundPadDetached_->panel.strip.pageIndex());
+            nativeSoundPadDetached_->panel.strip.reset();
             nativeSoundPadDetached_->hide();
         }
         bindNativeSoundPadStrip(dock);
@@ -14638,24 +14636,13 @@ private:
             auto& strip=nativeSoundPadDetached_->panel.strip;
             bindNativeSoundPadStrip(strip);
             strip.onMove=[this]{openNativeSoundPad();};
-            strip.onClose=[this]{nativeSoundPadDetached_->hide();};
+            strip.onClose=[this]{nativeSoundPadDetached_->panel.strip.reset();nativeSoundPadDetached_->hide();};
         }
         if(!nativeSoundPadDetached_->present())return;
         if(auto* dock=nativeMixerHost_->soundPadStrip())
             nativeSoundPadDetached_->panel.strip.changePage(dock->pageIndex());
         nativeMixerHost_->hideSoundPad();
         publishSoundPad(true);
-    }
-    void openNativeSoundPadSetup(int pad){
-        if(!canPresentNativeSoundPad())return;
-        if(!nativeSoundPadWindow_){
-            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>;
-            nativeSoundPadWindow_=std::make_unique<Window>(*this,"SoundPad settings",nativeMixerHost_->nativeSurface().artwork(),460,480);
-            nativeSoundPadWindow_->panel.dispatch=[this](const juce::var& q){onAction(q);};
-        }
-        if(!nativeSoundPadWindow_->present())return;
-        publishSoundPad(true);
-        nativeSoundPadWindow_->panel.selectPad(pad);
     }
 #endif
     void publishSoundPad(bool force=false){
@@ -14666,10 +14653,9 @@ private:
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         const bool nativeDetached=nativeSoundPadDetached_&&nativeSoundPadDetached_->ready();
-        const bool nativeSetup=nativeSoundPadWindow_&&nativeSoundPadWindow_->ready();
         const bool nativeDock=nativeMixerHost_&&nativeMixerHost_->soundPadShowing();
         detached=detached||nativeDetached;
-        if(!soundPadSubscribed_&&!detached&&!nativeDock&&!nativeSetup)return;
+        if(!soundPadSubscribed_&&!detached&&!nativeDock)return;
 #else
         if(!soundPadSubscribed_&&!detached)return;
 #endif
@@ -14682,7 +14668,6 @@ private:
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(nativeDetached)nativeSoundPadDetached_->panel.strip.receive(state);
-            if(nativeSetup)nativeSoundPadWindow_->panel.receive(state);
             if(nativeDock)nativeMixerHost_->soundPadStrip()->receive(state);
 #endif
         }
@@ -14710,7 +14695,6 @@ private:
         if(action=="soundPadDetach"){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(canPresentNativeSoundPad()){openNativeSoundPadDetached();return;}
-            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->hide();
 #endif
 #if JUCE_WINDOWS && JUCE_WEB_BROWSER
             if(!soundPadWindow_)soundPadWindow_=std::make_unique<SoundPadDesktopWindow>(*this,
@@ -14724,7 +14708,6 @@ private:
         if(action=="soundPadDock"){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(canPresentNativeSoundPad()){openNativeSoundPad();return;}
-            if(nativeSoundPadWindow_)nativeSoundPadWindow_->hide();
 #endif
 #if JUCE_WEB_BROWSER
             if(soundPadWindow_)soundPadWindow_->hide();
@@ -14794,7 +14777,6 @@ private:
             if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->panel.ack(receipt);
             if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
             if(nativeMixerHost_&&nativeMixerHost_->soundPadShowing())nativeMixerHost_->soundPadStrip()->ack(receipt);
 #endif

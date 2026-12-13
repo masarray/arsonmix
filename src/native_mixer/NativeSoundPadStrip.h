@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeAuxiliaryPanels.h"
+#include "NativeSoundPadEditPopover.h"
 #include "NativeFaderPanel.h"
 #include "CanonicalMixerProjection.h"
 #include "../ArSonFloatingCloseButton.h"
@@ -15,7 +16,7 @@ class NativeSoundPadStrip final : public juce::Component {
             setWantsKeyboardFocus(true);
             setTriggeredOnMouseDown(true); // one trigger per press, never on release
         }
-        std::function<void()> menu;
+        std::function<void(juce::Point<int>)> menu;
         void update(juce::String text,juce::Colour hue,const juce::Drawable* icon,
                     const juce::Drawable* loopIcon,bool occupied,bool playing,bool preparing,std::uint64_t sequence){
             const bool newVoice=sequence!=lastPlayback;
@@ -29,7 +30,7 @@ class NativeSoundPadStrip final : public juce::Component {
             setToggleState(active,juce::dontSendNotification);repaint();
         }
         void mouseDown(const juce::MouseEvent& e)override{
-            if(e.mods.isPopupMenu()){if(menu)menu();return;}
+            if(e.mods.isPopupMenu()){if(menu)menu(e.getScreenPosition());return;}
             if(e.mods.isLeftButtonDown()){
                 playbackSeenSincePress=false;
                 Button::mouseDown(e);
@@ -41,7 +42,7 @@ class NativeSoundPadStrip final : public juce::Component {
         void rejectPress(){if(!playbackSeenSincePress){playbackSeenSincePress=true;repaint();}}
         bool keyPressed(const juce::KeyPress& k)override{
             if(k==juce::KeyPress(juce::KeyPress::F10Key,juce::ModifierKeys::shiftModifier,0)){
-                if(menu)menu();return true;
+                if(menu)menu(getScreenBounds().getBottomLeft());return true;
             }
             return Button::keyPressed(k);
         }
@@ -127,7 +128,7 @@ public:
         setSize(width,height);setOpaque(true);setTitle("ArSon SoundPad");
         for(int i=0;i<10;++i){
             auto& c=caps[std::size_t(i)];addAndMakeVisible(c);
-            c.onClick=[this,i]{trigger(page*10+i);};c.menu=[this,i]{showMenu(page*10+i,&caps[std::size_t(i)]);};
+            c.onClick=[this,i]{trigger(page*10+i);};c.menu=[this,i](juce::Point<int> at){showMenu(page*10+i,caps[std::size_t(i)],at);};
         }
         for(auto* c:std::array<juce::Component*,9>{&prev,&next,&stop,&move,&close,&mute,&solo,&pfl,&level})addAndMakeVisible(*c);
         prev.onClick=[this]{changePage(0);};next.onClick=[this]{changePage(1);};
@@ -137,13 +138,13 @@ public:
         level.onIntent=[this](FaderIntent intent){sendFader(intent);};
         refreshPads();
     }
+    ~NativeSoundPadStrip() override{dismissPadPopover();}
     std::function<void(const juce::var&)> dispatch;
     std::function<void()> onClose,onMove;
-    std::function<void(int)> onSetup;
     std::function<std::unique_ptr<juce::Component>(int,const juce::String&)> editShortcut;
     std::function<std::optional<ChannelIdentityFace>(std::uint64_t)> readIdentity;
     int pageIndex()const noexcept{return page;}
-    void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;page=p;refreshPads();repaint(pageLabelBounds());}
+    void changePage(int value){const auto p=juce::jlimit(0,1,value);if(p==page)return;dismissPadPopover();++presentation;page=p;refreshPads();repaint(pageLabelBounds());}
     void setDetached(bool detached){move.setTitle(detached?"Dock SoundPad":"Detach SoundPad");}
     void receive(const juce::var& nextState){
         const auto rows=nextState.getProperty("pads",{});
@@ -174,7 +175,7 @@ public:
         setBounds(bounds);
         if(changed&&!resizedByBounds){resized();repaint();}
     }
-    void reset(){if(shortcutPopup)shortcutPopup->dismiss();shortcutPopup=nullptr;state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
+    void reset(){dismissPadPopover();state=juce::var{};acceptedChannel=0;refreshIdentity();faderLease=juce::var{};requests.fill(juce::String{});++presentation;level.cancelGesture();refreshLevel();refreshPads();}
     void ack(const juce::var& v){
         const auto id=v.getProperty("requestId",{}).toString();
         if(id.isEmpty())return;
@@ -268,7 +269,8 @@ private:
         return true;
     }
     int page=0;std::uint64_t presentation=0;juce::uint32 lastFader=0;
-    juce::Component::SafePointer<juce::CallOutBox> shortcutPopup;
+    juce::Component::SafePointer<juce::CallOutBox> padPopover;
+    void dismissPadPopover(){if(padPopover)padPopover->dismiss();padPopover=nullptr;}
     static bool sameContext(const juce::var& a,const juce::var& b){
         for(const auto* k:{"channel","deviceEpoch","graphRevision"})if(a.getProperty(k,{})!=b.getProperty(k,{}))return false;
         return true;
@@ -292,33 +294,62 @@ private:
             emit(request);
         }
     }
-    void showMenu(int id,juce::Component* anchor){
+    void showMenu(int id,juce::Component& anchor,juce::Point<int> at){
         const auto p=row(id);if(!p.isObject())return;
+        dismissPadPopover();
         const auto epoch=state.getProperty("epoch",{}),gen=p.getProperty("generation",{});
-        const auto view=presentation;const bool loaded=bool(p.getProperty("loaded",false));
-        auto menu=makeContextSvgMenu(true);menu.addItem(1,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
-        menu.addItem(2,"Stop pad",loaded);menu.addItem(3,"Loop",loaded,bool(p.getProperty("loop",false)));
-        menu.addItem(4,juce::String::fromUTF8("Pad settings…"),bool(onSetup));
-        if(editShortcut)menu.addItem(5,juce::String::fromUTF8("Keyboard shortcut…"));
-        const auto screen=anchor?anchor->getScreenBounds():getScreenBounds();
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
-            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,epoch,gen,view,screen](int answer){
-                if(!safe||view!=safe->presentation||!safe->isShowing()||epoch!=safe->state.getProperty("epoch",{}))return;
-                const auto now=safe->row(id);if(!now.isObject()||now.getProperty("generation",{})!=gen)return;
-                if(answer==1)safe->padAction("soundPadLoad",id);
-                if(answer==2)safe->padAction("soundPadStop",id);
-                if(answer==3)safe->padAction("soundPadLoop",id,!bool(now.getProperty("loop",false)));
-                if(answer==4&&safe->onSetup)safe->onSetup(id);
-                if(answer==5&&safe->pageIndex()==id/10&&safe->editShortcut&&!safe->shortcutPopup){
+        const auto view=++presentation;
+        const bool loaded=bool(p.getProperty("loaded",false));
+        enum Action { load=1,hotkey,rename,icon,colour,loop,gain,stopSample,clear };
+        auto menu=makeSoundPadContextMenu();
+        menu.addItem(load,juce::String::fromUTF8(loaded?"Replace sample…":"Load sample…"));
+        if(editShortcut)menu.addItem(hotkey,juce::String::fromUTF8("Assign hotkey…"));
+        menu.addItem(rename,juce::String::fromUTF8("Rename…"));
+        menu.addItem(icon,juce::String::fromUTF8("Change icon…"));
+        menu.addItem(colour,juce::String::fromUTF8("Change color…"));
+        menu.addItem(loop,"Loop Play",true,bool(p.getProperty("loop",false)));
+        menu.addItem(gain,juce::String::fromUTF8("Pad level…"));
+        menu.addItem(stopSample,"Stop sample");
+        menu.addItem(clear,"Clear pad");
+        const auto stillCurrent=[safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,epoch,gen,view](){
+            if(!safe||view!=safe->presentation||!safe->isShowing()||safe->pageIndex()!=id/10||
+               epoch!=safe->state.getProperty("epoch",{}))return juce::var{};
+            const auto now=safe->row(id);
+            return now.isObject()&&now.getProperty("generation",{})==gen?now:juce::var{};
+        };
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor).withTargetScreenArea({at.x,at.y,1,1}),
+            [safe=juce::Component::SafePointer<NativeSoundPadStrip>(this),id,at,stillCurrent](int answer){
+                if(!answer)return;
+                const auto now=stillCurrent();
+                if(!now.isObject())return;
+                if(answer==load){safe->padAction("soundPadLoad",id);return;}
+                if(answer==loop){safe->padAction("soundPadLoop",id,!bool(now.getProperty("loop",false)));return;}
+                if(answer==stopSample){safe->padAction("soundPadStop",id);return;}
+                if(answer==clear){safe->padAction("soundPadClear",id);return;}
+                if(answer==hotkey){
                     const auto name=now.getProperty("label","").toString();
                     const auto padName="Pad "+juce::String(id+1)+(name.isNotEmpty()?" | "+name:juce::String{});
-                    if(auto panel=safe->editShortcut(id,padName)){
-                        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),screen,nullptr);
-                        static NativePanelLook look;box.setLookAndFeel(&look);box.setArrowSize(0.f);
-                        safe->shortcutPopup=&box;
-                    }
+                    if(safe->editShortcut)if(auto panel=safe->editShortcut(id,padName))
+                        safe->openPadPopover(std::move(panel),at);
+                    return;
                 }
+                using Editor=NativeSoundPadEditPopover;
+                const auto mode=answer==rename?Editor::Mode::rename:answer==icon?Editor::Mode::icon:
+                    answer==colour?Editor::Mode::colour:Editor::Mode::level;
+                const char* action=answer==rename?"soundPadRename":answer==icon?"soundPadIcon":
+                    answer==colour?"soundPadColor":"soundPadGain";
+                auto panel=std::make_unique<Editor>(mode,now,id,[safe,stillCurrent,id,action](const juce::var& value){
+                    if(stillCurrent().isObject())safe->padAction(action,id,value);
+                });
+                juce::Component::SafePointer<Editor> editor(panel.get());
+                safe->openPadPopover(std::move(panel),at);
+                juce::MessageManager::callAsync([editor]{if(editor&&editor->isShowing())editor->focusFirst();});
             });
+    }
+    void openPadPopover(std::unique_ptr<juce::Component> panel,juce::Point<int> at){
+        auto& box=juce::CallOutBox::launchAsynchronously(std::move(panel),{at.x,at.y,1,1},nullptr);
+        static NativePanelLook look;box.setLookAndFeel(&look);box.setArrowSize(0.f);
+        padPopover=&box;
     }
     juce::var levelCommand(const char* action,const juce::var& f)const{
         auto q=auxiliaryCommand(action);auto* o=q.getDynamicObject();
@@ -364,13 +395,10 @@ private:
         pfl.setAcceptedFace(bool(f.getProperty("pflApplied",false))?KeyFace::on:KeyFace::off);
     }
     void refreshPads(){
-        static constexpr juce::uint32 palette[]={0xffe9838d,0xffeab76e,0xffd6d875,0xff80d893,0xff71cddd,
-            0xff8c83d8,0xffa58ad0,0xffdd86bc,0xff86adb9,0xffd4aa8d};
         for(int i=0;i<10;++i){
             const auto id=page*10+i;const auto p=row(id);auto& cap=caps[std::size_t(i)];
-            auto hue=juce::Colour(palette[i]);const auto raw=p.getProperty("color","").toString();
-            if(raw.startsWithChar('#')&&raw.length()==7&&raw.substring(1).containsOnly("0123456789abcdefABCDEF"))
-                hue=juce::Colour::fromString("ff"+raw.substring(1));
+            const auto raw=effectiveSoundPadColour(p,id);
+            const auto hue=juce::Colour::fromString("ff"+raw.substring(1));
             const auto* icon=glyphs->find(p.getProperty("icon","wave").toString());
             cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs->find("wave"),
                 bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,

@@ -75,6 +75,72 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         button.mouseUp(event({}));
     };
     {
+        using Editor=NativeSoundPadEditPopover;
+        const auto model=juce::JSON::parse(R"({"label":"Clap","icon":"clap","color":"#00e1bc","gain":0.34})");
+        juce::var accepted;
+        int commits=0;
+        const auto commit=[&](const juce::var& value){accepted=value;++commits;};
+        const auto button=[](juce::Component& view,const char* title){
+            for(auto* c:view.getChildren())if(auto* b=dynamic_cast<juce::Button*>(c);b&&
+                (b->getTitle()==title||b->getButtonText()==title))return b;
+            return static_cast<juce::Button*>(nullptr);
+        };
+        const auto field=[](juce::Component& view){
+            for(auto* c:view.getChildren())if(auto* e=dynamic_cast<juce::TextEditor*>(c))return e;
+            return static_cast<juce::TextEditor*>(nullptr);
+        };
+        Editor rename(Editor::Mode::rename,model,0,commit);
+        auto* name=field(rename);auto* applyName=button(rename,"Apply");
+        check(name&&applyName&&name->getText()=="Clap","SoundPad Rename reads the selected pad");
+        name->setText("  Crowd  ",false);applyName->onClick();applyName->onClick();
+        check(commits==1&&accepted.toString()=="Crowd","SoundPad Rename trims and sends once");
+        Editor icon(Editor::Mode::icon,model,0,commit);
+        auto* clap=button(icon,"clap");auto* drum=button(icon,"drum");
+        check(icon.getNumChildComponents()==32&&clap&&clap->getToggleState()&&drum,
+              "SoundPad icon grid preserves the 32 WebView glyphs and selection");
+        drum->onClick();check(commits==2&&accepted.toString()=="drum","SoundPad icon pick commits immediately");
+        Editor colour(Editor::Mode::colour,model,0,commit);
+        auto* current=button(colour,"Color #00e1bc");auto* hex=field(colour);
+        auto* applyColor=button(colour,"Apply");auto* restore=button(colour,"Default color");
+        check(current&&current->getToggleState()&&hex&&applyColor&&restore,
+              "SoundPad color grid exposes selected color, hex, Apply and Default");
+        hex->setText("#zxy123",false);hex->onTextChange();
+        check(!applyColor->isEnabled()&&commits==2,"Malformed hex must not reach the bank");
+        hex->setText("#ABCDEF",false);hex->onTextChange();applyColor->onClick();
+        check(commits==3&&accepted.toString()=="#abcdef","SoundPad hex pick is validated and canonicalized");
+        Editor reset(Editor::Mode::colour,model,0,commit);
+        auto* defaultColor=button(reset,"Default color");
+        check(defaultColor!=nullptr,"SoundPad Default color is directly reachable");
+        defaultColor->onClick();
+        check(commits==4&&accepted.isString()&&accepted.toString().isEmpty(),"Default clears the override, not the pad");
+        Editor level(Editor::Mode::level,model,0,commit);
+        juce::Slider* gain=nullptr;
+        for(auto* c:level.getChildren())if(auto* f=dynamic_cast<juce::Slider*>(c))gain=f;
+        const auto* applyLevel=button(level,"Apply");
+        check(gain&&applyLevel&&std::abs(gain->getValue()-.34)<.001,"SoundPad level starts from saved gain");
+        gain->setValue(.63,juce::dontSendNotification);
+        check(commits==4,"Moving SoundPad gain is local until Apply");
+        applyLevel->onClick();
+        check(commits==5&&std::abs(double(accepted)-.63)<.001,"Apply sends pad level only");
+        if(evidencePath){
+            Editor colours(Editor::Mode::colour,model,0,commit);
+            juce::Image sample(juce::Image::RGB,466,208,true);
+            juce::Graphics g(sample);g.fillAll(juce::Colour(0xff12171b));
+            const auto draw=[&](Editor& picker,int x,int y){
+                picker.setVisible(true);
+                const auto frame=picker.getLocalBounds().translated(x,y);
+                HardwareArtwork::drawPopupChassis(g,frame.expanded(4));
+                g.setColour(juce::Colour(0xff3b4f5c));g.drawRect(frame.expanded(4));
+                g.drawImageAt(picker.createComponentSnapshot(picker.getLocalBounds(),true),x,y);
+            };
+            draw(icon,8,8);draw(colours,238,8);draw(level,8,132);
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(evidencePath))
+                .getSiblingFile("native-soundpad-pickers.png");
+            file.deleteFile();juce::FileOutputStream out(file);
+            check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(sample,out),"write SoundPad picker render evidence");
+        }
+    }
+    {
         HardwareArtwork assets;
         juce::Image panel(juce::Image::RGB,171,112,true);
         {
