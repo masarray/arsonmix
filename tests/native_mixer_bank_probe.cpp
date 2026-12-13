@@ -3541,6 +3541,50 @@ int runBankProbe(int argc,char** argv){
         check(file.begin(rack,id,"OPEN").isObject(),"archive open admitted");
         ++rack.workspace;file.observe(rack);check(!file.pending,"archive workspace fence");
     }
+    {
+        auto mix=*p;
+        auto send=mix.edges.front();
+        send.tap="PRE_FADER";
+        auto other=mix.channels.front();
+        other.id=19;other.name="Drummer click";other.db=-22.f;
+        auto unpatched=other;unpatched.id=20;unpatched.name="No monitor send";
+        mix.channels.push_back(other);mix.channels.push_back(unpatched);
+        auto second=send;second.id=21;second.from=other.id;second.gain=.25;second.sendEnabled=false;
+        mix.edges.front()=send;mix.edges.push_back(second);
+        const auto destination=std::find_if(mix.channels.begin(),mix.channels.end(),[&](const auto& c){return c.id==send.to;});
+        check(destination!=mix.channels.end(),"monitor destination exists");
+        destination->role="GROUP";
+        MixerIntentGate pre;
+        auto noSend=mix;noSend.edges.clear();
+        const auto request=pre.begin(noSend,other.id,"WIRE_CONNECT_PRE",decimalText(send.to),1.);
+        const auto step=request.getProperty("payload",{}).getProperty("changes",{})[0];
+        check(request.getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION")&&
+              step.getProperty("op",{})==juce::var("CONNECT")&&step.getProperty("tap",{})==juce::var("PRE_FADER")&&
+              std::abs(double(step.getProperty("gainLinear",{}))-MixerIntentGate::monitorStartGain)<1e-7,
+              "Monitor Send adds a low-level PRE send without modifying the primary WIRE");
+        check(mix.sendToMix(send.from,send.to)->id==send.id&&
+              mix.sendToMix(other.id,send.to)->id==second.id&&
+              !mix.sendToMix(unpatched.id,send.to),"one destination resolves each source by its own EdgeId");
+        HardwareArtwork art;NativePanelLook look;
+        std::uint64_t editedChannel=0,editedEdge=0;juce::String editedOperation;
+        NativeMixerStrip strip(art,[&](auto channel,const auto& op,auto,auto edge,bool){
+            editedChannel=channel;editedEdge=edge;editedOperation=op;
+        },[](auto){},look);
+        NativeFaderPanel* fader=nullptr;
+        for(auto* child:strip.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))fader=panel;
+        check(fader!=nullptr,"SOF uses the actual native fader");
+        strip.bind(mix,other,false,false,send.to);
+        check(std::abs(fader->displayedDb()-float(20.*std::log10(second.gain)))<.01f&&
+              fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&
+              editedChannel==other.id&&editedEdge==second.id&&editedOperation=="SET_WIRE_GAIN",
+              "SOF edits the second source send, not source one's selected edge or the FOH fader");
+        strip.bind(mix,unpatched,false,false,send.to);
+        check(!fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&editedChannel==other.id,
+              "unpatched channel never falls through to the FOH fader during SOF");
+        strip.bind(mix,other,false,false,0);
+        check(fader->displayedDb()==other.db&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&
+              editedOperation=="SET_FADER"&&editedEdge==0,"returning to MAIN restores its original fader");
+    }
     MixerIntentGate gate;auto r=gate.begin(*p,p->channels[0].id,"SET_FADER",-3.,1);
     check(r.isObject()&&r.getProperty("targetChannelId","").toString()=="9007199254740993","exact intent identity");
     check(!gate.begin(*p,p->main,"SET_FADER",0.,1).isObject(),"pending fenced");

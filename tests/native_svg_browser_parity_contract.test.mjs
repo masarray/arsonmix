@@ -101,7 +101,7 @@ test('recent Browser pages are local, bounded, and saved in one debounced write'
 test('SVG Wire Connect respects the event pointer; SoF cannot teach channel fader MIDI',()=>{
   const bank=read('src/native_mixer/NativeMixerBank.h');
   assert.match(bank,/onWireMenu\(channel\.id,e\.getScreenPosition\(\)\)/);
-  const connect=bank.split('void showConnectMenu(')[1].split('bool selectedParallelSend')[0];
+  const connect=bank.split('void showConnectMenu(')[1].split('std::uint64_t selectedSendDestination')[0];
   assert.match(connect,/getLocalPoint\(nullptr,screenPoint\)/);
   assert.match(connect,/showMenuAsync\(pointerMenu\(screenPoint\)/);
   assert.doesNotMatch(connect,/getMousePosition/);

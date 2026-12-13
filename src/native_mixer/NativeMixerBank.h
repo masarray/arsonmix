@@ -402,10 +402,10 @@ public:
         v.meterEpoch=p.epoch;v.meterWorkspace=p.workspace;v.roster=p.roster;
         v.logicalOnly=p.logicalOnly;v.inFlight=faderInFlight;
         v.accent=accent();
-        if(sof&&!v.main){
+        if(sof&&!v.main&&c.id!=sof){
             v.available=v.authorized=false;v.readable=false;v.edge=0;
-            for(const auto& e:p.edges)if(e.id==sof&&e.from==c.id&&e.enabled&&!e.primary){
-                v.edge=e.id;v.db=e.gain>0?float(std::max(-60.,20*std::log10(e.gain))):-60.f;
+            if(const auto* e=p.sendToMix(c.id,sof)){
+                v.edge=e->id;v.db=e->gain>0?float(std::max(-60.,20*std::log10(e->gain))):-60.f;
                 v.authorized=p.allows(c,"SET_WIRE_GAIN")&&v.db<=6;v.available=!busy&&v.authorized;v.readable=true;
             }
         }
@@ -1261,6 +1261,14 @@ public:
             connectNavigatorRoute({c.epoch,c.workspace,c.logicalToken},c.revision,c.roster,
                                   proposal->source,proposal->target,*primary);
         };
+        wireBusChoice.onMonitor=[this]{
+            const auto proposal=busProposal;
+            dismissWireBusChoice();
+            if(!proposal||!wireMatches(proposal->context))return;
+            const auto& c=proposal->context;
+            connectNavigatorRoute({c.epoch,c.workspace,c.logicalToken},c.revision,c.roster,
+                                  proposal->source,proposal->target,false,true);
+        };
         setOpaque(true);
     }
     ~NativeMixerBank()override{recoveryIo.setLookAndFeel(nullptr);for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();fxManager.reset();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
@@ -1293,11 +1301,18 @@ public:
         if(busProposal&&!wireMatches(busProposal->context))dismissWireBusChoice();
         if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
-        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;sof=0;wireProjectionDirty=true;}
+        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;wireProjectionDirty=true;}
+        if(sof&&!projection.find(sof)){sof=0;queue.dropUnfinished();wireProjectionDirty=true;}
         rebind();
-        if(completed&&pending->op=="WIRE_CONNECT"){
+        if(completed&&(pending->op=="WIRE_CONNECT"||pending->op=="WIRE_CONNECT_PRE")){
             auto to=decimalId(pending->value);
-            if(to)for(const auto& e:projection.edges)if(e.from==pending->channel&&e.to==*to&&!e.primary){layer.beginAcceptedImpact(e.id);break;}
+            if(to)if(const auto* e=projection.sendToMix(pending->channel,*to)){
+                if(pending->op=="WIRE_CONNECT_PRE"){
+                    queue.dropUnfinished();sof=*to;selectedEdge=e->id;
+                    rebind();repaintStatus();
+                }
+                layer.beginAcceptedImpact(e->id);
+            }
         }else if(completed&&removed)layer.beginAcceptedRetraction(*removed,removed->geometry.in);
         drainScalar();
     }
@@ -1533,13 +1548,14 @@ public:
         return result;
     }
     bool connectNavigatorRoute(const RoutingNavigatorScope& scope,std::uint64_t revision,std::uint64_t roster,
-                               std::uint64_t from,std::uint64_t to,bool primary){
+                               std::uint64_t from,std::uint64_t to,bool primary,bool pre=false){
         if(!wireReady()||revision!=projection.revision||roster!=projection.roster||
            scope!=RoutingNavigatorScope{projection.epoch,projection.workspace,projection.logicalToken})return false;
         const auto links=navigatorLinks(from);
         const auto target=links.find(to);
-        if(target==links.end()||(target->second!=NavigatorLink::choice&&(primary||target->second!=NavigatorLink::send)))return false;
-        send(from,primary?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(to),0);
+        if(target==links.end()||(pre&&(primary||target->second!=NavigatorLink::choice))||
+           (target->second!=NavigatorLink::choice&&(primary||target->second!=NavigatorLink::send)))return false;
+        send(from,primary?"WIRE_ROUTE_ONLY":pre?"WIRE_CONNECT_PRE":"WIRE_CONNECT",decimalText(to),0);
         return true;
     }
     bool editNavigatorRoute(const RoutingNavigatorScope& scope,std::uint64_t revision,std::uint64_t roster,
@@ -1764,7 +1780,13 @@ public:
         }else managerTarget.reset();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
-    void toggleSendsOnFaders(){if(selectedParallelSend()){sof=sof?0:selectedEdge;rebind();repaint(0,0,getWidth(),commandHeight);}}
+    void toggleSendsOnFaders(){
+        const auto destination=selectedSendDestination();
+        if(!sof&&!destination)return;
+        queue.dropUnfinished();
+        sof=sof?0:destination;
+        rebind();repaint(0,0,getWidth(),commandHeight);
+    }
     void setHostStatus(juce::String status){
         if(status!=hostStatus){hostStatus=std::move(status);repaintStatus();}
     }
@@ -1836,7 +1858,8 @@ public:
         g.setColour(juce::Colour(sof?0xffd8b981:0xffa8c3d0));
         auto icon=badge.removeFromLeft(14).withSizeKeepingCentre(12,12);
         for(int i=2;i<=10;i+=4)g.drawVerticalLine(icon.getX()+i,float(icon.getY()+2),float(icon.getBottom()-2));
-        g.drawFittedText(sof?"SOF":"MAIN MIX",badge.withTrimmedLeft(3),juce::Justification::centredLeft,1,.85f);
+        const auto* mix=projection.find(sof);
+        g.drawFittedText(mix?"SOF: "+mix->name:juce::String("MAIN MIX"),badge.withTrimmedLeft(3),juce::Justification::centredLeft,1,.85f);
     }
     // Reuse the WebView's existing 1Hz host sample. No new timer,
     // engine query or synthetic defaults for unknown readings.
@@ -1874,6 +1897,7 @@ public:
                message=="Ready"||message=="FX editor opened")return;
             parts.addIfNotAlreadyThere(prefix+message);
         };
+        if(const auto* mix=projection.find(sof))parts.add("Sends to "+mix->name);
         if(hostStatus.isNotEmpty())parts.add(hostStatus);
         if(projection.admitted){
             append(physical.status);append(controlStatus);
@@ -2048,7 +2072,7 @@ private:
     } ribbonContent;
     juce::Viewport ribbonViewport;
     std::optional<int> hostedRibbonWidth;
-    bool paintedSofBadge=false;
+    std::uint64_t paintedSofBadge=0;
     RibbonCommand sofRibbon{"SOF",RibbonCommand::Glyph::sof},
         pluginRibbon{juce::String::fromUTF8("Plugins \xc2\xb7 F8"),RibbonCommand::Glyph::plugins},
         midiRibbon{"MIDI",RibbonCommand::Glyph::midi};
@@ -2146,7 +2170,9 @@ private:
     }
     ScalarContext scalarContext()const{return {projection.epoch,projection.workspace,projection.roster};}
     bool faderPending(std::uint64_t channel)const{
-        const auto edge=channel==projection.main?0:sof;
+        const auto* send=projection.sendToMix(channel,sof);
+        if(sof&&channel!=sof&&channel!=projection.main&&!send)return false;
+        const auto edge=send?send->id:0;
         if(queue.hasFinal(scalarContext(),{channel,edge,edge?ScalarOp::wireGain:ScalarOp::fader}))return true;
         const auto& pending=gate.pending;
         return pending&&pending->channel==channel&&pending->edge==edge&&
@@ -3000,15 +3026,17 @@ private:
             else safe->send(id,"WIRE_CONNECT",decimalText(target),0);
         });
     }
-    bool selectedParallelSend()const{
-        return selectedEdge&&std::any_of(projection.edges.begin(),projection.edges.end(),[this](const auto& e){
-            return e.id==selectedEdge&&e.enabled&&!e.primary&&e.to!=projection.main;
-        });
+    std::uint64_t selectedSendDestination()const{
+        for(const auto& e:projection.edges)
+            if(e.id==selectedEdge&&e.enabled&&!e.primary&&e.to!=projection.main&&projection.find(e.to))return e.to;
+        return 0;
     }
     bool selectAcceptedWire(std::uint64_t id){
         for(const auto& e:projection.edges)if(e.id==id&&e.enabled&&e.to!=projection.main){
             if(selectedEdge!=id||selection!=e.from||visualSelection!=e.from){
-                queue.dropUnfinished();selection=visualSelection=e.from;selectedEdge=id;sof=0;layoutDirty=true;rebind();
+                queue.dropUnfinished();selection=visualSelection=e.from;selectedEdge=id;
+                if(sof&&sof!=e.to)sof=e.primary?0:e.to;
+                layoutDirty=true;rebind();
             }
             return true;
         }
@@ -3035,7 +3063,7 @@ private:
             else if(!edge.primary&&n==3)safe->send(edge.from,"SET_SEND_ENABLED",!edge.sendEnabled,edge.id);
         });
     }
-    void select(std::uint64_t id){if(selection!=id){cancelWireDraft();dismissWireBusChoice();queue.dropUnfinished();selection=id;sof=0;selectedEdge=0;layoutDirty=true;rebind();}}
+    void select(std::uint64_t id){if(selection!=id){cancelWireDraft();dismissWireBusChoice();queue.dropUnfinished();selection=id;selectedEdge=0;layoutDirty=true;rebind();}}
     static juce::String bankLabel(BankRange range){
         if(!range.first)return "CH";
         return "CH "+juce::String(static_cast<int>(range.first)).paddedLeft('0',2)+
@@ -3093,8 +3121,11 @@ private:
         if(fold.wire)refreshWireProjection(paintedLayout);
     }
     void rebind(){
-        if(paintedSofBadge!=(sof!=0)){
-            paintedSofBadge=sof!=0;
+        const auto* mix=projection.find(sof);
+        const auto sofLabel=mix?"Sends to "+mix->name+" (click to return to MAIN)":juce::String("Sends on faders");
+        if(sofRibbon.getTooltip()!=sofLabel){sofRibbon.setTooltip(sofLabel);sofRibbon.setTitle(sofLabel);}
+        if(paintedSofBadge!=sof){
+            paintedSofBadge=sof;
             if(onMixerRibbonBadgeChanged)onMixerRibbonBadgeChanged();
         }
         syncFxManagerInsert();
@@ -3161,7 +3192,7 @@ private:
         const auto t=now();
         const bool trackAvailable=stripCreationReady(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
-        if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),selectedParallelSend());
+        if(onRoutingState)onRoutingState(trackAvailable,stripCreationReady(MixerStripKind::aux,t),sof||selectedSendDestination());
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}

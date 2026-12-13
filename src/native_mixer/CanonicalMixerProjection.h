@@ -136,6 +136,15 @@ struct MixerProjection {
         auto it=std::find_if(channels.begin(),channels.end(),[id](const auto& c){return c.id==id;});
         return it==channels.end()?nullptr:&*it;
     }
+    const EdgeView* sendToMix(std::uint64_t source,std::uint64_t destination) const noexcept {
+        if(!source||!destination||source==destination||destination==main)return nullptr;
+        const EdgeView* found=nullptr;
+        for(const auto& edge:edges)if(edge.from==source&&edge.to==destination&&edge.enabled&&!edge.primary){
+            if(found)return nullptr; // ambiguous input never edits either send
+            found=&edge; // Send OFF still owns its gain; editing does not turn it on.
+        }
+        return found;
+    }
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!c.known)return false;
         if(op=="SET_INPUT_POLARITY")
@@ -342,7 +351,8 @@ public:
     }
     static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT"||op=="LOAD_INSERT";}
     static bool structural(const juce::String& op){return topology(op)||rackEdit(op)||op=="SET_PROCESSING_FORMAT";}
-    static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
+    static constexpr double monitorStartGain=0.12589254117941673; // -18 dB
+    static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_CONNECT_PRE"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
     static juce::String projectedOp(const MixerProjection& p,const juce::String& op){
         if(!p.logicalOnly)return canonicalOp(op);
@@ -521,7 +531,9 @@ public:
         auto n=finiteNumber(value);
         auto dest=decimalId(value);const auto* send=findSend(p,channel,edge);
         const auto* target=dest?p.find(*dest):nullptr;
-        const bool connect=op=="WIRE_CONNECT"&&target&&target->id!=channel&&
+        const bool preConnect=op=="WIRE_CONNECT_PRE";
+        const bool connect=(op=="WIRE_CONNECT"||preConnect)&&target&&target->id!=channel&&
+            (!preConnect||target->role=="GROUP")&&
             (target->role=="INPUT"||target->role=="GROUP"||target->role=="FX_RETURN")&&
             std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.from==channel&&e.to==target->id;});
         const bool routeOnly=op=="WIRE_ROUTE_ONLY"&&target&&target->id!=channel&&target->id!=c->out&&
@@ -571,8 +583,8 @@ public:
                     if(connect||routeOnly){
                         step.setProperty("op",routeOnly?"ROUTE_ONLY":"CONNECT");
                         step.setProperty("to",value);
-                        step.setProperty("gainLinear",1.);
-                        if(connect)step.setProperty("tap","POST_FADER");
+                        step.setProperty("gainLinear",preConnect?monitorStartGain:1.);
+                        if(connect)step.setProperty("tap",preConnect?"PRE_FADER":"POST_FADER");
                     }else if(clearPrimary)step.setProperty("op","DISCONNECT");
                     else{step.setProperty("op","REMOVE");step.setProperty("edgeId",decimalText(edge));}
                     out.setProperty("changes",juce::var(juce::Array<juce::var>{change}));
@@ -607,7 +619,7 @@ public:
         request->setProperty("targetChannelId",decimalText(channel));request->setProperty("operation",canonicalOp(op));
         if(topology(op)){
             auto change=std::make_unique<juce::DynamicObject>();change->setProperty("from",decimalText(channel));
-            if(connect||routeOnly){change->setProperty("op",routeOnly?"ROUTE_ONLY":"CONNECT");change->setProperty("to",value);change->setProperty("tap","POST_FADER");change->setProperty("gainLinear",1.);}
+            if(connect||routeOnly){change->setProperty("op",routeOnly?"ROUTE_ONLY":"CONNECT");change->setProperty("to",value);change->setProperty("tap",preConnect?"PRE_FADER":"POST_FADER");change->setProperty("gainLinear",preConnect?monitorStartGain:1.);}
             else{change->setProperty("op",op=="WIRE_REMOVE"||clearPrimary?"REMOVE":"SET_TAP");change->setProperty("edgeId",decimalText(edge));if(op=="WIRE_TAP")change->setProperty("tap",value);}
             juce::Array<juce::var> changes;changes.add(juce::var(change.release()));payload->setProperty("changes",juce::var(changes));
         }else if(op=="SET_SEND_ENABLED"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("enabled",value);}
@@ -816,7 +828,12 @@ public:
         else if(q.op=="SET_INPUT_GAIN")ok=c.inputGain&&matchesValue(*c.inputGain);
         else if(q.op=="SET_WIRE_SUM_GAIN")ok=c.wireGain&&matchesValue(*c.wireGain);
         else if(q.op=="SET_WIRE_GAIN"){const auto* send=findSend(p,q.channel,q.edge);ok=send&&matchesValue(send->gain>0?20*std::log10(send->gain):-60.);}
-        else if(q.op=="WIRE_CONNECT"){auto to=decimalId(q.value);if(to)for(const auto& e:p.edges)if(e.from==q.channel&&e.to==*to&&e.enabled&&!e.primary&&e.tap=="POST_FADER"&&std::abs(e.gain-1.)<.001)ok=true;}
+        else if(q.op=="WIRE_CONNECT"||q.op=="WIRE_CONNECT_PRE"){
+            const auto to=decimalId(q.value);const bool pre=q.op=="WIRE_CONNECT_PRE";
+            if(const auto* e=to?p.sendToMix(q.channel,*to):nullptr)
+                ok=e->tap==(pre?"PRE_FADER":"POST_FADER")&&
+                    std::abs(e->gain-(pre?monitorStartGain:1.))<.001;
+        }
         else if(q.op=="WIRE_ROUTE_ONLY"){auto to=decimalId(q.value);ok=to&&c.out==*to&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.from==q.channel&&e.to==*to&&e.enabled&&e.primary;});}
         else if(q.op=="WIRE_CLEAR_PRIMARY")ok=c.out==0&&std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==q.edge;});
         else if(q.op=="WIRE_REMOVE")ok=std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==q.edge;});
