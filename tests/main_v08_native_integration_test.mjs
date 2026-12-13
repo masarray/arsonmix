@@ -304,7 +304,7 @@ test("native modal siblings keep precedence across Record, DLMS, and explicit Yo
 
 test("selecting a native ribbon workflow restores the mixer body under that ribbon",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
- assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*const auto workflow=workflowTabs\(\)\[i\]->workflow\(\);\s*if\(workflow==Workflow::audioIo&&nativeActive\(\)\)\{showMixerWorkflow\(workflow\);openAudioIo\(\);return;\}\s*if\(workflow==Workflow::dlms\)\{openDlms\(\);return;\}\s*showMixerWorkflow\(workflow\);/);
+ assert.match(shell,/tabs\[i\]->onClick=\[this,i\]\{\s*const auto workflow=workflowTabs\(\)\[i\]->workflow\(\);\s*if\(workflow==Workflow::audioIo&&nativeActive\(\)\)\{showMixerWorkflow\(workflow\);openAudioIo\(\);return;\}\s*if\(workflow==Workflow::dlms\)\{openDlms\(\);return;\}\s*if\(workflow==Workflow::record\)\{openRecord\(\);return;\}\s*showMixerWorkflow\(workflow\);/);
  assert.match(shell,/void showMixerWorkflow\(Workflow i\)\{[\s\S]*?if\(nativeActive\(\)&&onBodyWorkspace\)onBodyWorkspace\(BodyWorkspace::mixer\);\s*selectWorkflow\(i\);/);
  assert.match(shell,/audioPanel\.onInspect=\[this\]\{audioPanel\.hide\(\);showMixerWorkflow\(Workflow::routing\);native\.toggleRoutesNavigator\(true\);\};/);
  assert.match(main,/if\(editorPlacement_\.desired!=Placement::hidden&&editorPlacement_\.desired!=Placement::floating\)\s*setAudioEditorPlacement\(Placement::hidden\);/);

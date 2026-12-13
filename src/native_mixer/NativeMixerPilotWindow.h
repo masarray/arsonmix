@@ -398,6 +398,7 @@ private:
             const auto workflow=workflowTabs()[i]->workflow();
             if(workflow==Workflow::audioIo&&nativeActive()){showMixerWorkflow(workflow);openAudioIo();return;}
             if(workflow==Workflow::dlms){openDlms();return;}
+            if(workflow==Workflow::record){openRecord();return;}
             showMixerWorkflow(workflow);
             if(workflow==Workflow::player)dispatchAudioIo("nativeAuxPlayer");
         };
@@ -467,7 +468,7 @@ private:
                     if(result>=16){
                         if(result==18)safe->openDlms();
                         else if(result==16)safe->showMixerWorkflow(Workflow::mixer);
-                        else if(safe->onBodyWorkspace){safe->selectWorkflow(Workflow::mixer);safe->onBodyWorkspace(BodyWorkspace::record);}
+                        else safe->openRecord();
                         return;
                     }
                     if(result>=13){
@@ -594,6 +595,12 @@ public:
         selectWorkflow(Workflow::dlms);onBodyWorkspace(BodyWorkspace::dlms);
     }
     std::function<void(unsigned)> onDlmsSection;
+    void openRecord(){
+        if(!nativeActive()||!onBodyWorkspace)return;
+        selectWorkflow(Workflow::record);
+        onBodyWorkspace(BodyWorkspace::record);
+    }
+    void recordClosed(){if(currentWorkflow==Workflow::record)selectWorkflow(Workflow::mixer);}
     void dlmsClosed(){if(currentWorkflow==Workflow::dlms)selectWorkflow(Workflow::mixer);}
     void openAudioIo(){if(nativeActive()){if(currentWorkflow!=Workflow::dlms)selectWorkflow(Workflow::audioIo);native.closeRouting();audioPanel.open();}}
     void presentAudioIoRecovery(bool firstSetup=false){
@@ -651,14 +658,17 @@ public:
                 const auto tabs=workflowTabs();
                 const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
                 compactWorkflows=!showWideWorkflows(available);
-                const int count=compactWorkflows?4:static_cast<int>(tabs.size());
+                const bool compactRecord=showCompactRecordTab(available);
+                const auto lastCompact=currentWorkflow==Workflow::record&&!compactRecord?Workflow::record:Workflow::dlms;
+                const int count=compactWorkflows?(compactRecord?5:4):static_cast<int>(tabs.size());
                 const auto preferred=getWidth()<=760?80:getWidth()<=1200?90:NativeWorkflowTab::designAdvance;
                 const int advance=std::min(available/count,preferred);
                 for(std::size_t i=0;i<tabs.size();++i){
                     auto* tab=tabs[i];
                     const auto workflow=tab->workflow();
                     const bool visible=!compactWorkflows||workflow==Workflow::mixer||workflow==Workflow::audioIo||
-                                       workflow==Workflow::browser||workflow==Workflow::dlms;
+                                       workflow==Workflow::browser||workflow==lastCompact||
+                                       (compactRecord&&workflow==Workflow::record);
                     tab->setVisible(visible);
                     tab->setBounds(visible?centredChrome(bar.removeFromLeft(advance),NativeWorkflowTab::svgHeight)
                                           :juce::Rectangle<int>{});
@@ -836,7 +846,7 @@ private:
         if(!legacy||audioPanel.busy())return;
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
-    std::array<NativeWorkflowTab*,8> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&dlmsTab};}
+    std::array<NativeWorkflowTab*,9> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab};}
     std::array<juce::TextButton*,11> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
@@ -918,7 +928,7 @@ private:
     NativeShowPanel showLibrary;
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},ioTab{"Audio I/O",Workflow::audioIo},
         fxTab{"Effects",Workflow::fx},routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},
-        playerTab{"Player",Workflow::player},browserTab{"Browser",Workflow::browser},dlmsTab{"DLMS",Workflow::dlms};
+        playerTab{"Player",Workflow::player},browserTab{"Browser",Workflow::browser},recordTab{"Record",Workflow::record},dlmsTab{"DLMS",Workflow::dlms};
     juce::TextButton playerOpen{"Open Player"},playerQueue{"Queue"};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;

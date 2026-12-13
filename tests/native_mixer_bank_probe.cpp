@@ -3122,8 +3122,10 @@ int runBankProbe(int argc,char** argv){
                 for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
                 controls.push_back(bounds);
             }
-            const bool wide=w>=960;
-            check(controls.size()==(wide?15u:11u),"responsive tabs, app menu, captions and all three header shortcuts");
+            const auto available=w-129-3*(w<=1000?30:34)-3*28-NativeWorkflowTab::overlap;
+            const bool wide=showWideWorkflows(available),compactRecord=showCompactRecordTab(available);
+            const auto total=wide?9u:compactRecord?5u:4u;
+            check(controls.size()==total+7u,"responsive tabs, app menu, captions and all three header shortcuts");
             std::vector<juce::Rectangle<int>> lenses;
             std::vector<std::pair<int,juce::String>> ordered;
             for(auto* child:host.getChildren())if(auto* tab=dynamic_cast<NativeWorkflowTab*>(child);tab&&tab->isVisible()){
@@ -3132,11 +3134,12 @@ int runBankProbe(int argc,char** argv){
             std::sort(ordered.begin(),ordered.end());
             juce::StringArray names;
             for(const auto& item:ordered)names.add(item.second);
-            const auto expected=wide?juce::StringArray{"Mixer","Browser","Audio I/O","Effects","Routing","Scenes","Player","DLMS"}:
+            const auto expected=wide?juce::StringArray{"Mixer","Browser","Audio I/O","Effects","Routing","Scenes","Player","Record","DLMS"}:
+                compactRecord?juce::StringArray{"Mixer","Browser","Audio I/O","Record","DLMS"}:
                 juce::StringArray{"Mixer","Browser","Audio I/O","DLMS"};
             check(names==expected,"exact responsive workflow display order and captions");
             std::sort(lenses.begin(),lenses.end(),[](const auto& a,const auto& b){return a.getX()<b.getX();});
-            check(lenses.size()==(wide?8u:4u),"eight desktop or four compact workflow lenses");
+            check(lenses.size()==total,"desktop or compact workflow lenses match the available header");
             for(std::size_t i=1;i<lenses.size();++i){
                 check(lenses[i-1].getRight()-lenses[i].getX()==22,"tab lenses overlap by 22px; hit boxes remain disjoint");
                 if(w==1920)check(lenses[i].getWidth()==126&&lenses[i].getX()-lenses[i-1].getX()==104,"WebView desktop lens pitch");
@@ -3212,6 +3215,16 @@ int runBankProbe(int argc,char** argv){
         suno->onClick();
         check(browserShortcut=="https://suno.com/"&&browserCommand==previousBrowserCommand,
               "Suno opens in the same workspace without issuing a playback or visibility command");
+        auto* recordTab=findButton("Record");
+        auto body=NativeMixerHostSurface::BodyWorkspace::mixer;
+        host.onBodyWorkspace=[&](auto next){body=next;};
+        check(recordTab&&shownInHost(recordTab),"Record is a real tab at desktop width");
+        recordTab->onClick();
+        check(body==NativeMixerHostSurface::BodyWorkspace::record&&recordTab->getToggleState(),
+              "Record selects the existing Audio Editor workspace");
+        host.recordClosed();
+        check(mixerTab->getToggleState()&&!recordTab->getToggleState(),
+              "Closing Record returns the selected tab to Mixer");
         rackTab->onClick();
         check(rackTab->getToggleState()&&!shownInHost(open)&&fxManagerRibbon->isVisible()&&shownInHost(playerShortcut),
             "Effects tools replace Browser tools while Player remains available from titlebar");

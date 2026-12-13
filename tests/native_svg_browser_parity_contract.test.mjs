@@ -126,7 +126,7 @@ test('SVG application input shares the asynchronous worker, never an optimistic 
 
 test('Browser ribbon is contextual and music sources reuse the existing runtime',()=>{
   const workspace=read('src/browser/NativeBrowserWorkspace.h');
-  assert.match(native,/return \{&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&dlmsTab\}/);
+  assert.match(native,/return \{&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab\}/);
   assert.match(native,/browserViewport\.setVisible\(show&&i==Workflow::browser\)/);
   assert.match(native,/browserToggle\.onClick=\[this\]\{[\s\S]*?onBrowser\(0\);/);
   assert.match(main,/browserHost_->openShortcut\(url\)/);
@@ -195,7 +195,7 @@ test('Player uses the existing native transport and compact tabs retain menu acc
   assert.match(native,/for\(auto\* button:ribbonButtons\(\)\)if\(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible\(\)\)\{[\s\S]*?button->setBounds\(tools.removeFromLeft\(width\)\)/);
   assert.match(main,/if\(action=="nativeAuxPlayer"\)\{openNativePlayer\(\);return;\}/);
   assert.match(native,/compactWorkflows=!showWideWorkflows\(available\)/);
-  assert.match(native,/!compactWorkflows\|\|workflow==Workflow::mixer\|\|workflow==Workflow::audioIo\|\|\s*workflow==Workflow::browser\|\|workflow==Workflow::dlms/);
+  assert.match(native,/!compactWorkflows\|\|workflow==Workflow::mixer\|\|workflow==Workflow::audioIo\|\|\s*workflow==Workflow::browser\|\|workflow==lastCompact/);
   for(const [id,label] of [[19,'Effects'],[20,'Routing'],[21,'Scenes']])
     assert.ok(native.includes('menu.addItem('+id+',"'+label+'"'));
   assert.match(native,/quickPlayer\.onClick=\[this\]\{dispatchAudioIo\("nativeAuxPlayer"\)/);
@@ -388,4 +388,16 @@ test('native header shares one caption and right-click owner selection leaves ro
   assert.match(bank,/soundPad->setVisualSelected\(true\)/);
   assert.match(pad,/const auto c=p.getCentre\(\)/);
   assert.match(shell,/browserToggle.setTitle\(caption\)/);
+});
+
+test('Record is a native workflow tab sharing the existing Audio Editor body',()=>{
+  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const tabs=read('src/native_mixer/NativeWorkflowTab.h');
+  const main=read('src/Main.cpp');
+  assert.match(tabs,/dlms, record/);
+  assert.match(shell,/recordTab\{"Record",Workflow::record\}/);
+  assert.match(shell,/&playerTab,&recordTab,&dlmsTab/);
+  assert.match(shell,/selectWorkflow\(Workflow::record\);\s*onBodyWorkspace\(BodyWorkspace::record\)/);
+  assert.match(main,/if\(panel==Panel::record\)\{\s*ensureAudioEditor\(\);\s*setAudioEditorPlacement\(Placement::full\)/);
+  assert.match(main,/nativeMixerHost_->recordClosed\(\)/);
 });

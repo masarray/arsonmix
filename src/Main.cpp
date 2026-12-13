@@ -1783,6 +1783,9 @@ public:
             audioEditorFloat_->clearContentComponent();audioEditorFloat_->setVisible(false);
         }
         editorPlacement_.select(placement);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&(placement==P::hidden||placement==P::floating))nativeMixerHost_->recordClosed();
+#endif
         if(placement==P::floating){
             resized(); // release embedded peer before moving the single view
             if(!audioEditorFloat_){
