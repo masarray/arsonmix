@@ -91,8 +91,12 @@ public:
         const Endpoint* preferred=nullptr;
         std::size_t best=recent.size();
         bool repeatedDefault=false;
+        const Endpoint* onlyPhysical=nullptr;
+        unsigned physicalCount=0;
         for(const auto& ep:rows){
             if(ep.name==originalLabel||verifiedPhysicalRender(rows,ep.name)!=&ep)continue;
+            onlyPhysical=&ep;
+            ++physicalCount;
             if(ep.currentDefaultRender){
                 if(defaultChoice)repeatedDefault=true;
                 defaultChoice=&ep;
@@ -102,7 +106,10 @@ public:
                 best=static_cast<std::size_t>(rank);preferred=&ep;
             }
         }
-        if(auto* selected=preferred?preferred:repeatedDefault?nullptr:defaultChoice)
+        // If Windows defaults to a virtual cable, a sole verified physical
+        // output can still be offered. Never pick arbitrarily between two.
+        if(auto* selected=preferred?preferred:repeatedDefault?nullptr:
+            defaultChoice?defaultChoice:physicalCount==1?onlyPhysical:nullptr)
             return *selected;
         return {};
     }

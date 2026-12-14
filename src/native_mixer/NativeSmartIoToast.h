@@ -93,6 +93,7 @@ public:
         offerRecovery(deviceName,detail);
         if(!recoveryShowing())return;
         startupPrompt=true;
+        needsManualHelp=!choices&&detail!="Looking for your audio device";
         useDevice.setButtonText("Choose device");
         useDevice.setVisible(choices);
         resized();repaint();
@@ -100,6 +101,7 @@ public:
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
         startupPrompt=false;
+        needsManualHelp=suggested.isEmpty()&&reason!="Looking for a replacement output";
         useDevice.setButtonText("Use this device");
         // Stay visible during the episode; a timer never accepts a device.
         present(Stage::recovery,suggested.isNotEmpty()?suggested:juce::String("Audio Asistant"),
@@ -191,7 +193,7 @@ public:
         const auto art=artworkBounds();
         const auto now=juce::Time::getMillisecondCounter();
         const auto motionAge=now-motionStarted;
-        paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted));
+        paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,phase==Stage::recovery&&needsManualHelp));
         const bool shortRecovery=hasActions()&&getHeight()<104;
         const int textHeight=hint.isEmpty()||shortRecovery?39:55;
         const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
@@ -470,7 +472,7 @@ private:
     }
     void scheduleNextFrame(juce::uint32 elapsed){
         const auto age=juce::Time::getMillisecondCounter()-motionStarted;
-        const auto pose=smartIoRobotPose(age,motionStarted);
+        const auto pose=smartIoRobotPose(age,motionStarted,phase==Stage::recovery&&needsManualHelp);
         const auto remaining=life?life-elapsed:pose.nextFrame;
         const auto frame=age<settleEnds?16u:pose.nextFrame;
         const auto idle=juce::Time::getMillisecondCounter()-lastEngaged;
@@ -513,7 +515,7 @@ private:
         const bool primary_;
     };
     DismissButton close;
-    bool startupPrompt=false,micAvailable=false;
+    bool startupPrompt=false,micAvailable=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     juce::String device{"Audio Asistant"},hint,playbackDevice;

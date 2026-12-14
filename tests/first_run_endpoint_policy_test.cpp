@@ -176,7 +176,10 @@ int main()
         inventory[2].stereo=false;
         expect(choice()==physical.id,"no available learned output uses verified Windows default");
         inventory[1].currentDefaultRender=false;
-        expect(choice().empty(),"no default or eligible learned output: let the user choose");
+        expect(choice().empty(),"multiple verified alternatives: let the user choose");
+        inventory[3].active=false;
+        expect(choice()==physical.id,"sole physical stereo candidate is offered even when default is virtual");
+        inventory[3].active=true;
         inventory[2]=monitors;
         inventory.push_back(monitors);
         expect(choice().empty(),"duplicate ID or duplicate label cannot be a suggestion");

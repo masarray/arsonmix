@@ -35,12 +35,19 @@ int main() {
     assert(w0.expression==SmartIoRobotExpression::warm && w0.eyelid==1.f);
     for(const std::uint32_t seed : {0u,1u,143u,837625u,0xffffffffu}) {
         int blinks=0,shortToastBlinks=0;
+        int helpOnset=-1;
         std::uint32_t first=0,last=0,shortest=99999,longest=0;
         bool closed=false, changesWithSeed=false, movesEyesAlone=false, blinksAlone=false;
         int headSamples=0;
         std::array<bool,6> seen{};
         for(std::uint32_t age=0;age<30000;++age) {
             const auto a=smartIoRobotPose(age,seed), b=smartIoRobotPose(age,seed+97u);
+            const auto help=smartIoRobotPose(age,seed,true);
+            assert(help.head==a.head&&help.eyelid==a.eyelid);
+            if(help.expressionStrength>.5f&&helpOnset<0)helpOnset=int(age);
+            assert(help.expression==SmartIoRobotExpression::warm||help.expression==SmartIoRobotExpression::curious||
+                help.expression==SmartIoRobotExpression::focused);
+            assert(help.nextFrame>0u&&help.nextFrame<4000u);
             assert(a.head==b.head); // Changing facial randomness never changes head timing.
             changesWithSeed|=a.eyelid!=b.eyelid||a.gaze!=b.gaze||a.expression!=b.expression;
             movesEyesAlone|=std::abs(a.gaze)>.9f&&a.head==0.f;
@@ -59,6 +66,7 @@ int main() {
             assert(a.eyelid>=0.f&&a.eyelid<=1.f&&std::abs(a.head)<=1.f);
             assert(a.nextFrame>0u&&a.nextFrame<4000u);
         }
+        assert(helpOnset>=0&&helpOnset<250);
         assert(first>=445u&&first<830u&&shortToastBlinks>=2);
         assert(blinks>=15&&blinks<=17&&longest>shortest+220u&&shortest>950u);
         assert(changesWithSeed&&movesEyesAlone&&blinksAlone);

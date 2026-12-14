@@ -1657,7 +1657,9 @@ test('OS arrival reopens only a closed or nonprogressing original device under b
  assert.match(arrival,/arrivalReopenAttempts_>=2/);
  assert.match(arrival,/device&&device->isOpen\(\)&&engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
  assert.match(arrival,/automaticDriverLifecycleBlocked\(\)\|\|engine_\.directCallbackInFlight\(\)/);
- assert.match(arrival,/selectedRetainedAsioDriverForReopen\(\)/);
+ assert.match(arrival,/retainedAsioSetupForReopen\(\)[\s\S]*?wanted=\*retained/);
+ assert.match(arrival,/if\(error.isEmpty\(\)\|\|arrivalReopenAttempts_>=2\)deviceArrivalAt_=0;/);
+ assert.match(main,/deviceArrivalAt_=now;\s*deviceArrivalCallback_=engine_\.directCallbackCount\(\)/);
  assert.match(arrival,/wanted\.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName/);
  assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
  assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);

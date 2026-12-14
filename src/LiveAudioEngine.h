@@ -921,25 +921,32 @@ public:
             dryRoutingLab_.matchesSessionDevice(pins) && dryRoutingLab_.epoch()==ep &&
             directFence_.permitted();
     }
-    // An ASIO driver restart can leave JUCE with NO current device object.
-    // Only the previously selected, explicitly approved driver name and its
-    // FULL registered CLSID may be reopened; never choose a default endpoint.
-    // CONTROL only: registry lookup and JUCE setup are forbidden in callback.
-    bool selectedRetainedAsioDriverForReopen() {
-        if(deviceManager_.getCurrentAudioDevice() || !acceptedMixerBinding_ ||
-           acceptedMixerBinding_->backend!="ASIO" ||
-           !asioPinnedRegistration_.valid() || !attached_ || independent_.active() ||
-           deviceManager_.getCurrentAudioDeviceType()!="ASIO")return false;
-        juce::AudioDeviceManager::AudioDeviceSetup setup;
-        deviceManager_.getAudioDeviceSetup(setup);
-        if(setup.outputDeviceName.isEmpty() ||
-           setup.outputDeviceName!=acceptedMixerBinding_->playback ||
-           (!setup.inputDeviceName.isEmpty() &&
-            setup.inputDeviceName!=acceptedMixerBinding_->capture))return false;
+    // JUCE may clear its current setup when a failed reopen has destroyed
+    // the driver object. Reconstruct only from the last accepted binding,
+    // never from the failed setup or Windows' default.
+    std::optional<juce::AudioDeviceManager::AudioDeviceSetup> retainedAsioSetupForReopen() {
+        if(driverReadbackBlocked_||!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO"||
+           !asioPinnedRegistration_.valid()||!attached_||independent_.active()||
+           deviceManager_.getCurrentAudioDeviceType()!="ASIO")return {};
+        const auto& accepted=*acceptedMixerBinding_;
         const auto registered=armix::device::AsioRegistryIdentityProbe::resolve(
-            std::wstring(setup.outputDeviceName.toWideCharPointer()));
-        return registered.registration.ok() &&
-            asioPinnedRegistration_.sameDriverClass(registered.registration.identity);
+            std::wstring(accepted.playback.toWideCharPointer()));
+        if(!registered.registration.ok()||
+           !asioPinnedRegistration_.sameDriverClass(registered.registration.identity))return {};
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        setup.outputDeviceName=accepted.playback;
+        setup.inputDeviceName=accepted.capture;
+        setup.sampleRate=accepted.rate;
+        setup.bufferSize=accepted.frames;
+        setup.inputChannels.parseString(accepted.inputMask,16);
+        setup.outputChannels.parseString(accepted.outputMask,16);
+        setup.useDefaultInputChannels=false;
+        setup.useDefaultOutputChannels=false;
+        if(setup.outputChannels.countNumberOfSetBits()<2)return {};
+        return setup;
+    }
+    bool selectedRetainedAsioDriverForReopen() {
+        return !deviceManager_.getCurrentAudioDevice()&&retainedAsioSetupForReopen().has_value();
     }
     bool authorizeRetainedAsioRestart() {
         if(driverReadbackBlocked_||!hasRetainedNativeSession() || !acceptedMixerBinding_ ||

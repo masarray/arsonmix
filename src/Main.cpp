@@ -21120,7 +21120,9 @@ private:
             deviceArrivalAt_=0;return;
         }
         const auto owner=engine_.retainedNativeEpoch();
-        if(deviceArrivalOwner_!=owner){deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;}
+        if(deviceArrivalOwner_!=owner||now-lastArrivalReopenAt_>=8000){
+            deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;
+        }
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
         if(device&&device->isOpen()&&engine_.directCallbackCount()!=deviceArrivalCallback_){
@@ -21133,9 +21135,12 @@ private:
         juce::AudioDeviceManager::AudioDeviceSetup wanted;
         manager.getAudioDeviceSetup(wanted);
         if(backend=="ASIO"){
-            if(device?!engine_.sameRetainedAsioDriver():!engine_.selectedRetainedAsioDriverForReopen()){
+            if(device&&!engine_.sameRetainedAsioDriver()){
                 deviceArrivalAt_=0;return;
             }
+            const auto retained=engine_.retainedAsioSetupForReopen();
+            if(!retained){deviceArrivalAt_=0;return;}
+            wanted=*retained;
         }else if(backend=="Windows Audio"){
             if(!verifiedWasapiSetup_||wanted.inputDeviceName!=verifiedWasapiSetup_->inputDeviceName||
                wanted.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName){
@@ -21145,10 +21150,13 @@ private:
         }else {deviceArrivalAt_=0;return;}
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease||automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
-        deviceArrivalAt_=0;lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
-        if(!armStartupDeviceOpen())return;
+        lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
+        if(!armStartupDeviceOpen()){deviceArrivalAt_=0;return;}
         const auto error=openSelectedAudioDevice(backend,wanted,true);
         completeStartupDeviceOpen();
+        // One further try inside the same short event window: PnP can
+        // notify before a vendor ASIO stream accepts open. Never idle-poll.
+        if(error.isEmpty()||arrivalReopenAttempts_>=2)deviceArrivalAt_=0;
         diagnostics_.record(error.isEmpty()?"RETAINED_DEVICE_ARRIVAL_OPENED":"RETAINED_DEVICE_ARRIVAL_FAILED",error);
         // No arm, no graph restore, no fallback backend. Fresh callback and
         // stable original identity still must pass existing rebind admission.
@@ -21477,7 +21485,12 @@ private:
                 return;
             }
             juce::AudioDeviceManager::AudioDeviceSetup setup;
-            engine_.devices().getAudioDeviceSetup(setup);
+            if(device)engine_.devices().getAudioDeviceSetup(setup);
+            else {
+                const auto pinned=engine_.retainedAsioSetupForReopen();
+                if(!pinned)return;
+                setup=*pinned;
+            }
             // ASIO4ALL can rediscover WDM pins. Other drivers must reopen
             // their selected masks; a restart is not a new device selection.
             const bool refreshWdm=setup.outputDeviceName.startsWithIgnoreCase("ASIO4ALL");
@@ -22030,6 +22043,18 @@ private:
         // The retention gate closes only on an actual epoch/owner change.
         diagnostics_.record ("DEVICE_CHANGE", "Device manager event");
         if(automaticDriverLifecycleBlocked())return; // no driver readback on a held callback
+#if defined(_WIN32)
+        // JUCE is a second event source after a backend device-list rebuild.
+        // Ignore echoes from our own failed open; the active episode already
+        // has a bounded retry, and a true later event gets a fresh window.
+        const auto now=monotonicMilliseconds();
+        if(!deviceArrivalAt_&&engine_.hasRetainedNativeSession()&&!engine_.directRouteAuthorized()&&
+           engine_.devices().getCurrentAudioDeviceType()=="ASIO"&&
+           (!lastArrivalReopenAt_||now-lastArrivalReopenAt_>=8000)){
+            deviceArrivalAt_=now;
+            deviceArrivalCallback_=engine_.directCallbackCount();
+        }
+#endif
         if(retainedOfflineFxActive_&&!mixerSessionWorker_.busy())invalidateOfflineAutoAttempt();
         if(!pendingRetainedFxCapture_ && !retainedOfflineFxActive_ && !deviceApply_.busy() &&
            engine_.recoverSameWasapiMixer()) {
