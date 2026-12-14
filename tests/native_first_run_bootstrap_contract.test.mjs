@@ -225,3 +225,18 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(toast,/return dx\*dx\+dy\*dy<=144.f/);
   assert.doesNotMatch(toast,/dispatchAudioIo|dispatchFile|onApply|beginManualAudioSetup/);
 });
+
+test('runtime disconnect offers explicit robot actions without opening full Audio I/O',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const branch=main.split('nativeSetupRecoveryEpisode_=recoveryEpisode;')[1].split('browser_.emitEventIfBrowserIsVisible')[0];
+  assert.match(branch,/nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode\)/);
+  assert.doesNotMatch(branch,/presentAudioIoRecovery|applyCustomAudioDevice/);
+  const present=host.split('void offerAudioIoRecovery(')[1].split('void clearAudioIoRecovery')[0];
+  assert.match(present,/smartIoToast\.offerRecovery[\s\S]*?dispatchAudioIo\("nativeAudioIoInventory"\)/);
+  assert.doesNotMatch(present,/openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
+  const use=host.split('void useSmartIoRecoveryOutput(')[1].split('void showSmartIoToast')[0];
+  assert.match(use,/recoveryOutputCandidate[\s\S]*?nativeDeviceRequest[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
+  assert.match(host,/smartIoToast\.onManual=\[this\][\s\S]*?presentAudioIoRecovery\(\)/);
+  assert.match(toast,/mixer\.smartIo\.useDevice[\s\S]*?mixer\.smartIo\.manual/);
+});

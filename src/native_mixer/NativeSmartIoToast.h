@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../EmbeddedInterLookAndFeel.h"
+#include "../NativeTitaniumFxControls.h"
 #include "NativeMixerArtworkBinary.h"
 #include "SmartIoRobotMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -13,8 +14,8 @@ namespace armix::native_mixer {
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84;
-    enum class Stage { standby, detected, preparing, deviceReady, routeReady };
+    static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84,recoveryHeight=114;
+    enum class Stage { standby, detected, preparing, deviceReady, routeReady, recovery };
     static constexpr juce::uint32 idleDelayMs=4500,idleFadeMs=220;
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
         if(idleMs<=idleDelayMs)return 1.f;
@@ -22,12 +23,16 @@ public:
         return 1.f-.25f*easing;
     }
     NativeSmartIoToast() {
-        // Only the small drag handle and close button capture input.
+        // Only the drag handle, Close and explicit recovery actions capture input.
         // The rest remains click-through, including over the Browser canvas.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
         addAndMakeVisible(grip);
         addAndMakeVisible(close);
+        addChildComponent(useDevice);addChildComponent(manual);
+        useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
+        useDevice.onClick=[this]{if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
+        manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
         grip.onStart=[this]{dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
         grip.onMove=[this](juce::Point<int> delta){
             if(placement.isEmpty()||(delta==juce::Point<int>{}&&!dragged))return;
@@ -72,10 +77,20 @@ public:
     }
     void placeIn(juce::Rectangle<int> area,int width){
         placement=area;
-        const int height=preferredHeight;
+        const int height=std::min(area.getHeight(),phase==Stage::recovery?recoveryHeight:preferredHeight);
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
+    std::function<void()> onUseDevice,onManual;
+    void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
+        if(!isVisible()||dismissed)return;
+        // Stay visible during the episode; a timer never accepts a device.
+        present(Stage::recovery,suggested.isNotEmpty()?suggested:juce::String("Audio Asistant"),
+                reason.isNotEmpty()?reason:suggested.isNotEmpty()?juce::String("Device disconnected"):juce::String("No safe output suggestion"));
+        useDevice.setVisible(suggested.isNotEmpty());
+        manual.setVisible(true);resized();
+    }
+    bool recoveryShowing()const noexcept{return isVisible()&&phase==Stage::recovery;}
     void setPlaybackDeviceName(const juce::String& name){
         const auto next=name.trim().substring(0,160);
         if(next==playbackDevice)return;
@@ -97,18 +112,22 @@ public:
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()||!isVisible()||dismissed)return;
         phase=stage;
+        if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
+        if(!placement.isEmpty())placeIn(placement,getWidth());
         device=endpoint.substring(0,96);
         hint=detail.substring(0,96);
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
         keepSurfaceOpaque(started);
-        life=stage==Stage::preparing?30'000u:stage==Stage::detected?8'000u:6'000u;
+        life=stage==Stage::recovery?0u:stage==Stage::preparing?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
         repaint();
     }
     void clearStatus(){
         phase=Stage::standby;
+        useDevice.setVisible(false);manual.setVisible(false);
+        if(!placement.isEmpty())placeIn(placement,getWidth());
         hint.clear();
         life=0u;
         refreshIdle();
@@ -120,6 +139,11 @@ public:
     void resized() override {
         grip.setBounds(getWidth()/2-21,2,42,15);
         close.setBounds(getWidth()-32,7,24,24);
+        auto actions=getLocalBounds().reduced(10,0).removeFromBottom(38).withHeight(27);
+        if(useDevice.isVisible()){
+            useDevice.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);
+        }
+        manual.setBounds(actions);
     }
     juce::String caption() const {
         switch(phase){
@@ -128,6 +152,7 @@ public:
             case Stage::preparing:return "Setting up audio";
             case Stage::routeReady:return "Audio is ready";
             case Stage::deviceReady:return "Audio interface connected";
+            case Stage::recovery:return "Choose an output";
         }
         return {};
     }
@@ -148,8 +173,10 @@ public:
         const auto now=juce::Time::getMillisecondCounter();
         const auto motionAge=now-motionStarted;
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted));
-        const int textHeight=hint.isEmpty()?39:55;
-        auto text=juce::Rectangle<int>(art.getRight()+12,juce::roundToInt(body.getCentreY())-textHeight/2,
+        const bool shortRecovery=phase==Stage::recovery&&getHeight()<104;
+        const int textHeight=hint.isEmpty()||shortRecovery?39:55;
+        const auto textY=phase==Stage::recovery?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
+        auto text=juce::Rectangle<int>(art.getRight()+12,textY-textHeight/2,
             juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
         g.setColour(juce::Colour(0xfff4fafc));
@@ -158,7 +185,7 @@ public:
         g.setColour(accent);
         const auto subtitle=phase==Stage::standby&&playbackDevice.isNotEmpty()?playbackDevice:caption();
         g.drawFittedText(subtitle,text.removeFromTop(17),juce::Justification::centredLeft,1);
-        if(hint.isNotEmpty()){
+        if(hint.isNotEmpty()&&!shortRecovery){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
             g.setColour(juce::Colour(0xffa4b6bf));
             g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
@@ -240,7 +267,9 @@ private:
     juce::Rectangle<int> artworkBounds() const noexcept {
         const auto body=panelBounds();
         const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
-        return juce::Rectangle<float>(body.getX()+5.f,body.getCentreY()-30.f,artWidth,60.f).toNearestInt();
+        const auto artArea=phase==Stage::recovery?body.withTrimmedBottom(31.f):body;
+        const auto height=juce::jlimit(1.f,60.f,artArea.getHeight()-5.f);
+        return juce::Rectangle<float>(body.getX()+5.f,artArea.getCentreY()-height*.5f,artWidth,height).toNearestInt();
     }
     juce::Rectangle<int> robotRepaintBounds() const noexcept {
         const auto art=artworkBounds();
@@ -443,7 +472,21 @@ private:
     }
     void parentHierarchyChanged() override {visibilityChanged();}
 
+    class RecoveryKey final:public juce::TextButton{
+    public:
+        RecoveryKey(const juce::String& label,bool primary):juce::TextButton(label),primary_(primary){}
+    private:
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            const auto hit=getLocalBounds();
+            const auto ink=armix::ui::titanium_fx::paintKey(g,hit.toFloat(),
+                juce::Colour(primary_?0xff6fe7ba:0xff64cef1),false,isEnabled(),hover,down,hasKeyboardFocus(false));
+            g.setColour(ink);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
+            g.drawFittedText(getButtonText(),hit.reduced(4,0),juce::Justification::centred,1);
+        }
+        const bool primary_;
+    };
     DismissButton close;
+    RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     juce::String device{"Audio Asistant"},hint,playbackDevice;
     juce::File positionFile;

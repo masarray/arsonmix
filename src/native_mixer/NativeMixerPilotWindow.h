@@ -420,6 +420,12 @@ private:
         addChildComponent(smartIoToast);
         smartIoToast.setComponentID("mixer.smartIo.toast");
         smartIoToast.setAlwaysOnTop(true);
+        smartIoToast.onUseDevice=[this]{useSmartIoRecoveryOutput();};
+        smartIoToast.onManual=[this]{
+            if(!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing())return;
+            clearAudioIoRecovery();
+            presentAudioIoRecovery(); // full window only for this explicit manual choice
+        };
         audioPanel.onApply=[this](juce::var request){
             if(!dispatchFile)return;
             if(request.getProperty("action",{}).toString()=="audioDeviceApply"){
@@ -630,11 +636,29 @@ public:
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
+    void offerAudioIoRecovery(std::uint64_t episode){
+        if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoRecoveryEpisode==episode)return;
+        smartIoRecoveryEpisode=episode;
+        smartIoRecoveryInventory=juce::var{};
+        smartIoToast.showAssistant();
+        smartIoToast.offerRecovery({},"Looking for a replacement output");
+        dispatchAudioIo("nativeAudioIoInventory"); // read once, no forced driver rescan
+    }
+    void clearAudioIoRecovery(){
+        smartIoRecoveryEpisode=0;smartIoRecoveryInventory=juce::var{};
+        if(smartIoToast.recoveryShowing())smartIoToast.clearStatus();
+    }
     void setMenuWordmark(juce::Image image){file.setWordmark(std::move(image));}
     std::function<void()> onAudioIoPresented;
     bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
     void deviceInventory(const juce::var& v){
         audioPanel.acceptInventory(v);
+        if(smartIoRecoveryEpisode&&smartIoToast.recoveryShowing()&&!audioPanel.isVisible()&&smartIoRecoveryRequest.isEmpty()){
+            smartIoRecoveryInventory=v;
+            const auto proposed=recoveryOutputCandidate(v);
+            smartIoToast.offerRecovery(proposed?proposed->endpoints.playback:juce::String{});
+            return;
+        }
         const auto proved=firstSetupAsioCandidate(v);
         if(!proved.isEmpty()&&proved!=lastAsioSuggestion&&smartIoRequest.isEmpty()){
             lastAsioSuggestion=proved;
@@ -644,22 +668,33 @@ public:
     void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
     void secondaryOutputAck(const juce::var& v){audioPanel.secondaryAck(v);}
     void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
-    void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
+    void deviceInventoryRejected(const juce::String& reason){
+        audioPanel.rejectInventory(reason);
+        if(smartIoRecoveryEpisode&&smartIoToast.recoveryShowing()){
+            smartIoRecoveryInventory=juce::var{};smartIoToast.offerRecovery({},reason);
+        }
+    }
     void deviceApplyAck(const juce::var& v){
         const bool correlated=!smartIoRequest.isEmpty()&&v.getProperty("requestId",{}).toString()==smartIoRequest;
         const bool acceptedByPanel=audioPanel.acceptAck(v);
+        const bool assistantRequest=correlated&&!smartIoRecoveryRequest.isEmpty()&&smartIoRecoveryRequest==smartIoRequest;
         if(!correlated)return;
         smartIoRequest.clear();
+        if(assistantRequest)smartIoRecoveryRequest.clear();
         const auto active=v.getProperty("active",{});
         const auto state=v.getProperty("state",{}).toString();
-        if(!acceptedByPanel||v.getProperty("ok",{})!=juce::var(true)||
+        if((!acceptedByPanel&&!assistantRequest)||v.getProperty("ok",{})!=juce::var(true)||
            (state!="ACCEPTED_LIVE"&&state!="ACCEPTED_MUTED")||
            active.getProperty("driverReadbackStale",{})!=juce::var(false)||
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)){
-            smartIoToast.clearStatus();
-            return; // error UI stays with the authoritative device panel
+            if(assistantRequest&&smartIoRecoveryEpisode&&!audioPanel.isVisible()){
+                smartIoRecoveryInventory=juce::var{};
+                smartIoToast.offerRecovery({},v.getProperty("error","Choose a device manually").toString());
+            }else smartIoToast.clearStatus();
+            return;
         }
+        if(assistantRequest)clearAudioIoRecovery();
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
         const auto detail=active.getProperty("backend",{}).toString()+(live?" | Mixer routing active":" | Output not armed");
@@ -936,7 +971,35 @@ private:
     NativeMixerSurface native;
     std::unique_ptr<NativeSoundPadStrip> soundPad;
     NativeSmartIoToast smartIoToast;
-    juce::String smartIoRequest,lastAsioSuggestion;
+    juce::String smartIoRequest,lastAsioSuggestion,smartIoRecoveryRequest;
+    std::uint64_t smartIoRecoveryEpisode=0;
+    juce::var smartIoRecoveryInventory;
+    void useSmartIoRecoveryOutput(){
+        if(!dispatchFile||!nativeActive()||!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing()||
+           audioPanel.isVisible()||!smartIoRequest.isEmpty())return;
+        const auto candidate=recoveryOutputCandidate(smartIoRecoveryInventory);
+        if(!candidate)return;
+        const auto id="native-io-"+juce::Uuid().toDashedString();
+        const auto& target=candidate->endpoints;
+        auto request=nativeDeviceRequest(smartIoRecoveryInventory,target.backend,target.capture,target.playback,0.,0,id);
+        auto* config=request.getProperty("config",{}).getDynamicObject();
+        if(!config){smartIoToast.offerRecovery({},"The device list changed");return;}
+        // Preserve exact physical identity and the existing generation/ACK
+        // fences. Do not seed inputs, choose a route by name or force a remap.
+        config->setProperty("suggestedRenderId",candidate->endpointId);
+        smartIoRecoveryRequest=smartIoRequest=id;
+        showSmartIoToast(NativeSmartIoToast::Stage::preparing,target.playback,"Checking the device and routing");
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        juce::Timer::callAfterDelay(30'000,[safe,id]{
+            if(!safe||safe->smartIoRecoveryRequest!=id)return;
+            safe->smartIoRecoveryRequest.clear();
+            if(safe->smartIoRequest==id)safe->smartIoRequest.clear();
+            safe->smartIoRecoveryInventory=juce::var{};
+            if(safe->smartIoRecoveryEpisode&&!safe->audioPanel.isVisible())
+                safe->smartIoToast.offerRecovery({},"No device response yet");
+        });
+        dispatchFile(std::move(request)); // only after clicking Use this device
+    }
     void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
         if(!nativeSelected)return;
         smartIoToast.present(stage,endpoint,detail);

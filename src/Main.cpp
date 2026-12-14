@@ -22904,7 +22904,7 @@ private:
         // shared by onboarding, recovery and manual opening. Neither status
         // delivery nor a new fault resets it, including a WebView reload.
         const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
-        const bool setupNeeded=!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
+        const bool setupNeeded=!audioRecoveryPreviouslyBound_&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
@@ -22968,14 +22968,15 @@ private:
                 nativeMixerHost_->setSmartIoPlaybackDevice(!endpointLost&&
                     bool(state.getProperty("connected",false))&&int(state.getProperty("deviceOutputChannels",0))>0
                     ?state.getProperty("outputDevice",{}).toString():juce::String{});
-            // Opening this nonmodal panel only reads inventory. A later
-            // distinct recovery episode can offer it once without nagging.
+            // Runtime recovery stays on the mixer. First-run onboarding
+            // still owns its separate full-window setup path.
             if(nativeGuiReady_&&isShowing()){
+                if(!recoveryNeeded)nativeMixerHost_->clearAudioIoRecovery();
                 if(setupNeeded)
                     nativeMixerHost_->presentAudioIoRecovery(startupAudioSetupMissingProfile_);
                 else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_){
                     nativeSetupRecoveryEpisode_=recoveryEpisode;
-                    nativeMixerHost_->presentAudioIoRecovery();
+                    nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode);
                 }
             }
         }
