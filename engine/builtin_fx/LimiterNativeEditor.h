@@ -150,7 +150,7 @@ public:
             label(g,"LIMITED",plotHead.withTrimmedLeft(70).withWidth(72),9.f,0xff82e1d2);
             label(g,"GAIN REDUCTION",plotHead.withTrimmedLeft(146).withWidth(110),9.f,0xffe6aa72);
             label(g,"MAX GR  "+reading(maxGr,maxGr>0)+" dB",panel.withTrimmedTop(panel.getHeight()-25).withTrimmedLeft(9).withWidth(127),10.f,0xffe6aa72);
-            label(g,"3 s",panel.withTrimmedTop(panel.getHeight()-25).removeFromRight(38),9.f,0xff9db1b9);
+
         }
         if(g.clipRegionIntersects(pane.deck)){
             const auto tray=pane.deck.toFloat();
@@ -170,11 +170,15 @@ public:
             auto row=pane.readouts;
             constexpr int gap=8;
             const auto height=(row.getHeight()-2*gap)/3;
-            metric(g,row.removeFromTop(height),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid);
+            const auto t=processor.target();
+            metric(g,row.removeFromTop(height),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid,
+                   targetInk(analysis.shortTerm,analysis.shortTermValid,t.lufs,false));
             row.removeFromTop(gap);
-            metric(g,row.removeFromTop(height),"INTEGRATED / LUFS",analysis.integrated,analysis.integratedValid);
+            metric(g,row.removeFromTop(height),"INTEGRATED / LUFS",analysis.integrated,analysis.integratedValid,
+                   targetInk(analysis.integrated,analysis.integratedValid,t.lufs,false));
             row.removeFromTop(gap);
-            metric(g,row,"TRUE PEAK / dBTP",analysis.windowPeak,analysis.windowPeakValid);
+            metric(g,row,"TRUE PEAK / dBTP",analysis.windowPeak,analysis.windowPeakValid,
+                   targetInk(analysis.windowPeak,analysis.windowPeakValid,t.dbtp,true));
         }
         if(g.clipRegionIntersects(pane.status))
             label(g,statusText(),pane.status.withTrimmedLeft(163),10.f,0xffa4bcc4,juce::Justification::centredLeft);
@@ -211,7 +215,8 @@ public:
         auto save=getLocalBounds().withTrimmedTop(top+18).removeFromTop(30).withSizeKeepingCentre(std::min(385,getWidth()-30),29);
         cancelPreset.setBounds(save.removeFromRight(67));savePreset.setBounds(save.removeFromRight(60));
         presetName.setBounds(save.reduced(1));
-        reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
+        const auto plot=plotBounds();
+        reset.setBounds(plot.withTrimmedTop(plot.getHeight()-26).withTrimmedLeft(127).withWidth(55).withHeight(24));
         auto pane=panels();
         prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
         auto deck=pane.deck.reduced(8,3).withTrimmedTop(15);
@@ -219,10 +224,10 @@ public:
         for(unsigned i=0;i<dials.size();++i){
             auto cell=deck.removeFromLeft(deck.getWidth()/int(dials.size()-i));
             const int kw=std::min(96,cell.getWidth()-4);
-            dials[i].setBounds(cell.withSizeKeepingCentre(kw,std::min(128,cell.getHeight())));
+            dials[i].setBounds(cell.withSizeKeepingCentre(kw,std::min(108,cell.getHeight())));
         }
         const auto release=dials.back().getBounds();
-        automatic.setBounds(release.withTrimmedTop(release.getHeight()-46).withHeight(24));
+        automatic.setBounds(release.withY(reset.getY()).withHeight(reset.getHeight()));
         advanced.setBounds(pane.status.withWidth(154).withSizeKeepingCentre(154,28));
         auto option=pane.options;
         delivery.setBounds(option.withTrimmedTop(20).withWidth(170).withHeight(23));
@@ -274,13 +279,6 @@ private:
         juce::Label* createSliderTextBox(juce::Slider& d)override{
             auto* l=juce::LookAndFeel_V4::createSliderTextBox(d);
             l->setFont(face(12.f));return l;
-        }
-        juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider)override{
-            auto layout=juce::LookAndFeel_V4::getSliderLayout(slider);
-            if(slider.getName().isNotEmpty()&&slider.getComponentID().startsWith("limiter.")&&
-               slider.getSliderStyle()==juce::Slider::RotaryHorizontalVerticalDrag)
-                layout.sliderBounds=layout.sliderBounds.withTrimmedBottom(24);
-            return layout;
         }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();
@@ -363,9 +361,23 @@ private:
     static double gr(const P::Meter& m){return -20.*std::log10(std::clamp(double(m.minimumGain),.0000001,1.));}
     static double peak(double p){return p>0.?20.*std::log10(p):-60.;}
     static juce::String reading(double v,bool ok){return ok&&std::isfinite(v)?juce::String(v,1):juce::String::fromUTF8("\xe2\x80\x94");}
-    static void metric(juce::Graphics& g,juce::Rectangle<int> b,const char* title,double v,bool ok){
+    static constexpr juce::uint32 neutralInk=0xff9aabb3,targetGreen=0xff87ffac,
+        targetAmber=0xffffb45f,targetRed=0xffff7483;
+    static juce::uint32 targetInk(double value,bool valid,double target,bool truePeak)noexcept{
+        if(!valid||!std::isfinite(value)||!std::isfinite(target))return neutralInk;
+        if(truePeak){
+            if(value>target)return targetRed;
+            return value>=target-.3?targetAmber:targetGreen;
+        }
+        // A live mixing hint relative to the selected profile, not a claim of
+        // programme compliance. Short-term readings use the same guide only.
+        const double delta=std::round((value-target)*10.)*.1;
+        return delta>1.?targetRed:delta< -1.?targetAmber:targetGreen;
+    }
+    static void metric(juce::Graphics& g,juce::Rectangle<int> b,const char* title,double v,bool ok,
+                       juce::uint32 ink=0xffa6e1d8){
         lcd(g,b.reduced(1));label(g,title,b.withHeight(18),9.f,0xffa5bcc4);
-        label(g,reading(v,ok),b.withTrimmedTop(16),15.f,0xffa6e1d8);
+        label(g,reading(v,ok),b.withTrimmedTop(16),15.f,ink);
     }
     void setTargetControl(juce::Slider& d,double mn,double mx,const char* title){
         d.setTitle(title);d.setName(title);d.setLookAndFeel(&look);
@@ -374,7 +386,10 @@ private:
     }
     bool setDelivery(P::Delivery d){
         if(!available()||processor.pending()||!processor.setDelivery(d)){sync();return false;}
-        message.clear();sync();if(expanded)repaint(panels().options);return true;
+        message.clear();sync();
+        repaint(panels().readouts);
+        if(expanded)repaint(panels().options);
+        return true;
     }
     void showPresetSave(bool visible){
         presetName.setVisible(visible);savePreset.setVisible(visible);cancelPreset.setVisible(visible);

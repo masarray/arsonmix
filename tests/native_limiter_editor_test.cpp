@@ -12,6 +12,17 @@ struct LimiterNativeEditorTestPeer {
                p.readouts.getX()==p.right.getX()&&p.status.getY()-p.readouts.getBottom()==8&&
                p.readouts.getX()-p.deck.getRight()==10&&p.left.getHeight()>=140;
     }
+    static bool loudnessPalette(){
+        using E=LimiterNativeEditor;
+        return E::targetInk(-16,true,-16,false)==E::targetGreen&&
+            E::targetInk(-17,true,-16,false)==E::targetGreen&&
+            E::targetInk(-17.1,true,-16,false)==E::targetAmber&&
+            E::targetInk(-14.9,true,-16,false)==E::targetRed&&
+            E::targetInk(-3,true,-1,true)==E::targetGreen&&
+            E::targetInk(-1.1,true,-1,true)==E::targetAmber&&
+            E::targetInk(-.99,true,-1,true)==E::targetRed&&
+            E::targetInk(0,false,-1,true)==E::neutralInk;
+    }
     static juce::Rectangle<int> lane(const LimiterNativeEditor& editor,unsigned index){
         const auto pane=editor.panels().right;
         using namespace armix::native_mixer::meter_art;
@@ -33,6 +44,7 @@ int main(int argc,char** argv){
     LimiterProcessor p;p.prepareToPlay(48000.,128);p.sealForRealtime();
     auto editor=armix::ui::createHostedAudioEditor(p);
     auto* native=dynamic_cast<LimiterNativeEditor*>(editor.get());check(native,"actual browser-free Limiter factory");
+    check(LimiterNativeEditorTestPeer::loudnessPalette(),"profile colors distinguish loudness window and peak ceiling");
     int power=0;
     bool admitted=true;
     armix::ui::BuiltInFxBypass bypass=armix::ui::BuiltInFxBypass::none;
@@ -139,8 +151,10 @@ int main(int argc,char** argv){
         check(LimiterNativeEditorTestPeer::hasVerticalRhythm(*native),"editor bands keep their breathing room");
         const auto& close=find<juce::Button>(*native,"limiter.close");
         const auto& footer=find<juce::Button>(*native,"limiter.advanced");
-        check(release.getBounds().contains(automatic.getBounds())&&automatic.getHeight()==24,
-              "Auto Release occupies the reserved row before the release LCD");
+        const auto& reset=find<juce::Button>(*native,"limiter.analysis.reset");
+        check(automatic.getY()==reset.getY()&&automatic.getHeight()==reset.getHeight()&&
+              automatic.getBounds().getCentreX()==release.getBounds().getCentreX()&&automatic.getBottom()<release.getY(),
+              "Auto Release aligns with Reset and sits directly above the Release knob");
         check(footer.getHeight()==28&&bounds.contains(footer.getBounds()),"footer is a full-height key");
         for(const auto* id:{"limiter.preset","limiter.save-as","limiter.more","limiter.natural","limiter.punch","limiter.smooth","limiter.power"}){
             const auto& key=find<juce::Button>(*native,id);
