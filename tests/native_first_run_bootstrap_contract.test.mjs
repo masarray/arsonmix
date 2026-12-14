@@ -162,8 +162,10 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(toast,/setInterceptsMouseClicks\(false,false\)/);
   assert.match(toast,/smart_io_audio_interface_pngSize/);
   assert.match(toast,/smart_io_robo_pet_pngSize/);
-  assert.match(toast,/paintEyes\(g,petBox,stage,elapsed\);[\s\S]*?g.drawImageWithin\(product/);
+  assert.match(toast,/paintEyes\(g,petBox,stage,elapsed\);[\s\S]*?g.drawImage\(product/);
   assert.doesNotMatch(toast,/Maono|PS22|verifiedPs22/i);
+  assert.match(toast,/elapsed%idlePeriod/);
+  assert.match(toast,/if\(!blink&&!thinking\)return/);
   const first=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
   assert.match(first,/dryRoutingLabEpoch[\s\S]*?directRouteAuthorized[\s\S]*?showFirstPlaybackDevice/);
 });

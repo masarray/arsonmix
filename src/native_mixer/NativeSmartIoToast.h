@@ -10,7 +10,7 @@ namespace armix::native_mixer {
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int preferredWidth=318,preferredHeight=76;
+    static constexpr int preferredWidth=334,preferredHeight=76;
     enum class Stage { detected, preparing, deviceReady, routeReady };
     NativeSmartIoToast() {
         setInterceptsMouseClicks(false,false);
@@ -56,9 +56,9 @@ public:
         const auto accent=(phase==Stage::preparing||phase==Stage::detected)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
         g.setColour(accent.withAlpha(.50f));
         g.drawRoundedRectangle(body,13.f,1.f);
-        const auto art=body.withWidth(84.f).reduced(4.f,4.f).toNearestInt();
+        const auto art=body.withWidth(juce::jmin(138.f,body.getWidth()*.43f)).reduced(5.f,4.f).toNearestInt();
         paintArtwork(g,art,phase,juce::Time::getMillisecondCounter()-started);
-        auto text=body.toNearestInt().withTrimmedLeft(87).withTrimmedRight(10).reduced(0,5);
+        auto text=body.toNearestInt().withLeft(art.getRight()+8).withTrimmedRight(10).reduced(0,5);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
         g.setColour(accent);
         g.drawFittedText(caption(),text.removeFromTop(16),juce::Justification::centredLeft,1);
@@ -71,63 +71,76 @@ public:
         if(fading)g.endTransparencyLayer();
     }
 private:
-    static constexpr juce::uint32 blinkAt=840u,blinkEnds=1000u,lookEnds=1740u;
+    static constexpr juce::uint32 blinkAt=980u, blinkClose=55u, blinkEnds=1130u,
+                                  settleEnds=440u, lookEnds=1750u, idlePeriod=3650u;
+    static juce::uint32 expressionCue(Stage stage,juce::uint32 elapsed) noexcept {
+        // Repeated natural blinks only during the long setup state.
+        return stage==Stage::preparing?elapsed%idlePeriod:elapsed;
+    }
     static void paintArtwork(juce::Graphics& g,juce::Rectangle<int> art,Stage stage,
                              juce::uint32 elapsed){
         static const auto pet=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_robo_pet_png,NativeMixerArtworkBinary::smart_io_robo_pet_pngSize);
         static const auto product=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
+        const auto scene=art.toFloat();
         if(pet.isValid()){
-            const auto petBox=juce::Rectangle<float>(float(art.getRight())-37.f,float(art.getY())-2.f,36.f,37.f);
-            g.drawImage(pet,petBox,juce::RectanglePlacement::centred);
+            const float k=float(juce::jmin(elapsed,settleEnds))/float(settleEnds);
+            const float bounce=std::sin(k*juce::MathConstants<float>::pi)*1.5f;
+            const auto lane=scene.withLeft(scene.getX()+scene.getWidth()*.615f).translated(0.f,-bounce);
+            const auto petBox=juce::RectanglePlacement(juce::RectanglePlacement::centred).appliedTo(
+                pet.getBounds().toFloat(),lane);
+            g.drawImage(pet,petBox);
             paintEyes(g,petBox,stage,elapsed);
         }
         if(product.isValid()){
-            // Unbranded artwork is presentation for every device. Device names
-            // come from host readback. Foreground hardware occludes shoulders.
-            const auto base=art.withTrimmedTop(18);
-            g.drawImageWithin(product,base.getX(),base.getY(),base.getWidth(),base.getHeight(),juce::RectanglePlacement::centred);
+            // A wider foreground interface with LEDs facing the viewer. The
+            // overlap is at the left of the robot; both of its feet remain visible.
+            auto base=scene.withWidth(scene.getWidth()*.735f).removeFromBottom(scene.getHeight()*.50f);
+            base.translate(0.f,-1.5f);
+            g.drawImage(product,base,juce::RectanglePlacement(juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid));
         }
     }
-    static void paintEyes(juce::Graphics& g,juce::Rectangle<float> visor,Stage stage,juce::uint32 elapsed){
-        const bool blink=elapsed>=blinkAt&&elapsed<blinkEnds;
+    static void paintEyes(juce::Graphics& g,juce::Rectangle<float> box,Stage stage,juce::uint32 elapsed){
+        const auto cue=expressionCue(stage,elapsed);
+        const bool blink=cue>=blinkAt&&cue<blinkEnds;
         const bool thinking=stage==Stage::preparing;
-        const bool happy=stage==Stage::routeReady;
-        const float opening=blink?std::abs(float(elapsed-blinkAt)-80.f)/80.f:1.f;
-        const float glance=thinking&&elapsed>=blinkEnds&&elapsed<lookEnds?1.15f:0.f;
-        const float y=visor.getY()+visor.getHeight()*.50f;
-        g.setColour(juce::Colour(happy?0xffa9ffdb:0xff8de8ff));
-        for(const float position:{.378f,.622f}){
-            const float x=visor.getX()+visor.getWidth()*position+glance;
-            if(happy&&!blink){
-                juce::Path smile;
-                smile.startNewSubPath(x-1.8f,y+1.f);
-                smile.quadraticTo(x,y-2.3f,x+1.8f,y+1.f);
-                g.strokePath(smile,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,
-                                                       juce::PathStrokeType::rounded));
-            }else{
-                const float height=juce::jmax(.8f,(thinking?4.3f:5.25f)*opening);
-                g.fillEllipse(x-1.65f,y-height*.5f,3.3f,height);
-            }
-        }
-        if(!thinking){
-            const auto x=visor.getCentreX();
-            const auto mouthY=y+3.35f;
-            juce::Path smile;
-            smile.startNewSubPath(x-1.65f,mouthY);
-            smile.quadraticTo(x,mouthY+(happy?2.1f:1.15f),x+1.65f,mouthY);
-            g.strokePath(smile,juce::PathStrokeType(.8f,juce::PathStrokeType::curved,
-                                                  juce::PathStrokeType::rounded));
+        if(!blink&&!thinking)return; // Show the approved expression directly from the PNG.
+        const auto t=blink?cue-blinkAt:0u;
+        const float opening=!blink?1.f:t<=blinkClose?1.f-float(t)/float(blinkClose):
+            float(t-blinkClose)/float(blinkEnds-blinkAt-blinkClose);
+        const float shift=thinking&&cue>=blinkEnds&&cue<lookEnds?.035f:0.f;
+        const auto patch=[&](float x,float y,float w,float h){
+            const auto a=juce::Rectangle<float>(box.getX()+(x-w*.5f)*box.getWidth(),
+                box.getY()+(y-h*.5f)*box.getHeight(),w*box.getWidth(),h*box.getHeight());
+            juce::ColourGradient tint(juce::Colour(0xff111d36),a.getX(),a.getY(),
+                                      juce::Colour(0xff0b1629),a.getRight(),a.getBottom(),false);
+            g.setGradientFill(tint);g.fillEllipse(a);
+        };
+        // Only the glowing eye areas are overlaid; original visor and shell stay intact.
+        patch(.228f,.353f,.235f,.24f);
+        patch(.558f,.389f,.258f,.247f);
+        g.setColour(juce::Colour(0xff44e7ff));
+        for(const auto eye:{juce::Point<float>{.228f,.353f},juce::Point<float>{.558f,.389f}}){
+            const float w=box.getWidth()*(thinking?.13f:.164f);
+            const float h=juce::jmax(.8f,box.getHeight()*(thinking?.152f:.20f)*opening);
+            const float x=box.getX()+(eye.x+shift)*box.getWidth();
+            const float y=box.getY()+eye.y*box.getHeight();
+            g.fillEllipse(x-w*.5f,y-h*.5f,w,h);
         }
     }
     void scheduleNextFrame(juce::uint32 elapsed){
-        // During the hold, wake only for scheduled expression changes and fade-out.
+        // Full work only during the short settle, blink and fade.
+        const auto cue=expressionCue(phase,elapsed);
+        const auto base=elapsed-cue;
         juce::uint32 next=life-140u;
-        if(elapsed>=next||(animateIn&&elapsed<180u)||(elapsed>=blinkAt&&elapsed<blinkEnds))
+        if(elapsed>=next||elapsed<settleEnds||(cue>=blinkAt&&cue<blinkEnds))
             next=elapsed+16u;
-        else if(elapsed<blinkAt)next=juce::jmin(next,blinkAt);
-        else if(phase==Stage::preparing&&elapsed<lookEnds)next=juce::jmin(next,lookEnds);
+        else if(cue<blinkAt)next=juce::jmin(next,base+blinkAt);
+        else if(phase==Stage::preparing){
+            const auto change=cue<lookEnds?base+lookEnds:base+idlePeriod;
+            next=juce::jmin(next,change);
+        }
         startTimer(int(juce::jmax(1u,next-elapsed)));
     }
     void timerCallback() override {
