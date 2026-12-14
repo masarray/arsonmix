@@ -10,7 +10,7 @@ namespace armix::native_mixer {
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int preferredWidth=334,preferredHeight=76;
+    static constexpr int preferredWidth=334,preferredHeight=84;
     enum class Stage { detected, preparing, deviceReady, routeReady };
     NativeSmartIoToast() {
         setInterceptsMouseClicks(false,false);
@@ -56,18 +56,25 @@ public:
         const auto accent=(phase==Stage::preparing||phase==Stage::detected)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
         g.setColour(accent.withAlpha(.50f));
         g.drawRoundedRectangle(body,13.f,1.f);
-        const auto art=body.withWidth(juce::jmin(138.f,body.getWidth()*.43f)).reduced(5.f,4.f).toNearestInt();
+        // Keep imagery and text in separate centred columns (also when the
+        // browser dock leaves only a narrow mixer pane).
+        const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
+        const auto art=juce::Rectangle<float>(body.getX()+5.f,body.getCentreY()-30.f,artWidth,60.f).toNearestInt();
         paintArtwork(g,art,phase,juce::Time::getMillisecondCounter()-started);
-        auto text=body.toNearestInt().withLeft(art.getRight()+8).withTrimmedRight(10).reduced(0,5);
-        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
-        g.setColour(accent);
-        g.drawFittedText(caption(),text.removeFromTop(16),juce::Justification::centredLeft,1);
-        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true));
+        const int textHeight=hint.isEmpty()?39:55;
+        auto text=juce::Rectangle<int>(art.getRight()+12,juce::roundToInt(body.getCentreY())-textHeight/2,
+            juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-24),textHeight);
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
         g.setColour(juce::Colour(0xfff4fafc));
         g.drawFittedText(device,text.removeFromTop(20),juce::Justification::centredLeft,1);
-        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
-        g.setColour(juce::Colour(0xff96adb7));
-        g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
+        g.setColour(accent);
+        g.drawFittedText(caption(),text.removeFromTop(17),juce::Justification::centredLeft,1);
+        if(hint.isNotEmpty()){
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
+            g.setColour(juce::Colour(0xffa4b6bf));
+            g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
+        }
         if(fading)g.endTransparencyLayer();
     }
 private:
