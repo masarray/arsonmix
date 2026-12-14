@@ -69,3 +69,54 @@ a Figma screenshot are used as audio telemetry.
 Primary references: [FabFilter Pro-R 2 Post EQ](https://prod.fabfilter.com/help/pro-r/using/postEQ),
 [wet analyzer pattern](https://prod.fabfilter.com/help/pro-r/using/spectrumanalyzer), and
 [JUCE resize constraints](https://docs.juce.com/master/classjuce_1_1ComponentBoundsConstrainer.html).
+
+## Vocal bank and phrase-aware wet return
+
+The native catalog has 12 voices. Existing IDs remain stable; saved projects
+carry the actual coefficients/values rather than reapplying the factory bank.
+Default keeps its live timing (46 ms / 1.80 s) and now opens with a shaped
+tail. The original K500 Golden Bloom remains selectable; K500 Air Bloom is
+its separately voiced companion (75 ms / 2.88 s, 388 Hz / 16 kHz wet edges).
+The ducking refinement applies to all Alosis instances, including restored
+ones, but not to Reverb-Sis.
+
+| Preset | Predelay / Tail | Starting use |
+|---|---:|---|
+| Default | 46 ms / 1.80 s | General singing, warm foundation and clear top |
+| Stage Air | 27 ms / 1.10 s | Fast phrasing and live monitoring |
+| Velvet Plate | 43 ms / 1.62 s | Rounded close lead vocal |
+| Crisp Pop | 39 ms / 1.42 s | Most forward top in the measured bank |
+| Warm Chamber | 29 ms / 1.30 s | Acoustic and lower-register vocals |
+| Silk Air | 58 ms / 2.35 s | Airy ballad without boosting the ess band directly |
+| K500 Air Bloom | 75 ms / 2.88 s | K500-derived timing, clearer midrange |
+| Open Hall | 66 ms / 3.10 s | Long sustained lines and open backing |
+
+The tonal hierarchy is localized warmth around the wet low shelf, broad
+subtraction in the box/presence region, and an air lift after the harmonic
+color. A narrow dynamic wet de-esser follows the EQ, not a blanket treble cut.
+Broadband ducking is applied once to the complete wet contribution instead
+of also ducking the late leg. The stereo-linked detector uses a soft knee
+and 9/105 ms attack/release time constants; the broadband gain floor is
+0.62 at maximum focus, not a gate. Existing selective presence ducking is
+retained. No second tank, lookahead, audio worker, or latency is added.
+Moving one EQ control recalculates only its own section; unaffected ramps
+and filter state are left running.
+
+The production wet tap is used in the 48 kHz deterministic simulated-phrase
+A/B. Against the same room with flat Sculpt and ducking disabled, across
+the refreshed Default and seven new presets the probed wet body region
+(180/230/270 Hz) changed −1.08 to +0.13 dB, tested mid frequencies
+(420–1800 Hz) −4.38 to −2.38 dB, and air (8.5–12 kHz) +0.60 to +2.02 dB.
+Separately, enabling each preset's Vocal Focus lowered wet level by about
+0.92–1.56 dB during this phrase and left it within 0.15 dB of the same preset
+without ducking at 280–430 ms after the phrase. These are particular PCM
+stimuli and sampled bands, not independent proof that every vowel is
+ring-free or that real singers prefer every preset. Compare level-matched
+headphone/IEM vocal takes (quiet, held, loud/sibilant) before acoustic signoff.
+
+Design references: [FabFilter Pro-R 2](https://www.fabfilter.com/help/pro-r/using/overview)
+for separate wet voicing and ducking; [Valhalla Plate](https://valhalladsp.com/shop/reverb/valhalla-plate/)
+for distinguishing bright dense plates from darker profiles; and
+[Dattorro](https://aes.org/publications/elibrary/elibrary-page/?id=10160)
+for economical reverberator topology. These informed choices, not claims of
+copied responses or sonic equivalence.

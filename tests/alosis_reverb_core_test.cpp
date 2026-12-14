@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include <cstdint>
 
 int main() {
     using namespace arverb;
@@ -49,7 +50,10 @@ int main() {
     constexpr std::size_t amount=static_cast<std::size_t>(Parameter::Mix);
     const auto render=[](double rate,int preset,int period,bool dryOnly,bool sculpt=false) {
         Engine e;
-        const auto& p=alosisFactoryPrograms[static_cast<std::size_t>(preset)];
+        const auto& factory=alosisFactoryPrograms[static_cast<std::size_t>(preset)];
+        const auto& p=factory.room;
+        assert(factory.sculpt.valid());
+        e.setAlosisSculpt(factory.sculpt);
         for(std::size_t i=0;i<p.values.size();++i)
             e.setParameter(static_cast<Parameter>(i),i==amount&&dryOnly?0.f:p.values[i]);
         e.setAlgorithm(static_cast<Algorithm>(p.algorithm));
@@ -134,4 +138,74 @@ int main() {
     assert(shaped!=longBlocks);
     for(std::size_t i=0;i<shortBlocks.size();++i)
         assert(std::abs(shortBlocks[i]-longBlocks[i])<1.e-6f);
+
+    // A/B the production return, not just nominal knob targets. A deterministic
+    // phrase surrogate feeds the same tank in each pass. Capture the actual wet
+    // contribution from the same tap as the native LCD.
+    for(const int id:{0,5,6,7,8,9,10,11}) {
+        constexpr int fs=48000, frames=fs*3, phraseEnd=fs*13/10;
+        std::vector<float> input(frames);
+        std::uint32_t rng=1;
+        for(int i=0;i<phraseEnd;++i) {
+            rng=rng*1664525u+1013904223u;
+            const double t=double(i)/fs;
+            const double env=.65+.35*std::cos(2.*detail::kPi*3.*t);
+            input[i]=static_cast<float>(env*(.28*std::sin(2.*detail::kPi*193.*t)+
+                .12*std::sin(2.*detail::kPi*386.*t)+.085*std::sin(2.*detail::kPi*1544.*t)+
+                .11*(double(rng>>8)/8388608.-1.)));
+        }
+        const auto capture=[&](bool tone,bool duck){
+            Engine e;
+            const auto& preset=alosisFactoryPrograms[static_cast<std::size_t>(id)];
+            for(std::size_t i=0;i<preset.room.values.size();++i)
+                e.setParameter(static_cast<Parameter>(i),
+                    !duck&&i==static_cast<std::size_t>(Parameter::DuckAmount)?0.f:preset.room.values[i]);
+            e.setAlgorithm(static_cast<Algorithm>(preset.room.algorithm));
+            e.setVoicing(alosisVoicingProfile);
+            if(tone)e.setAlosisSculpt(preset.sculpt);
+            e.prepare(fs,true);
+            struct Tap { std::vector<float> left; int pos=0; } tap{std::vector<float>(frames)};
+            e.setAlosisWetTap(&tap,[](void* x,float l,float) noexcept {
+                auto& t=*static_cast<Tap*>(x);assert(t.pos<int(t.left.size()));t.left[t.pos++]=l;
+            });
+            std::array<float,128> l{},r{};
+            for(int i=0;i<frames;i+=128)
+                e.process(input.data()+i,input.data()+i,l.data(),r.data(),std::min(128,frames-i));
+            assert(tap.pos==frames);
+            return tap.left;
+        };
+        const auto tuned=capture(true,false), flat=capture(false,false), ducked=capture(true,true);
+        const auto band=[](const auto& x,const auto& frequencies){
+            double energy=0.;
+            for(const auto f:frequencies){
+                const auto angle=2.*3.141592653589793*f/fs;
+                const auto cosw=std::cos(angle), sinw=std::sin(angle);
+                const auto c=2.*cosw;
+                double a=0.,b=0.;
+                for(int n=fs/2;n<phraseEnd;++n){
+                    const double phase=3.141592653589793*double(n-fs/2)/(phraseEnd-fs/2);
+                    const double w=std::sin(phase);
+                    const double next=x[n]*w*w+c*a-b;
+                    b=a;a=next;
+                }
+                energy+=(a-b*cosw)*(a-b*cosw)+(b*sinw)*(b*sinw);
+            }
+            return energy;
+        };
+        const std::array body{180.,230.,270.};
+        const std::array ring{420.,485.,1200.,1450.,1544.,1800.};
+        const std::array air{8500.,9200.,10100.,11200.,12000.};
+        const auto tilt=[&](const auto& hz){return 10.*std::log10(band(tuned,hz)/band(flat,hz));};
+        const auto relative=[&](int a,int b){
+            double dry=0.,wet=0.;
+            for(int i=a;i<b;++i){dry+=double(tuned[i])*tuned[i];wet+=double(ducked[i])*ducked[i];}
+            return 10.*std::log10(wet/dry);
+        };
+        const auto sung=relative(fs/2,phraseEnd), release=relative(phraseEnd+fs*28/100,phraseEnd+fs*43/100);
+        std::printf("voice proxy | %s | body %+.2f mid %+.2f air %+.2f | wet duck %+.2f recovered %+.2f dB\n",
+                    alosisFactoryPrograms[static_cast<std::size_t>(id)].name,tilt(body),tilt(ring),tilt(air),sung,release);
+        assert(tilt(body)>-1.3&&tilt(body)<2.6);
+        assert(tilt(ring)<-1.4&&tilt(air)>0.5);
+        assert(sung<-.3&&sung>-4.5&&std::abs(release)<.6);
+    }
 }

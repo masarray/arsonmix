@@ -28,7 +28,12 @@ int main() {
         auto previous=old->prepare(48000.,128,nullptr,0);
         auto* p=dynamic_cast<P*>(alosis.get());
         assert(p&&previous&&p->alosisMode()&&p->getName()=="Alosis Reverb"&&p->getLatencySamples()==0);
-        assert(p->factoryPresetCount()==5&&p->factoryPreset(4).values[1]==75.f);
+        assert(p->factoryPresetCount()==12&&p->factoryPreset(4).values[1]==75.f);
+        for(int i=0;i<p->factoryPresetCount();++i) {
+            const auto state=p->factoryPreset(i);
+            assert(state.preset==i&&validVocalReverbSettings(state));
+            assert((i==0||i>=5)==(state.sculpt.values!=arverb::AlosisSculpt{}.values));
+        }
         juce::MemoryBlock oldState,newState;
         previous->getStateInformation(oldState);
         p->getStateInformation(newState);
@@ -51,6 +56,13 @@ int main() {
         VocalReverbSettings read;
         assert(P::decodeState(newState.getData(),static_cast<int>(newState.getSize()),read));
         assert(read.values==desired.values&&read.preset==4);
+        const auto airBloom=p->factoryPreset(10);
+        const auto bloomId=p->queueSettings(airBloom);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(bloomId&&p->appliedRequestId()==bloomId);
+        p->getStateInformation(newState);
+        assert(P::decodeState(newState.getData(),int(newState.getSize()),read));
+        assert(read.preset==10&&read.values==airBloom.values&&read.sculpt.values==airBloom.sculpt.values);
         auto* view=dynamic_cast<VocalReverbEditor*>(editor.get());
         assert(view);
         view->bindAlosisScale(.8f,{0,0,1600,900},{});

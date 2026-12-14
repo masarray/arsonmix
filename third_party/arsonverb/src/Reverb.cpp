@@ -196,6 +196,7 @@ struct Engine::State {
     float smoother = 0.0f;
     float envelopeAttack = 0.0f;
     float envelopeRelease = 0.0f;
+    float alosisDuckAttack = 0.0f, alosisDuckRelease = 0.0f;
     Delay pre[2];
     Delay early[2];
     Allpass diffuser[2][4];
@@ -376,6 +377,8 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.smoother = 1.0f - std::exp(-1.0f / (0.025f * fs));
     s.envelopeAttack = 1.0f - std::exp(-1.0f / ((musicalReturn ? 0.008f : 0.012f) * fs));
     s.envelopeRelease = 1.0f - std::exp(-1.0f / ((musicalReturn ? 0.16f : 0.34f) * fs));
+    s.alosisDuckAttack = 1.f - std::exp(-1.f / (.009f * fs));
+    s.alosisDuckRelease = 1.f - std::exp(-1.f / (.105f * fs));
     s.presence.prepare(fs,musicalReturn);
     s.albumTone.prepare(fs);
     s.studioTone.prepare(fs);
@@ -909,7 +912,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             // audio latency). Only the output tail is ducked, never feedback.
             // Early=0 disables both reflection returns. Duck=0 disables
             // added tail attenuation; near support stays independent.
-            const float activity=s.duckEnvelope/(.045f+s.duckEnvelope);
+            // Alosis has one broadband stage on the complete wet signal below.
+            const float activity=alosis?0.f:s.duckEnvelope/(.045f+s.duckEnvelope);
             const float tailGain=1.f-(.80f-.45f*s.angelicBlend)*duckAmount*activity;
             const float e=.42f*earlyAmount;
             const float nearMix=.65f*s.singerBlend*(1.f-.70f*s.angelicBlend);
@@ -982,14 +986,20 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             side-=.65f*s.angelicBlend*s.angelicSideLow.process(side,s.angelicSideCoeff);
         side*=width;
         const float loudness = std::max(std::fabs(inL), std::fabs(inR));
-        const float envCoef = loudness > s.duckEnvelope ? s.envelopeAttack : s.envelopeRelease;
+        const bool rising = loudness > s.duckEnvelope;
+        const float envCoef = alosis ? (rising ? s.alosisDuckAttack : s.alosisDuckRelease)
+                                     : (rising ? s.envelopeAttack : s.envelopeRelease);
         s.duckEnvelope += envCoef * (loudness - s.duckEnvelope);
         // Reverb-Sis: let the frequency-selective presence shaper create
         // articulation space. Broadband ducking is lighter (max -3.74dB)
         // so warmth/air survive; the faster release blooms between phrases.
         // The smooth knee is level-dependent, never a gate or hidden dry.
-        const float duckFraction=s.musicalReturn?s.duckEnvelope/(0.12f+s.duckEnvelope):0.f;
-        const float duckGain = s.musicalReturn
+        const float duckFraction = s.musicalReturn && !alosis
+            ? s.duckEnvelope / (0.12f + s.duckEnvelope) : 0.f;
+        // Alosis: a continuous soft knee with a 0.62 gain floor even at max
+        // Focus; no gate. Recover between syllables without touching the tank or dry.
+        const float duckGain = alosis ? 1.f - .38f * duckAmount *
+            (s.duckEnvelope / (.10f + s.duckEnvelope)) : s.musicalReturn
             ? 1.0f - 0.35f * duckAmount * duckFraction
             : 1.0f / (1.0f + 6.0f * duckAmount * s.duckEnvelope);
         const float returnGain = wetGain * s.wetReturnTrim * (album>0.f?

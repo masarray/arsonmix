@@ -90,10 +90,17 @@ class AlosisWetSculpt {
 public:
     void set(const AlosisSculpt& p,double rate,bool immediate) noexcept {
         if(!immediate&&p.values==settings_.values)return;
-        settings_=p;
         const auto n=immediate?0u:std::max(1u,unsigned(rate*.008));
-        for(std::size_t i=0;i<filters_.size();++i)filters_[i].set(alosisSection(p,i,rate),n);
-        const auto g=std::pow(10.f,p.values[AlosisSculpt::output]/20.f);
+        for(std::size_t i=0;i<filters_.size();++i) {
+            const auto first=i<2?i:AlosisSculpt::frequency(i-2);
+            const auto last=first+(i<2?1:3);
+            if(immediate||!std::equal(p.values.begin()+first,p.values.begin()+last,
+                                      settings_.values.begin()+first))
+                filters_[i].set(alosisSection(p,i,rate),n);
+        }
+        const auto g=immediate||settings_.values[AlosisSculpt::output]!=p.values[AlosisSculpt::output]
+            ?std::pow(10.f,p.values[AlosisSculpt::output]/20.f):goal_;
+        settings_=p;
         if(!n){gain_=goal_=g;left_=0;}else if(g!=goal_){goal_=g;left_=n;step_=(g-gain_)/float(n);}
         active_=n!=0||g!=1.f||std::any_of(filters_.begin(),filters_.end(),[](const auto& f){return f.active;});
     }

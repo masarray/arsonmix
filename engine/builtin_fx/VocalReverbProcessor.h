@@ -22,7 +22,8 @@ struct VocalReverbSettings {
 };
 inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
     if(v.voicing<0||v.voicing>static_cast<int>(arverb::maxVoicingProfile)||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
-       v.preset < -1 || v.preset >= reverbSisPresetCount) return false;
+       v.preset < -1 || v.preset >= (v.voicing==static_cast<int>(arverb::alosisVoicingProfile)
+           ? static_cast<int>(alosisFactoryPrograms.size()) : reverbSisPresetCount)) return false;
     for(std::size_t i=0;i<v.values.size();++i) {
         const auto& d=arverb::parameterInfo(static_cast<arverb::Parameter>(i));
         if(!std::isfinite(v.values[i]) || v.values[i]<d.minimum ||
@@ -89,13 +90,13 @@ public:
     bool alosisMode() const noexcept {return alosis_;}
     int factoryPresetCount() const noexcept {return alosis_?static_cast<int>(alosisFactoryPrograms.size()):reverbSisPresetCount;}
     const char* factoryPresetName(int i) const noexcept {
-        return alosis_?alosisPresetNames[static_cast<std::size_t>(i)]:vocalReverbPresetNames[static_cast<std::size_t>(i)];
+        return alosis_?alosisFactoryPrograms[static_cast<std::size_t>(i)].name:vocalReverbPresetNames[static_cast<std::size_t>(i)];
     }
     VocalReverbSettings factoryPreset(int i) const {
         if(!alosis_)return vocalReverbFactoryPreset(i);
         if(i<0||i>=factoryPresetCount())i=0;
         const auto& p=alosisFactoryPrograms[static_cast<std::size_t>(i)];
-        return {p.values,p.algorithm,i,p.voicing,{}};
+        return {p.room.values,p.room.algorithm,i,p.room.voicing,p.sculpt};
     }
     bool wetReturnMode() const noexcept {return wetReturn_;}
     bool bypassToSilence() const noexcept override {return wetReturn_;}
