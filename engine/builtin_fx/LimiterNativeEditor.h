@@ -31,11 +31,12 @@ public:
         std::function<std::optional<P::Settings>(const juce::String&)> load;
     };
     explicit LimiterNativeEditor(P& p):AudioProcessorEditor(p),processor(p){
-        setOpaque(true);setResizable(true,false);setResizeLimits(590,413,1000,670);
+        setOpaque(true);setResizable(true,false);setResizeLimits(590,382,1000,670);
         for(unsigned i=0;i<dials.size();++i){
             auto& d=dials[i];d.setComponentID(ids[i]);d.setTitle(names[i]);d.setName(names[i]);
             d.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             d.setRotaryParameters(float(juce::MathConstants<double>::pi*1.25),float(juce::MathConstants<double>::pi*2.75),true);
+            d.setBufferedToImage(true); // Meter repaints must not rerasterize the knob lamp.
             d.setLookAndFeel(&look);d.setTextBoxStyle(juce::Slider::TextBoxBelow,false,78,22);
             d.setRange(lo[i],hi[i],i==3?1.:.1);d.setNumDecimalPlacesToDisplay(i==3?0:1);
             d.setTextValueSuffix(i==0?" dB":i==3?" ms":" dBFS");d.setWantsKeyboardFocus(true);
@@ -50,7 +51,9 @@ public:
         for(auto* b:{&natural,&punch,&smooth,&automatic,&lock,&pin,&advanced})b->setToggleable(true);
         automatic.setComponentID("limiter.auto");lock.setComponentID("limiter.output-lock");pin.setComponentID("limiter.analysis.pin");
         reset.setComponentID("limiter.analysis.reset");preset.setComponentID("limiter.preset");delivery.setComponentID("limiter.delivery");
-        power.setComponentID("limiter.power");advanced.setComponentID("limiter.advanced");
+        power.setComponentID("limiter.power");close.setComponentID("limiter.close");advanced.setComponentID("limiter.advanced");
+        saveAs.setComponentID("limiter.save-as");morePresets.setComponentID("limiter.more");
+        natural.setComponentID("limiter.natural");punch.setComponentID("limiter.punch");smooth.setComponentID("limiter.smooth");
         natural.onClick=[this]{style(0);};punch.onClick=[this]{style(1);};smooth.onClick=[this]{style(2);};
         preset.onClick=[this]{menu(preset,true);};delivery.onClick=[this]{menu(delivery,false);};
         saveAs.setTitle("Save accepted Limiter settings as preset");saveAs.onClick=[this]{if(available())showPresetSave(true);};
@@ -78,7 +81,7 @@ public:
         presetName.setInputRestrictions(60);addChildComponent(presetName);
         savePreset.onClick=[this]{commitPresetName();};cancelPreset.onClick=[this]{showPresetSave(false);};
         presetName.onReturnKey=[this]{commitPresetName();};presetName.onEscapeKey=[this]{showPresetSave(false);};
-        showPresetSave(false);setSize(780,470);sync();
+        showPresetSave(false);setSize(780,414);sync();
     }
     ~LimiterNativeEditor()override{
         setHostVisible(false);
@@ -170,7 +173,7 @@ public:
             metric(g,row,"TRUE PEAK / dBTP",analysis.windowPeak,analysis.windowPeakValid);
         }
         if(g.clipRegionIntersects(pane.status))
-            label(g,statusText(),pane.status.withTrimmedLeft(182),10.f,0xffa4bcc4,juce::Justification::centredLeft);
+            label(g,statusText(),pane.status.withTrimmedLeft(163),10.f,0xffa4bcc4,juce::Justification::centredLeft);
         if(expanded&&g.clipRegionIntersects(pane.options)){
             auto option=pane.options;
             const auto dst=processor.target();
@@ -188,13 +191,16 @@ public:
     }
     void paintOverChildren(juce::Graphics& g)override{armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),top,bypass);}
     void resized()override{
-        auto head=getLocalBounds().removeFromTop(top).reduced(9,5);
-        close.setBounds(head.removeFromRight(25).withSizeKeepingCentre(24,24));
-        head.removeFromRight(5);power.setBounds(head.removeFromRight(25).withSizeKeepingCentre(24,24));
-        auto styles=head.removeFromRight(181).withSizeKeepingCentre(181,24);
-        natural.setBounds(styles.removeFromLeft(60));punch.setBounds(styles.removeFromLeft(60));smooth.setBounds(styles);
+        constexpr int key=armix::ui::FloatingCloseButton::extent;
+        auto head=getLocalBounds().removeFromTop(top).reduced(9,0).withSizeKeepingCentre(getWidth()-18,key);
+        close.setBounds(head.removeFromRight(key));
+        head.removeFromRight(4);power.setBounds(head.removeFromRight(key));
+        head.removeFromRight(4);
+        smooth.setBounds(head.removeFromRight(56));head.removeFromRight(3);
+        punch.setBounds(head.removeFromRight(52));head.removeFromRight(3);
+        natural.setBounds(head.removeFromRight(56));head.removeFromRight(5);
         const auto prelude=std::clamp(getWidth()/6,112,133);
-        auto presets=head.withTrimmedLeft(prelude-9).withSizeKeepingCentre(std::max(0,head.getWidth()-prelude+9),24);
+        auto presets=head.withTrimmedLeft(prelude-9).withSizeKeepingCentre(std::max(0,head.getWidth()-prelude+9),key);
         preset.setBounds(presets.removeFromLeft(std::min(144,std::max(95,presets.getWidth()-109))).withTrimmedRight(3));
         saveAs.setBounds(presets.removeFromLeft(77).withTrimmedRight(4));
         morePresets.setBounds(presets.removeFromLeft(28));
@@ -204,12 +210,12 @@ public:
         reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
         auto pane=panels();
         prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
-        auto deck=pane.deck.reduced(11,4).withTrimmedTop(13);
+        auto deck=pane.deck.reduced(8,3).withTrimmedTop(13);
         const int column=deck.getWidth()/5;
         for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(90,a.getWidth()-4);
-            d.setBounds(a.withSizeKeepingCentre(kw,std::min(102,a.getHeight()-2)));}
+            d.setBounds(a.withSizeKeepingCentre(kw,std::min(99,a.getHeight())));}
         automatic.setBounds(deck.withSizeKeepingCentre(std::min(102,deck.getWidth()-6),32));
-        advanced.setBounds(pane.status.withWidth(172).reduced(2,1));
+        advanced.setBounds(pane.status.withWidth(154).withSizeKeepingCentre(154,28));
         auto option=pane.options;
         delivery.setBounds(option.withTrimmedTop(20).withWidth(170).withHeight(23));
         customLufs.setBounds(option.withTrimmedTop(20).withTrimmedLeft(332).withWidth(72).withHeight(23));
@@ -218,7 +224,7 @@ public:
         pin.setBounds(option.withTrimmedTop(48).withTrimmedLeft(233).withWidth(109).withHeight(23));
     }
 private:
-    static constexpr int top=39,deckHeight=136,advancedHeight=128;
+    static constexpr int top=36,deckHeight=115,advancedHeight=128;
     static constexpr double historySeconds=3.;
     inline static constexpr std::array<const char*,4> ids{"limiter.gain","limiter.threshold","limiter.ceiling","limiter.release"};
     inline static constexpr std::array<const char*,4> names{"GAIN","THRESHOLD","CEILING","RELEASE"};
@@ -231,11 +237,11 @@ private:
     }
     struct Areas{juce::Rectangle<int> left,right,deck,readouts,status,options;};
     Areas panels()const{
-        auto b=getLocalBounds().reduced(getWidth()<680?12:22,0).withTrimmedTop(top+13).withTrimmedBottom(5);
+        auto b=getLocalBounds().reduced(getWidth()<680?10:14,0).withTrimmedTop(top+5).withTrimmedBottom(6);
         auto options=expanded?b.removeFromBottom(advancedHeight):juce::Rectangle<int>{};
-        const auto status=b.removeFromBottom(24);
-        const auto readouts=b.removeFromBottom(43);b.removeFromBottom(8);
-        const auto deck=b.removeFromBottom(deckHeight-4);b.removeFromBottom(9);
+        const auto status=b.removeFromBottom(30);
+        const auto readouts=b.removeFromBottom(36);b.removeFromBottom(5);
+        const auto deck=b.removeFromBottom(deckHeight);b.removeFromBottom(7);
         auto right=b.removeFromRight(std::clamp(getWidth()*3/10,164,236));b.removeFromRight(10);
         return {b,right,deck,readouts,status,options};
     }
@@ -252,6 +258,7 @@ private:
             juce::Colour(0xff0a151b),b.getBottomRight().toFloat(),false));g.fillRoundedRectangle(b.toFloat().reduced(2),2);
     }
     struct Look final:juce::LookAndFeel_V4 {
+        bool manualRelease=false;
         Look(){setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0a1318));
             setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff24343c));
             setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffd7efea));}
@@ -260,8 +267,14 @@ private:
             l->setFont(face(12.f));return l;
         }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
-            const auto ink=juce::Colour(b.getComponentID()=="limiter.auto"?0xff6fe7ba:0xff64cef1);
-            (void)armix::ui::titanium_fx::paintKey(g,b.getLocalBounds().toFloat(),ink,
+            const auto id=b.getComponentID();
+            const auto ink=juce::Colour(id=="limiter.auto"?0xff6fe7ba:id=="limiter.advanced"?0xff6ee5fd:0xff64cef1);
+            const bool caption=id=="limiter.preset"||id=="limiter.save-as"||id=="limiter.more"||
+                id=="limiter.natural"||id=="limiter.punch"||id=="limiter.smooth";
+            const auto hit=b.getLocalBounds().toFloat();
+            // Shared key face paints at 22 px tall here, matching the 24 px X/Power hitbox.
+            const auto face=caption?hit.expanded(0.f,1.5f).translated(0.f,1.f):hit;
+            (void)armix::ui::titanium_fx::paintKey(g,face,ink,
                 b.getToggleState(),b.isEnabled(),over,down,b.hasKeyboardFocus(false));
         }
         void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool over,bool down)override{
@@ -273,7 +286,8 @@ private:
             const auto colour=juce::Colour(id=="limiter.threshold"?0xffffb46d:id=="limiter.ceiling"?0xffff8aa0:
                 id=="limiter.release"?0xff70dba9:0xff71e0f6);
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                s.isEnabled()?Lamp::bright:Lamp::inactive,float(std::min({w,h,76})));
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,
+                float(std::min({w,h,76})));
         }
     } look;
     struct Dial final:juce::Slider{
@@ -435,7 +449,10 @@ private:
             const double defaults[]{def.gainDb,s.ceilingDb-def.gainDb,def.ceilingDb,def.releaseMs};
             dial.setDoubleClickReturnValue(true,defaults[i]);
         }
-        if(dials[3].automatic!=a.settings.autoRelease){dials[3].automatic=a.settings.autoRelease;dials[3].updateText();}
+        if(dials[3].automatic!=a.settings.autoRelease){
+            dials[3].automatic=a.settings.autoRelease;look.manualRelease=!a.settings.autoRelease;
+            dials[3].updateText();dials[3].repaint();
+        }
         automatic.setButtonText(a.settings.autoRelease?"ON":"OFF");
         automatic.setToggleState(a.settings.autoRelease,juce::dontSendNotification);
         natural.setToggleState(a.settings.style==limiter::Style::natural,juce::dontSendNotification);

@@ -99,6 +99,14 @@ int main(int argc,char** argv){
     LimiterNativeEditorTestPeer::service(*native,now);
     const auto face=snap();
     check(face.isValid()&&face.getWidth()==780,"actual native renderer");
+    // Live meter packets and loudness analysis may change, but an untouched
+    // dial (including the pointer pixels) stays visually identical.
+    for(const auto* dial:{&gain,&threshold,&ceiling,&release}){
+        const auto b=dial->getBounds();
+        for(int y=b.getY();y<b.getBottom();++y)
+            for(int x=b.getX();x<b.getRight();++x)
+                check(face.getPixelAt(x,y)==idle.getPixelAt(x,y),"meter tick cannot alter an idle knob");
+    }
     const auto litPixels=[&](const juce::Image& image,unsigned index){
         const auto bounds=LimiterNativeEditorTestPeer::lane(*native,index);
         check(!bounds.isEmpty()&&image.getBounds().contains(bounds),"meter lane is inside the actual native raster");
@@ -120,8 +128,16 @@ int main(int argc,char** argv){
           litPixels(held,3)>0&&litPixels(held,3)<outL,
           "silence leaves a held LED after both live level bars fall");
     for(const auto width:{590,780}){
-        native->setSize(width,width==590?413:470);
+        native->setSize(width,width==590?382:414);
         const auto bounds=native->getLocalBounds();
+        const auto& close=find<juce::Button>(*native,"limiter.close");
+        const auto& footer=find<juce::Button>(*native,"limiter.advanced");
+        check(footer.getHeight()==28&&bounds.contains(footer.getBounds()),"footer is a full-height key");
+        for(const auto* id:{"limiter.preset","limiter.save-as","limiter.more","limiter.natural","limiter.punch","limiter.smooth","limiter.power"}){
+            const auto& key=find<juce::Button>(*native,id);
+            check(key.getHeight()==24&&key.getY()==close.getY()&&bounds.contains(key.getBounds()),
+                  "all caption keys match Close height and alignment");
+        }
         for(const auto* dial:{&gain,&threshold,&ceiling,&release})
             check(bounds.contains(dial->getBounds())&&dial->getHeight()>=86,"control geometry survives compact layout");
         check(!gain.getBounds().intersects(threshold.getBounds())&&
