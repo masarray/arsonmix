@@ -216,7 +216,7 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(toast,/positionFile\.replaceWithText/);
   assert.match(main,/!endpointLost[\s\S]*?state\.getProperty\("outputDevice"/);
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
-  assert.match(host,/menu.addItem\(22,"Show Smart I\/O Assist"\)/);
+  assert.match(host,/menu.addItem\(22,"Show Audio Asistant"\)/);
   assert.match(host,/result==22\)\{safe->smartIoToast.showAssistant\(\);return;/);
   assert.match(toast,/close.onClick=\[this\]\{dismissed=true;clearStatus\(\);syncVisibility\(\);\}/);
   assert.match(toast,/overlayAvailable&&!dismissed/);

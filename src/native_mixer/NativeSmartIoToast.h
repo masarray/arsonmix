@@ -15,6 +15,12 @@ class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84;
     enum class Stage { standby, detected, preparing, deviceReady, routeReady };
+    static constexpr juce::uint32 idleDelayMs=4500,idleFadeMs=220;
+    static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
+        if(idleMs<=idleDelayMs)return 1.f;
+        const auto easing=idleMs>=idleDelayMs+idleFadeMs?1.f:float(idleMs-idleDelayMs)/float(idleFadeMs);
+        return 1.f-.25f*easing;
+    }
     NativeSmartIoToast() {
         // Only the small drag handle and close button capture input.
         // The rest remains click-through, including over the Browser canvas.
@@ -22,7 +28,7 @@ public:
         setWantsKeyboardFocus(false);
         addAndMakeVisible(grip);
         addAndMakeVisible(close);
-        grip.onStart=[this]{dragOrigin=getPosition();};
+        grip.onStart=[this]{dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
         grip.onMove=[this](juce::Point<int> delta){
             if(placement.isEmpty()||(delta==juce::Point<int>{}&&!dragged))return;
             const auto next=dragOrigin+delta;
@@ -42,9 +48,9 @@ public:
             dragged=false;
         };
         close.setComponentID("mixer.smartIo.dismiss");
-        close.setTitle("Hide Smart I/O Assist");
+        close.setTitle("Hide Audio Asistant");
         close.setDescription("Hides the assistant without changing audio");
-        close.setTooltip("Hide Smart I/O Assist");
+        close.setTooltip("Hide Audio Asistant");
         close.onClick=[this]{dismissed=true;clearStatus();syncVisibility();};
         setVisible(false);
     }
@@ -84,6 +90,7 @@ public:
     }
     void showAssistant(){
         dismissed=false;
+        keepSurfaceOpaque(juce::Time::getMillisecondCounter());
         syncVisibility();
         if(isVisible())toFront(false);
     }
@@ -95,6 +102,7 @@ public:
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
+        keepSurfaceOpaque(started);
         life=stage==Stage::preparing?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
         repaint();
@@ -125,13 +133,14 @@ public:
     }
     void paint(juce::Graphics& g) override {
         const auto body=panelBounds();
-        g.setColour(juce::Colour(0x69000000));
+        // Fade only the shell; robot, device PNG, text, and controls stay sharp.
+        g.setColour(juce::Colour(0x69000000).withMultipliedAlpha(surfaceAlpha));
         g.fillRoundedRectangle(body.translated(0.f,3.f).expanded(1.f),13.f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff273139),
-            body.getX(),body.getY(),juce::Colour(0xff161c22),body.getX(),body.getBottom(),false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff273139).withAlpha(surfaceAlpha),
+            body.getX(),body.getY(),juce::Colour(0xff161c22).withAlpha(surfaceAlpha),body.getX(),body.getBottom(),false));
         g.fillRoundedRectangle(body,13.f);
         const auto accent=(phase!=Stage::deviceReady&&phase!=Stage::routeReady)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
-        g.setColour(accent.withAlpha(.50f));
+        g.setColour(accent.withAlpha(.50f*surfaceAlpha));
         g.drawRoundedRectangle(body,13.f,1.f);
         // Keep imagery and text in separate centred columns (also when the
         // browser dock leaves only a narrow mixer pane).
@@ -147,7 +156,8 @@ public:
         g.drawFittedText(device,text.removeFromTop(20),juce::Justification::centredLeft,1);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
         g.setColour(accent);
-        g.drawFittedText(caption(),text.removeFromTop(17),juce::Justification::centredLeft,1);
+        const auto subtitle=phase==Stage::standby&&playbackDevice.isNotEmpty()?playbackDevice:caption();
+        g.drawFittedText(subtitle,text.removeFromTop(17),juce::Justification::centredLeft,1);
         if(hint.isNotEmpty()){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
             g.setColour(juce::Colour(0xffa4b6bf));
@@ -156,8 +166,8 @@ public:
     }
 private:
     void refreshIdle(){
-        device=playbackDevice.isEmpty()?juce::String("Smart I/O Assist"):playbackDevice;
-        setTitle("Smart I/O Assist");
+        device="Audio Asistant";
+        setTitle("Audio Asistant");
         setDescription(playbackDevice.isEmpty()?juce::String("Audio device setup and recovery"):
             "Playback device: "+playbackDevice);
         if(isVisible())repaint();
@@ -165,8 +175,8 @@ private:
     class DragGrip final:public juce::Component,public juce::SettableTooltipClient{
     public:
         DragGrip(){
-            setComponentID("mixer.smartIo.grip");setTitle("Move Smart I/O Assist");
-            setTooltip("Drag to move Smart I/O Assist");
+            setComponentID("mixer.smartIo.grip");setTitle("Move Audio Asistant");
+            setTooltip("Drag to move Audio Asistant");
             setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         }
         std::function<void()> onStart,onEnd;
@@ -193,7 +203,7 @@ private:
     } grip;
     class DismissButton final:public juce::Button{
     public:
-        DismissButton():juce::Button("Hide Smart I/O Assist"){setWantsKeyboardFocus(true);}
+        DismissButton():juce::Button("Hide Audio Asistant"){setWantsKeyboardFocus(true);}
         bool hitTest(int x,int y) override {
             const auto dx=float(x)-getWidth()*.5f,dy=float(y)-getHeight()*.5f;
             return dx*dx+dy*dy<=144.f;
@@ -210,12 +220,17 @@ private:
             g.drawLine(x+3.f,y-3.f,x-3.f,y+3.f,1.35f);
         }
     };
+    void keepSurfaceOpaque(juce::uint32 now){
+        lastEngaged=now;
+        if(surfaceAlpha!=1.f){surfaceAlpha=1.f;repaint();}
+    }
     void syncVisibility(){
         const bool wanted=overlayAvailable&&!dismissed;
         if(isVisible()==wanted)return;
         setVisible(wanted);
         if(!wanted){stopTimer();return;}
         motionStarted=juce::Time::getMillisecondCounter();
+        keepSurfaceOpaque(motionStarted);
         toFront(false);
         clearStatus();
     }
@@ -402,15 +417,25 @@ private:
         const auto pose=smartIoRobotPose(age,motionStarted);
         const auto remaining=life?life-elapsed:pose.nextFrame;
         const auto frame=age<settleEnds?16u:pose.nextFrame;
-        startTimer(int(juce::jmax(1u,juce::jmin(2000u,juce::jmin(remaining,frame)))));
+        const auto idle=juce::Time::getMillisecondCounter()-lastEngaged;
+        const auto interactionFrame=idle>=idleDelayMs&&idle<idleDelayMs+idleFadeMs?24u:120u;
+        startTimer(int(juce::jmax(1u,juce::jmin(interactionFrame,juce::jmin(remaining,frame)))));
     }
     void timerCallback() override {
         if(!isVisible()){stopTimer();return;}
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
-        const auto elapsed=juce::Time::getMillisecondCounter()-started;
+        const auto now=juce::Time::getMillisecondCounter();
+        const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
+        if(phase!=Stage::standby||hasKeyboardFocus(true)||dragged||
+           (getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
+            keepSurfaceOpaque(now);
+        else if(const auto alpha=idleSurfaceAlpha(now-lastEngaged);alpha!=surfaceAlpha){
+            surfaceAlpha=alpha;
+            repaint();
+        }
         scheduleNextFrame(elapsed);
-        repaint(robotRepaintBounds()); // fixed panel, device image, label and close button
+        repaint(robotRepaintBounds()); // do not repaint unchanged shell/content during pose ticks
     }
     void visibilityChanged() override {
         if(!isShowing())stopTimer();
@@ -420,14 +445,19 @@ private:
 
     DismissButton close;
     Stage phase=Stage::standby;
-    juce::String device{"Smart I/O Assist"},hint,playbackDevice;
+    juce::String device{"Audio Asistant"},hint,playbackDevice;
     juce::File positionFile;
     juce::Point<float> relative{1.f,1.f};
     juce::Rectangle<int> placement;
     juce::Point<int> dragOrigin;
     bool dragged=false;
-    juce::uint32 started=0,motionStarted=0,life=0;
+    juce::uint32 started=0,motionStarted=0,life=0,lastEngaged=0;
+    float surfaceAlpha=1.f;
     bool overlayAvailable=false,dismissed=false;
 };
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(0)==1.f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(4500)==1.f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(4610)==.875f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(5000)==.75f);
 } // namespace armix::native_mixer
 

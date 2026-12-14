@@ -460,7 +460,7 @@ private:
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
-            menu.addItem(22,"Show Smart I/O Assist");
+            menu.addItem(22,"Show Audio Asistant");
             if(onBodyWorkspace){
                 menu.addSeparator();menu.addSectionHeader("Workspaces");
                 menu.addItem(16,"Mixer");menu.addItem(17,"Record");menu.addItem(18,"DLMS");
