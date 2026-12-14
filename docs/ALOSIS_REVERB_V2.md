@@ -120,3 +120,11 @@ for distinguishing bright dense plates from darker profiles; and
 [Dattorro](https://aes.org/publications/elibrary/elibrary-page/?id=10160)
 for economical reverberator topology. These informed choices, not claims of
 copied responses or sonic equivalence.
+
+LCD values use bright dot-matrix ink over black glass at every window scale.
+Hover a knob and scroll without clicking to adjust it. Hover any PEQ point
+and scroll to change only that band's Q, or scroll over the Q readout to
+change the selected band. Shift + scroll gives finer Q steps. Trackpad inertia
+is ignored for these precision edits. Figma shows the visual states; the
+native editor handles wheel input and publishes it through the existing
+parameter acknowledgement path.

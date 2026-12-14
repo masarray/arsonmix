@@ -69,6 +69,34 @@ int main() {
         assert(editor->getWidth()==614&&editor->getHeight()==386);
         view->bindAlosisScale(1.25f,{0,0,1600,900},{});
         assert(editor->getWidth()==960&&editor->getHeight()==603);
+        // Test the exact slider and one editable LCD Q hit region at 125%, without requiring focus.
+        const auto wheelEvent=[](juce::Component* target,juce::Point<float> pos){
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
+                juce::ModifierKeys{},1.f,0.f,0.f,0.f,0.f,target,target,
+                juce::Time::getCurrentTime(),pos,juce::Time::getCurrentTime(),0,false);
+        };
+        for(const auto* key:{"param.0","param.1","param.2","param.10","sculpt.body","sculpt.air","sculpt.output"}){
+            juce::Slider* knob=nullptr;
+            for(auto* child:editor->getChildren())
+                if(child->getComponentID()=="armix.reverb."+juce::String(key))
+                    knob=dynamic_cast<juce::Slider*>(child);
+            assert(knob&&knob->isVisible());
+            const auto before=knob->getValue();
+            juce::MouseWheelDetails scroll{};
+            scroll.deltaY=knob->valueToProportionOfLength(before)<.9?.20f:-.20f;
+            knob->mouseWheelMove(wheelEvent(knob,{4.f,4.f}),scroll);
+            assert(knob->getValue()!=before&&p->settingsPending());
+            pcm.clear();p->processBlock(pcm,midi);
+        }
+        juce::MouseWheelDetails qWheel{};
+        qWheel.deltaY=.20f;
+        const auto oldQ=p->desiredSettings().sculpt.values[arverb::AlosisSculpt::frequency(2)+2];
+        view->mouseWheelMove(wheelEvent(view,{480.f*1.25f,439.f*1.25f}),qWheel);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(p->desiredSettings().sculpt.values[arverb::AlosisSculpt::frequency(2)+2]>oldQ);
+        assert(reverb_ui::AlosisPanel::wheelQ(8.f,1.f,false)==8.f);
+        assert(reverb_ui::AlosisPanel::wheelQ(.25f,-1.f,false)==.25f);
+
         auto edited=desired;
         edited.sculpt.values[arverb::AlosisSculpt::body]=2.f;
         edited.sculpt.values[arverb::AlosisSculpt::frequency(2)+1]=-6.f;

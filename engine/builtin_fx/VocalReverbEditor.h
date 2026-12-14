@@ -128,6 +128,19 @@ inline juce::Font uiFont(float size) {
 class LiveReverbKnob final : public juce::Slider {
 public:
     std::function<void()> publishValue;
+    bool alosisWheel=false;
+    void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override {
+        if(!alosisWheel){juce::Slider::mouseWheelMove(e,wheel);return;}
+        if(!isEnabled()||e.mods.isAnyMouseButtonDown()||wheel.isInertial||!std::isfinite(wheel.deltaY)||wheel.deltaY==0.f)return;
+        const auto delta=std::clamp(wheel.isReversed?-wheel.deltaY:wheel.deltaY,-1.f,1.f);
+        const auto current=getValue();
+        const auto position=valueToProportionOfLength(current);
+        auto value=proportionOfLengthToValue(std::clamp(position+double(delta)*.055,0.,1.));
+        // At coarse stepped parameters retain at least one detent on a deliberate wheel tick.
+        if(!wheel.isSmooth&&getInterval()>0.&&std::abs(value-current)<getInterval())
+            value=current+std::copysign(getInterval(),delta);
+        setValue(value,juce::sendNotificationSync);
+    }
     void valueChanged() override {
         if(publishValue)publishValue();
     }
@@ -169,11 +182,18 @@ public:
             g.setColour(rgb(12,15,21));g.strokePath(arc(end),juce::PathStrokeType(4.f));
             const bool live=slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(false);
             if(value>0.f){
-                const auto lit=tail?rgb(255,186,103):id.endsWith(".air")||id.endsWith(".10")||id.endsWith(".output")
-                    ?rgb(198,168,255):id.endsWith(".body")?rgb(250,199,134):rgb(126,224,252);
-                g.setColour(lit.withAlpha(live?.25f:.16f));
-                g.strokePath(arc(angle),juce::PathStrokeType(6.f));
-                g.setColour(lit);g.strokePath(arc(angle),juce::PathStrokeType(3.92f));
+                const auto lit=tail?rgb(255,171,62):
+                    id.endsWith(".body")?rgb(255,188,81):id.endsWith(".air")?rgb(177,113,255):
+                    id.endsWith(".output")?rgb(214,137,255):id.endsWith(".10")?rgb(151,115,255):
+                    id.endsWith(".0")?rgb(66,249,208):rgb(68,192,255);
+                const auto path=arc(angle);
+                const auto core=lit.interpolatedWith(juce::Colours::white,.38f);
+                g.setColour(lit.withAlpha(live?.46f:.32f));
+                g.strokePath(path,juce::PathStrokeType(7.5f));
+                g.setColour(lit);g.strokePath(path,juce::PathStrokeType(4.5f));
+                g.setColour(core);g.strokePath(path,juce::PathStrokeType(2.15f));
+                const auto tipX=cx+std::sin(angle)*rad, tipY=cy-std::cos(angle)*rad;
+                g.fillEllipse(tipX-1.5f,tipY-1.5f,3.f,3.f);
             }
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
             static const auto cap=juce::ImageFileFormat::loadFrom(
@@ -211,10 +231,10 @@ public:
             juce::LookAndFeel_V4::drawLabel(g,label);return;
         }
         const auto r=label.getLocalBounds().toFloat().reduced(.5f);
-        g.setColour(rgb(8,19,28));g.fillRoundedRectangle(r,4.f);
+        g.setColour(juce::Colours::black);g.fillRoundedRectangle(r,4.f);
         g.setColour(rgb(92,136,158).withAlpha(.72f));g.drawRoundedRectangle(r,4.f,.8f);
         drawAlosisDigits(g,label.getText().removeCharacters(" "),r,
-                        label.isEnabled()?rgb(187,231,242):rgb(91,126,138));
+                        label.isEnabled()?rgb(226,255,253):rgb(121,165,172));
     }
     void drawComboBox(juce::Graphics& g,int width,int height,bool pressed,
                       int,int,int,int,juce::ComboBox& box) override {
@@ -580,6 +600,7 @@ public:
             knob.setMouseDragSensitivity(280);
             knob.setVelocityBasedMode(false);
             knob.setScrollWheelEnabled(true);
+            knob.alosisWheel=isAlosis();
             knob.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,
                                      juce::MathConstants<float>::pi*2.75f,true);
             knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,
@@ -663,6 +684,8 @@ public:
                                       juce::MathConstants<float>::pi*2.75f,true);
                 k.setTextBoxStyle(juce::Slider::TextBoxBelow,false,65,18);
                 k.setMouseDragSensitivity(220);
+                k.setScrollWheelEnabled(true);
+                k.alosisWheel=true;
                 k.setDoubleClickReturnValue(true,0.);
                 k.textFromValueFunction=[](double v){return juce::String(v,1)+"dB";};
                 k.setValue(draft_.sculpt.values[i],juce::dontSendNotification);
@@ -754,7 +777,7 @@ public:
         g.drawImage(background,{0.f,0.f,float(A::width),float(A::height)});
         paintAlosisPlot(g);
         const auto inspector=A::inspector.toFloat();
-        g.setColour(rgb(8,20,28));g.fillRoundedRectangle(inspector,5.f);
+        g.setColour(juce::Colours::black);g.fillRoundedRectangle(inspector,5.f);
         g.setColour(rgb(102,153,172).withAlpha(.65f));g.drawRoundedRectangle(inspector,5.f,1.f);
         const auto k=arverb::AlosisSculpt::frequency(std::size_t(selectedBand_));
         const auto& v=draft_.sculpt.values;
@@ -764,8 +787,8 @@ public:
         g.drawText("BAND "+juce::String(selectedBand_+1),193,415,86,15,juce::Justification::centredLeft);
         g.drawText("BELL",193,430,86,18,juce::Justification::centredLeft);
         const auto value=[&](const char* name,juce::String text,int x,int w){
-            g.setColour(rgb(111,165,181));g.drawText(name,x,415,w,15,juce::Justification::centred);
-            drawAlosisDigits(g,text,{float(x),432.f,float(w),16.f},rgb(154,218,229));
+            g.setColour(rgb(160,212,222));g.drawText(name,x,415,w,15,juce::Justification::centred);
+            drawAlosisDigits(g,text,{float(x),432.f,float(w),16.f},rgb(226,255,253));
         };
         value("FREQ",number(v[k]),279,86);
         value("GAIN",juce::String(v[k+1],1)+"dB",366,83);
@@ -1009,10 +1032,16 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override {
         if(!isAlosis()||hostOverlay_==HostOverlay::unavailable)return;
-        const auto i=hitBand(e.position/alosisScale_);if(i<0)return;
+        using A=reverb_ui::AlosisPanel;
+        const auto pos=e.position/alosisScale_;
+        const int i=A::qReadout.toFloat().contains(pos)?selectedBand_:hitBand(pos);
+        if(i<0||wheel.isInertial||wheel.deltaY==0.f)return;
+        const bool bandChanged=selectedBand_!=i;
         selectedBand_=i;
         auto& q=draft_.sculpt.values[arverb::AlosisSculpt::frequency(std::size_t(i))+2];
-        q=std::clamp(q*std::pow(2.f,wheel.deltaY*.55f),.25f,8.f);markCustom();
+        const auto next=A::wheelQ(q,wheel.isReversed?-wheel.deltaY:wheel.deltaY,e.mods.isShiftDown());
+        if(next!=q){q=next;markCustom();}
+        else if(bandChanged)repaintAlosisPlot();
     }
 
 private:
@@ -1069,9 +1098,9 @@ private:
         values.set("dialX",localDial.getX());values.set("dialY",localDial.getY());values.set("dialSize",localDial.getWidth());
         values.set("lcdX",localRead.getX());values.set("lcdY",localRead.getY());
         values.set("lcdW",localRead.getWidth());values.set("lcdH",localRead.getHeight());
-        slider.setColour(juce::Slider::textBoxBackgroundColourId,reverb_ui::rgb(8,19,28));
+        slider.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::black);
         slider.setColour(juce::Slider::textBoxOutlineColourId,reverb_ui::rgb(64,104,121));
-        slider.setColour(juce::Slider::textBoxTextColourId,reverb_ui::rgb(170,228,241));
+        slider.setColour(juce::Slider::textBoxTextColourId,reverb_ui::rgb(226,255,253));
         label.setFont(reverb_ui::uiFont(11.f).withExtraKerningFactor(.11f));
         placeAlosis(slider,outer);placeAlosis(label,cap);
         slider.setVisible(true);label.setVisible(true);

@@ -17,6 +17,11 @@ struct AlosisPanel final {
     }
     static float graphHz(float x) noexcept {return 20.f*std::pow(1000.f,std::clamp((x-57.f)/653.f,0.f,1.f));}
     static float graphY(float db) noexcept {return 301.f-std::clamp(db,-12.f,12.f)*(42.f/12.f);}
+    inline static const juce::Rectangle<int> qReadout{450,414,61,40};
+    static float wheelQ(float q,float delta,bool fine) noexcept {
+        if(!std::isfinite(delta))return q;
+        return std::clamp(q*std::exp2(std::clamp(delta,-1.f,1.f)*(fine?.28f:1.2f)),.25f,8.f);
+    }
     static float graphDb(float y) noexcept {return std::clamp((301.f-y)*(12.f/42.f),-12.f,12.f);}
     static juce::Colour bandColour(int i) noexcept {
         switch(i) {case 0:return juce::Colour(0xff73bfff);case 1:return juce::Colour(0xff83e5f5);
@@ -49,18 +54,24 @@ inline void drawAlosisDigits(juce::Graphics& g,const juce::String& text,juce::Re
         {16,16,18,20,24,20,18},{17,17,17,31,17,17,17},{0,0,31,2,4,8,31},{0,0,0,0,0,0,0}
     };
     if(text.isEmpty())return;
-    const float cell=std::min(1.55f,std::min((r.getWidth()-6.f)/float(text.length()*6-1),(r.getHeight()-4.f)/7.f));
+    const float cell=std::min(1.86f,std::min((r.getWidth()-6.f)/float(text.length()*6-1),(r.getHeight()-3.f)/7.f));
     if(cell<=0.f)return;
     const float y=r.getCentreY()-3.5f*cell;
     float x=r.getCentreX()-.5f*float(text.length()*6-1)*cell;
-    g.setColour(ink);
+    juce::Path halo, core;
     for(int i=0;i<text.length();++i){
         const auto k=alphabet.find(static_cast<char>(text[i]));
-        if(k==std::string_view::npos)return;
+        if(k==std::string_view::npos){x+=6.f*cell;continue;}
         for(unsigned row=0;row<7;++row)for(unsigned col=0;col<5;++col)
-            if(pixels[k][row]&(16u>>col))g.fillRect(x+float(col)*cell,y+float(row)*cell,cell*.72f,cell*.72f);
+            if(pixels[k][row]&(16u>>col)){
+                const auto px=x+float(col)*cell, py=y+float(row)*cell;
+                halo.addRectangle(px-.22f,py-.22f,cell*.84f+.44f,cell*.84f+.44f);
+                core.addRectangle(px,py,cell*.84f,cell*.84f);
+            }
         x+=6.f*cell;
     }
+    g.setColour(ink.withMultipliedAlpha(.30f));g.fillPath(halo);
+    g.setColour(ink);g.fillPath(core);
 }
 
 class AlosisWetDisplay {
