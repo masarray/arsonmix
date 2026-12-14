@@ -41,3 +41,31 @@ wet, 44.1–192 kHz, consistent across 32/256-frame host partitions. Native test
 cover catalog identity, cross-version state rejection, editor layout and
 callback acknowledgment. Real vocal listening at matched levels in headphones
 and Windows ASIO is separate from DSP assertions.
+
+## Sculpt EQ native editor
+
+Visual source: [Alosis · Sculpt EQ](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1061-386)
+(768 × 482, not the original 660 × 270 FIELD editor). Static chassis pieces are embedded local Figma
+assets. Knobs, LCD numbers, spectrum and response are drawn from live state. Neither mockup data nor
+a Figma screenshot are used as audio telemetry.
+
+- **BODY / AIR** adjust shelves on the wet return. The five draggable PEQ nodes set bell frequency and
+  gain; scroll over a node for Q, or double-click a node to reset it. Keyboard arrows nudge the selected
+  band. **OUTPUT** trims the wet return; the dry vocal remains unchanged by Sculpt.
+- PRE-DELAY, TAIL, WIDTH and BLEND remain on the original native controls. Presets, edits and saved
+  shows use the same acknowledged FX state. v11 Alosis state loads with flat Sculpt; non-flat
+  state writes v12. The old Reverb-Sis insert and return do not admit Alosis state.
+- For sound and playing feel, post EQ is outside tank feedback. The new shelves/bells and trim add no
+  delay line and interpolate validated targets over 8 ms. The airy wet de-esser remains after tonal
+  shaping. This is not a claim of 0 ms physical round-trip or equivalent voicing to another plugin.
+- Spectrum samples the actual stereo wet contribution only on open-editor demand. Fixed-size atomic
+  publication never waits for the editor; FFT and display smoothing run on the UI thread. Silence
+  is not replaced by an animated reference curve.
+- Power is the mixer insert's existing accepted bypass. Resize by dragging the lower-right corner:
+  the aspect ratio stays fixed and the last intentional scale is stored as a local editor preference,
+  not in the mix or preset. Opening on a smaller monitor temporarily clamps the window without
+  overwriting the stored preference.
+
+Primary references: [FabFilter Pro-R 2 Post EQ](https://prod.fabfilter.com/help/pro-r/using/postEQ),
+[wet analyzer pattern](https://prod.fabfilter.com/help/pro-r/using/spectrumanalyzer), and
+[JUCE resize constraints](https://docs.juce.com/master/classjuce_1_1ComponentBoundsConstrainer.html).

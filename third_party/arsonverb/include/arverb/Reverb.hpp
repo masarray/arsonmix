@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AlosisSculpt.hpp"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -128,6 +129,12 @@ public:
     // 0 original, 1 historical Album, 2 Signature, 3 Vocal Anchor, 4 Studio Finish, 5 Singer Feel, 6 Angelic Silk, 7 Coherent Silk, 8 Fresh Air, 9 Post-Sum Silk.
     void setVoicing(unsigned profile) noexcept;
 
+    // CONTROL while stopped or the single audio consumer at a block boundary.
+    // Settings are carried by the host's acknowledged packet, not a second mailbox.
+    void setAlosisSculpt(const AlosisSculpt& settings) noexcept;
+    using WetTap = void (*)(void*,float,float) noexcept;
+    void setAlosisWetTap(void* user,WetTap tap) noexcept {wetTapUser_=user;wetTap_=tap;}
+
     // Planar stereo f32. In-place per channel supported. Avoid cross-channel buffer aliases.
     // All input/output pointers must be valid when frames > 0. No allocation, locks or I/O.
     void process(const float* inputLeft, const float* inputRight,
@@ -137,6 +144,9 @@ private:
     void prepareMode(double sampleRate, bool musicalReturn, bool wetOnly);
     struct State;
     std::unique_ptr<State> state_;
+    AlosisSculpt sculptSettings_;
+    void* wetTapUser_=nullptr;
+    WetTap wetTap_=nullptr;
     std::array<std::atomic<float>, parameterCount> parameters_;
     std::atomic<std::uint32_t> algorithm_ {0};
     std::atomic<unsigned> voicing_{0};

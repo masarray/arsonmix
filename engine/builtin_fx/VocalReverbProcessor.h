@@ -18,6 +18,7 @@ struct VocalReverbSettings {
     int algorithm=1; // Plate
     int preset=0;    // -1 means edited
     int voicing=5; // legacy default; actual factory identity is explicit
+    arverb::AlosisSculpt sculpt{};
 };
 inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
     if(v.voicing<0||v.voicing>static_cast<int>(arverb::maxVoicingProfile)||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
@@ -27,7 +28,8 @@ inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
         if(!std::isfinite(v.values[i]) || v.values[i]<d.minimum ||
            v.values[i]>d.maximum) return false;
     }
-    return true;
+    return v.sculpt.valid() && (v.voicing==static_cast<int>(arverb::alosisVoicingProfile)||
+        v.sculpt.values==arverb::AlosisSculpt{}.values);
 }
 inline VocalReverbSettings vocalReverbFactoryPreset(int index) {
     if(index<0||index>=reverbSisPresetCount)index=0;
@@ -48,23 +50,37 @@ public:
     static constexpr const char* wetReturnIdentity="armix.builtin.vocal-reverb-return.v1";
     static constexpr int stateBytes=16+static_cast<int>(arverb::parameterCount)*4;
     static constexpr int albumStateBytes=stateBytes+4;
+    static constexpr int sculptStateBytes=albumStateBytes+int(arverb::AlosisSculpt::count)*4;
     // v1 original, v2 historical Album, v3 Signature, v4 Vocal Anchor, v5 Studio Finish, v6 Singer Feel, v7 Angelic Silk, v8 Coherent Silk, v9 Fresh Air, v10 Post-Sum Silk.
     static bool decodeState(const void* data,int bytes,VocalReverbSettings& s) {
-        if(!data||(bytes!=stateBytes&&bytes!=albumStateBytes))return false;
+        if(!data||(bytes!=stateBytes&&bytes!=albumStateBytes&&bytes!=sculptStateBytes))return false;
+        s={};
         juce::MemoryInputStream in(data,static_cast<std::size_t>(bytes),false);
         if(in.readInt()!=0x41565242)return false;
         const int version=in.readInt();
-        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11)||bytes!=albumStateBytes))return false;
+        if(version<1||version>12||
+           bytes!=(version==1?stateBytes:version==12?sculptStateBytes:albumStateBytes))return false;
         s.preset=in.readInt();s.algorithm=in.readInt();
         for(auto& x:s.values)x=in.readFloat();
         const int flag=version==1?0:in.readInt();
         s.voicing=flag;
+        if(version==12)for(auto& v:s.sculpt.values)v=in.readFloat();
         return ((version==1&&flag==0)||(version==2&&(flag==0||flag==1))||
-                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7)||(version==9&&flag==8)||(version==10&&flag==9)||(version==11&&flag==static_cast<int>(arverb::alosisVoicingProfile)))&&in.isExhausted()&&validVocalReverbSettings(s);
+                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7)||(version==9&&flag==8)||(version==10&&flag==9)||((version==11||version==12)&&flag==static_cast<int>(arverb::alosisVoicingProfile)))&&in.isExhausted()&&validVocalReverbSettings(s);
     }
+private:
+    static constexpr std::size_t scopeFrames=2048;
+    struct WetScopeState {
+        std::array<std::array<std::atomic<float>,scopeFrames>,2> samples{};
+        std::atomic<std::uint64_t> sequence{0};
+        std::atomic<float> rate{0.f};
+        std::atomic<bool> wanted{false},valid{false};
+        std::size_t fill=0; // audio thread
+    };
+public:
     explicit VocalReverbProcessor(bool wetReturn=false,bool alosis=false):juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
-        .withOutput("Output",juce::AudioChannelSet::stereo(),true)),wetReturn_(wetReturn),alosis_(alosis&&!wetReturn) {
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)),wetReturn_(wetReturn),alosis_(alosis&&!wetReturn),scope_(alosis_?std::make_unique<WetScopeState>():nullptr) {
         desired_=factoryPreset(0);
         if(wetReturn_)desired_.values[0]=1.f;
         storeAccepted(desired_,0);
@@ -79,7 +95,7 @@ public:
         if(!alosis_)return vocalReverbFactoryPreset(i);
         if(i<0||i>=factoryPresetCount())i=0;
         const auto& p=alosisFactoryPrograms[static_cast<std::size_t>(i)];
-        return {p.values,p.algorithm,i,p.voicing};
+        return {p.values,p.algorithm,i,p.voicing,{}};
     }
     bool wetReturnMode() const noexcept {return wetReturn_;}
     bool bypassToSilence() const noexcept override {return wetReturn_;}
@@ -110,6 +126,8 @@ public:
         if(wetReturn_)engine_.prepareWetReturn(rate,true);
         else engine_.prepare(rate,true); // CONTROL/host suspended; only place for allocation
         rate_=rate;
+        if(scope_){scope_->rate.store(static_cast<float>(rate),std::memory_order_relaxed);
+                  scope_->valid.store(false,std::memory_order_relaxed);resetScopeCapture();}
         // FxInstance uses AudioProcessor rate metadata for its 8ms bypass
         // transition. Native direct prepare must publish the real rate too.
         setRateAndBufferSizeDetails(rate,maxBlock);
@@ -178,6 +196,11 @@ public:
             juce::FloatVectorOperations::clear(left,static_cast<int>(frames));
             juce::FloatVectorOperations::clear(right,static_cast<int>(frames));
         }
+        if(alosis_) {
+            const bool observe=measure&&scope_->wanted.load(std::memory_order_relaxed);
+            if(!observe) resetScopeCapture();
+            engine_.setAlosisWetTap(this,observe?&receiveWetSample:nullptr);
+        }
         engine_.process(left,right,left,right,frames);
         if(measure) {
             meterOutputL_.store(meterPeak(left,frames),std::memory_order_relaxed);
@@ -209,6 +232,8 @@ public:
         if(before&1u)return;
         for(std::size_t i=0;i<edit.values.size();++i)
             edit.values[i]=requestedValues_[i].load(std::memory_order_seq_cst);
+        if(alosis_)for(std::size_t i=0;i<edit.sculpt.values.size();++i)
+            edit.sculpt.values[i]=requestedSculpt_[i].load(std::memory_order_seq_cst);
         edit.algorithm=requestedAlgorithm_.load(std::memory_order_seq_cst);
         edit.preset=requestedPreset_.load(std::memory_order_seq_cst);
         edit.voicing=requestedVoicing_.load(std::memory_order_seq_cst);
@@ -243,6 +268,8 @@ private:
         requestedSequence_.fetch_add(1,std::memory_order_seq_cst);
         for(std::size_t i=0;i<v.values.size();++i)
             requestedValues_[i].store(desired_.values[i],std::memory_order_seq_cst);
+        if(alosis_)for(std::size_t i=0;i<v.sculpt.values.size();++i)
+            requestedSculpt_[i].store(v.sculpt.values[i],std::memory_order_seq_cst);
         requestedAlgorithm_.store(v.algorithm,std::memory_order_seq_cst);
         requestedPreset_.store(v.preset,std::memory_order_seq_cst);
         requestedVoicing_.store(v.voicing,std::memory_order_seq_cst);
@@ -284,6 +311,23 @@ public:
                 meterInputR_.load(std::memory_order_relaxed),
                 meterOutputL_.load(std::memory_order_relaxed),
                 meterOutputR_.load(std::memory_order_relaxed)};
+    }
+    static constexpr std::size_t scopeSize=scopeFrames;
+    using StereoScope=std::array<std::array<float,scopeSize>,2>;
+    void requestWetScope() noexcept {if(scope_)scope_->wanted.store(true,std::memory_order_relaxed);}
+    bool copyWetScope(StereoScope& out,std::uint64_t& last,float& rate) const noexcept {
+        if(!scope_)return false;
+        const auto& scope=*scope_;
+        const auto id=scope.sequence.load(std::memory_order_acquire);
+        if(!id||id==last||(id&1u)||!scope.valid.load(std::memory_order_acquire))return false;
+        for(std::size_t i=0;i<scopeSize;++i){
+            out[0][i]=scope.samples[0][i].load(std::memory_order_relaxed);
+            out[1][i]=scope.samples[1][i].load(std::memory_order_relaxed);
+        }
+        // Read barrier before the end marker; discard overwritten snapshots.
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if(id!=scope.sequence.load(std::memory_order_relaxed))return false;
+        last=id;rate=scope.rate.load(std::memory_order_relaxed);return true;
     }
     uint64_t midiEditRevision()const noexcept{return midiEditRevision_;}
     size_t midiCount()const noexcept override{return arverb::parameterCount;}
@@ -331,11 +375,13 @@ public:
         }
         juce::MemoryOutputStream writer(out,false);
         writer.writeInt(0x41565242); // AVRB, distinct from factory VST3
-        writer.writeInt(accepted.voicing+1);
+        const bool sculpt=alosis_&&accepted.sculpt.values!=arverb::AlosisSculpt{}.values;
+        writer.writeInt(sculpt?12:accepted.voicing+1);
         writer.writeInt(accepted.preset);
         writer.writeInt(accepted.algorithm);
         for(const auto v:accepted.values)writer.writeFloat(v);
         if(accepted.voicing)writer.writeInt(accepted.voicing);
+        if(sculpt)for(const float v:accepted.sculpt.values)writer.writeFloat(v);
         writer.flush();
     }
     // Detached logical editor is CONTROL-owned, never installed in PCM.
@@ -348,7 +394,8 @@ public:
         if(!stateSnapshotQuiescent())return false;
         getStateInformation(out);
         if(out.getSize()!=static_cast<std::size_t>(stateBytes)&&
-           out.getSize()!=static_cast<std::size_t>(albumStateBytes)){
+           out.getSize()!=static_cast<std::size_t>(albumStateBytes)&&
+           out.getSize()!=static_cast<std::size_t>(sculptStateBytes)){
             out.reset();return false;
         }
         return true;
@@ -368,6 +415,26 @@ public:
         (void)restoreUnpublishedState(data,bytes);
     }
 private:
+    void resetScopeCapture() noexcept {
+        auto& scope=*scope_; // only called in Alosis mode
+        if(scope.fill){scope.valid.store(false,std::memory_order_relaxed);scope.sequence.fetch_add(1,std::memory_order_release);}
+        scope.fill=0;
+    }
+    static void receiveWetSample(void* raw,float l,float r) noexcept {
+        auto& self=*static_cast<VocalReverbProcessor*>(raw);
+        auto& scope=*self.scope_;
+        if(scope.fill==0)scope.sequence.fetch_add(1,std::memory_order_acq_rel);
+        const auto i=scope.fill++;
+        scope.samples[0][i].store(l,std::memory_order_relaxed);
+        scope.samples[1][i].store(r,std::memory_order_relaxed);
+        if(scope.fill==scopeSize){
+            scope.fill=0;
+            scope.valid.store(true,std::memory_order_relaxed);
+            scope.wanted.store(false,std::memory_order_relaxed);
+            scope.sequence.fetch_add(1,std::memory_order_release);
+            self.engine_.setAlosisWetTap(nullptr,nullptr);
+        }
+    }
     static float meterPeak(const float* samples,std::size_t frames) noexcept {
         float peak=0.f;
         for(std::size_t i=0;i<frames;++i)
@@ -389,6 +456,7 @@ private:
             engine_.setParameter(static_cast<arverb::Parameter>(i),settings.values[i]);
         engine_.setAlgorithm(static_cast<arverb::Algorithm>(settings.algorithm));
         engine_.setVoicing(static_cast<unsigned>(settings.voicing));
+        if(alosis_)engine_.setAlosisSculpt(settings.sculpt);
     }
     // All fields atomic: the GUI/save thread cannot race audio callback writes.
     // An odd sequence denotes a partial packet, even means complete.
@@ -396,6 +464,8 @@ private:
         acceptedSequence_.fetch_add(1,std::memory_order_seq_cst);
         for(std::size_t i=0;i<s.values.size();++i)
             acceptedValues_[i].store(s.values[i],std::memory_order_seq_cst);
+        if(alosis_)for(std::size_t i=0;i<s.sculpt.values.size();++i)
+            acceptedSculpt_[i].store(s.sculpt.values[i],std::memory_order_seq_cst);
         acceptedAlgorithm_.store(s.algorithm,std::memory_order_seq_cst);
         acceptedPreset_.store(s.preset,std::memory_order_seq_cst);
         acceptedVoicing_.store(s.voicing,std::memory_order_seq_cst);
@@ -409,6 +479,8 @@ private:
             if(before&1u)continue;
             for(std::size_t i=0;i<v.values.size();++i)
                 v.values[i]=acceptedValues_[i].load(std::memory_order_seq_cst);
+            if(alosis_)for(std::size_t i=0;i<v.sculpt.values.size();++i)
+                v.sculpt.values[i]=acceptedSculpt_[i].load(std::memory_order_seq_cst);
             v.algorithm=acceptedAlgorithm_.load(std::memory_order_seq_cst);
             v.preset=acceptedPreset_.load(std::memory_order_seq_cst);
             v.voicing=acceptedVoicing_.load(std::memory_order_seq_cst);
@@ -426,6 +498,9 @@ private:
     arverb::Engine engine_;
     VocalReverbSettings desired_{}; // message-thread only
     std::array<std::atomic<float>,arverb::parameterCount> requestedValues_{};
+    std::array<std::atomic<float>,arverb::AlosisSculpt::count> requestedSculpt_{};
+    std::array<std::atomic<float>,arverb::AlosisSculpt::count> acceptedSculpt_{};
+    const std::unique_ptr<WetScopeState> scope_;
     std::atomic<int> requestedAlgorithm_{1},requestedPreset_{0};
     std::atomic<int> requestedVoicing_{5};
     std::atomic<std::uint32_t> requestedSequence_{0};

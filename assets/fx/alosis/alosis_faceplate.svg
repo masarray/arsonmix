@@ -1,0 +1,77 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="768" height="213" viewBox="0 0 768 213" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Machined faceplate &#194;&#183; circular BODY and AIR housings" clip-path="url(#clip0_0_185)">
+<path id="Vector" d="M0 0H768V72H643C533 72 495 174 384 174C273 174 235 72 125 72H0V0Z" fill="url(#paint0_linear_0_185)"/>
+<path id="Vector_2" d="M0 70H125C235 70 273 176 384 176C495 176 533 70 643 70H768V213H0V70Z" fill="url(#paint1_linear_0_185)"/>
+<path id="Vector_3" d="M0 69H48M116 69H125C235 69 273 175 384 175C495 175 533 69 643 69H652M720 69H768" stroke-width="10" stroke="#07090E" stroke-opacity="0.72"/>
+<path id="Vector_4" opacity="0.38" d="M0 65H48M116 65H125C235 65 273 171 384 171C495 171 533 65 643 65H652M720 65H768" stroke="#B8C9DE"/>
+<path id="Vector_5" opacity="0.3" d="M0 71H46M118 71H125C235 71 273 177 384 177C495 177 533 71 643 71H650M722 71H768" stroke-width="5" stroke="url(#paint2_linear_0_185)"/>
+<path id="Vector_6" d="M0 71H46M118 71H125C235 71 273 177 384 177C495 177 533 71 643 71H650M722 71H768" stroke-width="1.8" stroke="url(#paint3_linear_0_185)"/>
+<path id="Vector_7" d="M82 107C101.882 107 118 90.8823 118 71C118 51.1177 101.882 35 82 35C62.1177 35 46 51.1177 46 71C46 90.8823 62.1177 107 82 107Z" fill="url(#paint4_radial_0_185)" stroke-width="5" stroke="#080D17"/>
+<path id="Housing glow &#194;&#183; matched to faceplate curve" opacity="0.3" d="M118 71C118 90.8823 101.882 107 82 107C62.1177 107 46 90.8823 46 71C46 51.1177 62.1177 35 82 35C101.882 35 118 51.1177 118 71Z" stroke-width="5" stroke="url(#paint5_linear_0_185)"/>
+<path id="Vector_8" d="M118 71C118 90.8823 101.882 107 82 107C62.1177 107 46 90.8823 46 71C46 51.1177 62.1177 35 82 35C101.882 35 118 51.1177 118 71Z" stroke-width="1.8" stroke="url(#paint6_linear_0_185)"/>
+<path id="Vector_9" d="M686 107C705.882 107 722 90.8823 722 71C722 51.1177 705.882 35 686 35C666.118 35 650 51.1177 650 71C650 90.8823 666.118 107 686 107Z" fill="url(#paint7_radial_0_185)" stroke-width="5" stroke="#080D17"/>
+<path id="Housing glow &#194;&#183; matched to faceplate curve_2" opacity="0.3" d="M722 71C722 90.8823 705.882 107 686 107C666.118 107 650 90.8823 650 71C650 51.1177 666.118 35 686 35C705.882 35 722 51.1177 722 71Z" stroke-width="5" stroke="url(#paint8_linear_0_185)"/>
+<path id="Vector_10" d="M722 71C722 90.8823 705.882 107 686 107C666.118 107 650 90.8823 650 71C650 51.1177 666.118 35 686 35C705.882 35 722 51.1177 722 71Z" stroke-width="1.8" stroke="url(#paint9_linear_0_185)"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_185" x1="0" y1="0" x2="0" y2="174" gradientUnits="userSpaceOnUse">
+<stop stop-color="#394451" stop-opacity="0.36"/>
+<stop offset="0.3" stop-color="#53637A" stop-opacity="0.22"/>
+<stop offset="1" stop-color="#0B101A" stop-opacity="0.9"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_185" x1="0" y1="70" x2="0" y2="213" gradientUnits="userSpaceOnUse">
+<stop stop-color="#222044" stop-opacity="0.84"/>
+<stop offset="0.57" stop-color="#223B54" stop-opacity="0.45"/>
+<stop offset="1" stop-color="#0B1822" stop-opacity="0"/>
+</linearGradient>
+<linearGradient id="paint2_linear_0_185" x1="0" y1="71" x2="768" y2="71" gradientUnits="userSpaceOnUse">
+<stop stop-color="#466AF5"/>
+<stop offset="0.22" stop-color="#B2E4FF"/>
+<stop offset="0.51" stop-color="#FFCF84"/>
+<stop offset="0.74" stop-color="#E2B5FF"/>
+<stop offset="1" stop-color="#806EFF"/>
+</linearGradient>
+<linearGradient id="paint3_linear_0_185" x1="0" y1="71" x2="768" y2="71" gradientUnits="userSpaceOnUse">
+<stop stop-color="#466AF5"/>
+<stop offset="0.22" stop-color="#B2E4FF"/>
+<stop offset="0.51" stop-color="#FFCF84"/>
+<stop offset="0.74" stop-color="#E2B5FF"/>
+<stop offset="1" stop-color="#806EFF"/>
+</linearGradient>
+<radialGradient id="paint4_radial_0_185" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(82 71) scale(36)">
+<stop stop-color="#090E19"/>
+<stop offset="0.83" stop-color="#182333"/>
+<stop offset="0.94" stop-color="#2E3A52"/>
+<stop offset="1" stop-color="#131D2D"/>
+</radialGradient>
+<linearGradient id="paint5_linear_0_185" x1="46" y1="35" x2="118" y2="107" gradientUnits="userSpaceOnUse">
+<stop stop-color="#A4D4FF"/>
+<stop offset="0.52" stop-color="#DBE6F6"/>
+<stop offset="1" stop-color="#606CAA"/>
+</linearGradient>
+<linearGradient id="paint6_linear_0_185" x1="46" y1="35" x2="118" y2="107" gradientUnits="userSpaceOnUse">
+<stop stop-color="#A4D4FF"/>
+<stop offset="0.52" stop-color="#DBE6F6"/>
+<stop offset="1" stop-color="#606CAA"/>
+</linearGradient>
+<radialGradient id="paint7_radial_0_185" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(686 71) scale(36)">
+<stop stop-color="#090E19"/>
+<stop offset="0.83" stop-color="#182333"/>
+<stop offset="0.94" stop-color="#2E3A52"/>
+<stop offset="1" stop-color="#131D2D"/>
+</radialGradient>
+<linearGradient id="paint8_linear_0_185" x1="650" y1="35" x2="722" y2="107" gradientUnits="userSpaceOnUse">
+<stop stop-color="#F1D1FF"/>
+<stop offset="0.5" stop-color="#A994DE"/>
+<stop offset="1" stop-color="#686CDB"/>
+</linearGradient>
+<linearGradient id="paint9_linear_0_185" x1="650" y1="35" x2="722" y2="107" gradientUnits="userSpaceOnUse">
+<stop stop-color="#F1D1FF"/>
+<stop offset="0.5" stop-color="#A994DE"/>
+<stop offset="1" stop-color="#686CDB"/>
+</linearGradient>
+<clipPath id="clip0_0_185">
+<rect width="768" height="213" fill="white"/>
+</clipPath>
+</defs>
+</svg>

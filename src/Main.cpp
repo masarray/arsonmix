@@ -509,7 +509,22 @@ public:
         const bool guitarFaceplate=guitar&&guitar->usesHardwareChrome();
         if(guitarFaceplate)guitar->bindHostWindow([this]{closeButtonPressed();},mixer.getScreenBounds());
         // Both full-bleed hardware faceplates use the same border policy.
-        setContentOwnsChrome(opticFaceplate||benderFaceplate_);
+        auto* vocalEditor=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor);
+        const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
+        setContentOwnsChrome(opticFaceplate||benderFaceplate_||alosisFaceplate);
+        if(alosisFaceplate){
+            const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
+            float preferred=1.f;
+            if(prefs.existsAsFile()&&prefs.getSize()<=32){
+                const auto text=prefs.loadFileAsString().trim();
+                const auto parsed=text.getFloatValue();
+                if(std::isfinite(parsed)&&parsed>=.1f&&parsed<=1.75f)preferred=parsed;
+            }
+            const auto* screen=juce::Desktop::getInstance().getDisplays().getDisplayForRect(mixer.getScreenBounds());
+            vocalEditor->bindAlosisScale(preferred,screen?screen->userBounds.getSmallestIntegerContainer():juce::Rectangle<int>(0,0,1600,900),
+                [prefs](float scale){if(prefs.getParentDirectory().createDirectory())
+                    (void)prefs.replaceWithText(juce::String(scale,5));});
+        }
         if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
         if(editorHasClose||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);

@@ -233,6 +233,7 @@ struct Engine::State {
     detail::StudioWetTone studioTone;
     detail::SilkDeEsser silkDeEsser;
     detail::AlosisHarmonicColour alosisColour;
+    AlosisWetSculpt sculpt;
     detail::PostSumSilkGuard postSumSilk;
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
     LowPass angelicSideLow;
@@ -317,6 +318,12 @@ void Engine::prepare(double sampleRate) { prepare(sampleRate,false); }
 void Engine::prepare(double sampleRate, bool musicalReturn) {
     prepareMode(sampleRate,musicalReturn,false);
 }
+void Engine::setAlosisSculpt(const AlosisSculpt& p) noexcept {
+    if (!p.valid() || p.values==sculptSettings_.values)return;
+    sculptSettings_=p;
+    if(state_&&state_->musicalReturn)state_->sculpt.set(p,state_->sampleRate,false);
+}
+
 void Engine::prepareWetReturn(double sampleRate, bool musicalReturn) {
     prepareMode(sampleRate,musicalReturn,true);
 }
@@ -373,7 +380,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.albumTone.prepare(fs);
     s.studioTone.prepare(fs);
     s.silkDeEsser.prepare(fs);
-    if(musicalReturn) s.alosisColour.prepare(fs);
+    if(musicalReturn) {s.alosisColour.prepare(fs);s.sculpt.set(sculptSettings_,fs,true);}
     s.postSumSilk.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
@@ -448,6 +455,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
 void Engine::reset() noexcept {
     state_->reset();
     State& s=*state_;
+    if(s.musicalReturn)s.sculpt.set(sculptSettings_,s.sampleRate,true);
     s.fromAlgorithm=s.toAlgorithm=algorithm_.load(std::memory_order_relaxed);
     s.algorithmBlend=1.0f;
     const auto profile=s.musicalReturn?voicing_.load(std::memory_order_relaxed):0u;
@@ -996,7 +1004,10 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             colourR=s.alosisColour.process(colourR,1);
             // Independent of Vocal Focus: the latter is wet-level ducking.
             // Self-keyed on the actual stereo wet return after Air + Color.
+            // Post EQ is outside the tank: it never changes feedback or the dry path.
+            s.sculpt.process(colourL,colourR);
             s.postSumSilk.process(colourL,colourR,.82f,1.f);
+            if(wetTap_)wetTap_(wetTapUser_,returnGain*colourL,returnGain*colourR);
         }
         float outL = dryGain * inL + returnGain * colourL;
         float outR = dryGain * inR + returnGain * colourR;

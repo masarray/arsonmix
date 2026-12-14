@@ -9,6 +9,14 @@ function(armix_embed_inter REPO)
               "${REPO}/assets/fx/sonku-native/flagship-v2/Inter-SemiBold.otf"
               "${REPO}/assets/fx/sonku-native/flagship-v2/Inter-Italic.otf"
               "${REPO}/assets/fx/alosis/alosis_knob.png"
+              "${REPO}/assets/fx/alosis/alosis_wordmark.png"
+              "${REPO}/assets/fx/alosis/alosis_cabinet.png"
+              "${REPO}/assets/fx/alosis/alosis_header.png"
+              "${REPO}/assets/fx/alosis/alosis_footer_grain.png"
+              "${REPO}/assets/fx/alosis/alosis_faceplate.svg"
+              "${REPO}/assets/fx/alosis/alosis_footer.svg"
+              "${REPO}/assets/fx/alosis/alosis_predelay_housing.svg"
+              "${REPO}/assets/fx/alosis/alosis_width_housing.svg"
               "${REPO}/assets/lms/dlms-v71-brushed.png")
   endif()
 endfunction()

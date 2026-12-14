@@ -37,7 +37,7 @@ int main() {
         auto restored=entry->prepare(48000.,128,newState.getData(),static_cast<int>(newState.getSize()));
         assert(restored&&restored->getName()=="Alosis Reverb");
         auto editor=std::unique_ptr<juce::AudioProcessorEditor>(p->createEditor());
-        assert(editor&&editor->getWidth()==660&&editor->getHeight()==270);
+        assert(editor&&editor->getWidth()==768&&editor->getHeight()==482);
         juce::AudioBuffer<float> pcm(2,128);
         juce::MidiBuffer midi;
         pcm.clear();pcm.setSample(0,0,.5f);pcm.setSample(1,0,-.25f);
@@ -51,6 +51,38 @@ int main() {
         VocalReverbSettings read;
         assert(P::decodeState(newState.getData(),static_cast<int>(newState.getSize()),read));
         assert(read.values==desired.values&&read.preset==4);
+        auto* view=dynamic_cast<VocalReverbEditor*>(editor.get());
+        assert(view);
+        view->bindAlosisScale(.8f,{0,0,1600,900},{});
+        assert(editor->getWidth()==614&&editor->getHeight()==386);
+        view->bindAlosisScale(1.25f,{0,0,1600,900},{});
+        assert(editor->getWidth()==960&&editor->getHeight()==603);
+        auto edited=desired;
+        edited.sculpt.values[arverb::AlosisSculpt::body]=2.f;
+        edited.sculpt.values[arverb::AlosisSculpt::frequency(2)+1]=-6.f;
+        edited.preset=-1;
+        const auto editedId=p->queueSettings(edited);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(editedId&&p->appliedRequestId()==editedId);
+        p->getStateInformation(newState);
+        assert(newState.getSize()==P::sculptStateBytes);
+        assert(P::decodeState(newState.getData(),int(newState.getSize()),read));
+        assert(read.sculpt.values==edited.sculpt.values);
+        assert(!old->prepare(48000.,128,newState.getData(),int(newState.getSize())));
+        auto fromShow=entry->prepare(48000.,128,newState.getData(),int(newState.getSize()));
+        assert(fromShow&&dynamic_cast<P*>(fromShow.get())->desiredSettings().sculpt.values==edited.sculpt.values);
+        assert(!P::decodeState(newState.getData(),int(newState.getSize())-1,read));
+        auto malformed=edited;malformed.sculpt.values[3]=std::numeric_limits<float>::quiet_NaN();
+        assert(!p->queueSettings(malformed));
+        p->requestWetScope();
+        for(int j=0;j<16;++j){
+            for(int i=0;i<128;++i){pcm.setSample(0,i,.13f);pcm.setSample(1,i,-.13f);}
+            p->processBlock(pcm,midi);
+        }
+        P::StereoScope frame;std::uint64_t seen=0;float rate=0;
+        assert(p->copyWetScope(frame,seen,rate)&&seen!=0&&rate==48000.f);
+        assert(!p->copyWetScope(frame,seen,rate));
+
     }
     // Catalog/lease, not preset bytes, owns the wet-only routing authority.
     {
