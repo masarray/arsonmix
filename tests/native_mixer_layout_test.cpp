@@ -72,6 +72,21 @@ int main(){
         check(solveLayout(804,{true,true,false,view}).heights==std::array<float,8>{25,108,230,27,37,40,293,44},"110 geometry");
         check(solveLayout(804,{true,true,true,view}).heights==std::array<float,8>{25,108,164,112,37,40,288,44},"111 geometry");
     }
+    // Odd heights must not create a 1-pixel overflow (and an almost
+    // full-height scroll thumb) while preserving the approved even references.
+    for(int h=hostedStripMinimumHeight();h<1600;++h)
+        for(int mask=0;mask<8;++mask)
+            check(solveLayout(h,{bool(mask&4),bool(mask&2),bool(mask&1)}).extent()==h,
+                  "every fold fits the exact available height, including odd heights");
+    for(int body=390;body<=1500;++body){
+        for(float request:{.5f,.95f,1.f,1.25f,1.5f,2.f}){
+            const auto scale=hostedMixerFitScale(request,body,42);
+            const auto logicalHeight=int(std::floor(body/scale));
+            const auto logicalRibbon=int(std::ceil(42./double(scale)));
+            check(scale>0&&scale<=request&&logicalHeight-logicalRibbon>=hostedStripMinimumHeight(),
+                  "fader and nameplate fit with fixed ribbon at all zoom levels");
+        }
+    }
     const auto framedField=solveLayout(920,{true,true,false});
     check(framedField.heights==std::array<float,8>{25,108,288,27,37,40,351,44},
           "Windows 1453x1032 WebView body, including native window frame inset");

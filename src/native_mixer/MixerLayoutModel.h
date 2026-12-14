@@ -25,9 +25,9 @@ struct Layout {
     }
     float extent() const noexcept {return top(Row::count);}
 };
-inline Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=false) noexcept {
+inline constexpr Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=false) noexcept {
     // Same balanced split allocator as scripts/compose_operator_ux.py.
-    // The minimum content extent can exceed the viewport: clip/scroll, never crush controls.
+    // Preserve authored minimums; the hosted mixer fits this body beneath unscaled chrome.
     const int identity=25, route=s.route?108:23, send=s.wire?(shortViewport?102:112):27;
     // The shipped WebView keeps a 44px identity footer across window
     // sizes. The older 32px Figma compact-footer study is not the GUI oracle.
@@ -35,13 +35,28 @@ inline Layout solveLayout(int availableHeight, FoldState s, bool shortViewport=f
     const int pan=37,keys=40,reserve=164;
     const int minExpanded=s.effects?std::max(s.wire?680:610,2*(identity+route+send+reserve)):610;
     const int total=std::max(availableHeight,minExpanded);
-    const int half=(total+1)/2;
-    const int fxBase=std::max(reserve,half-identity-route-send);
+    const int upperHalf=(total+1)/2;
+    const int lowerHalf=total-upperHalf;
+    const int fxBase=std::max(reserve,upperHalf-identity-route-send);
     const int boost=std::min(12,fxBase-reserve);
     const int fx=s.effects?fxBase-boost:23;
-    const int fader=s.effects?std::max(130,half-pan-keys-footer+boost)
+    const int fader=s.effects?std::max(130,lowerHalf-pan-keys-footer+boost)
         :std::max(130,total-identity-route-fx-send-pan-keys-footer);
     return {{float(identity),float(route),float(fx),float(send),float(pan),float(keys),float(fader),float(footer)}};
+}
+// Keep one fit scale for every fold state so revealing WIRE or FX never
+// moves a fader by re-zooming the whole bank. Full-height WIRE is the largest.
+inline constexpr int hostedStripMinimumHeight() noexcept {
+    const auto layout=solveLayout(0,{true,true,true});
+    float extent=0;
+    for(auto height:layout.heights)extent+=height;
+    return static_cast<int>(extent);
+}
+inline constexpr float hostedMixerFitScale(float preferredScale,int bodyHeight,int fixedRibbonHeight) noexcept {
+    const auto available=bodyHeight-fixedRibbonHeight;
+    if(available<=0)return preferredScale; // no usable mixer body in an intermediate empty layout
+    // Leave two logical pixels for floor(body) + ceil(ribbon) at fractional zoom.
+    return std::min(preferredScale,float(available)/float(hostedStripMinimumHeight()+2));
 }
 inline Layout interpolate(Layout a,Layout b,float progress) noexcept {
     const float t=std::clamp(progress,0.0f,1.0f);

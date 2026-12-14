@@ -296,8 +296,8 @@ inline void panelUtilityAction(juce::Button& b,bool enabled=true){b.getPropertie
 // Shared hit-box/paint policy for small popup buttons. Lucide geometry is
 // kept in logical 24 units; cache the star path rather than parsing per row.
 enum class PopupGlyph { previous, next, star, ban };
-inline void paintPopupGlyph(juce::Graphics& g,PopupGlyph glyph,juce::Rectangle<float> area,juce::Colour ink,bool filled=false){
-    const float size=std::min({area.getWidth(),area.getHeight(),16.f});
+inline void paintPopupGlyph(juce::Graphics& g,PopupGlyph glyph,juce::Rectangle<float> area,juce::Colour ink,bool filled=false,float maxSize=16.f){
+    const float size=std::min({area.getWidth(),area.getHeight(),maxSize});
     if(size<=0.f)return;
     area=area.withSizeKeepingCentre(size,size);
     const auto map=juce::AffineTransform::scale(size/24.f).translated(area.getX(),area.getY());

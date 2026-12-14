@@ -63,6 +63,10 @@ public:
         viewport.setBounds(onHostedFooterChanged?getLocalBounds():getLocalBounds().withTrimmedBottom(NativeMixerBank::statusHeight));
         layoutViewport();
     }
+    void useHostedFit(){
+        viewport.setScrollBarsShown(false,false,false,false);
+        viewport.setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
+    }
     // Hosted chrome is not part of the height-scaled mixer body. Standalone
     // surfaces retain their own status footer.
     std::function<void()> onHostedFooterChanged;
@@ -221,6 +225,7 @@ private:
         setOpaque(true);
         if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
         addChildComponent(native);
+        native.useHostedFit();
         native.onHostedFooterChanged=[this]{if(nativeSelected)repaint(mixerFooterBounds);};
         for(auto* button:std::array<juce::TextButton*,3>{&file,&mode,&resumeAudio}){
             addChildComponent(*button);button->setLookAndFeel(&panelLook);panelRibbonGlass(*button);
@@ -690,15 +695,17 @@ public:
         native.routingBank().layoutHostedMixerRibbon(area.getWidth(),ribbonInset);
         // Zoom the mixer body only. Browser HWND, shell chrome and dialogs
         // stay in host coordinates; JUCE maps pointer events through the transform.
-        const auto scale=armix::ui::mixer_zoom::effectivePercent(mixerPreferredZoom,
+        const auto bodyWithoutFooter=mixerArea.withTrimmedBottom(std::min(mixerArea.getHeight(),mixerStatusBarHeight));
+        const auto preferredScale=armix::ui::mixer_zoom::effectivePercent(mixerPreferredZoom,
             mixerArea.getHeight(),armix::ui::mixer_zoom::svgBodyDesignHeight)/100.0f;
+        const auto scale=hostedMixerFitScale(preferredScale,bodyWithoutFooter.getHeight(),
+                                            NativeMixerBank::workflowRibbonHeight);
         // Keep the surface anchored at the titlebar. Only the strip-deck
         // inset compensates for zoom under the unscaled host ribbon.
         const int deckTop=int(std::ceil(double(NativeMixerBank::workflowRibbonHeight)/double(scale)));
         const auto transform=juce::AffineTransform::scale(scale)
             .translated(mixerArea.getX()*(1-scale),mixerArea.getY()*(1-scale));
         if(native.getTransform()!=transform)native.setTransform(transform);
-        const auto bodyWithoutFooter=mixerArea.withTrimmedBottom(std::min(mixerArea.getHeight(),mixerStatusBarHeight));
         const auto newFooter=mixerArea.withTop(bodyWithoutFooter.getBottom());
         if(mixerFooterBounds!=newFooter){
             repaint(mixerFooterBounds.getUnion(newFooter));mixerFooterBounds=newFooter;

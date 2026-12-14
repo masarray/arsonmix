@@ -169,8 +169,10 @@ public:
             g.drawText(labels[i],r,juce::Justification::centredLeft,true);
         });
         const auto flags=flagColumn(heading.withWidth(rowWidth>0?juce::jmin(heading.getWidth(),rowWidth):heading.getWidth()));
-        paintPopupGlyph(g,PopupGlyph::star,flags.withWidth(flagWidth).toFloat(),juce::Colour(0xffa5c9d8));
-        paintPopupGlyph(g,PopupGlyph::ban,flags.withTrimmedLeft(flagWidth).toFloat(),juce::Colour(0xffa5c9d8));
+        g.setColour(juce::Colour(0x77617a86));
+        g.drawVerticalLine(flags.getX(),float(flags.getY()+4),float(flags.getBottom()-4));
+        paintPopupGlyph(g,PopupGlyph::star,flags.withWidth(flagWidth).toFloat(),juce::Colour(0xffb5cdd4),false,20.f);
+        paintPopupGlyph(g,PopupGlyph::ban,flags.withTrimmedLeft(flagWidth).toFloat(),juce::Colour(0xffb5cdd4),false,20.f);
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()
@@ -308,8 +310,8 @@ private:
                 g.fillRoundedRectangle(face,4.f);
             }
             if(focus&&enabled){g.setColour(juce::Colour(0x9270cde4));g.drawRoundedRectangle(face,4.f,1.f);}
-            const auto ink=active?(glyph==PopupGlyph::star?0xffffd572:0xffff9f90):enabled?(hover||down||focus?0xffd1e4eb:0xff81959e):0xff52636a;
-            paintPopupGlyph(g,glyph,getLocalBounds().toFloat().reduced(2.f),juce::Colour(ink),active);
+            const auto ink=active?(glyph==PopupGlyph::star?0xffffd572:0xffff9f90):enabled?(hover||down||focus?0xffe6f2f5:0xffabbec7):0xff82949c;
+            paintPopupGlyph(g,glyph,getLocalBounds().toFloat(),juce::Colour(ink),active,20.f);
         }
         PopupGlyph glyph;
     };
@@ -398,7 +400,7 @@ private:
         for(const auto& value:categories){category.addItem(value,id);if(value==keep)selectedId=id;++id;}
         category.setSelectedId(selectedId,juce::dontSendNotification);
     }
-    static constexpr int flagWidth=27;
+    static constexpr int flagWidth=32,flagHit=28;
     static juce::Rectangle<int> flagColumn(juce::Rectangle<int> r){return r.removeFromRight(2*flagWidth);}
     template<class F>static void columns(juce::Rectangle<int> r,F draw){
         r=r.withTrimmedRight(2*flagWidth).reduced(6,0);
@@ -415,10 +417,10 @@ private:
          }
         void resized()override{
             auto keys=flagColumn(getLocalBounds());
-            star.setBounds(keys.removeFromLeft(flagWidth).withSizeKeepingCentre(24,24));
-            block.setBounds(keys.withSizeKeepingCentre(24,24));
+            star.setBounds(keys.removeFromLeft(flagWidth).withSizeKeepingCentre(flagHit,flagHit));
+            block.setBounds(keys.withSizeKeepingCentre(flagHit,flagHit));
         }
-        CatalogFlag star{PopupGlyph::star,"Favorite"},block{PopupGlyph::ban,"Remove from list"};
+        CatalogFlag star{PopupGlyph::star,"Favorite"},block{PopupGlyph::ban,"Block from FX list"};
     };
     juce::Component* refreshComponentForRow(int i,bool,juce::Component* existing)override{
         const auto* fx=item(i);
@@ -433,7 +435,7 @@ private:
         flags->star.setToggleState(fx->favorite,juce::dontSendNotification);
         flags->block.setToggleState(fx->hidden,juce::dontSendNotification);
         const auto starLabel=fx->favorite?"Remove favorite":"Add to favorites";
-        const auto blockLabel=fx->hidden?"Restore to list":"Remove from list";
+        const auto blockLabel=fx->hidden?"Unblock in FX list":"Block from FX list";
         flags->star.setComponentID("fx.manager.rowFavorite");flags->block.setComponentID("fx.manager.rowListing");
         flags->star.setTitle(starLabel);flags->star.setTooltip(starLabel);
         flags->block.setTitle(blockLabel);flags->block.setTooltip(blockLabel);
@@ -451,6 +453,8 @@ private:
         const auto cell=juce::Rectangle<int>{0,0,w,h};
         g.setColour(juce::Colour(selectedRow?0xff304751:i%2?0xff282d30:0xff222729));g.fillRect(cell);
         g.setColour(juce::Colour(0xff343b3f));g.drawHorizontalLine(h-1,0.f,float(w));
+        g.setColour(juce::Colour(0x55617a86));
+        g.drawVerticalLine(flagColumn(cell).getX(),2.f,float(h-2));
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));g.setColour(juce::Colour(0xffe0ebef));
         const std::array<juce::String,5> values{fx->name,fx->vendor.isNotEmpty()?fx->vendor:fx->builtin?"ArSonMix":"-",
             fx->category,fx->builtin?"Built-in":"VST3",fx->hidden?"Removed":fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};

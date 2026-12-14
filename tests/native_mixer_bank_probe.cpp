@@ -1943,6 +1943,34 @@ int runBankProbe(int argc,char** argv){
                   "closing Browser restores width only to the strip bank");
             host.setSize(768,1032);
         }
+        {
+            using namespace armix::browser;
+            NativeMixerHostSurface fitHost([](juce::var){});
+            fitHost.setVisible(true);
+            fitHost.setSize(1130,887);
+            auto* fitBank=locateBank(locateBank,fitHost.nativeSurface());
+            check(fitBank!=nullptr,"adaptive mixer bank is mounted");
+            auto* deckViewport=fitBank->findParentComponentOfClass<juce::Viewport>();
+            check(deckViewport&&deckViewport->getViewedComponent()==fitBank,"hosted channel bank viewport");
+            fitBank->acceptSnapshot(admitted);
+            BrowserWorkspaceLayout split;
+            split.dock(DockSide::right);
+            for(const int height:{450,591,709,887,1032}){
+                fitHost.setSize(1130,height);
+                const auto g=belowMixerRibbon(split.geometry(fitHost.getWidth(),height),fitHost.browserRibbonBottom());
+                fitHost.setBrowserMixerBody({g.mixer.x,g.mixer.y,g.mixer.w,g.mixer.h});
+                for(const bool wire:{false,true}){
+                    fitBank->setFold({true,true,wire,ProcessingView::effects},false);
+                    check(fitBank->getLocalBounds()==deckViewport->getViewArea()&&
+                          !deckViewport->getVerticalScrollBar().isVisible(),
+                          "docked mixer deck fits without vertical scrolling");
+                    for(auto* child:fitBank->getChildren())
+                        if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+                            check(strip->getBottom()<=deckViewport->getViewArea().getBottom(),
+                                  "channel nameplates remain inside the mixer body");
+                }
+            }
+        }
         auto* recovery=dynamic_cast<juce::TextButton*>(bank->findChildWithID("mixer.workspace.audioIo"));
         check(recovery&&recovery->isVisible()&&recovery->getButtonText()=="Audio I/O"&&dispatched==0,
               "blank startup offers native recovery without starting an operation");
@@ -2596,14 +2624,23 @@ int runBankProbe(int argc,char** argv){
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"ribbon evidence saved");
         };
         raster("native-ribbon-768-start.png");
-        const auto midiLed=[&]{
-            return midi->createComponentSnapshot(midi->getLocalBounds(),true,1.f).getPixelAt(8,midi->getHeight()/2);
+        const auto midiLed=[&](juce::Colour colour){
+            auto shot=midi->createComponentSnapshot(midi->getLocalBounds(),true,1.f);
+            int matches=0;
+            for(int y=midi->getHeight()/2-3;y<=midi->getHeight()/2+2;++y)
+                for(int x=0;x<midi->getWidth()/2;++x)
+                    matches+=shot.getPixelAt(x,y)==colour;
+            return matches>=3;
         };
-        check(midiLed()==juce::Colour(0xff74848c),"MIDI indicator is neutral without a ready endpoint");
+        // Detect the disc itself; its old fixed x=8 no longer follows the
+        // centred icon/caption group after the horizontal inset changed.
+        check(midiLed(juce::Colour(0xff74848c))&&!midiLed(juce::Colour(0xff70c99a)),
+              "MIDI indicator is neutral without a ready endpoint");
         bank.setMidiIndicatorReady(true);
-        check(midiLed()==juce::Colour(0xff70c99a),"only accepted ready input lights MIDI");
+        check(midiLed(juce::Colour(0xff70c99a)),"only accepted ready input lights MIDI");
         bank.setMidiIndicatorReady(false);
-        check(midiLed()==juce::Colour(0xff74848c),"device removal restores neutral MIDI without user action");
+        check(midiLed(juce::Colour(0xff74848c))&&!midiLed(juce::Colour(0xff70c99a)),
+              "device removal restores neutral MIDI without user action");
         const auto t=juce::Time::getCurrentTime();
         const auto m=juce::Desktop::getInstance().getMainMouseSource();
         const auto p=midi->getLocalBounds().getCentre().toFloat();
@@ -4257,6 +4294,23 @@ int runBankProbe(int argc,char** argv){
         auto* unblocked=dynamic_cast<juce::TextButton*>(rowFlags->findChildWithID("fx.manager.rowListing"));
         check(unstarred&&unblocked&&!unstarred->getToggleState()&&!unblocked->getToggleState(),
               "Idle inventory flags follow accepted state");
+        const auto visibleFlagInk=[](juce::TextButton& btn){
+            const auto image=btn.createComponentSnapshot(btn.getLocalBounds(),true,1.f);
+            int bright=0;
+            for(int y=0;y<image.getHeight();++y)for(int x=0;x<image.getWidth();++x){
+                const auto pixel=image.getPixelAt(x,y);
+                if(pixel.getAlpha()>=190&&pixel.getRed()>=140&&pixel.getGreen()>=165)++bright;
+            }
+            return bright;
+        };
+        check(unstarred->getWidth()==28&&unblocked->getWidth()==28&&
+              unstarred->getRight()<unblocked->getX()&&unblocked->getRight()<=rowFlags->getWidth(),
+              "Dedicated action columns keep both 28px hit targets inside every row");
+        for(auto* flag:{unstarred,unblocked}){
+            const auto point=manager.panel.getLocalPoint(flag,flag->getLocalBounds().getCentre());
+            check(manager.panel.getComponentAt(point)==flag&&visibleFlagInk(*flag)>=20,
+                  "Idle star and block stay legible and pointer-reachable without a hover or active glow");
+        }
         list->selectRow(0);check(favorite->isEnabled(),"selected VST3 supports favorite");
         favorite->onClick();
         check(commands.size()==1&&commands.back().getProperty("action",{})==juce::var("setPluginFavorite")&&
