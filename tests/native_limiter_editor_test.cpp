@@ -12,6 +12,16 @@ struct LimiterNativeEditorTestPeer {
                p.readouts.getX()==p.right.getX()&&p.status.getY()-p.readouts.getBottom()==8&&
                p.readouts.getX()-p.deck.getRight()==10&&p.left.getHeight()>=140;
     }
+    static bool hasApprovedFigmaGeometry(const LimiterNativeEditor& e){
+        const auto p=e.panels();
+        return e.getWidth()==704&&e.getHeight()==467&&
+            p.left==juce::Rectangle<int>{14,50,476,209}&&p.right==juce::Rectangle<int>{500,50,190,209}&&
+            p.deck==juce::Rectangle<int>{14,273,476,150}&&p.readouts==juce::Rectangle<int>{500,273,190,150}&&
+            e.captionBand()==juce::Rectangle<int>{0,8,704,24}&&
+            e.preset.getBounds()==juce::Rectangle<int>{132,8,141,24}&&e.natural.getBounds()==juce::Rectangle<int>{465,8,56,24}&&
+            e.reset.getBounds()==juce::Rectangle<int>{129,230,53,24}&&e.automatic.getBounds()==juce::Rectangle<int>{361,230,102,24}&&
+            e.advanced.getBounds()==juce::Rectangle<int>{14,432,154,28};
+    }
     static bool loudnessPalette(){
         using E=LimiterNativeEditor;
         return E::targetInk(-16,true,-16,false)==E::targetGreen&&
@@ -45,6 +55,7 @@ int main(int argc,char** argv){
     auto editor=armix::ui::createHostedAudioEditor(p);
     auto* native=dynamic_cast<LimiterNativeEditor*>(editor.get());check(native,"actual browser-free Limiter factory");
     check(LimiterNativeEditorTestPeer::loudnessPalette(),"profile colors distinguish loudness window and peak ceiling");
+    check(LimiterNativeEditorTestPeer::hasApprovedFigmaGeometry(*native),"native controls and panels match approved Figma frame at 704x467");
     int power=0;
     bool admitted=true;
     armix::ui::BuiltInFxBypass bypass=armix::ui::BuiltInFxBypass::none;
@@ -155,7 +166,7 @@ int main(int argc,char** argv){
         const auto& footer=find<juce::Button>(*native,"limiter.advanced");
         const auto& reset=find<juce::Button>(*native,"limiter.analysis.reset");
         check(automatic.getY()==reset.getY()&&automatic.getHeight()==reset.getHeight()&&
-              automatic.getBounds().getCentreX()==release.getBounds().getCentreX()&&automatic.getBottom()<release.getY(),
+              std::abs(automatic.getBounds().getCentreX()-release.getBounds().getCentreX())<=5&&automatic.getBottom()<release.getY(),
               "Auto Release aligns with Reset and sits directly above the Release knob");
         check(footer.getHeight()==28&&bounds.contains(footer.getBounds()),"footer is a full-height key");
         for(const auto* id:{"limiter.preset","limiter.save-as","limiter.more","limiter.natural","limiter.punch","limiter.smooth","limiter.power"}){

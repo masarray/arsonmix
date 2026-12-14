@@ -124,21 +124,21 @@ public:
         auto b=getLocalBounds();
         g.fillAll(juce::Colour(0xff141a1d));
         g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x731d242a),b.getTopLeft().toFloat(),
-            juce::Colour(0x9813191d),b.getBottomRight().toFloat(),false));g.fillRect(b);
-        g.setColour(juce::Colour(0xff57646b));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x6b1d242a),b.getTopLeft().toFloat(),
+            juce::Colour(0x9413191d),b.getBottomLeft().toFloat(),false));g.fillRect(b);
+        g.setColour(juce::Colour(0x87708089));g.drawRoundedRectangle(b.toFloat().reduced(.5f),7.f,1);
         const auto header=captionBand();
         if(g.clipRegionIntersects(header)){
-            captionLabel(g,"LIMITER",header.withTrimmedLeft(11).withWidth(78),15.f,0xffdcebe8,
+            captionLabel(g,"LIMITER",header.withTrimmedLeft(11).withWidth(77),15.f,0xffdcebe8,
                          juce::Justification::centredLeft);
-            const auto channel=header.withTrimmedLeft(91).withRight(preset.getX()-5);
+            const auto channel=header.withTrimmedLeft(92).withRight(preset.getX()-6);
             if(channel.getWidth()>=28)
-                captionLabel(g,host.channel,channel,9.f,0xffb5c5cb,juce::Justification::centredLeft);
+                captionLabel(g,host.channel,channel,9.f,0xffaebfc6,juce::Justification::centredLeft);
         }
         auto panel=plotBounds(); const auto pane=panels();
         const auto chart=panel.reduced(10,6).withTrimmedTop(20).withTrimmedBottom(32).withTrimmedRight(24);
         if(g.clipRegionIntersects(panel)){
-            lcd(g,panel);if(g.clipRegionIntersects(chart))drawPlot(g,chart);
+            plotFace(g,panel);if(g.clipRegionIntersects(chart))drawPlot(g,chart);
             const std::array<int,5> marks{0,-12,-24,-48,-60};
             for(int db:marks){
                 const int y=chart.getY()+chart.getHeight()*(-db)/60;
@@ -153,16 +153,18 @@ public:
             label(g,"DRIVEN",plotHead.withWidth(66),9.f,0xff7599a9);
             label(g,"LIMITED",plotHead.withTrimmedLeft(70).withWidth(72),9.f,0xff82e1d2);
             label(g,"GAIN REDUCTION",plotHead.withTrimmedLeft(146).withWidth(110),9.f,0xffe6aa72);
-            label(g,"MAX GR  "+reading(maxGr,maxGr>0)+" dB",panel.withTrimmedTop(panel.getHeight()-25).withTrimmedLeft(9).withWidth(127),10.f,0xffe6aa72);
+            label(g,"MAX GR  "+reading(maxGr,maxGr>0)+" dB",
+                  panel.withTrimmedTop(panel.getHeight()-29).withTrimmedLeft(12).withWidth(99),
+                  10.f,0xffe6aa72,juce::Justification::centredLeft);
 
         }
         if(g.clipRegionIntersects(pane.deck)){
             const auto tray=pane.deck.toFloat();
-            g.setColour(juce::Colour(0xe305090c));g.fillRoundedRectangle(tray.translated(0.f,2.f),6.f);
-            auto satin=juce::ColourGradient(juce::Colour(0xff414a50),tray.getTopLeft(),
-                juce::Colour(0xff232a30),tray.getBottomLeft(),false);
-            satin.addColour(.14,juce::Colour(0xff343d43));g.setGradientFill(satin);g.fillRoundedRectangle(tray,6.f);
-            g.setColour(juce::Colour(0xff66747c));g.drawHorizontalLine(pane.deck.getY()+1,tray.getX()+7,tray.getRight()-7);
+            g.setColour(juce::Colour(0xe305090c));g.fillRoundedRectangle(tray.translated(0.f,2.f),5.f);
+            auto satin=juce::ColourGradient(juce::Colour(0xff4c5860),tray.getTopLeft(),
+                juce::Colour(0xff222b31),tray.getBottomLeft(),false);
+            satin.addColour(.15,juce::Colour(0xff343e45));g.setGradientFill(satin);g.fillRoundedRectangle(tray,5.f);
+            g.setColour(juce::Colour(0x597a8a91));g.drawRoundedRectangle(tray.reduced(.5f),4.5f,1.f);
             for(unsigned i=0;i<dials.size();++i){
                 auto r=dials[i].getBounds();
                 label(g,names[i],r.withY(r.getY()-13).withHeight(13),10.f,i==1?0xffeec197:0xffc2d7dd);
@@ -172,7 +174,7 @@ public:
         if(g.clipRegionIntersects(pane.right))paintMeterBox(g,pane.right);
         if(g.clipRegionIntersects(pane.readouts)){
             auto row=pane.readouts;
-            constexpr int gap=8;
+            constexpr int gap=9;
             const auto height=(row.getHeight()-2*gap)/3;
             const auto t=processor.target();
             metric(g,row.removeFromTop(height),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid,
@@ -207,11 +209,11 @@ public:
         auto head=captionBand().reduced(9,0);
         close.setBounds(head.removeFromRight(key));
         head.removeFromRight(4);power.setBounds(head.removeFromRight(key));
-        head.removeFromRight(4);
+        head.removeFromRight(8);
         smooth.setBounds(head.removeFromRight(56));head.removeFromRight(3);
         punch.setBounds(head.removeFromRight(52));head.removeFromRight(3);
         natural.setBounds(head.removeFromRight(56));head.removeFromRight(5);
-        const auto prelude=std::clamp(getWidth()/6,112,133);
+        const auto prelude=std::clamp(getWidth()-572,112,132);
         auto presets=head.withTrimmedLeft(prelude-9).withSizeKeepingCentre(std::max(0,head.getWidth()-prelude+9),key);
         preset.setBounds(presets.removeFromLeft(std::min(144,std::max(95,presets.getWidth()-109))).withTrimmedRight(3));
         saveAs.setBounds(presets.removeFromLeft(77).withTrimmedRight(4));
@@ -220,7 +222,7 @@ public:
         cancelPreset.setBounds(save.removeFromRight(67));savePreset.setBounds(save.removeFromRight(60));
         presetName.setBounds(save.reduced(1));
         const auto plot=plotBounds();
-        reset.setBounds(plot.withTrimmedTop(plot.getHeight()-26).withTrimmedLeft(127).withWidth(55).withHeight(24));
+        reset.setBounds(plot.withTrimmedTop(plot.getHeight()-29).withTrimmedLeft(115).withWidth(53).withHeight(24));
         auto pane=panels();
         prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
         auto deck=pane.deck.reduced(8,3).withTrimmedTop(15);
@@ -231,7 +233,7 @@ public:
             dials[i].setBounds(cell.withSizeKeepingCentre(kw,std::min(108,cell.getHeight())));
         }
         const auto release=dials.back().getBounds();
-        automatic.setBounds(release.withY(reset.getY()).withHeight(reset.getHeight()));
+        automatic.setBounds(release.withSizeKeepingCentre(102,reset.getHeight()).withY(reset.getY()).translated(-5,0));
         advanced.setBounds(pane.status.withWidth(154).withSizeKeepingCentre(154,28));
         auto option=pane.options;
         delivery.setBounds(option.withTrimmedTop(20).withWidth(170).withHeight(23));
@@ -265,7 +267,7 @@ private:
     }
     juce::Rectangle<int> plotBounds()const{return panels().left;}
     juce::Rectangle<int> captionBand()const{
-        return getLocalBounds().removeFromTop(top).withSizeKeepingCentre(getWidth(),armix::ui::FloatingCloseButton::extent);
+        return getLocalBounds().removeFromTop(top).withSizeKeepingCentre(getWidth(),armix::ui::FloatingCloseButton::extent).translated(0,2);
     }
     static juce::Font face(float size){return armix::ui::EmbeddedInterLookAndFeel::font(size,true,true);}
     static void captionLabel(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> bounds,
@@ -291,6 +293,16 @@ private:
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff13242c),b.getTopLeft().toFloat(),
             juce::Colour(0xff0a151b),b.getBottomRight().toFloat(),false));g.fillRoundedRectangle(b.toFloat().reduced(2),2);
     }
+    // Figma 1030:12157, matte recessed glass used by the canonical plot and meter shell.
+    static void plotFace(juce::Graphics& g,juce::Rectangle<int> bounds){
+        const auto r=bounds.toFloat();
+        g.setColour(juce::Colour(0x409db3bb));g.fillRoundedRectangle(r.translated(0.f,1.f),5.f);
+        g.setColour(juce::Colour(0xff05090b));g.fillRoundedRectangle(r,5.f);
+        const auto well=r.reduced(2.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff0a171f),well.getTopLeft(),
+            juce::Colour(0xff101e25),well.getBottomLeft(),false));
+        g.fillRoundedRectangle(well,3.f);
+    }
     struct Look final:juce::LookAndFeel_V4 {
         bool manualRelease=false;
         Look(){setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff0a1318));
@@ -311,14 +323,44 @@ private:
             const auto hit=b.getLocalBounds().toFloat();
             // Shared key face paints at 22 px tall here, matching the 24 px X/Power hitbox.
             const auto face=caption?hit.expanded(0.f,1.5f).translated(0.f,1.f):hit;
+            if(caption||id=="limiter.auto"||id=="limiter.analysis.reset"||id=="limiter.advanced"){
+                paintApprovedLens(g,hit,b.getToggleState(),id=="limiter.auto",b.isEnabled(),over,down,b.hasKeyboardFocus(false));
+                return;
+            }
             (void)armix::ui::titanium_fx::paintKey(g,face,ink,
                 b.getToggleState(),b.isEnabled(),over,down,b.hasKeyboardFocus(false));
+        }
+        // Approved Neon V2 lens values. Keep the glow in the cap and draw
+        // fixed local strokes instead of a per-paint blur image.
+        static void paintApprovedLens(juce::Graphics& g,juce::Rectangle<float> hit,
+                                     bool selected,bool aqua,bool enabled,bool hover,bool down,bool focused){
+            hover&=enabled;down&=enabled;focused&=enabled;
+            const bool lit=selected||down;
+            const auto r=hit.reduced(.25f).translated(0.f,down?.5f:0.f);
+            const auto mix=[&](juce::uint32 hex){const auto c=juce::Colour(hex);
+                return enabled?c:c.withMultipliedSaturation(.42f).darker(.22f);};
+            if(lit){
+                const auto outer=mix(aqua?0xff00a6bbu:0xff0063e1u);
+                const auto inner=mix(aqua?0xff006f7du:0xff003f96u);
+                juce::ColourGradient optic(outer,r.getTopLeft(),outer,r.getTopRight(),false);
+                optic.addColour(.18,mix(aqua?0xff007d8cu:0xff0047a9u));
+                optic.addColour(.52,inner);optic.addColour(.82,mix(aqua?0xff007d8cu:0xff0047a9u));
+                g.setGradientFill(optic);g.fillRoundedRectangle(r,4.4f);
+                g.setColour(juce::Colour(0x443cf9ff));g.drawRoundedRectangle(r.reduced(1.35f),3.1f,2.f);
+                g.setColour(juce::Colour(0xff3cf9ff));g.drawRoundedRectangle(r.reduced(.7f),3.7f,.6f);
+            }else{
+                g.setGradientFill(juce::ColourGradient(mix(hover?0xff4078b8u:0xff3466a2u),r.getTopLeft(),
+                    mix(0xff142d4fu),r.getBottomLeft(),false));
+                g.fillRoundedRectangle(r,4.4f);
+                g.setColour(mix(focused?0xff90d5f2u:0xff6286adu));
+                g.drawRoundedRectangle(r.reduced(.7f),3.7f,focused?1.f:.38f);
+            }
         }
         void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool over,bool down)override{
             const auto bounds=b.getLocalBounds().reduced(4,1).translated(0,down?1:0);
             const juce::uint32 ink=!b.isEnabled()?0xff9ca6acu:b.getToggleState()||down?0xffb3f5e7u:over?0xfff3f9fau:0xffd2dce0u;
             if(isCaptionButton(b.getComponentID()))
-                captionLabel(g,b.getButtonText(),bounds,10.5f,ink,juce::Justification::centred);
+                captionLabel(g,b.getButtonText(),bounds,10.f,ink,juce::Justification::centred);
             else label(g,b.getButtonText(),bounds,10.5f,ink);
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float n,float a,float z,juce::Slider& s)override{
@@ -326,7 +368,7 @@ private:
             const auto id=s.getComponentID();
             const auto colour=juce::Colour(id=="limiter.threshold"?0xffffb46d:id=="limiter.ceiling"?0xffff8aa0:
                 id=="limiter.release"?0xff70dba9:0xff71e0f6);
-            const float diameter=float(std::min({w,h,82}));
+            const float diameter=float(std::min({w,h,84}));
             const auto centre=juce::Point<float>{float(x)+float(w)*.5f,float(y)+float(h)*.5f};
             // Extra contact depth under the original PNG. The knob component
             // is buffered; there is no animated blur or meter-driven shadow.
@@ -335,7 +377,7 @@ private:
                 juce::Colours::transparentBlack,foot.translated(diameter*.32f,0.f),true));
             g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.61f,diameter*.23f}.withCentre(foot));
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,1.11f,.48f,true,4.3f);
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,56.f/54.f,.48f,true,4.3f);
         }
     } look;
     struct Dial final:juce::Slider{
@@ -403,8 +445,9 @@ private:
     }
     static void metric(juce::Graphics& g,juce::Rectangle<int> b,const char* title,double v,bool ok,
                        juce::uint32 ink=0xffa6e1d8){
-        lcd(g,b.reduced(1));label(g,title,b.withHeight(18),9.f,0xffa5bcc4);
-        label(g,reading(v,ok),b.withTrimmedTop(16),15.f,ink);
+        g.setColour(juce::Colour(0xff101f27));g.fillRoundedRectangle(b.toFloat(),4.f);
+        label(g,title,b.withTrimmedTop(4).withHeight(14),9.f,0xffa5bcc4);
+        label(g,reading(v,ok),b.withTrimmedTop(20).withHeight(19),14.f,ink);
     }
     void setTargetControl(juce::Slider& d,double mn,double mx,const char* title){
         d.setTitle(title);d.setName(title);d.setLookAndFeel(&look);
@@ -632,7 +675,7 @@ private:
         const int centre=w/2,pitch=std::min(35,(w-50)/4);
         const std::array<int,5> c{centre-2*pitch,centre-pitch,centre,centre+pitch,centre+2*pitch};
         const int inMid=(c[0]+c[1])/2,outMid=(c[3]+c[4])/2;
-        box(g,{0.f,0.f,float(w),float(h)},w-1,Trim::matteBlack);
+        plotFace(g,{0,0,w,h});
         label(g,"IN",{inMid-21,3,42,17},10.f,0xffd2e5eb);
         label(g,"GR",{centre-15,3,30,17},10.f,0xffffcb75);
         label(g,"OUT",{outMid-21,3,42,17},10.f,0xffd2e5eb);
