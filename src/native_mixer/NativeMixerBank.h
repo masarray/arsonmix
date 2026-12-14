@@ -208,21 +208,25 @@ public:
     }
     juce::Rectangle<int> lcdBounds()const noexcept{
         const auto row=getLocalBounds();
-        const int width=std::max(0,row.getWidth()-32);
-        return {row.getRight()-width,row.getCentreY()-std::min(20,row.getHeight())/2,
-                width,std::min(20,row.getHeight())};
+        const int labelWidth=row.getWidth()>=100?44:row.getWidth()>=84?38:32;
+        const int width=std::max(0,row.getWidth()-labelWidth);
+        const int height=std::min(row.getWidth()>=84?23:20,row.getHeight());
+        return {row.getRight()-width,row.getCentreY()-height/2,width,height};
     }
     void paint(juce::Graphics& g) override{
         const auto lcd=lcdBounds();
         const auto bezel=lcd.toFloat().reduced(.5f);
         g.setColour(juce::Colour(0xff424b4e));g.fillRoundedRectangle(bezel,4.f);
         g.setColour(juce::Colour(0xff0b1113));g.fillRoundedRectangle(bezel.reduced(1.f),3.f);
-        static const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
-        static const auto number=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
-        g.setFont(heading);g.setColour(juce::Colour(0xffd3d9da));
+        const bool roomy=getWidth()>=84;
+        static const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true);
+        static const auto compactHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+        static const auto number=armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true);
+        static const auto compactNumber=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
+        g.setFont(roomy?heading:compactHeading);g.setColour(juce::Colour(0xffe7edef));
         g.drawFittedText("LUFS :",getLocalBounds().withRight(lcd.getX()-3),
                          juce::Justification::centredLeft,1,.82f);
-        g.setColour(juce::Colour(tenths?0xffa9e5e0:0xff85989a));g.setFont(number);
+        g.setColour(juce::Colour(tenths?0xffa9e5e0:0xff85989a));g.setFont(roomy?number:compactNumber);
         g.drawFittedText(digits,lcd.reduced(3,1),juce::Justification::centred,1,.78f);
     }
 private:
@@ -505,7 +509,8 @@ public:
         auto r=row(Row::keys).reduced(5,5);
         if(channel.role=="MAIN"){
             // Side-by-side label and LCD; preserve a usable MAIN Mute hitbox.
-            auto loudness=r.removeFromRight(std::clamp(r.getWidth()-46,0,76));
+            const int loudnessWidth=juce::jlimit(76,120,juce::roundToInt(r.getWidth()*.57f));
+            auto loudness=r.removeFromRight(std::clamp(r.getWidth()-46,0,loudnessWidth));
             r.removeFromRight(4);
             mute.setBounds(r);
             mainLufs.setBounds(loudness);

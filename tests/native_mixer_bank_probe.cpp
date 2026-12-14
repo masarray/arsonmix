@@ -4068,6 +4068,24 @@ int runBankProbe(int argc,char** argv){
         measured.getProperty("mixerSession",{}).getDynamicObject()->setProperty("deviceEpoch","90");
         const auto stale=MixerProjection::read(measured);
         check(stale&&!stale->mainIntegratedLufs,"stale device authority cannot show a LUFS reading");
+        {
+            HardwareArtwork caps;
+            HardwareKey key(caps,KeyKind::mute,"Mute");
+            key.setBounds(0,0,104,32);key.setVisible(true);
+            key.setState(juce::Button::buttonNormal);
+            const auto idle=key.createComponentSnapshot(key.getLocalBounds(),true,1.f);
+            key.setState(juce::Button::buttonOver);
+            const auto hover=key.createComponentSnapshot(key.getLocalBounds(),true,1.f);
+            const auto cap=keyFaceBounds({0.f,0.f,104.f,32.f});
+            const juce::Rectangle<float> visibleCap{cap.x,cap.y,cap.w,cap.h};
+            bool lit=false,spill=false;
+            for(int y=0;y<idle.getHeight();++y)for(int x=0;x<idle.getWidth();++x){
+                if(idle.getPixelAt(x,y)==hover.getPixelAt(x,y))continue;
+                lit=true;if(!visibleCap.contains(float(x)+.5f,float(y)+.5f))spill=true;
+            }
+            check(lit&&!spill&&key.acceptedFace()==KeyFace::off,
+                  "wide MAIN Mute hover lights the cap only and never changes accepted mute state");
+        }
         for(const int bankWidth:{390,626,1600}){
             meterBank.setSize(bankWidth,866);
             const MainIntegratedLufsDisplay* display=nullptr;
@@ -4080,7 +4098,8 @@ int runBankProbe(int argc,char** argv){
                     }
             check(display&&mainMute,"MAIN retains the LUFS display and Mute when resized");
             const auto lcd=display->lcdBounds();
-            check(lcd.getX()>=30&&lcd.getWidth()>=36&&lcd.getHeight()==20&&
+            check(lcd.getX()>=32&&lcd.getWidth()>=36&&
+                  lcd.getHeight()==(display->getWidth()>=84?23:20)&&
                   display->getLocalBounds().contains(lcd)&&mainMute->getWidth()>=42,
                   "MAIN keeps the LUFS label outside the numeric LCD and preserves the Mute hitbox");
         }

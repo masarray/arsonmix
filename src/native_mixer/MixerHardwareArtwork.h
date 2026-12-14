@@ -596,18 +596,27 @@ protected:
     void paintButton(juce::Graphics& g,bool hovered,bool pressed) override {
         g.setOpacity(isEnabled()?1.0f:0.75f);
         const auto r=getLocalBounds().toFloat();
-        artwork.drawKey(g,type,accepted,{r.getX(),r.getY(),r.getWidth(),r.getHeight()});
+        const Rect hit{r.getX(),r.getY(),r.getWidth(),r.getHeight()};
+        artwork.drawKey(g,type,accepted,hit);
         g.setOpacity(1.0f);
-        if (isEnabled() && (hovered || pressed)) {
-            g.setColour(pressed ? juce::Colour(0x30000000) : juce::Colour(0x12ffffff));
-            g.fillRoundedRectangle(r.reduced(3.0f, 4.0f), 3.0f);
-        }
-        if (hasKeyboardFocus(false) && isEnabled()) {
-            // Optical keyboard focus inside the cap, no white rule above it.
-            juce::ColourGradient focus(juce::Colour(0x2787d1d9),r.getCentreX(),r.getCentreY(),
-                                       juce::Colour(0x0087d1d9),r.getRight()-3.f,r.getCentreY(),true);
-            g.setGradientFill(focus);
-            g.fillRoundedRectangle(r.reduced(4.f,5.f),3.f);
+
+        // Hardware face and hitbox are intentionally different sizes on MAIN.
+        // Light belongs on the cap's inner face, not on the surrounding panel.
+        const auto face=keyFaceBounds(hit);
+        const auto lens=juce::Rectangle<float>{face.x,face.y,face.w,face.h}.reduced(5.f,4.f);
+        if(isEnabled()&&!lens.isEmpty()){
+            if(pressed){
+                g.setColour(juce::Colour(0x25000000));
+                g.fillRoundedRectangle(lens,3.f);
+            }else if(hovered){
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0x32f2f9fc),lens.getX(),lens.getY(),
+                    juce::Colour(0x00f2f9fc),lens.getX(),lens.getBottom(),false));
+                g.fillRoundedRectangle(lens,3.f);
+            }
+            if(hasKeyboardFocus(false)){
+                g.setColour(juce::Colour(0x8787d1d9));
+                g.drawRoundedRectangle(lens,3.f,1.f);
+            }
         }
     }
 private:
