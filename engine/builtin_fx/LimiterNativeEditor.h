@@ -31,7 +31,7 @@ public:
         std::function<std::optional<P::Settings>(const juce::String&)> load;
     };
     explicit LimiterNativeEditor(P& p):AudioProcessorEditor(p),processor(p){
-        setOpaque(true);setResizable(true,false);setResizeLimits(590,382,1000,670);
+        setOpaque(true);setResizable(true,false);setResizeLimits(590,400,1000,670);
         for(unsigned i=0;i<dials.size();++i){
             auto& d=dials[i];d.setComponentID(ids[i]);d.setTitle(names[i]);d.setName(names[i]);
             d.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -81,7 +81,7 @@ public:
         presetName.setInputRestrictions(60);addChildComponent(presetName);
         savePreset.onClick=[this]{commitPresetName();};cancelPreset.onClick=[this]{showPresetSave(false);};
         presetName.onReturnKey=[this]{commitPresetName();};presetName.onEscapeKey=[this]{showPresetSave(false);};
-        showPresetSave(false);setSize(780,414);sync();
+        showPresetSave(false);setSize(756,440);sync();
     }
     ~LimiterNativeEditor()override{
         setHostVisible(false);
@@ -123,8 +123,8 @@ public:
         auto b=getLocalBounds();
         g.fillAll(juce::Colour(0xff141a1d));
         g.drawImage(art().metal,b.toFloat(),juce::RectanglePlacement::stretchToFit);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x9e1d242a),b.getTopLeft().toFloat(),
-            juce::Colour(0xc913191d),b.getBottomRight().toFloat(),false));g.fillRect(b);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x731d242a),b.getTopLeft().toFloat(),
+            juce::Colour(0x9813191d),b.getBottomRight().toFloat(),false));g.fillRect(b);
         g.setColour(juce::Colour(0xff57646b));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1);
         auto header=b.removeFromTop(top);
         label(g,"LIMITER",header.withTrimmedLeft(11).withWidth(78),15.f,0xffdcebe8,juce::Justification::centredLeft);
@@ -210,10 +210,12 @@ public:
         reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
         auto pane=panels();
         prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
-        auto deck=pane.deck.reduced(8,3).withTrimmedTop(13);
+        auto deck=pane.deck.reduced(8,4).withTrimmedTop(12);
+        // Bring the controls to each other, without compressing the cap or vertical spacing.
+        deck=deck.withSizeKeepingCentre(std::min(600,deck.getWidth()),deck.getHeight());
         const int column=deck.getWidth()/5;
         for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(90,a.getWidth()-4);
-            d.setBounds(a.withSizeKeepingCentre(kw,std::min(99,a.getHeight())));}
+            d.setBounds(a.withSizeKeepingCentre(kw,std::min(103,a.getHeight())));}
         automatic.setBounds(deck.withSizeKeepingCentre(std::min(102,deck.getWidth()-6),32));
         advanced.setBounds(pane.status.withWidth(154).withSizeKeepingCentre(154,28));
         auto option=pane.options;
@@ -224,7 +226,7 @@ public:
         pin.setBounds(option.withTrimmedTop(48).withTrimmedLeft(233).withWidth(109).withHeight(23));
     }
 private:
-    static constexpr int top=36,deckHeight=115,advancedHeight=128;
+    static constexpr int top=36,deckHeight=122,advancedHeight=128;
     static constexpr double historySeconds=3.;
     inline static constexpr std::array<const char*,4> ids{"limiter.gain","limiter.threshold","limiter.ceiling","limiter.release"};
     inline static constexpr std::array<const char*,4> names{"GAIN","THRESHOLD","CEILING","RELEASE"};
@@ -237,12 +239,12 @@ private:
     }
     struct Areas{juce::Rectangle<int> left,right,deck,readouts,status,options;};
     Areas panels()const{
-        auto b=getLocalBounds().reduced(getWidth()<680?10:14,0).withTrimmedTop(top+5).withTrimmedBottom(6);
+        auto b=getLocalBounds().reduced(getWidth()<680?10:14,0).withTrimmedTop(top+9).withTrimmedBottom(6);
         auto options=expanded?b.removeFromBottom(advancedHeight):juce::Rectangle<int>{};
         const auto status=b.removeFromBottom(30);
-        const auto readouts=b.removeFromBottom(36);b.removeFromBottom(5);
-        const auto deck=b.removeFromBottom(deckHeight);b.removeFromBottom(7);
-        auto right=b.removeFromRight(std::clamp(getWidth()*3/10,164,236));b.removeFromRight(10);
+        const auto readouts=b.removeFromBottom(38);b.removeFromBottom(7);
+        const auto deck=b.removeFromBottom(deckHeight);b.removeFromBottom(10);
+        auto right=b.removeFromRight(std::clamp(getWidth()*27/100,164,204));b.removeFromRight(10);
         return {b,right,deck,readouts,status,options};
     }
     juce::Rectangle<int> plotBounds()const{return panels().left;}
@@ -285,9 +287,16 @@ private:
             const auto id=s.getComponentID();
             const auto colour=juce::Colour(id=="limiter.threshold"?0xffffb46d:id=="limiter.ceiling"?0xffff8aa0:
                 id=="limiter.release"?0xff70dba9:0xff71e0f6);
+            const float diameter=float(std::min({w,h,82}));
+            const auto centre=juce::Point<float>{float(x)+float(w)*.5f,float(y)+float(h)*.5f};
+            // Extra contact depth under the original PNG. The knob component
+            // is buffered; there is no animated blur or meter-driven shadow.
+            const auto foot=centre.translated(0.f,diameter*.20f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xad020507),foot,
+                foot.translated(diameter*.39f,0.f),juce::Colours::transparentBlack,true));
+            g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.79f,diameter*.45f}.withCentre(foot));
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,
-                float(std::min({w,h,76})));
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter);
         }
     } look;
     struct Dial final:juce::Slider{
@@ -563,12 +572,15 @@ private:
         }
         meterDeck=juce::Image(juce::Image::ARGB,w,h,true);
         juce::Graphics g(meterDeck);
-        const int group=2*w/5;
+        // Close the gaps between the five optical lanes, not between the LED steps.
+        // Artwork, gradient, grille, LED pitch and calibrated levels stay canonical.
+        const int centre=w/2,pitch=std::min(35,(w-30)/4);
+        const std::array<int,5> c{centre-2*pitch,centre-pitch,centre,centre+pitch,centre+2*pitch};
+        const int inMid=(c[0]+c[1])/2,outMid=(c[3]+c[4])/2;
         box(g,{0.f,0.f,float(w),float(h)},w-1,Trim::matteBlack);
-        label(g,"IN",{0,3,group,17},10.f,0xffd2e5eb);
-        label(g,"GR",{group,3,w-2*group,17},10.f,0xffffcb75);
-        label(g,"OUT",{w-group,3,group,17},10.f,0xffd2e5eb);
-        const std::array<int,5> c{group/4,3*group/4,w/2,w-group+group/4,w-group+3*group/4};
+        label(g,"IN",{inMid-21,3,42,17},10.f,0xffd2e5eb);
+        label(g,"GR",{centre-15,3,30,17},10.f,0xffffcb75);
+        label(g,"OUT",{outMid-21,3,42,17},10.f,0xffd2e5eb);
         const char* names[]{"L","R","","L","R"};
         for(unsigned i=0;i<c.size();++i){
             ledX[i]=c[i]-laneWidth/2;
@@ -577,8 +589,8 @@ private:
         }
         for(int tick=0;tick<=3;++tick){
             const int y=ledY+tick*height/3;
-            label(g,juce::String(-20*tick),{group/2-10,y-4,20,9},7.5f,0xff9ab0ba);
-            label(g,juce::String(-20*tick),{w-group/2-10,y-4,20,9},7.5f,0xff9ab0ba);
+            label(g,juce::String(-20*tick),{inMid-8,y-4,16,9},7.5f,0xff9ab0ba);
+            label(g,juce::String(-20*tick),{outMid-8,y-4,16,9},7.5f,0xff9ab0ba);
         }
     }
     bool updateMeterBox(bool fresh,const P::Meter& m,double now){
@@ -620,7 +632,7 @@ private:
             g.drawImageAt(reduction?reductionGrille:levelGrille,x+2,top);
             const auto number=reduction?juce::String(state.tenth<=0?0.f:-float(state.tenth)/10.f,1):
                 state.tenth<=-840?juce::String::fromUTF8("\xe2\x88\x92\xe2\x88\x9e"):juce::String(float(state.tenth)/10.f,1);
-            label(g,number,{x-12,b.getBottom()-21,34,16},9.5f,reduction?0xffffcb75:0xffd2e5eb);
+            label(g,number,{x+laneWidth/2-15,b.getBottom()-21,30,16},9.5f,reduction?0xffffcb75:0xffd2e5eb);
         }
     }
 };

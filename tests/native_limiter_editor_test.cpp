@@ -98,7 +98,7 @@ int main(int argc,char** argv){
     const auto now=juce::Time::getMillisecondCounterHiRes();
     LimiterNativeEditorTestPeer::service(*native,now);
     const auto face=snap();
-    check(face.isValid()&&face.getWidth()==780,"actual native renderer");
+    check(face.isValid()&&face.getWidth()==756,"actual native renderer");
     // Live meter packets and loudness analysis may change, but an untouched
     // dial (including the pointer pixels) stays visually identical.
     for(const auto* dial:{&gain,&threshold,&ceiling,&release}){
@@ -127,8 +127,8 @@ int main(int argc,char** argv){
     check(litPixels(held,0)>0&&litPixels(held,0)<inL&&
           litPixels(held,3)>0&&litPixels(held,3)<outL,
           "silence leaves a held LED after both live level bars fall");
-    for(const auto width:{590,780}){
-        native->setSize(width,width==590?382:414);
+    for(const auto width:{590,756,1000}){
+        native->setSize(width,width==590?400:440);
         const auto bounds=native->getLocalBounds();
         const auto& close=find<juce::Button>(*native,"limiter.close");
         const auto& footer=find<juce::Button>(*native,"limiter.advanced");
@@ -140,9 +140,17 @@ int main(int argc,char** argv){
         }
         for(const auto* dial:{&gain,&threshold,&ceiling,&release})
             check(bounds.contains(dial->getBounds())&&dial->getHeight()>=86,"control geometry survives compact layout");
+        check(threshold.getBounds().getCentreX()-gain.getBounds().getCentreX()<=120,
+              "wide layout preserves the compact horizontal knob pitch");
+        for(unsigned i=0;i<4;++i){
+            const auto a=LimiterNativeEditorTestPeer::lane(*native,i);
+            const auto b=LimiterNativeEditorTestPeer::lane(*native,i+1);
+            check(!a.intersects(b)&&b.getX()-a.getX()<=35,"five compact and distinct Mixer LED lanes");
+        }
         check(!gain.getBounds().intersects(threshold.getBounds())&&
               !ceiling.getBounds().intersects(release.getBounds()),"rotary controls do not overlap");
     }
+    native->setSize(756,440);
     if(argc==2){
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
         check(!file.exists()||file.deleteFile(),"remove stale raster");juce::FileOutputStream o(file);
