@@ -177,8 +177,8 @@ public:
         g.setColour(juce::Colour(0xff8babb8));
         const int rowWidth=list.getVisibleRowWidth();
         columns(rowWidth>0?heading.withWidth(juce::jmin(heading.getWidth(),rowWidth)):heading,[&](int i,juce::Rectangle<int> r){
-            static constexpr const char* labels[]{"Name","Vendor","Category","Format","Status"};
-            g.drawText(labels[i],r,juce::Justification::centredLeft,true);
+            g.setColour(juce::Colour(i==sortColumn?0xffc9ecf4:0xff8babb8));
+            g.drawText(sortNames[i],i==sortColumn?r.withTrimmedRight(14):r,juce::Justification::centredLeft,true);
         });
         paintSortArrow(g);
         const auto flags=flagColumn(headerForRows());
@@ -436,7 +436,10 @@ private:
     void paintSortArrow(juce::Graphics& g)const{
         if(sortColumn<0)return;
         const auto r=sortKeys[std::size_t(sortColumn)].getBounds();
-        const float x=float(r.getRight()-6),y=float(r.getCentreY());
+        const float end=float(r.getRight()-6);
+        const float x=sortColumn<5?juce::jmin(end,float(r.getX())+
+            juce::GlyphArrangement::getStringWidth(g.getCurrentFont(),sortNames[sortColumn])+8.f):end;
+        const float y=float(r.getCentreY());
         const float d=sortAscending?-2.5f:2.5f;
         juce::Path p;p.startNewSubPath(x-3.f,y-d);p.lineTo(x,y+d);p.lineTo(x+3.f,y-d);
         g.setColour(juce::Colour(0xff8ee3f4));g.strokePath(p,juce::PathStrokeType(1.25f));
