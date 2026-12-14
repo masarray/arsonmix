@@ -45,11 +45,9 @@ public:
     }
     void paint(juce::Graphics& g) override {
         if(visibility<=0.f)return;
-        const auto h=float(getHeight()),w=float(getWidth());
-        const auto dy=(1.f-visibility)*8.f;
         const bool fading=visibility<1.f;
         if(fading)g.beginTransparencyLayer(visibility);
-        const auto body=juce::Rectangle<float>(4.f,3.f+dy,w-8.f,h-11.f);
+        const auto body=panelBounds();
         g.setColour(juce::Colour(0x69000000));
         g.fillRoundedRectangle(body.translated(0.f,3.f).expanded(1.f),13.f);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff273139),
@@ -60,8 +58,7 @@ public:
         g.drawRoundedRectangle(body,13.f,1.f);
         // Keep imagery and text in separate centred columns (also when the
         // browser dock leaves only a narrow mixer pane).
-        const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
-        const auto art=juce::Rectangle<float>(body.getX()+5.f,body.getCentreY()-30.f,artWidth,60.f).toNearestInt();
+        const auto art=artworkBounds();
         const auto now=juce::Time::getMillisecondCounter();
         const auto motionAge=now-motionStarted;
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted));
@@ -82,6 +79,19 @@ public:
         if(fading)g.endTransparencyLayer();
     }
 private:
+    juce::Rectangle<float> panelBounds() const noexcept {
+        return {4.f,3.f,juce::jmax(0.f,float(getWidth())-8.f),juce::jmax(0.f,float(getHeight())-11.f)};
+    }
+    juce::Rectangle<int> artworkBounds() const noexcept {
+        const auto body=panelBounds();
+        const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
+        return juce::Rectangle<float>(body.getX()+5.f,body.getCentreY()-30.f,artWidth,60.f).toNearestInt();
+    }
+    juce::Rectangle<int> robotRepaintBounds() const noexcept {
+        const auto art=artworkBounds();
+        return art.withTrimmedLeft(juce::roundToInt(float(art.getWidth())*.615f))
+            .expanded(5).getIntersection(getLocalBounds());
+    }
     static constexpr juce::uint32 settleEnds=440u;
     static void paintArtwork(juce::Graphics& g,juce::Rectangle<int> art,Stage stage,
                              juce::uint32 motionAge,const SmartIoRobotPose& pose){
@@ -243,11 +253,14 @@ private:
     void timerCallback() override {
         const auto elapsed=juce::Time::getMillisecondCounter()-started;
         if(elapsed>=life){dismiss();return;}
+        const float previousVisibility=visibility;
         if(animateIn&&elapsed<180u)visibility=float(elapsed)/180.f;
         else if(life-elapsed<=140u)visibility=float(life-elapsed)/140.f;
         else visibility=1.f;
         scheduleNextFrame(elapsed);
-        repaint();
+        if(previousVisibility!=visibility)repaint(); // show/hide uses opacity only
+        else repaint(robotRepaintBounds());        // keep text and panel static
+
     }
     Stage phase=Stage::preparing;
     juce::String device,hint;

@@ -160,6 +160,10 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   const timer=toast.split('void timerCallback()')[1].split('Stage phase=')[0];
   assert.doesNotMatch(timer,/phase\s*=|present\(/);
   assert.match(toast,/setInterceptsMouseClicks\(false,false\)/);
+  const panelBounds=toast.split('panelBounds() const noexcept')[1].split('artworkBounds() const noexcept')[0];
+  assert.doesNotMatch(panelBounds,/visibility|pose|elapsed/);
+  assert.match(timer,/else repaint\(robotRepaintBounds\(\)\)/);
+
   assert.match(toast,/smart_io_audio_interface_pngSize/);
   assert.match(toast,/smart_io_robo_pet_pngSize/);
   assert.match(toast,/smart_io_robo_pet_front_pngSize/);
