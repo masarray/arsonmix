@@ -127,10 +127,14 @@ public:
         g.setGradientFill(juce::ColourGradient(juce::Colour(0x731d242a),b.getTopLeft().toFloat(),
             juce::Colour(0x9813191d),b.getBottomRight().toFloat(),false));g.fillRect(b);
         g.setColour(juce::Colour(0xff57646b));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1);
-        auto header=b.removeFromTop(top);
-        label(g,"LIMITER",header.withTrimmedLeft(11).withWidth(78),15.f,0xffdcebe8,juce::Justification::centredLeft);
-        const auto channel=header.withTrimmedLeft(91).withRight(preset.getX()-5);
-        if(channel.getWidth()>=28)label(g,host.channel,channel,9.f,0xffb5c5cb,juce::Justification::centredLeft);
+        const auto header=captionBand();
+        if(g.clipRegionIntersects(header)){
+            captionLabel(g,"LIMITER",header.withTrimmedLeft(11).withWidth(78),15.f,0xffdcebe8,
+                         juce::Justification::centredLeft);
+            const auto channel=header.withTrimmedLeft(91).withRight(preset.getX()-5);
+            if(channel.getWidth()>=28)
+                captionLabel(g,host.channel,channel,9.f,0xffb5c5cb,juce::Justification::centredLeft);
+        }
         auto panel=plotBounds(); const auto pane=panels();
         const auto chart=panel.reduced(10,6).withTrimmedTop(20).withTrimmedBottom(32).withTrimmedRight(24);
         if(g.clipRegionIntersects(panel)){
@@ -200,7 +204,7 @@ public:
     void paintOverChildren(juce::Graphics& g)override{armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),top,bypass);}
     void resized()override{
         constexpr int key=armix::ui::FloatingCloseButton::extent;
-        auto head=getLocalBounds().removeFromTop(top).reduced(9,0).withSizeKeepingCentre(getWidth()-18,key);
+        auto head=captionBand().reduced(9,0);
         close.setBounds(head.removeFromRight(key));
         head.removeFromRight(4);power.setBounds(head.removeFromRight(key));
         head.removeFromRight(4);
@@ -260,7 +264,23 @@ private:
         return {b,right,lower,readouts,status,options};
     }
     juce::Rectangle<int> plotBounds()const{return panels().left;}
+    juce::Rectangle<int> captionBand()const{
+        return getLocalBounds().removeFromTop(top).withSizeKeepingCentre(getWidth(),armix::ui::FloatingCloseButton::extent);
+    }
     static juce::Font face(float size){return armix::ui::EmbeddedInterLookAndFeel::font(size,true,true);}
+    static void captionLabel(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> bounds,
+                             float size,juce::uint32 colour,juce::Justification align){
+        if(bounds.isEmpty()||text.isEmpty())return;
+        const auto b=bounds.toFloat();
+        juce::GlyphArrangement shaped;
+        shaped.addFittedText(face(size),text,b.getX(),b.getY(),b.getWidth(),b.getHeight(),align,1,.7f);
+        // Align visible ink, not metrics from glyphs of different heights.
+        juce::Path ink;
+        shaped.createPath(ink);
+        if(ink.isEmpty())return;
+        g.setColour(juce::Colour(colour));
+        g.fillPath(ink,juce::AffineTransform::translation(0.f,b.getCentreY()-ink.getBounds().getCentreY()));
+    }
     static void label(juce::Graphics& g,juce::String text,juce::Rectangle<int> b,float size,juce::uint32 colour,
                       juce::Justification align=juce::Justification::centred){
         g.setColour(juce::Colour(colour));g.setFont(face(size));
@@ -280,11 +300,14 @@ private:
             auto* l=juce::LookAndFeel_V4::createSliderTextBox(d);
             l->setFont(face(12.f));return l;
         }
+        static bool isCaptionButton(const juce::String& id){
+            return id=="limiter.preset"||id=="limiter.save-as"||id=="limiter.more"||
+                   id=="limiter.natural"||id=="limiter.punch"||id=="limiter.smooth";
+        }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();
             const auto ink=juce::Colour(id=="limiter.auto"?0xff6fe7ba:id=="limiter.advanced"?0xff6ee5fd:0xff64cef1);
-            const bool caption=id=="limiter.preset"||id=="limiter.save-as"||id=="limiter.more"||
-                id=="limiter.natural"||id=="limiter.punch"||id=="limiter.smooth";
+            const bool caption=isCaptionButton(id);
             const auto hit=b.getLocalBounds().toFloat();
             // Shared key face paints at 22 px tall here, matching the 24 px X/Power hitbox.
             const auto face=caption?hit.expanded(0.f,1.5f).translated(0.f,1.f):hit;
@@ -292,8 +315,11 @@ private:
                 b.getToggleState(),b.isEnabled(),over,down,b.hasKeyboardFocus(false));
         }
         void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool over,bool down)override{
-            label(g,b.getButtonText(),b.getLocalBounds().reduced(4,1).translated(0,down?1:0),10.5f,
-                !b.isEnabled()?0xff9ca6ac:b.getToggleState()||down?0xffb3f5e7:over?0xfff3f9fa:0xffd2dce0);
+            const auto bounds=b.getLocalBounds().reduced(4,1).translated(0,down?1:0);
+            const juce::uint32 ink=!b.isEnabled()?0xff9ca6acu:b.getToggleState()||down?0xffb3f5e7u:over?0xfff3f9fau:0xffd2dce0u;
+            if(isCaptionButton(b.getComponentID()))
+                captionLabel(g,b.getButtonText(),bounds,10.5f,ink,juce::Justification::centred);
+            else label(g,b.getButtonText(),bounds,10.5f,ink);
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float n,float a,float z,juce::Slider& s)override{
             y+=6; // Move the rotor only; the label, hitbox and LCD stay aligned.
