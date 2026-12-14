@@ -142,7 +142,7 @@ int main() {
     // A/B the production return, not just nominal knob targets. A deterministic
     // phrase surrogate feeds the same tank in each pass. Capture the actual wet
     // contribution from the same tap as the native LCD.
-    for(const int id:{0,5,6,7,8,9,10,11}) {
+    for(const int id:{0,5,6,7,8,9,10,11,12,13,14}) {
         constexpr int fs=48000, frames=fs*3, phraseEnd=fs*13/10;
         std::vector<float> input(frames);
         std::uint32_t rng=1;
@@ -154,9 +154,9 @@ int main() {
                 .12*std::sin(2.*detail::kPi*386.*t)+.085*std::sin(2.*detail::kPi*1544.*t)+
                 .11*(double(rng>>8)/8388608.-1.)));
         }
-        const auto capture=[&](bool tone,bool duck){
+        const auto capture=[&](bool tone,bool duck,int program){
             Engine e;
-            const auto& preset=alosisFactoryPrograms[static_cast<std::size_t>(id)];
+            const auto& preset=alosisFactoryPrograms[static_cast<std::size_t>(program)];
             for(std::size_t i=0;i<preset.room.values.size();++i)
                 e.setParameter(static_cast<Parameter>(i),
                     !duck&&i==static_cast<std::size_t>(Parameter::DuckAmount)?0.f:preset.room.values[i]);
@@ -174,7 +174,7 @@ int main() {
             assert(tap.pos==frames);
             return tap.left;
         };
-        const auto tuned=capture(true,false), flat=capture(false,false), ducked=capture(true,true);
+        const auto tuned=capture(true,false,id), flat=capture(false,false,id), ducked=capture(true,true,id);
         const auto band=[](const auto& x,const auto& frequencies){
             double energy=0.;
             for(const auto f:frequencies){
@@ -207,5 +207,21 @@ int main() {
         assert(tilt(body)>-1.3&&tilt(body)<2.6);
         assert(tilt(ring)<-1.4&&tilt(air)>0.5);
         assert(sung<-.3&&sung>-4.5&&std::abs(release)<.6);
+        if(id>=12){
+            // More than a cosmetic EQ retune: confirm audible return headroom
+            // against the respective working preset, both with configured duck.
+            constexpr std::array working{6,7,10};
+            const auto ref=capture(true,true,working[static_cast<std::size_t>(id-12)]);
+            const auto sum=[](const auto& x){
+                double e=0.;
+                for(int i=fs/2;i<phraseEnd+fs/2;++i)e+=double(x[i])*x[i];
+                return e;
+            };
+            const auto lift=10.*std::log10(sum(ducked)/sum(ref));
+            std::printf("audition lift | %s | %+.2f dB wet vs %s\n",
+                alosisFactoryPrograms[static_cast<std::size_t>(id)].name,lift,
+                alosisFactoryPrograms[static_cast<std::size_t>(working[static_cast<std::size_t>(id-12)])].name);
+            assert(lift>1.5&&lift<9.);
+        }
     }
 }

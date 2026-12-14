@@ -72,7 +72,7 @@ Primary references: [FabFilter Pro-R 2 Post EQ](https://prod.fabfilter.com/help/
 
 ## Vocal bank and phrase-aware wet return
 
-The native catalog has 12 voices. Existing IDs remain stable; saved projects
+The native catalog has 15 voices. Existing IDs remain stable; saved projects
 carry the actual coefficients/values rather than reapplying the factory bank.
 Default keeps its live timing (46 ms / 1.80 s) and now opens with a shaped
 tail. The original K500 Golden Bloom remains selectable; K500 Air Bloom is
@@ -128,3 +128,28 @@ change the selected band. Shift + scroll gives finer Q steps. Trackpad inertia
 is ignored for these precision edits. Figma shows the visual states; the
 native editor handles wheel input and publishes it through the existing
 parameter acknowledgement path.
+
+### Forward vocal audition bank
+
+Three new factory options sit above their usual-workflow equivalents in
+wet level; the first 12 entries, Default included, are unchanged.
+
+| Preset | Blend / predelay / decay | 48 kHz simulated wet lift |
+|---|---|---|
+| Velvet Lift | 27% / 47 ms / 1.92 s | +1.98 dB vs Velvet Plate; fuller body |
+| Neon Plate | 28% / 46 ms / 1.70 s | +2.02 dB vs Crisp Pop; more air |
+| K500 Spotlight | 30% / 75 ms / 2.88 s | +3.06 dB vs K500 Air Bloom; deeper mid relief |
+
+These are RMS comparisons of the actual wet return over the same test
+phrase plus 0.5 s, with each preset's Vocal Focus engaged; they are not
+loudness targets. Keep headroom on combined dry and wet. These presets
+reuse the same de-esser, real-time tank, and ducking with no extra delay
+or worker. Audition the working and forward sounds with gain matched
+before choosing a general default.
+
+Width uses electric lime while Air stays violet. The JUCE renderer keeps
+the static metal at 2× in its shared cached surface, then overlays a
+small gradient lens and a thicker dot-matrix path. The analyzer's clipped
+repaint does not rebuild the inspector's LCD geometry. This follows JUCE's
+[clip-region](https://docs.juce.com/master/classjuce_1_1Graphics.html) model
+without adding a full-window blur or switching the application renderer.

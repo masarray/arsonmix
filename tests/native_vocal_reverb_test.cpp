@@ -28,7 +28,7 @@ int main() {
         auto previous=old->prepare(48000.,128,nullptr,0);
         auto* p=dynamic_cast<P*>(alosis.get());
         assert(p&&previous&&p->alosisMode()&&p->getName()=="Alosis Reverb"&&p->getLatencySamples()==0);
-        assert(p->factoryPresetCount()==12&&p->factoryPreset(4).values[1]==75.f);
+        assert(p->factoryPresetCount()==15&&p->factoryPreset(4).values[1]==75.f);
         for(int i=0;i<p->factoryPresetCount();++i) {
             const auto state=p->factoryPreset(i);
             assert(state.preset==i&&validVocalReverbSettings(state));
@@ -56,13 +56,13 @@ int main() {
         VocalReverbSettings read;
         assert(P::decodeState(newState.getData(),static_cast<int>(newState.getSize()),read));
         assert(read.values==desired.values&&read.preset==4);
-        const auto airBloom=p->factoryPreset(10);
+        const auto airBloom=p->factoryPreset(14);
         const auto bloomId=p->queueSettings(airBloom);
         pcm.clear();p->processBlock(pcm,midi);
         assert(bloomId&&p->appliedRequestId()==bloomId);
         p->getStateInformation(newState);
         assert(P::decodeState(newState.getData(),int(newState.getSize()),read));
-        assert(read.preset==10&&read.values==airBloom.values&&read.sculpt.values==airBloom.sculpt.values);
+        assert(read.preset==14&&read.values==airBloom.values&&read.sculpt.values==airBloom.sculpt.values);
         auto* view=dynamic_cast<VocalReverbEditor*>(editor.get());
         assert(view);
         view->bindAlosisScale(.8f,{0,0,1600,900},{});
@@ -96,6 +96,17 @@ int main() {
         assert(p->desiredSettings().sculpt.values[arverb::AlosisSculpt::frequency(2)+2]>oldQ);
         assert(reverb_ui::AlosisPanel::wheelQ(8.f,1.f,false)==8.f);
         assert(reverb_ui::AlosisPanel::wheelQ(.25f,-1.f,false)==.25f);
+        for(float scale:{.8f,1.f}){
+            juce::Image lcd(juce::Image::RGB,int(65.f*scale),int(20.f*scale),true);
+            juce::Graphics g(lcd);g.fillAll(juce::Colours::black);
+            g.addTransform(juce::AffineTransform::scale(scale));
+            reverb_ui::drawAlosisDigits(g,"100%",{0.f,0.f,65.f,20.f},juce::Colour::fromRGB(224,255,176));
+            assert(lcd.getPixelAt(0,0)==juce::Colours::black);
+            int bright=0;
+            for(int y=0;y<lcd.getHeight();++y)for(int x=0;x<lcd.getWidth();++x)
+                bright+=lcd.getPixelAt(x,y).getGreen()>180;
+            assert(bright>28);
+        }
 
         auto edited=desired;
         edited.sculpt.values[arverb::AlosisSculpt::body]=2.f;

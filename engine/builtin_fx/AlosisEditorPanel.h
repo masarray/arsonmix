@@ -54,7 +54,7 @@ inline void drawAlosisDigits(juce::Graphics& g,const juce::String& text,juce::Re
         {16,16,18,20,24,20,18},{17,17,17,31,17,17,17},{0,0,31,2,4,8,31},{0,0,0,0,0,0,0}
     };
     if(text.isEmpty())return;
-    const float cell=std::min(1.86f,std::min((r.getWidth()-6.f)/float(text.length()*6-1),(r.getHeight()-3.f)/7.f));
+    const float cell=std::min(1.96f,std::min((r.getWidth()-6.f)/float(text.length()*6-1),(r.getHeight()-3.f)/7.f));
     if(cell<=0.f)return;
     const float y=r.getCentreY()-3.5f*cell;
     float x=r.getCentreX()-.5f*float(text.length()*6-1)*cell;
@@ -65,12 +65,12 @@ inline void drawAlosisDigits(juce::Graphics& g,const juce::String& text,juce::Re
         for(unsigned row=0;row<7;++row)for(unsigned col=0;col<5;++col)
             if(pixels[k][row]&(16u>>col)){
                 const auto px=x+float(col)*cell, py=y+float(row)*cell;
-                halo.addRectangle(px-.22f,py-.22f,cell*.84f+.44f,cell*.84f+.44f);
-                core.addRectangle(px,py,cell*.84f,cell*.84f);
+                halo.addRectangle(px-.26f,py-.26f,cell*.93f+.52f,cell*.93f+.52f);
+                core.addRectangle(px,py,cell*.93f,cell*.93f);
             }
         x+=6.f*cell;
     }
-    g.setColour(ink.withMultipliedAlpha(.30f));g.fillPath(halo);
+    g.setColour(ink.withMultipliedAlpha(.39f));g.fillPath(halo);
     g.setColour(ink);g.fillPath(core);
 }
 

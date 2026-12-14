@@ -77,7 +77,7 @@ inline constexpr arverb::AlosisSculpt alosisTone(
         12000.f, 0.f, .707f}};
     return tone;
 }
-inline constexpr std::array<AlosisFactoryProgram,12> alosisFactoryPrograms{{
+inline constexpr std::array<AlosisFactoryProgram,15> alosisFactoryPrograms{{
     // room: blend, predelay ms, tail s, size, diffusion, damping Hz, wet HP/LP,
     // early, mod rate, mod depth, vocal focus, width (profile remains Alosis).
     {"Default", {1, {{.19f,46.f,1.80f,.87f,.94f,11800.f,260.f,16000.f,.11f,.28f,1.10f,.34f,.57f}}, 10},
@@ -99,6 +99,13 @@ inline constexpr std::array<AlosisFactoryProgram,12> alosisFactoryPrograms{{
     {"K500 Air Bloom", {1, {{.21f,75.f,2.88f,1.08f,.94f,12600.f,388.f,16000.f,.12f,.28f,1.14f,.38f,.64f}}, 10},
         alosisTone(1.5f,3.2f,-.3f,510.f,-3.0f,1480.f,-3.2f,-.9f)},
     {"Open Hall", {3, {{.22f,66.f,3.10f,1.24f,.97f,13600.f,295.f,17900.f,.08f,.26f,1.20f,.40f,.78f}}, 10},
-        alosisTone(2.0f,2.9f,-.5f,510.f,-3.4f,1600.f,-3.0f,-1.4f)}
+        alosisTone(2.0f,2.9f,-.5f,510.f,-3.4f,1600.f,-3.0f,-1.4f)},
+    // Forward audition choices: intentionally more return than the working presets.
+    {"Velvet Lift", {1, {{.27f,47.f,1.92f,.95f,.96f,12300.f,205.f,16400.f,.13f,.26f,1.05f,.37f,.64f}}, 10},
+        alosisTone(3.6f,3.8f,1.5f,460.f,-3.2f,1480.f,-2.8f,-.9f)},
+    {"Neon Plate", {1, {{.28f,46.f,1.70f,.92f,.97f,14800.f,255.f,18300.f,.10f,.30f,1.07f,.47f,.68f}}, 10},
+        alosisTone(2.4f,5.2f,.85f,480.f,-3.6f,1520.f,-3.5f,-1.4f)},
+    {"K500 Spotlight", {1, {{.30f,75.f,2.88f,1.08f,.95f,13500.f,388.f,16000.f,.12f,.28f,1.14f,.48f,.69f}}, 10},
+        alosisTone(2.7f,4.7f,-.45f,510.f,-3.5f,1480.f,-3.8f,-1.2f)}
 }};
 } // namespace armix::builtin_fx

@@ -2,7 +2,7 @@
 <g id="Width &#194;&#183; 72 px machined housing" clip-path="url(#clip0_0_170)">
 <path id="Vector" d="M39 75C58.8823 75 75 58.8823 75 39C75 19.1177 58.8823 3 39 3C19.1177 3 3 19.1177 3 39C3 58.8823 19.1177 75 39 75Z" fill="url(#paint0_radial_0_170)" stroke-width="5" stroke="#080D17"/>
 <path id="Vector_2" d="M75 39C75 58.8823 58.8823 75 39 75C19.1177 75 3 58.8823 3 39C3 19.1177 19.1177 3 39 3C58.8823 3 75 19.1177 75 39Z" stroke-width="1.8" stroke="url(#paint1_linear_0_170)"/>
-<path id="Vector_3" opacity="0.65" d="M14 13C20.7109 6.52323 29.6734 2.90367 39 2.90367C48.3266 2.90367 57.2891 6.52323 64 13" stroke-width="0.65" stroke="#D5E5FF"/>
+<path id="Vector_3" opacity="0.65" d="M14 13C20.7109 6.52323 29.6734 2.90367 39 2.90367C48.3266 2.90367 57.2891 6.52323 64 13" stroke-width="0.65" stroke="#ECFFDC"/>
 </g>
 <defs>
 <radialGradient id="paint0_radial_0_170" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(39 39) scale(36)">
@@ -11,9 +11,9 @@
 <stop offset="1" stop-color="#1C293A"/>
 </radialGradient>
 <linearGradient id="paint1_linear_0_170" x1="3" y1="3" x2="75" y2="75" gradientUnits="userSpaceOnUse">
-<stop stop-color="#E6D5FF"/>
+<stop stop-color="#E5FFD2"/>
 <stop offset="0.37" stop-color="#A5B6CD"/>
-<stop offset="1" stop-color="#7262A6"/>
+<stop offset="1" stop-color="#56854D"/>
 </linearGradient>
 <clipPath id="clip0_0_170">
 <rect width="78" height="78" fill="white"/>
