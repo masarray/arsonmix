@@ -3,6 +3,7 @@
 #include "../EmbeddedInterLookAndFeel.h"
 #include "NativeMixerArtworkBinary.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
 
 namespace armix::native_mixer {
 // Presentation only. The caller supplies the lifecycle receipt; the timer
@@ -26,7 +27,7 @@ public:
         animateIn=!isVisible();
         visibility=animateIn?0.f:1.f;
         setVisible(true);
-        startTimer(animateIn?33:int(life-139u));
+        scheduleNextFrame(0u);
         repaint();
     }
     void dismiss(){stopTimer();setVisible(false);}
@@ -43,7 +44,8 @@ public:
         if(visibility<=0.f)return;
         const auto h=float(getHeight()),w=float(getWidth());
         const auto dy=(1.f-visibility)*8.f;
-        g.beginTransparencyLayer(visibility);
+        const bool fading=visibility<1.f;
+        if(fading)g.beginTransparencyLayer(visibility);
         const auto body=juce::Rectangle<float>(4.f,3.f+dy,w-8.f,h-11.f);
         g.setColour(juce::Colour(0x69000000));
         g.fillRoundedRectangle(body.translated(0.f,3.f).expanded(1.f),13.f);
@@ -56,7 +58,14 @@ public:
         const auto art=body.withWidth(94.f).reduced(4.f,5.f).toNearestInt();
         static const auto sprite=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_toast_png,NativeMixerArtworkBinary::smart_io_toast_pngSize);
-        if(sprite.isValid())g.drawImageWithin(sprite,art.getX(),art.getY(),art.getWidth(),art.getHeight(),juce::RectanglePlacement::centred);
+        if(sprite.isValid()){
+            const auto transform=juce::RectanglePlacement(juce::RectanglePlacement::centred).getTransformToFit(
+                sprite.getBounds().toFloat(),art.toFloat());
+            g.drawImageTransformed(sprite,transform);
+            juce::Graphics::ScopedSaveState eyeState(g);
+            g.addTransform(transform);
+            paintEyes(g,phase,juce::Time::getMillisecondCounter()-started);
+        }
         auto text=body.toNearestInt().withTrimmedLeft(100).withTrimmedRight(11).reduced(0,7);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
         g.setColour(accent);
@@ -67,20 +76,52 @@ public:
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
         g.setColour(juce::Colour(0xff96adb7));
         g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
-        g.endTransparencyLayer();
+        if(fading)g.endTransparencyLayer();
     }
 private:
+    static constexpr juce::uint32 blinkAt=840u,blinkEnds=1000u,lookEnds=1740u;
+    static void paintEyes(juce::Graphics& g,Stage stage,juce::uint32 elapsed){
+        const bool blink=elapsed>=blinkAt&&elapsed<blinkEnds;
+        const bool thinking=stage==Stage::preparing;
+        const bool happy=stage==Stage::routeReady;
+        if(!blink&&!thinking&&!happy)return; // idle eyes are part of the cached PNG
+        // Editable Figma artwork uses a flat visor. Overpaint only the original eye pixels.
+        g.setColour(juce::Colour(0xff20343f));
+        g.fillRect(151.5f,41.5f,6.5f,11.f);
+        g.fillRect(167.f,41.5f,7.f,11.f);
+        const float aperture=blink?std::abs(float(elapsed-blinkAt)-80.f)/80.f:1.f;
+        const float glance=thinking&&elapsed<lookEnds&&elapsed>=blinkEnds?2.1f:0.f;
+        g.setColour(juce::Colour(happy?0xff94f2be:0xff7ce2eb));
+        for(const float centre:{154.5f,170.1f}){
+            const float x=centre+glance;
+            if(happy&&!blink){
+                juce::Path smile;
+                smile.startNewSubPath(x-3.25f,49.2f);
+                smile.quadraticTo(x,41.3f,x+3.25f,49.2f);
+                g.strokePath(smile,juce::PathStrokeType(2.25f,juce::PathStrokeType::curved,
+                                                       juce::PathStrokeType::rounded));
+            }else{
+                const float height=juce::jmax(1.55f,(thinking?6.2f:8.6f)*aperture);
+                g.fillRoundedRectangle(x-2.35f,47.1f-height*.5f,4.7f,height,2.f);
+            }
+        }
+    }
+    void scheduleNextFrame(juce::uint32 elapsed){
+        // During the hold, wake only for scheduled expression changes and fade-out.
+        juce::uint32 next=life-140u;
+        if(elapsed>=next||(animateIn&&elapsed<180u)||(elapsed>=blinkAt&&elapsed<blinkEnds))
+            next=elapsed+16u;
+        else if(elapsed<blinkAt)next=juce::jmin(next,blinkAt);
+        else if(phase==Stage::preparing&&elapsed<lookEnds)next=juce::jmin(next,lookEnds);
+        startTimer(int(juce::jmax(1u,next-elapsed)));
+    }
     void timerCallback() override {
         const auto elapsed=juce::Time::getMillisecondCounter()-started;
         if(elapsed>=life){dismiss();return;}
         if(animateIn&&elapsed<180u)visibility=float(elapsed)/180.f;
-        else if(life-elapsed<140u)visibility=float(life-elapsed)/140.f;
-        else {
-            visibility=1.f;
-            // One wake on fade-out while holding; no polling/repainting in steady state.
-            startTimer(int(life-elapsed-140u)+1);
-        }
-        if(life-elapsed<140u)startTimer(33);
+        else if(life-elapsed<=140u)visibility=float(life-elapsed)/140.f;
+        else visibility=1.f;
+        scheduleNextFrame(elapsed);
         repaint();
     }
     Stage phase=Stage::preparing;

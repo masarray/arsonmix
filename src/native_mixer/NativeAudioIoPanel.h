@@ -440,7 +440,7 @@ public:
         if(!keepApplyError){
             const auto selected=selectedEndpoints();
             const bool recommended=suggestion.isNotEmpty()&&selected.backend=="ASIO"&&selected.playback==suggestion;
-            message=recommended?"Interface detected. Review, then click Apply.":
+            message=recommended?"Input and output are selected for you.":
                 value.getProperty("firstSetup",{})==juce::var(true)?
                     "Review your device, then click Apply. Change inputs anytime in the mixer.":
                     "Apply device to discover its hardware pins.";
@@ -884,7 +884,7 @@ private:
         for(auto* b:{&refreshHealth,&inspectRouting,&testMain,&markCrackle,&copyAudioReport})b->setVisible(page==Page::diagnostics);
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setVisible(page==Page::device);
         apply.setVisible(hasApplyFooter());refresh.setVisible(hasApplyFooter());report.setVisible(page==Page::device);
-        apply.setButtonText(page==Page::pins?"Apply pins":"Apply device");sync();
+        sync();
         openPerformance.setVisible(page==Page::performance);controls.setViewPosition(0,0);
         resized();body.repaint();for(auto* t:{&deviceTab,&pinsTab,&inputsTab,&outputsTab,&performanceTab,&presetTab,&diagnosticsTab})t->repaint();repaint();
         if(!requestReadback||!isVisible())return;
@@ -1084,6 +1084,10 @@ private:
         starterInputs.setEnabled(!busy());
         // Editable choices and authority to commit are separate.
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setEnabled(!busy()&&c->getNumItems()>0);
+        const auto suggested=firstSetupAsioCandidate(inventory);
+        const bool usesSuggestion=page==Page::device&&suggested.isNotEmpty()&&backend.getText()=="ASIO"&&
+            captureName()==suggested&&playback.getText()==suggested;
+        apply.setButtonText(page==Page::pins?"Apply pins":usesSuggestion?"Use this interface":"Apply device");
         apply.setEnabled(!busy()&&inventoryFresh&&page==Page::device&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());syncPinControls();
         secondary.setSuspended(busy());refreshMatrices();
     }

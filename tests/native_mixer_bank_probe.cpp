@@ -1390,10 +1390,10 @@ int runBankProbe(int argc,char** argv){
         initial.getDynamicObject()->setProperty("verifiedFirstRunAsio","A");
         auto saved=initial.clone();
         saved.getDynamicObject()->setProperty("firstSetup",false);
-        auto stale=initial.clone();
-        stale.getDynamicObject()->setProperty("driverReadbackStale",true);
+        auto staleSuggestion=initial.clone();
+        staleSuggestion.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(firstSetupAsioCandidate(initial)=="A"&&firstSetupAsioCandidate(saved).isEmpty()&&
-            firstSetupAsioCandidate(stale).isEmpty(),
+            firstSetupAsioCandidate(staleSuggestion).isEmpty(),
             "only fresh first use with physical proof preselects a duplex ASIO device");
         const auto config=[&](const juce::var& fixture,bool seed){
             return nativeDeviceRequest(fixture,"ASIO","A","A",48000,128,"native-io-fixture",seed).getProperty("config",{});
@@ -1462,6 +1462,11 @@ int runBankProbe(int argc,char** argv){
             if(dynamic_cast<armix::ui::FloatingCloseButton*>(b)!=nullptr)closeButton=b;
         }
         check(applyButton&&closeButton,"Audio I/O actions present");
+        panel.acceptInventory(initial);
+        check(applyButton->getButtonText()=="Use this interface"&&input->getText()=="A"&&output->getText()=="A",
+              "verified first use offers one named-interface action with both endpoints selected");
+        panel.acceptInventory(inventory);
+        check(applyButton->getButtonText()=="Apply device","saved profiles retain normal device controls");
         panel.rejectInventory("Device operation finishing.");
         check(rate->isEnabled()&&buffer->isEnabled()&&!applyButton->isEnabled(),
               "Transient device read keeps choices editable but cannot authorize Apply");

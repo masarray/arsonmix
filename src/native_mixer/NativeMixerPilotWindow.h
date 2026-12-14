@@ -632,7 +632,7 @@ public:
         const auto proved=firstSetupAsioCandidate(v);
         if(!proved.isEmpty()&&proved!=lastAsioSuggestion&&smartIoRequest.isEmpty()){
             lastAsioSuggestion=proved;
-            showSmartIoToast(NativeSmartIoToast::Stage::detected,proved,"Review the suggested setup in Audio I/O");
+            showSmartIoToast(NativeSmartIoToast::Stage::detected,proved,"Input and output suggested in Audio I/O");
         }
     }
     void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
