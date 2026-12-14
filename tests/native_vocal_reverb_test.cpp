@@ -43,6 +43,30 @@ int main() {
         assert(restored&&restored->getName()=="Alosis Reverb");
         auto editor=std::unique_ptr<juce::AudioProcessorEditor>(p->createEditor());
         assert(editor&&editor->getWidth()==768&&editor->getHeight()==482);
+        // Exercise the real JUCE children, not a duplicate drawing of the layout.
+        const auto findControl=[&](const juce::String& id)->juce::Component* {
+            for(auto* child:editor->getChildren())
+                if(child->getComponentID()=="armix.reverb."+id)return child;
+            return nullptr;
+        };
+        for(const auto* id:{"preset.save","power","close"}) {
+            auto* button=findControl(id);
+            assert(button&&button->getY()==10&&button->getWidth()==35&&button->getHeight()==29);
+        }
+        for(const auto* id:{"param.0","param.1","param.2","param.10","sculpt.body","sculpt.air","sculpt.output"}) {
+            auto* knob=dynamic_cast<juce::Slider*>(findControl(id));
+            assert(knob);
+            const juce::String key(id);
+            const bool tail=key=="param.2", lower=key=="param.0"||key=="sculpt.output";
+            const auto layout=knob->getLookAndFeel().getSliderLayout(*knob);
+            assert(layout.sliderBounds.getWidth()==(tail?106:lower?72:78));
+            assert(layout.textBoxBounds.getWidth()==(tail?88:76));
+            assert(layout.textBoxBounds.getHeight()==(tail?24:22));
+            const auto top=layout.textBoxBounds.translated(knob->getX(),knob->getY());
+            assert(editor->getLocalBounds().contains(top));
+            // Preserve the center PEQ inspector area between bottom displays.
+            if(lower)assert(!top.intersects(reverb_ui::AlosisPanel::inspector));
+        }
         juce::AudioBuffer<float> pcm(2,128);
         juce::MidiBuffer midi;
         pcm.clear();pcm.setSample(0,0,.5f);pcm.setSample(1,0,-.25f);

@@ -153,3 +153,8 @@ small gradient lens and a thicker dot-matrix path. The analyzer's clipped
 repaint does not rebuild the inspector's LCD geometry. This follows JUCE's
 [clip-region](https://docs.juce.com/master/classjuce_1_1Graphics.html) model
 without adding a full-window blur or switching the application renderer.
+
+
+### Sculpt EQ native geometry
+
+[Figma master 1061:386](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1061-386), 768 × 482. Save, Power and Close use the same 35 × 29 lens; state and glyph still distinguish them. BODY, AIR, PRE-DELAY and WIDTH use 78 px controls; TAIL uses 106 px. The renderer draws the value arc, then the short contact shadow, then the original metal PNG with its single visible notch. Standard readouts are 76 × 22 with fixed side padding; TAIL is 88 × 24. Values, EQ curve, and wet spectrum still come from real settings/signal, never from the artwork. The packaged Windows FIELD visual probe captures the actual editor at 100% and 80% without opening an audio device.

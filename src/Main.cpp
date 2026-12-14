@@ -2477,6 +2477,28 @@ private:
                 return false;
             player->closeButtonPressed();
             result->setProperty("nativeOwnedPlayerOpenCloseReopen",!player->ready());
+            // Capture the shipped Alosis renderer from this packaged FIELD EXE,
+            // on the message thread, without adding an insert or opening audio.
+            using namespace armix::builtin_fx;
+            VocalReverbProcessor alosis(false,true);
+            std::unique_ptr<juce::AudioProcessorEditor> fx(alosis.createEditor());
+            auto* const editor=dynamic_cast<VocalReverbEditor*>(fx.get());
+            if(!editor||!editor->isAlosis())return false;
+            editor->bindHostPower([](bool){return false;},
+                []{return VocalReverbEditor::HostBypassState{true,false,false,false};});
+            editor->bindUserPresetService({},[](const juce::String&){return juce::String{};},{});
+            const auto capture=[&](float scale,const char* name,int width,int height){
+                editor->bindAlosisScale(scale,{0,0,1600,900},{});
+                const auto raster=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
+                if(!raster.isValid()||raster.getWidth()!=width||raster.getHeight()!=height)return false;
+                const auto file=dir.getChildFile(name);
+                if(file.existsAsFile()&&!file.deleteFile())return false;
+                juce::FileOutputStream stream(file);
+                return stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream);
+            };
+            if(!capture(1.f,"alosis-default-100.png",768,482)||
+               !capture(.8f,"alosis-default-80.png",614,386))return false;
+            result->setProperty("alosisEditorRasterVerified",true);
         }
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
         result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());

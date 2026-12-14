@@ -18,7 +18,8 @@ if ($manifest.sourceCommit -ne $ExpectedSha -or
 $evidence = New-Item -ItemType Directory -Path $EvidenceDir -Force
 $receipt = Join-Path $evidence.FullName 'native-startup.json'
 $png = Join-Path $evidence.FullName 'native-startup.png'
-Remove-Item $receipt,$png -ErrorAction SilentlyContinue
+$alosis = @('alosis-default-100.png','alosis-default-80.png') | ForEach-Object { Join-Path $evidence.FullName $_ }
+Remove-Item -LiteralPath (@($receipt,$png)+$alosis) -ErrorAction SilentlyContinue
 # Exercise ordinary FIELD launch, NOT the updater health route which
 # bypasses portable launch. The separate visual-check flag disarms audio
 # and uses scratch data; exact compile-time FIELD policy prevents redirect.
@@ -65,6 +66,17 @@ try {
     }
     if ($NativeSvgField -and $r.nativeMultibandPickerVerified -ne $true) { throw 'NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING' }
     if ($NativeSvgField -and $r.nativeOwnedPlayerOpenCloseReopen -ne $true) { throw 'NATIVE_PLAYER_OWNED_REOPEN_NOT_VERIFIED' }
+    if ($NativeSvgField) {
+        if ($r.alosisEditorRasterVerified -ne $true) { throw 'NATIVE_ALOSIS_RASTER_RECEIPT_MISSING' }
+        foreach ($shot in $alosis) {
+            if (!(Test-Path -LiteralPath $shot -PathType Leaf) -or (Get-Item -LiteralPath $shot).Length -lt 1000) {
+                throw 'NATIVE_ALOSIS_RASTER_MISSING'
+            }
+        }
+        $r | Add-Member -NotePropertyName alosisRasterSha256 -NotePropertyValue @($alosis | ForEach-Object {
+            (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+        }) -Force
+    }
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
         $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
         $r.normalFieldVisualProbe -ne $true -or $r.autoUpdateHealthProbe -ne $false -or

@@ -172,7 +172,11 @@ public:
         if(alosis) {
             const float cx=x+width*.5f, cy=y+height*.5f;
             const bool tail=id=="armix.reverb.param.2";
-            const float rad=tail?43.f:27.6f;
+            const float scale=float(std::min(width,height))/
+                float(tail?100:reverb_ui::AlosisPanel::lowerDial);
+            const float rad=(tail?43.f:27.6f)*scale;
+            const float radius=(tail?37.94f:23.064f)*scale;
+            const bool live=slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(false);
             const float angle=start+value*(end-start);
             const auto arc=[&](float to) {
                 juce::Path p;
@@ -180,7 +184,6 @@ public:
                 return p;
             };
             g.setColour(rgb(12,15,21));g.strokePath(arc(end),juce::PathStrokeType(4.f));
-            const bool live=slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(false);
             if(value>0.f){
                 const auto lit=tail?rgb(255,171,62):
                     id.endsWith(".body")?rgb(255,188,81):id.endsWith(".air")?rgb(177,113,255):
@@ -199,19 +202,21 @@ public:
                 const auto tipX=cx+std::sin(angle)*rad, tipY=cy-std::cos(angle)*rad;
                 g.fillEllipse(tipX-1.5f,tipY-1.5f,3.f,3.f);
             }
+            // Draw in depth order: light pipe, local contact shadow, then the
+            // original metal PNG. The shadow fades before the lit outer arc.
+            const float shadow=radius+4.2f;
+            g.setGradientFill(juce::ColourGradient(rgb(2,4,9).withAlpha(.84f),cx,cy+2.f,
+                rgb(2,4,9).withAlpha(0.f),cx+shadow,cy+2.f,true));
+            g.fillEllipse(cx-shadow,cy+2.f-shadow,2.f*shadow,2.f*shadow);
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
             static const auto cap=juce::ImageFileFormat::loadFrom(
                 ARMixReverbInter::alosis_knob_png,ARMixReverbInter::alosis_knob_pngSize);
             if(cap.isValid()) {
-                const float radius=tail?37.94f:23.064f;
-                g.setColour(juce::Colours::black.withAlpha(.58f));
-                g.fillEllipse(cx-radius-1.f,cy-radius+2.f,2.f*radius+2.f,2.f*radius+2.f);
                 const float factor=radius*2.f/static_cast<float>(cap.getWidth());
+                // The source PNG already includes a notch. Rotate it once;
+                // a second procedural pointer would show two values.
                 g.drawImageTransformed(cap,juce::AffineTransform::scale(factor)
-                    .translated(cx-radius,cy-radius));
-                g.setColour(rgb(237,246,255));
-                g.drawLine(cx+std::sin(angle)*radius*.76f,cy-std::cos(angle)*radius*.76f,
-                           cx+std::sin(angle)*radius*.92f,cy-std::cos(angle)*radius*.92f,1.2f);
+                    .translated(-radius,-radius).rotated(angle).translated(cx,cy));
                 return;
             }
 #endif
@@ -241,7 +246,8 @@ public:
         g.setColour(width?rgb(182,244,92).withAlpha(.55f):rgb(92,136,158).withAlpha(.72f));
         g.drawRoundedRectangle(r,4.f,.8f);
         drawAlosisDigits(g,label.getText().removeCharacters(" "),r,
-                        label.isEnabled()?(width?rgb(224,255,176):rgb(239,255,250)):rgb(121,165,172));
+                        label.isEnabled()?(width?rgb(224,255,176):rgb(239,255,250)):rgb(121,165,172),
+                        7.f,3.5f);
     }
     void drawComboBox(juce::Graphics& g,int width,int height,bool pressed,
                       int,int,int,int,juce::ComboBox& box) override {
@@ -329,7 +335,8 @@ public:
             const auto state=b.getProperties().getWithDefault("armixFxState","unknown").toString();
             armix::ui::paintSonKuCaptionPower(g,rect,state=="on"?P::active:
                 state=="off"?P::bypassed:state=="rack-off"?P::inheritedBypass:P::unavailable,
-                b.isEnabled(),hover,down,b.hasKeyboardFocus(false));
+                b.isEnabled(),hover,down,b.hasKeyboardFocus(false),
+                alosis?armix::ui::FxCaptionPowerFace::alosisMachined:armix::ui::FxCaptionPowerFace::graphite);
         } else if(id=="armix.reverb.preset.previous"||
                   id=="armix.reverb.preset.next") {
             // Lucide chevron-left/right, canonical 24x24 polyline,
@@ -505,6 +512,7 @@ public:
         };
         addAndMakeVisible(power_);
         close_.setComponentID("armix.reverb.close");
+        if(isAlosis())close_.useMachinedLens();
         close_.setTooltip("Close "+processor_.getName());
         close_.onClick=[this] {
             if(auto* window=findParentComponentOfClass<juce::DocumentWindow>())
@@ -962,10 +970,10 @@ public:
             placeAlosis(preset_,{298,10,172,29});
             placeAlosis(prev_,{266,10,32,29});
             placeAlosis(next_,{470,10,32,29});
-            placeAlosis(save_,{512,10,35,29});
-            placeAlosis(power_,{660,10,35,29});
-            constexpr int closeSize=armix::ui::FloatingCloseButton::extent;
-            placeAlosis(close_,{725-closeSize/2,24-closeSize/2,closeSize,closeSize});
+            using A=reverb_ui::AlosisPanel;
+            placeAlosis(save_,A::save);
+            placeAlosis(power_,A::power);
+            placeAlosis(close_,A::close);
             layoutPage();
             return;
         }
@@ -1227,13 +1235,14 @@ private:
             labels_[i].setVisible(false);
         }
         if(isAlosis()){
-            layoutAlosisKnob(sculptKnobs_[0],sculptLabels_[0],{46,84,72,72},{50,161,65,18},{24,66,116,16});
-            layoutAlosisKnob(sculptKnobs_[1],sculptLabels_[1],{650,84,72,72},{654,161,65,18},{628,66,116,16});
-            layoutAlosisKnob(knobs_[1],labels_[1],{140,158,72,72},{230,227,65,18},{218,209,88,18});
-            layoutAlosisKnob(knobs_[2],labels_[2],{334,77,100,100},{345,180,78,22},{326,56,116,16});
-            layoutAlosisKnob(knobs_[10],labels_[10],{556,158,72,72},{474,227,65,18},{462,209,88,18});
-            layoutAlosisKnob(knobs_[0],labels_[0],{40,392,72,72},{115,419,58,24},{18,383,116,16});
-            layoutAlosisKnob(sculptKnobs_[2],sculptLabels_[2],{656,392,72,72},{595,419,65,24},{634,383,116,16});
+            using A=reverb_ui::AlosisPanel;
+            layoutAlosisKnob(sculptKnobs_[0],sculptLabels_[0],A::dial(82,120,A::upperDial),A::read(82,162),{24,66,116,16});
+            layoutAlosisKnob(sculptKnobs_[1],sculptLabels_[1],A::dial(686,120,A::upperDial),A::read(686,162),{628,66,116,16});
+            layoutAlosisKnob(knobs_[1],labels_[1],A::dial(176,194,A::upperDial),A::read(262,226),{218,209,88,18});
+            layoutAlosisKnob(knobs_[2],labels_[2],A::dial(384,127,A::tailDial),A::read(384,182,true),{326,56,116,16});
+            layoutAlosisKnob(knobs_[10],labels_[10],A::dial(592,194,A::upperDial),A::read(506,226),{462,209,88,18});
+            layoutAlosisKnob(knobs_[0],labels_[0],A::dial(68,428,A::lowerDial),A::read(139,420),{10,383,116,16});
+            layoutAlosisKnob(sculptKnobs_[2],sculptLabels_[2],A::dial(700,428,A::lowerDial),A::read(629,420),{642,383,116,16});
             repaint();
             return;
         }

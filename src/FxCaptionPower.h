@@ -4,7 +4,7 @@
 
 namespace armix::ui {
 enum class FxCaptionPower { unavailable, bypassed, active, inheritedBypass };
-enum class FxCaptionPowerFace { graphite, geq31Figma, limiterGreen };
+enum class FxCaptionPowerFace { graphite, geq31Figma, limiterGreen, alosisMachined };
 
 // The readback, not the click or temporary command availability, owns the lamp.
 constexpr FxCaptionPower captionPowerFromReadback(bool known, BuiltInFxBypass bypass) noexcept {
@@ -29,30 +29,31 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     const bool interactive=active||state==FxCaptionPower::bypassed;
     hover=hover&&interactive;down=down&&interactive;
     const bool limiterGreen=active&&face==FxCaptionPowerFace::limiterGreen;
-    const bool figmaGreen=active&&(face==FxCaptionPowerFace::geq31Figma||limiterGreen);
-    const auto r=bounds.reduced(1.f);
-    const float radius=std::min(5.f,r.getHeight()*.24f);
+    const bool alosis=face==FxCaptionPowerFace::alosisMachined;
+    const bool figmaGreen=active&&(face==FxCaptionPowerFace::geq31Figma||limiterGreen||alosis);
+    const auto r=bounds.reduced(alosis?.6f:1.f);
+    const float radius=std::min(alosis?6.f:5.f,r.getHeight()*.24f);
     g.setColour(juce::Colour(0x81060b0f));
     g.fillRoundedRectangle(r.translated(0,.85f),radius);
     const auto head=juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
-        active?(limiterGreen?(down?0xff245434u:hover?0xff2a6e44u:0xff235539u):
+        active?(alosis?(down?0xff253e36u:hover?0xff33584au:0xff294640u):limiterGreen?(down?0xff245434u:hover?0xff2a6e44u:0xff235539u):
             (down?0xff244f5du:hover?0xff326b7eu:0xff285969u)):0xff343e44u);
-    const auto foot=juce::Colour(bypassed?0xff392820u:active?(limiterGreen?0xff173b28u:0xff214653u):0xff1b2429u);
+    const auto foot=juce::Colour(bypassed?0xff392820u:active?(alosis?0xff121f20u:limiterGreen?0xff173b28u:0xff214653u):0xff1b2429u);
     g.setGradientFill(juce::ColourGradient(head,r.getX(),r.getY(),
         foot,r.getX(),r.getBottom(),false));
     g.fillRoundedRectangle(r,radius);
-    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?(limiterGreen?0xff91ffadu:0xffadf8ffu):0xff7d8b90u);
-    g.setColour((active||bypassed)?ink.withAlpha(active?.92f:hover?.74f:.58f):
+    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?(alosis?0xffa7ffdbu:limiterGreen?0xff91ffadu:0xffadf8ffu):0xff7d8b90u);
+    g.setColour((active||bypassed)?ink.withAlpha(active?(alosis?.56f:.92f):hover?.74f:.58f):
         juce::Colour(focus?0xbbb0d6d7u:0xff637179u));
     g.drawRoundedRectangle(r,radius,active||focus?1.15f:.75f);
     g.setColour(juce::Colour(down?0x3506080bu:0x23ffffffu));
     g.drawHorizontalLine(int(r.getY()+2.f),r.getX()+4.f,r.getRight()-4.f);
     const float cx=r.getCentreX(),cy=r.getCentreY()+(down?.8f:0.f);
-    const float scale=std::min(r.getWidth(),r.getHeight())/22.f;
+    const float scale=alosis?1.10f:std::min(r.getWidth(),r.getHeight())/22.f;
     const float rr=6.f*scale;
     if(active) {
         const auto cyan=juce::Colour(figmaGreen?0xff38f568u:0xff23dcffu);
-        g.setGradientFill(juce::ColourGradient(cyan.withAlpha(down?.75f:hover?.65f:.54f),cx,cy,
+        g.setGradientFill(juce::ColourGradient(cyan.withAlpha(down?.75f:hover?.65f:alosis?.22f:.54f),cx,cy,
             cyan.withAlpha(0.f),cx+11.f*scale,cy,true));
         g.fillEllipse(cx-11.f*scale,cy-11.f*scale,22.f*scale,22.f*scale);
     }

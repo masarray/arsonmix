@@ -8,6 +8,19 @@
 namespace armix::builtin_fx::reverb_ui {
 struct AlosisPanel final {
     static constexpr int width=768,height=482;
+    // Figma Sculpt EQ (1061:386), with the owner's Windows parity refinements.
+    inline static const juce::Rectangle<int> save{512,10,35,29};
+    inline static const juce::Rectangle<int> power{660,10,35,29};
+    inline static const juce::Rectangle<int> close{708,10,35,29};
+    static constexpr int upperDial=78,tailDial=106,lowerDial=72;
+    static constexpr int readWidth=76,readHeight=22,tailReadWidth=88,tailReadHeight=24;
+    static juce::Rectangle<int> dial(int cx,int cy,int extent) noexcept {
+        return {cx-extent/2,cy-extent/2,extent,extent};
+    }
+    static juce::Rectangle<int> read(int cx,int y,bool tail=false) noexcept {
+        const int w=tail?tailReadWidth:readWidth;
+        return {cx-w/2,y,w,tail?tailReadHeight:readHeight};
+    }
     inline static const juce::Rectangle<int> plot{0,248,768,124};
     inline static const juce::Rectangle<int> inspector{179,409,410,51};
     inline static const juce::Rectangle<int> reset{515,412,68,44};
@@ -42,7 +55,8 @@ struct AlosisPanel final {
 };
 
 // Small local 5x7 LCD face. Values are runtime text, not baked Figma numerals.
-inline void drawAlosisDigits(juce::Graphics& g,const juce::String& text,juce::Rectangle<float> r,juce::Colour ink) {
+inline void drawAlosisDigits(juce::Graphics& g,const juce::String& text,juce::Rectangle<float> r,juce::Colour ink,
+                             float padX=3.f,float padY=1.5f) {
     static constexpr std::string_view alphabet="0123456789-+.%dBmskHz ";
     static constexpr unsigned char pixels[][7]={
         {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},
@@ -54,7 +68,7 @@ inline void drawAlosisDigits(juce::Graphics& g,const juce::String& text,juce::Re
         {16,16,18,20,24,20,18},{17,17,17,31,17,17,17},{0,0,31,2,4,8,31},{0,0,0,0,0,0,0}
     };
     if(text.isEmpty())return;
-    const float cell=std::min(1.96f,std::min((r.getWidth()-6.f)/float(text.length()*6-1),(r.getHeight()-3.f)/7.f));
+    const float cell=std::min(1.96f,std::min((r.getWidth()-2.f*padX)/float(text.length()*6-1),(r.getHeight()-2.f*padY)/7.f));
     if(cell<=0.f)return;
     const float y=r.getCentreY()-3.5f*cell;
     float x=r.getCentreX()-.5f*float(text.length()*6-1)*cell;
