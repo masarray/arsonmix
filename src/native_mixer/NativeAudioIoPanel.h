@@ -1004,7 +1004,7 @@ private:
             nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
                                 selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id,
                                 starterInputs.isVisible()&&starterInputs.getToggleState());
-        if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return false;
+        if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return false;}
         if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
         pending=id;
         // A missing receipt must not hold the panel forever. This expires
