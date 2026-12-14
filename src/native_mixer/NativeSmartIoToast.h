@@ -79,14 +79,14 @@ private:
         static const auto product=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
         if(pet.isValid()){
-            const auto petBox=juce::Rectangle<float>(float(art.getRight())-35.f,float(art.getY()),34.f,28.f);
+            const auto petBox=juce::Rectangle<float>(float(art.getRight())-37.f,float(art.getY())-2.f,36.f,37.f);
             g.drawImage(pet,petBox,juce::RectanglePlacement::centred);
             paintEyes(g,petBox,stage,elapsed);
         }
         if(product.isValid()){
             // Unbranded artwork is presentation for every device. Device names
             // come from host readback. Foreground hardware occludes shoulders.
-            const auto base=art.withTrimmedTop(15);
+            const auto base=art.withTrimmedTop(18);
             g.drawImageWithin(product,base.getX(),base.getY(),base.getWidth(),base.getHeight(),juce::RectanglePlacement::centred);
         }
     }
@@ -96,9 +96,9 @@ private:
         const bool happy=stage==Stage::routeReady;
         const float opening=blink?std::abs(float(elapsed-blinkAt)-80.f)/80.f:1.f;
         const float glance=thinking&&elapsed>=blinkEnds&&elapsed<lookEnds?1.15f:0.f;
-        const float y=visor.getY()+visor.getHeight()*.39f;
+        const float y=visor.getY()+visor.getHeight()*.50f;
         g.setColour(juce::Colour(happy?0xffa9ffdb:0xff8de8ff));
-        for(const float position:{.374f,.626f}){
+        for(const float position:{.378f,.622f}){
             const float x=visor.getX()+visor.getWidth()*position+glance;
             if(happy&&!blink){
                 juce::Path smile;
@@ -107,9 +107,18 @@ private:
                 g.strokePath(smile,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,
                                                        juce::PathStrokeType::rounded));
             }else{
-                const float height=juce::jmax(.8f,(thinking?3.35f:4.05f)*opening);
-                g.fillRoundedRectangle(x-1.18f,y-height*.5f,2.36f,height,1.15f);
+                const float height=juce::jmax(.8f,(thinking?4.3f:5.25f)*opening);
+                g.fillEllipse(x-1.65f,y-height*.5f,3.3f,height);
             }
+        }
+        if(!thinking){
+            const auto x=visor.getCentreX();
+            const auto mouthY=y+3.35f;
+            juce::Path smile;
+            smile.startNewSubPath(x-1.65f,mouthY);
+            smile.quadraticTo(x,mouthY+(happy?2.1f:1.15f),x+1.65f,mouthY);
+            g.strokePath(smile,juce::PathStrokeType(.8f,juce::PathStrokeType::curved,
+                                                  juce::PathStrokeType::rounded));
         }
     }
     void scheduleNextFrame(juce::uint32 elapsed){
