@@ -400,7 +400,10 @@ private:
         showBrowse.onClick=[this]{if(nativeActive())showLibrary.open();};
         addChildComponent(showLibrary);
         showLibrary.dispatch=[this](juce::var request){if(nativeActive()&&dispatchFile)dispatchFile(std::move(request));};
-        native.onSnapshot=[this](const juce::var& s){showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);};
+        native.onSnapshot=[this](const juce::var& s){
+            showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);
+            refreshAssistantInputOffer();
+        };
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{
             const auto workflow=workflowTabs()[i]->workflow();
@@ -423,7 +426,7 @@ private:
         smartIoToast.onUseDevice=[this]{
             if(smartIoStartup)chooseStartupAudioDevice();else useSmartIoRecoveryOutput();
         };
-        smartIoToast.onConnectMic=[this]{chooseAssistantMic();};
+        smartIoToast.onConnectInput=[this]{chooseAssistantInput();};
         smartIoToast.onManual=[this]{
             if((!smartIoRecoveryEpisode&&!smartIoStartup)||!smartIoToast.recoveryShowing())return;
             const bool first=smartIoStartup&&smartIoRecoveryInventory.getProperty("firstSetup",{})==juce::var(true);
@@ -738,7 +741,7 @@ public:
     void setSmartIoPlaybackDevice(const juce::String& name){
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         smartIoToast.setPlaybackDeviceName(name);
-        smartIoToast.setMicAvailable(name.isNotEmpty()&&assistantMicTarget()!=0);
+        if(name.isEmpty())smartIoToast.setInputOffer(false);
     }
     void showFirstPlaybackDevice(const juce::String& name){
         setSmartIoPlaybackDevice(name);
@@ -1032,37 +1035,31 @@ private:
     std::uint64_t smartIoRecoveryEpisode=0;
     juce::var smartIoRecoveryInventory;
     bool smartIoStartup=false;
-    // Existing Shows may deliberately leave IN disconnected. Offer a
-    // user-confirmed patch only, with no device reopen, fader or mute edit.
-    std::uint64_t assistantMicTarget(){
-        auto& bank=native.routingBank();
-        const auto& p=bank.routingProjection();
-        const auto& snapshot=bank.routingSnapshot();
-        if(!bank.routingReady()||!p.main||!physicalPatchAdmitted(p,snapshot))return 0;
-        const auto pins=verifiedPhysicalPins(snapshot,false);
-        if(pins.empty())return 0;
-        for(const auto& c:p.channels)if(c.known&&c.role=="INPUT"&&c.source=="None"&&
-            c.out==p.main&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
-                return e.enabled&&e.primary&&e.from==c.id&&e.to==p.main;
-            }))return c.id;
-        return 0;
+    void refreshAssistantInputOffer(){
+        smartIoToast.setInputOffer(assistantInputTarget()!=0);
     }
-    void chooseAssistantMic(){
+    std::uint64_t assistantInputTarget(){
         auto& bank=native.routingBank();
-        const auto id=assistantMicTarget();
+        return nativeActive()&&!audioPanel.isVisible()&&bank.routingReady()?
+            assistantInputSuggestion(bank.routingProjection(),bank.routingSnapshot()):0;
+    }
+    void chooseAssistantInput(){
+        auto& bank=native.routingBank();
+        const auto id=assistantInputTarget();
         const auto p=bank.routingProjection();
         const auto* channel=p.find(id);
         if(!channel)return;
         const auto pins=verifiedPhysicalPins(bank.routingSnapshot(),false);
         juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
-        menu.addSectionHeader("Connect mic to "+channel->name);
+        menu.addSectionHeader("Connect input to "+channel->name);
         for(const auto& [pin,name]:pins)menu.addItem(pin+1,name);
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(225),
             [safe,id,epoch=p.epoch,workspace=p.workspace,pins](int item){
-            if(!safe||item<=0||safe->assistantMicTarget()!=id)return;
+            if(!safe||item<=0||!safe->smartIoToast.isShowing()||safe->assistantInputTarget()!=id)return;
             auto& bank=safe->native.routingBank();
-            if(bank.routingProjection().epoch!=epoch)return;
+            const auto& current=bank.routingProjection();
+            if(current.epoch!=epoch||current.workspace!=workspace)return;
             const auto pin=pins.find(item-1);
             if(pin==pins.end())return;
             bank.assignNewlyOpenedInput(id,workspace,pin->first,pin->second);

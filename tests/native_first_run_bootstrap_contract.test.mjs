@@ -251,11 +251,15 @@ test('Assistant uses the same Apply with starter capture consent, without openin
   const use=host.split('void chooseStartupAudioDevice()')[1].split('void useSmartIoRecoveryOutput()')[0];
   assert.match(use,/generation!=inventory[\s\S]*?nativeDeviceRequest\(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,true\)/);
   assert.doesNotMatch(use,/presentAudioIoRecovery|openAudioIo/);
-  const mic=host.split('std::uint64_t assistantMicTarget()')[1].split('void showStartupAudioChoices')[0];
-  assert.match(mic,/physicalPatchAdmitted/);
-  assert.match(mic,/c.source=="None"[\s\S]*?e.enabled&&e.primary/);
-  assert.match(mic,/routingProjection\(\).epoch!=epoch[\s\S]*?assignNewlyOpenedInput/);
-  assert.doesNotMatch(mic,/requestAutomaticMain|setMonitorEnabled|audioDeviceApply/);
+  const input=host.split('std::uint64_t assistantInputTarget()')[1].split('void showStartupAudioChoices')[0];
+  assert.match(input,/assistantInputSuggestion/);
+  assert.match(input,/current.epoch!=epoch\|\|current.workspace!=workspace[\s\S]*?assignNewlyOpenedInput/);
+  assert.doesNotMatch(input,/requestAutomaticMain|setMonitorEnabled|audioDeviceApply/);
+  const offer=read('src/native_mixer/NativePhysicalPatch.h').split('std::uint64_t assistantInputSuggestion')[1].split('// Construct only')[0];
+  assert.match(offer,/logicalInputRegistry[\s\S]*?requestedSwitchTicket[\s\S]*?format!="BROWSER"&&format!="PLAYER"&&format!="APPLICATION"/);
+  assert.match(offer,/e.enabled&&e.primary[\s\S]*?verifiedPhysicalPins/);
+  assert.doesNotMatch(offer,/peak|meter|fader/);
+  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/No hardware input assigned/);
 });
 
 test('Windows render-interface arrival replenishes only the retained ASIO reopen episode',()=>{

@@ -32,7 +32,7 @@ public:
         addAndMakeVisible(close);
         addChildComponent(useDevice);addChildComponent(manual);
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
-        useDevice.onClick=[this]{if(phase==Stage::standby&&micAvailable){if(onConnectMic)onConnectMic();}
+        useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
         grip.onStart=[this]{dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
@@ -184,11 +184,11 @@ public:
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual,onConnectMic;
-    void setMicAvailable(bool available){
-        if(micAvailable==available)return;
-        micAvailable=available;
-        if(phase==Stage::standby)refreshMicAction();
+    std::function<void()> onUseDevice,onManual,onConnectInput;
+    void setInputOffer(bool available){
+        if(inputOffer==available)return;
+        inputOffer=available;
+        if(phase==Stage::standby)refreshIdle();
     }
     juce::Component& choiceAnchor() noexcept {return useDevice;}
     void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail){
@@ -366,19 +366,20 @@ private:
     void* desktopFailedOwner=nullptr;
     juce::Component::SafePointer<juce::Component> fallbackParent;
 #endif
-    bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&micAvailable);}
-    void refreshMicAction(){
-        if(micAvailable)useDevice.setButtonText("Set up mic");
-        useDevice.setVisible(micAvailable);
+    bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&inputOffer);}
+    void refreshInputAction(){
+        if(inputOffer)useDevice.setButtonText("Connect input");
+        useDevice.setVisible(inputOffer);
+        hint=inputOffer?"No hardware input assigned":"";
         relayoutPlacement();
         resized();repaint();
     }
     void refreshIdle(){
-        refreshMicAction();
+        refreshInputAction();
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription(playbackDevice.isEmpty()?juce::String("Audio device setup and recovery"):
-            "Playback device: "+playbackDevice);
+            "Playback device: "+playbackDevice+(inputOffer?". No hardware input assigned.":""));
         if(isVisible())repaint();
     }
     class DragGrip final:public juce::Component,public juce::SettableTooltipClient{
@@ -669,7 +670,7 @@ private:
         const bool primary_;
     };
     DismissButton close;
-    bool startupPrompt=false,micAvailable=false,needsManualHelp=false;
+    bool startupPrompt=false,inputOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     juce::String device{"Audio Asistant"},hint,playbackDevice;

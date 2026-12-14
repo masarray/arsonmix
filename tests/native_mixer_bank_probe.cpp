@@ -4313,6 +4313,42 @@ int runBankProbe(int argc,char** argv){
         anchor.removeFromDesktop();
     }
     {
+        MixerProjection current;
+        current.admitted=current.liveRosterVerified=true;
+        current.main=15;current.epoch=7;current.revision=4;current.roster=12;
+        ChannelView first,spare,main;
+        first.id=1;first.out=15;first.role="INPUT";first.known=true;
+        spare=first;spare.id=11; // outside the four-strip viewport, still canonical
+        main.id=15;main.role="MAIN";main.known=true;
+        current.channels={first,spare,main};
+        current.edges={{1,1,15,1.,true,true,true,"POST_FADER"},
+                       {2,11,15,1.,true,true,true,"POST_FADER"}};
+        const auto state=juce::JSON::parse(R"JSON({
+          "device":{"epoch":"7","enabledInputs":[0],"inputEndpoints":[{"port":0,"label":"Input 1","active":true}]},
+          "graph":{"channels":[{"role":"INPUT","id":"1"},{"role":"INPUT","id":"11"},{"role":"MAIN","id":"15"}]},
+          "mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"7"}
+        })JSON");
+        auto rows=state.getProperty("graph",{}).getProperty("channels",{});auto& ch=*(*rows.getArray())[0].getDynamicObject();
+        auto source=[&](const char* json){ch.setProperty("source",juce::JSON::parse(json));};
+        check(assistantInputSuggestion(current,state)==1,"exact empty graph offers a qualified input");
+        source(R"({"sourceFormat":"MONO","portId":"in:0"})");
+        check(assistantInputSuggestion(current,state)==0,"CH1 hardware route suppresses setup on spare strips");
+        current.channels[0].mute=true;
+        current.channels[0].peakL=-60;
+        check(assistantInputSuggestion(current,state)==0,"silent or muted CH1 remains an intentional hardware assignment");
+        source(R"({"sourceFormat":"STEREO","bindingState":"NEEDS_REMAP"})");
+        check(assistantInputSuggestion(current,state)==0,"a missing physical pin does not justify replacing an authored input");
+        source(R"({"sourceFormat":"NONE","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
+        check(assistantInputSuggestion(current,state)==0,"do not offer setup during a known input handoff");
+        source(R"({"sourceFormat":"BROWSER","sourceId":"3"})");
+        check(assistantInputSuggestion(current,state)==11,"Browser is not a hardware input");
+        state.getDynamicObject()->setProperty("logicalInputRegistry",juce::JSON::parse(R"({"references":[{"channelId":"1","logicalId":"3"}]})"));
+        check(assistantInputSuggestion(current,state)==0,"logical input intent suppresses setup even without a physical projection");
+        state.getDynamicObject()->removeProperty("logicalInputRegistry");
+        state.getDynamicObject()->setProperty("driverReadbackStale",true);
+        check(assistantInputSuggestion(current,state)==0,"stale driver state cannot warrant a setup prompt");
+    }
+    {
         // Exercise the real owned desktop surface under the CI window manager,
         // not a fake readback or a headless callback that bypasses its guards.
         juce::var recoveryRequest;

@@ -225,6 +225,40 @@ inline std::map<int,juce::String> verifiedPhysicalPins(const juce::var& s,bool o
     }
     return pins;
 }
+// A spare strip alone is not a setup need. Use committed source intent
+// across the entire mixer, not just the visible bank or current signal.
+inline std::uint64_t assistantInputSuggestion(const MixerProjection& p,const juce::var& s){
+    if(!p.main||!p.liveRosterVerified||!physicalPatchAdmitted(p,s)||
+       s.getProperty("driverReadbackStale",false)!=juce::var(false)||
+       s.getProperty("primaryCallbackStalled",false)!=juce::var(false))return 0;
+    const auto refs=s.getProperty("logicalInputRegistry",{}).getProperty("references",{});
+    if(!refs.isVoid()&&(!refs.isArray()||refs.size()>0))return 0;
+    const auto rows=s.getProperty("graph",{}).getProperty("channels",{});
+    if(!rows.isArray())return 0;
+    std::uint64_t candidate=0;
+    for(const auto& row:*rows.getArray()){
+        if(row.getProperty("role",{})!=juce::var("INPUT"))continue;
+        const auto source=row.getProperty("source",{});
+        const auto format=source.getProperty("sourceFormat",{}).toString();
+        if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
+           source.getProperty("requestedSwitchTicket",{})!=source.getProperty("appliedSwitchTicket",{}))
+            return 0; // preserve intended or pending hardware assignments
+        if(source.isObject()&&format!="NONE"){
+            // MONO/STEREO might be an installed or unavailable hardware
+            // source. Unfamiliar records likewise cannot prove absence.
+            if(format!="BROWSER"&&format!="PLAYER"&&format!="APPLICATION")return 0;
+            continue;
+        }
+        if(!source.isVoid()&&!source.isObject())return 0;
+        if(candidate)continue;
+        const auto id=decimalId(row.getProperty("id",{}));
+        const auto* c=id?p.find(*id):nullptr;
+        if(c&&c->known&&c->out==p.main&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+           return e.enabled&&e.primary&&e.from==c->id&&e.to==p.main;
+        }))candidate=c->id;
+    }
+    return candidate&&!verifiedPhysicalPins(s,false).empty()?candidate:0;
+}
 // Construct only the chosen L/R mapping; do not expand N*(N-1)
 // combinations or reuse indices across an unverified device inventory.
 inline std::optional<PhysicalChoice> customStereoInputChoice(const MixerProjection& p,const juce::var& s,
