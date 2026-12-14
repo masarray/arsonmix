@@ -296,7 +296,7 @@ private:
                 foot.translated(diameter*.39f,0.f),juce::Colours::transparentBlack,true));
             g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.79f,diameter*.45f}.withCentre(foot));
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter);
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,1.08f,.48f);
         }
     } look;
     struct Dial final:juce::Slider{

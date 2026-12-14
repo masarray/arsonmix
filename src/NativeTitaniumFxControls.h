@@ -56,7 +56,8 @@ inline juce::Colour paintKey(juce::Graphics& g,juce::Rectangle<float> bounds,juc
 // engraved outer track, illuminated arc and fixed-body moving pointer.
 enum class KnobLamp { titanium, bright, inactive };
 inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,
-                      juce::Colour ink,const juce::Image& cap,KnobLamp lamp=KnobLamp::titanium,float diameter=56.f){
+                      juce::Colour ink,const juce::Image& cap,KnobLamp lamp=KnobLamp::titanium,float diameter=56.f,
+                      float capScale=1.f,float pointerHalo=1.f){
     const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(diameter,diameter);
     const auto c=b.getCentre();
     const float scale=diameter/56.f,r=25.f*scale;
@@ -69,10 +70,13 @@ inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float fr
         g.setColour(ink.withAlpha(bright?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(bright?4.3f:3.8f));
         g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(bright?1.8f:1.5f));
     }
-    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f*scale,54.f*scale).translated(0.f,2.f*scale));
+    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(54.f*scale*capScale,54.f*scale*capScale).translated(0.f,2.f*scale));
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
     const juce::Line<float> pointer{off(9.f*scale),off(17.f*scale)};
-    if(on){g.setColour(ink.withAlpha(bright?.36f:.21f));g.drawLine(pointer,bright?5.2f:3.6f);}
+    if(on&&pointerHalo>0.f){
+        g.setColour(ink.withAlpha((bright?.36f:.21f)*pointerHalo));
+        g.drawLine(pointer,(bright?5.2f:3.6f)*(.6f+.4f*pointerHalo));
+    }
     g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.58f):ink);
     g.drawLine(pointer,bright?1.9f:1.6f);
 }
