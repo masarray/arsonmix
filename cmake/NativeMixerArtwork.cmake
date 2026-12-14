@@ -22,6 +22,7 @@ function(armix_stage_native_mixer_artwork REPO ART)
     "${REPO}/design-references/native-svg-mixer/instrument_icons.png"
     "${REPO}/design-references/native-svg-mixer/smart_io_toast.png"
     "${REPO}/design-references/native-svg-mixer/smart_io_maono_ps22.png"
+    "${REPO}/design-references/native-svg-mixer/smart_io_robo_pet.png"
     "${REPO}/site/preview-v2/assets/geq31-brushed-metal.jpg"
     "${REPO}/site/preview-v2/assets/auto-ducker-brushed-v6.png"
     "${REPO}/site/preview-v2/assets/format-hardware-25x15-2x1.png"
