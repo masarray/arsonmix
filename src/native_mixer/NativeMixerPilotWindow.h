@@ -421,13 +421,9 @@ private:
             if(!dispatchFile)return;
             if(request.getProperty("action",{}).toString()=="audioDeviceApply"){
                 smartIoRequest=request.getProperty("requestId",{}).toString();
-                const auto config=request.getProperty("config",{});
-                const auto output=config.getProperty("playbackDevice",{}).toString();
-                smartIoPs22Request=config.getProperty("backend",{}).toString()=="ASIO"&&
-                    output.isNotEmpty()&&output==verifiedPs22Endpoint?output:juce::String{};
+                const auto output=request.getProperty("config",{}).getProperty("playbackDevice",{}).toString();
                 if(!smartIoRequest.isEmpty())
-                    showSmartIoToast(NativeSmartIoToast::Stage::preparing,output,"Checking the device and routing",
-                                     smartIoPs22Request.isNotEmpty());
+                    showSmartIoToast(NativeSmartIoToast::Stage::preparing,output,"Checking the device and routing");
             }
             dispatchFile(std::move(request));
         };
@@ -634,27 +630,20 @@ public:
     void deviceInventory(const juce::var& v){
         audioPanel.acceptInventory(v);
         const auto proved=firstSetupAsioCandidate(v);
-        const auto oldPs22=verifiedPs22Endpoint;
-        verifiedPs22Endpoint=v.getProperty("verifiedFirstRunAsioModel",{}).toString()=="maono-ps22"?
-            proved:juce::String{};
-        if(!proved.isEmpty()&&(proved!=lastAsioSuggestion||verifiedPs22Endpoint!=oldPs22)&&smartIoRequest.isEmpty()){
+        if(!proved.isEmpty()&&proved!=lastAsioSuggestion&&smartIoRequest.isEmpty()){
             lastAsioSuggestion=proved;
-            showSmartIoToast(NativeSmartIoToast::Stage::detected,proved,"Input and output suggested",
-                             verifiedPs22Endpoint.isNotEmpty());
+            showSmartIoToast(NativeSmartIoToast::Stage::detected,proved,"Input and output suggested");
         }
     }
     void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
     void secondaryOutputAck(const juce::var& v){audioPanel.secondaryAck(v);}
     void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
-    void deviceInventoryRejected(const juce::String& reason){
-        verifiedPs22Endpoint.clear();audioPanel.rejectInventory(reason);
-    }
+    void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
     void deviceApplyAck(const juce::var& v){
         const bool correlated=!smartIoRequest.isEmpty()&&v.getProperty("requestId",{}).toString()==smartIoRequest;
         const bool acceptedByPanel=audioPanel.acceptAck(v);
         if(!correlated)return;
         smartIoRequest.clear();
-        const auto ps22Request=std::exchange(smartIoPs22Request,juce::String{});
         const auto active=v.getProperty("active",{});
         const auto state=v.getProperty("state",{}).toString();
         if(!acceptedByPanel||v.getProperty("ok",{})!=juce::var(true)||
@@ -668,11 +657,8 @@ public:
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
         const auto detail=active.getProperty("backend",{}).toString()+(live?" | Mixer routing active":" | Output not armed");
-        const auto playback=active.getProperty("playbackDevice",{}).toString();
-        const bool isPs22=ps22Request.isNotEmpty()&&ps22Request==playback&&
-            active.getProperty("backend",{}).toString()=="ASIO";
         showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
-                         playback,detail,isPs22);
+                         active.getProperty("playbackDevice",{}).toString(),detail);
     }
     void showFirstPlaybackDevice(const juce::String& name){
         showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,"Windows Audio | Playback device ready");
@@ -936,12 +922,11 @@ private:
     NativeMixerSurface native;
     std::unique_ptr<NativeSoundPadStrip> soundPad;
     NativeSmartIoToast smartIoToast;
-    juce::String smartIoRequest,lastAsioSuggestion,verifiedPs22Endpoint,smartIoPs22Request;
-    void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail,
-                          bool verifiedPs22=false){
+    juce::String smartIoRequest,lastAsioSuggestion;
+    void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
         if(!nativeSelected||smartIoToast.getWidth()<210)return;
         smartIoToast.toFront(false);
-        smartIoToast.present(stage,verifiedPs22?juce::String("Maono PS22"):endpoint,detail,verifiedPs22);
+        smartIoToast.present(stage,endpoint,detail);
     }
     std::function<void(juce::var)> dispatchFile;
     void dispatchAudioIo(const char* name){

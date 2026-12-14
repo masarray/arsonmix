@@ -20,8 +20,7 @@ function(armix_stage_native_mixer_artwork REPO ART)
   juce_add_binary_data(NativeMixerArtwork NAMESPACE NativeMixerArtworkBinary HEADER_NAME NativeMixerArtworkBinary.h SOURCES
     "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
     "${REPO}/design-references/native-svg-mixer/instrument_icons.png"
-    "${REPO}/design-references/native-svg-mixer/smart_io_toast.png"
-    "${REPO}/design-references/native-svg-mixer/smart_io_maono_ps22.png"
+    "${REPO}/design-references/native-svg-mixer/smart_io_audio_interface.png"
     "${REPO}/design-references/native-svg-mixer/smart_io_robo_pet.png"
     "${REPO}/site/preview-v2/assets/geq31-brushed-metal.jpg"
     "${REPO}/site/preview-v2/assets/auto-ducker-brushed-v6.png"

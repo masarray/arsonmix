@@ -26,12 +26,6 @@ int main()
     try
     {
         using armix::device::asioServerInDevicePackage;
-        using armix::device::isMaonoPs22BusModel;
-        expect(isMaonoPs22BusModel(L"MAONO PS22")&&isMaonoPs22BusModel(L" Maonocaster PS22 "),
-               "exact bus-reported PS22 spelling, including the product family name");
-        expect(!isMaonoPs22BusModel(L"Maono ASIO")&&!isMaonoPs22BusModel(L"Maono PS22 Lite")&&
-               !isMaonoPs22BusModel(L"Maono PS220")&&!isMaonoPs22BusModel(L""),
-               "generic driver, similar models and missing proof never get PS22 artwork");
         expect(asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
                                          LR"(C:\Store\driver_123\x64\nativeasio.dll)"),
                "exact local package with a subfolder");

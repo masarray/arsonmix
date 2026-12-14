@@ -16,10 +16,9 @@ public:
         setInterceptsMouseClicks(false,false);
         setWantsKeyboardFocus(false);
     }
-    void present(Stage stage,const juce::String& endpoint,const juce::String& detail,bool verifiedPs22=false) {
+    void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()){dismiss();return;}
         phase=stage;
-        showPs22=verifiedPs22;
         device=endpoint.substring(0,96);
         hint=detail.substring(0,96);
         setTitle(caption());
@@ -58,7 +57,7 @@ public:
         g.setColour(accent.withAlpha(.50f));
         g.drawRoundedRectangle(body,13.f,1.f);
         const auto art=body.withWidth(84.f).reduced(4.f,4.f).toNearestInt();
-        paintArtwork(g,art,phase,juce::Time::getMillisecondCounter()-started,showPs22);
+        paintArtwork(g,art,phase,juce::Time::getMillisecondCounter()-started);
         auto text=body.toNearestInt().withTrimmedLeft(87).withTrimmedRight(10).reduced(0,5);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
         g.setColour(accent);
@@ -74,41 +73,22 @@ public:
 private:
     static constexpr juce::uint32 blinkAt=840u,blinkEnds=1000u,lookEnds=1740u;
     static void paintArtwork(juce::Graphics& g,juce::Rectangle<int> art,Stage stage,
-                             juce::uint32 elapsed,bool verifiedPs22){
+                             juce::uint32 elapsed){
         static const auto pet=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_robo_pet_png,NativeMixerArtworkBinary::smart_io_robo_pet_pngSize);
-        static const auto neutral=juce::ImageFileFormat::loadFrom(
-            NativeMixerArtworkBinary::smart_io_toast_png,NativeMixerArtworkBinary::smart_io_toast_pngSize);
-        const auto petBox=juce::Rectangle<float>(float(art.getRight())-35.f,float(art.getY()),34.f,28.f);
+        static const auto product=juce::ImageFileFormat::loadFrom(
+            NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
         if(pet.isValid()){
+            const auto petBox=juce::Rectangle<float>(float(art.getRight())-35.f,float(art.getY()),34.f,28.f);
             g.drawImage(pet,petBox,juce::RectanglePlacement::centred);
             paintEyes(g,petBox,stage,elapsed);
         }
-        if(verifiedPs22){
-            static const auto product=juce::ImageFileFormat::loadFrom(
-                NativeMixerArtworkBinary::smart_io_maono_ps22_png,NativeMixerArtworkBinary::smart_io_maono_ps22_pngSize);
-            if(product.isValid()){
-                // Hardware is foreground; the lower shoulders are naturally occluded.
-                const auto base=art.withTrimmedTop(15);
-                g.drawImageWithin(product,base.getX(),base.getY(),base.getWidth(),base.getHeight(),juce::RectanglePlacement::centred);
-                return;
-            }
+        if(product.isValid()){
+            // Unbranded artwork is presentation for every device. Device names
+            // come from host readback. Foreground hardware occludes shoulders.
+            const auto base=art.withTrimmedTop(15);
+            g.drawImageWithin(product,base.getX(),base.getY(),base.getWidth(),base.getHeight(),juce::RectanglePlacement::centred);
         }
-        if(!neutral.isValid())return;
-        // Keep the existing neutral device when the model is unknown. Clip out
-        // the former helper from its original combined artwork, not the device.
-        const auto transform=juce::RectanglePlacement(juce::RectanglePlacement::centred).getTransformToFit(
-            neutral.getBounds().toFloat(),art.toFloat());
-        static const auto neutralDevice=[] {
-            juce::Path path;path.startNewSubPath(0.f,48.f);
-            path.lineTo(51.f,47.5f);path.lineTo(130.f,59.f);path.lineTo(160.f,66.f);
-            path.lineTo(188.f,63.5f);path.lineTo(208.f,63.5f);path.lineTo(208.f,156.f);
-            path.lineTo(0.f,156.f);path.closeSubPath();return path;
-        }();
-        juce::Graphics::ScopedSaveState deviceState(g);
-        g.addTransform(transform);
-        if(pet.isValid())g.reduceClipRegion(neutralDevice);
-        g.drawImageAt(neutral,0,0);
     }
     static void paintEyes(juce::Graphics& g,juce::Rectangle<float> visor,Stage stage,juce::uint32 elapsed){
         const bool blink=elapsed>=blinkAt&&elapsed<blinkEnds;
@@ -154,6 +134,6 @@ private:
     juce::String device,hint;
     juce::uint32 started=0,life=3'600;
     float visibility=0.f;
-    bool animateIn=false,showPs22=false;
+    bool animateIn=false;
 };
 } // namespace armix::native_mixer
