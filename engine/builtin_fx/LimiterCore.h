@@ -130,16 +130,24 @@ private:
                 const double over=peak-kneeStart;
                 safe=1.-(over*over*kneeCurve)/peak;
             }
-            if (densityCoeff!=0) {
+            if (densityCoeff!=0 && (safe!=1.0 || density!=0.0)) {
                 // Demand duty cycle/depth changes slowly, not at individual bass cycles.
                 const double demand=std::min(1.0,4.0*(1.0-safe));
                 density+=densityCoeff*(demand-density);
                 if (density<1e-12) density=0;
             }
             if (g!=1 || safe!=1) {
-                const double weight=std::max(std::min(1.0,3.0*density),std::min(1.0,1.25*(1.0-g)));
-                const double beta=fast+(slow-fast)*weight;
-                g=std::min(safe,g+(1.0-g)*beta);
+                // A new peak can only pull gain down. Do not compute a release
+                // step that the peak cap would discard anyway.
+                if (safe<=g) g=safe;
+                else {
+                    double beta=fast;
+                    if (densityCoeff!=0) {
+                        const double weight=std::max(std::min(1.0,3.0*density),std::min(1.0,1.25*(1.0-g)));
+                        beta+=(slow-fast)*weight;
+                    }
+                    g=std::min(safe,g+(1.0-g)*beta);
+                }
                 if (g>1.0-1e-9 && safe==1.0) g=1;
             }
             // Conversion cannot round beyond the representable bound except for
