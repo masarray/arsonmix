@@ -574,7 +574,7 @@ private:
         juce::Graphics g(meterDeck);
         // Close the gaps between the five optical lanes, not between the LED steps.
         // Artwork, gradient, grille, LED pitch and calibrated levels stay canonical.
-        const int centre=w/2,pitch=std::min(35,(w-30)/4);
+        const int centre=w/2,pitch=std::min(35,(w-50)/4);
         const std::array<int,5> c{centre-2*pitch,centre-pitch,centre,centre+pitch,centre+2*pitch};
         const int inMid=(c[0]+c[1])/2,outMid=(c[3]+c[4])/2;
         box(g,{0.f,0.f,float(w),float(h)},w-1,Trim::matteBlack);
@@ -589,8 +589,12 @@ private:
         }
         for(int tick=0;tick<=3;++tick){
             const int y=ledY+tick*height/3;
-            label(g,juce::String(-20*tick),{inMid-8,y-4,16,9},7.5f,0xff9ab0ba);
-            label(g,juce::String(-20*tick),{outMid-8,y-4,16,9},7.5f,0xff9ab0ba);
+            for(unsigned i=0;i<c.size();++i){
+                const bool reduction=i==2;
+                label(g,juce::String(-(reduction?12:20)*tick),
+                      {c[i]+laneWidth/2+2,y-4,14,10},8.f,reduction?0xffe8b373:0xffa7bcc5,
+                      juce::Justification::centredLeft);
+            }
         }
     }
     bool updateMeterBox(bool fresh,const P::Meter& m,double now){
@@ -617,6 +621,7 @@ private:
         if(meterDeck.isNull())return;
         g.drawImageAt(meterDeck,b.getX(),b.getY());
         const int height=meterRows*meterPitch,top=b.getY()+ledY;
+        const int numberWidth=std::min(30,ledX[1]-ledX[0]-2);
         for(unsigned i=0;i<meterLanes.size();++i){
             const bool reduction=i==2;
             const int x=b.getX()+ledX[i];
@@ -632,7 +637,7 @@ private:
             g.drawImageAt(reduction?reductionGrille:levelGrille,x+2,top);
             const auto number=reduction?juce::String(state.tenth<=0?0.f:-float(state.tenth)/10.f,1):
                 state.tenth<=-840?juce::String::fromUTF8("\xe2\x88\x92\xe2\x88\x9e"):juce::String(float(state.tenth)/10.f,1);
-            label(g,number,{x+laneWidth/2-15,b.getBottom()-21,30,16},9.5f,reduction?0xffffcb75:0xffd2e5eb);
+            label(g,number,{x+laneWidth/2-numberWidth/2,b.getBottom()-21,numberWidth,16},9.5f,reduction?0xffffcb75:0xffd2e5eb);
         }
     }
 };
