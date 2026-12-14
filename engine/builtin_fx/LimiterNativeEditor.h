@@ -303,12 +303,12 @@ private:
             const auto centre=juce::Point<float>{float(x)+float(w)*.5f,float(y)+float(h)*.5f};
             // Extra contact depth under the original PNG. The knob component
             // is buffered; there is no animated blur or meter-driven shadow.
-            const auto foot=centre.translated(0.f,diameter*.20f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xad020507),foot,
-                foot.translated(diameter*.39f,0.f),juce::Colours::transparentBlack,true));
-            g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.79f,diameter*.45f}.withCentre(foot));
+            const auto foot=centre.translated(0.f,diameter*.23f);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x59020507),foot,
+                juce::Colours::transparentBlack,foot.translated(diameter*.32f,0.f),true));
+            g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.65f,diameter*.30f}.withCentre(foot));
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,1.08f,.48f);
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,1.11f,.48f,true,3.1f);
         }
     } look;
     struct Dial final:juce::Slider{
