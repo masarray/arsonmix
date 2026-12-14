@@ -1467,6 +1467,25 @@ int runBankProbe(int argc,char** argv){
               "verified first use offers one named-interface action with both endpoints selected");
         panel.acceptInventory(inventory);
         check(applyButton->getButtonText()=="Apply device","saved profiles retain normal device controls");
+        {
+            NativeAudioIoPanel quickSetup;
+            quickSetup.setSize(531,530);quickSetup.setVisible(true);
+            juce::var sentSetup;
+            quickSetup.onApply=[&](juce::var request){sentSetup=std::move(request);};
+            quickSetup.acceptInventory(initial);
+            const auto choices=firstSetupDeviceChoices(initial);
+            check(choices.size()==1&&choices.front()==NativeDeviceEndpoints{"ASIO","A","A"}&&
+                firstSetupDeviceChoices(staleSuggestion).empty()&&firstSetupDeviceChoices(saved).empty(),
+                "first setup lists actual endpoints only while evidence is fresh");
+            check(!quickSetup.applyFirstSetupDevice(choices.front(),juce::var(3))&&sentSetup.isVoid(),
+                "a stale first-setup menu cannot send Apply");
+            check(quickSetup.applyFirstSetupDevice(choices.front(),juce::var(4))&&
+                sentSetup.getProperty("config",{}).getProperty("captureDevice",{}).toString()=="A"&&
+                sentSetup.getProperty("config",{}).getProperty("playbackDevice",{}).toString()=="A",
+                "choosing a device dispatches one canonical Apply with no second click");
+            check(!quickSetup.applyFirstSetupDevice(choices.front(),juce::var(4)),
+                "the same menu cannot queue another device Apply while pending");
+        }
         panel.rejectInventory("Device operation finishing.");
         check(rate->isEnabled()&&buffer->isEnabled()&&!applyButton->isEnabled(),
               "Transient device read keeps choices editable but cannot authorize Apply");

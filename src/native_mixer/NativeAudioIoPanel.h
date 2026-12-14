@@ -122,6 +122,20 @@ inline std::vector<NativeDeviceEndpoints> quickMainOutputChoices(const juce::var
     if(current!="Windows Audio"&&(capture.isEmpty()||current.startsWith("Windows Audio")))append("Windows Audio");
     return choices;
 }
+// Use only live catalog choices. ASIO is duplex; shared Windows Audio retains
+// an offered capture if already present, otherwise the choice is output-only.
+inline std::vector<NativeDeviceEndpoints> firstSetupDeviceChoices(const juce::var& inventory){
+    const auto active=inventory.getProperty("active",{});
+    if(inventory.getProperty("firstSetup",{})!=juce::var(true)||
+       inventory.getProperty("starterInputsAllowed",{})!=juce::var(true)||
+       inventory.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       active.getProperty("driverReadbackStale",{})!=juce::var(false))return {};
+    auto options=quickMainOutputChoices(inventory);
+    const auto suggested=firstSetupAsioCandidate(inventory);
+    const auto it=std::find(options.begin(),options.end(),NativeDeviceEndpoints{"ASIO",suggested,suggested});
+    if(it!=options.end())std::rotate(options.begin(),it,it+1);
+    return options;
+}
 // Read-only counterpart to WebView setupLatencyReadback. Unknown clock or
 // missing driver hints must never look like zero added delay.
 inline juce::String nativeDeviceLatencyLabel(const juce::var& active,bool same){
@@ -219,10 +233,14 @@ public:
             c->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff476778));
         }
         for(auto* b:{&report,&openPerformance}){panelRibbonGlass(*b);body.addAndMakeVisible(*b);}
-        panelUtilityAction(report);panelUtilityAction(apply);panelUtilityAction(refresh);
+        panelUtilityAction(report);panelUtilityAction(apply);panelUtilityAction(refresh);panelUtilityAction(chooseDevice);
         panelUtilityHue(apply,UtilityHue::green);
         panelPrimary(apply);
         for(auto* b:{&refresh,&apply}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
+        panelUtilityHue(chooseDevice,UtilityHue::green);
+        addChildComponent(chooseDevice);
+        chooseDevice.setComponentID("audio.io.choose-device");
+        chooseDevice.onClick=[this]{showFirstSetupDeviceMenu();};
         for(size_t side=0;side<2;++side){
             panelRibbonGlass(selectAll[side]);body.addChildComponent(selectAll[side]);
             selectAll[side].onClick=[this,side]{
@@ -257,26 +275,7 @@ public:
         playback.onChange=[this]{if(!separate)select(capture,playback.getText());formats();};
         refresh.onClick=[this]{requestInventory();};
         close.onClick=[this]{hide();};
-        apply.onClick=[this]{
-            if(busy()||!inventoryFresh||!onApply)return;
-            const auto id="native-io-"+juce::Uuid().toDashedString();
-            const bool applyingPins=page==Page::pins;
-            const auto request=applyingPins?(pinDraft&&inventory.isObject()?pinDraft->request(id):juce::var{}):
-                nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
-                                    selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id,
-                                    starterInputs.isVisible()&&starterInputs.getToggleState());
-            if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return;}
-            if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
-            pending=id;
-            // A missing receipt must not hold the panel forever. This expires
-            // only the presentation request, never the host's device lease.
-            const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
-            juce::Timer::callAfterDelay(applyingPins?15000:30000,[safe,id]{
-                if(safe)safe->expireApplyReceipt(id);
-            });
-            message=applyingPins?"Applying selected hardware pins...":"Applying device configuration. You can keep using the mixer.";
-            sync();body.repaint();repaint();onApply(request);
-        };
+        apply.onClick=[this]{submitCurrentSetup();};
     }
     ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
     void setArtwork(const HardwareArtwork* a){artwork=a;named.setArtwork(a);repaint();}
@@ -308,6 +307,17 @@ public:
         showAttention(first?backend:playback);
     }
     void openOutputs(){setPage(Page::outputs,false);open();}
+    bool applyFirstSetupDevice(const NativeDeviceEndpoints& picked,const juce::var& catalogGeneration){
+        const auto active=inventory.getProperty("active",{});
+        if(!isVisible()||page!=Page::device||busy()||!inventoryFresh||!onApply||
+           catalogGeneration!=active.getProperty("deviceGeneration",{}))return false;
+        const auto choices=firstSetupDeviceChoices(inventory);
+        if(std::find(choices.begin(),choices.end(),picked)==choices.end())return false;
+        select(backend,picked.backend);
+        endpoints(false,&picked);
+        if(selectedEndpoints()!=picked||!apply.isEnabled())return false;
+        return submitCurrentSetup(); // same Apply / receipt path, not a second device owner
+    }
     void pickMonitorOutput(juce::Component& anchor,juce::Rectangle<int> bounds){secondary.pickFromStrip(anchor,bounds);}
     void pickMonitorOutput(NativeMixerStrip& strip){secondary.pickFromStrip(strip,strip.routeMenuBounds(2));}
     void pickInput(NativeMixerStrip& strip){
@@ -604,6 +614,7 @@ public:
         layoutBody(body.getWidth()); // same-size inventory can replace every pin child
         apply.setBounds(w-133,h-44,112,UtilityMetrics::action);
         refresh.setBounds(21,h-44,96,UtilityMetrics::action);
+        chooseDevice.setBounds(127,h-44,std::min(132,std::max(0,w-272)),UtilityMetrics::action);
     }
     void paint(juce::Graphics& g)override{
         const int w=getWidth(),h=getHeight();
@@ -984,6 +995,54 @@ private:
     unsigned attentionSerial=0;
     std::vector<double> rateChoices,bufferChoices;
     juce::TextButton refresh{"Refresh"},apply{"Apply device"},report{"Copy Audio Report"},openPerformance{"Open Performance Monitor"};
+    juce::TextButton chooseDevice{"Choose device"};
+    bool submitCurrentSetup(){
+        if(busy()||!inventoryFresh||!onApply)return false;
+        const auto id="native-io-"+juce::Uuid().toDashedString();
+        const bool applyingPins=page==Page::pins;
+        const auto request=applyingPins?(pinDraft&&inventory.isObject()?pinDraft->request(id):juce::var{}):
+            nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
+                                selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id,
+                                starterInputs.isVisible()&&starterInputs.getToggleState());
+        if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return false;
+        if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
+        pending=id;
+        // A missing receipt must not hold the panel forever. This expires
+        // only the presentation request, never the host's device lease.
+        const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
+        juce::Timer::callAfterDelay(applyingPins?15000:30000,[safe,id]{
+            if(safe)safe->expireApplyReceipt(id);
+        });
+        message=applyingPins?"Applying selected hardware pins...":"Applying device configuration. You can keep using the mixer.";
+        sync();body.repaint();repaint();onApply(request);return true;
+    }
+    void showFirstSetupDeviceMenu(){
+        if(!chooseDevice.isEnabled()||!chooseDevice.isShowing())return;
+        const auto choices=firstSetupDeviceChoices(inventory);
+        if(choices.empty())return;
+        juce::PopupMenu menu;menu.setLookAndFeel(&look);
+        menu.addSectionHeader("Choose your audio device");
+        for(std::size_t i=0;i<choices.size();++i){
+            const auto& picked=choices[i];
+            const bool duplicate=std::count_if(choices.begin(),choices.end(),[&](const auto& other){
+                return other.playback==picked.playback;
+            })>1;
+            auto label=picked.playback;
+            if(duplicate)label+=" ("+(picked.backend=="ASIO"?juce::String("ASIO"):juce::String("Windows Audio"))+")";
+            // Output-only is intentional, visible, and never substitutes an existing mic.
+            if(picked.capture.isEmpty())label+=" (output only)";
+            menu.addItem(int(i+1),label);
+        }
+        const auto generation=inventory.getProperty("active",{}).getProperty("deviceGeneration",{});
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&chooseDevice).withMinimumWidth(215),
+            [safe=juce::Component::SafePointer<NativeAudioIoPanel>(this),choices,generation](int result){
+                if(!safe||!safe->isVisible()||result<=0||std::size_t(result)>choices.size())return;
+                if(!safe->applyFirstSetupDevice(choices[std::size_t(result-1)],generation)){
+                    safe->message="Device changed. Choose it again.";
+                    safe->body.repaint();
+                }
+            });
+    }
     armix::ui::FloatingCloseButton close{"Close Audio I/O"};
     juce::var inventory;
     NativeDeviceEndpoints endpointBaseline;
@@ -1088,6 +1147,10 @@ private:
         const bool usesSuggestion=page==Page::device&&suggested.isNotEmpty()&&backend.getText()=="ASIO"&&
             captureName()==suggested&&playback.getText()==suggested;
         apply.setButtonText(page==Page::pins?"Apply pins":usesSuggestion?"Use this interface":"Apply device");
+        const bool starterChoice=page==Page::device&&inventoryFresh&&onApply&&
+            !firstSetupDeviceChoices(inventory).empty();
+        chooseDevice.setVisible(starterChoice);
+        chooseDevice.setEnabled(starterChoice&&!busy());
         apply.setEnabled(!busy()&&inventoryFresh&&page==Page::device&&playback.getText().isNotEmpty());refresh.setEnabled(!busy());presetTab.setEnabled(!busy());syncPinControls();
         secondary.setSuspended(busy());refreshMatrices();
     }

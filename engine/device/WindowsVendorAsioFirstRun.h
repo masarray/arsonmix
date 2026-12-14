@@ -19,12 +19,35 @@ inline bool asioServerInDevicePackage(std::wstring_view inf,std::wstring_view se
         server.substr(0,end+1)==inf.substr(0,end+1);
 }
 
+// A bus-supplied model string, not an ASIO registry name or INF label.
+inline bool isMaonoPs22BusModel(std::wstring_view model) noexcept
+{
+    constexpr std::wstring_view ws=L" \t\r\n";
+    const auto first=model.find_first_not_of(ws), last=model.find_last_not_of(ws);
+    if(first==std::wstring_view::npos)return false;
+    model=model.substr(first,last-first+1);
+    const auto exact=[&](std::wstring_view expected) {
+        if(model.size()!=expected.size())return false;
+        for(std::size_t i=0;i<model.size();++i){
+            auto ch=model[i];
+            if(ch>=L'a'&&ch<=L'z')ch=static_cast<wchar_t>(ch-L'a'+L'A');
+            if(ch!=expected[i])return false;
+        }
+        return true;
+    };
+    return exact(L"MAONO PS22")||exact(L"MAONOCASTER PS22");
+}
+
 class WindowsVendorAsioFirstRun final {
 public:
     // A suggestion, not output permission. Read-only bounded CONTROL operation:
     // no COM activation, driver open, device restart, or writes. Packages using
     // an external ASIO DLL or unsupported bus remain selectable manually.
+    struct Evidence {std::wstring driver;bool maonoPs22=false;};
     static std::wstring suggest(const std::vector<std::wstring>& duplex) {
+        return inspect(duplex).driver;
+    }
+    static Evidence inspect(const std::vector<std::wstring>& duplex) {
 #if defined(_WIN32)
         if(duplex.empty()||duplex.size()>32)return {};
         // GUID_DEVCLASS_MEDIA (audio adapters, not software audio endpoints).
@@ -35,7 +58,7 @@ public:
         };
         const DeviceList devices{SetupDiGetClassDevsW(&media,nullptr,nullptr,DIGCF_PRESENT)};
         if(devices.value==INVALID_HANDLE_VALUE)return {};
-        struct Package {std::wstring inf;GUID container;};
+        struct Package {std::wstring inf;GUID container;bool maonoPs22=false;};
         std::vector<Package> packages;
         for(DWORD index=0;;++index){
             SP_DEVINFO_DATA dev{};
@@ -70,23 +93,33 @@ public:
             wchar_t storeInf[1024]{};
             if(!SetupGetInfDriverStoreLocationW(publishedInf,nullptr,nullptr,storeInf,1024,nullptr))continue;
             auto path=canonicalLocalFile(storeInf);
-            if(!path.empty())packages.push_back({std::move(path),container});
+            if(path.empty())continue;
+            wchar_t model[256]{};
+            const bool hasModel=SetupDiGetDevicePropertyW(devices.value,&dev,
+                &DEVPKEY_Device_BusReportedDeviceDesc,&type,reinterpret_cast<PBYTE>(model),
+                sizeof(model),&size,0)&&type==DEVPROP_TYPE_STRING&&
+                size>=sizeof(wchar_t)&&size<=sizeof(model)&&size%sizeof(wchar_t)==0&&
+                model[size/sizeof(wchar_t)-1]==0;
+            const std::wstring_view descriptor(model,hasModel?size/sizeof(wchar_t)-1:0);
+            packages.push_back({std::move(path),container,isMaonoPs22BusModel(descriptor)});
         }
-        std::wstring selected;
+        Evidence selected;
         for(const auto& name:duplex){
             const auto identity=AsioRegistryIdentityProbe::resolve(name).registration;
             if(!identity.ok())continue;
             const auto path=canonicalLocalFile(AsioRegistryIdentityProbe::inProcessServer(identity.identity));
             if(path.empty())continue;
             const Package* found=nullptr;
+            bool ps22=false;
             for(const auto& package:packages){
                 if(!asioServerInDevicePackage(package.inf,path))continue;
                 if(found&&!IsEqualGUID(found->container,package.container))return {};
                 found=&package;
+                ps22=ps22||package.maonoPs22;
             }
             if(found){
-                if(!selected.empty())return {}; // more than one proved duplex choice
-                selected=name;
+                if(!selected.driver.empty())return {}; // more than one proved duplex choice
+                selected={name,ps22};
             }
         }
         return selected;

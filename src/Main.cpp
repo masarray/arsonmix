@@ -7672,8 +7672,11 @@ private:
             const auto outs=armix::native_mixer::deviceNames(asio.getProperty("outputs",{}));
             std::vector<std::wstring> duplex;
             for(const auto& name:ins)if(outs.contains(name))duplex.emplace_back(name.toWideCharPointer());
-            const auto verified=armix::device::WindowsVendorAsioFirstRun::suggest(duplex);
-            if(!verified.empty())inventory->setProperty("verifiedFirstRunAsio",juce::String(verified.c_str()));
+            const auto verified=armix::device::WindowsVendorAsioFirstRun::inspect(duplex);
+            if(!verified.driver.empty()){
+                inventory->setProperty("verifiedFirstRunAsio",juce::String(verified.driver.c_str()));
+                if(verified.maonoPs22)inventory->setProperty("verifiedFirstRunAsioModel","maono-ps22");
+            }
         }
 #endif
         inventory->setProperty("starterInputsAllowed",!readbackBlocked&&smartStarterInputsAllowed());

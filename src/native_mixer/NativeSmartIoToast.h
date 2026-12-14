@@ -10,14 +10,16 @@ namespace armix::native_mixer {
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
+    static constexpr int preferredWidth=318,preferredHeight=76;
     enum class Stage { detected, preparing, deviceReady, routeReady };
     NativeSmartIoToast() {
         setInterceptsMouseClicks(false,false);
         setWantsKeyboardFocus(false);
     }
-    void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
+    void present(Stage stage,const juce::String& endpoint,const juce::String& detail,bool verifiedPs22=false) {
         if(endpoint.isEmpty()){dismiss();return;}
         phase=stage;
+        showPs22=verifiedPs22;
         device=endpoint.substring(0,96);
         hint=detail.substring(0,96);
         setTitle(caption());
@@ -55,24 +57,27 @@ public:
         const auto accent=(phase==Stage::preparing||phase==Stage::detected)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
         g.setColour(accent.withAlpha(.50f));
         g.drawRoundedRectangle(body,13.f,1.f);
-        const auto art=body.withWidth(94.f).reduced(4.f,5.f).toNearestInt();
+        const auto art=body.withWidth(84.f).reduced(4.f,4.f).toNearestInt();
         static const auto sprite=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_toast_png,NativeMixerArtworkBinary::smart_io_toast_pngSize);
+        const auto elapsed=juce::Time::getMillisecondCounter()-started;
         if(sprite.isValid()){
-            const auto transform=juce::RectanglePlacement(juce::RectanglePlacement::centred).getTransformToFit(
-                sprite.getBounds().toFloat(),art.toFloat());
-            g.drawImageTransformed(sprite,transform);
-            juce::Graphics::ScopedSaveState eyeState(g);
-            g.addTransform(transform);
-            paintEyes(g,phase,juce::Time::getMillisecondCounter()-started);
+            if(!showPs22||!paintPs22(g,art,sprite,phase,elapsed)){
+                const auto transform=juce::RectanglePlacement(juce::RectanglePlacement::centred).getTransformToFit(
+                    sprite.getBounds().toFloat(),art.toFloat());
+                g.drawImageTransformed(sprite,transform);
+                juce::Graphics::ScopedSaveState eyeState(g);
+                g.addTransform(transform);
+                paintEyes(g,phase,elapsed);
+            }
         }
-        auto text=body.toNearestInt().withTrimmedLeft(100).withTrimmedRight(11).reduced(0,7);
+        auto text=body.toNearestInt().withTrimmedLeft(87).withTrimmedRight(10).reduced(0,5);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
         g.setColour(accent);
-        g.drawFittedText(caption(),text.removeFromTop(18),juce::Justification::centredLeft,1);
+        g.drawFittedText(caption(),text.removeFromTop(16),juce::Justification::centredLeft,1);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true));
         g.setColour(juce::Colour(0xfff4fafc));
-        g.drawFittedText(device,text.removeFromTop(23),juce::Justification::centredLeft,1);
+        g.drawFittedText(device,text.removeFromTop(20),juce::Justification::centredLeft,1);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
         g.setColour(juce::Colour(0xff96adb7));
         g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
@@ -80,6 +85,31 @@ public:
     }
 private:
     static constexpr juce::uint32 blinkAt=840u,blinkEnds=1000u,lookEnds=1740u;
+    static bool paintPs22(juce::Graphics& g,juce::Rectangle<int> art,const juce::Image& pet,
+                          Stage stage,juce::uint32 elapsed){
+        static const auto product=juce::ImageFileFormat::loadFrom(
+            NativeMixerArtworkBinary::smart_io_maono_ps22_png,NativeMixerArtworkBinary::smart_io_maono_ps22_pngSize);
+        if(!product.isValid())return false;
+        const auto base=art.withTrimmedTop(12);
+        g.drawImageWithin(product,base.getX(),base.getY(),base.getWidth(),base.getHeight(),juce::RectanglePlacement::centred);
+        juce::Graphics::ScopedSaveState petState(g);
+        constexpr float scale=.50f;
+        g.addTransform(juce::AffineTransform::scale(scale).translated(
+            float(art.getRight())-32.f-131.f*scale,float(art.getY())-24.f*scale));
+        // Crop the character away from the generic interface artwork without moving its eyes.
+        static const auto mask=[]{
+            juce::Path bounds;bounds.startNewSubPath(130.f,39.f);
+            bounds.lineTo(144.f,28.f);bounds.lineTo(152.f,24.f);bounds.lineTo(174.f,23.f);
+            bounds.lineTo(188.f,31.f);bounds.lineTo(190.f,54.f);bounds.lineTo(185.f,63.f);
+            bounds.lineTo(179.f,74.f);bounds.lineTo(166.f,74.f);bounds.lineTo(166.f,62.f);
+            bounds.lineTo(143.f,58.5f);bounds.lineTo(131.f,54.f);bounds.closeSubPath();
+            return bounds;
+        }();
+        g.reduceClipRegion(mask);
+        g.drawImageAt(pet,0,0);
+        paintEyes(g,stage,elapsed);
+        return true;
+    }
     static void paintEyes(juce::Graphics& g,Stage stage,juce::uint32 elapsed){
         const bool blink=elapsed>=blinkAt&&elapsed<blinkEnds;
         const bool thinking=stage==Stage::preparing;
@@ -128,6 +158,6 @@ private:
     juce::String device,hint;
     juce::uint32 started=0,life=3'600;
     float visibility=0.f;
-    bool animateIn=false;
+    bool animateIn=false,showPs22=false;
 };
 } // namespace armix::native_mixer
