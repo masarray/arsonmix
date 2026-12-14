@@ -22,6 +22,9 @@ int main() {
         lastFront=right.front;lastSide=right.side;
     }
     assert(lastFront==0.f && lastSide==1.f);
+    assert(smartIoHelmetBlend(.9f,true).front==1.f);
+    assert(smartIoHelmetBlend(-1.f,false).side==1.f);
+    assert(smartIoHelmetBlend(1.f,false).mirror);
     const auto fallback=smartIoHelmetBlend(0.f,false);
     assert(fallback.front==0.f && fallback.side==1.f && !fallback.mirror);
 
