@@ -427,7 +427,8 @@ public:
                 }
             }
             if(!t->next->render(l,r,n,tapIndex,tapIndex>=0?t->peqOutput.data():nullptr,limitIndex,hw,shared,auxiliaryFeed,stamps)){
-                if(t->afsRuntime)t->afsRuntime->peqGap();return written;
+                if(t->afsRuntime)t->afsRuntime->peqGap();
+                return written;
             }
             if(tapIndex>=0&&t->afsRuntime)t->afsRuntime->capturePeq(tapIntent,t->peqOutput.data(),nullptr,n);
             const bool oldOk=t->elapsed<transitionFrames&&t->old&&t->old->render(l,r,n,-1,nullptr,-1,hw,shared,auxiliaryFeed,stamps);

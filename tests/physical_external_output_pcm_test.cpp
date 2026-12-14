@@ -1765,7 +1765,7 @@ struct WorkerString:std::string{
 // The bank uses only its production endpoint interface; this fixture tests
 // lifecycle/accepted state, not Windows COM audio or hardware timing.
 struct SimulatedEndpoint final {
-    struct Device{unsigned id=0;std::string name;bool valid()const{return id!=0;}};
+    struct Device{unsigned id=0;std::string name{};bool valid()const{return id!=0;}};
     struct Result{std::uint64_t serial=0,epoch=0;WorkerString error;};
     static inline unsigned workersOpened=0,blocks=0;
     static inline bool rejectOpen=false;
