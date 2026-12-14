@@ -103,13 +103,13 @@ std::unique_ptr<juce::AudioProcessor> prepareNativeBuiltInFx(
 // restore preset targets BEFORE Engine::prepare() precomputes coefficients.
 // This function runs on CONTROL, never the primary ASIO callback.
 inline std::unique_ptr<juce::AudioProcessor> prepareNativeVocalReverbMode(
-        double rate,int frames,const void* state,int bytes,bool wetReturn) {
+        double rate,int frames,const void* state,int bytes,bool wetReturn,bool alosis=false) {
     if(!std::isfinite(rate)||rate<8000.||rate>192000.||
        frames<16||frames>armix::mixer::PreparedMixerBlock::hardFrameLimit||
        bytes<0||bytes>8*1024*1024||
        (state==nullptr&&bytes!=0)||(state!=nullptr&&bytes==0))
         return {};
-    auto p=std::make_unique<VocalReverbProcessor>(wetReturn);
+    auto p=std::make_unique<VocalReverbProcessor>(wetReturn,alosis);
     if(state&&!p->restoreUnpublishedState(state,bytes))return {};
     p->prepareToPlay(rate,frames);
     if(!p->isReady())return {};
@@ -119,6 +119,10 @@ inline std::unique_ptr<juce::AudioProcessor> prepareNativeVocalReverbMode(
 inline std::unique_ptr<juce::AudioProcessor> prepareNativeVocalReverb(
         double rate,int frames,const void* state,int bytes) {
     return prepareNativeVocalReverbMode(rate,frames,state,bytes,false);
+}
+inline std::unique_ptr<juce::AudioProcessor> prepareNativeAlosisReverb(
+        double rate,int frames,const void* state,int bytes) {
+    return prepareNativeVocalReverbMode(rate,frames,state,bytes,false,true);
 }
 inline std::unique_ptr<juce::AudioProcessor> prepareNativeVocalReverbReturn(
         double rate,int frames,const void* state,int bytes) {
@@ -269,6 +273,11 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_VREV_UNSUPPORTED_AUDIO_FORMAT","NATIVE_VREV_PREPARE_REJECTED",
         "NATIVE_VREV_PREPARE_EXCEPTION","Saved Reverb-Sis state rejected; graph unchanged",
         prepareNativeVocalReverb},
+    NativeBuiltInFx{VocalReverbProcessor::alosisIdentity,"Alosis Reverb","Reverb",true,8000.,192000.,
+        "NATIVE_ALOSIS_HOST_UNAVAILABLE","NATIVE_ALOSIS_DEVICE_CHANGED",
+        "NATIVE_ALOSIS_UNSUPPORTED_AUDIO_FORMAT","NATIVE_ALOSIS_PREPARE_REJECTED",
+        "NATIVE_ALOSIS_PREPARE_EXCEPTION","Saved Alosis Reverb state rejected; graph unchanged",
+        prepareNativeAlosisReverb},
     NativeBuiltInFx{VocalReverbProcessor::wetReturnIdentity,"Reverb-Sis Return","Reverb",false,8000.,192000.,
         "NATIVE_VREV_RETURN_HOST_UNAVAILABLE","NATIVE_VREV_RETURN_DEVICE_CHANGED",
         "NATIVE_VREV_RETURN_UNSUPPORTED_AUDIO_FORMAT","NATIVE_VREV_RETURN_PREPARE_REJECTED",
@@ -334,11 +343,11 @@ static_assert(validNativeBuiltInFxCatalog(nativeBuiltInFx));
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
 // The full Windows WebView candidate must never silently lose a processor.
 // AntiVals requires a separate exact licensed checkout and opt-in; the
-// standard FIELD workflow does not supply it. All other 24 entries remain mandatory.
+// standard FIELD workflow does not supply it. All other 25 entries remain mandatory.
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
-static_assert(nativeBuiltInFx.size()==25,"Incomplete integrated WebView native FX registry (AntiVals)");
+static_assert(nativeBuiltInFx.size()==26,"Incomplete integrated WebView native FX registry (AntiVals)");
 #else
-static_assert(nativeBuiltInFx.size()==24,"Incomplete integrated WebView native FX registry");
+static_assert(nativeBuiltInFx.size()==25,"Incomplete integrated WebView native FX registry");
 #endif
 #endif
 

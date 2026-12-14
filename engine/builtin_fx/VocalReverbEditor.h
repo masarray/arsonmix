@@ -133,6 +133,7 @@ public:
 };
 class DialLook final : public juce::LookAndFeel_V4 {
 public:
+    bool alosis=false;
     juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override {
         using F=FaceplateLayout;
         const auto id=slider.getComponentID();
@@ -149,6 +150,43 @@ public:
     void drawRotarySlider(juce::Graphics& g,int x,int y,int width,int height,
                           float value,float start,float end,juce::Slider& slider) override {
         const auto id=slider.getComponentID();
+        if(alosis) {
+            const float cx=x+width*.5f, cy=y+height*.5f;
+            const float rad=std::min(width,height)*.38f;
+            const float angle=start+value*(end-start);
+            const auto arc=[&](float to) {
+                juce::Path p;
+                p.addCentredArc(cx,cy,rad,rad,0.f,start,to,true);
+                return p;
+            };
+            g.setColour(rgb(12,15,21));g.strokePath(arc(end),juce::PathStrokeType(4.f));
+            const bool live=slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(false);
+            if(value>0.f){
+                const auto lit=rgb(103,223,246);
+                g.setColour(lit.withAlpha(live?.25f:.16f));
+                g.strokePath(arc(angle),juce::PathStrokeType(6.f));
+                g.setColour(lit);g.strokePath(arc(angle),juce::PathStrokeType(2.f));
+            }
+#if defined(ARMIX_REVERB_INTER_EMBEDDED)
+            static const auto cap=juce::ImageFileFormat::loadFrom(
+                ARMixReverbInter::alosis_knob_png,ARMixReverbInter::alosis_knob_pngSize);
+            if(cap.isValid()) {
+                const float radius=rad*.82f;
+                g.setColour(juce::Colours::black.withAlpha(.58f));
+                g.fillEllipse(cx-radius-1.f,cy-radius+2.f,2.f*radius+2.f,2.f*radius+2.f);
+                const float factor=radius*2.f/static_cast<float>(cap.getWidth());
+                g.drawImageTransformed(cap,juce::AffineTransform::scale(factor)
+                    .translated(cx-radius,cy-radius)
+                    .rotated(angle,cx,cy));
+                return;
+            }
+#endif
+            g.setColour(rgb(74,82,92));g.fillEllipse(cx-rad*.81f,cy-rad*.81f,rad*1.62f,rad*1.62f);
+            g.setColour(rgb(225,241,245));
+            g.drawLine(cx+std::sin(angle)*rad*.56f,cy-std::cos(angle)*rad*.56f,
+                       cx+std::sin(angle)*rad*.73f,cy-std::cos(angle)*rad*.73f,2.f);
+            return;
+        }
         graphite::drawKnob(g,x+width*.5f,y+height*.5f,
             id=="armix.reverb.param.0"||id=="armix.reverb.param.2",value,start,end);
     }
@@ -317,6 +355,7 @@ public:
         }
     };
     enum class HostOverlay {none,bypassed,unavailable};
+    bool isAlosis() const noexcept {return processor_.alosisMode();}
     struct UserPresetEntry {juce::String id,name;};
     void bindUserPresetService(
         std::function<std::vector<UserPresetEntry>()> enumerate,
@@ -359,7 +398,7 @@ public:
         const juce::String tooltip=!state.valid?"FX Power unavailable; use FX Rack":
             state.globalBypassed?"Enable global FX in mixer":
             state.rackBypassed?"Enable FX Rack in mixer":
-            state.slotBypassed?"Enable Reverb-Sis":"Bypass Reverb-Sis";
+            juce::String(state.slotBypassed?"Enable ":"Bypass ")+processor_.getName();
         if(power_.getTooltip()!=tooltip)power_.setTooltip(tooltip);
         if(next==hostOverlay_)return;
         hostOverlay_=next;
@@ -376,10 +415,11 @@ public:
     explicit VocalReverbEditor(VocalReverbProcessor& processor)
         :juce::AudioProcessorEditor(processor),processor_(processor) {
         setOpaque(true);
+        dial_.alosis=isAlosis();
         draft_=processor_.desiredSettings();lastMidiRevision_=processor_.midiEditRevision();
         const auto pale=reverb_ui::rgb(200,242,255);
         const auto cyan=reverb_ui::rgb(107,201,243);
-        title_.setText(processor_.wetReturnMode()?"REVERB-SIS RETURN":"REVERB-SIS",juce::dontSendNotification);
+        title_.setText(isAlosis()?"ALOSIS REVERB":processor_.wetReturnMode()?"REVERB-SIS RETURN":"REVERB-SIS",juce::dontSendNotification);
         title_.setFont(reverb_ui::uiFont(22.f));
         title_.setColour(juce::Label::textColourId,reverb_ui::rgb(241,245,247));
         title_.setComponentID("armix.reverb.title");
@@ -401,17 +441,17 @@ public:
         };
         addAndMakeVisible(power_);
         close_.setComponentID("armix.reverb.close");
-        close_.setTooltip("Close Reverb-Sis");
+        close_.setTooltip("Close "+processor_.getName());
         close_.onClick=[this] {
             if(auto* window=findParentComponentOfClass<juce::DocumentWindow>())
                 window->closeButtonPressed();
         };
         addAndMakeVisible(close_);
 
-        for(int i=0;i<reverbSisPresetCount;++i)
-            preset_.addItem(vocalReverbPresetNames[static_cast<std::size_t>(i)],i+1);
-        preset_.addItem("Custom / saved",reverbSisCustomItem);
-        preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:reverbSisCustomItem,juce::dontSendNotification);
+        for(int i=0;i<processor_.factoryPresetCount();++i)
+            preset_.addItem(processor_.factoryPresetName(i),i+1);
+        preset_.addItem("Custom / saved",customPresetItem());
+        preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:customPresetItem(),juce::dontSendNotification);
         preset_.setColour(juce::ComboBox::backgroundColourId,reverb_ui::rgb(12,29,44));
         preset_.setColour(juce::ComboBox::outlineColourId,reverb_ui::rgb(41,85,108));
         preset_.setColour(juce::ComboBox::textColourId,pale);
@@ -420,9 +460,9 @@ public:
         preset_.setLookAndFeel(&dial_);
         preset_.onChange=[this] {
             const int i=preset_.getSelectedId();
-            if(i>=1&&i<=reverbSisPresetCount) {
+            if(i>=1&&i<=processor_.factoryPresetCount()) {
                 selectedUserId_.clear();
-                draft_=vocalReverbFactoryPreset(i-1);
+                draft_=processor_.factoryPreset(i-1);
                 syncControls();
                 submitDraft();
             } else if(i>=userPresetFirstId) {
@@ -440,7 +480,7 @@ public:
         addAndMakeVisible(preset_);
         save_.setComponentID("armix.reverb.preset.save");
         save_.setButtonText(""); // Icon only; retain accessible title + tooltip.
-        save_.setTitle("Save Reverb-Sis user preset");
+        save_.setTitle("Save "+processor_.getName()+" user preset");
         save_.setTooltip("Save current confirmed settings to My Presets");
         save_.setLookAndFeel(&dial_);
         save_.setEnabled(false);
@@ -529,7 +569,7 @@ public:
                 return parseParameter(i,text);
             };
             knob.setValue(draft_.values[i],juce::dontSendNotification);
-            knob.setDoubleClickReturnValue(true,d.defaultValue);
+            knob.setDoubleClickReturnValue(true,isAlosis()?processor_.factoryPreset(0).values[i]:d.defaultValue);
             knob.setColour(juce::Slider::textBoxTextColourId,reverb_ui::rgb(188,239,255));
             knob.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::transparentBlack);
             knob.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
@@ -560,7 +600,21 @@ public:
             knobs_[0].setTooltip("100% wet; use the return fader or monitor send to set level");
         }
         labels_[2].setText("Reverb Time",juce::dontSendNotification);
-        setSize(reverb_ui::FaceplateLayout::width,reverb_ui::FaceplateLayout::height);
+        if(isAlosis()){
+            labels_[0].setText("Amount",juce::dontSendNotification);
+            labels_[1].setText("Vocal Space",juce::dontSendNotification);
+            labels_[2].setText("Tail",juce::dontSendNotification);
+            labels_[7].setText("Air",juce::dontSendNotification);
+            labels_[12].setText("Vocal Focus",juce::dontSendNotification);
+            knobs_[0].setTooltip("Amount of reverb in the mix");
+            knobs_[1].setTooltip("Time before the reverb starts; the live vocal is not delayed");
+            knobs_[2].setTooltip("How long the reverb hangs after each phrase");
+            knobs_[7].setTooltip("Brightness of the reverb tail, not the direct voice");
+            knobs_[12].setTooltip("Makes space for the voice while you sing");
+            algorithm_.setVisible(false);prev_.setVisible(false);next_.setVisible(false);
+            for(auto& tab:tabs_)tab.setVisible(false);
+            setSize(660,270);
+        } else setSize(reverb_ui::FaceplateLayout::width,reverb_ui::FaceplateLayout::height);
         layoutPage();
         lastMeterGeneration_=processor_.meterGeneration();
         processor_.attachMeterView();
@@ -582,7 +636,39 @@ public:
         save_.setLookAndFeel(nullptr);
     }
 
+    void paintAlosis(juce::Graphics& g) {
+        using namespace reverb_ui;
+        g.fillAll(rgb(33,39,46));
+#if defined(ARMIX_REVERB_INTER_EMBEDDED)
+        static const auto brush=juce::ImageFileFormat::loadFrom(
+            ARMixReverbInter::dlmsv71brushed_png,ARMixReverbInter::dlmsv71brushed_pngSize);
+        if(brush.isValid()) {
+            g.setOpacity(.36f);
+            g.drawImage(brush,getLocalBounds().toFloat());
+            g.setOpacity(1.f);
+        }
+#endif
+        g.setGradientFill(juce::ColourGradient(rgb(38,49,58),0.f,0.f,rgb(13,18,24),0.f,52.f,false));
+        g.fillRect(0,0,getWidth(),52);
+        g.setColour(rgb(74,110,130));g.drawHorizontalLine(51,0.f,static_cast<float>(getWidth()));
+        g.setGradientFill(juce::ColourGradient(rgb(18,25,33),18.f,70.f,rgb(34,44,54),18.f,216.f,false));
+        g.fillRoundedRectangle(16.f,64.f,628.f,157.f,6.f);
+        g.setColour(juce::Colours::black.withAlpha(.6f));
+        g.drawRoundedRectangle(16.5f,64.5f,627.f,156.f,6.f,1.f);
+        g.setColour(rgb(13,18,24)); g.fillRoundedRectangle(16.f,230.f,628.f,27.f,4.f);
+        for(int pair=0;pair<2;++pair) {
+            const int origin=34+pair*307;
+            g.setColour(rgb(183,201,212));g.setFont(uiFont(12.f));
+            g.drawText(pair==0?"IN":"OUT",origin,231,33,24,juce::Justification::centredLeft);
+            for(int side=0;side<2;++side)for(int i=0;i<20;++i) {
+                const bool on=i<displaySegments_[static_cast<std::size_t>(2*pair+side)];
+                g.setColour(on?(i>=18?rgb(255,148,105):rgb(105,213,232)):rgb(38,51,60));
+                g.fillRect(origin+35+11*i,236+7*side,8,4);
+            }
+        }
+    }
     void paint(juce::Graphics& g) override {
+        if(isAlosis()){paintAlosis(g);return;}
         using namespace reverb_ui;
         using F=FaceplateLayout;
         const float w=static_cast<float>(getWidth()),h=static_cast<float>(getHeight());
@@ -668,17 +754,17 @@ public:
         // amber bold status and shadow; header controls stay undimmed.
         const bool bypassed=hostOverlay_==HostOverlay::bypassed;
         if(bypassed){
-            armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),60,armix::ui::BuiltInFxBypass::insert);
+            armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),isAlosis()?52:60,armix::ui::BuiltInFxBypass::insert);
             return;
         }
         juce::Graphics::ScopedSaveState saved(g);
         g.setColour(juce::Colour(0xb803060a));
-        g.fillRect(11,60,getWidth()-22,reverb_ui::FaceplateLayout::lcdBottom-60);
+        g.fillRect(11,60,getWidth()-22,(isAlosis()?getHeight():reverb_ui::FaceplateLayout::lcdBottom)-60);
         auto font=juce::Font(juce::FontOptions(
             34.f,juce::Font::bold));
         font.setExtraKerningFactor(.055f);
         g.setFont(font);
-        const juce::Rectangle<int> label(0,164,getWidth(),122);
+        const juce::Rectangle<int> label(0,isAlosis()?85:164,getWidth(),122);
         const auto text="FX UNAVAILABLE";
         g.setColour(juce::Colour(0xb8000307));
         g.drawText(text,label.translated(0,3),juce::Justification::centred,false);
@@ -686,6 +772,16 @@ public:
         g.drawText(text,label,juce::Justification::centred,false);
     }
     void resized() override {
+        if(isAlosis()){
+            constexpr auto closeSize=armix::ui::FloatingCloseButton::extent;
+            title_.setBounds(18,11,222,30);
+            preset_.setBounds(246,11,232,30);
+            save_.setBounds(533,13,26,26);
+            power_.setBounds(572,13,26,26);
+            close_.setBounds(618,26-closeSize/2,closeSize,closeSize);
+            layoutPage();
+            return;
+        }
         using F=reverb_ui::FaceplateLayout;
         title_.setBounds(47,57,247,25);
         const int top=F::chromeCentreY-F::chromeSize/2;
@@ -751,8 +847,9 @@ private:
         return v;
     }
     static constexpr int userPresetFirstId=1000;
+    int customPresetItem() const noexcept {return processor_.factoryPresetCount()+1;}
     void selectCurrentPreset() {
-        int choice=draft_.preset>=0?draft_.preset+1:reverbSisCustomItem;
+        int choice=draft_.preset>=0?draft_.preset+1:customPresetItem();
         for(std::size_t i=0;i<userPresets_.size();++i)
             if(userPresets_[i].id==selectedUserId_)choice=userPresetFirstId+static_cast<int>(i);
         preset_.setSelectedId(choice,juce::dontSendNotification);
@@ -760,9 +857,9 @@ private:
     void refreshPresetList() {
         userPresets_=listUserPresets_?listUserPresets_():std::vector<UserPresetEntry>{};
         preset_.clear(juce::dontSendNotification);
-        for(int i=0;i<reverbSisPresetCount;++i)
-            preset_.addItem(vocalReverbPresetNames[static_cast<std::size_t>(i)],i+1);
-        preset_.addItem("Custom / saved",reverbSisCustomItem);
+        for(int i=0;i<processor_.factoryPresetCount();++i)
+            preset_.addItem(processor_.factoryPresetName(i),i+1);
+        preset_.addItem("Custom / saved",customPresetItem());
         if(!userPresets_.empty())preset_.addSectionHeading("My Presets");
         for(std::size_t i=0;i<userPresets_.size();++i)
             preset_.addItem(userPresets_[i].name,userPresetFirstId+static_cast<int>(i));
@@ -788,9 +885,9 @@ private:
     }
     void selectRelativePreset(int delta) {
         const int current=draft_.preset<0?0:draft_.preset;
-        const int index=(current+delta+reverbSisPresetCount)%reverbSisPresetCount;
+        const int index=(current+delta+processor_.factoryPresetCount())%processor_.factoryPresetCount();
         selectedUserId_.clear();
-        draft_=vocalReverbFactoryPreset(index);
+        draft_=processor_.factoryPreset(index);
         preset_.setSelectedId(index+1,juce::dontSendNotification);
         syncControls();
         submitDraft();
@@ -798,7 +895,7 @@ private:
     void markCustom() {
         selectedUserId_.clear();
         draft_.preset=-1;
-        preset_.setSelectedId(reverbSisCustomItem,juce::dontSendNotification);
+        preset_.setSelectedId(customPresetItem(),juce::dontSendNotification);
         submitDraft();
         // Native slider and ComboBox already invalidate their own pixels.
     }
@@ -815,6 +912,18 @@ private:
         for(std::size_t i=0;i<knobs_.size();++i) {
             knobs_[i].setVisible(false);
             labels_[i].setVisible(false);
+        }
+        if(isAlosis()){
+            constexpr std::array<std::size_t,5> shown{{0,2,1,7,12}};
+            for(int n=0;n<static_cast<int>(shown.size());++n){
+                const auto id=shown[static_cast<std::size_t>(n)];
+                const int left=28+n*122;
+                labels_[id].setBounds(left,72,116,22);
+                knobs_[id].setBounds(left,98,116,113);
+                labels_[id].setVisible(true);knobs_[id].setVisible(true);
+            }
+            repaint();
+            return;
         }
         using F=reverb_ui::FaceplateLayout;
         knobs_[2].setBounds(F::heroBounds(F::heroCentreX));
@@ -865,7 +974,7 @@ private:
     void submitDraft() {
         if(!processor_.queueSettings(draft_)){
             draft_=processor_.desiredSettings();
-            preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:reverbSisCustomItem,juce::dontSendNotification);
+            preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:customPresetItem(),juce::dontSendNotification);
             syncControls();
         }
         updateFeedbackTooltip();
@@ -884,7 +993,7 @@ private:
         const auto midiRevision=processor_.midiEditRevision();
         if(midiRevision!=lastMidiRevision_&&!processor_.settingsPending()&&!processor_.midiPending()){
             lastMidiRevision_=midiRevision;draft_=processor_.desiredSettings();selectedUserId_.clear();
-            preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:reverbSisCustomItem,juce::dontSendNotification);
+            preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:customPresetItem(),juce::dontSendNotification);
             syncControls();
         }
         synchronizeHostBypass();
@@ -903,7 +1012,7 @@ private:
             changed|=lit!=displaySegments_[i];
             displaySegments_[i]=lit;
         }
-        if(changed)repaint(reverb_ui::MeterLayout::dirtyBounds());
+        if(changed)repaint(isAlosis()?juce::Rectangle<int>(16,230,628,27):reverb_ui::MeterLayout::dirtyBounds());
     }
     VocalReverbProcessor& processor_;
     VocalReverbSettings draft_;

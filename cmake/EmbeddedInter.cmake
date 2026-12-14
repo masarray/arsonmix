@@ -7,6 +7,8 @@ function(armix_embed_inter REPO)
       HEADER_NAME ARMixReverbInterBinary.h
       SOURCES "${REPO}/assets/fx/reverb/Inter-Regular.ttf"
               "${REPO}/assets/fx/sonku-native/flagship-v2/Inter-SemiBold.otf"
-              "${REPO}/assets/fx/sonku-native/flagship-v2/Inter-Italic.otf")
+              "${REPO}/assets/fx/sonku-native/flagship-v2/Inter-Italic.otf"
+              "${REPO}/assets/fx/alosis/alosis_knob.png"
+              "${REPO}/assets/lms/dlms-v71-brushed.png")
   endif()
 endfunction()

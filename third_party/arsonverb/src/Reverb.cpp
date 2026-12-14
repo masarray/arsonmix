@@ -39,6 +39,11 @@ inline float dryMixTarget(float mix,bool anchor) noexcept {
     // Preserve the historical floating-point endpoints as well as pure wet.
     return anchor&&mix>0.f&&mix<1.f?1.f-mix*mix*mix:sineQuarterWave(1.f-mix);
 }
+inline float alosisDryGain(float mix) noexcept {
+    // Unity at vocal insert levels; a smooth transition to a pure wet send.
+    const auto t=detail::clamp(2.f*mix-1.f,0.f,1.f);
+    return 1.f-t*t*(3.f-2.f*t);
+}
 inline float wetMixTarget(float mix, bool musicalReturn) noexcept {
     const float base = sineQuarterWave(mix);
     if (!musicalReturn) return base;
@@ -222,11 +227,12 @@ struct Engine::State {
     // Separate from early level, feedback gain and dry/wet Mix.
     float lateReturn=.34f, targetLateReturn=.34f;
     float cachedMix=-1.0f;
-    bool cachedAnchor=false, cachedAngelic=false;
+    bool cachedAnchor=false, cachedAngelic=false, cachedAlosis=false;
     detail::PresenceDucker presence;
     detail::AlbumLateTone albumTone;
     detail::StudioWetTone studioTone;
     detail::SilkDeEsser silkDeEsser;
+    detail::AlosisHarmonicColour alosisColour;
     detail::PostSumSilkGuard postSumSilk;
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
     LowPass angelicSideLow;
@@ -285,6 +291,7 @@ struct Engine::State {
         albumTone.reset();
         studioTone.reset();
         silkDeEsser.reset();
+        alosisColour.reset();
         postSumSilk.reset();
         angelicSideLow.reset();
         coherentEarlyLow.reset();
@@ -366,6 +373,7 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.albumTone.prepare(fs);
     s.studioTone.prepare(fs);
     s.silkDeEsser.prepare(fs);
+    if(musicalReturn) s.alosisColour.prepare(fs);
     s.postSumSilk.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
@@ -382,7 +390,8 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.cachedMix = s.wetOnly?1.f:s.smooth[static_cast<unsigned>(Parameter::Mix)];
     s.cachedAnchor=musicalReturn&&voicing_.load(std::memory_order_relaxed)>=3u;
     s.cachedAngelic=musicalReturn&&voicing_.load(std::memory_order_relaxed)>=6u;
-    s.currentDryGain = s.targetDryGain = s.cachedAngelic&&s.cachedMix==0.f
+    s.cachedAlosis=musicalReturn&&voicing_.load(std::memory_order_relaxed)==alosisVoicingProfile;
+    s.currentDryGain = s.targetDryGain = s.cachedAlosis?alosisDryGain(s.cachedMix):s.cachedAngelic&&s.cachedMix==0.f
         ?1.f:dryMixTarget(s.cachedMix,s.cachedAnchor);
     s.currentWetGain = s.targetWetGain = wetMixTarget(s.cachedMix, s.musicalReturn);
     // Freeze initial taps at the host's actual restored preset.
@@ -449,7 +458,7 @@ void Engine::reset() noexcept {
     s.angelicBlend=profile>=6u?1.f:0.f;
     s.coherentBlend=profile>=7u?1.f:0.f;
     s.freshBlend=profile>=8u?1.f:0.f;
-    s.postSumSilkBlend=profile>=9u?1.f:0.f;
+    s.postSumSilkBlend=profile==9u?1.f:0.f;
     s.coefficientCooldownSamples=0;
     // Transport resets must not re-open an old half-finished tap transition.
     s.preTapCurrent = s.preTapNext;
@@ -506,15 +515,17 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float requestedMix = s.wetOnly?1.f:target[idx(Parameter::Mix)];
     const auto profile=s.musicalReturn?voicing_.load(std::memory_order_relaxed):0u;
     const bool anchor=profile>=3u;
+    const bool alosis=profile==alosisVoicingProfile;
     const bool angelic=profile>=6u;
     const bool exactEndpoint=angelic&&(requestedMix==0.f||requestedMix==1.f);
-    if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor || angelic!=s.cachedAngelic) {
+    if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor || angelic!=s.cachedAngelic || alosis!=s.cachedAlosis) {
         s.cachedMix = requestedMix;
         s.cachedAnchor=anchor;
         s.cachedAngelic=angelic;
+        s.cachedAlosis=alosis;
         // The legacy sine polynomial evaluates unity with a tiny rounding
         // error; profile 6 explicitly pins the dry endpoint to exact unity.
-        s.targetDryGain = angelic&&requestedMix==0.f?1.f:dryMixTarget(requestedMix,anchor);
+        s.targetDryGain = alosis?alosisDryGain(requestedMix):angelic&&requestedMix==0.f?1.f:dryMixTarget(requestedMix,anchor);
         s.targetWetGain = wetMixTarget(requestedMix, s.musicalReturn);
     }
     const float albumTarget=profile!=0u?1.f:0.f;
@@ -524,7 +535,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float angelicTarget=profile>=6u?1.f:0.f;
     const float coherentTarget=profile>=7u?1.f:0.f;
     const float freshTarget=profile>=8u?1.f:0.f;
-    const float postSumSilkTarget=profile>=9u?1.f:0.f;
+    const float postSumSilkTarget=profile==9u?1.f:0.f;
     bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget||s.postSumSilkBlend!=postSumSilkTarget;
     const unsigned requested = algorithm_.load(std::memory_order_relaxed);
     if (requested != s.toAlgorithm && (profile<2u || s.algorithmBlend>=1.f)) {
@@ -768,7 +779,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             preR += s.preTapBlend * (nextR - preR);
         }
         float nearL=0.f,nearR=0.f;
-        if(s.singerBlend>0.f) {
+        // Alosis keeps the near field behind the selected predelay too.
+        if(!alosis&&s.singerBlend>0.f) {
             constexpr float gains[3]{.35f,.23f,.15f};
             for(int t=0;t<3;++t) {
                 const float a=s.pre[0].readFixed(s.nearL[t]);
@@ -946,7 +958,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Profiles 6-8 retain their exact historical wet de-esser.
         // Profile 9 transfers this dedicated de-essing to the final sum.
         // Crossfade the two placements only during a profile transition.
-        if(s.angelicBlend>0.f&&s.postSumSilkBlend<1.f) {
+        if(!alosis&&s.angelicBlend>0.f&&s.postSumSilkBlend<1.f) {
             float silkDuck=s.smooth[idx(Parameter::DuckAmount)];
             // Retain true Duck=0 bypass; more protection only for the
             // boosted fresh wet return, not a dry vocal processor.
@@ -978,8 +990,16 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // bounded musical high-Mix compensation folded into the existing
         // wet gain target. Historical 50% retains -3dB direct; Anchor
         // retains -1.16dB. Both 100% endpoints remain pure wet/send.
-        float outL = dryGain * inL + returnGain * (mid + side);
-        float outR = dryGain * inR + returnGain * (mid - side);
+        float colourL=mid+side,colourR=mid-side;
+        if(alosis) {
+            colourL=s.alosisColour.process(colourL,0);
+            colourR=s.alosisColour.process(colourR,1);
+            // Independent of Vocal Focus: the latter is wet-level ducking.
+            // Self-keyed on the actual stereo wet return after Air + Color.
+            s.postSumSilk.process(colourL,colourR,.82f,1.f);
+        }
+        float outL = dryGain * inL + returnGain * colourL;
+        float outR = dryGain * inR + returnGain * colourR;
         // One self-keyed, stereo-linked dynamic band on the audible sum,
         // AFTER Width, wet duck, and dry/wet gains. No source/FDN change.
         // Mix=0 stays exactly dry, with a smooth fade at low Mix. In

@@ -1180,6 +1180,10 @@ if(BUILD_TESTING)
   target_compile_features(ARMixNativeVocalReverbTests PRIVATE cxx_std_20)
   add_test(NAME NativeVocalReverbSourcePCMParameterAckAndState
       COMMAND ARMixNativeVocalReverbTests)
+  add_executable(ARMixAlosisReverbTests tests/alosis_reverb_core_test.cpp)
+  target_link_libraries(ARMixAlosisReverbTests PRIVATE ARMixArVerbCore)
+  target_compile_features(ARMixAlosisReverbTests PRIVATE cxx_std_17)
+  add_test(NAME AlosisReverbDryTransparencyAndVocalTail COMMAND ARMixAlosisReverbTests)
   # Pinned upstream regression, no JUCE dependency.
   add_executable(ARMixArVerbCoreRegression third_party/arsonverb/tests/test_reverb.cpp)
   target_link_libraries(ARMixArVerbCoreRegression PRIVATE ARMixArVerbCore)

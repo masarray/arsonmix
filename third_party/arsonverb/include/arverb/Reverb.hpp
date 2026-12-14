@@ -42,7 +42,8 @@ constexpr std::size_t parameterCount = static_cast<std::size_t>(Parameter::Count
 // Independent from the 13 original scalar parameter IDs and C ABI.
 enum class Algorithm : std::uint32_t { Classic=0, Plate=1, Chamber=2, Hall=3 };
 constexpr unsigned algorithmCount = 4;
-constexpr unsigned maxVoicingProfile = 9; // append-only native voicing identity
+constexpr unsigned alosisVoicingProfile = 10;
+constexpr unsigned maxVoicingProfile = alosisVoicingProfile; // append-only native voicing identity
 const char* algorithmName (Algorithm) noexcept;
 const ParameterInfo& parameterInfo(Parameter param) noexcept;
 

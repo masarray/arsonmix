@@ -4200,7 +4200,7 @@ private:
         using R=armix::builtin_fx::VocalReverbProcessor;
         using S=armix::builtin_fx::VocalReverbSettings;
         using Store=armix::storage::BuiltInFxUserPresetStore;
-        constexpr auto catalog=R::catalogIdentity;
+        const auto catalog=editor.isAlosis()?R::alosisIdentity:R::catalogIdentity;
         editor.bindUserPresetService(
             [this,current,catalog] {
                 std::vector<armix::builtin_fx::VocalReverbEditor::UserPresetEntry> result;

@@ -43,6 +43,7 @@ inline VocalReverbSettings vocalReverbFactoryPreset(int index) {
 class VocalReverbProcessor final : public juce::AudioProcessor,
     public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
+    static constexpr const char* alosisIdentity="armix.builtin.alosis-reverb.v2";
     static constexpr const char* catalogIdentity="armix.builtin.vocal-reverb.v1";
     static constexpr const char* wetReturnIdentity="armix.builtin.vocal-reverb-return.v1";
     static constexpr int stateBytes=16+static_cast<int>(arverb::parameterCount)*4;
@@ -53,22 +54,33 @@ public:
         juce::MemoryInputStream in(data,static_cast<std::size_t>(bytes),false);
         if(in.readInt()!=0x41565242)return false;
         const int version=in.readInt();
-        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10)||bytes!=albumStateBytes))return false;
+        if((version!=1||bytes!=stateBytes)&&((version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11)||bytes!=albumStateBytes))return false;
         s.preset=in.readInt();s.algorithm=in.readInt();
         for(auto& x:s.values)x=in.readFloat();
         const int flag=version==1?0:in.readInt();
         s.voicing=flag;
         return ((version==1&&flag==0)||(version==2&&(flag==0||flag==1))||
-                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7)||(version==9&&flag==8)||(version==10&&flag==9))&&in.isExhausted()&&validVocalReverbSettings(s);
+                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7)||(version==9&&flag==8)||(version==10&&flag==9)||(version==11&&flag==static_cast<int>(arverb::alosisVoicingProfile)))&&in.isExhausted()&&validVocalReverbSettings(s);
     }
-    explicit VocalReverbProcessor(bool wetReturn=false):juce::AudioProcessor(BusesProperties()
+    explicit VocalReverbProcessor(bool wetReturn=false,bool alosis=false):juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
-        .withOutput("Output",juce::AudioChannelSet::stereo(),true)),wetReturn_(wetReturn) {
-        desired_=vocalReverbFactoryPreset(0);
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)),wetReturn_(wetReturn),alosis_(alosis&&!wetReturn) {
+        desired_=factoryPreset(0);
         if(wetReturn_)desired_.values[0]=1.f;
         storeAccepted(desired_,0);
     }
-    const juce::String getName() const override {return wetReturn_?"Reverb-Sis Return":"Reverb-Sis";}
+    const juce::String getName() const override {return alosis_?"Alosis Reverb":wetReturn_?"Reverb-Sis Return":"Reverb-Sis";}
+    bool alosisMode() const noexcept {return alosis_;}
+    int factoryPresetCount() const noexcept {return alosis_?static_cast<int>(alosisFactoryPrograms.size()):reverbSisPresetCount;}
+    const char* factoryPresetName(int i) const noexcept {
+        return alosis_?alosisPresetNames[static_cast<std::size_t>(i)]:vocalReverbPresetNames[static_cast<std::size_t>(i)];
+    }
+    VocalReverbSettings factoryPreset(int i) const {
+        if(!alosis_)return vocalReverbFactoryPreset(i);
+        if(i<0||i>=factoryPresetCount())i=0;
+        const auto& p=alosisFactoryPrograms[static_cast<std::size_t>(i)];
+        return {p.values,p.algorithm,i,p.voicing};
+    }
     bool wetReturnMode() const noexcept {return wetReturn_;}
     bool bypassToSilence() const noexcept override {return wetReturn_;}
     bool acceptsMidi() const override {return false;}
@@ -224,7 +236,7 @@ public:
     }
 private:
     std::uint64_t publishSettings(const VocalReverbSettings& v,const std::atomic<uint64_t>* fence,uint64_t generation) noexcept {
-        if(!validVocalReverbSettings(v)||nextId_==std::numeric_limits<uint64_t>::max())return 0;
+        if(!validMode(v)||nextId_==std::numeric_limits<uint64_t>::max())return 0;
         const auto id=++nextId_;
         desired_=v;
         if(wetReturn_)desired_.values[0]=1.f;
@@ -344,7 +356,7 @@ public:
     bool restoreUnpublishedState(const void* data,int bytes) {
         if(published_||settingsPending())return false;
         VocalReverbSettings s;
-        if(!decodeState(data,bytes,s))return false;
+        if(!decodeState(data,bytes,s)||!validMode(s))return false;
         if(wetReturn_)s.values[0]=1.f;
         // Only unpublished, detached/restoring instances may stage state.
         desired_=s;
@@ -405,7 +417,12 @@ private:
         }
         return false;
     }
+    bool validMode(const VocalReverbSettings& s) const noexcept {
+        return validVocalReverbSettings(s)&&s.preset<factoryPresetCount()&&
+            (s.voicing==static_cast<int>(arverb::alosisVoicingProfile))==alosis_;
+    }
     const bool wetReturn_; // catalog identity, not inferred from mutable Mix
+    const bool alosis_;
     arverb::Engine engine_;
     VocalReverbSettings desired_{}; // message-thread only
     std::array<std::atomic<float>,arverb::parameterCount> requestedValues_{};

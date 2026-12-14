@@ -58,4 +58,15 @@ inline constexpr std::array<ReverbSisFactoryProgram,reverbSisPresetCount> reverb
     {3, {{0.22f,42.f,2.60f,1.30f,.94f,8500.f,145.f,14500.f,.15f,.24f,1.15f,0.26f,.75f}}, 5}, // Live Ballad
     {1, {{0.23f,38.f,2.8f,1.05f,.94f,10500.f,155.f,15500.f,.15f,.27f,1.18f,0.22f,.25f}}, 8}, // Angelic Vocal candidate
 }};
+// Separately identified factory sounds: no migration of a v1 insert or return.
+inline constexpr std::array<const char*,5> alosisPresetNames{{
+    "Default", "Close Vocal", "Air Plate", "Silk Ballad", "K500 Golden Bloom"
+}};
+inline constexpr std::array<ReverbSisFactoryProgram,5> alosisFactoryPrograms{{
+    {1, {{.19f, 46.f, 1.80f, .87f, .94f, 11800.f, 260.f, 16000.f, .11f, .28f, 1.10f, .16f, .57f}}, 10},
+    {2, {{.15f, 21.f,  .92f, .75f, .88f, 10900.f, 230.f, 14700.f, .06f, .24f,  .95f, .19f, .62f}}, 10},
+    {1, {{.21f, 36.f, 2.08f, .97f, .95f, 13300.f, 205.f, 17100.f, .13f, .30f, 1.14f, .14f, .56f}}, 10},
+    {3, {{.22f, 54.f, 2.68f,1.23f, .95f,  9600.f, 245.f, 14200.f, .16f, .26f, 1.15f, .13f, .67f}}, 10},
+    {1, {{.21f, 75.f, 2.88f,1.08f, .94f, 11400.f, 388.f, 16000.f, .12f, .28f, 1.14f, .12f, .64f}}, 10}
+}};
 } // namespace armix::builtin_fx

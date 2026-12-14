@@ -19,6 +19,39 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     using namespace armix::builtin_fx;
     static_assert(VocalReverbProcessor::stateBytes==68);
+    {
+        using P=VocalReverbProcessor;
+        const auto* old=findNativeBuiltInFx(P::catalogIdentity);
+        const auto* entry=findNativeBuiltInFx(P::alosisIdentity);
+        assert(old&&entry&&entry->showInPicker);
+        auto alosis=entry->prepare(48000.,128,nullptr,0);
+        auto previous=old->prepare(48000.,128,nullptr,0);
+        auto* p=dynamic_cast<P*>(alosis.get());
+        assert(p&&previous&&p->alosisMode()&&p->getName()=="Alosis Reverb"&&p->getLatencySamples()==0);
+        assert(p->factoryPresetCount()==5&&p->factoryPreset(4).values[1]==75.f);
+        juce::MemoryBlock oldState,newState;
+        previous->getStateInformation(oldState);
+        p->getStateInformation(newState);
+        assert(!old->prepare(48000.,128,newState.getData(),static_cast<int>(newState.getSize())));
+        assert(!entry->prepare(48000.,128,oldState.getData(),static_cast<int>(oldState.getSize())));
+        auto restored=entry->prepare(48000.,128,newState.getData(),static_cast<int>(newState.getSize()));
+        assert(restored&&restored->getName()=="Alosis Reverb");
+        auto editor=std::unique_ptr<juce::AudioProcessorEditor>(p->createEditor());
+        assert(editor&&editor->getWidth()==660&&editor->getHeight()==270);
+        juce::AudioBuffer<float> pcm(2,128);
+        juce::MidiBuffer midi;
+        pcm.clear();pcm.setSample(0,0,.5f);pcm.setSample(1,0,-.25f);
+        p->processBlock(pcm,midi);
+        assert(pcm.getSample(0,0)==.5f&&pcm.getSample(1,0)==-.25f);
+        auto desired=p->factoryPreset(4);
+        const auto id=p->queueSettings(desired);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(id&&p->appliedRequestId()==id);
+        p->getStateInformation(newState);
+        VocalReverbSettings read;
+        assert(P::decodeState(newState.getData(),static_cast<int>(newState.getSize()),read));
+        assert(read.values==desired.values&&read.preset==4);
+    }
     // Catalog/lease, not preset bytes, owns the wet-only routing authority.
     {
         using Delay=vocal_delay::JuceVocalDelayProcessor;
