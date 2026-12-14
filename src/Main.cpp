@@ -2113,10 +2113,7 @@ public:
         stopTimer();
 #if defined(_WIN32)
         stopApplicationCapture();
-        if (powerNoticeHwnd_) {
-            RemoveWindowSubclass(powerNoticeHwnd_, &ConsoleWindow::audioPowerWndProc, 0xA50);
-            powerNoticeHwnd_ = nullptr;
-        }
+        detachAudioPowerNotifications();
 #endif
         orbit_.stop();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
@@ -3072,6 +3069,11 @@ private:
     bool directCallbackStalled_=false, feedbackOutputTripNotified_=false;
 #if defined(_WIN32)
     HWND powerNoticeHwnd_=nullptr;
+    HDEVNOTIFY audioRenderNotice_=nullptr;
+    // KSCATEGORY_RENDER (Windows KS wave/MIDI output interface class).
+    static constexpr GUID audioRenderInterface_{
+        0x65e8773e,0x8f56,0x11d0,{0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}};
+    std::uint64_t renderInterfaceArrivalAt_=0;
     bool actualSystemResumePending_=false;
     bool actualSystemSuspendObserved_=false;
     std::uint64_t deviceArrivalAt_=0,deviceArrivalOwner_=0,lastArrivalReopenAt_=0,deviceArrivalCallback_=0;
@@ -3094,22 +3096,41 @@ private:
            (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVNODES_CHANGED)){
             self->deviceArrivalAt_=self->monotonicMilliseconds(); // debounce, no driver calls in window proc
             self->deviceArrivalCallback_=self->engine_.directCallbackCount();
+            if(wp==DBT_DEVICEARRIVAL&&lp!=0) {
+                const auto* hdr=reinterpret_cast<const DEV_BROADCAST_HDR*>(lp);
+                if(hdr->dbch_devicetype==DBT_DEVTYP_DEVICEINTERFACE&&
+                   hdr->dbch_size>=sizeof(DEV_BROADCAST_DEVICEINTERFACE_W)) {
+                    const auto* iface=reinterpret_cast<const DEV_BROADCAST_DEVICEINTERFACE_W*>(lp);
+                    if(IsEqualGUID(iface->dbcc_classguid,audioRenderInterface_))
+                        self->renderInterfaceArrivalAt_=self->deviceArrivalAt_;
+                }
+            }
         }
         if(message==WM_NCDESTROY) {
-            RemoveWindowSubclass(hwnd,&ConsoleWindow::audioPowerWndProc,id);
-            if(self && self->powerNoticeHwnd_==hwnd)self->powerNoticeHwnd_=nullptr;
+            if(self&&self->powerNoticeHwnd_==hwnd)self->detachAudioPowerNotifications();
+            else RemoveWindowSubclass(hwnd,&ConsoleWindow::audioPowerWndProc,id);
         }
         return DefSubclassProc(hwnd,message,wp,lp);
+    }
+    void detachAudioPowerNotifications() noexcept {
+        if(audioRenderNotice_)UnregisterDeviceNotification(audioRenderNotice_);
+        audioRenderNotice_=nullptr;
+        if(powerNoticeHwnd_)
+            RemoveWindowSubclass(powerNoticeHwnd_,&ConsoleWindow::audioPowerWndProc,0xA50);
+        powerNoticeHwnd_=nullptr;
     }
     void attachAudioPowerNotifications(void* nativeHandle) {
         auto* hwnd=static_cast<HWND>(nativeHandle);
         if(!hwnd || hwnd==powerNoticeHwnd_)return;
-        if(powerNoticeHwnd_)
-            RemoveWindowSubclass(powerNoticeHwnd_,&ConsoleWindow::audioPowerWndProc,0xA50);
-        powerNoticeHwnd_=nullptr;
-        if(SetWindowSubclass(hwnd,&ConsoleWindow::audioPowerWndProc,0xA50,
-                              reinterpret_cast<DWORD_PTR>(this)))
-            powerNoticeHwnd_=hwnd;
+        detachAudioPowerNotifications();
+        if(!SetWindowSubclass(hwnd,&ConsoleWindow::audioPowerWndProc,0xA50,
+                              reinterpret_cast<DWORD_PTR>(this)))return;
+        powerNoticeHwnd_=hwnd;
+        DEV_BROADCAST_DEVICEINTERFACE_W filter{};
+        filter.dbcc_size=sizeof(filter);
+        filter.dbcc_devicetype=DBT_DEVTYP_DEVICEINTERFACE;
+        filter.dbcc_classguid=audioRenderInterface_;
+        audioRenderNotice_=RegisterDeviceNotificationW(hwnd,&filter,DEVICE_NOTIFY_WINDOW_HANDLE);
     }
 #endif
     bool unexpectedRouteNoticeSent_ = false;
@@ -7768,7 +7789,13 @@ private:
         }
 #endif
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        if(scanSafe&&!startupAudioSetupMissingProfile_&&!pendingDeviceApply_&&!deviceApply_.busy()&&
+        // Identifying a WASAPI candidate is read-only MMDevice work, not a
+        // driver rescan or permission to open a stream. A surviving MON/EXT
+        // must not hide this suggestion, and a detached retained Show is not
+        // pristine startup even when no durable device profile was written.
+        if(!readbackBlocked&&!pendingDeviceApply_&&!deviceApply_.busy()&&
+           !engine_.independentClockActive()&&!engine_.hasTemporaryDiagnosticDevice()&&
+           (!startupAudioSetupMissingProfile_||engine_.hasRetainedNativeSession())&&
            !engine_.directRouteAuthorized()){
             const auto windows=armix::native_mixer::NativeDeviceEndpoints::typeFor(juce::var(types),"Windows Audio");
             std::vector<std::wstring> offered;
@@ -21129,7 +21156,13 @@ private:
             deviceArrivalAt_=0;return;
         }
         const auto owner=engine_.retainedNativeEpoch();
-        if(deviceArrivalOwner_!=owner||now-lastArrivalReopenAt_>=8000){
+        // An actual render interface arrival is new evidence even shortly
+        // after a failed unplug probe. Generic JUCE/DEVNODES echoes must
+        // not replenish the two-attempt reopen budget.
+        const auto renderArrival=std::exchange(renderInterfaceArrivalAt_,0);
+        const bool freshRender=renderArrival!=0&&now-renderArrival<=8000&&
+            (!lastArrivalReopenAt_||renderArrival>lastArrivalReopenAt_);
+        if(deviceArrivalOwner_!=owner||freshRender||now-lastArrivalReopenAt_>=8000){
             deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;
         }
         auto& manager=engine_.devices();

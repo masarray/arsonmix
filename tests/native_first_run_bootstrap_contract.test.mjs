@@ -257,3 +257,16 @@ test('Assistant uses the same Apply with starter capture consent, without openin
   assert.match(mic,/routingProjection\(\).epoch!=epoch[\s\S]*?assignNewlyOpenedInput/);
   assert.doesNotMatch(mic,/requestAutomaticMain|setMonitorEnabled|audioDeviceApply/);
 });
+
+test('Windows render-interface arrival replenishes only the retained ASIO reopen episode',()=>{
+  const wnd=main.split('static LRESULT CALLBACK audioPowerWndProc')[1].split('bool unexpectedRouteNoticeSent_')[0];
+  assert.match(wnd,/RegisterDeviceNotificationW\(hwnd,&filter,DEVICE_NOTIFY_WINDOW_HANDLE\)/);
+  assert.match(wnd,/DBT_DEVTYP_DEVICEINTERFACE[\s\S]*?IsEqualGUID\(iface->dbcc_classguid,audioRenderInterface_\)/);
+  assert.match(wnd,/UnregisterDeviceNotification\(audioRenderNotice_\)/);
+  const proc=wnd.split('void detachAudioPowerNotifications')[0];
+  assert.doesNotMatch(proc,/openSelectedAudioDevice|setMonitorEnabled|restoreSavedMixerSession/);
+  const reopen=main.split('void serviceRetainedDeviceArrival()')[1].split('void invalidateOfflineAutoAttempt()')[0];
+  assert.match(reopen,/std::exchange\(renderInterfaceArrivalAt_,0\)[\s\S]*?freshRender[\s\S]*?arrivalReopenAttempts_=0/);
+  assert.match(reopen,/directCallbackCount\(\)!=deviceArrivalCallback_[\s\S]*?retainedAsioSetupForReopen/);
+  assert.doesNotMatch(reopen,/setMaster|setOutputMuted|requestAutomaticMain/);
+});
