@@ -69,10 +69,11 @@ int main()
                 "historical physical speaker preferred over changed default");
         inventory[0].currentDefaultRender = true;
         d = P::choose (inventory, false);
-        expect (d.renderId == secondPhysical.id,
-                "preinstall physical default outranks new current default");
+        expect (d.renderId == physical.id,
+                "current verified physical Windows default outranks old history");
 
         inventory[0].preInstallDefaultRender = true;
+        inventory[0].currentDefaultRender = false;
         d = P::choose (inventory, false);
         expect (d.outcome == P::Outcome::chooseSpeakers &&
                 !d.mayAttemptApply(),
@@ -80,10 +81,23 @@ int main()
         inventory[0].preInstallDefaultRender = false;
         inventory[1].preInstallDefaultRender = false;
         inventory[1].currentDefaultRender = true;
+        inventory[0].currentDefaultRender = true;
         d = P::choose (inventory, false);
         expect (d.outcome == P::Outcome::chooseSpeakers &&
                 !d.mayAttemptApply(),
                 "two contradictory active defaults must fail closed");
+
+        auto duplicate = secondPhysical;
+        duplicate.id = L"{real-03}";
+        inventory = {physical, secondPhysical, duplicate};
+        d = P::choose (inventory, false);
+        expect (d.outcome == P::Outcome::playbackOnly && d.renderId == physical.id,
+                "duplicate unrelated names do not defeat a verified default");
+        inventory[0].currentDefaultRender = false;
+        inventory[1].currentDefaultRender = true;
+        d = P::choose (inventory, false);
+        expect (d.outcome == P::Outcome::chooseSpeakers && !d.mayAttemptApply(),
+                "ambiguous default name never redirects to an unrelated device");
 
         inventory = {physical, cable, cable};
         inventory[2].id = L"{cable-02}";
@@ -130,7 +144,7 @@ int main()
         expect (d.outcome == P::Outcome::playbackOnly && !d.hasCapture(),
                 "name alone never certifies vendor identity");
 
-        std::cout << "FirstRunEndpointPolicy 15 deterministic safety scenarios PASS\n";
+        std::cout << "FirstRunEndpointPolicy deterministic safety scenarios PASS\n";
         return EXIT_SUCCESS;
     }
     catch (const std::exception& e)

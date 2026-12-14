@@ -227,6 +227,17 @@ int main() {
     assert(offer.observe(3800,true,true)==0);
     assert(offer.observe(3900,false,true)==0); // transient restart never offers setup
 
+    // Hotplug neither acts before a real arrival nor replaces operator intent.
+    static_assert(firstPlaybackArrival(2000,0,true,true)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(1999,1000,true,true)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(2000,1000,true,true)==FirstPlaybackArrival::inspect);
+    static_assert(firstPlaybackArrival(2000,1000,true,false)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(3000,1000,true,true)==FirstPlaybackArrival::inspect);
+    static_assert(firstPlaybackArrival(3000,1000,false,true)==FirstPlaybackArrival::discard);
+    static_assert(firstPlaybackArrival(9001,1000,true,true)==FirstPlaybackArrival::discard);
+    static_assert(firstPlaybackArrival(6500,5000,true,true,2000)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(7000,5000,true,true,2000)==FirstPlaybackArrival::inspect);
+
     AudioContinuityRetry retry;
     retry.fault(100);
     const auto generation=retry.generation();

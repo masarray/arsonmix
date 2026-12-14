@@ -97,6 +97,20 @@ private:
     std::uint64_t tickMs_=0,progressMs_=0,completed_=0;
 };
 
+// A first-run retry consumes one debounced OS arrival. It is eligible only
+// before the operator applies a setup or any workspace claims the binding.
+enum class FirstPlaybackArrival { wait, discard, inspect };
+constexpr FirstPlaybackArrival firstPlaybackArrival(std::uint64_t now,std::uint64_t seen,
+        bool pristineAndAutomatic,bool availableForOpen,std::uint64_t lastAttempt=0) noexcept {
+    if(!seen)return FirstPlaybackArrival::wait;
+    if(!pristineAndAutomatic||now<seen||now-seen>8000)return FirstPlaybackArrival::discard;
+    // Re-enumerating a USB driver can produce a new OS notification.
+    // Cap those failure loops without disabling a later genuine reconnect.
+    if(!availableForOpen||now-seen<1000||(lastAttempt&&
+       (now<lastAttempt||now-lastAttempt<5000)))return FirstPlaybackArrival::wait;
+    return FirstPlaybackArrival::inspect;
+}
+
 // A device epoch is disposable; the accepted mixer workspace and selected
 // programme are not. This proof grants only permission to carry intent,
 // never a producer ticket or permission to open a different driver.

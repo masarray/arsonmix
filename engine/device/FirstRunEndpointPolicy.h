@@ -58,8 +58,8 @@ public:
         // distinct, explicit UI transaction may change a remembered ASIO path.
         if (savedExplicitProfile) return { Outcome::preserveSavedProfile };
 
-        // Reject duplicate or missing stable IDs and names in *active*
-        // inventory. Calling JUCE by a duplicate name can open the wrong card.
+        // Reject missing/duplicate endpoint identity. A non-unique JUCE
+        // name disqualifies just that candidate, not unrelated devices.
         for (std::size_t i = 0; i < endpoints.size(); ++i)
         {
             const auto& ep = endpoints[i];
@@ -69,8 +69,7 @@ public:
             for (std::size_t j = i + 1; j < endpoints.size(); ++j)
             {
                 const auto& other = endpoints[j];
-                if (other.active && (ep.id == other.id ||
-                    (ep.direction == other.direction && ep.name == other.name)))
+                if (other.active && ep.id == other.id)
                     return { Outcome::invalidInventory };
             }
         }
@@ -79,10 +78,20 @@ public:
         std::vector<const Endpoint*> cables;
         for (const auto& ep : endpoints)
         {
-            if (!ep.active || !ep.verifiedIdentity || !ep.uniqueNativeName)
-                continue; // never fall back to friendly-name guessing
-            if (ep.direction == Direction::render && ep.stereo &&
-                ep.kind == Kind::physical)
+            if (!ep.active) continue;
+            const bool physicallyUsable = ep.direction == Direction::render &&
+                ep.stereo && ep.kind == Kind::physical;
+            bool duplicateName = false;
+            for (const auto& other : endpoints)
+                if (&other != &ep && other.active && other.direction == ep.direction &&
+                    other.name == ep.name) { duplicateName = true; break; }
+            if (!ep.verifiedIdentity || !ep.uniqueNativeName || duplicateName)
+            {
+                if (physicallyUsable && ep.currentDefaultRender)
+                    return { Outcome::chooseSpeakers }; // do not redirect a pinned choice by guessing
+                continue;
+            }
+            if (physicallyUsable)
                 speakers.push_back (&ep);
             else if (ep.direction == Direction::capture && ep.stereo &&
                      ep.kind == Kind::standardVbCable)
@@ -90,10 +99,9 @@ public:
         }
         if (speakers.empty()) return { Outcome::noVerifiedPlayback };
 
-        // Ambiguous default metadata must never silently downgrade to a
-        // different default or whichever device was listed first. A single
-        // pre-install speaker is more trustworthy after VB-CABLE installation,
-        // because Windows may replace the current default with CABLE Input.
+        // A verified physical Windows default reflects today's decision.
+        // Use installation history only if Windows now defaults to a virtual
+        // output or has no usable physical default. Never use scan order.
         const Endpoint* historical = nullptr;
         const Endpoint* current = nullptr;
         std::size_t historicalCount = 0, currentCount = 0;
@@ -110,10 +118,10 @@ public:
                 ++currentCount;
             }
         }
-        if (historicalCount > 1 || (historicalCount == 0 && currentCount > 1))
+        if (currentCount > 1 || (currentCount == 0 && historicalCount > 1))
             return { Outcome::chooseSpeakers };
-        const Endpoint* render = historicalCount == 1 ? historical :
-                                 currentCount == 1 ? current :
+        const Endpoint* render = currentCount == 1 ? current :
+                                 historicalCount == 1 ? historical :
                                  speakers.size() == 1 ? speakers.front() : nullptr;
         if (!render) return { Outcome::chooseSpeakers };
 

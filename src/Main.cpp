@@ -7686,6 +7686,8 @@ private:
     // No-profile Windows startup opens only a proven playback endpoint.
     // A discovered mic or virtual cable is not an instruction to patch it.
     bool firstRunPlaybackReady_ = false;
+    bool firstRunPlaybackArrivalAllowed_ = false;
+    std::uint64_t firstRunPlaybackLastArrivalAttempt_=0;
     juce::String openFirstRunPlayback()
     {
         using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
@@ -9024,6 +9026,7 @@ private:
                 if(prior==id)return;
                 sendDeviceApplyStatus(prior,"SUPERSEDED","A newer audio device selection replaced this request.");
             }
+            firstRunPlaybackArrivalAllowed_=false;
             pendingDeviceApply_=PendingDeviceApply{args,monotonicMilliseconds()};
             if(browser_.loaded) {
                 auto progress=std::make_unique<juce::DynamicObject>();
@@ -9121,6 +9124,7 @@ private:
                req.block!=double(active.getProperty("buffer",{})))
                 return send(false,"REJECTED","Hardware changed. Refresh Audio I/O before applying pins.");
         }
+        firstRunPlaybackArrivalAllowed_=false;
         const auto& typeName=prepared.requested.backend;
         const bool starterRequested=args.getProperty("config",{}).getProperty("seedStarterInputs",false)==juce::var(true)&&
             !preserveOutputIntent&&!prepared.requested.capture.isEmpty()&&smartStarterInputsAllowed()&&
@@ -20798,6 +20802,60 @@ private:
     armix::device::AsioRestartRecoveryGate asioRecoveryGate_;
 
 #if defined(_WIN32)
+    void serviceFirstRunPlaybackArrival() {
+        if(!firstRunPlaybackArrivalAllowed_||!deviceArrivalAt_)return;
+        using namespace armix::device;
+        const auto now=monotonicMilliseconds();
+        const bool fresh=startupAudioSetupMissingProfile_&&!firstRunPlaybackReady_&&
+            !engine_.directRouteAuthorized()&&!engine_.hasBoundMixerRoute()&&
+            !engine_.hasRetainedNativeSession()&&!operatorOutputMuted_&&
+            !startupDeviceQuarantined_&&!vendorSafeRecoveryActive();
+        const bool idle=mixerSessionStartupInspected_&&!pendingDeviceApply_&&!deviceApply_.busy()&&
+            !mixerSessionRecoveryPending_&&!mixerSessionWorker_.busy()&&!nativeShowBusy_&&
+            !studioBackupBusy_&&!catalog_.busy()&&!logicalVendorEditor_&&!mixerFileDialogOpen_&&
+            !engine_.isGraphSwitchPending()&&!engine_.independentClockActive()&&
+            !automaticDriverLifecycleBlocked()&&!engine_.directCallbackInFlight()&&
+            engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
+        switch(firstPlaybackArrival(now,deviceArrivalAt_,fresh,idle,firstRunPlaybackLastArrivalAttempt_)) {
+            case FirstPlaybackArrival::wait: return;
+            case FirstPlaybackArrival::discard:
+                if(!fresh)firstRunPlaybackArrivalAllowed_=false;
+                return; // leave an expired/foreign event for the existing recovery owner
+            case FirstPlaybackArrival::inspect: break;
+        }
+        // No previous device, no live callback owner and no retained workspace.
+        // Re-use the first-run physical endpoint verification and sole lifecycle lease.
+        if(logicalMixer_.loaded()||armix::session::NativeMixerSessionStore(settingsDirectory()).exists()){
+            firstRunPlaybackArrivalAllowed_=false;
+            return;
+        }
+        {
+            auto opening=deviceApply_.tryBegin(NativeDeviceApplyCoordinator::Purpose::wasapiRecovery);
+            if(!opening)return;
+            deviceArrivalAt_=0;
+            firstRunPlaybackLastArrivalAttempt_=now;
+            if(!armStartupDeviceOpen()){
+                firstRunPlaybackArrivalAllowed_=false;
+                return;
+            }
+            try {
+                // Refresh only Windows Audio after the event settled; no ASIO driver scans.
+                for(auto* type:engine_.devices().getAvailableDeviceTypes())
+                    if(type&&type->getTypeName()=="Windows Audio"){type->scanForDevices();break;}
+                // An explicit Apply can arrive during nested native dispatch. Its intent wins.
+                if(firstRunPlaybackArrivalAllowed_&&!pendingDeviceApply_)
+                    startupError_=openFirstRunPlayback();
+            } catch(...) {startupError_="Windows Audio could not refresh playback devices";}
+            completeStartupDeviceOpen();
+            startupAudioSetupFailed_=startupError_.isNotEmpty();
+        }
+        if(firstRunPlaybackReady_){
+            firstRunPlaybackArrivalAllowed_=false;
+            emitDeviceInventory(false);
+            emitApprovedNativeSnapshot();
+        }
+    }
+
     // A real OS arrival can restart a closed or nonprogressing selected device. Do not poll
     // vendor open indefinitely or reopen a driver which still owns a callback.
     // Device binding is verified by the existing recovery services, NOT here.
@@ -22192,9 +22250,10 @@ private:
                 rememberSavedWasapiProfile(saved.get());
 #if defined(_WIN32)
                 if(startupAudioSetupMissingProfile_) {
-                    if(!armix::session::NativeMixerSessionStore(settingsDirectory()).exists())
+                    if(!armix::session::NativeMixerSessionStore(settingsDirectory()).exists()) {
                         startupError_=openFirstRunPlayback();
-                    else {
+                        firstRunPlaybackArrivalAllowed_=startupError_.isNotEmpty();
+                    } else {
                         (void)engine_.start(nullptr,false,true);
                         startupError_="Choose an output to reconnect the saved mixer";
                     }
@@ -22315,7 +22374,10 @@ private:
         }
 #endif
 #if defined(_WIN32)
-        serviceRetainedDeviceArrival();
+        if(firstRunPlaybackArrivalAllowed_&&deviceArrivalAt_&&
+           monotonicMilliseconds()-deviceArrivalAt_<=8000)
+            serviceFirstRunPlaybackArrival();
+        else serviceRetainedDeviceArrival();
 #endif
         serviceRetainedOfflineRecovery();
         serviceAsioMixerRestart();

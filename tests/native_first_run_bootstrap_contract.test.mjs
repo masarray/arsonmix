@@ -9,7 +9,7 @@ const layout=read('src/LiveDryRoutingLab.h');
 const discovery=read('engine/device/WindowsFirstRunEndpointDiscovery.h');
 const policy=read('engine/device/FirstRunEndpointPolicy.h');
 test('Windows onboarding never replaces a saved profile or auto-patches an old mixer',()=>{
-  assert.match(main,/if\(startupAudioSetupMissingProfile_\) \{\s*if\(!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)\)\s*startupError_=openFirstRunPlayback\(\);/);
+  assert.match(main,/if\(startupAudioSetupMissingProfile_\) \{\s*if\(!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)\)\s*\{\s*startupError_=openFirstRunPlayback\(\);/);
   assert.match(main,/else\s*\{\s*\(void\)engine_\.start\(nullptr,false,true\);\s*startupError_="Choose an output to reconnect the saved mixer"/);
   assert.match(main,/startupError_ = engine_\.start \(saved\.get\(\)\)/);
   assert.match(policy,/if \(savedExplicitProfile\) return \{ Outcome::preserveSavedProfile \}/);
@@ -128,4 +128,22 @@ test('startup reveal preserves the native workspace and WebView frame gates',()=
   assert.match(webGate,/requestAnimationFrame\(\(\) => requestAnimationFrame\(\(\) =>[\s\S]*?arMixStartupFramePresented/);
   assert.match(webGate,/startupPresentationRequestTick_ >= 1000u[\s\S]*?STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT/);
   assert.match(main,/withEventListener \("arMixStartupFramePresented"[\s\S]*?if \(!startupPresentationRequested_ \|\| startupPresentationReleased_[\s\S]*?STARTUP_FRAME_RECEIPT[\s\S]*?onStartupStage_ \(2\)/);
+});
+
+
+test('a device arriving after a failed pristine startup can recover only through the existing playback opener',()=>{
+  const service=main.split('void serviceFirstRunPlaybackArrival()')[1].split('// A real OS arrival')[0];
+  assert.match(service,/firstPlaybackArrival/);
+  assert.match(service,/!engine_\.hasBoundMixerRoute\(\)/);
+  assert.match(service,/!engine_\.hasRetainedNativeSession\(\)/);
+  assert.match(service,/logicalMixer_\.loaded\(\)\|\|armix::session::NativeMixerSessionStore/);
+  assert.match(service,/!operatorOutputMuted_/);
+  assert.match(service,/deviceApply_\.tryBegin\(NativeDeviceApplyCoordinator::Purpose::wasapiRecovery\)/);
+  assert.match(service,/deviceArrivalAt_=0;[\s\S]*armStartupDeviceOpen\(\)/);
+  assert.match(service,/firstRunPlaybackArrivalAllowed_&&!pendingDeviceApply_/);
+  assert.match(service,/startupError_=openFirstRunPlayback\(\)/);
+  assert.doesNotMatch(service,/deviceSettingsDirty_|requestAutomaticMain|prepareSmartMediaRoute|restoreSavedMixerSession/);
+  const apply=main.split('void applyCustomAudioDevice(')[1];
+  assert.match(apply,/firstRunPlaybackArrivalAllowed_=false;\s*pendingDeviceApply_/);
+  assert.match(apply,/firstRunPlaybackArrivalAllowed_=false;\s*const auto& typeName/);
 });
