@@ -276,6 +276,14 @@ if(ARMIX_NATIVE_WEBVIEW_FREE AND (NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BET
                                   ARMIX_M9_PRIVATE_RC OR ARMIX_RELEASE_TAG))
   message(FATAL_ERROR "Browser-free profile requires the dedicated native mixer and cannot qualify a public WebView build")
 endif()
+# FIELD always enables Multiband and Dynamic EQ. Reject an incompatible
+# mixer profile before any JUCE or asset preparation (not at the FX gate).
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true" AND ARMIX_NATIVE_MIXER_PILOT
+   AND NOT ARMIX_NATIVE_WEBVIEW_FREE)
+  message(FATAL_ERROR
+    "Native SVG FIELD requires ARMIX_NATIVE_MIXER_PRIMARY=ON and ARMIX_NATIVE_WEBVIEW_FREE=ON. "
+    "Use the dedicated native mixer FIELD lane; the generic WebView FIELD lane is not the SVG build.")
+endif()
 set(ARMIX_HAS_WEB_BROWSER 1)
 set(ARMIX_NEEDS_WEBVIEW2 ${WIN32})
 if(ARMIX_NATIVE_WEBVIEW_FREE)
