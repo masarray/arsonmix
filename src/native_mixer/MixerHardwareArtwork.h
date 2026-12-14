@@ -542,10 +542,10 @@ inline void paintChannelIdentityHeader(juce::Graphics& g,juce::Rectangle<int> r,
     text.removeFromRight(5);
     const auto badge=text.removeFromLeft(face.badge=="MASTER"?45:face.badge=="MONITOR"?52:32);
     text.removeFromLeft(5);
-    static const auto badgeFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f,true);
+    static const auto badgeFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f,true);
     g.setFont(badgeFont);
     paintIdentityCaption(g,face.badge,badge,juce::Justification::centredLeft,juce::Colour(0xe3f3f9fb));
-    static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+    static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f,true);
     g.setFont(nameFont);
     paintIdentityCaption(g,face.name,text,juce::Justification::centred,juce::Colour(0xfff3f9fb));
     // Stable vector glyphs for supported IDs; font fallback only for unknown symbols.
@@ -560,7 +560,7 @@ inline void paintChannelIdentityFooter(juce::Graphics& g,juce::Rectangle<int> r,
     paintChannelIdentityPlate(g,plate,face.accent,true,selected);
     auto caption=plate.withTrimmedTop(1).withTrimmedBottom(3);
     const auto icon=caption.removeFromRight(23).withWidth(21);
-    static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+    static const auto nameFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f,true);
     g.setFont(nameFont);
     paintIdentityCaption(g,face.name,caption.withTrimmedLeft(6).withTrimmedRight(2),
                          juce::Justification::centred,juce::Colour(0xfff6fbff));

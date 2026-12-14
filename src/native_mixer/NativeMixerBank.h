@@ -288,6 +288,7 @@ class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Lis
 public:
     using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
     static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
+    static constexpr int routeCaptionWidth=27;
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),formatKey(a),phaseKey(a){
@@ -567,8 +568,8 @@ public:
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
         art.drawRackPlate(g,fxHeader);
         g.setColour(juce::Colour(0xffdfe3e5));
-        static const auto rackHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f,true);
-        static const auto gainHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+        static const auto rackHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
+        static const auto gainHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
         g.setFont(processingView()==ProcessingView::gain?gainHeading:rackHeading);
         auto processingTitle=fxHeader.withTrimmedLeft(3);
         if(processingView()==ProcessingView::gain&&channel.role=="INPUT"){
@@ -582,7 +583,7 @@ public:
             (channel.role=="INPUT"?"INPUT GAIN":"WIRE GAIN"):"FX RACK",
             processingTitle,juce::Justification::centredLeft,1,.8f);
         if(fold.effects&&processingView()==ProcessingView::effects){
-            static const auto rackCountFont=armix::ui::EmbeddedInterLookAndFeel::font(10.f,false,true);
+            static const auto rackCountFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,false,true);
             g.setFont(rackCountFont);g.setColour(juce::Colour(0xffa9bdc7));
             g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.withTrimmedRight(29).removeFromRight(30),juce::Justification::centredRight);
         }
@@ -612,7 +613,7 @@ public:
                     drawRackRemove(g,remove,fxRemoveAvailable,fxRemoveAvailable&&pressedRemoveFx.isNotEmpty()&&
                         pressedRemoveFx==insert.instance);
                     g.setColour(face==FxPowerFace::on?juce::Colour(0xffe0e8ec):juce::Colour(0xffa2aaae));
-                    static const auto insertFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+                    static const auto insertFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f,true);
                     g.setFont(insertFont);
                     g.drawText(insert.name,label.reduced(2,0),juce::Justification::centredLeft,true);
                     slots.removeFromTop(fxRowGap);
@@ -626,7 +627,8 @@ public:
                         g.fillRect(r.reduced(2));
                     }
                     g.setColour(juce::Colour(fxAddAvailable?0xff9aaeb6:0xff6f8087));
-                    g.setFont(juce::FontOptions(11.f));
+                    static const auto addFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f);
+                    g.setFont(addFont);
                     g.drawText("+ Add FX",r.withTrimmedLeft(27).withTrimmedRight(2),juce::Justification::centredLeft,true);
                 }
             }else{
@@ -646,8 +648,11 @@ public:
             g.setOpacity(1);
             art.drawImage(g,art.panCap(),{x-panCapWidth*.5f,pb.toFloat().getCentreY()-.5f*panCapHeight+panCapOffsetY,panCapWidth,panCapHeight});
         }
-        g.setColour(juce::Colour(0xffc7d4d9));g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
-        g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa6cfda));
+        static const auto panLabel=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
+        static const auto panValue=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f);
+        g.setFont(panLabel);g.setColour(juce::Colour(0xffc7d4d9));
+        g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
+        g.setFont(panValue);g.setColour(juce::Colour(0xffa6cfda));
         const auto percent=juce::roundToInt(value*100.f);
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
@@ -918,7 +923,7 @@ private:
     juce::Rectangle<int> routeFieldBounds(int field)const{
         auto route=row(Row::route).reduced(4,3);
         route.removeFromTop(21+26*field);
-        return route.removeFromTop(26).withTrimmedLeft(24);
+        return route.removeFromTop(26).withTrimmedLeft(routeCaptionWidth);
     }
     juce::ScrollBar rackScroll{true};
     int fxFirst=0;
@@ -1092,10 +1097,10 @@ private:
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
     static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false){
-        static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
-        static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f);
+        static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
+        static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f);
         g.setFont(captionFont);g.setColour(juce::Colour(0xffe0e3e5));
-        g.drawFittedText(label,b.removeFromLeft(24),juce::Justification::centredLeft,1,.8f);
+        g.drawFittedText(label,b.removeFromLeft(routeCaptionWidth).withTrimmedRight(1),juce::Justification::centredLeft,1,.85f);
         b=b.reduced(0,readOnly?2:1);g.setColour(juce::Colour(readOnly?0xff1c2529:0xff171a1c));
         g.fillRoundedRectangle(b.toFloat(),2);
         g.setColour(juce::Colour(readOnly?0xff3e494e:0xff494e51));g.drawRoundedRectangle(b.toFloat().reduced(.5f),2,1);
