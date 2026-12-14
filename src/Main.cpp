@@ -7733,6 +7733,12 @@ private:
             for(const auto& n:type->getDeviceNames(false))outputs.add(n);
             item->setProperty("inputs",juce::var(inputs));
             item->setProperty("outputs",juce::var(outputs));
+            if(startupAudioSetupMissingProfile_&&type->getTypeName()=="Windows Audio"
+               &&type->hasSeparateInputsAndOutputs()&&!inputs.isEmpty()){
+                const int index=type->getDefaultDeviceIndex(true);
+                if(juce::isPositiveAndBelow(index,inputs.size()))
+                    item->setProperty("defaultCapture",inputs[index]);
+            }
             types.add(juce::var(item.release()));
         }
         currentType=manager.getCurrentAudioDeviceType();
@@ -7751,7 +7757,7 @@ private:
         inventory->setProperty("driverReadbackStale",readbackBlocked);
         inventory->setProperty("firstSetup",startupAudioSetupMissingProfile_);
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        if(scanSafe&&smartStarterInputsAllowed()) {
+        if(!readbackBlocked&&smartStarterInputsAllowed()) {
             const auto asio=armix::native_mixer::NativeDeviceEndpoints::typeFor(juce::var(types),"ASIO");
             const auto ins=armix::native_mixer::deviceNames(asio.getProperty("inputs",{}));
             const auto outs=armix::native_mixer::deviceNames(asio.getProperty("outputs",{}));
@@ -22164,11 +22170,9 @@ private:
             const bool graceExpired = juce::Time::getMillisecondCounter() - guiReadyTick_ >= 8000u;
             if (ready || graceExpired)
             {
-                if (!workspaceAvailable)
-                    nativeMixerHost_->presentAudioIoRecovery(startupAudioSetupMissingProfile_);
                 startupPresentationReleased_ = true;
                 diagnostics_.record (ready ? "NATIVE_STARTUP_WORKSPACE_READY" : "NATIVE_STARTUP_RECOVERY_PRESENTED",
-                                     workspaceAvailable ? "Canonical mixer workspace staged" : "Audio I/O available; workspace still pending");
+                                     workspaceAvailable ? "Canonical mixer workspace staged" : "Mixer revealed; assistant owns any device prompt");
                 if (onStartupStage_) onStartupStage_ (2);
             }
         }
@@ -23024,14 +23028,13 @@ private:
         // shared by onboarding, recovery and manual opening. Neither status
         // delivery nor a new fault resets it, including a WebView reload.
         const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
-        const bool setupNeeded=!audioRecoveryPreviouslyBound_&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
+        const bool setupNeeded=(startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&
             !automaticDriverLifecycleBlocked()&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
-            ((startupAudioSetupMissingProfile_&&
-              (!firstRunPlaybackReady_||!engine_.directRouteAuthorized()))||savedMixerNeedsDevice||
+            (startupAudioSetupMissingProfile_||savedMixerNeedsDevice||
              (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
         state.getDynamicObject()->setProperty("startupAudioSetupReason",
@@ -23088,12 +23091,14 @@ private:
                 nativeMixerHost_->setSmartIoPlaybackDevice(!endpointLost&&
                     bool(state.getProperty("connected",false))&&int(state.getProperty("deviceOutputChannels",0))>0
                     ?state.getProperty("outputDevice",{}).toString():juce::String{});
-            // Runtime recovery stays on the mixer. First-run onboarding
-            // still owns its separate full-window setup path.
+            // Both startup and runtime prompts stay on the mixer. The full
+            // setup window belongs to an explicit operator action only.
             if(nativeGuiReady_&&isShowing()){
                 if(!recoveryNeeded)nativeMixerHost_->clearAudioIoRecovery();
-                if(setupNeeded)
-                    nativeMixerHost_->presentAudioIoRecovery(startupAudioSetupMissingProfile_);
+                if(setupNeeded){
+                    startupAudioSetupPresented_=true;
+                    nativeMixerHost_->offerStartupAudioSetup();
+                }
                 else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_){
                     nativeSetupRecoveryEpisode_=recoveryEpisode;
                     nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode);

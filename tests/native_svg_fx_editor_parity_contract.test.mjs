@@ -38,7 +38,7 @@ test('native splash waits for the real mixer workspace and PFL still paints with
   assert.doesNotMatch(source,/NATIVE_STARTUP_SHELL_READY/);
   assert.match(source,/const bool ready = workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_/);
   assert.match(source,/const bool graceExpired = [^;]* >= 8000u/);
-  assert.match(source,/if \(!workspaceAvailable\)\s*nativeMixerHost_->presentAudioIoRecovery/);
+  assert.match(source,/if \(ready \|\| graceExpired\)\s*\{\s*startupPresentationReleased_ = true/);
   assert.match(source,/nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_[^;]*visibleStrips\(\) > 0/);
   assert.match(source,/nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_/);
   assert.match(bank,/pfl\.setAcceptedFace\(p\.pflRequested==c\.id\?KeyFace::on:KeyFace::off\)/);

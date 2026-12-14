@@ -31,7 +31,8 @@ public:
         addAndMakeVisible(close);
         addChildComponent(useDevice);addChildComponent(manual);
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
-        useDevice.onClick=[this]{if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
+        useDevice.onClick=[this]{if(phase==Stage::standby&&micAvailable){if(onConnectMic)onConnectMic();}
+            else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
         grip.onStart=[this]{dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
         grip.onMove=[this](juce::Point<int> delta){
@@ -77,13 +78,29 @@ public:
     }
     void placeIn(juce::Rectangle<int> area,int width){
         placement=area;
-        const int height=std::min(area.getHeight(),phase==Stage::recovery?recoveryHeight:preferredHeight);
+        const int height=std::min(area.getHeight(),hasActions()?recoveryHeight:preferredHeight);
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual;
+    std::function<void()> onUseDevice,onManual,onConnectMic;
+    void setMicAvailable(bool available){
+        if(micAvailable==available)return;
+        micAvailable=available;
+        if(phase==Stage::standby)refreshMicAction();
+    }
+    juce::Component& choiceAnchor() noexcept {return useDevice;}
+    void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail){
+        offerRecovery(deviceName,detail);
+        if(!recoveryShowing())return;
+        startupPrompt=true;
+        useDevice.setButtonText("Choose device");
+        useDevice.setVisible(choices);
+        resized();repaint();
+    }
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
+        startupPrompt=false;
+        useDevice.setButtonText("Use this device");
         // Stay visible during the episode; a timer never accepts a device.
         present(Stage::recovery,suggested.isNotEmpty()?suggested:juce::String("Audio Asistant"),
                 reason.isNotEmpty()?reason:suggested.isNotEmpty()?juce::String("Device disconnected"):juce::String("No safe output suggestion"));
@@ -141,7 +158,9 @@ public:
         close.setBounds(getWidth()-32,7,24,24);
         auto actions=getLocalBounds().reduced(10,0).removeFromBottom(38).withHeight(27);
         if(useDevice.isVisible()){
-            useDevice.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);
+            if(manual.isVisible()){
+                useDevice.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);
+            }else useDevice.setBounds(actions);
         }
         manual.setBounds(actions);
     }
@@ -152,7 +171,7 @@ public:
             case Stage::preparing:return "Setting up audio";
             case Stage::routeReady:return "Audio is ready";
             case Stage::deviceReady:return "Audio interface connected";
-            case Stage::recovery:return "Choose an output";
+            case Stage::recovery:return startupPrompt?"Choose your audio device":"Choose an output";
         }
         return {};
     }
@@ -173,9 +192,9 @@ public:
         const auto now=juce::Time::getMillisecondCounter();
         const auto motionAge=now-motionStarted;
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted));
-        const bool shortRecovery=phase==Stage::recovery&&getHeight()<104;
+        const bool shortRecovery=hasActions()&&getHeight()<104;
         const int textHeight=hint.isEmpty()||shortRecovery?39:55;
-        const auto textY=phase==Stage::recovery?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
+        const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
         auto text=juce::Rectangle<int>(art.getRight()+12,textY-textHeight/2,
             juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
@@ -192,7 +211,15 @@ public:
         }
     }
 private:
+    bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&micAvailable);}
+    void refreshMicAction(){
+        if(micAvailable)useDevice.setButtonText("Set up mic");
+        useDevice.setVisible(micAvailable);
+        if(!placement.isEmpty())placeIn(placement,getWidth());
+        resized();repaint();
+    }
     void refreshIdle(){
+        refreshMicAction();
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription(playbackDevice.isEmpty()?juce::String("Audio device setup and recovery"):
@@ -267,7 +294,7 @@ private:
     juce::Rectangle<int> artworkBounds() const noexcept {
         const auto body=panelBounds();
         const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
-        const auto artArea=phase==Stage::recovery?body.withTrimmedBottom(31.f):body;
+        const auto artArea=hasActions()?body.withTrimmedBottom(31.f):body;
         const auto height=juce::jlimit(1.f,60.f,artArea.getHeight()-5.f);
         return juce::Rectangle<float>(body.getX()+5.f,artArea.getCentreY()-height*.5f,artWidth,height).toNearestInt();
     }
@@ -486,6 +513,7 @@ private:
         const bool primary_;
     };
     DismissButton close;
+    bool startupPrompt=false,micAvailable=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     juce::String device{"Audio Asistant"},hint,playbackDevice;

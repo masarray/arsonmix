@@ -4432,6 +4432,26 @@ int runBankProbe(int argc,char** argv){
         }
         check(!shell.audioIoShowing(),"manual close does not reopen I/O");
         submitted=0;
+        const auto startupCatalog=juce::JSON::parse(R"JSON({
+          "firstSetup":true,"starterInputsAllowed":true,"driverReadbackStale":false,"verifiedFirstRunAsio":"USB Interface",
+          "active":{"deviceGeneration":8,"driverReadbackStale":false,"authorized":true,"open":true,"backend":"Windows Audio","captureDevice":"","playbackDevice":"Built-in Speakers"},
+          "types":[{"name":"ASIO","separate":false,"inputs":["USB Interface"],"outputs":["USB Interface"]},
+                   {"name":"Windows Audio","separate":true,"inputs":["Built-in Mic"],"outputs":["Built-in Speakers"],"defaultCapture":"Built-in Mic"}]
+        })JSON");
+        shell.offerStartupAudioSetup();
+        shell.deviceInventory(startupCatalog);
+        const auto offered=assistantStartupChoices(startupCatalog);
+        check(offered.size()==3&&offered[0]==NativeDeviceEndpoints{"ASIO","USB Interface","USB Interface"}&&
+            offered[1]==NativeDeviceEndpoints{"Windows Audio","Built-in Mic","Built-in Speakers"}&&
+            offered[2].capture.isEmpty(),"verified interface first; Windows mic and output-only remain real explicit choices");
+        const auto chosen=nativeDeviceRequest(startupCatalog,offered[0].backend,offered[0].capture,offered[0].playback,0.,0,"native-io-startup-test",true);
+        check(chosen.getProperty("config",{}).getProperty("seedStarterInputs",{})==juce::var(true)&&
+            submitted==1&&use->isShowing()&&use->getButtonText()=="Choose device"&&manual->isShowing()&&
+            !shell.audioIoShowing(),"startup with working playback still offers mic setup without opening Audio I/O");
+        manual->onClick();
+        check(shell.audioIoShowing(),"explicit Manual can still open full Audio I/O at startup");
+        manualPanel->hide();
+        submitted=0;
         auto* recovery=locate(locate,shell);
         check(recovery&&recovery->isShowing()&&submitted==0&&shell.nativeActive(),
               "real desktop shows native recovery without an automatic transaction");

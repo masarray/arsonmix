@@ -57,9 +57,10 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(main,/if\(startupAudioSetupMissingProfile_\)return;/);
   assert.doesNotMatch(main,/SetDefaultEndpoint|setDefaultAudioEndpoint/);
 });
-test('no-profile startup only presents setup if verified playback is unavailable',()=>{
+test('no-profile startup offers the Assistant even when playback-only has started',()=>{
   const gate=main.split('const bool setupNeeded=')[1].split('setProperty("startupAudioSetupRequired"')[0];
-  assert.match(gate,/startupAudioSetupMissingProfile_&&\s*\(!firstRunPlaybackReady_\|\|!engine_\.directRouteAuthorized\(\)\)/);
+  assert.match(gate,/startupAudioSetupMissingProfile_\|\|savedMixerNeedsDevice/);
+  assert.match(main,/if\(setupNeeded\)\{\s*startupAudioSetupPresented_=true;\s*nativeMixerHost_->offerStartupAudioSetup\(\)/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
 });
 test('Browser and Player share silent graph admission before native callback readback',()=>{
@@ -119,7 +120,8 @@ test('startup reveal preserves the native workspace and WebView frame gates',()=
   assert.match(native,/nativeMixerHost_->nativeSurface\(\)\.visibleStrips\(\) > 0/);
   assert.match(native,/workspaceAvailable && nativeStartupWorkspaceStaged_ && !startupIsolatedRestorePending_/);
   assert.match(native,/guiReadyTick_ >= 8000u[\s\S]*?if \(ready \|\| graceExpired\)/);
-  assert.match(native,/presentAudioIoRecovery[\s\S]*?startupPresentationReleased_ = true[\s\S]*?onStartupStage_ \(2\)/);
+  assert.match(native,/startupPresentationReleased_ = true[\s\S]*?onStartupStage_ \(2\)/);
+  assert.doesNotMatch(native,/presentAudioIoRecovery|openAudioIo/);
   assert.doesNotMatch(native,/browser_\.|evaluateJavascript/);
   const webview=timer.split('#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)\n        if (!browser_.loaded')[1];
   assert.ok(webview,'WebView-only startup gate must exist');
@@ -217,7 +219,7 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(main,/!endpointLost[\s\S]*?state\.getProperty\("outputDevice"/);
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
   assert.match(host,/menu.addItem\(22,"Show Audio Asistant"\)/);
-  assert.match(host,/result==22\)\{safe->smartIoToast.showAssistant\(\);return;/);
+  assert.match(host,/result==22\)\{\s*safe->smartIoToast.showAssistant\(\);/);
   assert.match(toast,/close.onClick=\[this\]\{dismissed=true;clearStatus\(\);syncVisibility\(\);\}/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
@@ -239,4 +241,16 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   assert.match(use,/recoveryOutputCandidate[\s\S]*?nativeDeviceRequest[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
   assert.match(host,/smartIoToast\.onManual=\[this\][\s\S]*?presentAudioIoRecovery\(\)/);
   assert.match(toast,/mixer\.smartIo\.useDevice[\s\S]*?mixer\.smartIo\.manual/);
+});
+
+test('Assistant uses the same Apply with starter capture consent, without opening the full pane',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const use=host.split('void chooseStartupAudioDevice()')[1].split('void useSmartIoRecoveryOutput()')[0];
+  assert.match(use,/generation!=inventory[\s\S]*?nativeDeviceRequest\(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,true\)/);
+  assert.doesNotMatch(use,/presentAudioIoRecovery|openAudioIo/);
+  const mic=host.split('std::uint64_t assistantMicTarget()')[1].split('void showStartupAudioChoices')[0];
+  assert.match(mic,/physicalPatchAdmitted/);
+  assert.match(mic,/c.source=="None"[\s\S]*?e.enabled&&e.primary/);
+  assert.match(mic,/routingProjection\(\).epoch!=epoch[\s\S]*?assignNewlyOpenedInput/);
+  assert.doesNotMatch(mic,/requestAutomaticMain|setMonitorEnabled|audioDeviceApply/);
 });

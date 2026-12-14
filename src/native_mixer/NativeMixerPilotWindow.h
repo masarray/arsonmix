@@ -420,11 +420,17 @@ private:
         addChildComponent(smartIoToast);
         smartIoToast.setComponentID("mixer.smartIo.toast");
         smartIoToast.setAlwaysOnTop(true);
-        smartIoToast.onUseDevice=[this]{useSmartIoRecoveryOutput();};
+        smartIoToast.onUseDevice=[this]{
+            if(smartIoStartup)chooseStartupAudioDevice();else useSmartIoRecoveryOutput();
+        };
+        smartIoToast.onConnectMic=[this]{chooseAssistantMic();};
         smartIoToast.onManual=[this]{
-            if(!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing())return;
+            if((!smartIoRecoveryEpisode&&!smartIoStartup)||!smartIoToast.recoveryShowing())return;
+            const bool first=smartIoStartup&&smartIoRecoveryInventory.getProperty("firstSetup",{})==juce::var(true);
+            smartIoStartup=false;
             clearAudioIoRecovery();
-            presentAudioIoRecovery(); // full window only for this explicit manual choice
+            if(first)presentAudioIoRecovery(true);
+            else presentAudioIoRecovery(); // full window only for this explicit manual choice
         };
         audioPanel.onApply=[this](juce::var request){
             if(!dispatchFile)return;
@@ -487,7 +493,11 @@ private:
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
                     if(!safe||!safe->nativeActive()||result<1||result>22)return;
-                    if(result==22){safe->smartIoToast.showAssistant();return;}
+                    if(result==22){
+                        safe->smartIoToast.showAssistant();
+                        if(safe->smartIoStartup&&safe->smartIoRequest.isEmpty())safe->showStartupAudioChoices();
+                        return;
+                    }
                     if(result>=19){
                         constexpr std::array<Workflow,3> overflow{Workflow::fx,Workflow::routing,Workflow::scenes};
                         safe->showMixerWorkflow(overflow[std::size_t(result-19)]);return;
@@ -636,8 +646,16 @@ public:
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
+    void offerStartupAudioSetup(){
+        if(!nativeActive()||audioPanel.isVisible()||smartIoStartup)return;
+        smartIoStartup=true;
+        smartIoRecoveryInventory=juce::var{};
+        smartIoToast.showAssistant();
+        smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
+        dispatchAudioIo("nativeAudioIoInventory");
+    }
     void offerAudioIoRecovery(std::uint64_t episode){
-        if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoRecoveryEpisode==episode)return;
+        if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoRecoveryEpisode==episode)return;
         smartIoRecoveryEpisode=episode;
         smartIoRecoveryInventory=juce::var{};
         smartIoToast.showAssistant();
@@ -645,14 +663,21 @@ public:
         dispatchAudioIo("nativeAudioIoInventory"); // read once, no forced driver rescan
     }
     void clearAudioIoRecovery(){
-        smartIoRecoveryEpisode=0;smartIoRecoveryInventory=juce::var{};
-        if(smartIoToast.recoveryShowing())smartIoToast.clearStatus();
+        if(!smartIoRecoveryEpisode)return;
+        smartIoRecoveryEpisode=0;
+        if(!smartIoStartup)smartIoRecoveryInventory=juce::var{};
+        if(!smartIoStartup&&smartIoToast.recoveryShowing())smartIoToast.clearStatus();
     }
     void setMenuWordmark(juce::Image image){file.setWordmark(std::move(image));}
     std::function<void()> onAudioIoPresented;
     bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
     void deviceInventory(const juce::var& v){
         audioPanel.acceptInventory(v);
+        if(smartIoStartup&&smartIoToast.recoveryShowing()&&!audioPanel.isVisible()&&smartIoRequest.isEmpty()){
+            smartIoRecoveryInventory=v;
+            showStartupAudioChoices();
+            return;
+        }
         if(smartIoRecoveryEpisode&&smartIoToast.recoveryShowing()&&!audioPanel.isVisible()&&smartIoRecoveryRequest.isEmpty()){
             smartIoRecoveryInventory=v;
             const auto proposed=recoveryOutputCandidate(v);
@@ -670,6 +695,11 @@ public:
     void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
     void deviceInventoryRejected(const juce::String& reason){
         audioPanel.rejectInventory(reason);
+        if(smartIoStartup&&smartIoToast.recoveryShowing()){
+            smartIoRecoveryInventory=juce::var{};
+            smartIoToast.offerStartup("Audio Asistant",false,reason);
+            return;
+        }
         if(smartIoRecoveryEpisode&&smartIoToast.recoveryShowing()){
             smartIoRecoveryInventory=juce::var{};smartIoToast.offerRecovery({},reason);
         }
@@ -688,20 +718,25 @@ public:
            active.getProperty("driverReadbackStale",{})!=juce::var(false)||
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)){
-            if(assistantRequest&&smartIoRecoveryEpisode&&!audioPanel.isVisible()){
+            if(assistantRequest&&smartIoStartup&&!audioPanel.isVisible()){
+                showStartupAudioChoices("Device not ready. Try another or use Manual setup.");
+            }else if(assistantRequest&&smartIoRecoveryEpisode&&!audioPanel.isVisible()){
                 smartIoRecoveryInventory=juce::var{};
                 smartIoToast.offerRecovery({},v.getProperty("error","Choose a device manually").toString());
             }else smartIoToast.clearStatus();
             return;
         }
-        if(assistantRequest)clearAudioIoRecovery();
+        if(assistantRequest){smartIoStartup=false;smartIoRecoveryInventory=juce::var{};clearAudioIoRecovery();}
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
         const auto detail=active.getProperty("backend",{}).toString()+(live?" | Mixer routing active":" | Output not armed");
         showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
                          active.getProperty("playbackDevice",{}).toString(),detail);
     }
-    void setSmartIoPlaybackDevice(const juce::String& name){smartIoToast.setPlaybackDeviceName(name);}
+    void setSmartIoPlaybackDevice(const juce::String& name){
+        smartIoToast.setPlaybackDeviceName(name);
+        smartIoToast.setMicAvailable(name.isNotEmpty()&&assistantMicTarget()!=0);
+    }
     void showFirstPlaybackDevice(const juce::String& name){
         setSmartIoPlaybackDevice(name);
         showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,"Windows Audio | Playback device ready");
@@ -974,6 +1009,91 @@ private:
     juce::String smartIoRequest,lastAsioSuggestion,smartIoRecoveryRequest;
     std::uint64_t smartIoRecoveryEpisode=0;
     juce::var smartIoRecoveryInventory;
+    bool smartIoStartup=false;
+    // Existing Shows may deliberately leave IN disconnected. Offer a
+    // user-confirmed patch only, with no device reopen, fader or mute edit.
+    std::uint64_t assistantMicTarget(){
+        auto& bank=native.routingBank();
+        const auto& p=bank.routingProjection();
+        const auto& snapshot=bank.routingSnapshot();
+        if(!bank.routingReady()||!p.main||!physicalPatchAdmitted(p,snapshot))return 0;
+        const auto pins=verifiedPhysicalPins(snapshot,false);
+        if(pins.empty())return 0;
+        for(const auto& c:p.channels)if(c.known&&c.role=="INPUT"&&c.source=="None"&&
+            c.out==p.main&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+                return e.enabled&&e.primary&&e.from==c.id&&e.to==p.main;
+            }))return c.id;
+        return 0;
+    }
+    void chooseAssistantMic(){
+        auto& bank=native.routingBank();
+        const auto id=assistantMicTarget();
+        const auto p=bank.routingProjection();
+        const auto* channel=p.find(id);
+        if(!channel)return;
+        const auto pins=verifiedPhysicalPins(bank.routingSnapshot(),false);
+        juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
+        menu.addSectionHeader("Connect mic to "+channel->name);
+        for(const auto& [pin,name]:pins)menu.addItem(pin+1,name);
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(225),
+            [safe,id,epoch=p.epoch,workspace=p.workspace,pins](int item){
+            if(!safe||item<=0||safe->assistantMicTarget()!=id)return;
+            auto& bank=safe->native.routingBank();
+            if(bank.routingProjection().epoch!=epoch)return;
+            const auto pin=pins.find(item-1);
+            if(pin==pins.end())return;
+            bank.assignNewlyOpenedInput(id,workspace,pin->first,pin->second);
+        });
+    }
+    void showStartupAudioChoices(const juce::String& detail={}){
+        const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
+        const auto recommended=firstSetupAsioCandidate(smartIoRecoveryInventory);
+        smartIoToast.offerStartup(recommended.isNotEmpty()?recommended:juce::String("Audio Asistant"),
+            !choices.empty(),detail.isNotEmpty()?detail:choices.empty()
+                ?juce::String("Connect a device or use Manual setup")
+                :juce::String("Select the device you want to use"));
+    }
+    void chooseStartupAudioDevice(){
+        if(!dispatchFile||!smartIoStartup||!smartIoRequest.isEmpty()||
+           !smartIoToast.recoveryShowing()||audioPanel.isVisible())return;
+        const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
+        const auto generation=smartIoRecoveryInventory.getProperty("active",{}).getProperty("deviceGeneration",{});
+        if(choices.empty())return;
+        juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
+        menu.addSectionHeader("Choose your audio device");
+        for(std::size_t i=0;i<choices.size();++i){
+            const auto& option=choices[i];
+            auto label=option.playback;
+            if(option.capture.isEmpty())label+=" (output only)";
+            else if(option.capture!=option.playback)label+=" + "+option.capture;
+            else if(option.backend=="ASIO")label+=" (interface)";
+            menu.addItem(int(i+1),label);
+        }
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),
+            [safe,choices,generation](int n){
+            if(!safe||n<=0||std::size_t(n)>choices.size()||!safe->smartIoStartup||
+               !safe->smartIoToast.recoveryShowing()||!safe->smartIoRequest.isEmpty()||safe->audioPanel.isVisible())return;
+            const auto& inventory=safe->smartIoRecoveryInventory;
+            const auto current=assistantStartupChoices(inventory);
+            const auto& choice=choices[std::size_t(n-1)];
+            if(generation!=inventory.getProperty("active",{}).getProperty("deviceGeneration",{})||
+               std::find(current.begin(),current.end(),choice)==current.end())return;
+            const auto id="native-io-"+juce::Uuid().toDashedString();
+            auto request=nativeDeviceRequest(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,true);
+            if(!request.isObject()){safe->showStartupAudioChoices("Device list changed. Choose again.");return;}
+            safe->smartIoRecoveryRequest=safe->smartIoRequest=id;
+            safe->showSmartIoToast(NativeSmartIoToast::Stage::preparing,choice.playback,"Checking the device and routing");
+            juce::Timer::callAfterDelay(30'000,[safe,id]{
+                if(!safe||safe->smartIoRecoveryRequest!=id)return;
+                safe->smartIoRecoveryRequest.clear();
+                if(safe->smartIoRequest==id)safe->smartIoRequest.clear();
+                if(safe->smartIoStartup&&!safe->audioPanel.isVisible())safe->showStartupAudioChoices("No device response yet");
+            });
+            safe->dispatchFile(std::move(request));
+        });
+    }
     void useSmartIoRecoveryOutput(){
         if(!dispatchFile||!nativeActive()||!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing()||
            audioPanel.isVisible()||!smartIoRequest.isEmpty())return;

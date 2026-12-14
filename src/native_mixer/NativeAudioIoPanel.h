@@ -158,6 +158,28 @@ inline std::vector<NativeDeviceEndpoints> firstSetupDeviceChoices(const juce::va
     if(it!=options.end())std::rotate(options.begin(),it,it+1);
     return options;
 }
+// Assistant selection is explicit. Prioritize a proved vendor interface;
+// a clearly labelled Windows default mic is offered, never silently patched.
+inline std::vector<NativeDeviceEndpoints> assistantStartupChoices(const juce::var& inventory){
+    const auto active=inventory.getProperty("active",{}), types=inventory.getProperty("types",{});
+    if(inventory.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       active.getProperty("driverReadbackStale",{})!=juce::var(false))return {};
+    auto options=quickMainOutputChoices(inventory);
+    if(inventory.getProperty("starterInputsAllowed",{})==juce::var(true)){
+        const auto windows=NativeDeviceEndpoints::typeFor(types,"Windows Audio");
+        const auto mic=windows.getProperty("defaultCapture",{}).toString();
+        std::vector<NativeDeviceEndpoints> duplex;
+        for(const auto& option:options)if(option.backend=="Windows Audio"&&option.capture.isEmpty()&&mic.isNotEmpty()){
+            NativeDeviceEndpoints pair{option.backend,mic,option.playback};
+            if(pair.offeredBy(types))duplex.push_back(std::move(pair));
+        }
+        options.insert(options.begin(),duplex.begin(),duplex.end());
+    }
+    const auto proved=firstSetupAsioCandidate(inventory);
+    const auto it=std::find(options.begin(),options.end(),NativeDeviceEndpoints{"ASIO",proved,proved});
+    if(it!=options.end())std::rotate(options.begin(),it,it+1);
+    return options;
+}
 // Read-only counterpart to WebView setupLatencyReadback. Unknown clock or
 // missing driver hints must never look like zero added delay.
 inline juce::String nativeDeviceLatencyLabel(const juce::var& active,bool same){
