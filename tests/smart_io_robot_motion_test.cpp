@@ -7,8 +7,8 @@
 using armix::native_mixer::SmartIoRobotExpression;
 using armix::native_mixer::smartIoRobotPose;
 int main() {
-    const auto right=smartIoRobotPose(2450,0);
-    const auto left=smartIoRobotPose(8260,0);
+    const auto right=smartIoRobotPose(4440,0);
+    const auto left=smartIoRobotPose(14890,0);
     assert(right.head>.95f && left.head<-.95f);
     auto w0=smartIoRobotPose(0,0);
     assert(w0.expression==SmartIoRobotExpression::warm && w0.eyelid==1.f);
@@ -16,7 +16,8 @@ int main() {
         int blinks=0,shortToastBlinks=0;
         std::uint32_t first=0,last=0,shortest=99999,longest=0;
         bool closed=false, changesWithSeed=false, movesEyesAlone=false, blinksAlone=false;
-        std::array<bool,4> seen{};
+        int headSamples=0;
+        std::array<bool,6> seen{};
         for(std::uint32_t age=0;age<30000;++age) {
             const auto a=smartIoRobotPose(age,seed), b=smartIoRobotPose(age,seed+97u);
             assert(a.head==b.head); // Changing facial randomness never changes head timing.
@@ -24,6 +25,9 @@ int main() {
             movesEyesAlone|=std::abs(a.gaze)>.9f&&a.head==0.f;
             blinksAlone|=a.eyelid<.02f&&a.head==0.f;
             seen[static_cast<unsigned>(a.expression)]=true;
+            if(std::abs(a.head)>.001f)++headSamples;
+            if(age<4000)assert(a.head==0.f);
+            assert(a.expressionStrength>=0.f&&a.expressionStrength<=1.f);
             if(a.eyelid<.15f&&!closed){
                 if(blinks==0)first=age;
                 else {shortest=std::min(shortest,age-last);longest=std::max(longest,age-last);}
@@ -37,6 +41,7 @@ int main() {
         assert(first>=445u&&first<830u&&shortToastBlinks>=2);
         assert(blinks>=15&&blinks<=17&&longest>shortest+220u&&shortest>950u);
         assert(changesWithSeed&&movesEyesAlone&&blinksAlone);
-        assert(std::count(seen.begin(),seen.end(),true)>=3);
+        assert(std::count(seen.begin(),seen.end(),true)>=5);
+        assert(headSamples<3400);
     }
 }

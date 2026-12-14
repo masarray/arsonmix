@@ -181,9 +181,12 @@ private:
 
         const bool ready=stage==Stage::routeReady;
         const bool thinking=stage==Stage::preparing;
-        const bool curious=pose.expression==SmartIoRobotExpression::curious;
-        const bool delighted=pose.expression==SmartIoRobotExpression::delighted&&pose.eyelid>.82f;
+        const auto strength=pose.expressionStrength;
+        const bool curious=pose.expression==SmartIoRobotExpression::curious&&strength>.53f;
+        const bool delighted=pose.expression==SmartIoRobotExpression::delighted&&strength>.5f&&pose.eyelid>.82f;
         const bool focused=pose.expression==SmartIoRobotExpression::focused;
+        const bool playful=pose.expression==SmartIoRobotExpression::playful;
+        const bool bright=pose.expression==SmartIoRobotExpression::bright;
         const auto glow=juce::Colour(ready?0xff63f4ff:0xff3bdeff);
         const float shift=pose.gaze*(curious?.062f:.037f);
         for(int i=0;i<2;++i){
@@ -201,15 +204,18 @@ private:
                 g.strokePath(lid,juce::PathStrokeType(.017f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
                 continue;
             }
-            const float w=(i==0?.145f:.164f)*(focused?1.04f:1.f);
-            const float baseH=(front?.271f:.197f)*(focused?.68f:thinking?.92f:1.f);
-            const float h=juce::jmax(.013f,baseH*pose.eyelid*(curious&&i==0?1.10f:1.f));
+            const float w=(i==0?.145f:.164f)*(bright?1.f+.13f*strength:1.f);
+            const float baseH=(front?.271f:.197f)*(focused?1.f-.32f*strength:thinking?.92f:1.f);
+            const float wink=playful&&i==0?1.f-.88f*strength:1.f;
+            const float h=juce::jmax(.013f,baseH*pose.eyelid*wink*(curious&&i==0?1.10f:1.f));
             const juce::Rectangle<float> pupil(x-w*.5f,y-h*.5f,w,h);
-            g.setColour(glow.withAlpha(.14f));g.fillEllipse(pupil.expanded(.020f,.012f));
+            g.setColour(glow.withAlpha(bright?.14f+.16f*strength:.14f));
+            g.fillEllipse(pupil.expanded(.020f,.012f));
             g.setColour(glow);g.fillEllipse(pupil);
-            if(pose.eyelid>.72f){
+            if(pose.eyelid*wink>.72f){
                 g.setColour(juce::Colour(0xffd1fdff));
                 g.fillEllipse(x+w*.14f,y-h*.29f,.020f,.016f);
+                if(bright&&strength>.5f)g.fillEllipse(x-w*.14f,y+h*.13f,.012f,.010f);
             }
         }
         const float mouthY=(front?.720f:.486f)-(focused?.013f:0.f);
@@ -218,9 +224,11 @@ private:
         if(curious){
             g.drawEllipse(mx-.023f,mouthY-.017f,.046f,.050f,.010f);
         }else{
-            const float spread=delighted?.060f:.044f;
+            const float spread=delighted?.060f:bright?.044f+.013f*strength:.044f;
             juce::Path smile;smile.startNewSubPath(mx-spread,mouthY);
-            smile.quadraticTo(mx,mouthY+(delighted?.062f:ready?.050f:focused?.012f:.034f),mx+spread,mouthY+.003f);
+            const float bend=delighted?.062f:ready?.050f:focused?.034f-.022f*strength:.034f;
+            smile.quadraticTo(mx+(playful?.014f*strength:0.f),mouthY+bend,mx+spread,
+                              mouthY+(playful?-.010f*strength:.003f));
             g.strokePath(smile,juce::PathStrokeType(.011f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
 
