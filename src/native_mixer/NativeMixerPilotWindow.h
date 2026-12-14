@@ -222,7 +222,9 @@ public:
 private:
     NativeMixerHostSurface(juce::Component* compatibility,std::function<void(juce::var)> dispatch,
                           juce::File preferences):
-        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)),project(native.artwork()),groupConfirm(native.artwork()),showLibrary(native.artwork()){
+        legacy(compatibility),native(dispatch,preferences),dispatchFile(std::move(dispatch)),project(native.artwork()),groupConfirm(native.artwork()),showLibrary(native.artwork()){
+        if(preferences!=juce::File{})
+            smartIoToast.setPositionFile(preferences.getSiblingFile("smart-io-assist-position-v1.txt"));
         setOpaque(true);
         if(legacy){addChildComponent(*legacy);legacy->setVisible(false);}
         addChildComponent(native);
@@ -664,7 +666,9 @@ public:
         showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
                          active.getProperty("playbackDevice",{}).toString(),detail);
     }
+    void setSmartIoPlaybackDevice(const juce::String& name){smartIoToast.setPlaybackDeviceName(name);}
     void showFirstPlaybackDevice(const juce::String& name){
+        setSmartIoPlaybackDevice(name);
         showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,"Windows Audio | Playback device ready");
     }
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
@@ -731,11 +735,12 @@ public:
         if(legacy)legacy->setBounds(area);
         const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
         constexpr int edge=10;
-        const auto petArea=mixerArea.withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
+        // The native Browser paints offscreen frames as JUCE siblings, so the
+        // assistant can float above its dock in the same top-level client area.
+        const auto petArea=area.withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
             .withTrimmedBottom(mixerStatusBarHeight).reduced(edge);
         const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
-        smartIoToast.setBounds(petArea.getRight()-toastWidth,
-            petArea.getBottom()-NativeSmartIoToast::preferredHeight,toastWidth,NativeSmartIoToast::preferredHeight);
+        smartIoToast.placeIn(petArea,toastWidth);
         smartIoToast.setOverlayAvailable(nativeSelected&&toastWidth>=NativeSmartIoToast::minimumWidth&&
             petArea.getHeight()>=NativeSmartIoToast::preferredHeight);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;

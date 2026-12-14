@@ -206,11 +206,15 @@ test('Smart I/O recovery suggests but does not open a different physical output'
   assert.match(main,/void serviceRetainedDeviceArrival\(\)\s*\{\s*if\(!deviceArrivalAt_\|\|pendingDeviceApply_\)return/);
 });
 
-test('floating assistant has an idle state, a close-only hit target and a manual reopen',()=>{
+test('floating assistant has an idle state, drag-and-close hit targets and a manual reopen',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   assert.match(host,/smartIoToast.setOverlayAvailable\(nativeSelected/);
-  assert.match(host,/setBounds\(petArea.getRight\(\)-toastWidth,[\s\S]*?petArea.getBottom\(\)-NativeSmartIoToast::preferredHeight/);
+  assert.match(host,/const auto petArea=area\.withTrimmedTop/);
+  assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
+  assert.match(toast,/relative\{1\.f,1\.f\}/);
+  assert.match(toast,/positionFile\.replaceWithText/);
+  assert.match(main,/!endpointLost[\s\S]*?state\.getProperty\("outputDevice"/);
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
   assert.match(host,/menu.addItem\(22,"Show Smart I\/O Assist"\)/);
   assert.match(host,/result==22\)\{safe->smartIoToast.showAssistant\(\);return;/);

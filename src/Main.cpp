@@ -22962,6 +22962,12 @@ private:
                 double(state.getProperty("driverBufferPeakRight",0.0)))>0.00001;
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),
                 callbackFault,operatorOutputMuted_,outputSignal);
+            // Read existing accepted runtime status only; don't query the
+            // driver or use the draft Audio I/O selection for this label.
+            if(!deviceApply_.busy()&&!callbackFault)
+                nativeMixerHost_->setSmartIoPlaybackDevice(!endpointLost&&
+                    bool(state.getProperty("connected",false))&&int(state.getProperty("deviceOutputChannels",0))>0
+                    ?state.getProperty("outputDevice",{}).toString():juce::String{});
             // Opening this nonmodal panel only reads inventory. A later
             // distinct recovery episode can offer it once without nagging.
             if(nativeGuiReady_&&isShowing()){

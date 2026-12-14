@@ -5,6 +5,8 @@
 #include "SmartIoRobotMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
+#include <functional>
+#include <optional>
 
 namespace armix::native_mixer {
 // Presentation only. The caller supplies the lifecycle receipt; the timer
@@ -14,17 +16,65 @@ public:
     static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84;
     enum class Stage { standby, detected, preparing, deviceReady, routeReady };
     NativeSmartIoToast() {
-        // The floating card never steals mixer clicks. Only its close button
-        // handles input; this is not a desktop-wide always-on-top window.
+        // Only the small drag handle and close button capture input.
+        // The rest remains click-through, including over the Browser canvas.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
+        addAndMakeVisible(grip);
         addAndMakeVisible(close);
+        grip.onStart=[this]{dragOrigin=getPosition();};
+        grip.onMove=[this](juce::Point<int> delta){
+            if(placement.isEmpty()||(delta==juce::Point<int>{}&&!dragged))return;
+            const auto next=dragOrigin+delta;
+            const int travelX=juce::jmax(0,placement.getWidth()-getWidth());
+            const int travelY=juce::jmax(0,placement.getHeight()-getHeight());
+            const int x=juce::jlimit(0,travelX,next.x-placement.getX());
+            const int y=juce::jlimit(0,travelY,next.y-placement.getY());
+            if(travelX>0)relative.x=float(x)/float(travelX);
+            if(travelY>0)relative.y=float(y)/float(travelY);
+            dragged=true;setTopLeftPosition(placement.getX()+x,placement.getY()+y);
+        };
+        grip.onEnd=[this]{
+            if(dragged&&positionFile!=juce::File{}&&positionFile.getParentDirectory().createDirectory().wasOk()){
+                // Store once on release, never on resize, animation or audio readback.
+                static_cast<void>(positionFile.replaceWithText(juce::String(relative.x,6)+","+juce::String(relative.y,6)));
+            }
+            dragged=false;
+        };
         close.setComponentID("mixer.smartIo.dismiss");
         close.setTitle("Hide Smart I/O Assist");
         close.setDescription("Hides the assistant without changing audio");
         close.setTooltip("Hide Smart I/O Assist");
         close.onClick=[this]{dismissed=true;clearStatus();syncVisibility();};
         setVisible(false);
+    }
+    void setPositionFile(juce::File file){
+        positionFile=std::move(file);
+        if(!positionFile.existsAsFile()||positionFile.getSize()>80)return;
+        const auto fields=juce::StringArray::fromTokens(positionFile.loadFileAsString().trim(),",","");
+        if(fields.size()!=2)return;
+        // Persist only finite ratios; reject malformed or foreign settings.
+        const auto parse=[](const juce::String& s)->std::optional<float>{
+            if(s.isEmpty()||!s.containsOnly("0123456789.")||s.containsOnly(".")||
+               s.indexOfChar('.')!=s.lastIndexOfChar('.'))return {};
+            const auto n=s.getFloatValue();
+            if(!std::isfinite(n)||n<0.f||n>1.f)return {};
+            return n;
+        };
+        const auto x=parse(fields[0]),y=parse(fields[1]);
+        if(x&&y)relative={*x,*y};
+    }
+    void placeIn(juce::Rectangle<int> area,int width){
+        placement=area;
+        const int height=preferredHeight;
+        setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
+                  area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
+    }
+    void setPlaybackDeviceName(const juce::String& name){
+        const auto next=name.trim().substring(0,160);
+        if(next==playbackDevice)return;
+        playbackDevice=next;
+        if(phase==Stage::standby)refreshIdle();
     }
     void setOverlayAvailable(bool available){
         if(overlayAvailable==available)return;
@@ -51,22 +101,21 @@ public:
     }
     void clearStatus(){
         phase=Stage::standby;
-        device="Smart I/O Assist";
         hint.clear();
         life=0u;
-        setTitle(device);
-        setDescription("Audio device setup and recovery");
+        refreshIdle();
         if(isVisible()){
             scheduleNextFrame(0u);
             repaint();
         }
     }
     void resized() override {
+        grip.setBounds(getWidth()/2-21,2,42,15);
         close.setBounds(getWidth()-32,7,24,24);
     }
     juce::String caption() const {
         switch(phase){
-            case Stage::standby:return "Here to help";
+            case Stage::standby:return playbackDevice.isEmpty()?"Here to help":"Playback device";
             case Stage::detected:return "Interface detected";
             case Stage::preparing:return "Setting up audio";
             case Stage::routeReady:return "Audio is ready";
@@ -106,6 +155,42 @@ public:
         }
     }
 private:
+    void refreshIdle(){
+        device=playbackDevice.isEmpty()?juce::String("Smart I/O Assist"):playbackDevice;
+        setTitle("Smart I/O Assist");
+        setDescription(playbackDevice.isEmpty()?juce::String("Audio device setup and recovery"):
+            "Playback device: "+playbackDevice);
+        if(isVisible())repaint();
+    }
+    class DragGrip final:public juce::Component,public juce::SettableTooltipClient{
+    public:
+        DragGrip(){
+            setComponentID("mixer.smartIo.grip");setTitle("Move Smart I/O Assist");
+            setTooltip("Drag to move Smart I/O Assist");
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        }
+        std::function<void()> onStart,onEnd;
+        std::function<void(juce::Point<int>)> onMove;
+        void mouseDown(const juce::MouseEvent& e)override{
+            if(e.mods.isLeftButtonDown()&&onStart){armed=true;onStart();}
+        }
+        void mouseDrag(const juce::MouseEvent& e)override{
+            if(armed&&onMove&&e.getDistanceFromDragStart()>=3)
+                onMove(e.getScreenPosition()-e.getMouseDownScreenPosition());
+        }
+        void mouseUp(const juce::MouseEvent&)override{
+            if(armed&&onEnd)onEnd();
+            armed=false;
+        }
+        void mouseEnter(const juce::MouseEvent&)override{over=true;repaint();}
+        void mouseExit(const juce::MouseEvent&)override{over=false;repaint();}
+        void paint(juce::Graphics& g)override{
+            g.setColour(juce::Colour(over?0xffa7d0de:0xff647782));
+            for(int i=-2;i<=2;++i)g.fillEllipse(float(getWidth()/2)+i*5.f-1.f,6.f,2.f,2.f);
+        }
+    private:
+        bool over=false,armed=false;
+    } grip;
     class DismissButton final:public juce::Button{
     public:
         DismissButton():juce::Button("Hide Smart I/O Assist"){setWantsKeyboardFocus(true);}
@@ -335,7 +420,12 @@ private:
 
     DismissButton close;
     Stage phase=Stage::standby;
-    juce::String device{"Smart I/O Assist"},hint;
+    juce::String device{"Smart I/O Assist"},hint,playbackDevice;
+    juce::File positionFile;
+    juce::Point<float> relative{1.f,1.f};
+    juce::Rectangle<int> placement;
+    juce::Point<int> dragOrigin;
+    bool dragged=false;
     juce::uint32 started=0,motionStarted=0,life=0;
     bool overlayAvailable=false,dismissed=false;
 };

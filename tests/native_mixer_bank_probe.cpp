@@ -4270,14 +4270,51 @@ int runBankProbe(int argc,char** argv){
         check(pet->getRight()==shell.getWidth()-10&&
               pet->getBottom()>=shell.getHeight()-64&&pet->getBottom()<shell.getHeight(),
               "floating assistant sits inside the bottom-right mixer area above the footer");
-        check(!pet->hitTest(12,30)&&!petClose->hitTest(0,0)&&petClose->hitTest(12,12),
-              "only the circular button captures pointers");
+        check(!pet->hitTest(12,30)&&!petClose->hitTest(0,0)&&petClose->hitTest(12,12)&&
+              pet->findChildWithID("mixer.smartIo.grip"),
+              "body remains click-through while the drag grip and circular close stay available");
+        shell.setBrowserMixerBody({0,0,310,shell.getHeight()});
+        check(pet->getRight()==shell.getWidth()-10&&pet->getRight()>310,
+              "a Browser dock never changes the assistant's full-window anchor");
+        shell.setBrowserMixerBody({});
+        shell.setSmartIoPlaybackDevice("Saved interface");
+        check(pet->caption()=="Playback device"&&pet->getDescription()=="Playback device: Saved interface",
+              "accepted output identity stays on the idle assistant");
+        {
+            const auto positionFile=juce::File::createTempFile(".txt");
+            NativeSmartIoToast sample;
+            sample.setPositionFile(positionFile);
+            const juce::Rectangle<int> area{10,60,520,620};
+            sample.placeIn(area,280);sample.setOverlayAvailable(true);
+            auto* grip=sample.findChildWithID("mixer.smartIo.grip");
+            check(grip!=nullptr,"visible Smart I/O drag grip");
+            const auto position=sample.getPosition();
+            const auto when=juce::Time::getCurrentTime();
+            const auto source=juce::Desktop::getInstance().getMainMouseSource();
+            const auto md=juce::Point<float>{15.f,8.f};
+            const auto event=[&](juce::Point<float> p,bool drag){
+                return juce::MouseEvent(source,p,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                    0,0,0,0,0,grip,grip,when,md,when,1,drag);
+            };
+            grip->mouseDown(event(md,false));
+            grip->mouseDrag(event(md.translated(-88.f,-132.f),true));
+            grip->mouseUp(event(md,true));
+            check(sample.getPosition()==position.translated(-88,-132)&&positionFile.existsAsFile(),
+                  "drag moves only assistant and saves once when released");
+            NativeSmartIoToast reopened;
+            reopened.setPositionFile(positionFile);reopened.placeIn(area,280);
+            check(reopened.getPosition()==sample.getPosition(),"assistant restores the saved position on reopen");
+            const juce::Rectangle<int> small{8,48,310,206};
+            reopened.placeIn(small,280);
+            check(small.contains(reopened.getBounds()),"saved position remains reachable on smaller windows");
+            check(positionFile.deleteFile(),"clean up temporary assistant preferences");
+        }
         petClose->onClick();
         shell.showFirstPlaybackDevice("Test verified playback");
         shell.setSize(570,780);
         check(!pet->isVisible()&&submitted==0,"close persists through readback and resize without audio intents");
         pet->showAssistant();
-        check(pet->isShowing()&&pet->caption()=="Here to help"&&submitted==0,
+        check(pet->isShowing()&&pet->caption()=="Playback device"&&submitted==0,
               "explicit show restores idle assistant without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
