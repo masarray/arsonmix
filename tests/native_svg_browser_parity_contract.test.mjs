@@ -343,7 +343,8 @@ test('SoundPad one-pad editor is visibly anchored to the actual cap',()=>{
 
 test('SoundPad contour is filled and stroked as one JUCE bubble',()=>{
   const pop=read('src/native_mixer/NativeSoundPadEditPopover.h');
-  const face=pop.split('class SoundPadCalloutLook')[1].split('class NativeSoundPadEditPopover')[0];
+  assert.match(pop,/using SoundPadCalloutLook=NativeAnchoredCalloutLook;/);
+  const face=read('src/native_mixer/NativeAnchoredCalloutLook.h');
   assert.match(face,/fillPath\(outline\)/);assert.match(face,/strokePath\(outline,/);
   assert.match(face,/if\(cachedShadow.isNull\(\)\)\{/);
   assert.match(face,/drawForPath\(underlay,outline\)/);
