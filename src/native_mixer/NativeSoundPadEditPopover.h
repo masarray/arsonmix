@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "NativePanelLook.h"
+#include "NativeAnchoredCalloutLook.h"
 #include "NativeSoundPadGlyphAtlas.h"
 #include "../ArSonFloatingCloseButton.h"
 #include "../../engine/soundpad/PreparedSoundPad.h"
@@ -40,34 +40,7 @@ inline juce::PopupMenu makeSoundPadContextMenu(){
     juce::PopupMenu m;m.setLookAndFeel(&look);return m;
 }
 
-// Dedicated to SoundPad: real JUCE bubble placement and hit testing,
-// with the same ArSonMix dark chassis as the other anchored inspectors.
-class SoundPadCalloutLook final:public NativePanelLook{
-public:
-    int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 15;}
-    float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 6.f;}
-    void drawCallOutBoxBackground(juce::CallOutBox& box,juce::Graphics& g,const juce::Path& outline,juce::Image& cachedShadow)override{
-        if(outline.isEmpty()||box.getWidth()<=0||box.getHeight()<=0)return;
-        // JUCE owns this cache per CallOutBox and clears it when the outline changes.
-        // Blur only when the path is rebuilt, not when the editor repaints on hover.
-        if(cachedShadow.isNull()){
-            cachedShadow=juce::Image(juce::Image::ARGB,box.getWidth(),box.getHeight(),true,juce::SoftwareImageType{});
-            juce::Graphics underlay(cachedShadow);
-            juce::DropShadow(juce::Colour(0xa6000000),9,{0,5}).drawForPath(underlay,outline);
-        }
-        g.drawImageAt(cachedShadow,0,0);
-        const auto r=outline.getBounds();
-        // All layers use the same path: the top rim and anchor have no joint line.
-        // A thin static stroke gives a restrained glow without a second blur.
-        g.setColour(juce::Colour(0x3465ceed));g.strokePath(outline,juce::PathStrokeType(4.f));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff282e32),0.f,r.getY(),
-            juce::Colour(0xff1d2327),0.f,r.getBottom(),false));
-        g.fillPath(outline);
-        juce::ColourGradient rim(juce::Colour(0xf284cbe0),0.f,r.getY(),juce::Colour(0xe6517a8c),0.f,r.getBottom(),false);
-        rim.addColour(.48,juce::Colour(0xd45b91a4));
-        g.setGradientFill(rim);g.strokePath(outline,juce::PathStrokeType(1.25f));
-    }
-};
+using SoundPadCalloutLook=NativeAnchoredCalloutLook;
 class NativeSoundPadEditPopover final:public juce::Component{
     enum class Glyph{open,record,loop,once,stop,clear};
     static const juce::Drawable* actionGlyph(Glyph id){

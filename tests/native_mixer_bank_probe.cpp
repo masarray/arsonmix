@@ -3842,6 +3842,33 @@ int runBankProbe(int argc,char** argv){
         scanning.getDynamicObject()->setProperty("scanning",true);
         check(readFxChoices(scanning).size()==1,"busy scanner does not admit VST3 picker rows");
         {
+            // Actual JUCE callout geometry, at the right edge of the visible
+            // rack (the window position from the field report).
+            juce::Component owner; owner.setSize(580,520);
+            const juce::Rectangle<int> slot{436,156,124,28};
+            const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
+            NativeFxCatalogPicker panel("MAIN - FX 4",choices,false,[](auto){});
+            panel.setSize(NativeFxCatalogPicker::preferredWidth,
+                          juce::jmin(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-30));
+            NativeAnchoredCalloutLook look;
+            juce::CallOutBox box(panel,slot,&owner);
+            box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
+            const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
+            auto* search=panel.findChildWithID("fx.picker.search");
+            auto* list=panel.findChildWithID("fx.picker.list");
+            const auto tip=box.getLocalPoint(&owner,juce::Point<int>{slot.getCentreX(),slot.getBottom()+4});
+            check(fit.contains(box.getBounds())&&body.getY()>slot.getBottom()&&body.getRight()<=owner.getWidth(),
+                  "FX callout stays below the clicked Add FX row and inside the mixer");
+            check(box.hitTest(tip.x,tip.y),"seamless FX pointer aims at the clipped rack's Add FX slot");
+            check(search&&list&&search->getBottom()<list->getY()&&list->getHeight()>=32,
+                  "FX Picker preserves usable search and list geometry");
+            box.setLookAndFeel(nullptr);
+            const auto narrow=fxPickerFitArea({0,0,336,280},{214,46,102,28});
+            const auto cramped=fxPickerFitArea({0,0,336,210},{214,158,102,28});
+            check(narrow.getY()==68&&cramped.getY()==5,
+                  "narrow views prefer below; insufficient vertical room uses the visible mixer area");
+        }
+        {
             bool busy=true;
             juce::String chosen;
             NativeFxCatalogPicker picker(juce::String::fromUTF8("Channel \xC2\xB7 Host"),choices,true,

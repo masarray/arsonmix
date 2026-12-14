@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../ArSonFloatingCloseButton.h"
-#include "NativePanelLook.h"
+#include "NativeAnchoredCalloutLook.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
 #include <array>
@@ -58,8 +58,19 @@ inline std::vector<std::size_t> filterFxChoices(const std::vector<FxCatalogChoic
     }
     return result;
 }
+// Prefer the clicked slot's bottom edge. Constrain JUCE's allowed
+// placement, not the final HWND/component bounds, so arrow and hit region agree.
+inline juce::Rectangle<int> fxPickerFitArea(juce::Rectangle<int> clip,juce::Rectangle<int> slot) {
+    auto safe=clip.reduced(5);
+    const auto below=safe.withTop(juce::jlimit(safe.getY(),safe.getBottom(),slot.getBottom()-6));
+    // In a very short view allow the nearest visible side rather than clipping
+    // the search or every result. Normally it opens underneath the slot.
+    return below.getHeight()>=165?below:safe;
+}
+
 class NativeFxCatalogPicker final:public juce::Component,private juce::ListBoxModel {
 public:
+    static constexpr int preferredWidth=320,preferredHeight=294,calloutBorder=15;
     NativeFxCatalogPicker(juce::String title,std::vector<FxCatalogChoice> rows,
                           bool scanning,std::function<void(juce::String)> choose,std::function<void()> manage={},
                           std::function<juce::String()> unavailable={})
@@ -68,47 +79,52 @@ public:
         std::stable_sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){
             return a.favorite!=b.favorite?a.favorite>b.favorite:a.name.compareIgnoreCase(b.name)<0;
         });
-        heading.setText(std::move(title),juce::dontSendNotification);
-        heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f).boldened());
-        heading.setColour(juce::Label::textColourId,juce::Colour(0xffd9edf1));
-        search.setName("Find effect");search.setComponentID("fx.picker.search");
-        search.setTextToShowWhenEmpty(juce::String::fromUTF8("Find effect\xE2\x80\xA6 type to filter"),juce::Colour(0xff91aab8));
-        search.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff061820));
-        search.setColour(juce::TextEditor::textColourId,juce::Colour(0xffe1ebee));
-        search.setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff547486));
-        search.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff547486));
-        search.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));search.setMultiLine(false);
-        search.setIndents(8,3);
+        const auto prepareLabel=[](juce::Label& l,float size,bool bold,juce::uint32 colour){
+            l.setBorderSize(juce::BorderSize<int>{});l.setJustificationType(juce::Justification::centredLeft);
+            l.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,bold));
+            l.setColour(juce::Label::textColourId,juce::Colour(colour));
+        };
+        prepareLabel(heading,15.f,true,0xffeef4f6);heading.setText("Add FX",juce::dontSendNotification);
+        prepareLabel(target,10.f,false,0xffadbec6);target.setText(std::move(title),juce::dontSendNotification);
+        search.setName("Search effects");search.setComponentID("fx.picker.search");
+        search.setTextToShowWhenEmpty("Search effects",juce::Colour(0xffabbac1));
+        search.setColour(juce::TextEditor::textColourId,juce::Colour(0xffeef4f6));
+        search.setColour(juce::TextEditor::highlightColourId,juce::Colour(0xff355563));
+        panelCenteredSearch(search);
+        search.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
+        search.setIndents(10,0);
         setLookAndFeel(&actionLook);
         list.setComponentID("fx.picker.list");
-        list.setRowHeight(31);list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
+        list.setRowHeight(32);list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         list.setMultipleSelectionEnabled(false);
-        status.setComponentID("fx.picker.status");status.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f));
-        status.setColour(juce::Label::textColourId,juce::Colour(0xff9dbac8));
-        for(auto* c:std::array<juce::Component*,5>{&heading,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
+        list.getVerticalScrollBar().getProperties().set("armixRackScroll",true);
+        status.setComponentID("fx.picker.status");prepareLabel(status,10.f,false,0xffabbcc3);
+        for(auto* c:std::array<juce::Component*,6>{&heading,&target,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
         addChildComponent(managerButton);managerButton.setVisible(bool(manage));
         panelUtilityAction(managerButton);
         managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
         captionClose.onClick=[this]{close();};
         scanningNow=scanning;
         search.onTextChange=[this]{refresh();};search.onReturnKey=[this]{commit(list.getSelectedRow());};
-        setSize(302,334);refresh();
+        setSize(preferredWidth,preferredHeight);refresh();
     }
     ~NativeFxCatalogPicker() override {list.setModel(nullptr);setLookAndFeel(nullptr);}
     void resized() override {
-        auto area=getLocalBounds();
-        auto title=area.removeFromTop(34).reduced(8,4);
-        captionClose.setBounds(title.removeFromRight(25));heading.setBounds(title.withTrimmedRight(4));
-        auto filters=area.removeFromTop(44).reduced(7,5);search.setBounds(filters);
-        auto bottom=area.removeFromBottom(38).reduced(8,3);
-        if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(104));
-        status.setBounds(bottom);list.setBounds(area.reduced(5,1));
+        auto area=getLocalBounds().reduced(3,1);
+        auto title=area.removeFromTop(40);
+        captionClose.setBounds(title.removeFromRight(24).withHeight(24));
+        heading.setBounds(title.withTrimmedRight(8).removeFromTop(22));
+        target.setBounds(title.withTrimmedRight(8).withTrimmedTop(22));
+        area.removeFromTop(5);search.setBounds(area.removeFromTop(32));
+        area.removeFromTop(7);
+        auto bottom=area.removeFromBottom(35).withTrimmedTop(5);
+        if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(juce::jmin(130,getWidth()/2)).withTrimmedBottom(2));
+        status.setBounds(bottom.withTrimmedRight(5));list.setBounds(area.withTrimmedBottom(3));
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xff172a34));
-        g.setColour(juce::Colour(0xff203944));g.fillRect(getLocalBounds().withHeight(34));
-        g.setColour(juce::Colour(0xff395e6b));g.drawHorizontalLine(33,0.f,float(getWidth()));
-        g.setColour(juce::Colour(0xff355363));g.drawHorizontalLine(getHeight()-38,0.f,float(getWidth()));
+        // The shared callout owns the body fill and rim, including the arrow.
+        g.setColour(juce::Colour(0xff39474e));
+        g.drawHorizontalLine(getHeight()-36,3.f,float(getWidth()-3));
         if(filtered.empty()){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));g.setColour(juce::Colour(0xff9eafb7));
             g.drawText("No matching effects",list.getBounds().withHeight(40).reduced(11,0),
@@ -152,11 +168,11 @@ private:
     std::vector<std::size_t> filtered;
     std::function<void(juce::String)> onChoose;
     std::function<juce::String()> unavailableReason;
-    juce::Label heading,status;
+    juce::Label heading,target,status;
     juce::TextEditor search;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     NativePanelLook actionLook;
-    juce::TextButton managerButton{juce::String::fromUTF8("Manage VST3\xE2\x80\xA6")};
+    juce::TextButton managerButton{"Plugin Manager"};
     bool scanningNow=false,submitted=false;
     int getNumRows() override{return int(filtered.size());}
     // A real native button spans each quick row (single click, accessible
@@ -169,20 +185,28 @@ private:
             setTitle(next.name);setDescription(next.category);repaint();
         }
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
-            const auto r=getLocalBounds().withTrimmedBottom(2);
-            g.setColour(juce::Colour(down?0xff456f7c:hover||selected?0xff365d6b:0xff213844));
-            g.fillRect(r);g.setColour(juce::Colour(hover||hasKeyboardFocus(false)?0xff83c8d4:0xff305365));
-            g.drawRect(r);
-            auto labels=r.reduced(7,0);
+            const auto r=getLocalBounds().withTrimmedBottom(3).toFloat().reduced(.7f,.5f);
+            const bool focus=hasKeyboardFocus(false);
+            g.setColour(juce::Colour(down?0xff365b69:hover?0xff2c3c45:selected?0xff2b4855:0xff252e33));
+            g.fillRoundedRectangle(r,4.f);
+            if(hover||selected||focus){
+                g.setColour(juce::Colour(focus?0xff91dbea:0xff629bab));
+                g.drawRoundedRectangle(r,4.f,1.f);
+            }
+            if(selected){
+                g.setColour(juce::Colour(0xff91dbea));
+                g.fillRoundedRectangle(r.getX()+1.f,r.getY()+5.f,2.f,r.getHeight()-10.f,1.f);
+            }
+            auto labels=r.toNearestInt().reduced(9,0);
             if(choice.favorite){
                 const auto b=labels.removeFromRight(11).toFloat().withSizeKeepingCentre(9.f,9.f);
                 juce::Path star;star.addStar(b.getCentre(),5,2.f,4.5f);
                 g.setColour(juce::Colour(0xffe9c771));g.fillPath(star);
             }
-            auto kind=labels.removeFromRight(68);
-            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f));g.setColour(juce::Colour(0xffa5bfc8));
+            auto kind=labels.removeFromRight(juce::jmin(88,labels.getWidth()/3));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(9.f));g.setColour(juce::Colour(0xffadc2ca));
             g.drawText(choice.category,kind.withTrimmedRight(3),juce::Justification::centredRight,true);
-            g.setColour(juce::Colour(0xffa8eac5));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
+            g.setColour(juce::Colour(selected?0xfff2fbfc:0xffdbe7eb));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,selected));
             g.drawFittedText(choice.name,labels,juce::Justification::centredLeft,1);
         }
     private:
@@ -206,7 +230,7 @@ private:
         list.deselectAllRows();list.updateContent();
         if(!filtered.empty())list.selectRow(0);
         status.setText(scanningNow?juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"):
-            juce::String::fromUTF8("Enter to insert \xC2\xB7 Esc to close"),
+            juce::String("Enter to add"),
             juce::dontSendNotification);
         repaint();
     }

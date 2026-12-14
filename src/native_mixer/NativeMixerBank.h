@@ -2581,29 +2581,26 @@ private:
                 if(safe&&currentTarget().isEmpty())safe->send(id,"LOAD_INSERT",std::move(key),slot);
             },[safe,id]{if(safe)safe->openFxManager(id);},currentTarget);
         auto* content=picker.get();
-        // Work in the visible mixer viewport, not the full scrollable bank or
-        // desktop. The WebView picker never jumps to a different side of its slot.
         auto clip=getLocalBounds();
         if(auto* viewport=findParentComponentOfClass<juce::Viewport>();
            viewport&&viewport->getViewedComponent()==this)clip=clip.getIntersection(viewport->getViewArea());
-        if(clip.getWidth()<120||clip.getHeight()<100)return;
-        constexpr int frame=5;
-        content->setSize(std::min(302,clip.getWidth()-12-2*frame),std::min(334,clip.getHeight()-16-2*frame));
-        auto anchor=clip.withHeight(commandHeight);
+        juce::Rectangle<int> anchor;
         for(const auto& strip:strips)if(strip->identity()==id){
             auto addRow=strip->fxSlotBounds(slot);
             if(addRow.isEmpty())addRow=strip->row(Row::effects).withHeight(27);
-            anchor=getLocalArea(strip.get(),addRow);break;
+            anchor=getLocalArea(strip.get(),addRow).getIntersection(clip);break;
         }
-        // Like the WebView flyout, this is mounted in the mixer compositor.
-        // No transient HWND, extra frame, or delayed keyboard-focus hop.
+        if(anchor.isEmpty()||clip.getWidth()<145||clip.getHeight()<145)return;
+        const auto fit=fxPickerFitArea(clip,anchor);
+        constexpr int frame=NativeFxCatalogPicker::calloutBorder;
+        content->setSize(std::min(NativeFxCatalogPicker::preferredWidth,fit.getWidth()-2*frame),
+                         std::min(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-2*frame));
+        // Same continuous outline as Pad Settings; constrain the viewport
+        // below this exact slot instead of shifting/clamping an unrelated box.
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,this);
-        static NativePanelLook popupLook;
-        box.setLookAndFeel(&popupLook);box.setArrowSize(0.f);
-        const auto size=content->getLocalBounds().expanded(frame);
-        const int x=std::clamp(anchor.getX(),clip.getX()+6,clip.getRight()-6-size.getWidth());
-        const int y=std::clamp(anchor.getBottom()+3,clip.getY()+8,clip.getBottom()-8-size.getHeight());
-        box.setBounds(x,y,size.getWidth(),size.getHeight());box.setAlwaysOnTop(true);
+        static NativeAnchoredCalloutLook popupLook;
+        box.setLookAndFeel(&popupLook);box.setArrowSize(12.f);
+        box.updatePosition(anchor,fit);box.setAlwaysOnTop(true);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
         content->focusSearch();
     }
