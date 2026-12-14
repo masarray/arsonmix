@@ -104,7 +104,9 @@ int main(int argc,char** argv){
           eq(p.accepted().settings.ceilingDb,-3),"user preset uses accepted output lock");
     find<juce::TextButton>(*native,"limiter.analysis.reset").onClick();
     check(!p.pending(),"analysis reset does not queue parameter edits");
-    find<juce::TextButton>(*native,"limiter.power").onClick();check(power==1,"power reaches existing host");
+    auto& powerKey=find<juce::TextButton>(*native,"limiter.power");
+    check(powerKey.getToggleState(),"active paint follows accepted state");
+    powerKey.onClick();check(power==1,"power reaches existing host");
     find<juce::TextButton>(*native,"limiter.advanced").onClick();
     const auto snap=[&]{return native->createComponentSnapshot(native->getLocalBounds(),true,1.f);};
     const auto idle=snap();
@@ -180,7 +182,16 @@ int main(int argc,char** argv){
         check(o.openedOk()&&juce::PNGImageFormat().writeImageToStream(face,o),"save native raster");
     }
     bypass=armix::ui::BuiltInFxBypass::insert;native->refreshHostState();
+    check(!powerKey.getToggleState(),"bypass display follows accepted state, without another switch");
     const auto dim=native->createComponentSnapshot(native->getLocalBounds(),true,1.f);
+    int greenPixels=0,amberPixels=0;
+    const auto key=powerKey.getBounds();
+    for(int y=key.getY();y<key.getBottom();++y)for(int x=key.getX();x<key.getRight();++x){
+        const auto on=face.getPixelAt(x,y),off=dim.getPixelAt(x,y);
+        if(on.getGreen()>200&&on.getRed()+30<on.getGreen()&&on.getBlue()+25<on.getGreen())++greenPixels;
+        if(off.getRed()>215&&off.getRed()>off.getGreen()+35&&off.getGreen()>off.getBlue()+30)++amberPixels;
+    }
+    check(greenPixels>5&&amberPixels>5,"actual Limiter power raster distinguishes bright green and bypass amber");
     check(face.getPixelAt(437,4)==dim.getPixelAt(437,4)&&face.getPixelAt(200,90)!=dim.getPixelAt(200,90),
           "bypass only dims the body");
     gain.setValue(4,juce::sendNotificationSync);check(p.pending(),"edit queued before window closes");

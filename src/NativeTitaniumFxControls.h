@@ -61,8 +61,20 @@ inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float fr
     const auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(diameter,diameter);
     const auto c=b.getCentre();
     const float scale=diameter/56.f,r=25.f*scale;
-    const auto drawCap=[&]{if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(
-        54.f*scale*capScale,54.f*scale*capScale).translated(0.f,capOffset*scale));};
+    const auto drawCap=[&]{
+        if(!cap.isValid())return;
+        const auto target=b.withSizeKeepingCentre(54.f*scale*capScale,54.f*scale*capScale)
+            .translated(0.f,capOffset*scale);
+        juce::Graphics::ScopedSaveState clip(g);
+        if(capUnderArc){
+            // Keep the original photographed face; trim the raster's very
+            // outer black skirt without scaling the track or pointer.
+            juce::Path trim;
+            trim.addEllipse(target.withSizeKeepingCentre(diameter*.84f,diameter*.84f));
+            g.reduceClipRegion(trim);
+        }
+        g.drawImage(cap,target);
+    };
     if(capUnderArc)drawCap();
     g.setColour(juce::Colour(0xff5a6c75));juce::Path path;path.addCentredArc(c.x,c.y,r,r,0,from,to,true);g.strokePath(path,juce::PathStrokeType(1.2f));
     const bool bright=lamp==KnobLamp::bright;

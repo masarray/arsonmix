@@ -304,11 +304,11 @@ private:
             // Extra contact depth under the original PNG. The knob component
             // is buffered; there is no animated blur or meter-driven shadow.
             const auto foot=centre.translated(0.f,diameter*.23f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0x59020507),foot,
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x38020507),foot,
                 juce::Colours::transparentBlack,foot.translated(diameter*.32f,0.f),true));
-            g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.65f,diameter*.30f}.withCentre(foot));
+            g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.61f,diameter*.23f}.withCentre(foot));
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,1.11f,.48f,true,3.1f);
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,1.11f,.48f,true,4.3f);
         }
     } look;
     struct Dial final:juce::Slider{
@@ -326,7 +326,7 @@ private:
         savePreset{"Save"},cancelPreset{"Cancel"},saveAs{"+ Save As"},
         morePresets{juce::String::fromUTF8("\xe2\x80\xa6")};
     juce::TextEditor presetName;
-    armix::ui::FxCaptionPowerControl power{"Limiter power"};
+    armix::ui::FxCaptionPowerControl power{"Limiter power",armix::ui::FxCaptionPowerFace::limiterGreen};
     armix::ui::FloatingCloseButton close{"Close Limiter"};
     Bypass bypass=Bypass::none;
     std::array<P::Meter,256> history{};

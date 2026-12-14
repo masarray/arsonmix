@@ -4,7 +4,7 @@
 
 namespace armix::ui {
 enum class FxCaptionPower { unavailable, bypassed, active, inheritedBypass };
-enum class FxCaptionPowerFace { graphite, geq31Figma };
+enum class FxCaptionPowerFace { graphite, geq31Figma, limiterGreen };
 
 // The readback, not the click or temporary command availability, owns the lamp.
 constexpr FxCaptionPower captionPowerFromReadback(bool known, BuiltInFxBypass bypass) noexcept {
@@ -28,18 +28,20 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     const bool bypassed=state==FxCaptionPower::bypassed||state==FxCaptionPower::inheritedBypass;
     const bool interactive=active||state==FxCaptionPower::bypassed;
     hover=hover&&interactive;down=down&&interactive;
-    const bool figmaGreen=active&&face==FxCaptionPowerFace::geq31Figma;
+    const bool limiterGreen=active&&face==FxCaptionPowerFace::limiterGreen;
+    const bool figmaGreen=active&&(face==FxCaptionPowerFace::geq31Figma||limiterGreen);
     const auto r=bounds.reduced(1.f);
     const float radius=std::min(5.f,r.getHeight()*.24f);
     g.setColour(juce::Colour(0x81060b0f));
     g.fillRoundedRectangle(r.translated(0,.85f),radius);
     const auto head=juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
-        active?(down?0xff244f5du:hover?0xff326b7eu:0xff285969u):0xff343e44u);
-    const auto foot=juce::Colour(bypassed?0xff392820u:active?0xff214653u:0xff1b2429u);
+        active?(limiterGreen?(down?0xff245434u:hover?0xff2a6e44u:0xff235539u):
+            (down?0xff244f5du:hover?0xff326b7eu:0xff285969u)):0xff343e44u);
+    const auto foot=juce::Colour(bypassed?0xff392820u:active?(limiterGreen?0xff173b28u:0xff214653u):0xff1b2429u);
     g.setGradientFill(juce::ColourGradient(head,r.getX(),r.getY(),
         foot,r.getX(),r.getBottom(),false));
     g.fillRoundedRectangle(r,radius);
-    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?0xffadf8ffu:0xff7d8b90u);
+    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?(limiterGreen?0xff91ffadu:0xffadf8ffu):0xff7d8b90u);
     g.setColour((active||bypassed)?ink.withAlpha(active?.92f:hover?.74f:.58f):
         juce::Colour(focus?0xbbb0d6d7u:0xff637179u));
     g.drawRoundedRectangle(r,radius,active||focus?1.15f:.75f);
@@ -83,7 +85,8 @@ inline SonKuCaptionInk sonKuCaptionInk(FxCaptionPower state,bool enabled,bool ho
 // Keep existing editor call sites on the same renderer. Disabling a command
 // suppresses pointer feedback, not the last accepted ON/OFF indication.
 inline void paintSonKuCaptionPower(juce::Graphics& g,juce::Rectangle<float> r,
-    FxCaptionPower state,bool enabled,bool hover,bool down,bool focus) {
-    paintFxCaptionPower(g,r,state,enabled&&hover,enabled&&down,focus);
+    FxCaptionPower state,bool enabled,bool hover,bool down,bool focus,
+    FxCaptionPowerFace face=FxCaptionPowerFace::graphite) {
+    paintFxCaptionPower(g,r,state,enabled&&hover,enabled&&down,focus,face);
 }
 } // namespace armix::ui
