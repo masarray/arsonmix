@@ -436,10 +436,24 @@ public:
         return extWasapiOwnerCurrent()&&!id.empty()&&
             bool(extWasapi_.plainReady({selected.toWideCharPointer(),id},extWasapiEpoch_));
     }
+    bool hasDlmsIntentForEndpoint(const std::wstring& id) const {
+        if(id.empty())return false;
+        const auto identity=juce::String(id.c_str());
+        return std::any_of(dlmsLocalIntents_.begin(),dlmsLocalIntents_.end(),[&](const auto& row){
+            return row.second.type==DlmsOutputIntent::Type::wasapi&&row.second.identity==identity;
+        });
+    }
+    bool canShareWithDlms(const juce::String& selected,const std::wstring& id) const {
+        if(!extWasapiOwnerCurrent()||id.empty()||!dlmsOwnsWasapiEndpoint(selected,id))return false;
+        const auto choice=extWasapi_.plainReady({selected.toWideCharPointer(),id},extWasapiEpoch_,true);
+        return hasDlmsWasapiChoice(choice);
+    }
     juce::String connectSecondaryOutput(const juce::String& selected,
                                              const std::wstring& expectedEndpointId={},bool allowExtSum=false) {
-        if(dlmsOwnsWasapiEndpoint(selected,expectedEndpointId))
-            return "This playback device is reserved by DLMS. Select a different output for STREAM.";
+        ++secondarySelectionSerial_;
+        const bool dlms=dlmsOwnsWasapiEndpoint(selected,expectedEndpointId);
+        if(dlms&&(!allowExtSum||!canShareWithDlms(selected,expectedEndpointId)))
+            return "Choose the verified DLMS destination from the MON menu.";
         if(independent_.active() || routeReconfiguring_.load(std::memory_order_acquire) ||
            handoff_.busy() || !directFence_.permitted() || !dryRoutingLab_.hasExplicitRoute() ||
            diagnosticRoute_.load(std::memory_order_acquire)
@@ -454,21 +468,26 @@ public:
         const auto rate=device->getCurrentSampleRate();
         const auto period=device->getCurrentBufferSizeSamples();
         if(allowExtSum||extWasapi_.owns({selected.toWideCharPointer(),expectedEndpointId})){
-            if(!allowExtSum||!canShareWithExt(selected,expectedEndpointId))
+            if(!allowExtSum||(!dlms&&!canShareWithExt(selected,expectedEndpointId)))
                 return "This output is assigned to EXT. Use its SUM EXT choice when ready.";
             const auto current=armix::device::WasapiEndpointIdentityGuard::resolveRender(selected);
             if(!current.ok())return current.error;
             if(current.selection.id!=expectedEndpointId)
                 return "Playback endpoint changed; refresh the MON menu";
-            const auto shared=extWasapi_.plainReady(current.selection,epoch);
+            const auto shared=extWasapi_.plainReady(current.selection,epoch,dlms);
+            if(dlms&&!hasDlmsWasapiChoice(shared))return "DLMS output changed; refresh the MON menu";
             if(!shared||!extWasapiOwnerCurrent()||epoch!=dryRoutingLab_.epoch())
                 return "EXT playback is no longer ready; refresh the MON menu";
             secondaryOutput_.openShared(selected,expectedEndpointId,0.);
             secondaryExtChoice_=shared;
+            secondaryProtectedMonitor_.store(dlms,std::memory_order_release);
             return {};
         }
         const auto error=secondaryOutput_.open(selected,device->getName(),rate,period,expectedEndpointId);
-        if(!secondaryOutput_.shared())secondaryExtChoice_={};
+        if(!secondaryOutput_.shared()){
+            secondaryExtChoice_={};
+            secondaryProtectedMonitor_.store(false,std::memory_order_release);
+        }
         if(error.isNotEmpty())return error;
         // Recheck the actual ID before ARM. A native message can run during device open.
         if(dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId())||
@@ -532,6 +551,7 @@ public:
             return "Programme source unavailable · refresh the mixer routing";
         const auto previous=secondaryProgrammeSource_.load(std::memory_order_acquire);
         if(previous==id.value&&secondaryProgrammeSourceValid())return {};
+        ++secondarySelectionSerial_;
         const bool armed=secondaryOutput_.armed();
         secondaryOutput_.disarm();
         secondaryProgrammeAppliedTicket_.store(0,std::memory_order_release);
@@ -542,8 +562,10 @@ public:
         return {};
     }
     juce::String armSecondaryOutput(bool wanted) {
-        if(wanted&&dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId()))
-            return "This playback device is reserved by DLMS. Select a different output for STREAM.";
+        if(!wanted)++secondarySelectionSerial_;
+        if(wanted&&dlmsOwnsWasapiEndpoint({},secondaryOutput_.endpointId())&&
+           !(secondaryOutput_.shared()&&hasDlmsWasapiChoice(secondaryExtChoice_)))
+            return "This DLMS output is still preparing; keep the current MON selection.";
         if(wanted&&!secondaryProgrammeSourceValid())
             return "Programme source changed or unavailable · select the source again";
         if(wanted&&dryRoutingLab_.nativeBusPatchAwaitingCallback())
@@ -666,8 +688,8 @@ public:
         if(armed.isNotEmpty())secondaryOutput_.stop();
         return armed;
     }
-    void disarmSecondaryOutput() noexcept {secondaryOutput_.disarm();}
-    void disconnectSecondaryOutput(){secondaryOutput_.stop();}
+    void disarmSecondaryOutput() noexcept {++secondarySelectionSerial_;secondaryOutput_.disarm();}
+    void disconnectSecondaryOutput(){++secondarySelectionSerial_;secondaryOutput_.stop();}
     // Verified endpoint identity is a machine preference, not ARM authority.
     std::wstring secondarySelectedEndpointId() const {
         return secondaryOutput_.ready()&&!secondaryOutput_.faulted()?secondaryOutput_.endpointId():std::wstring{};
@@ -2432,9 +2454,11 @@ public:
         return std::any_of(extWasapiAccepted_.begin(),extWasapiAccepted_.end(),
             [&](const auto& route){return route.device.id==target.id&&route.error.isEmpty();});
     }
+    bool dlmsWasapiSharesMonitor(const DlmsWasapiDevice& target)const{
+        return target.valid()&&secondaryOutput_.ready()&&secondaryOutput_.endpointId()==target.id;
+    }
     bool dlmsWasapiDestinationAllowed(const DlmsWasapiDevice& target)const{
-        return extWasapiEndpointAllowed(target)&&!(secondaryOutput_.shared()&&
-            secondaryOutput_.ready()&&secondaryOutput_.endpointId()==target.id);
+        return extWasapiEndpointAllowed(target,true);
     }
     juce::String dlmsPlaybackBackend()const{return acceptedMixerBinding_?acceptedMixerBinding_->backend:juce::String{};}
     using DlmsOutputIntent=armix::lms::LocalOutputIntent;
@@ -2498,18 +2522,12 @@ public:
         const auto setup=deviceManager_.getAudioDeviceSetup();
         const auto label=juce::String(target.name.c_str());
         const auto& binding=*acceptedMixerBinding_;
-        if(secondaryOutput_.endpointId()==target.id){
-            dlmsWasapiNotice_=secondaryOutput_.shared()?
-                "This output carries MON cue. Choose a separate speaker output.":
-                "This output carries STREAM. Choose a separate speaker output.";
-            return false;
-        }
         if(label==binding.playback||knownVirtualCableFeedbackPair(setup.inputDeviceName,label)){
             dlmsWasapiNotice_="Choose a separate playback endpoint; use direct ports for the current device.";
             return false;
         }
         if(!dlmsWasapiDestinationAllowed(target)){
-            dlmsWasapiNotice_="This playback device is assigned to MON. Keep cue separate from the speaker output.";
+            dlmsWasapiNotice_="This playback device cannot be shared with the active mixer routing.";
             return false;
         }
         if(dlmsWasapiPending_){
@@ -2532,8 +2550,19 @@ public:
         const auto identity=("WASAPI|"+label.replaceCharacter('|','/')+"|"+sideLabel+"|"+
             armix::device::WasapiEndpointIdentityGuard::fingerprint(target.id)+"|"+juce::String(lane)).toStdString();
         if(!extWasapiOwnerCurrent())resetExtWasapi();
+        std::optional<PendingProtectedMonitor> monitor;
+        if(dlmsWasapiSharesMonitor(target)){
+            monitor=PendingProtectedMonitor{juce::String(target.name.c_str()),target.id,
+                secondarySelectionSerial_,dryRoutingLab_.programmeWorkspace(),secondaryOutput_.armed(),
+                !secondaryOutput_.shared()};
+            // A standalone MON becomes the one existing shared-owner path:
+            // revoke before closing; no second writer is granted this endpoint.
+            if(monitor->wasStandalone)secondaryOutput_.stop();
+            else secondaryProtectedMonitor_.store(true,std::memory_order_release);
+        }
         const auto choice=extWasapi_.open(target,device->getName(),epoch,rate,period,true);
         if(!choice){
+            if(monitor)restoreUnpatchedMonitor(*monitor,epoch);
             dlmsWasapiNotice_="Could not start DLMS output worker";
             return false;
         }
@@ -2545,7 +2574,8 @@ public:
         for(auto& r:extWasapiAccepted_)if(r.device.id==target.id)r.choice=choice;
         for(auto& r:extWasapiPending_)if(r.device.id==target.id)r.choice=choice;
         clearFailedDlmsWasapi(id);
-        dlmsWasapiPending_=DlmsWasapiPending{choice,epoch,revision,id,identity,caption,target,side,lane,rate,mute};
+        if(monitor&&!monitor->wasStandalone)secondaryExtChoice_=choice;
+        dlmsWasapiPending_=DlmsWasapiPending{choice,epoch,revision,id,identity,caption,target,side,lane,rate,mute,false,monitor};
         dlmsWasapiNotice_="Opening DLMS WASAPI output…";
         pollDlmsWasapi();
         return !dlmsWasapiFailed_||dlmsWasapiFailed_->id!=id;
@@ -3850,7 +3880,8 @@ public:
     juce::String applyRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target,PreparedRackFile& prepared,bool append,
             bool rackBypassed,int removeSlot,const juce::String& token,
-            const armix::storage::Snapshot* preset=nullptr) {
+            const armix::storage::Snapshot* preset=nullptr,
+            const armix::mixer::NativeTrackMix* trackMix=nullptr) {
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(driverReadbackBlocked_||!rackFileTargetAvailable(ep,rev,roster,target)||
            (preset&&!rackFileAllowed(ep,rev,roster,target))||
@@ -3865,7 +3896,7 @@ public:
             mix={juce::Decibels::decibelsToGain(preset->channelDb),preset->pan,preset->channelMute};
         }
         const auto result=dryRoutingLab_.replaceRackFile(ep,rev,roster,target,std::move(prepared.leases),
-            append,rackBypassed,removeSlot,token,preset||allOutputsDisarmed(),preset?&mix:nullptr);
+            append,rackBypassed,removeSlot,token,preset||allOutputsDisarmed(),preset?&mix:nullptr,trackMix);
         if(result.accepted&&preset){
             setMasterGainDb(preset->masterDb);setMasterMuted(preset->masterMute);
         }
@@ -4042,7 +4073,9 @@ public:
     }
     bool pflOutputAllowed() const noexcept {return isMonitorEnabled()&&pflRenderAuthorized();}
     std::uint64_t pflSecondaryTicket() const noexcept {
-        return pflRenderAuthorized()?secondaryOutput_.captureProducerTicket():0;
+        // A speaker band is not a private cue/earphone destination.
+        return pflRenderAuthorized()&&!secondaryProtectedMonitor_.load(std::memory_order_acquire)?
+            secondaryOutput_.captureProducerTicket():0;
     }
     bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enabled) noexcept {
         return dryRoutingLab_.selectPfl(ep,rev,id,enabled);
@@ -5722,9 +5755,11 @@ private:
         return extWasapiEpoch_&&extWasapiEpoch_==dryRoutingLab_.epoch()&&
             extWasapiWorkspace_.load(std::memory_order_acquire)==dryRoutingLab_.programmeWorkspace();
     }
-    bool extWasapiEndpointAllowed(const ExtWasapiBank::Device& d) const {
+    bool extWasapiEndpointAllowed(const ExtWasapiBank::Device& d,bool migrateMonitor=false) const {
         if(!d.valid()||!acceptedMixerBinding_||!directFence_.permitted()||independent_.active()||
-           (secondaryOutput_.endpointId()==d.id&&!secondaryOutput_.shared()))return false;
+           (!migrateMonitor&&secondaryOutput_.endpointId()==d.id&&!secondaryOutput_.shared()))return false;
+        if(acceptedWasapiBinding_&&acceptedWasapiBinding_->epoch==dryRoutingLab_.epoch()&&
+           acceptedWasapiBinding_->endpoints.renderId==d.id)return false;
         const auto label=juce::String(d.name.c_str());
         return acceptedMixerBinding_->playback!=label&&
             !knownVirtualCableFeedbackPair(acceptedMixerBinding_->capture,label);
@@ -5745,12 +5780,15 @@ private:
                (!state->speakerProtected||hasDlmsWasapiChoice(r.choice)))
                 next.push_back({r.channel,r.choice.slot});
         }
-        const auto monitorGeneration=secondaryOutput_.shared()?secondaryOutput_.captureProducerTicket():0;
+        const auto monitorGeneration=secondaryOutput_.shared()&&
+            (!secondaryProtectedMonitor_.load(std::memory_order_acquire)||hasDlmsWasapiChoice(secondaryExtChoice_))
+                ?secondaryOutput_.captureProducerTicket():0;
         return extWasapi_.install(ep,next,{},secondaryExtChoice_,monitorGeneration,speakers);
     }
     void resetExtWasapi(){
         if(secondaryOutput_.shared())secondaryOutput_.invalidateSource();
         secondaryExtChoice_={};
+        secondaryProtectedMonitor_.store(false,std::memory_order_release);
         extWasapiWorkspace_.store(0,std::memory_order_release);
         extWasapiEpoch_=0;
         extWasapiAccepted_.clear();extWasapiPending_.clear();extWasapi_.clear();
@@ -5780,7 +5818,11 @@ private:
         extWasapi_.poll();
         if(secondaryOutput_.shared()&&secondaryOutput_.ready()){
             const auto* state=extWasapi_.state(secondaryExtChoice_);
-            if(!state||state->opening||state->speakerProtected||state->error.isNotEmpty())
+            const bool pending=dlmsWasapiPending_&&dlmsWasapiPending_->monitor&&
+                dlmsWasapiPending_->choice.request==secondaryExtChoice_.request&&
+                dlmsWasapiPending_->choice.slot==secondaryExtChoice_.slot;
+            if(!pending&&(!state||state->opening||state->error.isNotEmpty()||
+                (state->speakerProtected&&!hasDlmsWasapiChoice(secondaryExtChoice_))))
                 secondaryOutput_.invalidateSource();
         }
         if(!extWasapiOwnerCurrent()&&extWasapiEpoch_)resetExtWasapi();
@@ -5832,6 +5874,24 @@ private:
         releaseUnusedExtWasapi();
         return explicitRouteInstalled;
     }
+    struct PendingProtectedMonitor {
+        juce::String name;
+        std::wstring endpoint;
+        std::uint64_t serial=0,workspace=0;
+        bool armed=false,wasStandalone=false;
+    };
+    std::uint64_t secondarySelectionSerial_=0; // CONTROL only
+    std::atomic<bool> secondaryProtectedMonitor_{false};
+    bool monitorSelectionCurrent(const PendingProtectedMonitor& m,std::uint64_t epoch)const noexcept {
+        return m.serial==secondarySelectionSerial_&&epoch==dryRoutingLab_.epoch()&&
+               m.workspace==dryRoutingLab_.programmeWorkspace();
+    }
+    void restoreUnpatchedMonitor(const PendingProtectedMonitor& m,std::uint64_t epoch){
+        if(!monitorSelectionCurrent(m,epoch))return;
+        if(!m.wasStandalone){secondaryOutput_.invalidateSource();return;}
+        const auto restored=connectSecondaryOutput(m.name,m.endpoint);
+        if(restored.isEmpty()&&m.armed)(void)armSecondaryOutput(true);
+    }
     struct DlmsWasapiPending {
         ExtWasapiBank::Choice choice;
         std::uint64_t epoch=0,revision=0;
@@ -5839,6 +5899,7 @@ private:
         juce::String label;
         DlmsWasapiDevice target;
         int side=0,lane=0;double rate=0.;bool mute=false,routeInstalled=false;
+        std::optional<PendingProtectedMonitor> monitor;
     };
     struct DlmsWasapiFailure {std::string id;juce::String label;};
     std::optional<DlmsWasapiPending> dlmsWasapiPending_;
@@ -5901,7 +5962,9 @@ private:
     }
     void cancelPendingDlmsWasapi(const std::string& id){
         if(dlmsWasapiPending_&&dlmsWasapiPending_->id==id){
-            dlmsWasapiPending_.reset();dlmsWasapiNotice_.clear();
+            auto p=std::move(*dlmsWasapiPending_);dlmsWasapiPending_.reset();dlmsWasapiNotice_.clear();
+            releaseUnusedExtWasapi();
+            if(p.monitor)restoreUnpatchedMonitor(*p.monitor,p.epoch);
         }
         clearFailedDlmsWasapi(id);
     }
@@ -5943,10 +6006,19 @@ private:
             const auto reason=state&&state->error.isNotEmpty()?state->error:juce::String("Output changed; select it again");
             dlmsWasapiNotice_=p.label+": "+reason;
             releaseUnusedExtWasapi();
+            if(p.monitor)restoreUnpatchedMonitor(*p.monitor,p.epoch);
             return;
         }
         dlmsWasapiRoutes_[static_cast<unsigned>(p.lane)]={p.choice,p.target,static_cast<unsigned>(p.side),p.identity};
         p.routeInstalled=true;
+        if(p.monitor&&p.monitor->wasStandalone&&monitorSelectionCurrent(*p.monitor,p.epoch)&&
+           !secondaryOutput_.ready()){
+            secondaryOutput_.openShared(p.monitor->name,p.monitor->endpoint,0.);
+            secondaryExtChoice_=p.choice;
+            secondaryProtectedMonitor_.store(true,std::memory_order_release);
+            if(p.monitor->armed&&secondaryResumeReady()&&secondaryProgrammeSourceValid())
+                (void)secondaryOutput_.arm(true);
+        }
         if(!publishExtWasapi(p.epoch,extWasapiAccepted_)){
             // No successful receipt until both DSP and exact sink ticket are installed.
             dlmsWasapiPending_=p;
@@ -6622,12 +6694,20 @@ private:
                          deckBlocks.data(),deckCount),mainOnlyMuted,&outputLease,
                      outputGate.hardware&&!cycle.fadeOut&&!cycle.fadeIn&&pflOutputAllowed(),
                      &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy,
-                     outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&pflRenderAuthorized()&&
+                     outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&
+                         !secondaryProtectedMonitor_.load(std::memory_order_acquire)&&pflRenderAuthorized()&&
                          !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())?secondaryTicket:0,
                      &secondaryPflTap,programmeId!=0,outputGate.hardware&&
                          activeDiagnosticRoute==armix::diagnostics::Route::normal,
                      requestRecorderMain?&recorderTap:nullptr,editorAudition?&editorMainReady:nullptr,dlmsAux,
-                     outputGate.hardware&&!probePermit?&extBlock:nullptr,&extGraphComplete);
+                     outputGate.hardware&&!probePermit?&extBlock:nullptr,&extGraphComplete,
+                     outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&
+                         !armix::mixer::BusPatchEnvelope::active(busPatchEnvelope_.capture())
+                             ?secondaryTicket:0,
+                     [](const void* output,std::uint64_t wanted)noexcept{
+                         return static_cast<const armix::device::LiveSecondaryOutputDevice*>(output)
+                             ->captureProducerTicket()==wanted;
+                     },&secondaryOutput_);
             if(routed&&recorderTap.valid()&&recorderTap.frames==samples&&
                recorderTap.epoch==dryRoutingLab_.epoch()&&
                sampleRateHz_>=1.0&&sampleRateHz_<=384000.0){
@@ -6738,6 +6818,9 @@ private:
                         secondaryOutput_.publish(secondaryTicket,l,r,samples);
                         return true;
                     }
+                    if(extBlock.usesProtectedMonitor(secondaryTicket))
+                        return extScopeCurrent&&secondaryTicket==secondaryOutput_.captureProducerTicket()&&
+                            extBlock.protectedMonitorRendered(secondaryTicket);
                     sharedMonitorQueued=extScopeCurrent&&secondaryTicket==secondaryOutput_.captureProducerTicket()&&
                         extBlock.monitor(secondaryTicket,l,r);
                     return sharedMonitorQueued;
@@ -6769,7 +6852,8 @@ private:
             }
             // Exactly one write to the endpoint; MON is mixed only after its
             // PFL/source/fade arbitration, never as a second endpoint writer.
-            if(sharedMonitorQueued&&secondaryTicket!=secondaryOutput_.captureProducerTicket()){
+            if((sharedMonitorQueued||extBlock.usesProtectedMonitor(secondaryTicket))&&
+               secondaryTicket!=secondaryOutput_.captureProducerTicket()){
                 extBlock.cancelMonitor();
                 secondaryProgrammeAppliedTicket_.store(0,std::memory_order_release);
             }

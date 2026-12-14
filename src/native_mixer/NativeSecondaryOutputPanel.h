@@ -28,7 +28,7 @@ public:
         const bool changed=scope!=newScope;
         if(changed){
             scope=std::move(newScope);token.clear();readId.clear();pending={};endpoints.clear(juce::dontSendNotification);
-            message.clear();quickAnchor=nullptr;endpointNames.clear();sharedExt.clear();
+            message.clear();quickAnchor=nullptr;endpointNames.clear();sharedExt.clear();sharedDlms.clear();
         }
         accepted=s.getProperty("secondaryOutputName",{}).toString();
         ready=s.getProperty("secondaryMainReady",{})==juce::var(true);
@@ -66,7 +66,7 @@ public:
         if(readId.isEmpty()||value.getProperty("requestId",{})!=juce::var(readId))return;
         const auto id=std::exchange(readId,juce::String{});
         const auto selected=endpointNames[endpoints.getSelectedItemIndex()];
-        endpointNames.clear();sharedExt.clear();
+        endpointNames.clear();sharedExt.clear();sharedDlms.clear();
         endpoints.clear(juce::dontSendNotification);
         message=value.getProperty("error",{}).toString();
         saved=value.getProperty("hasSavedOutput",{})==juce::var(true);
@@ -76,6 +76,9 @@ public:
                 const auto sum=value.getProperty("sharedExtOutputs",{});
                 if(const auto* options=sum.getArray())for(const auto& item:*options)
                     if(item.isString())sharedExt.addIfNotAlreadyThere(item.toString());
+                const auto protectedOutputs=value.getProperty("sharedDlmsOutputs",{});
+                if(const auto* options=protectedOutputs.getArray())for(const auto& item:*options)
+                    if(item.isString())sharedDlms.addIfNotAlreadyThere(item.toString());
                 for(const auto& item:*list)
                     if(item.isString()&&item.toString().isNotEmpty()&&item.toString().length()<=240)
                         endpointNames.addIfNotAlreadyThere(item.toString());
@@ -118,8 +121,9 @@ public:
     }
 private:
     juce::ComboBox endpoints;
-    juce::StringArray endpointNames,sharedExt;
+    juce::StringArray endpointNames,sharedExt,sharedDlms;
     juce::String displayName(const juce::String& name)const{
+        if(sharedDlms.contains(name))return name+"  |  VIA DLMS";
         return sharedExt.contains(name)?name+"  |  SUM EXT":name;
     }
     juce::TextButton enable{"Enable output"},disconnect{"Disconnect"},refresh{"Refresh"};
@@ -185,7 +189,7 @@ private:
             q->setProperty("value",true);q->setProperty("expectedEndpoint",name);q->setProperty("expectedScope",scope);
         }else if(name.isNotEmpty()){
             q->setProperty("value",name);q->setProperty("inventoryId",token);q->setProperty("expectedScope",scope);
-            if(sharedExt.contains(name))q->setProperty("allowExtSum",true);
+            if(sharedExt.contains(name)||sharedDlms.contains(name))q->setProperty("allowExtSum",true);
         }
         auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
         juce::Timer::callAfterDelay(10000,[safe,id]{if(safe&&safe->pending.id==id){

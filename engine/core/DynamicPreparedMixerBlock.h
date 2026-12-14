@@ -159,6 +159,13 @@ public:
         std::copy_n(slice_.right().data(),frames,right_.data()+offset);
         written_+=frames;slice_.reset();return true;
     }
+    // Borrow a successfully assembled private programme slice. Consumers
+    // use this within the same callback, never after a rejected graph lease.
+    std::array<const float*,2> renderedSlice(int offset,int count)const noexcept {
+        if(!valid_||offset<0||count<=0||offset>written_||count>written_-offset)
+            return {nullptr,nullptr};
+        return {left_.data()+offset,right_.data()+offset};
+    }
     // Apply the host's existing startup/output ramp to the exact sample
     // already assembled. Invalid/absent optional tap remains a no-op.
     void scale(int index,float gain) noexcept {

@@ -66,12 +66,12 @@ public:
         });
     }
     // Select only a ready, plain endpoint by its verified MMDevice ID.
-    // Never alias the speaker DSP reservation or guess by display name.
-    Choice plainReady(const Device& d,std::uint64_t epoch) const noexcept{
+    // Exact identity only: no friendly-name fallback.
+    Choice plainReady(const Device& d,std::uint64_t epoch,bool includeProtected=false) const noexcept{
         for(unsigned i=0;i<Mix::maxEndpoints;++i){
             const auto& s=state_[i];
             if(s.request&&s.epoch==epoch&&s.device.id==d.id&&s.device.name==d.name&&
-               !s.speakerProtected&&!s.opening&&s.error.isEmpty()&&sinks_[i].ready(epoch))
+               (!s.speakerProtected||includeProtected)&&!s.opening&&s.error.isEmpty()&&sinks_[i].ready(epoch))
                 return {i,s.request};
         }
         return {};
@@ -116,7 +116,7 @@ public:
         }
         if(monitorGeneration){
             const auto* s=state(monitor);
-            if(!s||s->epoch!=epoch||s->speakerProtected||s->opening||s->error.isNotEmpty())return false;
+            if(!s||s->epoch!=epoch||(s->speakerProtected&&!protectedSpeakers.test(monitor.slot))||s->opening||s->error.isNotEmpty())return false;
             tickets[monitor.slot]=sinks_[monitor.slot].capture(epoch);
             if(!tickets[monitor.slot])return false;
         }

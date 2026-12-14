@@ -2683,7 +2683,7 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             (action=="SET_PFL"?(projection.logicalOnly||projection.admitted):projection.allows(*channel,editOp));
         auto menu=makeContextSvgMenu();
-        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=7;
+        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=7, openTrackItem=8;
         if(identity){
             menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
             if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
@@ -2691,6 +2691,8 @@ private:
                 menu.addSeparator();
                 if(FxRackFileIntent::allows(projection,*channel,"SAVE_TRACK"))
                     menu.addItem(saveTrackItem,juce::String::fromUTF8("Save Track Package…"),rackReady());
+                if(FxRackFileIntent::allows(projection,*channel,"OPEN_TRACK"))
+                    menu.addItem(openTrackItem,juce::String::fromUTF8("Open Track Package…"),rackReady());
                 for(std::size_t i=0;i<rackFileOptions.size();++i){
                     const auto& [label,op]=rackFileOptions[i];
                     menu.addItem(firstRackFileItem+static_cast<int>(i),juce::String::fromUTF8(label),
@@ -2717,8 +2719,8 @@ private:
             const auto* target=safe->projection.find(id);
             if(!target||!target->known)return;
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
-            if(identity&&n==saveTrackItem){
-                if(safe->matchesFxContext(context))safe->startRackFile(id,"SAVE_TRACK",0,{});
+            if(identity&&(n==saveTrackItem||n==openTrackItem)){
+                if(safe->matchesFxContext(context))safe->startRackFile(id,n==saveTrackItem?"SAVE_TRACK":"OPEN_TRACK",0,{});
                 return;
             }
             if(identity&&n>=firstRackFileItem){

@@ -70,7 +70,7 @@ public:
         target.protectedSpeakers=mapped;target.lanes=lanes;
         for(unsigned i=0;i<maxEndpoints;++i)if(mapped.test(i))target.tickets[i]=tickets[i];
         if(monitorGeneration){
-            if(monitorSlot>=maxEndpoints||protectedSpeakers.test(monitorSlot)||!tickets[monitorSlot])return false;
+            if(monitorSlot>=maxEndpoints||!tickets[monitorSlot])return false;
             target.monitorSlot=monitorSlot;
             target.monitorGeneration=monitorGeneration;
             target.tickets[monitorSlot]=tickets[monitorSlot];
@@ -92,8 +92,8 @@ public:
         std::uint64_t epoch_=0;
         int frames_=0,offset_=0,sliceFrames_=0;
         std::bitset<maxEndpoints> touched_;
-        bool closed_=false;
-        int protectedFrames_=0;
+        bool closed_=false,protectedMonitorMixed_=false,protectedMonitorRevoked_=false;
+        int protectedFrames_=0,monitorSpeakerFrames_=0;
         const float* monitorL_=nullptr;
         const float* monitorR_=nullptr;
         static void capture(void* context,std::uint64_t id,const float* l,const float* r,int count)noexcept{
@@ -138,12 +138,38 @@ public:
             const auto& pcm=owner_.scratch_[route.endpoint];
             return (route.side?pcm.right.data():pcm.left.data())+offset;
         }
+        bool usesProtectedMonitor(std::uint64_t generation)const noexcept{
+            return plan_&&!closed_&&generation&&generation==plan_->monitorGeneration&&
+                plan_->protectedSpeakers.test(plan_->monitorSlot);
+        }
+        // The default monitor is the SAME logical MAIN already entering DLMS;
+        // do not add a second correlated copy. Only a distinct, selected
+        // programme can be summed into its accepted speaker lanes before DSP.
+        void addProtectedMonitor(std::uint64_t generation,int offset,int count,
+                                 const float* left,const float* right)noexcept{
+            if(!usesProtectedMonitor(generation)||!left||!right||offset<0||count<1||
+               offset>frames_||count>frames_-offset)return;
+            protectedMonitorMixed_=true;
+            auto& dest=owner_.scratch_[plan_->monitorSlot];
+            for(int i=0;i<count;++i){
+                const auto sum=[](float a,float b)noexcept{
+                    const auto v=a+(std::isfinite(b)?b:0.f);
+                    return std::isfinite(v)?v:0.f;
+                };
+                dest.left[offset+i]=sum(dest.left[offset+i],left[i]);
+                dest.right[offset+i]=sum(dest.right[offset+i],right[i]);
+            }
+        }
+        bool protectedMonitorRendered(std::uint64_t generation)const noexcept{
+            return usesProtectedMonitor(generation)&&monitorSpeakerFrames_==frames_;
+        }
         std::array<const float*,2> speakerFeed(int offset,int count)const noexcept{
             return {speakerLaneFeed(0,offset,count),speakerLaneFeed(1,offset,count)};
         }
         void installSpeakerLanes(int offset,int count,const std::array<const float*,maxSpeakerLanes>& processed) noexcept {
             if(!hasSpeakers()||closed_||offset!=protectedFrames_||count<=0||count>frames_-offset)return;
             protectedFrames_+=count;
+            bool monitorRendered=false;
             // The stage has already consumed all private EXT feeds for this slice.
             // Replace raw PCM, then sum only processed lanes in their output side.
             for(unsigned i=0;i<maxEndpoints;++i)if(plan_->protectedSpeakers.test(i)){
@@ -156,6 +182,7 @@ public:
                 const auto route=plan_->lanes[lane];
                 const auto* src=processed[lane];
                 if(!route.stamp||!src)continue;
+                if(route.endpoint==plan_->monitorSlot)monitorRendered=true;
                 auto& dst=owner_.scratch_[route.endpoint];
                 auto* out=(route.side?dst.right.data():dst.left.data())+offset;
                 for(int i=0;i<count;++i){
@@ -163,6 +190,7 @@ public:
                     out[i]=std::isfinite(sum)?sum:0.f;
                 }
             }
+            if(monitorRendered&&monitorSpeakerFrames_==offset)monitorSpeakerFrames_+=count;
         }
         void installSpeakerSlice(int offset,int count,const std::array<const float*,2>& processed) noexcept {
             installSpeakerLanes(offset,count,{processed[0],processed[1]});
@@ -170,10 +198,13 @@ public:
         // The independent MON permission and the endpoint plan must agree
         // on the same generation. A protected speaker slot cannot accept raw MON.
         bool monitor(std::uint64_t generation,const float* left,const float* right) noexcept{
-            if(!plan_||closed_||!generation||generation!=plan_->monitorGeneration||!left||!right)return false;
+            if(!plan_||closed_||!generation||generation!=plan_->monitorGeneration||usesProtectedMonitor(generation)||!left||!right)return false;
             monitorL_=left;monitorR_=right;return true;
         }
-        void cancelMonitor() noexcept{monitorL_=monitorR_=nullptr;}
+        void cancelMonitor() noexcept{
+            monitorL_=monitorR_=nullptr;
+            protectedMonitorRevoked_=protectedMonitorMixed_;
+        }
         template<class Publish> void finish(bool ok,Publish&& publish) noexcept{
             static_assert(noexcept(publish(unsigned{},std::uint64_t{},std::uint64_t{},nullptr,nullptr,int{})));
             if(closed_)return;
@@ -197,6 +228,7 @@ public:
                 // Worker validates exact epoch and ticket; stale blocks cannot
                 // move to another speaker. A silent/failed graph still clocks
                 // the accepted ring, never replaying the previous PCM.
+                if(i==plan_->monitorSlot&&protectedMonitorRevoked_)readable=false;
                 publish(i,epoch_,ticket,readable?dest.left.data():nullptr,
                         readable?dest.right.data():nullptr,frames_);
             }

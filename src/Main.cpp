@@ -9674,7 +9674,7 @@ private:
         const auto& inventory=*secondaryInventoryCache_;
         secondaryPublishedInventory_=request;
         secondaryPublishedIds_.clear();
-        juce::Array<juce::var> outputs,sharedExtOutputs;
+        juce::Array<juce::var> outputs,sharedExtOutputs,sharedDlmsOutputs;
         juce::String preferred;
         loadSecondaryPreference();
         // Only unique, selectable names. Full endpoint identity remains native.
@@ -9688,7 +9688,8 @@ private:
                label.length()>240||label==directName)continue;
             outputs.add(label);
             secondaryPublishedIds_.emplace(label,ep.id);
-            if(engine_.canShareWithExt(label,ep.id))sharedExtOutputs.add(label);
+            if(engine_.canShareWithDlms(label,ep.id))sharedDlmsOutputs.add(label);
+            else if(engine_.canShareWithExt(label,ep.id))sharedExtOutputs.add(label);
             if(secondaryPreference_&&secondaryPreference_->prepare&&label==secondaryPreference_->name&&ep.id==secondaryPreference_->id)
                 preferred=label;
         }
@@ -9696,6 +9697,7 @@ private:
         result->setProperty("requestId",request);
         result->setProperty("outputs",juce::var(outputs));
         result->setProperty("sharedExtOutputs",juce::var(sharedExtOutputs));
+        result->setProperty("sharedDlmsOutputs",juce::var(sharedDlmsOutputs));
         result->setProperty("preferredOutput",preferred);
         result->setProperty("hasSavedOutput",secondaryPreference_&&secondaryPreference_->prepare);
         result->setProperty("error",inventory.error);
@@ -9791,10 +9793,12 @@ private:
         if(engine_.secondaryArmed()||(engine_.secondarySelectedEndpointId()==wanted.id&&!resume)) {
             cancelStartupSecondaryPreparation();return;
         }
-        // Let the saved EXT acquire its exact endpoint first. Opening MON
-        // separately here would win a race and strand EXT after restart.
-        const bool shared=wanted.shareExt&&engine_.hasExtIntentForEndpoint(wanted.id);
-        if(shared&&!engine_.canShareWithExt(wanted.name,wanted.id))return;
+        // Let saved speaker/EXT routes acquire their exact endpoint first.
+        // Never reopen a raw monitor stream ahead of a protected destination.
+        const bool protectedDlms=engine_.hasDlmsIntentForEndpoint(wanted.id);
+        const bool shared=protectedDlms||(wanted.shareExt&&engine_.hasExtIntentForEndpoint(wanted.id));
+        if(shared&&!(protectedDlms?engine_.canShareWithDlms(wanted.name,wanted.id):
+                                   engine_.canShareWithExt(wanted.name,wanted.id)))return;
         startupSecondaryRetry_.fault(now);
         if(!startupSecondaryRetry_.due(now))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
@@ -13363,18 +13367,59 @@ private:
             static_cast<std::uint64_t>(monotonicMilliseconds())+2000,replaceGraph,false,false,false,
             std::move(operation),std::move(complete),std::move(lease)});
     }
+    juce::String restoreTrackPackageAppearance(armix::mixer::ChannelId channel,
+            const armix::storage::NativeTrackExport::Contents& track) {
+        const auto snapshot=approvedNativeSnapshot();
+        const auto graph=snapshot.getProperty("graph",{});
+        const auto rows=graph.getProperty("channels",{});
+        const auto appearance=snapshot.getProperty("channelAppearance",{});
+        const auto saved=appearance.getProperty("entries",{});
+        const auto id=juce::String(std::to_string(channel.value));
+        using Appearance=armix::appearance::Store;
+        const auto proposedName=track.name.trim().substring(0,30);
+        if(!rows.isArray()||!Appearance::validName(proposedName))
+            return "Channel name is unavailable";
+        juce::StringArray used;
+        for(const auto& row:*rows.getArray()){
+            const auto otherId=row.getProperty("id",{}).toString();
+            if(otherId==id)continue;
+            auto name=row.getProperty("name",{}).toString();
+            if(const auto* list=saved.getArray())for(const auto& item:*list)
+                if(item.getProperty("id",{}).toString()==otherId){
+                    name=item.getProperty("name",{}).toString();break;
+                }
+            used.add(name);
+        }
+        auto name=proposedName;
+        for(int i=2;used.contains(name,true)&&i<=used.size()+2;++i){
+            const auto suffix=" "+juce::String(i);
+            name=proposedName.substring(0,30-suffix.length()).trimEnd()+suffix;
+        }
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("requestId","native-track-identity-"+juce::Uuid().toString());
+        request->setProperty("channelId",id);
+        request->setProperty("deviceEpoch",snapshot.getProperty("device",{}).getProperty("epoch",{}));
+        request->setProperty("graphRevision",graph.getProperty("revision",{}));
+        request->setProperty("rosterRevision",graph.getProperty("rosterRevision",{}));
+        request->setProperty("appearanceRevision",appearance.getProperty("revision",{}));
+        request->setProperty("name",name);
+        request->setProperty("color",track.color.isEmpty()?juce::String("#1699cd"):track.color);
+        request->setProperty("icon",track.icon.isEmpty()?Appearance::icons().front():track.icon);
+        request->setProperty("iconSelectionExplicit",true);
+        return applyNativeChannelIdentity(juce::var(request.release()));
+    }
     void chooseFxRackFile(const juce::var& args) {
         const auto op=args.getProperty("operation",{}).toString();
         const auto request=args.getProperty("requestId",{}).toString();
         const bool deactivate=op=="DEACTIVATE",single=op=="SAVE_SINGLE"||deactivate;
-        const bool track=op=="SAVE_TRACK";
-        const bool save=track||op=="SAVE"||single,append=op=="INSERT";
+        const bool openTrack=op=="OPEN_TRACK",track=openTrack||op=="SAVE_TRACK";
+        const bool save=op=="SAVE_TRACK"||op=="SAVE"||single,append=op=="INSERT";
         const auto token=args.getProperty("instanceId",{}).toString();
         const auto slotValue=args.getProperty("slot",{});
         const int slot=single&&slotValue.isInt()?static_cast<int>(slotValue):-1;
         std::uint64_t ep=0,rev=0,roster=0,id=0;
         if(!request.startsWith("fx-rack-file-")||request.length()>64||
-           (!save&&!append&&op!="OPEN")||(single&&(slot<0||slot>=8||token.isEmpty()))||
+           (!save&&!append&&!openTrack&&op!="OPEN")||(single&&(slot<0||slot>=8||token.isEmpty()))||
            !armix::console::approvedNativeId(args.getProperty("deviceEpoch",{}),ep)||
            !armix::console::approvedNativeId(args.getProperty("graphRevision",{}),rev)||
            !armix::console::approvedNativeId(args.getProperty("rosterRevision",{}),roster)||
@@ -13400,19 +13445,19 @@ private:
         auto start=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
         if(save)start=start.getChildFile(track?"ArSonMix-Track.zip":single?"Saved-FX.arfx":"Vocal-Rack.arfx");
         fxRackFileChooser_=std::make_unique<juce::FileChooser>(
-            track?"Save Track Package":deactivate?"Deactivate and save FX":single?"Save FX":save?"Save FX Rack As":append?
+            openTrack?"Open Track Package (replace channel settings and FX)":track?"Save Track Package":deactivate?"Deactivate and save FX":single?"Save FX":save?"Save FX Rack As":append?
                 "Insert saved FX":"Open FX Rack (replace)",start,track?"*.zip":"*.arfx",true,false,this);
         using Flags=juce::FileBrowserComponent;
         emitFxRackFileResult(args,"CHOOSER",fileKind+(track?"Choose a .zip file":"Choose a .arfx file"));
         fxRackFileChooser_->launchAsync(Flags::canSelectFiles|
             (save?(Flags::saveMode|Flags::warnAboutOverwriting):Flags::openMode),
             [safe=juce::Component::SafePointer<ConsoleWindow>(this),args,ep,rev,roster,channel,
-             token,slot,save,deactivate,append,track,workspace,fileKind](const juce::FileChooser& picker){
+             token,slot,save,deactivate,append,track,openTrack,workspace,fileKind](const juce::FileChooser& picker){
                 if(!safe)return;
                 const auto selected=picker.getResult();
                 // Exit the OS picker callback before starting a confirmation
                 // or touching the graph. Keep the chooser lease until terminal.
-                juce::MessageManager::callAsync([safe,args,ep,rev,roster,channel,token,slot,save,deactivate,append,selected,track,workspace,fileKind]{
+                juce::MessageManager::callAsync([safe,args,ep,rev,roster,channel,token,slot,save,deactivate,append,selected,track,openTrack,workspace,fileKind]{
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     const auto finish=[safe,args](const juce::String& phase,const juce::String& message){
                         if(!safe)return;
@@ -13438,35 +13483,44 @@ private:
                     using Archive=armix::storage::NativeFxRackArchive;
                     auto rack=std::make_shared<Rack>();
                     auto manifest=std::make_shared<juce::var>();
+                    using Track=armix::storage::NativeTrackExport;
+                    const auto imported=openTrack?std::make_shared<Track::Contents>():nullptr;
+                    const auto trackMix=openTrack?std::make_shared<armix::mixer::NativeTrackMix>():nullptr;
                     const auto restore=[safe,current,finish,ep,rev,roster,channel,token,slot,
-                                        deactivate,append,file,rack] {
+                                        deactivate,append,file,rack,imported,trackMix,fileKind,workspace] {
                         if(!current())return finish("FAILED",deactivate?
                             "FX rack file: File saved; rack changed before deactivation":
                             "FX rack file: Device or rack changed; retry");
                         using Restore=armix::session::NativeMixerSessionFxRestore;
                         const auto publish=[safe,current,finish,ep,rev,roster,channel,token,slot,
-                                            deactivate,append,file,rack](const Restore::ExternalFactory* external){
+                                            deactivate,append,file,rack,imported,trackMix,fileKind,workspace](const Restore::ExternalFactory* external){
                         if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
                         auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
                         const auto error=safe->engine_.prepareRackFile(ep,rev,roster,channel,
                             *rack,append,deactivate,*prepared,external);
                         if(error.isNotEmpty())return finish("FAILED","FX rack file: "+error);
                         safe->runRackFileOperation(ep,rev,true,true,
-                            [safe,prepared,ep,rev,roster,channel,append,rack,deactivate,slot,token] {
+                            [safe,prepared,ep,rev,roster,channel,append,rack,deactivate,slot,token,trackMix] {
                                 if(!safe)return juce::String("Mixer is closing");
                                 return safe->engine_.applyRackFile(ep,rev,roster,channel,*prepared,
-                                    append,rack->rackBypassed,deactivate?slot:-1,token);
-                            },[safe,finish,file,deactivate,append,ep,rev](const juce::String& result){
+                                    append,rack->rackBypassed,deactivate?slot:-1,token,nullptr,trackMix.get());
+                            },[safe,finish,file,deactivate,append,ep,rev,channel,imported,workspace,fileKind](const juce::String& result){
                                 if(!safe)return;
                                 if(safe->engine_.nativeTopologyMatches(ep,rev+1)){
                                     safe->retireStaleRoutedEditors();
-                                    safe->emitApprovedNativeSnapshot();
                                 }
-
+                                juce::String appearanceError;
+                                if(result.isEmpty()&&imported){
+                                    if(safe->workspaceGeneration_!=workspace||!safe->engine_.nativeTopologyMatches(ep,rev+1))
+                                        appearanceError="Show changed before appearance restore";
+                                    else appearanceError=safe->restoreTrackPackageAppearance(channel,*imported);
+                                }
+                                if(safe->engine_.nativeTopologyMatches(ep,rev+1))safe->emitApprovedNativeSnapshot();
                                 if(result.isNotEmpty())return finish("FAILED",
-                                    (deactivate?juce::String("FX rack file: File saved; "):
-                                                juce::String("FX rack file: "))+result);
-                                finish("COMPLETED","FX rack file: "+
+                                    (deactivate?juce::String("FX rack file: File saved; "):fileKind)+result);
+                                if(appearanceError.isNotEmpty())return finish("COMPLETED",fileKind+
+                                    "Settings and FX opened; appearance not saved ("+appearanceError+")");
+                                finish("COMPLETED",fileKind+
                                     (deactivate?juce::String("Saved and deactivated "):
                                      append?juce::String("Inserted "):juce::String("Opened "))+file.getFileName());
                             },true); // archive change uses channel-local publication, not console fade
@@ -13507,13 +13561,38 @@ private:
                         publish(nullptr);
                     };
                     if(!save){
-                        if(!safe->mixerSessionWorker_.rackArchive([file,rack]{return Archive::load(file,*rack);},
-                            [safe,rack,current,finish,append,restore](const juce::String& status){
+                        if(!safe->mixerSessionWorker_.rackArchive([file,rack,imported]{
+                                if(!imported)return Archive::load(file,*rack);
+                                const auto error=Track::load(file,*imported);
+                                if(error.isEmpty())*rack=std::move(imported->rack);
+                                return error;
+                            },
+                            [safe,rack,current,finish,append,restore,imported,trackMix,channel,fileKind](const juce::String& status){
                                 if(!safe||safe->sessionLifecycleShuttingDown_)return;
-                                if(status.isNotEmpty())return finish("FAILED","FX rack file: "+status);
-                                if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
+                                if(status.isNotEmpty())return finish("FAILED",fileKind+status);
+                                if(!current())return finish("FAILED",fileKind+"Device or rack changed; retry");
+                                if(imported){
+                                    const auto snapshot=safe->approvedNativeSnapshot();
+                                    const auto rows=snapshot.getProperty("graph",{}).getProperty("channels",{});
+                                    const auto id=juce::String(std::to_string(channel.value));
+                                    const auto* list=rows.getArray();
+                                    const auto matches=[&](const auto& row){
+                                        return row.getProperty("id",{}).toString()==id&&
+                                            row.getProperty("role",{}).toString()==imported->role&&
+                                            row.getProperty("processingFormat",{}).toString()==imported->format;
+                                    };
+                                    if(!list||std::none_of(list->begin(),list->end(),matches))
+                                        return finish("FAILED",fileKind+"Choose a channel with the same type and mono/stereo format");
+                                    using namespace armix::mixer;
+                                    trackMix->role=imported->role=="INPUT"?ChannelRole::input:
+                                        imported->role=="GROUP"?ChannelRole::group:ChannelRole::fxReturn;
+                                    trackMix->format=imported->format=="MONO"?ProcessingFormat::mono:ProcessingFormat::stereo;
+                                    trackMix->gain=imported->fader;trackMix->pan=imported->pan;trackMix->mute=imported->mute;
+                                    trackMix->inputGain=imported->inputGain;trackMix->wireSumGain=imported->wireSumGain;
+                                    trackMix->polarity=imported->polarity;
+                                }
                                 const auto error=safe->resolveRackFileCatalog(*rack,false);
-                                if(error.isNotEmpty())return finish("FAILED","FX rack file: "+error);
+                                if(error.isNotEmpty())return finish("FAILED",fileKind+error);
                                 if(rack->single!=append)return finish("FAILED","FX rack file: Choose matching rack or single FX file");
                                 restore();
                             }))return finish("FAILED","FX rack file: Finish the current file operation first");

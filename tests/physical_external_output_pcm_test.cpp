@@ -429,13 +429,20 @@ static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
     mainL.fill(.1f);mainR.fill(.05f);
     LiveSpeakerOutputStage::Occupied occupied;
     occupied.set(0);occupied.set(1);
-    const auto render=[&](bool pass,bool skipSecond=false){
+    constexpr std::uint64_t monTicket=551;
+    std::array<float,frames> distinctMonitor{};distinctMonitor.fill(.5f);
+    const auto render=[&](bool pass,bool skipSecond=false,bool wantsMonitor=false,
+                          bool custom=false,bool cancel=false){
         ExternalStereoMix::Block block(*mix,h->epoch,frames);
         const auto tap=block.slice(0,frames);assert(tap&&block.speakerStamp());
         assert(h->render(4,nullptr,frames,false,{},tap));
-        auto beforeMain=h->output[0];
+        const auto beforeMain=h->output;
+        assert(block.usesProtectedMonitor(monTicket)==wantsMonitor);
+        assert(!block.monitor(monTicket,distinctMonitor.data(),distinctMonitor.data()));
+        block.addProtectedMonitor(monTicket+1,0,frames,distinctMonitor.data(),distinctMonitor.data());
+        if(custom)block.addProtectedMonitor(monTicket,0,frames,distinctMonitor.data(),distinctMonitor.data());
         const auto raw=block.speakerFeed(0,frames);
-        assert(raw[0]&&raw[1]&&near(raw[0][frames-1],.32f));
+        assert(raw[0]&&raw[1]&&near(raw[0][frames-1],custom?.82f:.32f));
         LiveSpeakerOutputStage::Render lease(stage,h->epoch,true);
         const auto written=lease.process(mainL.data(),mainR.data(),h->outputPointers.data(),4,frames,occupied,
             {{processedL.data(),processedR.data()}},{},{raw[0],raw[1]},{block.speakerStamp(),block.speakerStamp()});
@@ -443,13 +450,16 @@ static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
         const auto pcmR=written.test(5)?processedR.data():nullptr;
         if(skipSecond)block.installSpeakerSlice(0,frames/2,{{pcmL,pcmR}});
         else block.installSpeakerSlice(0,frames,{{pcmL,pcmR}});
-        assert(h->output[0]==beforeMain);
+        assert(h->output[0]==beforeMain[0]&&h->output[1]==beforeMain[1]);
+        assert(block.protectedMonitorRendered(monTicket)==(wantsMonitor&&pass&&!skipSecond));
+        if(cancel)block.cancelMonitor();
         block.finish(true,[&](unsigned ep,std::uint64_t e,std::uint64_t t,const float* l,const float* r,int n)noexcept{
             assert(ep==endpoint&&e==h->epoch&&t==ticket&&n==frames);
-            if(skipSecond){assert(!l&&!r);return;}
+            if(skipSecond||cancel){assert(!l&&!r);return;}
             assert(l&&r);
             if(!pass){assert(l[n-1]==0.f&&r[n-1]==0.f);return;}
-            assert(near(l[n-1],std::pow(10.f,-10.f/20.f))&&near(r[n-1],.19f));
+            const auto ceiling=std::pow(10.f,-10.f/20.f);
+            assert(near(l[n-1],ceiling)&&near(r[n-1],custom?ceiling:.19f));
         });
     };
     for(int n=0;n<32;++n){
@@ -464,10 +474,14 @@ static void verifyWasapiSpeakerSumAndWrongTicketSilence(){
         }else render(true);
     }
     render(false,true); // partial DSP receipt never leaks unprocessed PCM
-    assert(mix->install(h->epoch,routes,tickets,protectedSlot,stamp+1));
-    render(false); // endpoint and DSP plan disagree; neither stereo side plays
+    assert(mix->install(h->epoch,routes,tickets,protectedSlot,stamp,endpoint,monTicket));
+    render(true,false,true); // default MON duplicates no part of MAIN
+    render(true,false,true,true); // distinct source is limited, not appended to the output
+    render(true,false,true,true,true); // revoked MON never leaks already-processed PCM
+    assert(mix->install(h->epoch,routes,tickets,protectedSlot,stamp+1,endpoint,monTicket));
+    render(false,false,true,true); // stale speaker lease cannot emit custom/raw MON either
     stage.clear();
-    render(false);
+    render(false,false,true);
     std::puts("WASAPI_EXT_DLMS_PROTECTED_SUM_TICKET_AND_MAIN_ISOLATION_PASS");
 }
 // Two processed left lanes share an endpoint, another left lane uses a
@@ -1882,7 +1896,7 @@ static void verifyMultiSpeakerEndpointWorkerReuse(){
         speakerRoutes={};
         speakerRoutes[0]={second,0};
         speakerRoutes[1]={second,1};
-        assert(bank->install(9,std::array{Bank::Mix::Route{10,second.slot}},{},{},0,speakerRoutes));
+        assert(bank->install(9,std::array{Bank::Mix::Route{10,second.slot}},{},second,82,speakerRoutes));
         auto rendered=bank->begin(9,1);
         const float extL=.125f,extR=.25f;
         const auto send=rendered.slice(0,1);
@@ -1890,6 +1904,9 @@ static void verifyMultiSpeakerEndpointWorkerReuse(){
         send.consume(send.context,10,&extL,&extR,1);
         assert(*rendered.speakerLaneFeed(0,0,1)==extL);
         assert(*rendered.speakerLaneFeed(1,0,1)==extR);
+        assert(rendered.usesProtectedMonitor(82)&&!rendered.monitor(82,&extL,&extR));
+        rendered.addProtectedMonitor(82,0,1,&extL,&extR);
+        assert(*rendered.speakerLaneFeed(0,0,1)==extL+extL&&*rendered.speakerLaneFeed(1,0,1)==extR+extR);
         rendered.installSpeakerLanes(0,1,{&left,&right});
         const auto before=SimulatedEndpoint::blocks;
         bank->finish(rendered,true);
@@ -1937,11 +1954,52 @@ static void verifyMonitorAndExtShareOneEndpoint(){
     const auto speaker=bank->open({1,"Hi-Fi Cable Input"},"MAIN",10,48000.,128,true);
     bank->poll();
     assert(speaker&&!bank->plainReady({1,"Hi-Fi Cable Input"},10));
-    assert(!bank->install(10,{},speaker,speaker,32)); // no raw MON on speaker DSP
+    assert(!bank->install(10,{},{},speaker,32)); // no unconfigured protected MON
+    assert(bank->install(10,{},speaker,speaker,32)); // same single protected writer
+    assert(bank->plainReady({1,"Hi-Fi Cable Input"},10,true).request==speaker.request);
+    auto protectedBlock=bank->begin(10,1);
+    assert(protectedBlock.usesProtectedMonitor(32)&&!protectedBlock.monitor(32,&sample,&sample));
+    protectedBlock.addProtectedMonitor(32,0,1,&sample,&sample);
+    const auto raw=protectedBlock.speakerFeed(0,1);
+    assert(raw[0]&&*raw[0]==sample);
+    const float processed=.18f;
+    protectedBlock.installSpeakerSlice(0,1,{&processed,&processed});
+    bank->finish(protectedBlock,true);
+    assert(SimulatedEndpoint::blocks==5&&SimulatedEndpoint::lastL==processed);
+    assert(!bank->install(10,{},{},speaker,32)); // removed speaker plan cannot fall back to raw MON
     std::puts("MON_EXT_SINGLE_ENDPOINT_GENERATION_SUM_PASS");
 }
 
+static void verifyMonitorAndDlmsWithoutExtInEitherOrder(){
+    using Bank=armix::device::PreparedExtOutputBank<SimulatedEndpoint>;
+    auto bank=std::make_unique<Bank>();
+    constexpr std::uint64_t ep=11,monitorTicket=891;
+    for(bool monitorFirst:{true,false}){
+        bank->clear();
+        SimulatedEndpoint::workersOpened=0;SimulatedEndpoint::blocks=0;
+        const auto initial=bank->open({9,"Speaker endpoint"},"MAIN",ep,48000.,128,!monitorFirst);
+        bank->poll();
+        if(monitorFirst)assert(bank->install(ep,{},{},initial,monitorTicket));
+        const auto speaker=bank->open({9,"Speaker endpoint"},"MAIN",ep,48000.,128,true);
+        bank->poll();
+        assert(speaker&&speaker.slot==initial.slot&&SimulatedEndpoint::workersOpened==1);
+        assert(bank->install(ep,{},speaker,speaker,monitorTicket));
+        auto block=bank->begin(ep,1);
+        const float customL=.39f,customR=.17f,filteredL=.08f,filteredR=.12f;
+        assert(!block.monitor(monitorTicket,&customL,&customR)); // no raw path
+        block.addProtectedMonitor(monitorTicket,0,1,&customL,&customR);
+        const auto feed=block.speakerFeed(0,1);
+        assert(feed[0]&&*feed[0]==customL&&feed[1]&&*feed[1]==customR);
+        block.installSpeakerSlice(0,1,{&filteredL,&filteredR});
+        assert(block.protectedMonitorRendered(monitorTicket));
+        bank->finish(block,true);
+        assert(SimulatedEndpoint::blocks==1&&
+               SimulatedEndpoint::lastL==filteredL&&SimulatedEndpoint::lastR==filteredR);
+    }
+    std::puts("MON_DLMS_NO_EXT_BOTH_ORDERS_SINGLE_PROTECTED_ENDPOINT_PASS");
+}
 int main() {
+    verifyMonitorAndDlmsWithoutExtInEitherOrder();
     verifyMonitorAndExtShareOneEndpoint();
     verifyAuxExtLimiterIsolatedAndZeroLookahead();
     verifyEndpointWorkerHandoff();

@@ -8170,9 +8170,10 @@ test("FAST workflow directly opens active ASIO vendor panel and one native secon
  assert.match(enable,/connectSecondaryOutput\(selected,expectedEndpointId,allowExtSum\)/);
  assert.match(enable,/armSecondaryOutput\(true\)/);
  const shared=e.slice(e.indexOf("if(allowExtSum||extWasapi_.owns"),e.indexOf("const auto error=secondaryOutput_.open(selected,device->getName()"));
- assert.match(shared,/!allowExtSum\|\|!canShareWithExt\(selected,expectedEndpointId\)/);
+ assert.match(shared,/!allowExtSum\|\|\(!dlms&&!canShareWithExt\(selected,expectedEndpointId\)\)/);
+ assert.match(shared,/dlms&&!hasDlmsWasapiChoice\(shared\)/);
  assert.match(shared,/current.selection.id!=expectedEndpointId/);
- assert.match(shared,/extWasapi_\.plainReady\(current.selection,epoch\)/);
+ assert.match(shared,/extWasapi_\.plainReady\(current.selection,epoch,dlms\)/);
  assert.match(shared,/secondaryOutput_\.openShared\(selected,expectedEndpointId/);
  assert.doesNotMatch(shared,/secondaryOutput_\.open\(/);
  assert.doesNotMatch(enable,/setMonitorEnabled|setOutputMuted/);
@@ -8677,7 +8678,9 @@ test("Session MON retains verified preference without implying output ARM",()=>{
  const n=read("src/Main.cpp"), b=read("web/approved-native-bridge.js");
  assert.match(n,/preferenceSaved=rememberSecondaryPreference\(name,engine_\.secondarySelectedEndpointId\(\),\s*true,engine_\.secondaryArmed\(\),engine_\.secondarySharesExt\(\)\)/);
  assert.match(n,/setProperty\("shareExt",wanted\.shareExt\)/);
- assert.match(n,/const bool shared=wanted\.shareExt&&engine_\.hasExtIntentForEndpoint\(wanted\.id\);\s*if\(shared&&!engine_\.canShareWithExt\(wanted\.name,wanted\.id\)\)return;/);
+ assert.match(n,/const bool protectedDlms=engine_\.hasDlmsIntentForEndpoint\(wanted\.id\);/);
+ assert.match(n,/const bool shared=protectedDlms\|\|\(wanted\.shareExt&&engine_\.hasExtIntentForEndpoint\(wanted\.id\)\);/);
+ assert.match(n,/if\(shared&&!\(protectedDlms\?engine_\.canShareWithDlms\(wanted\.name,wanted\.id\):\s*engine_\.canShareWithExt\(wanted\.name,wanted\.id\)\)\)return;/);
  assert.match(b,/active&&v\.name\?v\.name:saved\.value/);
  assert.match(b,/value==="__armix_saved__"\|\|value==="__armix_saved_missing__"\)return/);
 });

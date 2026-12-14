@@ -25,10 +25,10 @@ static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";
 static void probeTrackPackage(){
     const auto snapshot=juce::JSON::parse(R"JSON({"graph":{"channels":[
         {"id":"11","name":"Input","role":"INPUT","processingFormat":"MONO",
-         "source":{"endpointId":"private-device"},"controls":{"faderDb":-3.0,"pan":0.2,"mute":false,"solo":true}},
+         "source":{"endpointId":"private-device"},"controls":{"faderDb":-3.0,"faderLinear":0.0,"pan":0.2,"mute":false,"solo":true,"inputGainLinear":1.5,"wireSumGainLinear":0.0,"polarityInverted":true}},
         {"id":"12","name":"MAIN","role":"MAIN","processingFormat":"STEREO",
          "controls":{"faderDb":0,"pan":0,"mute":false}}]},
-        "channelAppearance":{"entries":[{"id":"11","name":"Lead Vocal","color":"BLUE","instrumentIcon":"microphone"}]}})JSON");
+        "channelAppearance":{"entries":[{"id":"11","name":"Lead Vocal","color":"#1699cd","instrumentIcon":"inst:mic"}]}})JSON");
     using namespace armix::storage;
     const auto manifest=NativeTrackExport::manifest(snapshot,"11");
     const auto track=manifest.getProperty("track",{});
@@ -59,6 +59,42 @@ static void probeTrackPackage(){
             read.rackBypassed&&read.effects.front().bypass&&read.effects.front().binary==fx.binary,
             "track package contains an unchanged reusable ARFX rack");
     }
+    NativeTrackExport::Contents imported;
+    check(NativeTrackExport::load(file,imported).isEmpty()&&imported.name=="Lead Vocal"&&
+          imported.role=="INPUT"&&imported.format=="MONO"&&imported.color=="#1699cd"&&imported.icon=="inst:mic"&&
+          imported.fader==0.f&&imported.pan==.2f&&!imported.mute&&imported.inputGain==1.5f&&
+          imported.wireSumGain==0.f&&imported.polarity==true&&imported.rack.rackBypassed&&
+          imported.rack.effects.size()==1&&imported.rack.effects.front().binary==fx.binary,
+          "track package round trip restores exact settings and FX state");
+    auto legacy=juce::JSON::parse(juce::JSON::toString(manifest));
+    auto oldSettings=legacy.getProperty("track",{}).getProperty("controls",{});
+    oldSettings.getDynamicObject()->removeProperty("faderLinear");
+    NativeTrackExport::Contents old;
+    check(NativeTrackExport::decodeManifest(legacy,old)&&std::abs(old.fader-.7079458f)<.00001f,
+          "previous v1 archives still decode display dB");
+    oldSettings.getDynamicObject()->setProperty("faderLinear",4.01);
+    check(!NativeTrackExport::decodeManifest(legacy,old)&&std::abs(old.fader-.7079458f)<.00001f,
+          "invalid gain cannot modify the previous accepted decoded package");
+    oldSettings.getDynamicObject()->setProperty("faderLinear",juce::var("1"));
+    check(!NativeTrackExport::decodeManifest(legacy,old),"string gain is not a control value");
+    FxState ducker;
+    ducker.catalogId="armix.builtin.auto-ducker.v1";ducker.name="Auto Ducker";
+    juce::MemoryOutputStream stateWithKey;
+    stateWithKey.writeInt(0x41445543);stateWithKey.writeInt(2);stateWithKey.writeInt(1);
+    stateWithKey.writeInt64(0x1122334455667788LL);
+    for(float v:{-24.f,12.f,10.f,30.f,250.f,4.f,120.f,6800.f})stateWithKey.writeFloat(v);
+    ducker.binary=stateWithKey.getMemoryBlock();
+    auto keyed=rack;keyed.effects.push_back(ducker);
+    check(NativeTrackExport::save(file,manifest,keyed).isEmpty()&&
+          NativeTrackExport::load(file,imported).isEmpty()&&imported.rack.effects.size()==2,
+          "Track Package preserves a Ducker insert but not its Show-local key");
+    const auto& portableDucker=imported.rack.effects.back().binary;
+    check(portableDucker.getSize()==44&&
+          std::memcmp(static_cast<const char*>(portableDucker.getData())+12,
+              static_cast<const char*>(ducker.binary.getData())+20,32)==0,
+          "removing a Show-local sidechain leaves all dynamics settings untouched");
+    check(file.replaceWithText("not a ZIP")&&NativeTrackExport::load(file,imported).isNotEmpty()&&
+          imported.rack.effects.size()==2,"invalid package does not overwrite decoded state");
     check(file.deleteFile(),"track package fixture cleanup");
 }
 static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePath){
@@ -1702,17 +1738,19 @@ int runBankProbe(int argc,char** argv){
         check(endpoint&&enable&&!enable->isEnabled(),"secondary output requires canonical inventory and explicit selection");
         secondary.read();
         check(streamRequests.size()==1&&streamRequests[0].getProperty("action",{})==juce::var("secondaryOutputInventory"),"output inventory is read-only");
-        auto reply=juce::JSON::parse(R"({"requestId":"old","outputs":["Cable Input","Cable Input","Studio Headphones"]})");
+        auto reply=juce::JSON::parse(R"({"requestId":"old","outputs":["Cable Input","Cable Input","Studio Headphones"],"sharedDlmsOutputs":["Cable Input"]})");
         secondary.inventory(reply);check(endpoint->getNumItems()==0,"unmatched endpoint inventory ignored");
         reply.getDynamicObject()->setProperty("requestId",streamRequests[0].getProperty("requestId",{}));
         secondary.inventory(reply);check(endpoint->getNumItems()==2&&!enable->isEnabled(),"deduplicated verified endpoints never auto-activate");
         endpoint->setSelectedId(1,juce::dontSendNotification);endpoint->onChange();
-        check(enable->isEnabled()&&streamRequests.size()==1,"local selection does not touch MAIN or MON engine");
+        check(enable->isEnabled()&&streamRequests.size()==1&&endpoint->getText()=="Cable Input  |  VIA DLMS",
+              "the accepted DLMS choice is labelled without touching MAIN or MON");
         enable->onClick();
         const auto q=streamRequests.back();
         check(streamRequests.size()==2&&q.getProperty("expectedScope",{})==juce::var("91/4")&&
             q.getProperty("inventoryId",{})==streamRequests[0].getProperty("requestId",{})&&q.getProperty("value",{})==juce::var("Cable Input")&&
-            !enable->isEnabled(),"correct Windows output is explicitly enabled with unique native token");
+            q.getProperty("allowExtSum",{})==juce::var(true)&&!enable->isEnabled(),
+              "MON explicitly requests the protected endpoint using the native inventory token");
         auto streamAck=juce::JSON::parse(R"({"requestId":"old","action":"secondaryOutputEnable","ok":true})");
         streamAck.getDynamicObject()->setProperty("requestId",q.getProperty("requestId",{}));
         secondary.ack(streamAck);

@@ -2,6 +2,7 @@
 #pragma once
 #include "DynamicChannelFxLeaseBank.h"
 #include "FxRackCatalogReplacement.h"
+#include <optional>
 namespace armix::mixer {
 // CONTROL-only preparation. Roster and actual processor inventory move
 // together; a failed candidate never mutates the currently audible graph.
@@ -102,12 +103,21 @@ inline bool prepareNativeReverbReturnConversion(std::uint64_t epoch,
 }
 // Legacy .armix contains CH1 rack and mix, not a hardware session.
 struct LegacyPresetMix final {float gain=1.f,pan=0.f;bool mute=false;};
+// Portable settings, deliberately without machine routes, cue/solo or device state.
+struct NativeTrackMix final {
+    ChannelRole role=ChannelRole::input;
+    ProcessingFormat format=ProcessingFormat::mono;
+    float gain=1.f,pan=0.f;
+    bool mute=false;
+    std::optional<float> inputGain,wireSumGain;
+    std::optional<bool> polarity;
+};
 inline bool prepareNativeFxRackReplacement(std::uint64_t epoch,std::uint64_t revision,
         std::uint64_t rosterRevision,const DynamicChannelRoster& prior,
         const DynamicChannelFxLeaseBank& bank,ChannelId target,
         std::vector<DynamicChannelFxLeaseBank::Lease> inserts,bool bypass,
         DynamicChannelRoster& next,DynamicChannelFxLeaseBank& nextBank,
-        const LegacyPresetMix* presetMix=nullptr) {
+        const LegacyPresetMix* presetMix=nullptr,const NativeTrackMix* trackMix=nullptr) {
     const auto* row=prior.find(target);
     if(!row||bank.epoch()!=epoch||bank.revision()!=revision||
        revision==std::numeric_limits<std::uint64_t>::max()||
@@ -130,6 +140,13 @@ inline bool prepareNativeFxRackReplacement(std::uint64_t epoch,std::uint64_t rev
     if(presetMix&&(row->role!=ChannelRole::input||
        !roster.rememberLiveMix(target,presetMix->gain,presetMix->pan)||
        !roster.rememberLiveMuteSolo(target,presetMix->mute,row->solo)))return false;
+    if(trackMix&&(presetMix||row->role!=trackMix->role||row->format!=trackMix->format||
+       (row->role!=ChannelRole::input&&row->role!=ChannelRole::group&&row->role!=ChannelRole::fxReturn)||
+       !roster.rememberLiveMix(target,trackMix->gain,trackMix->pan)||
+       !roster.rememberLiveMuteSolo(target,trackMix->mute,row->solo)||
+       (trackMix->inputGain&&!roster.rememberLiveInputGain(target,*trackMix->inputGain))||
+       (trackMix->wireSumGain&&!roster.rememberLiveWireSumGain(target,*trackMix->wireSumGain))||
+       (trackMix->polarity&&!roster.rememberLivePolarity(target,*trackMix->polarity))))return false;
     DynamicChannelFxLeaseBank prepared;
     if(DynamicChannelFxLeaseBank::replaceOwnedRack(epoch,revision+1,bank,target,
          row->format,std::move(inserts),bypass,prepared)!=DynamicChannelFxLeaseBank::Fault::none)

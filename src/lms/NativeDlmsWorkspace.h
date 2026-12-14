@@ -1293,8 +1293,10 @@ public:
             juce::String label,tag;
             if(i==0)label="Unassign";
             else if(external){
-                label=juce::String(menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())].name.c_str());
-                tag=engine_.dlmsWasapiSharesExt(menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())])?"SUM EXT":
+                const auto& device=menuExternalDevices_[static_cast<std::size_t>(i-externalStartRow())];
+                label=juce::String(device.name.c_str());
+                tag=engine_.dlmsWasapiSharesMonitor(device)?"SUM MON":
+                    engine_.dlmsWasapiSharesExt(device)?"SUM EXT":
                     externalSide()==0?"WASAPI L":"WASAPI R";
             }else{
                 const auto& port=menuPorts_[static_cast<std::size_t>(i-1)];

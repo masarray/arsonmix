@@ -79,6 +79,7 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
         auto controls=std::make_unique<juce::DynamicObject>();
         const double db=linear>0.?20.*std::log10(linear):-60.;
         controls->setProperty("faderDb",juce::jlimit(-60.,12.,db));
+        controls->setProperty("faderLinear",linear); // lossless Track Package, not a display value
         // Source-owned native digital trim is not the hardware preamp.
         // Missing field on legacy snapshots remains unadmitted, never 0 dB guessed.
         const auto trim=row.getProperty("inputGain",{});
@@ -88,8 +89,10 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
         } else {
             if(!nativeV8Number(trim,inputLinear)||inputLinear<0.||inputLinear>16.||
                (role!="INPUT"&&inputLinear!=1.))return false;
-            if(role=="INPUT")controls->setProperty("inputGainDb",
-                inputLinear>0.?20.*std::log10(inputLinear):-144.);
+            if(role=="INPUT"){
+                controls->setProperty("inputGainDb",inputLinear>0.?20.*std::log10(inputLinear):-144.);
+                controls->setProperty("inputGainLinear",inputLinear);
+            }
         }
         const auto polarity=row.getProperty("polarityInverted",{});
         if(!polarity.isVoid()){
@@ -106,7 +109,10 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             double gain=0.;
             const bool eligible=role=="INPUT"||role=="GROUP"||role=="FX_RETURN";
             if(!nativeV8Number(sum,gain)||gain<0.||gain>2.||(!eligible&&gain!=1.))return false;
-            if(eligible)controls->setProperty("wireSumGainDb",gain>0.?std::max(-60.,20.*std::log10(gain)):-60.);
+            if(eligible){
+                controls->setProperty("wireSumGainDb",gain>0.?std::max(-60.,20.*std::log10(gain)):-60.);
+                controls->setProperty("wireSumGainLinear",gain);
+            }
         }
         controls->setProperty("pan",p);
         controls->setProperty("mute",mute);controls->setProperty("solo",solo);

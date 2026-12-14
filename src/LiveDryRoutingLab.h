@@ -1815,10 +1815,12 @@ public:
     NativeBusResult replaceRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t rosterRev,
             armix::mixer::ChannelId target,std::vector<FxGraph::InstanceLease> fresh,
             bool append,bool rackBypassed,int removeSlot,const juce::String& token,
-            bool outputsDisarmed,const armix::mixer::LegacyPresetMix* presetMix=nullptr) {
+            bool outputsDisarmed,const armix::mixer::LegacyPresetMix* presetMix=nullptr,
+            const armix::mixer::NativeTrackMix* trackMix=nullptr) {
         using namespace armix::mixer;
         NativeBusResult reply;reply.error="FX_RACK_STALE_OR_OUTPUT_ARMED";
         if(presetMix&&(append||removeSlot>=0||target!=nativeAccepted_.graph.ids.inputs[0]))return reply;
+        if(trackMix&&(presetMix||append||removeSlot>=0))return reply;
         if((presetMix&&!outputsDisarmed)||!rackFileTargetCurrent(ep,rev,rosterRev,target))return reply;
         try{
             const auto& prior=*nativeAccepted_.fxOwners;
@@ -1841,7 +1843,7 @@ public:
             }
             DynamicChannelRoster roster;DynamicChannelFxLeaseBank prepared;
             if(!prepareNativeFxRackReplacement(ep,rev,rosterRev,nativeAccepted_.graph.roster,
-                 prior,target,std::move(fresh),rackBypassed,roster,prepared,presetMix)){
+                 prior,target,std::move(fresh),rackBypassed,roster,prepared,presetMix,trackMix)){
                 reply.error="FX_RACK_PREPARE_REJECTED";return reply;
             }
             auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(prepared));
@@ -5820,7 +5822,9 @@ public:
                  bool* editorMainReady=nullptr,
                  const std::array<float*,DlmsStage::extraChannels>& dlmsAuxiliary={},
                  armix::mixer::ExternalStereoMix::Block* wasapiExt=nullptr,
-                 bool* extGraphComplete=nullptr) noexcept {
+                 bool* extGraphComplete=nullptr,std::uint64_t protectedMonitorTicket=0,
+                 bool (*monitorTicketCurrent)(const void*,std::uint64_t)noexcept=nullptr,
+                 const void* monitorTicketOwner=nullptr) noexcept {
         if(extGraphComplete)*extGraphComplete=false;
         if(editorMainReady)*editorMainReady=false;
         if(recorderMainTap)*recorderMainTap={};
@@ -6223,6 +6227,12 @@ public:
             }
             DlmsStage::Occupied written;
             if(dlmsRender.active()&&epoch()==generation){
+                if(captureProgramme&&wasapiExt&&protectedMonitorTicket&&monitorTicketCurrent&&
+                   wasapiExt->usesProtectedMonitor(protectedMonitorTicket)&&
+                   monitorTicketCurrent(monitorTicketOwner,protectedMonitorTicket)){
+                    const auto pcm=programme->renderedSlice(offset,n);
+                    wasapiExt->addProtectedMonitor(protectedMonitorTicket,offset,n,pcm[0],pcm[1]);
+                }
                 std::array<float*,DlmsStage::extraChannels> dest{};
                 std::array<const float*,DlmsStage::extraChannels> auxFeed{};
                 DlmsStage::LaneStamps stamps{};
