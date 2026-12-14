@@ -3601,6 +3601,18 @@ int runBankProbe(int argc,char** argv){
         check(physicalChoiceMatches(playerReadback,id,false,stripInputs.back(),"11")&&
               !physicalChoiceMatches(playerReadback,id,false,stripInputs[stripInputs.size()-2],"11")&&
               !physicalChoiceMatches(playerReadback,id,false,stripInputs.back(),"10"),"readback requires exact deck and callback ticket");
+        auto nativeAck=juce::JSON::parse(R"JSON({"channelId":"9007199254740993","ok":true,"sourceSwitchTicket":"11"})JSON");
+        nativeAck.getDynamicObject()->setProperty("requestId",sourceRequest.getProperty("requestId",{}));
+        sourcePatch.observe(*current,playerReadback,120);
+        check(sourcePatch.pending.has_value(),"a graph snapshot without native ACK cannot unlock the Inputs Matrix");
+        check(sourcePatch.acceptAck(nativeAck),"normal input ACK arrives at the same UI owner as output ACK");
+        sourcePatch.observe(*current,playerReadback,121);
+        check(!sourcePatch.pending&&sourcePatch.status=="Physical patch verified","native ACK + PCM clears the gate on the next snapshot, not at ten seconds");
+        const PhysicalChoice none{"None","NONE",-1,-1};
+        playerChannel.getDynamicObject()->setProperty("source",juce::JSON::parse(R"JSON({"sourceFormat":"NONE","requestedSwitchTicket":"12","appliedSwitchTicket":"11"})JSON"));
+        check(!physicalChoiceMatches(playerReadback,id,false,none,"12"),"detachment also waits for its exact callback");
+        playerChannel.getProperty("source",{}).getDynamicObject()->setProperty("appliedSwitchTicket","12");
+        check(physicalChoiceMatches(playerReadback,id,false,none,"12"),"exact detach receipt settles");
         root->setProperty("driverReadbackStale",false);
         auto* dev=live.getProperty("device",{}).getDynamicObject();
         dev->setProperty("captureDevice","A");dev->setProperty("sampleRate",48000);

@@ -76,3 +76,9 @@ test('8D SonKu and default native FX captions use the same accepted Power face',
   assert.match(read('src/audio_editor/NativeAudioEditorWorkspace.h'),
     /setLookAndFeel\(&caption_\);\s*setUsingNativeTitleBar\(false\);\s*setTitleBarButtonsRequired\(allButtons,false\);/);
 });
+
+test("Windows Alosis size probe writes PNG through the JUCE format instance",()=>{
+  const probe=readFileSync("src/Main.cpp","utf8");
+  assert.match(probe,/juce::PNGImageFormat\{\}\.writeImageToStream\(raster,stream\)/);
+  assert.doesNotMatch(probe,/juce::PNGImageFormat::writeImageToStream/);
+});

@@ -508,6 +508,12 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveEdit,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?sourceId,gate\);/);
  assert.match(main,/\(player\?\(deck=="1"\|\|deck=="2"\):deck\.isEmpty\(\)\)/);
  assert.match(main,/"sourceSwitchTicket"/);
+ const handler=main.split('if(action=="routingNativeSourcePatch"){').at(-1)
+    .split('if(action=="routingNativeBusCreate"')[0];
+ assert.match(handler,/sourceSwitchTicket[\s\S]*?publishPhysicalPatchAck\("arMixNativeSourceAck",juce::var\(ack.release\(\)\)\)/);
+ assert.doesNotMatch(handler,/browser_\.emitEventIfBrowserIsVisible/);
+ const receipt=main.split('void publishPhysicalPatchAck(')[1].split('void publishAudioDeviceApplyAck(')[0];
+ assert.match(receipt,/deliverMixerPilotAck\(ack\)/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
 });
 

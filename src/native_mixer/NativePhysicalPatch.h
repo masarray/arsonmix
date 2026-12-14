@@ -96,12 +96,12 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
     const auto row=physicalRow(s.getProperty("graph",{}).getProperty("channels",{}),id,"id");
     if(!row.isObject())return false;
     const auto source=row.getProperty("source",{});
-    if(c.mode=="NONE")return !source.isObject()||source.getProperty("sourceFormat",{})==juce::var("NONE");
+    if(!source.isObject())return c.mode=="NONE"&&ticket.isEmpty();
     if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
        source.getProperty("sourceFormat",{})!=c.mode)return false;
     if(c.mode=="PLAYER"){
         if((c.deckId!="1"&&c.deckId!="2")||source.getProperty("playerDeckId",{})!=juce::var(c.deckId))return false;
-    }else{
+    }else if(c.mode!="NONE"){
         if(source.getProperty("portId",{})!="in:"+juce::String(c.left))return false;
         if(c.mode=="STEREO"&&source.getProperty("portIdRight",{})!="in:"+juce::String(c.right))return false;
     }

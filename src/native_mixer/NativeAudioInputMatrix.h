@@ -128,7 +128,9 @@ public:
         g.drawText(output?"Output patch matrix":"Input patch matrix",0,0,getWidth(),21,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa4c4d0));
         const bool internal=std::any_of(rows.begin(),rows.end(),[](const auto& row){return row.internal;});
-        const auto hint=context.ready?(output?(sharedOutputs?
+        const bool inputPending=!output&&std::any_of(rows.begin(),rows.end(),
+            [](const auto& row){return row.status=="Pending";});
+        const auto hint=inputPending?"Applying input patch...":context.ready?(output?(sharedOutputs?
             "MAIN uses the selected Windows device. Per-channel EXT needs a compatible ASIO pair.":"Select a compatible output pair."):
             (total==0?"No hardware inputs enabled. You can still choose an internal source or application.":"Click a pin or open Source / pair.")):
             internal?"Choose an internal source. Physical pins need a verified audio route.":"Waiting for verified routing or a pending change.";

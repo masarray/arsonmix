@@ -2501,7 +2501,7 @@ private:
                 const auto file=dir.getChildFile(name);
                 if(file.existsAsFile()&&!file.deleteFile())return false;
                 juce::FileOutputStream stream(file);
-                return stream.openedOk()&&juce::PNGImageFormat::writeImageToStream(raster,stream);
+                return stream.openedOk()&&juce::PNGImageFormat{}.writeImageToStream(raster,stream);
             };
             if(!select("L",1.2f,922,578)||!capture("alosis-default-120.png",922,578)||
                !select("M",1.f,768,482)||!capture("alosis-default-100.png",768,482)||
@@ -18211,8 +18211,9 @@ private:
                 juce::String(std::to_string(result.pcmRevision)));
             if(result.accepted&&result.sourceTicket)
                 ack->setProperty("sourceSwitchTicket",juce::String(std::to_string(result.sourceTicket)));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixNativeSourceAck",juce::var(ack.release()));
+            // Both UIs wait for this request receipt before matching the PCM
+            // snapshot. A Browser-only ACK makes native Inputs time out.
+            publishPhysicalPatchAck("arMixNativeSourceAck",juce::var(ack.release()));
 #if defined(_WIN32)
             if(valid&&result.accepted)clearApplicationPreferenceFor(armix::mixer::ChannelId{id});
 #endif
