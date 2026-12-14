@@ -167,12 +167,13 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(toast,/smart_io_audio_interface_pngSize/);
   assert.match(toast,/smart_io_robo_pet_pngSize/);
   assert.match(toast,/smart_io_robo_pet_front_pngSize/);
-  assert.match(toast,/pose.head>0.f[\s\S]*?AffineTransform::scale\(-1.f,1.f\)/);
-  assert.match(toast,/paintFace\(g,petBox,stage,mirroredPose,false\);[\s\S]*?g.drawImage\(product/);
+  assert.match(toast,/if\(blend.mirror\)[\s\S]*?AffineTransform::scale\(-1.f,1.f\)/);
+  assert.match(toast,/paintFace\(g,sideBox,stage,mirroredPose,false\);[\s\S]*?g.drawImage\(product/);
   assert.doesNotMatch(toast,/Maono|PS22|verifiedPs22/i);
   const motion=read("src/native_mixer/SmartIoRobotMotion.h");
   assert.match(motion,/blinkWidth[\s\S]*?gazeWidth[\s\S]*?moodWidth[\s\S]*?headCycle/);
-  assert.match(toast,/AffineTransform::rotation\(tilt,[\s\S]*?reduceClipRegion\(headMask[\s\S]*?paintFace\(g,petBox,stage,mirroredPose,false\)/);
+  assert.match(toast,/g.drawImage\(front,headBox\)[\s\S]*?reduceClipRegion\(headBox[\s\S]*?sideBox=headBox.withHeight/);
+  assert.doesNotMatch(toast,/AffineTransform::rotation/);
   assert.match(toast,/reduceClipRegion\(front\?frontGlass:sideGlass\)[\s\S]*?fillEllipse[\s\S]*?strokePath\(smile[\s\S]*?fillPath\(outer\)/);
   const first=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
   assert.match(first,/dryRoutingLabEpoch[\s\S]*?directRouteAuthorized[\s\S]*?showFirstPlaybackDevice/);
@@ -188,4 +189,19 @@ test('physical ASIO recommendation is a fresh-inventory draft only',()=>{
   assert.doesNotMatch(evidence,/CoCreateInstance|LoadLibrary/);
   assert.match(panel,/suggestion==firstSetupAsioCandidate\(inventory\)/);
   assert.match(panel,/preserveEndpoint[\s\S]*?endpoints\(false,&draft\)/);
+});
+
+test('Smart I/O recovery suggests but does not open a different physical output',()=>{
+  const collect=main.split('juce::var collectDeviceInventory(')[1].split('void emitDeviceInventory(')[0];
+  assert.match(collect,/!engine_\.directRouteAuthorized\(\)[\s\S]*?suggestRecoveryRender[\s\S]*?recoveryOutputSuggestion/);
+  assert.doesNotMatch(collect,/openSelectedAudioDevice|requestAutomaticMain|deviceSettingsDirty_/);
+  assert.match(panel,/recoveryPanel\?recoveryOutputCandidate/);
+  assert.match(panel,/Use this output/);
+  assert.match(panel,/suggestedRenderId[\s\S]*?onApply\(request\)/);
+  const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
+  assert.match(apply,/Apply::verifySuggestedRender\(prepared.requested\)[\s\S]*?armExplicitDeviceTransaction/);
+  assert.match(apply,/if\(ok&&id.startsWith\("native-io-"\)[\s\S]*?rememberSmartIoOutput/);
+  const coordinator=read('src/NativeDeviceApplyCoordinator.h');
+  assert.match(coordinator,/VERIFY_READBACK[\s\S]*?verifySuggestedRender\(r\)[\s\S]*?BIND_MIXER/);
+  assert.match(main,/void serviceRetainedDeviceArrival\(\)\s*\{\s*if\(!deviceArrivalAt_\|\|pendingDeviceApply_\)return/);
 });

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <algorithm>
 #include <cstddef>
+#include <string_view>
 #include <span>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,6 +53,59 @@ public:
                     outcome == Outcome::playbackOnly) && hasPlayback();
         }
     };
+
+    // Assist only: being remembered never grants permission to open or arm
+    // MAIN. Ranking uses opaque IDs; a renamed device is fine, an identically
+    // labelled replacement with a different ID is not a remembered device.
+    static constexpr std::size_t recentLimit=6;
+    static bool validRememberedId(std::wstring_view id) noexcept {
+        return !id.empty()&&id.size()<=512&&std::none_of(id.begin(),id.end(),
+            [](wchar_t c){return c<0x20||c==0x7f;});
+    }
+    static void rememberRender(std::vector<std::wstring>& recent,std::wstring_view id) {
+        if(!validRememberedId(id))return;
+        const std::wstring value(id);
+        std::erase(recent,value);
+        recent.insert(recent.begin(),value);
+        if(recent.size()>recentLimit)recent.resize(recentLimit);
+    }
+    static const Endpoint* verifiedPhysicalRender(std::span<const Endpoint> rows,
+            std::wstring_view label) noexcept {
+        const Endpoint* result=nullptr;
+        for(const auto& ep:rows){
+            if(!ep.active||ep.direction!=Direction::render||ep.name!=label)continue;
+            if(result||ep.kind!=Kind::physical||!ep.stereo||!ep.verifiedIdentity||
+               !ep.uniqueNativeName||!validRememberedId(ep.id))return nullptr;
+            result=&ep;
+        }
+        if(result&&std::count_if(rows.begin(),rows.end(),[&](const Endpoint& ep){
+            return ep.active&&ep.id==result->id;
+        })!=1)return nullptr;
+        return result;
+    }
+    static std::optional<Endpoint> suggestRecoveryRender(std::span<const Endpoint> rows,
+            std::span<const std::wstring> recent,std::wstring_view originalLabel={}) {
+        // Rank verified recent outputs first, then the current physical
+        // default. Never rank virtual cables, scan order or a stale alias.
+        const Endpoint* defaultChoice=nullptr;
+        const Endpoint* preferred=nullptr;
+        std::size_t best=recent.size();
+        bool repeatedDefault=false;
+        for(const auto& ep:rows){
+            if(ep.name==originalLabel||verifiedPhysicalRender(rows,ep.name)!=&ep)continue;
+            if(ep.currentDefaultRender){
+                if(defaultChoice)repeatedDefault=true;
+                defaultChoice=&ep;
+            }
+            const auto rank=std::find(recent.begin(),recent.end(),ep.id)-recent.begin();
+            if(static_cast<std::size_t>(rank)<best){
+                best=static_cast<std::size_t>(rank);preferred=&ep;
+            }
+        }
+        if(auto* selected=preferred?preferred:repeatedDefault?nullptr:defaultChoice)
+            return *selected;
+        return {};
+    }
 
     static Decision choose (std::span<const Endpoint> endpoints,
                             bool savedExplicitProfile)

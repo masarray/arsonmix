@@ -59,6 +59,28 @@ inline juce::String firstSetupAsioCandidate(const juce::var& inventory){
     const auto types=inventory.getProperty("types",{});
     return NativeDeviceEndpoints{"ASIO",name,name}.offeredBy(types)?name:juce::String{};
 }
+struct NativeRecoveryOutput {
+    NativeDeviceEndpoints endpoints;
+    juce::String endpointId;
+    bool operator==(const NativeRecoveryOutput&) const = default;
+};
+inline std::optional<NativeRecoveryOutput> recoveryOutputCandidate(const juce::var& inventory){
+    const auto active=inventory.getProperty("active",{});
+    if(inventory.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       active.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       active.getProperty("authorized",{})==juce::var(true))return {};
+    const auto draft=inventory.getProperty("recoveryOutputSuggestion",{});
+    const auto id=draft.getProperty("endpointId",{}), name=draft.getProperty("name",{});
+    if(!id.isString()||id.toString().isEmpty()||id.toString().length()>512||!name.isString())return {};
+    NativeDeviceEndpoints endpoints{"Windows Audio",{},name.toString()};
+    if(active.getProperty("backend",{})==juce::var("Windows Audio")){
+        const auto capture=active.getProperty("captureDevice",{}).toString();
+        if(NativeDeviceEndpoints{"Windows Audio",capture,endpoints.playback}.offeredBy(inventory.getProperty("types",{})))
+            endpoints.capture=capture;
+    }
+    if(!endpoints.offeredBy(inventory.getProperty("types",{})))return {};
+    return NativeRecoveryOutput{std::move(endpoints),id.toString()};
+}
 // Presentation only: never a second device manager or output authority.
 inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::String& backend,
         const juce::String& capture,const juce::String& playback,double rate,int buffer,
@@ -302,6 +324,7 @@ public:
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
     void open(){setVisible(true);if(onPresented)onPresented();else toFront(false);refreshMatrices();if(page==Page::outputs)secondary.read();if(!busy()){if(page==Page::presets)named.read();else if(hasApplyFooter()||page==Page::diagnostics)requestInventory();}}
     void openForSetup(bool first){
+        recoveryPanel=!first;
         setPage(Page::device,false);
         open();
         showAttention(first?backend:playback);
@@ -385,7 +408,7 @@ public:
     }
     void secondaryInventory(const juce::var& v){secondary.inventory(v);}
     void secondaryAck(const juce::var& v){secondary.ack(v);}
-    void hide(){endpointBaseline=selectedEndpoints();toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);if(onHidden)onHidden();}
+    void hide(){recoveryPanel=false;endpointBaseline=selectedEndpoints();toneConfirmEpoch.clear();testMain.setButtonText(toneActive?"Stop MAIN test tone":"Test MAIN output");setVisible(false);if(onHidden)onHidden();}
     void rejectInventory(const juce::String& reason){
         finishQuickMain({},reason);finishQuickInput({});
         // A transient read failure is not an empty device list. Keep the
@@ -410,7 +433,9 @@ public:
         // Do not replace the user's in-progress selection on a status refresh
         // when the device and its offered capabilities are unchanged.
         const auto suggestion=firstSetupAsioCandidate(value);
+        const auto alternate=recoveryPanel?recoveryOutputCandidate(value):std::nullopt;
         const bool sameCatalog=inventory.isObject()&&suggestion==firstSetupAsioCandidate(inventory)&&
+            (!recoveryPanel||alternate==recoveryOutputCandidate(inventory))&&
             std::all_of(std::begin(inventoryKeys),std::end(inventoryKeys),[&](const char* key){
                 return juce::JSON::toString(old.getProperty(key,{}),true)==
                        juce::JSON::toString(active.getProperty(key,{}),true);
@@ -429,7 +454,8 @@ public:
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
         if(!sameCatalog){
             const auto installed=active.getProperty("backend",{}).toString();
-            fill(backend,names,suggestion.isNotEmpty()?juce::String("ASIO"):installed);
+            fill(backend,names,suggestion.isNotEmpty()?juce::String("ASIO"):
+                alternate?alternate->endpoints.backend:installed);
             // An inventory-only ASIO entry (including wrappers) is not a
             // first-run default; leave it available for a deliberate choice.
             if(suggestion.isEmpty()&&value.getProperty("firstSetup",{})==juce::var(true)&&
@@ -439,7 +465,8 @@ public:
             if(suggestion.isNotEmpty()){
                 const NativeDeviceEndpoints recommended{"ASIO",suggestion,suggestion};
                 endpoints(false,&recommended);
-            }else endpoints(true);
+            }else if(alternate)endpoints(false,&alternate->endpoints);
+            else endpoints(true);
             endpointBaseline=selectedEndpoints();
             if(preserveEndpoint&&draft!=endpointBaseline){
                 select(backend,draft.backend);
@@ -451,6 +478,8 @@ public:
             const auto selected=selectedEndpoints();
             const bool recommended=suggestion.isNotEmpty()&&selected.backend=="ASIO"&&selected.playback==suggestion;
             message=recommended?"Input and output are selected for you.":
+                alternate&&selected==alternate->endpoints?
+                    (selected.capture.isEmpty()?"Suggested output only. No mic selected.":"Suggested output. Your input stays selected."):
                 value.getProperty("firstSetup",{})==juce::var(true)?
                     "Review your device, then click Apply. Change inputs anytime in the mixer.":
                     "Apply device to discover its hardware pins.";
@@ -1005,6 +1034,11 @@ private:
                                 selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id,
                                 starterInputs.isVisible()&&starterInputs.getToggleState());
         if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return false;}
+        if(!applyingPins&&recoveryPanel){
+            const auto alternate=recoveryOutputCandidate(inventory);
+            if(alternate&&alternate->endpoints==selectedEndpoints())
+                request.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",alternate->endpointId);
+        }
         if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
         pending=id;
         // A missing receipt must not hold the panel forever. This expires
@@ -1048,7 +1082,7 @@ private:
     NativeDeviceEndpoints endpointBaseline;
     juce::String pending,message,acceptedDevice{"Device not yet verified"};
     juce::String acceptedDeviceSummary=acceptedDevice,latencyLine=nativeDeviceLatencyLabel({},false);
-    bool separate=false,rejected=false;
+    bool separate=false,rejected=false,recoveryPanel=false;
     void updateAcceptedDevice(const juce::var& active){
         if(!active.isObject()||active.getProperty("driverReadbackStale",{})!=juce::var(false))return;
         const auto open=active.getProperty("open",{});
@@ -1146,7 +1180,9 @@ private:
         const auto suggested=firstSetupAsioCandidate(inventory);
         const bool usesSuggestion=page==Page::device&&suggested.isNotEmpty()&&backend.getText()=="ASIO"&&
             captureName()==suggested&&playback.getText()==suggested;
-        apply.setButtonText(page==Page::pins?"Apply pins":usesSuggestion?"Use this interface":"Apply device");
+        const auto alternate=recoveryPanel?recoveryOutputCandidate(inventory):std::nullopt;
+        apply.setButtonText(page==Page::pins?"Apply pins":usesSuggestion?"Use this interface":
+            alternate&&selectedEndpoints()==alternate->endpoints?"Use this output":"Apply device");
         const bool starterChoice=page==Page::device&&inventoryFresh&&onApply&&
             !firstSetupDeviceChoices(inventory).empty();
         chooseDevice.setVisible(starterChoice);

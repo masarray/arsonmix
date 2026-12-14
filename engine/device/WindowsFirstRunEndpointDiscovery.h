@@ -37,6 +37,7 @@ public:
         P::Decision decision;
         std::wstring diagnostic;
         bool inspected = false;
+        std::vector<FirstRunEndpointPolicy::Endpoint> endpoints{};
     };
     static Result inspect (std::span<const std::wstring> juceCaptureNames,
                            std::span<const std::wstring> juceRenderNames)
@@ -69,7 +70,7 @@ public:
             return { {}, L"INCOMPLETE_NATIVE_INVENTORY", false };
 
         auto selected = P::choose (endpoints, false);
-        return { std::move (selected), L"MMDEVICE_READ_ONLY_VERIFIED", true };
+        return { std::move(selected), L"MMDEVICE_READ_ONLY_VERIFIED", true, std::move(endpoints) };
     }
 
 private:
@@ -216,6 +217,7 @@ public:
         FirstRunEndpointPolicy::Decision decision;
         std::wstring diagnostic;
         bool inspected = false;
+        std::vector<FirstRunEndpointPolicy::Endpoint> endpoints{};
     };
     static Result inspect (std::span<const std::wstring>, std::span<const std::wstring>)
     {

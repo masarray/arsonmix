@@ -3,6 +3,7 @@
 #include "../engine/device/AudioSetupRecoveryPolicy.h"
 #include "../engine/device/DeviceSessionTransitionPolicy.h"
 #include "../engine/device/NamedDevicePins.h"
+#include "../engine/device/WasapiEndpointIdentityGuard.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <cmath>
 #include <cstdint>
@@ -105,6 +106,7 @@ public:
         juce::String backend,capture,playback;
         double rate=0.,block=0.;
         bool assignMain=false,confirmRetainedPinMapping=false;
+        juce::String suggestedRenderId{};
     };
     struct Parsed {
         Request value{};
@@ -165,7 +167,23 @@ public:
         }
         r.assignMain=static_cast<bool>(assign);
         r.confirmRetainedPinMapping=static_cast<bool>(confirm);
+        const auto endpoint=config.getProperty("suggestedRenderId",{});
+        if(!endpoint.isVoid()){
+            if(!endpoint.isString()||endpoint.toString().isEmpty()||endpoint.toString().length()>512||
+               r.backend!="Windows Audio"||r.assignMain||r.confirmRetainedPinMapping){
+                out.error="Invalid suggested playback device";
+                return out;
+            }
+            r.suggestedRenderId=endpoint.toString();
+        }
         return out;
+    }
+
+    static juce::String verifySuggestedRender(const Request& r) {
+        if(r.suggestedRenderId.isEmpty())return {};
+        const auto found=WasapiEndpointIdentityGuard::resolveRender(r.playback);
+        return found.ok()&&juce::String(found.selection.id.c_str())==r.suggestedRenderId?
+            juce::String{}:juce::String("Suggested output changed. Refresh Audio I/O and choose again.");
     }
 
     static juce::String validateNames(const Request& r,
@@ -625,7 +643,8 @@ public:
 
         if(bindOpenWasapi&&canBindOpenWasapi(plan,inspectRollback(manager))) {
             hooks.suspend();
-            if(!canBindOpenWasapi(plan,inspectRollback(manager)))
+            if(!canBindOpenWasapi(plan,inspectRollback(manager))||
+               verifySuggestedRender(plan.requested).isNotEmpty())
                 return {Outcome::topologyChanged,"Playback changed. Choose your speakers and apply again."};
             hooks.record("CUSTOM_AUDIO_PHASE","BIND_OPEN_WASAPI");
             return complete({},false,[&]{return hooks.bind(BindingMode::verifiedDeviceApply);},
@@ -700,7 +719,8 @@ public:
             error="ASIO pin layout changed. Output remains muted; review the new playback pins.";
         if(error.isEmpty()) {
             const auto actual=inspectApplied(manager);
-            if(!matchesApplied(r,candidate,actual,false))
+            if(const auto identity=verifySuggestedRender(r);identity.isNotEmpty())error=identity;
+            else if(!matchesApplied(r,candidate,actual,false))
                 error="Driver identity or physical pin readback mismatch; device setting was not accepted";
             else if(!matchesApplied(r,candidate,actual))
                 phase("NEGOTIATED_FORMAT | "+juce::String(actual.deviceRate)+" Hz / "+

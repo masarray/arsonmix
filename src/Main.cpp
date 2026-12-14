@@ -7613,6 +7613,54 @@ private:
             (engine_.hasPristineStartupMixer()||
              (!engine_.hasBoundMixerRoute()&&!logicalMixer_.loaded()));
     }
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    using SmartIoOutputPolicy=armix::device::FirstRunEndpointPolicy;
+    std::optional<std::vector<std::wstring>> smartIoRecentOutputs_;
+    juce::File smartIoRecentFile() const {
+        return machineSettingsDirectory().getChildFile("smart-io-recent-outputs.json");
+    }
+    std::vector<std::wstring>& smartIoRecentOutputs(){
+        if(smartIoRecentOutputs_)return *smartIoRecentOutputs_;
+        auto& recent=smartIoRecentOutputs_.emplace();
+        const auto file=smartIoRecentFile();
+        if(!file.existsAsFile()||file.getSize()>16'384)return recent;
+        const auto stored=juce::JSON::parse(file.loadFileAsString());
+        const auto* rows=stored.getArray();
+        if(!rows||rows->size()>int(SmartIoOutputPolicy::recentLimit))return recent;
+        for(int i=rows->size();--i>=0;){
+            const auto& row=rows->getReference(i);
+            if(row.isString())
+                SmartIoOutputPolicy::rememberRender(recent,row.toString().toWideCharPointer());
+        }
+        return recent;
+    }
+    void rememberSmartIoOutput(const juce::var& active,const juce::var& request){
+        if(active.getProperty("backend",{})!=juce::var("Windows Audio")||
+           active.getProperty("open",{})!=juce::var(true)||
+           active.getProperty("authorized",{})!=juce::var(true)||
+           active.getProperty("driverReadbackStale",{})!=juce::var(false)||
+           !engine_.hasBoundMixerRoute())return;
+        const auto playback=active.getProperty("playbackDevice",{}).toString();
+        if(playback.isEmpty()||playback!=request.getProperty("playbackDevice",{}).toString())return;
+        // Read-only metadata after explicit, accepted Apply; never learn an
+        // automatic fallback, a restored old route, a virtual device or a pin edit.
+        const std::vector<std::wstring> offered{playback.toWideCharPointer()};
+        const auto found=armix::device::WindowsFirstRunEndpointDiscovery::inspect({},offered);
+        const auto* verified=SmartIoOutputPolicy::verifiedPhysicalRender(found.endpoints,offered.front());
+        if(!verified)return;
+        const auto expected=request.getProperty("suggestedRenderId",{}).toString();
+        if(expected.isNotEmpty()&&juce::String(verified->id.c_str())!=expected)return;
+        auto& recent=smartIoRecentOutputs();
+        if(!recent.empty()&&recent.front()==verified->id)return;
+        SmartIoOutputPolicy::rememberRender(recent,verified->id);
+        juce::Array<juce::var> rows;
+        for(const auto& id:recent)rows.add(juce::String(id.c_str()));
+        const auto file=smartIoRecentFile();
+        if(file.getParentDirectory().createDirectory().wasOk()&&
+           file.replaceWithText(juce::JSON::toString(juce::var(rows),true)))return;
+        diagnostics_.record("SMART_IO_PREFERENCE_SAVE_FAILED","Session preferences remain in memory");
+    }
+#endif
     juce::var collectDeviceInventory(bool explicitRescan)
     {
         const bool readbackBlocked=automaticDriverLifecycleBlocked();
@@ -7674,6 +7722,29 @@ private:
             for(const auto& name:ins)if(outs.contains(name))duplex.emplace_back(name.toWideCharPointer());
             const auto verified=armix::device::WindowsVendorAsioFirstRun::suggest(duplex);
             if(!verified.empty())inventory->setProperty("verifiedFirstRunAsio",juce::String(verified.c_str()));
+        }
+#endif
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(scanSafe&&!startupAudioSetupMissingProfile_&&!pendingDeviceApply_&&!deviceApply_.busy()&&
+           !engine_.directRouteAuthorized()){
+            const auto windows=armix::native_mixer::NativeDeviceEndpoints::typeFor(juce::var(types),"Windows Audio");
+            std::vector<std::wstring> offered;
+            const auto outputs=windows.getProperty("outputs",{});
+            if(const auto* names=outputs.getArray())
+                for(const auto& name:*names)offered.emplace_back(name.toString().toWideCharPointer());
+            if(!offered.empty()){
+                const auto original=verifiedWasapiSetup_?verifiedWasapiSetup_->outputDeviceName:
+                    active.getProperty("backend",{})==juce::var("Windows Audio")?
+                        active.getProperty("playbackDevice",{}).toString():juce::String{};
+                const auto found=armix::device::WindowsFirstRunEndpointDiscovery::inspect({},offered);
+                if(const auto suggested=SmartIoOutputPolicy::suggestRecoveryRender(
+                    found.endpoints,smartIoRecentOutputs(),original.toWideCharPointer())){
+                    auto choice=std::make_unique<juce::DynamicObject>();
+                    choice->setProperty("name",juce::String(suggested->name.c_str()));
+                    choice->setProperty("endpointId",juce::String(suggested->id.c_str()));
+                    inventory->setProperty("recoveryOutputSuggestion",juce::var(choice.release()));
+                }
+            }
         }
 #endif
         inventory->setProperty("starterInputsAllowed",!readbackBlocked&&smartStarterInputsAllowed());
@@ -9109,6 +9180,12 @@ private:
                     ack->setProperty("formatAdjusted",
                         (rate>0.&&rate!=negotiatedRate)||(buffer>0&&buffer!=negotiatedBuffer));
                 }
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(ok&&id.startsWith("native-io-")&&
+                   config.getProperty("assignSelectedPlaybackPinsToMain",false)!=juce::var(true)&&
+                   config.getProperty("confirmRetainedPinMapping",false)!=juce::var(true))
+                    rememberSmartIoOutput(active,config);
+#endif
                 ack->setProperty("active",active);
             }
             ack->setProperty("outputMuted",engine_.isOutputMuted());
@@ -9143,6 +9220,11 @@ private:
         using Apply=armix::device::NativeDeviceApplyCoordinator;
         const auto prepared=Apply::prepare(engine_.devices(),config);
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
+        if(prepared.requested.suggestedRenderId.isNotEmpty()&&
+           engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute())
+            return send(false,"REJECTED","Audio recovered. Refresh Audio I/O if you still want a different output.");
+        if(const auto error=Apply::verifySuggestedRender(prepared.requested);error.isNotEmpty())
+            return send(false,"REJECTED",error);
 
         if(preserveOutputIntent){
             // Hardware Pins owns only masks of the currently verified device.
@@ -20899,7 +20981,7 @@ private:
     // vendor open indefinitely or reopen a driver which still owns a callback.
     // Device binding is verified by the existing recovery services, NOT here.
     void serviceRetainedDeviceArrival() {
-        if(!deviceArrivalAt_)return;
+        if(!deviceArrivalAt_||pendingDeviceApply_)return; // explicit choice owns the next device open
         const auto now=monotonicMilliseconds();
         if(now-deviceArrivalAt_>8000){deviceArrivalAt_=0;return;}
         if(now-deviceArrivalAt_<1000||deviceApply_.busy()||mixerSessionWorker_.busy()||
