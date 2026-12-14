@@ -2484,17 +2484,31 @@ private:
             editor->bindHostPower([](bool){return false;},
                 []{return VocalReverbEditor::HostBypassState{true,false,false,false};});
             editor->bindUserPresetService({},[](const juce::String&){return juce::String{};},{});
-            const auto capture=[&](float scale,const char* name,int width,int height){
-                editor->bindAlosisScale(scale,{0,0,1600,900},{});
+            float savedAlosisScale=0.f;
+            const auto remember=[&](float scale){savedAlosisScale=scale;};
+            editor->bindAlosisScale(1.f,{0,0,1600,900},remember);
+            const auto select=[&](const char* key,float scale,int width,int height){
+                auto* button=dynamic_cast<juce::TextButton*>(
+                    editor->findChildWithID(juce::String("armix.alosis.size.")+key));
+                if(!button||!button->onClick)return false;
+                button->onClick();
+                return button->getToggleState()&&savedAlosisScale==scale&&
+                    editor->getWidth()==width&&editor->getHeight()==height;
+            };
+            const auto capture=[&](const char* name,int width,int height){
                 const auto raster=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
                 if(!raster.isValid()||raster.getWidth()!=width||raster.getHeight()!=height)return false;
                 const auto file=dir.getChildFile(name);
                 if(file.existsAsFile()&&!file.deleteFile())return false;
                 juce::FileOutputStream stream(file);
-                return stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream);
+                return stream.openedOk()&&juce::PNGImageFormat::writeImageToStream(raster,stream);
             };
-            if(!capture(1.f,"alosis-default-100.png",768,482)||
-               !capture(.8f,"alosis-default-80.png",614,386))return false;
+            if(!select("L",1.2f,922,578)||!capture("alosis-default-120.png",922,578)||
+               !select("M",1.f,768,482)||!capture("alosis-default-100.png",768,482)||
+               !select("S",.8f,614,386)||!capture("alosis-default-80.png",614,386))return false;
+            editor->bindAlosisScale(savedAlosisScale,{0,0,1600,900},{});
+            if(editor->getWidth()!=614||editor->getHeight()!=386)return false;
+            result->setProperty("alosisSizeButtonsVerified",true);
             result->setProperty("alosisEditorRasterVerified",true);
         }
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());

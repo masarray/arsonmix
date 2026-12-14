@@ -32,6 +32,49 @@ public static class NativeFieldWindow {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    private delegate bool WindowVisitor(IntPtr h, IntPtr ignored);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor callback, IntPtr ignored);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h, uint command);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder title, int count);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] private static extern int GetWindowStyle(IntPtr h, int index);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref Point p);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr h, uint msg,
+        IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
+    public static IntPtr FindAssistant(IntPtr owner) {
+        IntPtr found=IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h, IntPtr ignored) {
+            if(GetWindow(h,4)!=owner || !IsWindowVisible(h)) return true; // GW_OWNER, top-level only
+            var name=new System.Text.StringBuilder(96);
+            GetWindowText(h,name,name.Capacity);
+            if(name.ToString()!="ArSonMix Audio Asistant") return true;
+            found=h; return false;
+        },IntPtr.Zero);
+        return found;
+    }
+    public static bool AssistantIsOrdinaryPopup(IntPtr h) {
+        return (GetWindowStyle(h,-20)&8)==0 && (GetWindowStyle(h,-16)&0x40000000)==0; // no TOPMOST, no WS_CHILD
+    }
+    public static long AssistantHit(IntPtr h, bool close) {
+        IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware V2
+        try {
+            Rect rect;
+            if(!GetClientRect(h,out rect)) return 0x1000;
+            double scale=GetDpiForWindow(h)/96.0;
+            var pt=new Point{X=close?rect.Right-(int)Math.Round(20*scale):(int)Math.Round(12*scale),Y=(int)Math.Round((close?19:30)*scale)};
+            if(!ClientToScreen(h,ref pt)) return 0x1000;
+            IntPtr result;
+            var coordinates=new IntPtr(unchecked((int)((uint)(pt.Y & 0xffff)<<16 | (uint)(pt.X & 0xffff))));
+            return SendMessageTimeout(h,0x84,IntPtr.Zero,coordinates,2,1500,out result)==IntPtr.Zero ? 0x1000 : result.ToInt64();
+        } finally {
+            if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);
+        }
+    }
+
 }
 '@
 function Assert-NoBrowserDescendants([int]$RootPid) {
@@ -82,6 +125,18 @@ try {
     $null = [NativeFieldWindow]::GetWindowThreadProcessId($h,[ref]$ownerPid)
     $rect = [NativeFieldWindow+Rect]::new()
     if ($ownerPid -ne $process.Id -or ![NativeFieldWindow]::IsWindowVisible($h) -or ![NativeFieldWindow]::GetWindowRect($h,[ref]$rect)) { throw 'NATIVE_NORMAL_LAUNCH_HWND_FAILED' }
+    $assistantDeadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $assistant = [NativeFieldWindow]::FindAssistant($h)
+        if ($assistant -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
+    } while ($assistant -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $assistantDeadline)
+    if ($assistant -eq [IntPtr]::Zero -or ![NativeFieldWindow]::AssistantIsOrdinaryPopup($assistant) -or
+        ![NativeFieldWindow]::IsWindowEnabled($h) -or
+        [NativeFieldWindow]::AssistantHit($assistant,$false) -ne -1 -or
+        [NativeFieldWindow]::AssistantHit($assistant,$true) -ne 1) {
+        throw 'NATIVE_ASSISTANT_OWNED_MODELESS_HIT_TEST_FAILED'
+    }
+    $receipt | Add-Member -NotePropertyName assistantOwnedModelessHitTest -NotePropertyValue $true -Force
     $width = $rect.Right - $rect.Left
     $height = $rect.Bottom - $rect.Top
     if ($width -lt 600 -or $height -lt 400 -or $width -gt 8192 -or $height -gt 8192) { throw 'NATIVE_NORMAL_LAUNCH_WINDOW_BOUNDS_FAILED' }

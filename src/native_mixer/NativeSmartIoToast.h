@@ -2,6 +2,7 @@
 #pragma once
 #include "../EmbeddedInterLookAndFeel.h"
 #include "../NativeTitaniumFxControls.h"
+#include "../NativeFxWin32Owner.h"
 #include "NativeMixerArtworkBinary.h"
 #include "SmartIoRobotMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -36,8 +37,18 @@ public:
         manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
         grip.onStart=[this]{dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
         grip.onMove=[this](juce::Point<int> delta){
-            if(placement.isEmpty()||(delta==juce::Point<int>{}&&!dragged))return;
+            if(delta==juce::Point<int>{}&&!dragged)return;
             const auto next=dragOrigin+delta;
+#if JUCE_WINDOWS
+            if(isOnDesktop()){
+                dragged=true;
+                desktopPosition=reachableDesktop(next);
+                setTopLeftPosition(*desktopPosition);
+                return;
+            }
+#endif
+
+            if(placement.isEmpty())return;
             const int travelX=juce::jmax(0,placement.getWidth()-getWidth());
             const int travelY=juce::jmax(0,placement.getHeight()-getHeight());
             const int x=juce::jlimit(0,travelX,next.x-placement.getX());
@@ -47,6 +58,16 @@ public:
             dragged=true;setTopLeftPosition(placement.getX()+x,placement.getY()+y);
         };
         grip.onEnd=[this]{
+#if JUCE_WINDOWS
+            if(isOnDesktop()){
+                if(dragged&&desktopPosition&&desktopPositionFile!=juce::File{}&&
+                   desktopPositionFile.getParentDirectory().createDirectory().wasOk())
+                    static_cast<void>(desktopPositionFile.replaceWithText(
+                        juce::String(desktopPosition->x)+","+juce::String(desktopPosition->y)));
+                dragged=false;
+                return;
+            }
+#endif
             if(dragged&&positionFile!=juce::File{}&&positionFile.getParentDirectory().createDirectory().wasOk()){
                 // Store once on release, never on resize, animation or audio readback.
                 static_cast<void>(positionFile.replaceWithText(juce::String(relative.x,6)+","+juce::String(relative.y,6)));
@@ -60,8 +81,30 @@ public:
         close.onClick=[this]{dismissed=true;clearStatus();syncVisibility();};
         setVisible(false);
     }
+    ~NativeSmartIoToast() override {
+#if JUCE_WINDOWS
+        // Native hit testing refers to our controls. Retire the peer before
+        // members are destroyed (the hook removes itself on WM_NCDESTROY).
+        if(isOnDesktop())removeFromDesktop();
+#endif
+    }
     void setPositionFile(juce::File file){
         positionFile=std::move(file);
+#if JUCE_WINDOWS
+        desktopPositionFile=positionFile.getSiblingFile("audio-assistant-desktop-v1.txt");
+        if(desktopPositionFile.existsAsFile()&&desktopPositionFile.getSize()<=48){
+            const auto parts=juce::StringArray::fromTokens(desktopPositionFile.loadFileAsString().trim(),",","");
+            const auto coord=[](const juce::String& value)->std::optional<int>{
+                const auto digits=value.startsWithChar('-')?value.substring(1):value;
+                if(digits.isEmpty()||digits.length()>6||!digits.containsOnly("0123456789"))return {};
+                return value.getIntValue();
+            };
+            if(parts.size()==2){
+                const auto x=coord(parts[0]),y=coord(parts[1]);
+                if(x&&y)desktopPosition=juce::Point<int>{*x,*y};
+            }
+        }
+#endif
         if(!positionFile.existsAsFile()||positionFile.getSize()>80)return;
         const auto fields=juce::StringArray::fromTokens(positionFile.loadFileAsString().trim(),",","");
         if(fields.size()!=2)return;
@@ -76,7 +119,66 @@ public:
         const auto x=parse(fields[0]),y=parse(fields[1]);
         if(x&&y)relative={*x,*y};
     }
+    bool tryOwnedDesktop(juce::Component& owner,juce::Rectangle<int> safeScreenArea) {
+#if JUCE_WINDOWS
+        auto* peer=owner.getPeer();
+        if(!peer||!owner.isShowing()||safeScreenArea.isEmpty())return false;
+        auto* handle=peer->getNativeHandle();
+        if(!handle||handle==desktopFailedOwner)return false;
+        const auto nextOwner=owner.getScreenBounds();
+        if(isOnDesktop()&&desktopOwner==handle){
+            if(safeDesktopArea!=safeScreenArea||desktopOwnerBounds!=nextOwner){
+                safeDesktopArea=safeScreenArea;desktopOwnerBounds=nextOwner;
+                if(!dragged)layoutDesktop();
+            }
+            return true;
+        }
+        safeDesktopArea=safeScreenArea;desktopOwnerBounds=nextOwner;
+        auto* parent=getParentComponent();
+        const bool wasVisible=isVisible();
+        setVisible(false);
+        if(isOnDesktop())removeFromDesktop();
+        else if(parent){
+            fallbackParent=parent;
+            parent->removeChildComponent(this);
+        }
+        setAlwaysOnTop(false);
+        setName("ArSonMix Audio Asistant");
+        layoutDesktop();
+        addToDesktop(juce::ComponentPeer::windowIsTemporary|
+                     juce::ComponentPeer::windowIgnoresKeyPresses);
+        auto* popup=getPeer();
+        const auto applyHit=[](void* context,double nx,double ny) noexcept{
+            auto& toast=*static_cast<NativeSmartIoToast*>(context);
+            const juce::Point<int> p{int(nx*toast.getWidth()),int(ny*toast.getHeight())};
+            if(nx<0||ny<0||nx>=1||ny>=1)return false;
+            if(toast.grip.isVisible()&&toast.grip.getBounds().contains(p))return true;
+            if(toast.close.isVisible()&&toast.close.getBounds().contains(p)&&
+               toast.close.hitTest(p.x-toast.close.getX(),p.y-toast.close.getY()))return true;
+            return (toast.useDevice.isVisible()&&toast.useDevice.getBounds().contains(p))||
+                   (toast.manual.isVisible()&&toast.manual.getBounds().contains(p));
+        };
+        if(!popup||!armix::ui::win32::attachOwnedPopup(popup->getNativeHandle(),handle)||
+           !armix::ui::win32::installPassivePopupInput(popup->getNativeHandle(),this,applyHit)){
+            desktopOwner=nullptr;desktopFailedOwner=handle;
+            removeFromDesktop();
+            setAlwaysOnTop(true);
+            if(fallbackParent)fallbackParent->addChildComponent(*this);
+            setVisible(wasVisible);
+            return false;
+        }
+        desktopOwner=handle;
+        setVisible(wasVisible);
+        return true;
+#else
+        juce::ignoreUnused(owner,safeScreenArea);
+        return false;
+#endif
+    }
     void placeIn(juce::Rectangle<int> area,int width){
+#if JUCE_WINDOWS
+        if(isOnDesktop()){layoutDesktop();return;}
+#endif
         placement=area;
         const int height=std::min(area.getHeight(),hasActions()?recoveryHeight:preferredHeight);
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
@@ -126,13 +228,16 @@ public:
         dismissed=false;
         keepSurfaceOpaque(juce::Time::getMillisecondCounter());
         syncVisibility();
-        if(isVisible())toFront(false);
+        if(isVisible()&&!isOnDesktop())toFront(false);
+#if JUCE_WINDOWS
+        if(isVisible()&&isOnDesktop())layoutDesktop(); // unplugged monitor: recover on explicit Show
+#endif
     }
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()||!isVisible()||dismissed)return;
         phase=stage;
         if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
-        if(!placement.isEmpty())placeIn(placement,getWidth());
+        relayoutPlacement();
         device=endpoint.substring(0,96);
         hint=detail.substring(0,96);
         setTitle(caption());
@@ -146,7 +251,7 @@ public:
     void clearStatus(){
         phase=Stage::standby;
         useDevice.setVisible(false);manual.setVisible(false);
-        if(!placement.isEmpty())placeIn(placement,getWidth());
+        relayoutPlacement();
         hint.clear();
         life=0u;
         refreshIdle();
@@ -213,11 +318,59 @@ public:
         }
     }
 private:
+    void relayoutPlacement(){
+#if JUCE_WINDOWS
+        if(isOnDesktop()){layoutDesktop();return;}
+#endif
+        if(!placement.isEmpty())placeIn(placement,getWidth());
+    }
+#if JUCE_WINDOWS
+    juce::Point<int> reachableDesktop(juce::Point<int> point) const {
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect({point.x,point.y,getWidth(),getHeight()});
+        if(!display)display=displays.getDisplayForRect(desktopOwnerBounds);
+        if(!display)return point;
+        const auto area=display->userBounds.getSmallestIntegerContainer();
+        return {juce::jlimit(area.getX(),juce::jmax(area.getX(),area.getRight()-getWidth()),point.x),
+                juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-getHeight()),point.y)};
+    }
+    void layoutDesktop(){
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect(desktopOwnerBounds);
+        if(!display)return;
+        const auto area=display->userBounds.getSmallestIntegerContainer();
+        constexpr int gap=10;
+        const int width=juce::jmin(preferredWidth,area.getWidth());
+        if(width<minimumWidth)return;
+        const int height=juce::jmin(hasActions()?recoveryHeight:preferredHeight,area.getHeight());
+        const int y=desktopOwnerBounds.getBottom()-gap-height;
+        juce::Point<int> fallback{safeDesktopArea.getRight()-width,safeDesktopArea.getBottom()-height};
+        // If neither side has room, use host's MAIN-safe Browser/mixer lane,
+        // shrink width if needed, and leave all body pixels click-through.
+        auto fitted=width;
+        if(desktopOwnerBounds.getRight()+gap+width<=area.getRight())
+            fallback={desktopOwnerBounds.getRight()+gap,y};
+        else if(desktopOwnerBounds.getX()-gap-width>=area.getX())
+            fallback={desktopOwnerBounds.getX()-gap-width,y};
+        else if(!desktopPosition){
+            fitted=juce::jlimit(minimumWidth,width,safeDesktopArea.getWidth());
+            fallback.x=safeDesktopArea.getRight()-fitted;
+        }
+        setSize(fitted,height);
+        setTopLeftPosition(reachableDesktop(desktopPosition.value_or(fallback)));
+    }
+    juce::File desktopPositionFile;
+    std::optional<juce::Point<int>> desktopPosition;
+    juce::Rectangle<int> safeDesktopArea,desktopOwnerBounds;
+    void* desktopOwner=nullptr;
+    void* desktopFailedOwner=nullptr;
+    juce::Component::SafePointer<juce::Component> fallbackParent;
+#endif
     bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&micAvailable);}
     void refreshMicAction(){
         if(micAvailable)useDevice.setButtonText("Set up mic");
         useDevice.setVisible(micAvailable);
-        if(!placement.isEmpty())placeIn(placement,getWidth());
+        relayoutPlacement();
         resized();repaint();
     }
     void refreshIdle(){
@@ -287,7 +440,7 @@ private:
         if(!wanted){stopTimer();return;}
         motionStarted=juce::Time::getMillisecondCounter();
         keepSurfaceOpaque(motionStarted);
-        toFront(false);
+        if(!isOnDesktop())toFront(false);
         clearStatus();
     }
     juce::Rectangle<float> panelBounds() const noexcept {
@@ -486,7 +639,8 @@ private:
         const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
         if(phase!=Stage::standby||hasKeyboardFocus(true)||dragged||
-           (getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
+           (isOnDesktop()?isMouseOver(true):
+            getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
             keepSurfaceOpaque(now);
         else if(const auto alpha=idleSurfaceAlpha(now-lastEngaged);alpha!=surfaceAlpha){
             surfaceAlpha=alpha;

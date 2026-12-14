@@ -3,10 +3,6 @@
 <path id="Vector" d="M0 7H125C173 7 195 24 240 24H528C573 24 595 7 643 7H768V110H0V7Z" fill="url(#paint0_linear_0_28)"/>
 <path id="Vector_2" opacity="0.7" d="M0 7H125C173 7 195 24 240 24H528C573 24 595 7 643 7H768" stroke-width="5" stroke="#050810"/>
 <path id="Vector_3" opacity="0.74" d="M0 7H125C173 7 195 24 240 24H528C573 24 595 7 643 7H768" stroke-width="1.45" stroke="url(#paint1_linear_0_28)"/>
-<g id="Vector_4" opacity="0.27">
-<path d="M17 104H186ZM582 104H751Z" fill="black"/>
-<path d="M17 104H186M582 104H751" stroke="url(#paint2_linear_0_28)"/>
-</g>
 </g>
 <defs>
 <linearGradient id="paint0_linear_0_28" x1="0" y1="7" x2="0" y2="110" gradientUnits="userSpaceOnUse">
@@ -15,13 +11,6 @@
 <stop offset="1" stop-color="#0D141F" stop-opacity="0.78"/>
 </linearGradient>
 <linearGradient id="paint1_linear_0_28" x1="0" y1="7" x2="768" y2="7" gradientUnits="userSpaceOnUse">
-<stop stop-color="#63C4E3"/>
-<stop offset="0.23" stop-color="#ADC3D6"/>
-<stop offset="0.52" stop-color="#BD935E"/>
-<stop offset="0.78" stop-color="#A8A1D2"/>
-<stop offset="1" stop-color="#A583DF"/>
-</linearGradient>
-<linearGradient id="paint2_linear_0_28" x1="17" y1="104" x2="751" y2="104" gradientUnits="userSpaceOnUse">
 <stop stop-color="#63C4E3"/>
 <stop offset="0.23" stop-color="#ADC3D6"/>
 <stop offset="0.52" stop-color="#BD935E"/>

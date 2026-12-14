@@ -24,7 +24,15 @@ struct AlosisPanel final {
     inline static const juce::Rectangle<int> plot{0,248,768,124};
     inline static const juce::Rectangle<int> inspector{179,409,410,51};
     inline static const juce::Rectangle<int> reset{515,412,68,44};
-    inline static const juce::Rectangle<int> grip{742,456,24,24};
+    static constexpr std::array<float,3> sizeScales{{.8f,1.f,1.2f}};
+    static juce::Rectangle<int> sizeKey(int index) noexcept {return {559+30*index,10,28,29};}
+    static std::size_t preferredSize(float scale) noexcept {
+        if(!std::isfinite(scale))return 1;
+        std::size_t best=0;
+        for(std::size_t i=1;i<sizeScales.size();++i)
+            if(std::abs(scale-sizeScales[i])<std::abs(scale-sizeScales[best]))best=i;
+        return best;
+    }
     static float graphX(float frequency) noexcept {
         return 57.f+653.f*std::log(std::clamp(frequency,20.f,20000.f)/20.f)/std::log(1000.f);
     }

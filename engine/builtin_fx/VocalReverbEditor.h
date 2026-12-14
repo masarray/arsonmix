@@ -184,12 +184,12 @@ public:
                 return p;
             };
             g.setColour(rgb(12,15,21));g.strokePath(arc(end),juce::PathStrokeType(4.f));
-            if(value>0.f){
+            {
                 const auto lit=tail?rgb(255,171,62):
                     id.endsWith(".body")?rgb(255,188,81):id.endsWith(".air")?rgb(177,113,255):
                     id.endsWith(".output")?rgb(214,137,255):id.endsWith(".10")?rgb(182,244,92):
                     id.endsWith(".0")?rgb(66,249,208):rgb(68,192,255);
-                const auto path=arc(angle);
+                const auto path=arc(std::max(start+.001f,angle));
                 const auto core=lit.interpolatedWith(juce::Colours::white,.38f);
                 g.setColour(lit.withAlpha(live?.46f:.32f));
                 g.strokePath(path,juce::PathStrokeType(7.5f));
@@ -202,28 +202,25 @@ public:
                 const auto tipX=cx+std::sin(angle)*rad, tipY=cy-std::cos(angle)*rad;
                 g.fillEllipse(tipX-1.5f,tipY-1.5f,3.f,3.f);
             }
-            // Draw in depth order: light pipe, local contact shadow, then the
-            // original metal PNG. The shadow fades before the lit outer arc.
-            const float shadow=radius+4.2f;
-            g.setGradientFill(juce::ColourGradient(rgb(2,4,9).withAlpha(.84f),cx,cy+2.f,
-                rgb(2,4,9).withAlpha(0.f),cx+shadow,cy+2.f,true));
-            g.fillEllipse(cx-shadow,cy+2.f-shadow,2.f*shadow,2.f*shadow);
+            // Static dark contact shadow below the cap, distinct from the arc.
+            // The displaced ellipse exposes its lower edge but does not darken
+            // the outer light pipe. Only the arc and its bright tip track value.
+            const float shadow=radius+3.f;
+            const float shadowY=cy+3.6f;
+            auto contact=juce::ColourGradient(rgb(0,2,5).withAlpha(.97f),cx,shadowY,
+                rgb(0,2,5).withAlpha(0.f),cx+shadow,shadowY,true);
+            contact.addColour(.82,rgb(0,2,5).withAlpha(.7f));
+            g.setGradientFill(contact);
+            g.fillEllipse(cx-shadow,shadowY-shadow,2.f*shadow,2.f*shadow);
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
             static const auto cap=juce::ImageFileFormat::loadFrom(
                 ARMixReverbInter::alosis_knob_png,ARMixReverbInter::alosis_knob_pngSize);
             if(cap.isValid()) {
-                const float factor=radius*2.f/static_cast<float>(cap.getWidth());
-                // The source PNG already includes a notch. Rotate it once;
-                // a second procedural pointer would show two values.
-                g.drawImageTransformed(cap,juce::AffineTransform::scale(factor)
-                    .translated(-radius,-radius).rotated(angle).translated(cx,cy));
+                g.drawImage(cap,{cx-radius,cy-radius,radius*2.f,radius*2.f});
                 return;
             }
 #endif
-            g.setColour(rgb(74,82,92));g.fillEllipse(cx-rad*.81f,cy-rad*.81f,rad*1.62f,rad*1.62f);
-            g.setColour(rgb(225,241,245));
-            g.drawLine(cx+std::sin(angle)*rad*.56f,cy-std::cos(angle)*rad*.56f,
-                       cx+std::sin(angle)*rad*.73f,cy-std::cos(angle)*rad*.73f,2.f);
+            g.setColour(rgb(74,82,92));g.fillEllipse(cx-radius,cy-radius,radius*2.f,radius*2.f);
             return;
         }
         graphite::drawKnob(g,x+width*.5f,y+height*.5f,
@@ -300,7 +297,16 @@ public:
                               const juce::Colour&,bool hover,bool down) override {
         const auto id=b.getComponentID();
         const auto rect=b.getLocalBounds().toFloat();
-        if(id.startsWith("armix.reverb.tab.")) {
+        if(id.startsWith("armix.alosis.size.")) {
+            const bool active=b.getToggleState();
+            const auto r=rect.reduced(.6f);
+            g.setGradientFill(juce::ColourGradient(
+                graphite::colour(active?0x2d586b:down?0x253945:hover?0x2e4350:0x1e2f3e),0.f,r.getY(),
+                graphite::colour(active?0x153445:0x101b26),0.f,r.getBottom(),false));
+            g.fillRoundedRectangle(r,5.f);
+            g.setColour(graphite::colour(active||b.hasKeyboardFocus(false)?0x7ebdd2:hover?0x628795:0x3e5d70));
+            g.drawRoundedRectangle(r,5.f,1.f);
+        } else if(id.startsWith("armix.reverb.tab.")) {
             if(b.getToggleState()) {
                 g.setColour(juce::Colours::white.withAlpha(.035f));
                 g.fillRect(rect);
@@ -395,6 +401,12 @@ public:
             return;
         }
         if(id=="armix.reverb.power")return; // shared vector is drawn with the face
+        if(id.startsWith("armix.alosis.size.")) {
+            g.setFont(uiFont(11.f));
+            g.setColour(b.getToggleState()?rgb(203,243,254):rgb(174,195,206));
+            g.drawText(b.getButtonText(),b.getLocalBounds(),juce::Justification::centred,false);
+            return;
+        }
         const bool tab=id.startsWith("armix.reverb.tab.");
         const auto bright=(tab&&b.getToggleState())||
                           (!tab&&(hover||down));
@@ -422,9 +434,8 @@ public:
     void bindAlosisScale(float preferred,juce::Rectangle<int> work,std::function<void(float)> save) {
         if(!isAlosis())return;
         alosisSaveScale_=std::move(save);
-        const float limit=std::min(float(work.getWidth()-24)/reverb_ui::AlosisPanel::width,
-                                   float(work.getHeight()-24)/reverb_ui::AlosisPanel::height);
-        applyAlosisScale(std::min(preferred,limit),std::max(.1f,limit));
+        alosisInitialWork_=work;
+        selectAlosisSize(reverb_ui::AlosisPanel::preferredSize(preferred),false);
     }
     struct UserPresetEntry {juce::String id,name;};
     void bindUserPresetService(
@@ -675,6 +686,19 @@ public:
         labels_[2].setText("Reverb Time",juce::dontSendNotification);
         if(isAlosis()){
             using A=reverb_ui::AlosisPanel;
+            static constexpr std::array<const char*,3> sizeText{{"S","M","L"}};
+            static constexpr std::array<const char*,3> sizeName{{"Small","Medium","Large"}};
+            for(std::size_t i=0;i<alosisSizeKeys_.size();++i){
+                auto& key=alosisSizeKeys_[i];
+                key.setButtonText(sizeText[i]);
+                key.setTitle(juce::String(sizeName[i])+" editor");
+                key.setTooltip(juce::String(sizeName[i])+" ("+juce::String(juce::roundToInt(A::sizeScales[i]*100.f))+"%)");
+                key.setComponentID(juce::String("armix.alosis.size.")+sizeText[i]);
+                key.setLookAndFeel(&dial_);
+                key.setToggleState(i==1,juce::dontSendNotification);
+                key.onClick=[this,i]{selectAlosisSize(i,true);};
+                addAndMakeVisible(key);
+            }
             title_.setVisible(false);
             labels_[0].setText("BLEND",juce::dontSendNotification);
             labels_[1].setText("PRE-DELAY",juce::dontSendNotification);
@@ -727,6 +751,7 @@ public:
         }
         for(auto& k:sculptKnobs_){k.publishValue={};k.setLookAndFeel(nullptr);}
         for(auto& b:tabs_)b.setLookAndFeel(nullptr);
+        for(auto& b:alosisSizeKeys_)b.setLookAndFeel(nullptr);
         prev_.setLookAndFeel(nullptr);
         next_.setLookAndFeel(nullptr);
         preset_.setLookAndFeel(nullptr);
@@ -792,10 +817,6 @@ public:
         g.drawImage(background,{0.f,0.f,float(A::width),float(A::height)});
         if(g.clipRegionIntersects(A::plot))paintAlosisPlot(g);
         if(g.clipRegionIntersects(A::inspector))paintAlosisInspector(g);
-        if(g.clipRegionIntersects(A::grip)){
-            g.setColour(rgb(122,151,163));
-            for(int i=0;i<3;++i)g.drawLine(750.f+float(i)*2.f,475.f,758.f,467.f+float(i)*2.f,.8f);
-        }
     }
     void paintAlosisInspector(juce::Graphics& g) {
         using namespace reverb_ui;
@@ -972,6 +993,7 @@ public:
             placeAlosis(next_,{470,10,32,29});
             using A=reverb_ui::AlosisPanel;
             placeAlosis(save_,A::save);
+            for(std::size_t i=0;i<alosisSizeKeys_.size();++i)placeAlosis(alosisSizeKeys_[i],A::sizeKey(int(i)));
             placeAlosis(power_,A::power);
             placeAlosis(close_,A::close);
             layoutPage();
@@ -999,9 +1021,6 @@ public:
         if(isAlosis()){
             using A=reverb_ui::AlosisPanel;
             const auto point=e.position/alosisScale_;
-            if(A::grip.toFloat().contains(point)){
-                resizingAlosis_=true;resizeStartChanged_=false;resizeOrigin_=e.getScreenPosition();resizeStart_=alosisScale_;return;
-            }
             if(hostOverlay_!=HostOverlay::unavailable){
                 if(A::reset.toFloat().contains(point)){resetBand();return;}
                 if(A::plot.toFloat().contains(point)){dragBand_=hitBand(point);if(dragBand_>=0){selectedBand_=dragBand_;grabKeyboardFocus();repaintAlosisPlot();}return;}
@@ -1012,16 +1031,6 @@ public:
         if(draggingWindow_)windowDragger_.startDraggingComponent(getTopLevelComponent(),e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(resizingAlosis_){
-            using A=reverb_ui::AlosisPanel;
-            const auto delta=e.getScreenPosition()-resizeOrigin_;
-            const float dx=float(delta.x)/A::width,dy=float(delta.y)/A::height;
-            const float requested=resizeStart_+(std::abs(dx)>std::abs(dy)?dx:dy);
-            const float before=alosisScale_;
-            applyAlosisScale(requested,alosisWorkLimit());
-            resizeStartChanged_|=alosisScale_!=before;
-            return;
-        }
         if(dragBand_>=0){
             using A=reverb_ui::AlosisPanel;
             const auto point=e.position/alosisScale_;
@@ -1034,8 +1043,7 @@ public:
         if(draggingWindow_)windowDragger_.dragComponent(getTopLevelComponent(),e,nullptr);
     }
     void mouseUp(const juce::MouseEvent&) override {
-        if(resizingAlosis_&&resizeStartChanged_&&alosisSaveScale_)alosisSaveScale_(alosisScale_);
-        resizingAlosis_=draggingWindow_=false;dragBand_=-1;
+        draggingWindow_=false;dragBand_=-1;
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
         if(!isAlosis()||hostOverlay_==HostOverlay::unavailable)return;
@@ -1067,22 +1075,32 @@ public:
     }
 
 private:
-    float alosisWorkLimit() const {
+    void selectAlosisSize(std::size_t index,bool fromButton) {
         using A=reverb_ui::AlosisPanel;
-        const auto bounds=getScreenBounds();
-        const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(bounds);
-        if(!display)return 1.5f;
-        const auto area=display->userBounds.getSmallestIntegerContainer();
-        return std::max(.1f,std::min(float(area.getRight()-bounds.getX()-8)/A::width,
-                                      float(area.getBottom()-bounds.getY()-8)/A::height));
-    }
-    void applyAlosisScale(float requested,float limit) {
-        using A=reverb_ui::AlosisPanel;
-        if(!std::isfinite(requested))requested=1.f;
-        const float max=std::clamp(limit,.1f,1.75f), min=std::min(.8f,max);
-        alosisScale_=std::clamp(requested,min,max);
+        if(index>=A::sizeScales.size())return;
+        auto* window=findParentComponentOfClass<juce::DocumentWindow>();
+        auto work=alosisInitialWork_;
+        if(window){
+            const auto& displays=juce::Desktop::getInstance().getDisplays();
+            if(const auto* display=displays.getDisplayForRect(window->getScreenBounds()))
+                work=display->userBounds.getSmallestIntegerContainer();
+        }
+        const auto target=A::sizeScales[index];
+        const float limit=work.isEmpty()?A::sizeScales.back():
+            std::min(float(work.getWidth()-24)/A::width,float(work.getHeight()-24)/A::height);
+        alosisScale_=std::min(target,std::max(.1f,limit));
         const int w=juce::roundToInt(A::width*alosisScale_),h=juce::roundToInt(A::height*alosisScale_);
         if(w!=getWidth()||h!=getHeight())setSize(w,h);
+        if(window&&fromButton&&!work.isEmpty()){
+            const auto current=window->getBounds();
+            const int x=juce::jlimit(work.getX(),std::max(work.getX(),work.getRight()-current.getWidth()),current.getX());
+            const int y=juce::jlimit(work.getY(),std::max(work.getY(),work.getBottom()-current.getHeight()),current.getY());
+            if(current.getPosition()!=juce::Point<int>{x,y})window->setTopLeftPosition(x,y);
+        }
+        for(std::size_t i=0;i<alosisSizeKeys_.size();++i)
+            alosisSizeKeys_[i].setToggleState(i==index,juce::dontSendNotification);
+        // Store the selected preset, not a monitor-specific clipped scale.
+        if(fromButton&&alosisSaveScale_)alosisSaveScale_(target);
     }
     void placeAlosis(juce::Component& c,juce::Rectangle<int> r) {
         c.setBounds(r);c.setTransform(juce::AffineTransform::scale(alosisScale_));
@@ -1363,10 +1381,11 @@ private:
     std::array<juce::Label,3> sculptLabels_;
     std::optional<reverb_ui::AlosisWetDisplay> scope_;
     juce::Path response_;
-    bool responseDirty_=true,resizingAlosis_=false,resizeStartChanged_=false;
+    bool responseDirty_=true;
     int selectedBand_=2,dragBand_=-1;
-    float alosisScale_=1.f,resizeStart_=1.f;
-    juce::Point<int> resizeOrigin_;
+    float alosisScale_=1.f;
+    juce::Rectangle<int> alosisInitialWork_;
+    std::array<juce::TextButton,3> alosisSizeKeys_;
     std::function<void(float)> alosisSaveScale_;
     std::array<float,4> displayPeaks_{};
     std::array<int,4> displaySegments_{};

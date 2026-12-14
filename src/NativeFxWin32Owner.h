@@ -12,6 +12,11 @@ void preferDarkTitleBar(void* nativeWindow) noexcept;
 bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept;
 bool hardwareWindowRegionMatches(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept;
 bool attachOwnedPopup(void* nativePopup, void* nativeOwner) noexcept;
+// The callback receives normalized client coordinates; false lets the click
+// continue to the mixer in the same UI thread. Only interactive children own input.
+using PopupHit = bool (*)(void*,double,double) noexcept;
+bool installPassivePopupInput(void* nativePopup,void* context,PopupHit hit) noexcept;
+
 bool ensureOwnedPopupVisible(void* nativePopup, void* nativeMixer) noexcept;
 // Raise only a visible owned peer, preserving focus, bounds and owner order.
 bool raiseOwnedPopup(void* nativePopup, void* nativeMixer) noexcept;

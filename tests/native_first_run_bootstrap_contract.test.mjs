@@ -270,3 +270,17 @@ test('Windows render-interface arrival replenishes only the retained ASIO reopen
   assert.match(reopen,/directCallbackCount\(\)!=deviceArrivalCallback_[\s\S]*?retainedAsioSetupForReopen/);
   assert.doesNotMatch(reopen,/setMaster|setOutputMuted|requestAutomaticMain/);
 });
+
+test('Windows Assistant owns a nonmodal native peer, no system-wide topmost or mixer-engine changes',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const owner=read('src/NativeFxWin32Owner.cpp');
+  assert.match(toast,/setAlwaysOnTop\(false\)[\s\S]*?addToDesktop\(juce::ComponentPeer::windowIsTemporary/);
+  assert.match(toast,/attachOwnedPopup[\s\S]*?installPassivePopupInput/);
+  assert.match(toast,/audio-assistant-desktop-v1\.txt/);
+  assert.match(toast,/desktopPosition=reachableDesktop\(next\)/);
+  assert.match(toast,/desktopOwnerBounds.getRight\(\)\+gap\+width/);
+  assert.doesNotMatch(toast,/enterModalState|setMasterGain|setOutputMuted/);
+  assert.match(owner,/HTCLIENT:HTTRANSPARENT/);
+  assert.match(owner,/WM_MOUSEACTIVATE\)return MA_NOACTIVATE/);
+  assert.match(owner,/WM_NCDESTROY[\s\S]*?delete input/);
+});

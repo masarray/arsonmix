@@ -647,6 +647,7 @@ public:
         audioPanel.openForSetup(firstSetup);
     }
     void offerStartupAudioSetup(){
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         if(!nativeActive()||audioPanel.isVisible()||smartIoStartup)return;
         smartIoStartup=true;
         smartIoRecoveryInventory=juce::var{};
@@ -655,6 +656,7 @@ public:
         dispatchAudioIo("nativeAudioIoInventory");
     }
     void offerAudioIoRecovery(std::uint64_t episode){
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoRecoveryEpisode==episode)return;
         smartIoRecoveryEpisode=episode;
         smartIoRecoveryInventory=juce::var{};
@@ -734,6 +736,7 @@ public:
                          active.getProperty("playbackDevice",{}).toString(),detail);
     }
     void setSmartIoPlaybackDevice(const juce::String& name){
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         smartIoToast.setPlaybackDeviceName(name);
         smartIoToast.setMicAvailable(name.isNotEmpty()&&assistantMicTarget()!=0);
     }
@@ -852,9 +855,11 @@ public:
         const auto petArea=rightDock.getWidth()>=NativeSmartIoToast::minimumWidth?rightDock:
             leftDock.getWidth()>=NativeSmartIoToast::minimumWidth?leftDock:leftOfMain;
         const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
-        smartIoToast.placeIn(petArea,toastWidth);
-        smartIoToast.setOverlayAvailable(nativeSelected&&toastWidth>=NativeSmartIoToast::minimumWidth&&
-            petArea.getHeight()>=NativeSmartIoToast::preferredHeight);
+        assistantSafeArea=petArea;
+        const bool floating=syncOwnedAssistant();
+        if(!floating)smartIoToast.placeIn(petArea,toastWidth);
+        smartIoToast.setOverlayAvailable(nativeSelected&&(floating||
+            (toastWidth>=NativeSmartIoToast::minimumWidth&&petArea.getHeight()>=NativeSmartIoToast::preferredHeight)));
         const auto ioArea=getLocalBounds().reduced(12);
         if(!audioIoWindow)audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));
@@ -1017,6 +1022,12 @@ private:
     NativeMixerSurface native;
     std::unique_ptr<NativeSoundPadStrip> soundPad;
     NativeSmartIoToast smartIoToast;
+    juce::Rectangle<int> assistantSafeArea;
+    bool syncOwnedAssistant() {
+        auto* top=getTopLevelComponent();
+        return nativeSelected&&isShowing()&&top&&top!=this&&
+            smartIoToast.tryOwnedDesktop(*top,localAreaToGlobal(assistantSafeArea));
+    }
     juce::String smartIoRequest,lastAsioSuggestion,smartIoRecoveryRequest;
     std::uint64_t smartIoRecoveryEpisode=0;
     juce::var smartIoRecoveryInventory;

@@ -6,6 +6,12 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <commctrl.h>
+#include <windowsx.h>
+#include <new>
+#if defined(_MSC_VER)
+#pragma comment(lib,"Comctl32.lib")
+#endif
 
 // Keep every Win32 declaration and SDK macro in this implementation TU.
 // Never undefine near/far: later SDK multimedia headers require them.
@@ -82,6 +88,42 @@ bool attachOwnedPopup(void* nativePopup, void* nativeOwner) noexcept {
         popup,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(owner));
     if (previous==0 && ::GetLastError()!=0) return false;
     return ::GetWindow(popup,GW_OWNER)==owner;
+}
+namespace {
+struct PopupInput { void* context; PopupHit hit; };
+LRESULT CALLBACK passivePopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,
+                                 UINT_PTR id,DWORD_PTR ref) {
+    auto* input=reinterpret_cast<PopupInput*>(ref);
+    if(msg==WM_NCHITTEST) {
+        POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        RECT r{};
+        if(::ScreenToClient(hwnd,&pt)&&::GetClientRect(hwnd,&r)&&r.right>0&&r.bottom>0)
+            return input->hit(input->context,double(pt.x)/double(r.right),
+                              double(pt.y)/double(r.bottom))?HTCLIENT:HTTRANSPARENT;
+    }
+    if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE; // still deliver the button click
+    if(msg==WM_NCDESTROY){
+        ::RemoveWindowSubclass(hwnd,passivePopupProc,id);
+        delete input;
+    }
+    return ::DefSubclassProc(hwnd,msg,wp,lp);
+}
+}
+bool installPassivePopupInput(void* nativePopup,void* context,PopupHit hit) noexcept {
+    const auto hwnd=static_cast<HWND>(nativePopup);
+    if(!hwnd||!context||!hit)return false;
+    constexpr UINT_PTR id=0xA51;
+    DWORD_PTR existing=0;
+    if(::GetWindowSubclass(hwnd,passivePopupProc,id,&existing)) {
+        auto* input=reinterpret_cast<PopupInput*>(existing);
+        return input->context==context&&input->hit==hit;
+    }
+    auto* input=new (std::nothrow) PopupInput{context,hit};
+    if(!input)return false;
+    if(::SetWindowSubclass(hwnd,passivePopupProc,id,reinterpret_cast<DWORD_PTR>(input)))
+        return true;
+    delete input;
+    return false;
 }
 // A JUCE visible flag alone is not a Windows presentation receipt.
 // Recover an OS-hidden owned popup only while its mixer is actually visible.
