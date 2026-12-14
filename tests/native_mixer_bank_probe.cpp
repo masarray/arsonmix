@@ -4587,6 +4587,12 @@ int runBankProbe(int argc,char** argv){
         check(commands.size()==1&&commands.back().getProperty("action",{})==juce::var("setPluginFavorite")&&
             commands.back().getProperty("id",{})==juce::var("d"),"filtered action keeps canonical catalogue identity");
         search->setText({},false);search->onTextChange();
+        auto* vendorSort=dynamic_cast<juce::Button*>(manager.panel.findChildWithID("fx.manager.sort.1"));
+        check(vendorSort&&vendorSort->isShowing()&&vendorSort->getWidth()>0,"vendor header is a real sort button");
+        vendorSort->onClick();
+        check(list->getSelectedRow()==2,"ascending vendor sort keeps the selected Delay by ID");
+        vendorSort->onClick();
+        check(list->getSelectedRow()==0,"descending vendor sort reverses direction and keeps Delay");
         scan->onClick();check(commands.size()==2&&!scan->isEnabled()&&list->getModel()->getNumRows()==3,
             "scan uses native dispatcher and keeps inventory visible while busy");
         data.getDynamicObject()->setProperty("scanning",false);manager.panel.refresh();
@@ -4618,6 +4624,19 @@ int runBankProbe(int argc,char** argv){
         check(pathHelp&&pathHelp->getTooltip()=="C:/User/VST3"&&systemPower&&customRemove&&
               systemPower->getTitle()=="Disable system folder"&&customRemove->getTitle()=="Remove scan folder",
               "full path stays on hover; protected system rows toggle while custom rows can be removed");
+        check(manager.panel.getLocalPoint(folderAdd,folderAdd->getLocalBounds().getCentre()).x==
+              manager.panel.getLocalPoint(systemPower,systemPower->getLocalBounds().getCentre()).x,
+              "scan folder add and power share a vertical centreline");
+        check(removeListing->getWidth()>=123,"remove-from-list caption has a wider footer key");
+        const auto beforeFolderMenu=commands.size();
+        const auto folderLocal=juce::Point<float>(12.f,18.f);
+        const auto folderClickTime=juce::Time::getCurrentTime();
+        custom->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),folderLocal,
+            juce::ModifierKeys::rightButtonModifier,0,0,0,0,0,custom,custom,folderClickTime,folderLocal,folderClickTime,1,false));
+        const auto* folderMenu=juce::Component::getCurrentlyModalComponent();
+        check(folderMenu&&folderMenu->isShowing()&&commands.size()==beforeFolderMenu,
+              "right click opens the exact folder menu without removing anything");
+        juce::PopupMenu::dismissAllActiveMenus();
         customRemove->onClick();
         check(commands.back().getProperty("action",{})==juce::var("removeScanFolder")&&
               commands.back().getProperty("path",{})==juce::var("C:/User/VST3"),

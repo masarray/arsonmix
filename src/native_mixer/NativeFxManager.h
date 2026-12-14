@@ -62,6 +62,15 @@ public:
         listed.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,true);};
         favorite.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,false);};
         reload.onClick=[this]{refresh();};
+        for(int i=0;i<int(sortKeys.size());++i){
+            auto& key=sortKeys[std::size_t(i)];
+            key.setComponentID("fx.manager.sort."+juce::String(i));
+            key.setTitle("Sort by "+juce::String(sortNames[i]));
+            key.setTooltip(key.getTitle());
+            key.onClick=[this,i]{if(sortColumn==i)sortAscending=!sortAscending;
+                else{sortColumn=i;sortAscending=i<5;}filter();repaint(heading);};
+            addAndMakeVisible(key);
+        }
         setSize(1080,544);
     }
     ~NativeFxManager()override{reset();list.setModel(nullptr);folderList.setModel(nullptr);setLookAndFeel(nullptr);}
@@ -130,11 +139,13 @@ public:
         importFx.setBounds(row.removeFromLeft((row.getWidth()-8)/2));row.removeFromLeft(8);scan.setBounds(row);
         side.removeFromTop(10);
         auto scanHeader=side.removeFromTop(28);
-        addFolder.setBounds(scanHeader.removeFromRight(28));
-        folderHeading=scanHeader.withTrimmedRight(8);
         side.removeFromTop(7);
-        folderList.setBounds(side.withTrimmedBottom(12).withHeight(juce::jmax(0,
-            juce::jmin(side.getHeight()-12,juce::jmax(40,int(folders.size())*40)))));
+        const int folderHeight=juce::jmax(0,juce::jmin(side.getHeight()-12,juce::jmax(40,int(folders.size())*40)));
+        folderList.setBounds(side.withHeight(folderHeight));
+        if(int(folders.size())*folderList.getRowHeight()>folderHeight)
+            if(auto* viewport=folderList.getViewport())scanHeader.removeFromRight(viewport->getScrollBarThickness());
+        addFolder.setBounds(scanHeader.removeFromRight(39).withSizeKeepingCentre(26,26));
+        folderHeading=scanHeader.withTrimmedRight(8);
         emptyFolders.setBounds(folderList.getBounds().reduced(6,0).withHeight(38));
         auto filters=area.removeFromTop(UtilityMetrics::field);
         view.setBounds(filters.removeFromRight(juce::jmin(139,filters.getWidth()/3)));
@@ -148,8 +159,9 @@ public:
         if(loadFx.isVisible())footerKey(loadFx,tight?77:89);
         footerKey(reload,tight?74:89);
         footerKey(favorite,tight?84:110);
-        footerKey(listed,tight?98:120);
+        footerKey(listed,tight?123:144);
         status.setBounds(foot.reduced(1,2));list.setBounds(area.withTrimmedBottom(1));
+        layoutSortKeys();
     }
     void paint(juce::Graphics& g) override{
         art.drawUtilityMetal(g,getLocalBounds());
@@ -168,11 +180,12 @@ public:
             static constexpr const char* labels[]{"Name","Vendor","Category","Format","Status"};
             g.drawText(labels[i],r,juce::Justification::centredLeft,true);
         });
-        const auto flags=flagColumn(heading.withWidth(rowWidth>0?juce::jmin(heading.getWidth(),rowWidth):heading.getWidth()));
+        paintSortArrow(g);
+        const auto flags=flagColumn(headerForRows());
         g.setColour(juce::Colour(0x77617a86));
         g.drawVerticalLine(flags.getX(),float(flags.getY()+4),float(flags.getBottom()-4));
-        paintPopupGlyph(g,PopupGlyph::star,flags.withWidth(flagWidth).toFloat(),juce::Colour(0xffb5cdd4),false,20.f);
-        paintPopupGlyph(g,PopupGlyph::ban,flags.withTrimmedLeft(flagWidth).toFloat(),juce::Colour(0xffb5cdd4),false,20.f);
+        paintPopupGlyph(g,PopupGlyph::star,flags.withWidth(flagWidth).toFloat(),juce::Colour(0xffb5cdd4),false,15.f);
+        paintPopupGlyph(g,PopupGlyph::ban,flags.withTrimmedLeft(flagWidth).toFloat(),juce::Colour(0xffb5cdd4),false,15.f);
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()==juce::KeyPress::F8Key&&!key.getModifiers().isAnyModifierKeyDown()
@@ -207,7 +220,7 @@ private:
         }
         void drawKeyGlyph(juce::Graphics& g,juce::Rectangle<float> a,juce::Colour ink)const{
             if(glyph==KeyGlyph::star||glyph==KeyGlyph::list){
-                paintPopupGlyph(g,glyph==KeyGlyph::star?PopupGlyph::star:PopupGlyph::ban,a.expanded(2.f),ink,getToggleState());
+                paintPopupGlyph(g,glyph==KeyGlyph::star?PopupGlyph::star:PopupGlyph::ban,a,ink,getToggleState(),14.f);
                 return;
             }
             juce::Path p;
@@ -247,7 +260,8 @@ private:
             action.setComponentID("fx.manager.folderAction");
             setInterceptsMouseClicks(true,true);
         }
-        void bind(const Folder& folder,bool authorized,int index,std::function<void()> changed){
+        void bind(const Folder& folder,bool authorized,int index,std::function<void()> changed,std::function<void(juce::Point<int>)> menu){
+            contextMenu=std::move(menu);
             title=folderName(folder)+(folder.enabled?(folder.available?"":" | Missing"):" | Off");
             path=folder.path;parity=index%2!=0;
             setTitle(title);setTooltip(path);
@@ -257,6 +271,9 @@ private:
             action.setTitle(name);action.setTooltip(juce::String(name)+(folder.custom?" (does not delete files)":""));
             action.setEnabled(authorized);action.setToggleState(!folder.custom&&folder.enabled,juce::dontSendNotification);
             action.onClick=std::move(changed);resized();repaint();
+        }
+        void mouseUp(const juce::MouseEvent& e)override{
+            if(e.mods.isPopupMenu()&&contextMenu)contextMenu(e.getScreenPosition());
         }
         void resized()override{
             auto area=getLocalBounds().reduced(7,0);
@@ -278,6 +295,7 @@ private:
         juce::Font pathFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f);
         juce::String title,path,shortPath;
         bool parity=false;
+        std::function<void(juce::Point<int>)> contextMenu;
     };
     class FolderModel final:public juce::ListBoxModel{
     public:
@@ -291,6 +309,8 @@ private:
             const auto& f=owner.folders[std::size_t(i)];
             row->bind(f,owner.folderActionsEnabled,i,[safe=juce::Component::SafePointer<NativeFxManager>(&owner),path=f.path]{
                 if(safe&&safe->isShowing())safe->changeScanFolder(path);
+            },[safe=juce::Component::SafePointer<NativeFxManager>(&owner),path=f.path](juce::Point<int> at){
+                if(safe&&safe->isShowing())safe->openFolderMenu(path,at);
             });
             return row;
         }
@@ -311,7 +331,7 @@ private:
             }
             if(focus&&enabled){g.setColour(juce::Colour(0x9270cde4));g.drawRoundedRectangle(face,4.f,1.f);}
             const auto ink=active?(glyph==PopupGlyph::star?0xffffd572:0xffff9f90):enabled?(hover||down||focus?0xffe6f2f5:0xffabbec7):0xff82949c;
-            paintPopupGlyph(g,glyph,getLocalBounds().toFloat(),juce::Colour(ink),active,20.f);
+            paintPopupGlyph(g,glyph,getLocalBounds().toFloat(),juce::Colour(ink),active,15.f);
         }
         PopupGlyph glyph;
     };
@@ -372,6 +392,70 @@ private:
         if(p->custom)run("removeScanFolder","path",p->path);
         else run("setSystemScanFolderEnabled","path",p->path,"enabled",!p->enabled);
     }
+    void openFolderMenu(const juce::String& path,juce::Point<int> at){
+        if(!folderActionsEnabled)return;
+        const auto p=std::find_if(folders.begin(),folders.end(),[&](const Folder& row){return row.path==path;});
+        if(p==folders.end())return;
+        auto menu=makeMixerSvgMenu();
+        menu.addItem(1,p->custom?"Remove folder and unlist plug-ins":
+            p->enabled?"Disable folder and unlist plug-ins":"Unlist plug-ins in this folder");
+        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetScreenArea({at.x,at.y,1,1}),
+            [safe=juce::Component::SafePointer<NativeFxManager>(this),path](int n){
+            if(!safe||!safe->isShowing()||!safe->folderActionsEnabled||n!=1)return;
+            const auto target=std::find_if(safe->folders.begin(),safe->folders.end(),
+                [&](const Folder& row){return row.path==path;});
+            if(target!=safe->folders.end())safe->run("removeScanFolder","path",path,"unlistPlugins",true);
+        });
+    }
+    class SortKey final:public juce::Button{
+    public:
+        SortKey():juce::Button("Sort"){}
+    private:
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            if(hover||down||hasKeyboardFocus(false)){
+                g.setColour(juce::Colour(down?0x405e8798:0x255e8798));
+                g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.f),3.f);
+            }
+        }
+    };
+    static constexpr const char* sortNames[]{"Name","Vendor","Category","Format","Status","Favorite","Blocked"};
+    std::array<SortKey,7> sortKeys;
+    int sortColumn=-1;bool sortAscending=true;
+    juce::Rectangle<int> headerForRows()const{
+        const int w=list.getVisibleRowWidth();
+        return w>0?heading.withWidth(juce::jmin(heading.getWidth(),w)):heading;
+    }
+    void layoutSortKeys(){
+        columns(headerForRows(),[this](int i,juce::Rectangle<int> r){
+            sortKeys[std::size_t(i)].setBounds(r);
+        });
+        auto flags=flagColumn(headerForRows());
+        sortKeys[5].setBounds(flags.removeFromLeft(flagWidth));
+        sortKeys[6].setBounds(flags);
+    }
+    void paintSortArrow(juce::Graphics& g)const{
+        if(sortColumn<0)return;
+        const auto r=sortKeys[std::size_t(sortColumn)].getBounds();
+        const float x=float(r.getRight()-6),y=float(r.getCentreY());
+        const float d=sortAscending?-2.5f:2.5f;
+        juce::Path p;p.startNewSubPath(x-3.f,y-d);p.lineTo(x,y+d);p.lineTo(x+3.f,y-d);
+        g.setColour(juce::Colour(0xff8ee3f4));g.strokePath(p,juce::PathStrokeType(1.25f));
+    }
+    juce::String rowStatus(const FxCatalogChoice& fx)const{
+        return fx.hidden?"Removed":fx.favorite?"Favorite":busy&&!fx.builtin?"Updating":"Listed";
+    }
+    juce::String sortValue(const FxCatalogChoice& fx)const{
+        switch(sortColumn){
+        case 0:return fx.name;
+        case 1:return fx.vendor.isNotEmpty()?fx.vendor:fx.builtin?"ArSonMix":"-";
+        case 2:return fx.category;
+        case 3:return fx.builtin?"Built-in":"VST3";
+        case 4:return rowStatus(fx);
+        case 5:return fx.favorite?"1":"0";
+        case 6:return fx.hidden?"1":"0";
+        default:return {};
+        }
+    }
     int getNumRows()override{return int(visible.size());}
     const FxCatalogChoice* item(int i)const{
         return i>=0&&std::size_t(i)<visible.size()&&visible[std::size_t(i)]<rows.size()?&rows[visible[std::size_t(i)]]:nullptr;
@@ -383,11 +467,15 @@ private:
         const auto selectedCategory=category.getSelectedId()>1?category.getText():juce::String{};
         static constexpr int modes[]{1,1,4,2,3,5};
         const auto candidates=filterFxChoices(rows,search.getText(),modes[juce::jlimit(0,5,view.getSelectedId())]);
-        visible.clear();int preserve=-1;
-        for(const auto i:candidates)if(selectedCategory.isEmpty()||rows[i].category==selectedCategory){
-            if(rows[i].id==keep)preserve=int(visible.size());visible.push_back(i);
-        }
-        list.updateContent();list.repaint();
+        visible.clear();
+        for(const auto i:candidates)if(selectedCategory.isEmpty()||rows[i].category==selectedCategory)visible.push_back(i);
+        if(sortColumn>=0)std::stable_sort(visible.begin(),visible.end(),[this](auto ai,auto bi){
+            const int c=sortValue(rows[ai]).compareNatural(sortValue(rows[bi]));
+            return sortAscending?c<0:c>0;
+        });
+        int preserve=-1;
+        for(std::size_t i=0;i<visible.size();++i)if(rows[visible[i]].id==keep){preserve=int(i);break;}
+        list.updateContent();list.repaint();layoutSortKeys();
         if(preserve>=0)list.selectRow(preserve,false,true);else list.deselectAllRows();
         syncButtons();
     }
@@ -457,7 +545,7 @@ private:
         g.drawVerticalLine(flagColumn(cell).getX(),2.f,float(h-2));
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));g.setColour(juce::Colour(0xffe0ebef));
         const std::array<juce::String,5> values{fx->name,fx->vendor.isNotEmpty()?fx->vendor:fx->builtin?"ArSonMix":"-",
-            fx->category,fx->builtin?"Built-in":"VST3",fx->hidden?"Removed":fx->favorite?"Favorite":busy&&!fx->builtin?"Updating":"Listed"};
+            fx->category,fx->builtin?"Built-in":"VST3",rowStatus(*fx)};
         columns(cell,[&](int col,juce::Rectangle<int> r){g.drawText(values[std::size_t(col)],r,juce::Justification::centredLeft,true);});
     }
     void applyRowAction(juce::String id,bool listing){

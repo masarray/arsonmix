@@ -20449,7 +20449,11 @@ private:
         }
         else if (action == "removeScanFolder")
         {
-            const auto error = catalog_.removeDirectory (args.getProperty ("path", {}).toString());
+            const auto path = args.getProperty ("path", {});
+            const auto unlist = args.getProperty ("unlistPlugins", {});
+            const auto error = path.isString() && (unlist.isVoid() || unlist.isBool())
+                ? catalog_.removeDirectory (path.toString(), unlist.isBool() && static_cast<bool>(unlist))
+                : juce::String ("Invalid scan folder selection.");
             if (error.isNotEmpty())
             {
                 emitNotice (error, true);

@@ -163,6 +163,47 @@ int main(){
         assert(!catalog.entries().front().favorite);
         assert(systemEnabled(catalog,systemPath(catalog)));
     }
+    // Bulk removal matches path components, preserves files and descriptors,
+    // and does not silently undo listing state at restart.
+    {
+        const auto nested = folder.getChildFile("Nested");
+        const auto sibling = root.getChildFile("User VST Tools");
+        assert(nested.createDirectory().wasOk() && sibling.createDirectory().wasOk());
+        const auto keepFile = nested.getChildFile("Keep-on-disk.vst3");
+        assert(keepFile.replaceWithText("fixture"));
+        CatalogEntry inside = cached, siblingEntry = cached;
+        inside.path = keepFile.getFullPathName();
+        inside.favorite = true;
+        siblingEntry.path = sibling.getChildFile("Unrelated.vst3").getFullPathName();
+        auto seedBulk = std::make_unique<juce::DynamicObject>();
+        juce::Array<juce::var> rows, folders;
+        rows.add(inside.toVar()); rows.add(siblingEntry.toVar());
+        folders.add(folder.getFullPathName());
+        seedBulk->setProperty("items", juce::var(rows));
+        seedBulk->setProperty("folders", juce::var(folders));
+        assert(file.replaceWithText(juce::JSON::toString(juce::var(seedBulk.release()))));
+        {
+            PluginCatalog catalog(studio);
+            assert(catalog.removeDirectory(sibling.getFullPathName(),true).isNotEmpty());
+            assert(catalog.findListed(inside.key()));
+            const auto backup = studio.getChildFile("bulk-backup.json");
+            assert(file.moveFileTo(backup) && file.createDirectory().wasOk());
+            assert(catalog.removeDirectory(folder.getFullPathName(),true).isNotEmpty());
+            assert(catalog.findListed(inside.key()) && customPath(catalog,folder.getFullPathName()));
+            assert(file.deleteRecursively() && backup.moveFileTo(file));
+            assert(catalog.removeDirectory(folder.getFullPathName(),true).isEmpty());
+            assert(!customPath(catalog,folder.getFullPathName()) && keepFile.existsAsFile());
+            assert(catalog.find(inside.key()) && catalog.find(inside.key())->favorite);
+            assert(!catalog.findListed(inside.key()) && catalog.findListed(siblingEntry.key()));
+            const auto system = systemPath(catalog);
+            assert(system.isNotEmpty() && catalog.removeDirectory(system,true).isEmpty());
+            assert(!systemEnabled(catalog,system));
+        }
+        PluginCatalog catalog(studio);
+        assert(catalog.find(inside.key()) && !catalog.findListed(inside.key()));
+        assert(catalog.findListed(siblingEntry.key()) && keepFile.existsAsFile());
+        assert(!systemEnabled(catalog,systemPath(catalog)));
+    }
     assert(root.deleteRecursively());
     std::cout<<"PASS: real native chained scan retirement, scan-folder persistence, favorite rollback and restart\n";
 }

@@ -141,9 +141,10 @@ public:
         return {};
     }
 
-    juce::String removeDirectory (const juce::String& path)
+    juce::String removeDirectory (const juce::String& path, bool unlistPlugins = false)
     {
         if (busy()) return "Wait for the current VST3 scan to finish.";
+        if (unlistPlugins) return removeDirectoryAndUnlist (path);
         const auto index = customFolders_.indexOf (path, !juce::File::areFileNamesCaseSensitive());
         if (index < 0 || defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
             return "Only a registered custom scan folder can be removed.";
@@ -157,6 +158,41 @@ public:
         // Removal changes future scan scope. Existing rack, catalog and
         // favorite identities remain valid while the actual modules exist.
         scanMessage_ = "Scan folder removed. Plugin files and existing inserts kept.";
+        if (onChanged) onChanged();
+        return {};
+    }
+
+    // Update scan scope and listing in one persisted transaction. Keep descriptors
+    // and favorite flags for saved sessions, and never delete or unload modules.
+    juce::String removeDirectoryAndUnlist (const juce::String& path)
+    {
+        const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
+        const auto system = defaultFolders_.indexOf (path, ignoreCase);
+        const auto custom = customFolders_.indexOf (path, ignoreCase);
+        if (system < 0 && custom < 0) return "Unknown VST3 scan folder.";
+        const juce::File root (system >= 0 ? defaultFolders_[system] : customFolders_[custom]);
+        const auto previousCustom = customFolders_;
+        const auto previousDisabled = disabledSystemFolders_;
+        std::vector<std::size_t> changed;
+        for (std::size_t i = 0; i < entries_.size(); ++i)
+        {
+            const auto& entry = entries_[i];
+            if (!entry.factory && !entry.hidden && juce::File::isAbsolutePath (entry.path)
+                && juce::File (entry.path).isAChildOf (root))
+                changed.push_back (i);
+        }
+        if (system >= 0) disabledSystemFolders_.addIfNotAlreadyThere (defaultFolders_[system], ignoreCase);
+        else customFolders_.remove (custom);
+        for (const auto i : changed) entries_[i].hidden = true;
+        if (!save())
+        {
+            customFolders_ = previousCustom;
+            disabledSystemFolders_ = previousDisabled;
+            for (const auto i : changed) entries_[i].hidden = false;
+            return "Could not save the scan folder and VST3 listings.";
+        }
+        scanMessage_ = (system >= 0 ? juce::String ("Scan folder disabled. ") : juce::String ("Scan folder removed. "))
+            + juce::String (changed.size()) + " VST3 listings removed. Files and existing inserts kept.";
         if (onChanged) onChanged();
         return {};
     }
