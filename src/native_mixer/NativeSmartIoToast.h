@@ -72,7 +72,7 @@ public:
     }
 private:
     static constexpr juce::uint32 blinkAt=980u, blinkClose=55u, blinkEnds=1130u,
-                                  settleEnds=440u, lookEnds=1750u, idlePeriod=3650u;
+                                  settleEnds=440u, lookEnds=1750u, glanceRamp=140u, idlePeriod=3650u;
     static juce::uint32 expressionCue(Stage stage,juce::uint32 elapsed) noexcept {
         // Repeated natural blinks only during the long setup state.
         return stage==Stage::preparing?elapsed%idlePeriod:elapsed;
@@ -90,8 +90,31 @@ private:
             const auto lane=scene.withLeft(scene.getX()+scene.getWidth()*.615f).translated(0.f,-bounce);
             const auto petBox=juce::RectanglePlacement(juce::RectanglePlacement::centred).appliedTo(
                 pet.getBounds().toFloat(),lane);
-            g.drawImage(pet,petBox);
-            paintEyes(g,petBox,stage,elapsed);
+            const float entranceTilt=-.034f*std::sin(k*juce::MathConstants<float>::pi);
+            const float tilt=entranceTilt+.064f*glanceAmount(stage,elapsed);
+            if(std::abs(tilt)<.001f){
+                g.drawImage(pet,petBox);
+                paintEyes(g,petBox,stage,elapsed);
+            }else{
+                // Two clipped regions of ONE cached PNG, not separate sprites.
+                // A tiny overlap at the neck keeps the body and head joined.
+                constexpr float cut=.628f;
+                constexpr float overlap=.85f;
+                const float neckY=petBox.getY()+petBox.getHeight()*cut;
+                {
+                    juce::Graphics::ScopedSaveState body(g);
+                    g.reduceClipRegion(petBox.withTop(neckY-overlap).toNearestInt());
+                    g.drawImage(pet,petBox);
+                }
+                {
+                    juce::Graphics::ScopedSaveState head(g);
+                    const auto headMask=petBox.withBottom(neckY+overlap);
+                    g.addTransform(juce::AffineTransform::rotation(tilt,petBox.getX()+petBox.getWidth()*.48f,neckY));
+                    g.reduceClipRegion(headMask.toNearestInt());
+                    g.drawImage(pet,petBox);
+                    paintEyes(g,petBox,stage,elapsed); // visor follows head pivot
+                }
+            }
         }
         if(product.isValid()){
             // A wider foreground interface with LEDs facing the viewer. The
@@ -101,6 +124,14 @@ private:
             g.drawImage(product,base,juce::RectanglePlacement(juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid));
         }
     }
+    static float glanceAmount(Stage stage,juce::uint32 elapsed) noexcept {
+        if(stage!=Stage::preparing)return 0.f;
+        const auto cue=expressionCue(stage,elapsed);
+        if(cue<blinkEnds||cue>=lookEnds)return 0.f;
+        const auto edge=juce::jmin(cue-blinkEnds,lookEnds-cue);
+        const auto t=float(juce::jmin(edge,glanceRamp))/float(glanceRamp);
+        return t*t*(3.f-2.f*t);
+    }
     static void paintEyes(juce::Graphics& g,juce::Rectangle<float> box,Stage stage,juce::uint32 elapsed){
         const auto cue=expressionCue(stage,elapsed);
         const bool blink=cue>=blinkAt&&cue<blinkEnds;
@@ -109,7 +140,7 @@ private:
         const auto t=blink?cue-blinkAt:0u;
         const float opening=!blink?1.f:t<=blinkClose?1.f-float(t)/float(blinkClose):
             float(t-blinkClose)/float(blinkEnds-blinkAt-blinkClose);
-        const float shift=thinking&&cue>=blinkEnds&&cue<lookEnds?.035f:0.f;
+        const float shift=.035f*glanceAmount(stage,elapsed);
         const auto patch=[&](float x,float y,float w,float h){
             const auto a=juce::Rectangle<float>(box.getX()+(x-w*.5f)*box.getWidth(),
                 box.getY()+(y-h*.5f)*box.getHeight(),w*box.getWidth(),h*box.getHeight());
@@ -134,11 +165,13 @@ private:
         const auto cue=expressionCue(phase,elapsed);
         const auto base=elapsed-cue;
         juce::uint32 next=life-140u;
-        if(elapsed>=next||elapsed<settleEnds||(cue>=blinkAt&&cue<blinkEnds))
+        const bool glanceMoving=phase==Stage::preparing&&
+            ((cue>=blinkEnds&&cue<blinkEnds+glanceRamp)||(cue>=lookEnds-glanceRamp&&cue<lookEnds));
+        if(elapsed>=next||elapsed<settleEnds||glanceMoving||(cue>=blinkAt&&cue<blinkEnds))
             next=elapsed+16u;
         else if(cue<blinkAt)next=juce::jmin(next,base+blinkAt);
         else if(phase==Stage::preparing){
-            const auto change=cue<lookEnds?base+lookEnds:base+idlePeriod;
+            const auto change=cue<lookEnds-glanceRamp?base+lookEnds-glanceRamp:base+idlePeriod;
             next=juce::jmin(next,change);
         }
         startTimer(int(juce::jmax(1u,next-elapsed)));
