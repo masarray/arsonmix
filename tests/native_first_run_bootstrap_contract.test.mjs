@@ -162,11 +162,12 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(toast,/setInterceptsMouseClicks\(false,false\)/);
   assert.match(toast,/smart_io_audio_interface_pngSize/);
   assert.match(toast,/smart_io_robo_pet_pngSize/);
-  assert.match(toast,/paintEyes\(g,petBox,stage,elapsed\);[\s\S]*?g.drawImage\(product/);
+  assert.match(toast,/paintFace\(g,petBox,stage,pose\);[\s\S]*?g.drawImage\(product/);
   assert.doesNotMatch(toast,/Maono|PS22|verifiedPs22/i);
-  assert.match(toast,/elapsed%idlePeriod/);
-  assert.match(toast,/AffineTransform::rotation\(tilt,[\s\S]*?reduceClipRegion\(headMask[\s\S]*?paintEyes\(g,petBox,stage,elapsed\)/);
-  assert.match(toast,/if\(!blink&&!thinking\)return/);
+  const motion=read("src/native_mixer/SmartIoRobotMotion.h");
+  assert.match(motion,/blinkCues[\s\S]*?gazeCycle[\s\S]*?headCycle/);
+  assert.match(toast,/AffineTransform::rotation\(tilt,[\s\S]*?reduceClipRegion\(headMask[\s\S]*?paintFace\(g,petBox,stage,pose\)/);
+  assert.match(toast,/reduceClipRegion\(glass\)[\s\S]*?fillEllipse[\s\S]*?strokePath\(smile/);
   const first=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
   assert.match(first,/dryRoutingLabEpoch[\s\S]*?directRouteAuthorized[\s\S]*?showFirstPlaybackDevice/);
 });

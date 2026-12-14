@@ -2,6 +2,7 @@
 #pragma once
 #include "../EmbeddedInterLookAndFeel.h"
 #include "NativeMixerArtworkBinary.h"
+#include "SmartIoRobotMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 
@@ -24,6 +25,7 @@ public:
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
+        if(!isVisible())motionStarted=started;
         life=stage==Stage::preparing?30'000u:stage==Stage::detected?5'000u:3'600u;
         animateIn=!isVisible();
         visibility=animateIn?0.f:1.f;
@@ -60,7 +62,9 @@ public:
         // browser dock leaves only a narrow mixer pane).
         const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
         const auto art=juce::Rectangle<float>(body.getX()+5.f,body.getCentreY()-30.f,artWidth,60.f).toNearestInt();
-        paintArtwork(g,art,phase,juce::Time::getMillisecondCounter()-started);
+        const auto now=juce::Time::getMillisecondCounter();
+        const auto motionAge=now-motionStarted;
+        paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted));
         const int textHeight=hint.isEmpty()?39:55;
         auto text=juce::Rectangle<int>(art.getRight()+12,juce::roundToInt(body.getCentreY())-textHeight/2,
             juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-24),textHeight);
@@ -78,30 +82,24 @@ public:
         if(fading)g.endTransparencyLayer();
     }
 private:
-    static constexpr juce::uint32 blinkAt=980u, blinkClose=55u, blinkEnds=1130u,
-                                  settleEnds=440u, lookEnds=1750u, glanceRamp=140u, idlePeriod=3650u;
-    static juce::uint32 expressionCue(Stage stage,juce::uint32 elapsed) noexcept {
-        // Repeated natural blinks only during the long setup state.
-        return stage==Stage::preparing?elapsed%idlePeriod:elapsed;
-    }
+    static constexpr juce::uint32 settleEnds=440u;
     static void paintArtwork(juce::Graphics& g,juce::Rectangle<int> art,Stage stage,
-                             juce::uint32 elapsed){
+                             juce::uint32 motionAge,const SmartIoRobotPose& pose){
         static const auto pet=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_robo_pet_png,NativeMixerArtworkBinary::smart_io_robo_pet_pngSize);
         static const auto product=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
         const auto scene=art.toFloat();
         if(pet.isValid()){
-            const float k=float(juce::jmin(elapsed,settleEnds))/float(settleEnds);
+            const float k=float(juce::jmin(motionAge,settleEnds))/float(settleEnds);
             const float bounce=std::sin(k*juce::MathConstants<float>::pi)*1.5f;
             const auto lane=scene.withLeft(scene.getX()+scene.getWidth()*.615f).translated(0.f,-bounce);
             const auto petBox=juce::RectanglePlacement(juce::RectanglePlacement::centred).appliedTo(
                 pet.getBounds().toFloat(),lane);
-            const float entranceTilt=-.034f*std::sin(k*juce::MathConstants<float>::pi);
-            const float tilt=entranceTilt+.064f*glanceAmount(stage,elapsed);
+            const float tilt=.074f*pose.head;
             if(std::abs(tilt)<.001f){
                 g.drawImage(pet,petBox);
-                paintEyes(g,petBox,stage,elapsed);
+                paintFace(g,petBox,stage,pose);
             }else{
                 // Two clipped regions of ONE cached PNG, not separate sprites.
                 // A tiny overlap at the neck keeps the body and head joined.
@@ -116,10 +114,16 @@ private:
                 {
                     juce::Graphics::ScopedSaveState head(g);
                     const auto headMask=petBox.withBottom(neckY+overlap);
-                    g.addTransform(juce::AffineTransform::rotation(tilt,petBox.getX()+petBox.getWidth()*.48f,neckY));
+                    const float pivotX=petBox.getX()+petBox.getWidth()*.48f;
+                    const float squeeze=1.f-.051f*std::abs(pose.head);
+                    const auto rotation=juce::AffineTransform::translation(-pivotX,0.f)
+                        .scaled(squeeze,1.f).translated(pivotX,0.f)
+                        .followedBy(juce::AffineTransform::rotation(tilt,pivotX,neckY))
+                        .translated(pose.head*1.15f,0.f);
+                    g.addTransform(rotation);
                     g.reduceClipRegion(headMask.toNearestInt());
                     g.drawImage(pet,petBox);
-                    paintEyes(g,petBox,stage,elapsed); // visor follows head pivot
+                    paintFace(g,petBox,stage,pose); // visor follows head pivot
                 }
             }
         }
@@ -131,57 +135,64 @@ private:
             g.drawImage(product,base,juce::RectanglePlacement(juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid));
         }
     }
-    static float glanceAmount(Stage stage,juce::uint32 elapsed) noexcept {
-        if(stage!=Stage::preparing)return 0.f;
-        const auto cue=expressionCue(stage,elapsed);
-        if(cue<blinkEnds||cue>=lookEnds)return 0.f;
-        const auto edge=juce::jmin(cue-blinkEnds,lookEnds-cue);
-        const auto t=float(juce::jmin(edge,glanceRamp))/float(glanceRamp);
-        return t*t*(3.f-2.f*t);
-    }
-    static void paintEyes(juce::Graphics& g,juce::Rectangle<float> box,Stage stage,juce::uint32 elapsed){
-        const auto cue=expressionCue(stage,elapsed);
-        const bool blink=cue>=blinkAt&&cue<blinkEnds;
+    static void paintFace(juce::Graphics& g,juce::Rectangle<float> box,Stage stage,
+                          const SmartIoRobotPose& pose){
+        if(box.isEmpty())return;
+        juce::Graphics::ScopedSaveState visorState(g);
+        g.addTransform(juce::AffineTransform::scale(box.getWidth(),box.getHeight())
+            .translated(box.getX(),box.getY()));
+        // Repaint only the inner glass. Keep the actual PNG helmet, bevel,
+        // ears and shell. The original still serves as a complete asset preview.
+        static const auto glass=[] {
+            juce::Path p;p.startNewSubPath(.092f,.365f);
+            p.cubicTo(.105f,.241f,.167f,.196f,.251f,.199f);
+            p.cubicTo(.370f,.198f,.617f,.218f,.681f,.287f);
+            p.cubicTo(.763f,.348f,.737f,.478f,.694f,.516f);
+            p.cubicTo(.647f,.583f,.503f,.573f,.400f,.568f);
+            p.cubicTo(.267f,.565f,.159f,.529f,.122f,.473f);
+            p.cubicTo(.091f,.434f,.078f,.401f,.092f,.365f);
+            p.closeSubPath();return p;
+        }();
+        g.reduceClipRegion(glass);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff23374c),.11f,.213f,
+                                               juce::Colour(0xff091326),.55f,.556f,false));
+        g.fillPath(glass);
+        // In-glass reflection stays put. LED shapes move underneath.
+        juce::Path reflection;
+        reflection.startNewSubPath(.155f,.291f);reflection.quadraticTo(.226f,.211f,.370f,.231f);
+        reflection.lineTo(.31f,.278f);reflection.quadraticTo(.223f,.251f,.155f,.311f);reflection.closeSubPath();
+        g.setColour(juce::Colour(0x293fc9ef));g.fillPath(reflection);
+
+        const bool ready=stage==Stage::routeReady;
         const bool thinking=stage==Stage::preparing;
-        if(!blink&&!thinking)return; // Show the approved expression directly from the PNG.
-        const auto t=blink?cue-blinkAt:0u;
-        const float opening=!blink?1.f:t<=blinkClose?1.f-float(t)/float(blinkClose):
-            float(t-blinkClose)/float(blinkEnds-blinkAt-blinkClose);
-        const float shift=.035f*glanceAmount(stage,elapsed);
-        const auto patch=[&](float x,float y,float w,float h){
-            const auto a=juce::Rectangle<float>(box.getX()+(x-w*.5f)*box.getWidth(),
-                box.getY()+(y-h*.5f)*box.getHeight(),w*box.getWidth(),h*box.getHeight());
-            juce::ColourGradient tint(juce::Colour(0xff111d36),a.getX(),a.getY(),
-                                      juce::Colour(0xff0b1629),a.getRight(),a.getBottom(),false);
-            g.setGradientFill(tint);g.fillEllipse(a);
-        };
-        // Only the glowing eye areas are overlaid; original visor and shell stay intact.
-        patch(.228f,.353f,.235f,.24f);
-        patch(.558f,.389f,.258f,.247f);
-        g.setColour(juce::Colour(0xff44e7ff));
-        for(const auto eye:{juce::Point<float>{.228f,.353f},juce::Point<float>{.558f,.389f}}){
-            const float w=box.getWidth()*(thinking?.13f:.164f);
-            const float h=juce::jmax(.8f,box.getHeight()*(thinking?.152f:.20f)*opening);
-            const float x=box.getX()+(eye.x+shift)*box.getWidth();
-            const float y=box.getY()+eye.y*box.getHeight();
-            g.fillEllipse(x-w*.5f,y-h*.5f,w,h);
+        const auto glow=juce::Colour(ready?0xff59f4ff:0xff3bdeff);
+        for(const auto eye:{juce::Point<float>{.247f,.359f},juce::Point<float>{.545f,.391f}}){
+            const float w=(eye.x<.4f?.145f:.164f)*(thinking?.95f:1.f);
+            const float h=juce::jmax(.013f,(thinking?.17f:.197f)*pose.eyelid);
+            const float x=eye.x+pose.gaze*.046f;
+            const float y=eye.y-std::abs(pose.gaze)*.016f;
+            const juce::Rectangle<float> pupil(x-w*.5f,y-h*.5f,w,h);
+            g.setColour(glow.withAlpha(.15f));g.fillEllipse(pupil.expanded(.020f,.010f));
+            g.setColour(glow);g.fillEllipse(pupil);
+            if(pose.eyelid>.72f){
+                g.setColour(juce::Colour(0xffd1fdff));
+                g.fillEllipse(x+w*.14f,y-h*.29f,.020f,.016f);
+            }
         }
+        const float mouthY=.486f-(thinking?.014f:0.f);
+        const float mx=.381f+pose.gaze*.018f;
+        juce::Path smile;smile.startNewSubPath(mx-.045f,mouthY);
+        smile.quadraticTo(mx,mouthY+(ready?.051f:thinking?.021f:.038f),mx+.047f,mouthY+.004f);
+        g.setColour(glow.withAlpha(.92f));
+        g.strokePath(smile,juce::PathStrokeType(.011f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     void scheduleNextFrame(juce::uint32 elapsed){
-        // Full work only during the short settle, blink and fade.
-        const auto cue=expressionCue(phase,elapsed);
-        const auto base=elapsed-cue;
-        juce::uint32 next=life-140u;
-        const bool glanceMoving=phase==Stage::preparing&&
-            ((cue>=blinkEnds&&cue<blinkEnds+glanceRamp)||(cue>=lookEnds-glanceRamp&&cue<lookEnds));
-        if(elapsed>=next||elapsed<settleEnds||glanceMoving||(cue>=blinkAt&&cue<blinkEnds))
-            next=elapsed+16u;
-        else if(cue<blinkAt)next=juce::jmin(next,base+blinkAt);
-        else if(phase==Stage::preparing){
-            const auto change=cue<lookEnds-glanceRamp?base+lookEnds-glanceRamp:base+idlePeriod;
-            next=juce::jmin(next,change);
-        }
-        startTimer(int(juce::jmax(1u,next-elapsed)));
+        const auto age=juce::Time::getMillisecondCounter()-motionStarted;
+        const auto pose=smartIoRobotPose(age,motionStarted);
+        const auto remaining=life-elapsed;
+        const auto fade=remaining<140u?16u:remaining-140u+1u;
+        const auto interval=(animateIn&&elapsed<180u)||age<settleEnds?16u:pose.nextFrame;
+        startTimer(int(juce::jmax(1u,juce::jmin(fade,interval))));
     }
     void timerCallback() override {
         const auto elapsed=juce::Time::getMillisecondCounter()-started;
@@ -194,7 +205,7 @@ private:
     }
     Stage phase=Stage::preparing;
     juce::String device,hint;
-    juce::uint32 started=0,life=3'600;
+    juce::uint32 started=0,motionStarted=0,life=3'600;
     float visibility=0.f;
     bool animateIn=false;
 };
