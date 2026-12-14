@@ -58,6 +58,7 @@ public:
         preset.onClick=[this]{menu(preset,true);};delivery.onClick=[this]{menu(delivery,false);};
         saveAs.setTitle("Save accepted Limiter settings as preset");saveAs.onClick=[this]{if(available())showPresetSave(true);};
         morePresets.setTitle("More Limiter preset actions");morePresets.onClick=[this]{menu(morePresets,true);};
+        automatic.setButtonText("Auto Release");
         automatic.onClick=[this]{auto v=processor.desired().settings;v.autoRelease=!v.autoRelease;submit(v,false);};
         lock.onClick=[this]{auto d=processor.delivery();d.outputLock=!d.outputLock;setDelivery(d);};
         pin.onClick=[this]{if(available()){if(!processor.pinAnalysis(!processor.pinned()))message="Analysis unavailable";sync();}};
@@ -162,14 +163,17 @@ public:
                 auto r=dials[i].getBounds();
                 label(g,names[i],r.withY(r.getY()-13).withHeight(13),10.f,i==1?0xffeec197:0xffc2d7dd);
             }
-            label(g,"AUTO RELEASE",automatic.getBounds().translated(0,-19),9.f,0xffb5cbd2);
+
         }
         if(g.clipRegionIntersects(pane.right))paintMeterBox(g,pane.right);
         if(g.clipRegionIntersects(pane.readouts)){
             auto row=pane.readouts;
-            const auto w=row.getWidth()/3;
-            metric(g,row.removeFromLeft(w),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid);
-            metric(g,row.removeFromLeft(w),"INTEGRATED / LUFS",analysis.integrated,analysis.integratedValid);
+            constexpr int gap=8;
+            const auto height=(row.getHeight()-2*gap)/3;
+            metric(g,row.removeFromTop(height),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid);
+            row.removeFromTop(gap);
+            metric(g,row.removeFromTop(height),"INTEGRATED / LUFS",analysis.integrated,analysis.integratedValid);
+            row.removeFromTop(gap);
             metric(g,row,"TRUE PEAK / dBTP",analysis.windowPeak,analysis.windowPeakValid);
         }
         if(g.clipRegionIntersects(pane.status))
@@ -211,12 +215,14 @@ public:
         auto pane=panels();
         prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
         auto deck=pane.deck.reduced(8,3).withTrimmedTop(15);
-        // Bring the controls to each other, without compressing the cap or vertical spacing.
-        deck=deck.withSizeKeepingCentre(std::min(550,deck.getWidth()),deck.getHeight());
-        const int column=deck.getWidth()/5;
-        for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(90,a.getWidth()-4);
-            d.setBounds(a.withSizeKeepingCentre(kw,std::min(103,a.getHeight())));}
-        automatic.setBounds(deck.withSizeKeepingCentre(std::min(102,deck.getWidth()-6),32));
+        deck=deck.withSizeKeepingCentre(std::min(440,deck.getWidth()),deck.getHeight());
+        for(unsigned i=0;i<dials.size();++i){
+            auto cell=deck.removeFromLeft(deck.getWidth()/int(dials.size()-i));
+            const int kw=std::min(96,cell.getWidth()-4);
+            dials[i].setBounds(cell.withSizeKeepingCentre(kw,std::min(128,cell.getHeight())));
+        }
+        const auto release=dials.back().getBounds();
+        automatic.setBounds(release.withTrimmedTop(release.getHeight()-46).withHeight(24));
         advanced.setBounds(pane.status.withWidth(154).withSizeKeepingCentre(154,28));
         auto option=pane.options;
         delivery.setBounds(option.withTrimmedTop(20).withWidth(170).withHeight(23));
@@ -226,7 +232,7 @@ public:
         pin.setBounds(option.withTrimmedTop(48).withTrimmedLeft(233).withWidth(109).withHeight(23));
     }
 private:
-    static constexpr int top=36,deckHeight=129,advancedHeight=128;
+    static constexpr int top=36,deckHeight=150,advancedHeight=128;
     static constexpr double historySeconds=3.;
     inline static constexpr std::array<const char*,4> ids{"limiter.gain","limiter.threshold","limiter.ceiling","limiter.release"};
     inline static constexpr std::array<const char*,4> names{"GAIN","THRESHOLD","CEILING","RELEASE"};
@@ -242,10 +248,11 @@ private:
         auto b=getLocalBounds().reduced(getWidth()<680?10:14,0).withTrimmedTop(top+14).withTrimmedBottom(6);
         auto options=expanded?b.removeFromBottom(advancedHeight):juce::Rectangle<int>{};
         const auto status=b.removeFromBottom(30);b.removeFromBottom(8);
-        const auto readouts=b.removeFromBottom(38);b.removeFromBottom(12);
-        const auto deck=b.removeFromBottom(deckHeight);b.removeFromBottom(14);
-        auto right=b.removeFromRight(std::clamp(getWidth()*27/100,164,204));b.removeFromRight(10);
-        return {b,right,deck,readouts,status,options};
+        auto lower=b.removeFromBottom(deckHeight);b.removeFromBottom(14);
+        const int rightWidth=std::clamp(getWidth()*27/100,164,204);
+        auto right=b.removeFromRight(rightWidth);b.removeFromRight(10);
+        auto readouts=lower.removeFromRight(rightWidth);lower.removeFromRight(10);
+        return {b,right,lower,readouts,status,options};
     }
     juce::Rectangle<int> plotBounds()const{return panels().left;}
     static juce::Font face(float size){return armix::ui::EmbeddedInterLookAndFeel::font(size,true,true);}
@@ -267,6 +274,13 @@ private:
         juce::Label* createSliderTextBox(juce::Slider& d)override{
             auto* l=juce::LookAndFeel_V4::createSliderTextBox(d);
             l->setFont(face(12.f));return l;
+        }
+        juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider)override{
+            auto layout=juce::LookAndFeel_V4::getSliderLayout(slider);
+            if(slider.getName().isNotEmpty()&&slider.getComponentID().startsWith("limiter.")&&
+               slider.getSliderStyle()==juce::Slider::RotaryHorizontalVerticalDrag)
+                layout.sliderBounds=layout.sliderBounds.withTrimmedBottom(24);
+            return layout;
         }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();
@@ -462,7 +476,6 @@ private:
             dials[3].automatic=a.settings.autoRelease;look.manualRelease=!a.settings.autoRelease;
             dials[3].updateText();dials[3].repaint();
         }
-        automatic.setButtonText(a.settings.autoRelease?"ON":"OFF");
         automatic.setToggleState(a.settings.autoRelease,juce::dontSendNotification);
         natural.setToggleState(a.settings.style==limiter::Style::natural,juce::dontSendNotification);
         punch.setToggleState(int(a.settings.style)==1,juce::dontSendNotification);

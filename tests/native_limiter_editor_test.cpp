@@ -8,8 +8,9 @@ struct LimiterNativeEditorTestPeer {
     static void service(LimiterNativeEditor& editor,double now){editor.servicePresentation(now);}
     static bool hasVerticalRhythm(const LimiterNativeEditor& editor){
         const auto p=editor.panels();
-        return p.deck.getY()-p.left.getBottom()==14&&p.readouts.getY()-p.deck.getBottom()==12&&
-               p.status.getY()-p.readouts.getBottom()==8&&p.left.getHeight()>=140;
+        return p.deck.getY()-p.left.getBottom()==14&&p.readouts.getY()-p.right.getBottom()==14&&
+               p.readouts.getX()==p.right.getX()&&p.status.getY()-p.readouts.getBottom()==8&&
+               p.readouts.getX()-p.deck.getRight()==10&&p.left.getHeight()>=140;
     }
     static juce::Rectangle<int> lane(const LimiterNativeEditor& editor,unsigned index){
         const auto pane=editor.panels().right;
@@ -138,6 +139,8 @@ int main(int argc,char** argv){
         check(LimiterNativeEditorTestPeer::hasVerticalRhythm(*native),"editor bands keep their breathing room");
         const auto& close=find<juce::Button>(*native,"limiter.close");
         const auto& footer=find<juce::Button>(*native,"limiter.advanced");
+        check(release.getBounds().contains(automatic.getBounds())&&automatic.getHeight()==24,
+              "Auto Release occupies the reserved row before the release LCD");
         check(footer.getHeight()==28&&bounds.contains(footer.getBounds()),"footer is a full-height key");
         for(const auto* id:{"limiter.preset","limiter.save-as","limiter.more","limiter.natural","limiter.punch","limiter.smooth","limiter.power"}){
             const auto& key=find<juce::Button>(*native,id);
