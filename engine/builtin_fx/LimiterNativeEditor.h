@@ -296,7 +296,7 @@ private:
                 !b.isEnabled()?0xff9ca6ac:b.getToggleState()||down?0xffb3f5e7:over?0xfff3f9fa:0xffd2dce0);
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float n,float a,float z,juce::Slider& s)override{
-            y+=3; // Move the rotor only; the label, hitbox and LCD stay aligned.
+            y+=6; // Move the rotor only; the label, hitbox and LCD stay aligned.
             const auto id=s.getComponentID();
             const auto colour=juce::Colour(id=="limiter.threshold"?0xffffb46d:id=="limiter.ceiling"?0xffff8aa0:
                 id=="limiter.release"?0xff70dba9:0xff71e0f6);
