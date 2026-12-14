@@ -89,6 +89,8 @@ private:
             NativeMixerArtworkBinary::smart_io_robo_pet_png,NativeMixerArtworkBinary::smart_io_robo_pet_pngSize);
         static const auto product=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
+        static const auto front=juce::ImageFileFormat::loadFrom(
+            NativeMixerArtworkBinary::smart_io_robo_pet_front_png,NativeMixerArtworkBinary::smart_io_robo_pet_front_pngSize);
         const auto scene=art.toFloat();
         if(pet.isValid()){
             const float k=float(juce::jmin(motionAge,settleEnds))/float(settleEnds);
@@ -96,35 +98,39 @@ private:
             const auto lane=scene.withLeft(scene.getX()+scene.getWidth()*.615f).translated(0.f,-bounce);
             const auto petBox=juce::RectanglePlacement(juce::RectanglePlacement::centred).appliedTo(
                 pet.getBounds().toFloat(),lane);
-            const float tilt=.074f*pose.head;
-            if(std::abs(tilt)<.001f){
+            const float neckY=petBox.getY()+petBox.getHeight()*.628f;
+            {
+                juce::Graphics::ScopedSaveState body(g);
+                g.reduceClipRegion(petBox.withTop(neckY-.85f).toNearestInt());
                 g.drawImage(pet,petBox);
-                paintFace(g,petBox,stage,pose);
-            }else{
-                // Two clipped regions of ONE cached PNG, not separate sprites.
-                // A tiny overlap at the neck keeps the body and head joined.
-                constexpr float cut=.628f;
-                constexpr float overlap=.85f;
-                const float neckY=petBox.getY()+petBox.getHeight()*cut;
-                {
-                    juce::Graphics::ScopedSaveState body(g);
-                    g.reduceClipRegion(petBox.withTop(neckY-overlap).toNearestInt());
-                    g.drawImage(pet,petBox);
-                }
-                {
-                    juce::Graphics::ScopedSaveState head(g);
-                    const auto headMask=petBox.withBottom(neckY+overlap);
-                    const float pivotX=petBox.getX()+petBox.getWidth()*.48f;
-                    const float squeeze=1.f-.051f*std::abs(pose.head);
-                    const auto rotation=juce::AffineTransform::translation(-pivotX,0.f)
-                        .scaled(squeeze,1.f).translated(pivotX,0.f)
-                        .followedBy(juce::AffineTransform::rotation(tilt,pivotX,neckY))
-                        .translated(pose.head*1.15f,0.f);
-                    g.addTransform(rotation);
-                    g.reduceClipRegion(headMask.toNearestInt());
-                    g.drawImage(pet,petBox);
-                    paintFace(g,petBox,stage,pose); // visor follows head pivot
-                }
+            }
+            const float yaw=std::abs(pose.head);
+            if(front.isValid()&&yaw<.999f){
+                juce::Graphics::ScopedSaveState frontState(g);
+                const auto frontBox=juce::Rectangle<float>(petBox.getX()+petBox.getWidth()*.025f,
+                    petBox.getY(),petBox.getWidth()*.95f,neckY-petBox.getY()+.8f);
+                g.drawImage(front,frontBox);
+                paintFace(g,frontBox,stage,pose,true);
+            }
+            if(!front.isValid()||yaw>.001f){
+                juce::Graphics::ScopedSaveState side(g);
+                // A real side profile, reflected for the opposite viewing
+                // direction. Only this head crop is mirrored, never the body.
+                const float tilt=.043f*pose.head;
+                const auto pivotX=petBox.getCentreX();
+                const bool mirror=pose.head>0.f;
+                const auto turn=(mirror?juce::AffineTransform::scale(-1.f,1.f).translated(2.f*pivotX,0.f):
+                    juce::AffineTransform()).followedBy(juce::AffineTransform::rotation(tilt,pivotX,neckY));
+                g.addTransform(turn);
+                const auto headMask=petBox.withBottom(neckY+.7f);
+                g.reduceClipRegion(headMask.toNearestInt());
+                const bool blended=front.isValid()&&yaw<.999f;
+                if(blended)g.beginTransparencyLayer(yaw);
+                g.drawImage(pet,petBox);
+                auto mirroredPose=pose;
+                if(mirror)mirroredPose.gaze=-mirroredPose.gaze;
+                paintFace(g,petBox,stage,mirroredPose,false);
+                if(blended)g.endTransparencyLayer();
             }
         }
         if(product.isValid()){
@@ -136,14 +142,12 @@ private:
         }
     }
     static void paintFace(juce::Graphics& g,juce::Rectangle<float> box,Stage stage,
-                          const SmartIoRobotPose& pose){
+                          const SmartIoRobotPose& pose,bool front){
         if(box.isEmpty())return;
         juce::Graphics::ScopedSaveState visorState(g);
         g.addTransform(juce::AffineTransform::scale(box.getWidth(),box.getHeight())
             .translated(box.getX(),box.getY()));
-        // Repaint only the inner glass. Keep the actual PNG helmet, bevel,
-        // ears and shell. The original still serves as a complete asset preview.
-        static const auto glass=[] {
+        static const auto sideGlass=[] {
             juce::Path p;p.startNewSubPath(.092f,.365f);
             p.cubicTo(.105f,.241f,.167f,.196f,.251f,.199f);
             p.cubicTo(.370f,.198f,.617f,.218f,.681f,.287f);
@@ -153,38 +157,80 @@ private:
             p.cubicTo(.091f,.434f,.078f,.401f,.092f,.365f);
             p.closeSubPath();return p;
         }();
-        g.reduceClipRegion(glass);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff23374c),.11f,.213f,
-                                               juce::Colour(0xff091326),.55f,.556f,false));
-        g.fillPath(glass);
-        // In-glass reflection stays put. LED shapes move underneath.
-        juce::Path reflection;
-        reflection.startNewSubPath(.155f,.291f);reflection.quadraticTo(.226f,.211f,.370f,.231f);
-        reflection.lineTo(.31f,.278f);reflection.quadraticTo(.223f,.251f,.155f,.311f);reflection.closeSubPath();
-        g.setColour(juce::Colour(0x293fc9ef));g.fillPath(reflection);
+        static const auto frontGlass=[] {
+            juce::Path p;p.addRoundedRectangle(.143f,.318f,.702f,.513f,.192f,.216f);return p;
+        }();
+        g.reduceClipRegion(front?frontGlass:sideGlass);
+        if(!front){
+            // Blank only the baked side-view eyes, preserving the original
+            // shell and inset rim. Front PNG already has unlit glass.
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff293d55),.11f,.213f,
+                                                   juce::Colour(0xff081328),.55f,.556f,false));
+            g.fillPath(sideGlass);
+        }
 
         const bool ready=stage==Stage::routeReady;
         const bool thinking=stage==Stage::preparing;
-        const auto glow=juce::Colour(ready?0xff59f4ff:0xff3bdeff);
-        for(const auto eye:{juce::Point<float>{.247f,.359f},juce::Point<float>{.545f,.391f}}){
-            const float w=(eye.x<.4f?.145f:.164f)*(thinking?.95f:1.f);
-            const float h=juce::jmax(.013f,(thinking?.17f:.197f)*pose.eyelid);
-            const float x=eye.x+pose.gaze*.046f;
-            const float y=eye.y-std::abs(pose.gaze)*.016f;
+        const bool curious=pose.expression==SmartIoRobotExpression::curious;
+        const bool delighted=pose.expression==SmartIoRobotExpression::delighted&&pose.eyelid>.82f;
+        const bool focused=pose.expression==SmartIoRobotExpression::focused;
+        const auto glow=juce::Colour(ready?0xff63f4ff:0xff3bdeff);
+        const float shift=pose.gaze*(curious?.062f:.037f);
+        for(int i=0;i<2;++i){
+            const float eyeX=front?(i==0?.345f:.647f):(i==0?.247f:.545f);
+            const float eyeY=front?.547f:(i==0?.359f:.391f);
+            const float x=eyeX+shift;
+            const float y=eyeY-std::abs(pose.gaze)*(front?.021f:.015f);
+            if(delighted){
+                const float wy=front?.062f:.047f;
+                juce::Path lid;lid.startNewSubPath(x-.064f,y+wy*.32f);
+                lid.quadraticTo(x,y-wy,x+.064f,y+wy*.32f);
+                g.setColour(glow.withAlpha(.24f));
+                g.strokePath(lid,juce::PathStrokeType(.033f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                g.setColour(glow);
+                g.strokePath(lid,juce::PathStrokeType(.017f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                continue;
+            }
+            const float w=(i==0?.145f:.164f)*(focused?1.04f:1.f);
+            const float baseH=(front?.271f:.197f)*(focused?.68f:thinking?.92f:1.f);
+            const float h=juce::jmax(.013f,baseH*pose.eyelid*(curious&&i==0?1.10f:1.f));
             const juce::Rectangle<float> pupil(x-w*.5f,y-h*.5f,w,h);
-            g.setColour(glow.withAlpha(.15f));g.fillEllipse(pupil.expanded(.020f,.010f));
+            g.setColour(glow.withAlpha(.14f));g.fillEllipse(pupil.expanded(.020f,.012f));
             g.setColour(glow);g.fillEllipse(pupil);
             if(pose.eyelid>.72f){
                 g.setColour(juce::Colour(0xffd1fdff));
                 g.fillEllipse(x+w*.14f,y-h*.29f,.020f,.016f);
             }
         }
-        const float mouthY=.486f-(thinking?.014f:0.f);
-        const float mx=.381f+pose.gaze*.018f;
-        juce::Path smile;smile.startNewSubPath(mx-.045f,mouthY);
-        smile.quadraticTo(mx,mouthY+(ready?.051f:thinking?.021f:.038f),mx+.047f,mouthY+.004f);
+        const float mouthY=(front?.720f:.486f)-(focused?.013f:0.f);
+        const float mx=(front?.499f:.381f)+pose.gaze*.018f;
         g.setColour(glow.withAlpha(.92f));
-        g.strokePath(smile,juce::PathStrokeType(.011f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        if(curious){
+            g.drawEllipse(mx-.023f,mouthY-.017f,.046f,.050f,.010f);
+        }else{
+            const float spread=delighted?.060f:.044f;
+            juce::Path smile;smile.startNewSubPath(mx-spread,mouthY);
+            smile.quadraticTo(mx,mouthY+(delighted?.062f:ready?.050f:focused?.012f:.034f),mx+spread,mouthY+.003f);
+            g.strokePath(smile,juce::PathStrokeType(.011f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        }
+
+        // Glass reflections are composited LAST so they pass OVER the LED face.
+        const float glassY=front?.340f:.212f;
+        const float x=front?.198f:.142f;
+        const float depth=front?.148f:.123f;
+        juce::Path outer;
+        outer.startNewSubPath(x,glassY+depth);
+        outer.quadraticTo(x+.052f,glassY-.021f,x+.323f,glassY+.010f);
+        outer.lineTo(x+.231f,glassY+depth*.49f);
+        outer.quadraticTo(x+.095f,glassY+depth*.53f,x,glassY+depth*1.10f);
+        outer.closeSubPath();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x53a5dbff),x,glassY,
+                                               juce::Colour(0x08b8e7ff),x+.151f,glassY+depth,false));
+        g.fillPath(outer);
+        juce::Path edge;edge.startNewSubPath(front?.427f:.373f,front?.804f:.545f);
+        edge.quadraticTo(front?.776f:.645f,front?.829f:.583f,front?.821f:.697f,front?.682f:.500f);
+        g.setColour(juce::Colour(0x18d3eeff));
+        g.strokePath(edge,juce::PathStrokeType(.008f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     void scheduleNextFrame(juce::uint32 elapsed){
         const auto age=juce::Time::getMillisecondCounter()-motionStarted;

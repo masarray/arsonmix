@@ -7,8 +7,11 @@
 
 namespace armix::native_mixer {
 
+enum class SmartIoRobotExpression { warm, curious, delighted, focused };
+
 struct SmartIoRobotPose {
     float eyelid=1.f, gaze=0.f, head=0.f;
+    SmartIoRobotExpression expression=SmartIoRobotExpression::warm;
     std::uint32_t nextFrame=std::numeric_limits<std::uint32_t>::max();
 };
 
@@ -46,6 +49,18 @@ inline SmartIoRobotPose smartIoRobotPose(std::uint32_t age,std::uint32_t variati
     const auto gazeTime=age%gazeCycle;
     p.gaze=((age/gazeCycle)%2u==0u?1.f:-1.f)*pulse(gazeTime,1310u,1960u,175u);
     if(gazeTime>=1960u)wake(gazeCycle-gazeTime+1310u);
+
+    // Brief idle expressions have a third timeline, independent of blinking
+    // and head turns. Engine readiness is not inferred from any expression.
+    constexpr std::uint32_t moodCycle=11200u;
+    const auto mood=age%moodCycle;
+    if(mood<1470u)wake(1470u-mood);
+    else if(mood<2130u){p.expression=SmartIoRobotExpression::curious;wake(2130u-mood);}
+    else if(mood<4140u)wake(4140u-mood);
+    else if(mood<4730u){p.expression=SmartIoRobotExpression::delighted;wake(4730u-mood);}
+    else if(mood<6930u)wake(6930u-mood);
+    else if(mood<7430u){p.expression=SmartIoRobotExpression::focused;wake(7430u-mood);}
+    else wake(moodCycle-mood+1470u);
 
     constexpr std::uint32_t headCycle=5810u;
     const auto headTime=age%headCycle;
