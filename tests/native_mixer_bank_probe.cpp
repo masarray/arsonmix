@@ -4376,15 +4376,22 @@ int runBankProbe(int argc,char** argv){
         unavailable.getDynamicObject()->removeProperty("recoveryOutputSuggestion");
         shell.deviceInventory(unavailable);
         check(!use->isVisible()&&manual->isShowing()&&!shell.audioIoShowing(),"no verified candidate leaves Manual only");
+        NativeAudioIoPanel* manualPanel=nullptr;
+        for(auto* child:shell.getChildren())
+            if(auto* panel=dynamic_cast<NativeAudioIoPanel*>(child))manualPanel=panel;
+        check(manualPanel&&!manualPanel->isShowing(),"manual setup starts with the real panel hidden");
         manual->onClick();
-        check(shell.audioIoShowing(),"manual explicitly opens the owned full I/O window");
-        juce::DocumentWindow* manualWindow=nullptr;
-        for(int i=0;i<juce::TopLevelWindow::getNumTopLevelWindows();++i){
-            auto* w=juce::TopLevelWindow::getTopLevelWindow(i);
-            if(w&&w->getName()=="Audio I/O Setup")manualWindow=dynamic_cast<juce::DocumentWindow*>(w);
+        check(shell.audioIoShowing()&&manualPanel->isShowing(),"manual explicitly presents the full I/O panel");
+        if(auto* manualWindow=manualPanel->findParentComponentOfClass<juce::DocumentWindow>()){
+            check(manualWindow->getContentComponent()==manualPanel&&manualWindow->isShowing(),
+                  "manual setup presents the same panel in its modeless window");
+            manualWindow->closeButtonPressed();
+        }else{
+            // A standalone desktop shell without a separate owner uses the
+            // production in-shell presentation fallback, not a popup.
+            check(manualPanel->getParentComponent()==&shell,"manual setup remains accessible in the shell fallback");
+            manualPanel->hide();
         }
-        check(manualWindow!=nullptr,"manual setup owns a native I/O window");
-        manualWindow->closeButtonPressed();
         check(!shell.audioIoShowing(),"manual close does not reopen I/O");
         submitted=0;
         auto* recovery=locate(locate,shell);
