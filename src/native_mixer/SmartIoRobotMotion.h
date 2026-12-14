@@ -14,6 +14,19 @@ struct SmartIoRobotPose {
     std::uint32_t nextFrame=std::numeric_limits<std::uint32_t>::max();
 };
 
+// Both raster views occupy one neck-registered envelope. Fade the front
+// only once the incoming shell is mostly opaque: a conventional two-sided
+// source-over fade would briefly make the solid helmet translucent.
+struct SmartIoHelmetBlend {
+    float front=1.f, side=0.f;
+    bool mirror=false;
+};
+inline SmartIoHelmetBlend smartIoHelmetBlend(float yaw, bool hasFront) noexcept {
+    const float side=std::clamp(yaw<0.f?-yaw:yaw,0.f,1.f);
+    const float tail=std::clamp((side-.90f)*10.f,0.f,1.f);
+    return {hasFront?1.f-tail*tail*(3.f-2.f*tail):0.f,hasFront?side:1.f,yaw>0.f};
+}
+
 // Clocks are presentation-only. Each schedule has distinct cues and a bounded
 // time to its next repaint; blinking cannot set, hold or reset the head pose.
 inline SmartIoRobotPose smartIoRobotPose(std::uint32_t age,std::uint32_t variation) noexcept {
@@ -91,3 +104,4 @@ inline SmartIoRobotPose smartIoRobotPose(std::uint32_t age,std::uint32_t variati
     return p;
 }
 } // namespace armix::native_mixer
+

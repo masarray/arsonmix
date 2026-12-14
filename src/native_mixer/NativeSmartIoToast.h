@@ -114,33 +114,35 @@ private:
                 g.reduceClipRegion(petBox.withTop(neckY-.85f).toNearestInt());
                 g.drawImage(pet,petBox);
             }
-            const float yaw=std::abs(pose.head);
-            if(front.isValid()&&yaw<.999f){
-                juce::Graphics::ScopedSaveState frontState(g);
-                const auto frontBox=juce::Rectangle<float>(petBox.getX()+petBox.getWidth()*.025f,
-                    petBox.getY(),petBox.getWidth()*.95f,neckY-petBox.getY()+.8f);
-                g.drawImage(front,frontBox);
-                paintFace(g,frontBox,stage,pose,true);
+            const auto blend=smartIoHelmetBlend(pose.head,front.isValid());
+            // Keep the approved front dimensions for every direction. Register
+            // each image to the same crown, centre and neck; mirroring changes
+            // direction only, with no extra roll or pose-dependent scaling.
+            const auto headBox=petBox.reduced(petBox.getWidth()*.025f,0.f).withBottom(neckY+.8f);
+            if(blend.front>0.f){
+                const bool fade=blend.front<1.f;
+                if(fade)g.beginTransparencyLayer(blend.front);
+                g.drawImage(front,headBox);
+                paintFace(g,headBox,stage,pose,true);
+                if(fade)g.endTransparencyLayer();
             }
-            if(!front.isValid()||yaw>.001f){
+            if(blend.side>0.f){
+                // Reuse the full side raster for its normalized visor locations,
+                // but show only the head. Align the two crops before blending.
                 juce::Graphics::ScopedSaveState side(g);
-                // A real side profile, reflected for the opposite viewing
-                // direction. Only this head crop is mirrored, never the body.
-                const float tilt=.043f*pose.head;
-                const auto pivotX=petBox.getCentreX();
-                const bool mirror=pose.head>0.f;
-                const auto turn=(mirror?juce::AffineTransform::scale(-1.f,1.f).translated(2.f*pivotX,0.f):
-                    juce::AffineTransform()).followedBy(juce::AffineTransform::rotation(tilt,pivotX,neckY));
-                g.addTransform(turn);
-                const auto headMask=petBox.withBottom(neckY+.7f);
-                g.reduceClipRegion(headMask.toNearestInt());
-                const bool blended=front.isValid()&&yaw<.999f;
-                if(blended)g.beginTransparencyLayer(yaw);
-                g.drawImage(pet,petBox);
+                if(blend.mirror) {
+                    g.addTransform(juce::AffineTransform::scale(-1.f,1.f)
+                        .translated(2.f*headBox.getCentreX(),0.f));
+                }
+                g.reduceClipRegion(headBox.toNearestInt());
+                const auto sideBox=headBox.withHeight(petBox.getHeight());
+                const bool fade=blend.side<1.f;
+                if(fade)g.beginTransparencyLayer(blend.side);
+                g.drawImage(pet,sideBox);
                 auto mirroredPose=pose;
-                if(mirror)mirroredPose.gaze=-mirroredPose.gaze;
-                paintFace(g,petBox,stage,mirroredPose,false);
-                if(blended)g.endTransparencyLayer();
+                if(blend.mirror)mirroredPose.gaze=-mirroredPose.gaze;
+                paintFace(g,sideBox,stage,mirroredPose,false);
+                if(fade)g.endTransparencyLayer();
             }
         }
         if(product.isValid()){
@@ -277,3 +279,4 @@ private:
     bool animateIn=false;
 };
 } // namespace armix::native_mixer
+

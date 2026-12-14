@@ -7,6 +7,24 @@
 using armix::native_mixer::SmartIoRobotExpression;
 using armix::native_mixer::smartIoRobotPose;
 int main() {
+    using armix::native_mixer::smartIoHelmetBlend;
+    float lastFront=1.f,lastSide=0.f;
+    for(int i=0;i<=1000;++i){
+        const float yaw=float(i)/1000.f;
+        const auto right=smartIoHelmetBlend(yaw,true);
+        const auto left=smartIoHelmetBlend(-yaw,true);
+        assert(left.front==right.front && left.side==right.side);
+        assert(!left.mirror && right.mirror==(i>0));
+        assert(right.front<=lastFront && right.side>=lastSide);
+        assert(lastFront-right.front<.016f && right.side-lastSide<.002f);
+        // Source-over opacity where both helmets overlap stays above 97%.
+        assert(right.side+right.front*(1.f-right.side)>.97f);
+        lastFront=right.front;lastSide=right.side;
+    }
+    assert(lastFront==0.f && lastSide==1.f);
+    const auto fallback=smartIoHelmetBlend(0.f,false);
+    assert(fallback.front==0.f && fallback.side==1.f && !fallback.mirror);
+
     const auto right=smartIoRobotPose(4440,0);
     const auto left=smartIoRobotPose(14890,0);
     assert(right.head>.95f && left.head<-.95f);
@@ -45,3 +63,4 @@ int main() {
         assert(headSamples<3400);
     }
 }
+
