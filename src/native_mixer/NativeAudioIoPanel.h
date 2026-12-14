@@ -49,22 +49,15 @@ inline std::optional<NativeDeviceEndpoints> carryWindowsAudioEndpoints(
     if(!outs.contains(playback)||(capture.isNotEmpty()&&!ins.contains(capture)))return {};
     return NativeDeviceEndpoints{backend,capture,playback};
 }
-// Same conservative suggestion as the integrated WebView: only one named,
-// non-generic duplex ASIO candidate on first setup; no device is opened here.
+// Only a CONTROL-owned registration+present physical driver-package proof
+// may preselect a first-run draft. Never opens a device; Apply is explicit.
 inline juce::String firstSetupAsioCandidate(const juce::var& inventory){
-    if(inventory.getProperty("firstSetup",{})!=juce::var(true))return {};
-    const auto type=NativeDeviceEndpoints::typeFor(inventory.getProperty("types",{}),"ASIO");
-    const auto outputs=deviceNames(type.getProperty("outputs",{}));
-    juce::String match;
-    for(const auto& name:deviceNames(type.getProperty("inputs",{}))){
-        if(!outputs.contains(name))continue;
-        const auto lower=name.toLowerCase();
-        if(lower.contains("asio4all")||lower.contains("generic")||lower.contains("flexasio")||
-           lower.contains("virtual")||lower.contains("voicemeeter"))continue;
-        if(match.isNotEmpty())return {};
-        match=name;
-    }
-    return match;
+    if(inventory.getProperty("firstSetup",{})!=juce::var(true)||
+       inventory.getProperty("starterInputsAllowed",{})!=juce::var(true)||
+       inventory.getProperty("driverReadbackStale",{})!=juce::var(false))return {};
+    const auto name=inventory.getProperty("verifiedFirstRunAsio",{}).toString();
+    const auto types=inventory.getProperty("types",{});
+    return NativeDeviceEndpoints{"ASIO",name,name}.offeredBy(types)?name:juce::String{};
 }
 // Presentation only: never a second device manager or output authority.
 inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::String& backend,
@@ -406,7 +399,8 @@ public:
         const auto old=inventory.getProperty("active",{});
         // Do not replace the user's in-progress selection on a status refresh
         // when the device and its offered capabilities are unchanged.
-        const bool sameCatalog=inventory.isObject()&&
+        const auto suggestion=firstSetupAsioCandidate(value);
+        const bool sameCatalog=inventory.isObject()&&suggestion==firstSetupAsioCandidate(inventory)&&
             std::all_of(std::begin(inventoryKeys),std::end(inventoryKeys),[&](const char* key){
                 return juce::JSON::toString(old.getProperty(key,{}),true)==
                        juce::JSON::toString(active.getProperty(key,{}),true);
@@ -424,8 +418,14 @@ public:
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
         if(!sameCatalog){
-            const auto suggestion=firstSetupAsioCandidate(value);
-            fill(backend,names,suggestion.isNotEmpty()?juce::String("ASIO"):active.getProperty("backend",{}).toString());
+            const auto installed=active.getProperty("backend",{}).toString();
+            fill(backend,names,suggestion.isNotEmpty()?juce::String("ASIO"):installed);
+            // An inventory-only ASIO entry (including wrappers) is not a
+            // first-run default; leave it available for a deliberate choice.
+            if(suggestion.isEmpty()&&value.getProperty("firstSetup",{})==juce::var(true)&&
+               backend.getText()=="ASIO"&&
+               (installed!="ASIO"||active.getProperty("open",{})!=juce::var(true)))
+                backend.setSelectedId(0,juce::dontSendNotification);
             if(suggestion.isNotEmpty()){
                 const NativeDeviceEndpoints recommended{"ASIO",suggestion,suggestion};
                 endpoints(false,&recommended);
@@ -437,9 +437,14 @@ public:
             }
         }
         else formats(false);
-        if(!keepApplyError)message=value.getProperty("firstSetup",{})==juce::var(true)?
-            "Review your device, then click Apply. Change inputs anytime in the mixer.":
-            "Apply device to discover its hardware pins.";
+        if(!keepApplyError){
+            const auto selected=selectedEndpoints();
+            const bool recommended=suggestion.isNotEmpty()&&selected.backend=="ASIO"&&selected.playback==suggestion;
+            message=recommended?"Interface detected. Review, then click Apply.":
+                value.getProperty("firstSetup",{})==juce::var(true)?
+                    "Review your device, then click Apply. Change inputs anytime in the mixer.":
+                    "Apply device to discover its hardware pins.";
+        }
         sync();body.repaint();repaint();
         finishQuickMain(value,{});finishQuickInput(value);
     }

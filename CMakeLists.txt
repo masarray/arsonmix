@@ -1019,7 +1019,7 @@ if(WIN32)
   # PKEY_AudioEngine_DeviceFormat to the Windows MMDevice discovery path.
   target_sources(ARMixConsole PRIVATE engine/device/WindowsAudioPropertyKeys.cpp
       src/NativeFxWin32Owner.cpp)
-  target_link_libraries(ARMixConsole PRIVATE ole32 uuid advapi32 dwmapi comctl32)
+  target_link_libraries(ARMixConsole PRIVATE ole32 uuid advapi32 dwmapi comctl32 setupapi cfgmgr32)
 endif()
 
 target_link_libraries(ARMixConsole PRIVATE

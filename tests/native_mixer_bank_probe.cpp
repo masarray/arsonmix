@@ -1383,8 +1383,18 @@ int runBankProbe(int argc,char** argv){
         initial.getDynamicObject()->setProperty("firstSetup",true);
         initial.getDynamicObject()->setProperty("starterInputsAllowed",true);
         initial.getProperty("active",{}).getDynamicObject()->setProperty("inputNames",juce::Array<juce::var>{"Mic"});
-        check(firstSetupAsioCandidate(initial)=="A"&&firstSetupAsioCandidate(inventory).isEmpty(),
-            "only first use suggests a uniquely listed duplex ASIO device");
+        check(firstSetupAsioCandidate(initial).isEmpty(),
+            "a uniquely listed duplex ASIO device is not physical evidence");
+        initial.getDynamicObject()->setProperty("verifiedFirstRunAsio","Not offered");
+        check(firstSetupAsioCandidate(initial).isEmpty(),"proof outside current ASIO inventory is not offered");
+        initial.getDynamicObject()->setProperty("verifiedFirstRunAsio","A");
+        auto saved=initial.clone();
+        saved.getDynamicObject()->setProperty("firstSetup",false);
+        auto stale=initial.clone();
+        stale.getDynamicObject()->setProperty("driverReadbackStale",true);
+        check(firstSetupAsioCandidate(initial)=="A"&&firstSetupAsioCandidate(saved).isEmpty()&&
+            firstSetupAsioCandidate(stale).isEmpty(),
+            "only fresh first use with physical proof preselects a duplex ASIO device");
         const auto config=[&](const juce::var& fixture,bool seed){
             return nativeDeviceRequest(fixture,"ASIO","A","A",48000,128,"native-io-fixture",seed).getProperty("config",{});
         };
@@ -1899,6 +1909,21 @@ int runBankProbe(int argc,char** argv){
         int changes=0;host.onModeChanged=[&](bool){++changes;};
         host.setVisible(true);host.setSize(768,1032);
         check(host.nativeSurface().isVisible(),"native-only host starts without even a compatibility Component");
+        {
+            auto* toast=host.findChildWithID("mixer.smartIo.toast");
+            check(toast&&!toast->isVisible(),"startup never invents a smart I/O receipt");
+            host.showFirstPlaybackDevice("Verified Windows output");
+            check(toast->isVisible()&&toast->getTitle()=="Audio interface connected"&&
+                  toast->getDescription().contains("Verified Windows output")&&
+                  host.getLocalBounds().contains(toast->getBounds()),
+                  "confirmed startup output gets a bounded informational toast");
+            bool capturesSelf=true,capturesChild=true;
+            toast->getInterceptsMouseClicks(capturesSelf,capturesChild);
+            check(!capturesSelf&&!capturesChild,"toast does not intercept mixer controls");
+            host.deviceApplyAck(juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_LIVE"})"));
+            check(toast->getTitle()=="Audio interface connected","unrelated apply receipt cannot update toast");
+            toast->setVisible(false);
+        }
         host.showNative(false);
         check(host.nativeSurface().isVisible()&&changes==0,"native-only host cannot enter an absent browser adapter");
         auto admitted=juce::JSON::parse(juce::JSON::toString(snapshot,true));

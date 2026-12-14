@@ -147,3 +147,32 @@ test('a device arriving after a failed pristine startup can recover only through
   assert.match(apply,/firstRunPlaybackArrivalAllowed_=false;\s*pendingDeviceApply_/);
   assert.match(apply,/firstRunPlaybackArrivalAllowed_=false;\s*const auto& typeName/);
 });
+
+
+test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fake success timer',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const ack=host.split('void deviceApplyAck(')[1].split('void showFirstPlaybackDevice')[0];
+  assert.match(ack,/requestId[\s\S]*?smartIoRequest/);
+  assert.match(ack,/acceptedByPanel/);
+  assert.match(ack,/ACCEPTED_LIVE[\s\S]*?driverReadbackStale[\s\S]*?authorized/);
+  assert.match(ack,/mixerBound[\s\S]*?outputMuted[\s\S]*?Stage::routeReady/);
+  const timer=toast.split('void timerCallback()')[1].split('Stage phase=')[0];
+  assert.doesNotMatch(timer,/phase\s*=|present\(/);
+  assert.match(toast,/setInterceptsMouseClicks\(false,false\)/);
+  assert.match(toast,/smart_io_toast_pngSize/);
+  const first=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
+  assert.match(first,/dryRoutingLabEpoch[\s\S]*?directRouteAuthorized[\s\S]*?showFirstPlaybackDevice/);
+});
+
+test('physical ASIO recommendation is a fresh-inventory draft only',()=>{
+  const evidence=read('engine/device/WindowsVendorAsioFirstRun.h');
+  assert.match(evidence,/DIGCF_PRESENT/);
+  assert.match(evidence,/DN_STARTED/);
+  assert.match(evidence,/DEVPKEY_Device_ContainerId/);
+  assert.match(evidence,/SetupGetInfDriverStoreLocationW/);
+  assert.match(evidence,/asioServerInDevicePackage/);
+  assert.doesNotMatch(evidence,/CoCreateInstance|LoadLibrary/);
+  assert.match(panel,/suggestion==firstSetupAsioCandidate\(inventory\)/);
+  assert.match(panel,/preserveEndpoint[\s\S]*?endpoints\(false,&draft\)/);
+});

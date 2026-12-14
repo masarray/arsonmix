@@ -11,6 +11,7 @@
 #include "NativeProjectPanel.h"
 #include "NativeShowPanel.h"
 #include "NativeSoundPadStrip.h"
+#include "NativeSmartIoToast.h"
 #include "NativeWorkflowTab.h"
 // The isolated raster target has no application version/titlebar.
 #if !defined(JUCE_APPLICATION_VERSION_STRING) && !defined(ARMIX_CAPTION_BUTTON_ONLY)
@@ -414,7 +415,18 @@ private:
         audioPanel.onPerformance=[this]{dispatchAudioIo("nativeAuxPerformance");};
         audioPanel.onCrackle=[this]{dispatchAudioIo("diagnosticMark");};
         audioPanel.onInspect=[this]{audioPanel.hide();showMixerWorkflow(Workflow::routing);native.toggleRoutesNavigator(true);};
-        audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
+        addChildComponent(smartIoToast);
+        smartIoToast.setComponentID("mixer.smartIo.toast");
+        audioPanel.onApply=[this](juce::var request){
+            if(!dispatchFile)return;
+            if(request.getProperty("action",{}).toString()=="audioDeviceApply"){
+                smartIoRequest=request.getProperty("requestId",{}).toString();
+                const auto output=request.getProperty("config",{}).getProperty("playbackDevice",{}).toString();
+                if(!smartIoRequest.isEmpty())
+                    showSmartIoToast(NativeSmartIoToast::Stage::preparing,output,"Checking the device and routing");
+            }
+            dispatchFile(std::move(request));
+        };
         addChildComponent(project);
         // These dialogs share the JUCE host with Record, DLMS and the
         // optional browser. Keep them above ordinary body siblings even
@@ -615,12 +627,42 @@ public:
     void setMenuWordmark(juce::Image image){file.setWordmark(std::move(image));}
     std::function<void()> onAudioIoPresented;
     bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
-    void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
+    void deviceInventory(const juce::var& v){
+        audioPanel.acceptInventory(v);
+        const auto proved=firstSetupAsioCandidate(v);
+        if(!proved.isEmpty()&&proved!=lastAsioSuggestion&&smartIoRequest.isEmpty()){
+            lastAsioSuggestion=proved;
+            showSmartIoToast(NativeSmartIoToast::Stage::detected,proved,"Review the suggested setup in Audio I/O");
+        }
+    }
     void secondaryOutputInventory(const juce::var& v){audioPanel.secondaryInventory(v);}
     void secondaryOutputAck(const juce::var& v){audioPanel.secondaryAck(v);}
     void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
     void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
-    void deviceApplyAck(const juce::var& v){audioPanel.acceptAck(v);}
+    void deviceApplyAck(const juce::var& v){
+        const bool correlated=!smartIoRequest.isEmpty()&&v.getProperty("requestId",{}).toString()==smartIoRequest;
+        const bool acceptedByPanel=audioPanel.acceptAck(v);
+        if(!correlated)return;
+        smartIoRequest.clear();
+        const auto active=v.getProperty("active",{});
+        const auto state=v.getProperty("state",{}).toString();
+        if(!acceptedByPanel||v.getProperty("ok",{})!=juce::var(true)||
+           (state!="ACCEPTED_LIVE"&&state!="ACCEPTED_MUTED")||
+           active.getProperty("driverReadbackStale",{})!=juce::var(false)||
+           active.getProperty("open",{})!=juce::var(true)||
+           active.getProperty("authorized",{})!=juce::var(true)){
+            smartIoToast.dismiss();
+            return; // error UI stays with the authoritative device panel
+        }
+        const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
+            v.getProperty("outputMuted",{})==juce::var(false);
+        const auto detail=active.getProperty("backend",{}).toString()+(live?" | Mixer routing active":" | Output not armed");
+        showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
+                         active.getProperty("playbackDevice",{}).toString(),detail);
+    }
+    void showFirstPlaybackDevice(const juce::String& name){
+        showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,"Windows Audio | Playback device ready");
+    }
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
     std::function<void()> onResumeAudio;
@@ -684,6 +726,8 @@ public:
         }
         if(legacy)legacy->setBounds(area);
         const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
+        const int toastWidth=std::min(400,std::max(0,mixerArea.getWidth()-20));
+        smartIoToast.setBounds(mixerArea.getX()+10,mixerArea.getY()+NativeMixerBank::workflowRibbonHeight+8,toastWidth,96);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;
         const auto channelCapacity=responsiveBankCapacity(mixerArea.getWidth(),padOpen);
         // The recovery button only reserves space while actually present.
@@ -876,6 +920,13 @@ private:
     juce::Component* const legacy;
     NativeMixerSurface native;
     std::unique_ptr<NativeSoundPadStrip> soundPad;
+    NativeSmartIoToast smartIoToast;
+    juce::String smartIoRequest,lastAsioSuggestion;
+    void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
+        if(!nativeSelected||smartIoToast.getWidth()<210)return;
+        smartIoToast.toFront(false);
+        smartIoToast.present(stage,endpoint,detail);
+    }
     std::function<void(juce::var)> dispatchFile;
     void dispatchAudioIo(const char* name){
         if(!dispatchFile||!nativeActive())return;

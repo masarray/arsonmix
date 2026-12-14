@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/device/FirstRunEndpointPolicy.h"
+#include "../engine/device/WindowsVendorAsioFirstRun.h"
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -24,6 +25,15 @@ int main()
 {
     try
     {
+        using armix::device::asioServerInDevicePackage;
+        expect(asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
+                                         LR"(C:\Store\driver_123\x64\nativeasio.dll)"),
+               "exact local package with a subfolder");
+        expect(!asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
+                                          LR"(C:\Store\driver_123_other\nativeasio.dll)")&&
+               !asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
+                                          LR"(C:\Program Files\VirtualAsio.dll)"),
+               "neighboring and external packages cannot be mistaken for the physical driver");
         const auto physical = ep (L"{real-01}", L"Speakers Realtek",
             P::Direction::render, P::Kind::physical, true);
         const auto cable = ep (L"{cable-01}", L"CABLE Output (VB-Audio)",

@@ -131,6 +131,7 @@
 #if defined(_WIN32)
 #include "../engine/device/WindowsFirstRunEndpointDiscovery.h"
 #include "../engine/device/RegisteredAsioArtworkWin.h"
+#include "../engine/device/WindowsVendorAsioFirstRun.h"
 #endif
 #include <algorithm>
 #include <map>
@@ -7664,6 +7665,17 @@ private:
         inventory->setProperty("currentType",currentType);
         inventory->setProperty("driverReadbackStale",readbackBlocked);
         inventory->setProperty("firstSetup",startupAudioSetupMissingProfile_);
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(scanSafe&&smartStarterInputsAllowed()) {
+            const auto asio=armix::native_mixer::NativeDeviceEndpoints::typeFor(juce::var(types),"ASIO");
+            const auto ins=armix::native_mixer::deviceNames(asio.getProperty("inputs",{}));
+            const auto outs=armix::native_mixer::deviceNames(asio.getProperty("outputs",{}));
+            std::vector<std::wstring> duplex;
+            for(const auto& name:ins)if(outs.contains(name))duplex.emplace_back(name.toWideCharPointer());
+            const auto verified=armix::device::WindowsVendorAsioFirstRun::suggest(duplex);
+            if(!verified.empty())inventory->setProperty("verifiedFirstRunAsio",juce::String(verified.c_str()));
+        }
+#endif
         inventory->setProperty("starterInputsAllowed",!readbackBlocked&&smartStarterInputsAllowed());
         inventory->setProperty("active",active);
         inventory->setProperty("namedPatches",namedPatches_.snapshot(active));
@@ -7686,6 +7698,27 @@ private:
     // No-profile Windows startup opens only a proven playback endpoint.
     // A discovered mic or virtual cable is not an instruction to patch it.
     bool firstRunPlaybackReady_ = false;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    struct FirstPlaybackToast {juce::String name;std::uint64_t epoch;};
+    std::optional<FirstPlaybackToast> firstPlaybackToast_;
+    void serviceFirstPlaybackToast() {
+        if(!firstPlaybackToast_)return;
+        if(firstPlaybackToast_->epoch!=engine_.dryRoutingLabEpoch()||
+           pendingDeviceApply_||operatorOutputMuted_||directCallbackStalled_||
+           !startupAudioSetupMissingProfile_||!engine_.directRouteAuthorized()){
+            firstPlaybackToast_.reset();return;
+        }
+        if(!nativeMixerHost_||!nativeGuiReady_||!isShowing()||deviceApply_.busy()||
+           !engine_.hasBoundMixerRoute())return;
+        const auto label=firstPlaybackToast_->name;
+        firstPlaybackToast_.reset();
+        nativeMixerHost_->showFirstPlaybackDevice(label);
+        // Fresh playback startup has no automatic Audio I/O modal. Run the
+        // same first-setup inventory once so an eligible ASIO recommendation
+        // can still be surfaced without opening or switching a driver.
+        emitDeviceInventory(false);
+    }
+#endif
     bool firstRunPlaybackArrivalAllowed_ = false;
     std::uint64_t firstRunPlaybackLastArrivalAttempt_=0;
     juce::String openFirstRunPlayback()
@@ -7710,8 +7743,12 @@ private:
         const Guard::RenderSelection binding{selected.renderName,selected.renderId};
         const auto error=engine_.start(nullptr,false,false,&binding);
         firstRunPlaybackReady_=error.isEmpty();
-        if(firstRunPlaybackReady_)
+        if(firstRunPlaybackReady_) {
             diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Windows Audio playback only; profile unmodified");
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            firstPlaybackToast_=FirstPlaybackToast{juce::String(selected.renderName.c_str()),engine_.dryRoutingLabEpoch()};
+#endif
+        }
         return error;
     }
 
@@ -20851,7 +20888,9 @@ private:
         }
         if(firstRunPlaybackReady_){
             firstRunPlaybackArrivalAllowed_=false;
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
             emitDeviceInventory(false);
+#endif
             emitApprovedNativeSnapshot();
         }
     }
@@ -22382,6 +22421,9 @@ private:
         serviceRetainedOfflineRecovery();
         serviceAsioMixerRestart();
         serviceWasapiDeviceContinuity();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        serviceFirstPlaybackToast();
+#endif
         serviceDetachedMixerWorkspace();
         rememberVerifiedWasapiSetup();
         // ONE actionable notice per unexpected DIRECT reroute. The audio

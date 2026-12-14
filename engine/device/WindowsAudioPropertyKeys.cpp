@@ -8,4 +8,5 @@
 #if defined(_WIN32)
 #include <initguid.h>
 #include <mmdeviceapi.h>
+#include <devpkey.h>
 #endif
