@@ -1934,8 +1934,11 @@ int runBankProbe(int argc,char** argv){
         host.setVisible(true);host.setSize(768,1032);
         check(host.nativeSurface().isVisible(),"native-only host starts without even a compatibility Component");
         {
-            auto* toast=host.findChildWithID("mixer.smartIo.toast");
-            check(toast&&!toast->isVisible(),"startup never invents a smart I/O receipt");
+            auto* toast=dynamic_cast<NativeSmartIoToast*>(host.findChildWithID("mixer.smartIo.toast"));
+            auto* dismiss=toast?dynamic_cast<juce::Button*>(toast->findChildWithID("mixer.smartIo.dismiss")):nullptr;
+            check(toast&&toast->isVisible()&&toast->caption()=="Here to help"&&
+                  toast->getTitle()!="Audio interface connected"&&dispatched==0,
+                  "cold shell shows idle Smart I/O Assist without inventing a connection receipt");
             host.showFirstPlaybackDevice("Verified Windows output");
             check(toast->isVisible()&&toast->getTitle()=="Audio interface connected"&&
                   toast->getDescription().contains("Verified Windows output")&&
@@ -1943,10 +1946,13 @@ int runBankProbe(int argc,char** argv){
                   "confirmed startup output gets a bounded informational toast");
             bool capturesSelf=true,capturesChild=true;
             toast->getInterceptsMouseClicks(capturesSelf,capturesChild);
-            check(!capturesSelf&&!capturesChild,"toast does not intercept mixer controls");
+            check(!capturesSelf&&capturesChild&&dismiss&&dismiss->isVisible()&&
+                  !toast->hitTest(12,30)&&!dismiss->hitTest(0,0)&&dismiss->hitTest(12,12),
+                  "idle and informational toast leave mixer controls clickable except the circular dismiss button");
             host.deviceApplyAck(juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_LIVE"})"));
             check(toast->getTitle()=="Audio interface connected","unrelated apply receipt cannot update toast");
-            toast->setVisible(false);
+            dismiss->onClick();
+            check(!toast->isVisible()&&dispatched==0,"closing the assistant dispatches no audio command");
         }
         host.showNative(false);
         check(host.nativeSurface().isVisible()&&changes==0,"native-only host cannot enter an absent browser adapter");
