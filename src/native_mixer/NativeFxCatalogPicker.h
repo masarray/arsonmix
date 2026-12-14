@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../ArSonFloatingCloseButton.h"
+#include "../NativeTitaniumFxControls.h"
 #include "NativeAnchoredCalloutLook.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
@@ -97,7 +98,11 @@ public:
         list.setComponentID("fx.picker.list");
         list.setRowHeight(32);list.setColour(juce::ListBox::backgroundColourId,juce::Colours::transparentBlack);
         list.setMultipleSelectionEnabled(false);
-        list.getVerticalScrollBar().getProperties().set("armixRackScroll",true);
+        auto& scrollbar=list.getVerticalScrollBar();
+        scrollbar.setComponentID("fx.picker.scrollbar");
+        scrollbar.getProperties().set("armixRackScroll",true);
+        list.getViewport()->setScrollBarsShown(true,false);
+        list.getViewport()->setScrollBarThickness(11);
         status.setComponentID("fx.picker.status");prepareLabel(status,10.f,false,0xffabbcc3);
         favoriteHeading.setComponentID("fx.picker.favorites");
         prepareLabel(favoriteHeading,10.f,true,0xffe9c771);
@@ -105,7 +110,7 @@ public:
         for(auto* c:std::array<juce::Component*,6>{&heading,&target,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
         addChildComponent(favoriteHeading);
         addChildComponent(managerButton);managerButton.setVisible(bool(manage));
-        panelUtilityAction(managerButton);
+        managerButton.setComponentID("fx.picker.manage");
         managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
         captionClose.onClick=[this]{close();};
         scanningNow=scanning;
@@ -114,24 +119,43 @@ public:
     }
     ~NativeFxCatalogPicker() override {list.setModel(nullptr);setLookAndFeel(nullptr);}
     void resized() override {
-        auto area=getLocalBounds().reduced(3,1);
-        auto title=area.removeFromTop(40);
+        auto area=getLocalBounds().reduced(3,3);
+        const bool tight=getHeight()<173;
+        auto title=area.removeFromTop(tight?25:38);
         captionClose.setBounds(title.removeFromRight(24).withHeight(24));
         heading.setBounds(title.withTrimmedRight(8).removeFromTop(22));
+        target.setVisible(!tight);
         target.setBounds(title.withTrimmedRight(8).withTrimmedTop(22));
-        area.removeFromTop(5);search.setBounds(area.removeFromTop(32));
-        area.removeFromTop(7);
-        auto bottom=area.removeFromBottom(35).withTrimmedTop(5);
-        if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(juce::jmin(130,getWidth()/2)).withTrimmedBottom(2));
-        status.setBounds(bottom.withTrimmedRight(5));
+        area.removeFromTop(tight?2:4);search.setBounds(area.removeFromTop(tight?24:31));
+        area.removeFromTop(tight?3:6);
+        auto footer=area.removeFromBottom(29);
+        footerRuleY=footer.getY()-3;
+        if(managerButton.isVisible())managerButton.setBounds(footer.removeFromRight(std::min(128,footer.getWidth())).withHeight(28));
+        area.removeFromBottom(5);
+        // In an exceptionally narrow callout show real status above the list
+        // instead of jamming it against the fixed action. Idle guidance stays hidden.
+        const bool narrow=status.getText().isNotEmpty()&&footer.getWidth()<89;
+        const bool headerStatus=narrow&&area.getHeight()<55;
+        if(headerStatus){
+            target.setVisible(false);
+            status.setBounds(title.withTrimmedRight(5).withTrimmedTop(13));
+            heading.setBounds(title.withHeight(14));
+        }else if(narrow)status.setBounds(area.removeFromTop(14).withTrimmedLeft(5));
+        else status.setBounds(footer.withTrimmedRight(6).withTrimmedLeft(3));
         favoriteHeading.setVisible(hasFavorites&&area.getHeight()>=82);
         if(favoriteHeading.isVisible())favoriteHeading.setBounds(area.removeFromTop(17).withTrimmedLeft(9));
-        list.setBounds(area.withTrimmedBottom(3));
+        // Start with whole rows, with at most a few pixels of pitch adjustment.
+        // Wheel/drag still scroll the virtual list smoothly afterwards.
+        const int preferredPitch=tight?24:32;
+        const int rows=std::max(1,(area.getHeight()+preferredPitch/3)/preferredPitch);
+        const int pitch=std::clamp(area.getHeight()/rows,tight?21:26,preferredPitch);
+        list.setRowHeight(pitch);
+        list.setBounds(area.withHeight(std::min(area.getHeight(),rows*pitch)));
     }
     void paint(juce::Graphics& g) override {
         // The shared callout owns the body fill and rim, including the arrow.
         g.setColour(juce::Colour(0xff39474e));
-        g.drawHorizontalLine(getHeight()-36,3.f,float(getWidth()-3));
+        g.drawHorizontalLine(footerRuleY,3.f,float(getWidth()-3));
         if(filtered.empty()){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));g.setColour(juce::Colour(0xff9eafb7));
             g.drawText("No matching effects",list.getBounds().withHeight(40).reduced(11,0),
@@ -179,8 +203,20 @@ private:
     juce::TextEditor search;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     NativePanelLook actionLook;
-    juce::TextButton managerButton{"Plugin Manager"};
+    class ManagerKey final:public juce::TextButton {
+    public:
+        ManagerKey():juce::TextButton("Plugin Manager"){}
+    private:
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            const auto box=getLocalBounds();
+            const auto ink=armix::ui::titanium_fx::paintKey(g,box.toFloat(),juce::Colour(0xff6ee5fd),
+                false,isEnabled(),hover,down,hasKeyboardFocus(false));
+            g.setColour(ink);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
+            g.drawFittedText(getButtonText(),box.reduced(6,0).translated(0,down?1:0),juce::Justification::centred,1);
+        }
+    } managerButton;
     bool scanningNow=false,submitted=false,hasFavorites=false;
+    int footerRuleY=0;
     int getNumRows() override{return int(filtered.size());}
     // A real native button spans each quick row (single click, accessible
     // focus, accepted-state browse). The list virtualises the buttons.
@@ -242,19 +278,19 @@ private:
     void refresh(){
         filtered=filterFxChoices(choices,search.getText(),1);
         const bool favorites=!filtered.empty()&&choices[filtered.front()].favorite;
-        if(favorites!=hasFavorites){hasFavorites=favorites;resized();}
+        hasFavorites=favorites;
+        status.setText(scanningNow?juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"):juce::String{},
+                       juce::dontSendNotification);
+        resized();
         list.deselectAllRows();list.updateContent();
         if(!filtered.empty()){list.selectRow(0);list.scrollToEnsureRowIsOnscreen(0);}
-        status.setText(scanningNow?juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"):
-            juce::String("Enter to add"),
-            juce::dontSendNotification);
         repaint();
     }
     void close(){if(auto* box=findParentComponentOfClass<juce::CallOutBox>())box->dismiss();}
     void commit(int row){
         if(submitted||row<0||std::size_t(row)>=filtered.size()||!onChoose)return;
         if(unavailableReason)if(auto reason=unavailableReason();reason.isNotEmpty()){
-            status.setText(reason,juce::dontSendNotification);return;
+            status.setText(reason,juce::dontSendNotification);resized();return;
         }
         submitted=true;
         auto choice=choices[filtered[std::size_t(row)]].id;

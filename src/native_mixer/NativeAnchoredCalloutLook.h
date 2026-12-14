@@ -6,7 +6,9 @@ namespace armix::native_mixer {
 // One continuous JUCE path and one cached shadow across mixer callouts.
 class NativeAnchoredCalloutLook final:public NativePanelLook{
 public:
-    explicit NativeAnchoredCalloutLook(bool brighterRim=false):strongRim(brighterRim){}
+    using SurfacePainter=void(*)(juce::Graphics&,juce::Rectangle<int>);
+    explicit NativeAnchoredCalloutLook(bool brighterRim=false,SurfacePainter material=nullptr)
+        :strongRim(brighterRim),paintSurface(material){}
     int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 15;}
     float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 6.f;}
     void drawCallOutBoxBackground(juce::CallOutBox& box,juce::Graphics& g,const juce::Path& outline,juce::Image& cachedShadow)override{
@@ -24,14 +26,21 @@ public:
         // A thin static stroke gives a restrained glow without a second blur.
         g.setColour(juce::Colour(strongRim?0x4965ceedu:0x3465ceedu));
         g.strokePath(outline,juce::PathStrokeType(strongRim?5.f:4.f));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff282e32),0.f,r.getY(),
-            juce::Colour(0xff1d2327),0.f,r.getBottom(),false));
-        g.fillPath(outline);
+        if(paintSurface){
+            juce::Graphics::ScopedSaveState clip(g);
+            g.reduceClipRegion(outline);
+            paintSurface(g,r.getSmallestIntegerContainer());
+        }else{
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff282e32),0.f,r.getY(),
+                juce::Colour(0xff1d2327),0.f,r.getBottom(),false));
+            g.fillPath(outline);
+        }
         juce::ColourGradient rim(juce::Colour(strongRim?0xff9ae8fbu:0xf284cbe0u),0.f,r.getY(),juce::Colour(0xe6517a8c),0.f,r.getBottom(),false);
         rim.addColour(.48,juce::Colour(0xd45b91a4));
         g.setGradientFill(rim);g.strokePath(outline,juce::PathStrokeType(1.25f));
     }
 private:
     const bool strongRim;
+    const SurfacePainter paintSurface;
 };
 }

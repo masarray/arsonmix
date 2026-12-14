@@ -3850,7 +3850,7 @@ int runBankProbe(int argc,char** argv){
             NativeFxCatalogPicker panel("MAIN - FX 4",choices,false,[](auto){});
             panel.setSize(NativeFxCatalogPicker::preferredWidth,
                           juce::jmin(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-30));
-            NativeAnchoredCalloutLook look;
+            NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
             juce::CallOutBox box(panel,slot,&owner);
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
             const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
@@ -3871,6 +3871,28 @@ int runBankProbe(int argc,char** argv){
             const auto cramped=fxPickerFitArea({0,0,336,210},{214,158,102,28});
             check(narrow.getY()==68&&cramped.getY()==5,
                   "narrow views prefer below; insufficient vertical room uses the visible mixer area");
+        }
+        {
+            auto many=choices;
+            for(int i=0;i<60;++i)
+                many.push_back({"extra-"+juce::String(i),"ZZ Effect "+juce::String(i),{},"VST3"});
+            NativeFxCatalogPicker panel("MAIN - FX 4",many,false,[](auto){},[]{});
+            auto* list=dynamic_cast<juce::ListBox*>(panel.findChildWithID("fx.picker.list"));
+            auto* search=dynamic_cast<juce::TextEditor*>(panel.findChildWithID("fx.picker.search"));
+            auto* manage=panel.findChildWithID("fx.picker.manage");
+            check(list&&manage&&search&&list->getVerticalScrollBar().isVisible(),
+                  "large native FX catalog exposes a visible vertical scrollbar");
+            const auto initial=manage->getBounds();
+            check(initial.getHeight()==28&&initial.getY()>list->getBottom(),
+                  "footer has a full-height shared key outside the list clip");
+            const int last=int(many.size())-1;
+            list->scrollToEnsureRowIsOnscreen(last);
+            check(list->getVerticalScrollBar().getCurrentRangeStart()>0.&&
+                  list->getComponentForRowNumber(last)&&manage->getBounds()==initial,
+                  "last FX is reachable without moving the footer");
+            search->setText("Parametric EQ",false);search->onTextChange();
+            check(!list->getVerticalScrollBar().isVisible()&&manage->getBounds()==initial,
+                  "the rail disappears when results fit without displacing the footer");
         }
         {
             bool busy=true;
