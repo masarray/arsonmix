@@ -31,7 +31,7 @@ public:
         std::function<std::optional<P::Settings>(const juce::String&)> load;
     };
     explicit LimiterNativeEditor(P& p):AudioProcessorEditor(p),processor(p){
-        setOpaque(true);setResizable(true,false);setResizeLimits(590,400,1000,670);
+        setOpaque(true);setResizable(true,false);setResizeLimits(590,427,1000,670);
         for(unsigned i=0;i<dials.size();++i){
             auto& d=dials[i];d.setComponentID(ids[i]);d.setTitle(names[i]);d.setName(names[i]);
             d.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
@@ -81,7 +81,7 @@ public:
         presetName.setInputRestrictions(60);addChildComponent(presetName);
         savePreset.onClick=[this]{commitPresetName();};cancelPreset.onClick=[this]{showPresetSave(false);};
         presetName.onReturnKey=[this]{commitPresetName();};presetName.onEscapeKey=[this]{showPresetSave(false);};
-        showPresetSave(false);setSize(756,440);sync();
+        showPresetSave(false);setSize(704,467);sync();
     }
     ~LimiterNativeEditor()override{
         setHostVisible(false);
@@ -160,7 +160,7 @@ public:
             g.setColour(juce::Colour(0xff66747c));g.drawHorizontalLine(pane.deck.getY()+1,tray.getX()+7,tray.getRight()-7);
             for(unsigned i=0;i<dials.size();++i){
                 auto r=dials[i].getBounds();
-                label(g,names[i],r.withY(r.getY()-16).withHeight(15),10.f,i==1?0xffeec197:0xffc2d7dd);
+                label(g,names[i],r.withY(r.getY()-13).withHeight(13),10.f,i==1?0xffeec197:0xffc2d7dd);
             }
             label(g,"AUTO RELEASE",automatic.getBounds().translated(0,-19),9.f,0xffb5cbd2);
         }
@@ -210,9 +210,9 @@ public:
         reset.setBounds(plotBounds().withTrimmedTop(plotBounds().getHeight()-24).withTrimmedLeft(127).withWidth(55).withHeight(20));
         auto pane=panels();
         prepareMeterBox(pane.right.getWidth(),pane.right.getHeight());
-        auto deck=pane.deck.reduced(8,4).withTrimmedTop(12);
+        auto deck=pane.deck.reduced(8,3).withTrimmedTop(15);
         // Bring the controls to each other, without compressing the cap or vertical spacing.
-        deck=deck.withSizeKeepingCentre(std::min(600,deck.getWidth()),deck.getHeight());
+        deck=deck.withSizeKeepingCentre(std::min(550,deck.getWidth()),deck.getHeight());
         const int column=deck.getWidth()/5;
         for(auto& d:dials){auto a=deck.removeFromLeft(column);const int kw=std::min(90,a.getWidth()-4);
             d.setBounds(a.withSizeKeepingCentre(kw,std::min(103,a.getHeight())));}
@@ -226,7 +226,7 @@ public:
         pin.setBounds(option.withTrimmedTop(48).withTrimmedLeft(233).withWidth(109).withHeight(23));
     }
 private:
-    static constexpr int top=36,deckHeight=122,advancedHeight=128;
+    static constexpr int top=36,deckHeight=129,advancedHeight=128;
     static constexpr double historySeconds=3.;
     inline static constexpr std::array<const char*,4> ids{"limiter.gain","limiter.threshold","limiter.ceiling","limiter.release"};
     inline static constexpr std::array<const char*,4> names{"GAIN","THRESHOLD","CEILING","RELEASE"};
@@ -239,11 +239,11 @@ private:
     }
     struct Areas{juce::Rectangle<int> left,right,deck,readouts,status,options;};
     Areas panels()const{
-        auto b=getLocalBounds().reduced(getWidth()<680?10:14,0).withTrimmedTop(top+9).withTrimmedBottom(6);
+        auto b=getLocalBounds().reduced(getWidth()<680?10:14,0).withTrimmedTop(top+14).withTrimmedBottom(6);
         auto options=expanded?b.removeFromBottom(advancedHeight):juce::Rectangle<int>{};
-        const auto status=b.removeFromBottom(30);
-        const auto readouts=b.removeFromBottom(38);b.removeFromBottom(7);
-        const auto deck=b.removeFromBottom(deckHeight);b.removeFromBottom(10);
+        const auto status=b.removeFromBottom(30);b.removeFromBottom(8);
+        const auto readouts=b.removeFromBottom(38);b.removeFromBottom(12);
+        const auto deck=b.removeFromBottom(deckHeight);b.removeFromBottom(14);
         auto right=b.removeFromRight(std::clamp(getWidth()*27/100,164,204));b.removeFromRight(10);
         return {b,right,deck,readouts,status,options};
     }

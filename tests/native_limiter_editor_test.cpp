@@ -6,6 +6,11 @@
 namespace armix::builtin_fx {
 struct LimiterNativeEditorTestPeer {
     static void service(LimiterNativeEditor& editor,double now){editor.servicePresentation(now);}
+    static bool hasVerticalRhythm(const LimiterNativeEditor& editor){
+        const auto p=editor.panels();
+        return p.deck.getY()-p.left.getBottom()==14&&p.readouts.getY()-p.deck.getBottom()==12&&
+               p.status.getY()-p.readouts.getBottom()==8&&p.left.getHeight()>=140;
+    }
     static juce::Rectangle<int> lane(const LimiterNativeEditor& editor,unsigned index){
         const auto pane=editor.panels().right;
         using namespace armix::native_mixer::meter_art;
@@ -98,7 +103,7 @@ int main(int argc,char** argv){
     const auto now=juce::Time::getMillisecondCounterHiRes();
     LimiterNativeEditorTestPeer::service(*native,now);
     const auto face=snap();
-    check(face.isValid()&&face.getWidth()==756,"actual native renderer");
+    check(face.isValid()&&face.getWidth()==704,"actual native renderer");
     // Live meter packets and loudness analysis may change, but an untouched
     // dial (including the pointer pixels) stays visually identical.
     for(const auto* dial:{&gain,&threshold,&ceiling,&release}){
@@ -127,9 +132,10 @@ int main(int argc,char** argv){
     check(litPixels(held,0)>0&&litPixels(held,0)<inL&&
           litPixels(held,3)>0&&litPixels(held,3)<outL,
           "silence leaves a held LED after both live level bars fall");
-    for(const auto width:{590,756,1000}){
-        native->setSize(width,width==590?400:440);
+    for(const auto width:{590,704,1000}){
+        native->setSize(width,width==590?427:467);
         const auto bounds=native->getLocalBounds();
+        check(LimiterNativeEditorTestPeer::hasVerticalRhythm(*native),"editor bands keep their breathing room");
         const auto& close=find<juce::Button>(*native,"limiter.close");
         const auto& footer=find<juce::Button>(*native,"limiter.advanced");
         check(footer.getHeight()==28&&bounds.contains(footer.getBounds()),"footer is a full-height key");
@@ -140,7 +146,7 @@ int main(int argc,char** argv){
         }
         for(const auto* dial:{&gain,&threshold,&ceiling,&release})
             check(bounds.contains(dial->getBounds())&&dial->getHeight()>=86,"control geometry survives compact layout");
-        check(threshold.getBounds().getCentreX()-gain.getBounds().getCentreX()<=120,
+        check(threshold.getBounds().getCentreX()-gain.getBounds().getCentreX()<=110,
               "wide layout preserves the compact horizontal knob pitch");
         for(unsigned i=0;i<4;++i){
             const auto a=LimiterNativeEditorTestPeer::lane(*native,i);
@@ -150,7 +156,7 @@ int main(int argc,char** argv){
         check(!gain.getBounds().intersects(threshold.getBounds())&&
               !ceiling.getBounds().intersects(release.getBounds()),"rotary controls do not overlap");
     }
-    native->setSize(756,440);
+    native->setSize(704,467);
     if(argc==2){
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
         check(!file.exists()||file.deleteFile(),"remove stale raster");juce::FileOutputStream o(file);
