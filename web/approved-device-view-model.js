@@ -632,6 +632,8 @@
       OPERATOR_OUTPUT_MUTED:"Output explicitly muted.",
       OUTPUT_NOT_ARMED:"Output not armed. Check channel input and route.",
       MASTER_MUTED:"Master mute is active.",
+      MAIN_MUTED_CHECK_OTHER_OUTPUTS_SEPARATELY:"MAIN mute is active. Check other outputs separately.",
+      MAIN_FADER_AT_MINIMUM:"MAIN fader is at minimum. Raise MAIN slowly if you want to hear it.",
       CAPTURE_CALLBACK_NO_INPUT:"Driver pins exist, callback reports no input. Copy Audio Report."
     })[a.audioPathCode]||"Device readback only; actual audio is not certified.";
   }

@@ -10488,6 +10488,9 @@ private:
         if(bool(live.getProperty("masterMute",false)))return "MAIN_MUTED_CHECK_OTHER_OUTPUTS_SEPARATELY";
         if(int(live.getProperty("deviceInputChannels",0))>0&&
            int(live.getProperty("callbackInputChannels",0))==0)return "CAPTURE_CALLBACK_NO_INPUT";
+        const auto masterDb=live.getProperty("masterDb",{});
+        if((masterDb.isDouble()||masterDb.isInt())&&double(masterDb)<=-59.95)
+            return "MAIN_FADER_AT_MINIMUM";
         return "ROUTE_OPEN_CHECK_PCM";
     }
     void recordAudioPathTransition(const juce::var& live)
@@ -10546,6 +10549,12 @@ private:
         result << "=== SIGNAL PATH / NO-SOUND TRIAGE ===\n";
         result << "Observed stage: " << audioPathCode(status) << "\n";
         result << "Operator mute intent: " << (operatorOutputMuted_?"YES":"NO") << "\n";
+        const auto masterDb=status.getProperty("masterDb",{});
+        const auto masterMute=status.getProperty("masterMute",{});
+        if((masterDb.isDouble()||masterDb.isInt())&&masterMute.isBool())
+            result << "MAIN fader: " << juce::String(double(masterDb),1) << " dB | MAIN MUTE: "
+                   << (bool(masterMute)?"ON":"OFF") << "\n";
+
         result << "Mixer session: " << mixerSessionStatus_ << " | " << mixerSessionError_ << "\n";
         if(readbackBlocked){
             result << "Driver readback unavailable while render owner is stalled. "

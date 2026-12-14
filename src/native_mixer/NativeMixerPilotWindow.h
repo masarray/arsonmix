@@ -804,15 +804,6 @@ public:
         }
         if(legacy)legacy->setBounds(area);
         const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
-        constexpr int edge=10;
-        // The native Browser paints offscreen frames as JUCE siblings, so the
-        // assistant can float above its dock in the same top-level client area.
-        const auto petArea=area.withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
-            .withTrimmedBottom(mixerStatusBarHeight).reduced(edge);
-        const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
-        smartIoToast.placeIn(petArea,toastWidth);
-        smartIoToast.setOverlayAvailable(nativeSelected&&toastWidth>=NativeSmartIoToast::minimumWidth&&
-            petArea.getHeight()>=NativeSmartIoToast::preferredHeight);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;
         const auto channelCapacity=responsiveBankCapacity(mixerArea.getWidth(),padOpen);
         // The recovery button only reserves space while actually present.
@@ -844,6 +835,26 @@ public:
         // Keep the compact bank and pinned MAIN selected in shell coordinates;
         // a height-driven body transform must not change its breakpoints.
         native.setResponsiveBounds(logicalMixerArea,channelCapacity,padOpen?soundPad.get():nullptr,deckTop);
+        // Browser space first. When undocked, clamp the whole Assistant
+        // (including saved drag positions) away from the pinned MAIN column.
+        // Use the bank's actual column mapped through the mixer zoom/viewport.
+        constexpr int edge=10;
+        const auto safeBody=area.withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
+            .withTrimmedBottom(mixerStatusBarHeight).reduced(edge);
+        auto& bank=native.routingBank();
+        const auto mainColumn=getLocalArea(&bank,bank.pinnedMainColumn());
+        const auto rightDock=safeBody.withLeft(std::clamp(mixerArea.getRight()+edge,
+            safeBody.getX(),safeBody.getRight()));
+        const auto leftDock=safeBody.withRight(std::clamp(mixerArea.getX()-edge,
+            safeBody.getX(),safeBody.getRight()));
+        const auto leftOfMain=safeBody.withRight(std::clamp((mainColumn.isEmpty()?mixerArea.getX():mainColumn.getX())-edge,
+            safeBody.getX(),safeBody.getRight()));
+        const auto petArea=rightDock.getWidth()>=NativeSmartIoToast::minimumWidth?rightDock:
+            leftDock.getWidth()>=NativeSmartIoToast::minimumWidth?leftDock:leftOfMain;
+        const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
+        smartIoToast.placeIn(petArea,toastWidth);
+        smartIoToast.setOverlayAvailable(nativeSelected&&toastWidth>=NativeSmartIoToast::minimumWidth&&
+            petArea.getHeight()>=NativeSmartIoToast::preferredHeight);
         const auto ioArea=getLocalBounds().reduced(12);
         if(!audioIoWindow)audioPanel.setBounds(ioArea.withSizeKeepingCentre(juce::jmin(1050,ioArea.getWidth()),juce::jmin(740,ioArea.getHeight())));
         groupConfirm.setBounds(area.withSizeKeepingCentre(juce::jmin(470,area.getWidth()),juce::jmin(244,area.getHeight())));

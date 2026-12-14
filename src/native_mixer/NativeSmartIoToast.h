@@ -20,7 +20,7 @@ public:
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
         if(idleMs<=idleDelayMs)return 1.f;
         const auto easing=idleMs>=idleDelayMs+idleFadeMs?1.f:float(idleMs-idleDelayMs)/float(idleFadeMs);
-        return 1.f-.25f*easing;
+        return 1.f-.45f*easing;
     }
     NativeSmartIoToast() {
         // Only the drag handle, Close and explicit recovery actions capture input.
@@ -530,7 +530,7 @@ private:
 };
 static_assert(NativeSmartIoToast::idleSurfaceAlpha(0)==1.f);
 static_assert(NativeSmartIoToast::idleSurfaceAlpha(4500)==1.f);
-static_assert(NativeSmartIoToast::idleSurfaceAlpha(4610)==.875f);
-static_assert(NativeSmartIoToast::idleSurfaceAlpha(5000)==.75f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(4610)>.774f&&NativeSmartIoToast::idleSurfaceAlpha(4610)<.776f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(5000)==.55f);
 } // namespace armix::native_mixer
 

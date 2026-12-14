@@ -212,7 +212,10 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   assert.match(host,/smartIoToast.setOverlayAvailable\(nativeSelected/);
-  assert.match(host,/const auto petArea=area\.withTrimmedTop/);
+  assert.match(host,/const auto safeBody=area\.withTrimmedTop/);
+  assert.match(host,/getLocalArea\(&bank,bank\.pinnedMainColumn\(\)\)/);
+  assert.match(host,/leftDock:leftOfMain/);
+  assert.match(toast,/return 1\.f-\.45f\*easing/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
   assert.match(toast,/relative\{1\.f,1\.f\}/);
   assert.match(toast,/positionFile\.replaceWithText/);

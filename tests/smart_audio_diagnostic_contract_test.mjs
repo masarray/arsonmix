@@ -583,3 +583,11 @@ test("one CONTROL capture authority separates persistence work from real scope c
   assert.match(host,/servicePerformance\(state\);\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*if\(!mixerPresentationReady\(\)\)return;[^\n]*\s*#else\s*if\(!browser_\.loaded\)return;/);
   assert.match(host,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*if\(!mixerPresentationReady\(\)&&!performanceJob_\)return;\s*#else\s*if\(!browser_\.loaded&&!performanceJob_\)return;/);
 });
+
+test('no-sound triage distinguishes minimum MAIN level from mute, without modifying controls',()=>{
+  const triage=host.split('juce::String audioPathCode(')[1].split('void recordAudioPathTransition')[0];
+  assert.match(triage,/masterMute[\s\S]*?MAIN_MUTED_CHECK_OTHER_OUTPUTS_SEPARATELY[\s\S]*?masterDb[\s\S]*?MAIN_FADER_AT_MINIMUM/);
+  assert.doesNotMatch(triage,/setMaster|setOutputMuted|setMonitorEnabled/);
+  assert.match(host,/MAIN fader: [\s\S]*?MAIN MUTE: /);
+  assert.match(read('web/approved-device-view-model.js'),/MAIN_FADER_AT_MINIMUM:"MAIN fader is at minimum/);
+});

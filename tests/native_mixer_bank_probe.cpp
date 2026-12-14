@@ -4331,16 +4331,31 @@ int runBankProbe(int argc,char** argv){
         check(pet&&pet->isShowing()&&petClose&&petClose->isShowing()&&
               pet->caption()=="Here to help"&&submitted==0,
               "floating assistant is discoverable on a cold native shell without a device receipt");
-        check(pet->getRight()==shell.getWidth()-10&&
-              pet->getBottom()>=shell.getHeight()-64&&pet->getBottom()<shell.getHeight(),
-              "floating assistant sits inside the bottom-right mixer area above the footer");
+        const auto uncoveredMain=[&]{
+            const auto& bank=shell.nativeSurface().routingBank();
+            const auto main=shell.getLocalArea(&bank,bank.pinnedMainColumn());
+            return main.getWidth()>0&&!pet->getBounds().intersects(main);
+        };
+        check(uncoveredMain()&&pet->getBottom()>=shell.getHeight()-64&&
+              pet->getBottom()<shell.getHeight(),
+              "idle assistant leaves pinned MAIN visible, above the footer");
         check(!pet->hitTest(12,30)&&!petClose->hitTest(0,0)&&petClose->hitTest(12,12)&&
               pet->findChildWithID("mixer.smartIo.grip"),
               "body remains click-through while the drag grip and circular close stay available");
         shell.setBrowserMixerBody({0,0,310,shell.getHeight()});
-        check(pet->getRight()==shell.getWidth()-10&&pet->getRight()>310,
-              "a Browser dock never changes the assistant's full-window anchor");
+        check(uncoveredMain()&&pet->getRight()==shell.getWidth()-10&&pet->getX()>=320,
+              "right Browser dock takes priority over the mixer");
+        shell.setBrowserMixerBody({245,0,310,shell.getHeight()});
+        check(uncoveredMain()&&pet->getRight()<=235,"left Browser dock also leaves MAIN clear");
         shell.setBrowserMixerBody({});
+        shell.showFirstPlaybackDevice("Verified ASIO interface");
+        check(uncoveredMain(),"an Apply receipt cannot obscure MAIN in mixer-only mode");
+        pet->clearStatus();
+        shell.setMixerPreferredZoom(80);
+        shell.setSize(760,640);
+        check(uncoveredMain(),"height fit and zoom do not expose MAIN to toast overlap");
+        shell.setMixerPreferredZoom(100);
+        shell.setSize(555,780);
         shell.setSmartIoPlaybackDevice("Saved interface");
         check(pet->caption()=="Playback device"&&pet->getDescription()=="Playback device: Saved interface",
               "accepted output identity stays on the idle assistant");
@@ -4389,7 +4404,7 @@ int runBankProbe(int argc,char** argv){
         })JSON");
         shell.offerAudioIoRecovery(23);
         check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAudioIoInventory")&&
-              !shell.audioIoShowing()&&pet->recoveryShowing(),"disconnect only shows robot and reads inventory");
+              !shell.audioIoShowing()&&pet->recoveryShowing()&&uncoveredMain(),"disconnect offers recovery without obscuring MAIN");
         shell.offerAudioIoRecovery(23);
         check(submitted==1,"the same disconnect episode never opens or rereads the driver");
         shell.deviceInventory(inventory);

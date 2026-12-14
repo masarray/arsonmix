@@ -1284,6 +1284,10 @@ public:
         setOpaque(true);
     }
     ~NativeMixerBank()override{recoveryIo.setLookAndFeel(nullptr);for(auto* b:mixerCommands())b->setLookAndFeel(nullptr);dismissFxPicker();fxManager.reset();for(auto& strip:strips){strip->onWireGesture={};strip->onFxDrag={};}stopTimer();}
+    juce::Rectangle<int> pinnedMainColumn() const noexcept {
+        const BankColumns columns{getWidth(),capacity(),soundPad!=nullptr};
+        return getLocalBounds().withLeft(columns.boundary(columns.mainIndex()));
+    }
     std::function<void(juce::var)> onIntent;
     std::function<juce::var(bool includeScanFolders)> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
