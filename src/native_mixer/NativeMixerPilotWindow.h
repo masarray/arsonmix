@@ -417,6 +417,7 @@ private:
         audioPanel.onInspect=[this]{audioPanel.hide();showMixerWorkflow(Workflow::routing);native.toggleRoutesNavigator(true);};
         addChildComponent(smartIoToast);
         smartIoToast.setComponentID("mixer.smartIo.toast");
+        smartIoToast.setAlwaysOnTop(true);
         audioPanel.onApply=[this](juce::var request){
             if(!dispatchFile)return;
             if(request.getProperty("action",{}).toString()=="audioDeviceApply"){
@@ -457,6 +458,7 @@ private:
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
+            menu.addItem(22,"Show Smart I/O Assist");
             if(onBodyWorkspace){
                 menu.addSeparator();menu.addSectionHeader("Workspaces");
                 menu.addItem(16,"Mixer");menu.addItem(17,"Record");menu.addItem(18,"DLMS");
@@ -476,7 +478,8 @@ private:
             }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||result<1||result>21)return;
+                    if(!safe||!safe->nativeActive()||result<1||result>22)return;
+                    if(result==22){safe->smartIoToast.showAssistant();return;}
                     if(result>=19){
                         constexpr std::array<Workflow,3> overflow{Workflow::fx,Workflow::routing,Workflow::scenes};
                         safe->showMixerWorkflow(overflow[std::size_t(result-19)]);return;
@@ -560,6 +563,7 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         if(legacy)legacy->setVisible(!next);
         native.setVisible(next);
+        if(!next)smartIoToast.setOverlayAvailable(false);
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);quickSoundPad.setVisible(next);quickYouTube.setVisible(next);resumeAudio.setVisible(next&&outputHeld);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
@@ -651,7 +655,7 @@ public:
            active.getProperty("driverReadbackStale",{})!=juce::var(false)||
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)){
-            smartIoToast.dismiss();
+            smartIoToast.clearStatus();
             return; // error UI stays with the authoritative device panel
         }
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
@@ -726,9 +730,14 @@ public:
         }
         if(legacy)legacy->setBounds(area);
         const auto mixerArea=browserMixerBody.isEmpty()?area:area.getIntersection(browserMixerBody);
-        const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,std::max(0,mixerArea.getWidth()-20));
-        smartIoToast.setBounds(mixerArea.getX()+10,mixerArea.getY()+NativeMixerBank::workflowRibbonHeight+8,
-                               toastWidth,NativeSmartIoToast::preferredHeight);
+        constexpr int edge=10;
+        const auto petArea=mixerArea.withTrimmedTop(NativeMixerBank::workflowRibbonHeight)
+            .withTrimmedBottom(mixerStatusBarHeight).reduced(edge);
+        const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
+        smartIoToast.setBounds(petArea.getRight()-toastWidth,
+            petArea.getBottom()-NativeSmartIoToast::preferredHeight,toastWidth,NativeSmartIoToast::preferredHeight);
+        smartIoToast.setOverlayAvailable(nativeSelected&&toastWidth>=NativeSmartIoToast::minimumWidth&&
+            petArea.getHeight()>=NativeSmartIoToast::preferredHeight);
         const bool padOpen=nativeSelected&&soundPad&&soundPad->isVisible()&&mixerArea.getHeight()>0;
         const auto channelCapacity=responsiveBankCapacity(mixerArea.getWidth(),padOpen);
         // The recovery button only reserves space while actually present.
@@ -924,8 +933,7 @@ private:
     NativeSmartIoToast smartIoToast;
     juce::String smartIoRequest,lastAsioSuggestion;
     void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
-        if(!nativeSelected||smartIoToast.getWidth()<210)return;
-        smartIoToast.toFront(false);
+        if(!nativeSelected)return;
         smartIoToast.present(stage,endpoint,detail);
     }
     std::function<void(juce::var)> dispatchFile;

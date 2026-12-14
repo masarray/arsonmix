@@ -4210,6 +4210,25 @@ int runBankProbe(int argc,char** argv){
             for(auto* child:c.getChildren())if(auto* found=self(self,*child))return found;
             return nullptr;
         };
+        auto* pet=dynamic_cast<NativeSmartIoToast*>(shell.findChildWithID("mixer.smartIo.toast"));
+        auto* petClose=pet?dynamic_cast<juce::Button*>(pet->findChildWithID("mixer.smartIo.dismiss")):nullptr;
+        check(pet&&pet->isShowing()&&petClose&&petClose->isShowing()&&
+              pet->caption()=="Here to help"&&submitted==0,
+              "floating assistant is discoverable on a cold native shell without a device receipt");
+        check(pet->getRight()==shell.getWidth()-10&&
+              pet->getBottom()>=shell.getHeight()-64&&pet->getBottom()<shell.getHeight(),
+              "floating assistant sits inside the bottom-right mixer area above the footer");
+        check(!pet->hitTest(12,30)&&!petClose->hitTest(0,0)&&petClose->hitTest(12,12),
+              "only the circular button captures pointers");
+        petClose->onClick();
+        shell.showFirstPlaybackDevice("Test verified playback");
+        shell.setSize(570,780);
+        check(!pet->isVisible()&&submitted==0,"close persists through readback and resize without audio intents");
+        pet->showAssistant();
+        check(pet->isShowing()&&pet->caption()=="Here to help"&&submitted==0,
+              "explicit show restores idle assistant without replaying audio");
+        petClose->onClick();
+        shell.setSize(555,780);
         auto* recovery=locate(locate,shell);
         check(recovery&&recovery->isShowing()&&submitted==0&&shell.nativeActive(),
               "real desktop shows native recovery without an automatic transaction");

@@ -11,31 +11,62 @@ namespace armix::native_mixer {
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int preferredWidth=334,preferredHeight=84;
-    enum class Stage { detected, preparing, deviceReady, routeReady };
+    static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84;
+    enum class Stage { standby, detected, preparing, deviceReady, routeReady };
     NativeSmartIoToast() {
-        setInterceptsMouseClicks(false,false);
+        // The floating card never steals mixer clicks. Only its close button
+        // handles input; this is not a desktop-wide always-on-top window.
+        setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
+        addAndMakeVisible(close);
+        close.setComponentID("mixer.smartIo.dismiss");
+        close.setTitle("Hide Smart I/O Assist");
+        close.setDescription("Hides the assistant without changing audio");
+        close.setTooltip("Hide Smart I/O Assist");
+        close.onClick=[this]{dismissed=true;clearStatus();syncVisibility();};
+        setVisible(false);
+    }
+    void setOverlayAvailable(bool available){
+        if(overlayAvailable==available)return;
+        overlayAvailable=available;
+        if(!available)clearStatus();
+        syncVisibility();
+    }
+    void showAssistant(){
+        dismissed=false;
+        syncVisibility();
+        if(isVisible())toFront(false);
     }
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
-        if(endpoint.isEmpty()){dismiss();return;}
+        if(endpoint.isEmpty()||!isVisible()||dismissed)return;
         phase=stage;
         device=endpoint.substring(0,96);
         hint=detail.substring(0,96);
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
-        if(!isVisible())motionStarted=started;
-        life=stage==Stage::preparing?30'000u:stage==Stage::detected?5'000u:3'600u;
-        animateIn=!isVisible();
-        visibility=animateIn?0.f:1.f;
-        setVisible(true);
+        life=stage==Stage::preparing?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
         repaint();
     }
-    void dismiss(){stopTimer();setVisible(false);}
+    void clearStatus(){
+        phase=Stage::standby;
+        device="Smart I/O Assist";
+        hint.clear();
+        life=0u;
+        setTitle(device);
+        setDescription("Audio device setup and recovery");
+        if(isVisible()){
+            scheduleNextFrame(0u);
+            repaint();
+        }
+    }
+    void resized() override {
+        close.setBounds(getWidth()-32,7,24,24);
+    }
     juce::String caption() const {
         switch(phase){
+            case Stage::standby:return "Here to help";
             case Stage::detected:return "Interface detected";
             case Stage::preparing:return "Setting up audio";
             case Stage::routeReady:return "Audio is ready";
@@ -44,16 +75,13 @@ public:
         return {};
     }
     void paint(juce::Graphics& g) override {
-        if(visibility<=0.f)return;
-        const bool fading=visibility<1.f;
-        if(fading)g.beginTransparencyLayer(visibility);
         const auto body=panelBounds();
         g.setColour(juce::Colour(0x69000000));
         g.fillRoundedRectangle(body.translated(0.f,3.f).expanded(1.f),13.f);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff273139),
             body.getX(),body.getY(),juce::Colour(0xff161c22),body.getX(),body.getBottom(),false));
         g.fillRoundedRectangle(body,13.f);
-        const auto accent=(phase==Stage::preparing||phase==Stage::detected)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
+        const auto accent=(phase!=Stage::deviceReady&&phase!=Stage::routeReady)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
         g.setColour(accent.withAlpha(.50f));
         g.drawRoundedRectangle(body,13.f,1.f);
         // Keep imagery and text in separate centred columns (also when the
@@ -64,7 +92,7 @@ public:
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted));
         const int textHeight=hint.isEmpty()?39:55;
         auto text=juce::Rectangle<int>(art.getRight()+12,juce::roundToInt(body.getCentreY())-textHeight/2,
-            juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-24),textHeight);
+            juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
         g.setColour(juce::Colour(0xfff4fafc));
         g.drawFittedText(device,text.removeFromTop(20),juce::Justification::centredLeft,1);
@@ -76,9 +104,36 @@ public:
             g.setColour(juce::Colour(0xffa4b6bf));
             g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
         }
-        if(fading)g.endTransparencyLayer();
     }
 private:
+    class DismissButton final:public juce::Button{
+    public:
+        DismissButton():juce::Button("Hide Smart I/O Assist"){setWantsKeyboardFocus(true);}
+        bool hitTest(int x,int y) override {
+            const auto dx=float(x)-getWidth()*.5f,dy=float(y)-getHeight()*.5f;
+            return dx*dx+dy*dy<=144.f;
+        }
+        void paintButton(juce::Graphics& g,bool hover,bool down)override{
+            const auto circle=getLocalBounds().toFloat().reduced(2.f);
+            g.setColour(juce::Colour(down?0xff915757:hover?0xff43525c:0xff28343d));
+            g.fillEllipse(circle);
+            g.setColour(juce::Colour(hover||hasKeyboardFocus(false)?0xffbbdce7:0xff576b76));
+            g.drawEllipse(circle,1.f);
+            g.setColour(juce::Colour(0xfff2f8fc));
+            const auto x=circle.getCentreX(),y=circle.getCentreY();
+            g.drawLine(x-3.f,y-3.f,x+3.f,y+3.f,1.35f);
+            g.drawLine(x+3.f,y-3.f,x-3.f,y+3.f,1.35f);
+        }
+    };
+    void syncVisibility(){
+        const bool wanted=overlayAvailable&&!dismissed;
+        if(isVisible()==wanted)return;
+        setVisible(wanted);
+        if(!wanted){stopTimer();return;}
+        motionStarted=juce::Time::getMillisecondCounter();
+        toFront(false);
+        clearStatus();
+    }
     juce::Rectangle<float> panelBounds() const noexcept {
         return {4.f,3.f,juce::jmax(0.f,float(getWidth())-8.f),juce::jmax(0.f,float(getHeight())-11.f)};
     }
@@ -101,6 +156,10 @@ private:
             NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
         static const auto front=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_robo_pet_front_png,NativeMixerArtworkBinary::smart_io_robo_pet_front_pngSize);
+        juce::Graphics::ScopedSaveState artworkState(g);
+        // JUCE inherits opacity from the last colour (the card border is
+        // translucent). The sprites keep only their own PNG alpha.
+        g.setOpacity(1.f);
         const auto scene=art.toFloat();
         if(pet.isValid()){
             const float k=float(juce::jmin(motionAge,settleEnds))/float(settleEnds);
@@ -150,6 +209,7 @@ private:
             // overlap is at the left of the robot; both of its feet remain visible.
             auto base=scene.withWidth(scene.getWidth()*.735f).removeFromBottom(scene.getHeight()*.50f);
             base.translate(0.f,-1.5f);
+            g.setOpacity(1.f);
             g.drawImage(product,base,juce::RectanglePlacement(juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid));
         }
     }
@@ -255,28 +315,29 @@ private:
     void scheduleNextFrame(juce::uint32 elapsed){
         const auto age=juce::Time::getMillisecondCounter()-motionStarted;
         const auto pose=smartIoRobotPose(age,motionStarted);
-        const auto remaining=life-elapsed;
-        const auto fade=remaining<140u?16u:remaining-140u+1u;
-        const auto interval=(animateIn&&elapsed<180u)||age<settleEnds?16u:pose.nextFrame;
-        startTimer(int(juce::jmax(1u,juce::jmin(fade,interval))));
+        const auto remaining=life?life-elapsed:pose.nextFrame;
+        const auto frame=age<settleEnds?16u:pose.nextFrame;
+        startTimer(int(juce::jmax(1u,juce::jmin(2000u,juce::jmin(remaining,frame)))));
     }
     void timerCallback() override {
+        if(!isVisible()){stopTimer();return;}
+        if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto elapsed=juce::Time::getMillisecondCounter()-started;
-        if(elapsed>=life){dismiss();return;}
-        const float previousVisibility=visibility;
-        if(animateIn&&elapsed<180u)visibility=float(elapsed)/180.f;
-        else if(life-elapsed<=140u)visibility=float(life-elapsed)/140.f;
-        else visibility=1.f;
+        if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
         scheduleNextFrame(elapsed);
-        if(previousVisibility!=visibility)repaint(); // show/hide uses opacity only
-        else repaint(robotRepaintBounds());        // keep text and panel static
-
+        repaint(robotRepaintBounds()); // fixed panel, device image, label and close button
     }
-    Stage phase=Stage::preparing;
-    juce::String device,hint;
-    juce::uint32 started=0,motionStarted=0,life=3'600;
-    float visibility=0.f;
-    bool animateIn=false;
+    void visibilityChanged() override {
+        if(!isShowing())stopTimer();
+        else if(!isTimerRunning())scheduleNextFrame(0u);
+    }
+    void parentHierarchyChanged() override {visibilityChanged();}
+
+    DismissButton close;
+    Stage phase=Stage::standby;
+    juce::String device{"Smart I/O Assist"},hint;
+    juce::uint32 started=0,motionStarted=0,life=0;
+    bool overlayAvailable=false,dismissed=false;
 };
 } // namespace armix::native_mixer
 

@@ -159,10 +159,10 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(ack,/mixerBound[\s\S]*?outputMuted[\s\S]*?Stage::routeReady/);
   const timer=toast.split('void timerCallback()')[1].split('Stage phase=')[0];
   assert.doesNotMatch(timer,/phase\s*=|present\(/);
-  assert.match(toast,/setInterceptsMouseClicks\(false,false\)/);
+  assert.match(toast,/setInterceptsMouseClicks\(false,true\)/);
   const panelBounds=toast.split('panelBounds() const noexcept')[1].split('artworkBounds() const noexcept')[0];
   assert.doesNotMatch(panelBounds,/visibility|pose|elapsed/);
-  assert.match(timer,/else repaint\(robotRepaintBounds\(\)\)/);
+  assert.match(timer,/repaint\(robotRepaintBounds\(\)\)/);
 
   assert.match(toast,/smart_io_audio_interface_pngSize/);
   assert.match(toast,/smart_io_robo_pet_pngSize/);
@@ -204,4 +204,20 @@ test('Smart I/O recovery suggests but does not open a different physical output'
   const coordinator=read('src/NativeDeviceApplyCoordinator.h');
   assert.match(coordinator,/VERIFY_READBACK[\s\S]*?verifySuggestedRender\(r\)[\s\S]*?BIND_MIXER/);
   assert.match(main,/void serviceRetainedDeviceArrival\(\)\s*\{\s*if\(!deviceArrivalAt_\|\|pendingDeviceApply_\)return/);
+});
+
+test('floating assistant has an idle state, a close-only hit target and a manual reopen',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(host,/smartIoToast.setOverlayAvailable\(nativeSelected/);
+  assert.match(host,/setBounds\(petArea.getRight\(\)-toastWidth,[\s\S]*?petArea.getBottom\(\)-NativeSmartIoToast::preferredHeight/);
+  assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
+  assert.match(host,/menu.addItem\(22,"Show Smart I\/O Assist"\)/);
+  assert.match(host,/result==22\)\{safe->smartIoToast.showAssistant\(\);return;/);
+  assert.match(toast,/close.onClick=\[this\]\{dismissed=true;clearStatus\(\);syncVisibility\(\);\}/);
+  assert.match(toast,/overlayAvailable&&!dismissed/);
+  assert.match(toast,/phase=Stage::standby/);
+  assert.match(toast,/elapsed>=life\)\{clearStatus/);
+  assert.match(toast,/return dx\*dx\+dy\*dy<=144.f/);
+  assert.doesNotMatch(toast,/dispatchAudioIo|dispatchFile|onApply|beginManualAudioSetup/);
 });
