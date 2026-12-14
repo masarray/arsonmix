@@ -3855,7 +3855,11 @@ int runBankProbe(int argc,char** argv){
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
             const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
             auto* search=panel.findChildWithID("fx.picker.search");
-            auto* list=panel.findChildWithID("fx.picker.list");
+            auto* list=dynamic_cast<juce::ListBox*>(panel.findChildWithID("fx.picker.list"));
+            auto* favorites=panel.findChildWithID("fx.picker.favorites");
+            auto* topRow=list?list->getComponentForRowNumber(0):nullptr;
+            check(favorites&&favorites->isVisible()&&topRow&&topRow->getTitle()=="R Vox",
+                  "the actual picker renders the accepted favorite before non-favorite rows");
             const auto tip=box.getLocalPoint(&owner,juce::Point<int>{slot.getCentreX(),slot.getBottom()+4});
             check(fit.contains(box.getBounds())&&body.getY()>slot.getBottom()&&body.getRight()<=owner.getWidth(),
                   "FX callout stays below the clicked Add FX row and inside the mixer");

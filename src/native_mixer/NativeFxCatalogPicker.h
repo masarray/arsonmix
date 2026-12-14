@@ -99,7 +99,11 @@ public:
         list.setMultipleSelectionEnabled(false);
         list.getVerticalScrollBar().getProperties().set("armixRackScroll",true);
         status.setComponentID("fx.picker.status");prepareLabel(status,10.f,false,0xffabbcc3);
+        favoriteHeading.setComponentID("fx.picker.favorites");
+        prepareLabel(favoriteHeading,10.f,true,0xffe9c771);
+        favoriteHeading.setText("Favorites",juce::dontSendNotification);
         for(auto* c:std::array<juce::Component*,6>{&heading,&target,&search,&list,&status,&captionClose})addAndMakeVisible(*c);
+        addChildComponent(favoriteHeading);
         addChildComponent(managerButton);managerButton.setVisible(bool(manage));
         panelUtilityAction(managerButton);
         managerButton.onClick=[this,go=std::move(manage)]{if(go){close();juce::MessageManager::callAsync(go);}};
@@ -119,7 +123,10 @@ public:
         area.removeFromTop(7);
         auto bottom=area.removeFromBottom(35).withTrimmedTop(5);
         if(managerButton.isVisible())managerButton.setBounds(bottom.removeFromRight(juce::jmin(130,getWidth()/2)).withTrimmedBottom(2));
-        status.setBounds(bottom.withTrimmedRight(5));list.setBounds(area.withTrimmedBottom(3));
+        status.setBounds(bottom.withTrimmedRight(5));
+        favoriteHeading.setVisible(hasFavorites&&area.getHeight()>=82);
+        if(favoriteHeading.isVisible())favoriteHeading.setBounds(area.removeFromTop(17).withTrimmedLeft(9));
+        list.setBounds(area.withTrimmedBottom(3));
     }
     void paint(juce::Graphics& g) override {
         // The shared callout owns the body fill and rim, including the arrow.
@@ -168,12 +175,12 @@ private:
     std::vector<std::size_t> filtered;
     std::function<void(juce::String)> onChoose;
     std::function<juce::String()> unavailableReason;
-    juce::Label heading,target,status;
+    juce::Label heading,target,status,favoriteHeading;
     juce::TextEditor search;juce::ListBox list;
     armix::ui::FloatingCloseButton captionClose{"Close FX catalog"};
     NativePanelLook actionLook;
     juce::TextButton managerButton{"Plugin Manager"};
-    bool scanningNow=false,submitted=false;
+    bool scanningNow=false,submitted=false,hasFavorites=false;
     int getNumRows() override{return int(filtered.size());}
     // A real native button spans each quick row (single click, accessible
     // focus, accepted-state browse). The list virtualises the buttons.
@@ -181,16 +188,23 @@ private:
     public:
         QuickRow():juce::Button("FX catalog row"){}
         void assign(const FxCatalogChoice& next,bool selection){
+            if(choice.id!=next.id)committed=false;
             choice=next;selected=selection;
             setTitle(next.name);setDescription(next.category);repaint();
         }
+        void showCommit(){committed=true;repaint();}
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
-            const auto r=getLocalBounds().withTrimmedBottom(3).toFloat().reduced(.7f,.5f);
+            const auto r=getLocalBounds().withTrimmedBottom(3).toFloat().reduced(2.f,1.6f);
+            const bool lit=down||committed;
+            if(lit){
+                // Local strokes only, no texture, timer-driven animation or blur per row.
+                g.setColour(juce::Colour(0x346ceaff));g.drawRoundedRectangle(r.expanded(.4f),4.4f,2.5f);
+            }
             const bool focus=hasKeyboardFocus(false);
-            g.setColour(juce::Colour(down?0xff365b69:hover?0xff2c3c45:selected?0xff2b4855:0xff252e33));
+            g.setColour(juce::Colour(lit?0xff345b69:hover?0xff2c3c45:selected?0xff2b4855:0xff252e33));
             g.fillRoundedRectangle(r,4.f);
-            if(hover||selected||focus){
-                g.setColour(juce::Colour(focus?0xff91dbea:0xff629bab));
+            if(lit||hover||selected||focus){
+                g.setColour(juce::Colour(lit?0xffa6f1ff:focus?0xff91dbea:0xff629bab));
                 g.drawRoundedRectangle(r,4.f,1.f);
             }
             if(selected){
@@ -210,7 +224,7 @@ private:
             g.drawFittedText(choice.name,labels,juce::Justification::centredLeft,1);
         }
     private:
-        FxCatalogChoice choice;bool selected=false;
+        FxCatalogChoice choice;bool selected=false,committed=false;
     };
     void paintListBoxItem(int,juce::Graphics&,int,int,bool)override{}
     juce::Component* refreshComponentForRow(int row,bool selected,juce::Component* existing)override{
@@ -227,8 +241,10 @@ private:
     void returnKeyPressed(int row) override{commit(row);}
     void refresh(){
         filtered=filterFxChoices(choices,search.getText(),1);
+        const bool favorites=!filtered.empty()&&choices[filtered.front()].favorite;
+        if(favorites!=hasFavorites){hasFavorites=favorites;resized();}
         list.deselectAllRows();list.updateContent();
-        if(!filtered.empty())list.selectRow(0);
+        if(!filtered.empty()){list.selectRow(0);list.scrollToEnsureRowIsOnscreen(0);}
         status.setText(scanningNow?juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"):
             juce::String("Enter to add"),
             juce::dontSendNotification);
@@ -243,7 +259,13 @@ private:
         submitted=true;
         auto choice=choices[filtered[std::size_t(row)]].id;
         auto callback=std::move(onChoose);
-        close();callback(std::move(choice));
+        if(auto* key=static_cast<QuickRow*>(list.getComponentForRowNumber(row)))key->showCommit();
+        // Send the insert immediately; the short hold only lets the press read
+        // visually. A recycled/Dismissed callout is never kept alive by it.
+        juce::Timer::callAfterDelay(90,[safe=juce::Component::SafePointer<NativeFxCatalogPicker>(this)]{
+            if(safe)safe->close();
+        });
+        callback(std::move(choice));
     }
 };
 }

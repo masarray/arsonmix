@@ -2608,7 +2608,7 @@ private:
         // Same continuous outline as Pad Settings; constrain the viewport
         // below this exact slot instead of shifting/clamping an unrelated box.
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,this);
-        static NativeAnchoredCalloutLook popupLook;
+        static NativeAnchoredCalloutLook popupLook{true};
         box.setLookAndFeel(&popupLook);box.setArrowSize(12.f);
         box.updatePosition(anchor,fit);box.setAlwaysOnTop(true);
         fxPicker=&box;box.setDismissalMouseClicksAreAlwaysConsumed(false);
