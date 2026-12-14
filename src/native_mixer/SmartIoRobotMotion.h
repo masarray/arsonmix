@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <limits>
 
@@ -29,38 +28,59 @@ inline SmartIoRobotPose smartIoRobotPose(std::uint32_t age,std::uint32_t variati
         else wake(end-cue-ramp+1u);
         return ease(float(std::min(edge,ramp))/float(ramp));
     };
-    constexpr std::uint32_t blinkCycle=14030u;
-    constexpr std::array<std::uint32_t,5> blinkCues{820u,3190u,6980u,10130u,12590u};
-    constexpr std::uint32_t shut=55u, open=105u, blinkLength=shut+open;
-    const auto blinkTime=(age+variation%160u)%blinkCycle;
-    bool gotCue=false;
-    for(const auto cue:blinkCues){
-        if(blinkTime<cue){wake(cue-blinkTime);gotCue=true;break;}
-        if(blinkTime<cue+blinkLength){
-            const auto dt=blinkTime-cue;
-            p.eyelid=dt<=shut?1.f-ease(float(dt)/float(shut)):
-                ease(float(dt-shut)/float(open));
-            wake(std::min(16u,blinkLength-dt));gotCue=true;break;
+    // Counter-mixed lanes: no audio clock, global RNG or per-frame
+    // randomness. Each stable event has its own jittered start/duration.
+    const auto mix=[](std::uint32_t key) noexcept {
+        key^=key>>16;key*=0x7feb352du;key^=key>>15;key*=0x846ca68bu;return key^(key>>16);
+    };
+    const auto event=[&](std::uint32_t window,std::uint32_t salt) noexcept {
+        return mix(variation^salt^(window*0x9e3779b9u));
+    };
+
+    // Roughly two blinks in a short Ready toast, even without a head turn.
+    constexpr std::uint32_t blinkWidth=1850u;
+    const auto blinkWindow=age/blinkWidth, blinkTime=age%blinkWidth;
+    const auto blinkStart=[&](std::uint32_t w){
+        const auto h=event(w,0x395a307du);
+        return w==0u?445u+h%300u:385u+h%735u;
+    };
+    const auto blinkCue=blinkStart(blinkWindow);
+    const auto blinkHash=event(blinkWindow,0xc73fb641u);
+    const auto close=46u+blinkHash%15u;
+    const auto reopen=87u+(blinkHash>>9)%31u;
+    const auto done=blinkCue+close+reopen;
+    if(blinkTime<blinkCue)wake(blinkCue-blinkTime);
+    else if(blinkTime<done){
+        const auto dt=blinkTime-blinkCue;
+        p.eyelid=dt<=close?1.f-ease(float(dt)/float(close)):
+            ease(float(dt-close)/float(reopen));
+        wake(std::min(16u,done-blinkTime));
+    }else wake(blinkWidth-blinkTime+blinkStart(blinkWindow+1u));
+
+    constexpr std::uint32_t gazeWidth=2570u;
+    const auto gazeWindow=age/gazeWidth, gazeTime=age%gazeWidth;
+    const auto gazeStart=[&](std::uint32_t w){return 335u+event(w,0x56a19e3bu)%990u;};
+    const auto gazeCue=gazeStart(gazeWindow);
+    const auto gazeHash=event(gazeWindow,0x3112afa7u);
+    const auto gazeEnd=gazeCue+465u+(gazeHash>>3)%440u;
+    p.gaze=(gazeHash&1u?1.f:-1.f)*pulse(gazeTime,gazeCue,gazeEnd,142u);
+    if(gazeTime>=gazeEnd)wake(gazeWidth-gazeTime+gazeStart(gazeWindow+1u));
+
+    constexpr std::uint32_t moodWidth=2830u;
+    const auto moodWindow=age/moodWidth, moodTime=age%moodWidth;
+    const auto moodStart=[&](std::uint32_t w){return 570u+event(w,0x806fd875u)%1030u;};
+    const auto moodCue=moodStart(moodWindow);
+    const auto moodHash=event(moodWindow,0x6209b02fu);
+    const auto moodEnd=moodCue+495u+(moodHash>>4)%380u;
+    if(moodTime<moodCue)wake(moodCue-moodTime);
+    else if(moodTime<moodEnd){
+        switch(moodHash%3u){
+            case 0u:p.expression=SmartIoRobotExpression::curious;break;
+            case 1u:p.expression=SmartIoRobotExpression::delighted;break;
+            default:p.expression=SmartIoRobotExpression::focused;break;
         }
-    }
-    if(!gotCue)wake(blinkCycle-blinkTime+blinkCues.front());
-
-    constexpr std::uint32_t gazeCycle=4670u;
-    const auto gazeTime=age%gazeCycle;
-    p.gaze=((age/gazeCycle)%2u==0u?1.f:-1.f)*pulse(gazeTime,1310u,1960u,175u);
-    if(gazeTime>=1960u)wake(gazeCycle-gazeTime+1310u);
-
-    // Brief idle expressions have a third timeline, independent of blinking
-    // and head turns. Engine readiness is not inferred from any expression.
-    constexpr std::uint32_t moodCycle=11200u;
-    const auto mood=age%moodCycle;
-    if(mood<1470u)wake(1470u-mood);
-    else if(mood<2130u){p.expression=SmartIoRobotExpression::curious;wake(2130u-mood);}
-    else if(mood<4140u)wake(4140u-mood);
-    else if(mood<4730u){p.expression=SmartIoRobotExpression::delighted;wake(4730u-mood);}
-    else if(mood<6930u)wake(6930u-mood);
-    else if(mood<7430u){p.expression=SmartIoRobotExpression::focused;wake(7430u-mood);}
-    else wake(moodCycle-mood+1470u);
+        wake(moodEnd-moodTime);
+    }else wake(moodWidth-moodTime+moodStart(moodWindow+1u));
 
     constexpr std::uint32_t headCycle=5810u;
     const auto headTime=age%headCycle;

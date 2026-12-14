@@ -1,29 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/native_mixer/SmartIoRobotMotion.h"
+#include <array>
 #include <cassert>
 #include <cmath>
 
-using armix::native_mixer::smartIoRobotPose;
 using armix::native_mixer::SmartIoRobotExpression;
+using armix::native_mixer::smartIoRobotPose;
 int main() {
-    const auto blink=smartIoRobotPose(875,0);
-    const auto shifted=smartIoRobotPose(875,159);
-    assert(blink.eyelid < .01f && shifted.eyelid==1.f);
-    assert(blink.head==0.f && blink.gaze==0.f);
     const auto right=smartIoRobotPose(2450,0);
     const auto left=smartIoRobotPose(8260,0);
     assert(right.head>.95f && left.head<-.95f);
-    assert(right.eyelid==1.f && left.eyelid==1.f);
-    const auto glance=smartIoRobotPose(1500,0);
-    assert(glance.gaze>.95f && glance.head==0.f && glance.eyelid==1.f);
-    assert(smartIoRobotPose(0,0).expression==SmartIoRobotExpression::warm);
-    assert(smartIoRobotPose(1730,0).expression==SmartIoRobotExpression::curious);
-    assert(smartIoRobotPose(4500,0).expression==SmartIoRobotExpression::delighted);
-    assert(smartIoRobotPose(7200,0).expression==SmartIoRobotExpression::focused);
-    for(std::uint32_t age=0;age<30000;++age) {
-        const auto a=smartIoRobotPose(age,0), b=smartIoRobotPose(age,143);
-        assert(a.head==b.head && a.gaze==b.gaze);
-        assert(a.eyelid>=0.f && a.eyelid<=1.f && std::abs(a.head)<=1.f);
-        assert(a.nextFrame>0u && a.nextFrame<4000u);
+    auto w0=smartIoRobotPose(0,0);
+    assert(w0.expression==SmartIoRobotExpression::warm && w0.eyelid==1.f);
+    for(const std::uint32_t seed : {0u,1u,143u,837625u,0xffffffffu}) {
+        int blinks=0,shortToastBlinks=0;
+        std::uint32_t first=0,last=0,shortest=99999,longest=0;
+        bool closed=false, changesWithSeed=false, movesEyesAlone=false, blinksAlone=false;
+        std::array<bool,4> seen{};
+        for(std::uint32_t age=0;age<30000;++age) {
+            const auto a=smartIoRobotPose(age,seed), b=smartIoRobotPose(age,seed+97u);
+            assert(a.head==b.head); // Changing facial randomness never changes head timing.
+            changesWithSeed|=a.eyelid!=b.eyelid||a.gaze!=b.gaze||a.expression!=b.expression;
+            movesEyesAlone|=std::abs(a.gaze)>.9f&&a.head==0.f;
+            blinksAlone|=a.eyelid<.02f&&a.head==0.f;
+            seen[static_cast<unsigned>(a.expression)]=true;
+            if(a.eyelid<.15f&&!closed){
+                if(blinks==0)first=age;
+                else {shortest=std::min(shortest,age-last);longest=std::max(longest,age-last);}
+                last=age;++blinks;
+                if(age<3600u)++shortToastBlinks;
+            }
+            closed=a.eyelid<.15f;
+            assert(a.eyelid>=0.f&&a.eyelid<=1.f&&std::abs(a.head)<=1.f);
+            assert(a.nextFrame>0u&&a.nextFrame<4000u);
+        }
+        assert(first>=445u&&first<830u&&shortToastBlinks>=2);
+        assert(blinks>=15&&blinks<=17&&longest>shortest+220u&&shortest>950u);
+        assert(changesWithSeed&&movesEyesAlone&&blinksAlone);
+        assert(std::count(seen.begin(),seen.end(),true)>=3);
     }
 }

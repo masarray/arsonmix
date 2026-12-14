@@ -167,7 +167,7 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(toast,/paintFace\(g,petBox,stage,mirroredPose,false\);[\s\S]*?g.drawImage\(product/);
   assert.doesNotMatch(toast,/Maono|PS22|verifiedPs22/i);
   const motion=read("src/native_mixer/SmartIoRobotMotion.h");
-  assert.match(motion,/blinkCues[\s\S]*?gazeCycle[\s\S]*?headCycle/);
+  assert.match(motion,/blinkWidth[\s\S]*?gazeWidth[\s\S]*?moodWidth[\s\S]*?headCycle/);
   assert.match(toast,/AffineTransform::rotation\(tilt,[\s\S]*?reduceClipRegion\(headMask[\s\S]*?paintFace\(g,petBox,stage,mirroredPose,false\)/);
   assert.match(toast,/reduceClipRegion\(front\?frontGlass:sideGlass\)[\s\S]*?fillEllipse[\s\S]*?strokePath\(smile[\s\S]*?fillPath\(outer\)/);
   const first=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
