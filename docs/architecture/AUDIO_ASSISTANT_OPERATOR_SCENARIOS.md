@@ -44,3 +44,11 @@ guard. Physical acceptance: play Browser audio through MAIN with an FX rack,
 disconnect TWS, edit the detached rack, reconnect the same endpoint, verify
 current rack and both meter/output channels, and repeat with MASTER muted and
 with an unrelated default output becoming active.
+
+Also test one ACTIVE notification arriving during a device Apply. Recover only
+if the original binding is still selected after Apply settles; a newer manual
+selection wins. Test playback with the headset mic closed first, then test
+with the headset mic intentionally opened. On Windows 11, Bluetooth Classic
+can use mono HFP on the same endpoint ID as stereo A2DP; confirm audible L/R
+separation, not just endpoint identity or meter activity. See [Microsoft's
+Bluetooth Classic audio documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/bluetooth/bluetooth-classic-audio#selection-of-a2dp-and-hfp-endpoints).

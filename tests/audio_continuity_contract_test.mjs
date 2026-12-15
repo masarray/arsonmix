@@ -1670,7 +1670,10 @@ test('OS arrival restores an exact retained endpoint without trusting a progress
  assert.match(main,/deviceArrivalAt_=now;\s*deviceArrivalCallback_=engine_\.directCallbackCount\(\)/);
  assert.match(arrival,/progressing&&\(engine_\.directRouteAuthorized\(\)\|\|engine_\.retainedWasapiCallbackMatches\(\)\)/);
  assert.match(arrival,/wanted=\*verifiedWasapiSetup_;[\s\S]*?retainedWasapiReopenTargetAvailable\(wanted\)/);
- assert.match(main,/audioEndpointArrival_\.take\(\)/);
+ // A single ACTIVE notification while Apply is busy must not be consumed.
+ assert.match(main,/if\(!pendingDeviceApply_&&!deviceApply_\.busy\(\)&&audioEndpointArrival_\.take\(\)\)/);
+ // Recheck an explicit Apply after endpoint readback, before reopening.
+ assert.match(arrival,/retainedWasapiReopenTargetAvailable\(wanted\)\)return;\s*if\(pendingDeviceApply_\|\|engine_\.retainedNativeEpoch\(\)!=owner/);
  assert.match(read('engine/device/WindowsEndpointArrival.h'),/state==DEVICE_STATE_ACTIVE\) arrived_\.store/);
  assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
  assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);

@@ -21536,7 +21536,7 @@ private:
             armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease||automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
         if(wasapi&&!engine_.retainedWasapiReopenTargetAvailable(wanted))return;
-        if(engine_.retainedNativeEpoch()!=owner||!engine_.allOutputsDisarmed()||
+        if(pendingDeviceApply_||engine_.retainedNativeEpoch()!=owner||!engine_.allOutputsDisarmed()||
            automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
         lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
         if(!armStartupDeviceOpen()){deviceArrivalAt_=0;return;}
@@ -23035,7 +23035,9 @@ private:
         }
 #endif
 #if defined(_WIN32)
-        if(audioEndpointArrival_.take()&&!pendingDeviceApply_&&!deviceApply_.busy()){
+        // Leave the coalesced MMDevice signal pending while an Apply owns the device.
+        // On the next idle tick, recovery still has to prove the current binding.
+        if(!pendingDeviceApply_&&!deviceApply_.busy()&&audioEndpointArrival_.take()){
             const auto now=monotonicMilliseconds();
             if(!deviceArrivalAt_||now-deviceArrivalAt_>8000){
                 deviceArrivalAt_=now;
