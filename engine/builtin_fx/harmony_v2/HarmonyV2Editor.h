@@ -100,8 +100,8 @@ public:
         };
         for(std::size_t i=0;i<voice_.size();++i){
             auto& b=voice_[i];b.setLookAndFeel(&skin_);b.setComponentID("harmony-v2.voice-"+juce::String(int(i+1)));
-            b.setButtonText("");b.setTitle(juce::String("Harmony voice ")+juce::String(int(i+1)));
-            b.setTooltip("Enable harmony voices through this role");
+            b.setButtonText("");b.setTitle("Up to "+juce::String(int(i+1))+" backing voices");
+            b.setTooltip("Set the number of backing voices here. Click again to reduce it.");
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
             b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(colours_[i+1]));
             b.onClick=[this,i]{if(!canEdit(2))return;const int n=int(fx_.values()[2]);
