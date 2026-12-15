@@ -123,8 +123,6 @@ public:
             // Auto/shutdown checkpoints are already committed by logical FX
             // transactions: no unsolicited PCM/device reads or output ARM.
             if(c.automatic)return {SaveAction::unchanged,nullptr};
-            if(c.secondaryArmed)
-                return {SaveAction::reject,"Stop STREAM before exporting offline FX"};
             return {SaveAction::exportLogical,nullptr};
         }
         if(!c.channelIdInstalled && !c.m4Installed && !c.secondaryArmed) {
@@ -139,9 +137,10 @@ public:
            (!c.physicalOpen || !c.directAuthorized || c.mainInterrupted))
             return {SaveAction::reject,
                     "Automatic checkpoint paused until audio device recovery"};
-        if(c.secondaryArmed && !(c.liveCapture&&c.channelIdInstalled&&
+        if(c.secondaryArmed && !(!c.automatic&&c.channelIdInstalled) &&
+           !(c.liveCapture&&c.channelIdInstalled&&
             c.physicalOpen&&c.directAuthorized&&!c.retainedNative&&!c.mainInterrupted))
-            return {SaveAction::reject, "Stop STREAM before saving the mixer"};
+            return {SaveAction::reject, "No verified installed mixer snapshot available"};
         return {SaveAction::captureInstalled, nullptr};
     }
 

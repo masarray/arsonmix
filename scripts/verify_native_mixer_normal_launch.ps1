@@ -59,13 +59,15 @@ public static class NativeFieldWindow {
     public static bool AssistantIsOrdinaryPopup(IntPtr h) {
         return (GetWindowStyle(h,-20)&8)==0 && (GetWindowStyle(h,-16)&0x40000000)==0; // no TOPMOST, no WS_CHILD
     }
-    public static bool AssistantVisibilityDuringOwnerMove(IntPtr owner,IntPtr assistant){
+    public static string AssistantVisibilityDuringOwnerMove(IntPtr owner,IntPtr assistant){
         IntPtr receipt;
-        if(!IsWindowVisible(assistant))return false;
-        if(SendMessageTimeout(owner,0x0231,IntPtr.Zero,IntPtr.Zero,2,1500,out receipt)==IntPtr.Zero)return false;
+        if(!IsWindowVisible(assistant))return "not-visible-before";
+        if(SendMessageTimeout(owner,0x0231,IntPtr.Zero,IntPtr.Zero,2,4000,out receipt)==IntPtr.Zero)return "enter-timeout";
         bool hidden=!IsWindowVisible(assistant);
-        if(SendMessageTimeout(owner,0x0232,IntPtr.Zero,IntPtr.Zero,2,1500,out receipt)==IntPtr.Zero)return false;
-        return hidden&&IsWindowVisible(assistant);
+        if(SendMessageTimeout(owner,0x0232,IntPtr.Zero,IntPtr.Zero,2,4000,out receipt)==IntPtr.Zero)return "exit-timeout";
+        for(int i=0;i<40&&!IsWindowVisible(assistant);++i)System.Threading.Thread.Sleep(25);
+        if(!hidden)return "not-hidden-during";
+        return IsWindowVisible(assistant)?"ok":"not-restored-after";
     }
     public static long AssistantHit(IntPtr h, int target) {
         IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware V2
@@ -139,13 +141,15 @@ try {
         if ($assistant -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
     } while ($assistant -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $assistantDeadline)
     if ($assistant -eq [IntPtr]::Zero -or ![NativeFieldWindow]::AssistantIsOrdinaryPopup($assistant) -or
-        ![NativeFieldWindow]::IsWindowEnabled($h) -or
-        [NativeFieldWindow]::AssistantHit($assistant,0) -ne -1 -or
-        [NativeFieldWindow]::AssistantHit($assistant,1) -ne 1 -or
-        [NativeFieldWindow]::AssistantHit($assistant,2) -ne 1 -or
-        ![NativeFieldWindow]::AssistantVisibilityDuringOwnerMove($h,$assistant)) {
-        throw 'NATIVE_ASSISTANT_OWNED_MODELESS_HIT_TEST_FAILED'
+        ![NativeFieldWindow]::IsWindowEnabled($h)) { throw 'NATIVE_ASSISTANT_OWNED_MODELESS_WINDOW_FAILED' }
+    $corner = [NativeFieldWindow]::AssistantHit($assistant,0)
+    $body = [NativeFieldWindow]::AssistantHit($assistant,1)
+    $close = [NativeFieldWindow]::AssistantHit($assistant,2)
+    if ($corner -ne -1 -or $body -ne 1 -or $close -ne 1) {
+        throw "NATIVE_ASSISTANT_OWNED_MODELESS_HIT_TEST_FAILED corner=$corner body=$body close=$close"
     }
+    $move = [NativeFieldWindow]::AssistantVisibilityDuringOwnerMove($h,$assistant)
+    if ($move -ne 'ok') { throw "NATIVE_ASSISTANT_OWNED_MODELESS_MOVE_TEST_FAILED $move" }
     $receipt | Add-Member -NotePropertyName assistantOwnedModelessHitTest -NotePropertyValue $true -Force
     $width = $rect.Right - $rect.Left
     $height = $rect.Bottom - $rect.Top

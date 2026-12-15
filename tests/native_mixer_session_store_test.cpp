@@ -199,7 +199,7 @@ static void checkSessionControlPlans() {
     save.m4Installed=true;
     assert(Recovery::planSave(save).action==Save::exportLogical);
     save.secondaryArmed=true;
-    assert(Recovery::planSave(save).action==Save::reject);
+    assert(Recovery::planSave(save).action==Save::exportLogical); // read-only export, no stream operation
     save.secondaryArmed=false;
     save.vendorEditorOpen=true;
     assert(Recovery::planSave(save).action==Save::reject);
@@ -235,7 +235,10 @@ static void checkSessionControlPlans() {
     assert(Recovery::planSave(save).action==Save::reject);
     save.mainInterrupted=false;
     save.secondaryArmed=true;
-    assert(Recovery::planSave(save).action==Save::reject);
+    assert(Recovery::planSave(save).action==Save::reject); // automatic checkpoints retain existing fences
+    save.automatic=false;
+    assert(Recovery::planSave(save).action==Save::captureInstalled); // explicit may export controls without stopping STREAM
+    save.automatic=true;
     save.liveCapture=true;
     assert(Recovery::planSave(save).action==Save::captureInstalled);
     save.retainedNative=true;
@@ -3641,6 +3644,28 @@ static void checkLiveControlsCheckpoint() {
     assert(loaded.masterGain==.21f&&loaded.resumeMain==false&&loaded.inserts[0].bypass);
     assert(states.size()==1&&states[0].bytes==blob.bytes);
     assert(loaded.roster.find({1})->faderLinear==.32f);
+
+    // Save during playback exports a separate file. Exact matching checkpoint
+    // FX remains usable and an unknown instance cannot inherit someone
+    // else's blob even if the vendor and slot match.
+    NativeMixerSessionStore::LivePortableResult portable;
+    const auto exactFile=studio.getChildFile("verified-live.smix");
+    assert(store.exportLiveSnapshot(exactFile,live,portable).isEmpty());
+    assert(portable.usedVerifiedFx&&portable.omittedFx==0);
+    assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.21f&&loaded.inserts.front().bypass&&states[0].bytes==blob.bytes);
+    const auto exactHash=juce::SHA256(exactFile);
+    auto unknown=live;
+    unknown.inserts[0].instanceId="g5c-777";
+    assert(store.exportLiveSnapshot(exactFile,unknown,portable).isNotEmpty());
+    assert(juce::SHA256(exactFile)==exactHash);
+    const auto partialFile=studio.getChildFile("controls-live.smix");
+    assert(store.exportLiveSnapshot(partialFile,unknown,portable).isEmpty());
+    assert(!portable.usedVerifiedFx&&portable.omittedFx==1);
+    assert(NativeMixerSessionStore::readFile(partialFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.21f&&loaded.roster.find({1})->faderLinear==.32f);
+    assert(loaded.inserts.empty()&&loaded.roster.find({1})->insertCatalogIds.empty()&&states.empty());
+    assert(head.loadFileAsString()==generation);
     const auto overlay=studio.getChildFile("MixerSession").getChildFile("LIVE_CONTROLS");
     juce::String durable;
     assert(NativeMixerSessionStore::Input::text(overlay,NativeMixerSessionStore::maxJson+128,durable));

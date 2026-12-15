@@ -331,6 +331,50 @@ public:
             ?juce::String{}:juce::String("Cannot atomically publish live checkpoint");
     }
 
+    struct LivePortableResult {
+        bool usedVerifiedFx=false;
+        std::size_t omittedFx=0;
+    };
+
+    // IO worker only. This is a separate, explicitly labelled recovery copy,
+    // never the selected full Save target and never a new durable HEAD.
+    juce::String exportLiveSnapshot(const juce::File& file,MixerSessionDocument draft,
+                                    LivePortableResult& result) const {
+        result={};
+        if(file.exists()||draft.logicalOnly||!armix::shows::detail::uuid(draft.id))
+            return "Cannot create a separate live snapshot";
+        std::vector<armix::shows::BinaryState> states;
+        const auto count=draft.inserts.size();
+        if(count){
+            const auto head=root_.getChildFile("HEAD");
+            const auto generation=readPointer(head);
+            MixerSessionDocument verified;
+            auto candidate=draft;
+            if(generation.isNotEmpty()&&
+               readGeneration(root_.getChildFile("versions").getChildFile(generation),verified,states).isEmpty()&&
+               generation==readPointer(head)&&attachLiveHashes(verified,candidate)){
+                std::set<juce::String> wanted;
+                for(const auto& insert:candidate.inserts)wanted.insert(insert.sha256);
+                std::erase_if(states,[&](const auto& blob){return !wanted.contains(blob.sha256);});
+                draft=std::move(candidate);
+                result.usedVerifiedFx=true;
+            }else{
+                // Do not reindex a half-matched rack (MIDI/shortcuts are
+                // slot-sensitive). An empty rack in the recovery copy can
+                // open normally; the running rack is untouched.
+                result.omittedFx=count;
+                states.clear();
+                draft.inserts.clear();
+                draft.rackBypassed.clear();
+                auto roster=draft.roster.channels();
+                for(auto& channel:roster)channel.insertCatalogIds.clear();
+                if(!draft.roster.restoreExact(draft.acceptedRevision,roster))
+                    return "Cannot encode the controls-only mixer roster";
+            }
+        }
+        return writeFile(file,std::move(draft),states);
+    }
+
     // Read normal HEAD only: no silent fallback to an older performance.
     juce::String load(MixerSessionDocument& out,
                       std::vector<armix::shows::BinaryState>& states,

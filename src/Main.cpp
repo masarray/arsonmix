@@ -7439,7 +7439,8 @@ private:
                job.graphRevision!=engine_.sessionCheckpointStamp().graph)
                 error="Mixer changed while preparing Save; prior file preserved";
             else if(std::chrono::steady_clock::now()>=job.deadline)
-                error="Save timed out while waiting for mixer or FX state; prior file preserved";
+                error=busy?"Save timed out while waiting for another mixer operation":
+                    savePortableLiveSnapshot(job.file);
             else if(busy||catalog_.busy()||engine_.isGraphSwitchPending())
                 error="RUNTIME_VST3_STATE_PENDING"; // wait for the current IO job, do not cancel Save
             else error=saveMixerSession(false,job.file);
@@ -12566,6 +12567,47 @@ private:
         return {};
     }
 
+    juce::String savePortableLiveSnapshot(const juce::File& requestedFile) {
+        if(requestedFile==juce::File{}||mixerSessionWorker_.busy())
+            return "Mixer snapshot worker is busy";
+        using Store=armix::session::NativeMixerSessionStore;
+        armix::session::MixerSessionDocument doc;
+        const auto error=engine_.captureLiveMixerControls(doc);
+        if(error.isNotEmpty())return error;
+        doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
+        doc.savedMs=juce::Time::currentTimeMillis();
+        if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
+        doc.soundPadBank=soundPad_.captureBank();
+        for(auto& insert:doc.inserts)
+            if(resolveStoredFxIdentity(insert,true).isNotEmpty())
+                insert.stateUnavailable=true; // only a matching full rack can be reused
+        struct Receipt {juce::File file;Store::LivePortableResult result;};
+        auto receipt=std::make_shared<Receipt>();
+        const auto studio=settingsDirectory();
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        if(!mixerSessionWorker_.rackArchive(
+            [requestedFile,studio,receipt,doc=std::move(doc)]() mutable -> juce::String {
+                auto parent=requestedFile.getParentDirectory();
+                receipt->file=parent.getNonexistentChildFile(
+                    requestedFile.getFileNameWithoutExtension()+" - live snapshot",".smix");
+                if(!armix::midi::MappingStore::portableSnapshot(studio,doc.id,doc.midiMappings))
+                    return "Cannot export durable MIDI mappings";
+                return Store(studio).exportLiveSnapshot(receipt->file,std::move(doc),receipt->result);
+            },[safe,receipt,requestedFile](juce::String failure){
+                if(!safe)return;
+                if(failure.isNotEmpty()){safe->finishMixerFileSave(requestedFile,failure);return;}
+                const auto detail=receipt->result.omittedFx?
+                    juce::String(" · controls saved, FX not included"):
+                    receipt->result.usedVerifiedFx?" · last verified FX settings":" · current controls";
+                safe->portableMixerSaveTarget_.reset();
+                safe->portableQuitAfterSave_=false; // a fallback is not permission to close
+                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_SAVED",receipt->file.getFileName()+detail);
+                safe->emitMixerSessionAck("SAVE",{},receipt->file);
+                safe->emitNotice("Saved "+receipt->file.getFileName()+detail);
+            }))return "Mixer snapshot worker unavailable";
+        return {};
+    }
+
     juce::String saveMixerSession(bool resumeMain, const juce::File& exportFile={},
                                     bool shutdownCheckpoint=false) {
         const bool automatic=exportFile==juce::File{};
@@ -12611,7 +12653,7 @@ private:
         save.physicalOpen=audio!=nullptr && audio->isOpen();
         save.directAuthorized=engine_.directRouteAuthorized();
         save.mainInterrupted=engine_.mainInterruptedByDevice();
-        save.liveCapture=!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&
+        save.liveCapture=!shutdownCheckpoint&&(!automatic||!engine_.allOutputsDisarmed())&&
             engine_.canCaptureLiveMixerSession(!automatic);
         const auto decision=Recovery::planSave(save);
         if(decision.action==Recovery::SaveAction::reject)
@@ -12628,17 +12670,23 @@ private:
         // A known failed live FX cannot supply authoritative binary state.
         // Reject before temporary output mute; logical/offline export above
         // stays available and the last verified checkpoint is untouched.
+        if(!automatic&&save.channelIdInstalled&&
+           (engine_.hasRuntimeFxFault()||(!engine_.allOutputsDisarmed()&&!save.liveCapture)))
+            return savePortableLiveSnapshot(exportFile);
         if(engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
         if(!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&!save.liveCapture)
-            return automatic?"Live mixer checkpoint deferred: FX state requires offline capture":
-                "Save needs a verified FX snapshot. Audio unchanged; stop output manually before saving this rack";
+            return "Verified mixer state unavailable; audio unchanged";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         // The worker captures off the mixer render gate. No transient mute
         // while waiting for vendor state, and no stale recovery checkpoint.
         if(LiveAudioEngine::runtimeVst3IsolationRequired()){
             if(automatic&&(pendingRuntimeSave_||fxRackFileChooser_))return "Explicit FX or mixer file operation pending";
             const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
-            if(preparation.isNotEmpty())return preparation;
+            if(preparation.isNotEmpty()){
+                if(!automatic&&save.channelIdInstalled&&preparation!="RUNTIME_VST3_STATE_PENDING")
+                    return savePortableLiveSnapshot(exportFile);
+                return preparation;
+            }
         }
 #endif
         // Only a CONTROL-approved installed session reaches the temporary
@@ -12661,6 +12709,7 @@ private:
                 const bool monitoring=engine_.isMonitorEnabled();
                 const auto epoch=engine_.dryRoutingLabEpoch();
                 const auto revision=engine_.outputArmRevision();
+                if(!automatic&&monitoring)return "Audio changed while preparing the mixer snapshot";
                 if(monitoring)engine_.setOutputMuted(true);
                 error=engine_.captureNativeMixerSession(doc,states);
                 const auto mayResume=[&]{
@@ -12679,6 +12728,10 @@ private:
                error.startsWith("FX state not quiescent:"))
                 return "RUNTIME_VST3_STATE_PENDING"; // lease/deadline owned by the explicit Save
 #endif
+            if(!automatic&&save.liveCapture&&save.channelIdInstalled&&
+               (error.startsWith("FX state not quiescent:")||
+                error.startsWith("FX state snapshot unavailable:")))
+                return savePortableLiveSnapshot(exportFile);
             return error;
         }
         // The periodic autosave caller passes false because speakers must

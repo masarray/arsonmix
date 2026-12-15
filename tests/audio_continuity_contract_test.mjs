@@ -1464,7 +1464,7 @@ test('persistent endpoint loss offers existing setup without automatic output or
 
 test('live-safe complete session snapshot does not mute or take a render permit',()=>{
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
- assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
+ assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&\(!automatic\|\|!engine_\.allOutputsDisarmed\(\)\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
  const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
  assert.match(live,/captureNativeMixerSession\(doc,states,false,true,!automatic\)/);
  assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
@@ -1773,4 +1773,19 @@ test('explicit Apply holds a faulted isolated owner from its own checkpoint with
  assert.match(main,/if\(pendingDeviceApply_\) \{[\s\S]*?superseded FX capture",false/);
  assert.ok(batch.indexOf('Duplicate isolated VST3 slot or instance identity')<batch.indexOf('alreadyHeld->contains(insert.instanceId)'));
  assert.match(batch,/if\(alreadyHeld&&alreadyHeld->contains\(insert.instanceId\)\)continue/);
+});
+
+test('explicit live Save falls back to a read-only portable copy without muting MAIN or STREAM',()=>{
+  const portable=main.split('juce::String savePortableLiveSnapshot(')[1]
+      .split('juce::String saveMixerSession(')[0];
+  assert.match(portable,/captureLiveMixerControls\(doc\)/);
+  assert.match(portable,/getNonexistentChildFile[\s\S]*? - live snapshot[\s\S]*?exportLiveSnapshot/);
+  assert.match(portable,/controls saved, FX not included/);
+  assert.doesNotMatch(portable,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput|stopAudio|tryBegin/);
+  const store=read('src/NativeMixerSessionStore.h');
+  const exportBody=store.split('juce::String exportLiveSnapshot(')[1].split('// Read normal HEAD')[0];
+  assert.match(exportBody,/if\(file.exists\(\)/);
+  assert.match(exportBody,/attachLiveHashes\(verified,candidate\)/);
+  assert.match(exportBody,/draft.inserts.clear\(\)[\s\S]*?insertCatalogIds.clear\(\)/);
+  assert.doesNotMatch(exportBody,/\bcommit\(/);
 });
