@@ -6476,6 +6476,48 @@ private:
         driverBufferPeakR_.store(right,std::memory_order_relaxed);
     }
 
+    struct VirtualPcmWork final {bool application,browser,soundPad;};
+    struct VirtualPcmBlock final {
+        static_assert(armix::mixer::maxVirtualPcmSources>=4);
+        std::array<armix::mixer::DynamicPlayerPcmBlock,armix::mixer::maxVirtualPcmSources> views{};
+        std::size_t count=0;
+        std::span<const armix::mixer::DynamicPlayerPcmBlock> blocks() const noexcept {
+            return {views.data(),count};
+        }
+    };
+    // Requires the captured render-clock lease. No device queries, output
+    // authorization, hardware receipt, or emission to a physical endpoint.
+    VirtualPcmWork pullVirtualPcmIngress(int samples) noexcept {
+        if(samples<=0||samples>maxFrames)return {};
+        const bool application=applicationIngress_.pull(
+            applicationScratch_[0].data(),applicationScratch_[1].data(),samples);
+        const bool browser=browserIngress_.pull(
+            browserScratch_[0].data(),browserScratch_[1].data(),samples);
+        const bool soundPad=soundPad_.hasWork();
+        if(soundPad)soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
+        return {application,browser,soundPad};
+    }
+    // Read each admitted virtual source once, independently of how many
+    // ChannelIds reference it. Lifecycle must prepare these sources for the
+    // active clock rate before calling from any additional clock context.
+    VirtualPcmBlock collectVirtualPcm(int samples,bool graphAccepted,
+                                      VirtualPcmWork work) noexcept {
+        VirtualPcmBlock pcm;
+        if(!graphAccepted)return pcm;
+        if(samples<=maxFrames&&playerDeck_.isPlayingRequested()){
+            playerDeck_.pull(playerScratch_[0].data(),playerScratch_[1].data(),samples);
+            playerTrim_.process(playerScratch_[0].data(),playerScratch_[1].data(),samples);
+            pcm.views[pcm.count++]={1,playerScratch_[0].data(),playerScratch_[1].data()};
+        }
+        if(work.soundPad)
+            pcm.views[pcm.count++]={soundPadDeckId,soundPadScratch_[0].data(),soundPadScratch_[1].data()};
+        if(work.browser)
+            pcm.views[pcm.count++]={armix::browser::sourceId,browserScratch_[0].data(),browserScratch_[1].data()};
+        if(work.application)
+            pcm.views[pcm.count++]={armix::device::applicationSourceId,applicationScratch_[0].data(),applicationScratch_[1].data()};
+        return pcm;
+    }
+
     void audioDeviceIOCallbackWithContext (
         const float* const* inputs, int inputChannels, float* const* outputs,
         int outputChannels, int samples, const juce::AudioIODeviceCallbackContext&) override
@@ -6552,12 +6594,7 @@ private:
             dryRoutingLab_.active());
         // Preparation receipts must progress even while the mixer is
         // fail-silent/unpatched. PCM is exposed ONLY to an admitted graph.
-        const bool applicationWork=samples<=maxFrames && applicationIngress_.pull(
-            applicationScratch_[0].data(),applicationScratch_[1].data(),samples);
-        const bool browserWork=samples<=maxFrames && browserIngress_.pull(
-            browserScratch_[0].data(),browserScratch_[1].data(),samples);
-        const bool soundPadWork=samples<=maxFrames && soundPad_.hasWork();
-        if(soundPadWork)soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
+        const auto virtualWork=pullVirtualPcmIngress(samples);
         const auto cycle = handoff_.beginCycle();
         // R0B B3: production NORMAL audio has a single native routing owner.
         // Until a device-epoch-validated 10CH/4AUX route is published, output
@@ -6681,26 +6718,7 @@ private:
             std::array<int,2> nativeMonitorPair{{-1,-1}};
             std::array<float*,2> secondaryMainTap{{nullptr,nullptr}};
             std::array<float*,2> secondaryPflTap{{nullptr,nullptr}};
-            // Deck A is pulled ONCE per hardware callback, independently
-            // from how many ChannelIds have PLAYER A as their IN. The existing
-            // ChannelId FX/WIRE/MAIN graph owns the ONLY mixing/rendering pass.
-            std::array<armix::mixer::DynamicPlayerPcmBlock,armix::mixer::maxVirtualPcmSources> deckBlocks{};
-            std::size_t deckCount=0;
-            if(samples<=maxFrames && playerDeck_.isPlayingRequested() &&
-               dryRoutingLab_.channelIdPhysicalPcmActive()) {
-                playerDeck_.pull(playerScratch_[0].data(),
-                                 playerScratch_[1].data(),samples);
-                playerTrim_.process(playerScratch_[0].data(),playerScratch_[1].data(),samples);
-                deckBlocks[0]={1,playerScratch_[0].data(),
-                                playerScratch_[1].data()};
-                deckCount=1;
-            }
-            if(nativePcm && soundPadWork)
-                deckBlocks[deckCount++]={soundPadDeckId,soundPadScratch_[0].data(),soundPadScratch_[1].data()};
-            if(nativePcm && browserWork)
-                deckBlocks[deckCount++]={armix::browser::sourceId,browserScratch_[0].data(),browserScratch_[1].data()};
-            if(nativePcm && applicationWork)
-                deckBlocks[deckCount++]={armix::device::applicationSourceId,applicationScratch_[0].data(),applicationScratch_[1].data()};
+            const auto virtualPcm=collectVirtualPcm(samples,nativePcm,virtualWork);
             const bool probing = probePermit && loopback_.captureInput(inputs,inputChannels,samples);
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
             armix::dsp::NativeInsertAnalysisScope limiterAnalysisScope(
@@ -6727,8 +6745,7 @@ private:
                      activeDiagnosticRoute==armix::diagnostics::Route::normal &&
                      !routeReconfiguring_.load(std::memory_order_acquire) &&
                      !topologyPublicationMute_.load(std::memory_order_acquire),
-                     std::span<const armix::mixer::DynamicPlayerPcmBlock>(
-                         deckBlocks.data(),deckCount),mainOnlyMuted,&outputLease,
+                     virtualPcm.blocks(),mainOnlyMuted,&outputLease,
                      outputGate.hardware&&!cycle.fadeOut&&!cycle.fadeIn&&pflOutputAllowed(),
                      &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr,separateMainCopy,
                      outputGate.secondary&&!cycle.fadeOut&&!cycle.fadeIn&&

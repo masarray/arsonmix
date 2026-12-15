@@ -1827,3 +1827,17 @@ test('MMDevice detach invalidates stale MON scans without touching the render gr
  assert.match(inventory,/if\(secondaryInventoryRevision_!=revision\) \{[\s\S]*?secondaryInventoryCache_\.reset\(\);[\s\S]*?startSecondaryInventory\(revision\);\s*return;/);
  assert.doesNotMatch(inventory,/setOutputMuted|openSelectedAudioDevice|beginManualAudioSetup/);
 });
+
+test('virtual PCM source pulls stay inside the sole hardware render lease', () => {
+ const helper=engine.slice(engine.indexOf('struct VirtualPcmWork'),engine.indexOf('void audioDeviceIOCallbackWithContext ('));
+ const callback=engine.slice(engine.indexOf('void audioDeviceIOCallbackWithContext ('));
+ for(const call of ['applicationIngress_.pull(', 'browserIngress_.pull(', 'soundPad_.render(', 'playerDeck_.pull(']){
+   assert.ok(helper.includes(call),call);
+   assert.ok(!callback.includes(call),call);
+ }
+ assert.ok(callback.indexOf('if(!primaryLease)')<callback.indexOf('pullVirtualPcmIngress(samples)'));
+ assert.ok(callback.indexOf('pullVirtualPcmIngress(samples)')<callback.indexOf('handoff_.beginCycle()'));
+ assert.match(callback,/collectVirtualPcm\(samples,nativePcm,virtualWork\)/);
+ assert.match(callback,/virtualPcm\.blocks\(\),mainOnlyMuted/);
+ assert.doesNotMatch(helper,/devices\(|CallbackCount_|requestAutomaticMain\(|setOutputMuted\(/);
+});

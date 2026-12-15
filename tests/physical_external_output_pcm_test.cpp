@@ -11,6 +11,8 @@
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/FxMoveRamp.h"
 #include "../engine/core/DynamicNativeSessionPublisher.h"
+#include "../engine/core/DiscardClockCadence.h"
+#include "../engine/core/PrimaryRenderClock.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/device/LogicalOutputRegistry.h"
@@ -2028,15 +2030,43 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     assert(!discard(h.epoch,1));
     assert(!discard(h.epoch,2,Harness::frames+1));
     assert(h.callsB==initialCallsB);
-    assert(discard(h.epoch,2)&&discard(h.epoch,2));
-    assert(h.callsB==initialCallsB+2);
+    // Drive the real PCM graph with a software-paced clock, not fake
+    // hardware callbacks. The production lifecycle is exercised separately.
+    armix::rt::PrimaryRenderClock owner;
+    const auto ticket=owner.tryStandby();
+    assert(ticket);
+    armix::rt::DiscardClockCadence cadence;
+    constexpr unsigned rate=44100,frames=Harness::frames;
+    constexpr std::uint64_t start=123456789;
+    assert(!cadence.start(start,0,frames));
+    assert(cadence.start(start,rate,frames));
+    for(std::uint64_t block=1;block<=2000;++block){
+        const auto next=start+block*frames*1000000000ull/rate;
+        assert(cadence.nextDeadline()==next);
+        assert(cadence.take(next-1)==0);
+        const auto n=cadence.take(next);
+        assert(n==frames&&cadence.take(next)==0);
+        assert(!armix::rt::PrimaryRenderClock::Lease(owner));
+        armix::rt::PrimaryRenderClock::Lease software(owner,ticket);
+        assert(software&&discard(h.epoch,2,static_cast<int>(n)));
+    }
+    const auto late=cadence.nextDeadline()+40000000ull;
+    assert(cadence.take(late)==frames&&cadence.take(late)==0);
+    {
+        armix::rt::PrimaryRenderClock::Lease software(owner,ticket);
+        assert(software&&discard(h.epoch,2));
+        assert(!owner.tryReturnToHardware(ticket));
+    }
+    assert(owner.tryReturnToHardware(ticket));
+    assert(!armix::rt::PrimaryRenderClock::Lease(owner,ticket));
+    assert(h.callsB==initialCallsB+2001);
     // Expected output contains only the internal deck: physical VOICE is
     // connected in the same graph but no physical samples are admitted.
     assert(near(scratch.left[Harness::frames-1],.57f)&&
            near(scratch.right[Harness::frames-1],-.24f));
     assert(h.output==actualHardwareBuffers);
     assert(h.render(8,nullptr,Harness::frames,false,browser));
-    assert(h.callsB==initialCallsB+3);
+    assert(h.callsB==initialCallsB+2002);
     std::puts("DISCARD_ONLY_VIRTUAL_PCM_SINGLE_RENDER_AND_NO_HARDWARE_WRITES_PASS");
 }
 
