@@ -3640,6 +3640,22 @@ int runBankProbe(int argc,char** argv){
         const auto matrix=routingMatrixRows(*current,live,true);
         check(matrix.size()==3&&matrix.front().id==id&&matrix.front().canInput&&matrix.front().canOutput&&matrix.front().canExternal&&matrix.front().output=="Master","matrix uses exact canonical identities");
         check(matrix.back().external=="1/2"&&!matrix.back().canInput&&!matrix.back().canOutput&&!matrix.back().canExternal,"MAIN physical display only");
+        auto logicalExt=live.clone();
+        logicalExt.getDynamicObject()->setProperty("logicalOutputRegistry",juce::JSON::parse(
+            R"JSON({"revision":"3","ports":[{"id":"501","name":"Stage","bound":true}],"references":[{"channelId":"9007199254740993","portId":"501","role":"EXTERNAL"}]})JSON"));
+        check(logicalExternalPortId(logicalExt,id)=="501"&&routingMatrixRows(*current,logicalExt,true).front().canExternal&&
+              routingMatrixRows(*current,logicalExt,true).front().external=="Logical EXT"&&physicalChoices(*current,logicalExt,id,true).empty()&&wasapiExtChoices(*current,logicalExt,id).empty(),
+              "logical EXT stays actionable without granting physical override");
+        LogicalIoDraft clearExt;
+        clearExt.output=true;clearExt.confirmed=true;clearExt.operation="CLEAR";clearExt.channel=decimalText(id);
+        LogicalIoIntent clearOnly;
+        auto clearRequest=clearOnly.begin(*current,logicalExt,clearExt,10);
+        check(clearRequest.isObject()&&clearRequest.getProperty("operation",{})==juce::var("CLEAR")&&
+              clearRequest.getProperty("logicalRevision",{})==juce::var("3"),"quick disconnect uses the canonical live-safe CLEAR");
+        auto busOwned=logicalExt.clone();
+        busOwned.getProperty("logicalOutputRegistry",{}).getProperty("references",{})[0].getDynamicObject()->setProperty("role","MONITOR");
+        check(logicalExternalPortId(busOwned,id).isEmpty()&&!routingMatrixRows(*current,busOwned,true).front().canExternal&&
+              !logicalEditAllowed(*current,busOwned,clearExt),"logical bus references cannot be cleared by EXT");
         const auto busyMatrix=routingMatrixRows(*current,live,false);
         check(!busyMatrix.front().canInput&&!busyMatrix.front().canOutput&&!busyMatrix.front().canExternal,"pending topology prevents matrix edits");
         auto offlineMatrix=*current;offlineMatrix.admitted=false;offlineMatrix.logicalOnly=true;

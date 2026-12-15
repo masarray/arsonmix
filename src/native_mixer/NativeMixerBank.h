@@ -2966,9 +2966,39 @@ private:
         request->setProperty("action","routingExternalWasapiInventory");
         auto dispatch=onIntent;dispatch(juce::var(request.release()));
     }
+    void showLogicalExternalMenu(std::uint64_t id,juce::Component* anchor){
+        const auto port=logicalExternalPortId(physicalSnapshot,id);
+        const auto registry=logicalRegistry(physicalSnapshot,true);
+        const auto revision=registry.getProperty("revision",{}).toString();
+        LogicalIoDraft clear;
+        clear.output=true;clear.confirmed=true;clear.operation="CLEAR";clear.channel=decimalText(id);
+        if(port.isEmpty()||!logicalAllowed(clear))return;
+        auto menu=makeStripRouteSvgMenu();
+        const auto assigned=logicalPort(registry,port).getProperty("name",{}).toString();
+        if(assigned.isNotEmpty())menu.addSectionHeader(assigned);
+        menu.addItem(1,"Disconnect EXT");
+        const auto context=menuContext();
+        auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
+        auto options=juce::PopupMenu::Options().withTargetComponent(target.getComponent());
+        if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent())){
+            const auto bounds=strip->routeMenuBounds(2);
+            options=options.withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth());
+        }
+        const auto targetId=target->getComponentID();
+        menu.showMenuAsync(options,
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,targetId,context,id,port,revision,clear](int n){
+                if(n!=1||!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
+                   !safe->matches(context)||logicalExternalPortId(safe->physicalSnapshot,id)!=port)return;
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
+                safe->editLogical(clear,context.epoch,context.workspace,context.revision,context.roster,revision);
+            });
+    }
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr,int pin=-1,bool includeInternal=false,const juce::var& inputInventory={}){
         if(!onIntent)return;
-        if(ext&&hasLogicalOutputReference(physicalSnapshot,id))return;
+        if(ext&&hasLogicalOutputReference(physicalSnapshot,id)){
+            if(pin<0)showLogicalExternalMenu(id,anchor);
+            return;
+        }
         auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
         const auto* row=projection.find(id);
         if(!ext&&anchor&&(stripAnchor||includeInternal)&&matrixInternalSourceEditable(id)){

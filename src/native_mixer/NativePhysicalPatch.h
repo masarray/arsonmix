@@ -29,6 +29,21 @@ inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
     if(auto* rows=refs.getArray())for(const auto& x:*rows)if(x.getProperty("channelId",{})==decimalText(id))return true;
     return false;
 }
+// Expose only an unambiguous accepted EXTERNAL reference. A bus-owned
+// reference can block direct assignment but must never appear as a clearable EXT.
+inline juce::String logicalExternalPortId(const juce::var& s,std::uint64_t id){
+    const auto registry=s.getProperty("logicalOutputRegistry",{});
+    const auto refs=registry.getProperty("references",{});
+    if(!decimalId(registry.getProperty("revision",{}),true)||
+       !registry.getProperty("ports",{}).isArray()||!refs.isArray())return {};
+    juce::String port;
+    for(const auto& x:*refs.getArray())if(x.getProperty("channelId",{})==decimalText(id)){
+        const auto key=x.getProperty("portId",{});
+        if(port.isNotEmpty()||x.getProperty("role",{})!=juce::var("EXTERNAL")||!decimalId(key))return {};
+        port=key.toString();
+    }
+    return port;
+}
 inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,const juce::var& s,
                                                     std::uint64_t id,bool ext){
     const auto* row=p.find(id);
@@ -146,6 +161,7 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     const auto wasapi=wasapiExtRoute(s,id);
     const auto rows=s.getProperty("externalOutputs",{});
     const auto row=physicalRow(rows,id,"channelId");
+    if(!row.isObject()&&logicalExternalPortId(s,id).isNotEmpty())return "Logical EXT";
     if(wasapi.isObject()&&!row.isObject()){
         const auto name=wasapi.getProperty("name",{}).toString();
         const auto state=wasapi.getProperty("state",{}).toString();
@@ -201,9 +217,12 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
         row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
         row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
-        row.canExternal=ready&&admitted&&c.known&&routed&&!hasLogicalOutputReference(s,c.id)&&
-            ((device.getProperty("backend",{})==juce::var("ASIO")&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray())||
-             hasWasapi||wasapiExtRoute(s,c.id).isObject());
+        const bool asio=device.getProperty("backend",{})==juce::var("ASIO");
+        const bool logical=hasLogicalOutputReference(s,c.id);
+        row.canExternal=ready&&admitted&&c.known&&routed&&
+            (logical?(asio&&logicalExternalPortId(s,c.id).isNotEmpty()):
+                ((asio&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray())||
+                 hasWasapi||wasapiExtRoute(s,c.id).isObject()));
         rows.push_back(std::move(row));
     }
     return rows;
