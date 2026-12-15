@@ -2667,12 +2667,16 @@ int runBankProbe(int argc,char** argv){
         check(!ribbonPower->isEnabled()&&!mixerPower->isEnabled(),"no verified physical session means no global command");
         selectTab("Routing");
         auto* aux=find(find,host,"+ AUX");auto* group=find(find,host,"+ Group BUS");
-        check(aux&&group&&!aux->isEnabled(),"unadmitted Routing cannot add AUX");
+        check(aux&&group&&!aux->isEnabled()&&!group->isEnabled(),"unadmitted Routing cannot create buses");
         aux->onClick();check(dispatched==3,"unadmitted request does not dispatch");
         bank->acceptSnapshot(admitted);check(aux->isEnabled()&&group->isEnabled(),"accepted roster enables creation");
-        aux->onClick();group->onClick();
-        check(dispatched==4&&!aux->isEnabled()&&!group->isEnabled()&&lastRequest.getProperty("purpose",{})==juce::var("AUX"),
-              "Routing sends exactly one canonical create and awaits readback");
+        aux->onClick();
+        check(dispatched==4&&lastRequest.getProperty("purpose",{})==juce::var("AUX"),
+              "Routing sends one canonical create");
+        check(aux->isEnabled()&&group->isEnabled(),"transient topology work does not flicker sibling faces");
+        group->onClick();aux->onClick();
+        check(dispatched==4&&lastRequest.getProperty("purpose",{})==juce::var("AUX"),
+              "another bus click cannot bypass the pending topology transaction");
         std::cout<<"PASS: whole native host workflow hit targets, recovery button clearance and rasters\n";
         return 0;
     }
