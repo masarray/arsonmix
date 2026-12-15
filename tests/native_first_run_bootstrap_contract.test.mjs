@@ -253,13 +253,19 @@ test('Assistant uses the same Apply with starter capture consent, without openin
   assert.doesNotMatch(use,/presentAudioIoRecovery|openAudioIo/);
   const input=host.split('std::uint64_t assistantInputTarget()')[1].split('void showStartupAudioChoices')[0];
   assert.match(input,/assistantInputSuggestion/);
-  assert.match(input,/current.epoch!=epoch\|\|current.workspace!=workspace[\s\S]*?assignNewlyOpenedInput/);
+  assert.match(input,/approved!=currentAssistantInput\(\)[\s\S]*?assignNewlyOpenedInput\(approved->id,approved->workspace,approved->pin,approved->label\)/);
+  assert.match(input,/verifiedPhysicalPins[\s\S]*?current.epoch,current.workspace,pin,label/);
+  assert.doesNotMatch(input,/PopupMenu|showMenuAsync/);
+  assert.match(host,/onDeferInput=\[this\][\s\S]*?deferredAssistantInput=offeredAssistantInput/);
   assert.doesNotMatch(input,/requestAutomaticMain|setMonitorEnabled|audioDeviceApply/);
   const offer=read('src/native_mixer/NativePhysicalPatch.h').split('std::uint64_t assistantInputSuggestion')[1].split('// Construct only')[0];
   assert.match(offer,/logicalInputRegistry[\s\S]*?requestedSwitchTicket[\s\S]*?format!="BROWSER"&&format!="PLAYER"&&format!="APPLICATION"/);
   assert.match(offer,/e.enabled&&e.primary[\s\S]*?verifiedPhysicalPins/);
   assert.doesNotMatch(offer,/peak|meter|fader/);
-  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/No hardware input assigned/);
+  assert.match(offer,/c->displayOrdinal==1/);
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(toast,/local\("OK","Oke"\)[\s\S]*?local\("Not now","Nanti"\)/);
+  assert.match(toast,/Mau saya sambungkan [\s\S]*?inputOfferName[\s\S]*? ke CH 1\?/);
 });
 
 test('Windows render-interface arrival replenishes only the retained ASIO reopen episode',()=>{
@@ -342,4 +348,27 @@ test('native Player ribbon uses the canonical transport without opening its wind
   assert.match(host,/nativePlayerRibbonToggle[\s\S]*?nativePlayerRibbonStop[\s\S]*?nativePlayerRibbonNext[\s\S]*?nativePlayerRibbonPrevious/);
   assert.match(main,/const auto\* command=action=="nativePlayerRibbonStop"[\s\S]*?onAction\(request\)/);
   assert.match(main,/action=="playerPrevious"\)[\s\S]*?playerPendingIndex_>=0[\s\S]*?playerSelected_=index-1[\s\S]*?playSelectedMusic\(\)/);
+});
+
+test('Audio Assistant makes singing and broadcast explicit, distinct native rack choices',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const apply=main.split('void prepareAssistantVocal(')[1].split('void chooseFxRackFile(')[0];
+  assert.match(toast,/local\("Sing","Nyanyi"\)[\s\S]*?local\("Broadcast","Siaran"\)/);
+  assert.match(toast,/onPrepareVocal\(false\)[\s\S]*?onPrepareVocal\(true\)/);
+  assert.match(host,/setProperty\("profile",broadcast\?"broadcast":"singing"\)/);
+  assert.match(apply,/profile!="singing"&&profile!="broadcast"/);
+  assert.match(apply,/if\(broadcast&&juce::String\(id\)==VocalReverbProcessor::alosisIdentity\)continue/);
+  assert.match(apply,/thresholdDb=broadcast\?-21.f:-18.f[\s\S]*?makeupDb=broadcast\?1.5f:0.f/);
+  assert.match(apply,/choice.settings.ceilingDb=-2.f/);
+});
+
+test('the first Assistant prompt picks a persistent language without gating or changing audio',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(toast,/audio-assistant-language-v1.txt[\s\S]*?languagePending=saved!="id"&&saved!="en"/);
+  assert.match(toast,/languageId\{"Bahasa Indonesia",true\},languageEn\{"English",false\}/);
+  assert.match(toast,/audioActions.setVisible\(!languagePending\)/);
+  const choice=toast.split('void chooseLanguage(bool useId)')[1].split('bool hasActions')[0];
+  assert.match(choice,/languagePending=false;indonesian=useId[\s\S]*?replaceWithText\(useId\?"id":"en"\)/);
+  assert.doesNotMatch(choice,/assignNewlyOpenedInput|onUseDevice\(|onManual\(|clearStatus\(/);
 });

@@ -4390,7 +4390,7 @@ int runBankProbe(int argc,char** argv){
         source(R"({"sourceFormat":"NONE","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
         check(assistantInputSuggestion(current,state)==0,"do not offer setup during a known input handoff");
         source(R"({"sourceFormat":"BROWSER","sourceId":"3"})");
-        check(assistantInputSuggestion(current,state)==11,"Browser is not a hardware input");
+        check(assistantInputSuggestion(current,state)==0,"preserve Browser assigned to CH 1; do not substitute a spare strip");
         state.getDynamicObject()->setProperty("logicalInputRegistry",juce::JSON::parse(R"({"references":[{"channelId":"1","logicalId":"3"}]})"));
         check(assistantInputSuggestion(current,state)==0,"logical input intent suppresses setup even without a physical projection");
         state.getDynamicObject()->removeProperty("logicalInputRegistry");

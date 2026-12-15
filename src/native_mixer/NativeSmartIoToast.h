@@ -37,15 +37,26 @@ public:
         // Transparent corners and the shadow still pass input through.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
-        grip.onDoubleClick=[this]{if(onDeviceShortcut)onDeviceShortcut();};
+        grip.onDoubleClick=[this]{if(!languagePending&&onDeviceShortcut)onDeviceShortcut();};
         addAndMakeVisible(grip);
         addAndMakeVisible(close);
-        addChildComponent(useDevice);addChildComponent(manual);
+        addAndMakeVisible(audioActions);
+        audioActions.setInterceptsMouseClicks(false,true);
+        audioActions.addChildComponent(useDevice);audioActions.addChildComponent(manual);
+        addChildComponent(languageId);addChildComponent(languageEn);
+        languageId.setComponentID("mixer.smartIo.languageId");
+        languageEn.setComponentID("mixer.smartIo.languageEn");
+        languageId.onClick=[this]{chooseLanguage(true);};
+        languageEn.onClick=[this]{chooseLanguage(false);};
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
         useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
-            else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal();}
+            else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(false);}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
-        manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
+        manual.onClick=[this]{
+            if(phase==Stage::standby&&inputOffer){if(onDeferInput)onDeferInput();}
+            else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(true);}
+            else if(phase==Stage::recovery&&onManual)onManual();
+        };
 #if JUCE_WINDOWS
         grip.desktopPointer=[this](juce::Point<int>& out){
             armix::ui::win32::PopupDragPoint p;
@@ -123,6 +134,12 @@ public:
     }
     void setPositionFile(juce::File file){
         positionFile=std::move(file);
+        languageFile=positionFile.getSiblingFile("audio-assistant-language-v1.txt");
+        const auto saved=languageFile.existsAsFile()&&languageFile.getSize()<=8?
+            languageFile.loadFileAsString().trim():juce::String{};
+        languagePending=saved!="id"&&saved!="en";
+        if(!languagePending)indonesian=saved=="id";
+        syncLanguageControls();
 #if JUCE_WINDOWS
         desktopPositionFile=positionFile.getSiblingFile("audio-assistant-desktop-v1.txt");
         if(desktopPositionFile.existsAsFile()&&desktopPositionFile.getSize()<=48){
@@ -225,7 +242,8 @@ public:
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual,onConnectInput,onPrepareVocal,onDeviceShortcut;
+    std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut;
+    std::function<void(bool)> onPrepareVocal;
     void offerDeviceSwitch(){
         offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
         if(!recoveryShowing())return;
@@ -245,9 +263,10 @@ public:
         pendingRestoreDetail=detail;
         showRestoredSessionIfIdle();
     }
-    void setInputOffer(bool available){
-        if(inputOffer==available)return;
-        inputOffer=available;
+    void setInputOffer(const juce::String& input={}){
+        if(inputOfferName==input)return;
+        inputOfferName=input;
+        inputOffer=input.isNotEmpty();
         if(phase==Stage::standby)refreshIdle();
     }
     juce::Component& choiceAnchor() noexcept {return useDevice;}
@@ -260,10 +279,10 @@ public:
         useDevice.setVisible(choices);
         resized();repaint();
     }
-    void setDeviceSwitchCancel(){manual.setButtonText(local("Cancel","Batal"));}
+    void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
-        startupPrompt=false;switchPrompt=false;
+        startupPrompt=false;switchPrompt=false;switchChoosing=false;
         manual.setButtonText(local("Manual setup","Atur manual"));
         needsManualHelp=suggested.isEmpty()&&reason!="Looking for a replacement output";
         useDevice.setButtonText(local("Use this device","Pakai perangkat ini"));
@@ -327,7 +346,14 @@ public:
         grip.setBounds(getLocalBounds());
         grip.setSurface(panelBounds());
         close.setBounds(getWidth()-32,7,24,24);
+        audioActions.setBounds(getLocalBounds());
         auto actions=getLocalBounds().reduced(10,0).removeFromBottom(38).withHeight(27);
+        if(languagePending){
+            auto choices=actions;
+            languageId.setBounds(choices.removeFromLeft((choices.getWidth()-6)/2));
+            choices.removeFromLeft(6);
+            languageEn.setBounds(choices);
+        }
         if(useDevice.isVisible()){
             if(manual.isVisible()){
                 useDevice.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);
@@ -336,6 +362,7 @@ public:
         manual.setBounds(actions);
     }
     juce::String caption() const {
+        if(languagePending)return "Bahasa / Language";
         switch(phase){
             case Stage::standby:return playbackDevice.isEmpty()?local("Here to help","Siap membantu"):local("Playback device","Perangkat output");
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
@@ -370,21 +397,26 @@ public:
         const auto motionAge=now-motionStarted;
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,phase==Stage::recovery&&needsManualHelp));
         const bool shortRecovery=hasActions()&&getHeight()<104;
-        const int textHeight=hint.isEmpty()||shortRecovery?39:55;
+        const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:inputOffer&&phase==Stage::standby?67:55;
         const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
         auto text=juce::Rectangle<int>(art.getRight()+12,textY-textHeight/2,
             juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
         g.setColour(juce::Colour(0xfff4fafc));
-        g.drawFittedText(device,text.removeFromTop(20),juce::Justification::centredLeft,1);
+        g.drawFittedText(languagePending?juce::String("Audio Asistant"):device,text.removeFromTop(20),juce::Justification::centredLeft,1);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
         g.setColour(accent);
-        const auto subtitle=phase==Stage::standby&&playbackDevice.isNotEmpty()?playbackDevice:caption();
+        const auto subtitle=!languagePending&&phase==Stage::standby&&playbackDevice.isNotEmpty()?playbackDevice:caption();
         g.drawFittedText(subtitle,text.removeFromTop(17),juce::Justification::centredLeft,1);
-        if(hint.isNotEmpty()&&!shortRecovery){
+        if(languagePending){
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
+            g.setColour(juce::Colour(0xffd1e0e5));
+            g.drawFittedText(indonesian?"Mau ngobrol pakai bahasa apa?":"Which language works for you?",
+                text,juce::Justification::centredLeft,2);
+        }else if(hint.isNotEmpty()&&!shortRecovery){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
             g.setColour(juce::Colour(0xffa4b6bf));
-            g.drawFittedText(hint,text,juce::Justification::centredLeft,1);
+            g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&inputOffer?2:1);
         }
     }
 private:
@@ -460,12 +492,42 @@ private:
         pendingRestoreDetail.clear();
         present(Stage::sessionRestored,"Previous mixer",detail);
     }
-    bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||vocalOffer));}
+    void syncLanguageControls(){
+        audioActions.setVisible(!languagePending);
+        languageId.setVisible(languagePending);languageEn.setVisible(languagePending);
+    }
+    void chooseLanguage(bool useId){
+        if(!languagePending)return;
+        languagePending=false;indonesian=useId;
+        if(languageFile!=juce::File{}&&languageFile.getParentDirectory().createDirectory().wasOk())
+            static_cast<void>(languageFile.replaceWithText(useId?"id":"en"));
+        syncLanguageControls();
+        if(phase==Stage::standby)refreshIdle();
+        else if(phase==Stage::recovery){
+            if(switchPrompt){
+                useDevice.setButtonText(local("Yes","Ya"));
+                manual.setButtonText(local("No","Tidak"));
+            }else{
+                useDevice.setButtonText(startupPrompt?local("Choose device","Pilih perangkat"):local("Use this device","Pakai perangkat ini"));
+                manual.setButtonText(switchChoosing?local("Cancel","Batal"):local("Manual setup","Atur manual"));
+            }
+        }
+        setTitle(caption());relayoutPlacement();resized();repaint();
+    }
+    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||vocalOffer));}
     void refreshInputAction(){
-        if(inputOffer)useDevice.setButtonText(local("Connect input","Sambungkan input"));
-        else if(vocalOffer)useDevice.setButtonText(local("Set up vocal FX","Siapkan FX vokal"));
+        if(inputOffer){
+            useDevice.setButtonText(local("OK","Oke"));
+            manual.setButtonText(local("Not now","Nanti"));
+        }
+        else if(vocalOffer){
+            useDevice.setButtonText(local("Sing","Nyanyi"));
+            manual.setButtonText(local("Broadcast","Siaran"));
+        }
         useDevice.setVisible(inputOffer||vocalOffer);
-        hint=inputOffer?"No hardware input assigned":vocalOffer?"CH 01 · use this as your microphone":"";
+        manual.setVisible(inputOffer||vocalOffer);
+        hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
+            local(" to CH 1?"," ke CH 1?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
     }
@@ -474,7 +536,7 @@ private:
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription(playbackDevice.isEmpty()?juce::String("Audio device setup and recovery"):
-            "Playback device: "+playbackDevice+(inputOffer?". No hardware input assigned.":""));
+            "Playback device: "+playbackDevice+(hint.isNotEmpty()?". "+hint:juce::String{}));
         if(isVisible())repaint();
     }
     class DragGrip final:public juce::Component,public juce::SettableTooltipClient{
@@ -793,7 +855,12 @@ private:
         const bool primary_;
     };
     DismissButton close;
-    const bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
+    bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
+    juce::String inputOfferName;
+    juce::Component audioActions;
+    RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
+    juce::File languageFile;
+    bool languagePending=false,switchChoosing=false;
     bool startupPrompt=false,switchPrompt=false,inputOffer=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;

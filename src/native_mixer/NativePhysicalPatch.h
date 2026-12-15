@@ -253,7 +253,7 @@ inline std::uint64_t assistantInputSuggestion(const MixerProjection& p,const juc
         if(candidate)continue;
         const auto id=decimalId(row.getProperty("id",{}));
         const auto* c=id?p.find(*id):nullptr;
-        if(c&&c->known&&c->out==p.main&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+        if(c&&c->known&&c->displayOrdinal==1&&c->out==p.main&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
            return e.enabled&&e.primary&&e.from==c->id&&e.to==p.main;
         }))candidate=c->id;
     }

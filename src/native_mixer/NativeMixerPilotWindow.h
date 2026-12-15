@@ -449,7 +449,12 @@ private:
             smartIoToast.offerDeviceSwitch();
         };
         smartIoToast.onConnectInput=[this]{chooseAssistantInput();};
-        smartIoToast.onPrepareVocal=[this]{
+        smartIoToast.onDeferInput=[this]{
+            deferredAssistantInput=offeredAssistantInput;
+            offeredAssistantInput.reset();
+            smartIoToast.setInputOffer();
+        };
+        smartIoToast.onPrepareVocal=[this](bool broadcast){
             auto& bank=native.routingBank();
             if(!bank.routingReady()||!dispatchFile||!nativeActive())return;
             const auto& p=bank.routingProjection();
@@ -457,6 +462,7 @@ private:
             if(!target)return;
             auto request=std::make_unique<juce::DynamicObject>();
             request->setProperty("action","nativeAuxPrepareVocal");
+            request->setProperty("profile",broadcast?"broadcast":"singing");
             request->setProperty("channelId",decimalText(target->id));
             request->setProperty("deviceEpoch",decimalText(p.epoch));
             request->setProperty("graphRevision",decimalText(p.revision));
@@ -800,7 +806,7 @@ public:
     void setSmartIoPlaybackDevice(const juce::String& name){
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         smartIoToast.setPlaybackDeviceName(name);
-        if(name.isEmpty())smartIoToast.setInputOffer(false);
+        if(name.isEmpty()){offeredAssistantInput.reset();smartIoToast.setInputOffer();}
     }
     void showFirstPlaybackDevice(const juce::String& name){
         setSmartIoPlaybackDevice(name);
@@ -813,6 +819,7 @@ public:
             held?"Autosave restored · MAIN paused":"Latest autosaved settings restored");
     }
     bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
+    juce::String assistantCopy(const char* en,const char* id)const{return smartIoToast.local(en,id);}
     void vocalSetupSpeech(NativeSmartIoToast::Stage stage,const juce::String& detail){
         if(vocalSetupCanSpeak())showSmartIoToast(stage,"MIC · CH 01",detail);
     }
@@ -1106,8 +1113,11 @@ private:
     juce::var smartIoRecoveryInventory;
     bool smartIoStartup=false,smartIoSwitch=false,smartIoSwitchAwaitingConsent=false;
     void refreshAssistantInputOffer(){
-        const bool connect=assistantInputTarget()!=0;
-        smartIoToast.setInputOffer(connect);
+        auto proposal=currentAssistantInput();
+        if(proposal==deferredAssistantInput)proposal.reset();
+        offeredAssistantInput=std::move(proposal);
+        const bool connect=offeredAssistantInput.has_value();
+        smartIoToast.setInputOffer(connect?offeredAssistantInput->displayLabel():juce::String{});
         auto& bank=native.routingBank();
         smartIoToast.setVocalOffer(!connect&&nativeActive()&&!audioPanel.isVisible()&&bank.routingReady()&&
             assistantVocalTarget(bank.routingProjection(),bank.routingSnapshot())!=nullptr);
@@ -1117,27 +1127,45 @@ private:
         return nativeActive()&&!audioPanel.isVisible()&&bank.routingReady()?
             assistantInputSuggestion(bank.routingProjection(),bank.routingSnapshot()):0;
     }
-    void chooseAssistantInput(){
+    struct AssistantInputOffer {
+        std::uint64_t id,epoch,workspace;
+        int pin;
+        juce::String label,capture;
+        juce::String displayLabel()const{
+            return capture.isEmpty()||label.containsIgnoreCase(capture)?label:capture+" / "+label;
+        }
+        bool operator==(const AssistantInputOffer&)const=default;
+    };
+    std::optional<AssistantInputOffer> offeredAssistantInput,deferredAssistantInput;
+    std::optional<AssistantInputOffer> currentAssistantInput(){
         auto& bank=native.routingBank();
         const auto id=assistantInputTarget();
-        const auto p=bank.routingProjection();
-        const auto* channel=p.find(id);
-        if(!channel)return;
+        if(!id)return {};
+        const auto& current=bank.routingProjection();
         const auto pins=verifiedPhysicalPins(bank.routingSnapshot(),false);
-        juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
-        menu.addSectionHeader("Connect input to "+channel->name);
-        for(const auto& [pin,name]:pins)menu.addItem(pin+1,name);
-        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(225),
-            [safe,id,epoch=p.epoch,workspace=p.workspace,pins](int item){
-            if(!safe||item<=0||!safe->smartIoToast.isShowing()||safe->assistantInputTarget()!=id)return;
-            auto& bank=safe->native.routingBank();
-            const auto& current=bank.routingProjection();
-            if(current.epoch!=epoch||current.workspace!=workspace)return;
-            const auto pin=pins.find(item-1);
-            if(pin==pins.end())return;
-            bank.assignNewlyOpenedInput(id,workspace,pin->first,pin->second);
-        });
+        if(pins.empty())return {};
+        // Stable first enabled hardware pin; identify it verbatim, not as a
+        // microphone unless the actual endpoint does. Acceptance is explicit.
+        const auto& [pin,label]=*pins.begin();
+        return AssistantInputOffer{id,current.epoch,current.workspace,pin,label,
+            bank.routingSnapshot().getProperty("device",{}).getProperty("captureDevice",{}).toString()};
+    }
+    void chooseAssistantInput(){
+        const auto approved=offeredAssistantInput;
+        if(!approved||!smartIoToast.isShowing()||approved!=currentAssistantInput()){
+            refreshAssistantInputOffer();
+            return;
+        }
+        // Latch the handled offer before dispatch: readback may arrive on
+        // this stack. Never reroute silently to a different device or strip.
+        deferredAssistantInput=approved;
+        offeredAssistantInput.reset();
+        smartIoToast.setInputOffer();
+        auto& bank=native.routingBank();
+        if(!bank.assignNewlyOpenedInput(approved->id,approved->workspace,approved->pin,approved->label)){
+            deferredAssistantInput.reset();
+            refreshAssistantInputOffer();
+        }
     }
     void showStartupAudioChoices(const juce::String& detail={}){
         const auto choices=assistantStartupChoices(smartIoRecoveryInventory);

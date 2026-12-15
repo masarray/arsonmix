@@ -13580,8 +13580,11 @@ private:
         using Toast=armix::native_mixer::NativeSmartIoToast;
         using Projection=armix::native_mixer::MixerProjection;
         if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||!nativeMixerHost_->vocalSetupCanSpeak())return;
-        const auto speak=[this](Toast::Stage stage,const juce::String& detail){
-            if(nativeMixerHost_)nativeMixerHost_->vocalSetupSpeech(stage,detail);
+        const auto profile=request.getProperty("profile",{}).toString();
+        if(profile!="singing"&&profile!="broadcast")return;
+        const bool broadcast=profile=="broadcast";
+        const auto speak=[this](Toast::Stage stage,const char* en,const char* id){
+            if(nativeMixerHost_)nativeMixerHost_->vocalSetupSpeech(stage,nativeMixerHost_->assistantCopy(en,id));
         };
         const auto snapshot=approvedNativeSnapshot();
         const auto p=Projection::read(snapshot);
@@ -13592,21 +13595,22 @@ private:
         if(!target||!exact("channelId",target->id)||!exact("deviceEpoch",p->epoch)||
            !exact("graphRevision",p->revision)||!exact("rosterRevision",p->roster)||
            !exact("workspaceGeneration",p->workspace))
-            return speak(Toast::Stage::advice,"Connect your mic to CH 01 · leave its FX rack empty");
+            return speak(Toast::Stage::advice,"CH 1 changed. I left your settings untouched.","CH 1 berubah. Setelan kamu tetap utuh.");
         const auto capture=engine_.audioEditorRecorder().snapshot().phase;
         if(!engine_.isMonitorEnabled()||engine_.isOutputMuted()||
            rackFileOperationBusy()||pendingRackTransition_||engine_.secondaryArmed()||
            directCallbackStalled_||engine_.isGraphSwitchPending()||soundPadTake_.recorder||
            (audioEditorService_&&audioEditorService_->captureRequested())||
            (capture!=armix::editor::CapturePhase::ready&&capture!=armix::editor::CapturePhase::error))
-            return speak(Toast::Stage::advice,"Set up vocal FX before streaming or recording");
+            return speak(Toast::Stage::advice,"I kept the current sound. Try again when not recording or using a secondary output.","Suara tidak saya ubah. Coba lagi saat tidak merekam atau memakai output tambahan.");
         auto* driver=engine_.devices().getCurrentAudioDevice();
         const auto rate=driver?driver->getCurrentSampleRate():0.;
         const auto frames=driver?driver->getCurrentBufferSizeSamples():0;
         const auto channel=armix::mixer::ChannelId{target->id};
         const auto ep=p->epoch,rev=p->revision,roster=p->roster,workspace=p->workspace;
         const auto color=target->color;
-        speak(Toast::Stage::vocalPreparing,"Preparing cleanup, vocal compression and reverb");
+        if(broadcast)speak(Toast::Stage::vocalPreparing,"I’m setting up a clear broadcast voice.","Saya siapkan suara siaran yang jelas.");
+        else speak(Toast::Stage::vocalPreparing,"I’m setting up vocal compression and Alosis reverb.","Saya siapkan compressor vokal dan reverb Alosis.");
         armix::storage::FxRackFile rack;
         auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
         try{
@@ -13617,52 +13621,57 @@ private:
                 VocalReverbProcessor::alosisIdentity,EnhancerProcessor::catalogIdentity,
                 LimiterProcessor::catalogIdentity};
             for(const auto* id:fxIds){
+                if(broadcast&&juce::String(id)==VocalReverbProcessor::alosisIdentity)continue;
                 const auto* factory=findNativeBuiltInFx(id);
                 if(!factory||!driver||!std::isfinite(rate)||rate<factory->minimumLiveRate||
                    rate>factory->maximumLiveRate||frames<16)
-                    return speak(Toast::Stage::advice,"Vocal FX unavailable for this device format");
+                    return speak(Toast::Stage::advice,"Vocal FX are not available with this device format.","FX vokal tidak tersedia untuk format perangkat ini.");
                 auto fx=factory->prepare(rate,juce::jmax(32,frames),nullptr,0);
-                if(!fx)return speak(Toast::Stage::advice,"A vocal FX did not prepare · previous rack kept");
+                if(!fx)return speak(Toast::Stage::advice,"A vocal FX could not start. Your rack was kept.","Salah satu FX tidak siap. Rack lama tetap utuh.");
                 if(auto* compressor=dynamic_cast<ChannelCompressorProcessor*>(fx.get())){
                     auto v=compressor->acceptedSettings();
-                    v.thresholdDb=-18.f;v.ratio=2.5f;v.attackMs=15.f;v.releaseMs=110.f;
-                    v.kneeDb=8.f;v.makeupDb=0.f;
+                    v.thresholdDb=broadcast?-21.f:-18.f;
+                    v.ratio=broadcast?3.f:2.5f;v.attackMs=broadcast?8.f:15.f;
+                    v.releaseMs=broadcast?125.f:110.f;
+                    v.kneeDb=8.f;v.makeupDb=broadcast?1.5f:0.f;
                     if(!compressor->applyUnpublishedSettings(v))
-                        return speak(Toast::Stage::advice,"Vocal compressor could not be prepared");
+                        return speak(Toast::Stage::advice,"The compressor could not start.","Compressor belum bisa dijalankan.");
                 }
                 if(auto* enhancerFx=dynamic_cast<EnhancerProcessor*>(fx.get())){
                     enhancer::StateCodec::Bytes bytes{};
-                    const enhancer::Parameters gentle{.35f,.20f,.40f,.38f,.0f,-2.f,true};
+                    const enhancer::Parameters gentle=broadcast?
+                        enhancer::Parameters{.22f,.12f,.23f,.30f,.0f,-2.f,true}:
+                        enhancer::Parameters{.35f,.20f,.40f,.38f,.0f,-2.f,true};
                     if(!enhancer::StateCodec::encode(gentle,bytes)||
                        !enhancerFx->restoreUnpublishedState(bytes.data(),static_cast<int>(bytes.size())))
-                        return speak(Toast::Stage::advice,"Vocal Enhancer could not be prepared");
+                        return speak(Toast::Stage::advice,"The Enhancer could not start.","Enhancer belum bisa dijalankan.");
                 }
                 if(auto* limiter=dynamic_cast<LimiterProcessor*>(fx.get())){
                     LimiterProcessor::Selection choice;
                     choice.settings.gainDb=0.f;choice.settings.ceilingDb=-2.f;choice.preset=-1;
                     if(!limiter->applyUnpublishedState(choice,{}))
-                        return speak(Toast::Stage::advice,"Vocal peak limiter could not be prepared");
+                        return speak(Toast::Stage::advice,"The peak limiter could not start.","Limiter belum bisa dijalankan.");
                 }
                 armix::storage::FxState state;
                 state.name=factory->name;state.catalogId=id;
                 fx->getStateInformation(state.binary);
-                if(state.binary.isEmpty())return speak(Toast::Stage::advice,"FX settings unavailable · previous rack kept");
+                if(state.binary.isEmpty())return speak(Toast::Stage::advice,"FX settings could not be saved. Your rack was kept.","Setelan FX tidak bisa disimpan. Rack lama tetap utuh.");
                 rack.effects.push_back(std::move(state));
             }
             const auto error=engine_.prepareRackFile(ep,rev,roster,channel,rack,false,false,*prepared);
-            if(error.isNotEmpty())return speak(Toast::Stage::advice,error);
-        }catch(...){return speak(Toast::Stage::advice,"Vocal setup unavailable · previous rack kept");}
-        speak(Toast::Stage::vocalPreparing,"Adding Enhancer and peak limiter · checking the rack");
+            if(error.isNotEmpty())return speak(Toast::Stage::advice,"I could not prepare the vocal rack.","Saya belum bisa menyiapkan rack vokal.");
+        }catch(...){return speak(Toast::Stage::advice,"Vocal setup could not finish. Your rack was kept.","Setup vokal belum selesai. Rack lama tetap utuh.");}
+        speak(Toast::Stage::vocalPreparing,"I’m applying and checking the vocal rack.","Saya pasang dan cek rack vokalnya.");
         const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         runRackFileOperation(ep,rev,true,true,[safe,prepared,ep,rev,roster,channel]{
             if(!safe)return juce::String("Mixer is closing");
             return safe->engine_.applyRackFile(ep,rev,roster,channel,*prepared,false,false,-1,{});
-        },[safe,ep,rev,workspace,channel,color](const juce::String& result){
+        },[safe,ep,rev,workspace,channel,color,broadcast](const juce::String& result){
             if(!safe||!safe->nativeMixerHost_)return;
             if(result.isNotEmpty()||safe->workspaceGeneration_!=workspace||
                !safe->engine_.nativeTopologyMatches(ep,rev+1)){
                 safe->nativeMixerHost_->vocalSetupSpeech(Toast::Stage::advice,
-                    result.isNotEmpty()?result:juce::String("Mixer changed · check CH 01"));
+                    safe->nativeMixerHost_->assistantCopy("I could not confirm the rack. Check CH 1.","Rack belum bisa saya konfirmasi. Cek CH 1."));
                 return;
             }
             armix::storage::NativeTrackExport::Contents identity;
@@ -13670,8 +13679,9 @@ private:
             const auto renamed=safe->restoreTrackPackageAppearance(channel,identity);
             safe->emitApprovedNativeSnapshot();
             safe->nativeMixerHost_->vocalSetupSpeech(Toast::Stage::vocalReady,
-                renamed.isEmpty()?"MIC is ready · routing and volume kept unchanged":
-                                  "Vocal FX ready · channel name was not saved");
+                renamed.isNotEmpty()?safe->nativeMixerHost_->assistantCopy("Vocal FX are ready. I could not save the channel name.","FX vokal siap. Nama channel belum tersimpan."):
+                    broadcast?safe->nativeMixerHost_->assistantCopy("Broadcast voice is ready. Try speaking.","Setelan siaran siap. Coba bicara ke mic."):
+                              safe->nativeMixerHost_->assistantCopy("Singing setup is ready. Try a phrase.","Setelan nyanyi siap. Coba nyanyikan satu baris."));
         },true);
 #else
         juce::ignoreUnused(request);

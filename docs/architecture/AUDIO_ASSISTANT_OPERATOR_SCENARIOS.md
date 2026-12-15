@@ -1,0 +1,17 @@
+# Audio Asistan: dialog dan tindakan
+Penawaran harus spesifik: nama perangkat, aksi, dan hasil yang bisa diperiksa. Satu keputusan per bubble. **Oke/Nanti** untuk rekomendasi siap pakai; langkah manual hanya atas pilihan operator. Jangan melabeli port sebagai mic dari nomor pin atau ketiadaan sinyal.
+
+| Kejadian | Robot mengatakan | Tindakan |
+| --- | --- | --- |
+| Pertama melihat robot | “Mau ngobrol pakai bahasa apa?” **Bahasa Indonesia / English** | Ingat pilihan khusus robot, bukan mengubah bahasa Windows. Pemulihan rute yang sudah sah tetap berjalan. |
+| Baru pertama buka | “Saya menemukan [perangkat]. Mau saya pakai untuk input dan output?” | Oke → apply rute yang cocok; setelah readback sebutkan perangkat dan rute aktual. |
+| Output hidup, CH 1 kosong | “Mau saya sambungkan [input] ke CH 1?” | Oke → bind tepat pin yang ditawarkan ke CH 1 melalui jalur hot edit. Nanti → jangan tawarkan ulang pilihan yang sama. Jika tidak ada pin resmi atau rute sudah ada, jangan meminta setup. |
+| Ganti perangkat | “Ganti perangkat audio?” | Double-click → Ya → daftar ringkas → apply pilihan; utamakan rekomendasi. Manual membuka pengaturan penuh. |
+| Perangkat lepas | “[Perangkat] terlepas. Mau pakai [cadangan] sementara?” | Hanya otomatis untuk cadangan yang sudah diizinkan. Jangan arm mic ke speaker secara otomatis. Jika tidak ada kandidat, tawarkan manual. |
+| Perangkat kembali | “Mau kembali ke [perangkat]?” | Kembali otomatis hanya jika diizinkan dan pilihan user masih sama. Rollback ke jalur aktif jika apply gagal. |
+| Reopen/pulih | “Perubahan sesi terakhir berhasil dipulihkan.” | Ucapkan hanya setelah restore sukses. Jangan menimpa pilihan perangkat/rute yang masih valid. |
+| Mic siap | “Mau saya siapkan mic untuk apa?” **Nyanyi / Siaran** | Rack kosong: Anti Noize, compressor, Enhancer ringan, peak limiter; Nyanyi menambah Alosis, Siaran tidak menambah reverb. Identitas MIC hanya setelah rack diterima. Preset ini tidak mengatur loudness seluruh stream. |
+| Level stream stabil di luar target | “Mau saya naikkan/turunkan [x] dB?” | Hanya dari pengukuran STREAM, bukan MAIN; apply halus setelah Oke, cek level/true peak. |
+| Belum bunyi | “Fader MAIN di nol” / “Belum ada sinyal masuk, coba bicara.” | Sebutkan penyebab yang diketahui. Jangan mengubah fader, mute atau menaikkan gain tanpa persetujuan. |
+
+Panel mengambang milik mixer, ingat posisi, tidak menutupi MAIN atau menginterupsi audio. Tutup hanya mengubah visibilitas. Bahasa mengikuti locale. Bubble progres dan status selesai mengikuti operasi dan readback, bukan simulasi. Tabel ini adalah kontrak target, bukan bukti semua baris selesai atau lulus tes perangkat.
