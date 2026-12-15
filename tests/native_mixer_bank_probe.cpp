@@ -4481,6 +4481,23 @@ int runBankProbe(int argc,char** argv){
                   "language choice reveals the retained recovery prompt without applying audio");
             sample.clearStatus();
             auto* grip=sample.findChildWithID("mixer.smartIo.grip");
+            const auto stable=sample.getBounds();
+            const auto inspectNarration=[&](NativeSmartIoToast::Stage stage,const juce::String& message){
+                sample.present(stage,"CH 1",message);
+                check(sample.getBounds()==stable,"narration does not move or resize the robot popup");
+                juce::Image raster(juce::Image::ARGB,sample.getWidth(),sample.getHeight(),true);
+                juce::Graphics paint(raster);sample.paint(paint);
+                check(raster.getPixelAt(12,7).getAlpha()==0&&!grip->hitTest(12,7),
+                      "narration clears the old card and passes clicks outside visible art");
+                int glass=0;
+                for(int x=132;x<sample.getWidth()-30;++x)
+                    for(int y=4;y<45;++y)if(raster.getPixelAt(x,y).getAlpha()>192)++glass;
+                check(glass>120,"real PNG glass and text are painted beside the robot");
+            };
+            inspectNarration(NativeSmartIoToast::Stage::inputPreparing,"Routing your mic.");
+            inspectNarration(NativeSmartIoToast::Stage::vocalPreparing,"Preparing your vocal FX.");
+            inspectNarration(NativeSmartIoToast::Stage::vocalReady,"Mic ready. Try speaking.");
+            sample.clearStatus();
             check(grip!=nullptr,"visible Smart I/O drag grip");
             const auto position=sample.getPosition();
             const auto when=juce::Time::getCurrentTime();

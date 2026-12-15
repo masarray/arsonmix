@@ -297,7 +297,11 @@ class NativeFxWindowLifecycle(unittest.TestCase):
             "if(!c.channelIdInstalled",1)[0]
         self.assertIn("SaveAction::exportLogical",branch)
         self.assertIn("SaveAction::unchanged",branch)
-        self.assertIn("if(c.secondaryArmed)",branch)
+        # Explicit export is document I/O, not stream capture. Never
+        # re-introduce the old requirement to stop an active STREAM.
+        self.assertNotIn("c.secondaryArmed",branch)
+        self.assertNotIn("SaveAction::captureInstalled",branch)
+        self.assertRegex(unit,r"save\.secondaryArmed=true;\s+assert\(Recovery::planSave\(save\)\.action==Save::exportLogical\)")
         self.assertIn("logicalMixer_.exportTo(exportFile",HOST)
         self.assertIn("save.retainedOfflinePending=true;",unit)
         self.assertIn("save.channelIdInstalled=true; // Reconnect",unit)

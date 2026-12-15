@@ -329,6 +329,7 @@ public:
         relayoutPlacement();
         device=endpoint.substring(0,96);
         hint=detail.substring(0,96);
+        rebuildNarration();
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
@@ -353,6 +354,7 @@ public:
     void resized() override {
         grip.setBounds(getLocalBounds());
         grip.setSurface(panelBounds());
+        rebuildNarration();
         close.setBounds(getWidth()-32,7,24,24);
         audioActions.setBounds(getLocalBounds());
         auto actions=getLocalBounds().reduced(10,0).removeFromBottom(38).withHeight(27);
@@ -389,6 +391,15 @@ public:
         return {};
     }
     void paint(juce::Graphics& g) override {
+        if(!narrationBounds.isEmpty()){
+            drawCurrentRobot(g);
+            if(g.clipRegionIntersects(narrationBounds)){
+                g.setOpacity(1.f);
+                drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady);
+                narrationLayout.draw(g,narrationTextBounds.toFloat());
+            }
+            return; // no card, with pass-through around the robot and bubble
+        }
         const auto body=panelBounds();
         // Fade only the shell; robot, device PNG, text, and controls stay sharp.
         g.setColour(juce::Colour(0x69000000).withMultipliedAlpha(surfaceAlpha));
@@ -402,9 +413,7 @@ public:
         // Keep imagery and text in separate centred columns (also when the
         // browser dock leaves only a narrow mixer pane).
         const auto art=artworkBounds();
-        const auto now=juce::Time::getMillisecondCounter();
-        const auto motionAge=now-motionStarted;
-        paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,phase==Stage::recovery&&needsManualHelp));
+        drawCurrentRobot(g);
         const bool shortRecovery=hasActions()&&getHeight()<104;
         const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:(inputOffer||soundPadOffer)&&phase==Stage::standby?67:55;
         const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
@@ -429,6 +438,58 @@ public:
         }
     }
 private:
+    juce::Rectangle<int> narrationBounds,narrationTextBounds;
+    juce::TextLayout narrationLayout;
+    void drawCurrentRobot(juce::Graphics& g) const {
+        const auto art=artworkBounds();
+        if(!g.clipRegionIntersects(art))return;
+        const auto motionAge=juce::Time::getMillisecondCounter()-motionStarted;
+        paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,
+            phase==Stage::recovery&&needsManualHelp));
+    }
+    void rebuildNarration(){
+        narrationBounds={};narrationTextBounds={};
+        grip.setSurface(panelBounds());
+        if(languagePending||getWidth()<220||
+            (phase!=Stage::inputPreparing&&phase!=Stage::vocalPreparing&&phase!=Stage::vocalReady))return;
+        const bool thought=phase!=Stage::vocalReady;
+        const auto art=artworkBounds();
+        const auto text=phase==Stage::inputPreparing?local("Routing mic to CH 1…","Rute mic ke CH 1…"):
+            phase==Stage::vocalPreparing?local("Setting up vocal FX…","Pasang FX vokal…"):hint;
+        if(text.isEmpty())return;
+        const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
+        const int x=art.getRight()-7; // align the tail to the robot helmet
+        const int maximum=juce::jmin(thought?150:185,getWidth()-x-27);
+        if(maximum<78)return;
+        const int width=juce::jmin(maximum,juce::jmax(102,juce::GlyphArrangement::getStringWidthInt(font,text)+30));
+        juce::AttributedString copy;
+        copy.setJustification(juce::Justification::topLeft);
+        copy.append(text,font,juce::Colour(0xfff0faff));
+        narrationLayout.createLayout(copy,float(width-30));
+        const int height=juce::jmax(42,juce::roundToInt(narrationLayout.getHeight())+25);
+        if(height>getHeight()-3)return; // retain accessible legacy layout at extreme widths
+        const int y=juce::jlimit(1,getHeight()-height-1,art.getY()+37-height);
+        narrationBounds={x,y,width,height};
+        narrationTextBounds={x+15,y+8,width-30,height-21};
+        grip.setSurfaces(art.toFloat(),narrationBounds.toFloat());
+    }
+    static void drawNarrationSkin(juce::Graphics& g,juce::Rectangle<int> r,bool thought){
+        static const auto thoughtPng=juce::ImageFileFormat::loadFrom(
+            NativeMixerArtworkBinary::smart_io_thought_bubble_png,NativeMixerArtworkBinary::smart_io_thought_bubble_pngSize);
+        static const auto chatPng=juce::ImageFileFormat::loadFrom(
+            NativeMixerArtworkBinary::smart_io_chat_bubble_png,NativeMixerArtworkBinary::smart_io_chat_bubble_pngSize);
+        const auto& img=thought?thoughtPng:chatPng;
+        if(!img.isValid())return;
+        // Source slices retain the original bevel and thought trail at 2x.
+        // Grow only the long edges and panel centre, not the corners/tail.
+        const int sx[]{0,54,img.getWidth()-42,img.getWidth()};
+        const int sy[]{0,19,img.getHeight()-40,img.getHeight()};
+        const int dx[]{r.getX(),r.getX()+27,r.getRight()-21,r.getRight()};
+        const int dy[]{r.getY(),r.getY()+10,r.getBottom()-20,r.getBottom()};
+        for(int y=0;y<3;++y)for(int x=0;x<3;++x)
+            g.drawImage(img,dx[x],dy[y],dx[x+1]-dx[x],dy[y+1]-dy[y],
+                sx[x],sy[y],sx[x+1]-sx[x],sy[y+1]-sy[y]);
+    }
     void relayoutPlacement(){
 #if JUCE_WINDOWS
         if(isOnDesktop()){layoutDesktop();return;}
@@ -567,6 +628,11 @@ private:
         void setSurface(juce::Rectangle<float> bounds){
             surface.clear();
             surface.addRoundedRectangle(bounds,13.f);
+        }
+        void setSurfaces(juce::Rectangle<float> art,juce::Rectangle<float> bubble){
+            surface.clear();
+            surface.addRoundedRectangle(art.reduced(2.f),8.f);
+            surface.addRoundedRectangle(bubble.reduced(2.f),6.f);
         }
         bool hitTest(int x,int y)override{return surface.contains(float(x),float(y));}
         void mouseDown(const juce::MouseEvent& e)override{

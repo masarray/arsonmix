@@ -410,3 +410,13 @@ test('owner WAVs ship only in FIELD preview, not generic Windows or public packa
   assert.match(workflow,/Owner FIELD audio[\s\S]*?dist\/SoundPad Starter[\s\S]*?akh\.wav[\s\S]*?faaah\.wav[\s\S]*?ketawa\.wav[\s\S]*?punch\.wav/);
   assert.doesNotMatch(pack,/sfx-field|SoundPad Starter/);
 });
+
+test('native Assistant narration draws adaptive PNG glass and leaves the space around it click-through',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const art=read('cmake/NativeMixerArtwork.cmake');
+  assert.match(art,/smart_io_thought_bubble.png[\s\S]*?smart_io_chat_bubble.png/);
+  assert.match(toast,/if\(!narrationBounds.isEmpty\(\)\)[\s\S]*?drawNarrationSkin[\s\S]*?return; \/\/ no card/);
+  assert.match(toast,/narrationLayout.createLayout[\s\S]*?narrationLayout.getHeight[\s\S]*?grip.setSurfaces/);
+  assert.match(toast,/void setSurfaces[\s\S]*?surface.addRoundedRectangle\(art[\s\S]*?surface.addRoundedRectangle\(bubble/);
+  assert.match(toast,/layoutDesktop\(\)/);
+});

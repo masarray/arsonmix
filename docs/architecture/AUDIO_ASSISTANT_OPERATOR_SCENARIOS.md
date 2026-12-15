@@ -22,3 +22,9 @@ Faaah, Ketawa, Punch). Empat pad yang masih kosong dan default di halaman
 pertama diisi tanpa menimpa pad buatan user. Tidak pernah autoplay; klaim
 “siap” hanya setelah penerimaan PCM. Nanti menunda untuk sesi itu. Sumber
 dan batas redistribusi ada di `assets/sfx-field/SOURCE-NOTICE.txt`.
+
+## Canonical integration checkpoint
+- Native SVG/JUCE work is reconciled in [PR #1049](https://github.com/masarray/arsonmix/pull/1049). Keep one live HEAD, one exact-source owner FIELD artifact, and separate code integration from physical acceptance and public release.
+- Language, guided mic route and vocal modes are descendants of `8731605`; autonomous verified mic → starter FX and strip highlight are descendants of `05395df`; the opt-in SoundPad pack is a descendant of `c4b88c7`. The PNG thought/chat from [Figma](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1168-62) are used by native narration states. Transparent pixels outside robot/bubble don't claim mixer input. Language, device choices and recovery continue to use their explicit controls.
+- Keep older BrowserRuntime branches #1166/#1169 as historical evidence, not overwrite candidates. The tested embedded Browser stays; global site transport is not presented as supported. #1251 changes owned **WebView** FX editors, not the active native UI workstream. #1175 is historical WebView FIELD documentation, not another native delivery candidate. Do not merge those branches wholesale into #1049.
+- Keep unresolved work visible: physical verification of the starter workflow, demo/physical ASIO hotplug → authorized WASAPI fallback → preferred ASIO return, and a true post-STREAM LUFS readback before automatic gain advice. Do not infer support from a mockup or cached build. The four test samples remain outside public Setup packaging.
