@@ -39,6 +39,7 @@
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/NativeRenderAuthority.h"
+#include "../engine/core/PrimaryRenderClock.h"
 #include "../engine/device/AsioPriorityDeviceManager.h"
 #include "../engine/device/AsioRegistryIdentityProbe.h"
 #include "../engine/device/DirectRouteFence.h"
@@ -792,9 +793,9 @@ public:
         return callbackCompletedCount_.load(std::memory_order_acquire);
     }
     // CONTROL read-only observation of the existing nonblocking RT owner.
-    // No new atomic write, lock or work on the audio callback.
+    // Standby work must never count as a hardware callback in flight.
     bool directCallbackInFlight() const noexcept {
-        return primaryCallbackLease_.test(std::memory_order_acquire);
+        return primaryRenderClock_.hardwareInFlight();
     }
     // Emergency output mute, not a prerequisite for receiving audio.
     void setOutputMuted (bool mute) noexcept { monitor_.store (!mute, std::memory_order_release); if(mute){dryRoutingLab_.revokePfl();} }
@@ -6071,7 +6072,7 @@ private:
     armix::mixer::DynamicProgrammeBlock secondaryProgrammePcm_; // primary callback lease
     std::atomic<std::uint64_t> secondaryProgrammeSource_{0},secondaryProgrammeEpoch_{0},
         secondaryProgrammeWorkspace_{0},secondaryProgrammeAppliedTicket_{0};
-    std::atomic_flag primaryCallbackLease_=ATOMIC_FLAG_INIT;
+    armix::rt::PrimaryRenderClock primaryRenderClock_;
     armix::editor::RecorderService audioEditorRecorder_;
     std::unique_ptr<armix::editor::RecorderService> soundPadRecorder_;
     std::atomic<armix::editor::RecorderService*> soundPadRecorderRt_{nullptr};
@@ -6483,7 +6484,7 @@ private:
         const std::uint64_t beginUs = clockMicros(); // actual host callback entry
         // Hold the primary callback lease through the post-render MAIN
         // scratch tap and FIFO publication, not just the graph render.
-        armix::rt::RealtimeRenderPermit primaryLease(primaryCallbackLease_);
+        armix::rt::PrimaryRenderClock::Lease primaryLease(primaryRenderClock_);
         if(!primaryLease){
             for(int c=0;c<outputChannels;++c)
                 if(outputs&&outputs[c])juce::FloatVectorOperations::clear(outputs[c],samples);

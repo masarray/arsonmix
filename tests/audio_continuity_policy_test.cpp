@@ -8,12 +8,45 @@
 #include "../engine/device/EndpointIdentityPolicy.h"
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/PerformanceCapturePolicy.h"
+#include "../engine/core/PrimaryRenderClock.h"
 #include <cstring>
 #include <array>
 #include <cassert>
 #include <cstdint>
 
+static void verifySingleClockHandoff(){
+    using Clock=armix::rt::PrimaryRenderClock;
+    Clock clock;
+    {
+        Clock::Lease hardware(clock);
+        assert(hardware&&clock.hardwareInFlight());
+        assert(!clock.tryStandby());
+        assert(!Clock::Lease(clock));
+    }
+    const auto first=clock.tryStandby();
+    assert(first&&!clock.hardwareInFlight());
+    // Even between software blocks, a callback cannot alternate clock owners.
+    assert(!Clock::Lease(clock));
+    {
+        Clock::Lease standIn(clock,first);
+        assert(standIn&&!clock.hardwareInFlight());
+        assert(!clock.tryReturnToHardware(first));
+        assert(!Clock::Lease(clock));
+        assert(!Clock::Lease(clock,first));
+    }
+    assert(clock.tryReturnToHardware(first));
+    assert(!Clock::Lease(clock,first));
+    {Clock::Lease hardware(clock);assert(hardware&&clock.hardwareInFlight());}
+    const auto next=clock.tryStandby();
+    assert(next&&next!=first);
+    assert(!Clock::Lease(clock,first));
+    assert(!clock.tryReturnToHardware(first));
+    {Clock::Lease standIn(clock,next);assert(standIn);}
+    assert(clock.tryReturnToHardware(next));
+}
+
 int main() {
+    verifySingleClockHandoff();
     using namespace armix::device;
     using armix::diagnostics::PerformanceCaptureScope;
     using armix::diagnostics::performanceCaptureDurationMs;

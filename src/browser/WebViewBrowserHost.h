@@ -465,7 +465,7 @@ private:
         if(!worker_){stopTimer();return;}
         if(worker_->isRunning()){
             if(juce::Time::getMillisecondCounter()-started_<15u*60u*1000u)return;
-            stopPreparation();setPreparationStatus("Browser setup timed out. Open Browser to retry.");return;
+            stopPreparation();setPreparationStatus("Browser component setup timed out. Open Browser to retry.");return;
         }
         stopTimer();
         // Only a digest crosses the child pipe. Derive the path locally

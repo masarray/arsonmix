@@ -373,3 +373,12 @@ test("DLMS persists the per-session design and output intent without serializing
  assert.match(engine,/rememberDlmsWasapi\(p\.id,p\.target,p\.side,p\.mute\)/);
  assert.match(ws,/engine_\.dlmsSavedMute\(id\)/);
 });
+
+test('Browser startup keeps distinct component, engine and first-frame failure messages',()=>{
+ const host=read('src/browser/WebViewBrowserHost.h');
+ const workspace=read('src/browser/NativeBrowserWorkspace.h');
+ assert.match(host,/Browser component setup timed out/);
+ assert.match(workspace,/now-startedAt_>=25000&&\(!Mail::load\(m->ready\)\|\|!heartbeat\)[\s\S]*?Browser engine did not respond/);
+ assert.match(workspace,/now-startedAt_>=25000&&desiredVisible_&&!Mail::load\(m->frameSerial\)[\s\S]*?Browser engine ready but no frame/);
+ assert.match(workspace,/browserHeartbeatExpired\(now,heartbeat\)[\s\S]*?Browser unresponsive - reopen to retry",true/);
+});

@@ -855,12 +855,13 @@ test('primary stall detection uses completion receipts and preserves fault conta
  const receipt=engine.split('struct CompletedCallback final')[1].split('};')[0];
  assert.match(receipt,/~CompletedCallback\(\) noexcept \{count\.fetch_add\(1,std::memory_order_release\);\}/);
  const callback=engine.split('void audioDeviceIOCallbackWithContext (')[1];
+ assert.match(callback,/PrimaryRenderClock::Lease primaryLease\(primaryRenderClock_\)/);
  assert.ok(callback.indexOf('if(!primaryLease)')<callback.indexOf('const CompletedCallback completed'));
  assert.ok(callback.indexOf('const CompletedCallback completed')<callback.indexOf('directSuppressedFrames_.fetch_add'));
  const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
  assert.match(watch,/callbackProgressWatch_\.observe\(now,count,eligible,inFlight\)/);
  assert.match(watch,/engine_\.directCallbackInFlight\(\)/);
- assert.match(count,/primaryCallbackLease_\.test\(std::memory_order_acquire\)/);
+ assert.match(count,/primaryRenderClock_\.hardwareInFlight\(\)/);
  assert.match(watch,/directCallbackStalled_&&!deviceApply_\.busy\(\)&&engine_\.secondaryArmed\(\)/);
  assert.ok(watch.indexOf('engine_.captureSecondaryResumeIntent()')<watch.indexOf('engine_.disarmSecondaryOutput()'));
  assert.match(watch,/epoch==engine_\.dryRoutingLabEpoch\(\)&&revision==engine_\.outputArmRevision\(\)/);

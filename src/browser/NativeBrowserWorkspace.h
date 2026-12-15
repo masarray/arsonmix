@@ -252,12 +252,14 @@ private:
             if(now-stopAt_>=5000&&!terminationRequested_){
                 terminationRequested_=job_.terminate(); // isolated browser tree only
             }
-        }else if(auto* m=ui_.get();m&&now-startedAt_>=25000&&
-                 (Mail::load(m->ready)==0||Mail::load(m->heartbeat)==0||(desiredVisible_&&Mail::load(m->frameSerial)==0))){
-            recoverOrStop(now,"Browser startup timed out - reopen to retry");
-        }else if(auto* m=ui_.get();m&&armix::browser::browserHeartbeatExpired(
-                     now,static_cast<ULONGLONG>(Mail::load(m->heartbeat)))){
-            recoverOrStop(now,"Browser unresponsive - reopen to retry",true);
+        }else if(auto* m=ui_.get()){
+            const auto heartbeat=static_cast<ULONGLONG>(Mail::load(m->heartbeat));
+            if(now-startedAt_>=25000&&(!Mail::load(m->ready)||!heartbeat))
+                recoverOrStop(now,"Browser engine did not respond - reopen to retry");
+            else if(now-startedAt_>=25000&&desiredVisible_&&!Mail::load(m->frameSerial))
+                recoverOrStop(now,"Browser engine ready but no frame - reopen to retry");
+            else if(armix::browser::browserHeartbeatExpired(now,heartbeat))
+                recoverOrStop(now,"Browser unresponsive - reopen to retry",true);
         }
 #endif
     }
