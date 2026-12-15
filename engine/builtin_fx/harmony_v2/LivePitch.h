@@ -23,7 +23,7 @@ public:
         scores_.fill(0.f);
         position_ = seen_ = counter_ = 0;
         lag_ = maxLag_ + 1;
-        average_ = hz_ = pending_ = 0.f;
+        average_ = hz_ = pending_ = referenceEnergy_ = 0.f;
         missed_ = cooldown_ = 0;
         confidence_=0.f;sequence_=0;ambiguous_=0;
         fastLag_=0;fastPending_=0.f;fastMax_=0;fastWait_=0;fastAttempts_=0;
@@ -75,16 +75,20 @@ public:
                 cooldown_ = 47;
                 return;
             }
+            // This half-frame is frozen for every lag in the sweep.
+            // Keep the original float accumulation order, once per frame.
+            referenceEnergy_ = 0.f;
+            for (int i = 128; i < 256; i += 2)
+                referenceEnergy_ += frame_[i] * frame_[i];
             lag_ = minLag_;
         }
-        float ab = 0.f, aa = 0.f, bb = 0.f;
+        float ab = 0.f, bb = 0.f;
         for (int i = 128; i < 256; i += 2) {
             const float a = frame_[i], b = frame_[i - lag_];
             ab += a * b;
-            aa += a * a;
             bb += b * b;
         }
-        scores_[lag_] = ab / std::sqrt(aa * bb + 1e-18f);
+        scores_[lag_] = ab / std::sqrt(referenceEnergy_ * bb + 1e-18f);
         if (++lag_ > maxLag_)
             updatePitch();
     }
@@ -196,6 +200,7 @@ private:
     int fastLag_=0,fastMax_=0,fastWait_=0,fastAttempts_=0;
     float fastPending_=0.f;
     float conditioningAlpha_=1.f,conditioning1_=0.f,conditioning2_=0.f;
+    float referenceEnergy_=0.f;
     bool expressive_=false;
 };
 }
