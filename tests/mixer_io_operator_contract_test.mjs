@@ -817,3 +817,17 @@ test('EXT settles from independent readback regardless of ACK order',()=>{
     'missing external inventory does not prove that an output was cleared');
   clear.push([]);assert.equal(clear.pendingExternal.size,0);
 });
+
+
+test('MAIN and MON disclose cached choices without granting stale device authority',()=>{
+    const panel=readFileSync('src/native_mixer/NativeAudioIoPanel.h','utf8');
+    const mon=readFileSync('src/native_mixer/NativeSecondaryOutputPanel.h','utf8');
+    const main=panel.split('void showQuickMainOutput(')[1].split('const HardwareArtwork*')[0];
+    assert.match(main,/routingBank&&routingBank->routingReady\(\)\?busPairs/);
+    assert.match(main,/listed=v\.isObject\(\)\?v:inventory/);
+    assert.match(main,/deviceChoicesLive&&!selected/);
+    assert.match(main,/if\(!deviceChoicesLive\|\|n<1000/);
+    assert.match(mon,/if\(readId\.isNotEmpty\(\)\|\|suspended\|\|pending\.id\.isNotEmpty\(\)\)\{showQuickMenu\(\);return;\}/);
+    assert.match(mon,/if\(message\.isEmpty\(\)\)\{[\s\S]*?if\(const auto\* list=outputs\.getArray\(\)\)\{[\s\S]*?endpointNames\.clear\(\);/);
+    assert.match(mon,/if\(canChoose&&n>=2&&n<=names\.size\(\)\+1&&safe->token==expectedToken\)/);
+});

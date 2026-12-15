@@ -47,8 +47,7 @@ public:
     void pickFromStrip(juce::Component& anchor,juce::Rectangle<int> bounds){
         if(!dispatch)return;
         quickAnchor=&anchor;quickBounds=bounds;
-        if(readId.isNotEmpty())return;
-        if(pending.id.isNotEmpty()){showQuickMenu();return;}
+        if(readId.isNotEmpty()||suspended||pending.id.isNotEmpty()){showQuickMenu();return;}
         read();
     }
     void read(bool force=false){
@@ -66,13 +65,14 @@ public:
         if(readId.isEmpty()||value.getProperty("requestId",{})!=juce::var(readId))return;
         const auto id=std::exchange(readId,juce::String{});
         const auto selected=endpointNames[endpoints.getSelectedItemIndex()];
-        endpointNames.clear();sharedExt.clear();sharedDlms.clear();
-        endpoints.clear(juce::dontSendNotification);
         message=value.getProperty("error",{}).toString();
         saved=value.getProperty("hasSavedOutput",{})==juce::var(true);
         if(message.isEmpty()){
             const auto outputs=value.getProperty("outputs",{});
             if(const auto* list=outputs.getArray()){
+                // Erase prior names only after a valid inventory response.
+                endpointNames.clear();sharedExt.clear();sharedDlms.clear();
+                endpoints.clear(juce::dontSendNotification);
                 const auto sum=value.getProperty("sharedExtOutputs",{});
                 if(const auto* options=sum.getArray())for(const auto& item:*options)
                     if(item.isString())sharedExt.addIfNotAlreadyThere(item.toString());
@@ -136,26 +136,25 @@ private:
         if(!anchor||!anchor->isShowing())return;
         auto menu=makeStripRouteSvgMenu();
         juce::StringArray names;
-        if(pending.id.isNotEmpty()||suspended||!offered)
-            menu.addItem(1,"Monitor output is not ready",false);
-        else {
-            menu.addItem(1,"None",canDisconnect(),!ready&&!saved);
-            if(token.isNotEmpty())for(int i=0;i<endpoints.getNumItems();++i){
-                const auto name=endpointNames[i];
-                names.add(name);
-                menu.addItem(i+2,displayName(name),true,ready&&accepted==name&&armed);
-            }
-            if(names.isEmpty())menu.addItem(2,message.isNotEmpty()?message:"No separate playback device available",false);
+        const bool canChoose=offered&&!suspended&&pending.id.isEmpty()&&readId.isEmpty()&&token.isNotEmpty();
+        menu.addItem(1,"None",offered&&canDisconnect(),!ready&&!saved);
+        if(!canChoose&&!endpointNames.isEmpty())menu.addSectionHeader("Last known devices · waiting for audio I/O");
+        for(int i=0;i<endpointNames.size();++i){
+            const auto name=endpointNames[i];
+            names.add(name);
+            menu.addItem(i+2,displayName(name),canChoose,ready&&accepted==name&&armed);
         }
+        if(names.isEmpty())menu.addItem(2,message.isNotEmpty()?message:
+            canChoose?"No separate playback device available":"Waiting for playback devices",false);
         auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
         const auto expectedScope=scope,expectedToken=token;
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor.getComponent())
             .withTargetScreenArea(quickBounds).withMinimumWidth(quickBounds.getWidth()),
-            [safe,anchor,names,expectedScope,expectedToken](int n){
+            [safe,anchor,names,expectedScope,expectedToken,canChoose](int n){
                 if(!safe||!anchor||!anchor->isShowing()||safe->scope!=expectedScope||safe->suspended||
                    !safe->offered||safe->pending.id.isNotEmpty())return;
                 if(n==1&&safe->canDisconnect())safe->send("secondaryOutputStop",{});
-                if(n>=2&&n<=names.size()+1&&safe->token==expectedToken)
+                if(canChoose&&n>=2&&n<=names.size()+1&&safe->token==expectedToken)
                     safe->send("secondaryOutputEnable",names[n-2]);
             });
     }

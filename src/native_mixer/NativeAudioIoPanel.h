@@ -797,24 +797,32 @@ private:
     }
     void showQuickMainOutput(juce::Component& strip,const juce::var& v,const juce::String& error){
         auto menu=makeStripRouteSvgMenu();
-        const auto choices=quickMainOutputChoices(v);
-        const auto active=v.getProperty("active",{});
+        // Physical inventory authorizes a device change, not the read-only
+        // menu or a pin-pair edit in the already accepted routing graph.
+        const auto& listed=v.isObject()?v:inventory;
+        const auto choices=quickMainOutputChoices(listed);
+        const auto active=listed.getProperty("active",{});
+        const bool deviceChoicesLive=v.isObject()&&inventoryFresh&&!busy()&&
+            v.getProperty("driverReadbackStale",{})==juce::var(false)&&
+            active.getProperty("driverReadbackStale",{})==juce::var(false);
         const auto current=active.getProperty("backend",{}).toString();
         const auto playbackName=active.getProperty("playbackDevice",{}).toString();
         const auto inputsName=active.getProperty("captureDevice",{}).toString();
         const auto previous=routingBank?busPairReadback(routingBank->routingSnapshot(),false).clone():juce::var{};
-        const auto pairs=routingBank&&v.isObject()?busPairs(routingBank->routingProjection(),routingBank->routingSnapshot(),false):std::vector<BusPair>{};
+        const auto pairs=routingBank&&routingBank->routingReady()?busPairs(routingBank->routingProjection(),routingBank->routingSnapshot(),false):std::vector<BusPair>{};
         if(pairs.size()){
             menu.addSectionHeader("MAIN output pair");
             for(std::size_t i=0;i<pairs.size();++i)menu.addItem(int(1+i),pairs[i].label());
         }
+        if(!deviceChoicesLive&&!choices.empty())
+            menu.addSectionHeader("Last known devices · waiting for audio I/O");
         juce::String group;
         for(std::size_t i=0;i<choices.size();++i){
             const auto& choice=choices[i];
             if(group!=choice.backend){group=choice.backend;menu.addSectionHeader(group=="ASIO"?"ASIO interface (input and output)":group);}
             const bool selected=choice.backend==current&&choice.playback==playbackName&&choice.capture==inputsName&&
                 active.getProperty("open",{})==juce::var(true);
-            menu.addItem(1000+int(i),choice.playback,!selected,selected);
+            menu.addItem(1000+int(i),choice.playback,deviceChoicesLive&&!selected,selected);
         }
         if(pairs.empty()&&choices.empty())
             menu.addItem(1,error.isEmpty()?"No compatible playback device available":error,false);
@@ -824,7 +832,7 @@ private:
             .withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
             [safe=juce::Component::SafePointer<NativeAudioIoPanel>(this),
              target=juce::Component::SafePointer<juce::Component>(&strip),anchorId=strip.getComponentID(),
-             stripId=mixerStrip?mixerStrip->identity():0,choices,pairs,previous,generation=active.getProperty("deviceGeneration",{})](int n){
+             stripId=mixerStrip?mixerStrip->identity():0,choices,pairs,previous,deviceChoicesLive,generation=active.getProperty("deviceGeneration",{})](int n){
                 if(!safe||!target||!target->isShowing()||target->getComponentID()!=anchorId||n<=0)return;
                 if(stripId){const auto* currentStrip=dynamic_cast<NativeMixerStrip*>(target.getComponent());
                     if(!currentStrip||currentStrip->identity()!=stripId)return;}
@@ -833,7 +841,7 @@ private:
                         safe->onQuickStatus("MAIN routing changed. Choose the output again.");
                     return;
                 }
-                if(n<1000||std::size_t(n-1000)>=choices.size()||!safe->onApply)return;
+                if(!deviceChoicesLive||n<1000||std::size_t(n-1000)>=choices.size()||!safe->onApply)return;
                 const auto latest=safe->inventory.getProperty("active",{});
                 const auto& choice=choices[std::size_t(n-1000)];
                 const auto requestId="svg-main-"+juce::Uuid().toDashedString();
