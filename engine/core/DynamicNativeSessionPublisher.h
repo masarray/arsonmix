@@ -717,6 +717,13 @@ public:
     struct DiscardScratch final {
         std::array<float,DynamicProgrammeTap::capacity> left{},right{};
     };
+    // CONTROL preflight only. The worker still verifies the same epoch,
+    // revision and graph capacity under the render lease every block.
+    bool canRenderDiscard(std::uint64_t epoch,std::uint64_t revision,int frames) const noexcept{
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&!p->inputMap&&frames>0&&frames<=DynamicProgrammeTap::capacity&&
+               frames<=p->graph->capacity();
+    }
     template<class Fx>
     bool renderDiscardOnly(std::uint64_t epoch,std::uint64_t revision,
                            int frames,DiscardScratch& scratch,

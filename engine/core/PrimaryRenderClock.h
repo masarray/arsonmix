@@ -4,20 +4,21 @@
 #include <cstdint>
 
 namespace armix::rt {
-// The clock decision and the in-flight bit must change as one word. A
-// publisher mutex alone excludes overlapping blocks, not alternating ones.
-// This arbiter does not authorize any device, output, or standby worker.
+// One in-flight render (or quiescent CONTROL lease) across all clock roles.
+// The hardware STOP proof and the associated standby ticket are generations
+// of this same word, so a delayed CONTROL decision cannot steal a new device.
 class PrimaryRenderClock final {
-    static constexpr std::uint64_t busy=1, standby=2, generationStep=4;
+    static constexpr std::uint64_t busy=1, standby=2, stopped=4, softwareBusy=8, generationStep=16;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 public:
+    enum class Role {hardware,quiescentControl};
     class Lease final {
     public:
-        explicit Lease(PrimaryRenderClock& clock) noexcept
-            : clock_(clock), held_(clock.acquire(0)) {}
+        explicit Lease(PrimaryRenderClock& clock,Role role=Role::hardware) noexcept
+            : clock_(clock), held_(clock.acquire(0,role)) {}
         Lease(PrimaryRenderClock& clock,std::uint64_t standbyTicket) noexcept
-            : clock_(clock), held_(standbyTicket!=0&&clock.acquire(standbyTicket)) {}
-        ~Lease(){if(held_)clock_.word_.fetch_and(~busy,std::memory_order_release);}
+            : clock_(clock), held_(standbyTicket!=0&&clock.acquire(standbyTicket,Role::hardware)) {}
+        ~Lease(){if(held_)clock_.word_.fetch_and(~(busy|softwareBusy),std::memory_order_release);}
         Lease(const Lease&)=delete;
         Lease& operator=(const Lease&)=delete;
         explicit operator bool() const noexcept{return held_;}
@@ -26,33 +27,51 @@ public:
         bool held_;
     };
 
-    // CONTROL only, after confirmed loss and no healthy alternative clock.
-    // Zero means unchanged; callers must not start a worker on failure.
-    std::uint64_t tryStandby() noexcept {
-        auto old=word_.load(std::memory_order_acquire);
-        if(old&(standby|busy))return 0;
-        const auto next=(old+generationStep)|standby;
-        return word_.compare_exchange_strong(old,next,std::memory_order_acq_rel,
+    // Device lifecycle only. START revokes a standby ticket even if its last
+    // block still owns the lease. It neither waits nor clears that lease.
+    void hardwareStarting() noexcept {transition(0);}
+    void hardwareStopped() noexcept {transition(stopped);}
+
+    std::uint64_t stoppedProof() const noexcept {
+        const auto w=word_.load(std::memory_order_acquire);
+        return (w&(busy|standby|stopped))==stopped?w:0;
+    }
+    std::uint64_t tryStandby(std::uint64_t proof) noexcept {
+        if((proof&(busy|standby|stopped))!=stopped)return 0;
+        const auto next=(proof+generationStep)|standby;
+        return word_.compare_exchange_strong(proof,next,std::memory_order_acq_rel,
                                              std::memory_order_relaxed)?next:0;
     }
-    // CONTROL only: cancel the old worker/timer first, then switch once the
-    // last block has exited. A stale ticket cannot revoke a newer episode.
-    bool tryReturnToHardware(std::uint64_t ticket) noexcept {
-        if((ticket&(standby|busy))!=standby)return false;
-        return word_.compare_exchange_strong(ticket,ticket&~standby,
-                                             std::memory_order_acq_rel,
-                                             std::memory_order_relaxed);
+    // CONTROL cancels this exact worker without waiting for its last block.
+    // Preserve STOP proof, and never revoke a newer episode.
+    void cancelStandby(std::uint64_t ticket) noexcept {
+        if((ticket&(busy|standby|stopped))!=(standby|stopped))return;
+        auto old=word_.load(std::memory_order_acquire);
+        while((old&~(busy|softwareBusy))==ticket){
+            const auto next=((old+generationStep)&~standby);
+            if(word_.compare_exchange_weak(old,next,std::memory_order_acq_rel,
+                                          std::memory_order_acquire))return;
+        }
+    }
+    bool standbyCurrent(std::uint64_t ticket) const noexcept {
+        return ticket&&(word_.load(std::memory_order_acquire)&~(busy|softwareBusy))==ticket;
     }
     bool hardwareInFlight() const noexcept {
-        return (word_.load(std::memory_order_acquire)&(standby|busy))==busy;
+        return (word_.load(std::memory_order_acquire)&(softwareBusy|busy))==busy;
     }
 
 private:
-    bool acquire(std::uint64_t ticket) noexcept {
+    void transition(std::uint64_t role) noexcept {
         auto old=word_.load(std::memory_order_relaxed);
-        if(ticket ? (old!=ticket||(ticket&(standby|busy))!=standby)
-                  : (old&(standby|busy))!=0)return false;
-        return word_.compare_exchange_strong(old,old|busy,std::memory_order_acquire,
+        while(!word_.compare_exchange_weak(old,((old&~(standby|stopped))+generationStep)|role,
+                     std::memory_order_acq_rel,std::memory_order_relaxed)){}
+    }
+    bool acquire(std::uint64_t ticket,Role role) noexcept {
+        auto old=word_.load(std::memory_order_relaxed);
+        const auto excluded=role==Role::hardware?(busy|standby|stopped):(busy|standby);
+        if(ticket ? (old!=ticket||(ticket&(stopped|standby|busy))!=(stopped|standby))
+                  : (old&excluded)!=0)return false;
+        return word_.compare_exchange_strong(old,old|busy|(ticket?softwareBusy:0),std::memory_order_acquire,
                                              std::memory_order_relaxed);
     }
     std::atomic<std::uint64_t> word_{0};

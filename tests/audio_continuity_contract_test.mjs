@@ -1842,3 +1842,18 @@ test('virtual PCM source pulls stay inside the sole hardware render lease', () =
  assert.match(callback,/virtualPcm\.blocks\(\),mainOnlyMuted/);
  assert.doesNotMatch(helper,/devices\(|CallbackCount_|requestAutomaticMain\(|setOutputMuted\(/);
 });
+
+test('drain clock takes only a confirmed STOP and never impersonates hardware',()=>{
+ const service=engine.split('void serviceDiscardClock()')[1].split('bool independentClockActive()')[0];
+ const start=engine.split('void audioDeviceAboutToStart (juce::AudioIODevice* d) override')[1].split('void audioDeviceStopped()')[0];
+ const stop=engine.split('void audioDeviceStopped() override')[1].split('static void renderOriginalChannelOneGraph')[0];
+ const lab=read('src/LiveDryRoutingLab.h').split('bool renderDiscard(DiscardSession')[1].split('bool hasRetainedNativeSession()')[0];
+ assert.match(start,/^\s*\{\s*primaryRenderClock_\.hardwareStarting\(\)/);
+ assert.match(stop,/dryRoutingLab_\.deviceStopped\(\)[\s\S]*?primaryRenderClock_\.hardwareStopped\(\)/);
+ assert.match(service,/!independent_\.active\(\)&&!secondaryOutput_\.armed\(\)/);
+ assert.match(service,/stoppedProof\(\)[\s\S]*tryStandby\(proof\)/);
+ assert.match(service,/renderDiscard\(session,n,discardScratch_\)/);
+ assert.doesNotMatch(service,/setOutputMuted|setAudioDeviceSetup|audioDeviceIOCallback|publishDriverBufferPeaks|callbackCompletedCount_/);
+ assert.match(lab,/renderDiscardOnly\(session\.epoch,session\.revision,frames,scratch,\{\}/);
+ assert.match(main,/serviceDlmsProfile\(\);\s*if\(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_\.busy\(\)\)\s*engine_\.serviceDiscardClock\(\)/);
+});

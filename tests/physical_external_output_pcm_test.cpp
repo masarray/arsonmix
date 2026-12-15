@@ -13,6 +13,7 @@
 #include "../engine/core/DynamicNativeSessionPublisher.h"
 #include "../engine/core/DiscardClockCadence.h"
 #include "../engine/core/PrimaryRenderClock.h"
+#include "../engine/core/DiscardRenderWorker.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/device/LogicalOutputRegistry.h"
@@ -2033,7 +2034,8 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     // Drive the real PCM graph with a software-paced clock, not fake
     // hardware callbacks. The production lifecycle is exercised separately.
     armix::rt::PrimaryRenderClock owner;
-    const auto ticket=owner.tryStandby();
+    owner.hardwareStopped();
+    const auto ticket=owner.tryStandby(owner.stoppedProof());
     assert(ticket);
     armix::rt::DiscardClockCadence cadence;
     constexpr unsigned rate=44100,frames=Harness::frames;
@@ -2055,9 +2057,10 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     {
         armix::rt::PrimaryRenderClock::Lease software(owner,ticket);
         assert(software&&discard(h.epoch,2));
-        assert(!owner.tryReturnToHardware(ticket));
+        owner.hardwareStarting();
+        assert(!armix::rt::PrimaryRenderClock::Lease(owner));
     }
-    assert(owner.tryReturnToHardware(ticket));
+    assert(armix::rt::PrimaryRenderClock::Lease(owner));
     assert(!armix::rt::PrimaryRenderClock::Lease(owner,ticket));
     assert(h.callsB==initialCallsB+2001);
     // Expected output contains only the internal deck: physical VOICE is
@@ -2067,6 +2070,33 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     assert(h.output==actualHardwareBuffers);
     assert(h.render(8,nullptr,Harness::frames,false,browser));
     assert(h.callsB==initialCallsB+2002);
+    // Exercise the actual timed worker doing graph PCM, including a START
+    // during a leased block. A bounded test latch makes the race deterministic.
+    using namespace std::chrono_literals;
+    armix::rt::DiscardRenderWorker worker;
+    const auto hardwareAfterReturn=h.output;
+    owner.hardwareStopped();
+    const auto timed=owner.tryStandby(owner.stoppedProof());
+    std::atomic<bool> inBlock{false},released{false};
+    assert(worker.start(owner,timed,48000,Harness::frames,[&](int n) noexcept {
+        inBlock.store(true,std::memory_order_release);
+        const auto limit=std::chrono::steady_clock::now()+2s;
+        while(!released.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<limit)
+            std::this_thread::yield();
+        return discard(h.epoch,2,n);
+    }));
+    const auto limit=std::chrono::steady_clock::now()+2s;
+    while(!inBlock.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<limit)
+        std::this_thread::sleep_for(1ms);
+    assert(inBlock.load(std::memory_order_acquire));
+    owner.hardwareStarting();
+    assert(!armix::rt::PrimaryRenderClock::Lease(owner));
+    released.store(true,std::memory_order_release);
+    worker.stopAndJoin();
+    assert(armix::rt::PrimaryRenderClock::Lease(owner));
+    assert(!armix::rt::PrimaryRenderClock::Lease(owner,timed));
+    assert(h.callsB==initialCallsB+2003);
+    assert(h.output==hardwareAfterReturn);
     std::puts("DISCARD_ONLY_VIRTUAL_PCM_SINGLE_RENDER_AND_NO_HARDWARE_WRITES_PASS");
 }
 

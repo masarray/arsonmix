@@ -17,32 +17,39 @@
 static void verifySingleClockHandoff(){
     using Clock=armix::rt::PrimaryRenderClock;
     Clock clock;
+    assert(!clock.stoppedProof()&&!clock.tryStandby(0));
     {
         Clock::Lease hardware(clock);
         assert(hardware&&clock.hardwareInFlight());
-        assert(!clock.tryStandby());
+        clock.hardwareStopped(); // even STOP cannot erase in-flight ownership
+        assert(clock.hardwareInFlight()&&!clock.stoppedProof());
         assert(!Clock::Lease(clock));
     }
-    const auto first=clock.tryStandby();
+    const auto stale=clock.stoppedProof();
+    clock.hardwareStarting(); // automatic restart before the controller acts
+    assert(!clock.tryStandby(stale));
+    {Clock::Lease hardware(clock);assert(hardware);}
+    clock.hardwareStopped();
+    const auto first=clock.tryStandby(clock.stoppedProof());
     assert(first&&!clock.hardwareInFlight());
-    // Even between software blocks, a callback cannot alternate clock owners.
     assert(!Clock::Lease(clock));
     {
         Clock::Lease standIn(clock,first);
         assert(standIn&&!clock.hardwareInFlight());
-        assert(!clock.tryReturnToHardware(first));
+        clock.hardwareStarting(); // returns immediately; no join or stolen lease
+        assert(!clock.standbyCurrent(first));
         assert(!Clock::Lease(clock));
         assert(!Clock::Lease(clock,first));
     }
-    assert(clock.tryReturnToHardware(first));
-    assert(!Clock::Lease(clock,first));
     {Clock::Lease hardware(clock);assert(hardware&&clock.hardwareInFlight());}
-    const auto next=clock.tryStandby();
+    clock.hardwareStopped();
+    {Clock::Lease retirement(clock,Clock::Role::quiescentControl);assert(retirement&&!clock.stoppedProof());}
+    const auto next=clock.tryStandby(clock.stoppedProof());
     assert(next&&next!=first);
-    assert(!Clock::Lease(clock,first));
-    assert(!clock.tryReturnToHardware(first));
-    {Clock::Lease standIn(clock,next);assert(standIn);}
-    assert(clock.tryReturnToHardware(next));
+    clock.cancelStandby(first);
+    assert(clock.standbyCurrent(next));
+    {Clock::Lease software(clock,next);assert(software);clock.cancelStandby(next);assert(!clock.stoppedProof());}
+    assert(!Clock::Lease(clock,next)&&clock.stoppedProof()&&!Clock::Lease(clock));
 }
 
 int main() {

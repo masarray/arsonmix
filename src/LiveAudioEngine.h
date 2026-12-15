@@ -40,6 +40,7 @@
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/NativeRenderAuthority.h"
 #include "../engine/core/PrimaryRenderClock.h"
+#include "../engine/core/DiscardRenderWorker.h"
 #include "../engine/device/AsioPriorityDeviceManager.h"
 #include "../engine/device/AsioRegistryIdentityProbe.h"
 #include "../engine/device/DirectRouteFence.h"
@@ -397,6 +398,10 @@ public:
     bool savedAsioStartupRetryAvailable() const noexcept {return startupAsioRetryIdentity_.has_value();}
     void stop()
     {
+        // Shutdown alone joins the software worker, before any owner teardown.
+        primaryRenderClock_.cancelStandby(discardClockTicket_);
+        discardWorker_.stopAndJoin();
+        discardClockTicket_=0;
         soundPad_.stopAll();
         startupAsioRetryIdentity_.reset();
         dryRoutingLab_.disable();
@@ -1091,6 +1096,43 @@ public:
         return dryRoutingLab_.hasAuthoredMixerContent() && !dryRoutingLab_.ready();
     }
 
+    // CONTROL timer only, after all existing physical recovery checks. A
+    // valid JUCE STOP is required, not a missing callback, MUTE or a slow UI.
+    void serviceDiscardClock() {
+        const bool eligible=attached_&&!independent_.active()&&!secondaryOutput_.armed()&&
+            extWasapiAccepted_.empty()&&extWasapiPending_.empty()&&!dlmsWasapiPending_&&
+            std::none_of(dlmsWasapiRoutes_.begin(),dlmsWasapiRoutes_.end(),
+                [](const auto& r){return bool(r.choice);})&&
+            !audioEditorRecorder_.ticket()&&(!soundPadRecorder_||!soundPadRecorder_->ticket())&&
+            !handoff_.busy()&&!routeReconfiguring_.load(std::memory_order_acquire)&&
+            !topologyPublicationMute_.load(std::memory_order_acquire)&&
+            diagnosticRoute()==armix::diagnostics::Route::normal;
+        if(discardClockTicket_&&(!eligible||!primaryRenderClock_.standbyCurrent(discardClockTicket_))){
+            primaryRenderClock_.cancelStandby(discardClockTicket_);
+            discardWorker_.requestStop();
+            discardClockTicket_=0;
+        }
+        discardWorker_.reap();
+        if(!eligible||discardWorker_.running())return;
+        const auto proof=primaryRenderClock_.stoppedProof();
+        if(!proof)return;
+        // Both format fields are published before STOP proof. A new START
+        // racing this read invalidates proof and cannot arm the stale format.
+        const auto rate=discardRate_.load(std::memory_order_relaxed);
+        const auto frames=discardFrames_.load(std::memory_order_relaxed);
+        const auto session=dryRoutingLab_.discardSession(static_cast<int>(frames));
+        if(!rate||!session)return;
+        if(const auto ticket=primaryRenderClock_.tryStandby(proof)){
+            if(discardWorker_.start(primaryRenderClock_,ticket,rate,frames,
+                [this,session](int n) noexcept{
+                    if(!dryRoutingLab_.renderDiscard(session,n,discardScratch_))return false;
+                    discardClockBlocks_.fetch_add(1,std::memory_order_relaxed);
+                    return true;
+                }))discardClockTicket_=ticket;
+            else primaryRenderClock_.cancelStandby(ticket);
+        }
+    }
+
     // Device changes are exclusively CONTROL-THREAD transactions.
     // Normal ASIO / verified single-clock devices remain on the zero-SRC
     // JUCE direct callback. Independent capture/render is opt-in in P0.
@@ -1407,7 +1449,8 @@ public:
     {
         if(!stagedOwner_||matchesGraphStage(*stagedOwner_))return false;
         {
-            armix::rt::PrimaryRenderClock::Lease quiescent(primaryRenderClock_);
+            armix::rt::PrimaryRenderClock::Lease quiescent(primaryRenderClock_,
+                armix::rt::PrimaryRenderClock::Role::quiescentControl);
             if(!quiescent||!handoff_.withdrawQueuedWhileQuiescent(stagedOwner_.get()))return false;
         }
         stagedOwner_.reset();
@@ -5271,6 +5314,7 @@ public:
         o->setProperty ("callbackOutputChannels", callbackOutputs_.load());
         o->setProperty ("callbackCount", static_cast<double> (callbackCount_.load()));
         o->setProperty ("callbackCompletedCount", static_cast<double> (directCallbackCount()));
+        o->setProperty ("discardClockBlocks", static_cast<double> (discardClockBlocks_.load(std::memory_order_relaxed)));
         o->setProperty ("callbackDurationUs", static_cast<double> (lastCallbackUs_.load()));
         o->setProperty ("worstCallbackUs", static_cast<double> (worstCallbackUs_.load()));
         o->setProperty ("slowCallbackCount", static_cast<double> (slowCallbacks_.load()));
@@ -6101,6 +6145,11 @@ private:
     std::atomic<std::uint64_t> secondaryProgrammeSource_{0},secondaryProgrammeEpoch_{0},
         secondaryProgrammeWorkspace_{0},secondaryProgrammeAppliedTicket_{0};
     armix::rt::PrimaryRenderClock primaryRenderClock_;
+    LiveDryRoutingLab::DiscardScratch discardScratch_{};
+    armix::rt::DiscardRenderWorker discardWorker_;
+    std::atomic<unsigned> discardRate_{0},discardFrames_{0};
+    std::atomic<std::uint64_t> discardClockBlocks_{0};
+    std::uint64_t discardClockTicket_=0; // CONTROL only
     armix::editor::RecorderService audioEditorRecorder_;
     std::unique_ptr<armix::editor::RecorderService> soundPadRecorder_;
     std::atomic<armix::editor::RecorderService*> soundPadRecorderRt_{nullptr};
@@ -6252,6 +6301,11 @@ private:
 
     void audioDeviceAboutToStart (juce::AudioIODevice* d) override
     {
+        primaryRenderClock_.hardwareStarting();
+        const auto rate=d->getCurrentSampleRate();
+        const auto frames=d->getCurrentBufferSizeSamples();
+        discardRate_.store(rate>=8000.&&rate<=384000.?static_cast<unsigned>(rate+.5):0,std::memory_order_relaxed);
+        discardFrames_.store(frames>0&&frames<=maxFrames?static_cast<unsigned>(frames):0,std::memory_order_relaxed);
         // Some ASIO implementations announce a new callback before STOP.
         // Remember the existing MAIN intent before muting this epoch; only
         // the verified same-driver CONTROL rebind may resume it. No RT work.
@@ -6359,6 +6413,7 @@ private:
         inputPeak_.store (0.f);
         outputPeak_.store (0.f);
         publishDriverBufferPeaks(0.f,0.f);
+        primaryRenderClock_.hardwareStopped();
     }
 
     // ONE original CH1 rack processor for M4 compatibility and the native

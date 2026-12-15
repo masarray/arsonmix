@@ -23123,6 +23123,8 @@ private:
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
         serviceDlmsProfile();
+        if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy())
+            engine_.serviceDiscardClock();
         // Full FX autosave while disarmed OR on explicitly live-safe native
         // owners. A live control-only checkpoint never reads a vendor:
         // its IO worker attaches the last verified binary hashes by exact

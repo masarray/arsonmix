@@ -5658,6 +5658,28 @@ public:
     std::uint64_t retainedNativeEpoch() const noexcept {
         return hasRetainedNativeSession()?nativeAccepted_.deviceEpoch:0;
     }
+    struct DiscardSession {
+        std::uint64_t epoch{},revision{};
+        explicit operator bool() const noexcept {return epoch&&revision;}
+    };
+    using DiscardScratch=armix::mixer::DynamicNativeSessionPublisher::DiscardScratch;
+    DiscardSession discardSession(int frames) const noexcept {
+        // Never run the original CH1 loan or a vendor processor from this
+        // worker. START is free to prepare device/legacy state immediately.
+        if(channelIdPhysicalPcmActive()||
+           !allAcceptedOwnedFx([](const auto& fx) noexcept {
+               return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+           }))return {};
+        const auto ep=nativeAccepted_.deviceEpoch,rev=nativeAccepted_.pcmRevision;
+        return nativePublisher_.canRenderDiscard(ep,rev,frames)?DiscardSession{ep,rev}:DiscardSession{};
+    }
+    bool renderDiscard(DiscardSession session,int frames,DiscardScratch& scratch) noexcept {
+        // Worker consumes no shared device-ingress state: a JUCE START can
+        // reset Browser/Player/SoundPad buffers independently. Only the
+        // snapshot-pinned mixer/owned native FX and discard scratch are used.
+        return nativePublisher_.renderDiscardOnly(session.epoch,session.revision,frames,scratch,{},
+           [](armix::mixer::ChannelId,float*,float*,int) noexcept {});
+    }
     bool hasRetainedNativeSession() const noexcept {
         return !channelIdPhysicalPcmActive() && nativeAccepted_.fxOwners && hasAuthoredMixerContent();
     }
