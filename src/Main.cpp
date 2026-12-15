@@ -3129,16 +3129,23 @@ private:
         }
         if(message==WM_DEVICECHANGE && self &&
            (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVNODES_CHANGED)){
-            self->deviceArrivalAt_=self->monotonicMilliseconds(); // debounce, no driver calls in window proc
-            self->deviceArrivalCallback_=self->engine_.directCallbackCount();
+            bool renderInterface=false;
             if(wp==DBT_DEVICEARRIVAL&&lp!=0) {
                 const auto* hdr=reinterpret_cast<const DEV_BROADCAST_HDR*>(lp);
                 if(hdr->dbch_devicetype==DBT_DEVTYP_DEVICEINTERFACE&&
                    hdr->dbch_size>=sizeof(DEV_BROADCAST_DEVICEINTERFACE_W)) {
                     const auto* iface=reinterpret_cast<const DEV_BROADCAST_DEVICEINTERFACE_W*>(lp);
-                    if(IsEqualGUID(iface->dbcc_classguid,audioRenderInterface_))
-                        self->renderInterfaceArrivalAt_=self->deviceArrivalAt_;
+                    renderInterface=IsEqualGUID(iface->dbcc_classguid,audioRenderInterface_);
                 }
+            }
+            const auto now=self->monotonicMilliseconds();
+            // Passive notifications from our own reopen must not restart
+            // the settling timer. An actual render-interface arrival can.
+            if(renderInterface||armix::device::mayStartGenericEndpointArrival(
+                   now,self->deviceArrivalAt_,self->lastArrivalReopenAt_)) {
+                armix::device::refreshEndpointArrival(self->deviceArrivalAt_,
+                    self->deviceArrivalCallback_,now,self->engine_.directCallbackCount());
+                if(renderInterface)self->renderInterfaceArrivalAt_=now;
             }
         }
         if(message==WM_NCDESTROY) {
@@ -22457,9 +22464,9 @@ private:
         // Ignore echoes from our own failed open; the active episode already
         // has a bounded retry, and a true later event gets a fresh window.
         const auto now=monotonicMilliseconds();
-        if(!deviceArrivalAt_&&engine_.hasRetainedNativeSession()&&!engine_.directRouteAuthorized()&&
-           engine_.devices().getCurrentAudioDeviceType()=="ASIO"&&
-           (!lastArrivalReopenAt_||now-lastArrivalReopenAt_>=8000)){
+        if(armix::device::mayStartGenericEndpointArrival(now,deviceArrivalAt_,lastArrivalReopenAt_)&&
+           engine_.hasRetainedNativeSession()&&!engine_.directRouteAuthorized()&&
+           engine_.devices().getCurrentAudioDeviceType()=="ASIO"){
             deviceArrivalAt_=now;
             deviceArrivalCallback_=engine_.directCallbackCount();
         }

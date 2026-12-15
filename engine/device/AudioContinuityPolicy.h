@@ -234,6 +234,16 @@ inline void refreshEndpointArrival(std::uint64_t& arrivalAt,
     arrivalAt=now;
 }
 
+// A broad PnP/JUCE notification may be an echo of our own reopen (or
+// an unrelated USB device). Never slide an existing episode or replenish
+// its attempts just because more generic notifications arrived.
+constexpr bool mayStartGenericEndpointArrival(std::uint64_t now,
+                                              std::uint64_t arrivalAt,
+                                              std::uint64_t lastReopen) noexcept {
+    return (!arrivalAt||(now>=arrivalAt&&now-arrivalAt>8000)) &&
+           (!lastReopen||(now>=lastReopen&&now-lastReopen>=8000));
+}
+
 // CONTROL-thread scheduler: event-driven, non-blocking and generation-safe.
 // A device can be absent for hours; never exhaust all attempts permanently,
 // spin on each 12Hz tick, or substitute the Windows default audio endpoint.
@@ -247,7 +257,11 @@ public:
         ++generation_;
     }
     void endpointReturned(std::uint64_t now) noexcept {
-        if (pending_) dueMs_ = now + 350;
+        if (!pending_) return;
+        const auto settled = now > UINT64_MAX - 350 ? UINT64_MAX : now + 350;
+        // Arrival can accelerate slow backoff, never postpone a queued
+        // attempt every time Windows repeats an ACTIVE notification.
+        if(settled<dueMs_)dueMs_=settled;
     }
     bool due(std::uint64_t now) const noexcept {
         return pending_ && now >= dueMs_;

@@ -279,6 +279,13 @@ int main() {
     refreshEndpointArrival(arrivalAt,callbackBaseline,16901,55);
     assert(arrivalAt==16901 && callbackBaseline==55); // a new episode
 
+    static_assert(mayStartGenericEndpointArrival(1000,0,0));
+    // Sustained device-list echoes neither delay a live episode nor renew
+    // the reopen budget, even after a first attempt clears the hint.
+    for(std::uint64_t tick=1010;tick<=9000;tick+=10)
+        assert(!mayStartGenericEndpointArrival(tick,1000,0));
+    static_assert(!mayStartGenericEndpointArrival(9999,0,2000));
+    static_assert(mayStartGenericEndpointArrival(10000,0,2000));
     AudioContinuityRetry retry;
     retry.fault(100);
     const auto generation=retry.generation();
@@ -294,6 +301,8 @@ int main() {
     for(unsigned i=0;i<100;++i)retry.failed(42450);
     assert(retry.attempts()==4 && !retry.due(72449) && retry.due(72450));
     retry.endpointReturned(42500);
+    for(std::uint64_t tick=42510;tick<=42850;tick+=10)
+        retry.endpointReturned(tick);
     assert(!retry.due(42849) && retry.due(42850));
     retry.recovered();
     assert(!retry.pending() && retry.generation()>generation);

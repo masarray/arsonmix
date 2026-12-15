@@ -1663,6 +1663,7 @@ test('live WIRE proof decline reuses late publication gate without operator STOP
 test('OS arrival restores an exact retained endpoint without trusting a progressing fallback',()=>{
  const arrival=main.split('void serviceRetainedDeviceArrival()')[1].split('void invalidateOfflineAutoAttempt()')[0];
  assert.match(main,/WM_DEVICECHANGE[\s\S]*?DBT_DEVICEARRIVAL/);
+ assert.match(main,/renderInterface\|\|armix::device::mayStartGenericEndpointArrival\([\s\S]*?refreshEndpointArrival\(self->deviceArrivalAt_/);
  assert.match(arrival,/arrivalReopenAttempts_>=2/);
  assert.match(arrival,/device&&device->isOpen\(\)&&\s*engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
  assert.match(arrival,/automaticDriverLifecycleBlocked\(\)\|\|engine_\.directCallbackInFlight\(\)/);
