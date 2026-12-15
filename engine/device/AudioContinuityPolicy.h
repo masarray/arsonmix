@@ -223,6 +223,17 @@ private:
     std::uint64_t since_=0,episode_=0;
 };
 
+// A render endpoint can become ACTIVE after a generic device-list hint.
+// Keep the progress baseline for an open episode, but let the newer event
+// have its own settling window. This does not grant another driver retry.
+inline void refreshEndpointArrival(std::uint64_t& arrivalAt,
+                                   std::uint64_t& callbackBaseline,
+                                   std::uint64_t now,
+                                   std::uint64_t completedCallbacks) noexcept {
+    if(!arrivalAt||now-arrivalAt>8000)callbackBaseline=completedCallbacks;
+    arrivalAt=now;
+}
+
 // CONTROL-thread scheduler: event-driven, non-blocking and generation-safe.
 // A device can be absent for hours; never exhaust all attempts permanently,
 // spin on each 12Hz tick, or substitute the Windows default audio endpoint.

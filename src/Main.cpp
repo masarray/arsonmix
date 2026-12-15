@@ -23060,10 +23060,8 @@ private:
         // On the next idle tick, recovery still has to prove the current binding.
         if(!pendingDeviceApply_&&!deviceApply_.busy()&&audioEndpointArrival_.take()){
             const auto now=monotonicMilliseconds();
-            if(!deviceArrivalAt_||now-deviceArrivalAt_>8000){
-                deviceArrivalAt_=now;
-                deviceArrivalCallback_=engine_.directCallbackCount();
-            }
+            armix::device::refreshEndpointArrival(deviceArrivalAt_,deviceArrivalCallback_,
+                                                   now,engine_.directCallbackCount());
             if(engine_.hasRetainedNativeSession())wasapiRecovery_.endpointReturned(now);
         }
         if(firstRunPlaybackArrivalAllowed_&&deviceArrivalAt_&&

@@ -271,6 +271,14 @@ int main() {
     static_assert(firstPlaybackArrival(6500,5000,true,true,2000)==FirstPlaybackArrival::wait);
     static_assert(firstPlaybackArrival(7000,5000,true,true,2000)==FirstPlaybackArrival::inspect);
 
+    std::uint64_t arrivalAt=1000, callbackBaseline=40;
+    refreshEndpointArrival(arrivalAt,callbackBaseline,8900,50);
+    assert(arrivalAt==8900 && callbackBaseline==40); // late ACTIVE is not lost
+    assert(firstPlaybackArrival(9001,arrivalAt,true,true)==FirstPlaybackArrival::wait);
+    assert(firstPlaybackArrival(9900,arrivalAt,true,true)==FirstPlaybackArrival::inspect);
+    refreshEndpointArrival(arrivalAt,callbackBaseline,16901,55);
+    assert(arrivalAt==16901 && callbackBaseline==55); // a new episode
+
     AudioContinuityRetry retry;
     retry.fault(100);
     const auto generation=retry.generation();
