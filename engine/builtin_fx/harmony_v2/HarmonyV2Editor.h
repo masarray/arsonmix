@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "HarmonyV2Processor.h"
-#include "HarmonyWaveformModel.h"
+#include "HarmonyPianoModel.h"
+#include <bit>
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV3Layout.h"
 #include "HarmonyScalePlan.h"
@@ -14,7 +15,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// V11 layered raster hardware, elastic presentation and live pitch-class context.
+// V11 layered raster hardware, live piano and pitch-class context.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -146,8 +147,8 @@ public:
         // gradient compositing into a partially invalidated Windows peer.
         if(chassis_.isValid())g.drawImageAt(chassis_,0,0);
         else g.fillAll(juce::Colour(0xff071219));
-        if(waveTileValid_&&g.clipRegionIntersects(waveRegion_))
-            g.drawImageAt(waveTile_,waveRegion_.getX(),waveRegion_.getY());
+        if(pianoTileValid_&&g.clipRegionIntersects(pianoRegion_))
+            g.drawImageAt(pianoTile_,pianoRegion_.getX(),pianoRegion_.getY());
         if(g.clipRegionIntersects(rect(layout::notes)))paintNotes(g);
         text(g,"HARMONY",layout::brand.x,layout::brand.y,layout::brand.w,layout::brand.h,22.f,0xffb9f4fc,juce::Justification::centred,juce::Font::bold);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
@@ -178,9 +179,9 @@ public:
             if(i==0)value=input>=0?
                 juce::String(noteName(input).c_str())+"  "+juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"-- Hz";
             else if(!enabled)value="OFF";
-            else if(input>=0&&std::isfinite(visual_.ratios[std::size_t(i-1)])&&visual_.ratios[std::size_t(i-1)]>0.f&&model_.lanes()[std::size_t(i)].level>.012f){
+            else if(piano_.midi[std::size_t(i)]>=0){
                 const auto st=12.f*std::log2(visual_.ratios[std::size_t(i-1)]);
-                const auto target=displayMidi(visual_.pitchHz*visual_.ratios[std::size_t(i-1)]);
+                const auto target=piano_.midi[std::size_t(i)];
                 value=juce::String(noteName(target).c_str())+"  "+juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
             }
             text(g,value,x,369,86,20,13.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
@@ -343,7 +344,7 @@ private:
         }
     };
     void buildArtwork(){
-        // Two cached static 1040x550 PNGs; waveform lies behind the alpha foreground.
+        // Two cached static 1040x550 PNGs; the piano lies behind the alpha foreground.
         // No baked signal, note data or live controls.
         back_=loadImage("hv12_console_background_png");
         front_=loadImage("hv12_opaque_side_foreground_png");
@@ -359,32 +360,32 @@ private:
         chassis.drawImageAt(front_,0,0);
         // A fixed RGB software tile is presented atomically. Read-only
         // aliases of the original art keep copies and per-frame layout out.
-        waveBase_=back_.getClippedImage(waveRegion_);
-        waveFront_=front_.getClippedImage(waveRegion_);
-        waveTile_=juce::Image(juce::Image::RGB,waveRegion_.getWidth(),waveRegion_.getHeight(),true,
+        pianoBase_=back_.getClippedImage(pianoRegion_);
+        pianoFront_=front_.getClippedImage(pianoRegion_);
+        pianoTile_=juce::Image(juce::Image::RGB,pianoRegion_.getWidth(),pianoRegion_.getHeight(),true,
             juce::SoftwareImageType{});
-        artworkReady_=chassis_.isValid()&&waveBase_.isValid()&&waveFront_.isValid()&&waveTile_.isValid();
+        artworkReady_=chassis_.isValid()&&pianoBase_.isValid()&&pianoFront_.isValid()&&pianoTile_.isValid();
+        if(artworkReady_)rebuildPianoTile();
     }
-    void rebuildWaveTile(){
-        if(!waveTile_.isValid())return;
+    void rebuildPianoTile(){
+        if(!pianoTile_.isValid())return;
         // End Graphics (flush software render) before making the tile
         // available to the presentation paint.
         {
-            juce::Graphics tile(waveTile_);
+            juce::Graphics tile(pianoTile_);
             tile.fillAll(juce::Colour(0xff071219));
-            tile.drawImageAt(waveBase_,0,0);
+            tile.drawImageAt(pianoBase_,0,0);
             {
                 juce::Graphics::ScopedSaveState scoped(tile);
-                tile.addTransform(juce::AffineTransform::translation(float(-waveRegion_.getX()),float(-waveRegion_.getY())));
-                paintWave(tile);
+                tile.addTransform(juce::AffineTransform::translation(float(-pianoRegion_.getX()),float(-pianoRegion_.getY())));
+                paintPiano(tile);
             }
-            tile.drawImageAt(waveFront_,0,0);
+            tile.drawImageAt(pianoFront_,0,0);
         }
-        waveTileValid_=true;
+        pianoTileValid_=true;
     }
     int liveMidi() const noexcept {
-        return presentationFresh_&&visual_.pitchHz>=65.f&&visual_.pitchHz<=900.f&&model_.lanes()[0].level>.012f
-            ?displayMidi(visual_.pitchHz):-1;
+        return piano_.midi[0];
     }
     void paintNotes(juce::Graphics& g){
         if(displayed_[modeIndex]==float(Mode::shift)){
@@ -402,30 +403,64 @@ private:
             if(detected){g.setColour(juce::Colour(0xff9bfbff));g.fillRoundedRectangle(float(x+14),325.f,11.f,2.f,1.f);}
         }
     }
-    void paintWave(juce::Graphics& g){
-        juce::Graphics::ScopedSaveState state(g);g.reduceClipRegion(waveRegion_);
-        const float left=float(layout::wave.x),right=left+float(layout::wave.w),cy=float(layout::waveY);
-        // Silent optical display has no synthetic moving line.
-        for(int i=3;i>=0;--i){
-            const auto lane=std::size_t(i);const auto& model=model_.lanes()[lane];
-            if(model.level<.012f)continue;
-            const float opacity=std::min(1.f,(model.level-.012f)*1.55f);
-            const auto color=juce::Colour(colours_[lane]);const auto core=juce::Colour(cores_[lane]);
-            const auto curve=[&](float offset){
-                juce::Path path;
-                for(std::size_t point=0;point<HarmonyWaveformModel::points;++point){
-                    const float t=float(point)/float(HarmonyWaveformModel::points-1);
-                    const float x=left+float(layout::wave.w)*t,y=cy+76.f*model_.y(lane,point,offset);
-                    if(point==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
-                }return path;
-            };
-            const auto stroke=[&](const juce::Path& path,juce::Colour c,float alpha,float thickness){
-                juce::ColourGradient gradient(c.withAlpha(0.f),left,cy,c.withAlpha(0.f),right,cy,false);
-                gradient.addColour(.12,c.withAlpha(alpha*.8f));gradient.addColour(.5,c.withAlpha(alpha));gradient.addColour(.88,c.withAlpha(alpha*.8f));
-                g.setGradientFill(gradient);g.strokePath(path,juce::PathStrokeType(thickness,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            };
-            for(int trail=4;trail>=1;--trail)stroke(curve(float(trail)*.09f),color,opacity*(.07f+.035f*float(4-trail)),1.f);
-            const auto main=curve(0.f);stroke(main,color,opacity*.10f,7.f);stroke(main,color,opacity*.8f,2.3f);stroke(main,core,opacity*.85f,1.25f);
+    void paintPiano(juce::Graphics& g){
+        const juce::Rectangle<float> lens{260.f,108.f,520.f,180.f};
+        juce::ColourGradient bezel(juce::Colour(0xff243743),0.f,lens.getY(),
+            juce::Colour(0xff091017),0.f,lens.getBottom(),false);
+        bezel.addColour(.12,juce::Colour(0xff111d27));
+        g.setGradientFill(bezel);g.fillRoundedRectangle(lens,7.f);
+        g.setColour(juce::Colour(0xff354955));g.drawRoundedRectangle(lens.reduced(.5f),7.f,1.f);
+        text(g,"LIVE PIANO",274,117,160,19,11.f,0xffb8d0dc,juce::Justification::centredLeft);
+        const bool shift=displayed_[modeIndex]==float(Mode::shift);
+        text(g,shift?"SHIFT":"MANUAL KEY",604,117,162,19,10.f,0xff8da9b8,juce::Justification::centredRight);
+        g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle({274.f,144.f,492.f,109.f},5.f);
+        constexpr float left=278.f,top=148.f,step=484.f/21.f;
+        for(int layer=0;layer<2;++layer){
+            int whiteIndex=0;
+            for(int i=0;i<PianoNotes::keyCount;++i){
+                const bool white=PianoNotes::isWhite(i);
+                const float x=left+step*float(whiteIndex);
+                if(white)++whiteIndex;
+                if((layer==0)!=white)continue;
+                const float w=white?step-1.5f:step*.62f,h=white?97.f:59.f;
+                const juce::Rectangle<float> key{white?x:x-w*.5f,top,w,h};
+                const auto roles=piano_.roles(piano_.first+i);
+                std::size_t voice=0;
+                if(roles)while((roles&(1u<<voice))==0u)++voice;
+                const auto accent=juce::Colour(colours_[voice]);
+                if(!white){
+                    g.setColour(juce::Colour(0xbb000000));
+                    g.fillRoundedRectangle(key.expanded(1.f,0.f).translated(0.f,2.f),3.f);
+                }
+                const auto topColour=roles?accent.darker(1.f):juce::Colour(white?0xff8795a0:0xff101923);
+                const auto endColour=roles?accent.brighter(.38f):juce::Colour(white?0xff89969f:0xff080d11);
+                juce::ColourGradient face(topColour,0.f,top,endColour,0.f,key.getBottom(),false);
+                if(roles)face.addColour(.62,accent);
+                else if(white){face.addColour(.18,juce::Colour(0xffccd4d7));face.addColour(.85,juce::Colour(0xffe5eaec));}
+                else face.addColour(.79,juce::Colour(0xff283742));
+                g.setGradientFill(face);g.fillRoundedRectangle(key,white?2.f:3.f);
+                g.setColour(roles?endColour:juce::Colour(white?0x70f3f9ff:0x7063737e));
+                g.fillRect(key.getX()+2.f,key.getBottom()-3.f,w-4.f,1.f);
+                if(roles||i%12==0)
+                    text(g,noteName(piano_.first+i).c_str(),int(key.getX()),int(key.getBottom())-18,
+                        int(w),14,white?9.f:7.f,roles?0xff10212b:0xff40515e);
+                const auto count=std::popcount(roles);
+                const float gap=(w-4.f)/4.f;
+                float marker=key.getCentreX()-.5f*gap*float(count);
+                for(std::size_t j=0;j<colours_.size();++j)if(roles&(1u<<j)){
+                    g.setColour(juce::Colour(colours_[j]));
+                    g.fillRect(marker,key.getBottom()-2.f,std::max(1.f,gap-1.f),2.f);marker+=gap;
+                }
+            }
+        }
+        constexpr const char* roleNames[]{"Lead","V1","V2","V3"};
+        for(std::size_t i=0;i<piano_.midi.size();++i){
+            if(shift&&i>1)break;
+            const auto x=276+84*int(i);
+            const bool on=piano_.midi[i]>=0;
+            g.setColour(juce::Colour(on?colours_[i]:0xff40515e));g.fillEllipse(float(x),267.f,6.f,6.f);
+            text(g,juce::String(i==1&&shift?"Wet":roleNames[i])+"  "+noteName(piano_.midi[i]).c_str(),
+                x+10,260,69,20,10.f,on?colours_[i]:0xff879ca9,juce::Justification::centredLeft);
         }
     }
     bool available() const {return access_&&access_()&&artworkReady_;}
@@ -512,6 +547,7 @@ private:
     void refresh(){
         const bool ok=available();
         const auto v=fx_.values();
+        const bool modeChanged=v[modeIndex]!=displayed_[modeIndex];
         const bool changed=v!=displayed_;displayed_=v;
         for(std::size_t i=0;i<dials_.size();++i){
             const bool enabled=ok&&editableParameter(dialIndices_[i],static_cast<Mode>(int(v[modeIndex])));
@@ -553,12 +589,16 @@ private:
         const auto nextGate=armix::ui::builtInFxBypass(power.valid,power.slot,power.rack,power.global);
         bypass_.present(armix::ui::captionPowerFromReadback(power.valid,nextGate),bypass_.isEnabled());
         const bool gateChanged=bypassGate_!=nextGate;bypassGate_=nextGate;
+        if(modeChanged||gateChanged||!ok||!power.valid){
+            lastFrameMs_=0;
+            advancePresentation(false,modeChanged);
+        }
         if(changed||gateChanged)repaint();
     }
     void timerCallback() override {
         if(!isShowing()){
-            model_.reset();visual_={};waveTileValid_=false;presentationFresh_=false;
-            lastFrameMs_=lastTickMs_=0;waveDivider_=refreshDivider_=0;return;
+            if(visual_.sequence||piano_.midi!=PianoNotes{}.midi){visual_={};advancePresentation(false);}
+            lastFrameMs_=0;pianoDivider_=refreshDivider_=0;return;
         }
         const auto now=juce::Time::getMillisecondCounterHiRes();
         HarmonyV2Processor::VisualSnapshot next;
@@ -567,38 +607,29 @@ private:
         const bool fresh=available()&&power.valid&&!power.slot&&!power.rack&&!power.global&&
             lastFrameMs_>0&&now-lastFrameMs_<200.;
         // Limit raster composition to 30 Hz. Keep host control/automation
-        // refresh at its existing cadence and use elapsed wave time.
-        if(++waveDivider_==2){
-            waveDivider_=0;
-            const auto dt=lastTickMs_>0?(now-lastTickMs_)*.001:1./30.;lastTickMs_=now;
-            advancePresentation(fresh,dt);
+        // refresh at its existing cadence; stationary keys never repaint.
+        if(++pianoDivider_==2){
+            pianoDivider_=0;
+            advancePresentation(fresh);
         }
         if(++refreshDivider_==3){refreshDivider_=0;refresh();}
     }
-    void advancePresentation(bool fresh,double dt){
-        const auto oldLanes=model_.lanes();const bool oldFresh=presentationFresh_;presentationFresh_=fresh;
-        model_.advance(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,dt);
-        bool waveChanged=false;
-        for(std::size_t i=0;i<oldLanes.size();++i){
-            const auto& a=oldLanes[i];const auto& b=model_.lanes()[i];
-            waveChanged|=(a.level>=.012f||b.level>=.012f)&&(a.level!=b.level||a.cycles!=b.cycles||a.phase!=b.phase);
-        }
-        if(waveChanged){
-            if(model_.active())rebuildWaveTile();
-            else waveTileValid_=false;
-            repaint(waveRegion_);
-        }
-        if(waveChanged||oldFresh!=fresh){repaint(rect(layout::voices));repaint(rect(layout::notes));}
+    void advancePresentation(bool fresh,bool modeChanged=false){
+        const auto previous=piano_;
+        const bool shift=displayed_[modeIndex]==float(Mode::shift);
+        piano_.update(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,
+                      displayed_[9]<=0.f?0:shift?1:std::clamp(int(displayed_[2]),0,3));
+        if(modeChanged||piano_!=previous){rebuildPianoTile();repaint(pianoRegion_);}
+        if(piano_!=previous){repaint(rect(layout::notes));repaint(rect(layout::voices));}
     }
-    inline static const juce::Rectangle<int> waveRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
+    inline static const juce::Rectangle<int> pianoRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
     static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};
     static constexpr const char* keys_[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    static constexpr std::array<std::uint32_t,4> colours_{{0xffacf4ff,0xff02dffb,0xff00aada,0xff07858c}};
-    static constexpr std::array<std::uint32_t,4> cores_{{0xfff7ffff,0xffbaffff,0xff6de8fc,0xff54dbdc}};
+    static constexpr std::array<std::uint32_t,4> colours_{{0xff65e5fb,0xff62e6a5,0xffbd9ef9,0xffffbe65}};
     HarmonyV2Processor& fx_;
     Skin skin_;
-    juce::Image back_,front_,chassis_,waveBase_,waveFront_,waveTile_;
-    bool waveTileValid_=false;
+    juce::Image back_,front_,chassis_,pianoBase_,pianoFront_,pianoTile_;
+    bool pianoTileValid_=false;
     std::array<juce::Slider,8> dials_{};
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
@@ -609,9 +640,9 @@ private:
     std::function<std::vector<UserPreset>()> listPresets_;std::function<juce::String(const juce::String&)> savePreset_;
     std::function<std::optional<Values>(const juce::String&)> recallPreset_;
     std::vector<UserPreset> user_;juce::String userSelected_;Values userSound_{},displayed_=defaultValues();
-    HarmonyWaveformModel model_;HarmonyV2Processor::VisualSnapshot visual_{};
-    double lastFrameMs_=0,lastTickMs_=0;
-    int refreshDivider_=0,waveDivider_=0;bool artworkReady_=false,presentationFresh_=false;
+    PianoNotes piano_;HarmonyV2Processor::VisualSnapshot visual_{};
+    double lastFrameMs_=0;
+    int refreshDivider_=0,pianoDivider_=0;bool artworkReady_=false;
 };
 inline juce::AudioProcessorEditor* HarmonyV2Processor::createEditor(){
     auto editor=std::make_unique<HarmonyV2Editor>(*this);

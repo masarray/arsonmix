@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "HarmonyWaveformModel.h"
+#include "HarmonyPianoModel.h"
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV2Parameters.h"
 #include "HarmonyScalePlan.h"
@@ -65,6 +66,23 @@ int main(){
     }
     assert(validValues(defaultValues()));
     for(const auto& p:factoryPresets)assert(validValues(p.values));
+    PianoNotes keys;
+    const auto hz=[](double n){return float(440.*std::exp2((n-69.)/12.));};
+    keys.update(frame,{1.f,1.5f,.75f},hz(57),true,3);
+    assert((keys.midi==std::array<int,4>{57,57,64,52})&&keys.roles(57)==3u);
+    assert(keys.first==48&&keys.roles(60)==0);
+    keys.update(frame,{1.f,1.5f,.75f},hz(57.54),true,3);
+    assert(keys.midi[0]==57);
+    keys.update(frame,{1.f,1.5f,.75f},hz(57.8),true,1);
+    assert((keys.midi==std::array<int,4>{58,58,-1,-1}));
+    keys.update(frame,{2.f,0.f,0.f},hz(80),true,1);
+    assert(keys.first==72&&keys.midi[1]==92);
+    keys.update(frame,{2.f,0.f,0.f},hz(80),false,1);
+    assert((keys.midi==std::array<int,4>{-1,-1,-1,-1}));
+    keys.update(frame,{std::numeric_limits<float>::quiet_NaN(),1.f,1.f},hz(68),true,3);
+    assert((keys.midi==std::array<int,4>{68,-1,68,68}));
+    keys.update(0,{1.f,1.f,1.f},hz(68),true,3);
+    assert(keys.roles(68)==0u);
     auto invalid=defaultValues();invalid[2]=1.5f;assert(!validValues(invalid));
     invalid=defaultValues();invalid[5]=std::numeric_limits<float>::quiet_NaN();assert(!validValues(invalid));
 }

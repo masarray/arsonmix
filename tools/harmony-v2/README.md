@@ -239,3 +239,8 @@ python scripts/harmony_v2_phrase_ab.py --archive vocadito.zip \
 The audit writes numerical reports, not audio, by default. Per-clip
 outliers still warrant listening, even when aggregate note agreement is
 within the paired baseline tolerance.
+
+## Native Live Piano
+[Editable Figma states](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1174-62).
+The recessed piano replaces the waveform within the existing editor; the manual key/scale and voice controls remain authoritative. The lead uses detected F0, and each backing note uses the engine's rendered ratio plus stem activity. These are estimates from engine telemetry, not isolated measurement of pitch after the FX mix. Zero Mix suppresses backing lamps, and silence, bypass and stale telemetry clear the lamps. Unison keeps separate voice markers on one key. The octave window is stable until a note would be offscreen.
+The GUI-only model rebuilds the existing opaque software tile only on note/window/mode changes. No DSP, parameter, preset, routing or latency change; no automatic chord indication until Follow Music has verified data.
