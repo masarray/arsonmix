@@ -1579,7 +1579,7 @@ public:
         browserHost_->onAudioPrepare=[this]{queueBrowserMedia(false);};
         browserHost_->onAudioRequested=[this]{queueBrowserMedia(true);};
         browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;browserMediaPlaybackRequested_=false;};
-        if(armix::browser::WebViewBrowserHost::featureAvailable()){
+        if(armix::browser::WebViewBrowserHost::compiledIn()){
         nativeMixerHost_->browserMenuLabel=[this]{return browserHost_->browserMenuLabel();};
         nativeMixerHost_->browserCanClose=[this]{return browserHost_->canClose();};
         nativeMixerHost_->browserVisible=[this]{return browserHost_->visible();};
@@ -2458,7 +2458,8 @@ private:
         result->setProperty("browserCompiled",JUCE_WEB_BROWSER != 0);
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
         result->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);
-        result->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));
+        result->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser)&&
+            armix::browser::WebViewBrowserHost::featureAvailable());
         result->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());
 #endif
 
@@ -22677,7 +22678,7 @@ private:
 #else
         const bool browserMixerReady=browser_.loaded;
 #endif
-        if(browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable()&&browserMixerReady&&audioEngineStarted_&&mixerWindowPresented_&&
+        if(browserHost_&&browserMixerReady&&audioEngineStarted_&&mixerWindowPresented_&&
            !updaterProbeMode_&&!sessionLifecycleShuttingDown_)
             browserHost_->restoreStartup();
 #endif
@@ -23592,7 +23593,8 @@ private:
                 receipt->setProperty("smartAudioIoShowing",nativeMixerHost_->audioIoShowing());
 #if defined(_WIN32) && defined(ARMIX_BROWSER_WORKSPACE)
                 receipt->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);
-                receipt->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));
+                receipt->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser)&&
+                    armix::browser::WebViewBrowserHost::featureAvailable());
                 receipt->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());
 #endif
 

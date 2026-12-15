@@ -73,6 +73,13 @@ public:
     double dockBodyWidth()const noexcept{return dockWidth_/ribbonZoom_;}
     double dockBodyLeft()const noexcept{return dockLeft_/ribbonZoom_;}
     static bool runtimeAvailable(){return completeRuntime(executableDirectory().getChildFile("BrowserRuntime"));}
+    static constexpr bool compiledIn() noexcept {
+#if defined(ARMIX_BROWSER_WORKSPACE)
+        return true;
+#else
+        return false;
+#endif
+    }
     static bool featureAvailable(){
 #if !defined(ARMIX_BROWSER_WORKSPACE)
         return false; // Dock shell remains available in non-CEF builds.
@@ -100,6 +107,7 @@ public:
         // must neither poll the filesystem forever nor relaunch failed setup.
         if(startupRestoreRequested_)return;
         startupRestoreRequested_=true;
+        if(!compiledIn())return;
         if(!workspace_.wantsStartupVisible()||canUseRuntime())workspace_.restoreStartup();
         else beginPreparation(Intent::restore);
     }
@@ -424,7 +432,7 @@ private:
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
         if(!featureAvailable()){
             if(intent!=Intent::restore&&presentation_==Presentation::nativeMixer)
-                setPreparationStatus("Browser runtime not found. Copy the existing BrowserRuntime beside this FIELD executable, then reopen Browser.");
+                setPreparationStatus("Browser unavailable: BrowserRuntime is missing.");
             return;
         }
         pending_=intent;

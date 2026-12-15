@@ -13,7 +13,7 @@ test('Windows SVG FIELD compiles the independent Browser but no WebView mixer',(
   const verify=read('scripts/verify_native_mixer_primary_startup.ps1');
   for(const receipt of ['result','receipt']){
     assert.ok(main.includes(receipt+'->setProperty("separateBrowserWorkspaceBuilt",browserHost_!=nullptr);'));
-    assert.ok(main.includes(receipt+'->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser));'));
+    assert.ok(main.includes(receipt+'->setProperty("separateBrowserActionsAvailable",bool(nativeMixerHost_->onBrowser)&&'));
     assert.ok(main.includes(receipt+'->setProperty("separateBrowserRuntimeAvailable",armix::browser::WebViewBrowserHost::runtimeAvailable());'));
   }
   assert.match(verify,/separateBrowserWorkspaceBuilt"\]\.Value -ne \$true/);
@@ -405,4 +405,11 @@ test('Record is a native workflow tab sharing the existing Audio Editor body',()
   assert.match(shell,/selectWorkflow\(Workflow::record\);\s*onBodyWorkspace\(BodyWorkspace::record\)/);
   assert.match(main,/if\(panel==Panel::record\)\{\s*ensureAudioEditor\(\);\s*setAudioEditorPlacement\(Placement::full\)/);
   assert.match(main,/nativeMixerHost_->recordClosed\(\)/);
+});
+
+test('compiled Browser handles explicit clicks with missing runtime without polling disk on startup ticks',()=>{
+  assert.match(main,/if\(armix::browser::WebViewBrowserHost::compiledIn\(\)\)\{\s*nativeMixerHost_->browserMenuLabel/);
+  assert.doesNotMatch(main,/browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable\(\)&&browserMixerReady/);
+  assert.match(host,/if\(startupRestoreRequested_\)return;\s*startupRestoreRequested_=true;\s*if\(!compiledIn\(\)\)return;/);
+  assert.match(host,/if\(!featureAvailable\(\)\)\{\s*if\(intent!=Intent::restore&&presentation_==Presentation::nativeMixer\)\s*setPreparationStatus\("Browser unavailable: BrowserRuntime is missing."\);\s*return;/);
 });
