@@ -709,6 +709,36 @@ public:
         return ok;
     }
 
+    // One no-device render quantum for the clock owner. Reuse the installed
+    // graph/FX and its existing lease, never publish a hardware callback or
+    // forward PCM to MAIN, MON, EXT, DLMS, STREAM or a recorder. The host must
+    // transfer clock ownership before calling this; a free render permit alone
+    // is not proof that the hardware clock has stopped.
+    struct DiscardScratch final {
+        std::array<float,DynamicProgrammeTap::capacity> left{},right{};
+    };
+    template<class Fx>
+    bool renderDiscardOnly(std::uint64_t epoch,std::uint64_t revision,
+                           int frames,DiscardScratch& scratch,
+                           std::span<const DynamicPlayerPcmBlock> virtualPcm,
+                           Fx&& effect) noexcept {
+        if(!epoch||!revision||frames<=0||
+           frames>static_cast<int>(scratch.left.size())||
+           virtualPcm.size()>maxVirtualPcmSources)return false;
+        CallbackRender callback(*this);
+        if(!callback.permit_)return false;
+        const auto* snap=callback.lease_.get(epoch);
+        if(!snap||snap->graphRevision!=revision||!snap->prepared||
+           snap->prepared->inputMap||frames>snap->prepared->graph->capacity())return false;
+        // Retain the accepted ordinal layout but supply silence for every
+        // lost physical input. Never let this path borrow capture buffers.
+        const std::array<const float*,256> noPhysicalInput{};
+        return render(epoch,noPhysicalInput.data(),snap->prepared->physicalInputs,
+                      scratch.left.data(),scratch.right.data(),frames,false,
+                      std::forward<Fx>(effect),nullptr,nullptr,{},{},virtualPcm,
+                      nullptr,0,{},0,nullptr,nullptr,true,nullptr,0,nullptr,&callback);
+    }
+
     // CONTROL ONLY: choose an actual active backing input/GROUP/FX return.
     // Preserve the one authoritative PCM graph and reject stale selectors.
     bool setMusicTempoSource(std::uint64_t epoch,std::uint64_t revision,

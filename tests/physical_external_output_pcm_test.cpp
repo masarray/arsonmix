@@ -1998,7 +1998,50 @@ static void verifyMonitorAndDlmsWithoutExtInEitherOrder(){
     }
     std::puts("MON_DLMS_NO_EXT_BOTH_ORDERS_SINGLE_PROTECTED_ENDPOINT_PASS");
 }
+static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
+    Harness h(false,true,true);
+    auto request=h.request;
+    request.sources={{h.voice,0,1,true},
+        {h.music,-1,-1,true,DynamicSourceKind::playerDeck,3}};
+    assert(h.publisher.commit(h.roster,request,1,h.epoch,h.epoch,true).ok());
+    assert(h.publisher.setExternalOutput(h.epoch,2,h.music,2,3,8));
+    std::array<float,Harness::frames> l,r;
+    l.fill(.19f);r.fill(-.08f);
+    const std::array browser{DynamicPlayerPcmBlock{3,l.data(),r.data()}};
+    assert(h.render(8,nullptr,Harness::frames,false,browser));
+    const auto actualHardwareBuffers=h.output;
+    const auto initialCallsB=h.callsB;
+    DynamicNativeSessionPublisher::DiscardScratch scratch;
+    auto fx=[&](ChannelId id,float* a,float* b,int n) noexcept {
+        if(id!=h.busB)return;
+        ++h.callsB;
+        for(int i=0;i<n;++i){a[i]*=3.f;b[i]*=3.f;}
+    };
+    auto discard=[&](std::uint64_t epoch,std::uint64_t revision,int n=Harness::frames){
+        return h.publisher.renderDiscardOnly(epoch,revision,n,scratch,browser,fx);
+    };
+    {
+        DynamicNativeSessionPublisher::CallbackRender hardwareOwnsGraph(h.publisher);
+        assert(!discard(h.epoch,2));
+    }
+    assert(!discard(h.epoch+1,2));
+    assert(!discard(h.epoch,1));
+    assert(!discard(h.epoch,2,Harness::frames+1));
+    assert(h.callsB==initialCallsB);
+    assert(discard(h.epoch,2)&&discard(h.epoch,2));
+    assert(h.callsB==initialCallsB+2);
+    // Expected output contains only the internal deck: physical VOICE is
+    // connected in the same graph but no physical samples are admitted.
+    assert(near(scratch.left[Harness::frames-1],.57f)&&
+           near(scratch.right[Harness::frames-1],-.24f));
+    assert(h.output==actualHardwareBuffers);
+    assert(h.render(8,nullptr,Harness::frames,false,browser));
+    assert(h.callsB==initialCallsB+3);
+    std::puts("DISCARD_ONLY_VIRTUAL_PCM_SINGLE_RENDER_AND_NO_HARDWARE_WRITES_PASS");
+}
+
 int main() {
+    verifyDiscardOnlySameGraphNoPhysicalOutput();
     verifyMonitorAndDlmsWithoutExtInEitherOrder();
     verifyMonitorAndExtShareOneEndpoint();
     verifyAuxExtLimiterIsolatedAndZeroLookahead();
