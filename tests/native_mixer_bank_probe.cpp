@@ -1985,8 +1985,10 @@ int runBankProbe(int argc,char** argv){
             bool capturesSelf=true,capturesChild=true;
             toast->getInterceptsMouseClicks(capturesSelf,capturesChild);
             check(!capturesSelf&&capturesChild&&dismiss&&dismiss->isVisible()&&
-                  !toast->hitTest(12,30)&&!dismiss->hitTest(0,0)&&dismiss->hitTest(12,12),
-                  "idle and informational toast leave mixer controls clickable except the circular dismiss button");
+                  toast->getComponentAt(20,30)==toast->findChildWithID("mixer.smartIo.grip")&&
+                  toast->hitTest(20,30)&&!toast->hitTest(2,2)&&
+                  !dismiss->hitTest(0,0)&&dismiss->hitTest(12,12),
+                  "idle and informational toast share a draggable body and transparent corners");
             host.deviceApplyAck(juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_LIVE"})"));
             check(toast->getTitle()=="Audio interface connected","unrelated apply receipt cannot update toast");
             dismiss->onClick();
@@ -4387,9 +4389,11 @@ int runBankProbe(int argc,char** argv){
         check(uncoveredMain()&&pet->getBottom()>=shell.getHeight()-64&&
               pet->getBottom()<shell.getHeight(),
               "idle assistant leaves pinned MAIN visible, above the footer");
-        check(!pet->hitTest(12,30)&&!petClose->hitTest(0,0)&&petClose->hitTest(12,12)&&
-              pet->findChildWithID("mixer.smartIo.grip"),
-              "body remains click-through while the drag grip and circular close stay available");
+        auto* petDrag=pet->findChildWithID("mixer.smartIo.grip");
+        check(petDrag&&pet->getComponentAt(20,30)==petDrag&&!pet->hitTest(2,2)&&
+              !petClose->hitTest(0,0)&&petClose->hitTest(12,12)&&
+              pet->getComponentAt(petClose->getBounds().getCentre())==petClose,
+              "painted body owns drag, transparent corners pass through, and Close wins hit testing");
         shell.setBrowserMixerBody({0,0,310,shell.getHeight()});
         check(uncoveredMain()&&pet->getRight()==shell.getWidth()-10&&pet->getX()>=320,
               "right Browser dock takes priority over the mixer");
