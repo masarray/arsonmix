@@ -1339,7 +1339,11 @@ public:
         if(busPatch.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(physical.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
-        if(fileGate.acceptAck(a)){repaint();repaintStatus();return true;}
+        if(fileGate.acceptAck(a)){
+            if(a.getProperty("operation",{})==juce::var("COPY_SINGLE")&&
+               a.getProperty("phase",{})==juce::var("COMPLETED"))copiedFxReady=true;
+            repaint();repaintStatus();return true;
+        }
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
         if(pflGate.acceptAck(a))return true;
@@ -1979,7 +1983,7 @@ private:
     juce::Rectangle<int> workspaceMessageBounds()const{
         return getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
     }
-    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate,pflGate;FxRackFileIntent fileGate;FxEditorIntent editor;
+    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate,pflGate;FxRackFileIntent fileGate;FxEditorIntent editor;bool copiedFxReady=false;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
@@ -2647,6 +2651,8 @@ private:
         menu.addSeparator();
         add(menu,"Remove FX","REMOVE_INSERT",insert.instance,projection.allows(c,"REMOVE_INSERT")&&rackReady());
         menu.addSeparator();
+        add(menu,"Copy FX settings","FILE_COPY_SINGLE",{},
+            rackReady()&&FxRackFileIntent::allows(projection,c,"COPY_SINGLE"));
         add(menu,juce::String::fromUTF8("Save FX\xE2\x80\xA6"),"FILE_SAVE_SINGLE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"SAVE_SINGLE"));
         add(menu,juce::String::fromUTF8("Deactivate and save\xE2\x80\xA6"),"FILE_DEACTIVATE",{},rackReady()&&FxRackFileIntent::allows(projection,c,"DEACTIVATE"));
         addRackFileActions(menu,c,actions);
@@ -2687,7 +2693,7 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             (action=="SET_PFL"?(projection.logicalOnly||projection.admitted):projection.allows(*channel,editOp));
         auto menu=makeContextSvgMenu();
-        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=7, openTrackItem=8;
+        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=20, openTrackItem=21;
         if(identity){
             menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
             if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
@@ -2700,7 +2706,8 @@ private:
                 for(std::size_t i=0;i<rackFileOptions.size();++i){
                     const auto& [label,op]=rackFileOptions[i];
                     menu.addItem(firstRackFileItem+static_cast<int>(i),juce::String::fromUTF8(label),
-                        rackReady()&&FxRackFileIntent::allows(projection,*channel,op));
+                        rackReady()&&FxRackFileIntent::allows(projection,*channel,op)&&
+                        (juce::StringRef(op)!=juce::StringRef("PASTE_SINGLE")||copiedFxReady));
                 }
             }
         }
@@ -2817,15 +2824,17 @@ private:
         addRackFileActions(menu,*c,actions);
         if(menu.getNumItems()>0)showFxActions(std::move(menu),std::move(actions),menuContext(),at);
     }
-    inline static constexpr std::array<std::pair<const char*,const char*>,3> rackFileOptions{{
-        {"Save FX Rack…","SAVE"},{"Open FX Rack (replace)…","OPEN"},{"Insert Saved FX…","INSERT"}
+    inline static constexpr std::array<std::pair<const char*,const char*>,4> rackFileOptions{{
+        {"Save FX Rack…","SAVE"},{"Open FX Rack (replace)…","OPEN"},{"Insert Saved FX…","INSERT"},
+        {"Paste FX settings (add FX)","PASTE_SINGLE"}
     }};
     void addRackFileActions(juce::PopupMenu& menu,const ChannelView& c,std::vector<FxMenuAction>& actions){
         menu.addSeparator();
         for(const auto& [title,op]:rackFileOptions){
             actions.push_back({juce::String("FILE_")+op,{},c.id,0,{}});
             menu.addItem(int(actions.size()),juce::String::fromUTF8(title),
-                rackReady()&&FxRackFileIntent::allows(projection,c,op));
+                rackReady()&&FxRackFileIntent::allows(projection,c,op)&&
+                (juce::StringRef(op)!=juce::StringRef("PASTE_SINGLE")||copiedFxReady));
         }
     }
     void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup,juce::Point<int> at){

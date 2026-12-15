@@ -871,17 +871,17 @@ public:
             const bool eligible=c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN";
             return eligible&&(op=="SAVE_TRACK"||p.allows(c,"LOAD_INSERT"));
         }
-        if(op=="SAVE"||op=="SAVE_SINGLE")return !c.effects.empty();
+        if(op=="SAVE"||op=="SAVE_SINGLE"||op=="COPY_SINGLE")return !c.effects.empty();
         if(op=="DEACTIVATE")return !c.effects.empty()&&p.allows(c,"REMOVE_INSERT");
         if(op=="OPEN")return p.allows(c,"LOAD_INSERT");
-        if(op=="INSERT")return p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
+        if(op=="INSERT"||op=="PASTE_SINGLE")return p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
         return false;
     }
     juce::var begin(const MixerProjection& p,std::uint64_t id,const juce::String& op,
                     std::size_t slot=0,const juce::String& instance={}){
         const auto* c=p.find(id);
         if(pending||!c||!allows(p,*c,op))return {};
-        const bool single=op=="SAVE_SINGLE"||op=="DEACTIVATE";
+        const bool single=op=="SAVE_SINGLE"||op=="DEACTIVATE"||op=="COPY_SINGLE";
         if(single&&(slot>=c->effects.size()||instance.isEmpty()||c->effects[slot].instance!=instance))return {};
         auto r=std::make_unique<juce::DynamicObject>();
         auto request="fx-rack-file-"+juce::Uuid().toDashedString();
@@ -889,9 +889,10 @@ public:
         r->setProperty("operation",op);r->setProperty("channelId",decimalText(id));
         r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("graphRevision",decimalText(p.revision));
         r->setProperty("rosterRevision",decimalText(p.roster));
-        if(op=="SAVE_TRACK"||op=="OPEN_TRACK")r->setProperty("workspaceGeneration",decimalText(p.workspace));
+        if(op=="SAVE_TRACK"||op=="OPEN_TRACK"||op=="COPY_SINGLE"||op=="PASTE_SINGLE")r->setProperty("workspaceGeneration",decimalText(p.workspace));
         if(single){r->setProperty("slot",int(slot));r->setProperty("instanceId",instance);}
-        pending=Pending{p.epoch,p.workspace,id,request,op};status="FX rack file: opening chooser";
+        pending=Pending{p.epoch,p.workspace,id,request,op};
+        status=op=="COPY_SINGLE"?"Copying FX settings":op=="PASTE_SINGLE"?"Pasting FX settings":"FX rack file: opening chooser";
         return juce::var(r.release());
     }
     void observe(const MixerProjection& p){

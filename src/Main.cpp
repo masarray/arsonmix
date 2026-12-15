@@ -2320,6 +2320,7 @@ private:
     armix::session::NativeIoDefaults ioDefaults_{machineSettingsDirectory()};
     std::unique_ptr<juce::FileChooser> namedIoFileChooser_;
     std::unique_ptr<juce::FileChooser> fxRackFileChooser_;
+    std::optional<armix::storage::FxRackFile> copiedFxSettings_; // one in-app FX, never the system clipboard
     juce::var fxRackActiveReceipt_,fxRackLastReceipt_; // control-thread only, bounded to two records
     armix::storage::NativePresetArchive presets_;
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
@@ -13669,9 +13670,10 @@ private:
     void chooseFxRackFile(const juce::var& args) {
         const auto op=args.getProperty("operation",{}).toString();
         const auto request=args.getProperty("requestId",{}).toString();
-        const bool deactivate=op=="DEACTIVATE",single=op=="SAVE_SINGLE"||deactivate;
+        const bool copy=op=="COPY_SINGLE",paste=op=="PASTE_SINGLE",clipboard=copy||paste;
+        const bool deactivate=op=="DEACTIVATE",single=op=="SAVE_SINGLE"||deactivate||copy;
         const bool openTrack=op=="OPEN_TRACK",track=openTrack||op=="SAVE_TRACK";
-        const bool save=op=="SAVE_TRACK"||op=="SAVE"||single,append=op=="INSERT";
+        const bool save=op=="SAVE_TRACK"||op=="SAVE"||single,append=op=="INSERT"||paste;
         const auto token=args.getProperty("instanceId",{}).toString();
         const auto slotValue=args.getProperty("slot",{});
         const int slot=single&&slotValue.isInt()?static_cast<int>(slotValue):-1;
@@ -13686,13 +13688,13 @@ private:
         const armix::mixer::ChannelId channel{id};
         const auto workspace=workspaceGeneration_;
         const auto fileKind=juce::String(track?"Track package: ":"FX rack file: ");
-        if(track&&args.getProperty("workspaceGeneration",{})!=juce::var(juce::String(std::to_string(workspace))))
+        if((track||clipboard)&&args.getProperty("workspaceGeneration",{})!=juce::var(juce::String(std::to_string(workspace))))
             return emitFxRackFileResult(args,"FAILED",fileKind+"Show changed; reopen channel menu");
         if(matchesFxRackFileReceipt(fxRackActiveReceipt_,args))
             return publishFxRackFileReceipt(fxRackActiveReceipt_);
         if(matchesFxRackFileReceipt(fxRackLastReceipt_,args))
             return publishFxRackFileReceipt(fxRackLastReceipt_);
-        if(fxRackFileChooser_||rackFileOperationBusy()
+        if(fxRackFileChooser_||fxRackActiveReceipt_.isObject()||rackFileOperationBusy()
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
            ||pendingRuntimeRackCapture_
 #endif
@@ -13700,37 +13702,27 @@ private:
             return emitFxRackFileResult(args,"FAILED","FX rack file: Finish the current dialog or audio operation first");
         if(!engine_.rackFileTargetAvailable(ep,rev,roster,channel))
             return emitFxRackFileResult(args,"FAILED","FX rack file: Rack is unavailable or changed; refresh mixer");
-        auto start=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-        if(save)start=start.getChildFile(track?"ArSonMix-Track.zip":single?"Saved-FX.arfx":"Vocal-Rack.arfx");
-        fxRackFileChooser_=std::make_unique<juce::FileChooser>(
-            openTrack?"Open Track Package (replace channel settings and FX)":track?"Save Track Package":deactivate?"Deactivate and save FX":single?"Save FX":save?"Save FX Rack As":append?
-                "Insert saved FX":"Open FX Rack (replace)",start,track?"*.zip":"*.arfx",true,false,this);
-        using Flags=juce::FileBrowserComponent;
-        emitFxRackFileResult(args,"CHOOSER",fileKind+(track?"Choose a .zip file":"Choose a .arfx file"));
-        fxRackFileChooser_->launchAsync(Flags::canSelectFiles|
-            (save?(Flags::saveMode|Flags::warnAboutOverwriting):Flags::openMode),
-            [safe=juce::Component::SafePointer<ConsoleWindow>(this),args,ep,rev,roster,channel,
-             token,slot,save,deactivate,append,track,openTrack,workspace,fileKind](const juce::FileChooser& picker){
+        const auto perform=[safe=juce::Component::SafePointer<ConsoleWindow>(this),args,ep,rev,roster,channel,
+             token,slot,save,deactivate,append,track,openTrack,workspace,fileKind,clipboard,copy,paste](const juce::File& selected){
                 if(!safe)return;
-                const auto selected=picker.getResult();
-                // Exit the OS picker callback before starting a confirmation
-                // or touching the graph. Keep the chooser lease until terminal.
-                juce::MessageManager::callAsync([safe,args,ep,rev,roster,channel,token,slot,save,deactivate,append,selected,track,openTrack,workspace,fileKind]{
+                // Leave the OS picker callback before graph work. Clipboard
+                // operations reuse the exact same capture/prepare/publication.
+                juce::MessageManager::callAsync([=]{
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     const auto finish=[safe,args](const juce::String& phase,const juce::String& message){
                         if(!safe)return;
                         safe->fxRackFileChooser_.reset();
                         safe->emitFxRackFileResult(args,phase,message);
                     };
-                    if(selected==juce::File{})
+                    if(!clipboard&&selected==juce::File{})
                         return finish("CANCELLED",fileKind+"Cancelled; channel unchanged");
                     const auto extension=juce::String(track?".zip":".arfx");
                     auto file=selected;
-                    if(save&&file.getFileExtension().isEmpty()){
+                    if(!clipboard&&save&&file.getFileExtension().isEmpty()){
                         file=file.withFileExtension(extension);
                         if(file.exists())return finish("FAILED",fileKind+"Select the existing "+extension+" file explicitly to overwrite it");
                     }
-                    if(!file.hasFileExtension(extension))
+                    if(!clipboard&&!file.hasFileExtension(extension))
                         return finish("FAILED",fileKind+"Use the "+extension+" file extension");
                     const auto current=[safe,ep,rev,roster,channel,workspace]{
                         return safe&&safe->workspaceGeneration_==workspace&&!safe->rackFileOperationBusy()&&
@@ -13745,13 +13737,13 @@ private:
                     const auto imported=openTrack?std::make_shared<Track::Contents>():nullptr;
                     const auto trackMix=openTrack?std::make_shared<armix::mixer::NativeTrackMix>():nullptr;
                     const auto restore=[safe,current,finish,ep,rev,roster,channel,token,slot,
-                                        deactivate,append,file,rack,imported,trackMix,fileKind,workspace] {
+                                        deactivate,append,file,rack,imported,trackMix,fileKind,workspace,paste] {
                         if(!current())return finish("FAILED",deactivate?
                             "FX rack file: File saved; rack changed before deactivation":
                             "FX rack file: Device or rack changed; retry");
                         using Restore=armix::session::NativeMixerSessionFxRestore;
                         const auto publish=[safe,current,finish,ep,rev,roster,channel,token,slot,
-                                            deactivate,append,file,rack,imported,trackMix,fileKind,workspace](const Restore::ExternalFactory* external){
+                                            deactivate,append,file,rack,imported,trackMix,fileKind,workspace,paste](const Restore::ExternalFactory* external){
                         if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
                         auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
                         const auto error=safe->engine_.prepareRackFile(ep,rev,roster,channel,
@@ -13762,7 +13754,7 @@ private:
                                 if(!safe)return juce::String("Mixer is closing");
                                 return safe->engine_.applyRackFile(ep,rev,roster,channel,*prepared,
                                     append,rack->rackBypassed,deactivate?slot:-1,token,nullptr,trackMix.get());
-                            },[safe,finish,file,deactivate,append,ep,rev,channel,imported,workspace,fileKind](const juce::String& result){
+                            },[safe,finish,file,deactivate,append,ep,rev,channel,imported,workspace,fileKind,paste](const juce::String& result){
                                 if(!safe)return;
                                 if(safe->engine_.nativeTopologyMatches(ep,rev+1)){
                                     safe->retireStaleRoutedEditors();
@@ -13778,6 +13770,7 @@ private:
                                     (deactivate?juce::String("FX rack file: File saved; "):fileKind)+result);
                                 if(appearanceError.isNotEmpty())return finish("COMPLETED",fileKind+
                                     "Settings and FX opened; appearance not saved ("+appearanceError+")");
+                                if(paste)return finish("COMPLETED","Pasted FX with its copied settings");
                                 finish("COMPLETED",fileKind+
                                     (deactivate?juce::String("Saved and deactivated "):
                                      append?juce::String("Inserted "):juce::String("Opened "))+file.getFileName());
@@ -13818,6 +13811,13 @@ private:
 #endif
                         publish(nullptr);
                     };
+                    if(paste){
+                        if(!safe->copiedFxSettings_)return finish("FAILED","Copy an FX before pasting");
+                        *rack=*safe->copiedFxSettings_;
+                        const auto error=safe->resolveRackFileCatalog(*rack,false);
+                        if(error.isNotEmpty())return finish("FAILED",fileKind+error);
+                        return restore(); // fresh FX instance, not a move or replacement
+                    }
                     if(!save){
                         if(!safe->mixerSessionWorker_.rackArchive([file,rack,imported]{
                                 if(!imported)return Archive::load(file,*rack);
@@ -13857,7 +13857,7 @@ private:
                         return;
                     }
                     const auto capture=[safe,current,finish,ep,rev,roster,channel,slot,token,rack,
-                                        file,deactivate,restore,track,manifest,fileKind](const juce::String& preparation) {
+                                        file,deactivate,restore,track,manifest,fileKind,copy](const juce::String& preparation) {
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     if(preparation.isNotEmpty())return finish("FAILED","FX rack file: "+preparation);
                     if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
@@ -13873,11 +13873,15 @@ private:
                                 if(!manifest->isObject())return juce::String("Track metadata unavailable or changed");
                             }
                             return safe->engine_.captureRackFile(ep,rev,roster,channel,slot,token,*rack);
-                        },[safe,finish,file,rack,deactivate,restore,track,manifest,fileKind](const juce::String& status){
+                        },[safe,finish,file,rack,deactivate,restore,track,manifest,fileKind,copy](const juce::String& status){
                             if(!safe||safe->sessionLifecycleShuttingDown_)return;
                             if(status.isNotEmpty())return finish("FAILED","FX rack file: "+status);
                             const auto error=safe->resolveRackFileCatalog(*rack,true);
                             if(error.isNotEmpty())return finish("FAILED","FX rack file: "+error);
+                            if(copy){
+                                safe->copiedFxSettings_=std::move(*rack);
+                                return finish("COMPLETED","FX settings copied · paste into a rack");
+                            }
                             if(!safe->mixerSessionWorker_.rackArchive([file,rack,track,manifest]{
                                 return track?armix::storage::NativeTrackExport::save(file,*manifest,*rack):Archive::save(file,*rack);
                             }, [safe,finish,file,deactivate,restore,fileKind](const juce::String& result){
@@ -13890,9 +13894,8 @@ private:
                     };
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                     if(LiveAudioEngine::runtimeVst3IsolationRequired()){
-                        const auto outputRevision=safe->engine_.outputArmRevision();
-                        const auto prepare=[safe,current,ep,rev,roster,channel,slot,token,outputRevision]{
-                            if(!current()||safe->engine_.outputArmRevision()!=outputRevision)
+                        const auto prepare=[safe,current,ep,rev,roster,channel,slot,token]{
+                            if(!current())
                                 return juce::String("Audio or rack changed during isolated state capture");
                             return safe->engine_.prepareQualifiedRuntimeRackStateCapture(
                                 ep,rev,roster,channel,slot,token);
@@ -13908,7 +13911,22 @@ private:
 #endif
                     capture({});
                 });
-            });
+        };
+        if(clipboard){
+            emitFxRackFileResult(args,"CHOOSER",copy?"Copying FX settings":"Pasting copied FX settings");
+            perform({});
+            return;
+        }
+        auto start=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+        if(save)start=start.getChildFile(track?"ArSonMix-Track.zip":single?"Saved-FX.arfx":"Vocal-Rack.arfx");
+        fxRackFileChooser_=std::make_unique<juce::FileChooser>(
+            openTrack?"Open Track Package (replace channel settings and FX)":track?"Save Track Package":deactivate?"Deactivate and save FX":single?"Save FX":save?"Save FX Rack As":append?
+                "Insert saved FX":"Open FX Rack (replace)",start,track?"*.zip":"*.arfx",true,false,this);
+        using Flags=juce::FileBrowserComponent;
+        emitFxRackFileResult(args,"CHOOSER",fileKind+(track?"Choose a .zip file":"Choose a .arfx file"));
+        fxRackFileChooser_->launchAsync(Flags::canSelectFiles|
+            (save?(Flags::saveMode|Flags::warnAboutOverwriting):Flags::openMode),
+            [perform](const juce::FileChooser& picker){perform(picker.getResult());});
     }
 
     void publishNamedPresetReceipt(const char* event,const juce::var& data){

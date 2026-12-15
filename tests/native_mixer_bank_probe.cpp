@@ -3974,6 +3974,17 @@ int runBankProbe(int argc,char** argv){
         FxRackFileIntent file;
         const auto id=rack.channels.front().id;
         check(!file.begin(rack,id,"DEACTIVATE",0,"wrong").isObject(),"archive exact instance fence");
+        check(!file.begin(rack,id,"COPY_SINGLE",0,"wrong").isObject(),"copy requires the exact accepted insert lease");
+        const auto copy=file.begin(rack,id,"COPY_SINGLE",0,"exact-test-lease");
+        check(copy.isObject()&&copy.getProperty("instanceId",{})==juce::var("exact-test-lease")&&
+              copy.getProperty("workspaceGeneration",{})==juce::var(decimalText(rack.workspace)),
+              "copy freezes workspace and source instance");
+        file.invalidate();
+        const auto paste=file.begin(rack,id,"PASTE_SINGLE");
+        check(paste.isObject()&&paste.getProperty("instanceId",{}).isVoid()&&
+              paste.getProperty("workspaceGeneration",{})==juce::var(decimalText(rack.workspace)),
+              "paste pins destination workspace and never reuses the source instance");
+        file.invalidate();
         auto request=file.begin(rack,id,"SAVE_SINGLE",0,"exact-test-lease");
         check(request.isObject()&&request.getProperty("action",{}).toString()=="fxRackFile"&&
               request.getProperty("instanceId",{}).toString()=="exact-test-lease","archive canonical request");

@@ -3698,7 +3698,7 @@ public:
                 rejected|=result==Proxy::FreshState::rejected;
             }
         });
-        if(rejected)return "Isolated VST3 state unavailable: close vendor editors and verify worker health";
+        if(rejected)return "Isolated VST3 state unavailable; existing mixer and audio unchanged";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
     }
     juce::String prepareQualifiedRuntimeRackStateCapture(std::uint64_t ep,std::uint64_t rev,
@@ -3716,7 +3716,7 @@ public:
                 }
             });
         if(!selected)return "FX rack or instance changed before state capture";
-        if(rejected)return "Isolated rack state unavailable: close selected vendor editor and verify worker health";
+        if(rejected)return "Isolated rack state unavailable; existing rack and audio unchanged";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
     }
     bool closeQualifiedRuntimeRackEditors(std::uint64_t ep,std::uint64_t rev,
@@ -3814,7 +3814,7 @@ public:
             rackFileTargetAvailable(ep,rev,roster,target);
     }
     bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot) const noexcept {
-        return dryRoutingLab_.rackSupportsLiveSnapshot(target,slot);
+        return dryRoutingLab_.rackSupportsLiveSnapshot(target,slot,true);
     }
     juce::String captureRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target,int slot,const juce::String& token,
@@ -3822,7 +3822,7 @@ public:
         const bool live=rackSupportsLiveSnapshot(target,slot);
         if(!rackFileTargetAvailable(ep,rev,roster,target)||(!live&&!rackFileAllowed(ep,rev,roster,target)))
             return "Device or rack changed before state capture";
-        return dryRoutingLab_.captureRackFile(ep,rev,roster,target,slot,token,rack,live);
+        return dryRoutingLab_.captureRackFile(ep,rev,roster,target,slot,token,rack,live,true);
     }
     struct PreparedRackFile {
         juce::AudioIODevice* device=nullptr;

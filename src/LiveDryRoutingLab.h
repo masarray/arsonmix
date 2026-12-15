@@ -1759,7 +1759,8 @@ public:
         }
         return true;
     }
-    bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot) const noexcept {
+    bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot,
+                                  bool explicitPortable=false) const noexcept {
         const auto& owners=nativeAccepted_.fxOwners;
         if(!owners)return false;
         const auto count=owners->insertCount(target);
@@ -1767,13 +1768,13 @@ public:
         for(std::size_t i=0;i<count;++i){
             if(slot>=0&&i!=static_cast<std::size_t>(slot))continue;
             const auto* owner=owners->ownerForControl(target,i);
-            if(!owner||!*owner||!(*owner)->supportsLiveStateSnapshot())return false;
+            if(!owner||!*owner||!supportsSessionLiveCapture(**owner,explicitPortable))return false;
         }
         return true;
     }
     juce::String captureRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target,int slot,const juce::String& token,
-            armix::storage::FxRackFile& result,bool live) {
+            armix::storage::FxRackFile& result,bool live,bool explicitPortable=false) {
         if(!rackFileTargetCurrent(ep,rev,roster,target))return "FX rack changed or unsupported";
         try {
             auto owners=nativeAccepted_.fxOwners;
@@ -1799,7 +1800,7 @@ public:
                 armix::storage::FxState fx;
                 fx.catalogId=(*owner)->catalogId;fx.name=(*owner)->name;
                 fx.bypass=(*owner)->bypassRequested.load(std::memory_order_acquire);
-                const bool captured=live?(*owner)->captureLiveState(fx.binary):
+                const bool captured=live?captureAcceptedLiveFxState(**owner,fx.binary,explicitPortable):
                     (*owner)->tryCaptureState(fx.binary);
                 if(!captured||((*owner)->nativeControl&&fx.binary.getSize()==0))
                     return "FX state unavailable; wait for pending edits and retry";
@@ -4416,6 +4417,25 @@ public:
 #endif
     }
 
+    static bool captureAcceptedLiveFxState(armix::mixer::LiveChannelFxGraph::FxInstance& fx,
+                                          juce::MemoryBlock& bytes,bool explicitPortable) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(explicitPortable)
+            if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
+                if(!proxy->stateSnapshotQuiescent())return false;
+                try{
+                    // Copies a fresh verified single-use receipt. No vendor
+                    // call, IPC wait, render permit or FxInstance process lock.
+                    proxy->getStateInformation(bytes);
+                    return !bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&!fx.processFaulted();
+                }catch(...){bytes.reset();return false;}
+            }
+#else
+        juce::ignoreUnused(explicitPortable);
+#endif
+        return fx.captureLiveState(bytes);
+    }
+
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
@@ -4486,24 +4506,8 @@ public:
                        (*owner)->catalogId.isEmpty())
                         return "Native FX lease missing during capture";
                     juce::MemoryBlock bytes;
-                    bool captured=false;
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                    if(live&&explicitPortable)
-                        if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
-                            // CONTROL copies a single-use receipt, never waits on the
-                            // process, calls a vendor or takes FxInstance::processing.
-                            if(proxy->stateSnapshotQuiescent()){
-                                try{
-                                    proxy->getStateInformation(bytes);
-                                    captured=!bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&
-                                        !(*owner)->processFaulted();
-                                }catch(...){/* a worker parameter receipt changed; retry explicit Save */}
-                            }
-                            if(!captured)return "FX state not quiescent: "+(*owner)->name;
-                        }
-#endif
-                    if(!captured)
-                        captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
+                    const bool captured=live?captureAcceptedLiveFxState(**owner,bytes,explicitPortable):
+                                             (*owner)->tryCaptureState(bytes);
                     if(!captured)
                         return "FX state not quiescent: "+(*owner)->catalogId;
                     total+=static_cast<juce::int64>(bytes.getSize());

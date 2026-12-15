@@ -235,7 +235,7 @@ test('MON persistence retries newest accepted intent without reusing stale prefe
 
 test('live checkpoint uses accepted metadata and immutable FX identity without muting or vendor capture',()=>{
  const lab=read('src/LiveDryRoutingLab.h');
- const capture=lab.split('juce::String captureLiveMixerControls(')[1].split('juce::String captureNativeMixerSession(')[0];
+ const capture=lab.split('juce::String captureLiveMixerControls(')[1].split('static bool supportsSessionLiveCapture(')[0];
  assert.match(capture,/nativeAccepted_\.matches\(nativePublisher_,ep,rev\)/);
  assert.match(capture,/\(\*owner\)->instanceId/);
  assert.doesNotMatch(capture,/tryCaptureState|RealtimeRenderPermit|Thread::sleep|getStateInformation/);
@@ -1471,8 +1471,10 @@ test('live-safe complete session snapshot does not mute or take a render permit'
  const dry=read('src/LiveDryRoutingLab.h');
  const cap=dry.split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
  assert.match(cap,/if\(!live\)\{[\s\S]*?renderPermit\.emplace\(rendering_\)/);
- assert.match(cap,/live\?\(\*owner\)->captureLiveState\(bytes\):\(\*owner\)->tryCaptureState\(bytes\)/);
- assert.match(cap,/if\(live&&explicitPortable\)[\s\S]*?proxy->stateSnapshotQuiescent\(\)[\s\S]*?proxy->getStateInformation\(bytes\)/);
+ assert.match(cap,/live\?captureAcceptedLiveFxState\(\*\*owner,bytes,explicitPortable\):\s*\(\*owner\)->tryCaptureState\(bytes\)/);
+ const capture=dry.split('static bool captureAcceptedLiveFxState(')[1].split('juce::String captureNativeMixerSession(')[0];
+ assert.match(capture,/if\(explicitPortable\)[\s\S]*?proxy->stateSnapshotQuiescent\(\)[\s\S]*?proxy->getStateInformation\(bytes\)/);
+ assert.doesNotMatch(capture,/RealtimeRenderPermit|tryCaptureState|Thread::sleep/);
  assert.match(dry,/if\(fx\.processFaulted\(\)\)return false;[\s\S]*?if\(fx\.supportsLiveStateSnapshot\(\)\)return true;[\s\S]*?return explicitPortable&&/);
  assert.match(save,/!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
  assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
@@ -1788,4 +1790,21 @@ test('explicit live Save falls back to a read-only portable copy without muting 
   assert.match(exportBody,/attachLiveHashes\(verified,candidate\)/);
   assert.match(exportBody,/draft.inserts.clear\(\)[\s\S]*?insertCatalogIds.clear\(\)/);
   assert.doesNotMatch(exportBody,/\bcommit\(/);
+});
+
+test('copy, rack files and full mixer Save share a fresh VST3 receipt while editor is open',()=>{
+ const graph=read('src/RuntimeVst3GraphProcessor.h');
+ const fresh=graph.split('FreshState requestFreshState()')[1].split('// CONTROL-only stable-ID')[0];
+ assert.doesNotMatch(fresh,/editorOpen\.load/);
+ assert.match(fresh,/beginFreshStateCapture\(\)/);
+ assert.match(graph,/if\(open!=editorWasOpen_\)invalidateFreshState\(\)/);
+ const worker=read('src/RuntimeVst3Process.h').split('void serviceControl() noexcept')[1].split('else if(kind==RuntimeVst3Shared::orbitCommand)')[0];
+ assert.match(worker,/kind==RuntimeVst3Shared::captureState\)\{/);
+ assert.match(worker,/parameterRevision\.load[\s\S]*?plugin_->getStateInformation\(state\)[\s\S]*?revision==shared_->parameterRevision\.load/);
+ const rack=read('src/LiveDryRoutingLab.h').split('juce::String captureRackFile(')[1].split('// One native graph publication')[0];
+ assert.match(rack,/live\?captureAcceptedLiveFxState\(\*\*owner,fx.binary,explicitPortable\)/);
+ const clipboard=main.split('void chooseFxRackFile(')[1].split('void publishNamedPresetReceipt')[0];
+ assert.match(clipboard,/if\(paste\)\{[\s\S]*?\*rack=\*safe->copiedFxSettings_[\s\S]*?return restore\(\)/);
+ assert.match(clipboard,/if\(copy\)\{[\s\S]*?copiedFxSettings_=std::move\(\*rack\)/);
+ assert.doesNotMatch(clipboard,/SystemClipboard|setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
 });

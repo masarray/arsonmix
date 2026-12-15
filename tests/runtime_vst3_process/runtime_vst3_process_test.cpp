@@ -174,12 +174,10 @@ int main(int argc,char** argv){
     assert(first.shared()->editorOpen.load()==1);
     assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted); // focus/reuse
     {
-        // The worker, not just the proxy, fences binary capture against
-        // a live vendor editor. Exercise the real OS title-bar close path.
-        assert(first.beginControl(RuntimeVst3Shared::captureState));
-        RuntimeVst3Process::ControlReceipt refused;
-        await([&]{refused=first.pollControl();return refused.result!=CR::pending;});
-        assert(refused.result==CR::rejected);
+        // Actual VST3 state capture runs on the worker's UI thread even
+        // with the editor open. It must neither close it nor defer to PCM.
+        const auto fromOpenEditor=control(first,RuntimeVst3Shared::captureState);
+        assert(!fromOpenEditor.state.isEmpty());
         assert(first.shared()->editorOpen.load()==1);
         struct EditorLookup {DWORD pid;HWND window=nullptr;} lookup{first.workerPid()};
         assert(lookup.pid!=0);
@@ -1087,11 +1085,21 @@ int main(int argc,char** argv){
         assert(!lease->tryCaptureState(invalidState)); // editor invalidates receipt
         using Editor=RuntimeVst3GraphProcessor::EditorResult;
         await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==Editor::accepted;});
-        assert(controlOwner->requestFreshState()==Fresh::rejected);
+        assert(controlOwner->activeSharedForControl()->editorOpen.load());
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        juce::MemoryBlock copiedWithEditorOpen;
+        controlOwner->getStateInformation(copiedWithEditorOpen); // no FxInstance processing permit
+        assert(copiedWithEditorOpen==captured&&controlOwner->activeSharedForControl()->editorOpen.load());
+        assert(!controlOwner->stateSnapshotQuiescent()); // single-use receipt
+        tick(.125f);ready();
+        assert(controlOwner->fault()==Host::Fault::none);
         controlOwner->requestEditorClose();
         assert(controlOwner->requestFreshState()==Fresh::pending);
         await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
-        std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
+        std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS
+";
+        std::cout<<"OPEN_EDITOR_FRESH_STATE_CONTINUITY_PASS\n";
         {
             const auto params=controlOwner->browseParameters();
             const auto find=[&](const juce::String& name){
