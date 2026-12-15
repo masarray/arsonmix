@@ -4454,11 +4454,25 @@ int runBankProbe(int argc,char** argv){
         check(pet->caption()=="Playback device"&&pet->getDescription()=="Playback device: Saved interface",
               "accepted output identity stays on the idle assistant");
         {
-            const auto positionFile=juce::File::createTempFile(".txt");
+            const auto preferences=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getNonexistentChildFile("armix-assistant-probe-","",false);
+            check(preferences.createDirectory().wasOk(),"create isolated assistant preferences");
+            const auto positionFile=preferences.getChildFile("position.txt");
             NativeSmartIoToast sample;
             sample.setPositionFile(positionFile);
             const juce::Rectangle<int> area{10,60,520,620};
             sample.placeIn(area,280);sample.setOverlayAvailable(true);
+            auto* idLanguage=dynamic_cast<juce::Button*>(sample.findChildWithID("mixer.smartIo.languageId"));
+            auto* enLanguage=dynamic_cast<juce::Button*>(sample.findChildWithID("mixer.smartIo.languageEn"));
+            check(idLanguage&&enLanguage&&idLanguage->isVisible()&&enLanguage->isVisible(),
+                  "the first Assistant prompt presents two real language buttons");
+            int deviceApplies=0;
+            sample.onUseDevice=[&]{++deviceApplies;};
+            sample.offerRecovery("Test output");
+            enLanguage->onClick();
+            check(!enLanguage->isVisible()&&sample.recoveryShowing()&&deviceApplies==0,
+                  "language choice reveals the retained recovery prompt without applying audio");
+            sample.clearStatus();
             auto* grip=sample.findChildWithID("mixer.smartIo.grip");
             check(grip!=nullptr,"visible Smart I/O drag grip");
             const auto position=sample.getPosition();
@@ -4484,7 +4498,10 @@ int runBankProbe(int argc,char** argv){
             const juce::Rectangle<int> small{8,48,310,206};
             reopened.placeIn(small,280);
             check(small.contains(reopened.getBounds()),"saved position remains reachable on smaller windows");
-            check(positionFile.deleteFile(),"clean up temporary assistant preferences");
+            check(reopened.caption()=="Here to help"&&
+                  !reopened.findChildWithID("mixer.smartIo.languageEn")->isVisible(),
+                  "stored language skips the first-use prompt");
+            check(preferences.deleteRecursively(),"clean up isolated assistant preferences");
         }
         petClose->onClick();
         shell.showFirstPlaybackDevice("Test verified playback");
@@ -4506,8 +4523,13 @@ int runBankProbe(int argc,char** argv){
         shell.offerAudioIoRecovery(23);
         check(submitted==1,"the same disconnect episode never opens or rereads the driver");
         shell.deviceInventory(inventory);
-        auto* use=dynamic_cast<juce::Button*>(pet->findChildWithID("mixer.smartIo.useDevice"));
-        auto* manual=dynamic_cast<juce::Button*>(pet->findChildWithID("mixer.smartIo.manual"));
+        const auto findAction=[](auto&& self,juce::Component& parent,const juce::String& id)->juce::Button*{
+            if(parent.getComponentID()==id)return dynamic_cast<juce::Button*>(&parent);
+            for(auto* child:parent.getChildren())if(auto* match=self(self,*child,id))return match;
+            return nullptr;
+        };
+        auto* use=findAction(findAction,*pet,"mixer.smartIo.useDevice");
+        auto* manual=findAction(findAction,*pet,"mixer.smartIo.manual");
         check(use&&manual&&use->isShowing()&&manual->isShowing()&&!shell.audioIoShowing()&&submitted==1,
               "verified physical output and manual are both offered without device Apply");
         use->onClick();use->onClick();
