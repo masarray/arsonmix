@@ -33,11 +33,14 @@ public:
     {
         return phase_.load (std::memory_order_acquire) != 0;
     }
-    Cycle beginCycle() noexcept
+    Cycle beginCycle() noexcept { return beginCycle([](const Graph&) noexcept {return true;}); }
+    template<class Accept>
+    Cycle beginCycle(Accept&& accept) noexcept
     {
         Cycle cycle;
         cycle.graph = active_.load (std::memory_order_acquire);
-        cycle.fadeOut = pending_.load (std::memory_order_acquire) != nullptr;
+        const auto* pending=pending_.load(std::memory_order_acquire);
+        cycle.fadeOut=pending&&accept(*pending);
         cycle.fadeIn = fadeInNext_;
         fadeInNext_ = false;
         return cycle;
@@ -45,13 +48,20 @@ public:
     void endCycle (const Cycle& cycle) noexcept
     {
         if (!cycle.fadeOut) return;
-        // Control thread never cancels a published graph before acknowledgement.
+        // CONTROL may withdraw a queued candidate only under exclusive render ownership.
         auto* newGraph = pending_.exchange (nullptr, std::memory_order_acq_rel);
         if (!newGraph) return;
         active_.store (newGraph, std::memory_order_release);
         phase_.store (2, std::memory_order_release);
         retired_.store (cycle.graph, std::memory_order_release);
         fadeInNext_ = true;
+    }
+    // CONTROL owns the primary render lease across this operation. Never
+    // cancel an acknowledged candidate or release it while AUDIO can read it.
+    bool withdrawQueuedWhileQuiescent(Graph* candidate) noexcept
+    {
+        return candidate && pending_.compare_exchange_strong(candidate,nullptr,
+            std::memory_order_acq_rel,std::memory_order_relaxed);
     }
     Graph* takeRetired() noexcept
     {

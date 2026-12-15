@@ -113,6 +113,7 @@ public:
         // the audio callback only dereferences the leased Graph*.
         Graph() { dryScratch.setSize(2,maxFrames,false,true,false); }
         juce::AudioBuffer<float> dryScratch;
+        std::uint64_t stagedStart=0,stagedStop=0; // immutable after stage()
         armix::dsp::FxMoveChannelRamp routedMoveRamp; // primary AUDIO lease only
         // Eight 4-bit physical slot indices in one x64 lock-free word.
         // Moving an insert publishes one complete order for the NEXT audio
@@ -1399,6 +1400,20 @@ public:
 
     int chainSize() const noexcept { return graphOwned_->count; }
     bool isGraphSwitchPending() const noexcept { return handoff_.busy(); }
+    // No driver reads, waits, or vendor calls under the render lease. A
+    // vanished callback cannot ACK an edit prepared for the previous device
+    // generation. Keep the last accepted graph and clear only the queued edit.
+    bool withdrawInterruptedGraphSwitch()
+    {
+        if(!stagedOwner_||matchesGraphStage(*stagedOwner_))return false;
+        {
+            armix::rt::PrimaryRenderClock::Lease quiescent(primaryRenderClock_);
+            if(!quiescent||!handoff_.withdrawQueuedWhileQuiescent(stagedOwner_.get()))return false;
+        }
+        stagedOwner_.reset();
+        handoff_.completeRetirement();
+        return true;
+    }
     // Invoke from the JUCE message thread, at most once per timer tick.
     // Retire only after the callback has acknowledged and left the old graph.
     bool finalizeGraphSwitch()
@@ -1494,9 +1509,13 @@ public:
         }
     }
 
+    bool matchesGraphStage(const Graph& g) const noexcept {
+        return g.stagedStart==deviceStartCount_.load(std::memory_order_acquire)&&
+               g.stagedStop==deviceStopCount_.load(std::memory_order_acquire);
+    }
     bool publishFxEdit(std::unique_ptr<Graph> next,
                        juce::AudioIODevice* device,
-                       std::uint64_t expectedEpoch,
+                       std::uint64_t expectedEpoch,std::uint64_t expectedStop,
                        double expectedRate,int expectedFrames)
     {
         // All checks precede staging: a rejected edit must not alter the
@@ -1511,10 +1530,13 @@ public:
            routeReconfiguring_.load(std::memory_order_acquire) ||
            device!=deviceManager_.getCurrentAudioDevice() ||
            expectedEpoch!=deviceStartCount_.load(std::memory_order_acquire) ||
+           expectedStop!=deviceStopCount_.load(std::memory_order_acquire) ||
            expectedRate!=device->getCurrentSampleRate() ||
            expectedFrames!=juce::jmax(32,device->getCurrentBufferSizeSamples()))
             return false;
         prepareFxEditEnvelope(*next,device->getCurrentSampleRate());
+        next->stagedStart=expectedEpoch;
+        next->stagedStop=expectedStop;
         stagedOwner_=std::move(next);
         // CHANGE of original CH1 ownership must finish on the existing
         // M4 buffer-boundary handoff first. Revoke the old native lease;
@@ -1547,6 +1569,7 @@ public:
         if(!fmt || !fmt->fileMightContainThisPluginType(filename))
             return "VST3 module not found: "+filename;
         const auto epoch=deviceStartCount_.load(std::memory_order_acquire);
+        const auto stopped=deviceStopCount_.load(std::memory_order_acquire);
         const auto rate=device->getCurrentSampleRate();
         const auto frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
         if(!(rate>0.0) || frames>maxFrames)
@@ -1587,7 +1610,7 @@ public:
         next->slots[next->count++]=std::move(added);
         // A failed publish destroys the candidate on CONTROL, invoking
         // PluginRelease only for newly unreferenced vendor instances.
-        if(!publishFxEdit(std::move(next),device,epoch,rate,frames))
+        if(!publishFxEdit(std::move(next),device,epoch,stopped,rate,frames))
             return "Audio device or FX graph changed during ADD; retry when stable";
         return {};
     }
@@ -1660,6 +1683,7 @@ public:
         const auto rate = device->getCurrentSampleRate();
         const auto buffer = juce::jmax (32, device->getCurrentBufferSizeSamples());
         const auto deviceEpoch = deviceStartCount_.load (std::memory_order_acquire);
+        const auto stopped=deviceStopCount_.load(std::memory_order_acquire);
 
         std::array<Slot, maxFx> stagedSlots;
         for (int i = 0; i < static_cast<int> (snapshot.effects.size()); ++i)
@@ -1708,6 +1732,7 @@ public:
 
         // Reject a graph prepared against stale rate/buffer.
         if (deviceEpoch != deviceStartCount_.load (std::memory_order_acquire) ||
+            stopped!=deviceStopCount_.load(std::memory_order_acquire) ||
             device != deviceManager_.getCurrentAudioDevice() ||
             rate != device->getCurrentSampleRate() ||
             buffer != juce::jmax (32, device->getCurrentBufferSizeSamples()))
@@ -1719,6 +1744,8 @@ public:
         staged->globalRackOverride=dryRoutingLab_.globalFxBypassFlag();
         staged->slots = std::move (stagedSlots);
         staged->count = static_cast<int> (snapshot.effects.size());
+        staged->stagedStart=deviceEpoch;
+        staged->stagedStop=stopped;
         staged->hasRecallState = true;
         staged->channelDb = snapshot.channelDb;
         staged->masterDb = snapshot.masterDb;
@@ -1779,13 +1806,14 @@ public:
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device || !attached_ || !directFence_.permitted())return false;
         const auto epoch=deviceStartCount_.load(std::memory_order_acquire);
+        const auto stopped=deviceStopCount_.load(std::memory_order_acquire);
         auto next=preparedFxEdit();
         // Do not call vendor releaseResources or destroy a processor here:
         // an in-flight audio buffer still owns the original graph lease.
         for(int i=index;i+1<next->count;++i)
             next->slots[i]=std::move(next->slots[i+1]);
         next->slots[--next->count]=Slot{};
-        return publishFxEdit(std::move(next),device,epoch,
+        return publishFxEdit(std::move(next),device,epoch,stopped,
                              device->getCurrentSampleRate(),
                              juce::jmax(32,device->getCurrentBufferSizeSamples()));
     }
@@ -6595,7 +6623,8 @@ private:
         // Preparation receipts must progress even while the mixer is
         // fail-silent/unpatched. PCM is exposed ONLY to an admitted graph.
         const auto virtualWork=pullVirtualPcmIngress(samples);
-        const auto cycle = handoff_.beginCycle();
+        const auto cycle=handoff_.beginCycle(
+            [this](const Graph& candidate) noexcept {return matchesGraphStage(candidate);});
         // R0B B3: production NORMAL audio has a single native routing owner.
         // Until a device-epoch-validated 10CH/4AUX route is published, output
         // stays silent. Never fall back to legacy CH1 after STOP/hotplug or on

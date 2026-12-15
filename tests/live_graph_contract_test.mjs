@@ -16,7 +16,7 @@ test('live recall stages complete VST state before pointer publication',()=>{
   assert.doesNotMatch(restore,/\bdetach\s*\(/);
 });
 test('RT callback owns pointer switch and message thread owns third party destruction',()=>{
-  assert.match(e,/handoff_\.beginCycle\(\)/);
+  assert.match(e,/handoff_\.beginCycle\([\s\S]*?matchesGraphStage\(candidate\)/);
   assert.match(e,/handoff_\.endCycle \(cycle\)/);
   assert.match(e,/handoff_\.takeRetired\(\)/);
   assert.match(e,/handoff_\.completeRetirement\(\)/);
@@ -151,7 +151,7 @@ test('R0B major milestone: ADD and REMOVE are prepared control-thread transactio
 test('R0B B3 NORMAL output is fail-silent while FX graph retirement still progresses',()=>{
   const beginning=e.indexOf('void audioDeviceIOCallbackWithContext');
   const fence=e.indexOf('if (!independent_.active()',beginning);
-  const lease=e.indexOf('const auto cycle = handoff_.beginCycle()',beginning);
+  const lease=e.indexOf('handoff_.beginCycle(',beginning);
   const failSilent=e.indexOf('if (renderOwner ==',lease);
   const entryTimestamp=e.indexOf('const std::uint64_t beginUs = clockMicros()',beginning);
   const callbackMetrics=e.indexOf('const double periodUs =',beginning);
@@ -299,4 +299,13 @@ test('RTR master analysis producer is a bounded PCM copy, never inline meter DSP
   assert.match(tap,/meter\.process\(pcm,b\.channels,b\.frames\)/);
   assert.match(tap,/queue_=std::make_unique<Queue>\(\)/);
   assert.doesNotMatch(e,/masterLoudness_\.process/);
+});
+
+test('device lifecycle cancels a stale queued FX edit without acknowledging it',()=>{
+  const withdraw=e.split('bool withdrawInterruptedGraphSwitch()')[1].split('bool finalizeGraphSwitch()')[0];
+  assert.match(withdraw,/matchesGraphStage[\s\S]*?PrimaryRenderClock::Lease[\s\S]*?withdrawQueuedWhileQuiescent[\s\S]*?stagedOwner_\.reset/);
+  assert.match(e,/g\.stagedStart==deviceStartCount_[\s\S]*?g\.stagedStop==deviceStopCount_/);
+  const interrupted=m.split('if(engine_.withdrawInterruptedGraphSwitch())')[1].split('serviceApplicationCapture();')[0];
+  assert.match(interrupted,/GRAPH_SWAP_INTERRUPTED[\s\S]*?pendingFxAddRequestId_=-1[\s\S]*?pendingFxRemoveSlot_=-1/);
+  assert.doesNotMatch(interrupted,/GRAPH_SWAP_ACK|arMixNativePresetLoaded|setOutputMuted/);
 });

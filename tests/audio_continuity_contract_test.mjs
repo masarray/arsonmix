@@ -1837,7 +1837,7 @@ test('virtual PCM source pulls stay inside the sole hardware render lease', () =
    assert.ok(!callback.includes(call),call);
  }
  assert.ok(callback.indexOf('if(!primaryLease)')<callback.indexOf('pullVirtualPcmIngress(samples)'));
- assert.ok(callback.indexOf('pullVirtualPcmIngress(samples)')<callback.indexOf('handoff_.beginCycle()'));
+ assert.ok(callback.indexOf('pullVirtualPcmIngress(samples)')<callback.indexOf('handoff_.beginCycle('));
  assert.match(callback,/collectVirtualPcm\(samples,nativePcm,virtualWork\)/);
  assert.match(callback,/virtualPcm\.blocks\(\),mainOnlyMuted/);
  assert.doesNotMatch(helper,/devices\(|CallbackCount_|requestAutomaticMain\(|setOutputMuted\(/);

@@ -22653,6 +22653,20 @@ private:
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }
+        if(engine_.withdrawInterruptedGraphSwitch()) {
+            const juce::String reason="Audio device changed. The previous FX rack was kept.";
+            diagnostics_.record("GRAPH_SWAP_INTERRUPTED",reason);
+            if(pendingFxAddRequestId_>=0)
+                emitFxAddResult(pendingFxAddRequestId_,pendingFxAddName_,reason,pendingFxAddElapsedMs_);
+            pendingFxAddRequestId_=-1;
+            pendingFxAddName_.clear();
+            pendingFxAddElapsedMs_=0;
+            pendingFxRemoveSlot_=-1;
+            pendingPresetUI_=juce::var();
+            pendingPresetName_.clear();
+            if(orbit_.active())orbit_.resumeAfterGraphEdit();
+            emitNotice(reason,true);
+        }
 #if defined(_WIN32)
         if(!updaterProbeMode_)serviceApplicationCapture();
 #endif
