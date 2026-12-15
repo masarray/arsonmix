@@ -269,15 +269,15 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
  assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*, browser_ \(\s*webViewOptions/);
  assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*browser_\.goToURL/);
  // Windows always mounts the dock shell for Record/DLMS, even without CEF.
- // Browser controls remain capability-gated. Neither path creates the legacy WebView.
+ // Compiled Browser controls can report missing runtime. Neither path creates the legacy WebView.
  const nativeAttach=source.slice(source.indexOf('nativeMixerHost_->showNative(true);'),
                                 source.indexOf('setName("ArSonMix - Native SVG / JUCE FIELD")'));
  assert.match(nativeAttach,/^nativeMixerHost_->showNative\(true\);/);
  assert.match(nativeAttach,/#if defined\(_WIN32\)\s*browserHost_=std::make_unique<armix::browser::WebViewBrowserHost>\(\*nativeMixerHost_,\s*engine_\.browserInput\(\),settingsDirectory\(\),armix::browser::WebViewBrowserHost::Presentation::nativeMixer\);/);
  assert.match(nativeAttach,/setContentNonOwned\(browserHost_\.get\(\),false\);\s*#else\s*setContentNonOwned\(nativeMixerHost_\.get\(\),false\);\s*#endif/);
  assert.doesNotMatch(nativeAttach,/browser_\.goToURL|webViewOptions|JUCE_WEB_BROWSER/);
- const featureGate=nativeAttach.slice(nativeAttach.indexOf('if(armix::browser::WebViewBrowserHost::featureAvailable())'));
- assert.match(featureGate,/^if\(armix::browser::WebViewBrowserHost::featureAvailable\(\)\)\{[\s\S]*?nativeMixerHost_->onBrowser=\[this\]/);
+ const featureGate=nativeAttach.slice(nativeAttach.indexOf('if(armix::browser::WebViewBrowserHost::compiledIn())'));
+ assert.match(featureGate,/^if\(armix::browser::WebViewBrowserHost::compiledIn\(\)\)\{[\s\S]*?nativeMixerHost_->onBrowser=\[this\]/);
  assert.match(featureGate,/\};\s*\}\s*setContentNonOwned\(browserHost_\.get\(\),false\);/);
  assert.doesNotMatch(nativeAttach.slice(0,nativeAttach.length-featureGate.length),/nativeMixerHost_->onBrowser=/);
  const host=readFileSync('src/browser/WebViewBrowserHost.h','utf8');
