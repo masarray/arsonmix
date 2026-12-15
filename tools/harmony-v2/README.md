@@ -244,3 +244,14 @@ within the paired baseline tolerance.
 [Editable Figma states](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1174-62).
 The recessed piano replaces the waveform within the existing editor; the manual key/scale and voice controls remain authoritative. The lead uses detected F0, and each backing note uses the engine's rendered ratio plus stem activity. These are estimates from engine telemetry, not isolated measurement of pitch after the FX mix. Zero Mix suppresses backing lamps, and silence, bypass and stale telemetry clear the lamps. Unison keeps separate voice markers on one key. The octave window is stable until a note would be offscreen.
 The GUI-only model rebuilds the existing opaque software tile only on note/window/mode changes. No DSP, parameter, preset, routing or latency change; no automatic chord indication until Follow Music has verified data.
+
+### Compact Titanium editor
+[840 × 412 Figma source](https://www.figma.com/design/TFtmFnyY1ycHSDoBjfDOAc?node-id=92-2).
+Reflow (not window scaling): retain the original machined knob pieces, widen the piano
+from 520 to 560 logical pixels, consolidate voice readouts/toggles in one row, and
+keep the six parameter readouts and their text-entry targets aligned. The filter
+rail and exact-entry buttons retain their native bindings. The redundant chromatic
+strip and duplicate piano legend were replaced by the voice row and header key/scale.
+Held notes do not repaint the piano; brief silence clears lamps without moving the
+keyboard, whereas stale telemetry returns it to its home octave. This distinction
+is asserted by the real JUCE PCM/raster test. No change to DSP, latency or preset state.

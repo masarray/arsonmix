@@ -32,7 +32,8 @@ struct PianoNotes {
     }
     void update(HarmonyMeter::Frame stems,const std::array<float,3>& ratios,float hz,
                 bool fresh,int voiceCount) noexcept {
-        if(!fresh||!std::isfinite(hz)||hz<65.f||hz>900.f){midi.fill(-1);return;}
+        if(!fresh){*this=PianoNotes{};return;}
+        if(!std::isfinite(hz)||hz<65.f||hz>900.f){midi.fill(-1);return;}
         for(std::size_t i=0;i<midi.size();++i) {
             const float r=i?ratios[i-1]:1.f;
             midi[i]=int(i)<=voiceCount&&HarmonyMeter::level(stems,i)>=stemGate&&r>=.5f&&r<=2.f

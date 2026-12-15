@@ -5,7 +5,6 @@
 #include <bit>
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV3Layout.h"
-#include "HarmonyScalePlan.h"
 #include "HarmonyControlUX.h"
 #include "../../../src/FxCaptionPowerControl.h"
 #include <BinaryData.h>
@@ -15,7 +14,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// V11 layered raster hardware, live piano and pitch-class context.
+// Compact Titanium: original hardware knobs and a cached, opaque live piano.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -104,7 +103,7 @@ public:
             b.setButtonText("");b.setTitle(juce::String("Harmony voice ")+juce::String(int(i+1)));
             b.setTooltip("Enable harmony voices through this role");
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
-            b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff226177));
+            b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(colours_[i+1]));
             b.onClick=[this,i]{if(!canEdit(2))return;const int n=int(fx_.values()[2]);
                 write(2,float(n>=int(i+1)?i:i+1),true);refresh();};
             addAndMakeVisible(b);
@@ -140,7 +139,7 @@ public:
         for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
         bypass_.setBounds(rect(layout::bypass).withSizeKeepingCentre(24,24));
         for(std::size_t i=0;i<layout::lcds.size();++i)entry_[i].setBounds(rect(layout::lcds[i]));
-        entry_[6].setBounds(402,449,112,20);entry_[7].setBounds(526,449,112,20);
+        entry_[6].setBounds(rect(layout::hpValue));entry_[7].setBounds(rect(layout::lpValue));
     }
     void paint(juce::Graphics& g) override {
         // The window presents only opaque images: no alpha foreground or
@@ -149,17 +148,11 @@ public:
         else g.fillAll(juce::Colour(0xff071219));
         if(pianoTileValid_&&g.clipRegionIntersects(pianoRegion_))
             g.drawImageAt(pianoTile_,pianoRegion_.getX(),pianoRegion_.getY());
-        if(g.clipRegionIntersects(rect(layout::notes)))paintNotes(g);
         text(g,"HARMONY",layout::brand.x,layout::brand.y,layout::brand.w,layout::brand.h,22.f,0xffb9f4fc,juce::Justification::centred,juce::Font::bold);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
         const auto captionColour=shift?0xff60717c:0xff9daeb9;
         text(g,"KEY",layout::keyCaption.x,layout::keyCaption.y,layout::keyCaption.w,layout::keyCaption.h,10.f,captionColour);
         text(g,"SCALE",layout::scaleCaption.x,layout::scaleCaption.y,layout::scaleCaption.w,layout::scaleCaption.h,10.f,captionColour);
-        text(g,shift?"PITCH SHIFT":"HARMONY VOICES",272,76,220,20,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
-        text(g,shift?juce::String("SHIFT WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
-            (displayed_[1]==0?" MAJOR":" MINOR"),548,76,220,20,11.f,0xff9cc6d2,juce::Justification::centredRight);
-        text(g,"PITCH",47,317,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
-        text(g,"FORMANT",865,317,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
         // Values are independent live overlays below the hardware knobs.
         for(std::size_t i=0;i<layout::lcds.size();++i){
             const auto bounds=rect(layout::lcds[i]);
@@ -168,35 +161,22 @@ public:
             digital(g,fixedDial(dials_[i].getValue()*(pitch||gain?1.:100.),pitch||gain?2:1),
                 pitch?"st":gain?"dB":"%",bounds.toFloat(),i<2);
         }
-        const char* names[]={"INPUT",shift?"SHIFTED":"THIRD",shift?"--":"FIFTH",shift?"--":"LOWER THIRD"};
-        for(int i=0;i<4;++i){
-            const int x=288+124*i;
-            g.setColour(juce::Colour(colours_[i]));g.fillRect(x-8,359,2,25);
-            const bool enabled=i==0||(shift?i==1:displayed_[2]>=float(i));
-            text(g,names[i],x,354,83,15,11.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
-            juce::String value="-- st";
-            const int input=liveMidi();
-            if(i==0)value=input>=0?
-                juce::String(noteName(input).c_str())+"  "+juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"-- Hz";
-            else if(!enabled)value="OFF";
-            else if(piano_.midi[std::size_t(i)]>=0){
-                const auto st=12.f*std::log2(visual_.ratios[std::size_t(i-1)]);
-                const auto target=piano_.midi[std::size_t(i)];
-                value=juce::String(noteName(target).c_str())+"  "+juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
-            }
-            text(g,value,x,369,86,20,13.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
+        if(g.clipRegionIntersects(rect(layout::voices)))paintVoices(g,shift);
+        constexpr const char* labels[]={"PITCH","FORMANT","DRIVE","WIDENER","MIX","OUTPUT GAIN"};
+        for(std::size_t i=0;i<layout::labels.size();++i){
+            const auto r=layout::labels[i];
+            text(g,labels[i],r.x,r.y,r.w,r.h,11.f,0xffdce5e9);
         }
-        constexpr const char* labels[]={"Drive","Widener","Mix","Output Gain"};
-        for(std::size_t i=2;i<layout::labels.size();++i){const auto r=layout::labels[i];text(g,labels[i-2],r.x,r.y,r.w,r.h,12.f);}
-        text(g,"FILTERS",402,516,236,18,12.f,0xffc4d0d8,juce::Justification::centred,juce::Font::bold);
-        // One shared passband rail; native positions are authoritative.
+        // One shared passband rail; native slider positions remain authoritative.
         const auto hp=dials_[6].getX()+dials_[6].getPositionOfValue(dials_[6].getValue());
         const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
-        g.setColour(juce::Colour(0xff48d3e9).withAlpha(.16f));g.drawLine(hp,481.f,lp,481.f,5.f);
-        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,481.f,lp,481.f,2.4f);
-        text(g,"HP  "+(dials_[6].getValue()==0.?juce::String("Off"):frequency(float(dials_[6].getValue()))),402,449,112,20,12.f,0xffbcecf7);
-        text(g,"LP  "+frequency(float(dials_[7].getValue())),526,449,112,20,12.f,0xffbcecf7);
-        if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
+        g.setColour(juce::Colour(0xff48d3e9).withAlpha(.16f));g.drawLine(hp,343.f,lp,343.f,4.f);
+        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,343.f,lp,343.f,2.4f);
+        const auto hi=layout::hpValue,lo=layout::lpValue;
+        text(g,"HP  "+(dials_[6].getValue()==0.?juce::String("Off"):frequency(float(dials_[6].getValue()))),hi.x,hi.y,hi.w,hi.h,11.f,0xffbcecf7);
+        text(g,"LP  "+frequency(float(dials_[7].getValue())),lo.x,lo.y,lo.w,lo.h,11.f,0xffbcecf7);
+        text(g,"FILTERS",302,353,236,17,10.f,0xffb4c6cf);
+        if(!artworkReady_)text(g,"Artwork unavailable",200,253,440,20,12.f,0xffe6a65b);
     }
     void paintOverChildren(juce::Graphics& g) override {
         armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),48,bypassGate_);
@@ -217,7 +197,7 @@ private:
         g.setFont(juce::Font(juce::FontOptions(size,style)));
         // Engraved labels over polished metal need a dark optical separation.
         // Draw only static label shadows; meters and digital digits stay unchanged.
-        if(y==12||y==317||y==516){
+        if(y==12||y==211||y==378){
             g.setColour(juce::Colour(0xd9000000));
             g.drawFittedText(s,x,y+1,w,h,align,1);
         }
@@ -227,17 +207,17 @@ private:
     static juce::String frequency(float hz){
         return hz>=1000.f?juce::String(hz/1000.f,1)+" kHz":juce::String(hz,0)+" Hz";
     }
-    // Bezel/glass are part of the static PNG. Render only digits and units,
+    // Render only digits and units,
     // centred as a single line; independent of the physical knob face.
     static void digital(juce::Graphics& g,const std::string& digits,const juce::String& unit,
                         juce::Rectangle<float> r,bool big) {
-        const float h=big?29.f:14.f,w=h*.52f,spacing=big?2.7f:1.7f;
+        const float h=big?17.f:14.f,w=h*.52f,spacing=big?2.2f:1.7f;
         constexpr unsigned masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
         const auto width=[&](char c){return c=='.'?w*.30f:c=='-'?w*.65f:w;};
         float total=0.f;for(char c:digits)total+=width(c)+spacing;total-=spacing;
-        const float unitW=big?24.f:19.f,unitGap=big?5.f:3.f;
+        const float unitW=big?21.f:19.f,unitGap=big?4.f:3.f;
         float x=r.getCentreX()-(total+unitGap+unitW)*.5f,y=r.getCentreY()-h*.5f;
-        const float thickness=big?2.6f:1.85f;
+        const float thickness=big?2.1f:1.85f;
         for(char c:digits){
             const float dw=width(c),inset=big?1.5f:1.f;
             const unsigned mask=c>='0'&&c<='9'?masks[c-'0']:c=='-'?0x40u:0u;
@@ -251,7 +231,7 @@ private:
             else for(std::size_t k=0;k<seg.size();++k)if(mask&(1u<<k))g.drawLine(seg[k],thickness);
             x+=dw+spacing;
         }
-        text(g,unit,int(x-spacing+unitGap),int(y),int(unitW),int(h),big?15.f:12.f,0xffa9d7e2);
+        text(g,unit,int(x-spacing+unitGap),int(y),int(unitW),int(h),12.f,0xffa9d7e2);
     }
     struct Skin final:juce::LookAndFeel_V4 {
         juce::Image largeKnob,compactKnob,brushedCap;
@@ -303,13 +283,14 @@ private:
             g.setColour(juce::Colour(0xff526b78));g.drawRoundedRectangle(r,3.f,.8f);
             const bool on=b.getToggleState()&&b.isEnabled();
             const auto lamp=r.withSizeKeepingCentre(6.f,6.f);
-            if(on){g.setColour(juce::Colour(0xff46e1f6).withAlpha(.22f));g.fillEllipse(lamp.expanded(2.f));}
-            g.setColour(juce::Colour(on?0xff83edfb:0xff283e49));g.fillEllipse(lamp);
+            const auto accent=b.findColour(juce::TextButton::buttonOnColourId);
+            if(on){g.setColour(accent.withAlpha(.22f));g.fillEllipse(lamp.expanded(2.f));}
+            g.setColour(on?accent:juce::Colour(0xff283e49));g.fillEllipse(lamp);
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float position,
                              float,float,juce::Slider& s) override {
             const auto r=juce::Rectangle<float>(float(x),float(y),float(w),float(h));
-            const auto& im=w>100?largeKnob:compactKnob;
+            const auto& im=w>=90?largeKnob:compactKnob;
             drawImage(g,im,r);
             // V4 photographic machined titanium cap; keep Harmony's existing
             // shadowed socket, dynamic arc and recessed LED groove.
@@ -318,7 +299,7 @@ private:
             const auto centre=r.getCentre();const float radius=d*.387f;
             constexpr float a=-2.35f,b=2.35f;
             const float angle=a+(b-a)*position;
-            const float stroke=w>100?4.8f:3.1f;
+            const float stroke=w>=90?3.7f:2.6f;
             juce::Path track;track.addCentredArc(centre.x,centre.y,radius,radius,0,a,b,true);
             g.setColour(juce::Colour(0xff091218));g.strokePath(track,juce::PathStrokeType(stroke+2.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
             if(position>.0001f){
@@ -343,78 +324,81 @@ private:
             g.setColour(juce::Colour(0xff8cd8e7));g.drawLine(pos,cy-6.f,pos,cy+6.f,1.f);
         }
     };
+    static void panel(juce::Graphics& g,juce::Rectangle<float> r,float radius,
+                      std::uint32_t top,std::uint32_t bottom,std::uint32_t rim=0){
+        juce::ColourGradient fill(juce::Colour(top),0.f,r.getY(),juce::Colour(bottom),0.f,r.getBottom(),false);
+        g.setGradientFill(fill);g.fillRoundedRectangle(r,radius);
+        if(rim){g.setColour(juce::Colour(rim));g.drawRoundedRectangle(r.reduced(.5f),radius,1.f);}
+    }
     void buildArtwork(){
-        // Two cached static 1040x550 PNGs; the piano lies behind the alpha foreground.
-        // No baked signal, note data or live controls.
-        back_=loadImage("hv12_console_background_png");
-        front_=loadImage("hv12_opaque_side_foreground_png");
-        artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
-            &&front_.isValid()&&front_.getWidth()==layout::width&&front_.getHeight()==layout::height
-            &&front_.getPixelAt(520,198).getAlpha()==0&&front_.getPixelAt(100,200).getAlpha()==255
+        // Compose once at logical size. Keep the original knob PNGs; no giant
+        // old faceplate or resampled artwork over live input controls.
+        chassis_=juce::Image(juce::Image::RGB,layout::width,layout::height,true,juce::SoftwareImageType{});
+        pianoTile_=juce::Image(juce::Image::RGB,layout::piano.w,layout::piano.h,true,juce::SoftwareImageType{});
+        artworkReady_=chassis_.isValid()&&pianoTile_.isValid()
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
         if(!artworkReady_)return;
-        chassis_=juce::Image(juce::Image::RGB,layout::width,layout::height,true,juce::SoftwareImageType{});
-        juce::Graphics chassis(chassis_);
-        chassis.fillAll(juce::Colour(0xff071219));
-        chassis.drawImageAt(back_,0,0);
-        chassis.drawImageAt(front_,0,0);
-        // A fixed RGB software tile is presented atomically. Read-only
-        // aliases of the original art keep copies and per-frame layout out.
-        pianoBase_=back_.getClippedImage(pianoRegion_);
-        pianoFront_=front_.getClippedImage(pianoRegion_);
-        pianoTile_=juce::Image(juce::Image::RGB,pianoRegion_.getWidth(),pianoRegion_.getHeight(),true,
-            juce::SoftwareImageType{});
-        artworkReady_=chassis_.isValid()&&pianoBase_.isValid()&&pianoFront_.isValid()&&pianoTile_.isValid();
-        if(artworkReady_)rebuildPianoTile();
+        {
+            juce::Graphics g(chassis_);
+            g.fillAll(juce::Colour(0xff101820));
+            panel(g,{0.f,0.f,float(layout::width),float(layout::height)},8.f,0xff33414a,0xff101820,0xff56636c);
+            panel(g,rect(layout::headerInterior).toFloat(),6.f,0xff34444d,0xff202e37);
+            panel(g,rect(layout::content).toFloat(),7.f,0xff26343d,0xff15212b);
+            panel(g,rect(layout::bottomInterior).toFloat(),7.f,0xff101920,0xff222d35);
+            panel(g,rect(layout::filterReadouts).toFloat(),7.f,0xff0a1218,0xff16232b,0xff364c57);
+            g.setColour(juce::Colour(0xff344f5e));g.fillRoundedRectangle({294.f,340.f,252.f,4.f},2.f);
+            for(auto lc:layout::lcds)panel(g,rect(lc).toFloat(),4.f,0xff080f14,0xff080f14,0xff364c57);
+            for(int i=0;i<4;++i){
+                const auto x=layout::voices.x+layout::voiceSpacing*i;
+                panel(g,{float(x),216.f,float(layout::voiceWidth),44.f},5.f,0xff0b151c,0xff16252e,0xff314956);
+                g.setColour(juce::Colour(colours_[std::size_t(i)]));
+                g.fillRoundedRectangle({float(x+8),225.f,2.f,25.f},1.f);
+            }
+        }
+        pianoBase_=chassis_.getClippedImage(pianoRegion_);
+        rebuildPianoTile();
     }
     void rebuildPianoTile(){
-        if(!pianoTile_.isValid())return;
-        // End Graphics (flush software render) before making the tile
-        // available to the presentation paint.
+        if(!pianoTile_.isValid()||!pianoBase_.isValid())return;
         {
             juce::Graphics tile(pianoTile_);
-            tile.fillAll(juce::Colour(0xff071219));
             tile.drawImageAt(pianoBase_,0,0);
-            {
-                juce::Graphics::ScopedSaveState scoped(tile);
-                tile.addTransform(juce::AffineTransform::translation(float(-pianoRegion_.getX()),float(-pianoRegion_.getY())));
-                paintPiano(tile);
-            }
-            tile.drawImageAt(pianoFront_,0,0);
+            tile.addTransform(juce::AffineTransform::translation(float(-pianoRegion_.getX()),float(-pianoRegion_.getY())));
+            paintPiano(tile);
         }
         pianoTileValid_=true;
     }
-    int liveMidi() const noexcept {
-        return piano_.midi[0];
-    }
-    void paintNotes(juce::Graphics& g){
-        if(displayed_[modeIndex]==float(Mode::shift)){
-            text(g,"CHROMATIC SHIFT  /  KEY AND SCALE NOT APPLIED",272,298,496,36,11.f,0xff8b9ea9);
-            return;
-        }
-        const int key=std::clamp(int(displayed_[0]),0,11),midi=liveMidi();
-        const auto scale=displayed_[1]==0.f?Scale::major:Scale::naturalMinor;
-        for(int i=0;i<12;++i){
-            const bool root=i==key,inScale=scaleContains(i,key,scale),detected=midi>=0&&midi%12==i;
-            const int x=274+41*i;const juce::Rectangle<float> r(float(x),300.f,39.f,30.f);
-            g.setColour(juce::Colour(root?0xff205360:inScale?0xff1a3039:0xff111c25));g.fillRoundedRectangle(r,4.f);
-            g.setColour(juce::Colour(root?0xff68d8e8:inScale?0xff36535f:0xff283541));g.drawRoundedRectangle(r.reduced(.5f),4.f,1.f);
-            text(g,pitchClassNames[i],x,301,39,28,12.f,root||detected?0xffdefaff:inScale?0xffb8d5df:0xff6f808c);
-            if(detected){g.setColour(juce::Colour(0xff9bfbff));g.fillRoundedRectangle(float(x+14),325.f,11.f,2.f,1.f);}
+    void paintVoices(juce::Graphics& g,bool shift){
+        const char* names[]={"INPUT",shift?"SHIFTED":"THIRD",shift?"--":"FIFTH",shift?"--":"LOWER THIRD"};
+        for(std::size_t i=0;i<piano_.midi.size();++i){
+            const int x=layout::voices.x+layout::voiceSpacing*int(i)+16;
+            const bool enabled=i==0||(shift?i==1:displayed_[2]>=float(i));
+            text(g,names[i],x,221,90,14,10.f,enabled?0xffb8cdd6:0xff71838d,juce::Justification::centredLeft);
+            juce::String value=enabled?"--":"OFF";
+            if(piano_.midi[i]>=0){
+                value=noteName(piano_.midi[i]).c_str();
+                if(i==0)value+="  "+juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz";
+                else{
+                    const auto st=12.f*std::log2(visual_.ratios[i-1]);
+                    value+="  "+juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
+                }
+            }
+            text(g,value,x,236,90,16,12.f,enabled?0xffe2eef2:0xff74858d,
+                juce::Justification::centredLeft,juce::Font::bold);
         }
     }
     void paintPiano(juce::Graphics& g){
-        const juce::Rectangle<float> lens{260.f,108.f,520.f,180.f};
+        const auto lens=rect(layout::piano).toFloat();
         juce::ColourGradient bezel(juce::Colour(0xff243743),0.f,lens.getY(),
             juce::Colour(0xff091017),0.f,lens.getBottom(),false);
         bezel.addColour(.12,juce::Colour(0xff111d27));
         g.setGradientFill(bezel);g.fillRoundedRectangle(lens,7.f);
         g.setColour(juce::Colour(0xff354955));g.drawRoundedRectangle(lens.reduced(.5f),7.f,1.f);
-        text(g,"LIVE PIANO",274,117,160,19,11.f,0xffb8d0dc,juce::Justification::centredLeft);
+        text(g,"LIVE PIANO",152,69,140,20,11.f,0xffb8d0dc,juce::Justification::centredLeft);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
-        text(g,shift?"SHIFT":"MANUAL KEY",604,117,162,19,10.f,0xff8da9b8,juce::Justification::centredRight);
-        g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle({274.f,144.f,492.f,109.f},5.f);
-        constexpr float left=278.f,top=148.f,step=484.f/21.f;
+        text(g,shift?"SHIFT":"MANUAL KEY",544,69,144,20,10.f,0xff8da9b8,juce::Justification::centredRight);
+        g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle({152.f,94.f,536.f,98.f},5.f);
+        constexpr float left=156.f,top=98.f,step=528.f/21.f;
         for(int layer=0;layer<2;++layer){
             int whiteIndex=0;
             for(int i=0;i<PianoNotes::keyCount;++i){
@@ -422,7 +406,7 @@ private:
                 const float x=left+step*float(whiteIndex);
                 if(white)++whiteIndex;
                 if((layer==0)!=white)continue;
-                const float w=white?step-1.5f:step*.62f,h=white?97.f:59.f;
+                const float w=white?step-1.5f:step*.62f,h=white?90.f:55.f;
                 const juce::Rectangle<float> key{white?x:x-w*.5f,top,w,h};
                 const auto roles=piano_.roles(piano_.first+i);
                 std::size_t voice=0;
@@ -453,15 +437,7 @@ private:
                 }
             }
         }
-        constexpr const char* roleNames[]{"Lead","V1","V2","V3"};
-        for(std::size_t i=0;i<piano_.midi.size();++i){
-            if(shift&&i>1)break;
-            const auto x=276+84*int(i);
-            const bool on=piano_.midi[i]>=0;
-            g.setColour(juce::Colour(on?colours_[i]:0xff40515e));g.fillEllipse(float(x),267.f,6.f,6.f);
-            text(g,juce::String(i==1&&shift?"Wet":roleNames[i])+"  "+noteName(piano_.midi[i]).c_str(),
-                x+10,260,69,20,10.f,on?colours_[i]:0xff879ca9,juce::Justification::centredLeft);
-        }
+
     }
     bool available() const {return access_&&access_()&&artworkReady_;}
     bool canEdit(std::size_t i) const {
@@ -620,15 +596,15 @@ private:
         piano_.update(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,
                       displayed_[9]<=0.f?0:shift?1:std::clamp(int(displayed_[2]),0,3));
         if(modeChanged||piano_!=previous){rebuildPianoTile();repaint(pianoRegion_);}
-        if(piano_!=previous){repaint(rect(layout::notes));repaint(rect(layout::voices));}
+        if(piano_!=previous){repaint(rect(layout::voices));}
     }
-    inline static const juce::Rectangle<int> pianoRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
-    static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};
     static constexpr const char* keys_[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    inline static const juce::Rectangle<int> pianoRegion_{layout::piano.x,layout::piano.y,layout::piano.w,layout::piano.h};
+    static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};
     static constexpr std::array<std::uint32_t,4> colours_{{0xff65e5fb,0xff62e6a5,0xffbd9ef9,0xffffbe65}};
     HarmonyV2Processor& fx_;
     Skin skin_;
-    juce::Image back_,front_,chassis_,pianoBase_,pianoFront_,pianoTile_;
+    juce::Image chassis_,pianoBase_,pianoTile_;
     bool pianoTileValid_=false;
     std::array<juce::Slider,8> dials_{};
     std::array<bool,8> dragging_{};

@@ -12,19 +12,20 @@ struct HarmonyV2EditorVisualProbe {
         e.visual_=s;e.advancePresentation(fresh);
     }
     static const auto& notes(const HarmonyV2Editor& e){return e.piano_;}
-    static bool occlusion(const HarmonyV2Editor& e,const juce::Image& idle,const juce::Image& active){
-        unsigned count=0;
-        for(int y=layout::wave.y;y<layout::wave.bottom();++y)
-            for(int x=layout::wave.x;x<layout::wave.x+layout::wave.w;++x)
-                if(e.front_.getPixelAt(x,y).getAlpha()==255){
-                    ++count;if(idle.getPixelAt(x,y)!=active.getPixelAt(x,y))return false;
-                }
-        return count>1000;
+    static bool stationaryChassis(const juce::Image& idle,const juce::Image& active){
+        const auto in=[](int x,int y,layout::Rect r){
+            return x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.bottom();
+        };
+        for(int y=0;y<layout::height;++y)
+            for(int x=0;x<layout::width;++x)
+                if(!in(x,y,layout::piano)&&!in(x,y,layout::voices)
+                    &&idle.getPixelAt(x,y)!=active.getPixelAt(x,y))return false;
+        return true;
     }
     static bool atomicPianoTile(HarmonyV2Editor& e){
         if(!e.pianoTileValid_||e.pianoTile_.hasAlphaChannel()||e.chassis_.hasAlphaChannel())return false;
         // A Windows 150% pixel-sized dirty rect must repaint the same surface
-        // as full painting, including both opaque side pods at its edge.
+        // as full painting, including its corners and recessed background.
         using F=juce::AffineTransform;
         constexpr int width=layout::width*3/2,height=layout::height*3/2;
         const auto dirty=e.pianoRegion_.transformedBy(F::scale(1.5f)).getIntersection({0,0,width,height});
@@ -42,8 +43,8 @@ struct HarmonyV2EditorVisualProbe {
     }
     static void refresh(HarmonyV2Editor& e){e.refresh();}
     static bool geometry(const HarmonyV2Editor& e){
-        if(!layout::valid()||e.back_.getWidth()!=layout::width||e.back_.getHeight()!=layout::height)return false;
-        if(!e.front_.isValid()||e.front_.getPixelAt(100,200).getAlpha()!=255||e.front_.getPixelAt(520,198).getAlpha()!=0)return false;
+        if(!layout::valid()||e.chassis_.getWidth()!=layout::width||e.chassis_.getHeight()!=layout::height)return false;
+        if(!e.pianoTile_.isValid()||e.pianoTile_.getWidth()!=layout::piano.w||e.pianoTile_.getHeight()!=layout::piano.h)return false;
         for(std::size_t i=0;i<layout::dials.size();++i){
             if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
@@ -191,7 +192,7 @@ static unsigned diffRect(const juce::Image& a,const juce::Image& b,layout::Rect 
         if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++n;
     return n;
 }
-static unsigned diffPiano(const juce::Image& a,const juce::Image& b){return diffRect(a,b,layout::wave);}
+static unsigned diffPiano(const juce::Image& a,const juce::Image& b){return diffRect(a,b,layout::piano);}
 static bool saveSnapshot(const juce::Image& image,const juce::String& name){
     const auto path=juce::SystemStats::getEnvironmentVariable("HARMONY_V2_VISUAL_ARTIFACT_DIR",{});
     if(path.isEmpty())return true;
@@ -323,9 +324,9 @@ int main(){
                 CHECK(voiced.midi[lane]>=0&&(voiced.roles(voiced.midi[lane])&(1u<<lane))!=0);
             const auto active=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffPiano(snapshot,active)>300);
-            CHECK(HarmonyV2EditorVisualProbe::occlusion(*h,snapshot,active));
+            CHECK(HarmonyV2EditorVisualProbe::stationaryChassis(snapshot,active));
             CHECK(HarmonyV2EditorVisualProbe::atomicPianoTile(*h));
-            CHECK(diffRect(snapshot,active,layout::notes)>8);
+            CHECK(diffRect(snapshot,active,layout::voices)>8);
             CHECK(saveSnapshot(active,"02-voiced"));
             HarmonyV2EditorVisualProbe::step(*h,visual,true);
             const auto held=editor->createComponentSnapshot(editor->getLocalBounds());
@@ -343,6 +344,9 @@ int main(){
                 HarmonyV2EditorVisualProbe::step(*h,visual,true);
             }
             CHECK(visual.stems==0&&visual.pitchHz==0.f);
+            CHECK(HarmonyV2EditorVisualProbe::notes(*h).midi==PianoNotes{}.midi);
+            CHECK(HarmonyV2EditorVisualProbe::notes(*h).first==voiced.first); // hold keyboard range on a breath
+            HarmonyV2EditorVisualProbe::step(*h,visual,false); // reset when the stream is stale/stopped
             CHECK(HarmonyV2EditorVisualProbe::notes(*h)==PianoNotes{});
             const auto silent=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffPiano(snapshot,silent)==0);
