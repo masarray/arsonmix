@@ -2619,6 +2619,11 @@ private:
                 emitApprovedNativeSnapshot();emitNotice("MAIN test tone active. Use low speaker volume.");return;
             }
             if(action=="nativeAuxPrepareVocal"){prepareAssistantVocal(request);return;}
+            if(action=="nativeAuxStarterSoundPad"){
+                const auto choice=request.getProperty("accepted",{});
+                if(choice.isBool())startAssistantSoundPad(bool(choice));
+                return;
+            }
             if(action=="nativeAuxPerformance"){openPerformanceWindow(request);return;}
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){
@@ -15070,6 +15075,95 @@ private:
     bool canPresentNativeSoundPad(){
         return !updaterProbeMode_&&!sessionLifecycleShuttingDown_&&nativeMixerHost_&&nativeMixerHost_->nativeActive();
     }
+    using StarterSoundPad=armix::soundpad::StarterPack;
+    std::future<std::optional<StarterSoundPad::Samples>> starterSoundPadJob_;
+    std::optional<bool> starterSoundPadPackAvailable_;
+    bool starterSoundPadResolved_=false;
+    std::uint64_t starterSoundPadBank_=0,starterSoundPadWorkspace_=0;
+    juce::uint32 starterSoundPadReadySince_=0;
+    bool starterSoundPadPendingReady_=false;
+    static juce::File starterSoundPadBundle(){
+        return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+            .getSiblingFile("SoundPad Starter");
+    }
+    static juce::File starterSoundPadStore(){
+        return settingsDirectory().getChildFile("SoundPad starter v1");
+    }
+    static juce::File starterSoundPadChoiceFile(){
+        return settingsDirectory().getChildFile("soundpad-starter-choice-v1.txt");
+    }
+    static void rememberStarterSoundPadChoice(const char* value){
+        const auto choice=starterSoundPadChoiceFile();
+        if(choice.getParentDirectory().createDirectory().wasOk())
+            static_cast<void>(choice.replaceWithText(value));
+    }
+    void startAssistantSoundPad(bool accepted){
+        if(!canPresentNativeSoundPad()||starterSoundPadResolved_||starterSoundPadJob_.valid()||
+           !starterSoundPadPackAvailable_.value_or(false))return;
+        starterSoundPadResolved_=true;
+        nativeMixerHost_->offerStarterSoundPad(false);
+        if(!accepted)return; // defer for this session, not forever
+        if(!soundPad_.starterSlotCapacity()||soundPadChooser_||soundPadTake_.recorder){
+            nativeMixerHost_->starterSoundPadSpeech("Your SoundPad is unchanged.",
+                "Pad yang sudah ada tetap utuh.");
+            return;
+        }
+        const auto from=starterSoundPadBundle();
+        const auto to=starterSoundPadStore();
+        starterSoundPadBank_=soundPad_.bankRevision();
+        starterSoundPadWorkspace_=workspaceGeneration_;
+        try{
+            starterSoundPadJob_=std::async(std::launch::async,[from,to]{return StarterSoundPad::prepare(from,to);});
+            nativeMixerHost_->starterSoundPadSpeech("I am preparing four SoundPad effects.",
+                "Saya siapkan empat efek untuk SoundPad.");
+        }catch(...){
+            nativeMixerHost_->starterSoundPadSpeech("I could not prepare the effects. Your pads are unchanged.",
+                "Efek belum bisa saya siapkan. Pad kamu tetap utuh.");
+        }
+    }
+    void serviceAssistantSoundPad(){
+        if(!canPresentNativeSoundPad())return;
+        if(!starterSoundPadPackAvailable_){
+            starterSoundPadPackAvailable_=StarterSoundPad::available(starterSoundPadBundle());
+            starterSoundPadResolved_=starterSoundPadChoiceFile().existsAsFile();
+        }
+        if(starterSoundPadJob_.valid()&&starterSoundPadJob_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            std::optional<StarterSoundPad::Samples> samples;
+            try{samples=starterSoundPadJob_.get();}catch(...){}
+            if(!samples||starterSoundPadWorkspace_!=workspaceGeneration_||soundPadChooser_||
+               soundPadTake_.recorder||nativeShowBusy_||studioBackupBusy_||
+               !soundPad_.installStarterPack(*samples,starterSoundPadBank_)){
+                nativeMixerHost_->starterSoundPadSpeech("I could not add the effects. Your pads are unchanged.",
+                    "Efek belum saya masukkan. Pad kamu tetap utuh.");
+            }else{
+                rememberStarterSoundPadChoice("installed");
+                openNativeSoundPad();
+                if(auto* pad=nativeMixerHost_->soundPadStrip())pad->changePage(0);
+                publishSoundPad(true);
+                starterSoundPadPendingReady_=engine_.soundPadRate()>0;
+                starterSoundPadReadySince_=juce::Time::getMillisecondCounter();
+                if(!starterSoundPadPendingReady_)
+                    nativeMixerHost_->starterSoundPadSpeech("Four effects added. Connect audio to play them.",
+                        "Empat efek masuk SoundPad. Sambungkan audio untuk memainkannya.");
+            }
+        }
+        if(starterSoundPadPendingReady_){
+            if(starterSoundPadBank_!=soundPad_.bankRevision()||starterSoundPadWorkspace_!=workspaceGeneration_){
+                starterSoundPadPendingReady_=false;
+            }else if(soundPad_.starterPackReadyCount(starterSoundPadStore())==int(StarterSoundPad::entries.size())){
+                starterSoundPadPendingReady_=false;
+                nativeMixerHost_->starterSoundPadSpeech("Four effects are ready. Click a pad to try it.",
+                    "Empat efek siap. Klik salah satu pad untuk mencoba.");
+            }else if(juce::Time::getMillisecondCounter()-starterSoundPadReadySince_>=8000u){
+                starterSoundPadPendingReady_=false;
+                nativeMixerHost_->starterSoundPadSpeech("Four effects added. Pads light up when ready.",
+                    "Empat efek masuk. Pad aktif saat audionya siap.");
+            }
+        }
+        nativeMixerHost_->offerStarterSoundPad(starterSoundPadPackAvailable_.value_or(false)&&
+            !starterSoundPadResolved_&&!soundPadChooser_&&
+            !soundPadTake_.recorder&&!nativeShowBusy_&&!studioBackupBusy_&&soundPad_.starterSlotCapacity());
+    }
 #if defined(_WIN32)
     std::unique_ptr<juce::Component> nativeSoundPadShortcut(int pad,const juce::String& title){
         using namespace armix::hotkey;
@@ -22516,6 +22610,9 @@ private:
         if(!updaterProbeMode_)serviceApplicationCapture();
 #endif
         if(!updaterProbeMode_){soundPad_.service();publishSoundPad(serviceSoundPadRecord());}
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        serviceAssistantSoundPad();
+#endif
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         serviceLimiterWeb();
 #endif

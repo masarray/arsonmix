@@ -387,3 +387,26 @@ test('Assistant chains a still-exact mic route into one autonomous voice setup w
   assert.match(bank,/assistantSpotlightId[\s\S]*?assistantSpotlightBounds/);
   assert.doesNotMatch(service,/audioDeviceApply|setMonitorEnabled|requestAutomaticMain|setOutputMute/);
 });
+
+test('Assistant SoundPad starter has explicit consent, additive bank writes and no autoplay',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const ctrl=read('src/NativeSoundPadController.h');
+  const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
+  assert.match(toast,/Mau efek suara seru untuk SoundPad\?/);
+  assert.match(offer,/if\(!accepted\)return/);
+  assert.match(offer,/std::launch::async[\s\S]*?StarterSoundPad::prepare/);
+  assert.match(offer,/starterSoundPadWorkspace_!=workspaceGeneration_[\s\S]*?installStarterPack[\s\S]*?openNativeSoundPad\(\)/);
+  assert.match(offer,/starterPackReadyCount[\s\S]*?Empat efek siap/);
+  assert.doesNotMatch(offer,/soundPadTrigger|soundPadStart|setMonitorEnabled|setOutputMute|audioDeviceApply/);
+  const add=ctrl.split('bool installStarterPack(')[1].split('bool sampleLoadReady')[0];
+  assert.match(add,/expectedBank!=bankRevision_[\s\S]*?starterSlotCapacity/);
+  assert.match(add,/if\(pad.file==sample.file\)return false/);
+  assert.match(add,/StarterPack::pristine\(pads_\[i\]\)[\s\S]*?dirty\(\)/);
+});
+
+test('owner WAVs ship only in FIELD preview, not generic Windows or public packaging',()=>{
+  const workflow=read('.github/workflows/native-mixer-hardware.yml');
+  const pack=read('scripts/package_native_windows.ps1');
+  assert.match(workflow,/Owner FIELD audio[\s\S]*?dist\/SoundPad Starter[\s\S]*?akh\.wav[\s\S]*?faaah\.wav[\s\S]*?ketawa\.wav[\s\S]*?punch\.wav/);
+  assert.doesNotMatch(pack,/sfx-field|SoundPad Starter/);
+});

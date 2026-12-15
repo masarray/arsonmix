@@ -15,3 +15,10 @@ Penawaran harus spesifik: nama perangkat, aksi, dan hasil yang bisa diperiksa. S
 | Belum bunyi | “Fader MAIN di nol” / “Belum ada sinyal masuk, coba bicara.” | Sebutkan penyebab yang diketahui. Jangan mengubah fader, mute atau menaikkan gain tanpa persetujuan. |
 
 Panel mengambang milik mixer, ingat posisi, tidak menutupi MAIN atau menginterupsi audio. Tutup hanya mengubah visibilitas. Bahasa mengikuti locale. Bubble progres dan status selesai mengikuti operasi dan readback, bukan simulasi. Tabel ini adalah kontrak target, bukan bukti semua baris selesai atau lulus tes perangkat.
+
+**Penawaran SoundPad di build FIELD:** “Mau efek suara seru untuk SoundPad?” **[Mau] [Nanti]**.
+Setelah Mau, worker membaca dan menyimpan empat WAV yang dipaketkan (Akh,
+Faaah, Ketawa, Punch). Empat pad yang masih kosong dan default di halaman
+pertama diisi tanpa menimpa pad buatan user. Tidak pernah autoplay; klaim
+“siap” hanya setelah penerimaan PCM. Nanti menunda untuk sesi itu. Sumber
+dan batas redistribusi ada di `assets/sfx-field/SOURCE-NOTICE.txt`.

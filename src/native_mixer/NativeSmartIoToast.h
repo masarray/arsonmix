@@ -50,10 +50,12 @@ public:
         languageEn.onClick=[this]{chooseLanguage(false);};
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
         useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
+            else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(true);}
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(false);}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{
             if(phase==Stage::standby&&inputOffer){if(onDeferInput)onDeferInput();}
+            else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(false);}
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(true);}
             else if(phase==Stage::recovery&&onManual)onManual();
         };
@@ -243,7 +245,7 @@ public:
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
     std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut;
-    std::function<void(bool)> onPrepareVocal;
+    std::function<void(bool)> onPrepareVocal,onStarterSoundPad;
     void offerDeviceSwitch(){
         offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
         if(!recoveryShowing())return;
@@ -252,6 +254,11 @@ public:
         manual.setButtonText(local("No","Tidak"));
         useDevice.setVisible(true);manual.setVisible(true);
         setTitle(caption());resized();repaint();
+    }
+    void setStarterSoundPadOffer(bool available){
+        if(soundPadOffer==available)return;
+        soundPadOffer=available;
+        if(phase==Stage::standby)refreshIdle();
     }
     void setVocalOffer(bool available){
         if(vocalOffer==available)return;
@@ -399,7 +406,7 @@ public:
         const auto motionAge=now-motionStarted;
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,phase==Stage::recovery&&needsManualHelp));
         const bool shortRecovery=hasActions()&&getHeight()<104;
-        const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:inputOffer&&phase==Stage::standby?67:55;
+        const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:(inputOffer||soundPadOffer)&&phase==Stage::standby?67:55;
         const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
         auto text=juce::Rectangle<int>(art.getRight()+12,textY-textHeight/2,
             juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
@@ -418,7 +425,7 @@ public:
         }else if(hint.isNotEmpty()&&!shortRecovery){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
             g.setColour(juce::Colour(0xffa4b6bf));
-            g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&inputOffer?2:1);
+            g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&(inputOffer||soundPadOffer)?2:1);
         }
     }
 private:
@@ -516,20 +523,25 @@ private:
         }
         setTitle(caption());relayoutPlacement();resized();repaint();
     }
-    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||vocalOffer));}
+    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||soundPadOffer||vocalOffer));}
     void refreshInputAction(){
         if(inputOffer){
             useDevice.setButtonText(local("OK","Oke"));
+            manual.setButtonText(local("Not now","Nanti"));
+        }
+        else if(soundPadOffer){
+            useDevice.setButtonText(local("Yes","Mau"));
             manual.setButtonText(local("Not now","Nanti"));
         }
         else if(vocalOffer){
             useDevice.setButtonText(local("Sing","Nyanyi"));
             manual.setButtonText(local("Broadcast","Siaran"));
         }
-        useDevice.setVisible(inputOffer||vocalOffer);
-        manual.setVisible(inputOffer||vocalOffer);
+        useDevice.setVisible(inputOffer||soundPadOffer||vocalOffer);
+        manual.setVisible(inputOffer||soundPadOffer||vocalOffer);
         hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
-            local(" as your mic on CH 1?"," sebagai mic di CH 1?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
+            local(" as your mic on CH 1?"," sebagai mic di CH 1?"):
+            soundPadOffer?local("Want some fun sound effects?","Mau efek suara seru untuk SoundPad?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
     }
@@ -863,7 +875,7 @@ private:
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
     juce::File languageFile;
     bool languagePending=false,switchChoosing=false;
-    bool startupPrompt=false,switchPrompt=false,inputOffer=false,vocalOffer=false,needsManualHelp=false;
+    bool startupPrompt=false,switchPrompt=false,inputOffer=false,soundPadOffer=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     juce::String device{"Audio Asistant"},hint,playbackDevice,pendingRestoreDetail;

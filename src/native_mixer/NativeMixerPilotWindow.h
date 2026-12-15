@@ -456,6 +456,14 @@ private:
             smartIoToast.setInputOffer();
         };
         smartIoToast.onPrepareVocal=[this](bool broadcast){requestAssistantVocal(broadcast);};
+        smartIoToast.onStarterSoundPad=[this](bool accepted){
+            smartIoToast.setStarterSoundPadOffer(false);
+            if(!dispatchFile||!nativeActive())return;
+            auto q=std::make_unique<juce::DynamicObject>();
+            q->setProperty("action","nativeAuxStarterSoundPad");
+            q->setProperty("accepted",accepted);
+            dispatchFile(juce::var(q.release()));
+        };
         smartIoToast.onManual=[this]{
             if(smartIoSwitchAwaitingConsent||smartIoSwitch){
                 smartIoSwitchAwaitingConsent=smartIoSwitch=false;
@@ -803,6 +811,13 @@ public:
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         smartIoToast.offerRestoredSession(previous?"Backup checkpoint restored · MAIN paused":
             held?"Autosave restored · MAIN paused":"Latest autosaved settings restored");
+    }
+    void offerStarterSoundPad(bool available){
+        smartIoToast.setStarterSoundPadOffer(available);
+    }
+    void starterSoundPadSpeech(const char* en,const char* id){
+        if(vocalSetupCanSpeak())showSmartIoToast(NativeSmartIoToast::Stage::advice,"SoundPad",
+            smartIoToast.local(en,id));
     }
     bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
     juce::String assistantCopy(const char* en,const char* id)const{return smartIoToast.local(en,id);}

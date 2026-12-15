@@ -2,6 +2,7 @@
 #pragma once
 #include "LiveAudioEngine.h"
 #include "NativeSoundPadBank.h"
+#include "NativeSoundPadStarterPack.h"
 #include "NativeSoundPadStreamReader.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
@@ -71,6 +72,33 @@ public:
         if(preparing()){setError("Another sample is preparing");return false;}
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
+    }
+    bool starterSlotCapacity()const noexcept{
+        int n=0;
+        for(int i=0;i<StarterPack::firstPagePads;++i)if(StarterPack::pristine(pads_[i]))++n;
+        return n>=int(StarterPack::entries.size());
+    }
+    bool installStarterPack(const StarterPack::Samples& samples,std::uint64_t expectedBank){
+        if(!writable_||preparing()||expectedBank!=bankRevision_||!starterSlotCapacity())return false;
+        // Exact pack files may already be assigned on any page. Do not clone
+        // them or replace authored settings, even after retry or Show recall.
+        for(const auto& pad:pads_)for(const auto& sample:samples)
+            if(pad.file==sample.file)return false;
+        std::size_t n=0;
+        for(int i=0;i<StarterPack::firstPagePads&&n<samples.size();++i)if(StarterPack::pristine(pads_[i])){
+            pads_[i]=Pad{};
+            static_cast<BankPad&>(pads_[i])=samples[n++];
+        }
+        dirty(); // one metadata commit; ordinary worker queues PCM when the device is live
+        return true;
+    }
+    int starterPackReadyCount(const juce::File& folder)const{
+        int n=0;
+        for(const auto& effect:StarterPack::entries){
+            const auto file=folder.getChildFile(effect.file);
+            for(std::size_t i=0;i<padCount;++i)if(pads_[i].file==file&&ready(i)){++n;break;}
+        }
+        return n;
     }
     bool sampleLoadReady() const noexcept {return !preparing();}
     std::uint64_t padGeneration(std::size_t pad) const noexcept {
