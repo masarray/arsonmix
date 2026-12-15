@@ -59,9 +59,10 @@ a Figma screenshot are used as audio telemetry.
   delay line and interpolate validated targets over 8 ms. The airy wet de-esser remains after tonal
   shaping. This is not a claim of 0 ms physical round-trip or equivalent voicing to another plugin.
 - Spectrum samples the actual stereo wet contribution only on open-editor demand. Fixed-size atomic
-  publication never waits for the editor; FFT and display smoothing run on the UI thread. Silence
+  publication never waits for the editor; FFT and display smoothing run on the UI thread. The
+  display refreshes its frequency-to-bin mapping only when the wet tap sample rate changes. Silence
   is not replaced by an animated reference curve.
-- Power is the mixer insert's existing accepted bypass. Resize by dragging the lower-right corner:
+- Power is the mixer insert's existing accepted bypass. Resize using S / M / L (80% / 100% / 120%):
   the aspect ratio stays fixed and the last intentional scale is stored as a local editor preference,
   not in the mix or preset. Opening on a smaller monitor temporarily clamps the window without
   overwriting the stored preference.
@@ -157,4 +158,4 @@ without adding a full-window blur or switching the application renderer.
 
 ### Sculpt EQ native geometry
 
-[Figma master 1061:386](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1061-386), 768 × 482. Save, Power and Close use the same 35 × 29 lens; state and glyph still distinguish them. BODY, AIR, PRE-DELAY and WIDTH use 78 px controls; TAIL uses 106 px. The renderer draws the value arc, then the short contact shadow, then the stationary metal PNG with its baked notch removed; the value is shown only by the glowing arc/tip. Standard readouts are 76 × 22 with fixed side padding; TAIL is 88 × 24. Values, EQ curve, and wet spectrum still come from real settings/signal, never from the artwork. The packaged Windows FIELD visual probe captures the actual editor through the fixed S/M/L keys (80%, 100%, 120%) without opening an audio device. The chosen scale persists; the host caps the displayed scale only if the available workspace is too small. There is no drag-grip or decorative trim line at the bottom edge.
+[Figma master 1159:2](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1159-2), 768 × 482. Save, Power and Close use the same 35 × 29 lens; state and glyph still distinguish them. BODY, AIR, PRE-DELAY and WIDTH use 78 px controls; TAIL uses 106 px. The renderer draws the value arc, then the short contact shadow, then the stationary metal PNG with its baked notch removed; the value is shown only by the glowing arc/tip. Standard readouts are 76 × 22 with fixed side padding; TAIL is 88 × 24. Values, EQ curve, and wet spectrum still come from real settings/signal, never from the artwork. The packaged Windows FIELD visual probe captures the actual editor through the fixed S/M/L keys (80%, 100%, 120%) without opening an audio device. The chosen scale persists; the host caps the displayed scale only if the available workspace is too small. There is no drag-grip or decorative trim line at the bottom edge.

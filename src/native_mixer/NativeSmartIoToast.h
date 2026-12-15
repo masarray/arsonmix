@@ -367,30 +367,16 @@ private:
     void ownerMoveChanged(bool moving){
         if(desktopOwnerMoving==moving)return;
         desktopOwnerMoving=moving;
-        if(moving){
-            // Hide the peer without changing the user's Close choice or recovery state.
-            if(auto* peer=getPeer();isOnDesktop()&&peer)peer->setVisible(false);
-            return;
+        // Keep the independent popup stationary instead of hiding its HWND.
+        // This avoids focus changes and compositor churn during owner motion.
+        if(moving)return;
+        if(auto* owner=desktopOwnerComponent.getComponent()){
+            const auto now=owner->getScreenBounds();
+            safeDesktopArea.translate(now.getX()-desktopOwnerBounds.getX(),
+                                      now.getY()-desktopOwnerBounds.getY());
+            desktopOwnerBounds=now;
+            layoutDesktop(); // one final placement for the unpinned default
         }
-        // Restore after the owner's native move handling has returned. Showing an
-        // owned HWND from inside WM_EXITSIZEMOVE can leave it hidden on Windows.
-        juce::MessageManager::callAsync(
-            [safe=juce::Component::SafePointer<NativeSmartIoToast>(this),ownerHandle=desktopOwner]{
-                auto* toast=safe.getComponent();
-                if(!toast||toast->desktopOwnerMoving||!toast->isOnDesktop()||
-                   toast->desktopOwner!=ownerHandle)return;
-                if(auto* owner=toast->desktopOwnerComponent.getComponent()){
-                    const auto now=owner->getScreenBounds();
-                    toast->safeDesktopArea.translate(now.getX()-toast->desktopOwnerBounds.getX(),
-                                                     now.getY()-toast->desktopOwnerBounds.getY());
-                    toast->desktopOwnerBounds=now;
-                }else return;
-                toast->layoutDesktop();
-                if(auto* peer=toast->getPeer();peer&&toast->isVisible()){
-                    peer->setVisible(true);
-                    toast->repaint();
-                }
-            });
     }
     void layoutDesktop(){
         if(dragHeld||desktopOwnerMoving)return;
@@ -522,9 +508,6 @@ private:
         const bool wanted=overlayAvailable&&!dismissed;
         if(isVisible()==wanted)return;
         setVisible(wanted);
-#if JUCE_WINDOWS
-        if(wanted&&desktopOwnerMoving&&isOnDesktop()&&getPeer())getPeer()->setVisible(false);
-#endif
         if(!wanted){stopTimer();return;}
         motionStarted=juce::Time::getMillisecondCounter();
         keepSurfaceOpaque(motionStarted);

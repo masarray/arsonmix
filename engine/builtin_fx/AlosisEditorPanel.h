@@ -103,6 +103,9 @@ class AlosisWetDisplay {
     std::array<std::complex<float>,size> fft_{}, roots_{};
     std::array<float,size> window_{};
     std::array<float,112> envelope_{};
+    struct DisplayBin { std::size_t index=1; float mix=0.f; bool beyondNyquist=false; };
+    std::array<DisplayBin,112> displayBins_{};
+    float displayBinRate_=0.f;
     std::uint64_t generation_=0;
     float rate_=48000.f;
     bool ready_=false;
@@ -110,6 +113,16 @@ public:
     AlosisWetDisplay() {envelope_.fill(-96.f);}
     bool service(VocalReverbProcessor& p) {
         if(!p.copyWetScope(scope_,generation_,rate_)){p.requestWetScope();return false;}
+        // The logarithmic grid only needs remapping when the wet tap rate changes.
+        if(displayBinRate_!=rate_){
+            for(std::size_t i=0;i<displayBins_.size();++i){
+                const float hz=AlosisPanel::graphHz(57.f+653.f*float(i)/float(displayBins_.size()-1));
+                const float bin=hz*float(size)/rate_;
+                const auto k=std::size_t(std::clamp(bin,1.f,float(size/2-2)));
+                displayBins_[i]={k,std::clamp(bin-float(k),0.f,1.f),bin>size/2};
+            }
+            displayBinRate_=rate_;
+        }
         if(!ready_) {
             for(std::size_t i=0;i<size;++i){
                 const auto phase=2.f*juce::MathConstants<float>::pi*float(i)/float(size);
@@ -131,12 +144,9 @@ public:
                 }
         bool changed=false;
         for(std::size_t i=0;i<envelope_.size();++i){
-            const float hz=AlosisPanel::graphHz(57.f+653.f*float(i)/float(envelope_.size()-1));
-            const float bin=hz*float(size)/rate_;
-            const auto k=std::size_t(std::clamp(bin,1.f,float(size/2-2)));
+            const auto [k,mix,beyondNyquist]=displayBins_[i];
             const auto energy=[this](auto j){return std::norm(fft_[j])+std::norm(fft_[size-j]);};
-            const float mix=std::clamp(bin-float(k),0.f,1.f);
-            const float db=bin>size/2? -96.f:std::clamp(10.f*std::log10(std::max(1.e-12f,
+            const float db=beyondNyquist? -96.f:std::clamp(10.f*std::log10(std::max(1.e-12f,
                 ((1.f-mix)*energy(k)+mix*energy(k+1))*4.f/float(size*size))),-96.f,6.f);
             const float old=envelope_[i];
             const auto next=old+(db-old)*(db>old?.48f:.18f);

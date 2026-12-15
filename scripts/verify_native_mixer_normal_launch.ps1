@@ -59,15 +59,33 @@ public static class NativeFieldWindow {
     public static bool AssistantIsOrdinaryPopup(IntPtr h) {
         return (GetWindowStyle(h,-20)&8)==0 && (GetWindowStyle(h,-16)&0x40000000)==0; // no TOPMOST, no WS_CHILD
     }
-    public static string AssistantVisibilityDuringOwnerMove(IntPtr owner,IntPtr assistant){
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    private static bool SameRect(Rect a,Rect b) {
+        return a.Left==b.Left && a.Top==b.Top && a.Right==b.Right && a.Bottom==b.Bottom;
+    }
+    public static string AssistantStationaryDuringOwnerMove(IntPtr owner,IntPtr assistant){
         IntPtr receipt;
-        if(!IsWindowVisible(assistant))return "not-visible-before";
-        if(SendMessageTimeout(owner,0x0231,IntPtr.Zero,IntPtr.Zero,2,4000,out receipt)==IntPtr.Zero)return "enter-timeout";
-        bool hidden=!IsWindowVisible(assistant);
-        if(SendMessageTimeout(owner,0x0232,IntPtr.Zero,IntPtr.Zero,2,4000,out receipt)==IntPtr.Zero)return "exit-timeout";
-        for(int i=0;i<40&&!IsWindowVisible(assistant);++i)System.Threading.Thread.Sleep(25);
-        if(!hidden)return "not-hidden-during";
-        return IsWindowVisible(assistant)?"ok":"not-restored-after";
+        Rect start, origin;
+        if(!IsWindowVisible(assistant)||!GetWindowRect(assistant,out start)||!GetWindowRect(owner,out origin))
+            return "not-visible-before";
+        if(SendMessageTimeout(owner,0x0231,IntPtr.Zero,IntPtr.Zero,2,4000,out receipt)==IntPtr.Zero)
+            return "enter-timeout";
+        string result="ok";
+        const uint moveFlags=0x0015; // NOSIZE | NOZORDER | NOACTIVATE
+        try {
+            Rect moved, candidate;
+            if(!SetWindowPos(owner,IntPtr.Zero,origin.Left+24,origin.Top,0,0,moveFlags)||
+               !GetWindowRect(owner,out moved)||moved.Left==origin.Left) result="owner-did-not-move";
+            else if(!IsWindowVisible(assistant)||!GetWindowRect(assistant,out candidate)||!SameRect(candidate,start))
+                result="assistant-hidden-or-moved-during";
+        } finally {
+            if(SendMessageTimeout(owner,0x0232,IntPtr.Zero,IntPtr.Zero,2,4000,out receipt)==IntPtr.Zero)
+                result="exit-timeout";
+            if(!SetWindowPos(owner,IntPtr.Zero,origin.Left,origin.Top,0,0,moveFlags)&&result=="ok")
+                result="owner-not-restored";
+        }
+        if(result!="ok")return result;
+        return IsWindowVisible(assistant)&&GetWindow(assistant,4)==owner?"ok":"lost-assistant-after";
     }
     public static long AssistantHit(IntPtr h, int target) {
         IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware V2
@@ -148,7 +166,7 @@ try {
     if ($corner -ne -1 -or $body -ne 1 -or $close -ne 1) {
         throw "NATIVE_ASSISTANT_OWNED_MODELESS_HIT_TEST_FAILED corner=$corner body=$body close=$close"
     }
-    $move = [NativeFieldWindow]::AssistantVisibilityDuringOwnerMove($h,$assistant)
+    $move = [NativeFieldWindow]::AssistantStationaryDuringOwnerMove($h,$assistant)
     if ($move -ne 'ok') { throw "NATIVE_ASSISTANT_OWNED_MODELESS_MOVE_TEST_FAILED $move" }
     $receipt | Add-Member -NotePropertyName assistantOwnedModelessHitTest -NotePropertyValue $true -Force
     $width = $rect.Right - $rect.Left

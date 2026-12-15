@@ -297,7 +297,9 @@ test('Assistant body drag keeps a fixed desktop anchor and clamps only on releas
   assert.doesNotMatch(toast,/getMouseDownScreenPosition/);
   assert.match(toast,/dragOrigin\+delta[\s\S]*?setTopLeftPosition\(next\)[\s\S]*?grip\.onEnd=[\s\S]*?reachableDesktop\(getPosition\(\)\)/);
   assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
-  assert.match(script,/AssistantHit\(\$assistant,0\)[\s\S]*?AssistantHit\(\$assistant,1\)[\s\S]*?\$corner -ne -1[\s\S]*?\$body -ne 1[\s\S]*?AssistantVisibilityDuringOwnerMove\(\$h,\$assistant\)/);
+  assert.match(script,/SetWindowPos\(owner[\s\S]*?SameRect\(candidate,start\)/);
+  assert.doesNotMatch(toast,/peer->setVisible\(false\)/);
+  assert.match(script,/AssistantHit\(\$assistant,0\)[\s\S]*?AssistantHit\(\$assistant,1\)[\s\S]*?\$corner -ne -1[\s\S]*?\$body -ne 1[\s\S]*?AssistantStationaryDuringOwnerMove\(\$h,\$assistant\)/);
 });
 
 test('assistant applies vocal setup only from a verified explicit action and speaks after rack readback',()=>{
