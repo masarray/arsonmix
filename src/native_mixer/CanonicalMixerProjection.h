@@ -344,7 +344,8 @@ struct MixerProjection {
 enum class MixerStripKind { audio,aux,fxReturn,group };
 class MixerIntentGate {
 public:
-    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds,groupMembers;};
+    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds,groupMembers;bool openEditorAfterInsert=false;};
+    struct FxPickerEditorTarget {std::uint64_t channel;std::size_t slot;juce::String instance;};
     std::optional<Pending> pending;
     static bool fxPower(const juce::String& op) {
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
@@ -364,7 +365,8 @@ public:
         return nullptr;
     }
     juce::String status;
-    juce::var begin(const MixerProjection& p,std::uint64_t channel,const juce::String& op,juce::var value,double now,std::uint64_t edge=0){
+    juce::var begin(const MixerProjection& p,std::uint64_t channel,const juce::String& op,juce::var value,double now,std::uint64_t edge=0,
+                    bool openEditorAfterInsert=false){
         if(pending)return {};
         auto* c=p.find(channel);if(!c||!p.allows(*c,projectedOp(p,op)))return {};
         if(p.logicalOnly&&logicalRackOperation(op).isNotEmpty()){
@@ -384,6 +386,7 @@ public:
                        catalog.containsChar('\n')||catalog.containsChar('\r')||
                        edge!=c->effects.size()||edge>=8)return {};
                     edit.expectedRack.push_back(catalog);
+                    edit.openEditorAfterInsert=openEditorAfterInsert;
                     payload->setProperty("catalogId",catalog);
                 }else{
                     if(edge>=c->effects.size()||!value.isString()||c->effects[edge].instance.isEmpty()||
@@ -526,6 +529,7 @@ public:
             request->setProperty("operation",op);
             request->setProperty("payload",juce::var(payload.release()));
             pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now,0,token,std::move(*source),destination,std::move(expectedDestination),catalog};
+            pending->openEditorAfterInsert=loading&&openEditorAfterInsert;
             status="Pending";return juce::var(request.release());
         }
         auto n=finiteNumber(value);
@@ -740,7 +744,7 @@ public:
         }
         pending->revision=*r;pending->roster=*rr;pending->ack=true;status="Awaiting readback";return true;
     }
-    void observe(const MixerProjection& p,double now){
+    void observe(const MixerProjection& p,double now,std::optional<FxPickerEditorTarget>* fxEditor=nullptr){
         if(!pending)return;
         auto& q=*pending;
         if(q.logicalToken.isNotEmpty()){
@@ -843,7 +847,15 @@ public:
             const auto expected=bool(q.value)?q.channel:0;
             ok=p.pflRequested==expected;
         }
-        if(ok){status="Accepted";pending.reset();}
+        if(ok){
+            // Picker presentation is tied to this particular acknowledged append,
+            // never an existing slot or a later same-catalog replacement.
+            if(fxEditor&&q.openEditorAfterInsert&&p.revision==q.revision&&q.edge<c.effects.size()){
+                const auto& inserted=c.effects[std::size_t(q.edge)];
+                if(inserted.instance.isNotEmpty())*fxEditor=FxPickerEditorTarget{q.channel,std::size_t(q.edge),inserted.instance};
+            }
+            status="Accepted";pending.reset();
+        }
     }
     void invalidate(){pending.reset();status="Unavailable";}
 };

@@ -23,11 +23,21 @@ public:
         const auto easing=idleMs>=idleDelayMs+idleFadeMs?1.f:float(idleMs-idleDelayMs)/float(idleFadeMs);
         return 1.f-.45f*easing;
     }
+    static bool useIndonesian(juce::String language,juce::String region){
+        language=language.trim().toLowerCase().replaceCharacter('_','-');
+        region=region.trim().toUpperCase();
+        return language=="id"||language=="in"||language.startsWith("id-")||
+            language=="indonesian"||region=="ID"||region=="INDONESIA";
+    }
+    juce::String local(const char* en,const char* id)const {
+        return juce::String::fromUTF8(indonesian?id:en);
+    }
     NativeSmartIoToast() {
         // The painted body is the drag target; buttons sit above it.
         // Transparent corners and the shadow still pass input through.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
+        grip.onDoubleClick=[this]{if(onDeviceShortcut)onDeviceShortcut();};
         addAndMakeVisible(grip);
         addAndMakeVisible(close);
         addChildComponent(useDevice);addChildComponent(manual);
@@ -36,15 +46,32 @@ public:
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal();}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
-        grip.onStart=[this]{dragHeld=true;dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
+#if JUCE_WINDOWS
+        grip.desktopPointer=[this](juce::Point<int>& out){
+            armix::ui::win32::PopupDragPoint p;
+            if(!isOnDesktop()||!armix::ui::win32::getPopupCursorPosition(p))return false;
+            out={p.x,p.y};return true;
+        };
+#endif
+        grip.onStart=[this]{
+            dragHeld=true;dragOrigin=getPosition();
+#if JUCE_WINDOWS
+            desktopDragValid=false;
+            if(auto* peer=getPeer();isOnDesktop()&&peer)
+                desktopDragValid=armix::ui::win32::getPopupWindowPosition(peer->getNativeHandle(),desktopDragOrigin);
+#endif
+            keepSurfaceOpaque(juce::Time::getMillisecondCounter());
+        };
         grip.onMove=[this](juce::Point<int> delta){
             if(delta==juce::Point<int>{}&&!dragged)return;
             const auto next=dragOrigin+delta;
 #if JUCE_WINDOWS
             if(isOnDesktop()){
-                dragged=true;
-                // Follow the held pointer across displays. Clamp only on drop.
-                setTopLeftPosition(next);
+                // No mixing JUCE logical window positions with screen-event positions.
+                // The HWND stays under the original physical pointer grab point.
+                if(auto* peer=getPeer();peer&&desktopDragValid&&grip.usesDesktopPointer())
+                    dragged=armix::ui::win32::movePopupTo(peer->getNativeHandle(),
+                        {desktopDragOrigin.x+delta.x,desktopDragOrigin.y+delta.y})||dragged;
                 return;
             }
 #endif
@@ -198,7 +225,16 @@ public:
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual,onConnectInput,onPrepareVocal;
+    std::function<void()> onUseDevice,onManual,onConnectInput,onPrepareVocal,onDeviceShortcut;
+    void offerDeviceSwitch(){
+        offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
+        if(!recoveryShowing())return;
+        switchPrompt=true;needsManualHelp=false;
+        useDevice.setButtonText(local("Yes","Ya"));
+        manual.setButtonText(local("No","Tidak"));
+        useDevice.setVisible(true);manual.setVisible(true);
+        setTitle(caption());resized();repaint();
+    }
     void setVocalOffer(bool available){
         if(vocalOffer==available)return;
         vocalOffer=available;
@@ -220,15 +256,17 @@ public:
         if(!recoveryShowing())return;
         startupPrompt=true;
         needsManualHelp=!choices&&detail!="Looking for your audio device";
-        useDevice.setButtonText("Choose device");
+        useDevice.setButtonText(local("Choose device","Pilih perangkat"));
         useDevice.setVisible(choices);
         resized();repaint();
     }
+    void setDeviceSwitchCancel(){manual.setButtonText(local("Cancel","Batal"));}
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
-        startupPrompt=false;
+        startupPrompt=false;switchPrompt=false;
+        manual.setButtonText(local("Manual setup","Atur manual"));
         needsManualHelp=suggested.isEmpty()&&reason!="Looking for a replacement output";
-        useDevice.setButtonText("Use this device");
+        useDevice.setButtonText(local("Use this device","Pakai perangkat ini"));
         // Stay visible during the episode; a timer never accepts a device.
         present(Stage::recovery,suggested.isNotEmpty()?suggested:juce::String("Audio Asistant"),
                 reason.isNotEmpty()?reason:suggested.isNotEmpty()?juce::String("Device disconnected"):juce::String("No safe output suggestion"));
@@ -299,16 +337,18 @@ public:
     }
     juce::String caption() const {
         switch(phase){
-            case Stage::standby:return playbackDevice.isEmpty()?"Here to help":"Playback device";
-            case Stage::vocalPreparing:return "Setting up vocal FX";
-            case Stage::vocalReady:return "Vocal FX ready";
-            case Stage::advice:return "Setup guidance";
-            case Stage::sessionRestored:return "Previous mixer restored";
-            case Stage::detected:return "Interface detected";
-            case Stage::preparing:return "Setting up audio";
-            case Stage::routeReady:return "Audio is ready";
-            case Stage::deviceReady:return "Audio interface connected";
-            case Stage::recovery:return startupPrompt?"Choose your audio device":"Choose an output";
+            case Stage::standby:return playbackDevice.isEmpty()?local("Here to help","Siap membantu"):local("Playback device","Perangkat output");
+            case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
+            case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
+            case Stage::advice:return local("Setup guidance","Panduan pengaturan");
+            case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
+            case Stage::detected:return local("Interface detected","Perangkat terdeteksi");
+            case Stage::preparing:return local("Setting up audio","Menyiapkan audio");
+            case Stage::routeReady:return local("Audio is ready","Audio siap");
+            case Stage::deviceReady:return local("Audio interface connected","Perangkat audio tersambung");
+            case Stage::recovery:
+                if(switchPrompt)return local("Change audio device?","Ganti perangkat audio?");
+                return startupPrompt?local("Choose your audio device","Pilih perangkat audio"):local("Choose an output","Pilih output");
         }
         return {};
     }
@@ -408,7 +448,8 @@ private:
     std::optional<juce::Point<int>> desktopPosition;
     juce::Rectangle<int> safeDesktopArea,desktopOwnerBounds;
     void* desktopOwner=nullptr;
-    bool desktopOwnerMoving=false;
+    bool desktopOwnerMoving=false,desktopDragValid=false;
+    armix::ui::win32::PopupDragPoint desktopDragOrigin;
     juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
     juce::Component::SafePointer<juce::Component> fallbackParent;
@@ -421,8 +462,8 @@ private:
     }
     bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||vocalOffer));}
     void refreshInputAction(){
-        if(inputOffer)useDevice.setButtonText("Connect input");
-        else if(vocalOffer)useDevice.setButtonText("Set up vocal FX");
+        if(inputOffer)useDevice.setButtonText(local("Connect input","Sambungkan input"));
+        else if(vocalOffer)useDevice.setButtonText(local("Set up vocal FX","Siapkan FX vokal"));
         useDevice.setVisible(inputOffer||vocalOffer);
         hint=inputOffer?"No hardware input assigned":vocalOffer?"CH 01 · use this as your microphone":"";
         relayoutPlacement();
@@ -443,7 +484,9 @@ private:
             setTooltip("Drag to move Audio Asistant");
             setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         }
-        std::function<void()> onStart,onEnd;
+        std::function<void()> onStart,onEnd,onDoubleClick;
+        std::function<bool(juce::Point<int>&)> desktopPointer;
+        bool usesDesktopPointer()const noexcept{return nativePointer;}
         std::function<void(juce::Point<int>)> onMove;
         void setSurface(juce::Rectangle<float> bounds){
             surface.clear();
@@ -454,13 +497,17 @@ private:
             if(!armed&&e.mods.isLeftButtonDown()&&onStart){
                 armed=true;
                 // Save a fixed desktop anchor before the peer starts moving.
-                pointerDown=e.getScreenPosition();
+                auto point=e.getScreenPosition();
+                nativePointer=desktopPointer&&desktopPointer(point);
+                pointerDown=point;
                 onStart();
             }
         }
         void mouseDrag(const juce::MouseEvent& e)override{
             if(!armed||!onMove)return;
-            const auto delta=e.getScreenPosition()-pointerDown;
+            auto point=e.getScreenPosition();
+            if(nativePointer&&(!desktopPointer||!desktopPointer(point)))return;
+            const auto delta=point-pointerDown;
             if(std::abs(delta.x)>=3||std::abs(delta.y)>=3||moving){
                 moving=true;
                 onMove(delta);
@@ -468,7 +515,10 @@ private:
         }
         void mouseUp(const juce::MouseEvent&)override{
             if(armed&&onEnd)onEnd();
-            armed=false;moving=false;
+            armed=false;moving=false;nativePointer=false;
+        }
+        void mouseDoubleClick(const juce::MouseEvent& e)override{
+            if(!e.mouseWasDraggedSinceMouseDown()&&e.mods.isLeftButtonDown()&&onDoubleClick)onDoubleClick();
         }
         void mouseEnter(const juce::MouseEvent&)override{over=true;repaint();}
         void mouseExit(const juce::MouseEvent&)override{over=false;repaint();}
@@ -479,7 +529,7 @@ private:
     private:
         juce::Path surface;
         juce::Point<int> pointerDown;
-        bool over=false,armed=false,moving=false;
+        bool over=false,armed=false,moving=false,nativePointer=false;
     } grip;
     class DismissButton final:public juce::Button{
     public:
@@ -743,7 +793,8 @@ private:
         const bool primary_;
     };
     DismissButton close;
-    bool startupPrompt=false,inputOffer=false,vocalOffer=false,needsManualHelp=false;
+    const bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
+    bool startupPrompt=false,switchPrompt=false,inputOffer=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     juce::String device{"Audio Asistant"},hint,playbackDevice,pendingRestoreDetail;

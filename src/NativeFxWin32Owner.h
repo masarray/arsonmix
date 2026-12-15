@@ -20,6 +20,12 @@ bool installPassivePopupInput(void* nativePopup,void* context,PopupHit hit) noex
 using PopupOwnerMove = void (*)(void*,bool);
 bool installPopupOwnerMoveObserver(void* nativeOwner,void* context,PopupOwnerMove callback) noexcept;
 void removePopupOwnerMoveObserver(void* nativeOwner,void* context) noexcept;
+// All coordinates come from the same Win32 desktop space, independent of JUCE
+// component-relative coordinates and DPI changes while the popup is moving.
+struct PopupDragPoint { int x=0,y=0; };
+bool getPopupWindowPosition(void* nativePopup, PopupDragPoint&) noexcept;
+bool getPopupCursorPosition(PopupDragPoint&) noexcept;
+bool movePopupTo(void* nativePopup,PopupDragPoint) noexcept;
 bool ensureOwnedPopupVisible(void* nativePopup, void* nativeMixer) noexcept;
 // Raise only a visible owned peer, preserving focus, bounds and owner order.
 bool raiseOwnedPopup(void* nativePopup, void* nativeMixer) noexcept;

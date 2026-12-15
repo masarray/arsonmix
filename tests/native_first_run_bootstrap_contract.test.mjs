@@ -249,7 +249,7 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
 test('Assistant uses the same Apply with starter capture consent, without opening the full pane',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const use=host.split('void chooseStartupAudioDevice()')[1].split('void useSmartIoRecoveryOutput()')[0];
-  assert.match(use,/generation!=inventory[\s\S]*?nativeDeviceRequest\(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,true\)/);
+  assert.match(use,/generation!=inventory[\s\S]*?nativeDeviceRequest\(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,safe->smartIoStartup\)/);
   assert.doesNotMatch(use,/presentAudioIoRecovery|openAudioIo/);
   const input=host.split('std::uint64_t assistantInputTarget()')[1].split('void showStartupAudioChoices')[0];
   assert.match(input,/assistantInputSuggestion/);
@@ -293,9 +293,11 @@ test('Assistant body drag keeps a fixed desktop anchor and clamps only on releas
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const script=read('scripts/verify_native_mixer_normal_launch.ps1');
   assert.match(toast,/grip\.setBounds\(getLocalBounds\(\)\)[\s\S]*?grip\.setSurface\(panelBounds\(\)\)/);
-  assert.match(toast,/pointerDown=e\.getScreenPosition\(\)[\s\S]*?e\.getScreenPosition\(\)-pointerDown/);
+  assert.match(toast,/nativePointer=desktopPointer&&desktopPointer\(point\)[\s\S]*?pointerDown=point[\s\S]*?point-pointerDown/);
+  const owner=read('src/NativeFxWin32Owner.cpp');
+  assert.match(owner,/getPopupWindowPosition[\s\S]*?GetWindowRect[\s\S]*?getPopupCursorPosition[\s\S]*?GetCursorPos[\s\S]*?movePopupTo[\s\S]*?SWP_NOACTIVATE/);
   assert.doesNotMatch(toast,/getMouseDownScreenPosition/);
-  assert.match(toast,/dragOrigin\+delta[\s\S]*?setTopLeftPosition\(next\)[\s\S]*?grip\.onEnd=[\s\S]*?reachableDesktop\(getPosition\(\)\)/);
+  assert.match(toast,/desktopDragOrigin\.x\+delta\.x[\s\S]*?grip\.onEnd=[\s\S]*?reachableDesktop\(getPosition\(\)\)/);
   assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
   assert.match(script,/SetWindowPos\(owner[\s\S]*?SameRect\(candidate,start\)/);
   assert.doesNotMatch(toast,/peer->setVisible\(false\)/);
@@ -320,4 +322,24 @@ test('startup autosave notice requires a completed disk restore and preserves MA
   assert.match(restore,/Recovery::Source::head\|\|checkpoint.source==Recovery::Source::previous/);
   assert.match(restore,/if\(error.isNotEmpty\(\)\)[\s\S]*?requestAutomaticMain[\s\S]*?showStartupSessionRestored\(usedPrevious,holdMain\)/);
   assert.match(toast,/showRestoredSessionIfIdle\(\)[\s\S]*?phase!=Stage::standby/);
+});
+
+test('double-click asks first; only an accepted device choice requests an explicit switch',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(toast,/mouseDoubleClick[\s\S]*?mouseWasDraggedSinceMouseDown[\s\S]*?onDoubleClick/);
+  assert.match(toast,/local\("Change audio device\?","Ganti perangkat audio\?"\)/);
+  assert.match(toast,/getUserLanguage\(\),juce::SystemStats::getUserRegion\(\)/);
+  const ask=host.split('smartIoToast.onDeviceShortcut=')[1].split('smartIoToast.onConnectInput')[0];
+  assert.match(ask,/smartIoSwitchAwaitingConsent=true[\s\S]*?offerDeviceSwitch\(\)/);
+  assert.doesNotMatch(ask,/dispatchAudioIo\(|dispatchFile\(/);
+  assert.match(host,/smartIoSwitchAwaitingConsent\)[\s\S]*?dispatchAudioIo\("nativeAudioIoInventory"\)/);
+  assert.match(host,/expectedDeviceGeneration|generation!=inventory\.getProperty/);
+});
+
+test('native Player ribbon uses the canonical transport without opening its window',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  assert.match(host,/nativePlayerRibbonToggle[\s\S]*?nativePlayerRibbonStop[\s\S]*?nativePlayerRibbonNext[\s\S]*?nativePlayerRibbonPrevious/);
+  assert.match(main,/const auto\* command=action=="nativePlayerRibbonStop"[\s\S]*?onAction\(request\)/);
+  assert.match(main,/action=="playerPrevious"\)[\s\S]*?playerPendingIndex_>=0[\s\S]*?playerSelected_=index-1[\s\S]*?playSelectedMusic\(\)/);
 });

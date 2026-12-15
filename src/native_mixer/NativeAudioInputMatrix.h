@@ -22,6 +22,7 @@ public:
     ~NativeAudioInputMatrix()override{table.setModel(nullptr);setLookAndFeel(nullptr);}
     void setSuspended(bool state){suspended=state;}
     std::function<void()> onDeviceSetup;
+    std::function<void(juce::Component&)> onMainOutput;
     void refresh(){
         const auto& p=bank.routingProjection();const auto& snapshot=bank.routingSnapshot();
         const auto installed=verifiedPhysicalPins(snapshot,output);
@@ -146,6 +147,13 @@ private:
         bool internal=false;
         bool operator==(const Row&)const=default;
     };
+    struct CellButton final:juce::TextButton{
+        std::function<void()> onInputContext;
+        void mouseDown(const juce::MouseEvent& e)override{
+            if(e.mods.isPopupMenu()&&onInputContext){onInputContext();return;}
+            juce::TextButton::mouseDown(e);
+        }
+    };
     NativeMixerBank& bank;
     const bool output;
     NativePanelLook look;
@@ -171,8 +179,8 @@ private:
     }
     juce::Component* refreshComponentForCell(int n,int col,bool,juce::Component* old)override{
         if(n<0||size_t(n)>=rows.size()||col<2||col>sourceColumn()){delete old;return nullptr;}
-        auto* b=static_cast<juce::TextButton*>(old);
-        if(!b)b=new juce::TextButton();
+        auto* b=static_cast<CellButton*>(old);
+        if(!b)b=new CellButton();
         const auto r=rows[size_t(n)];const auto stamp=context;
         const bool source=col==sourceColumn();
         const int pin=source?-1:pins[size_t(col-2)].first;
@@ -184,13 +192,19 @@ private:
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(selected?0xff316680:0xff152832));
         // Shared Windows output pins are readback, not routable pairs.
         // MAIN's source cell links to the real device selector instead.
-        const bool deviceLink=source&&output&&r.bus=="MAIN"&&!r.editable&&!suspended&&bool(onDeviceSetup);
+        const bool deviceLink=source&&output&&r.bus=="MAIN"&&!suspended&&bool(onMainOutput);
         b->setEnabled(r.editable||(source&&r.internal)||deviceLink);
         b->setTooltip(deviceLink?"Choose the MAIN playback device":source&&output&&!r.editable?
                       "No compatible physical output pair":juce::String{});
+        b->onInputContext={};
+        if(!output&&(r.editable||r.internal))
+            b->onInputContext=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,stamp,b]{
+                if(safe&&safe->isShowing())
+                    safe->bank.openMatrixInputChoices(id,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
+            };
         b->onClick=[safe=juce::Component::SafePointer<NativeAudioInputMatrix>(this),id=r.id,bus=r.bus,stamp,pin,b,deviceLink]{
             if(!safe||!safe->isShowing())return;
-            if(deviceLink){if(safe->onDeviceSetup)safe->onDeviceSetup();return;}
+            if(deviceLink){if(safe->onMainOutput)safe->onMainOutput(*b);return;}
             if(safe->output)safe->bank.openPinCrosspoint(id,true,pin,bus,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
             else if(pin<0)safe->bank.openMatrixInputChoices(id,*b,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster);
             else if(safe->bank.commitMatrixInput(id,pin,stamp.epoch,stamp.workspace,stamp.revision,stamp.roster))safe->refresh();

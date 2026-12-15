@@ -331,6 +331,7 @@ public:
         addChildComponent(*inputsMatrix);inputsTab.setVisible(true);
         outputsMatrix=std::make_unique<NativeAudioInputMatrix>(bank,true);
         outputsMatrix->onDeviceSetup=[this]{setPage(Page::device);};
+        outputsMatrix->onMainOutput=[this](juce::Component& anchor){pickMainOutput(anchor);};
         addChildComponent(*outputsMatrix);outputsTab.setVisible(true);resized();
     }
     std::function<void()> onHidden,onPresented,onInventory,onReport,onPerformance,onInspect,onCrackle;
@@ -416,7 +417,7 @@ public:
         if(onQuickStatus)onQuickStatus("Opening selected input device...");
         onApply(request);
     }
-    void pickMainOutput(NativeMixerStrip& strip){
+    void pickMainOutput(juce::Component& strip){
         if(busy()){showQuickMainOutput(strip,{}, "Audio device is applying a change");return;}
         if(!onInventory)return;
         quickInputAnchor=nullptr;
@@ -776,7 +777,8 @@ private:
         });
     }
     NativeMixerBank* routingBank=nullptr;
-    juce::Component::SafePointer<NativeMixerStrip> quickMainAnchor,quickInputAnchor;
+    juce::Component::SafePointer<juce::Component> quickMainAnchor;
+    juce::Component::SafePointer<NativeMixerStrip> quickInputAnchor;
     std::uint64_t quickInputId=0;
     unsigned quickMainSerial=0;
     juce::String quickMainRequest;
@@ -790,10 +792,10 @@ private:
         if(strip&&strip->isShowing()&&strip->identity()==quickInputId&&routingBank)routingBank->pickStripInput(*strip,v);
     }
     void finishQuickMain(const juce::var& v,const juce::String& error){
-        const auto strip=std::exchange(quickMainAnchor,juce::Component::SafePointer<NativeMixerStrip>{});
+        const auto strip=std::exchange(quickMainAnchor,juce::Component::SafePointer<juce::Component>{});
         if(strip&&strip->isShowing())showQuickMainOutput(*strip,v,error);
     }
-    void showQuickMainOutput(NativeMixerStrip& strip,const juce::var& v,const juce::String& error){
+    void showQuickMainOutput(juce::Component& strip,const juce::var& v,const juce::String& error){
         auto menu=makeStripRouteSvgMenu();
         const auto choices=quickMainOutputChoices(v);
         const auto active=v.getProperty("active",{});
@@ -816,13 +818,16 @@ private:
         }
         if(pairs.empty()&&choices.empty())
             menu.addItem(1,error.isEmpty()?"No compatible playback device available":error,false);
-        const auto bounds=strip.routeMenuBounds(1);
+        auto* mixerStrip=dynamic_cast<NativeMixerStrip*>(&strip);
+        const auto bounds=mixerStrip?mixerStrip->routeMenuBounds(1):strip.getScreenBounds();
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&strip)
             .withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
             [safe=juce::Component::SafePointer<NativeAudioIoPanel>(this),
-             target=juce::Component::SafePointer<NativeMixerStrip>(&strip),id=strip.identity(),
-             choices,pairs,previous,generation=active.getProperty("deviceGeneration",{})](int n){
-                if(!safe||!target||!target->isShowing()||target->identity()!=id||n<=0)return;
+             target=juce::Component::SafePointer<juce::Component>(&strip),anchorId=strip.getComponentID(),
+             stripId=mixerStrip?mixerStrip->identity():0,choices,pairs,previous,generation=active.getProperty("deviceGeneration",{})](int n){
+                if(!safe||!target||!target->isShowing()||target->getComponentID()!=anchorId||n<=0)return;
+                if(stripId){const auto* currentStrip=dynamic_cast<NativeMixerStrip*>(target.getComponent());
+                    if(!currentStrip||currentStrip->identity()!=stripId)return;}
                 if(n<1000&&std::size_t(n)<=pairs.size()){
                     if(safe->routingBank&&!safe->routingBank->pickMainPair(pairs[std::size_t(n-1)],previous)&&safe->onQuickStatus)
                         safe->onQuickStatus("MAIN routing changed. Choose the output again.");

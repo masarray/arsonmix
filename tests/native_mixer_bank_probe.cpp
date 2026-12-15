@@ -2213,6 +2213,7 @@ int runBankProbe(int argc,char** argv){
             primary.getDynamicObject()->setProperty("to","18446744073709551615");
             primary.getDynamicObject()->setProperty("primaryOutput",true);edges->add(primary);
             navBank.acceptSnapshot(view);
+            check(hasSof&&edits==0,"SOF can discover an accepted Bus before selecting any wire");
             auto model=navBank.navigatorView();
             check(model.rows.size()==9&&model.rows.back().id==26&&model.rows.back().bank=="Bank 3",
                   "Find sees stable accepted IDs across real banks");
@@ -2409,9 +2410,9 @@ int runBankProbe(int argc,char** argv){
         {
             NativeMixerBank group;group.setViewportSize(555,1032,0,3);group.setVisible(true);
             constexpr std::uint64_t first=9007199254740993ull, second=47;
-            juce::var sent;int calls=0;bool hasSof=false;std::size_t picked=0;
+            juce::var sent;int calls=0;bool hasSof=false,busFacesEnabled=false;std::size_t picked=0;
             group.onIntent=[&](juce::var q){sent=std::move(q);++calls;};
-            group.onRoutingState=[&](bool,bool,bool sof){hasSof=sof;};
+            group.onRoutingState=[&](bool,bool available,bool sof){busFacesEnabled=available;hasSof=sof;};
             group.onGroupSelectionState=[&](std::size_t count,bool){picked=count;};
             auto view=juce::JSON::parse(juce::JSON::toString(admitted,true));
             auto graph=view.getProperty("graph",{});
@@ -2471,6 +2472,7 @@ int runBankProbe(int argc,char** argv){
             const auto current=group.groupSelection();
             check(current&&group.createSelectedGroup(*current)&&!group.createSelectedGroup(*current)&&calls==1,
                   "one fresh confirmed grouping dispatches through existing gate");
+            check(busFacesEnabled,"pending Group leaves sibling AUX and FX Return faces stable");
             const auto members=sent.getProperty("selection",{});
             check(sent.getProperty("action",{})==juce::var("routingNativeBusCreate")&&
                   sent.getProperty("purpose",{})==juce::var("GROUP")&&members.getArray()->size()==2&&
@@ -3817,12 +3819,17 @@ int runBankProbe(int argc,char** argv){
         edit.observe(rack,7);check(edit.pending.has_value(),"source absence alone cannot settle move");
         target.effects.push_back(item);edit.observe(rack,8);
         check(!edit.pending&&edit.status=="Accepted","cross move both racks read back");
-        auto load=edit.begin(rack,row.id,"LOAD_INSERT",juce::String("armix.eq"),9,0);
+        auto load=edit.begin(rack,row.id,"LOAD_INSERT",juce::String("armix.eq"),9,0,true);
+        std::optional<MixerIntentGate::FxPickerEditorTarget> pickerEditor;
         check(load.isObject()&&load.getProperty("payload",{}).getProperty("catalogId",{}).toString()=="armix.eq","load canonical catalog");
         check(edit.acceptAck(receipt(load)),"load ACK");
         ++rack.revision;row.effects.push_back({"Wrong catalog","new-lease",false,"other"});
-        edit.observe(rack,10);check(edit.pending.has_value(),"wrong catalog cannot settle");
-        row.effects.front().catalog="armix.eq";edit.observe(rack,11);
+        edit.observe(rack,10,&pickerEditor);check(edit.pending.has_value()&&!pickerEditor,"wrong catalog cannot settle or open editor");
+        row.effects.front().catalog="armix.eq";edit.observe(rack,11,&pickerEditor);
+        check(pickerEditor&&pickerEditor->channel==row.id&&pickerEditor->slot==0&&pickerEditor->instance=="new-lease",
+              "picker opens the exact newly installed instance only after ACK and readback");
+        pickerEditor.reset();edit.observe(rack,11,&pickerEditor);
+        check(!pickerEditor,"duplicate snapshots cannot open an editor again");
         check(!edit.pending&&edit.status=="Accepted","load exact catalog and new instance read back");
         check(edit.begin(rack,rack.main,"LOAD_INSERT",juce::String("armix.eq"),12,0).isObject(),"MAIN FX admission independent of master scalar");
         edit.invalidate();

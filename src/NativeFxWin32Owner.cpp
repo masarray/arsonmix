@@ -163,6 +163,22 @@ void removePopupOwnerMoveObserver(void* nativeOwner,void* context) noexcept{
         if(input->context==context&&::RemoveWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId))delete input;
     }
 }
+bool getPopupWindowPosition(void* nativePopup, PopupDragPoint& point) noexcept{
+    RECT r{};
+    if(!nativePopup||!::GetWindowRect(static_cast<HWND>(nativePopup),&r))return false;
+    point={static_cast<int>(r.left),static_cast<int>(r.top)};
+    return true;
+}
+bool getPopupCursorPosition(PopupDragPoint& point) noexcept{
+    POINT p{};
+    if(!::GetCursorPos(&p))return false;
+    point={static_cast<int>(p.x),static_cast<int>(p.y)};
+    return true;
+}
+bool movePopupTo(void* nativePopup,PopupDragPoint point) noexcept{
+    return nativePopup&&::SetWindowPos(static_cast<HWND>(nativePopup),nullptr,point.x,point.y,0,0,
+        SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER)!=FALSE;
+}
 // A JUCE visible flag alone is not a Windows presentation receipt.
 // Recover an OS-hidden owned popup only while its mixer is actually visible.
 // No foreground stealing, TOPMOST, owner change or audio work.

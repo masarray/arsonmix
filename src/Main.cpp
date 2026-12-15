@@ -2628,6 +2628,16 @@ private:
             }
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
             if(action=="nativeAuxPlayerQueue"){openNativePlayer(true);return;}
+            if(action=="nativePlayerRibbonToggle"||action=="nativePlayerRibbonStop"||
+               action=="nativePlayerRibbonPrevious"||action=="nativePlayerRibbonNext"){
+                const auto playerState=engine_.playerStatus().getProperty("state","EMPTY").toString();
+                const auto* command=action=="nativePlayerRibbonStop"?"playerStop":
+                    action=="nativePlayerRibbonPrevious"?"playerPrevious":action=="nativePlayerRibbonNext"?"playerNext":
+                    (playerState=="PLAYING"||playerState=="PREPARING")?"playerPause":"playerPlay";
+                request.getDynamicObject()->setProperty("action",command);
+                onAction(request);
+                return;
+            }
             if(action=="nativeAuxMidi"){openNativeMidi(request);return;}
 #endif
             if(action!="routingFxEditor"&&action!="logicalVendorFxEditor"&&action!="audioNamedPatchRead"&&
@@ -14595,6 +14605,14 @@ private:
     }
     void emitPlayerState(bool includeLibrary=false,
                          bool includeTracks=true) {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(auto* mixer=nativeMixerHost_.get();mixer&&mixer->playerRibbonVisible()){
+            const auto state=engine_.playerStatus().getProperty("state","EMPTY").toString();
+            const int index=playerCurrent_>=0?playerCurrent_:playerSelected_;
+            mixer->setPlayerRibbonTransport(state=="PLAYING"||state=="PREPARING",
+                !playerLibrary_.empty(),playerPendingIndex_<0&&index>0&&index<static_cast<int>(playerLibrary_.size()));
+        }
+#endif
         if(!playerPresentationAvailable())return;
         using Projection=armix::player::PlayerStateProjection;
         const auto snapshot=Projection::build({
@@ -16183,6 +16201,13 @@ private:
             playerPendingIndex_=-1;
             playerError_.clear();
             engine_.playerStop();emitPlayerState();return;
+        }
+        if(action=="playerPrevious"){
+            const int index=playerCurrent_>=0?playerCurrent_:playerSelected_;
+            if(playerPendingIndex_>=0||index<=0||index>=static_cast<int>(playerLibrary_.size()))return;
+            playerAutoAdvanceGate_.rearm();playerLoopCurrent_=false;
+            playerSelected_=index-1;
+            return playSelectedMusic();
         }
         if(action=="playerNext") {
             playerAutoAdvanceGate_.rearm(); // explicit user retry
@@ -23198,7 +23223,8 @@ private:
             }
             if(browser_.loaded && timerTicks_%3==0)emitPlayerState();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            else if(timerTicks_%3==0&&nativePlayerWindow_&&nativePlayerWindow_->ready())emitPlayerState();
+            else if(timerTicks_%3==0&&((nativeMixerHost_&&nativeMixerHost_->playerRibbonVisible())||
+                                       (nativePlayerWindow_&&nativePlayerWindow_->ready())))emitPlayerState();
 #endif
         }
         // Only UI/status publication depends on a ready presentation.

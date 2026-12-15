@@ -1241,7 +1241,7 @@ public:
         for (auto* button : {&railRoute, &railEffects, &railWire})
             addAndMakeVisible(*button);
         sofRibbon.setTitle("Sends on faders");
-        sofRibbon.onClick=[this]{toggleSendsOnFaders();};
+        sofRibbon.onClick=[this]{toggleSendsOnFaders(&sofRibbon);};
         pluginRibbon.setTitle("Open Plugin Manager (F8)");
         pluginRibbon.onClick=[this]{toggleFxManager();};
         midiRibbon.setTitle("Open MIDI Manager");
@@ -1311,7 +1311,8 @@ public:
         const auto pending=gate.pending;
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
-        gate.observe(*p,now());rackGate.observe(*p,now());pflGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
+        std::optional<MixerIntentGate::FxPickerEditorTarget> pickerEditor;
+        gate.observe(*p,now(),&pickerEditor);rackGate.observe(*p,now(),&pickerEditor);pflGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
         if(busProposal&&!wireMatches(busProposal->context))dismissWireBusChoice();
@@ -1331,6 +1332,8 @@ public:
             }
         }else if(completed&&removed)layer.beginAcceptedRetraction(*removed,removed->geometry.in);
         juce::Component::SafePointer<NativeMixerBank> safe(this);
+        if(pickerEditor&&isShowing())openFxEditor(pickerEditor->channel,pickerEditor->slot,pickerEditor->instance);
+        if(!safe)return;
         drainScalar();
         if(safe)safe->flushDeferredStrip();
     }
@@ -1436,7 +1439,7 @@ public:
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
         auto menu=makeMixerSvgMenu();menu.addSectionHeader("Remap "+bus+juce::String::fromUTF8(" · audio may pause briefly"));
-        for(std::size_t i=0;i<choices.size();++i)menu.addItem(int(i)+1,"Confirm "+choices[i].label());
+        for(std::size_t i=0;i<choices.size();++i)menu.addItem(int(i)+1,choices[i].label());
         const auto context=menuContext();
         auto target=juce::Component::SafePointer<juce::Component>(&anchor);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
@@ -1828,12 +1831,30 @@ public:
         }else managerTarget.reset();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
-    void toggleSendsOnFaders(){
-        const auto destination=selectedSendDestination();
-        if(!sof&&!destination)return;
-        queue.dropUnfinished();
-        sof=sof?0:destination;
-        rebind();repaint(0,0,getWidth(),commandHeight);
+    void toggleSendsOnFaders(juce::Component* anchor){
+        if(sof){setSendsOnFaders(0);return;}
+        if(const auto destination=selectedSendDestination()){
+            setSendsOnFaders(destination);return;
+        }
+        if(!anchor||!projection.admitted)return;
+        juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
+        menu.addSectionHeader("Sends on faders");
+        std::vector<std::uint64_t> destinations;
+        for(const auto& row:projection.channels)
+            if(isSendsDestination(row)){
+                destinations.push_back(row.id);
+                menu.addItem(int(destinations.size()),row.name);
+            }
+        if(destinations.empty())return;
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),context=scalarContext(),
+             destinations=std::move(destinations)](int item){
+                if(!safe||item<=0||std::size_t(item)>destinations.size()||
+                   !safe->projection.admitted||!(safe->scalarContext()==context))return;
+                const auto id=destinations[std::size_t(item-1)];
+                if(const auto* row=safe->projection.find(id);row&&safe->isSendsDestination(*row))
+                    safe->setSendsOnFaders(id);
+            });
     }
     void setHostStatus(juce::String status){
         if(status!=hostStatus){hostStatus=std::move(status);repaintStatus();}
@@ -2227,8 +2248,8 @@ private:
         return pending&&pending->channel==channel&&pending->edge==edge&&
             pending->op==(edge?"SET_WIRE_GAIN":"SET_FADER");
     }
-    void dispatch(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge){
-        auto request=gate.begin(projection,id,op,std::move(value),now(),edge);
+    void dispatch(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool openEditorAfterInsert=false){
+        auto request=gate.begin(projection,id,op,std::move(value),now(),edge,openEditorAfterInsert);
         if(request.isObject()){lastDispatch=now();rebind();auto callback=onIntent;callback(request);}
         else{gate.status="Control not admitted";repaint(0,0,getWidth(),commandHeight);}
     }
@@ -2244,13 +2265,13 @@ private:
             dispatch(q->target.channel,scalarNames[std::size_t(op)],value,q->target.edge);
         }
     }
-    void send(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final=true){
+    void send(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final=true,bool openEditorAfterInsert=false){
         if(!onIntent||now()-lastSnapshot>2500)return;
         if(op=="SET_PROCESSING_FORMAT"&&!rackReady())return;
         if(projection.logicalOnly){
             const auto* c=projection.find(id);
             if(final&&!gate.pending&&!freshReceipt&&c&&projection.allows(*c,MixerIntentGate::projectedOp(projection,op)))
-                dispatch(id,op,std::move(value),edge);
+                dispatch(id,op,std::move(value),edge,openEditorAfterInsert);
             return;
         }
         if(!projection.admitted)return;
@@ -2279,7 +2300,7 @@ private:
             if(gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||fileGate.pending){
                 rackGate.status="Wait for current FX/control";repaint(0,0,getWidth(),commandHeight);return;
             }
-            auto request=rackGate.begin(projection,id,op,std::move(value),now(),edge);
+            auto request=rackGate.begin(projection,id,op,std::move(value),now(),edge,openEditorAfterInsert);
             if(request.isObject()){syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
             else{rackGate.status="FX control not admitted";repaint(0,0,getWidth(),commandHeight);}
             return;
@@ -2596,7 +2617,7 @@ private:
         auto picker=std::make_unique<NativeFxCatalogPicker>(
             c->name+juce::String::fromUTF8(" \xC2\xB7 FX ")+juce::String(slot+1),readFxChoices(catalog),
             catalog.getProperty("scanning",{})==juce::var(true),[safe,currentTarget,id,slot](juce::String key){
-                if(safe&&currentTarget().isEmpty())safe->send(id,"LOAD_INSERT",std::move(key),slot);
+                if(safe&&currentTarget().isEmpty())safe->send(id,"LOAD_INSERT",std::move(key),slot,true,/*openEditorAfterInsert=*/true);
             },[safe,id]{if(safe)safe->openFxManager(id);},currentTarget);
         auto* content=picker.get();
         auto clip=getLocalBounds();
@@ -3028,7 +3049,9 @@ private:
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=c.label;
-            auto& target=stripAnchor?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
+            auto& target=(stripAnchor||(!ext&&includeInternal))?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
+            if(!ext&&includeInternal&&!stripAnchor&&(i==1||choices[i-1].mode!=c.mode))
+                menu.addSectionHeader(c.mode=="MONO"?"Mono inputs":c.mode=="STEREO"?"Stereo inputs":"Internal sources");
             target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         for(std::size_t i=0;i<inactiveInputs.size();++i){
@@ -3194,6 +3217,18 @@ private:
             if(link==NavigatorLink::choice)safe->proposeWireBus(id,target,anchor);
             else safe->send(id,"WIRE_CONNECT",decimalText(target),0);
         });
+    }
+    bool isSendsDestination(const ChannelView& row)const{
+        return row.known&&(row.role=="GROUP"||(row.role=="FX_RETURN"&&
+            std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){
+                return e.enabled&&!e.primary&&e.to==row.id;
+            })));
+    }
+    void setSendsOnFaders(std::uint64_t destination){
+        if(sof==destination)return;
+        queue.dropUnfinished();
+        sof=destination;
+        rebind();repaint(0,0,getWidth(),commandHeight);
     }
     std::uint64_t selectedSendDestination()const{
         for(const auto& e:projection.edges)
@@ -3375,7 +3410,13 @@ private:
         const auto t=now();
         const bool trackAvailable=stripCreationAvailable(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
-        if(onRoutingState)onRoutingState(trackAvailable,stripCreationAvailable(MixerStripKind::aux,t),sof||selectedSendDestination());
+        const bool hasSof=sof||(projection.admitted&&
+            (selectedSendDestination()||std::any_of(projection.channels.begin(),projection.channels.end(),
+                [this](const auto& row){return isSendsDestination(row);})));
+        sofRibbon.setEnabled(hasSof);
+        // Admission of an in-flight topology command belongs to the dispatcher,
+        // not to the resting faces of the other create buttons.
+        if(onRoutingState)onRoutingState(trackAvailable,MixerIntentGate::canCreateStrip(projection,MixerStripKind::aux),hasSof);
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaintStatus();}

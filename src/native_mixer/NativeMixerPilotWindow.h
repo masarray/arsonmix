@@ -142,7 +142,7 @@ public:
     bool createSelectedGroup(const GroupSelectionIntent& intent){return bank.createSelectedGroup(intent);}
     void setGroupSelectionListener(std::function<void(std::size_t,bool)> fn){bank.onGroupSelectionState=std::move(fn);}
     void setRoutingStateListener(std::function<void(bool,bool,bool)> fn){bank.onRoutingState=std::move(fn);}
-    void toggleSof(){bank.toggleSendsOnFaders();}
+    void toggleSof(juce::Component& anchor){bank.toggleSendsOnFaders(&anchor);}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var(bool)> reader){bank.readFxCatalog=std::move(reader);}
     void setFxShortcutEditor(NativeMixerBank::FxShortcutEditor editor){bank.editFxShortcut=std::move(editor);}
@@ -364,10 +364,18 @@ private:
         quickPlayer.setComponentID("mixer.header.player");
         playerOpen.setComponentID("mixer.ribbon.player.open");
         playerQueue.setComponentID("mixer.ribbon.player.queue");
+        playerToggle.setComponentID("mixer.ribbon.player.toggle");
+        playerStop.setComponentID("mixer.ribbon.player.stop");
+        playerNext.setComponentID("mixer.ribbon.player.next");
+        playerPrevious.setComponentID("mixer.ribbon.player.previous");
         quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
         quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         playerOpen.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         playerQueue.onClick=[this]{dispatchAudioIo("nativeAuxPlayerQueue");};
+        playerToggle.onClick=[this]{dispatchAudioIo("nativePlayerRibbonToggle");};
+        playerStop.onClick=[this]{dispatchAudioIo("nativePlayerRibbonStop");};
+        playerNext.onClick=[this]{dispatchAudioIo("nativePlayerRibbonNext");};
+        playerPrevious.onClick=[this]{dispatchAudioIo("nativePlayerRibbonPrevious");};
         mode.setTitle("Return to the native mixer");
         mode.onClick=[this]{switchRenderer();};
         addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());audioPanel.bindInputs(native.routingBank());
@@ -386,7 +394,7 @@ private:
         routing.onClick=[this]{if(nativeActive()){audioPanel.hide();native.openRouting();}};
         logical.onClick=[this]{if(nativeActive()){audioPanel.hide();native.openLogical();}};
         routes.onClick=[this]{if(nativeActive()){audioPanel.hide();native.toggleRoutesNavigator();}};
-        sof.onClick=[this]{if(nativeActive())native.toggleSof();};
+        sof.onClick=[this]{if(nativeActive())native.toggleSof(sof);};
         for(auto* button:{static_cast<juce::TextButton*>(&workflowFxPower),static_cast<juce::TextButton*>(&plugins),&fxPerformance}){
             button->getProperties().set("armixGlassPill",true);button->getProperties().set("armixDesktopV6",true);
         }
@@ -425,7 +433,20 @@ private:
         smartIoToast.setComponentID("mixer.smartIo.toast");
         smartIoToast.setAlwaysOnTop(true);
         smartIoToast.onUseDevice=[this]{
-            if(smartIoStartup)chooseStartupAudioDevice();else useSmartIoRecoveryOutput();
+            if(smartIoSwitchAwaitingConsent){
+                smartIoSwitchAwaitingConsent=false;
+                smartIoSwitch=true;smartIoRecoveryInventory=juce::var{};
+                smartIoToast.offerStartup("Audio Asistant",false,smartIoToast.local("Looking for audio devices","Mencari perangkat audio"));
+                dispatchAudioIo("nativeAudioIoInventory");
+            }else if(smartIoStartup||smartIoSwitch)chooseStartupAudioDevice();
+            else useSmartIoRecoveryOutput();
+        };
+        smartIoToast.onDeviceShortcut=[this]{
+            if(!nativeActive()||!dispatchFile||audioPanel.isVisible()||smartIoStartup||
+               smartIoRecoveryEpisode||!smartIoRequest.isEmpty())return;
+            smartIoSwitch=false;smartIoSwitchAwaitingConsent=true;
+            smartIoRecoveryInventory=juce::var{};
+            smartIoToast.offerDeviceSwitch();
         };
         smartIoToast.onConnectInput=[this]{chooseAssistantInput();};
         smartIoToast.onPrepareVocal=[this]{
@@ -444,6 +465,12 @@ private:
             dispatchFile(juce::var(request.release()));
         };
         smartIoToast.onManual=[this]{
+            if(smartIoSwitchAwaitingConsent||smartIoSwitch){
+                smartIoSwitchAwaitingConsent=smartIoSwitch=false;
+                smartIoRecoveryInventory=juce::var{};
+                smartIoToast.clearStatus();
+                return;
+            }
             if((!smartIoRecoveryEpisode&&!smartIoStartup)||!smartIoToast.recoveryShowing())return;
             const bool first=smartIoStartup&&smartIoRecoveryInventory.getProperty("firstSetup",{})==juce::var(true);
             smartIoStartup=false;
@@ -677,6 +704,8 @@ public:
     void offerAudioIoRecovery(std::uint64_t episode){
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoRecoveryEpisode==episode)return;
+        if(smartIoSwitch&&!smartIoRequest.isEmpty())return;
+        smartIoSwitch=smartIoSwitchAwaitingConsent=false;
         smartIoRecoveryEpisode=episode;
         smartIoRecoveryInventory=juce::var{};
         smartIoToast.showAssistant();
@@ -689,14 +718,22 @@ public:
         if(!smartIoStartup)smartIoRecoveryInventory=juce::var{};
         if(!smartIoStartup&&smartIoToast.recoveryShowing())smartIoToast.clearStatus();
     }
+    bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
+    void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
+        playerToggle.setButtonText(playing?"Pause":"Play");
+        playerToggle.setEnabled(hasTracks);playerStop.setEnabled(hasTracks);
+        playerNext.setEnabled(hasTracks);playerPrevious.setEnabled(hasPrevious);
+    }
     void setMenuWordmark(juce::Image image){file.setWordmark(std::move(image));}
     std::function<void()> onAudioIoPresented;
     bool audioIoShowing()const noexcept{return audioPanel.isShowing();}
     void deviceInventory(const juce::var& v){
         audioPanel.acceptInventory(v);
-        if(smartIoStartup&&smartIoToast.recoveryShowing()&&!audioPanel.isVisible()&&smartIoRequest.isEmpty()){
+        if((smartIoStartup||smartIoSwitch)&&smartIoToast.recoveryShowing()&&!audioPanel.isVisible()&&smartIoRequest.isEmpty()){
+            const bool openAfterConsent=smartIoSwitch&&!smartIoRecoveryInventory.isObject();
             smartIoRecoveryInventory=v;
             showStartupAudioChoices();
+            if(openAfterConsent)chooseStartupAudioDevice();
             return;
         }
         if(smartIoRecoveryEpisode&&smartIoToast.recoveryShowing()&&!audioPanel.isVisible()&&smartIoRecoveryRequest.isEmpty()){
@@ -716,7 +753,7 @@ public:
     void showReceipt(const juce::String& event,const juce::var& receipt){showLibrary.receive(event,receipt);}
     void deviceInventoryRejected(const juce::String& reason){
         audioPanel.rejectInventory(reason);
-        if(smartIoStartup&&smartIoToast.recoveryShowing()){
+        if((smartIoStartup||smartIoSwitch)&&smartIoToast.recoveryShowing()){
             smartIoRecoveryInventory=juce::var{};
             smartIoToast.offerStartup("Audio Asistant",false,reason);
             return;
@@ -739,18 +776,24 @@ public:
            active.getProperty("driverReadbackStale",{})!=juce::var(false)||
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)){
-            if(assistantRequest&&smartIoStartup&&!audioPanel.isVisible()){
-                showStartupAudioChoices("Device not ready. Try another or use Manual setup.");
+            if(assistantRequest&&(smartIoStartup||smartIoSwitch)&&!audioPanel.isVisible()){
+                showStartupAudioChoices(smartIoToast.local("Device not ready. Choose another.","Perangkat belum siap. Pilih yang lain."));
             }else if(assistantRequest&&smartIoRecoveryEpisode&&!audioPanel.isVisible()){
                 smartIoRecoveryInventory=juce::var{};
                 smartIoToast.offerRecovery({},v.getProperty("error","Choose a device manually").toString());
             }else smartIoToast.clearStatus();
             return;
         }
-        if(assistantRequest){smartIoStartup=false;smartIoRecoveryInventory=juce::var{};clearAudioIoRecovery();}
+        const bool userSwitch=assistantRequest&&smartIoSwitch;
+        if(assistantRequest){smartIoStartup=smartIoSwitch=false;smartIoRecoveryInventory=juce::var{};clearAudioIoRecovery();}
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
-        const auto detail=active.getProperty("backend",{}).toString()+(live?" | Mixer routing active":" | Output not armed");
+        const auto input=active.getProperty("captureDevice",{}).toString();
+        const auto detail=userSwitch&&live
+            ? (input.isEmpty()?smartIoToast.local("Output active · no input","Output aktif · tanpa input")
+                              :smartIoToast.local("Input active: ","Input aktif: ")+input)
+            : active.getProperty("backend",{}).toString()+(live?smartIoToast.local(" | Mixer routing active"," | Routing aktif")
+                                                               :smartIoToast.local(" | Output not armed"," | Output belum aktif"));
         showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
                          active.getProperty("playbackDevice",{}).toString(),detail);
     }
@@ -1003,7 +1046,8 @@ private:
         for(auto* b:dlmsButtons())b->setVisible(show&&i==Workflow::dlms);
         if(i!=Workflow::routing)routingViewport.setViewPosition(0,0);
         showSave.setVisible(show&&i==Workflow::scenes);showBrowse.setVisible(show&&i==Workflow::scenes);
-        playerOpen.setVisible(show&&i==Workflow::player);playerQueue.setVisible(show&&i==Workflow::player);
+        for(auto* b:{&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext})
+            b->setVisible(show&&i==Workflow::player);
         if(i!=Workflow::scenes)showLibrary.hide();
         ioViewport.setVisible(show&&i==Workflow::audioIo);
         if(i!=Workflow::audioIo)ioViewport.setViewPosition(0,0);
@@ -1028,7 +1072,7 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,9> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab};}
-    std::array<juce::TextButton*,11> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
+    std::array<juce::TextButton*,15> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
@@ -1060,7 +1104,7 @@ private:
     juce::String smartIoRequest,lastAsioSuggestion,smartIoRecoveryRequest;
     std::uint64_t smartIoRecoveryEpisode=0;
     juce::var smartIoRecoveryInventory;
-    bool smartIoStartup=false;
+    bool smartIoStartup=false,smartIoSwitch=false,smartIoSwitchAwaitingConsent=false;
     void refreshAssistantInputOffer(){
         const bool connect=assistantInputTarget()!=0;
         smartIoToast.setInputOffer(connect);
@@ -1100,29 +1144,30 @@ private:
         const auto recommended=firstSetupAsioCandidate(smartIoRecoveryInventory);
         smartIoToast.offerStartup(recommended.isNotEmpty()?recommended:juce::String("Audio Asistant"),
             !choices.empty(),detail.isNotEmpty()?detail:choices.empty()
-                ?juce::String("Connect a device or use Manual setup")
-                :juce::String("Select the device you want to use"));
+                ?smartIoToast.local("No compatible device found","Tidak ada perangkat yang cocok")
+                :smartIoToast.local("Select the device you want to use","Pilih perangkat yang ingin dipakai"));
+        if(smartIoSwitch)smartIoToast.setDeviceSwitchCancel();
     }
     void chooseStartupAudioDevice(){
-        if(!dispatchFile||!smartIoStartup||!smartIoRequest.isEmpty()||
+        if(!dispatchFile||(!smartIoStartup&&!smartIoSwitch)||!smartIoRequest.isEmpty()||
            !smartIoToast.recoveryShowing()||audioPanel.isVisible())return;
         const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
         const auto generation=smartIoRecoveryInventory.getProperty("active",{}).getProperty("deviceGeneration",{});
         if(choices.empty())return;
         juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
-        menu.addSectionHeader("Choose your audio device");
+        menu.addSectionHeader(smartIoToast.local("Choose your audio device","Pilih perangkat audio"));
         for(std::size_t i=0;i<choices.size();++i){
             const auto& option=choices[i];
             auto label=option.playback;
-            if(option.capture.isEmpty())label+=" (output only)";
+            if(option.capture.isEmpty())label+=smartIoToast.local(" (output only)"," (output saja)");
             else if(option.capture!=option.playback)label+=" + "+option.capture;
-            else if(option.backend=="ASIO")label+=" (interface)";
+            else if(option.backend=="ASIO")label+=" (ASIO)";
             menu.addItem(int(i+1),label);
         }
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),
             [safe,choices,generation](int n){
-            if(!safe||n<=0||std::size_t(n)>choices.size()||!safe->smartIoStartup||
+            if(!safe||n<=0||std::size_t(n)>choices.size()||(!safe->smartIoStartup&&!safe->smartIoSwitch)||
                !safe->smartIoToast.recoveryShowing()||!safe->smartIoRequest.isEmpty()||safe->audioPanel.isVisible())return;
             const auto& inventory=safe->smartIoRecoveryInventory;
             const auto current=assistantStartupChoices(inventory);
@@ -1130,15 +1175,18 @@ private:
             if(generation!=inventory.getProperty("active",{}).getProperty("deviceGeneration",{})||
                std::find(current.begin(),current.end(),choice)==current.end())return;
             const auto id="native-io-"+juce::Uuid().toDashedString();
-            auto request=nativeDeviceRequest(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,true);
-            if(!request.isObject()){safe->showStartupAudioChoices("Device list changed. Choose again.");return;}
+            auto request=nativeDeviceRequest(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,safe->smartIoStartup);
+            if(!request.isObject()){safe->showStartupAudioChoices(safe->smartIoToast.local("Device list changed. Choose again.","Daftar perangkat berubah. Pilih lagi."));return;}
             safe->smartIoRecoveryRequest=safe->smartIoRequest=id;
-            safe->showSmartIoToast(NativeSmartIoToast::Stage::preparing,choice.playback,"Checking the device and routing");
+            safe->showSmartIoToast(NativeSmartIoToast::Stage::preparing,choice.playback,
+                choice.capture.isEmpty()?safe->smartIoToast.local("Preparing output","Menyiapkan output")
+                    :safe->smartIoToast.local("Preparing input: ","Menyiapkan input: ")+choice.capture);
             juce::Timer::callAfterDelay(30'000,[safe,id]{
                 if(!safe||safe->smartIoRecoveryRequest!=id)return;
                 safe->smartIoRecoveryRequest.clear();
                 if(safe->smartIoRequest==id)safe->smartIoRequest.clear();
-                if(safe->smartIoStartup&&!safe->audioPanel.isVisible())safe->showStartupAudioChoices("No device response yet");
+                if((safe->smartIoStartup||safe->smartIoSwitch)&&!safe->audioPanel.isVisible())
+                    safe->showStartupAudioChoices(safe->smartIoToast.local("No device response yet","Perangkat belum merespons"));
             });
             safe->dispatchFile(std::move(request));
         });
@@ -1234,6 +1282,7 @@ private:
         fxTab{"Effects",Workflow::fx},routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},
         playerTab{"Player",Workflow::player},browserTab{"Browser",Workflow::browser},recordTab{"Record",Workflow::record},dlmsTab{"DLMS",Workflow::dlms};
     juce::TextButton playerOpen{"Open Player"},playerQueue{"Queue"};
+    juce::TextButton playerPrevious{"Previous"},playerToggle{"Play"},playerStop{"Stop"},playerNext{"Next"};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
     juce::Component browserCommands;
