@@ -191,7 +191,8 @@ test('SVG hardware patch commits only an unambiguous input to the canonical sour
 
 test('Player uses the existing native transport and compact tabs retain menu access',()=>{
   assert.match(native,/if\(workflow==Workflow::player\)dispatchAudioIo\("nativeAuxPlayer"\)/);
-  assert.match(native,/&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover/);
+  assert.match(native,/&showBrowse,&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext,&dlmsCrossover/);
+  assert.match(native,/\{&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext\}[\s\S]*?b->setVisible\(show&&i==Workflow::player\)/);
   assert.match(native,/for\(auto\* button:ribbonButtons\(\)\)if\(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible\(\)\)\{[\s\S]*?button->setBounds\(tools.removeFromLeft\(width\)\)/);
   assert.match(main,/if\(action=="nativeAuxPlayer"\)\{openNativePlayer\(\);return;\}/);
   assert.match(native,/compactWorkflows=!showWideWorkflows\(available\)/);
