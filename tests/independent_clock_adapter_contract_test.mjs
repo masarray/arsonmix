@@ -194,9 +194,13 @@ test('P0 ASIO live direct route fence blocks hotplug substitution before DSP',()
 
 test('unexpected ASIO/WASAPI switch notifies user once from control thread',()=>{
   assert.match(engine,/unexpectedDirectRoute\(\) const noexcept/);
-  assert.match(host,/DIRECT_ROUTE_BLOCKED/);
-  assert.match(host,/unexpectedRouteNoticeSent_/);
-  assert.match(host,/confirm your ASIO\/WASAPI device in AUDIO SETUP/);
+  const notice=host.split('const bool blocked = engine_.unexpectedDirectRoute()')[1]
+    .split('serviceDirectRestore();')[0];
+  assert.match(notice,/if \(blocked && !unexpectedRouteNoticeSent_\)[\s\S]*?unexpectedRouteNoticeSent_ = true;[\s\S]*?DIRECT_ROUTE_BLOCKED/);
+  // A disconnected endpoint pauses physical output, not editing. Do not
+  // tell the operator to open setup if the selected device can return.
+  assert.match(notice,/emitNotice \("Audio output is waiting for the selected device\. Mixer and FX settings are retained offline\.", true\)/);
+  assert.match(notice,/if \(!blocked\) unexpectedRouteNoticeSent_ = false;/);
 });
 
 test('P1: dry-through live microphone is NEVER exempted from DIRECT route fencing',()=>{
