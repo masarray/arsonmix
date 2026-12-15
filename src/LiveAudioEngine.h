@@ -871,6 +871,22 @@ public:
         return offered && hasRetainedUnboundMixer() && directFence_.permitted() &&
                rebindRetainedWasapiSession(&*offered);
     }
+    // CONTROL only: positively resolve the original active endpoint before
+    // reopening after an OS arrival. A progressing incidental default
+    // callback is not proof of the original endpoint returning.
+    bool retainedWasapiReopenTargetAvailable(const juce::AudioDeviceManager::AudioDeviceSetup& wanted) {
+        if(driverReadbackBlocked_||!hasRetainedNativeSession()||!acceptedWasapiBinding_||
+           !allOutputsDisarmed()||independent_.active())return false;
+        const auto selected=resolveDirectWasapiEndpoints(wanted);
+        return selected&&armix::device::EndpointIdentityPolicy::sameDirectIdentity(
+            acceptedWasapiBinding_->endpoints,*selected);
+    }
+    bool retainedWasapiCallbackMatches() {
+        if(!acceptedWasapiBinding_)return false;
+        const auto current=inspectWasapiBinding(false);
+        return current&&acceptedWasapiBinding_->sameEndpoints(*current)&&
+            acceptedWasapiBinding_->samePinLayout(*current);
+    }
     bool recoverSameWasapiMixer() {
         return hasRetainedUnboundMixer() &&
             (directFence_.permitted() || authorizeRetainedWasapiReturn()) &&
@@ -5478,10 +5494,24 @@ private:
                 inputLabels==other.inputLabels && outputLabels==other.outputLabels;
         }
         bool sameEndpoints(const WasapiBinding& other) const noexcept {
-            return armix::device::EndpointIdentityPolicy::sameIdentity(endpoints,other.endpoints);
+            return armix::device::EndpointIdentityPolicy::sameDirectIdentity(endpoints,other.endpoints);
         }
     };
 
+    static std::optional<armix::device::EndpointIdentityPolicy::Selection> resolveDirectWasapiEndpoints(
+        const juce::AudioDeviceManager::AudioDeviceSetup& setup) {
+        using Guard=armix::device::WasapiEndpointIdentityGuard;
+        if(setup.inputDeviceName.isEmpty()){
+            if(!setup.inputChannels.isZero())return {};
+            const auto render=Guard::resolveRender(setup.outputDeviceName);
+            if(!render.ok())return {};
+            return armix::device::EndpointIdentityPolicy::Selection{
+                {},render.selection.name,{},render.selection.id};
+        }
+        const auto pair=Guard::resolve(setup.inputDeviceName,setup.outputDeviceName);
+        if(!pair.ok())return {};
+        return pair.selection;
+    }
     std::optional<WasapiBinding> inspectWasapiBinding(bool requireAuthorized=true) {
         if(driverReadbackBlocked_)return {};
         auto* device=deviceManager_.getCurrentAudioDevice();
@@ -5491,9 +5521,8 @@ private:
         const auto epoch=dryRoutingLab_.epoch();
         juce::AudioDeviceManager::AudioDeviceSetup setup;
         deviceManager_.getAudioDeviceSetup(setup);
-        const auto endpoints=armix::device::WasapiEndpointIdentityGuard::resolve(
-            setup.inputDeviceName,setup.outputDeviceName);
-        if(!endpoints.ok())return {};
+        const auto endpoints=resolveDirectWasapiEndpoints(setup);
+        if(!endpoints)return {};
         const auto inputs=device->getActiveInputChannels();
         const auto outputs=device->getActiveOutputChannels();
         const auto rate=device->getCurrentSampleRate();
@@ -5517,7 +5546,7 @@ private:
         if(!uniqueActiveLabels(inputs,inLabels) || !uniqueActiveLabels(outputs,outLabels) ||
            dryRoutingLab_.epoch()!=epoch || deviceManager_.getCurrentAudioDevice()!=device ||
            (requireAuthorized&&!directFence_.permitted()))return {};
-        return WasapiBinding{endpoints.selection,device->getTypeName(),inputs,outputs,
+        return WasapiBinding{*endpoints,device->getTypeName(),inputs,outputs,
                              inLabels,outLabels,rate,frames,epoch};
     }
 

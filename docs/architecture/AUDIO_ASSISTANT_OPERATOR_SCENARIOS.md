@@ -28,3 +28,19 @@ dan batas redistribusi ada di `assets/sfx-field/SOURCE-NOTICE.txt`.
 - Language, guided mic route and vocal modes are descendants of `8731605`; autonomous verified mic → starter FX and strip highlight are descendants of `05395df`; the opt-in SoundPad pack is a descendant of `c4b88c7`. The PNG thought/chat from [Figma](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1168-62) are used by native narration states. Transparent pixels outside robot/bubble don't claim mixer input. Language, device choices and recovery continue to use their explicit controls.
 - Keep older BrowserRuntime branches #1166/#1169 as historical evidence, not overwrite candidates. The tested embedded Browser stays; global site transport is not presented as supported. #1251 changes owned **WebView** FX editors, not the active native UI workstream. #1175 is historical WebView FIELD documentation, not another native delivery candidate. Do not merge those branches wholesale into #1049.
 - Keep unresolved work visible: physical verification of the starter workflow, demo/physical ASIO hotplug → authorized WASAPI fallback → preferred ASIO return, and a true post-STREAM LUFS readback before automatic gain advice. Do not infer support from a mockup or cached build. The four test samples remain outside public Setup packaging.
+
+### Paired TWS offline and return (Windows)
+If the primary output disappears, preserve mixer and FX intent and hold only
+physical output admission. A committed, matching detached workspace remains
+editable even while physical rebind is pending. A stale epoch/revision or
+uncommitted capture grants neither offline edit permission nor PCM authority.
+Bluetooth can become MMDevice ACTIVE without a PnP interface arrival. Both
+events feed the existing bounded CONTROL recovery. A temporary Windows
+default with callback progress is not the selected device. Reopen only after
+the original active endpoint ID (and selected capture ID, if present) is
+confirmed, and keep the existing callback/pin/graph proof before MAIN resumes.
+Do not pick an alternate speaker, reset MASTER MUTE, or bypass the held-driver
+guard. Physical acceptance: play Browser audio through MAIN with an FX rack,
+disconnect TWS, edit the detached rack, reconnect the same endpoint, verify
+current rack and both meter/output channels, and repeat with MASTER muted and
+with an unrelated default output becoming active.

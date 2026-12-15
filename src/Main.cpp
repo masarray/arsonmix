@@ -16,6 +16,7 @@
 #include "audio_editor/NativeAudioEditorWorkspace.h"
 #if defined(_WIN32)
 #include "ApplicationInputCatalogWin.h"
+#include "../engine/device/WindowsEndpointArrival.h"
 #endif
 #if defined(_WIN32)
 #include "browser/WebViewBrowserHost.h"
@@ -3101,6 +3102,7 @@ private:
 #if defined(_WIN32)
     HWND powerNoticeHwnd_=nullptr;
     HDEVNOTIFY audioRenderNotice_=nullptr;
+    armix::device::WindowsEndpointArrival audioEndpointArrival_;
     // KSCATEGORY_RENDER (Windows KS wave/MIDI output interface class).
     static constexpr GUID audioRenderInterface_{
         0x65e8773e,0x8f56,0x11d0,{0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}};
@@ -3109,6 +3111,7 @@ private:
     bool actualSystemSuspendObserved_=false;
     std::uint64_t deviceArrivalAt_=0,deviceArrivalOwner_=0,lastArrivalReopenAt_=0,deviceArrivalCallback_=0;
     unsigned arrivalReopenAttempts_=0;
+    std::uint64_t nextWasapiArrivalReadbackAt_=0;
 
     static LRESULT CALLBACK audioPowerWndProc(HWND hwnd,UINT message,WPARAM wp,
                                                LPARAM lp,UINT_PTR id,DWORD_PTR ref) {
@@ -3144,6 +3147,7 @@ private:
         return DefSubclassProc(hwnd,message,wp,lp);
     }
     void detachAudioPowerNotifications() noexcept {
+        audioEndpointArrival_.detach();
         if(audioRenderNotice_)UnregisterDeviceNotification(audioRenderNotice_);
         audioRenderNotice_=nullptr;
         if(powerNoticeHwnd_)
@@ -3162,6 +3166,7 @@ private:
         filter.dbcc_devicetype=DBT_DEVTYP_DEVICEINTERFACE;
         filter.dbcc_classguid=audioRenderInterface_;
         audioRenderNotice_=RegisterDeviceNotificationW(hwnd,&filter,DEVICE_NOTIFY_WINDOW_HANDLE);
+        audioEndpointArrival_.attach();
     }
 #endif
     bool unexpectedRouteNoticeSent_ = false;
@@ -21466,8 +21471,9 @@ private:
         }
     }
 
-    // A real OS arrival can restart a closed or nonprogressing selected device. Do not poll
-    // vendor open indefinitely or reopen a driver which still owns a callback.
+    // A real OS arrival may restore the exact selected endpoint. A healthy
+    // authorized callback is never reopened; an incidental fallback does
+    // not satisfy the original binding and stays silent.
     // Device binding is verified by the existing recovery services, NOT here.
     void serviceRetainedDeviceArrival() {
         if(!deviceArrivalAt_||pendingDeviceApply_)return; // explicit choice owns the next device open
@@ -21491,19 +21497,22 @@ private:
             (!lastArrivalReopenAt_||renderArrival>lastArrivalReopenAt_);
         if(deviceArrivalOwner_!=owner||freshRender||now-lastArrivalReopenAt_>=8000){
             deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;
+            nextWasapiArrivalReadbackAt_=0;
         }
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
-        if(device&&device->isOpen()&&engine_.directCallbackCount()!=deviceArrivalCallback_){
-            // Reuse the progressing callback, never reopen it.
+        const bool progressing=device&&device->isOpen()&&
+            engine_.directCallbackCount()!=deviceArrivalCallback_;
+        const auto consumeArrival=[&]{
             invalidateOfflineAutoAttempt();
-            deviceArrivalAt_=0;return;
-        }
+            deviceArrivalAt_=0;
+        };
         if(arrivalReopenAttempts_>=2||(lastArrivalReopenAt_&&now-lastArrivalReopenAt_<5000))return;
         const auto backend=manager.getCurrentAudioDeviceType();
         juce::AudioDeviceManager::AudioDeviceSetup wanted;
         manager.getAudioDeviceSetup(wanted);
         if(backend=="ASIO"){
+            if(progressing){consumeArrival();return;}
             if(device&&!engine_.sameRetainedAsioDriver()){
                 deviceArrivalAt_=0;return;
             }
@@ -21511,14 +21520,24 @@ private:
             if(!retained){deviceArrivalAt_=0;return;}
             wanted=*retained;
         }else if(backend=="Windows Audio"){
-            if(!verifiedWasapiSetup_||wanted.inputDeviceName!=verifiedWasapiSetup_->inputDeviceName||
-               wanted.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName){
-                deviceArrivalAt_=0;return;
+            if(!verifiedWasapiSetup_){deviceArrivalAt_=0;return;}
+            if(now<nextWasapiArrivalReadbackAt_)return;
+            nextWasapiArrivalReadbackAt_=now+500;
+            if(progressing&&(engine_.directRouteAuthorized()||engine_.retainedWasapiCallbackMatches())){
+                consumeArrival();return;
             }
             wanted=*verifiedWasapiSetup_;
+            // No reopen by friendly name alone. A paired TWS returning is
+            // the same stable MMDevice, not the current Windows default.
         }else {deviceArrivalAt_=0;return;}
-        auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
+        const bool wasapi=backend=="Windows Audio";
+        auto lease=deviceApply_.tryBegin(wasapi?
+            armix::device::NativeDeviceApplyCoordinator::Purpose::wasapiRecovery:
+            armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease||automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
+        if(wasapi&&!engine_.retainedWasapiReopenTargetAvailable(wanted))return;
+        if(engine_.retainedNativeEpoch()!=owner||!engine_.allOutputsDisarmed()||
+           automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
         lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
         if(!armStartupDeviceOpen()){deviceArrivalAt_=0;return;}
         const auto error=openSelectedAudioDevice(backend,wanted,true);
@@ -23016,6 +23035,14 @@ private:
         }
 #endif
 #if defined(_WIN32)
+        if(audioEndpointArrival_.take()&&!pendingDeviceApply_&&!deviceApply_.busy()){
+            const auto now=monotonicMilliseconds();
+            if(!deviceArrivalAt_||now-deviceArrivalAt_>8000){
+                deviceArrivalAt_=now;
+                deviceArrivalCallback_=engine_.directCallbackCount();
+            }
+            if(engine_.hasRetainedNativeSession())wasapiRecovery_.endpointReturned(now);
+        }
         if(firstRunPlaybackArrivalAllowed_&&deviceArrivalAt_&&
            monotonicMilliseconds()-deviceArrivalAt_<=8000)
             serviceFirstRunPlaybackArrival();
@@ -23043,7 +23070,7 @@ private:
             diagnostics_.record ("DIRECT_ROUTE_BLOCKED",
                 "A device or backend changed unexpectedly; host output held at zero");
             if(!engine_.sameRetainedAsioDriver())
-                emitNotice ("Audio device changed unexpectedly. Live output muted; confirm your ASIO/WASAPI device in AUDIO SETUP.", true);
+                emitNotice ("Audio output is waiting for the selected device. Mixer and FX settings are retained offline.", true);
         }
         if (!blocked) unexpectedRouteNoticeSent_ = false;
         // Audio thread publishes only fault flags. A bounded message-thread

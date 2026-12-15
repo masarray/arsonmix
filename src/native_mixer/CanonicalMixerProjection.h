@@ -190,6 +190,16 @@ struct MixerProjection {
             logical.getProperty("physicalOutputAdmitted",{})==juce::var(false)&&
             logical.getProperty("outputArmed",{})==juce::var(false)&&
             logical.getProperty("readOnly",{})==juce::var(false);
+        // Pending physical rebind fences PCM, not the committed detached
+        // document. Grant its control token only for the exact parent epoch
+        // and revision; uncommitted or stale retained snapshots stay locked.
+        const bool retainedOfflineCommitted=offline&&
+            logical.getProperty("retainedOffline",{})==juce::var(true)&&
+            g.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")&&
+            decimalId(d.getProperty("epoch",{})).has_value()&&
+            decimalId(g.getProperty("revision",{})).has_value()&&
+            logical.getProperty("retainedDeviceEpoch",{})==d.getProperty("epoch",{})&&
+            logical.getProperty("retainedGraphRevision",{})==g.getProperty("revision",{});
         if(offline){g=logical.getProperty("graph",{});caps=g.getProperty("capabilities",{});}
         auto e=offline?std::optional<std::uint64_t>(0):decimalId(d.getProperty("epoch",{})),r=decimalId(g.getProperty("revision",{}),true),
              rr=decimalId(g.getProperty("rosterRevision",{}),true),w=decimalId(s.getProperty("workspaceGeneration",{}),true),
@@ -203,7 +213,7 @@ struct MixerProjection {
         if(offline&&token.length()==36&&juce::Uuid(token).toDashedString().toLowerCase()==token&&
            *r>0&&logical.getProperty("revision",{}).toString()==decimalText(*r)&&
            caps.getProperty("callbackOwnsChannelIds",{})==juce::var(false)&&
-           s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&
+           (s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)||retainedOfflineCommitted)&&
            s.getProperty("nativeShowBusy",false)!=juce::var(true))p.logicalToken=token;
         p.admitted=!offline&&caps.getProperty("callbackOwnsChannelIds",{})==juce::var(true)&&
             s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&

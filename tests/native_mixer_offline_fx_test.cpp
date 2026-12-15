@@ -67,6 +67,31 @@ int main(){
     check(detached&&detached->find(12)&&detached->find(12)->source=="None",
           "meter energy alone must never invent an input route");
 
+    auto retained=snap.clone();
+    retained.getDynamicObject()->setProperty("retainedOfflineFxPending",true);
+    auto graph=retained.getProperty("graph",{});
+    graph.getDynamicObject()->setProperty("bindingState","NEEDS_REMAP");
+    graph.getProperty("capabilities",{}).getDynamicObject()->setProperty("callbackOwnsChannelIds",false);
+    auto logicalGraph=graph.clone();
+    auto logicalRows=logicalGraph.getProperty("channels",{});
+    logicalRows[0].getDynamicObject()->setProperty("controls",
+        source(R"({"faderDb":0.0,"pan":0.0,"mute":false,"solo":false})"));
+    logicalGraph.getProperty("capabilities",{}).getDynamicObject()->setProperty(
+        "supportedOps",source(R"(["ADD_FX_REFERENCE"])"));
+    auto logical=source(R"({"schema":"arsonmix.native.logical-mixer.v1","authority":"LOGICAL_ONLY",
+        "physicalOutputAdmitted":false,"outputArmed":false,"readOnly":false,"revision":"2",
+        "workspaceToken":"c782ba3a-a064-43fb-87eb-3cfc96113874","retainedOffline":true,
+        "retainedDeviceEpoch":"7","retainedGraphRevision":"2"})");
+    logical.getDynamicObject()->setProperty("graph",logicalGraph);
+    retained.getDynamicObject()->setProperty("logicalMixer",logical);
+    auto projected=MixerProjection::read(retained);
+    check(projected&&projected->logicalOnly&&!projected->admitted&&projected->find(12)&&
+          projected->allows(*projected->find(12),"LOAD_INSERT"),"committed detached FX can be edited without PCM authority");
+    logical.getDynamicObject()->setProperty("retainedDeviceEpoch","6");
+    projected=MixerProjection::read(retained);
+    check(projected&&projected->logicalToken.isEmpty()&&!projected->admitted,
+          "stale retained workspace cannot edit or arm hardware");
+
     MixerProjection saved;
     saved.logicalOnly=true;
     saved.logicalToken="c782ba3a-a064-43fb-87eb-3cfc96113874";

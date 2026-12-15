@@ -1659,16 +1659,19 @@ test('live WIRE proof decline reuses late publication gate without operator STOP
  assert.match(entry,/if\(lateSecondaryGate\)[\s\S]*?RetirementCommitMode::resume\)return fail[\s\S]*?editNativeInputTopology[\s\S]*?true,valid,RetirementCommitMode::synchronous,beforePublish/);
  assert.match(lab,/RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount\(ep\)\):\s*addition\?/);
 });
-test('OS arrival reopens only a closed or nonprogressing original device under bounded existing lifecycle',()=>{
+test('OS arrival restores an exact retained endpoint without trusting a progressing fallback',()=>{
  const arrival=main.split('void serviceRetainedDeviceArrival()')[1].split('void invalidateOfflineAutoAttempt()')[0];
  assert.match(main,/WM_DEVICECHANGE[\s\S]*?DBT_DEVICEARRIVAL/);
  assert.match(arrival,/arrivalReopenAttempts_>=2/);
- assert.match(arrival,/device&&device->isOpen\(\)&&engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
+ assert.match(arrival,/device&&device->isOpen\(\)&&\s*engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
  assert.match(arrival,/automaticDriverLifecycleBlocked\(\)\|\|engine_\.directCallbackInFlight\(\)/);
  assert.match(arrival,/retainedAsioSetupForReopen\(\)[\s\S]*?wanted=\*retained/);
  assert.match(arrival,/if\(error.isEmpty\(\)\|\|arrivalReopenAttempts_>=2\)deviceArrivalAt_=0;/);
  assert.match(main,/deviceArrivalAt_=now;\s*deviceArrivalCallback_=engine_\.directCallbackCount\(\)/);
- assert.match(arrival,/wanted\.outputDeviceName!=verifiedWasapiSetup_->outputDeviceName/);
+ assert.match(arrival,/progressing&&\(engine_\.directRouteAuthorized\(\)\|\|engine_\.retainedWasapiCallbackMatches\(\)\)/);
+ assert.match(arrival,/wanted=\*verifiedWasapiSetup_;[\s\S]*?retainedWasapiReopenTargetAvailable\(wanted\)/);
+ assert.match(main,/audioEndpointArrival_\.take\(\)/);
+ assert.match(read('engine/device/WindowsEndpointArrival.h'),/state==DEVICE_STATE_ACTIVE\) arrived_\.store/);
  assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
  assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);
 });
