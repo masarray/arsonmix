@@ -4332,7 +4332,8 @@ int runBankProbe(int argc,char** argv){
         current.main=15;current.epoch=7;current.revision=4;current.roster=12;
         ChannelView first,spare,main;
         first.id=1;first.out=15;first.role="INPUT";first.known=true;
-        spare=first;spare.id=11; // outside the four-strip viewport, still canonical
+        first.displayOrdinal=1;first.name="CH 1";first.rackBypassed=false;current.globalFxBypassed=false;
+        spare=first;spare.id=11;spare.displayOrdinal=5;spare.name="CH 5"; // outside the four-strip viewport
         main.id=15;main.role="MAIN";main.known=true;
         current.channels={first,spare,main};
         current.edges={{1,1,15,1.,true,true,true,"POST_FADER"},
@@ -4347,6 +4348,18 @@ int runBankProbe(int argc,char** argv){
         check(assistantInputSuggestion(current,state)==1,"exact empty graph offers a qualified input");
         source(R"({"sourceFormat":"MONO","portId":"in:0"})");
         check(assistantInputSuggestion(current,state)==0,"CH1 hardware route suppresses setup on spare strips");
+        check(assistantVocalTarget(current,state)==&current.channels[0],"verified CH 01 offers vocal preset");
+        current.channels[0].effects.push_back({"User FX","lease",false,"example"});
+        check(!assistantVocalTarget(current,state),"vocal preset never replaces an existing rack");
+        current.channels[0].effects.clear();
+        current.channels[0].name="Custom";
+        check(!assistantVocalTarget(current,state),"vocal preset never renames a custom track");
+        current.channels[0].name="CH 1";
+        source(R"({"sourceFormat":"STEREO","portId":"in:0"})");
+        check(!assistantVocalTarget(current,state),"both physical pins must be verified in stereo");
+        source(R"({"sourceFormat":"MONO","portId":"in:0","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
+        check(!assistantVocalTarget(current,state),"vocal preset waits for the actual input switch receipt");
+        source(R"({"sourceFormat":"MONO","portId":"in:0"})");
         current.channels[0].mute=true;
         current.channels[0].peakL=-60;
         check(assistantInputSuggestion(current,state)==0,"silent or muted CH1 remains an intentional hardware assignment");
@@ -4402,6 +4415,13 @@ int runBankProbe(int argc,char** argv){
         shell.setBrowserMixerBody({});
         shell.showFirstPlaybackDevice("Verified ASIO interface");
         check(uncoveredMain(),"an Apply receipt cannot obscure MAIN in mixer-only mode");
+        shell.showStartupSessionRestored(false,true);
+        check(pet->caption()=="Audio interface connected","startup restore waits behind live device receipt");
+        pet->clearStatus();
+        check(pet->caption()=="Previous mixer restored"&&pet->getDescription().contains("MAIN paused")&&submitted==0,
+              "restore receipt is visible, with no audio command");
+        pet->clearStatus();
+        check(pet->caption()!="Previous mixer restored","startup restore toast is shown once");
         pet->clearStatus();
         shell.setMixerPreferredZoom(80);
         shell.setSize(760,640);
@@ -4429,8 +4449,12 @@ int runBankProbe(int argc,char** argv){
             };
             grip->mouseDown(event(md,false));
             grip->mouseDrag(event(md.translated(-88.f,-132.f),true));
+            check(sample.getPosition()==position.translated(-88,-132),"drag follows first desktop delta");
+            // After the peer moves under the held pointer, the next event's
+            // local coordinates reset. The frozen desktop anchor must not.
+            grip->mouseDrag(event(md.translated(-11.f,-14.f),true));
             grip->mouseUp(event(md,true));
-            check(sample.getPosition()==position.translated(-88,-132)&&positionFile.existsAsFile(),
+            check(sample.getPosition()==position.translated(-99,-146)&&positionFile.existsAsFile(),
                   "drag moves only assistant and saves once when released");
             NativeSmartIoToast reopened;
             reopened.setPositionFile(positionFile);reopened.placeIn(area,280);

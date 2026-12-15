@@ -12,6 +12,7 @@
 #include "NativeShowPanel.h"
 #include "NativeSoundPadStrip.h"
 #include "NativeSmartIoToast.h"
+#include "AssistantVocalRack.h"
 #include "NativeWorkflowTab.h"
 // The isolated raster target has no application version/titlebar.
 #if !defined(JUCE_APPLICATION_VERSION_STRING) && !defined(ARMIX_CAPTION_BUTTON_ONLY)
@@ -427,6 +428,21 @@ private:
             if(smartIoStartup)chooseStartupAudioDevice();else useSmartIoRecoveryOutput();
         };
         smartIoToast.onConnectInput=[this]{chooseAssistantInput();};
+        smartIoToast.onPrepareVocal=[this]{
+            auto& bank=native.routingBank();
+            if(!bank.routingReady()||!dispatchFile||!nativeActive())return;
+            const auto& p=bank.routingProjection();
+            const auto* target=assistantVocalTarget(p,bank.routingSnapshot());
+            if(!target)return;
+            auto request=std::make_unique<juce::DynamicObject>();
+            request->setProperty("action","nativeAuxPrepareVocal");
+            request->setProperty("channelId",decimalText(target->id));
+            request->setProperty("deviceEpoch",decimalText(p.epoch));
+            request->setProperty("graphRevision",decimalText(p.revision));
+            request->setProperty("rosterRevision",decimalText(p.roster));
+            request->setProperty("workspaceGeneration",decimalText(p.workspace));
+            dispatchFile(juce::var(request.release()));
+        };
         smartIoToast.onManual=[this]{
             if((!smartIoRecoveryEpisode&&!smartIoStartup)||!smartIoToast.recoveryShowing())return;
             const bool first=smartIoStartup&&smartIoRecoveryInventory.getProperty("firstSetup",{})==juce::var(true);
@@ -747,6 +763,16 @@ public:
         setSmartIoPlaybackDevice(name);
         showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,"Windows Audio | Playback device ready");
     }
+    void showStartupSessionRestored(bool previous,bool held){
+        if(!nativeSelected)return;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        smartIoToast.offerRestoredSession(previous?"Backup checkpoint restored · MAIN paused":
+            held?"Autosave restored · MAIN paused":"Latest autosaved settings restored");
+    }
+    bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
+    void vocalSetupSpeech(NativeSmartIoToast::Stage stage,const juce::String& detail){
+        if(vocalSetupCanSpeak())showSmartIoToast(stage,"MIC · CH 01",detail);
+    }
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
     std::function<void()> onResumeAudio;
@@ -1036,7 +1062,11 @@ private:
     juce::var smartIoRecoveryInventory;
     bool smartIoStartup=false;
     void refreshAssistantInputOffer(){
-        smartIoToast.setInputOffer(assistantInputTarget()!=0);
+        const bool connect=assistantInputTarget()!=0;
+        smartIoToast.setInputOffer(connect);
+        auto& bank=native.routingBank();
+        smartIoToast.setVocalOffer(!connect&&nativeActive()&&!audioPanel.isVisible()&&bank.routingReady()&&
+            assistantVocalTarget(bank.routingProjection(),bank.routingSnapshot())!=nullptr);
     }
     std::uint64_t assistantInputTarget(){
         auto& bank=native.routingBank();

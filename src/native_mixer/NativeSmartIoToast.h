@@ -16,7 +16,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84,recoveryHeight=114;
-    enum class Stage { standby, detected, preparing, deviceReady, routeReady, recovery };
+    enum class Stage { standby, detected, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored };
     static constexpr juce::uint32 idleDelayMs=4500,idleFadeMs=220;
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
         if(idleMs<=idleDelayMs)return 1.f;
@@ -33,6 +33,7 @@ public:
         addChildComponent(useDevice);addChildComponent(manual);
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
         useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
+            else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal();}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
         grip.onStart=[this]{dragHeld=true;dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
@@ -82,7 +83,7 @@ public:
         close.setTitle("Hide Audio Asistant");
         close.setDescription("Hides the assistant without changing audio");
         close.setTooltip("Hide Audio Asistant");
-        close.onClick=[this]{dismissed=true;clearStatus();syncVisibility();};
+        close.onClick=[this]{dismissed=true;pendingRestoreDetail.clear();clearStatus();syncVisibility();};
         setVisible(false);
     }
     ~NativeSmartIoToast() override {
@@ -197,7 +198,17 @@ public:
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual,onConnectInput;
+    std::function<void()> onUseDevice,onManual,onConnectInput,onPrepareVocal;
+    void setVocalOffer(bool available){
+        if(vocalOffer==available)return;
+        vocalOffer=available;
+        if(phase==Stage::standby)refreshIdle();
+    }
+    bool hasPriorityDevicePrompt() const noexcept {return phase==Stage::recovery||phase==Stage::preparing;}
+    void offerRestoredSession(const juce::String& detail){
+        pendingRestoreDetail=detail;
+        showRestoredSessionIfIdle();
+    }
     void setInputOffer(bool available){
         if(inputOffer==available)return;
         inputOffer=available;
@@ -257,7 +268,7 @@ public:
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
         keepSurfaceOpaque(started);
-        life=stage==Stage::recovery?0u:stage==Stage::preparing?30'000u:stage==Stage::detected?8'000u:6'000u;
+        life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
         repaint();
     }
@@ -268,6 +279,7 @@ public:
         hint.clear();
         life=0u;
         refreshIdle();
+        showRestoredSessionIfIdle();
         if(isVisible()){
             scheduleNextFrame(0u);
             repaint();
@@ -288,6 +300,10 @@ public:
     juce::String caption() const {
         switch(phase){
             case Stage::standby:return playbackDevice.isEmpty()?"Here to help":"Playback device";
+            case Stage::vocalPreparing:return "Setting up vocal FX";
+            case Stage::vocalReady:return "Vocal FX ready";
+            case Stage::advice:return "Setup guidance";
+            case Stage::sessionRestored:return "Previous mixer restored";
             case Stage::detected:return "Interface detected";
             case Stage::preparing:return "Setting up audio";
             case Stage::routeReady:return "Audio is ready";
@@ -400,11 +416,18 @@ private:
     void* desktopFailedOwner=nullptr;
     juce::Component::SafePointer<juce::Component> fallbackParent;
 #endif
-    bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&inputOffer);}
+    void showRestoredSessionIfIdle(){
+        if(!isVisible()||dismissed||phase!=Stage::standby||pendingRestoreDetail.isEmpty())return;
+        const auto detail=pendingRestoreDetail;
+        pendingRestoreDetail.clear();
+        present(Stage::sessionRestored,"Previous mixer",detail);
+    }
+    bool hasActions() const noexcept {return phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||vocalOffer));}
     void refreshInputAction(){
         if(inputOffer)useDevice.setButtonText("Connect input");
-        useDevice.setVisible(inputOffer);
-        hint=inputOffer?"No hardware input assigned":"";
+        else if(vocalOffer)useDevice.setButtonText("Set up vocal FX");
+        useDevice.setVisible(inputOffer||vocalOffer);
+        hint=inputOffer?"No hardware input assigned":vocalOffer?"CH 01 · use this as your microphone":"";
         relayoutPlacement();
         resized();repaint();
     }
@@ -434,16 +457,16 @@ private:
             if(!armed&&e.mods.isLeftButtonDown()&&onStart){
                 armed=true;
                 // Save a fixed desktop anchor before the peer starts moving.
-                pointerDown=e.source.getScreenPosition();
+                pointerDown=e.getScreenPosition();
                 onStart();
             }
         }
         void mouseDrag(const juce::MouseEvent& e)override{
             if(!armed||!onMove)return;
-            const auto delta=e.source.getScreenPosition()-pointerDown;
-            if(delta.x*delta.x+delta.y*delta.y>=9.f||moving){
+            const auto delta=e.getScreenPosition()-pointerDown;
+            if(std::abs(delta.x)>=3||std::abs(delta.y)>=3||moving){
                 moving=true;
-                onMove({juce::roundToInt(delta.x),juce::roundToInt(delta.y)});
+                onMove(delta);
             }
         }
         void mouseUp(const juce::MouseEvent&)override{
@@ -458,7 +481,7 @@ private:
         }
     private:
         juce::Path surface;
-        juce::Point<float> pointerDown;
+        juce::Point<int> pointerDown;
         bool over=false,armed=false,moving=false;
     } grip;
     class DismissButton final:public juce::Button{
@@ -726,10 +749,10 @@ private:
         const bool primary_;
     };
     DismissButton close;
-    bool startupPrompt=false,inputOffer=false,needsManualHelp=false;
+    bool startupPrompt=false,inputOffer=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
-    juce::String device{"Audio Asistant"},hint,playbackDevice;
+    juce::String device{"Audio Asistant"},hint,playbackDevice,pendingRestoreDetail;
     juce::File positionFile;
     juce::Point<float> relative{1.f,1.f};
     juce::Rectangle<int> placement;

@@ -2617,6 +2617,7 @@ private:
                 diagnostics_.record("AUDIO_TEST_MODE","MAIN_OUTPUT_TONE · native Audio I/O");
                 emitApprovedNativeSnapshot();emitNotice("MAIN test tone active. Use low speaker volume.");return;
             }
+            if(action=="nativeAuxPrepareVocal"){prepareAssistantVocal(request);return;}
             if(action=="nativeAuxPerformance"){openPerformanceWindow(request);return;}
             if(action=="nativeChannelIdentityOpen"){openNativeChannelIdentity(request.getProperty("channelId","").toString());return;}
             if(action=="nativeAuxSoundPad"){
@@ -12301,7 +12302,9 @@ private:
         const bool editionFxHeld=std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& insert){
             return armix::session::NativeMixerSessionFxRestore::omittedEditionFx(insert.catalogId)!=nullptr;
         });
-        const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,
+        const bool showStartupCheckpoint=allowDeferredStartup&&
+            (checkpoint.source==Recovery::Source::head||checkpoint.source==Recovery::Source::previous);
+        const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,showStartupCheckpoint,
                            savedMainRequested,legacyAggregate,editionFxHeld](juce::String error) -> juce::String {
             if(error.isNotEmpty()) {
                 mixerSessionStatus_=error.contains("NEEDS_REMAP")
@@ -12333,6 +12336,12 @@ private:
             if(editionFxHeld)diagnostics_.record("SESSION_EDITION_FX_HELD",
                 "FX state retained without loading unavailable code");
             if(usedPrevious)emitNotice("Last verified mixer checkpoint restored with MAIN muted.",true);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(showStartupCheckpoint&&nativeMixerHost_)
+                nativeMixerHost_->showStartupSessionRestored(usedPrevious,holdMain);
+#else
+            juce::ignoreUnused(showStartupCheckpoint);
+#endif
             emitApprovedNativeSnapshot();
             return {};
         };
@@ -13500,6 +13509,109 @@ private:
         request->setProperty("icon",track.icon.isEmpty()?Appearance::icons().front():track.icon);
         request->setProperty("iconSelectionExplicit",true);
         return applyNativeChannelIdentity(juce::var(request.release()));
+    }
+    void prepareAssistantVocal(const juce::var& request){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        using namespace armix::builtin_fx;
+        using Toast=armix::native_mixer::NativeSmartIoToast;
+        using Projection=armix::native_mixer::MixerProjection;
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||!nativeMixerHost_->vocalSetupCanSpeak())return;
+        const auto speak=[this](Toast::Stage stage,const juce::String& detail){
+            if(nativeMixerHost_)nativeMixerHost_->vocalSetupSpeech(stage,detail);
+        };
+        const auto snapshot=approvedNativeSnapshot();
+        const auto p=Projection::read(snapshot);
+        const auto* target=p?armix::native_mixer::assistantVocalTarget(*p,snapshot):nullptr;
+        const auto exact=[&](const char* key,std::uint64_t value){
+            return request.getProperty(key,{})==juce::var(armix::native_mixer::decimalText(value));
+        };
+        if(!target||!exact("channelId",target->id)||!exact("deviceEpoch",p->epoch)||
+           !exact("graphRevision",p->revision)||!exact("rosterRevision",p->roster)||
+           !exact("workspaceGeneration",p->workspace))
+            return speak(Toast::Stage::advice,"Connect your mic to CH 01 · leave its FX rack empty");
+        const auto capture=engine_.audioEditorRecorder().snapshot().phase;
+        if(!engine_.isMonitorEnabled()||engine_.isOutputMuted()||
+           rackFileOperationBusy()||pendingRackTransition_||engine_.secondaryArmed()||
+           directCallbackStalled_||engine_.isGraphSwitchPending()||soundPadTake_.recorder||
+           (audioEditorService_&&audioEditorService_->captureRequested())||
+           (capture!=armix::editor::CapturePhase::ready&&capture!=armix::editor::CapturePhase::error))
+            return speak(Toast::Stage::advice,"Set up vocal FX before streaming or recording");
+        auto* driver=engine_.devices().getCurrentAudioDevice();
+        const auto rate=driver?driver->getCurrentSampleRate():0.;
+        const auto frames=driver?driver->getCurrentBufferSizeSamples():0;
+        const auto channel=armix::mixer::ChannelId{target->id};
+        const auto ep=p->epoch,rev=p->revision,roster=p->roster,workspace=p->workspace;
+        const auto color=target->color;
+        speak(Toast::Stage::vocalPreparing,"Preparing cleanup, vocal compression and reverb");
+        armix::storage::FxRackFile rack;
+        auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
+        try{
+            // Only factory-owned built-ins. Stage each accepted blob before
+            // asking the existing channel-local, revision-bound rack publisher.
+            constexpr std::array<const char*,5> fxIds{
+                AntiNoizProcessor::catalogIdentity,ChannelCompressorProcessor::catalogIdentity,
+                VocalReverbProcessor::alosisIdentity,EnhancerProcessor::catalogIdentity,
+                LimiterProcessor::catalogIdentity};
+            for(const auto* id:fxIds){
+                const auto* factory=findNativeBuiltInFx(id);
+                if(!factory||!driver||!std::isfinite(rate)||rate<factory->minimumLiveRate||
+                   rate>factory->maximumLiveRate||frames<16)
+                    return speak(Toast::Stage::advice,"Vocal FX unavailable for this device format");
+                auto fx=factory->prepare(rate,juce::jmax(32,frames),nullptr,0);
+                if(!fx)return speak(Toast::Stage::advice,"A vocal FX did not prepare · previous rack kept");
+                if(auto* compressor=dynamic_cast<ChannelCompressorProcessor*>(fx.get())){
+                    auto v=compressor->acceptedSettings();
+                    v.thresholdDb=-18.f;v.ratio=2.5f;v.attackMs=15.f;v.releaseMs=110.f;
+                    v.kneeDb=8.f;v.makeupDb=0.f;
+                    if(!compressor->applyUnpublishedSettings(v))
+                        return speak(Toast::Stage::advice,"Vocal compressor could not be prepared");
+                }
+                if(auto* enhancerFx=dynamic_cast<EnhancerProcessor*>(fx.get())){
+                    enhancer::StateCodec::Bytes bytes{};
+                    const enhancer::Parameters gentle{.35f,.20f,.40f,.38f,.0f,-2.f,true};
+                    if(!enhancer::StateCodec::encode(gentle,bytes)||
+                       !enhancerFx->restoreUnpublishedState(bytes.data(),static_cast<int>(bytes.size())))
+                        return speak(Toast::Stage::advice,"Vocal Enhancer could not be prepared");
+                }
+                if(auto* limiter=dynamic_cast<LimiterProcessor*>(fx.get())){
+                    LimiterProcessor::Selection choice;
+                    choice.settings.gainDb=0.f;choice.settings.ceilingDb=-2.f;choice.preset=-1;
+                    if(!limiter->applyUnpublishedState(choice,{}))
+                        return speak(Toast::Stage::advice,"Vocal peak limiter could not be prepared");
+                }
+                armix::storage::FxState state;
+                state.name=factory->name;state.catalogId=id;
+                fx->getStateInformation(state.binary);
+                if(state.binary.isEmpty())return speak(Toast::Stage::advice,"FX settings unavailable · previous rack kept");
+                rack.effects.push_back(std::move(state));
+            }
+            const auto error=engine_.prepareRackFile(ep,rev,roster,channel,rack,false,false,*prepared);
+            if(error.isNotEmpty())return speak(Toast::Stage::advice,error);
+        }catch(...){return speak(Toast::Stage::advice,"Vocal setup unavailable · previous rack kept");}
+        speak(Toast::Stage::vocalPreparing,"Adding Enhancer and peak limiter · checking the rack");
+        const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        runRackFileOperation(ep,rev,true,true,[safe,prepared,ep,rev,roster,channel]{
+            if(!safe)return juce::String("Mixer is closing");
+            return safe->engine_.applyRackFile(ep,rev,roster,channel,*prepared,false,false,-1,{});
+        },[safe,ep,rev,workspace,channel,color](const juce::String& result){
+            if(!safe||!safe->nativeMixerHost_)return;
+            if(result.isNotEmpty()||safe->workspaceGeneration_!=workspace||
+               !safe->engine_.nativeTopologyMatches(ep,rev+1)){
+                safe->nativeMixerHost_->vocalSetupSpeech(Toast::Stage::advice,
+                    result.isNotEmpty()?result:juce::String("Mixer changed · check CH 01"));
+                return;
+            }
+            armix::storage::NativeTrackExport::Contents identity;
+            identity.name="MIC";identity.icon="inst:mic";identity.color=color;
+            const auto renamed=safe->restoreTrackPackageAppearance(channel,identity);
+            safe->emitApprovedNativeSnapshot();
+            safe->nativeMixerHost_->vocalSetupSpeech(Toast::Stage::vocalReady,
+                renamed.isEmpty()?"MIC is ready · routing and volume kept unchanged":
+                                  "Vocal FX ready · channel name was not saved");
+        },true);
+#else
+        juce::ignoreUnused(request);
+#endif
     }
     void chooseFxRackFile(const juce::var& args) {
         const auto op=args.getProperty("operation",{}).toString();

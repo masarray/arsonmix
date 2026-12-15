@@ -223,7 +223,7 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
   assert.match(host,/menu.addItem\(22,"Show Audio Asistant"\)/);
   assert.match(host,/result==22\)\{\s*safe->smartIoToast.showAssistant\(\);/);
-  assert.match(toast,/close.onClick=\[this\]\{dismissed=true;clearStatus\(\);syncVisibility\(\);\}/);
+  assert.match(toast,/close.onClick=\[this\]\{dismissed=true;pendingRestoreDetail.clear\(\);clearStatus\(\);syncVisibility\(\);\}/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
   assert.match(toast,/elapsed>=life\)\{clearStatus/);
@@ -293,9 +293,29 @@ test('Assistant body drag keeps a fixed desktop anchor and clamps only on releas
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const script=read('scripts/verify_native_mixer_normal_launch.ps1');
   assert.match(toast,/grip\.setBounds\(getLocalBounds\(\)\)[\s\S]*?grip\.setSurface\(panelBounds\(\)\)/);
-  assert.match(toast,/pointerDown=e\.source\.getScreenPosition\(\)[\s\S]*?e\.source\.getScreenPosition\(\)-pointerDown/);
+  assert.match(toast,/pointerDown=e\.getScreenPosition\(\)[\s\S]*?e\.getScreenPosition\(\)-pointerDown/);
   assert.doesNotMatch(toast,/getMouseDownScreenPosition/);
   assert.match(toast,/dragOrigin\+delta[\s\S]*?setTopLeftPosition\(next\)[\s\S]*?grip\.onEnd=[\s\S]*?reachableDesktop\(getPosition\(\)\)/);
   assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
   assert.match(script,/AssistantHit\(\$assistant,0\) -ne -1[\s\S]*?AssistantHit\(\$assistant,1\) -ne 1[\s\S]*?AssistantVisibilityDuringOwnerMove\(\$h,\$assistant\)/);
+});
+
+test('assistant applies vocal setup only from a verified explicit action and speaks after rack readback',()=>{
+  const eligibility=read('src/native_mixer/AssistantVocalRack.h');
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const apply=main.split('void prepareAssistantVocal(')[1].split('void chooseFxRackFile(')[0];
+  assert.match(eligibility,/first->displayOrdinal|c.displayOrdinal==1/);
+  assert.match(eligibility,/!first->effects.empty\(\)/);
+  assert.match(eligibility,/requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
+  assert.match(host,/smartIoToast.onPrepareVocal=\[this\][\s\S]*?nativeAuxPrepareVocal/);
+  assert.match(apply,/secondaryArmed\(\)[\s\S]*?captureRequested\(\)/);
+  assert.match(apply,/applyRackFile[\s\S]*?nativeTopologyMatches\(ep,rev\+1\)[\s\S]*?Stage::vocalReady/);
+  assert.doesNotMatch(apply,/setMonitorEnabled|setMaster|setOutputMute|assignNewlyOpenedInput/);
+});
+test('startup autosave notice requires a completed disk restore and preserves MAIN hold',()=>{
+  const restore=main.split('const bool showStartupCheckpoint=')[1].split('// No mute, render permit')[0];
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(restore,/Recovery::Source::head\|\|checkpoint.source==Recovery::Source::previous/);
+  assert.match(restore,/if\(error.isNotEmpty\(\)\)[\s\S]*?requestAutomaticMain[\s\S]*?showStartupSessionRestored\(usedPrevious,holdMain\)/);
+  assert.match(toast,/showRestoredSessionIfIdle\(\)[\s\S]*?phase!=Stage::standby/);
 });

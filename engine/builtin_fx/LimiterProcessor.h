@@ -275,7 +275,11 @@ public:
         const auto locked=in.readInt();
         if(style<0||style>2||automatic<0||automatic>1||locked<0||locked>1)return false;
         s.style=static_cast<limiter::Style>(style);s.autoRelease=automatic!=0;d.outputLock=locked!=0;
-        if(!in.isExhausted()||!valid(next)||!validDelivery(d))return false;
+        return in.isExhausted()&&applyUnpublishedState(next,d);
+    }
+    bool applyUnpublishedState(const Selection& next,const Delivery& d){
+        if(published_||!stateSnapshotQuiescent()||!valid(next)||!validDelivery(d))return false;
+        const auto& s=next.settings;
         if(core_.ready()){
             const auto p=limiter::Prepared::make(s,acceptedSampleRate());
             if(!p||!core_.apply(*p))return false;
