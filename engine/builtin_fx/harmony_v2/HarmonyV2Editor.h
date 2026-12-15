@@ -142,10 +142,12 @@ public:
         entry_[6].setBounds(402,449,112,20);entry_[7].setBounds(526,449,112,20);
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xff071219));
-        if(back_.isValid())g.drawImageAt(back_,0,0);
-        if(g.clipRegionIntersects(waveRegion_))paintWave(g);
-        if(front_.isValid())g.drawImageAt(front_,0,0);
+        // The window presents only opaque images: no alpha foreground or
+        // gradient compositing into a partially invalidated Windows peer.
+        if(chassis_.isValid())g.drawImageAt(chassis_,0,0);
+        else g.fillAll(juce::Colour(0xff071219));
+        if(waveTileValid_&&g.clipRegionIntersects(waveRegion_))
+            g.drawImageAt(waveTile_,waveRegion_.getX(),waveRegion_.getY());
         if(g.clipRegionIntersects(rect(layout::notes)))paintNotes(g);
         text(g,"HARMONY",layout::brand.x,layout::brand.y,layout::brand.w,layout::brand.h,22.f,0xffb9f4fc,juce::Justification::centred,juce::Font::bold);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
@@ -349,6 +351,36 @@ private:
             &&front_.isValid()&&front_.getWidth()==layout::width&&front_.getHeight()==layout::height
             &&front_.getPixelAt(520,198).getAlpha()==0&&front_.getPixelAt(100,200).getAlpha()==255
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
+        if(!artworkReady_)return;
+        chassis_=juce::Image(juce::Image::RGB,layout::width,layout::height,true,juce::SoftwareImageType{});
+        juce::Graphics chassis(chassis_);
+        chassis.fillAll(juce::Colour(0xff071219));
+        chassis.drawImageAt(back_,0,0);
+        chassis.drawImageAt(front_,0,0);
+        // A fixed RGB software tile is presented atomically. Read-only
+        // aliases of the original art keep copies and per-frame layout out.
+        waveBase_=back_.getClippedImage(waveRegion_);
+        waveFront_=front_.getClippedImage(waveRegion_);
+        waveTile_=juce::Image(juce::Image::RGB,waveRegion_.getWidth(),waveRegion_.getHeight(),true,
+            juce::SoftwareImageType{});
+        artworkReady_=chassis_.isValid()&&waveBase_.isValid()&&waveFront_.isValid()&&waveTile_.isValid();
+    }
+    void rebuildWaveTile(){
+        if(!waveTile_.isValid())return;
+        // End Graphics (flush software render) before making the tile
+        // available to the presentation paint.
+        {
+            juce::Graphics tile(waveTile_);
+            tile.fillAll(juce::Colour(0xff071219));
+            tile.drawImageAt(waveBase_,0,0);
+            {
+                juce::Graphics::ScopedSaveState scoped(tile);
+                tile.addTransform(juce::AffineTransform::translation(float(-waveRegion_.getX()),float(-waveRegion_.getY())));
+                paintWave(tile);
+            }
+            tile.drawImageAt(waveFront_,0,0);
+        }
+        waveTileValid_=true;
     }
     int liveMidi() const noexcept {
         return presentationFresh_&&visual_.pitchHz>=65.f&&visual_.pitchHz<=900.f&&model_.lanes()[0].level>.012f
@@ -524,15 +556,23 @@ private:
         if(changed||gateChanged)repaint();
     }
     void timerCallback() override {
-        if(!isShowing()){model_.reset();visual_={};presentationFresh_=false;lastFrameMs_=lastTickMs_=0;return;}
+        if(!isShowing()){
+            model_.reset();visual_={};waveTileValid_=false;presentationFresh_=false;
+            lastFrameMs_=lastTickMs_=0;waveDivider_=refreshDivider_=0;return;
+        }
         const auto now=juce::Time::getMillisecondCounterHiRes();
-        const auto dt=lastTickMs_>0?(now-lastTickMs_)*.001:1./60.;lastTickMs_=now;
         HarmonyV2Processor::VisualSnapshot next;
         if(fx_.readVisual(next)&&next.sequence!=visual_.sequence){visual_=next;lastFrameMs_=now;}
         const auto power=readPower_?readPower_():HostPower{};
         const bool fresh=available()&&power.valid&&!power.slot&&!power.rack&&!power.global&&
             lastFrameMs_>0&&now-lastFrameMs_<200.;
-        advancePresentation(fresh,dt);
+        // Limit raster composition to 30 Hz. Keep host control/automation
+        // refresh at its existing cadence and use elapsed wave time.
+        if(++waveDivider_==2){
+            waveDivider_=0;
+            const auto dt=lastTickMs_>0?(now-lastTickMs_)*.001:1./30.;lastTickMs_=now;
+            advancePresentation(fresh,dt);
+        }
         if(++refreshDivider_==3){refreshDivider_=0;refresh();}
     }
     void advancePresentation(bool fresh,double dt){
@@ -543,7 +583,11 @@ private:
             const auto& a=oldLanes[i];const auto& b=model_.lanes()[i];
             waveChanged|=(a.level>=.012f||b.level>=.012f)&&(a.level!=b.level||a.cycles!=b.cycles||a.phase!=b.phase);
         }
-        if(waveChanged)repaint(waveRegion_);
+        if(waveChanged){
+            if(model_.active())rebuildWaveTile();
+            else waveTileValid_=false;
+            repaint(waveRegion_);
+        }
         if(waveChanged||oldFresh!=fresh){repaint(rect(layout::voices));repaint(rect(layout::notes));}
     }
     inline static const juce::Rectangle<int> waveRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
@@ -553,7 +597,8 @@ private:
     static constexpr std::array<std::uint32_t,4> cores_{{0xfff7ffff,0xffbaffff,0xff6de8fc,0xff54dbdc}};
     HarmonyV2Processor& fx_;
     Skin skin_;
-    juce::Image back_,front_;
+    juce::Image back_,front_,chassis_,waveBase_,waveFront_,waveTile_;
+    bool waveTileValid_=false;
     std::array<juce::Slider,8> dials_{};
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
@@ -566,7 +611,7 @@ private:
     std::vector<UserPreset> user_;juce::String userSelected_;Values userSound_{},displayed_=defaultValues();
     HarmonyWaveformModel model_;HarmonyV2Processor::VisualSnapshot visual_{};
     double lastFrameMs_=0,lastTickMs_=0;
-    int refreshDivider_=0;bool artworkReady_=false,presentationFresh_=false;
+    int refreshDivider_=0,waveDivider_=0;bool artworkReady_=false,presentationFresh_=false;
 };
 inline juce::AudioProcessorEditor* HarmonyV2Processor::createEditor(){
     auto editor=std::make_unique<HarmonyV2Editor>(*this);

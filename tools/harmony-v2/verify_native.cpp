@@ -21,6 +21,25 @@ struct HarmonyV2EditorVisualProbe {
                 }
         return count>1000;
     }
+    static bool atomicWaveTile(HarmonyV2Editor& e){
+        if(!e.waveTileValid_||e.waveTile_.hasAlphaChannel()||e.chassis_.hasAlphaChannel())return false;
+        // A Windows 150% pixel-sized dirty rect must repaint the same surface
+        // as full painting, including both opaque side pods at its edge.
+        using F=juce::AffineTransform;
+        constexpr int width=layout::width*3/2,height=layout::height*3/2;
+        const auto dirty=e.waveRegion_.transformedBy(F::scale(1.5f)).getIntersection({0,0,width,height});
+        juce::Image whole(juce::Image::RGB,width,height,true),partial(juce::Image::RGB,width,height,true);
+        const auto draw=[&](juce::Image& image,bool clipped){
+            juce::Graphics g(image);
+            if(clipped)g.reduceClipRegion(dirty);
+            g.addTransform(F::scale(1.5f));e.paint(g);
+        };
+        draw(whole,false);draw(partial,true);
+        for(int y=dirty.getY();y<dirty.getBottom();++y)
+            for(int x=dirty.getX();x<dirty.getRight();++x)
+                if(whole.getPixelAt(x,y)!=partial.getPixelAt(x,y))return false;
+        return true;
+    }
     static void refresh(HarmonyV2Editor& e){e.refresh();}
     static bool geometry(const HarmonyV2Editor& e){
         if(!layout::valid()||e.back_.getWidth()!=layout::width||e.back_.getHeight()!=layout::height)return false;
@@ -304,6 +323,7 @@ int main(){
             const auto active=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffWave(snapshot,active)>300);
             CHECK(HarmonyV2EditorVisualProbe::occlusion(*h,snapshot,active));
+            CHECK(HarmonyV2EditorVisualProbe::atomicWaveTile(*h));
             CHECK(diffRect(snapshot,active,layout::notes)>8);
             CHECK(saveSnapshot(active,"02-voiced"));
             HarmonyV2EditorVisualProbe::step(*h,visual,true,.05);
