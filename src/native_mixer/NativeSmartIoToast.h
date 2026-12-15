@@ -367,19 +367,30 @@ private:
     void ownerMoveChanged(bool moving){
         if(desktopOwnerMoving==moving)return;
         desktopOwnerMoving=moving;
-        if(!moving){
-            if(auto* owner=desktopOwnerComponent.getComponent()){
-                const auto now=owner->getScreenBounds();
-                safeDesktopArea.translate(now.getX()-desktopOwnerBounds.getX(),
-                                          now.getY()-desktopOwnerBounds.getY());
-                desktopOwnerBounds=now;
-            }
-            layoutDesktop();
+        if(moving){
+            // Hide the peer without changing the user's Close choice or recovery state.
+            if(auto* peer=getPeer();isOnDesktop()&&peer)peer->setVisible(false);
+            return;
         }
-        // Suppress only the HWND presentation. Recovery state and dismissal stay intact.
-        if(auto* peer=getPeer();isOnDesktop()&&peer)
-            peer->setVisible(!moving&&isVisible());
-        if(!moving&&isVisible())repaint();
+        // Restore after the owner's native move handling has returned. Showing an
+        // owned HWND from inside WM_EXITSIZEMOVE can leave it hidden on Windows.
+        juce::MessageManager::callAsync(
+            [safe=juce::Component::SafePointer<NativeSmartIoToast>(this),ownerHandle=desktopOwner]{
+                auto* toast=safe.getComponent();
+                if(!toast||toast->desktopOwnerMoving||!toast->isOnDesktop()||
+                   toast->desktopOwner!=ownerHandle)return;
+                if(auto* owner=toast->desktopOwnerComponent.getComponent()){
+                    const auto now=owner->getScreenBounds();
+                    toast->safeDesktopArea.translate(now.getX()-toast->desktopOwnerBounds.getX(),
+                                                     now.getY()-toast->desktopOwnerBounds.getY());
+                    toast->desktopOwnerBounds=now;
+                }else return;
+                toast->layoutDesktop();
+                if(auto* peer=toast->getPeer();peer&&toast->isVisible()){
+                    peer->setVisible(true);
+                    toast->repaint();
+                }
+            });
     }
     void layoutDesktop(){
         if(dragHeld||desktopOwnerMoving)return;

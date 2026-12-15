@@ -1097,8 +1097,7 @@ int main(int argc,char** argv){
         controlOwner->requestEditorClose();
         assert(controlOwner->requestFreshState()==Fresh::pending);
         await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
-        std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS
-";
+        std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         std::cout<<"OPEN_EDITOR_FRESH_STATE_CONTINUITY_PASS\n";
         {
             const auto params=controlOwner->browseParameters();
