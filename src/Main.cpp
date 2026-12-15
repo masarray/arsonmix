@@ -6784,6 +6784,11 @@ private:
             }
 #endif
             obj->setProperty("secondaryOutputName",live.getProperty("secondaryOutputName",""));
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            obj->setProperty("standbyOutputSupported",true);
+            obj->setProperty("standbyOutputName",engine_.standbyOutputName());
+            obj->setProperty("standbyOutputStatus",engine_.standbyOutputStatus());
+#endif
             obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
             obj->setProperty("secondaryOutputRecoveryName",secondaryRecoveryName());
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -9011,6 +9016,7 @@ private:
     juce::String outputHoldReason_="NONE";
     void setOutputHoldReason(const char* reason) {
         operatorOutputMuted_=reason!=nullptr;
+        engine_.setStandbyOperatorHold(operatorOutputMuted_);
         if(reason!=nullptr)mainAuthorizedEpoch_=0;
         outputHoldReason_=reason!=nullptr?reason:"NONE";
     }
@@ -9824,6 +9830,67 @@ private:
         result->setProperty("hasSavedOutput",secondaryPreference_&&secondaryPreference_->prepare);
         result->setProperty("error",inventory.error);
         deliverSecondaryOutput("arMixSecondaryOutputInventory",juce::var(result.release()));
+    }
+    bool standbyPreferenceLoaded_=false;
+    juce::File standbyPreferenceFile() const {
+        return machineSettingsDirectory().getChildFile("main-backup-wasapi.json");
+    }
+    void loadStandbyPreference() {
+        if(std::exchange(standbyPreferenceLoaded_,true))return;
+        const auto file=standbyPreferenceFile();
+        if(!file.existsAsFile()||file.getSize()<=0||file.getSize()>16384)return;
+        const auto saved=juce::JSON::parse(file.loadFileAsString());
+        const auto name=saved.getProperty("name",{}),id=saved.getProperty("endpointId",{});
+        if(saved.getProperty("version",{})!=juce::var(1)||!name.isString()||!id.isString())return;
+        const auto label=name.toString(),identity=id.toString();
+        if(label.isEmpty()||label.length()>240||identity.isEmpty()||identity.length()>2048)return;
+        engine_.setStandbyEndpoint({label.toWideCharPointer(),identity.toWideCharPointer()});
+    }
+    void selectStandbyPreference(const juce::var& args) {
+        loadStandbyPreference();
+        const auto request=args.getProperty("requestId",{}).toString();
+        const auto token=args.getProperty("inventoryId",{}).toString();
+        const auto value=args.getProperty("value",{});
+        const auto disable=args.getProperty("disable",false)==juce::var(true);
+        const auto scope=juce::String(std::to_string(engine_.dryRoutingLabEpoch()))+"/"+
+            juce::String(std::to_string(workspaceGeneration_));
+        juce::String error;
+        LiveAudioEngine::StandbyEndpoint selected;
+        if(!request.startsWith("svg-mon-o-")||request.length()>64||
+           args.getProperty("expectedScope",{})!=juce::var(scope)||
+           (!disable&&(deviceApply_.busy()||pendingDeviceApply_)))
+            error="Audio context changed. Open the backup menu again.";
+        else if(!disable){
+            const auto name=value.toString();
+            const auto it=secondaryPublishedIds_.find(name);
+            if(!value.isString()||token.isEmpty()||token!=secondaryPublishedInventory_||
+               secondaryInventoryRevision_!=playbackTopologyRevision()||it==secondaryPublishedIds_.end())
+                error="Playback devices changed. Refresh the list and choose again.";
+            else selected={name.toWideCharPointer(),it->second};
+            if(error.isEmpty()&&!selected.valid())error="Choose a verified named WASAPI endpoint.";
+        }
+        if(error.isEmpty()){
+            auto data=std::make_unique<juce::DynamicObject>();
+            data->setProperty("version",1);
+            data->setProperty("name",juce::String(selected.name.c_str()));
+            data->setProperty("endpointId",juce::String(selected.id.c_str()));
+            const auto persisted=machineSettingsDirectory().createDirectory().wasOk()&&
+                standbyPreferenceFile().replaceWithText(juce::JSON::toString(juce::var(data.release()),true));
+            // Never authorize a choice that could not be persisted. Removing
+            // permission takes effect locally even if the disk has failed.
+            if(persisted||disable)engine_.setStandbyEndpoint(std::move(selected));
+            if(!persisted)error=disable?"Backup disabled for this session; could not update settings.":
+                "Backup not changed: the device preference could not be saved.";
+        }
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",request);
+        ack->setProperty("action","standbyOutputSelect");
+        ack->setProperty("ok",error.isEmpty());
+        ack->setProperty("error",error);
+        deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
+        emitApprovedNativeSnapshot();
+        emitNotice(error.isNotEmpty()?error:disable?"MAIN backup disabled.":
+            "MAIN backup saved. It opens only if the primary device stops.",error.isNotEmpty());
     }
     void requestSecondaryInventory(const juce::var& args) {
         const auto id=args.getProperty("requestId",{}).toString();
@@ -15873,6 +15940,9 @@ private:
            action=="audioDeviceApply"||action=="audioSetup"||action=="audioDriverPanel"))
             cancelPendingFxRackTransition("Superseded by operator action");
         if(action=="secondaryOutputInventory")return requestSecondaryInventory(args);
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(action=="standbyOutputSelect"&&nativeMixerTarget())return selectStandbyPreference(args);
+#endif
         if(action=="secondaryOutputSource"){
             const auto value=args.getProperty("value",{});
             const auto request=args.getProperty("requestId",{}).toString();
@@ -23123,8 +23193,14 @@ private:
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
         serviceDlmsProfile();
-        if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy())
+        if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy()){
             engine_.serviceDiscardClock();
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            loadStandbyPreference();
+            engine_.setStandbyOperatorHold(operatorOutputMuted_);
+            engine_.serviceStandbyOutput(playbackTopologyRevision(),monotonicMilliseconds());
+#endif
+        }
         // Full FX autosave while disarmed OR on explicitly live-safe native
         // owners. A live control-only checkpoint never reads a vendor:
         // its IO worker attaches the last verified binary hashes by exact

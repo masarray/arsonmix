@@ -75,6 +75,7 @@ public:
         epoch_.store(0,std::memory_order_release);
         output_.invalidateSource();
     }
+    void setContentMuted(bool value) noexcept {output_.setContentMuted(value);}
     bool ready(std::uint64_t epoch) const noexcept{return capture(epoch)!=0;}
     Ticket capture(std::uint64_t epoch) const noexcept{
         if(!epoch||epoch_.load(std::memory_order_acquire)!=epoch)return 0;

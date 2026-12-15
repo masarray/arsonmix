@@ -9,6 +9,8 @@
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/PerformanceCapturePolicy.h"
 #include "../engine/core/PrimaryRenderClock.h"
+#include "../engine/device/StandbyPlaybackPolicy.h"
+#include <limits>
 #include <cstring>
 #include <array>
 #include <cassert>
@@ -52,8 +54,52 @@ static void verifySingleClockHandoff(){
     assert(!Clock::Lease(clock,next)&&clock.stoppedProof()&&!Clock::Lease(clock));
 }
 
+static void verifyStandbyPlaybackPolicy(){
+    using namespace armix::device;
+    StandbyPlaybackAttempt attempt;
+    assert(!attempt.begin(0,1,1));
+    assert(attempt.begin(20,7,1000));
+    assert(!attempt.begin(20,8,5000)); // still opening
+    attempt.finish(19,true); // late completion cannot authorize this episode
+    assert(!attempt.begin(20,8,5000));
+    attempt.finish(20,false);
+    assert(!attempt.begin(20,7,4000)); // no topology change
+    assert(!attempt.begin(20,8,2900)); // no retry storm
+    assert(attempt.begin(20,8,3000));
+    attempt.finish(20,false);
+    assert(!attempt.begin(20,9,8000));
+    assert(attempt.begin(36,9,8000));
+    attempt.finish(36,true);
+    assert(!attempt.begin(36,10,12000)); // do not replace a verified active sink
+    attempt.lost(35);
+    assert(!attempt.begin(36,10,12000)); // stale sink STOP
+    attempt.lost(36);
+    assert(!attempt.begin(36,9,12000));
+    assert(attempt.begin(36,10,12000)); // exact sink can reappear once
+
+    StandbyPlaybackEnvelope envelope;
+    std::array<float,256> l{},r{};
+    l.fill(4.f);r.fill(-4.f);
+    envelope.process(20,41,48000,2.f,false,l.data(),r.data(),256);
+    assert(l.front()>0.f&&l.front()<.001f&&l.back()>l.front()&&l.back()<.125f);
+    for(int j=0;j<9;++j){
+        l.fill(5.f);r.fill(-5.f);
+        envelope.process(20,41,48000,2.f,false,l.data(),r.data(),256);
+        for(std::size_t i=0;i<l.size();++i)assert(l[i]<=.125f&&l[i]==-r[i]);
+    }
+    assert(l.back()==.125f);
+    l.fill(.2f);r.fill(-.1f);
+    envelope.process(20,41,48000,0.f,false,l.data(),r.data(),256);
+    assert(l[80]==0.f&&r[80]==0.f); // MAIN fader zero is not undone
+    l.fill(.6f);r.fill(.2f);
+    r[10]=std::numeric_limits<float>::infinity();
+    envelope.process(36,42,48000,1.f,true,l.data(),r.data(),256);
+    assert(l.front()>0.f&&l.front()<.001f&&l[42]==r[42]);
+    assert(l[10]==0.f&&r[10]==0.f);
+}
 int main() {
     verifySingleClockHandoff();
+    verifyStandbyPlaybackPolicy();
     using namespace armix::device;
     using armix::diagnostics::PerformanceCaptureScope;
     using armix::diagnostics::performanceCaptureDurationMs;

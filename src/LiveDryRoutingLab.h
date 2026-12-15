@@ -5660,10 +5660,11 @@ public:
     }
     struct DiscardSession {
         std::uint64_t epoch{},revision{};
+        bool padRouted=false;
         explicit operator bool() const noexcept {return epoch&&revision;}
     };
     using DiscardScratch=armix::mixer::DynamicNativeSessionPublisher::DiscardScratch;
-    DiscardSession discardSession(int frames) const noexcept {
+    DiscardSession discardSession(int frames,std::uint64_t padDeck) const noexcept {
         // Never run the original CH1 loan or a vendor processor from this
         // worker. START is free to prepare device/legacy state immediately.
         if(channelIdPhysicalPcmActive()||
@@ -5671,13 +5672,18 @@ public:
                return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
            }))return {};
         const auto ep=nativeAccepted_.deviceEpoch,rev=nativeAccepted_.pcmRevision;
-        return nativePublisher_.canRenderDiscard(ep,rev,frames)?DiscardSession{ep,rev}:DiscardSession{};
+        if(!nativePublisher_.canRenderDiscard(ep,rev,frames))return {};
+        const bool padRouted=std::any_of(nativeAccepted_.graph.request.sources.begin(),
+            nativeAccepted_.graph.request.sources.end(),[&](const auto& source){
+                return source.kind==armix::mixer::DynamicSourceKind::playerDeck&&source.deckId==padDeck;
+            });
+        return {ep,rev,padRouted};
     }
-    bool renderDiscard(DiscardSession session,int frames,DiscardScratch& scratch) noexcept {
-        // Worker consumes no shared device-ingress state: a JUCE START can
-        // reset Browser/Player/SoundPad buffers independently. Only the
-        // snapshot-pinned mixer/owned native FX and discard scratch are used.
-        return nativePublisher_.renderDiscardOnly(session.epoch,session.revision,frames,scratch,{},
+    bool renderDiscard(DiscardSession session,int frames,DiscardScratch& scratch,
+                       std::span<const armix::mixer::DynamicPlayerPcmBlock> padPcm) noexcept {
+        // Only lease-scoped SoundPad PCM is admitted. Browser, application
+        // capture and Player retain their separate JUCE lifecycle fences.
+        return nativePublisher_.renderDiscardOnly(session.epoch,session.revision,frames,scratch,padPcm,
            [](armix::mixer::ChannelId,float*,float*,int) noexcept {});
     }
     bool hasRetainedNativeSession() const noexcept {

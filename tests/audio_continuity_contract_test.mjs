@@ -1852,8 +1852,29 @@ test('drain clock takes only a confirmed STOP and never impersonates hardware',(
  assert.match(stop,/dryRoutingLab_\.deviceStopped\(\)[\s\S]*?primaryRenderClock_\.hardwareStopped\(\)/);
  assert.match(service,/!independent_\.active\(\)&&!secondaryOutput_\.armed\(\)/);
  assert.match(service,/stoppedProof\(\)[\s\S]*tryStandby\(proof\)/);
- assert.match(service,/renderDiscard\(session,n,discardScratch_\)/);
+ assert.match(service,/renderDiscard\(session,n,discardScratch_,/);
  assert.doesNotMatch(service,/setOutputMuted|setAudioDeviceSetup|audioDeviceIOCallback|publishDriverBufferPeaks|callbackCompletedCount_/);
- assert.match(lab,/renderDiscardOnly\(session\.epoch,session\.revision,frames,scratch,\{\}/);
- assert.match(main,/serviceDlmsProfile\(\);\s*if\(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_\.busy\(\)\)\s*engine_\.serviceDiscardClock\(\)/);
+ assert.match(lab,/renderDiscardOnly\(session\.epoch,session\.revision,frames,scratch,padPcm/);
+ assert.match(main,/serviceDlmsProfile\(\);\s*if\(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_\.busy\(\)\)\s*\{[^}]*engine_\.serviceDiscardClock\(\)/);
+});
+
+test('backup playback requires explicit WASAPI inventory, never Windows default or hardware reapply',()=>{
+ const select=main.split('void selectStandbyPreference(')[1].split('void requestSecondaryInventory(')[0];
+ const run=engine.split('void serviceStandbyOutput(')[1].split('bool independentClockActive()')[0];
+ const publish=engine.split('void publishStandbyOutput(')[1].split('standbyOutput_;')[0];
+ const worker=engine.split('void serviceDiscardClock()')[1].split('void serviceStandbyOutput(')[0];
+ const panel=read('src/native_mixer/NativeSecondaryOutputPanel.h');
+ assert.match(select,/token!=secondaryPublishedInventory_/);
+ assert.match(select,/secondaryInventoryRevision_!=playbackTopologyRevision\(\)/);
+ assert.match(select,/it->second/);
+ assert.match(select,/persisted\|\|disable/);
+ assert.match(run,/!primaryRenderClock_\.standbyCurrent\(clock\)/);
+ assert.match(run,/result->device\.id==standbySelection_\.id/);
+ assert.match(run,/standbyOutput_\.connect\(standbySelection_,\{\},clock/);
+ assert.doesNotMatch(run,/GetDefaultAudioEndpoint|setAudioDeviceSetup|openSelectedAudioDevice|setOutputMuted/);
+ assert.match(publish,/standbyEnvelope_\.process\(clock,ticket/);
+ assert.match(publish,/standbyOutputClock_\.load\(std::memory_order_acquire\)==clock/);
+ assert.match(worker,/session\.padRouted&&padEpoch&&padEpoch==soundPad_\.epoch\(\)/);
+ assert.doesNotMatch(worker,/browserIngress_\.pull|applicationIngress_\.pull|playerDeck_\.pull/);
+ assert.match(panel,/MAIN backup on device loss/);
 });

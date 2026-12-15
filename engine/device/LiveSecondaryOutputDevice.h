@@ -54,10 +54,12 @@ class LiveSecondaryOutputDevice final {
                 owner.bridge_.pull(output,2,frames);
                 // A STOP/fault racing the pull cannot leave old audio in
                 // this callback's destination after the gate was revoked.
-                if(!owner.ticketValid(ticket)){
+                const auto silence=[&]{
                     juce::FloatVectorOperations::clear(output[0],frames);
                     juce::FloatVectorOperations::clear(output[1],frames);
-                }
+                };
+                if(!owner.ticketValid(ticket))silence();
+                else if(owner.contentMuted_.load(std::memory_order_acquire))silence();
             }
             owner.consumers_.fetch_sub(1);
         }
@@ -184,6 +186,7 @@ public:
         ready_.store(true,std::memory_order_release);
         return admission_.authorize(ticket)&&!faulted();
     }
+    void setContentMuted(bool value) noexcept {contentMuted_.store(value,std::memory_order_release);}
     void disarm() noexcept {admission_.revoke();}
     // Any direct clock restart invalidates the prepared source-rate ASRC.
     // Reconnect explicitly; never resume using stale sample-rate assumptions.
@@ -254,6 +257,7 @@ private:
      juce::String name_,endpointHash_;
     std::wstring endpointId_;
     double renderRate_=0,targetMs_=0;
+    std::atomic<bool> contentMuted_{false}; // optionally gate a verified fallback sink only
     std::atomic<bool> ready_{false},fault_{false},expectedRunning_{false},shared_{false};
     SecondaryOutputGeneration admission_;
     std::atomic<unsigned> publishers_{0},consumers_{0};

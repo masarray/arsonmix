@@ -31,6 +31,8 @@ public:
             message.clear();quickAnchor=nullptr;endpointNames.clear();sharedExt.clear();sharedDlms.clear();
         }
         accepted=s.getProperty("secondaryOutputName",{}).toString();
+        standby=s.getProperty("standbyOutputName",{}).toString();
+        standbySupported=s.getProperty("standbyOutputSupported",{})==juce::var(true);
         ready=s.getProperty("secondaryMainReady",{})==juce::var(true);
         armed=s.getProperty("physicalBusSecondaryArmed",{})==juce::var(true);
         recovering=s.getProperty("secondaryOutputRecovering",{})==juce::var(true);
@@ -39,7 +41,9 @@ public:
         settle();
         const auto label=recovering?juce::String("Reconnecting"):fault?juce::String("Needs attention"):
             ready?(armed?juce::String("Enabled"):juce::String("Muted")):juce::String("Disconnected");
-        const auto text="STREAM / MAIN MON  |  "+label+(accepted.isNotEmpty()?"  |  "+accepted:juce::String{});
+        const auto backupStatus=s.getProperty("standbyOutputStatus",{}).toString();
+        const auto text=backupStatus.isNotEmpty()?"MAIN BACKUP  |  "+backupStatus+"  |  "+standby:
+            "STREAM / MAIN MON  |  "+label+(accepted.isNotEmpty()?"  |  "+accepted:juce::String{});
         if(text!=status){status=text;repaint();}
         sync();
         if(changed&&isShowing())read();
@@ -127,8 +131,8 @@ private:
         return sharedExt.contains(name)?name+"  |  SUM EXT":name;
     }
     juce::TextButton enable{"Enable output"},disconnect{"Disconnect"},refresh{"Refresh"};
-    juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,message;
-    bool ready=false,armed=false,recovering=false,fault=false,offered=false,saved=false,suspended=false;
+    juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,standby,message;
+    bool ready=false,armed=false,recovering=false,fault=false,offered=false,saved=false,suspended=false,standbySupported=false;
     juce::Component::SafePointer<juce::Component> quickAnchor;
     juce::Rectangle<int> quickBounds;
     void showQuickMenu(){
@@ -146,13 +150,29 @@ private:
         }
         if(names.isEmpty())menu.addItem(2,message.isNotEmpty()?message:
             canChoose?"No separate playback device available":"Waiting for playback devices",false);
+        constexpr int backupNone=10000,backupBase=10001;
+        juce::PopupMenu backup;
+        backup.addItem(backupNone,"No backup output",standby.isNotEmpty(),standby.isEmpty());
+        juce::StringArray backups;
+        if(canChoose)for(const auto& name:names){
+            if(sharedExt.contains(name)||sharedDlms.contains(name))continue;
+            backups.add(name);
+            backup.addItem(backupBase+backups.size()-1,name,true,standby==name);
+        }
+        if(standbySupported)menu.addSubMenu(standby.isEmpty()?"MAIN backup on device loss":
+            "MAIN backup: "+standby,backup,standby.isNotEmpty()||!backups.isEmpty());
         auto safe=juce::Component::SafePointer<NativeSecondaryOutputPanel>(this);
         const auto expectedScope=scope,expectedToken=token;
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor.getComponent())
             .withTargetScreenArea(quickBounds).withMinimumWidth(quickBounds.getWidth()),
-            [safe,anchor,names,expectedScope,expectedToken,canChoose](int n){
+            [safe,anchor,names,backups,expectedScope,expectedToken,canChoose](int n){
                 if(!safe||!anchor||!anchor->isShowing()||safe->scope!=expectedScope||safe->suspended||
-                   !safe->offered||safe->pending.id.isNotEmpty())return;
+                   safe->pending.id.isNotEmpty())return;
+                if(n==backupNone&&safe->standbySupported){safe->send("standbyOutputSelect",{});return;}
+                if(safe->standbySupported&&n>=backupBase&&n<backupBase+backups.size()&&safe->token==expectedToken&&canChoose){
+                    safe->send("standbyOutputSelect",backups[n-backupBase]);return;
+                }
+                if(!safe->offered)return;
                 if(n==1&&safe->canDisconnect())safe->send("secondaryOutputStop",{});
                 if(canChoose&&n>=2&&n<=names.size()+1&&safe->token==expectedToken)
                     safe->send("secondaryOutputEnable",names[n-2]);
@@ -169,7 +189,9 @@ private:
     }
     void settle(){
         if(!pending.acked)return;
-        if(pending.action=="secondaryOutputEnable"||pending.action=="secondaryOutputArm"){
+        if(pending.action=="standbyOutputSelect"){
+            if(standby!=pending.name)return;
+        }else if(pending.action=="secondaryOutputEnable"||pending.action=="secondaryOutputArm"){
             if(!fault&&(!ready||!armed||accepted!=pending.name))return;
             if(fault)message="Playback output needs attention. Disconnect before retrying.";
             else saved=true;
@@ -184,7 +206,12 @@ private:
         const auto id="svg-mon-o-"+juce::Uuid().toDashedString();
         pending={id,action,name,false};message.clear();sync();repaint();
         auto q=std::make_unique<juce::DynamicObject>();q->setProperty("action",action);q->setProperty("requestId",id);
-        if(pending.action=="secondaryOutputArm"){
+        if(pending.action=="standbyOutputSelect"){
+            q->setProperty("value",name);
+            q->setProperty("disable",name.isEmpty());
+            q->setProperty("inventoryId",token);
+            q->setProperty("expectedScope",scope);
+        }else if(pending.action=="secondaryOutputArm"){
             q->setProperty("value",true);q->setProperty("expectedEndpoint",name);q->setProperty("expectedScope",scope);
         }else if(name.isNotEmpty()){
             q->setProperty("value",name);q->setProperty("inventoryId",token);q->setProperty("expectedScope",scope);
