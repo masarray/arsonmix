@@ -9765,7 +9765,14 @@ private:
     juce::String secondaryInventoryRequest_,secondaryPublishedInventory_;
     std::map<juce::String,std::wstring> secondaryPublishedIds_;
     std::optional<juce::var> pendingSecondaryStop_;
-    std::uint64_t secondaryInventoryAt_=0;
+    std::uint64_t secondaryInventoryAt_=0,secondaryInventoryRevision_=0;
+    std::uint64_t playbackTopologyRevision() const noexcept {
+#if defined(_WIN32)
+        return audioEndpointArrival_.topologyRevision();
+#else
+        return 0;
+#endif
+    }
     void deliverSecondaryOutput(const juce::String& event,const juce::var& payload){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){
@@ -9815,13 +9822,18 @@ private:
         if(id.isEmpty()||id.length()>64)return;
         secondaryInventoryRequest_=id; // newest correlated request wins
         if(secondaryInventoryFlight_.valid())return;
+        const auto revision=playbackTopologyRevision();
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
-        if(!bool(args.getProperty("force",false))&&secondaryInventoryCache_&&
+        if(!bool(args.getProperty("force",false))&&secondaryInventoryRevision_==revision&&secondaryInventoryCache_&&
            secondaryInventoryCache_->error.isEmpty()&&now>=secondaryInventoryAt_&&
            now-secondaryInventoryAt_<2000) {
             emitSecondaryInventory();
             return;
         }
+        startSecondaryInventory(revision);
+    }
+    void startSecondaryInventory(std::uint64_t revision) {
+        secondaryInventoryRevision_=revision;
         try {
             secondaryInventoryFlight_=std::async(std::launch::async,[] {
                 return armix::device::WasapiEndpointIdentityGuard::renderInventory();
@@ -9836,6 +9848,14 @@ private:
            secondaryInventoryFlight_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
         try {secondaryInventoryCache_=secondaryInventoryFlight_.get();}
         catch(...) {secondaryInventoryCache_=SecondaryInventory{{},"Cannot read playback devices"};}
+        const auto revision=playbackTopologyRevision();
+        if(secondaryInventoryRevision_!=revision) {
+            // An event superseded the worker result. Reuse the same request ID;
+            // never publish a pre-unplug scan or start a second concurrent flight.
+            secondaryInventoryCache_.reset();
+            if(secondaryInventoryRequest_.isNotEmpty())startSecondaryInventory(revision);
+            return;
+        }
         secondaryInventoryAt_=static_cast<std::uint64_t>(monotonicMilliseconds());
         emitSecondaryInventory();
     }

@@ -1814,3 +1814,15 @@ test('copy, rack files and full mixer Save share a fresh VST3 receipt while edit
  assert.match(clipboard,/if\(copy\)\{[\s\S]*?copiedFxSettings_=std::move\(\*rack\)/);
  assert.doesNotMatch(clipboard,/SystemClipboard|setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
 });
+
+test('MMDevice detach invalidates stale MON scans without touching the render graph', () => {
+ const notification=read('engine/device/WindowsEndpointArrival.h');
+ assert.match(notification,/OnDeviceRemoved\(LPCWSTR\) override \{\s*topologyChanged\(\);\s*return S_OK;/);
+ assert.match(notification,/OnDeviceStateChanged\(LPCWSTR, DWORD state\) override \{\s*topologyChanged\(\);/);
+ assert.match(notification,/void topologyChanged\(\) noexcept \{revision_\.fetch_add\(1,std::memory_order_release\);\}/);
+ const inventory=main.slice(main.indexOf('void requestSecondaryInventory'),main.indexOf('void serviceStartupSecondaryPreparation'));
+ assert.match(inventory,/secondaryInventoryRevision_==revision&&secondaryInventoryCache_/);
+ assert.match(inventory,/if\(secondaryInventoryFlight_\.valid\(\)\)return;/);
+ assert.match(inventory,/if\(secondaryInventoryRevision_!=revision\) \{[\s\S]*?secondaryInventoryCache_\.reset\(\);[\s\S]*?startSecondaryInventory\(revision\);\s*return;/);
+ assert.doesNotMatch(inventory,/setOutputMuted|openSelectedAudioDevice|beginManualAudioSetup/);
+});
