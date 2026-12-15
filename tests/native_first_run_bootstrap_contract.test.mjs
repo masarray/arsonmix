@@ -281,10 +281,21 @@ test('Windows Assistant owns a nonmodal native peer, no system-wide topmost or m
   assert.match(toast,/setAlwaysOnTop\(false\)[\s\S]*?addToDesktop\(juce::ComponentPeer::windowIsTemporary/);
   assert.match(toast,/attachOwnedPopup[\s\S]*?installPassivePopupInput/);
   assert.match(toast,/audio-assistant-desktop-v1\.txt/);
-  assert.match(toast,/desktopPosition=reachableDesktop\(next\)/);
+  assert.match(toast,/desktopPosition=reachableDesktop\(getPosition\(\)\)/);
   assert.match(toast,/desktopOwnerBounds.getRight\(\)\+gap\+width/);
   assert.doesNotMatch(toast,/enterModalState|setMasterGain|setOutputMuted/);
   assert.match(owner,/HTCLIENT:HTTRANSPARENT/);
   assert.match(owner,/WM_MOUSEACTIVATE\)return MA_NOACTIVATE/);
   assert.match(owner,/WM_NCDESTROY[\s\S]*?delete input/);
+});
+
+test('Assistant body drag keeps a fixed desktop anchor and clamps only on release',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const script=read('scripts/verify_native_mixer_normal_launch.ps1');
+  assert.match(toast,/grip\.setBounds\(getLocalBounds\(\)\)[\s\S]*?grip\.setSurface\(panelBounds\(\)\)/);
+  assert.match(toast,/pointerDown=e\.source\.getScreenPosition\(\)[\s\S]*?e\.source\.getScreenPosition\(\)-pointerDown/);
+  assert.doesNotMatch(toast,/getMouseDownScreenPosition/);
+  assert.match(toast,/dragOrigin\+delta[\s\S]*?setTopLeftPosition\(next\)[\s\S]*?grip\.onEnd=[\s\S]*?reachableDesktop\(getPosition\(\)\)/);
+  assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
+  assert.match(script,/AssistantHit\(\$assistant,0\) -ne -1[\s\S]*?AssistantHit\(\$assistant,1\) -ne 1[\s\S]*?AssistantVisibilityDuringOwnerMove\(\$h,\$assistant\)/);
 });

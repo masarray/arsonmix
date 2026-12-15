@@ -125,6 +125,44 @@ bool installPassivePopupInput(void* nativePopup,void* context,PopupHit hit) noex
     delete input;
     return false;
 }
+namespace {
+constexpr UINT_PTR ownerMoveSubclassId=0xA52;
+struct OwnerMoveInput { void* context; PopupOwnerMove callback; };
+LRESULT CALLBACK popupOwnerMoveProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,
+                                   UINT_PTR id,DWORD_PTR ref){
+    auto* input=reinterpret_cast<OwnerMoveInput*>(ref);
+    if(msg==WM_ENTERSIZEMOVE)input->callback(input->context,true);
+    if(msg==WM_EXITSIZEMOVE)input->callback(input->context,false);
+    if(msg==WM_NCDESTROY){
+        ::RemoveWindowSubclass(hwnd,popupOwnerMoveProc,id);
+        delete input;
+    }
+    return ::DefSubclassProc(hwnd,msg,wp,lp);
+}
+}
+bool installPopupOwnerMoveObserver(void* nativeOwner,void* context,PopupOwnerMove callback) noexcept{
+    const auto hwnd=static_cast<HWND>(nativeOwner);
+    if(!hwnd||!context||!callback)return false;
+    DWORD_PTR existing=0;
+    if(::GetWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId,&existing)){
+        auto* input=reinterpret_cast<OwnerMoveInput*>(existing);
+        return input->context==context&&input->callback==callback;
+    }
+    auto* input=new (std::nothrow) OwnerMoveInput{context,callback};
+    if(!input)return false;
+    if(::SetWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId,reinterpret_cast<DWORD_PTR>(input)))
+        return true;
+    delete input;
+    return false;
+}
+void removePopupOwnerMoveObserver(void* nativeOwner,void* context) noexcept{
+    const auto hwnd=static_cast<HWND>(nativeOwner);
+    DWORD_PTR existing=0;
+    if(hwnd&&::GetWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId,&existing)){
+        auto* input=reinterpret_cast<OwnerMoveInput*>(existing);
+        if(input->context==context&&::RemoveWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId))delete input;
+    }
+}
 // A JUCE visible flag alone is not a Windows presentation receipt.
 // Recover an OS-hidden owned popup only while its mixer is actually visible.
 // No foreground stealing, TOPMOST, owner change or audio work.

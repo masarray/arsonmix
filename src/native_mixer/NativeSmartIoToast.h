@@ -24,8 +24,8 @@ public:
         return 1.f-.45f*easing;
     }
     NativeSmartIoToast() {
-        // Only the drag handle, Close and explicit recovery actions capture input.
-        // The rest remains click-through, including over the Browser canvas.
+        // The painted body is the drag target; buttons sit above it.
+        // Transparent corners and the shadow still pass input through.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
         addAndMakeVisible(grip);
@@ -35,15 +35,15 @@ public:
         useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{if(phase==Stage::recovery&&onManual)onManual();};
-        grip.onStart=[this]{dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
+        grip.onStart=[this]{dragHeld=true;dragOrigin=getPosition();keepSurfaceOpaque(juce::Time::getMillisecondCounter());};
         grip.onMove=[this](juce::Point<int> delta){
             if(delta==juce::Point<int>{}&&!dragged)return;
             const auto next=dragOrigin+delta;
 #if JUCE_WINDOWS
             if(isOnDesktop()){
                 dragged=true;
-                desktopPosition=reachableDesktop(next);
-                setTopLeftPosition(*desktopPosition);
+                // Follow the held pointer across displays. Clamp only on drop.
+                setTopLeftPosition(next);
                 return;
             }
 #endif
@@ -58,8 +58,11 @@ public:
             dragged=true;setTopLeftPosition(placement.getX()+x,placement.getY()+y);
         };
         grip.onEnd=[this]{
+            dragHeld=false;
 #if JUCE_WINDOWS
             if(isOnDesktop()){
+                if(dragged)desktopPosition=reachableDesktop(getPosition());
+                if(dragged)layoutDesktop();
                 if(dragged&&desktopPosition&&desktopPositionFile!=juce::File{}&&
                    desktopPositionFile.getParentDirectory().createDirectory().wasOk())
                     static_cast<void>(desktopPositionFile.replaceWithText(
@@ -68,6 +71,7 @@ public:
                 return;
             }
 #endif
+            if(dragged)relayoutPlacement();
             if(dragged&&positionFile!=juce::File{}&&positionFile.getParentDirectory().createDirectory().wasOk()){
                 // Store once on release, never on resize, animation or audio readback.
                 static_cast<void>(positionFile.replaceWithText(juce::String(relative.x,6)+","+juce::String(relative.y,6)));
@@ -85,6 +89,7 @@ public:
 #if JUCE_WINDOWS
         // Native hit testing refers to our controls. Retire the peer before
         // members are destroyed (the hook removes itself on WM_NCDESTROY).
+        armix::ui::win32::removePopupOwnerMoveObserver(desktopOwner,this);
         if(isOnDesktop())removeFromDesktop();
 #endif
     }
@@ -129,7 +134,7 @@ public:
         if(isOnDesktop()&&desktopOwner==handle){
             if(safeDesktopArea!=safeScreenArea||desktopOwnerBounds!=nextOwner){
                 safeDesktopArea=safeScreenArea;desktopOwnerBounds=nextOwner;
-                if(!dragged)layoutDesktop();
+                layoutDesktop();
             }
             return true;
         }
@@ -137,6 +142,8 @@ public:
         auto* parent=getParentComponent();
         const bool wasVisible=isVisible();
         setVisible(false);
+        armix::ui::win32::removePopupOwnerMoveObserver(desktopOwner,this);
+        desktopOwnerMoving=false;
         if(isOnDesktop())removeFromDesktop();
         else if(parent){
             fallbackParent=parent;
@@ -152,14 +159,18 @@ public:
             auto& toast=*static_cast<NativeSmartIoToast*>(context);
             const juce::Point<int> p{int(nx*toast.getWidth()),int(ny*toast.getHeight())};
             if(nx<0||ny<0||nx>=1||ny>=1)return false;
-            if(toast.grip.isVisible()&&toast.grip.getBounds().contains(p))return true;
+            if(toast.grip.isVisible()&&toast.grip.hitTest(p.x,p.y))return true;
             if(toast.close.isVisible()&&toast.close.getBounds().contains(p)&&
                toast.close.hitTest(p.x-toast.close.getX(),p.y-toast.close.getY()))return true;
             return (toast.useDevice.isVisible()&&toast.useDevice.getBounds().contains(p))||
                    (toast.manual.isVisible()&&toast.manual.getBounds().contains(p));
         };
+        const auto ownerMove=[](void* context,bool moving){
+            static_cast<NativeSmartIoToast*>(context)->ownerMoveChanged(moving);
+        };
         if(!popup||!armix::ui::win32::attachOwnedPopup(popup->getNativeHandle(),handle)||
-           !armix::ui::win32::installPassivePopupInput(popup->getNativeHandle(),this,applyHit)){
+           !armix::ui::win32::installPassivePopupInput(popup->getNativeHandle(),this,applyHit)||
+           !armix::ui::win32::installPopupOwnerMoveObserver(handle,this,ownerMove)){
             desktopOwner=nullptr;desktopFailedOwner=handle;
             removeFromDesktop();
             setAlwaysOnTop(true);
@@ -168,6 +179,7 @@ public:
             return false;
         }
         desktopOwner=handle;
+        desktopOwnerComponent=&owner;
         setVisible(wasVisible);
         return true;
 #else
@@ -180,6 +192,7 @@ public:
         if(isOnDesktop()){layoutDesktop();return;}
 #endif
         placement=area;
+        if(dragHeld)return;
         const int height=std::min(area.getHeight(),hasActions()?recoveryHeight:preferredHeight);
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
@@ -261,7 +274,8 @@ public:
         }
     }
     void resized() override {
-        grip.setBounds(getWidth()/2-21,2,42,15);
+        grip.setBounds(getLocalBounds());
+        grip.setSurface(panelBounds());
         close.setBounds(getWidth()-32,7,24,24);
         auto actions=getLocalBounds().reduced(10,0).removeFromBottom(38).withHeight(27);
         if(useDevice.isVisible()){
@@ -334,7 +348,25 @@ private:
         return {juce::jlimit(area.getX(),juce::jmax(area.getX(),area.getRight()-getWidth()),point.x),
                 juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-getHeight()),point.y)};
     }
+    void ownerMoveChanged(bool moving){
+        if(desktopOwnerMoving==moving)return;
+        desktopOwnerMoving=moving;
+        if(!moving){
+            if(auto* owner=desktopOwnerComponent.getComponent()){
+                const auto now=owner->getScreenBounds();
+                safeDesktopArea.translate(now.getX()-desktopOwnerBounds.getX(),
+                                          now.getY()-desktopOwnerBounds.getY());
+                desktopOwnerBounds=now;
+            }
+            layoutDesktop();
+        }
+        // Suppress only the HWND presentation. Recovery state and dismissal stay intact.
+        if(auto* peer=getPeer();isOnDesktop()&&peer)
+            peer->setVisible(!moving&&isVisible());
+        if(!moving&&isVisible())repaint();
+    }
     void layoutDesktop(){
+        if(dragHeld||desktopOwnerMoving)return;
         const auto& displays=juce::Desktop::getInstance().getDisplays();
         const auto* display=displays.getDisplayForRect(desktopOwnerBounds);
         if(!display)return;
@@ -346,7 +378,7 @@ private:
         const int y=desktopOwnerBounds.getBottom()-gap-height;
         juce::Point<int> fallback{safeDesktopArea.getRight()-width,safeDesktopArea.getBottom()-height};
         // If neither side has room, use host's MAIN-safe Browser/mixer lane,
-        // shrink width if needed, and leave all body pixels click-through.
+        // shrink width if needed, and keep the body away from MAIN.
         auto fitted=width;
         if(desktopOwnerBounds.getRight()+gap+width<=area.getRight())
             fallback={desktopOwnerBounds.getRight()+gap,y};
@@ -363,6 +395,8 @@ private:
     std::optional<juce::Point<int>> desktopPosition;
     juce::Rectangle<int> safeDesktopArea,desktopOwnerBounds;
     void* desktopOwner=nullptr;
+    bool desktopOwnerMoving=false;
+    juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
     juce::Component::SafePointer<juce::Component> fallbackParent;
 #endif
@@ -391,25 +425,41 @@ private:
         }
         std::function<void()> onStart,onEnd;
         std::function<void(juce::Point<int>)> onMove;
+        void setSurface(juce::Rectangle<float> bounds){
+            surface.clear();
+            surface.addRoundedRectangle(bounds,13.f);
+        }
+        bool hitTest(int x,int y)override{return surface.contains(float(x),float(y));}
         void mouseDown(const juce::MouseEvent& e)override{
-            if(e.mods.isLeftButtonDown()&&onStart){armed=true;onStart();}
+            if(!armed&&e.mods.isLeftButtonDown()&&onStart){
+                armed=true;
+                // Save a fixed desktop anchor before the peer starts moving.
+                pointerDown=e.source.getScreenPosition();
+                onStart();
+            }
         }
         void mouseDrag(const juce::MouseEvent& e)override{
-            if(armed&&onMove&&e.getDistanceFromDragStart()>=3)
-                onMove(e.getScreenPosition()-e.getMouseDownScreenPosition());
+            if(!armed||!onMove)return;
+            const auto delta=e.source.getScreenPosition()-pointerDown;
+            if(delta.x*delta.x+delta.y*delta.y>=9.f||moving){
+                moving=true;
+                onMove({juce::roundToInt(delta.x),juce::roundToInt(delta.y)});
+            }
         }
         void mouseUp(const juce::MouseEvent&)override{
             if(armed&&onEnd)onEnd();
-            armed=false;
+            armed=false;moving=false;
         }
         void mouseEnter(const juce::MouseEvent&)override{over=true;repaint();}
         void mouseExit(const juce::MouseEvent&)override{over=false;repaint();}
         void paint(juce::Graphics& g)override{
             g.setColour(juce::Colour(over?0xffa7d0de:0xff647782));
-            for(int i=-2;i<=2;++i)g.fillEllipse(float(getWidth()/2)+i*5.f-1.f,6.f,2.f,2.f);
+            for(int i=-2;i<=2;++i)g.fillEllipse(float(getWidth()/2)+i*5.f-1.f,8.f,2.f,2.f);
         }
     private:
-        bool over=false,armed=false;
+        juce::Path surface;
+        juce::Point<float> pointerDown;
+        bool over=false,armed=false,moving=false;
     } grip;
     class DismissButton final:public juce::Button{
     public:
@@ -438,6 +488,9 @@ private:
         const bool wanted=overlayAvailable&&!dismissed;
         if(isVisible()==wanted)return;
         setVisible(wanted);
+#if JUCE_WINDOWS
+        if(wanted&&desktopOwnerMoving&&isOnDesktop()&&getPeer())getPeer()->setVisible(false);
+#endif
         if(!wanted){stopTimer();return;}
         motionStarted=juce::Time::getMillisecondCounter();
         keepSurfaceOpaque(motionStarted);
@@ -635,11 +688,14 @@ private:
     }
     void timerCallback() override {
         if(!isVisible()){stopTimer();return;}
+#if JUCE_WINDOWS
+        if(desktopOwnerMoving){startTimer(120);return;}
+#endif
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
-        if(phase!=Stage::standby||hasKeyboardFocus(true)||dragged||
+        if(phase!=Stage::standby||hasKeyboardFocus(true)||dragHeld||
            (isOnDesktop()?isMouseOver(true):
             getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
             keepSurfaceOpaque(now);
@@ -678,7 +734,7 @@ private:
     juce::Point<float> relative{1.f,1.f};
     juce::Rectangle<int> placement;
     juce::Point<int> dragOrigin;
-    bool dragged=false;
+    bool dragHeld=false,dragged=false;
     juce::uint32 started=0,motionStarted=0,life=0,lastEngaged=0;
     float surfaceAlpha=1.f;
     bool overlayAvailable=false,dismissed=false;

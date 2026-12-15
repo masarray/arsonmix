@@ -59,13 +59,21 @@ public static class NativeFieldWindow {
     public static bool AssistantIsOrdinaryPopup(IntPtr h) {
         return (GetWindowStyle(h,-20)&8)==0 && (GetWindowStyle(h,-16)&0x40000000)==0; // no TOPMOST, no WS_CHILD
     }
-    public static long AssistantHit(IntPtr h, bool close) {
+    public static bool AssistantVisibilityDuringOwnerMove(IntPtr owner,IntPtr assistant){
+        IntPtr receipt;
+        if(!IsWindowVisible(assistant))return false;
+        if(SendMessageTimeout(owner,0x0231,IntPtr.Zero,IntPtr.Zero,2,1500,out receipt)==IntPtr.Zero)return false;
+        bool hidden=!IsWindowVisible(assistant);
+        if(SendMessageTimeout(owner,0x0232,IntPtr.Zero,IntPtr.Zero,2,1500,out receipt)==IntPtr.Zero)return false;
+        return hidden&&IsWindowVisible(assistant);
+    }
+    public static long AssistantHit(IntPtr h, int target) {
         IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware V2
         try {
             Rect rect;
             if(!GetClientRect(h,out rect)) return 0x1000;
             double scale=GetDpiForWindow(h)/96.0;
-            var pt=new Point{X=close?rect.Right-(int)Math.Round(20*scale):(int)Math.Round(12*scale),Y=(int)Math.Round((close?19:30)*scale)};
+            var pt=new Point{X=target==2?rect.Right-(int)Math.Round(20*scale):(int)Math.Round((target==0?2:20)*scale),Y=(int)Math.Round((target==0?2:target==2?19:30)*scale)};
             if(!ClientToScreen(h,ref pt)) return 0x1000;
             IntPtr result;
             var coordinates=new IntPtr(unchecked((int)((uint)(pt.Y & 0xffff)<<16 | (uint)(pt.X & 0xffff))));
@@ -132,8 +140,10 @@ try {
     } while ($assistant -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $assistantDeadline)
     if ($assistant -eq [IntPtr]::Zero -or ![NativeFieldWindow]::AssistantIsOrdinaryPopup($assistant) -or
         ![NativeFieldWindow]::IsWindowEnabled($h) -or
-        [NativeFieldWindow]::AssistantHit($assistant,$false) -ne -1 -or
-        [NativeFieldWindow]::AssistantHit($assistant,$true) -ne 1) {
+        [NativeFieldWindow]::AssistantHit($assistant,0) -ne -1 -or
+        [NativeFieldWindow]::AssistantHit($assistant,1) -ne 1 -or
+        [NativeFieldWindow]::AssistantHit($assistant,2) -ne 1 -or
+        ![NativeFieldWindow]::AssistantVisibilityDuringOwnerMove($h,$assistant)) {
         throw 'NATIVE_ASSISTANT_OWNED_MODELESS_HIT_TEST_FAILED'
     }
     $receipt | Add-Member -NotePropertyName assistantOwnedModelessHitTest -NotePropertyValue $true -Force
