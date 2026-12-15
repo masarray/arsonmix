@@ -16,7 +16,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84,recoveryHeight=114;
-    enum class Stage { standby, detected, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored };
+    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored };
     static constexpr juce::uint32 idleDelayMs=4500,idleFadeMs=220;
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
         if(idleMs<=idleDelayMs)return 1.f;
@@ -258,6 +258,7 @@ public:
         vocalOffer=available;
         if(phase==Stage::standby)refreshIdle();
     }
+    bool inputRoutingInProgress() const noexcept{return phase==Stage::inputPreparing;}
     bool hasPriorityDevicePrompt() const noexcept {return phase==Stage::recovery||phase==Stage::preparing;}
     void offerRestoredSession(const juce::String& detail){
         pendingRestoreDetail=detail;
@@ -325,7 +326,7 @@ public:
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
         keepSurfaceOpaque(started);
-        life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:6'000u;
+        life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::inputPreparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
         repaint();
     }
@@ -370,6 +371,7 @@ public:
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
             case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
             case Stage::detected:return local("Interface detected","Perangkat terdeteksi");
+            case Stage::inputPreparing:return local("Routing your mic","Menyambungkan mic");
             case Stage::preparing:return local("Setting up audio","Menyiapkan audio");
             case Stage::routeReady:return local("Audio is ready","Audio siap");
             case Stage::deviceReady:return local("Audio interface connected","Perangkat audio tersambung");
@@ -527,7 +529,7 @@ private:
         useDevice.setVisible(inputOffer||vocalOffer);
         manual.setVisible(inputOffer||vocalOffer);
         hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
-            local(" to CH 1?"," ke CH 1?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
+            local(" as your mic on CH 1?"," sebagai mic di CH 1?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
     }
@@ -736,7 +738,7 @@ private:
         }
 
         const bool ready=stage==Stage::routeReady;
-        const bool thinking=stage==Stage::preparing;
+        const bool thinking=stage==Stage::preparing||stage==Stage::inputPreparing||stage==Stage::vocalPreparing;
         const auto strength=pose.expressionStrength;
         const bool curious=pose.expression==SmartIoRobotExpression::curious&&strength>.53f;
         const bool delighted=pose.expression==SmartIoRobotExpression::delighted&&strength>.5f&&pose.eyelid>.82f;

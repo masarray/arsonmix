@@ -265,7 +265,7 @@ test('Assistant uses the same Apply with starter capture consent, without openin
   assert.match(offer,/c->displayOrdinal==1/);
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   assert.match(toast,/local\("OK","Oke"\)[\s\S]*?local\("Not now","Nanti"\)/);
-  assert.match(toast,/Mau saya sambungkan [\s\S]*?inputOfferName[\s\S]*? ke CH 1\?/);
+  assert.match(toast,/Mau saya sambungkan [\s\S]*?inputOfferName[\s\S]*? sebagai mic di CH 1\?/);
 });
 
 test('Windows render-interface arrival replenishes only the retained ASIO reopen episode',()=>{
@@ -317,7 +317,7 @@ test('assistant applies vocal setup only from a verified explicit action and spe
   assert.match(eligibility,/first->displayOrdinal|c.displayOrdinal==1/);
   assert.match(eligibility,/!first->effects.empty\(\)/);
   assert.match(eligibility,/requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
-  assert.match(host,/smartIoToast.onPrepareVocal=\[this\][\s\S]*?nativeAuxPrepareVocal/);
+  assert.match(host,/smartIoToast.onPrepareVocal=\[this\]\(bool broadcast\)\{requestAssistantVocal\(broadcast\);\}/);
   assert.match(apply,/secondaryArmed\(\)[\s\S]*?captureRequested\(\)/);
   assert.match(apply,/applyRackFile[\s\S]*?nativeTopologyMatches\(ep,rev\+1\)[\s\S]*?Stage::vocalReady/);
   assert.doesNotMatch(apply,/setMonitorEnabled|setMaster|setOutputMute|assignNewlyOpenedInput/);
@@ -371,4 +371,19 @@ test('the first Assistant prompt picks a persistent language without gating or c
   const choice=toast.split('void chooseLanguage(bool useId)')[1].split('bool hasActions')[0];
   assert.match(choice,/languagePending=false;indonesian=useId[\s\S]*?replaceWithText\(useId\?"id":"en"\)/);
   assert.doesNotMatch(choice,/assignNewlyOpenedInput|onUseDevice\(|onManual\(|clearStatus\(/);
+});
+
+
+test('Assistant chains a still-exact mic route into one autonomous voice setup with passive feedback',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const vocal=read('src/native_mixer/AssistantVocalRack.h');
+  const route=host.split('void chooseAssistantInput()')[1].split('void showStartupAudioChoices')[0];
+  assert.match(route,/assistantMicSetup=approved[\s\S]*?Stage::inputPreparing[\s\S]*?assignNewlyOpenedInput/);
+  const service=host.split('void serviceAssistantMicSetup()')[1].split('void requestAssistantVocal')[0];
+  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?Timer::callAfterDelay/);
+  assert.match(service,/requestAssistantVocal\(true,approved\)/);
+  assert.match(vocal,/assistantMicRouteMatches[\s\S]*?portId[\s\S]*?requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
+  assert.match(bank,/assistantSpotlightId[\s\S]*?assistantSpotlightBounds/);
+  assert.doesNotMatch(service,/audioDeviceApply|setMonitorEnabled|requestAutomaticMain|setOutputMute/);
 });

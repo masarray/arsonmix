@@ -4371,6 +4371,13 @@ int runBankProbe(int argc,char** argv){
         source(R"({"sourceFormat":"MONO","portId":"in:0"})");
         check(assistantInputSuggestion(current,state)==0,"CH1 hardware route suppresses setup on spare strips");
         check(assistantVocalTarget(current,state)==&current.channels[0],"verified CH 01 offers vocal preset");
+        check(assistantMicRouteMatches(state,1,0)&&!assistantMicRouteMatches(state,1,1)&&
+              !assistantMicRouteMatches(state,11,0),"auto vocal setup uses only the exact routed mic pin and channel");
+        source(R"({"sourceFormat":"MONO","portId":"in:0","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
+        check(!assistantMicRouteMatches(state,1,0),"do not auto-install FX on a staged input switch");
+        source(R"({"sourceFormat":"MONO","portId":"in:0","requestedSwitchTicket":"8","appliedSwitchTicket":"8"})");
+        check(assistantMicRouteMatches(state,1,0),"engine-acknowledged input switch can continue without a second click");
+        source(R"({"sourceFormat":"MONO","portId":"in:0"})");
         current.channels[0].effects.push_back({"User FX","lease",false,"example"});
         check(!assistantVocalTarget(current,state),"vocal preset never replaces an existing rack");
         current.channels[0].effects.clear();

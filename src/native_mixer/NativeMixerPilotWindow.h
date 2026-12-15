@@ -411,6 +411,7 @@ private:
         showLibrary.dispatch=[this](juce::var request){if(nativeActive()&&dispatchFile)dispatchFile(std::move(request));};
         native.onSnapshot=[this](const juce::var& s){
             showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);
+            serviceAssistantMicSetup();
             refreshAssistantInputOffer();
         };
         const auto tabs=workflowTabs();
@@ -454,22 +455,7 @@ private:
             offeredAssistantInput.reset();
             smartIoToast.setInputOffer();
         };
-        smartIoToast.onPrepareVocal=[this](bool broadcast){
-            auto& bank=native.routingBank();
-            if(!bank.routingReady()||!dispatchFile||!nativeActive())return;
-            const auto& p=bank.routingProjection();
-            const auto* target=assistantVocalTarget(p,bank.routingSnapshot());
-            if(!target)return;
-            auto request=std::make_unique<juce::DynamicObject>();
-            request->setProperty("action","nativeAuxPrepareVocal");
-            request->setProperty("profile",broadcast?"broadcast":"singing");
-            request->setProperty("channelId",decimalText(target->id));
-            request->setProperty("deviceEpoch",decimalText(p.epoch));
-            request->setProperty("graphRevision",decimalText(p.revision));
-            request->setProperty("rosterRevision",decimalText(p.roster));
-            request->setProperty("workspaceGeneration",decimalText(p.workspace));
-            dispatchFile(juce::var(request.release()));
-        };
+        smartIoToast.onPrepareVocal=[this](bool broadcast){requestAssistantVocal(broadcast);};
         smartIoToast.onManual=[this]{
             if(smartIoSwitchAwaitingConsent||smartIoSwitch){
                 smartIoSwitchAwaitingConsent=smartIoSwitch=false;
@@ -821,6 +807,10 @@ public:
     bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
     juce::String assistantCopy(const char* en,const char* id)const{return smartIoToast.local(en,id);}
     void vocalSetupSpeech(NativeSmartIoToast::Stage stage,const juce::String& detail){
+        if(stage!=NativeSmartIoToast::Stage::vocalPreparing){
+            ++assistantFocusSerial;
+            native.routingBank().setAssistantSpotlight(0,false);
+        }
         if(vocalSetupCanSpeak())showSmartIoToast(stage,"MIC · CH 01",detail);
     }
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
@@ -1119,7 +1109,7 @@ private:
         const bool connect=offeredAssistantInput.has_value();
         smartIoToast.setInputOffer(connect?offeredAssistantInput->displayLabel():juce::String{});
         auto& bank=native.routingBank();
-        smartIoToast.setVocalOffer(!connect&&nativeActive()&&!audioPanel.isVisible()&&bank.routingReady()&&
+        smartIoToast.setVocalOffer(!connect&&!assistantMicSetup&&nativeActive()&&!audioPanel.isVisible()&&bank.routingReady()&&
             assistantVocalTarget(bank.routingProjection(),bank.routingSnapshot())!=nullptr);
     }
     std::uint64_t assistantInputTarget(){
@@ -1137,6 +1127,66 @@ private:
         bool operator==(const AssistantInputOffer&)const=default;
     };
     std::optional<AssistantInputOffer> offeredAssistantInput,deferredAssistantInput;
+    std::optional<AssistantInputOffer> assistantMicSetup;
+    juce::uint32 assistantMicStart=0;
+    std::uint64_t assistantFocusSerial=0;
+    void highlightAssistant(std::uint64_t id,bool fx){
+        native.routingBank().setAssistantSpotlight(id,fx);
+        const auto serial=++assistantFocusSerial;
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        juce::Timer::callAfterDelay(6000,[safe,serial]{
+            if(safe&&safe->assistantFocusSerial==serial)
+                safe->native.routingBank().setAssistantSpotlight(0,false);
+        });
+    }
+    void serviceAssistantMicSetup(){
+        if(!assistantMicSetup)return;
+        auto& bank=native.routingBank();
+        const auto& p=bank.routingProjection();
+        const auto& setup=*assistantMicSetup;
+        if(p.epoch!=setup.epoch||p.workspace!=setup.workspace||
+           juce::Time::getMillisecondCounter()-assistantMicStart>6000u){
+            assistantMicSetup.reset();
+            if(smartIoToast.inputRoutingInProgress())
+                vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
+                    "I could not confirm this mic setup. I left the FX rack unchanged.",
+                    "Setup mic belum bisa saya pastikan. Rack FX tidak saya ubah."));
+            return;
+        }
+        if(!nativeActive()||audioPanel.isVisible()||!bank.routingReady()||!vocalSetupCanSpeak())return;
+        const auto& snapshot=bank.routingSnapshot();
+        const auto* target=assistantVocalTarget(p,snapshot);
+        if(!target||target->id!=setup.id||!assistantMicRouteMatches(snapshot,setup.id,setup.pin))return;
+        const auto approved=setup;
+        assistantMicSetup.reset(); // once, before any async or reentrant readback
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        // Let the routing message be readable without delaying the live route.
+        // Revalidate on delivery; a show/device change cancels the work.
+        const auto elapsed=juce::Time::getMillisecondCounter()-assistantMicStart;
+        juce::Timer::callAfterDelay(int(elapsed>=700u?0u:700u-elapsed),[safe,approved]{
+            if(safe)safe->requestAssistantVocal(true,approved); // dry voice-first profile; no extra prompt
+        });
+    }
+    void requestAssistantVocal(bool broadcast,const std::optional<AssistantInputOffer>& approved={}){
+        auto& bank=native.routingBank();
+        if(!bank.routingReady()||!dispatchFile||!nativeActive()||!vocalSetupCanSpeak())return;
+        const auto& p=bank.routingProjection();
+        const auto& snapshot=bank.routingSnapshot();
+        const auto* target=assistantVocalTarget(p,snapshot);
+        if(!target)return;
+        if(approved&&(audioPanel.isVisible()||target->id!=approved->id||p.epoch!=approved->epoch||
+            p.workspace!=approved->workspace||!assistantMicRouteMatches(snapshot,approved->id,approved->pin)))return;
+        highlightAssistant(target->id,true);
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("action","nativeAuxPrepareVocal");
+        request->setProperty("profile",broadcast?"broadcast":"singing");
+        request->setProperty("channelId",decimalText(target->id));
+        request->setProperty("deviceEpoch",decimalText(p.epoch));
+        request->setProperty("graphRevision",decimalText(p.revision));
+        request->setProperty("rosterRevision",decimalText(p.roster));
+        request->setProperty("workspaceGeneration",decimalText(p.workspace));
+        dispatchFile(juce::var(request.release()));
+    }
     std::optional<AssistantInputOffer> currentAssistantInput(){
         auto& bank=native.routingBank();
         const auto id=assistantInputTarget();
@@ -1162,8 +1212,16 @@ private:
         offeredAssistantInput.reset();
         smartIoToast.setInputOffer();
         auto& bank=native.routingBank();
+        assistantMicSetup=approved;
+        assistantMicStart=juce::Time::getMillisecondCounter();
+        highlightAssistant(approved->id,false);
+        showSmartIoToast(NativeSmartIoToast::Stage::inputPreparing,"CH 1",smartIoToast.local(
+            "I am connecting your mic to CH 1.","Saya sambungkan input mic ke CH 1."));
         if(!bank.assignNewlyOpenedInput(approved->id,approved->workspace,approved->pin,approved->label)){
+            assistantMicSetup.reset();
             deferredAssistantInput.reset();
+            vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
+                "I could not connect the input. Your routing is unchanged.","Input belum tersambung. Rute sebelumnya tetap utuh."));
             refreshAssistantInputOffer();
         }
     }

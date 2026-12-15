@@ -43,4 +43,22 @@ inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const ju
     }
     return nullptr;
 }
+// The greenfield flow may continue without a second click only after
+// readback proves the exact mono route the Assistant itself submitted.
+inline bool assistantMicRouteMatches(const juce::var& snapshot,std::uint64_t id,int pin){
+    if(!id||pin<0||pin>=64)return false;
+    const auto rows=snapshot.getProperty("graph",{}).getProperty("channels",{});
+    const auto* channels=rows.getArray();
+    if(!channels)return false;
+    const auto port=juce::var("in:"+juce::String(pin));
+    for(const auto& row:*channels){
+        if(decimalId(row.getProperty("id",{})).value_or(0)!=id)continue;
+        const auto source=row.getProperty("source",{});
+        return source.getProperty("sourceFormat",{})==juce::var("MONO")&&
+            source.getProperty("portId",{})==port&&
+            source.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
+            source.getProperty("requestedSwitchTicket",{})==source.getProperty("appliedSwitchTicket",{});
+    }
+    return false;
+}
 } // namespace armix::native_mixer

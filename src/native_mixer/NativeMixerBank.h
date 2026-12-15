@@ -450,6 +450,10 @@ public:
     std::function<void(std::uint64_t)> onOutMenu,onInMenu,onExtMenu,onVisualSelect;
     std::function<void(std::uint64_t,juce::Point<int>)> onWireMenu;
     bool isVisuallySelected()const noexcept{return chosen;}
+    juce::Rectangle<int> assistantSpotlightBounds(bool fx)const{
+        if(fx&&fold.effects&&processingView()==ProcessingView::effects)return row(Row::effects);
+        return row(Row::identity);
+    }
     void setVisualSelected(bool next){if(chosen!=next){chosen=next;repaint();}}
     void paintOverChildren(juce::Graphics& g)override{
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
@@ -1353,6 +1357,18 @@ public:
         const bool scalarReceipt=gate.pending&&scalarOp(gate.pending->op).has_value();
         if(!gate.acceptAck(a))return false;
         freshReceipt=true;freshScalarReceipt=scalarReceipt;repaintStatus();return true;
+    }
+    void setAssistantSpotlight(std::uint64_t id,bool fx){
+        if(assistantSpotlightId==id&&assistantSpotlightFx==fx)return;
+        const auto invalidate=[this](std::uint64_t target,bool effects){
+            if(target)for(const auto& strip:strips)if(strip->identity()==target&&strip->isShowing()){
+                repaint(getLocalArea(strip.get(),strip->assistantSpotlightBounds(effects)));
+                break;
+            }
+        };
+        invalidate(assistantSpotlightId,assistantSpotlightFx);
+        assistantSpotlightId=id;assistantSpotlightFx=fx;
+        invalidate(assistantSpotlightId,assistantSpotlightFx);
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
@@ -2393,6 +2409,16 @@ private:
         }
     }
     void paintOverChildren(juce::Graphics& g)override{
+        if(assistantSpotlightId)for(const auto& strip:strips)
+            if(strip->identity()==assistantSpotlightId&&strip->isShowing()){
+                auto area=strip->assistantSpotlightBounds(assistantSpotlightFx);
+                if(!area.isEmpty()){
+                    area=getLocalArea(strip.get(),area).reduced(2);
+                    g.setColour(juce::Colour(0x4866ddec));g.drawRoundedRectangle(area.toFloat(),4.f,3.f);
+                    g.setColour(juce::Colour(0xbc89edfa));g.drawRoundedRectangle(area.toFloat(),4.f,1.f);
+                }
+                break;
+            }
         if(!activeFx)return;
         const auto& fx=*activeFx;
         if(fx.target){
@@ -2405,6 +2431,8 @@ private:
         g.setColour(juce::Colour(0xffe0e8ec));g.setFont(juce::FontOptions(12.f));
         g.drawText(fx.name,bounds.reduced(9,0),juce::Justification::centredLeft,true);
     }
+    std::uint64_t assistantSpotlightId=0;
+    bool assistantSpotlightFx=false;
     std::optional<ActiveWire> activeWire;
     struct Unplug {MenuContext context;std::uint64_t edge;bool moved;};
     std::optional<Unplug> unplug;
