@@ -91,6 +91,10 @@ inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,co
     if(choices.empty())choices.push_back({"None","NONE",-1,-1});
     choices.push_back({"Music Player","PLAYER",-1,-1,"1"});
     choices.push_back({"SoundPad","PLAYER",-1,-1,"2"});
+    // Availability is a workspace capability, not the current Browser source
+    // assignment, visibility, playback state or physical input inventory.
+    if(s.getProperty("browserSourceSupported",{})==juce::var(true))
+        choices.push_back({"Browser Audio","BROWSER",-1,-1});
     return choices;
 }
 inline juce::String mixerMainOutLabel(const MixerProjection& p,const juce::var& s){
@@ -116,6 +120,8 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
        source.getProperty("sourceFormat",{})!=c.mode)return false;
     if(c.mode=="PLAYER"){
         if((c.deckId!="1"&&c.deckId!="2")||source.getProperty("playerDeckId",{})!=juce::var(c.deckId))return false;
+    }else if(c.mode=="BROWSER"){
+        if(decimalId(source.getProperty("sourceId",{}))!=armix::browser::sourceId)return false;
     }else if(c.mode!="NONE"){
         if(source.getProperty("portId",{})!="in:"+juce::String(c.left))return false;
         if(c.mode=="STEREO"&&source.getProperty("portIdRight",{})!="in:"+juce::String(c.right))return false;

@@ -3127,6 +3127,9 @@ public:
     static constexpr std::uint64_t soundPadDeckId=2;
     // CONTROL only: native browser host owns process launch and mapping.
     armix::browser::BrowserEngineIngress& browserInput() noexcept {return browserIngress_;}
+    armix::mixer::ChannelId browserInputChannel() const noexcept {
+        return dryRoutingLab_.nativePlayerSource(armix::browser::sourceId);
+    }
     // Shared media first-sound admission: same verified MAIN, no device reopen.
     // Actual automatic MAIN activation stays in the existing host coordinator.
     bool smartMediaRouteReadbackReady() {

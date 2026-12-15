@@ -3107,7 +3107,7 @@ private:
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=c.label;
-            auto& target=(stripAnchor||(!ext&&includeInternal))?menu:c.mode=="PLAYER"?internal:c.mode=="MONO"?mono:stereo;
+            auto& target=(stripAnchor||(!ext&&includeInternal))?menu:(c.mode=="PLAYER"||c.mode=="BROWSER")?internal:c.mode=="MONO"?mono:stereo;
             if(!ext&&includeInternal&&!stripAnchor&&(i==1||choices[i-1].mode!=c.mode))
                 menu.addSectionHeader(c.mode=="MONO"?"Mono inputs":c.mode=="STEREO"?"Stereo inputs":"Internal sources");
             target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));

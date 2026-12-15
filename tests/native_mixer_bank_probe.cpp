@@ -3598,6 +3598,60 @@ int runBankProbe(int argc,char** argv){
         const auto stripInputs=mixerInputChoices(*current,live,id);
         check(stripInputs.size()==inputs.size()+2&&stripInputs.back().label=="SoundPad"&&stripInputs.back().deckId=="2","strip IN adds capabilities without changing physical pin matrix");
         check(mixerInputChoices(*current,live,current->main).empty()&&mixerMainOutLabel(*current,live)=="A","MAIN shows accepted playback name and is not input-patchable");
+        {
+            auto browserRoute=live.clone();
+            browserRoute.getDynamicObject()->setProperty("browserSourceSupported",true);
+            auto channelRows=browserRoute.getProperty("graph",{}).getProperty("channels",{});
+            auto oldChannel=physicalRow(channelRows,id,"id");
+            auto newChannel=physicalRow(channelRows,12,"id");
+            const auto browser=juce::JSON::parse(
+                R"({"sourceFormat":"BROWSER","sourceId":"3"})");
+            oldChannel.getDynamicObject()->setProperty("source",browser);
+            newChannel.getDynamicObject()->setProperty("source",juce::var{});
+            const auto menu=mixerInputChoices(*current,browserRoute,id);
+            const PhysicalChoice browserChoice{"Browser Audio","BROWSER",-1,-1};
+            check(menu.size()==stripInputs.size()+1&&menu.back()==browserChoice&&
+                  physicalChoiceMatches(browserRoute,id,false,browserChoice),
+                "current Browser route uses internal identity 3, not a physical pin");
+            PhysicalPatchIntent move;
+            const auto detach=move.begin(*current,browserRoute,id,false,menu.front(),100);
+            check(detach.getProperty("mode",{})==juce::var("NONE"),"None dispatches explicit detach");
+            auto ack=std::make_unique<juce::DynamicObject>();
+            ack->setProperty("ok",true);
+            ack->setProperty("channelId",decimalText(id));
+            ack->setProperty("requestId",detach.getProperty("requestId",{}));
+            check(move.acceptAck(juce::var(ack.release())),"Browser detach ACK acknowledged");
+            oldChannel.getDynamicObject()->setProperty("source",juce::var{});
+            move.observe(*current,browserRoute,101);
+            check(!move.pending,"None readback settles Browser detach");
+            auto capture=browserRoute.getProperty("device",{});
+            capture.getDynamicObject()->setProperty("enabledInputs",juce::JSON::parse("[]"));
+            capture.getDynamicObject()->setProperty("inputEndpoints",juce::JSON::parse("[]"));
+            const auto destinationChoices=mixerInputChoices(*current,browserRoute,12);
+            check(destinationChoices.size()==4&&destinationChoices.back()==browserChoice&&
+                  physicalChoices(*current,browserRoute,12,false).size()==1,
+                "Browser remains in another strip with no previous assignment or capture pins");
+            const auto reattach=move.begin(*current,browserRoute,12,false,destinationChoices.back(),102);
+            check(reattach.getProperty("channelId",{})==juce::var("12")&&
+                  reattach.getProperty("mode",{})==juce::var("BROWSER")&&
+                  reattach.getProperty("left",{})==juce::var(-1)&&
+                  reattach.getProperty("right",{})==juce::var(-1)&&
+                  !reattach.hasProperty("deckId"),"Browser uses canonical native source patch");
+            auto receipt=std::make_unique<juce::DynamicObject>();
+            receipt->setProperty("ok",true);
+            receipt->setProperty("channelId","12");
+            receipt->setProperty("requestId",reattach.getProperty("requestId",{}));
+            check(move.acceptAck(juce::var(receipt.release())),"Browser reattach ACK acknowledged");
+            newChannel.getDynamicObject()->setProperty("source",juce::JSON::parse(
+                R"({"sourceFormat":"BROWSER","sourceId":"2"})"));
+            move.observe(*current,browserRoute,103);
+            check(move.pending.has_value(),"incorrect Browser source ID cannot settle");
+            newChannel.getDynamicObject()->setProperty("source",browser);
+            move.observe(*current,browserRoute,104);
+            check(!move.pending&&!physicalChoiceMatches(browserRoute,id,false,browserChoice)&&
+                  physicalChoiceMatches(browserRoute,12,false,browserChoice),
+                "Browser readback confirms only the new channel");
+        }
         PhysicalPatchIntent sourcePatch;
         const auto sourceRequest=sourcePatch.begin(*current,live,id,false,stripInputs.back(),100);
         check(sourceRequest.getProperty("action",{})==juce::var("routingNativeSourcePatch")&&sourceRequest.getProperty("mode",{})==juce::var("PLAYER")&&sourceRequest.getProperty("deckId",{})==juce::var("2"),"internal sources use same exact channelId intent");

@@ -6775,6 +6775,8 @@ private:
                 !bool(live.getProperty("secondaryOutputFault",false));
             obj->setProperty("secondaryOutputFault",live.getProperty("secondaryOutputFault",false));
 #if defined(_WIN32)
+            obj->setProperty("browserSourceSupported",
+                browserHost_&&armix::browser::WebViewBrowserHost::compiledIn());
             obj->setProperty("applicationInputAvailable",ApplicationCapture::supported());
             obj->setProperty("applicationInputLabel",applicationInputLabel_);
             if(applicationActive_<0&&rememberedApplication_&&applicationPreferencesOwner_==mixerSessionId_&&
@@ -9097,7 +9099,18 @@ private:
     bool browserMediaPending_=false,browserMediaPlaybackRequested_=false;
     unsigned browserMediaAttempts_=0;
     std::uint64_t browserMediaNextTick_=0;
+    // A deliberate detach wins over auto-allocation for this mixer workspace.
+    std::optional<std::uint64_t> browserManualDetachWorkspace_;
+    void observeManualBrowserPatch(bool browserSelected,bool replacedBrowser) {
+        if(browserSelected)browserManualDetachWorkspace_.reset();
+        else if(replacedBrowser){
+            browserManualDetachWorkspace_=workspaceGeneration_;
+            browserMediaPending_=false;
+            browserMediaPlaybackRequested_=false;
+        }
+    }
     void queueBrowserMedia(bool playbackRequested){
+        if(browserManualDetachWorkspace_==workspaceGeneration_)return;
         browserMediaPending_=true;
         browserMediaPlaybackRequested_|=playbackRequested;
         browserMediaAttempts_=0;
@@ -18604,6 +18617,7 @@ private:
                 if(acceptedControlRequests_.size()>512)
                     acceptedControlRequests_.remove(0);
                 const armix::mixer::ChannelId target{id};
+                const bool replacedBrowser=!browserSource&&engine_.browserInputChannel()==target;
                 const bool liveSwitch=(mode=="MONO"||mode=="STEREO")&&
                     engine_.canSwitchNativePhysicalSource(ep,rev,roster,target,left,right,mode=="STEREO");
                 const bool liveEdit=!engine_.allOutputsDisarmed()||liveSwitch;
@@ -18616,6 +18630,7 @@ private:
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
                         mode=="STEREO"||internal,sourceId,gate);
                 });
+                if(result.accepted)observeManualBrowserPatch(browserSource,replacedBrowser);
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);

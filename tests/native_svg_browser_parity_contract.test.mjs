@@ -413,3 +413,17 @@ test('compiled Browser handles explicit clicks with missing runtime without poll
   assert.match(host,/if\(startupRestoreRequested_\)return;\s*startupRestoreRequested_=true;\s*if\(!compiledIn\(\)\)return;/);
   assert.match(host,/if\(!featureAvailable\(\)\)\{\s*if\(intent!=Intent::restore&&presentation_==Presentation::nativeMixer\)\s*setPreparationStatus\("Browser unavailable: BrowserRuntime is missing."\);\s*return;/);
 });
+
+test('native IN preserves the Browser source capability after an explicit detach',()=>{
+  const patch=read('src/native_mixer/NativePhysicalPatch.h');
+  const choices=patch.split('mixerInputChoices(')[1].split('mixerMainOutLabel')[0];
+  assert.ok(choices.includes('if(s.getProperty("browserSourceSupported",{})==juce::var(true))'));
+  assert.ok(choices.includes('choices.push_back({"Browser Audio","BROWSER",-1,-1});'));
+  assert.ok(patch.includes('decimalId(source.getProperty("sourceId",{}))!=armix::browser::sourceId'));
+  assert.ok(main.includes('browserHost_&&armix::browser::WebViewBrowserHost::compiledIn());'));
+  const automatic=main.split('void queueBrowserMedia(')[1].split('void requestAutomaticMain')[0];
+  assert.ok(automatic.includes('if(browserManualDetachWorkspace_==workspaceGeneration_)return;'));
+  const intent=main.split('if(action=="routingNativeSourcePatch")').at(-1).split('if(action=="routingNativeBusCreate"')[0];
+  assert.ok(intent.includes('!browserSource&&engine_.browserInputChannel()==target'));
+  assert.ok(intent.includes('if(result.accepted)observeManualBrowserPatch(browserSource,replacedBrowser);'));
+});
