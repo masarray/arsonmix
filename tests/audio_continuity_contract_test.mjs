@@ -1869,8 +1869,8 @@ test('backup playback requires explicit WASAPI inventory, never Windows default 
  assert.match(select,/it->second/);
  assert.match(select,/persisted\|\|disable/);
  assert.match(run,/!primaryRenderClock_\.standbyCurrent\(clock\)/);
- assert.match(run,/result->device\.id==standbySelection_\.id/);
- assert.match(run,/standbyOutput_\.connect\(standbySelection_,\{\},clock/);
+ assert.match(run,/result->device\.id==selection\.id/);
+ assert.match(run,/standbyOutput_\.connect\(selection,\{\},clock/);
  assert.doesNotMatch(run,/GetDefaultAudioEndpoint|setAudioDeviceSetup|openSelectedAudioDevice|setOutputMuted/);
  assert.match(publish,/standbyEnvelope_\.process\(clock,ticket/);
  assert.match(publish,/standbyOutputClock_\.load\(std::memory_order_acquire\)==clock/);

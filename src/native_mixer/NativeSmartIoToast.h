@@ -300,6 +300,15 @@ public:
         useDevice.setVisible(suggested.isNotEmpty());
         manual.setVisible(true);resized();
     }
+    void offerStandbyOutput(const juce::String& endpoint,const juce::String& detail){
+        offerRecovery(endpoint,detail);
+        if(!recoveryShowing())return;
+        needsManualHelp=false;
+        useDevice.setButtonText(local("Choose output","Pilih output"));
+        useDevice.setVisible(true);
+        manual.setVisible(false);
+        setTitle(caption());resized();repaint();
+    }
     bool recoveryShowing()const noexcept{return isVisible()&&phase==Stage::recovery;}
     void setPlaybackDeviceName(const juce::String& name){
         const auto next=name.trim().substring(0,160);

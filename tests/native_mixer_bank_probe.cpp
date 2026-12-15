@@ -4606,17 +4606,12 @@ int runBankProbe(int argc,char** argv){
               "explicit show restores idle assistant without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
-        const auto inventory=juce::JSON::parse(R"JSON({
-          "driverReadbackStale":false,"active":{"deviceGeneration":7,"driverReadbackStale":false,"authorized":false,"open":false},
-          "types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Built-in Speakers"]}],
-          "recoveryOutputSuggestion":{"name":"Built-in Speakers","endpointId":"physical-render-id"}
-        })JSON");
         shell.offerAudioIoRecovery(23);
-        check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAudioIoInventory")&&
-              !shell.audioIoShowing()&&pet->recoveryShowing()&&uncoveredMain(),"disconnect offers recovery without obscuring MAIN");
+        check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory")&&
+              !shell.audioIoShowing()&&pet->recoveryShowing()&&uncoveredMain(),
+              "disconnect asks the WASAPI output worker, not the primary device manager");
         shell.offerAudioIoRecovery(23);
-        check(submitted==1,"the same disconnect episode never opens or rereads the driver");
-        shell.deviceInventory(inventory);
+        check(submitted==1,"same disconnect episode does not start a second scan");
         const auto findAction=[](auto&& self,juce::Component& parent,const juce::String& id)->juce::Button*{
             if(parent.getComponentID()==id)return dynamic_cast<juce::Button*>(&parent);
             for(auto* child:parent.getChildren())if(auto* match=self(self,*child,id))return match;
@@ -4624,42 +4619,24 @@ int runBankProbe(int argc,char** argv){
         };
         auto* use=findAction(findAction,*pet,"mixer.smartIo.useDevice");
         auto* manual=findAction(findAction,*pet,"mixer.smartIo.manual");
-        check(use&&manual&&use->isShowing()&&manual->isShowing()&&!shell.audioIoShowing()&&submitted==1,
-              "verified physical output and manual are both offered without device Apply");
-        use->onClick();use->onClick();
-        const auto config=recoveryRequest.getProperty("config",{});
-        check(submitted==2&&recoveryRequest.getProperty("action",{})==juce::var("audioDeviceApply")&&
-              int(recoveryRequest.getProperty("expectedDeviceGeneration",{}))==7&&
-              config.getProperty("suggestedRenderId",{})==juce::var("physical-render-id")&&
-              config.getProperty("seedStarterInputs",{}).isVoid()&&!shell.audioIoShowing(),
-              "one explicit click sends the normal generation and exact-ID verified Apply, with no remap");
-        auto ack=juce::JSON::parse(R"JSON({"ok":true,"state":"ACCEPTED_LIVE","mixerBound":true,"outputMuted":false,
-          "active":{"driverReadbackStale":false,"open":true,"authorized":true,"backend":"Windows Audio","playbackDevice":"Built-in Speakers"}})JSON");
-        ack.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
-        shell.deviceApplyAck(ack);
-        check(pet->caption()=="Audio is ready"&&!shell.audioIoShowing(),"only accepted readback announces recovery");
-        shell.offerAudioIoRecovery(24);
-        auto unavailable=juce::JSON::parse(juce::JSON::toString(inventory));
-        unavailable.getDynamicObject()->removeProperty("recoveryOutputSuggestion");
-        shell.deviceInventory(unavailable);
-        check(!use->isVisible()&&manual->isShowing()&&!shell.audioIoShowing(),"no verified candidate leaves Manual only");
-        NativeAudioIoPanel* manualPanel=nullptr;
-        for(auto* child:shell.getChildren())
-            if(auto* panel=dynamic_cast<NativeAudioIoPanel*>(child))manualPanel=panel;
-        check(manualPanel&&!manualPanel->isShowing(),"manual setup starts with the real panel hidden");
-        manual->onClick();
-        check(shell.audioIoShowing()&&manualPanel->isShowing(),"manual explicitly presents the full I/O panel");
-        if(auto* manualWindow=manualPanel->findParentComponentOfClass<juce::DocumentWindow>()){
-            check(manualWindow->getContentComponent()==manualPanel&&manualWindow->isShowing(),
-                  "manual setup presents the same panel in its modeless window");
-            manualWindow->closeButtonPressed();
-        }else{
-            // A standalone desktop shell without a separate owner uses the
-            // production in-shell presentation fallback, not a popup.
-            check(manualPanel->getParentComponent()==&shell,"manual setup remains accessible in the shell fallback");
-            manualPanel->hide();
-        }
-        check(!shell.audioIoShowing(),"manual close does not reopen I/O");
+        auto unavailable=juce::JSON::parse(R"({"outputs":[],"recoveryScope":"91/4"})");
+        unavailable.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
+        shell.secondaryOutputInventory(unavailable);
+        check(use&&manual&&use->isShowing()&&!manual->isShowing()&&!shell.audioIoShowing(),
+              "empty output inventory still allows retry without sending operator to setup");
+        use->onClick();
+        check(submitted==2&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory"),
+              "retry performs only another independent output discovery");
+        auto offeredRecovery=juce::JSON::parse(R"({"outputs":["Built-in Speakers","USB Headphones"],"recoveryScope":"91/4"})");
+        offeredRecovery.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
+        shell.secondaryOutputInventory(offeredRecovery);
+        use->onClick();
+        auto* picker=juce::Component::getCurrentlyModalComponent();
+        check(picker&&picker->isShowing()&&submitted==2&&!shell.audioIoShowing(),
+              "real anchored picker presents devices without applying a route before selection");
+        juce::PopupMenu::dismissAllActiveMenus();
+        shell.clearAudioIoRecovery();
+        check(!pet->recoveryShowing()&&!shell.audioIoShowing(),"primary recovery closes assistant offer without opening I/O");
         submitted=0;
         const auto startupCatalog=juce::JSON::parse(R"JSON({
           "firstSetup":true,"starterInputsAllowed":true,"driverReadbackStale":false,"verifiedFirstRunAsio":"USB Interface",
@@ -4679,6 +4656,14 @@ int runBankProbe(int argc,char** argv){
             !shell.audioIoShowing(),"startup with working playback still offers mic setup without opening Audio I/O");
         manual->onClick();
         check(shell.audioIoShowing(),"explicit Manual can still open full Audio I/O at startup");
+        NativeAudioIoPanel* manualPanel=nullptr;
+        for(auto* child:shell.getChildren())
+            if(auto* panel=dynamic_cast<NativeAudioIoPanel*>(child))manualPanel=panel;
+        if(!manualPanel)
+            for(int i=0;i<juce::Desktop::getInstance().getNumComponents();++i)
+                if(auto* window=dynamic_cast<juce::DocumentWindow*>(juce::Desktop::getInstance().getComponent(i)))
+                    if(auto* panel=dynamic_cast<NativeAudioIoPanel*>(window->getContentComponent()))manualPanel=panel;
+        check(manualPanel&&manualPanel->isShowing(),"startup manual action still owns the existing I/O panel");
         manualPanel->hide();
         submitted=0;
         auto* recovery=locate(locate,shell);

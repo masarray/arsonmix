@@ -5660,31 +5660,31 @@ public:
     }
     struct DiscardSession {
         std::uint64_t epoch{},revision{};
-        bool padRouted=false;
+        bool padRouted=false,fxSafe=false;
         explicit operator bool() const noexcept {return epoch&&revision;}
     };
     using DiscardScratch=armix::mixer::DynamicNativeSessionPublisher::DiscardScratch;
     DiscardSession discardSession(int frames,std::uint64_t padDeck) const noexcept {
         // Never run the original CH1 loan or a vendor processor from this
         // worker. START is free to prepare device/legacy state immediately.
-        if(channelIdPhysicalPcmActive()||
-           !allAcceptedOwnedFx([](const auto& fx) noexcept {
-               return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
-           }))return {};
+        if(channelIdPhysicalPcmActive()||!nativeAccepted_.fxOwners)return {};
+        const bool fxSafe=allAcceptedOwnedFx([](const auto& fx) noexcept {
+            return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+        });
         const auto ep=nativeAccepted_.deviceEpoch,rev=nativeAccepted_.pcmRevision;
         if(!nativePublisher_.canRenderDiscard(ep,rev,frames))return {};
         const bool padRouted=std::any_of(nativeAccepted_.graph.request.sources.begin(),
             nativeAccepted_.graph.request.sources.end(),[&](const auto& source){
                 return source.kind==armix::mixer::DynamicSourceKind::playerDeck&&source.deckId==padDeck;
             });
-        return {ep,rev,padRouted};
+        return {ep,rev,padRouted,fxSafe};
     }
     bool renderDiscard(DiscardSession session,int frames,DiscardScratch& scratch,
                        std::span<const armix::mixer::DynamicPlayerPcmBlock> padPcm) noexcept {
         // Only lease-scoped SoundPad PCM is admitted. Browser, application
         // capture and Player retain their separate JUCE lifecycle fences.
         return nativePublisher_.renderDiscardOnly(session.epoch,session.revision,frames,scratch,padPcm,
-           [](armix::mixer::ChannelId,float*,float*,int) noexcept {});
+           [](armix::mixer::ChannelId,float*,float*,int) noexcept {},session.fxSafe);
     }
     bool hasRetainedNativeSession() const noexcept {
         return !channelIdPhysicalPcmActive() && nativeAccepted_.fxOwners && hasAuthoredMixerContent();

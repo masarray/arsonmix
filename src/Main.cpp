@@ -9821,7 +9821,8 @@ private:
         // Only unique, selectable names. Full endpoint identity remains native.
         std::map<std::wstring,unsigned> counts;
         for(const auto& ep:inventory.endpoints)++counts[ep.name];
-        auto* direct=engine_.devices().getCurrentAudioDevice();
+        const bool forRecovery=request.startsWith("recover-out-");
+        auto* direct=forRecovery?nullptr:engine_.devices().getCurrentAudioDevice();
         const auto directName=direct?direct->getName():juce::String{};
         for(const auto& ep:inventory.endpoints) {
             const juce::String label(ep.name.c_str());
@@ -9837,6 +9838,7 @@ private:
         auto result=std::make_unique<juce::DynamicObject>();
         result->setProperty("requestId",request);
         result->setProperty("outputs",juce::var(outputs));
+        if(forRecovery)result->setProperty("recoveryScope",standbyRecoveryScope());
         result->setProperty("sharedExtOutputs",juce::var(sharedExtOutputs));
         result->setProperty("sharedDlmsOutputs",juce::var(sharedDlmsOutputs));
         result->setProperty("preferredOutput",preferred);
@@ -9904,6 +9906,30 @@ private:
         emitApprovedNativeSnapshot();
         emitNotice(error.isNotEmpty()?error:disable?"MAIN backup disabled.":
             "MAIN backup saved. It opens only if the primary device stops.",error.isNotEmpty());
+    }
+    juce::String standbyRecoveryScope() const {
+        return juce::String(std::to_string(engine_.dryRoutingLabEpoch()))+"/"+
+            juce::String(std::to_string(workspaceGeneration_));
+    }
+    void selectTemporaryStandbyOutput(const juce::var& args){
+        const auto id=args.getProperty("requestId",{}).toString();
+        const auto token=args.getProperty("inventoryId",{}).toString();
+        const auto name=args.getProperty("value",{});
+        const auto found=secondaryPublishedIds_.find(name.toString());
+        const bool exact=id.startsWith("recover-pick-")&&id.length()<=64&&name.isString()&&
+            token.startsWith("recover-out-")&&token==secondaryPublishedInventory_&&
+            secondaryInventoryRevision_==playbackTopologyRevision()&&
+            args.getProperty("expectedScope",{})==juce::var(standbyRecoveryScope())&&
+            !deviceApply_.busy()&&!pendingDeviceApply_&&!engine_.directRouteAuthorized()&&
+            found!=secondaryPublishedIds_.end();
+        const bool accepted=exact&&engine_.tryTemporaryStandbyEndpoint(
+            {name.toString().toWideCharPointer(),found->second});
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("action","standbyRecoverySelect");
+        ack->setProperty("requestId",id);
+        ack->setProperty("ok",accepted);
+        ack->setProperty("drainingOnly",engine_.discardClockHasRendered()&&!engine_.discardPlaybackSupported());
+        deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
     }
     void requestSecondaryInventory(const juce::var& args) {
         const auto id=args.getProperty("requestId",{}).toString();
@@ -15955,6 +15981,7 @@ private:
         if(action=="secondaryOutputInventory")return requestSecondaryInventory(args);
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(action=="standbyOutputSelect"&&nativeMixerTarget())return selectStandbyPreference(args);
+        if(action=="standbyRecoverySelect"&&nativeMixerTarget())return selectTemporaryStandbyOutput(args);
 #endif
         if(action=="secondaryOutputSource"){
             const auto value=args.getProperty("value",{});
@@ -23645,6 +23672,9 @@ private:
                 double(state.getProperty("driverBufferPeakRight",0.0)))>0.00001;
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),
                 callbackFault,operatorOutputMuted_,outputSignal);
+#if defined(_WIN32)
+            nativeMixerHost_->setRecoveryStandbyState(engine_.standbyOutputName(),engine_.standbyOutputStatus(),engine_.discardClockHasRendered());
+#endif
             // Read existing accepted runtime status only; don't query the
             // driver or use the draft Audio I/O selection for this label.
             if(!deviceApply_.busy()&&!callbackFault)

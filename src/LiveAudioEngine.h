@@ -1104,10 +1104,36 @@ public:
     void setStandbyEndpoint(StandbyEndpoint endpoint) {
         stopStandbyOutput();
         standbySelection_=std::move(endpoint); // input comes only from exact native device inventory
-        standbyPreferenceEnabled_.store(standbySelection_.valid(),std::memory_order_release);
         standbyAttempt_={};
     }
-    juce::String standbyOutputName() const {return juce::String(standbySelection_.name.c_str());}
+    // A recovery choice belongs to this exact software-clock ticket only.
+    // It never replaces the operator's preferred ASIO or saved WASAPI spare.
+    bool tryTemporaryStandbyEndpoint(StandbyEndpoint endpoint) {
+        const auto clock=discardClockTicket_;
+        if(!endpoint.valid()||!discardPlaybackSupported())return false;
+        stopStandbyOutput();
+        temporaryStandbySelection_=std::move(endpoint);
+        temporaryStandbyClock_=clock;
+        standbyAttempt_={};
+        return true;
+    }
+    bool discardClockActive() const noexcept {
+        return primaryRenderClock_.standbyCurrent(discardClockTicket_);
+    }
+    bool discardPlaybackSupported() const noexcept {
+        return discardClockActive()&&discardFxSafe_&&!secondaryOutput_.armed()&&
+            extWasapiAccepted_.empty()&&extWasapiPending_.empty()&&!dlmsWasapiPending_&&
+            std::none_of(dlmsWasapiRoutes_.begin(),dlmsWasapiRoutes_.end(),
+                [](const auto& r){return bool(r.choice);});
+    }
+    bool discardClockHasRendered() const noexcept {
+        return discardClockActive()&&discardRenderedTicket_.load(std::memory_order_acquire)==discardClockTicket_;
+    }
+    juce::String standbyOutputName() const {
+        const auto& selected=primaryRenderClock_.standbyCurrent(temporaryStandbyClock_)?
+            temporaryStandbySelection_:standbySelection_;
+        return juce::String(selected.name.c_str());
+    }
     juce::String standbyOutputStatus() const {
         const auto clock=standbyOutputClock_.load(std::memory_order_acquire);
         if(primaryRenderClock_.standbyCurrent(clock)&&standbyOutput_.ready(clock))
@@ -1122,10 +1148,9 @@ public:
     // CONTROL timer only, after all existing physical recovery checks. A
     // valid JUCE STOP is required, not a missing callback, MUTE or a slow UI.
     void serviceDiscardClock() {
+        // Saved EXT/DLMS routes do not own the renderer. The worker never
+        // writes to them, so their reservation cannot block dummy output.
         const bool eligible=attached_&&!independent_.active()&&!secondaryOutput_.armed()&&
-            extWasapiAccepted_.empty()&&extWasapiPending_.empty()&&!dlmsWasapiPending_&&
-            std::none_of(dlmsWasapiRoutes_.begin(),dlmsWasapiRoutes_.end(),
-                [](const auto& r){return bool(r.choice);})&&
             !audioEditorRecorder_.ticket()&&(!soundPadRecorder_||!soundPadRecorder_->ticket())&&
             !handoff_.busy()&&!routeReconfiguring_.load(std::memory_order_acquire)&&
             !topologyPublicationMute_.load(std::memory_order_acquire)&&
@@ -1134,6 +1159,7 @@ public:
             primaryRenderClock_.cancelStandby(discardClockTicket_);
             discardWorker_.requestStop();
             discardClockTicket_=0;
+            discardFxSafe_=false;
         }
         discardWorker_.reap();
         if(!eligible||discardWorker_.running())return;
@@ -1149,7 +1175,7 @@ public:
         if(!rate||!session)return;
         if(const auto ticket=primaryRenderClock_.tryStandby(proof)){
             if(discardWorker_.start(primaryRenderClock_,ticket,rate,frames,
-                [this,session,padEpoch,stopGeneration](int n) noexcept{
+                [this,session,padEpoch,stopGeneration,ticket](int n) noexcept{
                     std::array<armix::mixer::DynamicPlayerPcmBlock,1> pad{};
                     bool hasPad=false;
                     if(session.padRouted&&padEpoch&&padEpoch==soundPad_.epoch()&&soundPad_.hasWork()){
@@ -1165,10 +1191,13 @@ public:
                     }
                     if(hasPad)standbyPadRendered_.store(stopGeneration,std::memory_order_release);
                     discardClockBlocks_.fetch_add(1,std::memory_order_relaxed);
-                    publishStandbyOutput(n);
+                    discardRenderedTicket_.store(ticket,std::memory_order_release);
+                    if(session.fxSafe)publishStandbyOutput(n);
                     return true;
-                }))discardClockTicket_=ticket;
-            else primaryRenderClock_.cancelStandby(ticket);
+                })){
+                discardClockTicket_=ticket;
+                discardFxSafe_=session.fxSafe;
+            }else primaryRenderClock_.cancelStandby(ticket);
         }
     }
 
@@ -1176,7 +1205,13 @@ public:
     // It never reconfigures the chosen primary device or its capture pins.
     void serviceStandbyOutput(std::uint64_t topology,std::uint64_t now) {
         const auto clock=discardClockTicket_;
-        if(!clock||!primaryRenderClock_.standbyCurrent(clock)||!standbySelection_.valid()) {
+        if(temporaryStandbyClock_&&!primaryRenderClock_.standbyCurrent(temporaryStandbyClock_)){
+            temporaryStandbyClock_=0;
+            temporaryStandbySelection_={};
+        }
+        const auto& selection=temporaryStandbyClock_==clock&&clock?
+            temporaryStandbySelection_:standbySelection_;
+        if(!clock||!primaryRenderClock_.standbyCurrent(clock)||!discardPlaybackSupported()||!selection.valid()) {
             if(standbyOpenSerial_||standbyStatus_.isNotEmpty())stopStandbyOutput();
             return;
         }
@@ -1187,7 +1222,7 @@ public:
         }
         if(auto result=standbyOutput_.takeResult()){
             if(result->serial==standbyOpenSerial_&&result->epoch==clock){
-                const bool ready=result->error.isEmpty()&&result->device.id==standbySelection_.id&&
+                const bool ready=result->error.isEmpty()&&result->device.id==selection.id&&
                     primaryRenderClock_.standbyCurrent(clock)&&standbyOutput_.ready(clock);
                 standbyAttempt_.finish(clock,ready);
                 standbyStatus_=ready?"":"Unavailable";
@@ -1197,7 +1232,7 @@ public:
         if(standbyOperatorHold_.load(std::memory_order_acquire)||masterMute_.load(std::memory_order_acquire)||
            !mainOutputIntent_.desired()||!standbyAttempt_.begin(clock,topology,now))return;
         refreshStandbyMute();
-        standbyOpenSerial_=standbyOutput_.connect(standbySelection_,{},clock,
+        standbyOpenSerial_=standbyOutput_.connect(selection,{},clock,
             discardRate_.load(std::memory_order_relaxed),
             static_cast<int>(discardFrames_.load(std::memory_order_relaxed)));
         if(!standbyOpenSerial_)standbyAttempt_.finish(clock,false);
@@ -6246,19 +6281,21 @@ private:
             standbyOutput_.publish(clock,ticket,discardScratch_.left.data(),discardScratch_.right.data(),n);
     }
     armix::device::DlmsWasapiSink standbyOutput_;
-    StandbyEndpoint standbySelection_; // CONTROL, machine-local selection
+    StandbyEndpoint standbySelection_,temporaryStandbySelection_; // CONTROL only
+    std::uint64_t temporaryStandbyClock_=0;
+    bool discardFxSafe_=false;
     juce::String standbyStatus_;
     std::uint64_t standbyOpenSerial_=0;
     armix::device::StandbyPlaybackAttempt standbyAttempt_;
     std::atomic<std::uint64_t> standbyOutputClock_{0};
-    std::atomic<bool> standbyOperatorHold_{true},standbyPreferenceEnabled_{false};
+    std::atomic<bool> standbyOperatorHold_{true};
     std::atomic<std::uint64_t> standbyPadEpoch_{0},standbyPadRendered_{0};
     armix::device::StandbyPlaybackEnvelope standbyEnvelope_; // discard worker only
     armix::rt::PrimaryRenderClock primaryRenderClock_;
     LiveDryRoutingLab::DiscardScratch discardScratch_{};
     armix::rt::DiscardRenderWorker discardWorker_;
     std::atomic<unsigned> discardRate_{0},discardFrames_{0};
-    std::atomic<std::uint64_t> discardClockBlocks_{0};
+    std::atomic<std::uint64_t> discardClockBlocks_{0},discardRenderedTicket_{0};
     std::uint64_t discardClockTicket_=0; // CONTROL only
     armix::editor::RecorderService audioEditorRecorder_;
     std::unique_ptr<armix::editor::RecorderService> soundPadRecorder_;
@@ -6514,7 +6551,7 @@ private:
         renderPressure_.breakSequence();cadence_.breakSequence();
         masterLoudness_.prepare (0.0); // clear validity across device epoch
         dryRoutingLab_.deviceStopped();
-        const bool keepPad=standbyPreferenceEnabled_.load(std::memory_order_acquire)&&soundPadRate()>0;
+        const bool keepPad=soundPadRate()>0;
         standbyPadRendered_.store(0,std::memory_order_release);
         soundPadRate_.store(0,std::memory_order_release); // no new trigger on a missing hardware epoch
         if(!keepPad)soundPad_.invalidate();

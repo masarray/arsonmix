@@ -576,7 +576,8 @@ public:
                     DynamicProgrammeTap* programme=nullptr,
                     CallbackRender* callback=nullptr,
                     std::bitset<256>* occupiedOutputs=nullptr,
-                    ChannelPostFaderTap endpointTap={},float auxRelease=.000115734f) noexcept {
+                    ChannelPostFaderTap endpointTap={},float auxRelease=.000115734f,
+                    bool runAcceptedFx=true) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -677,6 +678,7 @@ public:
             // selected and role-checked on CONTROL. No analysis on AUDIO.
             musicTempo_.capture(id,l,r,n,snap->deviceEpoch,snap->graphRevision);
             const auto& acceptedFx=snap->prepared->fx;
+            if(!runAcceptedFx) return; // drain-only when FX cannot leave the hardware lifecycle
             if(acceptedFx.renderForRole)
                 acceptedFx.renderForRole(acceptedFx.context,id,l,r,n,role);
             else if(acceptedFx.render)
@@ -721,14 +723,14 @@ public:
     // revision and graph capacity under the render lease every block.
     bool canRenderDiscard(std::uint64_t epoch,std::uint64_t revision,int frames) const noexcept{
         const auto* p=publisher_.controlPrepared(epoch,revision);
-        return p&&!p->inputMap&&frames>0&&frames<=DynamicProgrammeTap::capacity&&
+        return p&&frames>0&&frames<=DynamicProgrammeTap::capacity&&
                frames<=p->graph->capacity();
     }
     template<class Fx>
     bool renderDiscardOnly(std::uint64_t epoch,std::uint64_t revision,
                            int frames,DiscardScratch& scratch,
                            std::span<const DynamicPlayerPcmBlock> virtualPcm,
-                           Fx&& effect) noexcept {
+                           Fx&& effect,bool runAcceptedFx=true) noexcept {
         if(!epoch||!revision||frames<=0||
            frames>static_cast<int>(scratch.left.size())||
            virtualPcm.size()>maxVirtualPcmSources)return false;
@@ -736,14 +738,20 @@ public:
         if(!callback.permit_)return false;
         const auto* snap=callback.lease_.get(epoch);
         if(!snap||snap->graphRevision!=revision||!snap->prepared||
-           snap->prepared->inputMap||frames>snap->prepared->graph->capacity())return false;
-        // Retain the accepted ordinal layout but supply silence for every
-        // lost physical input. Never let this path borrow capture buffers.
+           frames>snap->prepared->graph->capacity())return false;
+        // Feed the prepared map one unadmitted block per device. No device
+        // pointers or epochs are invented; assemble() maps each to silence.
+        using InputPlan=armix::device::MultiDeviceInputPlan;
+        const auto* inputMap=snap->prepared->inputMap.get();
+        const std::array<InputPlan::CaptureBlock,InputPlan::maxDevices> missing{};
         const std::array<const float*,256> noPhysicalInput{};
-        return render(epoch,noPhysicalInput.data(),snap->prepared->physicalInputs,
+        const auto absent=inputMap?std::span(missing).first(std::size_t(inputMap->deviceCount())):
+            std::span<const InputPlan::CaptureBlock>{};
+        return render(epoch,inputMap?nullptr:noPhysicalInput.data(),inputMap?0:snap->prepared->physicalInputs,
                       scratch.left.data(),scratch.right.data(),frames,false,
                       std::forward<Fx>(effect),nullptr,nullptr,{},{},virtualPcm,
-                      nullptr,0,{},0,nullptr,nullptr,true,nullptr,0,nullptr,&callback);
+                      nullptr,0,absent,0,nullptr,nullptr,true,nullptr,0,nullptr,&callback,
+                      nullptr,{},.000115734f,runAcceptedFx);
     }
 
     // CONTROL ONLY: choose an actual active backing input/GROUP/FX return.

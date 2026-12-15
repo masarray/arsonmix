@@ -238,10 +238,14 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   assert.match(branch,/nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode\)/);
   assert.doesNotMatch(branch,/presentAudioIoRecovery|applyCustomAudioDevice/);
   const present=host.split('void offerAudioIoRecovery(')[1].split('void clearAudioIoRecovery')[0];
-  assert.match(present,/smartIoToast\.offerRecovery[\s\S]*?dispatchAudioIo\("nativeAudioIoInventory"\)/);
+  assert.match(present,/requestRecoveryStandbyOutputs\(\)/);
   assert.doesNotMatch(present,/openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
   const use=host.split('void useSmartIoRecoveryOutput(')[1].split('void showSmartIoToast')[0];
-  assert.match(use,/recoveryOutputCandidate[\s\S]*?nativeDeviceRequest[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
+  assert.match(use,/showMenuAsync[\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
+  assert.doesNotMatch(use,/nativeDeviceRequest|audioDeviceApply|presentAudioIoRecovery/);
+  const apply=main.split('void selectTemporaryStandbyOutput(')[1].split('void requestSecondaryInventory(')[0];
+  assert.match(apply,/secondaryInventoryRevision_==playbackTopologyRevision[\s\S]*?tryTemporaryStandbyEndpoint/);
+  assert.doesNotMatch(apply,/openSelectedAudioDevice|applyCustomAudioDevice|standbyPreferenceFile/);
   assert.match(host,/smartIoToast\.onManual=\[this\][\s\S]*?presentAudioIoRecovery\(\)/);
   assert.match(toast,/mixer\.smartIo\.useDevice[\s\S]*?mixer\.smartIo\.manual/);
 });
