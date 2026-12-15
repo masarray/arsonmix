@@ -135,8 +135,13 @@ test('ASIO/WASAPI DIRECT authorizes the exact active input/output channel map',(
   assert.ok(fence.includes('!validMask(inputMask,true)'));
   assert.ok(fence.includes('!validMask(outputMask,false)'));
   const callback=engine.slice(engine.indexOf('void audioDeviceIOCallbackWithContext'));
-  assert.ok(callback.indexOf('!directFence_.permitted()')>=0);
-  assert.ok(callback.indexOf('!directFence_.permitted()')<callback.indexOf('handoff_.beginCycle()'));
+  const fenceBranch = callback.match(
+    /if\s*\(\s*!independent_\.active\(\)[^{}]*&&\s*!directFence_\.permitted\(\)\s*\)\s*\{([\s\S]*?)\n\s*\}/);
+  const handoff = callback.indexOf('handoff_.beginCycle(');
+  assert.ok(fenceBranch && handoff >= 0 && fenceBranch.index < handoff,
+    'DIRECT render authorization must precede graph adoption');
+  assert.match(fenceBranch[1], /FloatVectorOperations::clear\s*\(outputs\[c\],\s*samples\)/);
+  assert.match(fenceBranch[1], /return;\s*$/);
   assert.ok(!callback.includes('fingerprint(') && !callback.includes('toString (16)'));
   assert.ok(cmake.includes('P0AsioLiveDirectRouteFence'));
 });
