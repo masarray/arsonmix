@@ -3,6 +3,7 @@
 #include "../EmbeddedInterLookAndFeel.h"
 #include "../NativeTitaniumFxControls.h"
 #include "../NativeFxWin32Owner.h"
+#include "../NativePopupPlacement.h"
 #include "NativeMixerArtworkBinary.h"
 #include "SmartIoRobotMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -66,27 +67,30 @@ public:
             out={p.x,p.y};return true;
         };
 #endif
-        grip.onStart=[this]{
-            dragHeld=true;dragOrigin=getPosition();
+        grip.onStart=[this](juce::Point<int> pointer){
+            dragHeld=true;dragged=false;dragOrigin=getPosition();
 #if JUCE_WINDOWS
             desktopDragValid=false;
-            if(auto* peer=getPeer();isOnDesktop()&&peer)
-                desktopDragValid=armix::ui::win32::getPopupWindowPosition(peer->getNativeHandle(),desktopDragOrigin);
+            if(auto* peer=getPeer();isOnDesktop()&&peer&&grip.usesDesktopPointer())
+                desktopDragValid=armix::ui::win32::beginPopupDrag(peer->getNativeHandle(),
+                    {pointer.x,pointer.y},desktopDragAnchor);
+#else
+            juce::ignoreUnused(pointer);
 #endif
             keepSurfaceOpaque(juce::Time::getMillisecondCounter());
         };
-        grip.onMove=[this](juce::Point<int> delta){
+        grip.onMove=[this](juce::Point<int> delta,juce::Point<int> pointer){
             if(delta==juce::Point<int>{}&&!dragged)return;
             const auto next=dragOrigin+delta;
 #if JUCE_WINDOWS
             if(isOnDesktop()){
-                // No mixing JUCE logical window positions with screen-event positions.
-                // The HWND stays under the original physical pointer grab point.
                 if(auto* peer=getPeer();peer&&desktopDragValid&&grip.usesDesktopPointer())
-                    dragged=armix::ui::win32::movePopupTo(peer->getNativeHandle(),
-                        {desktopDragOrigin.x+delta.x,desktopDragOrigin.y+delta.y})||dragged;
+                    dragged=armix::ui::win32::movePopupDuringDrag(peer->getNativeHandle(),
+                        {pointer.x,pointer.y},desktopDragAnchor)||dragged;
                 return;
             }
+#else
+            juce::ignoreUnused(pointer);
 #endif
 
             if(placement.isEmpty())return;
@@ -102,13 +106,17 @@ public:
             dragHeld=false;
 #if JUCE_WINDOWS
             if(isOnDesktop()){
-                if(dragged)desktopPosition=reachableDesktop(getPosition());
-                if(dragged)layoutDesktop();
-                if(dragged&&desktopPosition&&desktopPositionFile!=juce::File{}&&
-                   desktopPositionFile.getParentDirectory().createDirectory().wasOk())
-                    static_cast<void>(desktopPositionFile.replaceWithText(
-                        juce::String(desktopPosition->x)+","+juce::String(desktopPosition->y)));
-                dragged=false;
+                // The native HWND is the drag owner. Read its actual final pixel
+                // position instead of JUCE's potentially stale drag-start bounds.
+                if(dragged)if(const auto position=readDesktopPosition()){
+                    desktopPosition=*position;
+                    layoutDesktop();
+                    if(desktopPosition&&desktopPositionFile!=juce::File{}&&
+                       desktopPositionFile.getParentDirectory().createDirectory().wasOk())
+                        static_cast<void>(desktopPositionFile.replaceWithText(
+                            juce::String(desktopPosition->x)+","+juce::String(desktopPosition->y)));
+                }
+                desktopDragValid=false;dragged=false;
                 return;
             }
 #endif
@@ -179,13 +187,13 @@ public:
         if(!handle||handle==desktopFailedOwner)return false;
         const auto nextOwner=owner.getScreenBounds();
         if(isOnDesktop()&&desktopOwner==handle){
-            if(safeDesktopArea!=safeScreenArea||desktopOwnerBounds!=nextOwner){
-                safeDesktopArea=safeScreenArea;desktopOwnerBounds=nextOwner;
+            if(desktopOwnerBounds!=nextOwner){
+                desktopOwnerBounds=nextOwner;
                 layoutDesktop();
             }
             return true;
         }
-        safeDesktopArea=safeScreenArea;desktopOwnerBounds=nextOwner;
+        desktopOwnerBounds=nextOwner;
         auto* parent=getParentComponent();
         const bool wasVisible=isVisible();
         setVisible(false);
@@ -513,61 +521,57 @@ private:
         if(!placement.isEmpty())placeIn(placement,getWidth());
     }
 #if JUCE_WINDOWS
-    juce::Point<int> reachableDesktop(juce::Point<int> point) const {
+    std::optional<juce::Point<int>> readDesktopPosition() const {
+        auto* peer=getPeer();
+        armix::ui::win32::PopupDragPoint p;
+        if(!peer||!armix::ui::win32::getPopupWindowPosition(peer->getNativeHandle(),p))return {};
         const auto& displays=juce::Desktop::getInstance().getDisplays();
-        const auto* display=displays.getDisplayForRect({point.x,point.y,getWidth(),getHeight()});
-        if(!display)display=displays.getDisplayForRect(desktopOwnerBounds);
-        if(!display)return point;
-        const auto area=display->userBounds.getSmallestIntegerContainer();
-        return {juce::jlimit(area.getX(),juce::jmax(area.getX(),area.getRight()-getWidth()),point.x),
-                juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-getHeight()),point.y)};
+        const juce::Point<int> physical{p.x,p.y};
+        const auto* display=displays.getDisplayForPoint(physical,true);
+        if(!display)return {};
+        return displays.physicalToLogical(physical,display);
     }
     void ownerMoveChanged(bool moving){
         if(desktopOwnerMoving==moving)return;
         desktopOwnerMoving=moving;
-        // Keep the independent popup stationary instead of hiding its HWND.
-        // This avoids focus changes and compositor churn during owner motion.
+        // Do not move/hide the independent popup with its owner.
         if(moving)return;
         if(auto* owner=desktopOwnerComponent.getComponent()){
-            const auto now=owner->getScreenBounds();
-            safeDesktopArea.translate(now.getX()-desktopOwnerBounds.getX(),
-                                      now.getY()-desktopOwnerBounds.getY());
-            desktopOwnerBounds=now;
-            layoutDesktop(); // one final placement for the unpinned default
+            desktopOwnerBounds=owner->getScreenBounds();
+            layoutDesktop();
         }
     }
     void layoutDesktop(){
         if(dragHeld||desktopOwnerMoving)return;
         const auto& displays=juce::Desktop::getInstance().getDisplays();
-        const auto* display=displays.getDisplayForRect(desktopOwnerBounds);
-        if(!display)return;
-        const auto area=display->userBounds.getSmallestIntegerContainer();
-        constexpr int gap=10;
-        const int width=juce::jmin(preferredWidth,area.getWidth());
-        if(width<minimumWidth)return;
-        const int height=juce::jmin(hasActions()?recoveryHeight:preferredHeight,area.getHeight());
-        const int y=desktopOwnerBounds.getBottom()-gap-height;
-        juce::Point<int> fallback{safeDesktopArea.getRight()-width,safeDesktopArea.getBottom()-height};
-        // If neither side has room, use host's MAIN-safe Browser/mixer lane,
-        // shrink width if needed, and keep the body away from MAIN.
-        auto fitted=width;
-        if(desktopOwnerBounds.getRight()+gap+width<=area.getRight())
-            fallback={desktopOwnerBounds.getRight()+gap,y};
-        else if(desktopOwnerBounds.getX()-gap-width>=area.getX())
-            fallback={desktopOwnerBounds.getX()-gap-width,y};
-        else if(!desktopPosition){
-            fitted=juce::jlimit(minimumWidth,width,safeDesktopArea.getWidth());
-            fallback.x=safeDesktopArea.getRight()-fitted;
+        const auto* display=desktopPosition?displays.getDisplayForPoint(*desktopPosition):nullptr;
+        // JUCE returns the *nearest* display for a removed monitor's position.
+        // Restore the safe default on the current owner screen in that case.
+        if(!display||!desktopPosition||!display->logicalBounds.contains(desktopPosition->toFloat())){
+            desktopPosition.reset();
+            display=displays.getDisplayForRect(desktopOwnerBounds);
         }
-        setSize(fitted,height);
-        setTopLeftPosition(reachableDesktop(desktopPosition.value_or(fallback)));
+        if(!display)display=displays.getPrimaryDisplay();
+        if(!display)return;
+        const auto area=display->userBounds;
+        const int left=int(std::ceil(area.getX())),top=int(std::ceil(area.getY()));
+        const armix::ui::popup::Box work{left,top,int(std::floor(area.getRight()))-left,
+                                      int(std::floor(area.getBottom()))-top};
+        if(work.w<=0||work.h<=0)return;
+        const armix::ui::popup::Size desired{preferredWidth,hasActions()?recoveryHeight:preferredHeight};
+        const auto placed=desktopPosition
+            ?armix::ui::popup::fit(work,desired,{desktopPosition->x,desktopPosition->y})
+            :armix::ui::popup::firstPlacement(work,desired);
+        desktopPosition=juce::Point<int>{placed.x,placed.y}; // pin until dragged, even after owner motion
+        const juce::Rectangle<int> bounds{placed.x,placed.y,placed.w,placed.h};
+        if(bounds!=getBounds())setBounds(bounds);
     }
     juce::File desktopPositionFile;
     std::optional<juce::Point<int>> desktopPosition;
-    juce::Rectangle<int> safeDesktopArea,desktopOwnerBounds;
+    juce::Rectangle<int> desktopOwnerBounds;
     void* desktopOwner=nullptr;
     bool desktopOwnerMoving=false,desktopDragValid=false;
-    armix::ui::win32::PopupDragPoint desktopDragOrigin;
+    armix::ui::win32::PopupDragAnchor desktopDragAnchor;
     juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
     juce::Component::SafePointer<juce::Component> fallbackParent;
@@ -637,10 +641,11 @@ private:
             setTooltip("Drag to move Audio Asistant");
             setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         }
-        std::function<void()> onStart,onEnd,onDoubleClick;
+        std::function<void(juce::Point<int>)> onStart;
+        std::function<void()> onEnd,onDoubleClick;
         std::function<bool(juce::Point<int>&)> desktopPointer;
         bool usesDesktopPointer()const noexcept{return nativePointer;}
-        std::function<void(juce::Point<int>)> onMove;
+        std::function<void(juce::Point<int>,juce::Point<int>)> onMove;
         void setSurface(juce::Rectangle<float> bounds){
             surface.clear();
             surface.addRoundedRectangle(bounds,13.f);
@@ -658,7 +663,7 @@ private:
                 auto point=e.getScreenPosition();
                 nativePointer=desktopPointer&&desktopPointer(point);
                 pointerDown=point;
-                onStart();
+                onStart(point);
             }
         }
         void mouseDrag(const juce::MouseEvent& e)override{
@@ -668,7 +673,7 @@ private:
             const auto delta=point-pointerDown;
             if(std::abs(delta.x)>=3||std::abs(delta.y)>=3||moving){
                 moving=true;
-                onMove(delta);
+                onMove(delta,point);
             }
         }
         void mouseUp(const juce::MouseEvent&)override{

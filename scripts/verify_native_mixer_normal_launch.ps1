@@ -87,6 +87,31 @@ public static class NativeFieldWindow {
         if(result!="ok")return result;
         return IsWindowVisible(assistant)&&GetWindow(assistant,4)==owner?"ok":"lost-assistant-after";
     }
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo {
+        public uint Size;
+        public Rect Bounds, WorkArea;
+        public uint Flags;
+    }
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+    public static bool AssistantDefaultWorkArea(IntPtr window) {
+        IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try {
+            Rect rect;
+            var mi=new MonitorInfo{Size=(uint)Marshal.SizeOf(typeof(MonitorInfo))};
+            var mon=MonitorFromWindow(window,2); // MONITOR_DEFAULTTONEAREST
+            if(mon==IntPtr.Zero || !GetMonitorInfo(mon,ref mi) || !GetWindowRect(window,out rect))return false;
+            var work=mi.WorkArea;
+            double scale=Math.Max(1u,GetDpiForWindow(window))/96.0;
+            // Robust across headless CI resolutions and DPI rounding, while
+            // requiring meaningful breathing room beside the Windows tray.
+            return rect.Left>=work.Left && rect.Top>=work.Top &&
+                   work.Right-rect.Right>=Math.Round(Math.Min(64.0*scale,(work.Right-work.Left)/16.0)) &&
+                   work.Bottom-rect.Bottom>=Math.Round(8.0*scale);
+        } finally {
+            if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);
+        }
+    }
     public static long AssistantHit(IntPtr h, int target) {
         IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware V2
         try {
@@ -160,6 +185,9 @@ try {
     } while ($assistant -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $assistantDeadline)
     if ($assistant -eq [IntPtr]::Zero -or ![NativeFieldWindow]::AssistantIsOrdinaryPopup($assistant) -or
         ![NativeFieldWindow]::IsWindowEnabled($h)) { throw 'NATIVE_ASSISTANT_OWNED_MODELESS_WINDOW_FAILED' }
+    if (![NativeFieldWindow]::AssistantDefaultWorkArea($assistant)) {
+        throw 'NATIVE_ASSISTANT_DEFAULT_NOT_CLEAR_OF_TASKBAR'
+    }
     $corner = [NativeFieldWindow]::AssistantHit($assistant,0)
     $body = [NativeFieldWindow]::AssistantHit($assistant,1)
     $close = [NativeFieldWindow]::AssistantHit($assistant,2)
@@ -169,6 +197,7 @@ try {
     $move = [NativeFieldWindow]::AssistantStationaryDuringOwnerMove($h,$assistant)
     if ($move -ne 'ok') { throw "NATIVE_ASSISTANT_OWNED_MODELESS_MOVE_TEST_FAILED $move" }
     $receipt | Add-Member -NotePropertyName assistantOwnedModelessHitTest -NotePropertyValue $true -Force
+    $receipt | Add-Member -NotePropertyName assistantDefaultWorkArea -NotePropertyValue $true -Force
     $width = $rect.Right - $rect.Left
     $height = $rect.Bottom - $rect.Top
     if ($width -lt 600 -or $height -lt 400 -or $width -gt 8192 -or $height -gt 8192) { throw 'NATIVE_NORMAL_LAUNCH_WINDOW_BOUNDS_FAILED' }

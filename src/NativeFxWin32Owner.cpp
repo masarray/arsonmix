@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeFxWin32Owner.h"
+#include "NativePopupPlacement.h"
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -175,9 +176,44 @@ bool getPopupCursorPosition(PopupDragPoint& point) noexcept{
     point={static_cast<int>(p.x),static_cast<int>(p.y)};
     return true;
 }
-bool movePopupTo(void* nativePopup,PopupDragPoint point) noexcept{
-    return nativePopup&&::SetWindowPos(static_cast<HWND>(nativePopup),nullptr,point.x,point.y,0,0,
-        SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER)!=FALSE;
+bool beginPopupDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor& anchor) noexcept{
+    RECT r{};
+    if(!nativePopup||!::GetWindowRect(static_cast<HWND>(nativePopup),&r))return false;
+    const auto grip=popup::grabAt({int(r.left),int(r.top),int(r.right-r.left),int(r.bottom-r.top)},
+                                  {cursor.x,cursor.y});
+    anchor={grip.x,grip.y};
+    return true;
+}
+bool movePopupDuringDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor anchor) noexcept{
+    // GetCursorPos, GetWindowRect and rcWork use one Win32 desktop coordinate
+    // space. The pointer, not the partially overlapping window, chooses the
+    // monitor. This also handles negative and vertically offset displays.
+    const auto window=static_cast<HWND>(nativePopup);
+    const auto monitor=::MonitorFromPoint({cursor.x,cursor.y},MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};info.cbSize=sizeof(info);
+    RECT current{};
+    if(!window||!monitor||!::GetMonitorInfoW(monitor,&info)||!::GetWindowRect(window,&current))return false;
+    const auto& r=info.rcWork;
+    const popup::Box work{int(r.left),int(r.top),int(r.right-r.left),int(r.bottom-r.top)};
+    if(work.w<=0||work.h<=0)return false;
+    const auto place=[&](const RECT& actual) noexcept {
+        const popup::Size oldSize{int(actual.right-actual.left),int(actual.bottom-actual.top)};
+        const auto next=popup::underCursor(work,oldSize,{anchor.x,anchor.y},{cursor.x,cursor.y});
+        const bool sameSize=next.w==oldSize.w&&next.h==oldSize.h;
+        if(sameSize&&next.x==actual.left&&next.y==actual.top)return true;
+        return ::SetWindowPos(window,nullptr,next.x,next.y,next.w,next.h,
+            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER|(sameSize?SWP_NOSIZE:0))!=FALSE;
+    };
+    if(!place(current))return false;
+    RECT moved{};
+    // Per-monitor DPI may synchronously resize the owned HWND on crossing.
+    // Correct that native receipt once with the same cursor and work area.
+    if(::GetWindowRect(window,&moved)&&
+       (moved.left<r.left||moved.top<r.top||moved.right>r.right||moved.bottom>r.bottom||
+        moved.right-moved.left!=current.right-current.left||
+        moved.bottom-moved.top!=current.bottom-current.top))
+        return place(moved);
+    return true;
 }
 // A JUCE visible flag alone is not a Windows presentation receipt.
 // Recover an OS-hidden owned popup only while its mixer is actually visible.

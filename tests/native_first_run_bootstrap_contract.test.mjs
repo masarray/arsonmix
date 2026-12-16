@@ -241,7 +241,9 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   assert.match(present,/requestRecoveryStandbyOutputs\(\)/);
   assert.doesNotMatch(present,/openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
   const use=host.split('void useSmartIoRecoveryOutput(')[1].split('void showSmartIoToast')[0];
-  assert.match(use,/showMenuAsync[\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
+  assert.match(use,/const auto select=\[safe,episode,outputs,token,scope\][\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
+  assert.match(use,/outputs\[i\]\.toString\(\)==recommended\)\{select\(i\+1\);return;\}/);
+  assert.match(use,/showMenuAsync\([\s\S]*?,select\)/);
   assert.doesNotMatch(use,/nativeDeviceRequest|audioDeviceApply|presentAudioIoRecovery/);
   const apply=main.split('void selectTemporaryStandbyOutput(')[1].split('void requestSecondaryInventory(')[0];
   assert.match(apply,/secondaryInventoryRevision_==playbackTopologyRevision[\s\S]*?tryTemporaryStandbyEndpoint/);
@@ -291,25 +293,30 @@ test('Windows Assistant owns a nonmodal native peer, no system-wide topmost or m
   assert.match(toast,/setAlwaysOnTop\(false\)[\s\S]*?addToDesktop\(juce::ComponentPeer::windowIsTemporary/);
   assert.match(toast,/attachOwnedPopup[\s\S]*?installPassivePopupInput/);
   assert.match(toast,/audio-assistant-desktop-v1\.txt/);
-  assert.match(toast,/desktopPosition=reachableDesktop\(getPosition\(\)\)/);
-  assert.match(toast,/desktopOwnerBounds.getRight\(\)\+gap\+width/);
+  assert.match(toast,/desktopPosition=\*position/);
+  assert.match(toast,/popup::firstPlacement\(work,desired\)/);
+  assert.match(toast,/logicalBounds\.contains\(desktopPosition->toFloat\(\)\)/);
+  assert.match(read('src/NativePopupPlacement.h'),/tray and its controls/);
   assert.doesNotMatch(toast,/enterModalState|setMasterGain|setOutputMuted/);
   assert.match(owner,/HTCLIENT:HTTRANSPARENT/);
   assert.match(owner,/WM_MOUSEACTIVATE\)return MA_NOACTIVATE/);
   assert.match(owner,/WM_NCDESTROY[\s\S]*?delete input/);
 });
 
-test('Assistant body drag keeps a fixed desktop anchor and clamps only on release',()=>{
+test('Assistant drag selects the pointer monitor, clamps on motion and saves native readback',()=>{
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const script=read('scripts/verify_native_mixer_normal_launch.ps1');
   assert.match(toast,/grip\.setBounds\(getLocalBounds\(\)\)[\s\S]*?grip\.setSurface\(panelBounds\(\)\)/);
   assert.match(toast,/nativePointer=desktopPointer&&desktopPointer\(point\)[\s\S]*?pointerDown=point[\s\S]*?point-pointerDown/);
   const owner=read('src/NativeFxWin32Owner.cpp');
-  assert.match(owner,/getPopupWindowPosition[\s\S]*?GetWindowRect[\s\S]*?getPopupCursorPosition[\s\S]*?GetCursorPos[\s\S]*?movePopupTo[\s\S]*?SWP_NOACTIVATE/);
+  assert.match(owner,/getPopupWindowPosition[\s\S]*?GetWindowRect[\s\S]*?getPopupCursorPosition[\s\S]*?GetCursorPos[\s\S]*?movePopupDuringDrag[\s\S]*?SWP_NOACTIVATE/);
+  assert.match(owner,/MonitorFromPoint\(\{cursor.x,cursor.y\},MONITOR_DEFAULTTONEAREST\)[\s\S]*?GetMonitorInfoW[\s\S]*?rcWork[\s\S]*?popup::underCursor/);
   assert.doesNotMatch(toast,/getMouseDownScreenPosition/);
-  assert.match(toast,/desktopDragOrigin\.x\+delta\.x[\s\S]*?grip\.onEnd=[\s\S]*?reachableDesktop\(getPosition\(\)\)/);
+  assert.match(toast,/movePopupDuringDrag[\s\S]*?grip\.onEnd=[\s\S]*?readDesktopPosition\(\)/);
+  assert.match(toast,/getPopupWindowPosition[\s\S]*?getDisplayForPoint\(physical,true\)[\s\S]*?physicalToLogical\(physical,display\)/);
   assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
   assert.match(script,/SetWindowPos\(owner[\s\S]*?SameRect\(candidate,start\)/);
+  assert.match(script,/AssistantDefaultWorkArea\(\$assistant\)/);
   assert.doesNotMatch(toast,/peer->setVisible\(false\)/);
   assert.match(script,/AssistantHit\(\$assistant,0\)[\s\S]*?AssistantHit\(\$assistant,1\)[\s\S]*?\$corner -ne -1[\s\S]*?\$body -ne 1[\s\S]*?AssistantStationaryDuringOwnerMove\(\$h,\$assistant\)/);
 });
