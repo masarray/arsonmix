@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../engine/device/AudioContinuityPolicy.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <charconv>
 #include <cmath>
@@ -109,14 +110,24 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
     const auto emptyPins=juce::var(juce::Array<juce::var>{});
     const auto inputs=!same?emptyPins:asio4all?active.getProperty("enabledInputs",{}):
         allPins("inputNames",capture.isNotEmpty());
-    const auto outputs=!same?emptyPins:asio4all?active.getProperty("enabledOutputs",{}):
+    const bool stereoPicker=capture.isEmpty() &&
+        armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8());
+    const auto outputs=!same?emptyPins:(asio4all||stereoPicker)?active.getProperty("enabledOutputs",{}):
         allPins("outputNames",true);
     if(!inputs.isArray()||!outputs.isArray()||(same&&outputs.size()<2))return {};
     auto config=std::make_unique<juce::DynamicObject>();
     config->setProperty("backend",backend);config->setProperty("captureDevice",capture);config->setProperty("playbackDevice",playback);
     config->setProperty("sampleRate",same?rate:0.);config->setProperty("bufferSize",same?buffer:0);
-    config->setProperty("enabledInputs",inputs);config->setProperty("enabledOutputs",outputs);
-    config->setProperty("enableAllDevicePins",!asio4all);
+    // The simple picker selects a stereo listening endpoint. Preserve a
+    // healthy same-device mask; Hardware Pins has its own explicit Apply.
+    const bool defaultStereo=stereoPicker &&
+        (!same || active.getProperty("audioPathCode",{}).toString()=="NATIVE_ROUTE_UNBOUND");
+    if(!defaultStereo){
+        config->setProperty("enabledInputs",inputs);
+        config->setProperty("enabledOutputs",outputs);
+    }
+    config->setProperty("enableAllDevicePins",!asio4all&&!stereoPicker);
+    if(defaultStereo)config->setProperty("useStereoPlayback",true);
     if(seed)config->setProperty("seedStarterInputs",true);
     auto request=std::make_unique<juce::DynamicObject>();
     request->setProperty("action","audioDeviceApply");request->setProperty("requestId",requestId);

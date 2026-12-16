@@ -23920,7 +23920,8 @@ private:
 #endif
                 ){
                     nativeSetupRecoveryEpisode_=recoveryEpisode;
-                    nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode);
+                    nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode,
+                        engine_.directRouteAuthorized()&&!engine_.hasBoundMixerRoute()&&!callbackFault);
                 }
             }
             // Observe only a live, continuous, armed render receipt. Do not

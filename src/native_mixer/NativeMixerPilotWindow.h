@@ -709,7 +709,7 @@ public:
         smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
         dispatchAudioIo("nativeAudioIoInventory");
     }
-    void offerAudioIoRecovery(std::uint64_t episode){
+    void offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false){
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoRecoveryEpisode==episode)return;
         if(smartIoSwitch&&!smartIoRequest.isEmpty())return;
@@ -721,11 +721,19 @@ public:
         recoveryStandbySelection.clear();
         recoveryStandbyInventory=juce::var{};
         recoveryStandbyStatus.clear();
+        // A verified but unbound primary cannot accept a standby sink. Route
+        // the next click through primary selection instead of a dead-end list.
+        if(primaryOpenedUnbound){
+            smartIoSwitchAwaitingConsent=true;
+            smartIoToast.offerDeviceSwitch();
+            return;
+        }
         requestRecoveryStandbyOutputs();
     }
     void clearAudioIoRecovery(){
         if(!smartIoRecoveryEpisode)return;
         smartIoRecoveryEpisode=0;
+        smartIoSwitchAwaitingConsent=false;
         recoveryStandbyRequest.clear();
         recoveryStandbySelection.clear();
         recoveryStandbyInventory=juce::var{};
@@ -845,7 +853,11 @@ public:
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)){
             if(assistantRequest&&(smartIoStartup||smartIoSwitch)&&!audioPanel.isVisible()){
-                showStartupAudioChoices(smartIoToast.local("Device not ready. Choose another.","Perangkat belum siap. Pilih yang lain."));
+                const auto needsMain=state=="NEEDS_REMAP"||state=="DEVICE_READY_MIXER_PENDING";
+                showStartupAudioChoices(needsMain
+                    ?smartIoToast.local("Device connected; MAIN is not routed.","Perangkat tersambung, tetapi MAIN belum tersambung.")
+                    :smartIoToast.local("Device not ready. Choose another.","Perangkat belum siap. Pilih yang lain."));
+                if(needsMain)dispatchAudioIo("nativeAudioIoInventory");
             }else if(assistantRequest&&smartIoRecoveryEpisode&&!audioPanel.isVisible()){
                 smartIoRecoveryInventory=juce::var{};
                 smartIoToast.offerRecovery({},v.getProperty("error","Choose a device manually").toString());

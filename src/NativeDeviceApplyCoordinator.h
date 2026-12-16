@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../engine/device/AudioSetupRecoveryPolicy.h"
+#include "../engine/device/AudioContinuityPolicy.h"
 #include "../engine/device/DeviceSessionTransitionPolicy.h"
 #include "../engine/device/NamedDevicePins.h"
 #include "../engine/device/WasapiEndpointIdentityGuard.h"
@@ -105,7 +106,7 @@ public:
     struct Request {
         juce::String backend,capture,playback;
         double rate=0.,block=0.;
-        bool assignMain=false,confirmRetainedPinMapping=false;
+        bool assignMain=false,confirmRetainedPinMapping=false,useStereoPlayback=false;
         juce::String suggestedRenderId{};
     };
     struct Parsed {
@@ -167,6 +168,16 @@ public:
         }
         r.assignMain=static_cast<bool>(assign);
         r.confirmRetainedPinMapping=static_cast<bool>(confirm);
+        const auto stereo=config.getProperty("useStereoPlayback",false);
+        if(!stereo.isBool()||(static_cast<bool>(stereo)&&
+           (!r.capture.isEmpty()||!DirectWasapiRecoveryMode::supported(r.backend.toRawUTF8())||
+            r.assignMain||r.confirmRetainedPinMapping||
+            !config.getProperty("enabledInputs",{}).isVoid()||!config.getProperty("enabledOutputs",{}).isVoid()||
+            config.getProperty("enableAllDevicePins",false)!=juce::var(false)))) {
+            out.error="Stereo playback requires an output-only Windows Audio selection without manual pins";
+            return out;
+        }
+        r.useStereoPlayback=static_cast<bool>(stereo);
         const auto endpoint=config.getProperty("suggestedRenderId",{});
         if(!endpoint.isVoid()){
             if(!endpoint.isString()||endpoint.toString().isEmpty()||endpoint.toString().length()>512||
@@ -499,6 +510,14 @@ public:
             candidate.useDefaultInputChannels=!outputOnly;
             if(outputOnly)candidate.inputChannels.clear();
             candidate.useDefaultOutputChannels=true;
+        }
+        if(r.useStereoPlayback){
+            // JUCE's default count can inherit the previous six-channel mask.
+            // Request FL/FR explicitly; verify both pins against fresh readback
+            // before binding MAIN. No second open to enable every pin.
+            candidate.outputChannels.clear();
+            candidate.outputChannels.setRange(0,2,true);
+            candidate.useDefaultOutputChannels=false;
         }
 
         if(sameEndpoint && priorOpen) {
