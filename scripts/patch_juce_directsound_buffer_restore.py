@@ -22,6 +22,7 @@ OLD = """        for (;;)
 
             if (SUCCEEDED (hr))
                 break;
+
             JUCE_DS_LOG_ERROR (hr);
             jassertfalse;
             return true;
