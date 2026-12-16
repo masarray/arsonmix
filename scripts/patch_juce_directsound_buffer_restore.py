@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bound a pinned JUCE DirectSound output buffer-loss retry.
+"""Stabilize pinned JUCE DirectSound output service and per-open identity.
 
 A removed endpoint can return DSERR_BUFFERLOST repeatedly. The JUCE output
 service discarded Restore's result and spun forever, starving the worker's
@@ -48,7 +48,57 @@ NEW = """        const auto bufferLost = MAKE_HRESULT (1, 0x878, 150); // DSERR_
         }"""
 
 
+# Keep ownership on the resolved endpoints even if enumeration reorders or
+# a duplicate display name gets a new suffix before open(). This deliberately
+# does not opt DirectSound into automatic reconnect or change manual defaults.
+IDENTITY_EDITS = [
+    [
+        "                         const int inputDeviceIndex_)\n",
+        "                         const int inputDeviceIndex_,\n                         String outputEndpointName_, GUID outputEndpointGuid_,\n                         String inputEndpointName_, GUID inputEndpointGuid_)\n"
+    ],
+    [
+        "          inputDeviceIndex (inputDeviceIndex_)\n",
+        "          inputDeviceIndex (inputDeviceIndex_),\n          outputEndpointName (std::move (outputEndpointName_)),\n          inputEndpointName (std::move (inputEndpointName_)),\n          outputEndpointGuid (outputEndpointGuid_),\n          inputEndpointGuid (inputEndpointGuid_)\n"
+    ],
+    [
+        "    int outputDeviceIndex, inputDeviceIndex;\n",
+        "    const int outputDeviceIndex, inputDeviceIndex;\n    const String outputEndpointName, inputEndpointName;\n    const GUID outputEndpointGuid, inputEndpointGuid;\n"
+    ],
+    [
+        "    DSoundDeviceList dlh;\n    dlh.scan();\n\n",
+        "    // Endpoint identity belongs to the device object, not to a fresh enumeration.\n"
+    ],
+    [
+        "dlh.inputDeviceNames [inputDeviceIndex],\n                                                      dlh.inputGuids [inputDeviceIndex],",
+        "inputEndpointName,\n                                                      inputEndpointGuid,"
+    ],
+    [
+        "dlh.outputDeviceNames[outputDeviceIndex],\n                                                        dlh.outputGuids [outputDeviceIndex],",
+        "outputEndpointName,\n                                                        outputEndpointGuid,"
+    ],
+    [
+        "        if (DSoundAudioIODevice* const d = dynamic_cast<DSoundAudioIODevice*> (device))\n            return asInput ? d->inputDeviceIndex\n                           : d->outputDeviceIndex;",
+        "        if (const auto* d = dynamic_cast<DSoundAudioIODevice*> (device))\n        {\n            if ((asInput ? d->inputDeviceIndex : d->outputDeviceIndex) < 0)\n                return -1;\n\n            return asInput ? deviceList.inputGuids.indexOf (d->inputEndpointGuid)\n                           : deviceList.outputGuids.indexOf (d->outputEndpointGuid);\n        }"
+    ],
+    [
+        "                                            outputIndex, inputIndex);",
+        "                                            outputIndex, inputIndex,\n                                            outputIndex >= 0 ? outputDeviceName : String(),\n                                            outputIndex >= 0 ? deviceList.outputGuids [outputIndex] : GUID(),\n                                            inputIndex >= 0 ? inputDeviceName : String(),\n                                            inputIndex >= 0 ? deviceList.inputGuids [inputIndex] : GUID());"
+    ]
+]
+
+
 def apply_patch(source: str) -> tuple[str, bool]:
+    source, restore_changed = apply_restore_patch(source)
+    if all(source.count(new) == 1 and old not in source for old, new in IDENTITY_EDITS):
+        return source, restore_changed
+    for old, new in IDENTITY_EDITS:
+        if source.count(old) != 1 or new in source:
+            raise ValueError("JUCE_DIRECTSOUND_IDENTITY_PATCH_UNSUPPORTED_SOURCE")
+        source = source.replace(old, new, 1)
+    return source, True
+
+
+def apply_restore_patch(source: str) -> tuple[str, bool]:
     if source.count(NEW) == 1 and OLD not in source:
         return source, False
     if source.count(OLD) != 1 or NEW in source:
