@@ -157,3 +157,5 @@ Source admission is not a driver or hardware pass. If a backend cannot supply a 
 ### Portable for owner testing: all WASAPI modes
 
 This app-only FIELD candidate includes the WASAPI recovery policy for Shared, Low Latency and Exclusive. First reproduce with the TWS as MAIN in Low Latency and no physical input, not during a live session. Observe UI responsiveness, loss/return messages, and actual sound on the same TWS after reconnection. Test the other WASAPI modes separately on hardware that supports each mode. DirectSound now pins the GUIDs resolved at device creation, so a fresh enumeration cannot redirect the open by ordinal; this is **not** DirectSound auto-reconnect. No added buffer in the existing direct PCM path. A passing startup receipt does not prove hardware recovery or uninterrupted recording/streaming.
+
+The first candidate `a194434` failed at MSVC because two DirectSound open-error labels still referenced the removed secondary enumeration. This candidate uses the pinned endpoint labels on both failure paths. The GUID, fallback policy, and realtime audio path are unchanged. Do not use the earlier artifact for this qualification.
