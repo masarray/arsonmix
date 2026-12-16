@@ -453,3 +453,14 @@ test('Browser has an immediate startup face and only presents copied READY frame
   assert.match(face,/retry_\.setVisible\(face_==Face::failed\)/);
   assert.match(browser,/viewport\.onRetry=\[this\]\{reloadPage\(\);\}/);
 });
+
+test('Browser-only buffering and receiver scheduling leave the mixer callback free of IPC and waits',()=>{
+  const pcm=read('engine/browser/BrowserPcmSource.h');
+  const ingress=read('engine/browser/BrowserEngineIngress.h');
+  assert.match(pcm,/ClockBridgeSizing::choose\(captureRate,renderRate,[\s\S]*?capacity,defaultTargetMs\)/);
+  assert.match(ingress,/ReceiverSchedule schedule;[\s\S]*?if\(!schedule\.wait\(process_,playing\)\)break/);
+  const render=ingress.split('bool pull(float* l,float* r,int frames)')[1].split('struct Diagnostic')[0];
+  assert.doesNotMatch(render,/WaitFor|lock_guard|mailbox|diagnostic\(/);
+  const report=main.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
+  assert.match(report,/BROWSER PCM \/ SCHEDULING[\s\S]+IPC dropped[\s\S]+FIFO starvation entries[\s\S]+Longest receiver pump interval/);
+});

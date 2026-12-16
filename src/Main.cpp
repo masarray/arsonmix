@@ -10854,6 +10854,30 @@ private:
                   "are scheduling heuristics only, not WASAPI/ASIO underrun evidence.\n";
         result << "No user audio samples, passwords or plugin vendor state are included.\n";
         result << "Check device names and local paths before sharing this report.\n\n";
+#if defined(_WIN32)
+        const auto browserPcm=engine_.browserInput().diagnostic();
+        const auto& fifo=browserPcm.fifo;
+        result << "=== BROWSER PCM / SCHEDULING ===\n";
+        result << "Browser attached: " << (browserPcm.attached?"YES":"NO")
+               << " | capture active for presentation: "
+               << (browserPcm.attached&&browserPcm.prepared&&!browserPcm.presentationMuted?"YES":"NO")
+               << " | Browser-only target: " << juce::String(browserPcm.targetMs,1)
+               << " ms | buffered: " << static_cast<juce::int64>(fifo.fillFrames)
+               << " frames at 48 kHz\n";
+        result << "Mailbox to mixer: " << static_cast<juce::int64>(browserPcm.transferred)
+               << " frames | IPC dropped: " << static_cast<juce::int64>(browserPcm.ipcDropped)
+               << " | FIFO overflow frames: " << static_cast<juce::int64>(fifo.overflowFrames)
+               << " | FIFO starvation entries: " << static_cast<juce::int64>(fifo.underflowFrames)
+               << " | FIFO priming frames: " << static_cast<juce::int64>(fifo.primingFrames) << "\n";
+        result << "Longest receiver pump interval: ";
+        if(browserPcm.maxPumpGapUs)
+            result << juce::String(static_cast<double>(browserPcm.maxPumpGapUs)/1000.,2) << " ms";
+        else result << "UNAVAILABLE";
+        result << " | MMCSS: " << (browserPcm.mmcss?"YES":"NO")
+               << " | High-resolution timer available: " << (browserPcm.precisionTimer?"YES":"NO") << "\n";
+        result << "IPC/worker totals are per Browser attachment; FIFO totals per render-device preparation. "
+                  "Priming includes starts and catch-up, not driver xruns. No page URL or audio is copied here.\n\n";
+#endif
         result << "=== SIGNAL PATH / NO-SOUND TRIAGE ===\n";
         result << "Observed stage: " << audioPathCode(status) << "\n";
         result << "Operator mute intent: " << (operatorOutputMuted_?"YES":"NO") << "\n";

@@ -13,12 +13,17 @@ namespace armix::browser {
 class BrowserPcmSource final {
 public:
     static constexpr int captureRate=48000,capturePeriod=480,capacity=8192;
+    // Browser-only scheduling reserve. Do not change ASIO block size or
+    // place this FIFO in the direct microphone/monitor path.
+    static constexpr double defaultTargetMs=80.;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     bool prepare(double renderRate,int renderPeriod) {
         state_.store(0,std::memory_order_relaxed); observed_=0;
+        targetMs_=0.;
         const auto sizing=device::ClockBridgeSizing::choose(captureRate,renderRate,
-            capturePeriod,renderPeriod,device::AdaptiveClockBridge::taps,capacity,50.);
+            capturePeriod,renderPeriod,device::AdaptiveClockBridge::taps,capacity,defaultTargetMs);
         prepared_=sizing.valid&&bridge_.prepare(captureRate,renderRate,2,capacity,sizing.targetMs);
+        if(prepared_)targetMs_=sizing.targetMs;
         return prepared_;
     }
     void start(int channels,int rate) noexcept {transition(prepared_&&channels==2&&rate==captureRate);}
@@ -39,6 +44,7 @@ public:
         }
         std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);
     }
+    double targetMs()const noexcept{return targetMs_;}
     device::AdaptiveClockBridge::Status status()const noexcept{return bridge_.status();}
 private:
     // Non-render lifecycle events; each transition invalidates previous PCM.
@@ -51,5 +57,6 @@ private:
     std::atomic<std::uint64_t> state_{0};
     std::uint64_t observed_=0;
     bool prepared_=false;
+    double targetMs_=0.;
 };
 }
