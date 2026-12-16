@@ -885,9 +885,12 @@ public:
     // CONTROL only: positively resolve the original active endpoint before
     // reopening after an OS arrival. A progressing incidental default
     // callback is not proof of the original endpoint returning.
-    bool retainedWasapiReopenTargetAvailable(const juce::AudioDeviceManager::AudioDeviceSetup& wanted) {
+    bool retainedWasapiReopenTargetAvailable(const juce::AudioDeviceManager::AudioDeviceSetup& wanted,
+                                            const juce::String& backend) {
         if(driverReadbackBlocked_||!hasRetainedNativeSession()||!acceptedWasapiBinding_||
-           !allOutputsDisarmed()||independent_.active())return false;
+           !allOutputsDisarmed()||independent_.active()||
+           !armix::device::DirectWasapiRecoveryMode::same(
+               acceptedWasapiBinding_->backend.toRawUTF8(),backend.toRawUTF8()))return false;
         const auto selected=resolveDirectWasapiEndpoints(wanted);
         return selected&&armix::device::EndpointIdentityPolicy::sameDirectIdentity(
             acceptedWasapiBinding_->endpoints,*selected);
@@ -897,6 +900,15 @@ public:
         const auto current=inspectWasapiBinding(false);
         return current&&acceptedWasapiBinding_->sameEndpoints(*current)&&
             acceptedWasapiBinding_->samePinLayout(*current);
+    }
+    // A UI receipt, not an endpoint probe. The accepted stable identity is
+    // current only after native render published this epoch and graph.
+    std::wstring_view verifiedLiveWasapiRenderId() const noexcept {
+        if(!acceptedWasapiBinding_||!directFence_.permitted()||
+           acceptedWasapiBinding_->epoch!=dryRoutingLab_.epoch()||
+           !dryRoutingLab_.ready()||!dryRoutingLab_.channelIdPhysicalPcmActive()||
+           !dryRoutingLab_.nativeBusOutputObserved())return {};
+        return acceptedWasapiBinding_->endpoints.renderId;
     }
     bool recoverSameWasapiMixer() {
         return hasRetainedUnboundMixer() &&

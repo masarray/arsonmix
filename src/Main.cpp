@@ -3099,13 +3099,15 @@ private:
     bool audioRecoveryPreviouslyBound_=false;
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     juce::String assistantLastLiveOutput_, assistantLastLiveBackend_;
-    std::uint64_t assistantLossCallbacks_=0;
+    std::wstring assistantLastLiveWasapiRenderId_;
+    std::uint64_t assistantLossCallbacks_=0,assistantLossSpeechUntil_=0;
     bool assistantDeviceLost_=false;
 #endif
     std::uint64_t deviceSettingsRetryAt_=0;
     // P0: last verified DIRECT WASAPI profile survives missing hardware;
     // never replace it with JUCE's incidental default after hotplug.
     std::optional<juce::AudioDeviceManager::AudioDeviceSetup> verifiedWasapiSetup_;
+    juce::String verifiedWasapiBackend_; // valid only with verifiedWasapiSetup_; exact mode, never an alias
     armix::device::AudioContinuityRetry wasapiRecovery_;
     armix::device::CallbackProgressWatch callbackProgressWatch_;
     bool directCallbackStalled_=false, feedbackOutputTripNotified_=false;
@@ -21825,8 +21827,8 @@ private:
             const auto retained=engine_.retainedAsioSetupForReopen();
             if(!retained){deviceArrivalAt_=0;return;}
             wanted=*retained;
-        }else if(backend=="Windows Audio"){
-            if(!verifiedWasapiSetup_){deviceArrivalAt_=0;return;}
+        }else if(armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8())){
+            if(!verifiedWasapiSetup_||verifiedWasapiBackend_!=backend){deviceArrivalAt_=0;return;}
             if(now<nextWasapiArrivalReadbackAt_)return;
             nextWasapiArrivalReadbackAt_=now+500;
             if(progressing&&(engine_.directRouteAuthorized()||engine_.retainedWasapiCallbackMatches())){
@@ -21836,12 +21838,12 @@ private:
             // No reopen by friendly name alone. A paired TWS returning is
             // the same stable MMDevice, not the current Windows default.
         }else {deviceArrivalAt_=0;return;}
-        const bool wasapi=backend=="Windows Audio";
+        const bool wasapi=armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8());
         auto lease=deviceApply_.tryBegin(wasapi?
             armix::device::NativeDeviceApplyCoordinator::Purpose::wasapiRecovery:
             armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease||automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
-        if(wasapi&&!engine_.retainedWasapiReopenTargetAvailable(wanted))return;
+        if(wasapi&&!engine_.retainedWasapiReopenTargetAvailable(wanted,backend))return;
         if(pendingDeviceApply_||engine_.retainedNativeEpoch()!=owner||!engine_.allOutputsDisarmed()||
            automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
         lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
@@ -22437,6 +22439,7 @@ private:
             setup.outputChannels.parseString(saved->getStringAttribute("audioDeviceOutChans"),2);
         }
         verifiedWasapiSetup_=std::move(setup);
+        verifiedWasapiBackend_="Windows Audio"; // existing guarded cold-start policy
     }
 
     // Read back both physical device names AND actual pin masks. Backend
@@ -22472,8 +22475,8 @@ private:
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
         if(!device || !device->isOpen())return;
-        if(manager.getCurrentAudioDeviceType()!="Windows Audio" ||
-           device->getTypeName()!="Windows Audio") {
+        const auto backend=manager.getCurrentAudioDeviceType();
+        if(!armix::device::DirectWasapiRecoveryMode::same(backend.toRawUTF8(),device->getTypeName().toRawUTF8())) {
             // An explicitly approved ASIO replaces the old WASAPI intent.
             verifiedWasapiSetup_.reset();
             wasapiRecovery_.cancel();
@@ -22482,9 +22485,11 @@ private:
         juce::AudioDeviceManager::AudioDeviceSetup actual;
         manager.getAudioDeviceSetup(actual);
         if(!verifiedWasapiSetup_ && actual.outputDeviceName.isNotEmpty() &&
-           device->getActiveOutputChannels().countNumberOfSetBits()>=2)
+           device->getActiveOutputChannels().countNumberOfSetBits()>=2){
             verifiedWasapiSetup_=actual;
-        if(verifiedWasapiSetup_ &&
+            verifiedWasapiBackend_=backend;
+        }
+        if(verifiedWasapiSetup_ && verifiedWasapiBackend_==backend &&
            matchesPinnedWasapiReadback(*verifiedWasapiSetup_,actual,device)) {
             // JUCE "default channel" requests are resolved now. Remember
             // exact physical masks so later driver re-enumeration cannot
@@ -22570,6 +22575,7 @@ private:
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
         if(engine_.hasRetainedNativeSession()) {
+            if(manager.getCurrentAudioDeviceType()!=verifiedWasapiBackend_)return;
             // OS/JUCE STOP/START may restore the exact endpoint. Reuse leases;
             // no driver reopen or vendor-state reconstruction from this timer.
             const auto now=monotonicMilliseconds();
@@ -22621,6 +22627,9 @@ private:
             }
             return;
         }
+        // Low Latency mode is enabled for exact retained rebind above. Do
+        // not extend the legacy name-only cold startup/reopen fallback to it.
+        if(verifiedWasapiBackend_!="Windows Audio")return;
         juce::AudioDeviceManager::AudioDeviceSetup live;
         manager.getAudioDeviceSetup(live);
         const bool expected=device && device->isOpen() &&
@@ -23873,29 +23882,43 @@ private:
                 const auto name=state.getProperty("outputDevice",{}).toString();
                 if(primaryLive&&name.isNotEmpty()){
                     const auto backend=state.getProperty("driver",{}).toString();
-                    if(assistantDeviceLost_&&name==assistantLastLiveOutput_&&backend=="ASIO"&&
-                       assistantLastLiveBackend_=="ASIO"){
-                        if(engine_.directCallbackCount()!=assistantLossCallbacks_&&
-                           engine_.verifiedUnchangedLiveAsioBinding()){
-                            nativeMixerHost_->narrateAudioDevice(name,true);
+                    const auto liveWasapiId=engine_.verifiedLiveWasapiRenderId();
+                    const bool sameNamedMode=name==assistantLastLiveOutput_&&backend==assistantLastLiveBackend_;
+                    const bool returningAsio=sameNamedMode&&backend=="ASIO";
+                    const bool returningWasapi=sameNamedMode&&!assistantLastLiveWasapiRenderId_.empty()&&
+                        (liveWasapiId.empty()||liveWasapiId==assistantLastLiveWasapiRenderId_);
+                    if(assistantDeviceLost_&&(returningAsio||returningWasapi)){
+                        const bool fresh=engine_.directCallbackCount()!=assistantLossCallbacks_;
+                        const bool verified=fresh&&(returningAsio?engine_.verifiedUnchangedLiveAsioBinding():!liveWasapiId.empty());
+                        if(verified&&nativeMixerHost_->narrateAudioDevice(name,true))
                             assistantDeviceLost_=false;
-                        }
                     }else assistantDeviceLost_=false;
-                    assistantLastLiveOutput_=name;
-                    assistantLastLiveBackend_=backend;
+                    if(!assistantDeviceLost_){
+                        assistantLastLiveOutput_=name;
+                        assistantLastLiveBackend_=backend;
+                        if(liveWasapiId!=assistantLastLiveWasapiRenderId_)
+                            assistantLastLiveWasapiRenderId_.assign(liveWasapiId);
+                    }
                 }else if(!assistantDeviceLost_&&assistantLastLiveOutput_.isNotEmpty()&&
-                         endpointLost&&(engine_.mainInterruptedByDevice()||engine_.hasRetainedUnboundMixer())&&
+                         (endpointLost||callbackFault)&&
+                         (engine_.mainInterruptedByDevice()||engine_.hasRetainedUnboundMixer()||
+                          (callbackFault&&engine_.wantsMainContinuation()))&&
                          !pendingDeviceApply_&&!deviceApply_.busy()){
                     assistantDeviceLost_=true;
                     assistantLossCallbacks_=engine_.directCallbackCount();
-                    nativeMixerHost_->narrateAudioDevice(assistantLastLiveOutput_,false);
+                    if(nativeMixerHost_->narrateAudioDevice(assistantLastLiveOutput_,false))
+                        assistantLossSpeechUntil_=monotonicMilliseconds()+1800;
                 }
 #endif
                 if(setupNeeded){
                     startupAudioSetupPresented_=true;
                     nativeMixerHost_->offerStartupAudioSetup();
                 }
-                else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_){
+                else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_
+#if defined(_WIN32)
+                        &&monotonicMilliseconds()>=assistantLossSpeechUntil_
+#endif
+                ){
                     nativeSetupRecoveryEpisode_=recoveryEpisode;
                     nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode);
                 }

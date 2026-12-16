@@ -102,6 +102,12 @@ int main() {
     verifySingleClockHandoff();
     verifyStandbyPlaybackPolicy();
     using namespace armix::device;
+    static_assert(DirectWasapiRecoveryMode::same("Windows Audio","Windows Audio"));
+    static_assert(DirectWasapiRecoveryMode::same("Windows Audio (Low Latency Mode)","Windows Audio (Low Latency Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::same("Windows Audio (Low Latency Mode)","Windows Audio"));
+    static_assert(!DirectWasapiRecoveryMode::supported("Windows Audio (Exclusive Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::supported("Windows Audio (unexpected)"));
+    static_assert(!DirectWasapiRecoveryMode::supported("ASIO"));
     using armix::diagnostics::PerformanceCaptureScope;
     using armix::diagnostics::performanceCaptureDurationMs;
     static_assert(performanceCaptureDurationMs(false)==60000u);

@@ -1671,11 +1671,11 @@ test('OS arrival restores an exact retained endpoint without trusting a progress
  assert.match(arrival,/if\(error.isEmpty\(\)\|\|arrivalReopenAttempts_>=2\)deviceArrivalAt_=0;/);
  assert.match(main,/deviceArrivalAt_=now;\s*deviceArrivalCallback_=engine_\.directCallbackCount\(\)/);
  assert.match(arrival,/progressing&&\(engine_\.directRouteAuthorized\(\)\|\|engine_\.retainedWasapiCallbackMatches\(\)\)/);
- assert.match(arrival,/wanted=\*verifiedWasapiSetup_;[\s\S]*?retainedWasapiReopenTargetAvailable\(wanted\)/);
+ assert.match(arrival,/wanted=\*verifiedWasapiSetup_;[\s\S]*?retainedWasapiReopenTargetAvailable\(wanted,backend\)/);
  // A single ACTIVE notification while Apply is busy must not be consumed.
  assert.match(main,/if\(!pendingDeviceApply_&&!deviceApply_\.busy\(\)&&audioEndpointArrival_\.take\(\)\)\{[\s\S]*?refreshEndpointArrival\(deviceArrivalAt_,deviceArrivalCallback_,\s*now,engine_\.directCallbackCount\(\)\)/);
  // Recheck an explicit Apply after endpoint readback, before reopening.
- assert.match(arrival,/retainedWasapiReopenTargetAvailable\(wanted\)\)return;\s*if\(pendingDeviceApply_\|\|engine_\.retainedNativeEpoch\(\)!=owner/);
+ assert.match(arrival,/retainedWasapiReopenTargetAvailable\(wanted,backend\)\)return;\s*if\(pendingDeviceApply_\|\|engine_\.retainedNativeEpoch\(\)!=owner/);
  assert.match(read('engine/device/WindowsEndpointArrival.h'),/state==DEVICE_STATE_ACTIVE\) arrived_\.store/);
  assert.match(arrival,/armStartupDeviceOpen\(\)[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\)[\s\S]*?completeStartupDeviceOpen\(\)/);
  assert.doesNotMatch(arrival,/requestAutomaticMain\(|restoreNativeMixerSession\(|setMonitorEnabled\(/);
@@ -1889,13 +1889,20 @@ test('backup playback requires explicit WASAPI inventory, never Windows default 
  assert.match(panel,/MAIN backup on device loss/);
 });
 
-test('Assistant device narration requires a real loss and verified ASIO return',()=>{
+test('Assistant describes loss and verified ASIO or same-ID WASAPI return',()=>{
  const native=read('src/native_mixer/NativeMixerPilotWindow.h');
  const toast=read('src/native_mixer/NativeSmartIoToast.h');
  const receipt=main.split('const bool primaryLive=')[1].split('if(setupNeeded)')[0];
  assert.match(receipt,/backend=="ASIO"/);
- assert.match(receipt,/directCallbackCount\(\)!=assistantLossCallbacks_&&\s*engine_\.verifiedUnchangedLiveAsioBinding\(\)/);
- assert.match(receipt,/endpointLost&&\(engine_\.mainInterruptedByDevice\(\)\|\|engine_\.hasRetainedUnboundMixer\(\)\)/);
+ assert.match(receipt,/directCallbackCount\(\)!=assistantLossCallbacks_/);
+ assert.match(receipt,/returningAsio\?engine_\.verifiedUnchangedLiveAsioBinding\(\):!liveWasapiId\.empty\(\)/);
+ assert.match(receipt,/engine_\.verifiedLiveWasapiRenderId\(\)[\s\S]*?liveWasapiId==assistantLastLiveWasapiRenderId_/);
+ assert.match(receipt,/\(endpointLost\|\|callbackFault\)&&\s*\(engine_\.mainInterruptedByDevice\(\)\|\|engine_\.hasRetainedUnboundMixer\(\)/);
+ assert.match(receipt,/narrateAudioDevice\(assistantLastLiveOutput_,false\)\)\s*assistantLossSpeechUntil_=monotonicMilliseconds\(\)\+1800/);
+ assert.match(main,/monotonicMilliseconds\(\)>=assistantLossSpeechUntil_/);
+ const wasapiReceipt=engine.split('std::wstring_view verifiedLiveWasapiRenderId()')[1].split('bool recoverSameWasapiMixer()')[0];
+ assert.match(wasapiReceipt,/acceptedWasapiBinding_->epoch!=dryRoutingLab_\.epoch\(\)[\s\S]*?nativeBusOutputObserved\(\)[\s\S]*?endpoints\.renderId/);
+ assert.doesNotMatch(wasapiReceipt,/inspectWasapiBinding|resolveDirectWasapiEndpoints|openSelectedAudioDevice/);
  assert.doesNotMatch(receipt,/driverBufferPeak|std::abs/);
  assert.match(main,/SmartIoOutputPolicy::suggestRecoveryRender\(classified\.endpoints,recent,lost\)/);
  const choose=native.split('void useSmartIoRecoveryOutput(){')[1].split('void showSmartIoToast')[0];
@@ -1921,4 +1928,15 @@ test('passive Assistant uses existing render receipts, not new PCM work or actio
  assert.match(copy,/!smartIoToast\.canNarratePassive\(\)/);
  assert.match(copy,/Stage::speech/);
  assert.doesNotMatch(copy,/dispatch|openAudioIo|showAssistant/);
+});
+
+test('Retained WASAPI arrival reopens the same approved Shared or Low Latency mode and stable endpoint',()=>{
+ const arrival=main.split('void serviceRetainedDeviceArrival()')[1].split('void invalidateOfflineAutoAttempt()')[0];
+ const cache=main.split('void rememberVerifiedWasapiSetup()')[1].split('bool automaticDriverLifecycleBlocked()')[0];
+ const gate=engine.split('bool retainedWasapiReopenTargetAvailable(')[1].split('bool retainedWasapiCallbackMatches()')[0];
+ const service=main.split('void serviceWasapiDeviceContinuity()')[1].split('void protectKnownFeedbackLoop(')[0];
+ assert.match(arrival,/DirectWasapiRecoveryMode::supported\(backend\.toRawUTF8\(\)\)[\s\S]*?verifiedWasapiBackend_!=backend/);
+ assert.match(cache,/verifiedWasapiSetup_=actual;\s*verifiedWasapiBackend_=backend;/);
+ assert.match(gate,/DirectWasapiRecoveryMode::same\(\s*acceptedWasapiBinding_->backend\.toRawUTF8\(\),backend\.toRawUTF8\(\)\)[\s\S]*?sameDirectIdentity/);
+ assert.match(service,/hasRetainedNativeSession\(\)[\s\S]*?getCurrentAudioDeviceType\(\)!=verifiedWasapiBackend_[\s\S]*?recoverSameWasapiMixer\(\)[\s\S]*?if\(verifiedWasapiBackend_!="Windows Audio"\)return;/);
 });

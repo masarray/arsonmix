@@ -3,8 +3,20 @@
 #include <atomic>
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 
 namespace armix::device {
+
+/** Passive recovery reuses the exact approved backend. The ordinary and
+    low-latency shared engines are distinct profiles, not aliases. */
+struct DirectWasapiRecoveryMode final {
+    static constexpr bool supported(std::string_view name) noexcept {
+        return name == "Windows Audio" || name == "Windows Audio (Low Latency Mode)";
+    }
+    static constexpr bool same(std::string_view approved, std::string_view active) noexcept {
+        return supported(approved) && approved == active;
+    }
+};
 
 // UI/display power is deliberately NOT audio power. These notifications must
 // never change the operator's mixer graph, MAIN intent or driver selection.

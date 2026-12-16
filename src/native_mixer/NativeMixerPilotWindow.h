@@ -733,16 +733,18 @@ public:
         if(!smartIoStartup)smartIoRecoveryInventory=juce::var{};
         if(!smartIoStartup&&smartIoToast.recoveryShowing())smartIoToast.clearStatus();
     }
-    void narrateAudioDevice(const juce::String& name,bool restored){
+    bool narrateAudioDevice(const juce::String& name,bool restored){
         if(!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoSwitch||
-           smartIoRequest.isNotEmpty())return;
+           smartIoRequest.isNotEmpty()||(!restored&&smartIoToast.recoveryShowing()))return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         smartIoToast.showAssistant();
         const auto label=name.substring(0,38);
         showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
             label+(restored?smartIoToast.local(" is back. Mixer routing restored.",
                                                 " tersambung lagi. Rute mixer pulih."):
-                            smartIoToast.local(" disconnected."," terlepas.")));
+                            smartIoToast.local(" disconnected. Waiting for it to return.",
+                                               " terlepas. Menunggu tersambung lagi.")));
+        return smartIoToast.isVisible();
     }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
@@ -780,8 +782,8 @@ public:
         smartIoToast.offerStandbyOutput(recommended,recommended.isNotEmpty()?
             smartIoToast.local("Use this temporary output?","Pakai output sementara ini?"):
             outputs.isArray()&&outputs.size()>0?
-            smartIoToast.local("Choose a temporary output","Pilih output sementara"):
-            smartIoToast.local("No active output. Connect one, then retry.","Belum ada output aktif. Sambungkan, lalu coba lagi."),
+            smartIoToast.local("Main output lost. Choose a temporary output.","Output utama terputus. Pilih output sementara."):
+            smartIoToast.local("Main output lost. Waiting for a device.","Output utama terputus. Menunggu perangkat."),
             recommended.isNotEmpty());
     }
     void secondaryOutputAck(const juce::var& v){
