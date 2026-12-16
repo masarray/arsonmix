@@ -408,7 +408,8 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const ctrl=read('src/NativeSoundPadController.h');
   const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
-  assert.match(toast,/Mau tombol efek ketawa di SoundPad\?/);
+  assert.match(toast,/soundPadHasStarterEffects\?[\s\S]*?Saya sudah siapkan empat efek suara\. Mau mencobanya\?/);
+  assert.match(toast,/dragHeld\|\|soundPadOffer/);
   assert.match(toast,/Mau saya bukakan SoundPad\?/);
   assert.match(offer,/if\(!starterSoundPadOfferHasPack_\|\|!canInstallAssistantSoundPadPack\(\)\)\{\s*openNativeSoundPad\(\);\s*return;/);
   assert.doesNotMatch(offer.match(/const bool available=[\s\S]*?;/)[0],/PackAvailable|starterSlotCapacity|PackInstalled/);

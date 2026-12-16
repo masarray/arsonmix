@@ -270,6 +270,7 @@ public:
         if(soundPadOffer==available&&soundPadHasStarterEffects==hasStarterEffects)return;
         soundPadOffer=available;
         soundPadHasStarterEffects=hasStarterEffects;
+        if(available)keepSurfaceOpaque(juce::Time::getMillisecondCounter());
         if(phase==Stage::standby)refreshIdle();
     }
     bool canOfferContextHelp() const noexcept {
@@ -648,7 +649,7 @@ private:
             local(" as your mic on CH 1?"," sebagai mic di CH 1?"):
             quietMicOffer?local("Your mic sounds quiet. Turn it up a little?","Mic kamu terdengar pelan. Mau saya naikkan sedikit?"):
             soundPadOffer?(soundPadHasStarterEffects?
-                local("Want a laugh button and other SoundPad effects?","Mau tombol efek ketawa di SoundPad?"):
+                local("I have four sound effects for you. Want to try them?","Saya sudah siapkan empat efek suara. Mau mencobanya?"):
                 local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
@@ -981,7 +982,8 @@ private:
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
-        if(hasKeyboardFocus(true)||dragHeld||
+        // Leave this once-per-session offer readable until it expires or is answered.
+        if(hasKeyboardFocus(true)||dragHeld||soundPadOffer||
            (isOnDesktop()?isMouseOver(true):
             getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
             keepSurfaceOpaque(now);
