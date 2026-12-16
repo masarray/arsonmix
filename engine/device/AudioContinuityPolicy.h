@@ -7,11 +7,13 @@
 
 namespace armix::device {
 
-/** Passive recovery reuses the exact approved backend. The ordinary and
-    low-latency shared engines are distinct profiles, not aliases. */
+/** Passive recovery reuses the exact approved backend. Shared, low-latency
+    shared, and Exclusive are separate profiles, never fallback aliases. */
 struct DirectWasapiRecoveryMode final {
     static constexpr bool supported(std::string_view name) noexcept {
-        return name == "Windows Audio" || name == "Windows Audio (Low Latency Mode)";
+        return name == "Windows Audio"
+            || name == "Windows Audio (Low Latency Mode)"
+            || name == "Windows Audio (Exclusive Mode)";
     }
     static constexpr bool same(std::string_view approved, std::string_view active) noexcept {
         return supported(approved) && approved == active;

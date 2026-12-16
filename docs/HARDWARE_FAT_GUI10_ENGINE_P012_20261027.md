@@ -139,3 +139,17 @@ The prior diagnostic FIELD survived one physical unplug, but the original TWS di
 1. In a spare show outside live, select **Windows Audio (Low Latency Mode)**, the affected TWS as **MAIN**, and **None** for physical inputs. Confirm sound before changing anything; use a low volume.
 2. On one disconnect, check that the UI stays responsive, the output-loss message appears, and no unauthorised speaker plays. When the same TWS returns, do not click Apply or choose another output. It must restore MAIN in the original mode, with no new input pins, before the assistant says the routing is back. Confirm actual sound separately.
 3. If silent or frozen, stop the trial; capture the diagnostic report and distinguish device ready, native route ready, and heard output. Record internal-clock or STREAM/REC continuity separately; do not infer either from a working reconnect or the assistant message.
+
+### Mode-specific recovery qualification
+
+Run once per mode using a spare session, low volume, and an exact Windows candidate. Do not reuse Low Latency evidence for other backends. Stable selected output identity, unchanged approved mode, unchanged input/pin intent, no unintended speaker, fresh native MAIN render, and a responsive mixer are separate checks. A valid return must not require choosing another device or clicking Apply again.
+
+| Mode | Qualification case |
+| --- | --- |
+| WASAPI Shared | Explicit selected endpoint, output-only then paired capture/render; unplug and return. Windows default change must not authorize a substitute. |
+| WASAPI Low Latency | TWS MAIN without hardware inputs; verify the same endpoint and Low Latency mode return. |
+| WASAPI Exclusive | Test only on an endpoint that supported Exclusive before the unplug. Repeat with endpoint busy in another app: stay safe and wait; do not silently drop to Shared. |
+| ASIO | Verify same registered vendor driver and actual I/O pins. Test repeated attach/detach and physical round-trip latency before claiming parity. |
+| DirectSound | Buffer-loss retry is bounded. Exact-device automatic reopen is not yet admitted: require verified non-default render/capture GUIDs and pin/format evidence before enabling it. Do not use friendly-name or default substitution. |
+
+Source admission is not a driver or hardware pass. If a backend cannot supply a verified active output, keep the session available and offer an explicit alternative; do not claim audio is playing.
