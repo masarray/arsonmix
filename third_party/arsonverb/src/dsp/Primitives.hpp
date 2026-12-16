@@ -109,6 +109,18 @@ struct Delay {
         // Moving taps retain exactly the original fractional interpolation.
         return readPrepared(prepareTap(samples));
     }
+    // Alosis tank only: 4-point Lagrange at the same fractional position.
+    // The inner samples are weighted by the linear term; the curvature
+    // correction reduces treble loss during repeated feedback traversals.
+    float readLagrange(float samples) const noexcept {
+        const auto tap=prepareTap(samples);
+        const auto a=(write-tap.integer)&mask;
+        const auto x=tap.fraction;
+        const float u=data[a],v=data[(a-1)&mask];
+        const auto correction=x*(1.f-x)*(1.f/6.f);
+        return u+x*(v-u)+correction*((2.f-x)*(u-data[(a+1)&mask])+
+                                      (1.f+x)*(v-data[(a-2)&mask]));
+    }
     // Fixed, prepare-validated tap: no clamp, float conversion or
     // interpolation needed for a stationary early reflection.
     float readFixed(std::size_t samples) const noexcept {

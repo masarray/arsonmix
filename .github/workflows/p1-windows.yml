@@ -306,7 +306,7 @@ jobs:
              git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
              git diff --quiet "$CHANGE_BASE" HEAD -- third_party/arsonverb \
                engine/builtin_fx/VocalReverbProcessor.h engine/builtin_fx/ReverbSisFactoryPrograms.h \
-               .github/workflows/p1-windows.yml; then
+               tests/alosis_reverb_core_test.cpp .github/workflows/p1-windows.yml; then
             echo 'REVERB_CORE_NOT_APPLICABLE: exact PCM inputs unchanged'
             exit 0
           fi
@@ -322,6 +322,8 @@ jobs:
             objects=("$RUNNER_TEMP/armix-reverb-core.o" "$RUNNER_TEMP/armix-reverb-presets.o")
             g++ "${flags[@]}" "${objects[@]}" third_party/arsonverb/tests/test_mix_air.cpp -o "$RUNNER_TEMP/armix-reverb-mix-air"
             "$RUNNER_TEMP/armix-reverb-mix-air"
+            g++ "${flags[@]}" "${objects[@]}" tests/alosis_reverb_core_test.cpp -o "$RUNNER_TEMP/armix-alosis-stereo"
+            "$RUNNER_TEMP/armix-alosis-stereo"
             # Run density/phrase and both-profile RT stress in the same
             # cheap portable job; CTest remains the full Windows authority.
             for test in test_sonic_structure test_audio_regression test_stress test_rt60_tail test_angelic_mastering; do

@@ -6,6 +6,8 @@ on:
       - 'src/native_mixer/**'
       - 'src/Main.cpp'
       - 'src/LiveAudioEngine.h'
+      - 'third_party/arsonverb/src/**'
+      - 'engine/builtin_fx/ReverbSisFactoryPrograms.h'
       - 'engine/device/PreparedExtOutputBank.h'
       - 'engine/device/DlmsWasapiSink.h'
       - 'src/ArSonFloatingCloseButton.h'

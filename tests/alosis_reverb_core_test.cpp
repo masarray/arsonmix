@@ -10,11 +10,29 @@
 #include <cstdio>
 #include <vector>
 #include <cstdint>
+#include <utility>
 
 int main() {
     using namespace arverb;
     using armix::builtin_fx::alosisFactoryPrograms;
     // Direct audio checks, not just a graph of nominal control settings.
+    {
+        // A half-sample 12 kHz tap at 48 kHz must not lose the amount of
+        // top end that the original first-order delay lost on every loop.
+        detail::Delay delay;
+        delay.prepare(128);
+        double linear=0.,cubic=0.;
+        for(int n=0;n<4096;++n){
+            const float sample=static_cast<float>(std::cos(.5*3.141592653589793*n));
+            delay.push(sample);
+            const float l=delay.read(37.5f),c=delay.readLagrange(37.5f);
+            assert(delay.read(37.f)==delay.readLagrange(37.f));
+            if(n>128){linear+=double(l)*l;cubic+=double(c)*c;}
+        }
+        const auto air=10.*std::log10(cubic/linear);
+        assert(air>1.8&&air<2.1);
+        std::printf("12 kHz fractional read: %+.2f dB vs linear\n",air);
+    }
     for(const float rate:{44100.f,48000.f,96000.f,192000.f}) {
         const auto attenuation=[rate](float freq) {
             detail::PostSumSilkGuard guard;
@@ -48,14 +66,15 @@ int main() {
         std::printf("%g Hz: controlled S attenuation %.2f dB, air %.2f dB, H2 projection %.2f dBc\n",rate,ess,air,h2DB);
     }
     constexpr std::size_t amount=static_cast<std::size_t>(Parameter::Mix);
-    const auto render=[](double rate,int preset,int period,bool dryOnly,bool sculpt=false) {
+    const auto render=[](double rate,int preset,int period,bool dryOnly,bool sculpt=false,bool monoWet=false) {
         Engine e;
         const auto& factory=alosisFactoryPrograms[static_cast<std::size_t>(preset)];
         const auto& p=factory.room;
         assert(factory.sculpt.valid());
         e.setAlosisSculpt(factory.sculpt);
         for(std::size_t i=0;i<p.values.size();++i)
-            e.setParameter(static_cast<Parameter>(i),i==amount&&dryOnly?0.f:p.values[i]);
+            e.setParameter(static_cast<Parameter>(i),i==amount&&dryOnly?0.f:
+                monoWet&&i==static_cast<std::size_t>(Parameter::Width)?0.f:p.values[i]);
         e.setAlgorithm(static_cast<Algorithm>(p.algorithm));
         e.setVoicing(alosisVoicingProfile);
         if(sculpt){
@@ -82,7 +101,11 @@ int main() {
         for(std::size_t i=0;i<size;i+=static_cast<std::size_t>(period))
             e.process(a.data()+i,b.data()+i,l.data()+i,r.data()+i,
                 std::min(static_cast<std::size_t>(period),size-i));
-        if(dryOnly){assert(a==l&&b==r);return l;}
+        if(dryOnly){assert(a==l&&b==r);return std::array{std::move(l),std::move(r)};}
+        if(monoWet){
+            for(std::size_t i=phrase;i<size;++i)assert(l[i]==r[i]);
+            return std::array{std::move(l),std::move(r)};
+        }
         double tail=0.,stereo=0.,end=0.;float peak=0.f;
         for(std::size_t i=0;i<size;++i) {
             assert(std::isfinite(l[i])&&std::isfinite(r[i]));
@@ -98,7 +121,7 @@ int main() {
         assert(peak<.75f&&tail>1.e-7&&stereo>.001&&end<tail*.01);
         std::printf("%g Hz preset=%d block=%d peak=%.5f tailEnergy=%.6f remaining=%.9f\n",
                     rate,preset,period,peak,tail,end);
-        return l;
+        return std::array{std::move(l),std::move(r)};
     };
     for(const double rate:{44100.,48000.,96000.,192000.}){
         render(rate,0,32,true);
@@ -136,13 +159,15 @@ int main() {
     const auto shortBlocks=render(48000.,0,32,false);
     const auto longBlocks=render(48000.,0,256,false);
     assert(shaped!=longBlocks);
-    for(std::size_t i=0;i<shortBlocks.size();++i)
-        assert(std::abs(shortBlocks[i]-longBlocks[i])<1.e-6f);
+    for(int c=0;c<2;++c)
+        for(std::size_t i=0;i<shortBlocks[c].size();++i)
+            assert(std::abs(shortBlocks[c][i]-longBlocks[c][i])<1.e-6f);
+    render(48000.,15,128,false,false,true);
 
     // A/B the production return, not just nominal knob targets. A deterministic
     // phrase surrogate feeds the same tank in each pass. Capture the actual wet
     // contribution from the same tap as the native LCD.
-    for(const int id:{0,5,6,7,8,9,10,11,12,13,14}) {
+    for(const int id:{0,5,6,7,8,9,10,11,12,13,14,15}) {
         constexpr int fs=48000, frames=fs*3, phraseEnd=fs*13/10;
         std::vector<float> input(frames);
         std::uint32_t rng=1;
@@ -162,17 +187,24 @@ int main() {
                     !duck&&i==static_cast<std::size_t>(Parameter::DuckAmount)?0.f:preset.room.values[i]);
             e.setAlgorithm(static_cast<Algorithm>(preset.room.algorithm));
             e.setVoicing(alosisVoicingProfile);
-            if(tone)e.setAlosisSculpt(preset.sculpt);
+            AlosisSculpt sculpt;
+            // Keep preset trim identical in both passes. Tone deltas are
+            // not an artifact of the fader; return lift is tested separately.
+            sculpt.values[AlosisSculpt::output]=preset.sculpt.values[AlosisSculpt::output];
+            if(tone)sculpt=preset.sculpt;
+            e.setAlosisSculpt(sculpt);
             e.prepare(fs,true);
-            struct Tap { std::vector<float> left; int pos=0; } tap{std::vector<float>(frames)};
-            e.setAlosisWetTap(&tap,[](void* x,float l,float) noexcept {
-                auto& t=*static_cast<Tap*>(x);assert(t.pos<int(t.left.size()));t.left[t.pos++]=l;
+            struct Tap { std::vector<float> left,right; int pos=0; }
+                tap{std::vector<float>(frames),std::vector<float>(frames)};
+            e.setAlosisWetTap(&tap,[](void* x,float l,float r) noexcept {
+                auto& t=*static_cast<Tap*>(x);
+                assert(t.pos<int(t.left.size()));t.left[t.pos]=l;t.right[t.pos++]=r;
             });
             std::array<float,128> l{},r{};
             for(int i=0;i<frames;i+=128)
                 e.process(input.data()+i,input.data()+i,l.data(),r.data(),std::min(128,frames-i));
             assert(tap.pos==frames);
-            return tap.left;
+            return std::array{std::move(tap.left),std::move(tap.right)};
         };
         const auto tuned=capture(true,false,id), flat=capture(false,false,id), ducked=capture(true,true,id);
         const auto band=[](const auto& x,const auto& frequencies){
@@ -195,10 +227,14 @@ int main() {
         const std::array body{180.,230.,270.};
         const std::array ring{420.,485.,1200.,1450.,1544.,1800.};
         const std::array air{8500.,9200.,10100.,11200.,12000.};
-        const auto tilt=[&](const auto& hz){return 10.*std::log10(band(tuned,hz)/band(flat,hz));};
+        const auto tilt=[&](const auto& hz){
+            return 10.*std::log10((band(tuned[0],hz)+band(tuned[1],hz))/
+                                  (band(flat[0],hz)+band(flat[1],hz)));
+        };
         const auto relative=[&](int a,int b){
             double dry=0.,wet=0.;
-            for(int i=a;i<b;++i){dry+=double(tuned[i])*tuned[i];wet+=double(ducked[i])*ducked[i];}
+            for(int c=0;c<2;++c)
+                for(int i=a;i<b;++i){dry+=double(tuned[c][i])*tuned[c][i];wet+=double(ducked[c][i])*ducked[c][i];}
             return 10.*std::log10(wet/dry);
         };
         const auto sung=relative(fs/2,phraseEnd), release=relative(phraseEnd+fs*28/100,phraseEnd+fs*43/100);
@@ -210,11 +246,12 @@ int main() {
         if(id>=12){
             // More than a cosmetic EQ retune: confirm audible return headroom
             // against the respective working preset, both with configured duck.
-            constexpr std::array working{6,7,10};
+            constexpr std::array working{6,7,10,0};
             const auto ref=capture(true,true,working[static_cast<std::size_t>(id-12)]);
             const auto sum=[](const auto& x){
                 double e=0.;
-                for(int i=fs/2;i<phraseEnd+fs/2;++i)e+=double(x[i])*x[i];
+                for(const auto& channel:x)
+                    for(int i=fs/2;i<phraseEnd+fs/2;++i)e+=double(channel[i])*channel[i];
                 return e;
             };
             const auto lift=10.*std::log10(sum(ducked)/sum(ref));
@@ -222,6 +259,29 @@ int main() {
                 alosisFactoryPrograms[static_cast<std::size_t>(id)].name,lift,
                 alosisFactoryPrograms[static_cast<std::size_t>(working[static_cast<std::size_t>(id-12)])].name);
             assert(lift>1.5&&lift<9.);
+        }
+        if(id==15){
+            // Protect the intended audible tail spectrum in *both* channels.
+            // Measure stereo side relative to mid by frequency, not L/R gain.
+            const auto relativeSide=[&](int from,int to){
+                std::array<detail::LowPass,2> low{},high{};
+                const auto lc=detail::lowPassCoeff(550.f,fs),hc=detail::lowPassCoeff(5200.f,fs);
+                double energy[2][2]{};
+                for(int i=0;i<to;++i){
+                    const auto l=ducked[0][i],r=ducked[1][i];
+                    const float v[]{.5f*(l+r),.5f*(l-r)};
+                    for(int c=0;c<2;++c){
+                        const auto body=low[c].process(v[c],lc);
+                        const auto air=v[c]-high[c].process(v[c],hc);
+                        if(i>=from){energy[c][0]+=double(body)*body;energy[c][1]+=double(air)*air;}
+                    }
+                }
+                return std::array{10.*std::log10(energy[1][0]/energy[0][0]),
+                                  10.*std::log10(energy[1][1]/energy[0][1])};
+            };
+            const auto side=relativeSide(phraseEnd+fs/10,phraseEnd+fs/2);
+            std::printf("Sparkling Vocal tail: body S/M %.2f dB, air S/M %.2f dB\n",side[0],side[1]);
+            assert(side[1]>side[0]+2.5&&side[1]>-3.&&side[1]<6.);
         }
     }
 }
