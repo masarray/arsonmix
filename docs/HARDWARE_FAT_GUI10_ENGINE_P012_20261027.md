@@ -122,3 +122,12 @@ This is P0 **hardware qualification**, not a demo. Close GitHub issue #15 ONLY a
 6. Run 0FX first and only proceed to FX if physical audio is clean. Capture full SIGNAL CHECK report and MARK CRACKLE at the first click. For practical qualification repeat at 48 kHz and, when supported, 44.1 kHz, with actual buffer size shown. At least 30 minutes clean on the chosen wired configuration is required before describing that configuration as stable.
 
 **Return evidence:** screenshot of CH1–CH3 native patch ACK, separate stereo L/R meters (left-only and right-only signal), distinct FX names in CH2/CH3, one APPLY/ACK, CH2 bypass A/B, device/rate/buffer, and full diagnostic log if audio crackles. Report whether sound demonstrably passes through each VST, not merely whether its button changes.
+
+## Known physical case: TWS is the primary MAIN output, zero hardware inputs (16 Dec 2026)
+
+This is not a secondary MON unplug. The primary output device clocks the programme even when no physical capture pins are active. The reported failing baseline is `fc6a466`: Windows detected heap corruption during WASAPI inventory retirement. Previously passed synthetic notifications do not qualify this topology.
+
+- After an exact candidate has passed Windows validation, use a spare show and a low-level, internally generated or browser signal. Assign TWS to **MAIN OUT**, set physical inputs to **None**, and hold MON fixed. Record the selected route/backend and input count rather than inferring the backend from the device name.
+- Observe the actual device STOP, internal-clock block readback, UI responsiveness, and exact MAIN return independently. No phantom mic, auto-unmute or unauthorised speaker fallback. A stall without STOP must not steal the current render owner.
+- Compare against separately tested **TWS on MON** with a healthy wired primary. Log programme/REC packet or sample sequence separately if a stream is armed; an alive UI, silent dummy clock, or a healthy monitor meter alone is not streaming continuity.
+- Stop at the first freeze/crash, retain crash evidence privately, and do not repeatedly re-run the failing hardware case.

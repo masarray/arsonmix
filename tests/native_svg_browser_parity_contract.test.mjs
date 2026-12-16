@@ -467,3 +467,20 @@ test('Browser-only buffering and receiver scheduling leave the mixer callback fr
   const report=main.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
   assert.match(report,/BROWSER PCM \/ SCHEDULING[\s\S]+IPC dropped[\s\S]+FIFO starvation entries[\s\S]+Longest receiver pump interval/);
 });
+
+test('Confirmed primary output STOP services the internal clock before driver recovery',()=>{
+  const main=read('src/Main.cpp');
+  const engine=read('src/LiveAudioEngine.h');
+  const tick=main.split('const auto faultNow=juce::Time::getMillisecondCounter();')[1].split('// Full FX autosave')[0];
+  const start=tick.indexOf('engine_.serviceDiscardClock();');
+  assert.ok(start>=0);
+  assert.equal(tick.match(/engine_\.serviceDiscardClock\(\);/g)?.length,1);
+  assert.match(tick.slice(0,start),/!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_\.busy\(\)/);
+  for(const service of ['serviceRetainedDeviceArrival();','serviceWasapiDeviceContinuity();','serviceDirectRestore();']) {
+    const i=tick.indexOf(service);
+    assert.ok(i>start&&tick.indexOf('engine_.serviceStandbyOutput(')>i,service);
+  }
+  const drain=engine.split('void serviceDiscardClock()')[1].split('void serviceStandbyOutput(')[0];
+  assert.match(drain,/stoppedProof\(\);[\s\S]*?if\(!proof\)return;[\s\S]*?tryStandby\(proof\)/);
+  assert.doesNotMatch(drain,/callbackInputs_|getActiveInputChannels|openSelectedAudioDevice/);
+});

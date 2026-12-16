@@ -23354,6 +23354,12 @@ private:
                 wasapiRecovery_.endpointReturned(monotonicMilliseconds());
         }
 #endif
+        // After a confirmed primary STOP, allow the internal clock to claim
+        // the idle graph before reconnect/readback can wait in a driver call.
+        // This starts no physical output. A hardware START still revokes the
+        // ticket without taking a block already owned by the standby worker.
+        if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy())
+            engine_.serviceDiscardClock();
 #if defined(_WIN32)
         // Leave the coalesced MMDevice signal pending while an Apply owns the device.
         // On the next idle tick, recovery still has to prove the current binding.
@@ -23401,14 +23407,15 @@ private:
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
         serviceDlmsProfile();
-        if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy()){
-            engine_.serviceDiscardClock();
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // Keep speaker admission after primary recovery; an existing valid
+        // route or a revoked clock must not open a fallback endpoint.
+        if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy()){
             loadStandbyPreference();
             engine_.setStandbyOperatorHold(operatorOutputMuted_);
             engine_.serviceStandbyOutput(playbackTopologyRevision(),monotonicMilliseconds());
-#endif
         }
+#endif
         // Full FX autosave while disarmed OR on explicitly live-safe native
         // owners. A live control-only checkpoint never reads a vendor:
         // its IO worker attaches the last verified binary hashes by exact
