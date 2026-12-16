@@ -14,6 +14,7 @@ on:
       - 'scripts/verify_native_mixer_primary_startup.ps1'
       - 'scripts/verify_native_mixer_normal_launch.ps1'
       - 'scripts/package_native_windows.ps1'
+      - 'docs/HARDWARE_FAT_GUI10_ENGINE_P012_20261027.md'
       - 'scripts/verify_native_windows_artifact.ps1'
       - 'scripts/windows_zip_member_paths.ps1'
       - 'assets/soundpad-starter/**'

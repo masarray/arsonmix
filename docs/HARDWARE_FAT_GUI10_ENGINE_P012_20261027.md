@@ -131,3 +131,11 @@ This is not a secondary MON unplug. The primary output device clocks the program
 - Observe the actual device STOP, internal-clock block readback, UI responsiveness, and exact MAIN return independently. No phantom mic, auto-unmute or unauthorised speaker fallback. A stall without STOP must not steal the current render owner.
 - Compare against separately tested **TWS on MON** with a healthy wired primary. Log programme/REC packet or sample sequence separately if a stream is armed; an alive UI, silent dummy clock, or a healthy monitor meter alone is not streaming continuity.
 - Stop at the first freeze/crash, retain crash evidence privately, and do not repeatedly re-run the failing hardware case.
+
+### WASAPI Low Latency recovery candidate
+
+The prior diagnostic FIELD survived one physical unplug, but the original TWS did not recover. The log showed Windows Audio (Low Latency Mode), an unauthorised alternate endpoint, and no internal-clock blocks. This is a no-crash result only, not audio continuity.
+
+1. In a spare show outside live, select **Windows Audio (Low Latency Mode)**, the affected TWS as **MAIN**, and **None** for physical inputs. Confirm sound before changing anything; use a low volume.
+2. On one disconnect, check that the UI stays responsive, the output-loss message appears, and no unauthorised speaker plays. When the same TWS returns, do not click Apply or choose another output. It must restore MAIN in the original mode, with no new input pins, before the assistant says the routing is back. Confirm actual sound separately.
+3. If silent or frozen, stop the trial; capture the diagnostic report and distinguish device ready, native route ready, and heard output. Record internal-clock or STREAM/REC continuity separately; do not infer either from a working reconnect or the assistant message.
