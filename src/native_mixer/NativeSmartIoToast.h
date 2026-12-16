@@ -16,7 +16,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84,recoveryHeight=114;
-    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored };
+    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech };
     static constexpr juce::uint32 idleDelayMs=4500,idleFadeMs=220;
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
         if(idleMs<=idleDelayMs)return 1.f;
@@ -267,6 +267,9 @@ public:
     }
     bool inputRoutingInProgress() const noexcept{return phase==Stage::inputPreparing;}
     bool hasPriorityDevicePrompt() const noexcept {return phase==Stage::recovery||phase==Stage::preparing;}
+    bool canNarratePassive() const noexcept {
+        return isVisible()&&!dismissed&&!languagePending&&(phase==Stage::standby||phase==Stage::advice);
+    }
     void offerRestoredSession(const juce::String& detail){
         pendingRestoreDetail=detail;
         showRestoredSessionIfIdle();
@@ -290,7 +293,7 @@ public:
     void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
-        startupPrompt=false;switchPrompt=false;switchChoosing=false;
+        startupPrompt=false;switchPrompt=false;switchChoosing=false;standbyConsent=false;
         manual.setButtonText(local("Manual setup","Atur manual"));
         needsManualHelp=suggested.isEmpty()&&reason!="Looking for a replacement output";
         useDevice.setButtonText(local("Use this device","Pakai perangkat ini"));
@@ -300,13 +303,15 @@ public:
         useDevice.setVisible(suggested.isNotEmpty());
         manual.setVisible(true);resized();
     }
-    void offerStandbyOutput(const juce::String& endpoint,const juce::String& detail){
+    void offerStandbyOutput(const juce::String& endpoint,const juce::String& detail,bool exactOffer=false){
         offerRecovery(endpoint,detail);
         if(!recoveryShowing())return;
         needsManualHelp=false;
-        useDevice.setButtonText(local("Choose output","Pilih output"));
+        standbyConsent=exactOffer;
+        useDevice.setButtonText(exactOffer?local("Use output","Pakai output"):local("Choose output","Pilih output"));
         useDevice.setVisible(true);
-        manual.setVisible(false);
+        manual.setButtonText(local("Not now","Nanti saja"));
+        manual.setVisible(exactOffer);
         setTitle(caption());resized();repaint();
     }
     bool recoveryShowing()const noexcept{return isVisible()&&phase==Stage::recovery;}
@@ -387,6 +392,7 @@ public:
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
+            case Stage::speech:return local("Audio Assistant","Asisten Audio");
             case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
             case Stage::detected:return local("Interface detected","Perangkat terdeteksi");
             case Stage::inputPreparing:return local("Routing your mic","Menyambungkan mic");
@@ -395,6 +401,7 @@ public:
             case Stage::deviceReady:return local("Audio interface connected","Perangkat audio tersambung");
             case Stage::recovery:
                 if(switchPrompt)return local("Change audio device?","Ganti perangkat audio?");
+                if(standbyConsent)return local("Use this output?","Pakai output ini?");
                 return startupPrompt?local("Choose your audio device","Pilih perangkat audio"):local("Choose an output","Pilih output");
         }
         return {};
@@ -404,7 +411,7 @@ public:
             drawCurrentRobot(g);
             if(g.clipRegionIntersects(narrationBounds)){
                 g.setOpacity(1.f);
-                drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady);
+                drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady&&phase!=Stage::speech);
                 narrationLayout.draw(g,narrationTextBounds.toFloat());
             }
             return; // no card, with pass-through around the robot and bubble
@@ -460,8 +467,8 @@ private:
         narrationBounds={};narrationTextBounds={};
         grip.setSurface(panelBounds());
         if(languagePending||getWidth()<220||
-            (phase!=Stage::inputPreparing&&phase!=Stage::vocalPreparing&&phase!=Stage::vocalReady))return;
-        const bool thought=phase!=Stage::vocalReady;
+            (phase!=Stage::inputPreparing&&phase!=Stage::vocalPreparing&&phase!=Stage::vocalReady&&phase!=Stage::speech))return;
+        const bool thought=phase!=Stage::vocalReady&&phase!=Stage::speech;
         const auto art=artworkBounds();
         const auto text=phase==Stage::inputPreparing?local("Routing mic to CH 1…","Rute mic ke CH 1…"):
             phase==Stage::vocalPreparing?local("Setting up vocal FX…","Pasang FX vokal…"):hint;
@@ -953,6 +960,7 @@ private:
     bool startupPrompt=false,switchPrompt=false,inputOffer=false,soundPadOffer=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
+    bool standbyConsent=false;
     juce::String device{"Audio Asistant"},hint,playbackDevice,pendingRestoreDetail;
     juce::File positionFile;
     juce::Point<float> relative{1.f,1.f};

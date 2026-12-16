@@ -4,7 +4,7 @@
 #endif
 #include "../engine/builtin_fx/ReverbSisFactoryPrograms.h"
 #include "../third_party/arsonverb/src/dsp/Primitives.hpp"
-#include <arverb/AlosisKaraoke.hpp>
+#include "../third_party/arsonverb/include/arverb/AlosisKaraoke.hpp"
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -42,7 +42,7 @@ int main() {
             assert(std::abs(timing.preMs-44.f)<.001f&&
                    std::abs(timing.echoMs-(bpm?375.f:440.f))<.001f);
             const auto tap=static_cast<std::size_t>(std::lround(rate*.001*timing.echoMs));
-            const auto start=static_cast<std::size_t>(rate*.10);
+            const auto start=bpm>0.f?0u:static_cast<std::size_t>(rate*.10);
             const auto n=3*tap+start+2048;
             const auto run=[&](bool karaoke,bool dry,bool singing,int block){
                 Engine e;

@@ -427,3 +427,19 @@ test('native IN preserves the Browser source capability after an explicit detach
   assert.ok(intent.includes('!browserSource&&engine_.browserInputChannel()==target'));
   assert.ok(intent.includes('if(result.accepted)observeManualBrowserPatch(browserSource,replacedBrowser);'));
 });
+
+test('Browser Assistant narrates only a newly assigned canonical rendered input',()=>{
+  const router=read('src/LiveDryRoutingLab.h');
+  const lookup=router.split('juce::String verifiedNativeMediaChannelName(')[1].split('struct ApplicationRestoreLease')[0];
+  for(const contract of ['current<rev','nativeTopologyMatches(ep,current)','renderedNativeRevision()!=current','nativePlayerSource(deck)!=id','row->name'])
+    assert.ok(lookup.includes(contract));
+  const service=main.split('void serviceBrowserMediaIntent(){')[1].split('void requestAutomaticMain(')[0];
+  assert.match(service,/!priorBrowserChannel\.value&&result\.created\.value&&result\.pcmRevision/);
+  assert.match(service,/receipt\.workspace!=workspaceGeneration_/);
+  assert.match(service,/browserManualDetachWorkspace_==workspaceGeneration_/);
+  assert.match(service,/verifiedBrowserChannelName\(receipt\.channel,receipt\.epoch,receipt\.revision\)/);
+  assert.match(service,/name\.isNotEmpty\(\)&&nativeMixerHost_->browserRouteSpeech\(name\)/);
+  assert.match(native,/if\(!smartIoToast\.canNarratePassive\(\)\)return false/);
+  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),
+    /return isVisible\(\)&&!dismissed&&!languagePending&&\(phase==Stage::standby\|\|phase==Stage::advice\)/);
+});

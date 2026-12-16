@@ -3165,6 +3165,10 @@ public:
     armix::mixer::ChannelId browserInputChannel() const noexcept {
         return dryRoutingLab_.nativePlayerSource(armix::browser::sourceId);
     }
+    juce::String verifiedBrowserChannelName(armix::mixer::ChannelId id,std::uint64_t epoch,
+                                            std::uint64_t revision) const {
+        return dryRoutingLab_.verifiedNativeMediaChannelName(armix::browser::sourceId,id,epoch,revision);
+    }
     // Shared media first-sound admission: same verified MAIN, no device reopen.
     // Actual automatic MAIN activation stays in the existing host coordinator.
     bool smartMediaRouteReadbackReady() {

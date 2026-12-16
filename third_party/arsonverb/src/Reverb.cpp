@@ -255,6 +255,9 @@ struct KaraokeEcho {
             activeTime=nextTime=target;
             blend=1.f;
             regen=timing.feedback;
+            // Empty rings cannot click on enable. Preserve the first syllable
+            // in the echo, even when recording/render starts at sample zero.
+            wet=1.f;
         }
     }
     void process(bool on,float mono,float envelope,float& l,float& r) noexcept {

@@ -2407,6 +2407,15 @@ public:
         return {};
     }
 
+    juce::String verifiedNativeMediaChannelName(std::uint64_t deck,armix::mixer::ChannelId id,
+                                                std::uint64_t ep,std::uint64_t rev) const {
+        const auto current=nativeAccepted_.pcmRevision;
+        if(!id.value||current<rev||!nativeTopologyMatches(ep,current)||
+           renderedNativeRevision()!=current||nativePlayerSource(deck)!=id)return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        return row?juce::String(row->name):juce::String{};
+    }
+
     struct ApplicationRestoreLease {std::uint64_t epoch{},revision{},roster{};};
     std::optional<ApplicationRestoreLease> applicationRestoreLease(armix::mixer::ChannelId id) const noexcept {
         using namespace armix::mixer;

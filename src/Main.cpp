@@ -3093,6 +3093,11 @@ private:
     bool startupAudioSetupPresented_=false;
     armix::device::AudioRecoveryOffer audioRecoveryOffer_;
     bool audioRecoveryPreviouslyBound_=false;
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    juce::String assistantLastLiveOutput_, assistantLastLiveBackend_;
+    std::uint64_t assistantLossCallbacks_=0;
+    bool assistantDeviceLost_=false;
+#endif
     std::uint64_t deviceSettingsRetryAt_=0;
     // P0: last verified DIRECT WASAPI profile survives missing hardware;
     // never replace it with JUCE's incidental default after hotplug.
@@ -9116,7 +9121,17 @@ private:
     std::uint64_t browserMediaNextTick_=0;
     // A deliberate detach wins over auto-allocation for this mixer workspace.
     std::optional<std::uint64_t> browserManualDetachWorkspace_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    struct BrowserRouteReceipt {
+        armix::mixer::ChannelId channel;
+        std::uint64_t epoch,revision,workspace,expires;
+    };
+    std::optional<BrowserRouteReceipt> browserRouteReceipt_;
+#endif
     void observeManualBrowserPatch(bool browserSelected,bool replacedBrowser) {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(browserSelected||replacedBrowser)browserRouteReceipt_.reset();
+#endif
         if(browserSelected)browserManualDetachWorkspace_.reset();
         else if(replacedBrowser){
             browserManualDetachWorkspace_=workspaceGeneration_;
@@ -9133,6 +9148,23 @@ private:
     }
     void serviceBrowserMediaIntent(){
 #if defined(_WIN32)
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(browserRouteReceipt_){
+            const auto receipt=*browserRouteReceipt_;
+            if(!browserHost_||!browserHost_->audioSessionActive()||
+               sessionLifecycleShuttingDown_||updaterProbeMode_||
+               receipt.workspace!=workspaceGeneration_||
+               browserManualDetachWorkspace_==workspaceGeneration_||
+               receipt.epoch!=engine_.dryRoutingLabEpoch()||
+               engine_.browserInputChannel()!=receipt.channel||
+               static_cast<std::uint64_t>(monotonicMilliseconds())>=receipt.expires)
+                browserRouteReceipt_.reset();
+            else if(nativeMixerHost_){
+                const auto name=engine_.verifiedBrowserChannelName(receipt.channel,receipt.epoch,receipt.revision);
+                if(name.isNotEmpty()&&nativeMixerHost_->browserRouteSpeech(name))browserRouteReceipt_.reset();
+            }
+        }
+#endif
         if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
            sessionLifecycleShuttingDown_||updaterProbeMode_){
@@ -9148,8 +9180,16 @@ private:
            mixerSessionWorker_.busy()||mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||
            automaticDriverLifecycleBlocked()||directCallbackStalled_||pendingRetainedFxCapture_||
            retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const auto priorBrowserChannel=engine_.browserInputChannel();
+#endif
         const auto result=engine_.prepareSmartMediaRoute(armix::browser::sourceId);
         if(result.accepted){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(!priorBrowserChannel.value&&result.created.value&&result.pcmRevision)
+                browserRouteReceipt_=BrowserRouteReceipt{result.created,engine_.dryRoutingLabEpoch(),
+                    result.pcmRevision,workspaceGeneration_,now+10'000};
+#endif
             browserMediaPending_=false;
             if(std::exchange(browserMediaPlaybackRequested_,false))requestAutomaticMain(false);
             emitApprovedNativeSnapshot();
@@ -9801,7 +9841,12 @@ private:
     }
     // One bounded discovery flight for both output surfaces. Worker owns
     // only read-only MMDevice enumeration, never engine, GUI or audio objects.
-    using SecondaryInventory=armix::device::WasapiEndpointIdentityGuard::RenderInventory;
+    struct SecondaryInventory {
+        std::vector<armix::device::EndpointIdentityPolicy::Endpoint> endpoints;
+        juce::String error;
+        std::wstring recommendedRecoveryId{};
+        bool rankedForRecovery=false;
+    };
     std::future<SecondaryInventory> secondaryInventoryFlight_;
     std::optional<SecondaryInventory> secondaryInventoryCache_;
     juce::String secondaryInventoryRequest_,secondaryPublishedInventory_;
@@ -9853,7 +9898,19 @@ private:
         auto result=std::make_unique<juce::DynamicObject>();
         result->setProperty("requestId",request);
         result->setProperty("outputs",juce::var(outputs));
-        if(forRecovery)result->setProperty("recoveryScope",standbyRecoveryScope());
+        if(forRecovery){
+            result->setProperty("recoveryScope",standbyRecoveryScope());
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            const auto standby=engine_.standbyOutputStatus();
+            if(engine_.discardPlaybackSupported()&&engine_.wantsMainContinuation()&&!operatorOutputMuted_&&
+               !inventory.recommendedRecoveryId.empty()&&standby!="Connected"&&standby!="Muted"){
+                const auto exact=std::find_if(secondaryPublishedIds_.begin(),secondaryPublishedIds_.end(),
+                    [&](const auto& option){return option.second==inventory.recommendedRecoveryId;});
+                if(exact!=secondaryPublishedIds_.end())
+                    result->setProperty("recommendedRecoveryOutput",exact->first);
+            }
+#endif
+        }
         result->setProperty("sharedExtOutputs",juce::var(sharedExtOutputs));
         result->setProperty("sharedDlmsOutputs",juce::var(sharedDlmsOutputs));
         result->setProperty("preferredOutput",preferred);
@@ -9954,7 +10011,8 @@ private:
         const auto revision=playbackTopologyRevision();
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
         if(!bool(args.getProperty("force",false))&&secondaryInventoryRevision_==revision&&secondaryInventoryCache_&&
-           secondaryInventoryCache_->error.isEmpty()&&now>=secondaryInventoryAt_&&
+           secondaryInventoryCache_->error.isEmpty()&&
+           (!id.startsWith("recover-out-")||secondaryInventoryCache_->rankedForRecovery)&&now>=secondaryInventoryAt_&&
            now-secondaryInventoryAt_<2000) {
             emitSecondaryInventory();
             return;
@@ -9964,8 +10022,29 @@ private:
     void startSecondaryInventory(std::uint64_t revision) {
         secondaryInventoryRevision_=revision;
         try {
-            secondaryInventoryFlight_=std::async(std::launch::async,[] {
-                return armix::device::WasapiEndpointIdentityGuard::renderInventory();
+            const auto rankRecovery=secondaryInventoryRequest_.startsWith("recover-out-");
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            const auto recent=rankRecovery?smartIoRecentOutputs():std::vector<std::wstring>{};
+            const std::wstring lost=rankRecovery?std::wstring(assistantLastLiveOutput_.toWideCharPointer()):std::wstring{};
+#endif
+            secondaryInventoryFlight_=std::async(std::launch::async,[rankRecovery
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                ,recent,lost
+#endif
+            ] {
+                auto result=armix::device::WasapiEndpointIdentityGuard::renderInventory();
+                SecondaryInventory inventory{std::move(result.endpoints),std::move(result.error),{},rankRecovery};
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(rankRecovery&&inventory.error.isEmpty()&&!inventory.endpoints.empty()){
+                    std::vector<std::wstring> names;
+                    names.reserve(inventory.endpoints.size());
+                    for(const auto& endpoint:inventory.endpoints)names.push_back(endpoint.name);
+                    const auto classified=armix::device::WindowsFirstRunEndpointDiscovery::inspect({},names);
+                    if(const auto proposed=SmartIoOutputPolicy::suggestRecoveryRender(classified.endpoints,recent,lost))
+                        inventory.recommendedRecoveryId=proposed->id;
+                }
+#endif
+                return inventory;
             });
         } catch(...) {
             secondaryInventoryCache_=SecondaryInventory{{},"Cannot start playback discovery"};
@@ -9983,6 +10062,13 @@ private:
             // never publish a pre-unplug scan or start a second concurrent flight.
             secondaryInventoryCache_.reset();
             if(secondaryInventoryRequest_.isNotEmpty())startSecondaryInventory(revision);
+            return;
+        }
+        if(secondaryInventoryRequest_.startsWith("recover-out-")&&secondaryInventoryCache_&&
+           secondaryInventoryCache_->error.isEmpty()&&!secondaryInventoryCache_->rankedForRecovery){
+            // A regular picker was already scanning. One serial follow-up worker
+            // supplies verified physical classification for this recovery receipt.
+            startSecondaryInventory(revision);
             return;
         }
         secondaryInventoryAt_=static_cast<std::uint64_t>(monotonicMilliseconds());
@@ -23676,8 +23762,13 @@ private:
             engine_.isMonitorEnabled(),operatorOutputMuted_,
             bool(state.getProperty("masterMute",false)),
             int(state.getProperty("deviceOutputChannels",0))<2,callbackFault,directRecoveryExhausted);
+        bool alternativeAlreadyLive=false;
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const auto backupStatus=engine_.standbyOutputStatus();
+        alternativeAlreadyLive=backupStatus=="Connected"||backupStatus=="Muted";
+#endif
         const auto recoveryEpisode=audioRecoveryOffer_.observe(monotonicMilliseconds(),
-            recoveryNeeded,recoveryEligible);
+            recoveryNeeded&&!alternativeAlreadyLive,recoveryEligible,endpointLost);
         state.getDynamicObject()->setProperty("audioRecoverySetupEpisode",
             juce::String(std::to_string(recoveryEpisode)));
         state.getDynamicObject()->setProperty("audioRecoverySetupRequired",
@@ -23702,6 +23793,33 @@ private:
             // setup window belongs to an explicit operator action only.
             if(nativeGuiReady_&&isShowing()){
                 if(!recoveryNeeded)nativeMixerHost_->clearAudioIoRecovery();
+#if defined(_WIN32)
+                // Driver state and live graph readback, never a peak/silence detector.
+                const bool primaryLive=!endpointLost&&!callbackFault&&!deviceApply_.busy()&&
+                    !pendingDeviceApply_&&engine_.hasBoundMixerRoute()&&
+                    bool(state.getProperty("connected",false))&&
+                    int(state.getProperty("deviceOutputChannels",0))>=2;
+                const auto name=state.getProperty("outputDevice",{}).toString();
+                if(primaryLive&&name.isNotEmpty()){
+                    const auto backend=state.getProperty("driver",{}).toString();
+                    if(assistantDeviceLost_&&name==assistantLastLiveOutput_&&backend=="ASIO"&&
+                       assistantLastLiveBackend_=="ASIO"){
+                        if(engine_.directCallbackCount()!=assistantLossCallbacks_&&
+                           engine_.verifiedUnchangedLiveAsioBinding()){
+                            nativeMixerHost_->narrateAudioDevice(name,true);
+                            assistantDeviceLost_=false;
+                        }
+                    }else assistantDeviceLost_=false;
+                    assistantLastLiveOutput_=name;
+                    assistantLastLiveBackend_=backend;
+                }else if(!assistantDeviceLost_&&assistantLastLiveOutput_.isNotEmpty()&&
+                         endpointLost&&(engine_.mainInterruptedByDevice()||engine_.hasRetainedUnboundMixer())&&
+                         !pendingDeviceApply_&&!deviceApply_.busy()){
+                    assistantDeviceLost_=true;
+                    assistantLossCallbacks_=engine_.directCallbackCount();
+                    nativeMixerHost_->narrateAudioDevice(assistantLastLiveOutput_,false);
+                }
+#endif
                 if(setupNeeded){
                     startupAudioSetupPresented_=true;
                     nativeMixerHost_->offerStartupAudioSetup();

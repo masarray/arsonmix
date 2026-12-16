@@ -1878,3 +1878,20 @@ test('backup playback requires explicit WASAPI inventory, never Windows default 
  assert.doesNotMatch(worker,/browserIngress_\.pull|applicationIngress_\.pull|playerDeck_\.pull/);
  assert.match(panel,/MAIN backup on device loss/);
 });
+
+test('Assistant device narration requires a real loss and verified ASIO return',()=>{
+ const native=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ const receipt=main.split('const bool primaryLive=')[1].split('if(setupNeeded)')[0];
+ assert.match(receipt,/backend=="ASIO"/);
+ assert.match(receipt,/directCallbackCount\(\)!=assistantLossCallbacks_&&\s*engine_\.verifiedUnchangedLiveAsioBinding\(\)/);
+ assert.match(receipt,/endpointLost&&\(engine_\.mainInterruptedByDevice\(\)\|\|engine_\.hasRetainedUnboundMixer\(\)\)/);
+ assert.doesNotMatch(receipt,/driverBufferPeak|std::abs/);
+ assert.match(main,/SmartIoOutputPolicy::suggestRecoveryRender\(classified\.endpoints,recent,lost\)/);
+ const choose=native.split('void useSmartIoRecoveryOutput(){')[1].split('void showSmartIoToast')[0];
+ assert.match(choose,/if\(outputs\[i\]\.toString\(\)==recommended\)\{select\(i\+1\);return;\}/);
+ assert.match(choose,/setProperty\("inventoryId",token\)/);
+ assert.match(choose,/setProperty\("expectedScope",scope\)/);
+ assert.match(toast,/Pakai output ini\?/);
+ assert.match(native,/clearStatus\(\); \/\/ decline this suggestion; never open Audio I\/O/);
+});

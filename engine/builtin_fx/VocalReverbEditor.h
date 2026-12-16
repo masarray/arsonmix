@@ -3,7 +3,7 @@
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/FxCaptionPower.h"
 #include "VocalReverbProcessor.h"
-#include <arverb/AlosisKaraoke.hpp>
+#include "../../third_party/arsonverb/include/arverb/AlosisKaraoke.hpp"
 #include "ReverbSisGraphiteSkin.h"
 #include "AlosisEditorPanel.h"
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)

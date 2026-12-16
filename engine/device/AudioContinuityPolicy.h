@@ -211,11 +211,11 @@ constexpr bool audioRecoveryNeedsSetup(bool endpointLost,bool mainExpected,
 // it may actually open Audio I/O. No hardware calls or PCM mutation.
 class AudioRecoveryOffer final {
 public:
-    std::uint64_t observe(std::uint64_t now,bool needsSetup,bool eligible) noexcept {
+    std::uint64_t observe(std::uint64_t now,bool needsSetup,bool eligible,bool deviceLost=false) noexcept {
         if(!needsSetup){tracking_=false;offered_=false;return 0;}
         if(!eligible){if(!offered_)tracking_=false;return 0;}
         if(!tracking_){tracking_=true;since_=now;++episode_;}
-        if(now>=since_ && now-since_>=1500)offered_=true;
+        if(now>=since_ && now-since_>=(deviceLost?1000u:1500u))offered_=true;
         return offered_?episode_:0;
     }
 private:

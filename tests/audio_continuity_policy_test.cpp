@@ -312,6 +312,12 @@ int main() {
     assert(offer.observe(3700,false,true)==0);
     assert(offer.observe(3800,true,true)==0);
     assert(offer.observe(3900,false,true)==0); // transient restart never offers setup
+    AudioRecoveryOffer detached;
+    assert(detached.observe(100,true,true,true)==0);
+    assert(detached.observe(1099,true,true,true)==0);
+    const auto detachedOffer=detached.observe(1100,true,true,true);
+    assert(detachedOffer!=0&&detached.observe(1200,true,true,true)==detachedOffer);
+    assert(detached.observe(1250,false,true,true)==0); // standby or primary is already live
 
     // Hotplug neither acts before a real arrival nor replaces operator intent.
     static_assert(firstPlaybackArrival(2000,0,true,true)==FirstPlaybackArrival::wait);

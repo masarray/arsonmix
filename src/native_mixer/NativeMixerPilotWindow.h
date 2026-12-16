@@ -472,6 +472,10 @@ private:
                 return;
             }
             if((!smartIoRecoveryEpisode&&!smartIoStartup)||!smartIoToast.recoveryShowing())return;
+            if(smartIoRecoveryEpisode&&recoveryStandbyInventory.getProperty("recommendedRecoveryOutput",{}).toString().isNotEmpty()){
+                smartIoToast.clearStatus(); // decline this suggestion; never open Audio I/O
+                return;
+            }
             const bool first=smartIoStartup&&smartIoRecoveryInventory.getProperty("firstSetup",{})==juce::var(true);
             smartIoStartup=false;
             clearAudioIoRecovery();
@@ -725,6 +729,17 @@ public:
         if(!smartIoStartup)smartIoRecoveryInventory=juce::var{};
         if(!smartIoStartup&&smartIoToast.recoveryShowing())smartIoToast.clearStatus();
     }
+    void narrateAudioDevice(const juce::String& name,bool restored){
+        if(!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoSwitch||
+           smartIoRequest.isNotEmpty())return;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        smartIoToast.showAssistant();
+        const auto label=name.substring(0,38);
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
+            label+(restored?smartIoToast.local(" is back. Mixer routing restored.",
+                                                " tersambung lagi. Rute mixer pulih."):
+                            smartIoToast.local(" disconnected."," terlepas.")));
+    }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
         playerToggle.setButtonText(playing?"Pause":"Play");
@@ -757,9 +772,13 @@ public:
         recoveryStandbyRequest.clear();
         recoveryStandbyInventory=v;
         const auto outputs=v.getProperty("outputs",{});
-        smartIoToast.offerStandbyOutput({},outputs.isArray()&&outputs.size()>0?
+        const auto recommended=v.getProperty("recommendedRecoveryOutput",{}).toString();
+        smartIoToast.offerStandbyOutput(recommended,recommended.isNotEmpty()?
+            smartIoToast.local("Use this temporary output?","Pakai output sementara ini?"):
+            outputs.isArray()&&outputs.size()>0?
             smartIoToast.local("Choose a temporary output","Pilih output sementara"):
-            smartIoToast.local("No active output. Connect one, then retry.","Belum ada output aktif. Sambungkan, lalu coba lagi."));
+            smartIoToast.local("No active output. Connect one, then retry.","Belum ada output aktif. Sambungkan, lalu coba lagi."),
+            recommended.isNotEmpty());
     }
     void secondaryOutputAck(const juce::var& v){
         audioPanel.secondaryAck(v);
@@ -772,8 +791,11 @@ public:
             smartIoToast.offerStandbyOutput({},busy?smartIoToast.local(
                 "Mixer running. Backup cannot play this setup yet.","Mixer berjalan. Output cadangan belum bisa dipakai untuk setup ini."):
                 smartIoToast.local("Output not ready. Choose again shortly.","Output belum siap. Coba pilih lagi sebentar."));
-        }else smartIoToast.offerStandbyOutput({},smartIoToast.local(
+        }else{
+            if(auto* opts=recoveryStandbyInventory.getDynamicObject())opts->removeProperty("recommendedRecoveryOutput");
+            smartIoToast.offerStandbyOutput({},smartIoToast.local(
                 "Opening temporary output","Membuka output sementara"));
+        }
     }
     void setRecoveryStandbyState(const juce::String& endpoint,const juce::String& status,bool rendered){
         if(!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing()||
@@ -781,7 +803,8 @@ public:
         const auto key=status+":"+endpoint+(rendered?"-drain":"");
         if(recoveryStandbyStatus==key)return;
         recoveryStandbyStatus=key;
-        if(status.isEmpty()&&rendered&&recoveryStandbyRequest.isEmpty())
+        if(status.isEmpty()&&rendered&&recoveryStandbyRequest.isEmpty()&&
+           recoveryStandbyInventory.getProperty("recommendedRecoveryOutput",{}).toString().isEmpty())
             smartIoToast.offerStandbyOutput({},smartIoToast.local(
                 "Mixer running without output","Mixer berjalan tanpa output"));
         if(status=="Connected")smartIoToast.offerStandbyOutput(endpoint,
@@ -857,6 +880,14 @@ public:
     void starterSoundPadSpeech(const char* en,const char* id){
         if(vocalSetupCanSpeak())showSmartIoToast(NativeSmartIoToast::Stage::advice,"SoundPad",
             smartIoToast.local(en,id));
+    }
+    bool browserRouteSpeech(const juce::String& channel){
+        if(!nativeSelected||channel.isEmpty())return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        if(!smartIoToast.canNarratePassive())return false;
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
+            smartIoToast.local("I routed Browser audio to ","Saya arahkan audio Browser ke ")+channel+".");
+        return true;
     }
     bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
     juce::String assistantCopy(const char* en,const char* id)const{return smartIoToast.local(en,id);}
@@ -1359,12 +1390,9 @@ private:
         if(!outputs.isArray()||outputs.size()==0||token.isEmpty()||scope.isEmpty()){
             requestRecoveryStandbyOutputs();return;
         }
-        auto menu=makeContextSvgMenu(true);
-        for(int i=0;i<outputs.size();++i)menu.addItem(i+1,outputs[i].toString());
         const auto episode=smartIoRecoveryEpisode;
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),
-            [safe,episode,outputs,token,scope](int n){
+        const auto select=[safe,episode,outputs,token,scope](int n){
                 if(!safe||n<1||n>outputs.size()||safe->smartIoRecoveryEpisode!=episode||
                    !safe->smartIoToast.recoveryShowing()||safe->audioPanel.isVisible()||
                    !safe->recoveryStandbySelection.isEmpty())return;
@@ -1376,7 +1404,15 @@ private:
                 q->setProperty("expectedScope",scope);
                 q->setProperty("value",outputs[n-1]);
                 safe->dispatchFile(juce::var(q.release()));
-            });
+            };
+        const auto recommended=recoveryStandbyInventory.getProperty("recommendedRecoveryOutput",{}).toString();
+        if(recommended.isNotEmpty()){
+            for(int i=0;i<outputs.size();++i)
+                if(outputs[i].toString()==recommended){select(i+1);return;}
+        }
+        auto menu=makeContextSvgMenu(true);
+        for(int i=0;i<outputs.size();++i)menu.addItem(i+1,outputs[i].toString());
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),select);
     }
     void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
         if(!nativeSelected)return;
