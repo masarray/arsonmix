@@ -257,6 +257,7 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $machine 'startup-device-open.pending'))) { throw 'NATIVE_NORMAL_LAUNCH_RECOVERY_JOURNAL_LOST' }
     $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $evidence 'native-normal-launch.json') -Encoding utf8
     Write-Host "NATIVE_NORMAL_LAUNCH_PASS: $ExpectedSha / $($m.exeSha256) / no arguments / actual HWND / duplicate rejected"
+    Write-Host "NATIVE_SYNTHETIC_DEVICECHANGE_UI_PASS: source=$ExpectedSha signals=$topologySignals (not a physical disconnect)"
 } finally {
     foreach ($p in @($contender,$process)) { if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force } }
     foreach ($name in $oldEnv.Keys) { [Environment]::SetEnvironmentVariable($name,$oldEnv[$name],'Process') }
