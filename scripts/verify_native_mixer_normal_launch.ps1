@@ -45,6 +45,16 @@ public static class NativeFieldWindow {
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern IntPtr SendMessageTimeout(IntPtr h, uint msg,
         IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);
+    // Synthetic topology signal only: no device interface payload, endpoint,
+    // hardware stop, or driver-reconnect claim.
+    public static bool NotifyAudioTopology(IntPtr h) {
+        IntPtr result;
+        return SendMessageTimeout(h,0x0219,new IntPtr(7),IntPtr.Zero,3,2000,out result)!=IntPtr.Zero;
+    }
+    public static bool PingUi(IntPtr h) {
+        IntPtr result;
+        return SendMessageTimeout(h,0,IntPtr.Zero,IntPtr.Zero,3,2000,out result)!=IntPtr.Zero;
+    }
     public static IntPtr FindAssistant(IntPtr owner) {
         IntPtr found=IntPtr.Zero;
         EnumWindows(delegate(IntPtr h, IntPtr ignored) {
@@ -196,6 +206,20 @@ try {
     }
     $move = [NativeFieldWindow]::AssistantStationaryDuringOwnerMove($h,$assistant)
     if ($move -ne 'ok') { throw "NATIVE_ASSISTANT_OWNED_MODELESS_MOVE_TEST_FAILED $move" }
+    $topologySignals = 12
+    for ($i=0; $i -lt $topologySignals; $i++) {
+        if ($process.HasExited -or ![NativeFieldWindow]::NotifyAudioTopology($h)) {
+            throw 'NATIVE_SYNTHETIC_DEVICECHANGE_WINDOW_NOT_RESPONSIVE'
+        }
+        Start-Sleep -Milliseconds 40
+    }
+    # Exercise the delayed recovery tick as well as synchronous window dispatch.
+    Start-Sleep -Milliseconds 1500
+    if ($process.HasExited -or ![NativeFieldWindow]::PingUi($h) -or
+        ![NativeFieldWindow]::IsWindowEnabled($h)) {
+        throw 'NATIVE_SYNTHETIC_DEVICECHANGE_RECOVERY_NOT_RESPONSIVE'
+    }
+    $receipt | Add-Member -NotePropertyName syntheticDevnodesUiProbe -NotePropertyValue $topologySignals -Force
     $receipt | Add-Member -NotePropertyName assistantOwnedModelessHitTest -NotePropertyValue $true -Force
     $receipt | Add-Member -NotePropertyName assistantDefaultWorkArea -NotePropertyValue $true -Force
     $width = $rect.Right - $rect.Left
