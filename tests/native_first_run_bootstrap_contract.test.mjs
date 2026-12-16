@@ -411,7 +411,7 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   assert.match(toast,/soundPadHasStarterEffects\?[\s\S]*?Saya sudah siapkan empat efek suara\. Mau mencobanya\?/);
   assert.match(toast,/dragHeld\|\|soundPadOffer/);
   assert.match(toast,/Mau saya bukakan SoundPad\?/);
-  assert.match(offer,/if\(!starterSoundPadOfferHasPack_\|\|!canInstallAssistantSoundPadPack\(\)\)\{\s*openNativeSoundPad\(\);\s*return;/);
+  assert.match(offer,/if\(!starterSoundPadOfferHasPack_\|\|!canInstallAssistantSoundPadPack\(\)\)\{\s*openNativeSoundPad\(\);[\s\S]*?starterSoundPadPackAvailable_[\s\S]*?return;/);
   assert.doesNotMatch(offer.match(/const bool available=[\s\S]*?;/)[0],/PackAvailable|starterSlotCapacity|PackInstalled/);
   assert.match(offer,/if\(!accepted\)return/);
   assert.match(offer,/std::launch::async[\s\S]*?StarterSoundPad::prepare/);
@@ -422,6 +422,20 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   assert.match(add,/expectedBank!=bankRevision_[\s\S]*?starterSlotCapacity/);
   assert.match(add,/if\(pad.file==sample.file\)return false/);
   assert.match(add,/StarterPack::pristine\(pads_\[i\]\)[\s\S]*?dirty\(\)/);
+});
+
+test('Native SoundPad does not silently light a pad whose saved media failed to load',()=>{
+  const ctrl=read('src/NativeSoundPadController.h');
+  const strip=read('src/native_mixer/NativeSoundPadStrip.h');
+  const starter=read('src/NativeSoundPadStarterPack.h');
+  assert.match(ctrl,/if\(!jobManual_\)\{p\.loadError=r\.error;p\.needsFile=r\.needsFile/);
+  assert.match(ctrl,/p\.generation=receipt\.sequence;p\.preparedEpoch=jobEpoch_;p\.loadError=juce::String/);
+  assert.match(ctrl,/setProperty\("loadError",p\.loadError\)/);
+  assert.match(strip,/down&&ready&&!playbackSeenSincePress/);
+  const trigger=strip.split('void trigger(int id)')[1].split('padEditor;')[0];
+  assert.match(trigger,/loadError[\s\S]*?padAction\("soundPadLoad",id\);[\s\S]*?return;[\s\S]*?soundPadTriggerRequest/);
+  assert.match(main,/engine_\.soundPadCanTrigger\(\)&&\s*soundPad_\.starterPackReadyCount/);
+  assert.match(starter,/firstPagePads=static_cast<int>\(BankCodec::padCount\/2\)/);
 });
 
 test('Only the licensed SoundPad starter reaches FIELD and native Setup',()=>{

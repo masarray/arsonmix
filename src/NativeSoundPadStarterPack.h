@@ -14,7 +14,7 @@ struct StarterPack final {
         {"laugh.wav","Ketawa","laugh","#1EBCD1"}, {"cartoon-punch.wav","Punch","zap","#F1688A"}
     }};
     using Samples=std::array<BankPad,entries.size()>;
-    static constexpr int firstPagePads=8;
+    static constexpr int firstPagePads=static_cast<int>(BankCodec::padCount/2);
     static constexpr juce::int64 perFileLimit=1024*1024;
     static bool pristine(const BankPad& p) noexcept{
         return p.file==juce::File{}&&p.label.isEmpty()&&p.icon=="wave"&&p.color.isEmpty()&&

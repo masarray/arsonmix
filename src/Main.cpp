@@ -15383,6 +15383,9 @@ private:
            nativeMixerHost_->soundPadShowing()||(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready()))return;
         if(!starterSoundPadOfferHasPack_||!canInstallAssistantSoundPadPack()){
             openNativeSoundPad();
+            if(!starterSoundPadPackAvailable_.value_or(false))
+                nativeMixerHost_->starterSoundPadSpeech("SoundPad is open. The starter files were not found next to the app.",
+                    "SoundPad dibuka. File efek bawaan tidak ditemukan di samping aplikasi.");
             return;
         }
         const auto from=starterSoundPadBundle();
@@ -15432,7 +15435,8 @@ private:
         if(starterSoundPadPendingReady_){
             if(starterSoundPadBank_!=soundPad_.bankRevision()||starterSoundPadWorkspace_!=workspaceGeneration_){
                 starterSoundPadPendingReady_=false;
-            }else if(soundPad_.starterPackReadyCount(starterSoundPadStore())==int(StarterSoundPad::entries.size())){
+            }else if(engine_.soundPadCanTrigger()&&
+                soundPad_.starterPackReadyCount(starterSoundPadStore())==int(StarterSoundPad::entries.size())){
                 starterSoundPadPendingReady_=false;
                 nativeMixerHost_->starterSoundPadSpeech("Four effects are ready. Click a pad to try it.",
                     "Empat efek siap. Klik salah satu pad untuk mencoba.");
@@ -15507,6 +15511,7 @@ private:
 #endif
     void bindNativeSoundPadStrip(armix::native_mixer::NativeSoundPadStrip& strip){
         strip.dispatch=[this](const juce::var& q){onAction(q);};
+        strip.playbackUnavailable=[this](const juce::String& why){emitNotice(why,true);};
 #if defined(_WIN32)
         strip.editShortcut=[this](int pad,const juce::String& title){return nativeSoundPadShortcut(pad,title);};
 #endif
@@ -15768,6 +15773,7 @@ private:
             }
             auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",id);
             ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
+            if(!ok)ack->setProperty("error",soundPad_.lastError());
             const juce::var receipt(ack.release());
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
 #if JUCE_WEB_BROWSER

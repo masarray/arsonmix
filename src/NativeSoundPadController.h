@@ -242,12 +242,15 @@ public:
             try {
                 auto& r=*staged_;auto& p=pads_[jobPad_];
                 if(jobBankRevision_!=bankRevision_){} // obsolete session worker result
-                else if(r.error.isNotEmpty())setError(r.error);
+                else if(r.error.isNotEmpty()){
+                    if(!jobManual_){p.loadError=r.error;p.needsFile=r.needsFile;}
+                    setError(r.error);
+                }
                 else if(jobOffline_){
                     // Validated file selected without a live device. Commit only
                     // metadata; prepare the PCM at the eventual device rate.
                     // Never start playback or publish fallback-rate PCM.
-                    commitFile(p);p.generation=0;p.preparedEpoch=0;p.attemptedEpoch=0;
+                    commitFile(p);p.generation=0;p.preparedEpoch=0;p.attemptedEpoch=0;p.loadError=juce::String{};p.needsFile=false;
                     setError({});
                 }
                 else if(jobEpoch_!=ep||jobRate_!=engine_.soundPadRate())setError("Audio device changed; sample preserved");
@@ -258,7 +261,7 @@ public:
                         complete=false;
                     }else if(receipt.result!=Runtime::Result::accepted)setError("PCM budget or queue rejected sample; previous assignment preserved");
                     else {
-                        p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;
+                        p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;p.loadError=juce::String{};p.needsFile=false;
                         if(jobManual_)commitFile(p);
                         setError({});
                     }
@@ -298,6 +301,7 @@ public:
     }
     std::uint64_t revision()const noexcept{return revision_;}
     std::uint64_t lastAdmittedSequence()const noexcept{return lastAdmittedSequence_;}
+    const juce::String& lastError()const noexcept{return error_;}
     juce::var snapshot(bool detached)const {
         auto state=std::make_unique<juce::DynamicObject>();
         state->setProperty("revision",decimal(revision_));
@@ -331,6 +335,8 @@ public:
             row->setProperty("playbackStyle",int(p.style));
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
+            row->setProperty("loadError",p.loadError);
+            row->setProperty("needsFile",p.needsFile);
             row->setProperty("loading",preparing()&&jobBankRevision_==bankRevision_&&jobPad_==i);
             row->setProperty("active",status_.epoch==engine_.soundPadEpoch()&&(status_.active&(1u<<i))!=0);
             row->setProperty("generation",decimal(p.generation));
@@ -347,8 +353,10 @@ public:
 private:
     struct Pad : BankPad {
         std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
+        juce::String loadError;
+        bool needsFile=false;
     };
-    struct Loaded {Runtime::ValidatedClip clip;juce::String error;};
+    struct Loaded {Runtime::ValidatedClip clip;juce::String error;bool needsFile=false;};
     static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
     static bool validIcon(const juce::String& s){return BankCodec::validIcon(s);}
     static bool validColor(const juce::String& s){return BankCodec::validColor(s);}
@@ -412,12 +420,12 @@ private:
     };
     static Loaded decode(const juce::File& file,int rate,std::size_t available,bool offline,NativeSoundPadStreamReader& streams) {
         Loaded result;
-        if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";return result;}
+        if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";result.needsFile=true;return result;}
         juce::AudioFormatManager formats;formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>192000||
            reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<3){
-            result.error="Use valid mono/stereo audio";return result;}
+            result.error="Use valid mono/stereo audio";result.needsFile=true;return result;}
         using Reader=NativeSoundPadStreamReader;
         const auto frames=Runtime::preparedFrames(static_cast<std::uint64_t>(reader->lengthInSamples),reader->sampleRate,rate,Reader::maxDecodedBytes);
         if(!frames){result.error="SoundPad sample exceeds decoded media limit; use ArSon Player for longer tracks";return result;}

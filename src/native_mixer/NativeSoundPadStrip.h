@@ -18,14 +18,14 @@ class NativeSoundPadStrip final : public juce::Component {
         }
         std::function<void(juce::Point<int>)> menu;
         void update(juce::String text,juce::Colour hue,const juce::Drawable* icon,
-                    const juce::Drawable* loopIcon,bool occupied,bool playing,bool preparing,std::uint64_t sequence){
+                    const juce::Drawable* loopIcon,bool occupied,bool playable,bool playing,bool preparing,std::uint64_t sequence){
             const bool newVoice=sequence!=lastPlayback;
             lastPlayback=sequence;
             if(playing||newVoice)playbackSeenSincePress=true;
             if(!newVoice&&label==text&&tone==hue&&glyph==icon&&loop==loopIcon&&loaded==occupied&&
-               active==playing&&loading==preparing)return;
+               ready==playable&&active==playing&&loading==preparing)return;
             label=std::move(text);tone=hue;glyph=icon;loop=loopIcon;
-            loaded=occupied;active=playing;loading=preparing;
+            loaded=occupied;ready=playable;active=playing;loading=preparing;
             setTitle(label);setDescription(loading?"Loading":active?"Playing":juce::String{});
             setToggleState(active,juce::dontSendNotification);repaint();
         }
@@ -57,7 +57,7 @@ class NativeSoundPadStrip final : public juce::Component {
             // Click shares the live lamp appearance for immediate feedback.
             // Render readback then owns the lamp even if playback ends
             // before the mouse is released.
-            const bool lit=active||(down&&loaded&&!loading&&!playbackSeenSincePress);
+            const bool lit=active||(down&&ready&&!playbackSeenSincePress);
             const auto white=juce::Colour(loading&&!active?0xffe3e4e1:0xfff1f1ed);
             const auto light=tone.withMultipliedSaturation(1.26f);
             const auto tint=white.interpolatedWith(tone,!loaded?0.f:hover?.23f:.12f);
@@ -114,7 +114,7 @@ class NativeSoundPadStrip final : public juce::Component {
         juce::Colour tone{0xffe9838d};
         const juce::Drawable *glyph=nullptr,*loop=nullptr;
         std::uint64_t lastPlayback=0;
-        bool loaded=false,active=false,loading=false,playbackSeenSincePress=false;
+        bool loaded=false,ready=false,active=false,loading=false,playbackSeenSincePress=false;
     };
     class Tool final:public juce::Button {
     public:
@@ -153,6 +153,7 @@ public:
     }
     ~NativeSoundPadStrip() override{removeMouseListener(&selectionMouse);dismissPadPopover();}
     std::function<void(const juce::var&)> dispatch;
+    std::function<void(const juce::String&)> playbackUnavailable;
     std::function<void()> onClose,onMove,onSelect;
     bool isVisuallySelected()const noexcept{return selected;}
     void setVisualSelected(bool value){
@@ -209,7 +210,10 @@ public:
             requests[i].clear();
             if(v.getProperty("ok",false)!=juce::var(true)){
                 if(i/10==std::size_t(page))caps[i%10].rejectPress();
-                setDescription("Sample trigger was not admitted. Check its route or sample.");
+                const auto why=v.getProperty("error","").toString();
+                const auto message=why.isNotEmpty()?why:juce::String("SoundPad tidak bisa diputar. Periksa rute atau file audio.");
+                setDescription(message);
+                if(playbackUnavailable)playbackUnavailable(message);
             }
             return;
         }
@@ -323,13 +327,25 @@ private:
         q.getDynamicObject()->setProperty("value",value);emit(q);
     }
     void trigger(int id){
-        const auto p=row(id);if(!p.isObject()||bool(p.getProperty("loading",false)))return;
+        const auto p=row(id);if(!p.isObject())return;
+        if(bool(p.getProperty("loading",false))){
+            if(playbackUnavailable)playbackUnavailable("Efek masih disiapkan.");
+            return;
+        }
+        const auto loadError=p.getProperty("loadError","").toString();
+        if(!bool(p.getProperty("ready",false))&&loadError.isNotEmpty()){
+            if(bool(p.getProperty("needsFile",false))){
+                if(playbackUnavailable)playbackUnavailable("File efek hilang atau tidak valid. Pilih file pengganti.");
+                padAction("soundPadLoad",id);
+            }else if(playbackUnavailable)playbackUnavailable(loadError);
+            return;
+        }
         if(p.getProperty("loaded",{})==juce::var(false)){padAction("soundPadLoad",id);return;}
         auto request=soundPadTriggerRequest(state,id);
         if(request.isObject()){
             requests[std::size_t(id)]=request.getProperty("requestId",{}).toString();
             emit(request);
-        }
+        }else if(playbackUnavailable)playbackUnavailable("Efek belum siap. Pastikan output mixer aktif.");
     }
     juce::Component::SafePointer<NativeSoundPadEditPopover> padEditor;
     void refreshPadRecordState(){
@@ -445,7 +461,8 @@ private:
             const auto* icon=glyphs->find(p.getProperty("icon","wave").toString());
             cap.update(p.getProperty("label","Pad "+juce::String(id+1)).toString(),hue,icon?icon:glyphs->find("wave"),
                 bool(p.getProperty("loop",false))?glyphs->find("__loop"):nullptr,
-                bool(p.getProperty("loaded",false)),bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)),
+                bool(p.getProperty("loaded",false)),bool(p.getProperty("ready",false)),
+                bool(p.getProperty("active",false)),bool(p.getProperty("loading",false)),
                 decimalId(p.getProperty("lastTrigger",{}),true).value_or(0));
             cap.setEnabled(p.isObject());
         }
