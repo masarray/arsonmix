@@ -1855,7 +1855,17 @@ test('drain clock takes only a confirmed STOP and never impersonates hardware',(
  assert.match(service,/renderDiscard\(session,n,discardScratch_,/);
  assert.doesNotMatch(service,/setOutputMuted|setAudioDeviceSetup|audioDeviceIOCallback|publishDriverBufferPeaks|callbackCompletedCount_/);
  assert.match(lab,/renderDiscardOnly\(session\.epoch,session\.revision,frames,scratch,padPcm/);
- assert.match(main,/serviceDlmsProfile\(\);\s*if\(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_\.busy\(\)\)\s*\{[^}]*engine_\.serviceDiscardClock\(\)/);
+ const tick=main.split('const auto faultNow=juce::Time::getMillisecondCounter();')[1].split('// Full FX autosave')[0];
+ const drain=tick.indexOf('engine_.serviceDiscardClock();');
+ const standby=tick.indexOf('engine_.serviceStandbyOutput(');
+ assert.ok(drain>=0&&standby>drain);
+ assert.equal(tick.match(/engine_\.serviceDiscardClock\(\);/g)?.length,1);
+ assert.match(tick.slice(0,drain),/if\(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_\.busy\(\)\)\s*$/);
+ for(const step of ['serviceRetainedDeviceArrival();','serviceWasapiDeviceContinuity();','serviceDirectRestore();']){
+  const recovery=tick.indexOf(step);
+  assert.ok(recovery>drain&&recovery<standby,step);
+ }
+ assert.doesNotMatch(service.split('void serviceStandbyOutput(')[0],/callbackInputs_|getActiveInputChannels|openSelectedAudioDevice/);
 });
 
 test('backup playback requires explicit WASAPI inventory, never Windows default or hardware reapply',()=>{
