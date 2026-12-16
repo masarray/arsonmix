@@ -6,7 +6,7 @@
 
 namespace armix::native_mixer {
 
-enum class SmartIoRobotExpression { warm, curious, delighted, focused, playful, bright };
+enum class SmartIoRobotExpression { warm, curious, delighted, focused, seeking, bright };
 
 struct SmartIoRobotPose {
     float eyelid=1.f, gaze=0.f, head=0.f, expressionStrength=0.f;
@@ -96,7 +96,7 @@ inline SmartIoRobotPose smartIoRobotPose(std::uint32_t age,std::uint32_t variati
             case 0u:p.expression=SmartIoRobotExpression::curious;break;
             case 1u:p.expression=SmartIoRobotExpression::delighted;break;
             case 2u:p.expression=SmartIoRobotExpression::focused;break;
-            case 3u:p.expression=SmartIoRobotExpression::playful;break;
+            case 3u:p.expression=SmartIoRobotExpression::seeking;break;
             default:p.expression=SmartIoRobotExpression::bright;break;
         }
         p.expressionStrength=pulse(moodTime,moodCue,moodEnd,94u);

@@ -7,6 +7,19 @@
 using armix::native_mixer::SmartIoRobotExpression;
 using armix::native_mixer::smartIoRobotPose;
 int main() {
+    // Independent gaze stays lively without a one-eye animation state.
+    bool sawSeeking=false,sawSurprise=false,sawJoy=false,sawFocus=false;
+    for(std::uint32_t ms=0;ms<60'000;ms+=16) {
+        const auto p=smartIoRobotPose(ms,404u);
+        if(p.expressionStrength>.6f){
+            sawSeeking|=p.expression==SmartIoRobotExpression::seeking;
+            sawSurprise|=p.expression==SmartIoRobotExpression::curious;
+            sawJoy|=p.expression==SmartIoRobotExpression::delighted;
+            sawFocus|=p.expression==SmartIoRobotExpression::focused;
+        }
+        assert(p.eyelid>=0.f&&p.eyelid<=1.f);
+    }
+    assert(sawSeeking&&sawSurprise&&sawJoy&&sawFocus);
     using armix::native_mixer::smartIoHelmetBlend;
     float lastFront=1.f,lastSide=0.f;
     for(int i=0;i<=1000;++i){

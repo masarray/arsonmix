@@ -379,6 +379,9 @@ public:
         scheduleNextFrame(0u);
         repaint();
     }
+    bool deviceSpeechVisible() const noexcept {
+        return isShowing()&&phase==Stage::speech&&!narrationBounds.isEmpty();
+    }
     void clearStatus(){
         if(dismissed)quietMicOffer=false;
         phase=Stage::standby;
@@ -438,10 +441,18 @@ public:
         if(!narrationBounds.isEmpty()){
             drawCurrentRobot(g);
             if(g.clipRegionIntersects(narrationBounds)){
-                g.setOpacity(.78f);
-                drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady&&phase!=Stage::speech);
+                juce::Graphics::ScopedSaveState speechState(g);
+                const auto age=juce::Time::getMillisecondCounter()-started;
+                const float progress=juce::jmin(1.f,float(age)/float(speechEntranceMs));
+                const float lift=(1.f-progress)*(1.f-progress);
+                if(lift>0.f){
+                    g.addTransform(juce::AffineTransform::translation(0.f,3.f*lift));
+                    g.beginTransparencyLayer(1.f-.45f*lift);
+                }
                 g.setOpacity(1.f);
+                drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady&&phase!=Stage::speech);
                 narrationLayout.draw(g,narrationTextBounds.toFloat());
+                if(lift>0.f)g.endTransparencyLayer();
             }
             return; // no card, with pass-through around the robot and bubble
         }
@@ -524,7 +535,15 @@ private:
         static const auto chatPng=juce::ImageFileFormat::loadFrom(
             NativeMixerArtworkBinary::smart_io_chat_bubble_png,NativeMixerArtworkBinary::smart_io_chat_bubble_pngSize);
         const auto& img=thought?thoughtPng:chatPng;
-        if(!img.isValid())return;
+        if(!img.isValid()){
+            auto card=r.toFloat().reduced(2.f);
+            juce::Path shell;
+            shell.addRoundedRectangle(card,12.f);
+            shell.addTriangle(card.getX()+1.f,card.getCentreY()-6.f,card.getX()-5.f,
+                              card.getCentreY()+3.f,card.getX()+1.f,card.getCentreY()+9.f);
+            g.setColour(juce::Colour(0xee152735));g.fillPath(shell);
+            return;
+        }
         // Source slices retain the original bevel and thought trail at 2x.
         // Grow only the long edges and panel centre, not the corners/tail.
         const int sx[]{0,54,img.getWidth()-42,img.getWidth()};
@@ -799,7 +818,7 @@ private:
         return art.withTrimmedLeft(juce::roundToInt(float(art.getWidth())*.615f))
             .expanded(5).getIntersection(getLocalBounds());
     }
-    static constexpr juce::uint32 settleEnds=440u;
+    static constexpr juce::uint32 settleEnds=440u,speechEntranceMs=192u;
     static void paintArtwork(juce::Graphics& g,juce::Rectangle<int> art,Stage stage,
                              juce::uint32 motionAge,const SmartIoRobotPose& pose){
         static const auto pet=juce::ImageFileFormat::loadFrom(
@@ -899,10 +918,10 @@ private:
         const bool curious=pose.expression==SmartIoRobotExpression::curious&&strength>.53f;
         const bool delighted=pose.expression==SmartIoRobotExpression::delighted&&strength>.5f&&pose.eyelid>.82f;
         const bool focused=pose.expression==SmartIoRobotExpression::focused;
-        const bool playful=pose.expression==SmartIoRobotExpression::playful;
+        const bool seeking=pose.expression==SmartIoRobotExpression::seeking;
         const bool bright=pose.expression==SmartIoRobotExpression::bright;
         const auto glow=juce::Colour(ready?0xff63f4ff:0xff3bdeff);
-        const float shift=pose.gaze*(curious?.062f:.037f);
+        const float shift=pose.gaze*(seeking?.060f:curious?.049f:.037f);
         for(int i=0;i<2;++i){
             const float eyeX=front?(i==0?.345f:.647f):(i==0?.247f:.545f);
             const float eyeY=front?.547f:(i==0?.359f:.391f);
@@ -918,15 +937,16 @@ private:
                 g.strokePath(lid,juce::PathStrokeType(.017f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
                 continue;
             }
-            const float w=(i==0?.145f:.164f)*(bright?1.f+.13f*strength:1.f);
-            const float baseH=(front?.271f:.197f)*(focused?1.f-.32f*strength:thinking?.92f:1.f);
-            const float wink=playful&&i==0?1.f-.88f*strength:1.f;
-            const float h=juce::jmax(.013f,baseH*pose.eyelid*wink*(curious&&i==0?1.10f:1.f));
+            // Shared eyelid aperture: expressions never close one eye alone.
+            const float w=(front?.175f:.159f)*(bright?1.f+.10f*strength:1.f);
+            const float baseH=(front?.270f:.204f)*
+                (focused?1.f-.15f*strength:curious?1.10f:thinking?.96f:1.f);
+            const float h=juce::jmax(.013f,baseH*pose.eyelid);
             const juce::Rectangle<float> pupil(x-w*.5f,y-h*.5f,w,h);
             g.setColour(glow.withAlpha(bright?.14f+.16f*strength:.14f));
             g.fillEllipse(pupil.expanded(.020f,.012f));
             g.setColour(glow);g.fillEllipse(pupil);
-            if(pose.eyelid*wink>.72f){
+            if(pose.eyelid>.72f){
                 g.setColour(juce::Colour(0xffd1fdff));
                 g.fillEllipse(x+w*.14f,y-h*.29f,.020f,.016f);
                 if(bright&&strength>.5f)g.fillEllipse(x-w*.14f,y+h*.13f,.012f,.010f);
@@ -941,8 +961,7 @@ private:
             const float spread=delighted?.060f:bright?.044f+.013f*strength:.044f;
             juce::Path smile;smile.startNewSubPath(mx-spread,mouthY);
             const float bend=delighted?.062f:ready?.050f:focused?.034f-.022f*strength:.034f;
-            smile.quadraticTo(mx+(playful?.014f*strength:0.f),mouthY+bend,mx+spread,
-                              mouthY+(playful?-.010f*strength:.003f));
+            smile.quadraticTo(mx,mouthY+bend,mx+spread,mouthY+.003f);
             g.strokePath(smile,juce::PathStrokeType(.011f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
 
@@ -968,7 +987,7 @@ private:
         const auto age=juce::Time::getMillisecondCounter()-motionStarted;
         const auto pose=smartIoRobotPose(age,motionStarted,phase==Stage::recovery&&needsManualHelp);
         const auto remaining=life?life-elapsed:pose.nextFrame;
-        const auto frame=age<settleEnds?16u:pose.nextFrame;
+        const auto frame=age<settleEnds||(!narrationBounds.isEmpty()&&elapsed<speechEntranceMs+16u)?16u:pose.nextFrame;
         const auto idle=juce::Time::getMillisecondCounter()-lastEngaged;
         const auto interactionFrame=idle>=idleDelayMs&&idle<idleDelayMs+idleFadeMs?24u:120u;
         startTimer(int(juce::jmax(1u,juce::jmin(interactionFrame,juce::jmin(remaining,frame)))));
@@ -992,7 +1011,9 @@ private:
             repaint();
         }
         scheduleNextFrame(elapsed);
-        repaint(robotRepaintBounds()); // do not repaint unchanged shell/content during pose ticks
+        repaint(robotRepaintBounds()); // no repaint of the mixer or panel shell
+        if(!narrationBounds.isEmpty()&&elapsed<speechEntranceMs+32u)
+            repaint(narrationBounds.expanded(3).getIntersection(getLocalBounds()));
     }
     void visibilityChanged() override {
         if(!isShowing()){

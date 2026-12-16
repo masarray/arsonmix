@@ -742,17 +742,18 @@ public:
         if(!smartIoStartup&&smartIoToast.recoveryShowing())smartIoToast.clearStatus();
     }
     bool narrateAudioDevice(const juce::String& name,bool restored){
-        if(!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoSwitch||
+        // The floating assistant belongs to the whole native window, not just the
+        // visible Mixer bank. Browser and other tabs may own the foreground.
+        if(!initialized||!nativeSelected||!isShowing()||audioPanel.isVisible()||
+           smartIoStartup||smartIoSwitch||smartIoSwitchAwaitingConsent||
            smartIoRequest.isNotEmpty()||(!restored&&smartIoToast.recoveryShowing()))return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        smartIoToast.showAssistant();
-        const auto label=name.substring(0,38);
         showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
-            label+(restored?smartIoToast.local(" is back. Mixer routing restored.",
-                                                " tersambung lagi. Rute mixer pulih."):
-                            smartIoToast.local(" disconnected. Waiting for it to return.",
-                                               " terlepas. Menunggu tersambung lagi.")));
-        return smartIoToast.isVisible();
+            restored?smartIoToast.local("Output is back. Routing restored.",
+                                      "Output kembali. Rute pulih."):
+                     smartIoToast.local("Output disconnected. Waiting…",
+                                       "Output terlepas. Saya tunggu…"));
+        return smartIoToast.deviceSpeechVisible();
     }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
