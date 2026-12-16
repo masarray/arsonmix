@@ -10,6 +10,7 @@
 #include "AntiNoizContext.h"
 #include "AntiNoizGain.h"
 #include "AntiNoizProfile.h"
+#include "AntiNoizFactoryProfile.h"
 #include "AntiNoizAutoGain.h"
 #include "AntiNoizTonal.h"
 #include "AntiNoizManualExpander.h"
@@ -158,6 +159,16 @@ public:
         effectiveMode_=next;
         settings_=s; applyGains(p); return true;
     }
+    // Native insert/restore only, before publishing the new graph epoch.
+    void useUnpublishedFactoryProfile(bool enabled) noexcept {
+        if(!ready_)return;
+        if(!enabled){if(profile_.factory())profile_.clear();return;}
+        if(sourceRole_==SourceRole::Music||sourceRole_==SourceRole::Mixed||profile_.valid())return;
+        NoiseProfile<maxBins>::Powers noise{};
+        for(int k=0;k<=hop_;++k)noise[0][k]=noise[1][k]=factoryPower(k,rate_,n_);
+        profile_.seedFactory(noise);
+    }
+    bool factoryProfile() const noexcept {return profile_.factory();}
     bool beginLearn() noexcept {
         if(!ready_||!profile_.begin())return false;
         auditionRemaining_=0;manual_.beginReference();
@@ -329,6 +340,8 @@ private:
             if(profile_.tonalCaptureSafe())tonal_.commit(smooth);else tonal_.replaceWithNone(smooth);
         }
         if(!hadProfile&&result!=NoiseProfile<maxBins>::LearnResult::waiting){context_.reset();voiceGain_.reset();}
+        const bool starter=profile_.factory();
+        const bool manualMask=settings_.spectralManual||starter;
         const bool protect=!profile_.valid()||!settings_.enabled||effectiveMode_==Mode::Music;
         // Only Voice with nonzero Silence may use the extra residual label.
         // Strict idle remains the sole authority for profile and spectral DSP.
@@ -342,28 +355,28 @@ private:
         // Only explicit Voice or source-aware SpeechMic permits independently
         // qualified coherent drift. Unknown/Mixed and musical policies keep
         // the original confirmed-idle tracking; anchor-based guards unchanged.
-        if(!settings_.spectralManual)profile_.track(power_,idle,!protect&&effectiveMode_==Mode::Voice,
+        if(!manualMask)profile_.track(power_,idle,!protect&&effectiveMode_==Mode::Voice,
                        context_.broadbandRatio(),context_.subbandPeakRatio());
         const bool selective=!settings_.spectralManual&&!protect&&!idle&&effectiveMode_==Mode::AutoProtect;
         const bool activeVoice=!protect&&!idle&&effectiveMode_==Mode::Voice;
         const float ratio=context_.broadbandRatio();
-        const float floor=protect||!settings_.spectralEnabled?1.f:settings_.spectralManual||idle||effectiveMode_==Mode::Voice?cleanFloor_:
+        const float floor=protect||!settings_.spectralEnabled?1.f:starter?std::max(.63095734f,cleanFloor_):settings_.spectralManual||idle||effectiveMode_==Mode::Voice?cleanFloor_:
             effectiveMode_==Mode::Singing?singingFloor_:AutoGain::activeFloor(autoFloor_,ratio,context_.subbandPeakRatio());
         // Uncertainty reserve is prepared once per frame. The band-local
         // budget avoids giving dominant learned noise a global dry path.
-        const float reserve=settings_.spectralManual?0.f:activeVoice?AutoGain::detailReserve(ratio,.75f):
+        const float reserve=manualMask?0.f:activeVoice?AutoGain::detailReserve(ratio,.75f):
             selective?AutoGain::detailReserve(ratio,.25f+.55f*settings_.musicProtect):0.f;
         if(protect||idle)voiceGain_.reset();
         // Analysis remains live, but when both gains are exactly unity no
         // inverse FFT is needed. Preserve the context and profile histories.
         if(floor==1.f&&expTarget==1.f){renderUnity();return;}
-        const auto& estimate=settings_.spectralManual?liveAnchor:profile_.processingPowers();
+        const auto& estimate=manualMask?liveAnchor:profile_.processingPowers();
         for(int k=0;k<bins;++k) {
             float evidence=0;
             for(int c=0;c<channels_;++c)
                 evidence=std::max(evidence,power_[c][k]/std::max(estimate[c][k],eps));
             // Only explicit Voice opts into the stronger causal estimator.
-            if(settings_.spectralManual){target_[k]=ManualSpectral::target(evidence,inverseNoiseScale_,floor,settings_.vocalProtection);continue;}
+            if(manualMask){target_[k]=ManualSpectral::target(evidence,inverseNoiseScale_,floor,settings_.vocalProtection);continue;}
             float gain=selective?AutoGain::target(floor,context_.temporalRatio(liveAnchor,channels_,bins,k),evidence):
                 activeVoice?voiceGain_.estimate(k,evidence):
                 std::sqrt(std::max(0.f,1.f-1.f/std::max(1.f,evidence)));
@@ -389,7 +402,7 @@ private:
         }
         const float manualClose=maskClose_/(1.f+3.f*settings_.artifactControl);
         for(int k=0;k<bins;++k) {
-            if(settings_.spectralManual){
+            if(manualMask){
                 const float g=ManualSpectral::smooth(target_[k],target_[std::max(0,k-1)],target_[std::min(bins-1,k+1)],settings_.artifactControl);
                 mask_[k]=g>=mask_[k]?g:mask_[k]+manualClose*(g-mask_[k]);continue;
             }

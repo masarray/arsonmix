@@ -136,11 +136,15 @@ public:
     }
     void getStateInformation(juce::MemoryBlock& out) override {
         out.reset();if(!session_.quiescent())return;
+        if(session_.savesFactoryProfile()){
+            const auto bytes=anti_noiz::NativeState::encodeFactory(session_.acceptedSettings());
+            out.append(bytes.data(),bytes.size());return;
+        }
         const auto bytes=anti_noiz::NativeState::encode(session_.acceptedSettings());
         out.append(bytes.data(),bytes.size());
     }
     bool restoreUnpublishedState(const void* data,int bytes) noexcept {
-        if(!data||(bytes!=static_cast<int>(anti_noiz::NativeState::size)&&bytes!=static_cast<int>(anti_noiz::NativeState::legacySize)&&bytes!=static_cast<int>(anti_noiz::NativeState::v2Size)&&bytes!=static_cast<int>(anti_noiz::NativeState::v3Size)))return false;
+        if(!data||(bytes!=static_cast<int>(anti_noiz::NativeState::size)&&bytes!=static_cast<int>(anti_noiz::NativeState::legacySize)&&bytes!=static_cast<int>(anti_noiz::NativeState::v2Size)&&bytes!=static_cast<int>(anti_noiz::NativeState::v3Size)&&bytes!=static_cast<int>(anti_noiz::NativeState::factorySize)))return false;
         return session_.restore({static_cast<const std::uint8_t*>(data),static_cast<std::size_t>(bytes)});
     }
     void setStateInformation(const void* data,int bytes) override {(void)restoreUnpublishedState(data,bytes);}

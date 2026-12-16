@@ -63,7 +63,8 @@ static void testRoomStarterWithoutLearn(){
         check(fx.acceptedSettings().manual.enabled&&fx.acceptedSettings().manual.thresholdDb==-50.f,
               "native fresh insert uses room starter settings");
         check(fx.prepare(rate,1,role)&&fx.latency()==256,"room starter keeps existing PDC");
-        check(!fx.observed().profile,"room starter is not a learned spectral profile");
+        check(fx.observed().profile&&fx.observed().factoryProfile&&!fx.observed().learning,
+              "room starter seeded before any PCM or Learn");
         double outPause=0.,outVoice=0.,inPause=0.,inVoice=0.;
         NativeSession::Snapshot meter;
         std::array<float,frames> block{};
@@ -73,7 +74,7 @@ static void testRoomStarterWithoutLearn(){
                 block[i]=float(level*std::sin(2.*std::numbers::pi_v<double>*320.*(b*frames+i)/rate));
             const auto dry=block;
             fx.process(block.data(),nullptr,frames);
-            while(fx.pollTelemetry(meter))check(!meter.profile,"room starter must never spoof learned telemetry");
+            while(fx.pollTelemetry(meter))check(meter.profile&&meter.factoryProfile,"starter and learned telemetry are distinct");
             for(int i=0;i<frames;++i){
                 check(std::isfinite(block[i]),"room starter produced invalid audio");
                 if(b>=250&&b<345){inPause+=double(dry[i])*dry[i];outPause+=double(block[i])*block[i];}
@@ -81,7 +82,7 @@ static void testRoomStarterWithoutLearn(){
             }
         }
         const auto pause=10.*std::log10(outPause/inPause), voice=10.*std::log10(outVoice/inVoice);
-        check(pause<=-10.&&pause>-19.&&std::abs(voice)<.25,"room starter reduces pauses without cutting steady voice");
+        check(pause<=-10.&&pause>-22.2&&std::abs(voice)<.25,"room starter reduces pauses without cutting steady voice");
         std::cout<<"ROOM_STARTER,"<<int(role)<<",PAUSE_DB="<<pause<<",VOICE_DB="<<voice<<'\n';
         Core::Settings previous{};
         previous.manual.enabled=false;previous.silenceDb=9.f;
@@ -98,7 +99,10 @@ static void testAutomaticRoomProfile(){
     auto simulate=[&](Core::SourceRole role,int scenario){
         NativeSession fx(true);
         if(scenario==3)check(fx.restore(NativeState::encode(NativeSession::roomStarter())),"restore room parameters");
-        check(fx.prepare(rate,1,role)&&!fx.observed().profile,"no profile claimed without measured input");
+        check(fx.prepare(rate,1,role),"automatic acquisition setup");
+        const bool seeded=role==Core::SourceRole::SpeechMic&&scenario!=3;
+        check(fx.observed().profile==seeded&&fx.observed().factoryProfile==seeded,
+              "only eligible factory inserts are seeded");
         std::mt19937 rng(39);
         std::uniform_real_distribution<float> noise(-.0025f,.0025f);
         NativeSession::Snapshot snapshot;
@@ -117,9 +121,9 @@ static void testAutomaticRoomProfile(){
             while(fx.pollTelemetry(snapshot))sawLearning|=snapshot.learning;
         }
         if(scenario==0&&role==Core::SourceRole::SpeechMic)
-            return sawLearning&&snapshot.profile&&snapshot.spectrum.noiseValid&&
+            return sawLearning&&snapshot.profile&&!snapshot.factoryProfile&&snapshot.spectrum.noiseValid&&
                 snapshot.learnStatus==NativeSession::LearnStatus::Accepted&&fx.latency()==256;
-        return !sawLearning&&!snapshot.profile;
+        return !sawLearning&&snapshot.profile==seeded&&snapshot.factoryProfile==seeded;
     };
     check(simulate(Core::SourceRole::SpeechMic,0),"fresh mic automatically qualifies measured background");
     check(simulate(Core::SourceRole::SpeechMic,1),"loud foreground cannot become the room profile");
@@ -128,12 +132,57 @@ static void testAutomaticRoomProfile(){
     check(simulate(Core::SourceRole::SpeechMic,4),"operator Learn supersedes automatic capture");
     check(simulate(Core::SourceRole::Music,0),"music cannot trigger automatic room profile");
 }
+static void testFactoryProfilePcmAndPersistence(){
+    for(unsigned rate:{44100u,48000u,88200u,96000u}){
+        NativeSession factory,unity;
+        auto s=NativeSession::roomStarter();
+        s.manual.enabled=false; // isolate actual spectral benefit
+        const auto bytes=NativeState::encodeFactory(s);
+        auto corrupt=bytes;corrupt.back()=1;
+        check(!factory.restore(corrupt)&&factory.restore(bytes)&&unity.restore(NativeState::encode(s)),
+              "only a valid factory marker opts in; legacy shows are untouched");
+        check(factory.prepare(rate,1,Core::SourceRole::SpeechMic)&&unity.prepare(rate,1,Core::SourceRole::SpeechMic)&&
+              factory.observed().factoryProfile&&factory.savesFactoryProfile()&&!unity.observed().profile&&
+              factory.latency()==unity.latency(),"factory is available after state reopen with unchanged PDC");
+        check(factory.observed().spectrum.noiseValid&&!factory.observed().sidechainReference,
+              "factory PSD does not claim measured expander reference");
+        for(auto role:{Core::SourceRole::Music,Core::SourceRole::Mixed}){
+            NativeSession protectedProgram;
+            check(protectedProgram.restore(bytes)&&protectedProgram.prepare(rate,2,role)&&
+                  !protectedProgram.observed().profile,"no implicit factory profile on music/mixed");
+        }
+        std::array<float,128> a{},b{};
+        double db[2]{};
+        for(int pass=0;pass<2;++pass){
+            double in=0,out=0;
+            for(unsigned pos=0;pos<rate/2;pos+=a.size()){
+                for(unsigned i=0;i<a.size();++i){
+                    const double t=double(pos+i)/rate;
+                    a[i]=b[i]=float(.0012*std::sin(t*2.*std::numbers::pi*235.)+
+                        (pass?.04*std::sin(t*2.*std::numbers::pi*605.):0.));
+                }
+                rtprobe::begin();factory.process(a.data(),nullptr,int(a.size()));const auto alloc=rtprobe::end();
+                unity.process(b.data(),nullptr,int(b.size()));
+                check(rtprobe::empty(alloc),"factory render allocation-free");
+                for(unsigned i=0;pos>=rate/4&&i<a.size();++i){in+=double(b[i])*b[i];out+=double(a[i])*a[i];}
+            }
+            db[pass]=10.*std::log10(out/in);
+        }
+        std::cout<<"FACTORY,"<<rate<<",NOISE_DB="<<db[0]<<",VOICE_DB="<<db[1]<<'\n';
+        check(db[0]<-1.&&db[0]>=-4.1&&std::abs(db[1])<.25,"bounded reduction and strong foreground protection");
+        check(factory.submit({101,Control::Kind::clearProfile,{}}),"clear factory request");factory.consume();
+        Control::Completion ack;
+        check(factory.poll(ack)&&ack.applied&&!ack.state.profile&&!factory.savesFactoryProfile(),
+              "clear stops filtering and does not reseed on reopening");
+    }
+}
 int main(){
     testThresholdDirection();
     testSpectralEditsKeepExpanderTimeline();
     testAuditionReturnsOverFiveMilliseconds();
     testRoomStarterWithoutLearn();
     testAutomaticRoomProfile();
+    testFactoryProfilePcmAndPersistence();
     Core::Settings s;s.mode=Core::Mode::Voice;s.cleanDb=18;s.silenceDb=0;s.musicProtect=.75f;
     const auto bytes=NativeState::encode(s);
     Core::Settings decoded;check(NativeState::decode(bytes,decoded)&&decoded.cleanDb==18,"state codec");

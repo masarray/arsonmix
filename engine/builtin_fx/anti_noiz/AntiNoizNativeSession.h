@@ -15,7 +15,7 @@ public:
         std::uint64_t serial=0;
         Core::Spectrum spectrum{};
     };
-    // Immediate pause cleanup; spectral authority still requires measured input.
+    // Immediate pause cleanup and a bounded spectral starter for microphone roles.
     static constexpr Core::Settings roomStarter() noexcept {
         Core::Settings s{};
         s.silenceDb=0.f; // one pause path, not two gates in series
@@ -27,12 +27,13 @@ public:
     }
     explicit NativeSession(bool startWithRoomProfile=false) noexcept
         : accepted_(startWithRoomProfile?roomStarter():Core::Settings{}),
-          freshRoomStarter_(startWithRoomProfile) {}
+          freshRoomStarter_(startWithRoomProfile),useFactory_(startWithRoomProfile) {}
     bool prepare(double rate,int channels,Core::SourceRole role=Core::SourceRole::Unknown) {
         if(sealed_||pending_)return false;
         ready_=false;
         auto next=std::make_unique<Control>();
         if(!next->prepare(rate,channels,role)||!next->stageUnpublished(accepted_))return false;
+        next->useUnpublishedFactoryProfile(useFactory_);
         Snapshot stale;while(telemetry_.pop(stale)){}
         fx_=std::move(next);rate_=rate;channels_=channels;
         status_=LearnStatus::Idle;rackBypassed_=fully_=preConsumed_=false;
@@ -50,22 +51,25 @@ public:
     void seal() noexcept {sealed_=true;}
     bool quiescent() const noexcept {return pending_==0;}
     Core::Settings acceptedSettings() const noexcept {return accepted_;}
+    bool savesFactoryProfile() const noexcept {return useFactory_;}
     bool restore(std::span<const std::uint8_t> bytes) noexcept {
         if(sealed_||pending_)return false;
         Core::Settings s;
-        if(!NativeState::decode(bytes,s))return false;
+        bool factory=false;
+        if(!NativeState::decode(bytes,s,&factory))return false;
         if(ready_&&!fx_->stageUnpublished(s))return false;
-        accepted_=s;freshRoomStarter_=false;autoRemaining_=autoQuiet_=0;autoLearning_=false;
+        if(ready_)fx_->useUnpublishedFactoryProfile(factory);
+        useFactory_=factory;accepted_=s;freshRoomStarter_=false;autoRemaining_=autoQuiet_=0;autoLearning_=false;
         if(ready_)observed_=nativeSnapshot();
         return true;
     }
     bool submit(Control::Command c) noexcept {
         if(!ready_||pending_||!c.id||!fx_->submit(c))return false;
-        pending_=c.id;return true;
+        pending_=c.id;pendingKind_=c.kind;return true;
     }
     bool poll(Control::Completion& ack) noexcept {
         if(!fx_||!fx_->poll(ack))return false;
-        if(ack.id==pending_){if(ack.applied)accepted_=ack.state.settings;pending_=0;}
+        if(ack.id==pending_){if(ack.applied){accepted_=ack.state.settings;if(pendingKind_==Control::Kind::clearProfile)useFactory_=false;}pending_=0;}
         return true;
     }
     bool pollTelemetry(Snapshot& s) noexcept {
@@ -152,7 +156,8 @@ private:
     }
     std::unique_ptr<Control> fx_;
     Core::Settings accepted_{};
-    bool freshRoomStarter_=false,autoLearning_=false;
+    bool freshRoomStarter_=false,autoLearning_=false,useFactory_=false;
+    Control::Kind pendingKind_=Control::Kind::settings;
     int autoRemaining_=0,autoQuiet_=0,autoWindowCount_=0;
     std::array<double,2> autoPower_{};
     Snapshot observed_{};

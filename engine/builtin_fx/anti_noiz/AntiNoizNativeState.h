@@ -37,7 +37,25 @@ struct NativeState final {
         put(b,92,s.manual.smartVoice?1u:0u);put(b,96,std::bit_cast<std::uint32_t>(s.manual.smartMarginDb));put(b,100,std::bit_cast<std::uint32_t>(s.manual.smartMaxLiftDb));
         return b;
     }
-    static bool decode(std::span<const std::uint8_t> b,Core::Settings& out) noexcept {
+    // Version 5 stores only whether to reseed the built-in curve, never learned PCM/PSD.
+    static constexpr std::size_t factorySize=size+4;
+    static std::array<std::uint8_t,factorySize> encodeFactory(Core::Settings s) noexcept {
+        std::array<std::uint8_t,factorySize> out{};
+        const auto base=encode(s);
+        std::copy(base.begin(),base.end(),out.begin());
+        out[4]=5;out[size]=1;
+        return out;
+    }
+    static bool decode(std::span<const std::uint8_t> b,Core::Settings& out,bool* factory=nullptr) noexcept {
+        if(b.size()==factorySize){
+            if(get(b,4)!=5||get(b,size)!=1)return false;
+            Bytes base{};
+            std::copy_n(b.begin(),size,base.begin());
+            base[4]=4;
+            if(!decode(base,out))return false;
+            if(factory)*factory=true;
+            return true;
+        }
         if((b.size()!=legacySize&&b.size()!=v2Size&&b.size()!=v3Size&&b.size()!=size)||get(b,0)!=0x5a4f4e41u||get(b,8)>3||get(b,24)>1)return false;
         const bool legacy=b.size()==legacySize;
         if(get(b,4)!=(legacy?1u:b.size()==v2Size?2u:b.size()==v3Size?3u:4u))return false;
@@ -54,7 +72,7 @@ struct NativeState final {
         if(b.size()>=v3Size){if(get(b,80)>1)return false;s.spectralEnabled=get(b,80)!=0;s.artifactControl=std::bit_cast<float>(get(b,84));s.vocalProtection=std::bit_cast<float>(get(b,88));}
         if(b.size()==size){if(get(b,92)>1)return false;s.manual.smartVoice=get(b,92)!=0;s.manual.smartMarginDb=std::bit_cast<float>(get(b,96));s.manual.smartMaxLiftDb=std::bit_cast<float>(get(b,100));}
         if(!Core::validSettings(s))return false;
-        out=s;return true;
+        out=s;if(factory)*factory=false;return true;
     }
 };
 }

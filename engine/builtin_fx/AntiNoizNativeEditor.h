@@ -295,6 +295,7 @@ private:
         if(!live()||!observation.profile)return "Learn Noise first";
         if(s.cleanDb<=0.f)return "Set Reduction in Pro";
         if(hostGate()!=B::none||!s.enabled)return "Denoise bypassed";
+        if(observation.factoryProfile)return "Built-in profile active · Learn is optional";
         return s.spectralManual?"":"Turn to use the learned profile";
     }
     bool denoiseReady(const S& s)const {

@@ -22,6 +22,7 @@ public:
         bool audition=false;
         bool sidechainReference=false;
         float sidechainNoisePeak=0,sidechainThreshold=0;
+        bool factoryProfile=false;
     };
     struct Completion { std::uint64_t id=0; bool applied=false; Snapshot state{}; };
     bool prepare(double rate,int channels,Core::SourceRole role=Core::SourceRole::Unknown) noexcept {
@@ -64,13 +65,14 @@ public:
     }
     // AUDIO owner or unpublished/quiescent only. No UI thread access.
     Snapshot snapshot() const noexcept {
-        return {core_.settings(),core_.hasProfile(),core_.learning(),core_.spectralGain(),core_.residualGain(),core_.latencySamples(),core_.sourceRole(),core_.effectiveMode(),core_.detectorLevel(),core_.auditionActive(),core_.sidechainReferenceValid(),core_.sidechainNoisePeak(),core_.sidechainThreshold()};
+        return {core_.settings(),core_.hasProfile(),core_.learning(),core_.spectralGain(),core_.residualGain(),core_.latencySamples(),core_.sourceRole(),core_.effectiveMode(),core_.detectorLevel(),core_.auditionActive(),core_.sidechainReferenceValid(),core_.sidechainNoisePeak(),core_.sidechainThreshold(),core_.factoryProfile()};
     }
     // Native-only seams. Do not change the qualified standalone process,
     // command packet, Snapshot layout or steady-state DSP.
     bool stageUnpublished(Core::Settings s) noexcept {
         return core_.ready()&&commands_.empty()&&done_.empty()&&telemetry_.empty()&&core_.setSettings(s);
     }
+    void useUnpublishedFactoryProfile(bool enabled) noexcept {core_.useUnpublishedFactoryProfile(enabled);}
     Core::Spectrum spectrum() const noexcept {return core_.spectrum();}
     bool beginNativeLearn() noexcept {return core_.beginLearn();}
     bool learning() const noexcept {return core_.learning();}
