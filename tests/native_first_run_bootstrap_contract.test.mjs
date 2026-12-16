@@ -159,7 +159,7 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(ack,/acceptedByPanel/);
   assert.match(ack,/ACCEPTED_LIVE[\s\S]*?driverReadbackStale[\s\S]*?authorized/);
   assert.match(ack,/mixerBound[\s\S]*?outputMuted[\s\S]*?Stage::routeReady/);
-  const timer=toast.split('void timerCallback()')[1].split('Stage phase=')[0];
+  const timer=toast.split('void timerCallback() override {')[1].split('void visibilityChanged()')[0];
   assert.doesNotMatch(timer,/phase\s*=|present\(/);
   assert.match(toast,/setInterceptsMouseClicks\(false,true\)/);
   const panelBounds=toast.split('panelBounds() const noexcept')[1].split('artworkBounds() const noexcept')[0];
@@ -309,7 +309,10 @@ test('Assistant drag selects the pointer monitor, clamps on motion and saves nat
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const script=read('scripts/verify_native_mixer_normal_launch.ps1');
   assert.match(toast,/grip\.setBounds\(getLocalBounds\(\)\)[\s\S]*?grip\.setSurface\(panelBounds\(\)\)/);
-  assert.match(toast,/nativePointer=desktopPointer&&desktopPointer\(point\)[\s\S]*?pointerDown=point[\s\S]*?point-pointerDown/);
+  assert.match(toast,/nativePointer=desktopPointer&&desktopPointer\(point\)[\s\S]*?pointerDown=lastSample=point[\s\S]*?point-pointerDown/);
+  const dragGrip=toast.split('class DragGrip final')[1].split('} grip;')[0];
+  assert.match(dragGrip,/if\(nativePointer\)startTimer\(16\)/);
+  assert.match(dragGrip,/isPopupPrimaryButtonDown\(\)[\s\S]*?desktopPointer\(point\)[\s\S]*?sample\(point\)[\s\S]*?else\{\s*finish\(\)/);
   const owner=read('src/NativeFxWin32Owner.cpp');
   assert.match(owner,/getPopupWindowPosition[\s\S]*?GetWindowRect[\s\S]*?getPopupCursorPosition[\s\S]*?GetCursorPos[\s\S]*?movePopupDuringDrag[\s\S]*?SWP_NOACTIVATE/);
   assert.match(owner,/MonitorFromPoint\(\{cursor.x,cursor.y\},MONITOR_DEFAULTTONEAREST\)[\s\S]*?GetMonitorInfoW[\s\S]*?rcWork[\s\S]*?popup::underCursor/);
@@ -406,6 +409,9 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   const ctrl=read('src/NativeSoundPadController.h');
   const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
   assert.match(toast,/Mau tombol efek ketawa di SoundPad\?/);
+  assert.match(toast,/Mau saya bukakan SoundPad\?/);
+  assert.match(offer,/if\(!starterSoundPadOfferHasPack_\|\|!canInstallAssistantSoundPadPack\(\)\)\{\s*openNativeSoundPad\(\);\s*return;/);
+  assert.doesNotMatch(offer.match(/const bool available=[\s\S]*?;/)[0],/PackAvailable|starterSlotCapacity|PackInstalled/);
   assert.match(offer,/if\(!accepted\)return/);
   assert.match(offer,/std::launch::async[\s\S]*?StarterSoundPad::prepare/);
   assert.match(offer,/starterSoundPadWorkspace_!=workspaceGeneration_[\s\S]*?installStarterPack[\s\S]*?openNativeSoundPad\(\)/);

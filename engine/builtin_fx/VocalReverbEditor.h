@@ -203,14 +203,15 @@ public:
                 const auto tipX=cx+std::sin(angle)*rad, tipY=cy-std::cos(angle)*rad;
                 g.fillEllipse(tipX-1.5f,tipY-1.5f,3.f,3.f);
             }
-            // Static dark contact shadow below the cap, distinct from the arc.
-            // The displaced ellipse exposes its lower edge but does not darken
-            // the outer light pipe. Only the arc and its bright tip track value.
-            const float shadow=radius+3.f;
-            const float shadowY=cy+3.6f;
-            auto contact=juce::ColourGradient(rgb(0,2,5).withAlpha(.97f),cx,shadowY,
+            // Chassis and light pipe are already drawn. The fixed contact
+            // shadow spills onto the lower inner rim, then the cap covers its
+            // centre. Keep the upper arc and the outer glow outside the umbra.
+            const float shadow=rad+1.25f*scale;
+            const float shadowY=cy+4.3f*scale;
+            auto contact=juce::ColourGradient(rgb(0,2,5).withAlpha(.94f),cx,shadowY,
                 rgb(0,2,5).withAlpha(0.f),cx+shadow,shadowY,true);
-            contact.addColour(.82,rgb(0,2,5).withAlpha(.7f));
+            contact.addColour(.71,rgb(0,2,5).withAlpha(.89f));
+            contact.addColour(.87,rgb(0,2,5).withAlpha(.34f));
             g.setGradientFill(contact);
             g.fillEllipse(cx-shadow,shadowY-shadow,2.f*shadow,2.f*shadow);
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
