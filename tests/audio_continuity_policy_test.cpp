@@ -3,6 +3,7 @@
 #ifdef NDEBUG
  #undef NDEBUG
 #endif
+#include "../engine/device/MixerAssistantNoticePolicy.h"
 #include "../engine/device/AudioContinuityPolicy.h"
 #include "../engine/device/DirectRouteFence.h"
 #include "../engine/device/EndpointIdentityPolicy.h"
@@ -318,6 +319,57 @@ int main() {
     const auto detachedOffer=detached.observe(1100,true,true,true);
     assert(detachedOffer!=0&&detached.observe(1200,true,true,true)==detachedOffer);
     assert(detached.observe(1250,false,true,true)==0); // standby or primary is already live
+
+    {
+        using Policy=armix::device::MixerAssistantNoticePolicy;
+        using Notice=Policy::Notice;
+        Policy robot;
+        Policy::Sample frame{1,1,0,true,0.f};
+        // Silence and an isolated near-limit tick are not fault episodes.
+        assert(robot.observe(100,frame)==Notice::none);
+        ++frame.callbacks;frame.outputPeak=1.f;
+        assert(robot.observe(200,frame)==Notice::none);
+        ++frame.callbacks;frame.outputPeak=0.f;
+        assert(robot.observe(300,frame)==Notice::none);
+        frame.overBudgetInWindow=3;frame.outputPeak=1.f;
+        Notice result=Notice::none;
+        for(std::uint64_t t=400;t<=1400;t+=100){
+            ++frame.callbacks;
+            result=robot.observe(t,frame);
+            if(t<1150)assert(result==Notice::none);
+        }
+        assert(result==Notice::renderLate); // priority over near-limit
+        robot.acknowledge(result,1400);
+        ++frame.callbacks;
+        assert(robot.observe(1500,frame)==Notice::none); // single global cooldown
+        assert(robot.observe(1600,frame)==Notice::none); // stale callback
+        frame={}; // manual mute, unplug, or unproven render invalidates pending
+        assert(robot.observe(1700,frame)==Notice::none);
+        frame={2,1,0,false,1.f}; // a new scope has no evidence from the old one
+        assert(robot.observe(13'500,frame)==Notice::none);
+        for(std::uint64_t t=13'600;t<=14'400;t+=100){
+            ++frame.callbacks;
+            result=robot.observe(t,frame);
+        }
+        assert(result==Notice::outputNearLimit);
+        // Declining to show due to a higher-priority bubble must not consume it.
+        ++frame.callbacks;
+        assert(robot.observe(14'500,frame)==Notice::outputNearLimit);
+        robot.acknowledge(Notice::outputNearLimit,14'500);
+        for(std::uint64_t t=14'600;t<=28'000;t+=100){
+            ++frame.callbacks;
+            assert(robot.observe(t,frame)==Notice::none); // no repeat on sustained fault
+        }
+        for(std::uint64_t t=28'100;t<=32'200;t+=100){
+            ++frame.callbacks;frame.outputPeak=0.f;
+            assert(robot.observe(t,frame)==Notice::none);
+        }
+        for(std::uint64_t t=32'300;t<=33'100;t+=100){
+            ++frame.callbacks;frame.outputPeak=1.f;
+            result=robot.observe(t,frame);
+        }
+        assert(result==Notice::outputNearLimit); // a new real episode may speak
+    }
 
     // Hotplug neither acts before a real arrival nor replaces operator intent.
     static_assert(firstPlaybackArrival(2000,0,true,true)==FirstPlaybackArrival::wait);

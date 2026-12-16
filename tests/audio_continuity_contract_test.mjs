@@ -1895,3 +1895,20 @@ test('Assistant device narration requires a real loss and verified ASIO return',
  assert.match(toast,/Pakai output ini\?/);
  assert.match(native,/clearStatus\(\); \/\/ decline this suggestion; never open Audio I\/O/);
 });
+
+test('passive Assistant uses existing render receipts, not new PCM work or actions',()=>{
+ const probe=main.split('using NoticePolicy=armix::device::MixerAssistantNoticePolicy;')[1]
+   .split('browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);')[0];
+ assert.match(probe,/!setupNeeded&&!recoveryNeeded/);
+ assert.match(probe,/!operatorOutputMuted_/);
+ assert.match(probe,/!bool\(state.getProperty\("masterMute",false\)\)/);
+ assert.match(probe,/performanceRenderToken/);
+ assert.match(probe,/renderPressureWindowValid/);
+ assert.match(probe,/mixerAssistantNotice_\.observe\(now,observation\)/);
+ assert.doesNotMatch(probe,/setMonitorEnabled|setOutputMuted|dispatch|readAudio|std::async|startTimer/);
+ const native=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const copy=native.split('bool mixerHealthSpeech(')[1].split('bool vocalSetupCanSpeak')[0];
+ assert.match(copy,/!smartIoToast\.canNarratePassive\(\)/);
+ assert.match(copy,/Stage::speech/);
+ assert.doesNotMatch(copy,/dispatch|openAudioIo|showAssistant/);
+});

@@ -12,6 +12,7 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#include "../engine/device/MixerAssistantNoticePolicy.h"
 #include "lms/NativeDlmsWorkspace.h"
 #include "audio_editor/NativeAudioEditorWorkspace.h"
 #if defined(_WIN32)
@@ -3092,6 +3093,9 @@ private:
     bool startupAudioSetupFailed_=false;
     bool startupAudioSetupPresented_=false;
     armix::device::AudioRecoveryOffer audioRecoveryOffer_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    armix::device::MixerAssistantNoticePolicy mixerAssistantNotice_;
+#endif
     bool audioRecoveryPreviouslyBound_=false;
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     juce::String assistantLastLiveOutput_, assistantLastLiveBackend_;
@@ -10027,11 +10031,12 @@ private:
             const auto recent=rankRecovery?smartIoRecentOutputs():std::vector<std::wstring>{};
             const std::wstring lost=rankRecovery?std::wstring(assistantLastLiveOutput_.toWideCharPointer()):std::wstring{};
 #endif
-            secondaryInventoryFlight_=std::async(std::launch::async,[rankRecovery
+            // Copy inputs into the single worker; never capture the host or JUCE driver.
+            secondaryInventoryFlight_=std::async(std::launch::async,[](bool rankRecovery
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
-                ,recent,lost
+                ,const std::vector<std::wstring>& recent,const std::wstring& lost
 #endif
-            ] {
+            ) {
                 auto result=armix::device::WasapiEndpointIdentityGuard::renderInventory();
                 SecondaryInventory inventory{std::move(result.endpoints),std::move(result.error),{},rankRecovery};
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -10045,7 +10050,11 @@ private:
                 }
 #endif
                 return inventory;
-            });
+            },rankRecovery
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            ,recent,lost
+#endif
+            );
         } catch(...) {
             secondaryInventoryCache_=SecondaryInventory{{},"Cannot start playback discovery"};
             emitSecondaryInventory();
@@ -23775,9 +23784,10 @@ private:
             recoveryEpisode!=0&&!startupAudioSetupPresented_);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_){
-            const bool outputSignal=!callbackFault&&juce::jmax(
+            const auto observedOutputPeak=juce::jmax(
                 double(state.getProperty("driverBufferPeakLeft",0.0)),
-                double(state.getProperty("driverBufferPeakRight",0.0)))>0.00001;
+                double(state.getProperty("driverBufferPeakRight",0.0)));
+            const bool outputSignal=!callbackFault&&observedOutputPeak>0.00001;
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed(),
                 callbackFault,operatorOutputMuted_,outputSignal);
 #if defined(_WIN32)
@@ -23829,6 +23839,28 @@ private:
                     nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode);
                 }
             }
+            // Observe only a live, continuous, armed render receipt. Do not
+            // infer a broken mixer from intentional MUTE, idle silence or
+            // a driver measurement that lacks provenance.
+            using NoticePolicy=armix::device::MixerAssistantNoticePolicy;
+            NoticePolicy::Sample observation;
+            if(nativeGuiReady_&&isShowing()&&!setupNeeded&&!recoveryNeeded&&
+               !updaterProbeMode_&&!operatorOutputMuted_&&!deviceApply_.busy()&&
+               !pendingDeviceApply_&&engine_.isMonitorEnabled()&&
+               !bool(state.getProperty("masterMute",false))&&
+               engine_.diagnosticRoute()==armix::diagnostics::Route::normal){
+                observation.scope=static_cast<std::uint64_t>(state.getProperty("performanceRenderToken",{}).toString().getLargeIntValue());
+                observation.callbacks=engine_.directCallbackCount();
+                observation.pressureValid=bool(state.getProperty("renderPressureWindowValid",false));
+                observation.overBudgetInWindow=static_cast<unsigned>(
+                    int(state.getProperty("renderPressureOverThenOnTime",0))+
+                    int(state.getProperty("renderPressureOverThenLate",0)));
+                observation.outputPeak=static_cast<float>(observedOutputPeak);
+            }
+            const auto now=monotonicMilliseconds();
+            const auto notice=mixerAssistantNotice_.observe(now,observation);
+            if(notice!=NoticePolicy::Notice::none&&nativeMixerHost_->mixerHealthSpeech(notice))
+                mixerAssistantNotice_.acknowledge(notice,now);
         }
 #endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);

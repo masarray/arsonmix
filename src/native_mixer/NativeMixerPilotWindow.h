@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../MixerZoomPolicy.h"
+#include "../../engine/device/MixerAssistantNoticePolicy.h"
 #include "NativeMixerBank.h"
 #include "NativeAudioIoPanel.h"
 #include "NativeAudioRibbonReadback.h"
@@ -887,6 +888,16 @@ public:
         if(!smartIoToast.canNarratePassive())return false;
         showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
             smartIoToast.local("I routed Browser audio to ","Saya arahkan audio Browser ke ")+channel+".");
+        return true;
+    }
+    bool mixerHealthSpeech(armix::device::MixerAssistantNoticePolicy::Notice notice){
+        using Notice=armix::device::MixerAssistantNoticePolicy::Notice;
+        if(!nativeActive()||audioPanel.isVisible()||!smartIoToast.canNarratePassive())return false;
+        if(notice==Notice::none)return false;
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",
+            notice==Notice::renderLate
+                ?smartIoToast.local("Audio processing is repeatedly running late.","Proses audio beberapa kali terlambat.")
+                :smartIoToast.local("Output level is close to its limit.","Level output hampir mencapai batas."));
         return true;
     }
     bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
