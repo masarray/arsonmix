@@ -5,13 +5,13 @@
 #include <optional>
 
 namespace armix::soundpad {
-// Four owner-supplied samples, packaged only for the FIELD preview. Keep
+// Four Freesound CC0 samples for the native mixer. Keep
 // names fixed; this API never downloads or accepts a location from the UI.
 struct StarterPack final {
     struct Entry {const char* file;const char* label;const char* icon;const char* color;};
     static constexpr std::array<Entry,4> entries{{
-        {"akh.wav","Akh","mic","#F3A447"}, {"faaah.wav","Faaah","horn","#C068F4"},
-        {"ketawa.wav","Ketawa","laugh","#1EBCD1"}, {"punch.wav","Punch","zap","#F1688A"}
+        {"gasp.wav","Kaget","mic","#F3A447"}, {"wah-wah.wav","Wah Wah","horn","#C068F4"},
+        {"laugh.wav","Ketawa","laugh","#1EBCD1"}, {"cartoon-punch.wav","Punch","zap","#F1688A"}
     }};
     using Samples=std::array<BankPad,entries.size()>;
     static constexpr int firstPagePads=8;

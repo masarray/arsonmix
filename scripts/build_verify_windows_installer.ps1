@@ -229,6 +229,20 @@ try {
         Copy-Item -LiteralPath (Join-Path $dist $item) -Destination (Join-Path $stage $item)
     }
     Copy-Item -LiteralPath "assets/icon/arsonmix-app.ico" -Destination (Join-Path $stage "arsonmix-app.ico")
+    $starterNames = @("gasp.wav","wah-wah.wav","laugh.wav","cartoon-punch.wav","SOURCE-NOTICE.txt")
+    $hasStarter = $manifest.PSObject.Properties.Name -contains "soundPadStarterSha256"
+    if ($hasStarter) {
+        $starterStage = Join-Path $stage "SoundPad Starter"
+        New-Item -ItemType Directory -Path $starterStage | Out-Null
+        foreach ($name in $starterNames) {
+            $source = Join-Path (Join-Path $dist "SoundPad Starter") $name
+            $expected = $manifest.soundPadStarterSha256.PSObject.Properties[$name].Value
+            if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {
+                throw "SoundPad starter differs from source provenance: $name"
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $starterStage $name)
+        }
+    }
     $factory=Join-Path $dist "FactoryFX"
     if(Test-Path -LiteralPath $factory -PathType Container){
         Copy-Item -LiteralPath $factory -Destination (Join-Path $stage "FactoryFX") -Recurse
@@ -282,6 +296,15 @@ try {
     Assert-InstalledVBCablePayload "fresh-install"
     Assert-InstalledBrowserRuntime "fresh-install"
     Assert-InstalledFactoryFx "fresh-install"
+    if ($hasStarter) {
+        foreach ($name in $starterNames) {
+            $actual = Join-Path (Join-Path $install "SoundPad Starter") $name
+            $expected = $manifest.soundPadStarterSha256.PSObject.Properties[$name].Value
+            if ((Get-FileHash -LiteralPath $actual -Algorithm SHA256).Hash.ToLowerInvariant() -cne $expected) {
+                throw "Installed SoundPad starter differs from source provenance: $name"
+            }
+        }
+    }
     $factoryFxScanCount=Test-InstalledFactoryFxScanner $installedExe
     $installedManifest=Get-Content -LiteralPath (Join-Path $install "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     if($installedManifest.sourceCommit -ne $sha){throw "Wrong installed provenance"}

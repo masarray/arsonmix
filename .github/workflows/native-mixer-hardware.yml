@@ -294,11 +294,6 @@ jobs:
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
           & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField -BrowserRuntimeStaging
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Owner FIELD audio; not part of package_native_windows.ps1 or the public Setup.
-          $sfxDir = New-Item -ItemType Directory -Force -Path 'dist/SoundPad Starter'
-          foreach ($name in @('akh.wav','faaah.wav','ketawa.wav','punch.wav','SOURCE-NOTICE.txt')) {
-            Copy-Item -LiteralPath "assets/sfx-field/$name" -Destination $sfxDir.FullName
-          }
           Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
           if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }
           @(

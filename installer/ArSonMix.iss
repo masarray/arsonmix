@@ -112,6 +112,7 @@ Source: "..\third_party\signalsmith\LICENSE-LINEAR.txt"; Flags: dontcopy
 Source: "..\web\assets\fonts\OFL-LICENSE-Inter.txt"; Flags: dontcopy
 ; VB-CABLE vendor notice is already inside the vendor [Files] payload.
 Source: "{#SourceRoot}\FactoryFX\*"; DestDir: "{app}\FactoryFX"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#SourceRoot}\SoundPad Starter\*"; DestDir: "{app}\SoundPad Starter"; Flags: ignoreversion skipifsourcedoesntexist
 [INI]
 ; A fresh generation for every successful install/update, including reinstall
 ; of the same binary. Separate from Studio and Browser preferences.

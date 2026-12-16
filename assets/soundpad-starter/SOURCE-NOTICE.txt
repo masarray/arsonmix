@@ -1,0 +1,10 @@
+ArSonMix SoundPad Starter
+The following Freesound recordings are released under CC0 1.0 Universal:
+https://creativecommons.org/publicdomain/zero/1.0/
+
+gasp.wav — "gasp.wav" by iokera, https://freesound.org/people/iokera/sounds/414213/
+wah-wah.wav — "Fail Sound (Wa-Wa-Wah)" by YoshikaMiyafuji, https://freesound.org/people/YoshikaMiyafuji/sounds/834512/
+laugh.wav — "Laugh 01.wav" by ANARKYA, https://freesound.org/people/ANARKYA/sounds/388252/
+cartoon-punch.wav — "CartoonPunch.wav" by nicholasdaryl, https://freesound.org/people/nicholasdaryl/sounds/563356/
+
+ArSonMix uses the Freesound HQ previews converted to 44.1 kHz stereo 16-bit PCM WAV with peak-level matching. No Myinstants assets are included.

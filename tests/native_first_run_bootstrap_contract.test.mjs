@@ -424,11 +424,17 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   assert.match(add,/StarterPack::pristine\(pads_\[i\]\)[\s\S]*?dirty\(\)/);
 });
 
-test('owner WAVs ship only in FIELD preview, not generic Windows or public packaging',()=>{
+test('Only the licensed SoundPad starter reaches FIELD and native Setup',()=>{
   const workflow=read('.github/workflows/native-mixer-hardware.yml');
   const pack=read('scripts/package_native_windows.ps1');
-  assert.match(workflow,/Owner FIELD audio[\s\S]*?dist\/SoundPad Starter[\s\S]*?akh\.wav[\s\S]*?faaah\.wav[\s\S]*?ketawa\.wav[\s\S]*?punch\.wav/);
-  assert.doesNotMatch(pack,/sfx-field|SoundPad Starter/);
+  const setup=read('scripts/build_verify_windows_installer.ps1');
+  const iss=read('installer/ArSonMix.iss');
+  const notice=read('assets/soundpad-starter/SOURCE-NOTICE.txt');
+  for (const text of [workflow,pack,setup,iss]) assert.doesNotMatch(text,/sfx-field|akh\.wav|faaah\.wav|ketawa\.wav/);
+  assert.match(pack,/ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON[\s\S]*?assets\/soundpad-starter[\s\S]*?gasp\.wav[\s\S]*?wah-wah\.wav[\s\S]*?laugh\.wav[\s\S]*?cartoon-punch\.wav/);
+  assert.match(notice,/creativecommons\.org\/publicdomain\/zero\/1\.0/);
+  assert.match(setup,/SoundPad starter differs from source provenance[\s\S]*?Installed SoundPad starter differs/);
+  assert.match(iss,/SoundPad Starter\\\*[\s\S]*?DestDir: "\{app\}\\SoundPad Starter"/);
 });
 
 test('native Assistant narration draws adaptive PNG glass and leaves the space around it click-through',()=>{

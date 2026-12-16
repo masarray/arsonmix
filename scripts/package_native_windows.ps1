@@ -216,6 +216,21 @@ if ($NativeSvgField) {
     $manifest['approvedGuiAdapterStatus'] = "SCAFFOLD_ONLY__NOT_LIVE_PCM"
     $manifest['guiCalibration'] = "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY"
 }
+# Use the same offline CC0 pack for native FIELD and installed builds.
+$nativeMixerPrimary = @(Get-Content -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") | Where-Object { $_ -ceq "ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON" }).Count -eq 1
+if ($nativeMixerPrimary) {
+    $starterSource = Join-Path $PSScriptRoot "../assets/soundpad-starter"
+    $starterTarget = Join-Path $OutputDir "SoundPad Starter"
+    New-Item -ItemType Directory -Force -Path $starterTarget | Out-Null
+    $starterDigests = [ordered]@{}
+    foreach ($name in @("gasp.wav","wah-wah.wav","laugh.wav","cartoon-punch.wav","SOURCE-NOTICE.txt")) {
+        $source = Join-Path $starterSource $name
+        $target = Join-Path $starterTarget $name
+        Copy-Item -LiteralPath $source -Destination $target -Force
+        $starterDigests[$name] = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $manifest["soundPadStarterSha256"] = $starterDigests
+}
 if ($BrowserRuntimeStaging) { $manifest["browserRuntimeDelivery"] = "REQUIRED_PENDING_STAGE" }
 if ($BrowserRuntimeExternal) { $manifest["browserRuntimeDelivery"] = "EXTERNAL_EXISTING_RUNTIME_PRIVATE_FIELD" }
 $manifest | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Encoding utf8

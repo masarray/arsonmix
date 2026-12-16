@@ -1,7 +1,0 @@
-ArSonMix SoundPad Starter · owner FIELD evaluation only
-Input: owner-supplied assets/sfx/*.mp3 at masarray/arsonmix commit
-01b303d458d705861bc2e083ffcf0890d5465500 (masarray-patch-1).
-PCM WAV decode of those MP3 sources: 44.1 kHz, signed 16-bit PCM, stereo.
-One fixed -2 dB trim before PCM quantization to preserve MP3 decode overshoot. No cuts or added effects.
-Public redistribution rights were not documented with the samples.
-Do not include these four samples in a public installer or release without clearance.

@@ -15364,10 +15364,10 @@ private:
             .getSiblingFile("SoundPad Starter");
     }
     static juce::File starterSoundPadStore(){
-        return settingsDirectory().getChildFile("SoundPad starter v1");
+        return settingsDirectory().getChildFile("SoundPad starter v2");
     }
     static juce::File starterSoundPadChoiceFile(){
-        return settingsDirectory().getChildFile("soundpad-starter-choice-v1.txt");
+        return settingsDirectory().getChildFile("soundpad-starter-choice-v2.txt");
     }
     static void rememberStarterSoundPadChoice(const char* value){
         const auto choice=starterSoundPadChoiceFile();
