@@ -657,7 +657,7 @@ private:
             "Playback device: "+playbackDevice+(hint.isNotEmpty()?". "+hint:juce::String{}));
         if(isVisible())repaint();
     }
-    class DragGrip final:public juce::Component,public juce::SettableTooltipClient{
+    class DragGrip final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer{
     public:
         DragGrip(){
             setComponentID("mixer.smartIo.grip");setTitle("Move Audio Asistant");
@@ -685,22 +685,24 @@ private:
                 // Save a fixed desktop anchor before the peer starts moving.
                 auto point=e.getScreenPosition();
                 nativePointer=desktopPointer&&desktopPointer(point);
-                pointerDown=point;
+                pointerDown=lastSample=point;
                 onStart(point);
+                // A passive HWND does not reliably receive mouse moves or the
+                // release outside its bounds. Track a real press in desktop
+                // coordinates only until it ends, without activating the peer.
+                if(nativePointer)startTimer(16);
             }
         }
         void mouseDrag(const juce::MouseEvent& e)override{
-            if(!armed||!onMove)return;
-            auto point=e.getScreenPosition();
-            if(nativePointer&&(!desktopPointer||!desktopPointer(point)))return;
-            const auto delta=point-pointerDown;
-            if(std::abs(delta.x)>=3||std::abs(delta.y)>=3||moving){
-                moving=true;
-                onMove(delta,point);
-            }
+            if(armed&&!nativePointer)sample(e.getScreenPosition());
         }
         void mouseUp(const juce::MouseEvent&)override{
-            if(armed&&onEnd)onEnd();
+            if(!armed)return;
+            if(nativePointer){timerCallback();return;}
+            finish();
+        }
+        void cancel(){
+            stopTimer();
             armed=false;moving=false;nativePointer=false;
         }
         void mouseDoubleClick(const juce::MouseEvent& e)override{
@@ -713,8 +715,35 @@ private:
             for(int i=-2;i<=2;++i)g.fillEllipse(float(getWidth()/2)+i*5.f-1.f,8.f,2.f,2.f);
         }
     private:
+        void sample(juce::Point<int> point){
+            if(point==lastSample)return;
+            lastSample=point;
+            const auto delta=point-pointerDown;
+            if(onMove&&(std::abs(delta.x)>=3||std::abs(delta.y)>=3||moving)){
+                moving=true;
+                onMove(delta,point);
+            }
+        }
+        void finish(){
+            cancel();
+            if(onEnd)onEnd();
+        }
+        void timerCallback()override{
+#if JUCE_WINDOWS
+            if(armed&&nativePointer){
+                if(armix::ui::win32::isPopupPrimaryButtonDown()){
+                    juce::Point<int> point;
+                    if(desktopPointer&&desktopPointer(point))sample(point);
+                }else{
+                    finish();
+                }
+                return;
+            }
+#endif
+            stopTimer();
+        }
         juce::Path surface;
-        juce::Point<int> pointerDown;
+        juce::Point<int> pointerDown,lastSample;
         bool over=false,armed=false,moving=false,nativePointer=false;
     } grip;
     class DismissButton final:public juce::Button{
@@ -960,8 +989,13 @@ private:
         repaint(robotRepaintBounds()); // do not repaint unchanged shell/content during pose ticks
     }
     void visibilityChanged() override {
-        if(!isShowing())stopTimer();
-        else if(!isTimerRunning())scheduleNextFrame(0u);
+        if(!isShowing()){
+            stopTimer();
+            grip.cancel();dragHeld=false;dragged=false;
+#if JUCE_WINDOWS
+            desktopDragValid=false;
+#endif
+        }else if(!isTimerRunning())scheduleNextFrame(0u);
     }
     void parentHierarchyChanged() override {visibilityChanged();}
 

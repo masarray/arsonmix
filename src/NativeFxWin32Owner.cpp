@@ -176,6 +176,10 @@ bool getPopupCursorPosition(PopupDragPoint& point) noexcept{
     point={static_cast<int>(p.x),static_cast<int>(p.y)};
     return true;
 }
+bool isPopupPrimaryButtonDown() noexcept{
+    const auto key=::GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
+    return ::GetAsyncKeyState(key)<0;
+}
 bool beginPopupDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor& anchor) noexcept{
     RECT r{};
     if(!nativePopup||!::GetWindowRect(static_cast<HWND>(nativePopup),&r))return false;
