@@ -205,6 +205,19 @@ int wmain(int argc,wchar_t** argv){
     e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m.push(e))return finish(6);
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
+    const bool hasAdFilter=(Mail::load(m.ready)&Mail::adFilterProtocol)!=0;
+    if(hasAdFilter){
+        faultStage="ad-filter-toggle-live-pcm";
+        const auto framesBefore=ingress.transferredFrames();
+        if(Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adFilterPending))return finish(23);
+        Mail::Event optIn{};optIn.op=Mail::Op::setAdFilter;optIn.a=1;
+        browserHeard=false;
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&Mail::adFilterEnabled)&&
+            ingress.transferredFrames()>framesBefore+4800&&browserHeard&&graphOk;}))return finish(23);
+        optIn.a=0;
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&
+            (Mail::adFilterEnabled|Mail::adFilterPending|Mail::adFilterFailed))==0;}))return finish(23);
+    }
     m.resize(800,500,1000);
     if(!wait([&]{return color(800,500,0x008040);}))return finish(8);
     faultStage="hidden-pcm";
@@ -286,6 +299,6 @@ int wmain(int argc,wchar_t** argv){
     if(!ingress.tryReap())return finish(19);
     render();if(!graphOk||!micOnly)return finish(19);
     const auto code=finish(0);if(code||!graphOk)return code?code:16;
-    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"keyboardTextExactlyOnce\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true}\n";
+    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"keyboardTextExactlyOnce\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true,\"adFilterTogglePreservedPcm\":"<<(hasAdFilter?"true":"false")<<"}\n";
     std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;
 }

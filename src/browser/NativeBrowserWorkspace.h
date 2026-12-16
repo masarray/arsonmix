@@ -227,6 +227,29 @@ public:
 #endif
         return false;
     }
+    enum class AdFilter { unsupported,off,starting,on,unavailable };
+    AdFilter adFilter()noexcept{
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running()){
+            const auto flags=Mail::load(m->ready);
+            if(!(flags&Mail::adFilterProtocol))return AdFilter::unsupported;
+            if(flags&Mail::adFilterFailed)return AdFilter::unavailable;
+            if(flags&Mail::adFilterEnabled)return AdFilter::on;
+            if(flags&Mail::adFilterPending)return AdFilter::starting;
+            return AdFilter::off;
+        }
+#endif
+        return AdFilter::unsupported;
+    }
+    void toggleAdFilter(){
+#if defined(_WIN32)
+        const auto state=adFilter();
+        if(state!=AdFilter::unsupported&&state!=AdFilter::unavailable){
+            Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=state==AdFilter::off;
+            if(auto* m=ui_.get();m&&!m->push(event))status="Browser input busy; retry";
+        }
+#endif
+    }
     juce::String status{"Browser idle"};
 private:
     void timerCallback()override{
@@ -755,6 +778,12 @@ public:
             const auto url=savedAddress();
             m.addItem(1,"Copy current address",url.isNotEmpty());
             m.addItem(2,"Reload");
+            using Filter=BrowserRuntimeSession::AdFilter;
+            const auto filter=session.adFilter();
+            if(filter!=Filter::unsupported)
+                m.addItem(10,filter==Filter::starting?"Cancel starting ad filter":
+                    filter==Filter::unavailable?"Ad filter unavailable":"Block ads",
+                    filter!=Filter::unavailable,filter==Filter::on);
             m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
             m.addSeparator();m.addSectionHeader("Browser placement");
@@ -772,6 +801,7 @@ public:
                     if(!safe||!safe->isShowing())return; // ignore a popup callback after the view was hidden/closed
                     if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
                     else if(i==2)safe->reloadPage();
+                    else if(i==10)safe->session.toggleAdFilter();
                     else if(i==3){if(safe->onClose)safe->onClose();}
                     else if(i==8){if(safe->onHide)safe->onHide();}
                     else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);

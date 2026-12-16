@@ -153,7 +153,8 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
  assert.match(legacy,/if\(text\)\{[\s\S]*session_\.send\(Action::key,scan==-1\?VK_PACKET:scan&255,int\(key\)/);
  assert.match(legacy,/else if\(down&&key!=VK_PROCESSKEY&&key!=VK_PACKET/);
  assert.match(host,/text\?KeyMail::KeyPhase::text:down\?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up/);
- assert.match(broker,/Mail::store\(ui_\.ready,1\|Mail::nativeKeyProtocol\|Mail::pauseMediaProtocol\)/);
+ assert.match(broker,/baseReady=1\|Mail::nativeKeyProtocol\|Mail::pauseMediaProtocol;/);
+ assert.match(broker,/Mail::store\(ui_\.ready,baseReady\);/);
  const separate=broker.split('if(e.c!=int(Mail::KeyPhase::legacy)){')[1]?.split('MapVirtualKeyW')[0];
  assert.ok(separate);
  assert.equal((separate.match(/->SendKeyEvent\(/g)||[]).length,1);
@@ -381,4 +382,19 @@ test('Browser startup keeps distinct component, engine and first-frame failure m
  assert.match(workspace,/now-startedAt_>=25000&&\(!Mail::load\(m->ready\)\|\|!heartbeat\)[\s\S]*?Browser engine did not respond/);
  assert.match(workspace,/now-startedAt_>=25000&&desiredVisible_&&!Mail::load\(m->frameSerial\)[\s\S]*?Browser engine ready but no frame/);
  assert.match(workspace,/browserHeartbeatExpired\(now,heartbeat\)[\s\S]*?Browser unresponsive - reopen to retry",true/);
+});
+
+test("optional Browser filter is acknowledged and does not control media",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ const mailbox=read("engine/browser/BrowserViewportMailboxWin.h");
+ assert.match(mailbox,/zoom,pauseMedia,setAdFilter/); // append without altering wire offsets
+ assert.match(panel,/flags&Mail::adFilterProtocol/); // old brokers don't receive the event
+ const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
+ assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
+ const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE"]);
+ const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
+ assert.match(toggle,/armix_ad_filter_begin\(\)/);
+ assert.doesNotMatch(toggle,/Reload|audio_|pausePageMedia|LoadURL/);
 });

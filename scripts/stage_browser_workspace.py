@@ -21,6 +21,7 @@ def main():
     p.add_argument("--source", required=True)
     p.add_argument("--sdk-sha", required=True)
     p.add_argument("--receipt", type=Path, required=True)
+    p.add_argument("--ad-filter-notices", type=Path)
     a = p.parse_args()
     root = a.dist / "BrowserRuntime"
     if root.exists():
@@ -61,6 +62,14 @@ def main():
         raise SystemExit("Incomplete browser runtime: " + str(required - inventory.keys()))
     shutil.copyfile(a.sdk / "LICENSE.txt", root / "CEF-LICENSE.txt")
     inventory["CEF-LICENSE.txt"] = digest(root / "CEF-LICENSE.txt")
+    if a.ad_filter_notices:
+        if receipt.get("adFilterTogglePreservedPcm") is not True:
+            raise SystemExit("Missing ad filter live PCM toggle proof")
+        if not a.ad_filter_notices.is_file():
+            raise SystemExit("Missing ad filter notices")
+        dst = root / "AD-FILTER-NOTICES.txt"
+        shutil.copyfile(a.ad_filter_notices, dst)
+        inventory[dst.name] = digest(dst)
     provenance = root / "CEF_RUNTIME_PROVENANCE.json"
     provenance.write_text(json.dumps({"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "files": inventory, "workspaceReceipt": receipt}, indent=2) + "\n", encoding="utf-8")
     manifest["browserRuntimeDelivery"] = "VERIFIED"

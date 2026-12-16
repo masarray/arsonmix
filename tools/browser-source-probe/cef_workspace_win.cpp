@@ -22,7 +22,15 @@
 #include "include/cef_task.h"
 #include "include/cef_parser.h"
 #include "include/cef_request_context.h"
+#include "include/cef_request_handler.h"
+#include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+
+#if defined(ARMIX_BROWSER_AD_FILTER)
+extern "C" void armix_ad_filter_begin();
+extern "C" int armix_ad_filter_state();
+extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::size_t,int);
+#endif
 
 namespace {
 using Mail=armix::browser::BrowserViewportMailbox;
@@ -44,7 +52,11 @@ public: explicit Tick(CefRefPtr<WorkspaceClient> c);
     void Execute()override;
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
-class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler {
+class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    ,public CefRequestHandler,public CefResourceRequestHandler
+#endif
+{
 public:
     WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl)
         :ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
@@ -56,6 +68,26 @@ public:
     CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request,
+        bool isNavigation,bool isDownload,const CefString&,bool&)override{
+        if(!filterActive_.load(std::memory_order_acquire)||!request||isNavigation||isDownload||
+           !filterKind(request->GetResourceType()))return nullptr;
+        return this;
+    }
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,
+        CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
+        if(!filterActive_.load(std::memory_order_acquire)||!request||!frame)return RV_CONTINUE;
+        const int kind=filterKind(request->GetResourceType());
+        if(!kind||request->GetMethod()!="GET")return RV_CONTINUE;
+        const auto url=request->GetURL().ToString();
+        const auto source=frame->GetURL().ToString();
+        return armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)
+            ?RV_CANCEL:RV_CONTINUE;
+    }
+#endif
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
         browser_=b;
         if(awaitPrearmedCapture_)captureDeadline_=GetTickCount64()+8000;
@@ -139,6 +171,9 @@ public:
         if(show!=shown_){shown_=show;host->WasHidden(!show);if(show)host->Invalidate(PET_VIEW);}
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        syncAdFilter();
+#endif
         const auto percent=zoomPercent(host->GetZoomLevel());
         if(Mail::load(ui_.zoomPercent)!=percent)Mail::store(ui_.zoomPercent,percent);
         publish();
@@ -146,9 +181,34 @@ public:
     }
 private:
     enum class Capture { waiting, started, streaming, lost };
+    static constexpr LONG64 baseReady=1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol;
     void publishReady()noexcept{
-        Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol);
+        Mail::store(ui_.startupStage,5);
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        Mail::store(ui_.ready,baseReady|Mail::adFilterProtocol);
+#else
+        Mail::store(ui_.ready,baseReady);
+#endif
     }
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    static int filterKind(cef_resource_type_t type)noexcept{
+        // Never cancel navigations, media, subframes, styles, or fetch/XHR.
+        if(type==RT_SCRIPT)return 1;
+        if(type==RT_IMAGE)return 2;
+        return 0;
+    }
+    void syncAdFilter()noexcept{
+        const auto state=filterWanted_?armix_ad_filter_state():0;
+        const auto active=filterWanted_&&state==1;
+        if(filterActive_.load(std::memory_order_relaxed)!=active)
+            filterActive_.store(active,std::memory_order_release);
+        const auto flags=baseReady|Mail::adFilterProtocol|(active?Mail::adFilterEnabled:
+            !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
+        if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
+    }
+    bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
+    std::atomic<bool> filterActive_{};
+#endif
     void captureStopped()noexcept{
         if(awaitPrearmedCapture_)capture_.store(Capture::lost);
         audio_.transition(false);
@@ -198,6 +258,13 @@ private:
             case O::forward:if(b->CanGoForward())b->GoForward();break;
             case O::reload:b->Reload();break;
             case O::pauseMedia:pausePageMedia(b);break;
+            case O::setAdFilter:
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                filterWanted_=e.a!=0;
+                if(filterWanted_)armix_ad_filter_begin();
+                syncAdFilter();
+#endif
+                break;
             case O::mouseMove:case O::mouseLeave:h->SendMouseMoveEvent(mouse,e.op==O::mouseLeave);break;
             case O::mouseDown:case O::mouseUp:h->SendMouseClickEvent(mouse,e.c==2?MBT_RIGHT:e.c==1?MBT_MIDDLE:MBT_LEFT,e.op==O::mouseUp,std::clamp(e.d,1,3));break;
             case O::wheel:h->SendMouseWheelEvent(mouse,e.c,e.d);break;

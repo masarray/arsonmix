@@ -366,7 +366,30 @@ jobs:
           tar.exe -xf $archive -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { throw 'CEF_SDK_EXTRACT_FAILED' }
           $cef = Join-Path $env:RUNNER_TEMP $env:CEF_SDK
-          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef"
+          $filter = Join-Path $PWD 'tools/browser-source-probe/ad_filter'
+          $lists = Join-Path $env:RUNNER_TEMP 'arsonmix-filter-list-source'
+          $revision = 'fee5f101d836544c7c54dc07f963411083c63c91'
+          git init $lists
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $lists fetch --no-tags --depth 1 https://github.com/easylist/easylist.git $revision
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C $lists rev-parse FETCH_HEAD).Trim() -cne $revision) { throw 'FILTER_LIST_SOURCE_MISMATCH' }
+          $env:ARMIX_AD_FILTER_RULES = Join-Path $env:RUNNER_TEMP 'armix-easylist-network.txt'
+          python "$filter/assemble_easylist.py" $lists $env:ARMIX_AD_FILTER_RULES
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notices = Join-Path $env:RUNNER_TEMP 'armix-ad-filter-notices.txt'
+          $env:RUSTFLAGS = "-C target-feature=+crt-static" # match the pinned CEF SDK /MT
+          Push-Location $filter
+          try {
+            cargo test --locked --release --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo build --locked --release --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python third_party_notices.py $notices
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          $rustLib = (Join-Path $filter 'target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -381,7 +404,7 @@ jobs:
           New-Item -ItemType Directory -Force runtime-stage | Out-Null
           @{ sourceCommit = $env:EXPECTED_SOURCE_SHA; browserRuntimeDelivery = 'REQUIRED_PENDING_STAGE' } |
             ConvertTo-Json | Set-Content -LiteralPath runtime-stage/BUILD_PROVENANCE.json -Encoding utf8
-          python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json
+          python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json --ad-filter-notices $notices
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
