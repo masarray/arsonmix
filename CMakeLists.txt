@@ -329,6 +329,16 @@ if(WIN32)
     message(FATAL_ERROR "JUCE WASAPI endpoint lifetime fix not verified: ${ARMIX_WASAPI_SCAN_PATCH_ERROR}")
   endif()
   message(STATUS "${ARMIX_WASAPI_SCAN_PATCH_MESSAGE}")
+  execute_process(
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_directsound_buffer_restore.py"
+              --juce-root "${JUCE_ROOT}"
+      RESULT_VARIABLE ARMIX_DIRECTSOUND_RESTORE_PATCH_RESULT
+      OUTPUT_VARIABLE ARMIX_DIRECTSOUND_RESTORE_PATCH_MESSAGE
+      ERROR_VARIABLE ARMIX_DIRECTSOUND_RESTORE_PATCH_ERROR)
+  if(NOT ARMIX_DIRECTSOUND_RESTORE_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "JUCE DirectSound bounded restore fix not verified: ${ARMIX_DIRECTSOUND_RESTORE_PATCH_ERROR}")
+  endif()
+  message(STATUS "${ARMIX_DIRECTSOUND_RESTORE_PATCH_MESSAGE}")
 endif()
 add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
 # The independent exact-byte verifier must use the SAME Python interpreter
