@@ -318,6 +318,18 @@ if(WIN32 AND ARMIX_HAS_WEB_BROWSER)
   endif()
   message(STATUS "${ARMIX_MIXER_ZOOM_PATCH_MESSAGE}")
 endif()
+if(WIN32)
+  execute_process(
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/patch_juce_wasapi_endpoint_scan.py"
+              --juce-root "${JUCE_ROOT}"
+      RESULT_VARIABLE ARMIX_WASAPI_SCAN_PATCH_RESULT
+      OUTPUT_VARIABLE ARMIX_WASAPI_SCAN_PATCH_MESSAGE
+      ERROR_VARIABLE ARMIX_WASAPI_SCAN_PATCH_ERROR)
+  if(NOT ARMIX_WASAPI_SCAN_PATCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "JUCE WASAPI endpoint lifetime fix not verified: ${ARMIX_WASAPI_SCAN_PATCH_ERROR}")
+  endif()
+  message(STATUS "${ARMIX_WASAPI_SCAN_PATCH_MESSAGE}")
+endif()
 add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
 # The independent exact-byte verifier must use the SAME Python interpreter
 # selected by CMake to generate compressed favicon/PNG resources (Windows

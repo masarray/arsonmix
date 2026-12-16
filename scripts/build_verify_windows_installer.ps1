@@ -296,6 +296,7 @@ try {
     Assert-InstalledVBCablePayload "fresh-install"
     Assert-InstalledBrowserRuntime "fresh-install"
     Assert-InstalledFactoryFx "fresh-install"
+    $factoryFxScanCount=Test-InstalledFactoryFxScanner $installedExe
     if ($hasStarter) {
         foreach ($name in $starterNames) {
             $actual = Join-Path (Join-Path $install "SoundPad Starter") $name
@@ -305,7 +306,6 @@ try {
             }
         }
     }
-    $factoryFxScanCount=Test-InstalledFactoryFxScanner $installedExe
     $installedManifest=Get-Content -LiteralPath (Join-Path $install "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
     if($installedManifest.sourceCommit -ne $sha){throw "Wrong installed provenance"}
     foreach($item in @("gh.exe","verifier.json","LICENSE.txt","THIRD-PARTY-LICENSES.txt")){
