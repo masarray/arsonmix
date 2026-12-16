@@ -83,6 +83,14 @@ IDENTITY_EDITS = [
     [
         "                                            outputIndex, inputIndex);",
         "                                            outputIndex, inputIndex,\n                                            outputIndex >= 0 ? outputDeviceName : String(),\n                                            outputIndex >= 0 ? deviceList.outputGuids [outputIndex] : GUID(),\n                                            inputIndex >= 0 ? inputDeviceName : String(),\n                                            inputIndex >= 0 ? deviceList.inputGuids [inputIndex] : GUID());"
+    ],
+    [
+        "            error = \"Error opening \" + dlh.outputDeviceNames[i] + \": \\\"\" + error + \"\\\"\";",
+        "            error = \"Error opening \" + outputEndpointName + \": \\\"\" + error + \"\\\"\";"
+    ],
+    [
+        "                error = \"Error opening \" + dlh.inputDeviceNames[i] + \": \\\"\" + error + \"\\\"\";",
+        "                error = \"Error opening \" + inputEndpointName + \": \\\"\" + error + \"\\\"\";"
     ]
 ]
 
@@ -91,7 +99,10 @@ def apply_patch(source: str) -> tuple[str, bool]:
     source, restore_changed = apply_restore_patch(source)
     if all(source.count(new) == 1 and old not in source for old, new in IDENTITY_EDITS):
         return source, restore_changed
-    for old, new in IDENTITY_EDITS:
+    old_identity_applied = all(source.count(new) == 1 and old not in source
+                               for old, new in IDENTITY_EDITS[:-2])
+    edits = IDENTITY_EDITS[-2:] if old_identity_applied else IDENTITY_EDITS
+    for old, new in edits:
         if source.count(old) != 1 or new in source:
             raise ValueError("JUCE_DIRECTSOUND_IDENTITY_PATCH_UNSUPPORTED_SOURCE")
         source = source.replace(old, new, 1)
