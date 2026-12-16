@@ -1274,7 +1274,7 @@ test('stalled driver readback never calls vendor telemetry and cached identity c
  const status=engine.split('juce::var status()')[1].split('armix::session::HardwareBinding readMixerBinding')[0];
  assert.match(status,/auto\* d = blocked \? nullptr/);
  assert.match(status,/auto\* capture = blocked \? nullptr/);
- assert.match(status,/dryRoutingLab_\.status\(capture\)/);
+ assert.match(status,/standbyCurrent\(standbyTicket\)&&\s*standbyMeters_\.read\(standbyTicket,standbyMeter\)&&\s*primaryRenderClock_\.standbyCurrent\(standbyTicket\)\?&standbyMeter:nullptr;\s*auto nativeRoutingStatus = dryRoutingLab_\.status\(capture,meter\)/);
  assert.match(status,/if\(!blocked\)deviceManager_\.getAudioDeviceSetup/);
  assert.match(status,/driverReadbackStart_==startGeneration&&driverReadbackStop_==stopGeneration&&\s*driverReadbackEpoch_==routeEpoch/);
  assert.match(status,/if\(cached\)\{\s*for\(const auto\* key:hardwareKeys\)/);
@@ -1670,7 +1670,8 @@ test('OS arrival restores an exact retained endpoint without trusting a progress
  assert.match(arrival,/retainedAsioSetupForReopen\(\)[\s\S]*?wanted=\*retained/);
  assert.match(arrival,/if\(error.isEmpty\(\)\|\|arrivalReopenAttempts_>=2\)deviceArrivalAt_=0;/);
  assert.match(main,/deviceArrivalAt_=now;\s*deviceArrivalCallback_=engine_\.directCallbackCount\(\)/);
- assert.match(arrival,/progressing&&\(engine_\.directRouteAuthorized\(\)\|\|engine_\.retainedWasapiCallbackMatches\(\)\)/);
+ assert.match(arrival,/if\(!reopenDue&&!progressing\)return;[\s\S]*?progressing&&\(engine_\.directRouteAuthorized\(\)\|\|engine_\.retainedWasapiCallbackMatches\(\)\)\)\{[\s\S]*?consumeArrival\(\);return;[\s\S]*?if\(!reopenDue\)return;[\s\S]*?tryBegin/);
+ assert.match(arrival,/openStarted=monotonicMilliseconds\(\);[\s\S]*?openSelectedAudioDevice\(backend,wanted,true\);[\s\S]*?driverReopenMs=monotonicMilliseconds\(\)-openStarted[\s\S]*?"RETAINED_DEVICE_DRIVER_REOPEN_MS"/);
  assert.match(arrival,/wanted=\*verifiedWasapiSetup_;[\s\S]*?retainedWasapiReopenTargetAvailable\(wanted,backend\)/);
  // A single ACTIVE notification while Apply is busy must not be consumed.
  assert.match(main,/if\(!pendingDeviceApply_&&!deviceApply_\.busy\(\)&&audioEndpointArrival_\.take\(\)\)\{[\s\S]*?refreshEndpointArrival\(deviceArrivalAt_,deviceArrivalCallback_,\s*now,engine_\.directCallbackCount\(\)\)/);
@@ -1939,4 +1940,16 @@ test('Retained WASAPI arrival reopens the same approved Shared or Low Latency mo
  assert.match(cache,/verifiedWasapiSetup_=actual;\s*verifiedWasapiBackend_=backend;/);
  assert.match(gate,/DirectWasapiRecoveryMode::same\(\s*acceptedWasapiBinding_->backend\.toRawUTF8\(\),backend\.toRawUTF8\(\)\)[\s\S]*?sameDirectIdentity/);
  assert.match(service,/hasRetainedNativeSession\(\)[\s\S]*?getCurrentAudioDeviceType\(\)!=verifiedWasapiBackend_[\s\S]*?recoverSameWasapiMixer\(\)[\s\S]*?if\(verifiedWasapiBackend_!="Windows Audio"\)return;/);
+});
+
+
+test('standby meter readback remains separate from physical PCM and edited offline documents',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const status=lab.split('juce::var nativeBusStatus(')[1].split('std::size_t meterIndex')[0];
+ assert.match(status,/const bool pcmMeterValid=!retained/);
+ assert.match(status,/standbyMeterValid=retained&&standby&&[\s\S]*?standby->epoch==nativeAccepted_\.deviceEpoch&&[\s\S]*?standby->revision==nativeAccepted_\.pcmRevision&&[\s\S]*?standby->count==routing->channels.size\(\)/);
+ const capture=main.split('setProperty("standbyMeterMatches",')[1].split('// Current callback')[0];
+ assert.match(capture,/workspaceToken\(\)==retainedMeterWorkspace_&&[\s\S]*?revision\(\)==retainedMeterWorkspaceRevision_&&[\s\S]*?retainedOfflineRevision_/);
+ const projection=read('src/native_mixer/CanonicalMixerProjection.h');
+ assert.match(projection,/offline\?retainedOfflineCommitted&&[\s\S]*?standbyMeterMatches[\s\S]*?retainedGraphRevision[\s\S]*?!p\.admitted&&matchingStandby/);
 });

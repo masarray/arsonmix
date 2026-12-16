@@ -221,10 +221,18 @@ struct MixerProjection {
         const auto global=s.getProperty("globalFxBypassed",{});
         if(global.isBool())p.globalFxBypassed=bool(global);
         for(const auto& op:*operations.getArray())if(op.isString())p.ops.addIfNotAlreadyThere(op.toString());
-        auto telemetry=s.getProperty("telemetry",{});
-        // Only matching graph-revision meters are meaningful.
-        const auto meters=!offline&&telemetry.getProperty("channelMeterGraphRevision",{})==g.getProperty("revision",{})?
-            telemetry.getProperty("channelMeterRmsPeak",{}):juce::var{};
+        const auto telemetry=s.getProperty("telemetry",{});
+        const auto liveMeterRevision=g.getProperty("revision",{});
+        const auto standbyMeterRevision=telemetry.getProperty("standbyChannelMeterGraphRevision",{});
+        const bool matchingStandby=standbyMeterRevision.isString()&&
+            (offline?retainedOfflineCommitted&&
+                logical.getProperty("standbyMeterMatches",{})==juce::var(true)&&
+                standbyMeterRevision==logical.getProperty("retainedGraphRevision",{}):
+                g.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")&&
+                standbyMeterRevision==liveMeterRevision);
+        const auto meters=!offline&&telemetry.getProperty("channelMeterGraphRevision",{})==liveMeterRevision?
+            telemetry.getProperty("channelMeterRmsPeak",{}):!p.admitted&&matchingStandby?
+            telemetry.getProperty("standbyChannelMeterPeak",{}):juce::var{};
         std::unordered_set<std::uint64_t> ids,edgeIds;
         unsigned ordinal=0;
         for(const auto& row:*rows.getArray()){

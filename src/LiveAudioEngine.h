@@ -1188,6 +1188,8 @@ public:
         if(const auto ticket=primaryRenderClock_.tryStandby(proof)){
             if(discardWorker_.start(primaryRenderClock_,ticket,rate,frames,
                 [this,session,padEpoch,stopGeneration,ticket](int n) noexcept{
+                    armix::rt::StandbyMeterMailbox::Frame meter{};
+                    meter.ticket=ticket;meter.epoch=session.epoch;meter.revision=session.revision;
                     std::array<armix::mixer::DynamicPlayerPcmBlock,1> pad{};
                     bool hasPad=false;
                     if(session.padRouted&&padEpoch&&padEpoch==soundPad_.epoch()&&soundPad_.hasWork()){
@@ -1198,9 +1200,10 @@ public:
                         }
                     }
                     if(!dryRoutingLab_.renderDiscard(session,n,discardScratch_,
-                        std::span<const armix::mixer::DynamicPlayerPcmBlock>{pad.data(),hasPad?1u:0u})){
+                        std::span<const armix::mixer::DynamicPlayerPcmBlock>{pad.data(),hasPad?1u:0u},meter)){
                         revokeStandbyOutput();return false;
                     }
+                    if(meter.count)standbyMeters_.publish(meter);
                     if(hasPad)standbyPadRendered_.store(stopGeneration,std::memory_order_release);
                     discardClockBlocks_.fetch_add(1,std::memory_order_relaxed);
                     discardRenderedTicket_.store(ticket,std::memory_order_release);
@@ -5043,7 +5046,12 @@ public:
         const bool cached=blocked&&driverReadbackCache_.isObject()&&
             driverReadbackStart_==startGeneration&&driverReadbackStop_==stopGeneration&&
             driverReadbackEpoch_==routeEpoch;
-        auto nativeRoutingStatus = dryRoutingLab_.status(capture);
+        armix::rt::StandbyMeterMailbox::Frame standbyMeter{};
+        const auto standbyTicket=discardClockTicket_;
+        const auto* meter=primaryRenderClock_.standbyCurrent(standbyTicket)&&
+            standbyMeters_.read(standbyTicket,standbyMeter)&&
+            primaryRenderClock_.standbyCurrent(standbyTicket)?&standbyMeter:nullptr;
+        auto nativeRoutingStatus = dryRoutingLab_.status(capture,meter);
         if(cached)nativeRoutingStatus.getDynamicObject()->setProperty("ports",
             driverReadbackCache_.getProperty("ports",{}));
         o->setProperty("driverReadbackStale",blocked);
@@ -6309,6 +6317,7 @@ private:
     armix::device::StandbyPlaybackEnvelope standbyEnvelope_; // discard worker only
     armix::rt::PrimaryRenderClock primaryRenderClock_;
     LiveDryRoutingLab::DiscardScratch discardScratch_{};
+    armix::rt::StandbyMeterMailbox standbyMeters_;
     armix::rt::DiscardRenderWorker discardWorker_;
     std::atomic<unsigned> discardRate_{0},discardFrames_{0};
     std::atomic<std::uint64_t> discardClockBlocks_{0},discardRenderedTicket_{0};

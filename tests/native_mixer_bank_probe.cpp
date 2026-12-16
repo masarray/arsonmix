@@ -4530,6 +4530,13 @@ int runBankProbe(int argc,char** argv){
         shell.setSmartIoPlaybackDevice("Saved interface");
         check(pet->caption()=="Playback device"&&pet->getDescription()=="Playback device: Saved interface",
               "accepted output identity stays on the idle assistant");
+        check(shell.narrateAudioDevice("Saved interface",false)&&pet->deviceSpeechVisible()&&
+              pet->getDescription().contains("Output disconnected")&&submitted==0,
+              "under actual host visibility, an output loss displays a speech bubble without audio commands");
+        check(shell.narrateAudioDevice("Saved interface",true)&&pet->deviceSpeechVisible()&&
+              pet->getDescription().contains("Routing restored")&&submitted==0,
+              "a verified return replaces loss speech without issuing a route");
+        pet->clearStatus();
         {
             const auto preferences=juce::File::getSpecialLocation(juce::File::tempDirectory)
                 .getNonexistentChildFile("armix-assistant-probe-","",false);
@@ -4606,7 +4613,10 @@ int runBankProbe(int argc,char** argv){
               "explicit show restores idle assistant without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
-        shell.offerAudioIoRecovery(23);
+        check(!shell.offerAudioIoRecovery(23)&&submitted==0&&!pet->isShowing(),
+              "a dismissed Assistant does not open itself or consume the recovery episode");
+        pet->showAssistant();
+        check(shell.offerAudioIoRecovery(23),"visible Assistant accepts the still-current episode");
         check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory")&&
               !shell.audioIoShowing()&&pet->recoveryShowing()&&uncoveredMain(),
               "disconnect asks the WASAPI output worker, not the primary device manager");

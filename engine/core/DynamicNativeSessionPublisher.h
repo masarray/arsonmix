@@ -730,7 +730,10 @@ public:
     bool renderDiscardOnly(std::uint64_t epoch,std::uint64_t revision,
                            int frames,DiscardScratch& scratch,
                            std::span<const DynamicPlayerPcmBlock> virtualPcm,
-                           Fx&& effect,bool runAcceptedFx=true) noexcept {
+                           Fx&& effect,bool runAcceptedFx=true,
+                           std::span<float> channelPeaksL={},
+                           std::span<float> channelPeaksR={},
+                           std::size_t* renderedMeterCount=nullptr) noexcept {
         if(!epoch||!revision||frames<=0||
            frames>static_cast<int>(scratch.left.size())||
            virtualPcm.size()>maxVirtualPcmSources)return false;
@@ -749,8 +752,8 @@ public:
             std::span<const InputPlan::CaptureBlock>{};
         return render(epoch,inputMap?nullptr:noPhysicalInput.data(),inputMap?0:snap->prepared->physicalInputs,
                       scratch.left.data(),scratch.right.data(),frames,false,
-                      std::forward<Fx>(effect),nullptr,nullptr,{},{},virtualPcm,
-                      nullptr,0,absent,0,nullptr,nullptr,true,nullptr,0,nullptr,&callback,
+                      std::forward<Fx>(effect),nullptr,nullptr,channelPeaksL,channelPeaksR,virtualPcm,
+                      nullptr,0,absent,0,nullptr,renderedMeterCount,true,nullptr,0,nullptr,&callback,
                       nullptr,{},.000115734f,runAcceptedFx);
     }
 

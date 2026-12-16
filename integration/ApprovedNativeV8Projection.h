@@ -48,6 +48,8 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
     juce::Array<juce::var> channels,wires,destinations;
     std::unordered_set<std::string> ids,edgeIds,fxInstanceTokens;
     auto meters=std::make_unique<juce::DynamicObject>();
+    const auto standbyRev=bus.getProperty("standbyMeterGraphRevision",{});
+    const bool standby=!installed&&standbyRev.isString()&&standbyRev==rev;
     juce::String mainId;
     for(const auto& row:*rows) {
         const auto id=row.getProperty("id",{}),name=row.getProperty("name",{});
@@ -164,7 +166,7 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             destinations.add(juce::var(dst.release()));
         }
         double left=0.,right=0.;
-        if(installed && nativeV8Number(row.getProperty("peakL",{}),left) &&
+        if((installed||standby) && nativeV8Number(row.getProperty("peakL",{}),left) &&
            nativeV8Number(row.getProperty("peakR",{}),right) &&
            left>=0.&&right>=0.){
             auto peak=std::make_unique<juce::DynamicObject>();
@@ -235,7 +237,14 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             if(list->contains(juce::var("NATIVE_SET_WIRE_GAIN")))ops.add("SET_WIRE_GAIN");
         caps->setProperty("supportedOps",juce::var(ops));
     }
-    t->setProperty("channelMeterRmsPeak",juce::var(meters.release()));
+    if(standby){
+        t->setProperty("standbyChannelMeterGraphRevision",rev);
+        t->setProperty("standbyChannelMeterPeak",juce::var(meters.release()));
+    }else{
+        t->setProperty("standbyChannelMeterGraphRevision",juce::var());
+        t->setProperty("standbyChannelMeterPeak",juce::var());
+    }
+    t->setProperty("channelMeterRmsPeak",meters?juce::var(meters.release()):juce::var());
     const auto meterRev=bus.getProperty("meterGraphRevision",{});
     t->setProperty("channelMeterGraphRevision",
         installed&&meterRev.isString()&&meterRev.toString()==rev.toString()?rev:juce::var());

@@ -2020,8 +2020,11 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
         ++h.callsB;
         for(int i=0;i<n;++i){a[i]*=3.f;b[i]*=3.f;}
     };
+    std::array<float,128> peaksL{},peaksR{};
+    std::size_t meterCount=0;
     auto discard=[&](std::uint64_t epoch,std::uint64_t revision,int n=Harness::frames){
-        return h.publisher.renderDiscardOnly(epoch,revision,n,scratch,browser,fx);
+        meterCount=0;
+        return h.publisher.renderDiscardOnly(epoch,revision,n,scratch,browser,fx,true,peaksL,peaksR,&meterCount);
     };
     {
         DynamicNativeSessionPublisher::CallbackRender hardwareOwnsGraph(h.publisher);
@@ -2030,7 +2033,7 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     assert(!discard(h.epoch+1,2));
     assert(!discard(h.epoch,1));
     assert(!discard(h.epoch,2,Harness::frames+1));
-    assert(h.callsB==initialCallsB);
+    assert(h.callsB==initialCallsB&&meterCount==0);
     // Drive the real PCM graph with a software-paced clock, not fake
     // hardware callbacks. The production lifecycle is exercised separately.
     armix::rt::PrimaryRenderClock owner;
@@ -2067,6 +2070,12 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     // connected in the same graph but no physical samples are admitted.
     assert(near(scratch.left[Harness::frames-1],.57f)&&
            near(scratch.right[Harness::frames-1],-.24f));
+    const auto* routing=h.publisher.acceptedRouting(h.epoch,2);
+    assert(routing&&meterCount==routing->channels.size());
+    for(std::size_t i=0;i<meterCount;++i){
+        if(routing->channels[i].id==h.voice)assert(peaksL[i]==0.f&&peaksR[i]==0.f);
+        if(routing->channels[i].id==h.main)assert(near(peaksL[i],.57f)&&near(peaksR[i],.24f));
+    }
     assert(h.output==actualHardwareBuffers);
     assert(h.render(8,nullptr,Harness::frames,false,browser));
     assert(h.callsB==initialCallsB+2002);

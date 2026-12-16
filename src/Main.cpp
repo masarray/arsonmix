@@ -2746,6 +2746,8 @@ private:
     bool retainedOfflineRecoveryReviewRequired_=false;
     std::uint64_t retainedOfflineEpoch_=0,retainedOfflineRevision_=0;
     std::uint64_t retainedOfflineOwnerEpoch_=0;
+    juce::String retainedMeterWorkspace_;
+    std::uint64_t retainedMeterWorkspaceRevision_=0;
     struct PendingRetainedFxCapture final {
         LiveDryRoutingLab::RetainedMixerCapture capture;
         juce::var requestId;
@@ -6132,6 +6134,13 @@ private:
             retainedOfflineEpoch_=pending.epoch;
             retainedOfflineRevision_=pending.revision;
             retainedOfflineOwnerEpoch_=pending.ownerEpoch;
+            if(!removed&&!retainedOfflineRecoveryReviewRequired_){
+                retainedMeterWorkspace_=logicalMixer_.workspace().workspaceToken();
+                retainedMeterWorkspaceRevision_=logicalMixer_.workspace().revision();
+            }else{
+                retainedMeterWorkspace_.clear();
+                retainedMeterWorkspaceRevision_=0;
+            }
             retainedOfflineLastActivityMs_=monotonicMilliseconds();
             invalidateOfflineAutoAttempt();
             mixerSessionRecoveryPending_=true;
@@ -6708,6 +6717,14 @@ private:
             // retained and output-disarmed, not a second PCM authority.
             auto offline=logicalMixer_.readback();
             offline.getDynamicObject()->setProperty("retainedOffline",true);
+            // The committed logical checkpoint can show retained PCM only
+            // until it diverges. Never present edited controls as rendered.
+            offline.getDynamicObject()->setProperty("standbyMeterMatches",
+                retainedMeterWorkspace_.isNotEmpty()&&
+                logicalMixer_.workspace().workspaceToken()==retainedMeterWorkspace_&&
+                logicalMixer_.workspace().revision()==retainedMeterWorkspaceRevision_&&
+                accepted.getProperty("graph",{}).getProperty("revision",{}).toString()==
+                    juce::String(std::to_string(retainedOfflineRevision_)));
             // Current callback envelope is distinct from the retained owner.
             offline.getDynamicObject()->setProperty("retainedDeviceEpoch",
                 accepted.getProperty("device",{}).getProperty("epoch",{}));
@@ -21815,7 +21832,9 @@ private:
             invalidateOfflineAutoAttempt();
             deviceArrivalAt_=0;
         };
-        if(arrivalReopenAttempts_>=2||(lastArrivalReopenAt_&&now-lastArrivalReopenAt_<5000))return;
+        const bool reopenDue=arrivalReopenAttempts_<2&&
+            (!lastArrivalReopenAt_||now-lastArrivalReopenAt_>=5000);
+        if(!reopenDue&&!progressing)return;
         const auto backend=manager.getCurrentAudioDeviceType();
         juce::AudioDeviceManager::AudioDeviceSetup wanted;
         manager.getAudioDeviceSetup(wanted);
@@ -21838,6 +21857,9 @@ private:
             // No reopen by friendly name alone. A paired TWS returning is
             // the same stable MMDevice, not the current Windows default.
         }else {deviceArrivalAt_=0;return;}
+        // A callback from the verified endpoint can resolve the episode during
+        // the retry cooldown; a callback from an incidental default cannot.
+        if(!reopenDue)return;
         const bool wasapi=armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8());
         auto lease=deviceApply_.tryBegin(wasapi?
             armix::device::NativeDeviceApplyCoordinator::Purpose::wasapiRecovery:
@@ -21848,8 +21870,11 @@ private:
            automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())return;
         lastArrivalReopenAt_=now;++arrivalReopenAttempts_;
         if(!armStartupDeviceOpen()){deviceArrivalAt_=0;return;}
+        const auto openStarted=monotonicMilliseconds();
         const auto error=openSelectedAudioDevice(backend,wanted,true);
+        const auto driverReopenMs=monotonicMilliseconds()-openStarted;
         completeStartupDeviceOpen();
+        diagnostics_.record("RETAINED_DEVICE_DRIVER_REOPEN_MS",juce::String(std::to_string(driverReopenMs)));
         // One further try inside the same short event window: PnP can
         // notify before a vendor ASIO stream accepts open. Never idle-poll.
         if(error.isEmpty()||arrivalReopenAttempts_>=2)deviceArrivalAt_=0;
@@ -23919,9 +23944,9 @@ private:
                         &&monotonicMilliseconds()>=assistantLossSpeechUntil_
 #endif
                 ){
-                    nativeSetupRecoveryEpisode_=recoveryEpisode;
-                    nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode,
-                        engine_.directRouteAuthorized()&&!engine_.hasBoundMixerRoute()&&!callbackFault);
+                    if(nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode,
+                        engine_.directRouteAuthorized()&&!engine_.hasBoundMixerRoute()&&!callbackFault))
+                        nativeSetupRecoveryEpisode_=recoveryEpisode;
                 }
             }
             // Observe only a live, continuous, armed render receipt. Do not

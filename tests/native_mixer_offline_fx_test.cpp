@@ -87,9 +87,29 @@ int main(){
     auto projected=MixerProjection::read(retained);
     check(projected&&projected->logicalOnly&&!projected->admitted&&projected->find(12)&&
           projected->allows(*projected->find(12),"LOAD_INSERT"),"committed detached FX can be edited without PCM authority");
+    auto* telemetry=retained.getProperty("telemetry",{}).getDynamicObject();
+    telemetry->setProperty("channelMeterGraphRevision",juce::var());
+    telemetry->setProperty("standbyChannelMeterGraphRevision","2");
+    telemetry->setProperty("standbyChannelMeterPeak",source(R"({"12":{"peakL":0.3,"peakR":0.1}})"));
+    logical.getDynamicObject()->setProperty("standbyMeterMatches",true);
+    projected=MixerProjection::read(retained);
+    check(projected&&projected->find(12)&&projected->find(12)->peakL>-12&&
+          projected->find(12)->peakR<-16&&!projected->admitted&&
+          !projected->allows(*projected->find(12),"SET_PFL"),
+          "matching standby meter displays real PCM, not a hardware admission");
+    logical.getDynamicObject()->setProperty("standbyMeterMatches",false);
+    projected=MixerProjection::read(retained);
+    check(projected&&projected->find(12)->peakL==-60,
+          "edited offline workspace cannot display retained pre-edit levels");
+    logical.getDynamicObject()->setProperty("standbyMeterMatches",true);
+    telemetry->setProperty("standbyChannelMeterGraphRevision","1");
+    projected=MixerProjection::read(retained);
+    check(projected&&projected->find(12)->peakL==-60,
+          "meter receipt from a previous PCM revision is rejected");
+    telemetry->setProperty("standbyChannelMeterGraphRevision","2");
     logical.getDynamicObject()->setProperty("retainedDeviceEpoch","6");
     projected=MixerProjection::read(retained);
-    check(projected&&projected->logicalToken.isEmpty()&&!projected->admitted,
+    check(projected&&projected->logicalToken.isEmpty()&&!projected->admitted&&projected->find(12)->peakL==-60,
           "stale retained workspace cannot edit or arm hardware");
 
     MixerProjection saved;

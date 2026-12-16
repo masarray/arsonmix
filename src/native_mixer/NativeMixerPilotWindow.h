@@ -709,14 +709,15 @@ public:
         smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
         dispatchAudioIo("nativeAudioIoInventory");
     }
-    void offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false){
+    bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false){
+        if(!episode||!assistantHostShowing()||audioPanel.isVisible()||smartIoStartup||
+           (smartIoSwitch&&!smartIoRequest.isEmpty())||!dispatchFile)return false;
+        if(smartIoRecoveryEpisode==episode)return true;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        if(!episode||!nativeActive()||audioPanel.isVisible()||smartIoStartup||smartIoRecoveryEpisode==episode)return;
-        if(smartIoSwitch&&!smartIoRequest.isEmpty())return;
+        if(!smartIoToast.isShowing())return false;
         smartIoSwitch=smartIoSwitchAwaitingConsent=false;
         smartIoRecoveryEpisode=episode;
         smartIoRecoveryInventory=juce::var{};
-        smartIoToast.showAssistant();
         recoveryStandbyRequest.clear();
         recoveryStandbySelection.clear();
         recoveryStandbyInventory=juce::var{};
@@ -726,9 +727,8 @@ public:
         if(primaryOpenedUnbound){
             smartIoSwitchAwaitingConsent=true;
             smartIoToast.offerDeviceSwitch();
-            return;
-        }
-        requestRecoveryStandbyOutputs();
+        }else requestRecoveryStandbyOutputs();
+        return true;
     }
     void clearAudioIoRecovery(){
         if(!smartIoRecoveryEpisode)return;
@@ -744,7 +744,7 @@ public:
     bool narrateAudioDevice(const juce::String& name,bool restored){
         // The floating assistant belongs to the whole native window, not just the
         // visible Mixer bank. Browser and other tabs may own the foreground.
-        if(!initialized||!nativeSelected||!isShowing()||audioPanel.isVisible()||
+        if(!assistantHostShowing()||audioPanel.isVisible()||
            smartIoStartup||smartIoSwitch||smartIoSwitchAwaitingConsent||
            smartIoRequest.isNotEmpty()||(!restored&&smartIoToast.recoveryShowing()))return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
@@ -1234,6 +1234,7 @@ private:
     std::unique_ptr<NativeSoundPadStrip> soundPad;
     NativeSmartIoToast smartIoToast;
     juce::Rectangle<int> assistantSafeArea;
+    bool assistantHostShowing()const noexcept{return initialized&&nativeSelected&&isShowing();}
     bool syncOwnedAssistant() {
         auto* top=getTopLevelComponent();
         return nativeSelected&&isShowing()&&top&&top!=this&&
@@ -1501,7 +1502,7 @@ private:
         dispatchFile(juce::var(q.release()));
     }
     void useSmartIoRecoveryOutput(){
-        if(!dispatchFile||!nativeActive()||!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing()||
+        if(!dispatchFile||!assistantHostShowing()||!smartIoRecoveryEpisode||!smartIoToast.recoveryShowing()||
            audioPanel.isVisible()||recoveryStandbyRequest.isNotEmpty()||recoveryStandbySelection.isNotEmpty())return;
         const auto outputs=recoveryStandbyInventory.getProperty("outputs",{});
         const auto token=recoveryStandbyInventory.getProperty("requestId",{}).toString();

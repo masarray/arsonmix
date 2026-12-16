@@ -216,7 +216,11 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(host,/getLocalArea\(&bank,bank\.pinnedMainColumn\(\)\)/);
   assert.match(host,/leftDock:leftOfMain/);
   assert.match(toast,/idleDelayMs=1800,idleFadeMs=220/);
-  assert.match(toast,/g.setOpacity\(\.78f\);\s*drawNarrationSkin[\s\S]*?g.setOpacity\(1.f\);\s*narrationLayout.draw/);
+  const speechPaint=toast.split('if(g.clipRegionIntersects(narrationBounds))')[1].split('return; // no card')[0];
+  assert.match(speechPaint,/if\(lift>0.f\)\{\s*g.addTransform[\s\S]*?g.beginTransparencyLayer\(1.f-\.45f\*lift\)/);
+  assert.match(speechPaint,/g.setOpacity\(1.f\);\s*drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?if\(lift>0.f\)g.endTransparencyLayer\(\)/);
+  assert.match(toast,/speechEntranceMs=192u/);
+  assert.match(toast,/if\(!narrationBounds.isEmpty\(\)&&elapsed<speechEntranceMs\+32u\)\s*repaint\(narrationBounds\.expanded\(3\)/);
   assert.match(toast,/return 1\.f-\.64f\*easing/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
   assert.match(toast,/relative\{1\.f,1\.f\}/);
@@ -236,12 +240,13 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
 test('runtime disconnect offers explicit robot actions without opening full Audio I/O',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
-  const branch=main.split('nativeSetupRecoveryEpisode_=recoveryEpisode;')[1].split('browser_.emitEventIfBrowserIsVisible')[0];
-  assert.match(branch,/nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode\)/);
+  const branch=main.split('else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_')[1].split('// Observe only a live')[0];
+  assert.match(branch,/if\(nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode,\s*engine_\.directRouteAuthorized\(\)&&!engine_\.hasBoundMixerRoute\(\)&&!callbackFault\)\)\s*nativeSetupRecoveryEpisode_=recoveryEpisode;/);
   assert.doesNotMatch(branch,/presentAudioIoRecovery|applyCustomAudioDevice/);
-  const present=host.split('void offerAudioIoRecovery(')[1].split('void clearAudioIoRecovery')[0];
-  assert.match(present,/requestRecoveryStandbyOutputs\(\)/);
-  assert.doesNotMatch(present,/openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
+  const present=host.split('bool offerAudioIoRecovery(')[1].split('void clearAudioIoRecovery')[0];
+  assert.match(present,/!assistantHostShowing\(\)[\s\S]*?!smartIoToast.isShowing\(\)\)return false;[\s\S]*?smartIoRecoveryEpisode=episode;/);
+  assert.match(present,/if\(primaryOpenedUnbound\)\{[\s\S]*?offerDeviceSwitch\(\);\s*\}else requestRecoveryStandbyOutputs\(\);/);
+  assert.doesNotMatch(present,/nativeActive\(|showAssistant\(|openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
   const use=host.split('void useSmartIoRecoveryOutput(')[1].split('void showSmartIoToast')[0];
   assert.match(use,/const auto select=\[safe,episode,outputs,token,scope\][\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
   assert.match(use,/outputs\[i\]\.toString\(\)==recommended\)\{select\(i\+1\);return;\}/);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../engine/browser/BrowserSourceIdentity.h"
+#include "../engine/core/StandbyMeterMailbox.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include "Vst3DescriptionCache.h"
 #include "RuntimeVendorCrashJournal.h"
@@ -5172,7 +5173,8 @@ public:
         return current==std::numeric_limits<std::uint64_t>::max()?0:current+1;
     }
 
-    juce::var nativeBusStatus(bool retained=false) const {
+    juce::var nativeBusStatus(bool retained=false,
+                             const armix::rt::StandbyMeterMailbox::Frame* standby=nullptr) const {
         if(!nativeAccepted_.fxOwners ||
            (!retained && !channelIdPhysicalPcmActive()))return {};
         const auto* routing=nativePublisher_.acceptedRouting(
@@ -5295,6 +5297,12 @@ public:
         // callback-observed graph revision authorizes operator diagnosis.
         if(pcmMeterValid)state->setProperty("meterGraphRevision",
             juce::String(std::to_string(nativeAccepted_.pcmRevision)));
+        const bool standbyMeterValid=retained&&standby&&
+            standby->epoch==nativeAccepted_.deviceEpoch&&
+            standby->revision==nativeAccepted_.pcmRevision&&
+            !routing->channels.empty()&&standby->count==routing->channels.size();
+        if(standbyMeterValid)state->setProperty("standbyMeterGraphRevision",
+            juce::String(std::to_string(standby->revision)));
         std::size_t meterIndex=0;
         for(const auto& ch:routing->channels) {
             auto row=std::make_unique<juce::DynamicObject>();
@@ -5407,6 +5415,9 @@ public:
                     nativeMeterPeaksL_[meterIndex].load(std::memory_order_relaxed)));
                 row->setProperty("peakR",static_cast<double>(
                     nativeMeterPeaksR_[meterIndex].load(std::memory_order_relaxed)));
+            } else if(standbyMeterValid) {
+                row->setProperty("peakL",static_cast<double>(standby->left[meterIndex]));
+                row->setProperty("peakR",static_cast<double>(standby->right[meterIndex]));
             } else {
                 row->setProperty("peakL",0.);
                 row->setProperty("peakR",0.);
@@ -5689,11 +5700,13 @@ public:
         return {ep,rev,padRouted,fxSafe};
     }
     bool renderDiscard(DiscardSession session,int frames,DiscardScratch& scratch,
-                       std::span<const armix::mixer::DynamicPlayerPcmBlock> padPcm) noexcept {
+                       std::span<const armix::mixer::DynamicPlayerPcmBlock> padPcm,
+                       armix::rt::StandbyMeterMailbox::Frame& meter) noexcept {
         // Only lease-scoped SoundPad PCM is admitted. Browser, application
         // capture and Player retain their separate JUCE lifecycle fences.
         return nativePublisher_.renderDiscardOnly(session.epoch,session.revision,frames,scratch,padPcm,
-           [](armix::mixer::ChannelId,float*,float*,int) noexcept {},session.fxSafe);
+           [](armix::mixer::ChannelId,float*,float*,int) noexcept {},session.fxSafe,
+           meter.left,meter.right,&meter.count);
     }
     bool hasRetainedNativeSession() const noexcept {
         return !channelIdPhysicalPcmActive() && nativeAccepted_.fxOwners && hasAuthoredMixerContent();
@@ -6389,7 +6402,8 @@ public:
         return true;
     }
 
-    juce::var status(juce::AudioIODevice* device) const {
+    juce::var status(juce::AudioIODevice* device,
+                     const armix::rt::StandbyMeterMailbox::Frame* standby=nullptr) const {
         auto out=std::make_unique<juce::DynamicObject>();
         out->setProperty("active",active());
         out->setProperty("topologyFault",topologyFault_.load(std::memory_order_acquire));
@@ -6419,7 +6433,7 @@ public:
         out->setProperty("nativeBusStructural",nativeStructureLive_);
         if(nativePcm)out->setProperty("nativeBus",nativeBusStatus());
         else if(hasAuthoredMixerContent()) {
-            auto retained=nativeBusStatus(true);
+            auto retained=nativeBusStatus(true,standby);
             if(retained.isObject())
                 out->setProperty("retainedNativeBus",std::move(retained));
         }
