@@ -132,6 +132,10 @@ public:
     // CONTROL while stopped or the single audio consumer at a block boundary.
     // Settings are carried by the host's acknowledged packet, not a second mailbox.
     void setAlosisSculpt(const AlosisSculpt& settings) noexcept;
+    // Stopped or the single callback owner. BPM=0 uses decay-derived free time.
+    void setAlosisKaraoke(bool enabled, float bpm=0.f) noexcept {
+        karaokeEnabled_=enabled; karaokeBpm_=bpm;
+    }
     using WetTap = void (*)(void*,float,float) noexcept;
     void setAlosisWetTap(void* user,WetTap tap) noexcept {wetTapUser_=user;wetTap_=tap;}
 
@@ -145,6 +149,8 @@ private:
     struct State;
     std::unique_ptr<State> state_;
     AlosisSculpt sculptSettings_;
+    bool karaokeEnabled_=false;
+    float karaokeBpm_=0.f;
     void* wetTapUser_=nullptr;
     WetTap wetTap_=nullptr;
     std::array<std::atomic<float>, parameterCount> parameters_;

@@ -272,6 +272,23 @@ int main() {
         REQUIRE(!BuiltInFxUserPresetStore::validateSettings(badProfile.catalogId,badProfile.settings));
         REQUIRE(store.saveNew(badProfile).isNotEmpty());
     }
+    auto karaoke=reverb();
+    karaoke.catalogId="armix.builtin.alosis-reverb.v2";
+    karaoke.settings.getDynamicObject()->setProperty("voicing",10);
+    karaoke.settings.getDynamicObject()->setProperty("karaoke",true);
+    juce::var sculpt(juce::Array<juce::var>{});
+    arverb::AlosisSculpt karaokeTone;
+    karaokeTone.values[arverb::AlosisSculpt::air]=4.f;
+    for(float x:karaokeTone.values)sculpt.append(static_cast<double>(x));
+    karaoke.settings.getDynamicObject()->setProperty("sculpt",sculpt);
+    REQUIRE(BuiltInFxUserPresetStore::validateSettings(karaoke.catalogId,karaoke.settings));
+    REQUIRE(!BuiltInFxUserPresetStore::validateSettings("armix.builtin.vocal-reverb.v1",karaoke.settings));
+    karaoke.settings.getDynamicObject()->setProperty("karaoke",1);
+    REQUIRE(!BuiltInFxUserPresetStore::validateSettings(karaoke.catalogId,karaoke.settings));
+    karaoke.settings.getDynamicObject()->setProperty("karaoke",true);
+    sculpt.getArray()->set(1,400.0);
+    REQUIRE(!BuiltInFxUserPresetStore::validateSettings(karaoke.catalogId,karaoke.settings));
+
     auto badReverb=reverb();
     badReverb.settings.getProperty("values",{}).getArray()->set(0,1.5);
     REQUIRE(!BuiltInFxUserPresetStore::validateSettings(badReverb.catalogId,badReverb.settings));

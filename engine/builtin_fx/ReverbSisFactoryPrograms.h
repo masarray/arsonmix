@@ -63,6 +63,7 @@ struct AlosisFactoryProgram {
     const char* name;
     ReverbSisFactoryProgram room;
     arverb::AlosisSculpt sculpt;
+    bool karaoke=false;
 };
 inline constexpr arverb::AlosisSculpt alosisTone(
     float body, float air, float trim, float lowMidHz, float lowMidDb,
@@ -77,7 +78,7 @@ inline constexpr arverb::AlosisSculpt alosisTone(
         12000.f, 0.f, .707f}};
     return tone;
 }
-inline constexpr std::array<AlosisFactoryProgram,16> alosisFactoryPrograms{{
+inline constexpr std::array<AlosisFactoryProgram,17> alosisFactoryPrograms{{
     // room: blend, predelay ms, tail s, size, diffusion, damping Hz, wet HP/LP,
     // mod depth ms, mod rate Hz, width, early, vocal focus (profile remains Alosis).
     {"Default", {1, {{.19f,46.f,1.80f,.87f,.94f,11800.f,260.f,16000.f,.11f,.28f,1.10f,.34f,.57f}}, 10},
@@ -108,6 +109,8 @@ inline constexpr std::array<AlosisFactoryProgram,16> alosisFactoryPrograms{{
     {"K500 Spotlight", {1, {{.30f,75.f,2.88f,1.08f,.95f,13500.f,388.f,16000.f,.12f,.28f,1.14f,.48f,.69f}}, 10},
         alosisTone(2.7f,4.7f,-.45f,510.f,-3.5f,1480.f,-3.8f,-1.2f)},
     {"Sparkling Vocal", {1, {{.31f,43.f,2.08f,1.01f,.89f,13900.f,240.f,17600.f,.08f,.26f,1.16f,.21f,.65f}}, 10},
-        alosisTone(1.9f,2.6f,.4f,475.f,-3.3f,1460.f,-3.2f,-1.1f)}
+        alosisTone(1.9f,2.6f,.4f,475.f,-3.3f,1460.f,-3.2f,-1.1f)},
+    {"Karaoke", {1, {{.27f,44.f,2.f,1.01f,.93f,12200.f,240.f,16400.f,.07f,.26f,1.04f,.18f,.55f}}, 10},
+        alosisTone(1.6f,2.6f,-.3f,470.f,-3.1f,1470.f,-3.0f,-1.0f), true}
 }};
 } // namespace armix::builtin_fx

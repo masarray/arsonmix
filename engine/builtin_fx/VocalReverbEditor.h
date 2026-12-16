@@ -3,6 +3,7 @@
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/FxCaptionPower.h"
 #include "VocalReverbProcessor.h"
+#include <arverb/AlosisKaraoke.hpp>
 #include "ReverbSisGraphiteSkin.h"
 #include "AlosisEditorPanel.h"
 #if defined(ARMIX_REVERB_INTER_EMBEDDED)
@@ -760,7 +761,7 @@ public:
         save_.setLookAndFeel(nullptr);
     }
 
-    static void paintAlosisChassis(juce::Graphics& g) {
+    static void paintAlosisChassis(juce::Graphics& g,bool karaoke) {
         using namespace reverb_ui;
         using A=AlosisPanel;
         juce::ColourGradient chassis(rgb(48,59,72),0.f,0.f,rgb(16,23,29),0.f,482.f,false);
@@ -783,8 +784,8 @@ public:
         if(face)face->draw(g,1.f,juce::AffineTransform::translation(0.f,49.f));
         asset(header,{0,0,768,47});
         asset(wordmark,{21,8.65f,166,31.7f});
-        if(predelay)predelay->draw(g,1.f,juce::AffineTransform::translation(137.f,155.f));
-        if(width)width->draw(g,1.f,juce::AffineTransform::translation(553.f,155.f));
+        if(!karaoke&&predelay)predelay->draw(g,1.f,juce::AffineTransform::translation(137.f,155.f));
+        if(!karaoke&&width)width->draw(g,1.f,juce::AffineTransform::translation(553.f,155.f));
 #else
         g.setColour(rgb(228,209,173));g.setFont(uiFont(26.f));g.drawText("ALOSIS",20,6,180,34,juce::Justification::centredLeft);
 #endif
@@ -807,16 +808,33 @@ public:
         juce::Graphics::ScopedSaveState transformed(g);
         g.addTransform(juce::AffineTransform::scale(alosisScale_));
         // Immutable shared faceplate; spectrum updates don't rerasterise gradients and SVG artwork.
-        static const auto background=[]{
+        const auto makeBackground=[](bool karaoke){
             juce::Image image(juce::Image::ARGB,A::width*2,A::height*2,true);
             juce::Graphics graphics(image);
             graphics.addTransform(juce::AffineTransform::scale(2.f));
-            paintAlosisChassis(graphics);
+            paintAlosisChassis(graphics,karaoke);
             return image;
-        }();
-        g.drawImage(background,{0.f,0.f,float(A::width),float(A::height)});
+        };
+        if(draft_.karaoke){
+            static const auto background=makeBackground(true);
+            g.drawImage(background,{0.f,0.f,float(A::width),float(A::height)});
+            if(g.clipRegionIntersects(karaokeReadout_)){
+                const auto timing=arverb::alosisKaraokeTiming(draft_.values[2],shownKaraokeBpm_);
+                const auto glass=juce::Rectangle<float>(174,117,102,29);
+                g.setColour(juce::Colours::black);g.fillRoundedRectangle(glass,5.f);
+                g.setColour(rgb(65,110,133));g.drawRoundedRectangle(glass,5.f,1.f);
+                drawAlosisDigits(g,juce::String(timing.echoMs,0)+"ms",glass,rgb(136,238,255),7.f,4.f);
+                g.setFont(uiFont(10.f));
+                g.setColour(rgb(165,204,214));
+                g.drawText(shownKaraokeBpm_>0.f?juce::String(shownKaraokeBpm_,1)+" BPM":"AUTO ECHO",
+                    174,95,102,18,juce::Justification::centred);
+            }
+        }else{
+            static const auto background=makeBackground(false);
+            g.drawImage(background,{0.f,0.f,float(A::width),float(A::height)});
+            if(g.clipRegionIntersects(A::inspector))paintAlosisInspector(g);
+        }
         if(g.clipRegionIntersects(A::plot))paintAlosisPlot(g);
-        if(g.clipRegionIntersects(A::inspector))paintAlosisInspector(g);
     }
     void paintAlosisInspector(juce::Graphics& g) {
         using namespace reverb_ui;
@@ -874,6 +892,7 @@ public:
             responseDirty_=false;
         }
         g.strokePath(response_,juce::PathStrokeType(2.6f,juce::PathStrokeType::curved));
+        if(draft_.karaoke)return; // display-only; shaping is automatic in this mode
         for(int i=0;i<int(arverb::AlosisSculpt::bands);++i){
             const auto b=bandPoint(i);const bool active=i==selectedBand_;
             g.setColour(active?A::bandColour(i):rgb(17,39,53));g.fillEllipse(b.x-7.f,b.y-7.f,14.f,14.f);
@@ -1021,7 +1040,7 @@ public:
         if(isAlosis()){
             using A=reverb_ui::AlosisPanel;
             const auto point=e.position/alosisScale_;
-            if(hostOverlay_!=HostOverlay::unavailable){
+            if(!draft_.karaoke&&hostOverlay_!=HostOverlay::unavailable){
                 if(A::reset.toFloat().contains(point)){resetBand();return;}
                 if(A::plot.toFloat().contains(point)){dragBand_=hitBand(point);if(dragBand_>=0){selectedBand_=dragBand_;grabKeyboardFocus();repaintAlosisPlot();}return;}
             }
@@ -1046,11 +1065,11 @@ public:
         draggingWindow_=false;dragBand_=-1;
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
-        if(!isAlosis()||hostOverlay_==HostOverlay::unavailable)return;
+        if(!isAlosis()||draft_.karaoke||hostOverlay_==HostOverlay::unavailable)return;
         const auto i=hitBand(e.position/alosisScale_);if(i>=0){selectedBand_=i;resetBand();}
     }
     bool keyPressed(const juce::KeyPress& k) override {
-        if(!isAlosis()||hostOverlay_==HostOverlay::unavailable)return false;
+        if(!isAlosis()||draft_.karaoke||hostOverlay_==HostOverlay::unavailable)return false;
         using K=juce::KeyPress;
         if(k==K::deleteKey||k==K::backspaceKey){resetBand();return true;}
         const auto band=arverb::AlosisSculpt::frequency(std::size_t(selectedBand_));
@@ -1061,7 +1080,7 @@ public:
         markCustom();return true;
     }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel) override {
-        if(!isAlosis()||hostOverlay_==HostOverlay::unavailable)return;
+        if(!isAlosis()||draft_.karaoke||hostOverlay_==HostOverlay::unavailable)return;
         using A=reverb_ui::AlosisPanel;
         const auto pos=e.position/alosisScale_;
         const int i=A::qReadout.toFloat().contains(pos)?selectedBand_:hitBand(pos);
@@ -1230,7 +1249,11 @@ private:
         draft_.preset=-1;
         preset_.setSelectedId(customPresetItem(),juce::dontSendNotification);
         submitDraft();
-        if(isAlosis())repaintAlosisPlot();
+        if(isAlosis()){
+            repaintAlosisPlot();
+            if(draft_.karaoke)repaint(karaokeReadout_.toFloat().transformedBy(
+                juce::AffineTransform::scale(alosisScale_)).getSmallestIntegerContainer());
+        }
         // Native slider and ComboBox already invalidate their own pixels.
     }
     void syncControls() {
@@ -1241,6 +1264,7 @@ private:
             for(std::size_t i=0;i<sculptKnobs_.size();++i)
                 sculptKnobs_[i].setValue(draft_.sculpt.values[i],juce::dontSendNotification);
             responseDirty_=true;
+            layoutPage();
         }
         repaint();
     }
@@ -1254,6 +1278,16 @@ private:
         }
         if(isAlosis()){
             using A=reverb_ui::AlosisPanel;
+            for(auto& k:sculptKnobs_)k.setVisible(false);
+            for(auto& l:sculptLabels_)l.setVisible(false);
+            labels_[2].setText(draft_.karaoke?"DECAY":"TAIL",juce::dontSendNotification);
+            sculptLabels_[1].setText(draft_.karaoke?"BRIGHTNESS":"AIR",juce::dontSendNotification);
+            if(draft_.karaoke){
+                layoutAlosisKnob(knobs_[2],labels_[2],A::dial(384,127,A::tailDial),A::read(384,182,true),{326,56,116,16});
+                layoutAlosisKnob(sculptKnobs_[1],sculptLabels_[1],A::dial(686,120,A::upperDial),A::read(686,162),{628,66,116,16});
+                repaint();
+                return;
+            }
             layoutAlosisKnob(sculptKnobs_[0],sculptLabels_[0],A::dial(82,120,A::upperDial),A::read(82,162),{24,66,116,16});
             layoutAlosisKnob(sculptKnobs_[1],sculptLabels_[1],A::dial(686,120,A::upperDial),A::read(686,162),{628,66,116,16});
             layoutAlosisKnob(knobs_[1],labels_[1],A::dial(176,194,A::upperDial),A::read(262,226),{218,209,88,18});
@@ -1339,6 +1373,14 @@ private:
         updateFeedbackTooltip();
         const bool ready=processor_.isReady();
         if(isAlosis()){
+            if(draft_.karaoke&&isShowing()){
+                const auto bpm=processor_.karaokeBpm();
+                if(bpm!=shownKaraokeBpm_){
+                    shownKaraokeBpm_=bpm;
+                    repaint(karaokeReadout_.toFloat().transformedBy(
+                        juce::AffineTransform::scale(alosisScale_)).getSmallestIntegerContainer());
+                }
+            }
             if(ready&&isShowing()&&hostOverlay_==HostOverlay::none&&scope_&&scope_->service(processor_)){
                 const auto r=reverb_ui::AlosisPanel::plot.toFloat().transformedBy(juce::AffineTransform::scale(alosisScale_));
                 repaint(r.getSmallestIntegerContainer());
@@ -1364,6 +1406,8 @@ private:
     VocalReverbSettings draft_;
     reverb_ui::DialLook dial_;
     juce::Label title_;
+    inline static const juce::Rectangle<int> karaokeReadout_{170,92,110,58};
+    float shownKaraokeBpm_=0.f;
     juce::ComboBox preset_,algorithm_;
     juce::TextButton prev_,next_,power_,save_;
     armix::ui::FloatingCloseButton close_{"Close Reverb-Sis"};

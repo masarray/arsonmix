@@ -109,7 +109,8 @@ public:
             if(alosis&&!integer(settings,"voicing",arverb::alosisVoicingProfile,arverb::alosisVoicingProfile))return false;
             // Stable v1 portable parameter order; do not persist factory
             // index, mixer identity, bypass or a vendor-specific blob.
-            if(!containsOnly(settings,{"algorithm","values","voicing"})||
+            if(!(alosis?containsOnly(settings,{"algorithm","values","voicing","karaoke","sculpt"})
+                       :containsOnly(settings,{"algorithm","values","voicing"}))||
                !integer(settings,"algorithm",0,3)||
                (settings.getDynamicObject()->hasProperty("voicing")&&
                 !integer(settings,"voicing",0,alosis?arverb::alosisVoicingProfile:9)))return false;
@@ -124,6 +125,23 @@ public:
                 if(!std::isfinite(x)||x < -1.e6||x > 1.e6)return false;
                 const float f=static_cast<float>(x);
                 if(f<lo[i]||f>hi[i])return false;
+            }
+            if(alosis){
+                auto* obj=settings.getDynamicObject();
+                if(obj->hasProperty("karaoke")&&!boolean(settings,"karaoke"))return false;
+                if(obj->hasProperty("sculpt")){
+                    const auto record=settings.getProperty("sculpt",{});
+                    arverb::AlosisSculpt sculpt;
+                    if(!record.isArray()||record.size()!=int(sculpt.values.size()))return false;
+                    for(std::size_t i=0;i<sculpt.values.size();++i){
+                        const auto& x=(*record.getArray())[static_cast<int>(i)];
+                        if(!(x.isInt()||x.isDouble()))return false;
+                        const double n=static_cast<double>(x);
+                        if(!std::isfinite(n)||std::abs(n)>1.e6)return false;
+                        sculpt.values[i]=static_cast<float>(n);
+                    }
+                    if(!sculpt.valid())return false;
+                }
             }
             return true;
         }

@@ -4,6 +4,7 @@
 #endif
 #include "../engine/builtin_fx/ReverbSisFactoryPrograms.h"
 #include "../third_party/arsonverb/src/dsp/Primitives.hpp"
+#include <arverb/AlosisKaraoke.hpp>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -32,6 +33,67 @@ int main() {
         const auto air=10.*std::log10(cubic/linear);
         assert(air>1.8&&air<2.1);
         std::printf("12 kHz fractional read: %+.2f dB vs linear\n",air);
+    }
+    // Production stereo engine: subtract the identical plate (including automatic
+    // predelay) to observe only the extra echo. The second tap must change sides.
+    for(const double rate:{44100.,48000.,96000.,192000.}){
+        for(const float bpm:{0.f,120.f}){
+            const auto timing=alosisKaraokeTiming(2.f,bpm);
+            assert(std::abs(timing.preMs-44.f)<.001f&&
+                   std::abs(timing.echoMs-(bpm?375.f:440.f))<.001f);
+            const auto tap=static_cast<std::size_t>(std::lround(rate*.001*timing.echoMs));
+            const auto start=static_cast<std::size_t>(rate*.10);
+            const auto n=3*tap+start+2048;
+            const auto run=[&](bool karaoke,bool dry,bool singing,int block){
+                Engine e;
+                const auto& p=alosisFactoryPrograms.back();
+                assert(p.karaoke);
+                for(std::size_t k=0;k<p.room.values.size();++k)
+                    e.setParameter(static_cast<Parameter>(k),p.room.values[k]);
+                e.setParameter(Parameter::PreDelayMs,timing.preMs);
+                e.setAlosisSculpt(p.sculpt);
+                e.setVoicing(alosisVoicingProfile);
+                e.setAlosisKaraoke(karaoke,bpm);
+                if(dry)e.setParameter(Parameter::Mix,0.f);
+                e.prepare(rate,true);
+                std::vector<float> in(n),l(n),r(n);
+                in[start]=.35f;
+                // Sustained vocal-like tone around first repeat (after impulse).
+                // Its own echo occurs later and cannot enter the measured window.
+                if(singing)for(auto j=start+tap-static_cast<std::size_t>(rate*.095);
+                    j<start+tap+static_cast<std::size_t>(rate*.06);++j)
+                    in[j]=.37f*std::sin(float(2.*detail::kPi*223.*j/rate));
+                for(std::size_t j=0;j<n;j+=block)
+                    e.process(in.data()+j,in.data()+j,l.data()+j,r.data()+j,std::min<std::size_t>(block,n-j));
+                if(dry)assert(in==l&&in==r);
+                for(std::size_t j=0;j<n;++j)assert(std::isfinite(l[j])&&std::isfinite(r[j]));
+                return std::array{std::move(l),std::move(r)};
+            };
+            const auto plate=run(false,false,false,64);
+            const auto echo=run(true,false,false,64);
+            const auto alternate=run(true,false,false,257);
+            assert(echo==alternate);
+            run(true,true,false,64);
+            const auto singer=run(true,false,true,64),singerPlate=run(false,false,true,64);
+            std::array<double,2> first{},second{};
+            double duringVocal=0.;
+            for(int ch=0;ch<2;++ch){
+                for(std::size_t j=0;j<start+tap-2;++j)assert(plate[ch][j]==echo[ch][j]);
+                for(std::size_t j=0;j<static_cast<std::size_t>(rate*.002);++j){
+                    const auto a=start+tap-1+j,b=start+2*tap-1+j;
+                    const double d1=echo[ch][a]-plate[ch][a],d2=echo[ch][b]-plate[ch][b];
+                    first[ch]+=d1*d1;second[ch]+=d2*d2;
+                    const double sung=singer[ch][a]-singerPlate[ch][a];
+                    duringVocal+=sung*sung;
+                }
+            }
+            assert(first[0]>1.e-5&&first[0]>4.*first[1]);
+            assert(second[1]>1.e-7&&second[1]>2.*second[0]);
+            const auto duckDb=10.*std::log10(duringVocal/(first[0]+first[1]));
+            assert(duckDb < -4.&&duckDb > -22.);
+            std::printf("Karaoke %.0f Hz | %.0f ms | left/right repeats | %.1f dB echo duck\n",
+                        rate,timing.echoMs,duckDb);
+        }
     }
     for(const float rate:{44100.f,48000.f,96000.f,192000.f}) {
         const auto attenuation=[rate](float freq) {

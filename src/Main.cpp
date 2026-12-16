@@ -4333,6 +4333,14 @@ private:
                 for(float x:snapshot.values)values.append(static_cast<double>(x));
                 settings.getDynamicObject()->setProperty("algorithm",snapshot.algorithm);
                 if(snapshot.voicing)settings.getDynamicObject()->setProperty("voicing",snapshot.voicing);
+                if(catalog==R::alosisIdentity){
+                    if(snapshot.karaoke)settings.getDynamicObject()->setProperty("karaoke",true);
+                    if(snapshot.sculpt.values!=arverb::AlosisSculpt{}.values){
+                        juce::var sculpt(juce::Array<juce::var>{});
+                        for(float x:snapshot.sculpt.values)sculpt.append(static_cast<double>(x));
+                        settings.getDynamicObject()->setProperty("sculpt",sculpt);
+                    }
+                }
                 settings.getDynamicObject()->setProperty("values",values);
                 armix::storage::BuiltInFxUserPreset entry;
                 entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
@@ -4357,6 +4365,13 @@ private:
                 S next;next.preset=-1;
                 next.algorithm=static_cast<int>(entry.settings.getProperty("algorithm",{}));
                 next.voicing=static_cast<int>(entry.settings.getProperty("voicing",0));
+                if(catalog==R::alosisIdentity){
+                    next.karaoke=static_cast<bool>(entry.settings.getProperty("karaoke",false));
+                    const auto sculpt=entry.settings.getProperty("sculpt",{});
+                    if(const auto* entries=sculpt.getArray())
+                        for(std::size_t i=0;i<next.sculpt.values.size();++i)
+                            next.sculpt.values[i]=static_cast<float>(static_cast<double>((*entries)[static_cast<int>(i)]));
+                }
                 const auto values=entry.settings.getProperty("values",{});
                 for(std::size_t i=0;i<next.values.size();++i)
                     next.values[i]=static_cast<float>(static_cast<double>((*values.getArray())[static_cast<int>(i)]));
@@ -12028,6 +12043,8 @@ private:
                 vocal->publishMusicGrid(bpm,anchor,epoch,revision);
             if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor*>(p))
                 delay->publishMusicObservation(observation,ch.value,now);
+            if(auto* reverb=dynamic_cast<armix::builtin_fx::VocalReverbProcessor*>(p))
+                reverb->publishKaraokeMusic(observation,ch.value,now);
         });
     }
 

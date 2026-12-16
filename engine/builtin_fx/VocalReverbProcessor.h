@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMidiScalarOwner.h"
 #include "ReverbSisFactoryPrograms.h"
+#include "vocal_delay/MusicFollow.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
@@ -19,6 +20,7 @@ struct VocalReverbSettings {
     int preset=0;    // -1 means edited
     int voicing=5; // legacy default; actual factory identity is explicit
     arverb::AlosisSculpt sculpt{};
+    bool karaoke=false;
 };
 inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
     if(v.voicing<0||v.voicing>static_cast<int>(arverb::maxVoicingProfile)||v.algorithm<0||v.algorithm>=static_cast<int>(arverb::algorithmCount)||
@@ -30,7 +32,7 @@ inline bool validVocalReverbSettings(const VocalReverbSettings& v) noexcept {
            v.values[i]>d.maximum) return false;
     }
     return v.sculpt.valid() && (v.voicing==static_cast<int>(arverb::alosisVoicingProfile)||
-        v.sculpt.values==arverb::AlosisSculpt{}.values);
+        (!v.karaoke&&v.sculpt.values==arverb::AlosisSculpt{}.values));
 }
 inline VocalReverbSettings vocalReverbFactoryPreset(int index) {
     if(index<0||index>=reverbSisPresetCount)index=0;
@@ -52,22 +54,24 @@ public:
     static constexpr int stateBytes=16+static_cast<int>(arverb::parameterCount)*4;
     static constexpr int albumStateBytes=stateBytes+4;
     static constexpr int sculptStateBytes=albumStateBytes+int(arverb::AlosisSculpt::count)*4;
+    static constexpr int karaokeStateBytes=sculptStateBytes+4;
     // v1 original, v2 historical Album, v3 Signature, v4 Vocal Anchor, v5 Studio Finish, v6 Singer Feel, v7 Angelic Silk, v8 Coherent Silk, v9 Fresh Air, v10 Post-Sum Silk.
     static bool decodeState(const void* data,int bytes,VocalReverbSettings& s) {
-        if(!data||(bytes!=stateBytes&&bytes!=albumStateBytes&&bytes!=sculptStateBytes))return false;
+        if(!data||(bytes!=stateBytes&&bytes!=albumStateBytes&&bytes!=sculptStateBytes&&bytes!=karaokeStateBytes))return false;
         s={};
         juce::MemoryInputStream in(data,static_cast<std::size_t>(bytes),false);
         if(in.readInt()!=0x41565242)return false;
         const int version=in.readInt();
-        if(version<1||version>12||
-           bytes!=(version==1?stateBytes:version==12?sculptStateBytes:albumStateBytes))return false;
+        if(version<1||version>13||
+           bytes!=(version==1?stateBytes:version==13?karaokeStateBytes:version==12?sculptStateBytes:albumStateBytes))return false;
         s.preset=in.readInt();s.algorithm=in.readInt();
         for(auto& x:s.values)x=in.readFloat();
         const int flag=version==1?0:in.readInt();
         s.voicing=flag;
-        if(version==12)for(auto& v:s.sculpt.values)v=in.readFloat();
+        if(version>=12)for(auto& v:s.sculpt.values)v=in.readFloat();
+        if(version==13){if(in.readInt()!=1)return false;s.karaoke=true;}
         return ((version==1&&flag==0)||(version==2&&(flag==0||flag==1))||
-                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7)||(version==9&&flag==8)||(version==10&&flag==9)||((version==11||version==12)&&flag==static_cast<int>(arverb::alosisVoicingProfile)))&&in.isExhausted()&&validVocalReverbSettings(s);
+                (version==3&&flag==2)||(version==4&&flag==3)||(version==5&&flag==4)||(version==6&&flag==5)||(version==7&&flag==6)||(version==8&&flag==7)||(version==9&&flag==8)||(version==10&&flag==9)||((version>=11&&version<=13)&&flag==static_cast<int>(arverb::alosisVoicingProfile)))&&in.isExhausted()&&validVocalReverbSettings(s);
     }
 private:
     static constexpr std::size_t scopeFrames=2048;
@@ -96,8 +100,40 @@ public:
         if(!alosis_)return vocalReverbFactoryPreset(i);
         if(i<0||i>=factoryPresetCount())i=0;
         const auto& p=alosisFactoryPrograms[static_cast<std::size_t>(i)];
-        return {p.room.values,p.room.algorithm,i,p.room.voicing,p.sculpt};
+        return {p.room.values,p.room.algorithm,i,p.room.voicing,p.sculpt,p.karaoke};
     }
+    // CONTROL only, reusing the main mixer MUSIC estimator/lock policy.
+    // Keep the last valid interval across silence. This is not saved tempo.
+    void publishKaraokeMusic(const vocal_delay::MusicObservation& o,
+                             std::uint64_t own,double now) noexcept {
+        if(!alosis_)return;
+        if(!desired_.karaoke){
+            if(karaokeFollow_.enabled()){
+                karaokeFollow_.enable(false);
+                karaokeTempo_={};
+                karaokeBpm_.store(0.f,std::memory_order_relaxed);
+            }
+            return;
+        }
+        if(!karaokeFollow_.enabled()){
+            karaokeFollow_.enable(true);
+            karaokeTempo_.division=2; // dotted eighth (.75 quarters)
+        }
+        auto next=karaokeTempo_;
+        auto observation=o;
+        observation.locked=o.locked&&o.confidence>=.65f;
+        // Half-BPM buckets reject sub-BPM estimator flutter without tracking pitch.
+        if(observation.locked&&observation.bpm>=40.f&&observation.bpm<=240.f)
+            observation.bpm=std::round(observation.bpm*2.f)*.5f;
+        if(karaokeFollow_.update(observation,own,now,karaokeTempo_,next)){
+            if(!karaokeTempo_.bpmQuarter||
+               std::abs(int(next.bpmQuarter)-int(karaokeTempo_.bpmQuarter))>=4){
+                karaokeTempo_=next;
+                karaokeBpm_.store(float(next.bpmQuarter)*.25f,std::memory_order_relaxed);
+            }
+        }
+    }
+    float karaokeBpm() const noexcept {return karaokeBpm_.load(std::memory_order_relaxed);}
     bool wetReturnMode() const noexcept {return wetReturn_;}
     bool bypassToSilence() const noexcept override {return wetReturn_;}
     bool acceptsMidi() const override {return false;}
@@ -202,6 +238,7 @@ public:
             if(!observe) resetScopeCapture();
             engine_.setAlosisWetTap(this,observe?&receiveWetSample:nullptr);
         }
+        if(alosis_)engine_.setAlosisKaraoke(renderKaraoke_,karaokeBpm_.load(std::memory_order_relaxed));
         engine_.process(left,right,left,right,frames);
         if(measure) {
             meterOutputL_.store(meterPeak(left,frames),std::memory_order_relaxed);
@@ -238,6 +275,7 @@ public:
         edit.algorithm=requestedAlgorithm_.load(std::memory_order_seq_cst);
         edit.preset=requestedPreset_.load(std::memory_order_seq_cst);
         edit.voicing=requestedVoicing_.load(std::memory_order_seq_cst);
+        if(alosis_)edit.karaoke=requestedKaraoke_.load(std::memory_order_seq_cst);
         const auto capturedId=requestedId_.load(std::memory_order_seq_cst);
         const auto* fence=requestedFence_.load(std::memory_order_seq_cst);
         const auto generation=requestedGeneration_.load(std::memory_order_seq_cst);
@@ -274,6 +312,7 @@ private:
         requestedAlgorithm_.store(v.algorithm,std::memory_order_seq_cst);
         requestedPreset_.store(v.preset,std::memory_order_seq_cst);
         requestedVoicing_.store(v.voicing,std::memory_order_seq_cst);
+        if(alosis_)requestedKaraoke_.store(v.karaoke,std::memory_order_seq_cst);
         requestedFence_.store(fence,std::memory_order_seq_cst);
         requestedGeneration_.store(generation,std::memory_order_seq_cst);
         requestedId_.store(id,std::memory_order_seq_cst);
@@ -376,13 +415,14 @@ public:
         }
         juce::MemoryOutputStream writer(out,false);
         writer.writeInt(0x41565242); // AVRB, distinct from factory VST3
-        const bool sculpt=alosis_&&accepted.sculpt.values!=arverb::AlosisSculpt{}.values;
-        writer.writeInt(sculpt?12:accepted.voicing+1);
+        const bool sculpt=alosis_&&(accepted.karaoke||accepted.sculpt.values!=arverb::AlosisSculpt{}.values);
+        writer.writeInt(accepted.karaoke?13:sculpt?12:accepted.voicing+1);
         writer.writeInt(accepted.preset);
         writer.writeInt(accepted.algorithm);
         for(const auto v:accepted.values)writer.writeFloat(v);
         if(accepted.voicing)writer.writeInt(accepted.voicing);
         if(sculpt)for(const float v:accepted.sculpt.values)writer.writeFloat(v);
+        if(accepted.karaoke)writer.writeInt(1);
         writer.flush();
     }
     // Detached logical editor is CONTROL-owned, never installed in PCM.
@@ -396,7 +436,8 @@ public:
         getStateInformation(out);
         if(out.getSize()!=static_cast<std::size_t>(stateBytes)&&
            out.getSize()!=static_cast<std::size_t>(albumStateBytes)&&
-           out.getSize()!=static_cast<std::size_t>(sculptStateBytes)){
+           out.getSize()!=static_cast<std::size_t>(sculptStateBytes)&&
+           out.getSize()!=static_cast<std::size_t>(karaokeStateBytes)){
             out.reset();return false;
         }
         return true;
@@ -450,14 +491,19 @@ private:
     std::uint64_t tailDrainLimit() const noexcept {
         const float decay=acceptedValues_[static_cast<std::size_t>(
             arverb::Parameter::DecaySeconds)].load(std::memory_order_relaxed);
-        return static_cast<std::uint64_t>(rate_*(0.7+2.5*static_cast<double>(decay)));
+        const double window=0.7+2.5*static_cast<double>(decay);
+        return static_cast<std::uint64_t>(rate_*(renderKaraoke_?std::max(window,6.0):window));
     }
     void applyToEngine(const VocalReverbSettings& settings) noexcept {
         for(std::size_t i=0;i<settings.values.size();++i)
             engine_.setParameter(static_cast<arverb::Parameter>(i),settings.values[i]);
         engine_.setAlgorithm(static_cast<arverb::Algorithm>(settings.algorithm));
         engine_.setVoicing(static_cast<unsigned>(settings.voicing));
-        if(alosis_)engine_.setAlosisSculpt(settings.sculpt);
+        if(alosis_){
+            engine_.setAlosisSculpt(settings.sculpt);
+            renderKaraoke_=settings.karaoke;
+            engine_.setAlosisKaraoke(renderKaraoke_,karaokeBpm_.load(std::memory_order_relaxed));
+        }
     }
     // All fields atomic: the GUI/save thread cannot race audio callback writes.
     // An odd sequence denotes a partial packet, even means complete.
@@ -470,6 +516,7 @@ private:
         acceptedAlgorithm_.store(s.algorithm,std::memory_order_seq_cst);
         acceptedPreset_.store(s.preset,std::memory_order_seq_cst);
         acceptedVoicing_.store(s.voicing,std::memory_order_seq_cst);
+        if(alosis_)acceptedKaraoke_.store(s.karaoke,std::memory_order_seq_cst);
         acceptedSequence_.fetch_add(1,std::memory_order_seq_cst);
         appliedId_.store(id,std::memory_order_release);
         terminalId_.store(id,std::memory_order_release);
@@ -485,6 +532,7 @@ private:
             v.algorithm=acceptedAlgorithm_.load(std::memory_order_seq_cst);
             v.preset=acceptedPreset_.load(std::memory_order_seq_cst);
             v.voicing=acceptedVoicing_.load(std::memory_order_seq_cst);
+            if(alosis_)v.karaoke=acceptedKaraoke_.load(std::memory_order_seq_cst);
             const auto after=acceptedSequence_.load(std::memory_order_seq_cst);
             if(before==after)return true;
         }
@@ -504,6 +552,11 @@ private:
     const std::unique_ptr<WetScopeState> scope_;
     std::atomic<int> requestedAlgorithm_{1},requestedPreset_{0};
     std::atomic<int> requestedVoicing_{5};
+    std::atomic<bool> requestedKaraoke_{false},acceptedKaraoke_{false};
+    vocal_delay::MusicFollow karaokeFollow_{}; // message thread
+    vocal_delay::Parameters karaokeTempo_{};
+    std::atomic<float> karaokeBpm_{0.f};
+    bool renderKaraoke_=false; // callback, or stopped preparation only
     std::atomic<std::uint32_t> requestedSequence_{0};
     std::atomic<std::uint64_t> requestedId_{0},requestedGeneration_{0},terminalId_{0};
     std::atomic<const std::atomic<uint64_t>*> requestedFence_{nullptr};

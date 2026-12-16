@@ -147,6 +147,40 @@ int main() {
         auto fromShow=entry->prepare(48000.,128,newState.getData(),int(newState.getSize()));
         assert(fromShow&&dynamic_cast<P*>(fromShow.get())->desiredSettings().sculpt.values==edited.sculpt.values);
         assert(!P::decodeState(newState.getData(),int(newState.getSize())-1,read));
+        {
+            const auto karaoke=p->factoryPreset(p->factoryPresetCount()-1);
+            assert(karaoke.karaoke&&juce::String(p->factoryPresetName(karaoke.preset))=="Karaoke");
+            assert(p->queueSettings(karaoke));
+            pcm.clear();p->processBlock(pcm,midi);
+            juce::MemoryBlock state;
+            p->getStateInformation(state);
+            assert(state.getSize()==P::karaokeStateBytes);
+            assert(P::decodeState(state.getData(),int(state.getSize()),read)&&read.karaoke);
+            assert(!old->prepare(48000.,128,state.getData(),int(state.getSize())));
+            const auto reopened=entry->prepare(48000.,128,state.getData(),int(state.getSize()));
+            auto* karaokeProcessor=dynamic_cast<P*>(reopened.get());
+            assert(karaokeProcessor&&karaokeProcessor->desiredSettings().karaoke);
+            using armix::builtin_fx::vocal_delay::MusicObservation;
+            auto observation=MusicObservation{7,1,1,1000,120.f,.9f,true};
+            karaokeProcessor->publishKaraokeMusic(observation,7,50.);
+            assert(karaokeProcessor->karaokeBpm()==0.f); // refuses to hear its own strip
+            karaokeProcessor->publishKaraokeMusic(observation,6,100.);
+            assert(karaokeProcessor->karaokeBpm()==0.f);
+            observation.frame+=24000;
+            karaokeProcessor->publishKaraokeMusic(observation,6,600.);
+            assert(karaokeProcessor->karaokeBpm()==120.f);
+            observation.locked=false;
+            karaokeProcessor->publishKaraokeMusic(observation,6,900.);
+            assert(karaokeProcessor->karaokeBpm()==120.f); // hold last confirmed grid
+            std::unique_ptr<juce::AudioProcessorEditor> simple(karaokeProcessor->createEditor());
+            assert(simple);
+            int visibleDials=0;
+            for(auto* child:simple->getChildren())
+                if(dynamic_cast<juce::Slider*>(child)&&child->isVisible())++visibleDials;
+            assert(visibleDials==2);
+            assert(p->queueSettings(edited));
+            pcm.clear();p->processBlock(pcm,midi);
+        }
         auto malformed=edited;malformed.sculpt.values[3]=std::numeric_limits<float>::quiet_NaN();
         assert(!p->queueSettings(malformed));
         p->requestWetScope();

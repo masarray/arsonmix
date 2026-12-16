@@ -159,3 +159,30 @@ without adding a full-window blur or switching the application renderer.
 ### Sculpt EQ native geometry
 
 [Figma master 1159:2](https://www.figma.com/design/fI4OYD8s0Tj91TmIZKQpcW?node-id=1159-2), 768 × 482. Save, Power and Close use the same 35 × 29 lens; state and glyph still distinguish them. BODY, AIR, PRE-DELAY and WIDTH use 78 px controls; TAIL uses 106 px. The renderer draws the value arc, then the short contact shadow, then the stationary metal PNG with its baked notch removed; the value is shown only by the glowing arc/tip. Standard readouts are 76 × 22 with fixed side padding; TAIL is 88 × 24. Values, EQ curve, and wet spectrum still come from real settings/signal, never from the artwork. The packaged Windows FIELD visual probe captures the actual editor through the fixed S/M/L keys (80%, 100%, 120%) without opening an audio device. The chosen scale persists; the host caps the displayed scale only if the available workspace is too small. There is no drag-grip or decorative trim line at the bottom edge.
+
+## Karaoke program (opt-in)
+The Alesis [MicroVerb 4 reference manual](https://www.alesis.com/rscdn/981/documents/microverb4_manual.pdf#page=28)
+establishes the combined delay/reverb and musical tap approach; the timing
+policy below is original, not a claim to reproduce Alesis hardware. The
+[TC2290 dynamic-delay design](https://www.tcelectronic.com/en/products/0815-aak)
+is a reference for reducing audible repeats during a performance.
+
+Select **Karaoke** in Alosis's preset selector. The two controls are Decay and
+Brightness; the wet spectrum and echo interval remain visible. A dedicated
+versioned mode bit survives editing, Save and Open. Old factory slots and
+sessions remain reverb-only. Existing settings and other FX are not migrated.
+At 2 s decay, the plate starts at approximately 44 ms. A stable 120 BPM on
+the existing MUSIC source yields a 375 ms dotted-eighth echo; without a
+verified tempo the 2 s program uses a 440 ms interval. A briefly lost clock
+does not jump the echo. New intervals crossfade at the wet taps. Decay sets
+the echo feedback envelope as well as plate decay; the echo does not add the
+plate pre-delay to its first tap. Repeats are band-limited, cross-fed L/R and
+ducked by dry vocal activity at their return. A small post-duck feed puts
+those repeats inside the same plate; no signal returns from the plate to the
+echo loop. The new bounded buffers are prepared only for Alosis, never in the
+callback. Existing dry processing and zero host latency are unchanged.
+
+Karaoke PCM assertions cover exact unbuffered dry at Mix 0, both timing
+modes, stereo tap order, wet duck, 64/257-sample partition equality and
+four sample rates. Final vocal character still requires matched-level
+listening in Windows on actual microphone recordings.

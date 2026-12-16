@@ -1,3 +1,4 @@
+#include "arverb/AlosisKaraoke.hpp"
 #include "arverb/Reverb.hpp"
 #include "dsp/Primitives.hpp"
 
@@ -217,6 +218,74 @@ struct AlosisLateField {
     }
 };
 
+// Two cross-feedback rings only; the plate tank is never in the echo loop.
+// On retime, crossfade fixed reads rather than slewing delay (pitch bends).
+struct KaraokeEcho {
+    Delay ring[2];
+    LowPass low[2], high[2];
+    Delay::FractionalTap current{}, next{};
+    AlosisKaraokeTiming timing{};
+    float scale=0.f, lowCoeff=0.f, highCoeff=0.f, step=0.f;
+    float target=0.f, activeTime=0.f, nextTime=0.f, blend=1.f;
+    float wet=0.f, regen=0.f, lastDecay=-1.f, lastBpm=-1.f;
+    std::size_t flush=0;
+    bool prepared=false;
+    void prepare(float fs,bool enabled) {
+        prepared=enabled;
+        if(!enabled)return;
+        for(auto& r:ring)r.prepare(static_cast<std::size_t>(std::ceil(fs*1.125f)));
+        scale=.001f*fs;
+        lowCoeff=lowPassCoeff(310.f,fs);
+        highCoeff=lowPassCoeff(6100.f,fs);
+        step=1.f/(.045f*fs);
+    }
+    void reset() noexcept {
+        if(prepared)for(auto& r:ring)r.reset();
+        for(auto& f:low)f.reset();
+        for(auto& f:high)f.reset();
+        flush=0; wet=regen=target=activeTime=nextTime=0.f;
+        blend=1.f; lastDecay=lastBpm=-1.f;
+    }
+    void configure(float decay,float bpm) noexcept {
+        if(decay==lastDecay&&bpm==lastBpm)return;
+        lastDecay=decay;lastBpm=bpm;timing=alosisKaraokeTiming(decay,bpm);
+        target=timing.echoMs*scale;
+        if(!flush){
+            current=next=ring[0].prepareTap(target);
+            activeTime=nextTime=target;
+            blend=1.f;
+            regen=timing.feedback;
+        }
+    }
+    void process(bool on,float mono,float envelope,float& l,float& r) noexcept {
+        if(on)flush=ring[0].data.size();
+        else if(!flush)return;
+        else --flush;
+        wet=on?std::min(1.f,wet+step):std::max(0.f,wet-step);
+        if(blend>=1.f&&target!=activeTime){
+            next=ring[0].prepareTap(target);
+            nextTime=target;
+            blend=0.f;
+        }
+        float a=ring[0].readPrepared(current),b=ring[1].readPrepared(current);
+        if(blend<1.f){
+            a+=blend*(ring[0].readPrepared(next)-a);
+            b+=blend*(ring[1].readPrepared(next)-b);
+            blend=std::min(1.f,blend+step);
+            if(blend>=1.f){current=next;activeTime=nextTime;}
+        }
+        regen+=step*(timing.feedback-regen);
+        // Colour repeats progressively; no gain boost or duck in feedback.
+        const float x=high[0].process(a-low[0].process(a,lowCoeff),highCoeff);
+        const float y=high[1].process(b-low[1].process(b,lowCoeff),highCoeff);
+        ring[0].push(on?mono*wet+regen*y:0.f);
+        ring[1].push(on?regen*x:0.f);
+        const float gain=wet*.30f*(1.f-.84f*envelope/(.055f+envelope));
+        l=gain*x;
+        r=gain*y;
+    }
+};
+
 }  // namespace
 
 const ParameterInfo& parameterInfo(Parameter parameter) noexcept {
@@ -272,6 +341,7 @@ struct Engine::State {
     detail::SilkDeEsser silkDeEsser;
     detail::AlosisHarmonicColour alosisColour;
     AlosisLateField alosisLateField;
+    KaraokeEcho karaokeEcho;
     AlosisWetSculpt sculpt;
     detail::PostSumSilkGuard postSumSilk;
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
@@ -333,6 +403,7 @@ struct Engine::State {
         silkDeEsser.reset();
         alosisColour.reset();
         alosisLateField.reset();
+        karaokeEcho.reset();
         postSumSilk.reset();
         angelicSideLow.reset();
         coherentEarlyLow.reset();
@@ -424,6 +495,8 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.silkDeEsser.prepare(fs);
     if(musicalReturn) {s.alosisColour.prepare(fs);s.sculpt.set(sculptSettings_,fs,true);}
     s.alosisLateField.prepare(fs,musicalReturn);
+    s.karaokeEcho.prepare(fs,musicalReturn&&!wetOnly&&
+        voicing_.load(std::memory_order_relaxed)==alosisVoicingProfile);
     s.postSumSilk.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
@@ -448,6 +521,10 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.preTapCurrent = s.preTapNext = s.preTapTarget =
         s.smooth[static_cast<unsigned>(Parameter::PreDelayMs)]
         * s.millisecondsToSamples;
+    if(karaokeEnabled_&&s.karaokeEcho.prepared){
+        s.karaokeEcho.configure(s.smooth[static_cast<unsigned>(Parameter::DecaySeconds)],karaokeBpm_);
+        s.preTapCurrent=s.preTapNext=s.preTapTarget=s.karaokeEcho.timing.preMs*s.millisecondsToSamples;
+    }
     s.sizeTapCurrent = s.sizeTapNext = s.sizeTapTarget =
         s.smooth[static_cast<unsigned>(Parameter::Size)];
     s.preTapBlend = s.sizeTapBlend = 1.0f;
@@ -686,7 +763,10 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     }};
     // Publish only the latest requested tap locations; avoid repeatedly
     // interrupting an in-flight morph and introducing discontinuities.
-    s.preTapTarget = target[idx(Parameter::PreDelayMs)] * s.millisecondsToSamples;
+    const bool karaoke=alosis&&s.karaokeEcho.prepared&&karaokeEnabled_;
+    if(karaoke)s.karaokeEcho.configure(target[idx(Parameter::DecaySeconds)],karaokeBpm_);
+    s.preTapTarget = (karaoke?s.karaokeEcho.timing.preMs:target[idx(Parameter::PreDelayMs)])
+        * s.millisecondsToSamples;
     s.sizeTapTarget = target[idx(Parameter::Size)];
     // Block-local prepared taps: re-prime from authoritative state every
     // callback, including after transport reset and sample-rate changes.
@@ -873,10 +953,14 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         s.early[0].push(preL);
         s.early[1].push(preR);
 
+        float echoL=0.f,echoR=0.f;
+        const bool echoRunning=karaoke||(alosis&&s.karaokeEcho.flush);
+        if(echoRunning)s.karaokeEcho.process(karaoke,.5f*(inL+inR),s.duckEnvelope,echoL,echoR);
         const float earlySend = 0.28f + 0.12f * density;
         const float directSend = 1.0f - earlySend;
         float diffL = preL * directSend + earlyL * earlySend;
         float diffR = preR * directSend + earlyR * earlySend;
+        if(echoRunning){diffL+=.13f*echoL;diffR+=.13f*echoR;}
         for (int i = 0; i < 4; ++i) {
             diffL = s.diffuser[0][i].process(diffL, g);
             diffR = s.diffuser[1][i].process(diffR, g);
@@ -1027,6 +1111,7 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             if(s.freshBlend>0.f)silkDuck=clamp(silkDuck*(1.f+.75f*s.freshBlend),0.f,1.f);
             s.silkDeEsser.process(wetL,wetR,silkDuck,s.angelicBlend*(1.f-s.postSumSilkBlend));
         }
+        if(echoRunning){wetL+=echoL;wetR+=echoR;}
         const float mid = 0.5f * (wetL + wetR);
         float side = 0.5f * (wetL - wetR);
         // Filter the unscaled side, then apply Width. A changing Width must
