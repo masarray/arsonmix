@@ -265,9 +265,11 @@ public:
         useDevice.setVisible(true);manual.setVisible(true);
         setTitle(caption());resized();repaint();
     }
-    void setStarterSoundPadOffer(bool available){
-        if(soundPadOffer==available)return;
+    void setStarterSoundPadOffer(bool available,bool hasStarterEffects=false){
+        hasStarterEffects=available&&hasStarterEffects;
+        if(soundPadOffer==available&&soundPadHasStarterEffects==hasStarterEffects)return;
         soundPadOffer=available;
+        soundPadHasStarterEffects=hasStarterEffects;
         if(phase==Stage::standby)refreshIdle();
     }
     bool canOfferContextHelp() const noexcept {
@@ -292,7 +294,7 @@ public:
     bool inputRoutingInProgress() const noexcept{return phase==Stage::inputPreparing;}
     bool hasPriorityDevicePrompt() const noexcept {return phase==Stage::recovery||phase==Stage::preparing;}
     bool canNarratePassive() const noexcept {
-        return isVisible()&&!dismissed&&!languagePending&&((phase==Stage::standby&&!quietMicOffer)||phase==Stage::advice);
+        return isVisible()&&!dismissed&&!languagePending&&((phase==Stage::standby&&!quietMicOffer&&!soundPadOffer)||phase==Stage::advice);
     }
     void offerRestoredSession(const juce::String& detail){
         pendingRestoreDetail=detail;
@@ -645,7 +647,9 @@ private:
         hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
             local(" as your mic on CH 1?"," sebagai mic di CH 1?"):
             quietMicOffer?local("Your mic sounds quiet. Turn it up a little?","Mic kamu terdengar pelan. Mau saya naikkan sedikit?"):
-            soundPadOffer?local("Want a laugh button and other SoundPad effects?","Mau tombol efek ketawa di SoundPad?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
+            soundPadOffer?(soundPadHasStarterEffects?
+                local("Want a laugh button and other SoundPad effects?","Mau tombol efek ketawa di SoundPad?"):
+                local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
     }
@@ -1019,7 +1023,7 @@ private:
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
     juce::File languageFile;
     bool languagePending=false,switchChoosing=false;
-    bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,vocalOffer=false,needsManualHelp=false;
+    bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,soundPadHasStarterEffects=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     bool standbyConsent=false;

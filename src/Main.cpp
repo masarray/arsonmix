@@ -15353,12 +15353,12 @@ private:
     using StarterSoundPad=armix::soundpad::StarterPack;
     std::future<std::optional<StarterSoundPad::Samples>> starterSoundPadJob_;
     std::optional<bool> starterSoundPadPackAvailable_;
-    bool starterSoundPadResolved_=false;
+    bool starterSoundPadResolved_=false,starterSoundPadPackInstalled_=false;
     std::uint64_t starterSoundPadBank_=0,starterSoundPadWorkspace_=0;
     juce::uint32 starterSoundPadReadySince_=0;
     bool starterSoundPadPendingReady_=false;
     std::uint64_t starterSoundPadNextCheck_=0,starterSoundPadIdleSince_=0,starterSoundPadOfferUntil_=0;
-    bool starterSoundPadOfferShowing_=false,starterSoundPadOfferShown_=false;
+    bool starterSoundPadOfferShowing_=false,starterSoundPadOfferShown_=false,starterSoundPadOfferHasPack_=false;
     static juce::File starterSoundPadBundle(){
         return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
             .getSiblingFile("SoundPad Starter");
@@ -15375,15 +15375,14 @@ private:
             static_cast<void>(choice.replaceWithText(value));
     }
     void startAssistantSoundPad(bool accepted){
-        if(!canPresentNativeSoundPad()||starterSoundPadResolved_||starterSoundPadJob_.valid()||
-           !starterSoundPadPackAvailable_.value_or(false))return;
+        if(!canPresentNativeSoundPad()||starterSoundPadResolved_||starterSoundPadJob_.valid())return;
         starterSoundPadResolved_=true;
         nativeMixerHost_->offerStarterSoundPad(false);
         if(!accepted)return; // defer for this session, not forever
-        if(!soundPad_.starterSlotCapacity()||soundPadChooser_||soundPadTake_.recorder||
-           nativeMixerHost_->soundPadShowing()||(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())){
-            nativeMixerHost_->starterSoundPadSpeech("Your SoundPad is unchanged.",
-                "Pad yang sudah ada tetap utuh.");
+        if(soundPadChooser_||soundPadTake_.recorder||nativeShowBusy_||studioBackupBusy_||
+           nativeMixerHost_->soundPadShowing()||(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready()))return;
+        if(!starterSoundPadOfferHasPack_||!canInstallAssistantSoundPadPack()){
+            openNativeSoundPad();
             return;
         }
         const auto from=starterSoundPadBundle();
@@ -15399,11 +15398,15 @@ private:
                 "Efek belum bisa saya siapkan. Pad kamu tetap utuh.");
         }
     }
+    bool canInstallAssistantSoundPadPack(){
+        return starterSoundPadPackAvailable_.value_or(false)&&!starterSoundPadPackInstalled_&&
+            soundPad_.starterSlotCapacity();
+    }
     void serviceAssistantSoundPad(){
         if(!canPresentNativeSoundPad())return;
         if(!starterSoundPadPackAvailable_){
             starterSoundPadPackAvailable_=StarterSoundPad::available(starterSoundPadBundle());
-            starterSoundPadResolved_=starterSoundPadChoiceFile().existsAsFile();
+            starterSoundPadPackInstalled_=starterSoundPadChoiceFile().existsAsFile();
         }
         if(starterSoundPadJob_.valid()&&starterSoundPadJob_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             std::optional<StarterSoundPad::Samples> samples;
@@ -15415,6 +15418,7 @@ private:
                     "Efek belum saya masukkan. Pad kamu tetap utuh.");
             }else{
                 rememberStarterSoundPadChoice("installed");
+                starterSoundPadPackInstalled_=true;
                 openNativeSoundPad();
                 if(auto* pad=nativeMixerHost_->soundPadStrip())pad->changePage(0);
                 publishSoundPad(true);
@@ -15443,10 +15447,10 @@ private:
         const auto now=monotonicMilliseconds();
         if(now<starterSoundPadNextCheck_)return;
         starterSoundPadNextCheck_=now+1000;
-        const bool available=starterSoundPadPackAvailable_.value_or(false)&&
-            !starterSoundPadResolved_&&!soundPadChooser_&&!soundPadTake_.recorder&&
+        // Opening the panel is useful even without distributable starter clips.
+        const bool available=!starterSoundPadResolved_&&!soundPadChooser_&&!soundPadTake_.recorder&&
             !nativeShowBusy_&&!studioBackupBusy_&&!nativeMixerHost_->soundPadShowing()&&
-            !(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())&&soundPad_.starterSlotCapacity();
+            !(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready());
         if(!available||(starterSoundPadOfferShowing_&&now>=starterSoundPadOfferUntil_)){
             starterSoundPadIdleSince_=0;starterSoundPadOfferShowing_=false;
         }else if(!starterSoundPadOfferShown_&&nativeMixerHost_->assistantContextReady()){
@@ -15456,7 +15460,8 @@ private:
                 starterSoundPadOfferUntil_=now+20000;
             }
         }else if(!starterSoundPadOfferShowing_)starterSoundPadIdleSince_=0;
-        nativeMixerHost_->offerStarterSoundPad(starterSoundPadOfferShowing_);
+        starterSoundPadOfferHasPack_=starterSoundPadOfferShowing_&&canInstallAssistantSoundPadPack();
+        nativeMixerHost_->offerStarterSoundPad(starterSoundPadOfferShowing_,starterSoundPadOfferHasPack_);
     }
 #if defined(_WIN32)
     std::unique_ptr<juce::Component> nativeSoundPadShortcut(int pad,const juce::String& title){

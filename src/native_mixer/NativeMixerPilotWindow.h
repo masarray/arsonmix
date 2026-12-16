@@ -878,8 +878,8 @@ public:
         smartIoToast.offerRestoredSession(previous?"Backup checkpoint restored · MAIN paused":
             held?"Autosave restored · MAIN paused":"Latest autosaved settings restored");
     }
-    void offerStarterSoundPad(bool available){
-        smartIoToast.setStarterSoundPadOffer(available);
+    void offerStarterSoundPad(bool available,bool hasStarterEffects=false){
+        smartIoToast.setStarterSoundPadOffer(available,hasStarterEffects);
     }
     bool assistantContextReady()const noexcept {
         return nativeActive()&&!audioPanel.isVisible()&&smartIoToast.canOfferContextHelp();
