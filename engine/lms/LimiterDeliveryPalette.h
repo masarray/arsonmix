@@ -19,12 +19,12 @@ inline std::uint32_t limiterDeliveryInk(double value,bool valid,double target,bo
     }
     const double delta=std::round(value*10.0)-std::round(target*10.0);
     if(std::abs(delta)<=10.0)return limiterTargetGreen;
-    const auto near=delta<0?limiterTargetAmber:limiterTargetRed;
-    const auto far=delta<0?limiterDeepAmber:limiterDeepRed;
+    const auto edgeInk=delta<0?limiterTargetAmber:limiterTargetRed;
+    const auto saturatedInk=delta<0?limiterDeepAmber:limiterDeepRed;
     const auto t=std::clamp((std::abs(delta)-11.0)/39.0,0.0,1.0);
     std::uint32_t ink=0xff000000;
     for(unsigned shift=0;shift<24;shift+=8){
-        const double from=(near>>shift)&0xffu,to=(far>>shift)&0xffu;
+        const double from=(edgeInk>>shift)&0xffu,to=(saturatedInk>>shift)&0xffu;
         ink|=static_cast<std::uint32_t>(std::lround(from+(to-from)*t))<<shift;
     }
     return ink;
