@@ -1667,6 +1667,8 @@ test('OS arrival restores an exact retained endpoint without trusting a progress
  assert.match(arrival,/arrivalReopenAttempts_>=2/);
  assert.match(arrival,/device&&device->isOpen\(\)&&\s*engine_\.directCallbackCount\(\)!=deviceArrivalCallback_/);
  assert.match(arrival,/automaticDriverLifecycleBlocked\(\)\|\|engine_\.directCallbackInFlight\(\)/);
+ assert.match(arrival,/if\(deviceArrivalOwner_!=owner\|\|freshRender\|\|\s*armix::device::retainedReopenWindowExpired\(now,lastArrivalReopenAt_\)\)\{[\s\S]*?nextWasapiArrivalReadbackAt_=0;\s*\}/);
+ assert.match(arrival,/if\(now<nextWasapiArrivalReadbackAt_\)return;\s*nextWasapiArrivalReadbackAt_=now\+500;/);
  assert.match(arrival,/retainedAsioSetupForReopen\(\)[\s\S]*?wanted=\*retained/);
  assert.match(arrival,/if\(error.isEmpty\(\)\|\|arrivalReopenAttempts_>=2\)deviceArrivalAt_=0;/);
  assert.match(main,/deviceArrivalAt_=now;\s*deviceArrivalCallback_=engine_\.directCallbackCount\(\)/);

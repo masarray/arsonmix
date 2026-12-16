@@ -400,6 +400,10 @@ int main() {
     refreshEndpointArrival(arrivalAt,callbackBaseline,16901,55);
     assert(arrivalAt==16901 && callbackBaseline==55); // a new episode
 
+    static_assert(!retainedReopenWindowExpired(120000,0)); // long uptime, no attempt
+    static_assert(!retainedReopenWindowExpired(1999,2000)); // no unsigned underflow
+    static_assert(!retainedReopenWindowExpired(9999,2000));
+    static_assert(retainedReopenWindowExpired(10000,2000));
     static_assert(mayStartGenericEndpointArrival(1000,0,0));
     // Sustained device-list echoes neither delay a live episode nor renew
     // the reopen budget, even after a first attempt clears the hint.

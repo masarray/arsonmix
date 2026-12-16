@@ -21820,7 +21820,10 @@ private:
         const auto renderArrival=std::exchange(renderInterfaceArrivalAt_,0);
         const bool freshRender=renderArrival!=0&&now-renderArrival<=8000&&
             (!lastArrivalReopenAt_||renderArrival>lastArrivalReopenAt_);
-        if(deviceArrivalOwner_!=owner||freshRender||now-lastArrivalReopenAt_>=8000){
+        // A not-yet-attempted reopen must keep the WASAPI readback's
+        // 500 ms throttle; otherwise uptime continuously resets it.
+        if(deviceArrivalOwner_!=owner||freshRender||
+           armix::device::retainedReopenWindowExpired(now,lastArrivalReopenAt_)){
             deviceArrivalOwner_=owner;arrivalReopenAttempts_=0;lastArrivalReopenAt_=0;
             nextWasapiArrivalReadbackAt_=0;
         }

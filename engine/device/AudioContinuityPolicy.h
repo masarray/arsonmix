@@ -248,6 +248,11 @@ inline void refreshEndpointArrival(std::uint64_t& arrivalAt,
     arrivalAt=now;
 }
 
+// Zero means no reopen has been attempted, not a timestamp at boot.
+constexpr bool retainedReopenWindowExpired(std::uint64_t now,std::uint64_t lastReopen) noexcept {
+    return lastReopen&&now>=lastReopen&&now-lastReopen>=8000;
+}
+
 // A broad PnP/JUCE notification may be an echo of our own reopen (or
 // an unrelated USB device). Never slide an existing episode or replenish
 // its attempts just because more generic notifications arrived.
@@ -255,7 +260,7 @@ constexpr bool mayStartGenericEndpointArrival(std::uint64_t now,
                                               std::uint64_t arrivalAt,
                                               std::uint64_t lastReopen) noexcept {
     return (!arrivalAt||(now>=arrivalAt&&now-arrivalAt>8000)) &&
-           (!lastReopen||(now>=lastReopen&&now-lastReopen>=8000));
+           (!lastReopen||retainedReopenWindowExpired(now,lastReopen));
 }
 
 // CONTROL-thread scheduler: event-driven, non-blocking and generation-safe.
