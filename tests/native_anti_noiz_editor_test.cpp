@@ -19,6 +19,8 @@ int main(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI init;
     P p;p.prepareToPlay(48000,128);p.sealForRealtime();
     check(p.isReady()&&p.getLatencySamples()==256,"uses existing native processor");
+    const auto starter=p.readObservation();
+    check(starter.profile&&starter.factoryProfile&&!starter.learning,"fresh instance seeds the built-in profile without Learn");
     auto editor=armix::ui::createHostedAudioEditor(p);
     auto* face=dynamic_cast<AntiNoizNativeEditor*>(editor.get());check(face,"rack returns the actual native editor");
     bool retained=true;B gate=B::none;std::uint64_t serial=0;int slotEnables=0;
@@ -72,8 +74,8 @@ int main(int argc,char** argv){
           face->getHeight()-learn.getBottom()==13,
           "compact native grid has no clipping or shrunken hit targets");
     check(p.acceptedSettings().manual.enabled&&threshold.isEnabled()&&near(float(threshold.getValue()),-50.f)&&
-          !denoise.isEnabled()&&near(float(denoise.getValue()),0.f)&&near(p.acceptedSettings().manual.rangeDb,18.f),
-          "Expander starts immediately; Denoise is inactive without a learned profile");
+          near(float(denoise.getValue()),0.f)&&near(p.acceptedSettings().manual.rangeDb,18.f),
+          "Expander and factory spectral controls start at the approved Default values");
     const auto presetBefore=program.getButtonText();
     threshold.onDragStart();
     threshold.setValue(-48,juce::sendNotificationSync);threshold.setValue(-46,juce::sendNotificationSync);
@@ -112,7 +114,8 @@ int main(int argc,char** argv){
     juce::AudioBuffer<float> pcm(2,128);pcm.clear();juce::MidiBuffer midi;p.processBlock(pcm,midi);
     face->refresh();check(find<juce::Button>(*face,"an.learn").isEnabled(),"learn uses real live observation");
     auto& learnedDenoise=find<juce::Slider>(*face,"an.denoise-threshold");
-    check(!learnedDenoise.isEnabled(),"Denoise cannot submit an offset without a learned profile");
+    check(learnedDenoise.isEnabled()&&p.readObservation().factoryProfile,
+          "Denoise is available on the factory profile before any Learn");
     press("an.learn");settle();
     std::mt19937 gen(9);
     std::uniform_real_distribution<float> noise(-.003f,.003f);
@@ -122,8 +125,10 @@ int main(int argc,char** argv){
         if(block%31==0)face->refresh();
     }
     face->refresh();
-    check(learnedDenoise.isEnabled()&&!p.acceptedSettings().spectralManual,
-          "learned profile enables the actual dial without switching adaptive mode by itself");
+    const auto learned=p.readObservation();
+    check(learnedDenoise.isEnabled()&&learned.profile&&!learned.factoryProfile&&
+          learned.learnStatus==P::LearnStatus::Accepted&&!p.acceptedSettings().spectralManual,
+          "optional Learn replaces the starter without changing the dial mode");
     learnedDenoise.setValue(6,juce::sendNotificationSync);
     check(!p.acceptedSettings().spectralManual,"mode is not fabricated before engine receipt");
     settle();

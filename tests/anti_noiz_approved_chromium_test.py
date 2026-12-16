@@ -190,10 +190,17 @@ def main():
           const p=el.querySelector('[data-power]'),c=el.querySelector('[data-close]');
           const eqP=document.querySelector('#mxNativePeq .armix-builtin-fx-power'),eqC=document.querySelector('#mxNativePeq .armix-builtin-fx-close');
           if(!eqP||!eqC||p.textContent!==eqP.textContent)return false;
-          const state=eqP.dataset.fxState;eqP.dataset.fxState=p.dataset.fxState;
+          // Compare settled styles, not the shared 100 ms color transition.
+          const staticStyle=document.createElement("style");
+          staticStyle.textContent="body :is(#mxNativePeq,#mxNativeAntiNoiz) .armix-builtin-fx-power{transition:none!important}";
+          document.head.append(staticStyle);
+          // Compare like-for-like: unbound PEQ is otherwise disabled, while
+          // Anti Noiz has accepted DSP readback and is enabled here.
+          const state=eqP.dataset.fxState,disabled=eqP.disabled;
+          eqP.dataset.fxState=p.dataset.fxState;eqP.disabled=p.disabled;
           const props=['backgroundImage','borderRadius','borderTopColor','color','boxShadow','width','height','fontSize'];
           const same=pair(p,eqP,props)&&pair(c,eqC,props)&&pair(c,eqC,['backgroundImage','backgroundSize'],'::after');
-          eqP.dataset.fxState=state;return same;
+          eqP.dataset.fxState=state;eqP.disabled=disabled;staticStyle.remove();return same;
         }"""),"shared FX chrome and loaded Inter"
         expect(root.locator('[data-power]')).to_have_attribute("data-fx-state","on")
         lcd=root.locator(".an-display")
