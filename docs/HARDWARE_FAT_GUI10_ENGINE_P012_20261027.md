@@ -153,3 +153,7 @@ Run once per mode using a spare session, low volume, and an exact Windows candid
 | DirectSound | Buffer-loss retry is bounded. Exact-device automatic reopen is not yet admitted: require verified non-default render/capture GUIDs and pin/format evidence before enabling it. Do not use friendly-name or default substitution. |
 
 Source admission is not a driver or hardware pass. If a backend cannot supply a verified active output, keep the session available and offer an explicit alternative; do not claim audio is playing.
+
+### Portable for owner testing: all WASAPI modes
+
+This app-only FIELD candidate includes the WASAPI recovery policy for Shared, Low Latency and Exclusive. First reproduce with the TWS as MAIN in Low Latency and no physical input, not during a live session. Observe UI responsiveness, loss/return messages, and actual sound on the same TWS after reconnection. Test the other WASAPI modes separately on hardware that supports each mode. DirectSound now pins the GUIDs resolved at device creation, so a fresh enumeration cannot redirect the open by ordinal; this is **not** DirectSound auto-reconnect. No added buffer in the existing direct PCM path. A passing startup receipt does not prove hardware recovery or uninterrupted recording/streaming.
