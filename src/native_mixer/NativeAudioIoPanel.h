@@ -165,13 +165,29 @@ inline std::vector<NativeDeviceEndpoints> assistantStartupChoices(const juce::va
     if(inventory.getProperty("driverReadbackStale",{})!=juce::var(false)||
        active.getProperty("driverReadbackStale",{})!=juce::var(false))return {};
     auto options=quickMainOutputChoices(inventory);
+    // The native Apply API accepts exact backend + friendly name, not an
+    // occurrence index. Don't silently fold two raw endpoints sharing a name.
+    const auto uniqueName=[](const juce::var& raw,const juce::String& name){
+        if(name.isEmpty())return true;
+        const auto* array=raw.getArray();
+        if(!array)return false;
+        int count=0;
+        for(const auto& row:*array)if(row.isString()&&row.toString()==name)++count;
+        return count==1;
+    };
+    const auto unambiguous=[&](const NativeDeviceEndpoints& opt){
+        const auto type=NativeDeviceEndpoints::typeFor(types,opt.backend);
+        return uniqueName(type.getProperty("outputs",{}),opt.playback)&&
+            uniqueName(type.getProperty("inputs",{}),opt.capture);
+    };
+    std::erase_if(options,[&](const auto& opt){return !unambiguous(opt);});
     if(inventory.getProperty("starterInputsAllowed",{})==juce::var(true)){
         const auto windows=NativeDeviceEndpoints::typeFor(types,"Windows Audio");
         const auto mic=windows.getProperty("defaultCapture",{}).toString();
         std::vector<NativeDeviceEndpoints> duplex;
         for(const auto& option:options)if(option.backend=="Windows Audio"&&option.capture.isEmpty()&&mic.isNotEmpty()){
             NativeDeviceEndpoints pair{option.backend,mic,option.playback};
-            if(pair.offeredBy(types))duplex.push_back(std::move(pair));
+            if(pair.offeredBy(types)&&unambiguous(pair))duplex.push_back(std::move(pair));
         }
         options.insert(options.begin(),duplex.begin(),duplex.end());
     }

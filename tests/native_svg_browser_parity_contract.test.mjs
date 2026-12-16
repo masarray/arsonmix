@@ -441,5 +441,15 @@ test('Browser Assistant narrates only a newly assigned canonical rendered input'
   assert.match(service,/name\.isNotEmpty\(\)&&nativeMixerHost_->browserRouteSpeech\(name\)/);
   assert.match(native,/if\(!smartIoToast\.canNarratePassive\(\)\)return false/);
   assert.match(read('src/native_mixer/NativeSmartIoToast.h'),
-    /return isVisible\(\)&&!dismissed&&!languagePending&&\(phase==Stage::standby\|\|phase==Stage::advice\)/);
+    /return isVisible\(\)&&!dismissed&&!languagePending&&\(\(phase==Stage::standby&&!quietMicOffer\)\|\|phase==Stage::advice\)/);
+});
+
+test('Browser has an immediate startup face and only presents copied READY frames',()=>{
+  const browser=read('src/browser/NativeBrowserWorkspace.h');
+  const face=browser.split('enum class Face { idle, loading, page, failed }')[1].split('class NativeBrowserWorkspace')[0];
+  assert.match(browser,/!Mail::load\(m->ready\)\|\|!Mail::load\(m->heartbeat\)[\s\S]{0,80}tryFrame\(\)/);
+  assert.match(face,/active&&image_\.isValid\(\)\?Face::page/);
+  assert.match(face,/active\|\|session_\.reopenPending\(\)\?Face::loading/);
+  assert.match(face,/retry_\.setVisible\(face_==Face::failed\)/);
+  assert.match(browser,/viewport\.onRetry=\[this\]\{reloadPage\(\);\}/);
 });

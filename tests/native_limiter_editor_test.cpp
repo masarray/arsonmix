@@ -23,15 +23,24 @@ struct LimiterNativeEditorTestPeer {
             e.advanced.getBounds()==juce::Rectangle<int>{14,432,154,28};
     }
     static bool loudnessPalette(){
-        using E=LimiterNativeEditor;
-        return E::targetInk(-16,true,-16,false)==E::targetGreen&&
-            E::targetInk(-17,true,-16,false)==E::targetGreen&&
-            E::targetInk(-17.1,true,-16,false)==E::targetAmber&&
-            E::targetInk(-14.9,true,-16,false)==E::targetRed&&
-            E::targetInk(-3,true,-1,true)==E::targetGreen&&
-            E::targetInk(-1.1,true,-1,true)==E::targetAmber&&
-            E::targetInk(-.99,true,-1,true)==E::targetRed&&
-            E::targetInk(0,false,-1,true)==E::neutralInk;
+        using namespace armix::lms;
+        const auto target=LimiterProcessor::targets[0].lufs;
+        return target==-13.0f&&
+            limiterDeliveryInk(-14,true,target,false)==limiterTargetGreen&&
+            limiterDeliveryInk(-13,true,target,false)==limiterTargetGreen&&
+            limiterDeliveryInk(-12,true,target,false)==limiterTargetGreen&&
+            limiterDeliveryInk(-14.04,true,target,false)==limiterTargetGreen&&
+            limiterDeliveryInk(-11.9,true,target,false)==limiterTargetRed&&
+            limiterDeliveryInk(-14.1,true,target,false)==limiterTargetAmber&&
+            limiterDeliveryInk(-18,true,target,false)==limiterDeepAmber&&
+            limiterDeliveryInk(-8,true,target,false)==limiterDeepRed&&
+            limiterDeliveryInk(-16,true,target,false)!=limiterTargetAmber&&
+            limiterDeliveryInk(-10,true,target,false)!=limiterTargetRed&&
+            limiterDeliveryInk(-17,true,-16,false)==limiterTargetGreen&&
+            limiterDeliveryInk(-3,true,-1,true)==limiterTargetGreen&&
+            limiterDeliveryInk(-1.1,true,-1,true)==limiterTargetAmber&&
+            limiterDeliveryInk(-.99,true,-1,true)==limiterTargetRed&&
+            limiterDeliveryInk(0,false,-1,true)==limiterNeutralInk;
     }
     static juce::Rectangle<int> lane(const LimiterNativeEditor& editor,unsigned index){
         const auto pane=editor.panels().right;

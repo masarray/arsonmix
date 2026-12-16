@@ -1486,6 +1486,13 @@ public:
         if(!request.isObject())return false;
         physical.status.clear();auto callback=onIntent;callback(request);return true;
     }
+    bool submitAssistantMicGain(std::uint64_t id,double before){
+        const auto* c=projection.find(id);
+        if(!routingReady()||!c||!c->inputGain||*c->inputGain!=before||before>22.||
+           !projection.allows(*c,"SET_INPUT_GAIN"))return false;
+        dispatch(id,"SET_INPUT_GAIN",juce::var(before+2.),0);
+        return true;
+    }
     const MixerProjection& routingProjection()const noexcept{return projection;}
     const juce::var& routingSnapshot()const noexcept{return physicalSnapshot;}
     juce::String logicalIoStatus()const{return logicalIo.status;}

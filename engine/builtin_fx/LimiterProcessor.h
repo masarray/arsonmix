@@ -30,7 +30,7 @@ public:
     };
     struct Target {const char* name;float lufs,dbtp;};
     static constexpr std::array<Target,6> targets{{
-        {"Balanced",-16,-1},{"Dynamic",-18,-1},{"Loud",-14,-1},
+        {"Balanced",-13,-1},{"Dynamic",-18,-1},{"Loud",-14,-1},
         {"Safe",-16,-2},{"Broadcast",-23,-1},{"Custom",-16,-1}}};
     enum class Submit {applied,queued,coalesced,unchanged,busy,rejected};
     struct Meter {

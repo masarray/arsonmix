@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "LimiterProcessor.h"
+#include "../lms/LimiterDeliveryPalette.h"
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/NativeTitaniumFxControls.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
@@ -178,13 +179,13 @@ public:
             const auto height=(row.getHeight()-2*gap)/3;
             const auto t=processor.target();
             metric(g,row.removeFromTop(height),"SHORT TERM / LUFS",analysis.shortTerm,analysis.shortTermValid,
-                   targetInk(analysis.shortTerm,analysis.shortTermValid,t.lufs,false));
+                   armix::lms::limiterDeliveryInk(analysis.shortTerm,analysis.shortTermValid,t.lufs,false));
             row.removeFromTop(gap);
             metric(g,row.removeFromTop(height),"INTEGRATED / LUFS",analysis.integrated,analysis.integratedValid,
-                   targetInk(analysis.integrated,analysis.integratedValid,t.lufs,false));
+                   armix::lms::limiterDeliveryInk(analysis.integrated,analysis.integratedValid,t.lufs,false));
             row.removeFromTop(gap);
             metric(g,row,"TRUE PEAK / dBTP",analysis.windowPeak,analysis.windowPeakValid,
-                   targetInk(analysis.windowPeak,analysis.windowPeakValid,t.dbtp,true));
+                   armix::lms::limiterDeliveryInk(analysis.windowPeak,analysis.windowPeakValid,t.dbtp,true));
         }
         if(g.clipRegionIntersects(pane.status))
             label(g,statusText(),pane.status.withTrimmedLeft(163),10.f,0xffa4bcc4,juce::Justification::centredLeft);
@@ -192,7 +193,7 @@ public:
             auto option=pane.options;
             const auto dst=processor.target();
             label(g,"DELIVERY TARGET / ADVISORY",option.withHeight(18).withWidth(173),9.f,0xffb4cbd1);
-            label(g,reading(dst.lufs,true)+" LUFS   "+reading(dst.dbtp,true)+" dBTP",
+            label(g,reading(dst.lufs-1.0,true)+" to "+reading(dst.lufs+1.0,true)+" LUFS / "+reading(dst.dbtp,true)+" dBTP",
                   option.withTrimmedTop(20).withTrimmedLeft(177).withWidth(154).withHeight(23),10.f,0xffa7d9d3);
             const char* states[]{"Analysis unavailable","Warming","Measuring","Analysis stale","Analysis gap"};
             label(g,states[static_cast<unsigned>(analysis.state)],option.withTrimmedTop(47).withTrimmedLeft(345).withHeight(23),9.f,0xffb6c8cd);
@@ -430,19 +431,6 @@ private:
     static double gr(const P::Meter& m){return -20.*std::log10(std::clamp(double(m.minimumGain),.0000001,1.));}
     static double peak(double p){return p>0.?20.*std::log10(p):-60.;}
     static juce::String reading(double v,bool ok){return ok&&std::isfinite(v)?juce::String(v,1):juce::String::fromUTF8("\xe2\x80\x94");}
-    static constexpr juce::uint32 neutralInk=0xff9aabb3,targetGreen=0xff87ffac,
-        targetAmber=0xffffb45f,targetRed=0xffff7483;
-    static juce::uint32 targetInk(double value,bool valid,double target,bool truePeak)noexcept{
-        if(!valid||!std::isfinite(value)||!std::isfinite(target))return neutralInk;
-        if(truePeak){
-            if(value>target)return targetRed;
-            return value>=target-.3?targetAmber:targetGreen;
-        }
-        // A live mixing hint relative to the selected profile, not a claim of
-        // programme compliance. Short-term readings use the same guide only.
-        const double delta=std::round((value-target)*10.)*.1;
-        return delta>1.?targetRed:delta< -1.?targetAmber:targetGreen;
-    }
     static void metric(juce::Graphics& g,juce::Rectangle<int> b,const char* title,double v,bool ok,
                        juce::uint32 ink=0xffa6e1d8){
         g.setColour(juce::Colour(0xff101f27));g.fillRoundedRectangle(b.toFloat(),4.f);

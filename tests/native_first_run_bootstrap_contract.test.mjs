@@ -215,7 +215,9 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(host,/const auto safeBody=area\.withTrimmedTop/);
   assert.match(host,/getLocalArea\(&bank,bank\.pinnedMainColumn\(\)\)/);
   assert.match(host,/leftDock:leftOfMain/);
-  assert.match(toast,/return 1\.f-\.45f\*easing/);
+  assert.match(toast,/idleDelayMs=1800,idleFadeMs=220/);
+  assert.match(toast,/g.setOpacity\(\.78f\);\s*drawNarrationSkin[\s\S]*?g.setOpacity\(1.f\);\s*narrationLayout.draw/);
+  assert.match(toast,/return 1\.f-\.64f\*easing/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
   assert.match(toast,/relative\{1\.f,1\.f\}/);
   assert.match(toast,/positionFile\.replaceWithText/);
@@ -403,7 +405,7 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const ctrl=read('src/NativeSoundPadController.h');
   const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
-  assert.match(toast,/Mau efek suara seru untuk SoundPad\?/);
+  assert.match(toast,/Mau tombol efek ketawa di SoundPad\?/);
   assert.match(offer,/if\(!accepted\)return/);
   assert.match(offer,/std::launch::async[\s\S]*?StarterSoundPad::prepare/);
   assert.match(offer,/starterSoundPadWorkspace_!=workspaceGeneration_[\s\S]*?installStarterPack[\s\S]*?openNativeSoundPad\(\)/);
@@ -430,4 +432,25 @@ test('native Assistant narration draws adaptive PNG glass and leaves the space a
   assert.match(toast,/narrationLayout.createLayout[\s\S]*?narrationLayout.getHeight[\s\S]*?grip.setSurfaces/);
   assert.match(toast,/void setSurfaces[\s\S]*?surface.addRoundedRectangle\(art[\s\S]*?surface.addRoundedRectangle\(bubble/);
   assert.match(toast,/layoutDesktop\(\)/);
+});
+
+test('Assistant groups device modes without aliasing distinct backend or ambiguous endpoint names',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const io=read('src/native_mixer/NativeAudioIoPanel.h');
+  const picker=host.split('void chooseStartupAudioDevice(){')[1].split('void requestRecoveryStandbyOutputs(){')[0];
+  assert.match(picker,/alternate.backend!=option.backend\|\|alternate.playback!=option.playback/);
+  assert.match(picker,/modes.addItem\(int\(j\+1\),mode\(alternate\)\)/);
+  assert.match(picker,/if\(count>1\)menu.addSubMenu/);
+  assert.match(io,/return count==1;/);
+  assert.match(io,/pair.offeredBy\(types\)&&unambiguous\(pair\)/);
+});
+
+test('Quiet-mic help requires live scoped dry-strip evidence; advice never changes gain by itself',()=>{
+  const ui=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const mixer=read('src/native_mixer/NativeMixerBank.h');
+  const candidate=ui.split('std::optional<MicGainCandidate> assistantMicGainCandidate()')[1].split('void refreshAssistantInputOffer')[0];
+  assert.match(candidate,/assistantVocalTarget\(p,snapshot\)[\s\S]+c->stereo[\s\S]+channelMeterGraphRevision/);
+  assert.match(candidate,/if\(!accepted\|\|!offer[\s\S]+offer!=assistantMicGainCandidate\(\)\)return;/);
+  assert.match(mixer,/dispatch\(id,"SET_INPUT_GAIN",juce::var\(before\+2\.\),0\)/);
+  assert.match(main,/starterSoundPadNextCheck_=now\+1000[\s\S]+!nativeMixerHost_->soundPadShowing\(\)[\s\S]+starterSoundPadOfferShown_=true/);
 });

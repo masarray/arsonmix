@@ -172,7 +172,8 @@ public:
     bool frame(juce::Image& image,std::int64_t& serial,juce::String& url){
 #if defined(_WIN32)
         auto* m=ui_.get();
-        if(!m||!running()||Mail::load(m->frameSerial)==serial||!m->tryFrame())return false;
+        if(!m||!running()||!Mail::load(m->ready)||!Mail::load(m->heartbeat)||
+           Mail::load(m->frameSerial)==serial||!m->tryFrame())return false;
         struct Guard{Mail& m;~Guard(){m.releaseFrame();}} guard{*m};
         const auto next=Mail::load(m->frameSerial);
         const int w=m->frameWidth,h=m->frameHeight;
@@ -314,6 +315,11 @@ public:
     using Action=BrowserRuntimeSession::Action;
     explicit BrowserViewport(BrowserRuntimeSession& session):session_(session){
         setOpaque(true);setWantsKeyboardFocus(true);setTitle("Browser website viewport");
+        retry_.setTitle("Retry Browser");
+        retry_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff25434c));
+        retry_.setColour(juce::TextButton::textColourOffId,juce::Colour(0xffedf8fa));
+        retry_.onClick=[this]{if(onRetry)onRetry();};
+        addChildComponent(retry_);
     }
     ~BrowserViewport()override{
 #if defined(_WIN32)
@@ -322,15 +328,43 @@ public:
         stopTimer();
     }
     std::function<void(const juce::String&)> onAddress;
-    std::function<void()> onStatus,onAddressFocus,onInteraction;
-    void refreshSession(){serial_=0;generation_=session_.generation();image_=juce::Image{};pendingMove_.reset();repaint();sync();if(isShowing())startTimerHz(30);}
+    std::function<void()> onStatus,onAddressFocus,onInteraction,onRetry;
+    void refreshSession(){serial_=0;generation_=session_.generation();image_=juce::Image{};pendingMove_.reset();updateStartupFace();repaint();sync();if(isShowing())startTimerHz(30);}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff111719));
-        if(image_.isValid())g.drawImage(image_,getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
-        else {g.setColour(juce::Colour(0xffa8bac4));g.setFont(juce::FontOptions(12.f));
-            g.drawFittedText(session_.status,getLocalBounds().reduced(20),juce::Justification::centred,2);}
+        if(face_==Face::page){
+            g.drawImage(image_,getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
+            return;
+        }
+        auto card=startupCard();
+        if(card.isEmpty())return;
+        g.setColour(juce::Colour(0xff1a252b));
+        g.fillRoundedRectangle(card.toFloat(),9.f);
+        auto content=card.reduced(16,10);
+        const bool loading=face_==Face::loading;
+        g.setColour(juce::Colour(loading?0xff8ed7df:0xffdae7eb));
+        g.setFont(juce::FontOptions(15.f,juce::Font::bold));
+        g.drawFittedText(loading?"Opening Browser":face_==Face::failed?"Browser could not open":"Browser",
+                         content.removeFromTop(24),juce::Justification::centredLeft,1);
+        g.setColour(juce::Colour(0xffacbdc4));
+        g.setFont(juce::FontOptions(12.f));
+        g.drawFittedText(loading?"Waiting for the first page image":lastStatus_,
+                         content.removeFromTop(34),juce::Justification::centredLeft,2);
+        if(loading&&content.getHeight()>=32){
+            // Static skeleton: no synthetic percent, no animation timer.
+            const int width=content.getWidth();
+            g.setColour(juce::Colour(0xff30444c));
+            g.fillRoundedRectangle(content.removeFromTop(9).withTrimmedRight(width/5).toFloat(),4.f);
+            content.removeFromTop(6);
+            g.setColour(juce::Colour(0xff293b43));
+            g.fillRoundedRectangle(content.removeFromTop(9).withTrimmedRight(width/2).toFloat(),4.f);
+        }
     }
-    void resized()override{sync();}
+    void resized()override{
+        auto controls=startupCard().reduced(16,10).withTrimmedTop(60);
+        retry_.setBounds(controls.removeFromTop(28).removeFromLeft(96));
+        sync();
+    }
     void visibilityChanged()override{
         sync();
         if(isShowing()){if(!isTimerRunning())startTimerHz(30);}
@@ -492,6 +526,23 @@ private:
         const auto* d=juce::Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
         session_.resize(getWidth(),getHeight(),d?float(d->scale):1.f,isShowing());
     }
+    enum class Face { idle, loading, page, failed };
+    juce::Rectangle<int> startupCard()const{
+        const auto area=getLocalBounds().reduced(14);
+        return area.withSizeKeepingCentre(std::min(332,area.getWidth()),std::min(148,area.getHeight()));
+    }
+    void updateStartupFace(){
+        const bool active=session_.running();
+        const auto& status=session_.status;
+        const bool inactive=status=="Browser idle"||status=="Closing Browser"||status=="Browser closed";
+        const auto next=active&&image_.isValid()?Face::page:
+            active||session_.reopenPending()?Face::loading:inactive?Face::idle:Face::failed;
+        if(next==face_&&lastStatus_==status)return;
+        const bool shouldRepaint=next!=face_||next!=Face::page;
+        face_=next;lastStatus_=status;
+        retry_.setVisible(face_==Face::failed);
+        if(shouldRepaint)repaint();
+    }
     void timerCallback()override{
         if(generation_!=session_.generation())refreshSession();
         if(++dpiTick_>=8){dpiTick_=0;sync();}
@@ -499,13 +550,15 @@ private:
         juce::String url;
         if(session_.frame(image_,serial_,url)){if(onAddress)onAddress(url);repaint();}
         else if(!session_.running()&&image_.isValid()){image_=juce::Image{};repaint();}
-        if(lastStatus_!=session_.status){lastStatus_=session_.status;if(!image_.isValid())repaint();}
+        updateStartupFace();
         if(onStatus)onStatus();
     }
     struct Pointer{int x,y,mods;};
     std::optional<Pointer> pendingMove_;
     BrowserRuntimeSession& session_;juce::Image image_;std::int64_t serial_{};int button_{},dpiTick_{};
-    std::uint64_t generation_{};juce::String lastStatus_;
+    std::uint64_t generation_{};juce::String lastStatus_{"Browser idle"};
+    Face face_=Face::idle;
+    juce::TextButton retry_{"Retry"};
 };
 
 // Browser-only crystal keys. The face is a small vector optical stack,
@@ -689,6 +742,7 @@ public:
         viewport.onAddressFocus=[this]{address.grabKeyboardFocus();address.selectAll();};
         viewport.onInteraction=[this]{showSavedPage(true);};
         viewport.onStatus=[this]{updateStatus();};
+        viewport.onRetry=[this]{reloadPage();};
         back.onClick=[this]{send(Action::back);};forward.onClick=[this]{send(Action::forward);};
         reload.onClick=[this]{reloadPage();};home.onClick=[this]{openShortcut(armix::browser::youtubeWelcome);};
         zoomMinus.onClick=[this]{session.send(Action::zoom,-1);};

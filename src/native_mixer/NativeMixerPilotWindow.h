@@ -2,7 +2,9 @@
 #pragma once
 #include "../MixerZoomPolicy.h"
 #include "../../engine/device/MixerAssistantNoticePolicy.h"
+#include "../../engine/device/AssistantContextCadence.h"
 #include "NativeMixerBank.h"
+#include <chrono>
 #include "NativeAudioIoPanel.h"
 #include "NativeAudioRibbonReadback.h"
 #include "NativeRoutingMatrix.h"
@@ -457,6 +459,7 @@ private:
             smartIoToast.setInputOffer();
         };
         smartIoToast.onPrepareVocal=[this](bool broadcast){requestAssistantVocal(broadcast);};
+        smartIoToast.onQuietMicGain=[this](bool accepted){chooseAssistantMicGain(accepted);};
         smartIoToast.onStarterSoundPad=[this](bool accepted){
             smartIoToast.setStarterSoundPadOffer(false);
             if(!dispatchFile||!nativeActive())return;
@@ -878,6 +881,33 @@ public:
     void offerStarterSoundPad(bool available){
         smartIoToast.setStarterSoundPadOffer(available);
     }
+    bool assistantContextReady()const noexcept {
+        return nativeActive()&&!audioPanel.isVisible()&&smartIoToast.canOfferContextHelp();
+    }
+    void serviceAssistantMicLevel(std::uint64_t now,std::uint64_t scope,std::uint64_t callbacks){
+        if(assistantLiveScope!=scope){
+            assistantLiveScope=scope;assistantMicKey.reset();assistantMicOffer.reset();
+            assistantCadence.clearEvidence();smartIoToast.setQuietMicOffer(false);
+        }
+        if(!assistantCadence.tick(now))return;
+        if(callbacks&&callbacks!=assistantLastMicCallback&&scope)
+            assistantLastMicReceipt=now;
+        assistantLastMicCallback=callbacks;
+        const auto candidate=assistantMicGainCandidate();
+        const auto same=assistantMicKey==candidate;
+        if(!same)assistantCadence.clearEvidence();
+        assistantMicKey=candidate;
+        if(assistantMicOffer&&(!candidate||candidate!=assistantMicOffer||now>=assistantMicOfferUntil||
+                              assistantLastMicReceipt+2000<now||assistantMicPeak()>-22.f)){
+            assistantMicOffer.reset();smartIoToast.setQuietMicOffer(false);
+        }
+        if(!candidate||!same||!scope||!callbacks||assistantMicOffered){
+            assistantCadence.clearEvidence();return;
+        }
+        if(assistantCadence.observeQuiet(now,callbacks,assistantMicPeak())&&smartIoToast.showQuietMicOffer()){
+            assistantMicOffer=candidate;assistantMicOffered=true;assistantMicOfferUntil=now+18000;
+        }
+    }
     void starterSoundPadSpeech(const char* en,const char* id){
         if(vocalSetupCanSpeak())showSmartIoToast(NativeSmartIoToast::Stage::advice,"SoundPad",
             smartIoToast.local(en,id));
@@ -1200,6 +1230,51 @@ private:
     std::uint64_t smartIoRecoveryEpisode=0;
     juce::var smartIoRecoveryInventory;
     bool smartIoStartup=false,smartIoSwitch=false,smartIoSwitchAwaitingConsent=false;
+    struct MicGainCandidate{
+        std::uint64_t scope,epoch,workspace,revision,id;
+        double gain;
+        bool operator==(const MicGainCandidate&)const=default;
+    };
+    armix::device::AssistantContextCadence assistantCadence;
+    std::optional<MicGainCandidate> assistantMicKey,assistantMicOffer;
+    std::uint64_t assistantLiveScope=0,assistantLastMicCallback=0,assistantLastMicReceipt=0,assistantMicOfferUntil=0;
+    bool assistantMicOffered=false;
+    std::optional<MicGainCandidate> assistantMicGainCandidate(){
+        auto& bank=native.routingBank();
+        if(!assistantLiveScope||!nativeActive()||audioPanel.isVisible()||!bank.routingReady())return {};
+        const auto& p=bank.routingProjection();
+        const auto& snapshot=bank.routingSnapshot();
+        const auto* c=assistantVocalTarget(p,snapshot);
+        if(!c||(!c->name.equalsIgnoreCase("MIC")&&!c->icon.equalsIgnoreCase("mic"))||
+           c->stereo||std::abs(c->db)>.05f||std::abs(c->pan)>.01f||
+           !c->inputGain||*c->inputGain>22.||c->clip||
+           !p.allows(*c,"SET_INPUT_GAIN"))return {};
+        // Strip telemetry is post-fader/FX. Use it as a conservative
+        // input proxy only for the unprocessed unity, centred mono mic.
+        const auto* main=p.find(p.main);
+        if(!main||!main->known||main->mute||
+           std::any_of(p.channels.begin(),p.channels.end(),[](const auto& row){return row.solo;})||
+           std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& edge){return edge.to==c->id&&edge.enabled&&edge.sendEnabled&&edge.gain>0.;}))return {};
+        const auto telemetry=snapshot.getProperty("telemetry",{});
+        if(telemetry.getProperty("channelMeterGraphRevision",{})!=juce::var(decimalText(p.revision)))return {};
+        return MicGainCandidate{assistantLiveScope,p.epoch,p.workspace,p.revision,c->id,*c->inputGain};
+    }
+    float assistantMicPeak(){
+        const auto* c=assistantMicKey?native.routingBank().routingProjection().find(assistantMicKey->id):nullptr;
+        return c?std::max(c->peakL,c->peakR):-60.f;
+    }
+    void chooseAssistantMicGain(bool accepted){
+        const auto offer=assistantMicOffer;
+        assistantMicOffer.reset();smartIoToast.setQuietMicOffer(false);
+        const auto now=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        if(!accepted||!offer||now>=assistantMicOfferUntil||assistantLastMicReceipt+2000<now||
+           assistantMicPeak()>-22.f||offer!=assistantMicGainCandidate())return;
+        // Route the opt-in change through the same native request/ACK
+        // path as the physical GAIN knob. Do not announce an unverified result.
+        if(native.routingBank().submitAssistantMicGain(offer->id,offer->gain))
+            highlightAssistant(offer->id,false);
+    }
     void refreshAssistantInputOffer(){
         auto proposal=currentAssistantInput();
         if(proposal==deferredAssistantInput)proposal.reset();
@@ -1340,13 +1415,31 @@ private:
         if(choices.empty())return;
         juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
         menu.addSectionHeader(smartIoToast.local("Choose your audio device","Pilih perangkat audio"));
+        // One visible row per unambiguous backend/playback. Distinct
+        // backends stay distinct; a paired Windows mic is only a route option.
+        std::vector<bool> listed(choices.size());
         for(std::size_t i=0;i<choices.size();++i){
+            if(listed[i])continue;
             const auto& option=choices[i];
-            auto label=option.playback;
-            if(option.capture.isEmpty())label+=smartIoToast.local(" (output only)"," (output saja)");
-            else if(option.capture!=option.playback)label+=" + "+option.capture;
-            else if(option.backend=="ASIO")label+=" (ASIO)";
-            menu.addItem(int(i+1),label);
+            const auto backend=option.backend=="Windows Audio"?juce::String("WASAPI"):option.backend;
+            const auto label=option.playback+" ("+backend+")";
+            const auto mode=[this](const NativeDeviceEndpoints& route){
+                if(route.capture.isEmpty())return smartIoToast.local("Output only","Output saja");
+                if(route.capture==route.playback)return smartIoToast.local("Input + output","Input + output");
+                return smartIoToast.local("Mic: ","Mic: ")+route.capture;
+            };
+            juce::PopupMenu modes;
+            int count=0;
+            for(std::size_t j=i;j<choices.size();++j){
+                const auto& alternate=choices[j];
+                if(alternate.backend!=option.backend||alternate.playback!=option.playback)continue;
+                listed[j]=true;
+                modes.addItem(int(j+1),mode(alternate));
+                ++count;
+            }
+            if(count>1)menu.addSubMenu(label,std::move(modes));
+            else if(option.capture!=option.playback)menu.addItem(int(i+1),label+" · "+mode(option));
+            else menu.addItem(int(i+1),label);
         }
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),

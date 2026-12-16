@@ -18,11 +18,11 @@ class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84,recoveryHeight=114;
     enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech };
-    static constexpr juce::uint32 idleDelayMs=4500,idleFadeMs=220;
+    static constexpr juce::uint32 idleDelayMs=1800,idleFadeMs=220;
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
         if(idleMs<=idleDelayMs)return 1.f;
         const auto easing=idleMs>=idleDelayMs+idleFadeMs?1.f:float(idleMs-idleDelayMs)/float(idleFadeMs);
-        return 1.f-.45f*easing;
+        return 1.f-.64f*easing;
     }
     static bool useIndonesian(juce::String language,juce::String region){
         language=language.trim().toLowerCase().replaceCharacter('_','-');
@@ -51,11 +51,13 @@ public:
         languageEn.onClick=[this]{chooseLanguage(false);};
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
         useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
+            else if(phase==Stage::standby&&quietMicOffer){if(onQuietMicGain)onQuietMicGain(true);}
             else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(true);}
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(false);}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{
             if(phase==Stage::standby&&inputOffer){if(onDeferInput)onDeferInput();}
+            else if(phase==Stage::standby&&quietMicOffer){if(onQuietMicGain)onQuietMicGain(false);}
             else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(false);}
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(true);}
             else if(phase==Stage::recovery&&onManual)onManual();
@@ -253,7 +255,7 @@ public:
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
     std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut;
-    std::function<void(bool)> onPrepareVocal,onStarterSoundPad;
+    std::function<void(bool)> onPrepareVocal,onStarterSoundPad,onQuietMicGain;
     void offerDeviceSwitch(){
         offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
         if(!recoveryShowing())return;
@@ -268,6 +270,20 @@ public:
         soundPadOffer=available;
         if(phase==Stage::standby)refreshIdle();
     }
+    bool canOfferContextHelp() const noexcept {
+        return isVisible()&&!dismissed&&!languagePending&&phase==Stage::standby&&!inputOffer&&!quietMicOffer&&!soundPadOffer;
+    }
+    bool showQuietMicOffer(){
+        if(!isVisible()||dismissed||languagePending||phase!=Stage::standby||inputOffer||soundPadOffer||quietMicOffer)return false;
+        setQuietMicOffer(true);
+        keepSurfaceOpaque(juce::Time::getMillisecondCounter());
+        return true;
+    }
+    void setQuietMicOffer(bool active){
+        if(quietMicOffer==active)return;
+        quietMicOffer=active;
+        if(phase==Stage::standby)refreshIdle();
+    }
     void setVocalOffer(bool available){
         if(vocalOffer==available)return;
         vocalOffer=available;
@@ -276,7 +292,7 @@ public:
     bool inputRoutingInProgress() const noexcept{return phase==Stage::inputPreparing;}
     bool hasPriorityDevicePrompt() const noexcept {return phase==Stage::recovery||phase==Stage::preparing;}
     bool canNarratePassive() const noexcept {
-        return isVisible()&&!dismissed&&!languagePending&&(phase==Stage::standby||phase==Stage::advice);
+        return isVisible()&&!dismissed&&!languagePending&&((phase==Stage::standby&&!quietMicOffer)||phase==Stage::advice);
     }
     void offerRestoredSession(const juce::String& detail){
         pendingRestoreDetail=detail;
@@ -361,6 +377,7 @@ public:
         repaint();
     }
     void clearStatus(){
+        if(dismissed)quietMicOffer=false;
         phase=Stage::standby;
         useDevice.setVisible(false);manual.setVisible(false);
         relayoutPlacement();
@@ -418,8 +435,9 @@ public:
         if(!narrationBounds.isEmpty()){
             drawCurrentRobot(g);
             if(g.clipRegionIntersects(narrationBounds)){
-                g.setOpacity(1.f);
+                g.setOpacity(.78f);
                 drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady&&phase!=Stage::speech);
+                g.setOpacity(1.f);
                 narrationLayout.draw(g,narrationTextBounds.toFloat());
             }
             return; // no card, with pass-through around the robot and bubble
@@ -439,7 +457,7 @@ public:
         const auto art=artworkBounds();
         drawCurrentRobot(g);
         const bool shortRecovery=hasActions()&&getHeight()<104;
-        const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:(inputOffer||soundPadOffer)&&phase==Stage::standby?67:55;
+        const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:(inputOffer||quietMicOffer||soundPadOffer)&&phase==Stage::standby?67:55;
         const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
         auto text=juce::Rectangle<int>(art.getRight()+12,textY-textHeight/2,
             juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
@@ -458,7 +476,7 @@ public:
         }else if(hint.isNotEmpty()&&!shortRecovery){
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
             g.setColour(juce::Colour(0xffa4b6bf));
-            g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&(inputOffer||soundPadOffer)?2:1);
+            g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer)?2:1);
         }
     }
 private:
@@ -604,10 +622,14 @@ private:
         }
         setTitle(caption());relayoutPlacement();resized();repaint();
     }
-    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||soundPadOffer||vocalOffer));}
+    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer||vocalOffer));}
     void refreshInputAction(){
         if(inputOffer){
             useDevice.setButtonText(local("OK","Oke"));
+            manual.setButtonText(local("Not now","Nanti"));
+        }
+        else if(quietMicOffer){
+            useDevice.setButtonText(local("Add +2 dB","Naikkan +2 dB"));
             manual.setButtonText(local("Not now","Nanti"));
         }
         else if(soundPadOffer){
@@ -618,11 +640,12 @@ private:
             useDevice.setButtonText(local("Sing","Nyanyi"));
             manual.setButtonText(local("Broadcast","Siaran"));
         }
-        useDevice.setVisible(inputOffer||soundPadOffer||vocalOffer);
-        manual.setVisible(inputOffer||soundPadOffer||vocalOffer);
+        useDevice.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer);
+        manual.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer);
         hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
             local(" as your mic on CH 1?"," sebagai mic di CH 1?"):
-            soundPadOffer?local("Want some fun sound effects?","Mau efek suara seru untuk SoundPad?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
+            quietMicOffer?local("Your mic sounds quiet. Turn it up a little?","Mic kamu terdengar pelan. Mau saya naikkan sedikit?"):
+            soundPadOffer?local("Want a laugh button and other SoundPad effects?","Mau tombol efek ketawa di SoundPad?"):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
     }
@@ -925,7 +948,7 @@ private:
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
-        if(phase!=Stage::standby||hasKeyboardFocus(true)||dragHeld||
+        if(hasKeyboardFocus(true)||dragHeld||
            (isOnDesktop()?isMouseOver(true):
             getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
             keepSurfaceOpaque(now);
@@ -962,7 +985,7 @@ private:
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
     juce::File languageFile;
     bool languagePending=false,switchChoosing=false;
-    bool startupPrompt=false,switchPrompt=false,inputOffer=false,soundPadOffer=false,vocalOffer=false,needsManualHelp=false;
+    bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,vocalOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     bool standbyConsent=false;
@@ -977,8 +1000,8 @@ private:
     bool overlayAvailable=false,dismissed=false;
 };
 static_assert(NativeSmartIoToast::idleSurfaceAlpha(0)==1.f);
-static_assert(NativeSmartIoToast::idleSurfaceAlpha(4500)==1.f);
-static_assert(NativeSmartIoToast::idleSurfaceAlpha(4610)>.774f&&NativeSmartIoToast::idleSurfaceAlpha(4610)<.776f);
-static_assert(NativeSmartIoToast::idleSurfaceAlpha(5000)==.55f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(1800)==1.f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(1910)>.679f&&NativeSmartIoToast::idleSurfaceAlpha(1910)<.681f);
+static_assert(NativeSmartIoToast::idleSurfaceAlpha(2020)>.359f&&NativeSmartIoToast::idleSurfaceAlpha(2020)<.361f);
 } // namespace armix::native_mixer
 

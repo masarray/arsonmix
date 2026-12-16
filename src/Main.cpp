@@ -15333,6 +15333,8 @@ private:
     std::uint64_t starterSoundPadBank_=0,starterSoundPadWorkspace_=0;
     juce::uint32 starterSoundPadReadySince_=0;
     bool starterSoundPadPendingReady_=false;
+    std::uint64_t starterSoundPadNextCheck_=0,starterSoundPadIdleSince_=0,starterSoundPadOfferUntil_=0;
+    bool starterSoundPadOfferShowing_=false,starterSoundPadOfferShown_=false;
     static juce::File starterSoundPadBundle(){
         return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
             .getSiblingFile("SoundPad Starter");
@@ -15354,7 +15356,8 @@ private:
         starterSoundPadResolved_=true;
         nativeMixerHost_->offerStarterSoundPad(false);
         if(!accepted)return; // defer for this session, not forever
-        if(!soundPad_.starterSlotCapacity()||soundPadChooser_||soundPadTake_.recorder){
+        if(!soundPad_.starterSlotCapacity()||soundPadChooser_||soundPadTake_.recorder||
+           nativeMixerHost_->soundPadShowing()||(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())){
             nativeMixerHost_->starterSoundPadSpeech("Your SoundPad is unchanged.",
                 "Pad yang sudah ada tetap utuh.");
             return;
@@ -15411,9 +15414,25 @@ private:
                     "Empat efek masuk. Pad aktif saat audionya siap.");
             }
         }
-        nativeMixerHost_->offerStarterSoundPad(starterSoundPadPackAvailable_.value_or(false)&&
-            !starterSoundPadResolved_&&!soundPadChooser_&&
-            !soundPadTake_.recorder&&!nativeShowBusy_&&!studioBackupBusy_&&soundPad_.starterSlotCapacity());
+        // Attention budget: observe at 1 Hz, ask only after 15 s of an
+        // eligible hidden pad, and at most once per app session.
+        const auto now=monotonicMilliseconds();
+        if(now<starterSoundPadNextCheck_)return;
+        starterSoundPadNextCheck_=now+1000;
+        const bool available=starterSoundPadPackAvailable_.value_or(false)&&
+            !starterSoundPadResolved_&&!soundPadChooser_&&!soundPadTake_.recorder&&
+            !nativeShowBusy_&&!studioBackupBusy_&&!nativeMixerHost_->soundPadShowing()&&
+            !(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())&&soundPad_.starterSlotCapacity();
+        if(!available||(starterSoundPadOfferShowing_&&now>=starterSoundPadOfferUntil_)){
+            starterSoundPadIdleSince_=0;starterSoundPadOfferShowing_=false;
+        }else if(!starterSoundPadOfferShown_&&nativeMixerHost_->assistantContextReady()){
+            if(!starterSoundPadIdleSince_)starterSoundPadIdleSince_=now;
+            if(now-starterSoundPadIdleSince_>=15000){
+                starterSoundPadOfferShowing_=starterSoundPadOfferShown_=true;
+                starterSoundPadOfferUntil_=now+20000;
+            }
+        }else if(!starterSoundPadOfferShowing_)starterSoundPadIdleSince_=0;
+        nativeMixerHost_->offerStarterSoundPad(starterSoundPadOfferShowing_);
     }
 #if defined(_WIN32)
     std::unique_ptr<juce::Component> nativeSoundPadShortcut(int pad,const juce::String& title){
@@ -23858,6 +23877,7 @@ private:
                 observation.outputPeak=static_cast<float>(observedOutputPeak);
             }
             const auto now=monotonicMilliseconds();
+            nativeMixerHost_->serviceAssistantMicLevel(now,observation.scope,observation.callbacks);
             const auto notice=mixerAssistantNotice_.observe(now,observation);
             if(notice!=NoticePolicy::Notice::none&&nativeMixerHost_->mixerHealthSpeech(notice))
                 mixerAssistantNotice_.acknowledge(notice,now);
