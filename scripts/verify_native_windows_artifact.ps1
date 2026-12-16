@@ -28,9 +28,11 @@ foreach ($name in $expected) {
 & python scripts/factoryfx_release_bundle.py verify --lock config/factoryfx-approved-releases.json --output $OutputDir --best-effort
 if ($LASTEXITCODE -ne 0) { throw "FactoryFX resource, manifest or licence gate failed" }
 $factoryPath = Join-Path $OutputDir "FactoryFX"
-$topDirs = @(Get-ChildItem -LiteralPath $OutputDir -Directory | ForEach-Object Name)
-if (@($topDirs | Where-Object { $_ -ne "FactoryFX" }).Count -gt 0) {
-    throw "Unapproved directory in public release: $($topDirs -join ', ')"
+$allowedDirs = @("FactoryFX")
+if ($NativeMixerPrimary) { $allowedDirs += "SoundPad Starter" }
+$topDirs = @(Get-ChildItem -LiteralPath $OutputDir -Directory -Force | ForEach-Object Name)
+if (@($topDirs | Where-Object { $_ -cnotin $allowedDirs }).Count -gt 0) {
+    throw "Unapproved directory in Windows distribution: $($topDirs -join ', ')"
 }
 $actual = @(Get-ChildItem -LiteralPath $OutputDir -File | ForEach-Object Name)
 if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count -ne 0) {
@@ -38,6 +40,39 @@ if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count
 }
 
 $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+# A native package must carry exactly the versioned starter assets. Compare
+# checkout bytes as well as provenance; a rewritten manifest cannot admit a
+# modified payload. Keep all other distribution directories disallowed.
+$starterField = $manifest.PSObject.Properties["soundPadStarterSha256"]
+$starterZipFiles = @()
+if ($NativeMixerPrimary) {
+    $starterNames = @("gasp.wav", "wah-wah.wav", "laugh.wav", "cartoon-punch.wav", "SOURCE-NOTICE.txt")
+    $starterPath = Join-Path $OutputDir "SoundPad Starter"
+    $sourcePath = Join-Path $PSScriptRoot "../assets/soundpad-starter"
+    if ($null -eq $starterField -or $starterField.Value -isnot [PSCustomObject] -or
+        -not (Test-Path -LiteralPath $starterPath -PathType Container) -or
+        ((Get-Item -LiteralPath $starterPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Missing or invalid SoundPad Starter payload or manifest"
+    }
+    $starterEntries = @(Get-ChildItem -LiteralPath $starterPath -Force)
+    $hashFields = @($starterField.Value.PSObject.Properties | ForEach-Object Name)
+    if ($starterEntries.Count -ne $starterNames.Count -or $hashFields.Count -ne $starterNames.Count -or
+        @(Compare-Object $starterNames @($starterEntries | ForEach-Object Name) -CaseSensitive).Count -ne 0 -or
+        @(Compare-Object $starterNames $hashFields -CaseSensitive).Count -ne 0 -or
+        @($starterEntries | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count -ne 0) {
+        throw "SoundPad Starter files do not match the exact packaged inventory"
+    }
+    foreach ($name in $starterNames) {
+        $expectedHash = (Get-FileHash -LiteralPath (Join-Path $sourcePath $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+        $stagedHash = (Get-FileHash -LiteralPath (Join-Path $starterPath $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($starterField.Value.PSObject.Properties[$name].Value -cne $expectedHash -or $stagedHash -cne $expectedHash) {
+            throw "SoundPad Starter source/manifest/payload SHA256 mismatch: $name"
+        }
+        $starterZipFiles += "SoundPad Starter/$name"
+    }
+} elseif ($null -ne $starterField) {
+    throw "SoundPad Starter manifest is only valid for native mixer primary"
+}
 $browserDelivery = $manifest.PSObject.Properties["browserRuntimeDelivery"]
 if ($BrowserRuntimeExternal) {
     if ($BrowserRuntimeStaging -or $env:FIELD_PREVIEW -cne 'true' -or
@@ -276,16 +311,15 @@ try {
     Add-Type -AssemblyName System.IO.Compression
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
-        # ZIP includes VST3 directories. Compare actual FILE entries to all
-        # reviewed FactoryFX files; directory entries themselves are harmless.
-        $expectedZipFiles = @($expected)
-        $factoryZipFiles = @()
+        # Include only the separately verified starter and FactoryFX members.
+        $expectedZipFiles = @($expected) + $starterZipFiles
+        $payloadZipFiles = @($starterZipFiles)
         if (Test-Path -LiteralPath $factoryPath -PathType Container) {
             $distRoot = (Resolve-Path -LiteralPath $OutputDir).Path
             foreach ($file in Get-ChildItem -LiteralPath $factoryPath -File -Recurse) {
                 $rel = Get-ArSonMixZipRelativePath $distRoot $file.FullName
                 $expectedZipFiles += $rel
-                $factoryZipFiles += $rel
+                $payloadZipFiles += $rel
             }
         }
         Assert-ArSonMixZipFileSet $zip $expectedZipFiles
@@ -318,9 +352,9 @@ try {
             }
         }
 
-        foreach ($rel in $factoryZipFiles) {
+        foreach ($rel in $payloadZipFiles) {
             $item = $zip.GetEntry($rel)
-            if ($null -eq $item) { throw "FactoryFX file missing in ZIP: $rel" }
+            if ($null -eq $item) { throw "Verified payload missing in ZIP: $rel" }
             $itemStream = $item.Open()
             $factoryHash = [Security.Cryptography.SHA256]::Create()
             try {
@@ -330,7 +364,7 @@ try {
                 $factoryHash.Dispose()
             }
             $outside = (Get-FileHash -LiteralPath (Join-Path $OutputDir $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($inside -ne $outside) { throw "FactoryFX ZIP file digest differs: $rel" }
+            if ($inside -ne $outside) { throw "Verified ZIP payload digest differs: $rel" }
         }
     } finally {
         $zip.Dispose()
