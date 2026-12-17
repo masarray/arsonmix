@@ -34,7 +34,7 @@ public:
         const auto border=pressed?0xffffb1bdu:hover?0xffd67d90u:geq31Lens_?0xff899ba4u:machinedLens_?0x8fffaaa7u:0xff686071u;
         juce::Graphics::ScopedSaveState saved(g);
         if(!enabled)g.beginTransparencyLayer(.55f);
-        const float radius=machinedLens_?6.f:5.f;
+        const float radius=geq31Lens_?4.f:machinedLens_?6.f:5.f;
         if(pressed){
             g.setColour(juce::Colour(0xbaff3658u));
             g.drawRoundedRectangle(face.expanded(.55f),radius+.55f,1.5f);

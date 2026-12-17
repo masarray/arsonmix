@@ -2,6 +2,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include "NativeFxWin32Owner.h"
 
 namespace armix::ui {
 // DocumentWindow sizes its direct content using untransformed bounds.
@@ -42,6 +43,15 @@ public:
         const auto extent=extentFor(value);
         setSize(extent.x,extent.y);
         return true;
+    }
+    bool applyHostCorner(juce::Component& window,int authoredRadius) const noexcept {
+#if defined(_WIN32)
+        if(auto* peer=window.getPeer())
+            return win32::clipHardwareWindow(peer->getNativeHandle(),authored.getWidth(),authoredRadius);
+#else
+        juce::ignoreUnused(window,authoredRadius);
+#endif
+        return false;
     }
     static juce::Point<int> clampOrigin(juce::Point<int> origin,juce::Point<int> size,
                                       juce::Rectangle<int> workArea)noexcept{

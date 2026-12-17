@@ -513,7 +513,8 @@ public:
         // Both full-bleed hardware faceplates use the same border policy.
         auto* vocalEditor=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor);
         const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
-        setContentOwnsChrome(opticFaceplate||benderFaceplate_||alosisFaceplate);
+        auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
+        setContentOwnsChrome(opticFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
             float preferred=1.f;
@@ -546,7 +547,6 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
         setResizable (!geq&&editor->isResizable(), false);
         // The owning window controls layout, not the audio processor.
         if(geq){
@@ -593,7 +593,7 @@ public:
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
         toFront (true);
-        if(benderFaceplate_)triggerAsyncUpdate();
+        if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();
 #if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
 #endif
@@ -697,8 +697,8 @@ public:
         return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
     }
 #endif
-    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_)triggerAsyncUpdate();}
-    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_)triggerAsyncUpdate();}
+    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
+    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void closeButtonPressed() override {
         if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
         if(benderFaceplate_)juce::PopupMenu::dismissAllActiveMenus();
@@ -742,6 +742,8 @@ private:
         return applied;
     }
     void handleAsyncUpdate() override {
+        if(fixedFace_&&isShowing())
+            (void)fixedFace_->applyHostCorner(*this,armix::builtin_fx::GraphicEq31Editor::chassisCornerRadius);
 #if defined(_WIN32) && defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(benderFaceplate_&&isShowing())if(auto* peer=getPeer())
             (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);

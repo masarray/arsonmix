@@ -494,6 +494,8 @@ public:
     }
 
 public:
+    // Approved Figma GEQ31 expanded and collapsed chassis.
+    static constexpr int chassisCornerRadius=8;
     explicit GraphicEq31Editor(GraphicEq31Processor& processor)
         : juce::AudioProcessorEditor(processor), processor_(processor) {
         setLookAndFeel(&skin_);
@@ -679,7 +681,7 @@ public:
         // Opening Spectrum extends this chassis; there is no second faceplate.
         paintBrushedMetal(g,chassis);
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
-        g.drawRect(chassis.reduced(1),1);
+        g.drawRoundedRectangle(chassis.toFloat().reduced(.5f),float(chassisCornerRadius)-.5f,1.f);
         g.setColour(juce::Colour::fromRGB(33,46,52));
         g.setFont(inter(19.f,true));
         g.drawText("Graphic EQ 31",20,7,186,30,juce::Justification::centredLeft);
@@ -842,7 +844,7 @@ private:
         const auto width=getWidth(),top=faceHeight+6;
         const auto first=viewport_.getX();
         const auto cell=float(bandCellWidth);
-        const auto chart=juce::Rectangle<int>(23,top,width-46,drawerHeight-16);
+        const auto chart=juce::Rectangle<int>(23,top,width-46,140);
         if(!g.getClipBounds().intersects(chart))return;
         const auto inset=chart.toFloat();
         constexpr float y0=294.f,base=402.f;
@@ -855,9 +857,9 @@ private:
         g.setGradientFill(bevel);
         g.fillRoundedRectangle(inset,7.f);
         g.setColour(juce::Colour(0xff142020));
-        g.fillRoundedRectangle(inset.reduced(2.f),5.f);
+        g.fillRoundedRectangle(inset.reduced(3.f),5.f);
         g.setColour(juce::Colour(0xff020303));
-        g.fillRoundedRectangle(inset.reduced(4.f),4.f);
+        g.fillRoundedRectangle(inset.reduced(6.f,5.f),5.f);
         g.setColour(juce::Colour(0xff7e9ba8));g.setFont(inter(10.f));
         const auto status=suspect_>=0?juce::String("Persistent peak: ")+
             juce::String(graphicEq31Hz[static_cast<std::size_t>(suspect_)],

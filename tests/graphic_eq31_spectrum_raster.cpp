@@ -133,6 +133,9 @@ int main(int argc,char** argv){
         auto* messages=juce::MessageManager::getInstance();
         messages->runDispatchLoopUntil(250);
         const auto handle=reinterpret_cast<HWND>(peer->getNativeHandle());
+        check(host.applyHostCorner(host,GraphicEq31Editor::chassisCornerRadius)
+              &&armix::ui::win32::hardwareWindowRegionMatches(handle,authoredW,8),
+              "Direct2D HWND uses the exact 8px authored chassis radius");
         auto readback=std::async(std::launch::async,[handle]{return captureNativeClient(handle);});
         while(readback.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)
             if(!messages->runDispatchLoopUntil(10))break;

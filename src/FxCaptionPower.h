@@ -33,7 +33,7 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     const bool alosis=face==FxCaptionPowerFace::alosisMachined;
     const bool figmaGreen=active&&(face==FxCaptionPowerFace::geq31Figma||limiterGreen||alosis);
     const auto r=bounds.reduced(alosis?.6f:1.f);
-    const float radius=std::min(alosis?6.f:5.f,r.getHeight()*.24f);
+    const float radius=std::min(face==FxCaptionPowerFace::geq31Figma?4.f:alosis?6.f:5.f,r.getHeight()*.24f);
     g.setColour(juce::Colour(0x81060b0f));
     g.fillRoundedRectangle(r.translated(0,.85f),radius);
     const auto head=juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
