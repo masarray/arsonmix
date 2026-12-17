@@ -23,8 +23,11 @@
 using namespace armix::native_mixer;
 namespace armix::native_mixer {
 struct NativeSmartIoToastRenderProbe {
-    static void paint(NativeSmartIoToast& toast,juce::Graphics& graphics,bool settled){
-        toast.paintFrame(graphics,settled?NativeSmartIoToast::speechEntranceMs:0u);
+    static void paint(NativeSmartIoToast& toast,juce::Graphics& graphics,juce::uint32 age){
+        toast.paintFrame(graphics,age);
+    }
+    static void forceNarrationMotion(NativeSmartIoToast& toast){
+        toast.narrationMotionEnabled=true;toast.narrationEntranceSettled=false;
     }
     static bool lateTickNeedsRepaint(NativeSmartIoToast& toast){
         return toast.needsNarrationEntranceRepaint(NativeSmartIoToast::speechEntranceMs+500u);
@@ -4622,22 +4625,25 @@ int runBankProbe(int argc,char** argv){
                           "real session restore keeps its status and accessible detail");
                 }else sample.present(stage,"CH 1",message);
                 check(sample.getBounds()==stable,"narration does not move or resize the robot popup");
-                const auto inspectFrame=[&](bool settled){
+                NativeSmartIoToastRenderProbe::forceNarrationMotion(sample);
+                const auto inspectFrame=[&](juce::uint32 age){
                     juce::Image raster(juce::Image::ARGB,sample.getWidth(),sample.getHeight(),true);
                     juce::Graphics paint(raster);
-                    NativeSmartIoToastRenderProbe::paint(sample,paint,settled);
+                    NativeSmartIoToastRenderProbe::paint(sample,paint,age);
                     check(raster.getPixelAt(12,7).getAlpha()==0&&!grip->hitTest(12,7),
                           "narration clears the old card and passes clicks outside visible art");
                     int glass=0;
                     for(int x=140;x<sample.getWidth()-30;++x)
-                        for(int y=4;y<48;++y)if(raster.getPixelAt(x,y).getAlpha()>(settled?192:100))++glass;
+                        for(int y=4;y<48;++y)if(raster.getPixelAt(x,y).getAlpha()>100)++glass;
                     return glass;
                 };
-                check(inspectFrame(false)>120,"bubble is already visible on its first animated frame");
+                const auto launch=inspectFrame(0);
+                const auto apex=inspectFrame(smartIoBubbleApexMs);
+                check(launch>50&&apex>launch,"bubble is visible immediately and expands at the cartoon pop apex");
                 check(NativeSmartIoToastRenderProbe::lateTickNeedsRepaint(sample)&&
                       !NativeSmartIoToastRenderProbe::lateTickNeedsRepaint(sample),
                       "a delayed timer still invalidates the fully legible bubble exactly once");
-                check(inspectFrame(true)>120,"real PNG glass and text are painted beside the robot");
+                check(inspectFrame(smartIoBubblePopMs)>120,"real PNG glass and text are painted beside the robot");
                 check(sample.getBounds()==stable,"bubble keeps its position after entering");
             };
             inspectNarration(NativeSmartIoToast::Stage::inputPreparing,"Routing your mic.");

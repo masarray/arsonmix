@@ -6,6 +6,7 @@
 #include "../NativePopupPlacement.h"
 #include "NativeMixerArtworkBinary.h"
 #include "SmartIoRobotMotion.h"
+#include "SmartIoBubbleMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 #include <functional>
@@ -378,7 +379,8 @@ public:
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
-        narrationEntranceSettled=false;
+        narrationMotionEnabled=systemAllowsNarrationMotion();
+        narrationEntranceSettled=!narrationMotionEnabled;
         keepSurfaceOpaque(started);
         life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::inputPreparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
@@ -452,18 +454,20 @@ private:
     void paintFrame(juce::Graphics& g,juce::uint32 age) {
         if(!narrationBounds.isEmpty()){
             drawCurrentRobot(g);
-            if(g.clipRegionIntersects(narrationBounds)){
+            if(g.clipRegionIntersects(narrationRepaintBounds())){
                 juce::Graphics::ScopedSaveState speechState(g);
-                const float progress=juce::jmin(1.f,float(age)/float(speechEntranceMs));
-                const float lift=(1.f-progress)*(1.f-progress);
-                if(lift>0.f){
-                    g.addTransform(juce::AffineTransform::translation(0.f,3.f*lift));
-                    g.beginTransparencyLayer(1.f-.45f*lift);
+                const auto pose=smartIoBubblePose(age,narrationMotionEnabled);
+                if(narrationMotionEnabled&&age<speechEntranceMs){
+                    // Stretch from the tail beside the helmet, never from the window centre.
+                    const auto anchor=narrationBounds.toFloat().getBottomLeft().translated(5.f,-9.f);
+                    g.addTransform(juce::AffineTransform::scale(pose.scaleX,pose.scaleY,anchor.x,anchor.y)
+                        .translated(pose.dx,pose.dy));
                 }
+                if(pose.alpha<1.f)g.beginTransparencyLayer(pose.alpha);
                 g.setOpacity(1.f);
                 drawNarrationSkin(g,narrationBounds,usesThoughtBubble(phase));
                 narrationLayout.draw(g,narrationTextBounds.toFloat());
-                if(lift>0.f)g.endTransparencyLayer();
+                if(pose.alpha<1.f)g.endTransparencyLayer();
             }
             return; // no card, with pass-through around the robot and bubble
         }
@@ -507,7 +511,18 @@ private:
         }
     }
     juce::Rectangle<int> narrationBounds,narrationTextBounds;
-    bool narrationEntranceSettled=true;
+    bool narrationEntranceSettled=true,narrationMotionEnabled=true;
+    static bool systemAllowsNarrationMotion()noexcept{
+#if JUCE_WINDOWS
+        BOOL enabled=TRUE;
+        if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0))return enabled!=FALSE;
+#endif
+        return true;
+    }
+    juce::Rectangle<int> narrationRepaintBounds()const noexcept{
+        // Includes both the inward launch and the single short overshoot.
+        return narrationBounds.expanded(19,11).getIntersection(getLocalBounds());
+    }
     juce::TextLayout narrationLayout;
     void drawCurrentRobot(juce::Graphics& g) const {
         const auto art=artworkBounds();
@@ -840,7 +855,7 @@ private:
         return art.withTrimmedLeft(juce::roundToInt(float(art.getWidth())*.615f))
             .expanded(5).getIntersection(getLocalBounds());
     }
-    static constexpr juce::uint32 settleEnds=440u,speechEntranceMs=192u;
+    static constexpr juce::uint32 settleEnds=440u,speechEntranceMs=smartIoBubblePopMs;
     static void paintArtwork(juce::Graphics& g,juce::Rectangle<int> art,Stage stage,
                              juce::uint32 motionAge,const SmartIoRobotPose& pose){
         static const auto pet=juce::ImageFileFormat::loadFrom(
@@ -1009,7 +1024,7 @@ private:
         const auto age=juce::Time::getMillisecondCounter()-motionStarted;
         const auto pose=smartIoRobotPose(age,motionStarted,phase==Stage::recovery&&needsManualHelp);
         const auto remaining=life?life-elapsed:pose.nextFrame;
-        const auto frame=age<settleEnds||(!narrationBounds.isEmpty()&&elapsed<speechEntranceMs+16u)?16u:pose.nextFrame;
+        const auto frame=age<settleEnds||(!narrationBounds.isEmpty()&&!narrationEntranceSettled&&elapsed<speechEntranceMs+16u)?16u:pose.nextFrame;
         const auto idle=juce::Time::getMillisecondCounter()-lastEngaged;
         const auto interactionFrame=idle>=idleDelayMs&&idle<idleDelayMs+idleFadeMs?24u:120u;
         startTimer(int(juce::jmax(1u,juce::jmin(interactionFrame,juce::jmin(remaining,frame)))));
@@ -1042,7 +1057,7 @@ private:
         scheduleNextFrame(elapsed);
         repaint(robotRepaintBounds()); // no repaint of the mixer or panel shell
         if(needsNarrationEntranceRepaint(elapsed))
-            repaint(narrationBounds.expanded(3).getIntersection(getLocalBounds()));
+            repaint(narrationRepaintBounds());
     }
     void visibilityChanged() override {
         if(!isShowing()){

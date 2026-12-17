@@ -216,11 +216,11 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(host,/getLocalArea\(&bank,bank\.pinnedMainColumn\(\)\)/);
   assert.match(host,/leftDock:leftOfMain/);
   assert.match(toast,/idleDelayMs=1800,idleFadeMs=220/);
-  const speechPaint=toast.split('if(g.clipRegionIntersects(narrationBounds))')[1].split('return; // no card')[0];
-  assert.match(speechPaint,/if\(lift>0.f\)\{\s*g.addTransform[\s\S]*?g.beginTransparencyLayer\(1.f-\.45f\*lift\)/);
-  assert.match(speechPaint,/g.setOpacity\(1.f\);\s*drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?if\(lift>0.f\)g.endTransparencyLayer\(\)/);
-  assert.match(toast,/speechEntranceMs=192u/);
-  assert.match(toast,/if\(needsNarrationEntranceRepaint\(elapsed\)\)\s*repaint\(narrationBounds\.expanded\(3\)/);
+  const speechPaint=toast.split('if(g.clipRegionIntersects(narrationRepaintBounds()))')[1].split('return; // no card')[0];
+  assert.match(speechPaint,/smartIoBubblePose\(age,narrationMotionEnabled\)[\s\S]*?getBottomLeft\(\)[\s\S]*?AffineTransform::scale/);
+  assert.match(speechPaint,/g.setOpacity\(1.f\);\s*drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?endTransparencyLayer\(\)/);
+  assert.match(toast,/SPI_GETCLIENTAREAANIMATION/);
+  assert.match(toast,/if\(needsNarrationEntranceRepaint\(elapsed\)\)\s*repaint\(narrationRepaintBounds\(\)\)/);
   assert.match(toast,/if\(narrationBounds.isEmpty\(\)\|\|narrationEntranceSettled\)return false;[\s\S]*?narrationEntranceSettled=elapsed>=speechEntranceMs;\s*return true;/);
   assert.match(toast,/return 1\.f-\.64f\*easing/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
