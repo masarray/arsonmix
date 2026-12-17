@@ -202,7 +202,7 @@ test('Smart I/O recovery suggests but does not open a different physical output'
   assert.match(panel,/suggestedRenderId[\s\S]*?onApply\(request\)/);
   const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
   assert.match(apply,/Apply::verifySuggestedRender\(prepared.requested\)[\s\S]*?armExplicitDeviceTransaction/);
-  assert.match(apply,/if\(ok&&id.startsWith\("native-io-"\)[\s\S]*?rememberSmartIoOutput/);
+  assert.match(apply,/if\(ok&&\(id.startsWith\("native-io-"\)\|\|id.startsWith\("recover-pick-"\)\)[\s\S]*?rememberSmartIoOutput/);
   const coordinator=read('src/NativeDeviceApplyCoordinator.h');
   assert.match(coordinator,/VERIFY_READBACK[\s\S]*?verifySuggestedRender\(r\)[\s\S]*?BIND_MIXER/);
   assert.match(main,/void serviceRetainedDeviceArrival\(\)\s*\{\s*if\(!deviceArrivalAt_\|\|pendingDeviceApply_\)return/);
@@ -255,9 +255,30 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   assert.doesNotMatch(use,/nativeDeviceRequest|audioDeviceApply|presentAudioIoRecovery/);
   const apply=main.split('void selectTemporaryStandbyOutput(')[1].split('void requestSecondaryInventory(')[0];
   assert.match(apply,/secondaryInventoryRevision_==playbackTopologyRevision[\s\S]*?tryTemporaryStandbyEndpoint/);
-  assert.doesNotMatch(apply,/openSelectedAudioDevice|applyCustomAudioDevice|standbyPreferenceFile/);
+  assert.match(apply,/if\(exact&&!accepted&&!automaticDriverLifecycleBlocked\(\)\)[\s\S]*?nativeDeviceRequest[\s\S]*?suggestedRenderId[\s\S]*?if\(primaryRequest.isObject\(\)\)onAction\(primaryRequest\)/);
+  assert.doesNotMatch(apply,/openSelectedAudioDevice|standbyPreferenceFile/);
   assert.match(host,/smartIoToast\.onManual=\[this\][\s\S]*?presentAudioIoRecovery\(\)/);
   assert.match(toast,/mixer\.smartIo\.useDevice[\s\S]*?mixer\.smartIo\.manual/);
+});
+
+test('Assistant refreshes output discovery after topology changes without opening Audio I/O',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const service=main.split('void serviceAssistantPlaybackInventory()')[1].split('// No-profile Windows startup')[0];
+  assert.match(service,/playbackTopologyRevision[\s\S]*?now-assistantPlaybackChangedAt_<550u/);
+  assert.match(service,/collectDeviceInventory\(false,true\)[\s\S]*?playbackTopologyRevision\(\)!=revision/);
+  assert.match(host,/requestAssistantStartupInventory\(true\)/);
+  assert.match(host,/topology!=inventory.getProperty\("playbackTopology",\{\}\)/);
+  assert.match(host,/refreshAssistantRecoveryPlayback[\s\S]*?requestRecoveryStandbyOutputs\(\)/);
+  assert.doesNotMatch(service,/openSelectedAudioDevice|\.start\(|presentAudioIoRecovery/);
+});
+
+test('Automatic standby only reuses a previously accepted endpoint ID and preserves primary intent',()=>{
+  const standby=main.split('bool mayOpenAutomaticStandby()')[1].split('void serviceStartupSecondaryPreparation()')[0];
+  assert.match(standby,/!operatorOutputMuted_[\s\S]*?!engine_\.directRouteAuthorized\(\)&&engine_\.wantsMainContinuation\(\)[\s\S]*?engine_\.discardPlaybackSupported\(\)/);
+  assert.match(standby,/now-automaticStandbyEligibleAt_<1800u/);
+  assert.match(standby,/std::find\(recent\.begin\(\),recent\.end\(\),inventory.recommendedRecoveryId\)==recent.end\(\)[\s\S]*?tryTemporaryStandbyEndpoint/);
+  assert.doesNotMatch(standby,/applyCustomAudioDevice|standbyPreferenceFile|setOutputMuted/);
+  assert.match(main,/standbyOutputStatus\(\)=="Connected"[\s\S]*?narrateAutomaticStandby\(automaticStandbyEndpoint_\)/);
 });
 
 test('Assistant uses the same Apply with starter capture consent, without opening the full pane',()=>{

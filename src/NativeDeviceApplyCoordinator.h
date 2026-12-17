@@ -181,7 +181,7 @@ public:
         const auto endpoint=config.getProperty("suggestedRenderId",{});
         if(!endpoint.isVoid()){
             if(!endpoint.isString()||endpoint.toString().isEmpty()||endpoint.toString().length()>512||
-               r.backend!="Windows Audio"||r.assignMain||r.confirmRetainedPinMapping){
+               !DirectWasapiRecoveryMode::supported(r.backend.toRawUTF8())||r.assignMain||r.confirmRetainedPinMapping){
                 out.error="Invalid suggested playback device";
                 return out;
             }

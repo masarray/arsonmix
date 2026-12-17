@@ -4765,6 +4765,26 @@ int runBankProbe(int argc,char** argv){
         check(picker&&picker->isShowing()&&submitted==2&&!shell.audioIoShowing(),
               "real anchored picker presents devices without applying a route before selection");
         juce::PopupMenu::dismissAllActiveMenus();
+        auto arrived=juce::JSON::parse(R"({"outputs":["Bluetooth Headphones"],"recommendedRecoveryOutput":"Bluetooth Headphones","recoveryScope":"91/4","playbackTopology":"9"})");
+        shell.refreshAssistantRecoveryPlayback("9");
+        check(submitted==3&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory"),
+              "Windows topology refresh repopulates the robot without opening Audio I/O");
+        arrived.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
+        shell.secondaryOutputInventory(arrived);
+        use->onClick();
+        check(submitted==4&&recoveryRequest.getProperty("action",{})==juce::var("standbyRecoverySelect"),
+              "explicit recovery choice maps the newly discovered headset");
+        auto primary=juce::JSON::parse(R"({"action":"standbyRecoverySelect","primaryApply":true,"ok":true,"selectedOutput":"Bluetooth Headphones"})");
+        primary.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
+        shell.secondaryOutputAck(primary);
+        check(pet->recoveryShowing()&&!shell.audioIoShowing()&&
+              pet->getDescription().contains("Connecting MAIN output"),
+              "when a temporary sink is unavailable the robot waits for canonical MAIN Apply without opening I/O");
+        auto applied=juce::JSON::parse(R"({"ok":true,"state":"ACCEPTED_LIVE","mixerBound":true,"outputMuted":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"backend":"Windows Audio (Low Latency Mode)","playbackDevice":"Bluetooth Headphones"}})");
+        applied.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
+        shell.deviceApplyAck(applied);
+        check(!pet->recoveryShowing()&&pet->getDescription().contains("Bluetooth Headphones"),
+              "only verified canonical Apply finishes the robot's MAIN recovery");
         shell.clearAudioIoRecovery();
         check(!pet->recoveryShowing()&&!shell.audioIoShowing(),"primary recovery closes assistant offer without opening I/O");
         submitted=0;
@@ -4788,7 +4808,8 @@ int runBankProbe(int argc,char** argv){
             "an open interface without an admitted MAIN route still needs output setup");
         const auto chosen=nativeDeviceRequest(startupCatalog,offered[0].backend,offered[0].capture,offered[0].playback,0.,0,"native-io-startup-test",true);
         check(chosen.getProperty("config",{}).getProperty("seedStarterInputs",{})==juce::var(true)&&
-            submitted==1&&use->isShowing()&&use->getButtonText()=="Choose device"&&manual->isShowing()&&
+            submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAssistantPlaybackInventory")&&
+            use->isShowing()&&use->getButtonText()=="Choose device"&&manual->isShowing()&&
             !shell.audioIoShowing(),"startup with working playback still offers mic setup without opening Audio I/O");
         manual->onClick();
         check(shell.audioIoShowing(),"explicit Manual can still open full Audio I/O at startup");

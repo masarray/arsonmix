@@ -2562,6 +2562,14 @@ private:
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
         if(request.getProperty("action",{}).isString()){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(request.getProperty("action",{}).toString()=="nativeAssistantPlaybackInventory"){
+#if defined(_WIN32)
+                assistantPlaybackScanRequested_=true; // CONTROL timer coalesces with hotplug
+#else
+                emitDeviceInventory(false,true);
+#endif
+                return;
+            }
             if(request.getProperty("action",{}).toString()=="nativeAudioIoInventory"){
                 if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()){
                     nativeMixerHost_->deviceInventoryRejected("Finish the active device or session operation first.");return;
@@ -7795,7 +7803,7 @@ private:
         return recent;
     }
     void rememberSmartIoOutput(const juce::var& active,const juce::var& request){
-        if(active.getProperty("backend",{})!=juce::var("Windows Audio")||
+        if(!armix::device::DirectWasapiRecoveryMode::supported(active.getProperty("backend",{}).toString().toRawUTF8())||
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)||
            active.getProperty("driverReadbackStale",{})!=juce::var(false)||
@@ -7821,7 +7829,7 @@ private:
         diagnostics_.record("SMART_IO_PREFERENCE_SAVE_FAILED","Session preferences remain in memory");
     }
 #endif
-    juce::var collectDeviceInventory(bool explicitRescan)
+    juce::var collectDeviceInventory(bool explicitRescan,bool assistantPlaybackScan=false)
     {
         const bool readbackBlocked=automaticDriverLifecycleBlocked();
         const bool scanSafe=engine_.allOutputsDisarmed()
@@ -7841,7 +7849,8 @@ private:
         for(auto* type:manager.getAvailableDeviceTypes())
         {
             if(type==nullptr)continue;
-            if(explicitRescan && scanSafe)
+            if(scanSafe&&(explicitRescan||(assistantPlaybackScan&&
+               armix::device::DirectWasapiRecoveryMode::supported(type->getTypeName().toRawUTF8()))))
             {
                 try { type->scanForDevices(); }
                 catch(const std::exception&) { scanState="SCAN_ERROR"; }
@@ -7922,6 +7931,12 @@ private:
         inventory->setProperty("starterInputsAllowed",!readbackBlocked&&smartStarterInputsAllowed());
         inventory->setProperty("active",active);
         inventory->setProperty("namedPatches",namedPatches_.snapshot(active));
+        if(assistantPlaybackScan){
+            inventory->setProperty("assistantPlaybackScan",true);
+#if defined(_WIN32)
+            inventory->setProperty("playbackTopology",juce::String(std::to_string(playbackTopologyRevision())));
+#endif
+        }
         inventory->setProperty("scanState",scanState);
         inventory->setProperty("scanDurationMs",static_cast<double>(elapsed));
         if(explicitRescan)
@@ -7929,8 +7944,7 @@ private:
                 scanState+" | "+juce::String(static_cast<juce::int64>(elapsed))+" ms");
         return juce::var(inventory.release());
     }
-    void emitDeviceInventory(bool explicitRescan){
-        auto inventory=collectDeviceInventory(explicitRescan);
+    void publishDeviceInventory(const juce::var& inventory){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->deviceInventory(inventory);
 #endif
@@ -7938,6 +7952,42 @@ private:
     }
 
 
+    void emitDeviceInventory(bool explicitRescan,bool assistantPlaybackScan=false){
+        publishDeviceInventory(collectDeviceInventory(explicitRescan,assistantPlaybackScan));
+    }
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool assistantPlaybackScanRequested_{};
+    std::uint64_t assistantPlaybackPublishedRevision_{},assistantPlaybackObservedRevision_{},
+        assistantPlaybackChangedAt_{},assistantPlaybackScannedAt_{};
+    void serviceAssistantPlaybackInventory(){
+        if(updaterProbeMode_||!nativeMixerHost_)return;
+        const auto now=monotonicMilliseconds(),revision=playbackTopologyRevision();
+        if(revision!=assistantPlaybackObservedRevision_){
+            assistantPlaybackObservedRevision_=revision;
+            assistantPlaybackChangedAt_=now;
+        }
+        if(revision&&now-assistantPlaybackChangedAt_>=550u)
+            nativeMixerHost_->refreshAssistantRecoveryPlayback(juce::String(std::to_string(revision)));
+        if(!nativeMixerHost_->wantsAssistantPlaybackInventory())return;
+        const bool stale=revision!=assistantPlaybackPublishedRevision_;
+        if((!assistantPlaybackScanRequested_&&!stale)||
+           (stale&&now-assistantPlaybackChangedAt_<550u)||
+           (assistantPlaybackScannedAt_&&now-assistantPlaybackScannedAt_<550u)||
+           pendingDeviceApply_||deviceApply_.busy()||mixerSessionWorker_.busy()||
+           nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending()||
+           automaticDriverLifecycleBlocked())return;
+        if(!engine_.allOutputsDisarmed()&&!assistantPlaybackScanRequested_)return;
+        assistantPlaybackScanRequested_=false;
+        assistantPlaybackScannedAt_=now;
+        // While armed, send read-only cached choices. An Audio I/O window is
+        // not needed to refresh the inactive WASAPI catalog once safe.
+        const bool disarmed=engine_.allOutputsDisarmed();
+        const auto inventory=collectDeviceInventory(false,true);
+        if(playbackTopologyRevision()!=revision){assistantPlaybackScanRequested_=true;return;}
+        if(disarmed)assistantPlaybackPublishedRevision_=revision;
+        publishDeviceInventory(inventory);
+    }
+#endif
     // No-profile Windows startup opens only a proven playback endpoint.
     // A discovered mic or virtual cable is not an instruction to patch it.
     bool firstRunPlaybackReady_ = false;
@@ -9400,7 +9450,7 @@ private:
                         (rate>0.&&rate!=negotiatedRate)||(buffer>0&&buffer!=negotiatedBuffer));
                 }
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
-                if(ok&&id.startsWith("native-io-")&&
+                if(ok&&(id.startsWith("native-io-")||id.startsWith("recover-pick-"))&&
                    config.getProperty("assignSelectedPlaybackPinsToMain",false)!=juce::var(true)&&
                    config.getProperty("confirmRetainedPinMapping",false)!=juce::var(true))
                     rememberSmartIoOutput(active,config);
@@ -9413,6 +9463,13 @@ private:
             const juce::var result(ack.release());
             publishAudioDeviceApplyAck(result);
         };
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const auto topology=args.getProperty("expectedPlaybackTopology",{});
+        if(topology.isString()&&topology.toString()!=juce::String(std::to_string(playbackTopologyRevision()))){
+            assistantPlaybackScanRequested_=true;
+            return send(false,"REJECTED","Playback device list changed. Choose again.");
+        }
+#endif
         const auto generation=args.getProperty("expectedDeviceGeneration",{});
         const auto hasPins=[&](const char* name) {
             const auto value=config.getProperty(name,{});
@@ -9930,6 +9987,7 @@ private:
         result->setProperty("outputs",juce::var(outputs));
         if(forRecovery){
             result->setProperty("recoveryScope",standbyRecoveryScope());
+            result->setProperty("playbackTopology",juce::String(std::to_string(secondaryInventoryRevision_)));
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
             const auto standby=engine_.standbyOutputStatus();
             if(engine_.discardPlaybackSupported()&&engine_.wantsMainContinuation()&&!operatorOutputMuted_&&
@@ -10026,12 +10084,36 @@ private:
             found!=secondaryPublishedIds_.end();
         const bool accepted=exact&&engine_.tryTemporaryStandbyEndpoint(
             {name.toString().toWideCharPointer(),found->second});
+        juce::var primaryRequest;
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(exact&&!accepted&&!automaticDriverLifecycleBlocked()){
+            // This is an explicit operator choice, not automatic standby.
+            // A retained DLMS/EXT route (or a cold .smix) may disallow the
+            // temporary drain sink. Use the same MAIN Apply as Audio I/O.
+            const auto before=playbackTopologyRevision();
+            const auto inventory=collectDeviceInventory(false,true);
+            auto backend=inventory.getProperty("currentType",{}).toString();
+            if(!armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8()))backend="Windows Audio";
+            primaryRequest=armix::native_mixer::nativeDeviceRequest(inventory,backend,{},name.toString(),0.,0,id);
+            if(!primaryRequest.isObject()&&backend!="Windows Audio")
+                primaryRequest=armix::native_mixer::nativeDeviceRequest(inventory,"Windows Audio",{},name.toString(),0.,0,id);
+            if(playbackTopologyRevision()!=before)primaryRequest={};
+            if(primaryRequest.isObject()){
+                primaryRequest.getDynamicObject()->setProperty("expectedPlaybackTopology",juce::String(std::to_string(before)));
+                primaryRequest.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",
+                    juce::String(found->second.c_str()));
+            }
+        }
+#endif
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("action","standbyRecoverySelect");
         ack->setProperty("requestId",id);
-        ack->setProperty("ok",accepted);
+        ack->setProperty("ok",accepted||primaryRequest.isObject());
+        ack->setProperty("primaryApply",primaryRequest.isObject());
+        ack->setProperty("selectedOutput",name);
         ack->setProperty("drainingOnly",engine_.discardClockHasRendered()&&!engine_.discardPlaybackSupported());
         deliverSecondaryOutput("arMixSecondaryOutputAck",juce::var(ack.release()));
+        if(primaryRequest.isObject())onAction(primaryRequest); // same owner as Audio I/O Apply
     }
     void requestSecondaryInventory(const juce::var& args) {
         const auto id=args.getProperty("requestId",{}).toString();
@@ -10112,6 +10194,54 @@ private:
     // Cold-start preparation and requested continuation share one endpoint
     // owner. Restore exact endpoint only after verified MAIN is running;
     // a saved name is not evidence of an active sink.
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    std::uint64_t automaticStandbyEligibleAt_{},automaticStandbyScanRevision_{};
+    juce::String automaticStandbyScope_,automaticStandbyEndpoint_;
+    bool automaticStandbySpoken_{};
+    bool mayOpenAutomaticStandby()const {
+        return !pendingDeviceApply_&&!deviceApply_.busy()&&!operatorOutputMuted_&&
+            !vendorSafeRecoveryActive()&&!automaticDriverLifecycleBlocked()&&
+            !engine_.directRouteAuthorized()&&engine_.wantsMainContinuation()&&
+            engine_.discardPlaybackSupported()&&engine_.standbyOutputName().isEmpty();
+    }
+    void serviceAutomaticStandby(std::uint64_t topology,std::uint64_t now){
+        if(!mayOpenAutomaticStandby()){
+            automaticStandbyEligibleAt_=0;
+            if(engine_.directRouteAuthorized()){automaticStandbyEndpoint_.clear();automaticStandbySpoken_=false;}
+            return;
+        }
+        const auto scope=standbyRecoveryScope();
+        if(!automaticStandbyEligibleAt_){automaticStandbyEligibleAt_=now;return;}
+        if(now-automaticStandbyEligibleAt_<1800u)return; // give primary recovery and operator choice priority
+        if(secondaryInventoryFlight_.valid()||secondaryInventoryRequest_.isNotEmpty())return;
+        if(!secondaryInventoryCache_||!secondaryInventoryCache_->rankedForRecovery||
+           secondaryInventoryRevision_!=topology||now-secondaryInventoryAt_>8000u){
+            if(automaticStandbyScope_==scope&&automaticStandbyScanRevision_==topology)return;
+            automaticStandbyScope_=scope;
+            automaticStandbyScanRevision_=topology;
+            secondaryInventoryRequest_="recover-out-auto-"+juce::Uuid().toDashedString();
+            startSecondaryInventory(topology);
+            return;
+        }
+        automaticStandbyScope_=scope;
+        automaticStandbyScanRevision_=topology;
+        const auto& inventory=*secondaryInventoryCache_;
+        const auto& recent=smartIoRecentOutputs();
+        // Only a previously accepted physical endpoint (stable OS ID) may
+        // auto-play. A new default remains a suggestion, not a surprise speaker.
+        if(!inventory.error.isEmpty()||inventory.recommendedRecoveryId.empty()||
+           std::find(recent.begin(),recent.end(),inventory.recommendedRecoveryId)==recent.end())return;
+        const auto found=std::find_if(inventory.endpoints.begin(),inventory.endpoints.end(),[&](const auto& e){
+            return e.id==inventory.recommendedRecoveryId;
+        });
+        if(found==inventory.endpoints.end()||!mayOpenAutomaticStandby())return;
+        if(engine_.tryTemporaryStandbyEndpoint({found->name,found->id})){
+            automaticStandbyEndpoint_=juce::String(found->name.c_str());
+            automaticStandbySpoken_=false;
+            diagnostics_.record("SMART_IO_AUTO_BACKUP_PREPARING","Previously accepted output; original route preserved");
+        }
+    }
+#endif
     void serviceStartupSecondaryPreparation() {
         if(!startupSecondaryPending_||!audioEngineStarted_||!mixerSessionStartupInspected_)return;
         loadSecondaryPreference();
@@ -23423,6 +23553,9 @@ private:
         serviceWasapiDeviceContinuity();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         serviceFirstPlaybackToast();
+#if defined(_WIN32)
+        serviceAssistantPlaybackInventory();
+#endif
 #endif
         serviceDetachedMixerWorkspace();
         rememberVerifiedWasapiSetup();
@@ -23457,7 +23590,9 @@ private:
         if(!updaterProbeMode_&&!pendingDeviceApply_&&!deviceApply_.busy()){
             loadStandbyPreference();
             engine_.setStandbyOperatorHold(operatorOutputMuted_);
-            engine_.serviceStandbyOutput(playbackTopologyRevision(),monotonicMilliseconds());
+            const auto topology=playbackTopologyRevision(),now=monotonicMilliseconds();
+            serviceAutomaticStandby(topology,now);
+            engine_.serviceStandbyOutput(topology,now);
         }
 #endif
         // Full FX autosave while disarmed OR on explicitly live-safe native
@@ -23909,6 +24044,12 @@ private:
             if(nativeGuiReady_&&isShowing()){
                 if(!recoveryNeeded)nativeMixerHost_->clearAudioIoRecovery();
 #if defined(_WIN32)
+                if(!automaticStandbySpoken_&&automaticStandbyEndpoint_.isNotEmpty()&&
+                   engine_.standbyOutputStatus()=="Connected"&&engine_.standbyOutputName()==automaticStandbyEndpoint_){
+                    nativeMixerHost_->clearAudioIoRecovery();
+                    if(nativeMixerHost_->narrateAutomaticStandby(automaticStandbyEndpoint_))automaticStandbySpoken_=true;
+                }
+
                 // Driver state and live graph readback, never a peak/silence detector.
                 const bool primaryLive=!endpointLost&&!callbackFault&&!deviceApply_.busy()&&
                     !pendingDeviceApply_&&engine_.hasBoundMixerRoute()&&
