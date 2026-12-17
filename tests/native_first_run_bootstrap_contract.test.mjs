@@ -220,7 +220,8 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(speechPaint,/if\(lift>0.f\)\{\s*g.addTransform[\s\S]*?g.beginTransparencyLayer\(1.f-\.45f\*lift\)/);
   assert.match(speechPaint,/g.setOpacity\(1.f\);\s*drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?if\(lift>0.f\)g.endTransparencyLayer\(\)/);
   assert.match(toast,/speechEntranceMs=192u/);
-  assert.match(toast,/if\(!narrationBounds.isEmpty\(\)&&elapsed<speechEntranceMs\+32u\)\s*repaint\(narrationBounds\.expanded\(3\)/);
+  assert.match(toast,/if\(needsNarrationEntranceRepaint\(elapsed\)\)\s*repaint\(narrationBounds\.expanded\(3\)/);
+  assert.match(toast,/if\(narrationBounds.isEmpty\(\)\|\|narrationEntranceSettled\)return false;[\s\S]*?narrationEntranceSettled=elapsed>=speechEntranceMs;\s*return true;/);
   assert.match(toast,/return 1\.f-\.64f\*easing/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
   assert.match(toast,/relative\{1\.f,1\.f\}/);

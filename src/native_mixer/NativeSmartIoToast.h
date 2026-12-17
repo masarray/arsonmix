@@ -374,6 +374,7 @@ public:
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
+        narrationEntranceSettled=false;
         keepSurfaceOpaque(started);
         life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::inputPreparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
@@ -438,11 +439,15 @@ public:
         return {};
     }
     void paint(juce::Graphics& g) override {
+        paintFrame(g,juce::Time::getMillisecondCounter()-started);
+    }
+private:
+    friend struct NativeSmartIoToastRenderProbe;
+    void paintFrame(juce::Graphics& g,juce::uint32 age) {
         if(!narrationBounds.isEmpty()){
             drawCurrentRobot(g);
             if(g.clipRegionIntersects(narrationBounds)){
                 juce::Graphics::ScopedSaveState speechState(g);
-                const auto age=juce::Time::getMillisecondCounter()-started;
                 const float progress=juce::jmin(1.f,float(age)/float(speechEntranceMs));
                 const float lift=(1.f-progress)*(1.f-progress);
                 if(lift>0.f){
@@ -493,8 +498,8 @@ public:
             g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer)?2:1);
         }
     }
-private:
     juce::Rectangle<int> narrationBounds,narrationTextBounds;
+    bool narrationEntranceSettled=true;
     juce::TextLayout narrationLayout;
     void drawCurrentRobot(juce::Graphics& g) const {
         const auto art=artworkBounds();
@@ -992,6 +997,13 @@ private:
         const auto interactionFrame=idle>=idleDelayMs&&idle<idleDelayMs+idleFadeMs?24u:120u;
         startTimer(int(juce::jmax(1u,juce::jmin(interactionFrame,juce::jmin(remaining,frame)))));
     }
+    bool needsNarrationEntranceRepaint(juce::uint32 elapsed) noexcept {
+        if(narrationBounds.isEmpty()||narrationEntranceSettled)return false;
+        // JUCE timers can miss the entire entrance while the message thread is
+        // busy. Invalidate the final frame once even if that callback is late.
+        narrationEntranceSettled=elapsed>=speechEntranceMs;
+        return true;
+    }
     void timerCallback() override {
         if(!isVisible()){stopTimer();return;}
 #if JUCE_WINDOWS
@@ -1012,7 +1024,7 @@ private:
         }
         scheduleNextFrame(elapsed);
         repaint(robotRepaintBounds()); // no repaint of the mixer or panel shell
-        if(!narrationBounds.isEmpty()&&elapsed<speechEntranceMs+32u)
+        if(needsNarrationEntranceRepaint(elapsed))
             repaint(narrationBounds.expanded(3).getIntersection(getLocalBounds()));
     }
     void visibilityChanged() override {
