@@ -153,7 +153,7 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
  assert.match(legacy,/if\(text\)\{[\s\S]*session_\.send\(Action::key,scan==-1\?VK_PACKET:scan&255,int\(key\)/);
  assert.match(legacy,/else if\(down&&key!=VK_PROCESSKEY&&key!=VK_PACKET/);
  assert.match(host,/text\?KeyMail::KeyPhase::text:down\?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up/);
- assert.match(broker,/baseReady=1\|Mail::nativeKeyProtocol\|Mail::pauseMediaProtocol;/);
+ assert.match(broker,/baseReady=1\|Mail::nativeKeyProtocol\|Mail::pauseMediaProtocol\|Mail::mediaToggleProtocol;/);
  assert.match(broker,/Mail::store\(ui_\.ready,baseReady\);/);
  const separate=broker.split('if(e.c!=int(Mail::KeyPhase::legacy)){')[1]?.split('MapVirtualKeyW')[0];
  assert.ok(separate);

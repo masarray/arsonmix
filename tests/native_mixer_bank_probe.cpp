@@ -3429,6 +3429,19 @@ int runBankProbe(int argc,char** argv){
         browserOpen=false;host.refreshBrowserRibbon();
         check(open->getButtonText()=="Show Browser"&&!open->getToggleState(),
               "Hidden Browser clears the light without dispatching a playback action");
+        auto* browserTransport=findButton("Play / Pause");
+        check(browserTransport&&shownInHost(browserTransport)&&browserTransport->isEnabled(),
+              "Browser transport stays reachable while the Browser surface is hidden");
+        check(browserTransport->getWidth()==browserTransport->getHeight()&&
+              dynamic_cast<prism::OpticalKey*>(browserTransport),"Browser Play/Pause uses a square optical key");
+        browserCommand=-1;
+        browserTransport->onClick();
+        check(browserCommand==4&&!browserOpen&&open->getButtonText()=="Show Browser",
+              "hidden Browser Play/Pause dispatches media only, without showing the Browser");
+        host.setBrowserTransportFeedback("Browser paused");
+        check(browserTransport->getTooltip()=="Browser paused",
+              "Browser readback is accessible even with no visible Browser viewport");
+        host.setBrowserTransportFeedback({});
         findButton("Spotify")->onClick();
         check(browserShortcut=="https://open.spotify.com/","music shortcut uses the existing Browser workspace");
         auto* suno=findButton("Suno");
@@ -4767,6 +4780,21 @@ int runBankProbe(int argc,char** argv){
         playerShortcut->onClick();
         check(submitted==beforePlayer&&shell.playerRibbonVisible(),
               "compact Player shortcut shows transport without opening the owned window");
+        shell.setPlayerRibbonTransport(false,true,true);
+        constexpr const char* transportIds[]{"mixer.ribbon.player.previous","mixer.ribbon.player.toggle",
+                                             "mixer.ribbon.player.stop","mixer.ribbon.player.next"};
+        int previousRight=-1;
+        for(const auto* id:transportIds){
+            auto* control=findPlayerAction(findPlayerAction,shell,id);
+            check(control&&control->isShowing()&&control->getWidth()==control->getHeight()&&
+                    control->getX()>=previousRight&&dynamic_cast<prism::OpticalKey*>(control),
+                  "compact Player transport presents four ordered round optical keys");
+            previousRight=control->getRight();
+        }
+        auto* transport=findPlayerAction(findPlayerAction,shell,"mixer.ribbon.player.toggle");
+        shell.setPlayerRibbonTransport(true,true,true);
+        check(transport->getButtonText()=="Pause"&&transport->getTitle()=="Pause",
+              "Player transport projects the actual playing state as Pause");
         shell.setSize(1200,780);
         check(playerTab->isShowing()&&playerShortcut->isShowing(),"desktop presents the Player tab and shortcut");
         const auto tabPoint=shell.getLocalPoint(playerTab,playerTab->getLocalBounds().getCentre());

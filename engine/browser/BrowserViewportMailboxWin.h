@@ -18,6 +18,8 @@ struct BrowserViewportMailbox final {
     static constexpr LONG64 adFilterProtocol=8,adFilterEnabled=16,adFilterPending=32,adFilterFailed=64;
     // Append-only capability and outcome bits; no shared ABI layout change.
     static constexpr LONG64 mediaToggleProtocol=128, mediaStateMask=7LL<<8;
+    static constexpr int mediaTokenShift=16;
+    static constexpr LONG64 mediaTokenMask=0x7fffffffLL<<mediaTokenShift;
     enum class MediaState : int { idle,pending,playing,paused,unavailable,blocked };
     static constexpr LONG64 mediaStateBits(MediaState state) noexcept {
         return static_cast<LONG64>(state)<<8;

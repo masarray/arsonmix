@@ -77,4 +77,47 @@ inline juce::Rectangle<float> disc(juce::Graphics& g,juce::Rectangle<float> b,
     g.drawEllipse(b.reduced(.5f),1.05f);
     return b;
 }
+
+// Shared by the desktop Player and the mixer ribbons.
+class OpticalKey final:public juce::TextButton{
+public:
+    OpticalKey(const char* label,const char* svg,int length,int designSize,bool combinedFace=false):
+        juce::TextButton(label),size(designSize),combined(combinedFace){
+        if(auto xml=juce::parseXML(juce::String::fromUTF8(svg,length)))glyph=juce::Drawable::createFromSVG(*xml);
+        setTitle(label);setTooltip(label);
+    }
+    void showPause(bool on){if(pausedFace!=on){pausedFace=on;setTitle(on?"Pause":"Play");setTooltip(on?"Pause":"Play");repaint();}}
+private:
+    const int size;
+    const bool combined;
+    std::unique_ptr<juce::Drawable> glyph;
+    bool pausedFace=false;
+    void paintButton(juce::Graphics& g,bool hover,bool down)override{
+        const auto local=getLocalBounds().toFloat().reduced(1.f);
+        const auto diameter=juce::jmin(local.getWidth(),local.getHeight());
+        const auto b=local.withSizeKeepingCentre(diameter,diameter);
+        if(b.isEmpty())return;
+        const auto opacity=isEnabled()?1.f:.56f;
+        const auto d=disc(g,b,isEnabled(),hover||hasKeyboardFocus(false),down,pausedFace||getToggleState());
+        const float glyphSize=juce::jmin(d.getWidth()*.53f,float(size)*1.38f);
+        const auto target=d.withSizeKeepingCentre(glyphSize,glyphSize);
+        const auto bars=[&](float x,float y,float width,float height,float gap){
+            g.setColour(juce::Colour(0xffe5f7f7).withAlpha(opacity));
+            g.fillRoundedRectangle(x-width-gap*.5f,y-height*.5f,width,height,width/3.f);
+            g.fillRoundedRectangle(x+gap*.5f,y-height*.5f,width,height,width/3.f);
+        };
+        if(pausedFace){
+            const float scale=juce::jmin(1.f,glyphSize/15.f);
+            bars(target.getCentreX(),target.getCentreY(),3.f*scale,14.f*scale,3.f*scale);
+        }else if(combined){
+            // A neutral two-symbol face never implies Browser playback state;
+            // the website may also change its own state independently.
+            const float half=glyphSize*.52f;
+            if(glyph)glyph->drawWithin(g,target.withSizeKeepingCentre(half,half)
+                .translated(-glyphSize*.25f,0),juce::RectanglePlacement::centred,opacity);
+            bars(target.getCentreX()+glyphSize*.27f,target.getCentreY(),half*.24f,half,half*.23f);
+        }else if(glyph)glyph->drawWithin(g,target,juce::RectanglePlacement::centred,opacity);
+    }
+};
+
 }

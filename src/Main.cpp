@@ -1588,6 +1588,9 @@ public:
             if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_)browserHost_->openShortcut(url);
         };
         browserHost_->onStateChanged=[this]{if(nativeMixerHost_)nativeMixerHost_->refreshBrowserRibbon();};
+        browserHost_->setMediaFeedback([this](const auto& status){
+            if(nativeMixerHost_)nativeMixerHost_->setBrowserTransportFeedback(status);
+        });
         nativeMixerHost_->onBrowser=[this](int action){
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             if(action==0)browserHost_->toggle();
@@ -1596,7 +1599,7 @@ public:
             if(action==3)browserHost_->hideAndMute();
             if(action==4){
                 const auto result=browserHost_->toggleMediaPlayback();
-                if(result.isNotEmpty())nativeMixerHost_->notice(result,false);
+                if(result.isNotEmpty())nativeMixerHost_->setBrowserTransportFeedback(result);
             }
         };
         }

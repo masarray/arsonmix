@@ -191,8 +191,9 @@ test('SVG hardware patch commits only an unambiguous input to the canonical sour
 
 test('Player uses the existing native transport and compact tabs retain menu access',()=>{
   assert.doesNotMatch(native,/if\(workflow==Workflow::player\)dispatchAudioIo\("nativeAuxPlayer"\)/);
-  assert.match(native,/&showBrowse,&playerPrevious,&playerToggle,&playerStop,&playerNext,&playerOpen,&playerQueue,&dlmsCrossover/);
-  assert.match(native,/\{&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext\}[\s\S]*?b->setVisible\(show&&i==Workflow::player\)/);
+  assert.match(native,/playerTransportButtons\(\)\{return \{&playerPrevious,&playerToggle,&playerStop,&playerNext\}/);
+  assert.match(native,/&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover/);
+  assert.match(native,/for\(auto\* key:playerTransportButtons\(\)\)key->setVisible\(show&&i==Workflow::player\)/);
   assert.match(native,/for\(auto\* button:ribbonButtons\(\)\)if\(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible\(\)\)\{[\s\S]*?button->setBounds\(tools.removeFromLeft\(width\)\)/);
   assert.match(main,/if\(action=="nativeAuxPlayer"\)\{openNativePlayer\(\);return;\}/);
   assert.match(native,/compactWorkflows=!showWideWorkflows\(available\)/);
@@ -359,7 +360,7 @@ test('Suno shortcut uses the retained internal Browser and remains reachable at 
   assert.match(shell,/https:\/\/cdn-o.suno.com\/favicon.ico/);
   assert.match(shell,/std::array<const char\*,5> browserShortcuts\{[\s\S]*?"https:\/\/suno.com\/"\}/);
   assert.match(shell,/return \{&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno,&browserPlayPause\}/);
-  assert.match(shell,/std::array<int,7> widths\{132,105,98,96,116,113,82\}/);
+  assert.match(shell,/std::array<int,7> widths\{132,mixerRibbonControlHeight,98,96,116,113,82\}/);
   assert.match(shell,/onBrowserShortcut\(browserShortcuts\[i\]\)/);
   assert.match(shell,/browserViewport.setScrollBarsShown\(false,true/);
 });

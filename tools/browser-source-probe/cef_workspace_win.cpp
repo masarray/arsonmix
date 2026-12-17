@@ -134,7 +134,7 @@ public:
     }
     void OnAddressChange(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,const CefString& url)override{
         if(frame->IsMain()){
-            if(url_!=url.ToString()){mediaRequest_=0;setMediaState(Mail::MediaState::idle);}
+            if(url_!=url.ToString()&&mediaRequest_){mediaRequest_=0;setMediaState(Mail::MediaState::unavailable);}
             url_=url.ToString();publishPending_=true;
         }
     }
@@ -281,10 +281,13 @@ private:
     }
     void setMediaState(Mail::MediaState state)noexcept{
         const auto flags=Mail::load(ui_.ready);
-        if(flags&Mail::mediaToggleProtocol)Mail::store(ui_.ready,(flags&~Mail::mediaStateMask)|Mail::mediaStateBits(state));
+        if(flags&Mail::mediaToggleProtocol)
+            Mail::store(ui_.ready,(flags&~(Mail::mediaStateMask|Mail::mediaTokenMask))|
+                Mail::mediaStateBits(state)|(LONG64(mediaToken_)<<Mail::mediaTokenShift));
     }
     void togglePageMedia(const CefRefPtr<CefBrowser>& b,const Mail::Event& e){
-        if(mediaRequest_)return;
+        if(mediaRequest_||e.a<=0)return;
+        mediaToken_=e.a;
         const auto frame=b->GetMainFrame();
         const std::string expected(e.text,strnlen(e.text,Mail::textSize));
         if(!frame||!frame->IsValid()||!webUrl(expected)||frame->GetURL().ToString()!=expected){
@@ -362,7 +365,7 @@ private:
     }
     Mail& ui_;Pcm& audio_;HANDLE parent_;CefRefPtr<CefBrowser> browser_;
     CefRefPtr<CefRegistration> mediaObservation_;
-    int mediaRequest_{};
+    int mediaRequest_{},mediaToken_{};
     ULONGLONG mediaStarted_{};
     std::string pendingInitialUrl_;
     const bool awaitPrearmedCapture_;

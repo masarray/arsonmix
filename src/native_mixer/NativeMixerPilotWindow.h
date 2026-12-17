@@ -17,6 +17,7 @@
 #include "NativeSmartIoToast.h"
 #include "AssistantVocalRack.h"
 #include "NativeWorkflowTab.h"
+#include "PlayerPrismArtwork.h"
 // The isolated raster target has no application version/titlebar.
 #if !defined(JUCE_APPLICATION_VERSION_STRING) && !defined(ARMIX_CAPTION_BUTTON_ONLY)
  #define ARMIX_CAPTION_BUTTON_ONLY
@@ -284,9 +285,16 @@ private:
             if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowser)
                 onBrowser(0);
         };
+        browserPlayPause.setComponentID("mixer.ribbon.browser.playPause");
         browserPlayPause.setTitle("Play or pause current browser media");
         browserPlayPause.setTooltip("Play / Pause current Browser media");
+        browserCommands.addAndMakeVisible(browserTransportReadout);
+        browserTransportReadout.setFont(juce::FontOptions(11.f));
+        browserTransportReadout.setColour(juce::Label::textColourId,juce::Colour(0xffc1d6dc));
+        browserTransportReadout.setMinimumHorizontalScale(1.f);
+        browserTransportReadout.setInterceptsMouseClicks(false,false);
         browserPlayPause.onClick=[this]{
+            // Hiding the surface does not close the retained media session.
             if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowser)onBrowser(4);
         };
         for(std::size_t i=0;i<browserShortcuts.size();++i)
@@ -297,6 +305,7 @@ private:
         for(auto* b:ribbonButtons()){
             ribbon.addChildComponent(*b);b->setLookAndFeel(&panelLook);panelRibbonGlass(*b);
         }
+        for(auto* key:playerTransportButtons())ribbon.addChildComponent(*key);
         const auto dlmsCommands=dlmsButtons();
         for(std::size_t i=0;i<dlmsCommands.size();++i){
             auto* b=dlmsCommands[i];
@@ -679,6 +688,11 @@ public:
         for(std::size_t i=0;i<browserShortcuts.size();++i)browserButtons()[i+1]->setEnabled(bool(onBrowserShortcut));
         browserPlayPause.setEnabled(bool(onBrowser));
     }
+    void setBrowserTransportFeedback(const juce::String& message){
+        browserTransportReadout.setText(message,juce::dontSendNotification);
+        browserPlayPause.setTooltip(message.isEmpty()?juce::String("Play / Pause current Browser media"):message);
+        browserPlayPause.setTitle(message.isEmpty()?juce::String("Play or pause current browser media"):"Play or pause current browser media. "+message);
+    }
     std::function<juce::String()> browserMenuLabel;
     std::function<bool()> browserCanClose;
     void setMixerPreferredZoom(int percent){mixerPreferredZoom=percent;}
@@ -763,6 +777,7 @@ public:
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
         playerToggle.setButtonText(playing?"Pause":"Play");
+        playerToggle.showPause(playing);
         playerToggle.setEnabled(hasTracks);playerStop.setEnabled(hasTracks);
         playerNext.setEnabled(hasTracks);playerPrevious.setEnabled(hasPrevious);
     }
@@ -1089,11 +1104,14 @@ public:
             .withHeight(NativeMixerBank::workflowRibbonHeight));
         if(currentWorkflow==Workflow::browser){
             browserViewport.setBounds(ribbon.getLocalBounds());
-            constexpr std::array<int,7> widths{132,105,98,96,116,113,82};
+            constexpr std::array<int,7> widths{132,mixerRibbonControlHeight,98,96,116,113,82};
             const std::array<juce::TextButton*,7> buttons{&browserToggle,&browserPlayPause,&browserYouTube,
                 &browserSpotify,&browserSoundCloud,&browserApple,&browserSuno};
             int x=10;
             for(std::size_t i=0;i<buttons.size();++i){buttons[i]->setBounds(x,mixerRibbonControlY,widths[i],mixerRibbonControlHeight);x+=widths[i]+7;}
+            const int readoutWidth=std::clamp(browserViewport.getWidth()-x-3,0,204);
+            browserTransportReadout.setBounds(x+3,mixerRibbonControlY,
+                readoutWidth>=156?readoutWidth:0,mixerRibbonControlHeight);
             browserCommands.setSize(std::max(x+3,browserViewport.getWidth()),36);
         }
         if(currentWorkflow==Workflow::routing)layoutRoutingRibbon();
@@ -1107,6 +1125,13 @@ public:
         }
         auto tools=ribbon.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(12)
             .withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
+        if(currentWorkflow==Workflow::player){
+            for(auto* key:playerTransportButtons()){
+                key->setBounds(tools.removeFromLeft(mixerRibbonControlHeight));
+                tools.removeFromLeft(6);
+            }
+            tools.removeFromLeft(8);
+        }
         for(auto* button:ribbonButtons())if(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible()){
             const auto size=panelLook.getTextButtonFont(*button,mixerRibbonControlHeight);
             const int width=juce::jmax(64,juce::roundToInt(juce::TextLayout::getStringWidth(size,button->getButtonText()))+32);
@@ -1196,8 +1221,8 @@ private:
         for(auto* b:dlmsButtons())b->setVisible(show&&i==Workflow::dlms);
         if(i!=Workflow::routing)routingViewport.setViewPosition(0,0);
         showSave.setVisible(show&&i==Workflow::scenes);showBrowse.setVisible(show&&i==Workflow::scenes);
-        for(auto* b:{&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext})
-            b->setVisible(show&&i==Workflow::player);
+        for(auto* key:playerTransportButtons())key->setVisible(show&&i==Workflow::player);
+        playerOpen.setVisible(show&&i==Workflow::player);playerQueue.setVisible(show&&i==Workflow::player);
         if(i!=Workflow::scenes)showLibrary.hide();
         ioViewport.setVisible(show&&i==Workflow::audioIo);
         if(i!=Workflow::audioIo)ioViewport.setViewPosition(0,0);
@@ -1222,7 +1247,8 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,9> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab};}
-    std::array<juce::TextButton*,15> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerPrevious,&playerToggle,&playerStop,&playerNext,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
+    std::array<prism::OpticalKey*,4> playerTransportButtons(){return {&playerPrevious,&playerToggle,&playerStop,&playerNext};}
+    std::array<juce::TextButton*,11> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
@@ -1636,7 +1662,10 @@ private:
         fxTab{"Effects",Workflow::fx},routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},
         playerTab{"Player",Workflow::player},browserTab{"Browser",Workflow::browser},recordTab{"Record",Workflow::record},dlmsTab{"DLMS",Workflow::dlms};
     juce::TextButton playerOpen{"Open Player"},playerQueue{"Queue"};
-    juce::TextButton playerPrevious{"Previous"},playerToggle{"Play"},playerStop{"Stop"},playerNext{"Next"};
+    prism::OpticalKey playerPrevious{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
+        playerToggle{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
+        playerStop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,12},
+        playerNext{"Next",NativeMixerArtworkBinary::player_optical_next_svg,NativeMixerArtworkBinary::player_optical_next_svgSize,15};
     armix::ui::MixerCaptionButton minimise{juce::DocumentWindow::minimiseButton},maximise{juce::DocumentWindow::maximiseButton},close{juce::DocumentWindow::closeButton};
     WorkflowRibbon ribbon;
     juce::Component browserCommands;
@@ -1741,7 +1770,9 @@ private:
     BrowserServiceButton browserSuno{"Suno",officialSunoShortcutIcon()};
     static constexpr std::array<const char*,5> browserShortcuts{
         "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/","https://suno.com/"};
-    juce::TextButton browserPlayPause{"Play / Pause"};
+    juce::Label browserTransportReadout;
+    prism::OpticalKey browserPlayPause{"Play / Pause",NativeMixerArtworkBinary::player_optical_play_svg,
+        NativeMixerArtworkBinary::player_optical_play_svgSize,19,true};
     std::array<juce::TextButton*,7> browserButtons(){
         return {&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno,&browserPlayPause};
     }

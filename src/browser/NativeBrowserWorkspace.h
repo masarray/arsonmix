@@ -58,6 +58,7 @@ public:
         if(running()){pendingMediaPause_=true;flushMediaPause();}
 #endif
     }
+    std::function<void(const juce::String&)> onMediaFeedback;
     // A transport click never opens, unmutes, or remaps the mixer pipeline.
     bool toggleMediaPlayback(){
 #if defined(_WIN32)
@@ -66,13 +67,15 @@ public:
         const auto ready=Mail::load(mailbox->ready);
         const auto now=juce::Time::getMillisecondCounter();
         if(!(ready&Mail::mediaToggleProtocol)){status="Play/Pause requires updated BrowserRuntime";return false;}
-        if((mediaCommandAt_&&now-*mediaCommandAt_<250u)||
-           (ready&Mail::mediaStateMask)==Mail::mediaStateBits(Mail::MediaState::pending))return true;
+        if(mediaPending_)return true;
         if(lastConfirmedUrl_.isEmpty()){status="Start media in the current page first";return false;}
-        Mail::Event e{};e.op=Mail::Op::toggleMedia;
+        const int token=mediaToken_==0x7fffffff?1:mediaToken_+1;
+        Mail::Event e{};e.op=Mail::Op::toggleMedia;e.a=token;
         std::memcpy(e.text,lastConfirmedUrl_.toRawUTF8(),lastConfirmedUrl_.getNumBytesAsUTF8());
         if(!mailbox->push(e)){status="Browser input busy; retry";return false;}
-        mediaCommandAt_=now;
+        mediaToken_=token;
+        mediaPending_=true;
+        showMediaFeedback("Requesting Play/Pause",now);
         return true;
 #else
         status="Browser runtime is available in Windows FIELD only";return false;
@@ -80,21 +83,10 @@ public:
     }
     juce::String mediaCommandStatus()const{
 #if defined(_WIN32)
-        if(!mediaCommandAt_||juce::Time::getMillisecondCounter()-*mediaCommandAt_>8000u)return {};
-        if(auto* mailbox=ui_.get();mailbox&&running()){
-            const auto bits=Mail::load(mailbox->ready);
-            if(bits&Mail::mediaToggleProtocol)
-                switch(static_cast<Mail::MediaState>((bits&Mail::mediaStateMask)>>8)){
-                    case Mail::MediaState::pending:return "Requesting Play/Pause";
-                    case Mail::MediaState::playing:return "Browser media playing";
-                    case Mail::MediaState::paused:return "Browser media paused";
-                    case Mail::MediaState::unavailable:return "Use the player on this page";
-                    case Mail::MediaState::blocked:return "Page did not accept Play/Pause";
-                    case Mail::MediaState::idle:break;
-                }
-        }
-#endif
+        return mediaFeedback_;
+#else
         return {};
+#endif
     }
     bool start(){
 #if defined(_WIN32)
@@ -175,7 +167,7 @@ public:
     }
     void stop()noexcept{
 #if defined(_WIN32)
-        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;mediaCommandAt_.reset();
+        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;mediaPending_=false;mediaFeedback_.clear();
         if(process_&&!stopping_){
             stopping_=true;stopAt_=GetTickCount64();
             if(auto* m=ui_.get())Mail::store(m->closing,1);
@@ -295,6 +287,7 @@ private:
         flushMediaPause();
         if(!process_){stopTimer();return;}
         const auto now=GetTickCount64();
+        pollMediaFeedback(juce::Time::getMillisecondCounter());
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){
             if(!stopping_)recoverOrStop(now,"Browser closed - reopen to retry");
             detachAudio();
@@ -336,7 +329,36 @@ private:
     armix::browser::BrowserProcessJob job_;
     bool attached_{},stopping_{},restart_{},automaticRestart_{},terminationRequested_{},desiredVisible_{};
     bool pendingMediaPause_{};
-    std::optional<juce::uint32> mediaCommandAt_;
+    juce::uint32 mediaFeedbackAt_{};
+    int mediaToken_{};
+    bool mediaPending_{};
+    juce::String mediaFeedback_;
+    void showMediaFeedback(const juce::String& message,juce::uint32 now){
+        mediaFeedback_=message;
+        mediaFeedbackAt_=now;
+        if(onMediaFeedback)onMediaFeedback(mediaFeedback_);
+    }
+    void pollMediaFeedback(juce::uint32 now){
+        if(!mediaPending_){
+            if(mediaFeedback_.isNotEmpty()&&now-mediaFeedbackAt_>=4200u)showMediaFeedback({},now);
+            return;
+        }
+        const auto bits=ui_.get()?Mail::load(ui_.get()->ready):0;
+        const auto token=(bits&Mail::mediaTokenMask)>>Mail::mediaTokenShift;
+        const auto state=static_cast<Mail::MediaState>((bits&Mail::mediaStateMask)>>8);
+        const char* result=nullptr;
+        if(token==mediaToken_){
+            switch(state){
+                case Mail::MediaState::playing:result="Browser playing";break;
+                case Mail::MediaState::paused:result="Browser paused";break;
+                case Mail::MediaState::unavailable:result="Use the page player";break;
+                case Mail::MediaState::blocked:result="Page blocked Play/Pause";break;
+                default:break;
+            }
+        }
+        if(!result&&(!running()||now-mediaFeedbackAt_>=6500u))result="No playback response";
+        if(result){mediaPending_=false;showMediaFeedback(result,now);}
+    }
     void flushMediaPause(){
         if(!pendingMediaPause_||!running())return;
         if(auto* m=ui_.get()){
@@ -365,6 +387,7 @@ private:
     void detachAudio()noexcept{if(attached_&&ingress_)ingress_->requestDetach();attached_=false;}
     void releaseProcess()noexcept{
         stopTimer();detachAudio();
+        mediaPending_=false;
         if(process_)CloseHandle(process_);
         process_=nullptr;job_.close();ui_.close();pcm_.close();
         stopping_=false;restart_=false;automaticRestart_=false;terminationRequested_=false;
@@ -1174,6 +1197,7 @@ public:
     ~NativeBrowserWorkspace(){stopTimer();if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
     std::function<void()> onLayoutChanged,onAudioPrepare,onAudioRequested,onAudioCancelled;
     bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
+    void setMediaFeedback(std::function<void(const juce::String&)> fn){panel_.session.onMediaFeedback=std::move(fn);}
     juce::String toggleMediaPlayback(){
         return panel_.toggleMediaPlayback()?juce::String{}:panel_.session.status;
     }

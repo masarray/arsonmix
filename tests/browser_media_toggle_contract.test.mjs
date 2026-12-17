@@ -40,3 +40,14 @@ test('Ribbon targets only verified BrowserRuntime without opening or rerouting a
     assert.match(broker,/OnDevToolsMethodResult[\s\S]*?MediaState::playing/);
     assert.doesNotMatch(broker,/SetBool\("userGesture"|remote-debugging-port/);
 });
+
+test('Browser host correlates playback feedback on its process timer, not its visible viewport',()=>{
+    const workspace=read('src/browser/NativeBrowserWorkspace.h');
+    assert.match(workspace,/pollMediaFeedback\(juce::Time::getMillisecondCounter\(\)\)/);
+    assert.match(workspace,/if\(token==mediaToken_\)/);
+    assert.match(workspace,/mediaPending_=false;showMediaFeedback\(result,now\)/);
+    const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+    const callback=shell.split('browserPlayPause.onClick=[this]{')[1].split('};')[0];
+    assert.match(callback,/onBrowser\(4\)/);
+    assert.doesNotMatch(callback,/browserVisible|browserToggle|isShowing/);
+});

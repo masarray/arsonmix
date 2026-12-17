@@ -22,32 +22,6 @@ class NativePlayerPanel final:public juce::Component,private juce::ListBoxModel{
                 slider.isMouseOver()||slider.hasKeyboardFocus(false),slider.isMouseButtonDown(),false);
         }
     };
-    class OpticalKey final:public juce::TextButton{
-    public:
-        OpticalKey(const char* label,const char* svg,int length,int designSize):
-            juce::TextButton(label),size(designSize){
-            if(auto xml=juce::parseXML(juce::String::fromUTF8(svg,length)))glyph=juce::Drawable::createFromSVG(*xml);
-            setTitle(label);setTooltip(label);
-        }
-        void showPause(bool on){if(pausedFace!=on){pausedFace=on;setTitle(on?"Pause":"Play");repaint();}}
-    private:
-        const int size;
-        std::unique_ptr<juce::Drawable> glyph;
-        bool pausedFace=false;
-        void paintButton(juce::Graphics& g,bool hover,bool down)override{
-            const auto b=getLocalBounds().toFloat().reduced(1.f);
-            if(b.isEmpty())return;
-            const auto opacity=isEnabled()?1.f:.56f;
-            const auto d=prism::disc(g,b,isEnabled(),hover||hasKeyboardFocus(false),down,pausedFace||getToggleState());
-            const float glyphSize=juce::jmin(d.getWidth()*.53f,float(size)*1.38f);
-            const auto target=d.withSizeKeepingCentre(glyphSize,glyphSize);
-            if(pausedFace){
-                g.setColour(juce::Colour(0xffe5f7f7).withAlpha(opacity));
-                g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(-3,0),1);
-                g.fillRoundedRectangle(target.withSizeKeepingCentre(3,14).translated(3,0),1);
-            }else if(glyph)glyph->drawWithin(g,target,juce::RectanglePlacement::centred,opacity);
-        }
-    };
     // Player's small controls are optical glass, not the mixer's metal keys.
     // Keep them as real Buttons for pointer, focus, keyboard and accessibility.
     class GlassKey final:public juce::TextButton{
@@ -350,7 +324,7 @@ public:
     }
 private:
     PrismLook look;juce::ListBox list;
-    OpticalKey previous{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
+    prism::OpticalKey previous{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
         stop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,12},
         play{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
         next{"Next",NativeMixerArtworkBinary::player_optical_next_svg,NativeMixerArtworkBinary::player_optical_next_svgSize,15},
