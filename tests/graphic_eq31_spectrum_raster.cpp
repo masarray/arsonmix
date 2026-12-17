@@ -105,7 +105,10 @@ int main(int argc,char** argv){
     Probe::toggle(editor).onClick();
     check(host.getHeight()==openH&&host.getWidth()==authoredW,"click opens exact 1430x436 chassis");
     check(processor.spectrumTap().epoch()&1u,"open native editor enables PCM tap");
-    produce(.25,true,true);
+    // The 4,096-frame low-rate window needs ~40,960 source frames at 48 kHz.
+    // Drain each bounded 8,192-frame group so the rendered 100 Hz cell is
+    // based on real low-band PCM, never on a warm-up placeholder.
+    for(int warmup=0;warmup<6;++warmup)produce(.25,true,true);
     auto lit=capture("geq31-open-spectrum.png");
     check(lit.getWidth()==authoredW&&lit.getHeight()==openH,"expanded raster dimensions");
     check(colourNear(lit.getPixelAt(105,289),juce::Colour(0xff020303),3),"LCD substrate near black");
