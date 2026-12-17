@@ -442,6 +442,7 @@ private:
 };
 
 class GraphicEq31Editor final : public juce::AudioProcessorEditor, private juce::Timer {
+    friend struct GraphicEq31RasterProbe;
 public:
     // Readback from the existing mixer-authoritative global/rack/insert gates.
     struct HostBypassState {
