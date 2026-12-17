@@ -14,6 +14,7 @@
 #include "../engine/core/DiscardClockCadence.h"
 #include "../engine/core/PrimaryRenderClock.h"
 #include "../engine/core/DiscardRenderWorker.h"
+#include "../engine/audio_editor/RecordingFileSink.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/device/LogicalOutputRegistry.h"
@@ -2043,6 +2044,10 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     armix::rt::DiscardClockCadence cadence;
     constexpr unsigned rate=44100,frames=Harness::frames;
     constexpr std::uint64_t start=123456789;
+    // A future no-I/O session must submit only good logical blocks to the
+    // existing bounded recorder ingress; never run its file sink under lease.
+    armix::editor::CaptureIngress<frames,4> recorder;
+    assert(recorder.open(1));
     assert(!cadence.start(start,0,frames));
     assert(cadence.start(start,rate,frames));
     for(std::uint64_t block=1;block<=2000;++block){
@@ -2054,6 +2059,8 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
         assert(!armix::rt::PrimaryRenderClock::Lease(owner));
         armix::rt::PrimaryRenderClock::Lease software(owner,ticket);
         assert(software&&discard(h.epoch,2,static_cast<int>(n)));
+        if(block==1999||block==2000)
+            assert(recorder.push(1,h.epoch,rate,scratch.left.data(),scratch.right.data(),n));
     }
     const auto late=cadence.nextDeadline()+40000000ull;
     assert(cadence.take(late)==frames&&cadence.take(late)==0);
@@ -2077,6 +2084,28 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
         if(routing->channels[i].id==h.main)assert(near(peaksL[i],.57f)&&near(peaksR[i],.24f));
     }
     assert(h.output==actualHardwareBuffers);
+    const auto stamp=std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root=std::filesystem::temp_directory_path()/("armix-discard-rec-"+std::to_string(stamp));
+    assert(std::filesystem::create_directory(root));
+    {
+        armix::editor::RecordingFileSink sink;
+        assert(sink.begin(root,1));
+        recorder.close();
+        while(const auto* b=recorder.front()){
+            assert(sink.append(*b));
+            recorder.consume();
+        }
+        assert(recorder.closedAndDrained()&&sink.finish()&&sink.sealed().size()==1);
+        armix::editor::OwnedWav24Reader wav(sink.sealed()[0].file);
+        assert(wav.valid()&&wav.frames()==2*frames&&wav.rate()==rate);
+        std::array<float,2*frames> recL{},recR{};
+        assert(wav.read(0,static_cast<int>(recL.size()),recL.data(),recR.data()));
+        for(std::size_t i=0;i<recL.size();++i)
+            assert(near(recL[i],.57f,.000002f)&&near(recR[i],-.24f,.000002f));
+        assert(sink.sealed()[0].clipped==0&&sink.sealed()[0].nonFinite==0);
+    }
+    assert(std::filesystem::remove_all(root)>0);
+    std::puts("BROWSER_DISCARD_GRAPH_POST_FX_STEREO_WAV_FIXTURE_PASS");
     assert(h.render(8,nullptr,Harness::frames,false,browser));
     assert(h.callsB==initialCallsB+2002);
     // Exercise the actual timed worker doing graph PCM, including a START
