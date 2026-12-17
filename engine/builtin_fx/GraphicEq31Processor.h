@@ -1207,15 +1207,23 @@ private:
                                  juce::Justification::centred,2);
                 return;
             }
+            // Optical centre of PNG alpha, source is 192px square.
+            const float cx=bx+side*(96.7f/192.f);
+            const float cy=by+side*(97.97f/192.f);
+            // Static contact shadow directly under the cap. Two low-alpha
+            // ellipses keep the raised edge without any blur or temporary image.
+            const auto capShadow=[&](float radius,float offset,juce::Colour ink){
+                g.setColour(ink);
+                g.fillEllipse(cx-radius,cy-radius+offset,2.f*radius,2.f*radius);
+            };
+            capShadow(side*.423f,side*.029f,juce::Colour(0x21030b11));
+            capShadow(side*.400f,side*.037f,juce::Colour(0x43020a10));
             {
                 juce::Graphics::ScopedSaveState imageState(g);
                 g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
                 g.drawImage(knobImage_,bx,by,side,side,
                             0,0,knobImage_.getWidth(),knobImage_.getHeight());
             }
-            // Optical centre of PNG alpha, source is 192px square.
-            const float cx=bx+side*(96.7f/192.f);
-            const float cy=by+side*(97.97f/192.f);
             const auto polar=[cx,cy](float radius,float angle) noexcept {
                 return juce::Point<float>(cx+radius*std::sin(angle),
                                           cy-radius*std::cos(angle));
@@ -1233,17 +1241,26 @@ private:
                 juce::Path arc;
                 arc.addCentredArc(cx,cy,side*.365f,side*.365f,
                                   0.f,start,end,true);
-                g.setColour(juce::Colour(0xff26b8f6));
-                g.strokePath(arc,juce::PathStrokeType(2.0f,
-                    juce::PathStrokeType::curved,
-                    juce::PathStrokeType::rounded));
+                const auto stroke=[&](juce::Colour ink,float pixels){
+                    g.setColour(ink);
+                    g.strokePath(arc,juce::PathStrokeType(side*pixels/92.f,
+                        juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                };
+                stroke(juce::Colour(0x48157dff),6.4f);
+                stroke(juce::Colour(0x9226b8ff),4.6f);
+                stroke(juce::Colour(0xff26b8f6),3.2f);
+                stroke(juce::Colour(0xff9dedff),1.1f);
             }
             // Dot halo remains inside machined face (source r ~62 < 65).
             const auto dot=polar(side*.292f,end);
-            g.setColour(juce::Colour(0xd1042132));
-            g.fillEllipse(dot.x-2.65f,dot.y-2.65f,5.3f,5.3f);
-            g.setColour(juce::Colour(0xff27c8ff));
-            g.fillEllipse(dot.x-1.9f,dot.y-1.9f,3.8f,3.8f);
+            const auto dotLayer=[&](juce::Colour ink,float diameter){
+                const auto d=side*diameter/92.f;
+                g.setColour(ink);
+                g.fillEllipse(dot.x-d*.5f,dot.y-d*.5f,d,d);
+            };
+            dotLayer(juce::Colour(0x60279aff),6.8f);
+            dotLayer(juce::Colour(0xff27c8ff),4.8f);
+            dotLayer(juce::Colour(0xffbdf6ff),2.0f);
         }
         void drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,
                               float,float,float,juce::Slider::SliderStyle,
