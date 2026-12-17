@@ -879,13 +879,14 @@ private:
             const auto y=y0+float(i)*pitch;
             g.fillRect(float(first),y,float(viewport_.getWidth()),separator);
         }
-        // Peak hold sits in the corresponding cell, visually separate from level.
+        // A held peak is one full LED piece above the live bar. Do not
+        // repaint the current top cell when peak and live quantize together.
         for(std::size_t i=0;i<spectrumDb_.size();++i){
             const auto x=bandX(i);
             const bool marked=static_cast<int>(i)==suspect_;
-            if(const int peak=steps(spectrumPeak_[i]);peak>0){
+            if(const int peak=steps(spectrumPeak_[i]);peak>steps(spectrumDb_[i])){
                 g.setColour(marked?juce::Colour(0xffffb25a):bandColour(i).brighter(.7f));
-                g.fillRect(x-w*.5f,base-float(peak)*pitch+separator,w,1.5f);
+                g.fillRect(x-w*.5f,base-float(peak)*pitch+separator,w,pitch-separator);
             }
             g.setColour(marked?juce::Colour(0xffffb25a):juce::Colour(0xffb1bcc2));
             g.drawText(graphicEq31Labels[i],juce::roundToInt(x-cell*.5f),404,
