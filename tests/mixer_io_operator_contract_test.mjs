@@ -376,9 +376,11 @@ test('DEVICE2 native device list is cached on overlay open; explicit scan is fai
  assert.doesNotMatch(section,/scanForDevices/);
  const inventory=native.slice(native.indexOf('juce::var collectDeviceInventory('),
                               native.indexOf('void emitDeviceInventory('));
- assert.match(inventory,/explicitRescan && scanSafe/);
- assert.match(inventory,/engine_\.allOutputsDisarmed\(\)/);
- assert.match(inventory,/type->scanForDevices\(\)/);
+ assert.match(inventory,/bool explicitRescan,\s*bool assistantPlaybackScan\s*=\s*false/);
+ assert.match(inventory,/const bool scanSafe\s*=\s*engine_\.allOutputsDisarmed\(\)\s*&&\s*!readbackBlocked\s*&&\s*!engine_\.independentClockActive\(\)\s*&&\s*!engine_\.hasTemporaryDiagnosticDevice\(\)\s*&&\s*!engine_\.isGraphSwitchPending\(\)/);
+ // The Assistant may refresh only WASAPI, and neither path may scan while unsafe.
+ assert.match(inventory,/if\s*\(\s*scanSafe\s*&&\s*\(\s*explicitRescan\s*\|\|\s*\(\s*assistantPlaybackScan\s*&&\s*armix::device::DirectWasapiRecoveryMode::supported\(type->getTypeName\(\)\.toRawUTF8\(\)\)\s*\)\s*\)\s*\)\s*\{\s*try\s*\{\s*type->scanForDevices\(\);/);
+ assert.equal((inventory.match(/type->scanForDevices\(\)/g)||[]).length,1);
  assert.match(inventory,/scanDurationMs/);
  assert.match(gui,/rescan\?'audioDeviceRefresh':'audioDeviceInventory'/);
  assert.match(gui,/SCAN_ERROR|BLOCKED_ARMED/);

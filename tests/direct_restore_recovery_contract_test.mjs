@@ -169,9 +169,8 @@ test('retained workspace capture is bounded and independent of FX navigation',()
   assert.match(service,/retainedFxSafeForAutomaticCapture\(\)/);
   assert.match(engine,/allAcceptedOwnedFx\([\s\S]*?findNativeBuiltInFx[\s\S]*?dynamic_cast<armix::vst::RuntimeVst3GraphProcessor\*>/);
   assert.match(service,/startRetainedWorkspaceCapture\(epoch,revision,\{\}\)/);
-  // The optional native toast observes playback only. It may sit between these
-  // services, but no other stage may interrupt continuity -> workspace capture.
-  assert.match(main,/serviceWasapiDeviceContinuity\(\);\s*(?:#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*serviceFirstPlaybackToast\(\);\s*#endif\s*)?serviceDetachedMixerWorkspace\(\);/);
+  // Only the known native playback observers may sit between continuity and capture.
+  assert.match(main,/serviceWasapiDeviceContinuity\(\);\s*(?:#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*serviceFirstPlaybackToast\(\);\s*(?:#if defined\(_WIN32\)\s*serviceAssistantPlaybackInventory\(\);\s*#endif\s*)?#endif\s*)?serviceDetachedMixerWorkspace\(\);/);
   const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
   assert.ok(capture.indexOf('pending.startedMs>=8000')<capture.indexOf('deviceApply_.tryBegin('));
   assert.match(capture,/scheduleRetainedFxCaptureStep\(25\)/);
