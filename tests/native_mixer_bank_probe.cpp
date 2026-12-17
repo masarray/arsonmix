@@ -4780,7 +4780,7 @@ int runBankProbe(int argc,char** argv){
         check(pet->recoveryShowing()&&!shell.audioIoShowing()&&
               pet->getDescription().contains("Connecting MAIN output"),
               "when a temporary sink is unavailable the robot waits for canonical MAIN Apply without opening I/O");
-        auto applied=juce::JSON::parse(R"({"ok":true,"state":"ACCEPTED_LIVE","mixerBound":true,"outputMuted":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"backend":"Windows Audio (Low Latency Mode)","playbackDevice":"Bluetooth Headphones"}})");
+        auto applied=juce::JSON::parse(R"JSON({"ok":true,"state":"ACCEPTED_LIVE","mixerBound":true,"outputMuted":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"backend":"Windows Audio (Low Latency Mode)","playbackDevice":"Bluetooth Headphones"}})JSON");
         applied.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
         shell.deviceApplyAck(applied);
         check(!pet->recoveryShowing()&&pet->getDescription().contains("Bluetooth Headphones"),
