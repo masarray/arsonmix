@@ -1859,7 +1859,7 @@ public:
         if(const auto destination=selectedSendDestination()){
             setSendsOnFaders(destination);return;
         }
-        if(!anchor||!projection.admitted)return;
+        if(!anchor||!hasSofWorkspace())return;
         juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
         menu.addSectionHeader("Sends on faders");
         std::vector<std::uint64_t> destinations;
@@ -1871,9 +1871,9 @@ public:
         if(destinations.empty())return;
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
             [safe=juce::Component::SafePointer<NativeMixerBank>(this),context=scalarContext(),
-             destinations=std::move(destinations)](int item){
+             token=projection.logicalToken,destinations=std::move(destinations)](int item){
                 if(!safe||item<=0||std::size_t(item)>destinations.size()||
-                   !safe->projection.admitted||!(safe->scalarContext()==context))return;
+                   !safe->hasSofWorkspace()||safe->projection.logicalToken!=token||!(safe->scalarContext()==context))return;
                 const auto id=destinations[std::size_t(item-1)];
                 if(const auto* row=safe->projection.find(id);row&&safe->isSendsDestination(*row))
                     safe->setSendsOnFaders(id);
@@ -2749,7 +2749,7 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             (action=="SET_PFL"?(projection.logicalOnly||projection.admitted):projection.allows(*channel,editOp));
         auto menu=makeContextSvgMenu();
-        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=20, openTrackItem=21;
+        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=20, openTrackItem=21, sofAddSendItem=22;
         if(identity){
             menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
             if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
@@ -2771,7 +2771,11 @@ private:
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"),!projection.logicalOnly&&projection.allows(*channel,action));
             menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
         }
-        else if(action=="SET_FADER"&&sof)menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
+        else if(action=="SET_FADER"&&sof){
+            if(const auto* mix=projection.find(sof);mix&&id!=sof&&id!=projection.main&&!projection.sendToMix(id,sof))
+                menu.addItem(sofAddSendItem,"Add send to "+mix->name+" (starts silent)",canAddSilentSofSend(id,sof));
+            else menu.addItem(1,"MIDI Learn unavailable in Sends on Faders",false);
+        }
         else{
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
             if(hotkey)menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
@@ -2779,12 +2783,17 @@ private:
         const auto context=menuContext();
         const bool offline=projection.logicalOnly;
         juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity,offline](int n){
+        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity,offline,sofTarget=sof](int n){
             if(n<=0||!safe||!safe->isShowing()||safe->projection.logicalOnly!=offline||
                safe->projection.workspace!=context.workspace||safe->projection.epoch!=context.epoch||
                safe->projection.roster!=context.roster||safe->projection.logicalToken!=context.logicalToken)return;
             const auto* target=safe->projection.find(id);
             if(!target||!target->known)return;
+            if(action=="SET_FADER"&&n==sofAddSendItem){
+                if(sofTarget==safe->sof&&safe->wireMatches(context)&&safe->canAddSilentSofSend(id,sofTarget))
+                    safe->send(id,"WIRE_CONNECT_SILENT",decimalText(sofTarget),0);
+                return;
+            }
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
             if(identity&&(n==saveTrackItem||n==openTrackItem)){
                 if(safe->matchesFxContext(context))safe->startRackFile(id,n==saveTrackItem?"SAVE_TRACK":"OPEN_TRACK",0,{});
@@ -3318,11 +3327,20 @@ private:
             else safe->send(id,"WIRE_CONNECT",decimalText(target),0);
         });
     }
-    bool isSendsDestination(const ChannelView& row)const{
-        return row.known&&(row.role=="GROUP"||(row.role=="FX_RETURN"&&
-            std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){
-                return e.enabled&&!e.primary&&e.to==row.id;
-            })));
+    bool hasSofWorkspace()const{
+        return (projection.admitted||(projection.logicalOnly&&projection.logicalToken.isNotEmpty()))&&
+               projection.ops.contains("SET_WIRE_GAIN");
+    }
+    static bool isSendsDestination(const ChannelView& row){
+        // AUX and FX Return share the canonical FX_RETURN role.
+        return row.known&&(row.role=="GROUP"||row.role=="FX_RETURN");
+    }
+    bool canAddSilentSofSend(std::uint64_t source,std::uint64_t target)const{
+        const auto* destination=projection.find(target);
+        if(!destination||!isSendsDestination(*destination)||!hasSofWorkspace()||!wireReady())return false;
+        const auto links=navigatorLinks(source);
+        const auto link=links.find(target);
+        return link!=links.end()&&(link->second==NavigatorLink::send||link->second==NavigatorLink::choice);
     }
     void setSendsOnFaders(std::uint64_t destination){
         if(sof==destination)return;
@@ -3437,7 +3455,7 @@ private:
     }
     void rebind(){
         const auto* mix=projection.find(sof);
-        const auto sofLabel=mix?"Sends to "+mix->name+" (click to return to MAIN)":juce::String("Sends on faders");
+        const auto sofLabel=mix?"Sends to "+mix->name+" (right-click a fader to add a send; click SOF to return)":juce::String("Sends on faders");
         if(sofRibbon.getTooltip()!=sofLabel){sofRibbon.setTooltip(sofLabel);sofRibbon.setTitle(sofLabel);}
         if(paintedSofBadge!=sof){
             paintedSofBadge=sof;
@@ -3510,7 +3528,7 @@ private:
         const auto t=now();
         const bool trackAvailable=stripCreationAvailable(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
-        const bool hasSof=sof||(projection.admitted&&
+        const bool hasSof=sof||(hasSofWorkspace()&&
             (selectedSendDestination()||std::any_of(projection.channels.begin(),projection.channels.end(),
                 [this](const auto& row){return isSendsDestination(row);})));
         sofRibbon.setEnabled(hasSof);

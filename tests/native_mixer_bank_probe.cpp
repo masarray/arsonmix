@@ -2241,6 +2241,22 @@ int runBankProbe(int argc,char** argv){
             primary.getDynamicObject()->setProperty("primaryOutput",true);edges->add(primary);
             navBank.acceptSnapshot(view);
             check(hasSof&&edits==0,"SOF can discover an accepted Bus before selecting any wire");
+            {
+                NativeMixerBank emptyAuxBank;
+                emptyAuxBank.setViewportSize(555,1032,0,3);
+                emptyAuxBank.setVisible(true);
+                bool available=false;int writes=0;
+                emptyAuxBank.onRoutingState=[&](bool,bool,bool sof){available=sof;};
+                emptyAuxBank.onIntent=[&](juce::var){++writes;};
+                auto auxView=juce::JSON::parse(juce::JSON::toString(view,true));
+                auto graph=auxView.getProperty("graph",{});
+                auto* auxRows=graph.getProperty("channels",{}).getArray();
+                for(auto& row:*auxRows)if(row.getProperty("id",{}).toString()=="26")
+                    row.getDynamicObject()->setProperty("role","FX_RETURN");
+                graph.getDynamicObject()->setProperty("edges",juce::Array<juce::var>{});
+                emptyAuxBank.acceptSnapshot(auxView);
+                check(available&&writes==0,"SOF discovers AUX without any send and does not change routing");
+            }
             auto model=navBank.navigatorView();
             check(model.rows.size()==9&&model.rows.back().id==26&&model.rows.back().bank=="Bank 3",
                   "Find sees stable accepted IDs across real banks");
@@ -4154,6 +4170,18 @@ int runBankProbe(int argc,char** argv){
               step.getProperty("op",{})==juce::var("CONNECT")&&step.getProperty("tap",{})==juce::var("PRE_FADER")&&
               std::abs(double(step.getProperty("gainLinear",{}))-MixerIntentGate::monitorStartGain)<1e-7,
               "Monitor Send adds a low-level PRE send without modifying the primary WIRE");
+        MixerIntentGate silent;
+        const auto zero=silent.begin(noSend,other.id,"WIRE_CONNECT_SILENT",decimalText(send.to),1.);
+        const auto zeroStep=zero.getProperty("payload",{}).getProperty("changes",{})[0];
+        check(zero.getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION")&&
+              zeroStep.getProperty("op",{})==juce::var("CONNECT")&&
+              zeroStep.getProperty("tap",{})==juce::var("POST_FADER")&&
+              zeroStep.getProperty("gainLinear",{}).isDouble()&&double(zeroStep.getProperty("gainLinear",{}))==0.,
+              "SOF add send uses the canonical parallel transaction at silence");
+        silent.invalidate();
+        check(!silent.begin(mix,other.id,"WIRE_CONNECT_SILENT",decimalText(send.to),2.).isObject()&&
+              !silent.begin(noSend,other.id,"WIRE_CONNECT_SILENT",decimalText(noSend.main),2.).isObject(),
+              "SOF cannot duplicate or create a primary MAIN route");
         check(mix.sendToMix(send.from,send.to)->id==send.id&&
               mix.sendToMix(other.id,send.to)->id==second.id&&
               !mix.sendToMix(unpatched.id,send.to),"one destination resolves each source by its own EdgeId");
