@@ -10097,7 +10097,7 @@ private:
             primaryRequest=armix::native_mixer::nativeDeviceRequest(inventory,backend,{},name.toString(),0.,0,id);
             if(!primaryRequest.isObject()&&backend!="Windows Audio")
                 primaryRequest=armix::native_mixer::nativeDeviceRequest(inventory,"Windows Audio",{},name.toString(),0.,0,id);
-            if(playbackTopologyRevision()!=before)primaryRequest={};
+            if(playbackTopologyRevision()!=before)primaryRequest=juce::var{};
             if(primaryRequest.isObject()){
                 primaryRequest.getDynamicObject()->setProperty("expectedPlaybackTopology",juce::String(std::to_string(before)));
                 primaryRequest.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",
