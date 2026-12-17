@@ -123,7 +123,7 @@ public:
         setMediaState(outcome); // only the completed DOM operation earns a success state
     }
     bool OnBeforePopup(CefRefPtr<CefBrowser> b,CefRefPtr<CefFrame>,int,const CefString& target,const CefString&,
-        WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
+        CefLifeSpanHandler::WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
         CefBrowserSettings&,CefRefPtr<CefDictionaryValue>&,bool*)override{
         if(gesture&&webUrl(target.ToString()))b->GetMainFrame()->LoadURL(target);
         return true; // one session; new-tab support is a separate milestone

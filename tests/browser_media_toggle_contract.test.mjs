@@ -67,3 +67,8 @@ test('CEF publishes the address for the actual paint, not the address of the nex
     assert.match(address,/if\(fragmentOnly\)\{paintedUrl_=url_;publishPending_=true;\}/);
     assert.equal((address.match(/publishPending_=true/g)??[]).length,1);
 });
+
+test('Filter-enabled CEF resolves the popup enum on the lifespan handler',()=>{
+    const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
+    assert.match(broker,/OnBeforePopup\([\s\S]*?CefLifeSpanHandler::WindowOpenDisposition,bool gesture/);
+});

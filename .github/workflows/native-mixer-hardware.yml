@@ -345,7 +345,7 @@ jobs:
   browser-companion-sdk:
     name: Stage pinned BrowserRuntime SDK
     needs: cutover-request
-    if: ${{ needs.cutover-request.outputs.requested == 'true' && needs.cutover-request.outputs.browser == 'true' }}
+    if: ${{ needs.cutover-request.outputs.browser == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
