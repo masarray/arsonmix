@@ -303,18 +303,22 @@ int main(int argc,char** argv){
                 "Direct2D shows fine brushed texture, not flat paint or a harsh stripe");
             // The left/right metal margins cross the old 280px face boundary
             // without touching the LCD (starts at y286) or the fader SVG.
-            const auto edgeRow=[&](int y){
+            const auto edgeRow=[&](const auto& image,int y){
                 double value=0.;
-                for(int x=7;x<=17;x+=2)value+=actual(x,y)+actual(1430-1-x,y);
+                for(int x=7;x<=17;x+=2)value+=image(x,y)+image(1430-1-x,y);
                 return value/12.;
             };
-            double minRow=255.,maxRow=0.;
+            double minRow=255.,maxRow=0.,worstDarkening=0.;
             for(int y=276;y<=283;++y){
-                const auto row=edgeRow(y);
+                const auto row=edgeRow(actual,y);
                 minRow=std::min(minRow,row);maxRow=std::max(maxRow,row);
+                worstDarkening=std::max(worstDarkening,edgeRow(oracle,y)-row);
             }
-            check(minRow>=140.&&maxRow-minRow<=22.,
-                "Direct2D has no dark seam where the GEQ drawer extends the metal chassis");
+            // The original brushed asset itself dips below 140 on some
+            // rows. Flag added darkening against the same material row,
+            // while still rejecting abrupt contrast across either renderer.
+            check(worstDarkening<=8.&&maxRow-minRow<=22.,
+                "Direct2D has no added dark seam at the drawer boundary");
             std::cout<<"Direct2D chassis silver sample="<<int(silver.getRed())<<','<<int(silver.getGreen())<<','
                      <<int(silver.getBlue())<<" mean="<<mean<<" software="<<reference
                      <<" grain="<<grainRoughness<<" seamWindow="<<minRow<<".."<<maxRow<<'\n';
