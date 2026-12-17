@@ -169,6 +169,7 @@ private:
             if(event.eventComponent!=nullptr)event.eventComponent->repaint();
         }
     };
+protected:
     static void stroke(juce::Graphics& g,const juce::Path& p,juce::AffineTransform t,juce::Colour ink){
         g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.1f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded),t);
     }
@@ -178,31 +179,98 @@ private:
         stroke(g,mark,juce::AffineTransform::translation(-4,-3).rotated(rotation).translated(at.x,at.y),ink);
     }
 };
-// Compact strip selector only; match the assembled WebView IN/OUT/EXT
-// dropdown without changing rack or utility menu visuals.
+// Device picker: reuse the mixer context-menu glass and embedded Inter.
+// JUCE retains native placement, scrolling, keyboard selection and menu IDs.
 class StripRouteSvgMenuLook final : public NativeSvgMenuLook {
 public:
-    int getPopupMenuBorderSize()override{return 1;}
-    juce::Font getPopupMenuFont()override{return juce::Font(juce::FontOptions(13.f));}
+    static constexpr int gutter=6,rowHeight=26;
+    static constexpr juce::uint32 plateTop=0xff1d272d,plateBottom=0xff171f24,
+        edge=0xff425761,sectionInk=0xffa4bbc5,accent=0xff8fdbdf,hoverFace=0xff27434f,
+        selectedFace=0xff20353d;
+    StripRouteSvgMenuLook(){
+        if(roundedPeer)setColour(juce::PopupMenu::backgroundColourId,juce::Colours::transparentBlack);
+    }
+    int getPopupMenuBorderSize()override{return gutter;}
+    juce::Font getPopupMenuFont()override{return armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f);}
+    std::unique_ptr<juce::DropShadower> createDropShadowerForComponent(juce::Component&)override{
+        return std::make_unique<juce::DropShadower>(
+            juce::DropShadow(juce::Colours::black.withAlpha(.36f),7,{0,5}));
+    }
     void getIdealPopupMenuItemSize(const juce::String& text,bool separator,int,int& w,int& h)override{
-        h=separator?4:24;
-        w=separator?0:juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+30;
+        h=separator?7:rowHeight;
+        w=separator?0:juce::jlimit(216,408,juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),text))+52);
+    }
+    void getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String& text,int,int& w,int& h,
+                                                        const juce::PopupMenu::Options&)override{
+        const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true);
+        w=juce::jlimit(216,408,juce::roundToInt(juce::TextLayout::getStringWidth(font,text))+30);
+        h=23;
     }
     void drawPopupMenuBackground(juce::Graphics& g,int w,int h)override{
-        g.fillAll(juce::Colour(0xff131719));
-        g.setColour(juce::Colour(0xff9cb0b9));g.drawRect(0,0,w,h,1);
+        if(w<4||h<4)return;
+        if(!roundedPeer)g.fillAll(juce::Colour(plateBottom));
+        const auto shell=juce::Rectangle<float>(0.f,0.f,float(w),float(h)).reduced(1.f);
+        const auto radius=juce::jmin(8.f,shell.getHeight()*.5f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(plateTop),0,shell.getY(),
+            juce::Colour(plateBottom),0,shell.getBottom(),false));
+        g.fillRoundedRectangle(shell,radius);
+        g.setColour(juce::Colour(edge));g.drawRoundedRectangle(shell.reduced(.5f),radius-.5f,1.f);
+    }
+    void drawPopupMenuSectionHeader(juce::Graphics& g,const juce::Rectangle<int>& a,
+                                    const juce::String& text)override{
+        // JUCE already insets custom header children by the popup gutter.
+        const auto b=a.reduced(4,0);
+        g.setColour(juce::Colour(sectionInk));
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
+        g.drawFittedText(text,b.withTrimmedBottom(2),juce::Justification::centredLeft,1,1.f);
+        g.setColour(juce::Colour(0xff2d414a));
+        g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
     }
     void drawPopupMenuItem(juce::Graphics& g,const juce::Rectangle<int>& a,bool separator,
         bool active,bool hover,bool ticked,bool submenu,const juce::String& text,
         const juce::String& shortcut,const juce::Drawable* icon,const juce::Colour* custom)override{
-        if(separator||submenu){
-            NativeSvgMenuLook::drawPopupMenuItem(g,a,separator,active,hover,ticked,submenu,text,shortcut,icon,custom);
-            return;
+        if(separator){
+            g.setColour(juce::Colour(0xff2d414a));
+            g.drawHorizontalLine(a.getCentreY(),float(a.getX()+10),float(a.getRight()-10));return;
         }
-        g.setColour(juce::Colour(active&&hover?0xffc4c7c8:0xff131719));g.fillRect(a);
-        g.setColour(juce::Colour(!active?0xff7f9099:hover?0xff131719:0xffedf8fc));
-        g.setFont(getPopupMenuFont());g.drawFittedText(text,a.reduced(5,0),juce::Justification::centredLeft,1,.8f);
+        const auto shape=a.toFloat().reduced(2.f,1.f);
+        if((active&&hover)||ticked){
+            g.setColour(juce::Colour(active&&hover?hoverFace:selectedFace));
+            g.fillRoundedRectangle(shape,4.f);
+        }
+        auto label=a.reduced(10,0);
+        auto actions=label.removeFromRight(submenu&&ticked?34:18);
+        const auto ink=custom?custom->withMultipliedAlpha(active?1.f:.56f):
+            juce::Colour(active?0xffedf5f7:ticked?0xffc4d8dc:0xff8a9da6);
+        if(submenu)chevron(g,actions.removeFromRight(16).toFloat().getCentre(),ink,-juce::MathConstants<float>::halfPi);
+        if(ticked){
+            const auto at=actions.toFloat().getCentre();
+            static const auto mark=juce::Drawable::parseSVGPath("M20 6 L9 17 L4 12");
+            stroke(g,mark,juce::AffineTransform::translation(-12,-12).scaled(.48f).translated(at.x,at.y),
+                   juce::Colour(accent));
+        }
+        if(icon){
+            icon->drawWithin(g,label.removeFromLeft(18).toFloat().reduced(2.f),
+                juce::RectanglePlacement::centred,active?1.f:.55f);
+            label.removeFromLeft(3);
+        }
+        g.setFont(getPopupMenuFont());g.setColour(ink);
+        if(shortcut.isNotEmpty()){
+            const int width=juce::jmin(label.getWidth()/2,
+                juce::roundToInt(juce::TextLayout::getStringWidth(getPopupMenuFont(),shortcut))+6);
+            g.drawFittedText(shortcut,label.removeFromRight(width),juce::Justification::centredRight,1,1.f);
+        }
+        g.drawFittedText(text,label,juce::Justification::centredLeft,1,1.f);
     }
+    void drawPopupMenuUpDownArrow(juce::Graphics& g,int w,int h,bool up)override{
+        // JUCE paints this after the rows. Never cover the chassis border.
+        if(w<=2*gutter||h<=6)return;
+        const auto zone=juce::Rectangle<float>(float(gutter),3.f,float(w-2*gutter),float(h)-6.f);
+        g.setColour(juce::Colour(up?plateTop:plateBottom));g.fillRoundedRectangle(zone,4.f);
+        chevron(g,zone.getCentre(),juce::Colour(accent),up?juce::MathConstants<float>::pi:0.f);
+    }
+private:
+    const bool roundedPeer=juce::Desktop::canUseSemiTransparentWindows();
 };
 inline juce::PopupMenu makeStripRouteSvgMenu(){
     static StripRouteSvgMenuLook look;

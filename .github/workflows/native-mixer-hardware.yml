@@ -45,6 +45,7 @@ jobs:
     outputs:
       requested: ${{ steps.cutover.outputs.requested }}
       browser: ${{ steps.cutover.outputs.browser }}
+      menu: ${{ steps.cutover.outputs.menu }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -67,9 +68,13 @@ jobs:
             *'[browser-runtime-field]'*) echo 'browser=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'browser=false' >> "$GITHUB_OUTPUT" ;;
           esac
+          case "$subject" in
+            *'[native-menu-raster]'*) echo 'menu=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'menu=false' >> "$GITHUB_OUTPUT" ;;
+          esac
   native-hardware:
     needs: cutover-request
-    if: ${{ needs.cutover-request.outputs.requested == 'true' }}
+    if: ${{ needs.cutover-request.outputs.requested == 'true' || needs.cutover-request.outputs.menu == 'true' }}
     runs-on: ubuntu-latest
     # Cold JUCE builds reached 93% when the former 15-minute job expired.
     # Keep the complete graphical + accepted-state gate on a cold cache.
@@ -77,6 +82,7 @@ jobs:
     env:
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 1G
+      MENU_RASTER_ONLY: ${{ needs.cutover-request.outputs.menu == 'true' && needs.cutover-request.outputs.requested != 'true' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -120,7 +126,11 @@ jobs:
             for i in {1..50}; do
               if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
                 result=0
-                ctest --test-dir build-native-hardware --verbose --output-on-failure || result=$?
+                selection=()
+                if [[ "$MENU_RASTER_ONLY" == "true" ]]; then
+                  selection=(-R "^NativeMixerBankCanonicalProjection$")
+                fi
+                ctest --test-dir build-native-hardware --verbose --output-on-failure "${selection[@]}" || result=$?
                 # Capture the failing GUI probe, not an unrelated fader
                 # backtrace. Reuse the same ready X11 window manager.
                 if [ "$result" -ne 0 ] && [ -s build-native-hardware/Testing/Temporary/LastTestsFailed.log ]; then

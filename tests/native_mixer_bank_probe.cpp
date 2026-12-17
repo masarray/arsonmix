@@ -4440,6 +4440,49 @@ int runBankProbe(int argc,char** argv){
             check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"capture actual routing popup");
         }
         juce::PopupMenu::dismissAllActiveMenus();
+        // Regression: the actual strip device dropdown must retain its rim
+        // over rows and JUCE scroll zones. Also exercise an inactive tick.
+        auto stripMenu=makeStripRouteSvgMenu();
+        stripMenu.addSectionHeader("Windows Audio (Low Latency Mode)");
+        stripMenu.addItem(1,"Speakers (Realtek(R) Audio)",false,true);
+        stripMenu.addItem(2,"HP Z24n G2 (HD Audio Driver for Display Audio)");
+        stripMenu.addSectionHeader("Windows Audio");
+        for(int i=3;i<70;++i)stripMenu.addItem(i,"Playback device "+juce::String(i));
+        stripMenu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor)
+            .withMinimumWidth(294).withMaximumNumColumns(1));
+        auto* stripPeer=juce::Component::getCurrentlyModalComponent();
+        check(stripPeer&&stripPeer->isShowing(),"device selector is the actual popup");
+        const auto stripRaster=stripPeer->createComponentSnapshot(stripPeer->getLocalBounds(),true,1.f);
+        check(stripRaster.isValid()&&stripRaster.getWidth()>=294&&stripRaster.getHeight()>140,
+              "long single-column device dropdown has a native peer raster");
+        int leftEdge=0,rightEdge=0,checked=0,white=0;
+        const auto rim=juce::Colour(StripRouteSvgMenuLook::edge);
+        const auto isRim=[rim](juce::Colour c){
+            return std::abs(int(c.getRed())-int(rim.getRed()))<=3&&
+                std::abs(int(c.getGreen())-int(rim.getGreen()))<=3&&
+                std::abs(int(c.getBlue())-int(rim.getBlue()))<=3&&c.getAlpha()>=245;
+        };
+        for(int py=9;py<stripRaster.getHeight()-9;++py){
+            leftEdge+=isRim(stripRaster.getPixelAt(1,py));
+            rightEdge+=isRim(stripRaster.getPixelAt(stripRaster.getWidth()-2,py));
+            for(int px=stripRaster.getWidth()-38;px<stripRaster.getWidth()-10;++px){
+                const auto colour=stripRaster.getPixelAt(px,py);
+                checked+=colour.getRed()>93&&colour.getGreen()>157&&colour.getBlue()>167;
+            }
+        }
+        for(int py=0;py<9;++py)for(int px=0;px<9;++px)
+            white+=stripRaster.getPixelAt(px,py)==juce::Colours::white;
+        check(leftEdge>stripRaster.getHeight()*9/10&&rightEdge>stripRaster.getHeight()*9/10,
+              "device popup rim remains continuous on both sides, including scroll zones");
+        check(!white&&checked>0,"device popup has no white corner and an inactive in-use row keeps its mark");
+        if(argc>1){
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]))
+                .getSiblingFile("native-strip-device-menu-debug.png");
+            check(!file.exists()||file.deleteFile(),"replace strip device popup raster");
+            juce::FileOutputStream stream(file);
+            check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(stripRaster,stream),"capture strip device popup");
+        }
+        juce::PopupMenu::dismissAllActiveMenus();
         NativeSvgMenuLook appLook(NativeSvgMenuLook::Face::application),
                           appFlyoutLook(NativeSvgMenuLook::Face::applicationFlyout);
         const auto appFont=appLook.getPopupMenuFont();

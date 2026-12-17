@@ -3106,6 +3106,7 @@ private:
             return;
         }
         auto menu=stripAnchor?makeStripRouteSvgMenu():makeRoutingSvgMenu();
+        const auto makeChildMenu=[stripAnchor]{return stripAnchor?makeStripRouteSvgMenu():makeRoutingSvgMenu();};
         if(ext&&!choices.empty()){
             const auto playback=physicalSnapshot.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
             menu.addSectionHeader(playback.isNotEmpty()?playback+juce::String::fromUTF8(" · ASIO"):
@@ -3124,7 +3125,7 @@ private:
         else if(ext)
             menu.addItem(wasapiNone,"None",false,true);
         if(!named.empty()){
-            auto presets=makeRoutingSvgMenu();
+            auto presets=makeChildMenu();
             for(std::size_t i=0;i<named.size();++i){
                 const auto& n=named[i];
                 presets.addItem(int(choices.size()+i+1),n.name+juce::String::fromUTF8(" · ")+n.physical.label+(ext?" (confirm)":""),
@@ -3132,7 +3133,7 @@ private:
             }
             menu.addSubMenu("Named presets",presets);menu.addSeparator();
         }
-        auto internal=makeRoutingSvgMenu(),mono=makeRoutingSvgMenu(),stereo=makeRoutingSvgMenu();
+        auto internal=makeChildMenu(),mono=makeChildMenu(),stereo=makeChildMenu();
         for(std::size_t i=1;i<choices.size();++i){
             const auto& c=choices[i];
             const auto label=c.label;

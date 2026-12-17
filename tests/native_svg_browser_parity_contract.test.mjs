@@ -78,6 +78,18 @@ test('application menu matches the WebView text em and row scale without restyli
   assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
 });
 
+test('mixer device dropdown has a reserved glass rim and a readable accepted route',()=>{
+  const menu=read('src/native_mixer/NativeSvgMenu.h').split('class StripRouteSvgMenuLook final')[1].split('inline juce::PopupMenu makeStripRouteSvgMenu')[0];
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  assert.match(menu,/gutter=6,rowHeight=26/);
+  assert.match(menu,/drawRoundedRectangle\(shell\.reduced\(\.5f\)/);
+  assert.match(menu,/if\(\(active&&hover\)\|\|ticked\)/);
+  assert.match(menu,/if\(ticked\)[\s\S]*?Colour\(accent\)/);
+  assert.match(menu,/drawPopupMenuUpDownArrow[\s\S]*?float\(gutter\),3.f,float\(w-2\*gutter\)/);
+  assert.match(menu,/if\(!roundedPeer\)g.fillAll\(juce::Colour\(plateBottom\)\)/);
+  assert.match(bank,/makeChildMenu=\[stripAnchor\]\{return stripAnchor\?makeStripRouteSvgMenu\(\):makeRoutingSvgMenu\(\)/);
+});
+
 test('quiet close keeps the CEF session and immediately gates only Browser PCM',()=>{
   const work=read('src/browser/NativeBrowserWorkspace.h');
   const ingress=read('engine/browser/BrowserEngineIngress.h');
