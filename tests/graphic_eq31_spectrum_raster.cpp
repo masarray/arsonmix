@@ -183,6 +183,9 @@ int main(int argc,char** argv){
     int scale=100;
     editor.bindHostFaceSize(scale,[&](int request){scale=request;host.apply(scale);return scale;});
     editor.bindHostDrawerSize([&](int h){host.setAuthoredHeight(h);host.apply(scale);});
+    bool slotBypassed=false;
+    editor.bindHostPower([&](bool bypassed){slotBypassed=bypassed;return true;},
+        [&]{return GraphicEq31Editor::HostBypassState{true,slotBypassed,false,false};});
     host.addToDesktop(0);
     host.setVisible(true);
     check(editor.isShowing(),"Native peer and editor are showing");
@@ -268,6 +271,75 @@ int main(int argc,char** argv){
     check(cyan.getGreen()>140&&cyan.getBlue()>190,"vivid cyan band rendered");
     check(lavender.getBlue()>185&&lavender.getRed()>110,"vivid lavender band rendered");
     if(nativeLit.isValid()){
+        const auto luma=[](juce::Colour c){
+            return .2126*double(c.getRed())+.7152*double(c.getGreen())+.0722*double(c.getBlue());
+        };
+        const auto checkBrushedChassis=[&](const juce::Image& native,const juce::Image& software){
+            const auto actual=[&](int x,int y){return luma(pixelAtNative(native,x,y));};
+            const auto oracle=[&](int x,int y){return luma(software.getPixelAt(x,y));};
+            double sum=0.,referenceSum=0.,grain=0.;
+            int grains=0,plateSamples=0;
+            const auto silver=pixelAtNative(native,520,30); // unobstructed metal above the fader bank
+            const int lo=std::min({silver.getRed(),silver.getGreen(),silver.getBlue()});
+            const int hi=std::max({silver.getRed(),silver.getGreen(),silver.getBlue()});
+            check(lo>=140&&hi<=240&&hi-lo<=20,"Direct2D chassis is neutral brushed silver, not dark or washed out");
+            for(int x=474;x<=626;x+=8){
+                double column=0.;
+                for(int y=35;y<=42;++y)column+=actual(x,y);
+                column/=8.;
+                for(int y=35;y<=42;++y){
+                    const auto sample=actual(x,y);
+                    sum+=sample;referenceSum+=oracle(x,y);++plateSamples;
+                    // Within one unobstructed short column, remove the mean
+                    // to isolate the fine grain rather than the chassis tone.
+                    grain+=std::abs(sample-column);++grains;
+                }
+            }
+            const double mean=sum/double(plateSamples),reference=referenceSum/double(plateSamples);
+            const double grainRoughness=grain/double(grains);
+            check(mean>=150.&&mean<=235.&&std::abs(mean-reference)<=22.,
+                "Direct2D actual plate brightness agrees with the authored silver");
+            check(grainRoughness>=.40&&grainRoughness<=14.,
+                "Direct2D shows fine brushed texture, not flat paint or a harsh stripe");
+            // The left/right metal margins cross the old 280px face boundary
+            // without touching the LCD (starts at y286) or the fader SVG.
+            const auto edgeRow=[&](int y){
+                double value=0.;
+                for(int x=7;x<=17;x+=2)value+=actual(x,y)+actual(1430-1-x,y);
+                return value/12.;
+            };
+            double minRow=255.,maxRow=0.;
+            for(int y=276;y<=283;++y){
+                const auto row=edgeRow(y);
+                minRow=std::min(minRow,row);maxRow=std::max(maxRow,row);
+            }
+            check(minRow>=140.&&maxRow-minRow<=22.,
+                "Direct2D has no dark seam where the GEQ drawer extends the metal chassis");
+            std::cout<<"Direct2D chassis silver sample="<<int(silver.getRed())<<','<<int(silver.getGreen())<<','
+                     <<int(silver.getBlue())<<" mean="<<mean<<" software="<<reference
+                     <<" grain="<<grainRoughness<<" seamWindow="<<minRow<<".."<<maxRow<<'\n';
+        };
+        checkBrushedChassis(nativeLit,lit);
+        const auto countInk=[&](juce::Rectangle<int> box,const auto& match){
+            int pixels=0;
+            for(int y=box.getY();y<box.getBottom();++y)
+                for(int x=box.getX();x<box.getRight();++x)
+                    if(match(pixelAtNative(nativeLit,x,y)))++pixels;
+            return pixels;
+        };
+        const int greenPower=countInk({1359,13,20,20},[](juce::Colour c){
+            return c.getGreen()>120&&int(c.getGreen())>int(c.getRed())+35&&
+                   int(c.getGreen())>int(c.getBlue())+8;
+        });
+        const int tealClose=countInk({1387,13,20,20},[](juce::Colour c){
+            return c.getRed()<95&&c.getBlue()>45&&c.getBlue()<155&&
+                   int(c.getBlue())>int(c.getRed())+14&&int(c.getGreen())>int(c.getRed())+7;
+        });
+        const int cyanKnob=countInk(Probe::level(editor).getBounds(),blue);
+        check(greenPower>=8,"Direct2D active FX Power has visible green light");
+        check(tealClose>=50,"Direct2D Close has a visible dark-teal hardware face");
+        check(cyanKnob>=90,"Direct2D output knob has a bright cyan arc");
+        std::cout<<"Direct2D ink: greenPower="<<greenPower<<" tealClose="<<tealClose<<" cyanKnob="<<cyanKnob<<'\n';
         const auto active=pixelAtNative(nativeLit,1074,29);
         check(active.getBlue()>active.getRed()&&active.getRed()<100,"Direct2D active Spectrum button retains dark teal");
         check(colourNear(pixelAtNative(nativeLit,105,293),juce::Colour(0xff020303),7),"Direct2D LCD remains near black");

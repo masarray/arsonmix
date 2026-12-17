@@ -28,6 +28,7 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     const bool bypassed=state==FxCaptionPower::bypassed||state==FxCaptionPower::inheritedBypass;
     const bool interactive=active||state==FxCaptionPower::bypassed;
     hover=hover&&interactive;down=down&&interactive;
+    const bool geqGreen=active&&face==FxCaptionPowerFace::geq31Figma;
     const bool limiterGreen=active&&face==FxCaptionPowerFace::limiterGreen;
     const bool alosis=face==FxCaptionPowerFace::alosisMachined;
     const bool figmaGreen=active&&(face==FxCaptionPowerFace::geq31Figma||limiterGreen||alosis);
@@ -36,13 +37,13 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     g.setColour(juce::Colour(0x81060b0f));
     g.fillRoundedRectangle(r.translated(0,.85f),radius);
     const auto head=juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
-        active?(alosis?(down?0xff253e36u:hover?0xff33584au:0xff294640u):limiterGreen?(down?0xff245434u:hover?0xff2a6e44u:0xff235539u):
+        active?(geqGreen?(down?0xff214f36u:hover?0xff32644cu:0xff264936u):alosis?(down?0xff253e36u:hover?0xff33584au:0xff294640u):limiterGreen?(down?0xff245434u:hover?0xff2a6e44u:0xff235539u):
             (down?0xff244f5du:hover?0xff326b7eu:0xff285969u)):0xff343e44u);
-    const auto foot=juce::Colour(bypassed?0xff392820u:active?(alosis?0xff121f20u:limiterGreen?0xff173b28u:0xff214653u):0xff1b2429u);
+    const auto foot=juce::Colour(bypassed?0xff392820u:active?(geqGreen?0xff112c21u:alosis?0xff121f20u:limiterGreen?0xff173b28u:0xff214653u):0xff1b2429u);
     g.setGradientFill(juce::ColourGradient(head,r.getX(),r.getY(),
         foot,r.getX(),r.getBottom(),false));
     g.fillRoundedRectangle(r,radius);
-    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?(alosis?0xffa7ffdbu:limiterGreen?0xff91ffadu:0xffadf8ffu):0xff7d8b90u);
+    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?(geqGreen?0xff52ff78u:alosis?0xffa7ffdbu:limiterGreen?0xff91ffadu:0xffadf8ffu):0xff7d8b90u);
     g.setColour((active||bypassed)?ink.withAlpha(active?(alosis?.56f:.92f):hover?.74f:.58f):
         juce::Colour(focus?0xbbb0d6d7u:0xff637179u));
     g.drawRoundedRectangle(r,radius,active||focus?1.15f:.75f);
@@ -68,7 +69,7 @@ inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     g.setColour(juce::Colour(0xc0091014));
     g.strokePath(symbol,stroke(2.3f*scale),juce::AffineTransform::translation(0,.35f));
     g.setColour(ink);
-    g.strokePath(symbol,stroke(1.55f*scale));
+    g.strokePath(symbol,stroke((geqGreen?1.75f:1.55f)*scale));
 }
 // Kept for the flagship palette inspection and existing native test API.
 struct SonKuCaptionInk { juce::Colour top,bottom,border,ink; };

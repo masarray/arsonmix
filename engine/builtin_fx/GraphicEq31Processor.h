@@ -498,10 +498,34 @@ public:
         : juce::AudioProcessorEditor(processor), processor_(processor) {
         setLookAndFeel(&skin_);
 #if defined(ARMIX_GEQ31_VECTOR_ASSET) && ARMIX_GEQ31_VECTOR_ASSET
-        // Decode supplied genuine brushed-aluminium texture ONCE on UI init.
-        brushedMetal_=juce::ImageCache::getFromMemory(
-            BinaryData::geq31_brushed_metal_jpg,
-            BinaryData::geq31_brushed_metal_jpgSize);
+        // Cache an opaque software-backed ARGB chassis, shared by editors.
+        // The raw JPEG blit disappeared in the actual Windows Direct2D peer.
+        // Upload the same explicit pixel format used by the verified knob PNG.
+        static const auto chassis=[]{
+            const auto source=juce::ImageCache::getFromMemory(
+                BinaryData::geq31_brushed_metal_jpg,BinaryData::geq31_brushed_metal_jpgSize);
+            if(!source.isValid())return juce::Image{};
+            const auto w=source.getWidth(),h=source.getHeight();
+            juce::Image result(juce::Image::ARGB,w,h,true,juce::SoftwareImageType{});
+            {
+                const juce::Image::BitmapData in(source,juce::Image::BitmapData::readOnly);
+                juce::Image::BitmapData out(result,juce::Image::BitmapData::writeOnly);
+                for(int y=0;y<h;++y){
+                    const auto t=float(y)/float(juce::jmax(1,h-1));
+                    const auto white=.08f*(1.f-t),black=.03f*t;
+                    for(int x=0;x<w;++x){
+                        const auto src=in.getPixelColour(x,y);
+                        const auto light=[=](juce::uint8 v){
+                            return static_cast<juce::uint8>(juce::roundToInt(v*(1.f-white-black)+255.f*white));
+                        };
+                        out.setPixelColour(x,y,juce::Colour::fromRGB(
+                            light(src.getRed()),light(src.getGreen()),light(src.getBlue())));
+                    }
+                }
+            } // commit upload before retaining or painting the bitmap
+            return result;
+        }();
+        brushedMetal_=chassis;
 #endif
         // The existing ArSonMix rack/ChannelId owns this JUCE editor window.
         // The owner's original grouped SVG provides EVERY track and thumb.
@@ -578,6 +602,7 @@ public:
         };
         addAndMakeVisible(power_);
 
+        close_.useGeq31Lens();
         close_.setComponentID("geq31.close");
         close_.setTooltip("Close Graphic EQ 31");
         close_.onClick=[this]{
@@ -802,17 +827,16 @@ private:
         }
     }
     void paintBrushedMetal(juce::Graphics& g,juce::Rectangle<int> area) const {
-        // Identical image and lighting for the approved GEQ face and drawer.
-        if(brushedMetal_.isValid())
-            g.drawImageWithin(brushedMetal_,area.getX(),area.getY(),area.getWidth(),area.getHeight(),
-                              juce::RectanglePlacement::stretchToFit);
-        else {
-            g.setColour(juce::Colour::fromRGB(160,161,161));g.fillRect(area);
-        }
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colours::white.withAlpha(.08f),0.f,float(area.getY()),
-            juce::Colours::black.withAlpha(.03f),0.f,float(area.getBottom()),false));
+        // Keep an opaque silver base on either renderer. One cached texture
+        // covers the complete chassis; there's no per-frame gradient overlay.
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(0xffa0a1a1));
         g.fillRect(area);
+        if(brushedMetal_.isValid()){
+            g.setOpacity(1.f);
+            g.drawImage(brushedMetal_,area.getX(),area.getY(),area.getWidth(),area.getHeight(),
+                        0,0,brushedMetal_.getWidth(),brushedMetal_.getHeight());
+        }
     }
     void paintSpectrum(juce::Graphics& g){
         const auto width=getWidth(),top=faceHeight+6;
@@ -1268,7 +1292,7 @@ private:
                 };
                 stroke(juce::Colour(0x48157dff),6.4f);
                 stroke(juce::Colour(0x9226b8ff),4.6f);
-                stroke(juce::Colour(0xff26b8f6),3.2f);
+                stroke(juce::Colour(0xff41deff),3.2f);
                 stroke(juce::Colour(0xff9dedff),1.1f);
             }
             // Dot halo remains inside machined face (source r ~62 < 65).
