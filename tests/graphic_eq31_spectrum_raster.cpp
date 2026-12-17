@@ -118,7 +118,14 @@ int main(int argc,char** argv){
     for(int warmup=0;warmup<6;++warmup)produce(.25,true,true);
     auto lit=capture("geq31-open-spectrum.png");
     check(lit.getWidth()==authoredW&&lit.getHeight()==openH,"expanded raster dimensions");
-    check(colourNear(lit.getPixelAt(105,289),juce::Colour(0xff020303),3),"LCD substrate near black");
+    const auto faceColour=lit.getPixelAt(1074,29);
+    check(faceColour.getRed()<86&&faceColour.getGreen()<132&&faceColour.getBlue()<150&&
+          faceColour.getBlue()>faceColour.getRed(),"Spectrum active button uses dark teal, not a pale overlay");
+    unsigned metalBrightness=0;
+    for(int y=-8;y<=8;++y)for(int x=-8;x<=8;++x)
+        metalBrightness+=closed.getPixelAt(capPos.x+x,capPos.y+y).getRed();
+    check(metalBrightness<17u*17u*65u,"original cap stays dark; shadow ink does not attenuate the PNG");
+    check(colourNear(lit.getPixelAt(105,293),juce::Colour(0xff020303),3),"LCD substrate near black");
     check(colourNear(lit.getPixelAt(x1000,330),juce::Colours::black,2),"black frame remains opaque over computed LEDs");
     const auto step=[](float db){return juce::jlimit(0,12,juce::roundToInt((db+72.f)/6.f));};
     const auto measured1000=Probe::levels(editor)[17];

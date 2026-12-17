@@ -614,6 +614,8 @@ public:
         setResizeLimits(860,280,1760,280);
         setSize(1430,280);
         drawerToggle_.setComponentID("geq31.spectrum.toggle");
+        drawerToggle_.setColour(juce::TextButton::textColourOnId,juce::Colour(0xffe2fbff));
+        drawerToggle_.setColour(juce::TextButton::textColourOffId,juce::Colour(0xff253b43));
         drawerToggle_.setClickingTogglesState(false);
         drawerToggle_.setTooltip("Show or hide the live post-EQ spectrum (dBFS)");
         addChildComponent(drawerToggle_);
@@ -767,7 +769,7 @@ private:
         spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);hold_.fill(0);
         suspect_=-1;candidate_=-1;candidateTicks_=0;quietTicks_=0;
         drawerToggle_.setToggleState(bool(spectrum_),juce::dontSendNotification);
-        drawerToggle_.setButtonText(spectrum_?"Spectrum  -":"Spectrum  +");
+        drawerToggle_.setButtonText(juce::String::fromUTF8(spectrum_?"SPECTRUM  ▴":"SPECTRUM  ▾"));
         requestDrawerSize_(faceHeight+(spectrum_?drawerHeight:0));
         processor_.spectrumTap().setRequested(bool(spectrum_)&&isShowing());
         startTimerHz(spectrum_?24:6);
@@ -816,35 +818,39 @@ private:
         const auto width=getWidth(),top=faceHeight+6;
         const auto first=viewport_.getX();
         const auto cell=float(bandCellWidth);
-        const auto chart=juce::Rectangle<int>(14,top,width-28,drawerHeight-16);
+        const auto chart=juce::Rectangle<int>(23,top,width-46,drawerHeight-16);
         if(!g.getClipBounds().intersects(chart))return;
         const auto inset=chart.toFloat();
         constexpr float y0=294.f,base=402.f;
         constexpr int segmentCount=12;
         constexpr float pitch=(base-y0)/float(segmentCount),separator=2.f;
         // Recessed metal bevel is two fixed strokes, not a live image blur.
-        g.setColour(juce::Colour(0xffd3dadd));
-        g.drawRoundedRectangle(inset.translated(0.f,1.f),4.f,2.f);
-        g.setColour(juce::Colour(0xff222b2f));
-        g.fillRoundedRectangle(inset,4.f);
+        juce::ColourGradient bevel(juce::Colour(0xff222b2c),0.f,inset.getY(),
+                                   juce::Colour(0xffeff4ef),0.f,inset.getBottom(),false);
+        bevel.addColour(.84,juce::Colour(0xff7b8584));
+        g.setGradientFill(bevel);
+        g.fillRoundedRectangle(inset,7.f);
+        g.setColour(juce::Colour(0xff142020));
+        g.fillRoundedRectangle(inset.reduced(2.f),5.f);
         g.setColour(juce::Colour(0xff020303));
-        g.fillRoundedRectangle(inset.reduced(1.5f),3.f);
+        g.fillRoundedRectangle(inset.reduced(4.f),4.f);
         g.setColour(juce::Colour(0xff7e9ba8));g.setFont(inter(10.f));
         const auto status=suspect_>=0?juce::String("Persistent peak: ")+
             juce::String(graphicEq31Hz[static_cast<std::size_t>(suspect_)],
                          graphicEq31Hz[static_cast<std::size_t>(suspect_)]==31.5?1:0)+" Hz":
             juce::String(quietTicks_>=13?"Waiting for signal":"");
         g.setFont(inter(9.f));g.setColour(juce::Colour(0xffa0adb3));
-        const auto plotRight=first+viewport_.getWidth();
-        const int axisRight=chart.getRight()-15;
-        g.drawText("dBFS",plotRight+10,288,32,12,juce::Justification::centredLeft);
+        const int axisRight=chart.getRight()-54;
+        g.drawText("dBFS",axisRight+8,288,32,12,juce::Justification::centredLeft);
         g.setColour(suspect_>=0?juce::Colour(0xffffb25a):juce::Colour(0xffa0adb3));
-        g.drawText(status,first,416,viewport_.getWidth(),9,juce::Justification::centredRight);
+        g.drawText(status,chart.getRight()-119,411,110,12,juce::Justification::centredRight);
         g.setFont(inter(10.f,false,true));
         g.setColour(juce::Colour(0xffa4b0b7));
-        for(int i=0;i<4;++i){
+        static const std::array<juce::String,4> ruler{
+            "0",juce::String::fromUTF8("−24"),juce::String::fromUTF8("−48"),juce::String::fromUTF8("−72")};
+        for(std::size_t i=0;i<ruler.size();++i){
             const auto y=juce::roundToInt(y0+(base-y0)*float(i)/3.f);
-            g.drawText(juce::String(-24*i),axisRight-40,y-6,40,12,juce::Justification::centredRight);
+            g.drawText(ruler[i],axisRight-40,y-6,40,12,juce::Justification::centredRight);
         }
         g.setFont(inter(10.f));
         juce::Graphics::ScopedSaveState clip(g);
@@ -1175,7 +1181,19 @@ private:
                 return;
             }
             const bool size=button.getComponentID().startsWith("geq31.size.");
-            const bool active=(size||button.getComponentID()=="geq31.spectrum.toggle")&&button.getToggleState();
+            const bool spectrumToggle=button.getComponentID()=="geq31.spectrum.toggle";
+            const bool active=button.getToggleState();
+            if(spectrumToggle){
+                const auto top=juce::Colour(active?0xff355764:0xffdce6e8);
+                const auto bottom=juce::Colour(active?0xff122c39:0xffb4c4cb);
+                g.setGradientFill(juce::ColourGradient(down?bottom:top,0.f,r.getY(),
+                    down?top:bottom,0.f,r.getBottom(),false));
+                g.fillRoundedRectangle(r,4.f);
+                g.setColour(juce::Colour(button.hasKeyboardFocus(false)?0xff2299bb:
+                            highlighted?0xff467787:active?0xff284654:0xff80959b));
+                g.drawRoundedRectangle(r,3.5f,1.f);
+                return;
+            }
             if(size){
                 if(active||highlighted){
                     g.setColour(juce::Colour(active?0xff234456:0xffe8eff1));
@@ -1183,10 +1201,8 @@ private:
                 }
                 return;
             }
-            const auto top=active?juce::Colour::fromRGB(209,235,228):
-                      juce::Colour::fromRGB(226,232,233);
-            const auto bottom=active?juce::Colour::fromRGB(166,200,189):
-                      juce::Colour::fromRGB(184,197,201);
+            const auto top=juce::Colour::fromRGB(226,232,233);
+            const auto bottom=juce::Colour::fromRGB(184,197,201);
             g.setGradientFill(juce::ColourGradient(
                 down?bottom:top,0.f,r.getY(),
                 down?top:bottom,0.f,r.getBottom(),false));
@@ -1222,6 +1238,8 @@ private:
             {
                 juce::Graphics::ScopedSaveState imageState(g);
                 g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+                // The last shadow ink must not attenuate the cap bitmap.
+                g.setOpacity(1.f);
                 g.drawImage(knobImage_,bx,by,side,side,
                             0,0,knobImage_.getWidth(),knobImage_.getHeight());
             }
@@ -1464,7 +1482,7 @@ private:
     juce::TextButton flat_,save_,power_;
     juce::TextButton small_{"S"},medium_{"M"},large_{"L"};
     static constexpr std::array<int,3> faceModes_{50,75,100};
-    juce::TextButton drawerToggle_{"Spectrum  +"};
+    juce::TextButton drawerToggle_{juce::String::fromUTF8("SPECTRUM  ▾")};
     std::function<void(int)> requestDrawerSize_;
     std::unique_ptr<GraphicEq31Spectrum> spectrum_;
     GraphicEq31Spectrum::Bands spectrumDb_{},spectrumPeak_{};
