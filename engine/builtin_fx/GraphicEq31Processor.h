@@ -646,10 +646,12 @@ public:
 
 
     void paint(juce::Graphics& g) override {
-        const int width=getWidth(),height=faceHeight;
-        paintBrushedMetal(g,{0,0,width,height});
+        const int width=getWidth();
+        const auto chassis=getLocalBounds();
+        // Opening Spectrum extends this chassis; there is no second faceplate.
+        paintBrushedMetal(g,chassis);
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
-        g.drawRect(juce::Rectangle<int>(0,0,width,height).reduced(1),1);
+        g.drawRect(chassis.reduced(1),1);
         g.setColour(juce::Colour::fromRGB(33,46,52));
         g.setFont(inter(19.f,true));
         g.drawText("Graphic EQ 31",20,7,186,30,juce::Justification::centredLeft);
@@ -809,10 +811,7 @@ private:
     }
     void paintSpectrumRail(juce::Graphics& g){
         const int w=getWidth();
-        const auto drawer=juce::Rectangle<int>(0,faceHeight,w,spectrum_?drawerHeight:drawerRailHeight);
-        if(!g.getClipBounds().intersects(drawer))return;
-        paintBrushedMetal(g,drawer);
-        g.setColour(juce::Colour(0xff78858a));g.drawRoundedRectangle(14.f,280.f,float(w-28),29.f,4.f,1.f);
+        if(!g.getClipBounds().intersects(juce::Rectangle<int>(0,faceHeight,w,drawerRailHeight)))return;
         g.setFont(inter(10.f));g.setColour(juce::Colour(0xff344a53));
         g.drawText("POST EQ  /  dBFS",w-176,281,144,26,juce::Justification::centredRight);
     }
