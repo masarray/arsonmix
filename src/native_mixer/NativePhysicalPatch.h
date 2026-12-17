@@ -163,6 +163,10 @@ inline std::vector<WasapiExtChoice> wasapiExtChoices(const MixerProjection& p,co
 inline juce::var wasapiExtRoute(const juce::var& s,std::uint64_t id){
     return physicalRow(s.getProperty("extWasapiRoutes",{}),id,"channelId");
 }
+// Standby has a logical graph, not a verified source clock for physical sends.
+inline bool extRequiresPlaybackSetup(const MixerProjection& p) noexcept {
+    return p.logicalOnly&&!p.admitted;
+}
 inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     const auto wasapi=wasapiExtRoute(s,id);
     const auto rows=s.getProperty("externalOutputs",{});
@@ -187,6 +191,13 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     const auto change=wasapi.getProperty("state",{}).toString();
     return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+(dlms?" DLMS ":" ")+state+
         (change=="pending"?" (switching)":change=="failed"?" (switch failed)":"");
+}
+inline juce::String stripExtLabel(const MixerProjection& p,const juce::var& s,std::uint64_t id){
+    if(extRequiresPlaybackSetup(p)){
+        const auto retained=wasapiExtRoute(s,id).getProperty("name",{}).toString();
+        return retained.isEmpty()?"Connect audio":retained+juce::String(" (waiting)");
+    }
+    return p.admitted?physicalExtLabel(s,id):juce::String("Unavailable");
 }
 // Matrix rows are a display projection of the same accepted snapshot, not
 // a new routing authority. Physical labels never imply PCM is armed.

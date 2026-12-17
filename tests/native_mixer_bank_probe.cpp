@@ -3603,6 +3603,12 @@ int runBankProbe(int argc,char** argv){
         check(physicalExtLabel(live,id).contains("connecting"),"EXT label does not report an unaccepted worker as live");
         wasapiExtRoute(live,id).getDynamicObject()->setProperty("state","active");
         check(physicalExtLabel(live,id)=="IEM 1","active WASAPI EXT displays selected device name");
+        auto standby=*current;standby.admitted=false;standby.logicalOnly=true;
+        check(extRequiresPlaybackSetup(standby)&&stripExtLabel(standby,live,id)=="IEM 1 (waiting)"&&
+              stripExtLabel(standby,live,id+1)=="Connect audio"&&wasapiExtChoices(standby,live,id).empty(),
+              "offline EXT shows retained intent without authorizing stale physical playback");
+        check(!extRequiresPlaybackSetup(*current)&&stripExtLabel(*current,live,id)=="IEM 1",
+              "the verified playback binding restores the live EXT face");
         root->removeProperty("extWasapiRoutes");
         root->removeProperty("extWasapiDevices");
         const auto stripInputs=mixerInputChoices(*current,live,id);

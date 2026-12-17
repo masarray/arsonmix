@@ -3008,6 +3008,27 @@ private:
         }
         auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
         const auto* row=projection.find(id);
+        if(ext&&pin<0&&stripAnchor&&row&&extRequiresPlaybackSetup(projection)){
+            // EXT enumeration cannot establish a primary clock. Offer the real
+            // MAIN chooser without inventing or silently replacing any route.
+            auto menu=makeStripRouteSvgMenu();
+            menu.addSectionHeader("EXT outputs");
+            menu.addItem(1,"Choose MAIN output...");
+            menu.addItem(2,"EXT is waiting for audio",false,false);
+            const auto bounds=stripAnchor->routeMenuBounds(2);
+            const auto scope=menuContext();
+            const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
+                [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,scope,id](int choice){
+                    if(choice!=1||!safe||!strip||!strip->isShowing()||strip->identity()!=id||
+                       !safe->wireMatches(scope)||!extRequiresPlaybackSetup(safe->projection)||!safe->onPickMainOutput)return;
+                    for(const auto& main:safe->strips)if(main->identity()==safe->projection.main&&main->isShowing()){
+                        safe->onPickMainOutput(*main);
+                        return;
+                    }
+                });
+            return;
+        }
         if(!ext&&anchor&&(stripAnchor||includeInternal)&&matrixInternalSourceEditable(id)){
             auto menu=makeStripRouteSvgMenu();
             menu.addItem(1,"None",true,row->source=="None");
@@ -3463,7 +3484,7 @@ private:
             const auto& row=*visible[i];
             const bool formatPending=pending&&pending->op=="SET_PROCESSING_FORMAT"&&pending->channel==row.id;
             strips[i]->bind(projection,row,geometryBusy,!soundPadSelected&&(visualSelection?visualSelection:selection)==row.id,sof,
-                projection.admitted?physicalExtLabel(physicalSnapshot,row.id):juce::String("Unavailable"),
+                stripExtLabel(projection,physicalSnapshot,row.id),
                 formatPending,row.role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
                 row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id));
         }
