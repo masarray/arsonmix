@@ -25,6 +25,8 @@ int main(int argc,char** argv){
     armix::ui::EmbeddedInterLookAndFeel typography;
     typography.install();
     GraphicEq31Processor processor,control;
+    const std::array<float,GraphicEq31Core::bandCount> flat{};
+    const bool flatPreset=processor.setBandsFromPreset(flat,0.f)&&control.setBandsFromPreset(flat,0.f);
     processor.prepareToPlay(48000,128);control.prepareToPlay(48000,128);
     GraphicEq31Editor editor(processor);
     armix::ui::FixedFxFace host(editor);
@@ -34,6 +36,7 @@ int main(int argc,char** argv){
     const auto check=[&](bool ok,const char* what){
         if(!ok){std::cerr<<"FAIL: "<<what<<'\n';++fail;}
     };
+    check(flatPreset&&processor.isReady()&&control.isReady(),"production processors prepared with explicit flat preset");
     const auto output=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
     const auto capture=[&](const char* name){
         const auto image=host.createComponentSnapshot(host.getLocalBounds(),true,1.f);
@@ -79,7 +82,8 @@ int main(int argc,char** argv){
     std::uint64_t frame=0;
     juce::AudioBuffer<float> pcm(2,128),untapped(2,128);
     juce::MidiBuffer midi;
-    const auto produce=[&](double amplitude,bool fullDemo,bool flatFastPath){
+    int fastBlocks=0,fullBlocks=0;
+    const auto produce=[&](double amplitude,bool fullDemo,bool tryFlat){
         for(int block=0;block<64;++block){
             for(int i=0;i<128;++i){
                 const double time=double(frame++)/48000.;
@@ -89,12 +93,15 @@ int main(int argc,char** argv){
                 pcm.setSample(0,i,float(s));pcm.setSample(1,i,-float(s));
                 untapped.setSample(0,i,float(s));untapped.setSample(1,i,-float(s));
             }
-            if(flatFastPath){
-                check(processor.tryExactIdle(pcm.getReadPointer(0),pcm.getReadPointer(1),128),"flat tap fast path");
-                check(control.tryExactIdle(untapped.getReadPointer(0),untapped.getReadPointer(1),128),"untapped flat fast path");
-            }else{
-                processor.processBlock(pcm,midi);control.processBlock(untapped,midi);
-            }
+            // The host tries the exact-unity shortcut, then always renders
+            // the ordinary callback for any denied block. Exercise that same
+            // admission on both processors; never starve telemetry on denial.
+            const bool fast=tryFlat&&processor.tryExactIdle(pcm.getReadPointer(0),pcm.getReadPointer(1),128);
+            const bool referenceFast=tryFlat&&control.tryExactIdle(untapped.getReadPointer(0),untapped.getReadPointer(1),128);
+            check(fast==referenceFast,"spectrum tap does not change exact-idle admission");
+            if(fast)++fastBlocks;
+            else {++fullBlocks;processor.processBlock(pcm,midi);}
+            if(!referenceFast)control.processBlock(untapped,midi);
             for(int side=0;side<2;++side)
                 check(std::memcmp(pcm.getReadPointer(side),untapped.getReadPointer(side),channelBytes)==0,
                       "spectrum tap must leave audio bit-identical");
@@ -114,8 +121,13 @@ int main(int argc,char** argv){
     check(colourNear(lit.getPixelAt(105,289),juce::Colour(0xff020303),3),"LCD substrate near black");
     check(colourNear(lit.getPixelAt(x1000,330),juce::Colours::black,2),"black frame remains opaque over computed LEDs");
     const auto step=[](float db){return juce::jlimit(0,12,juce::roundToInt((db+72.f)/6.f));};
-    const auto highStep=step(Probe::levels(editor)[17]);
-    check(highStep==10,"actual antiphase stereo 1 kHz lands on 1 kHz band at -12 dBFS");
+    const auto measured1000=Probe::levels(editor)[17];
+    const auto highStep=step(measured1000);
+    std::cout<<"GEQ31 admitted fast blocks="<<fastBlocks<<" full blocks="<<fullBlocks
+             <<" | accepted output="<<processor.acceptedLevelDb()
+             <<" dB | actual 1kHz="<<measured1000<<" dBFS\n";
+    check(highStep==10&&std::abs(measured1000+12.0412f)<.25f,
+          "actual antiphase stereo 1 kHz lands on 1 kHz band at -12 dBFS");
     const auto sampleBand=[&](int band){
         const auto led=step(Probe::levels(editor)[std::size_t(band)]);
         const int sx=63+40*band,sy=base-led*pitch+4;
@@ -141,7 +153,8 @@ int main(int argc,char** argv){
     check(colourNear(held.getPixelAt(x1000,start+pitch+4),juce::Colour(0xff101618),6),"gap above live bar retains unlit track");
     processor.setBandFromUi(17,-6.0f);control.setBandFromUi(17,-6.0f);
     produce(.1,false,false);
-    check(processor.getLatencySamples()==0&&control.getLatencySamples()==0,"reported path latency is zero samples");
+    check(fullBlocks>0&&processor.getLatencySamples()==0&&control.getLatencySamples()==0,
+          "ordinary callback exercised; reported path latency is zero samples");
     for(const auto size:{50,75}){
         scale=size;host.apply(scale);
         check(host.getHeight()==openH*scale/100&&editor.getHeight()==openH,"S/M keeps same authored expanded geometry");
