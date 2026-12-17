@@ -88,6 +88,24 @@ public:
         return {};
 #endif
     }
+    bool hasFirstWebsiteFrame()const noexcept{
+#if defined(_WIN32)
+        return firstWebsiteAt_!=0;
+#else
+        return false;
+#endif
+    }
+    juce::String startupTiming()const{
+#if defined(_WIN32)
+        if(!startupBeginAt_)return {};
+        const auto elapsed=[this](ULONGLONG at){return at?
+            juce::String(juce::int64(at-startupBeginAt_))+" ms":juce::String("not observed");};
+        return "BrowserRuntime ready (observed): "+elapsed(runtimeReadyAt_)+
+            "\nFirst website frame received: "+elapsed(firstWebsiteAt_);
+#else
+        return {};
+#endif
+    }
     bool start(){
 #if defined(_WIN32)
         if(process_){
@@ -95,6 +113,7 @@ public:
             restart_=true;automaticRestart_=false;
             return true; // wait for old tree and ingress to retire
         }
+        startupBeginAt_=GetTickCount64();runtimeReadyAt_=firstWebsiteAt_=0;
         if(!ingress_){status="Audio ingress unavailable";return false;}
         const auto root=runtimeRoot_==juce::File{}
             ?juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime")
@@ -208,6 +227,11 @@ public:
         const auto next=Mail::load(m->frameSerial);
         const int w=m->frameWidth,h=m->frameHeight;
         if(next==serial||w<1||h<1||w>Mail::maxWidth||h>Mail::maxHeight)return false;
+        url=juce::String::fromUTF8(m->url,int(strnlen(m->url,Mail::textSize)));
+        const bool website=(lastConfirmedUrl_.isNotEmpty()&&url==lastConfirmedUrl_)||
+            armix::browser::isHttpAddress(url.toStdString());
+        // Retain the native guide rather than allocating/copying an initial blank frame.
+        if(!firstWebsiteAt_&&!website){serial=next;return false;}
         if(image.getWidth()!=w||image.getHeight()!=h){
             try{
                 juce::Image nextImage(juce::Image::ARGB,w,h,true);
@@ -217,14 +241,16 @@ public:
         }
         juce::Image::BitmapData dest(image,juce::Image::BitmapData::writeOnly);
         for(int y=0;y<h;++y)std::memcpy(dest.getLinePointer(y),m->pixels+std::size_t(y)*w,std::size_t(w)*4);
-        url=juce::String::fromUTF8(m->url,int(strnlen(m->url,Mail::textSize)));
         serial=next;
         if(Mail::load(m->ready)&&Mail::load(m->heartbeat)){
-            recovery_.observedFrame(GetTickCount64());
-            if(url!=lastConfirmedUrl_&&url.getNumBytesAsUTF8()<Mail::textSize&&
-               armix::browser::isHttpAddress(url.toStdString()))
-                lastConfirmedUrl_=url;
-            status="Browser ready";
+            const auto observedAt=GetTickCount64();
+            if(!runtimeReadyAt_)runtimeReadyAt_=observedAt;
+            if(website){
+                if(!firstWebsiteAt_)firstWebsiteAt_=observedAt;
+                recovery_.observedFrame(observedAt);
+                if(url!=lastConfirmedUrl_&&url.getNumBytesAsUTF8()<Mail::textSize)lastConfirmedUrl_=url;
+                if(status!="Browser ready")status="Browser ready";
+            }
         }
         return true;
 #else
@@ -309,9 +335,11 @@ private:
             }
         }else if(auto* m=ui_.get()){
             const auto heartbeat=static_cast<ULONGLONG>(Mail::load(m->heartbeat));
-            if(now-startedAt_>=25000&&(!Mail::load(m->ready)||!heartbeat))
+            const auto ready=Mail::load(m->ready);
+            if(!runtimeReadyAt_&&ready&&heartbeat)runtimeReadyAt_=now;
+            if(now-startedAt_>=25000&&(!ready||!heartbeat))
                 recoverOrStop(now,"Browser engine did not respond - reopen to retry");
-            else if(now-startedAt_>=25000&&desiredVisible_&&!Mail::load(m->frameSerial))
+            else if(now-startedAt_>=25000&&desiredVisible_&&!firstWebsiteAt_)
                 recoverOrStop(now,"Browser engine ready but no frame - reopen to retry");
             else if(armix::browser::browserHeartbeatExpired(now,heartbeat))
                 recoverOrStop(now,"Browser unresponsive - reopen to retry",true);
@@ -373,7 +401,7 @@ private:
     armix::browser::BrowserRecoveryBudget recovery_;
     int desiredWidth_=800,desiredHeight_=600;
     float desiredScale_=1.f;
-    ULONGLONG startedAt_{},stopAt_{};
+    ULONGLONG startedAt_{},stopAt_{},startupBeginAt_{},runtimeReadyAt_{},firstWebsiteAt_{};
     juce::String pendingUrl_,lastConfirmedUrl_;
     void recoverOrStop(ULONGLONG now,const char* reason,bool workerStuck=false){
         const bool reopen=recovery_.claim(now,desiredVisible_);
@@ -453,26 +481,18 @@ public:
         g.setColour(juce::Colour(loading?(slowLoading_?0xfff4c98c:0xffa6f2fa):0xffe3edf1));
         g.setFont(juce::FontOptions(15.f,juce::Font::bold));
         g.drawFittedText(loading?(slowLoading_?"Taking longer than usual":"Opening Browser"):
-                         face_==Face::failed?"Browser could not open":"Browser",
+                         face_==Face::failed?"Browser could not open":"Browser quick guide",
                          content.removeFromTop(24),juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xffacbdc4));
         g.setFont(juce::FontOptions(12.f));
         g.drawFittedText(loading?(slowLoading_?"The page hasn’t appeared yet.":
-                         lastStatus_=="Recovering Browser"?"Reconnecting to the browser…":"Waiting for the page to appear…"):lastStatus_,
+                         lastStatus_=="Recovering Browser"?"Reconnecting to the browser…":"Waiting for the page to appear…"):
+                          face_==Face::failed?lastStatus_:juce::String("Play, mix and record in ArSonMix."),
                          content.removeFromTop(34),juce::Justification::centredLeft,2);
-        if(loading&&content.getHeight()>=32){
-            // Static skeleton: no synthetic percent, no animation timer.
-            const int width=content.getWidth();
-            g.setColour(juce::Colour(0xff30444c));
-            g.fillRoundedRectangle(content.removeFromTop(9).withTrimmedRight(width/5).toFloat(),4.f);
-            content.removeFromTop(6);
-            g.setColour(juce::Colour(0xff293b43));
-            g.fillRoundedRectangle(content.removeFromTop(9).withTrimmedRight(width/2).toFloat(),4.f);
-        }
+        if(face_!=Face::failed)drawOfflineGuide(g,content);
     }
     void resized()override{
-        auto controls=startupCard().reduced(16,10).withTrimmedTop(60);
-        retry_.setBounds(controls.removeFromTop(28).removeFromLeft(96));
+        layoutRetry();
         sync();
     }
     void visibilityChanged()override{
@@ -639,7 +659,30 @@ private:
     enum class Face { idle, loading, page, failed };
     juce::Rectangle<int> startupCard()const{
         const auto area=getLocalBounds().reduced(14);
-        return area.withSizeKeepingCentre(std::min(332,area.getWidth()),std::min(118,area.getHeight()));
+        const int height=face_==Face::failed?118:170;
+        return area.withSizeKeepingCentre(std::min(346,area.getWidth()),std::min(height,area.getHeight()));
+    }
+    void layoutRetry(){
+        auto controls=startupCard().reduced(16,10).withTrimmedTop(60);
+        retry_.setBounds(controls.removeFromTop(28).removeFromLeft(96));
+    }
+    static void drawOfflineGuide(juce::Graphics& g,juce::Rectangle<int> rows){
+        // Native paint only: no page navigation, resource load, or extra timer.
+        static constexpr const char* tips[]{"Play a video or music","Set the Browser fader in Mixer",
+                                           "Open Record to capture your mix"};
+        for(int i=0;i<3&&rows.getHeight()>=23;++i){
+            auto row=rows.removeFromTop(23);
+            const auto badge=row.removeFromLeft(20).reduced(2,3);
+            row.removeFromLeft(8);
+            g.setColour(juce::Colour(0xff253c47));
+            g.fillEllipse(badge.toFloat());
+            g.setColour(juce::Colour(0xff91e8ef));
+            g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+            g.drawText(juce::String(i+1),badge,juce::Justification::centred,false);
+            g.setColour(juce::Colour(0xffdbe9ed));
+            g.setFont(juce::FontOptions(12.f));
+            g.drawFittedText(tips[i],row,juce::Justification::centredLeft,1);
+        }
     }
     juce::Rectangle<int> startupRail()const noexcept{return {0,0,getWidth(),3};}
     juce::uint32 loadAge()const noexcept{return juce::Time::getMillisecondCounter()-loadingSince_;}
@@ -654,7 +697,7 @@ private:
         const bool active=session_.running();
         const auto& status=session_.status;
         const bool inactive=status=="Browser idle"||status=="Closing Browser"||status=="Browser closed";
-        const auto next=active&&image_.isValid()?Face::page:
+        const auto next=active&&image_.isValid()&&session_.hasFirstWebsiteFrame()?Face::page:
             active||session_.reopenPending()?Face::loading:inactive?Face::idle:Face::failed;
         if(next==face_&&lastStatus_==status)return;
         const bool shouldRepaint=next!=face_||next!=Face::page;
@@ -663,6 +706,7 @@ private:
             slowLoading_=false;
         }
         face_=next;lastStatus_=status;
+        layoutRetry();
         retry_.setVisible(face_==Face::failed);
         if(shouldRepaint)repaint();
     }
@@ -888,6 +932,7 @@ public:
             const auto url=savedAddress();
             m.addItem(1,"Copy current address",url.isNotEmpty());
             m.addItem(2,"Reload");
+            m.addItem(11,"Copy Browser startup timing",session.startupTiming().isNotEmpty());
             using Filter=BrowserRuntimeSession::AdFilter;
             const auto filter=session.adFilter();
             if(filter!=Filter::unsupported)
@@ -911,6 +956,7 @@ public:
                     if(!safe||!safe->isShowing())return; // ignore a popup callback after the view was hidden/closed
                     if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
                     else if(i==2)safe->reloadPage();
+                    else if(i==11)juce::SystemClipboard::copyTextToClipboard(safe->session.startupTiming());
                     else if(i==10)safe->session.toggleAdFilter();
                     else if(i==3){if(safe->onClose)safe->onClose();}
                     else if(i==8){if(safe->onHide)safe->onHide();}
