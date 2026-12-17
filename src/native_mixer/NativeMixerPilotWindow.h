@@ -1416,11 +1416,13 @@ private:
     }
     void showStartupAudioChoices(const juce::String& detail={}){
         const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
-        const auto recommended=firstSetupAsioCandidate(smartIoRecoveryInventory);
-        smartIoToast.offerStartup(recommended.isNotEmpty()?recommended:juce::String("Audio Asistant"),
+        const auto recommended=smartIoSwitch?std::nullopt:assistantRecommendedDevice(smartIoRecoveryInventory,choices);
+        smartIoToast.offerStartup(recommended?recommended->endpoints.playback:juce::String("Audio Asistant"),
             !choices.empty(),detail.isNotEmpty()?detail:choices.empty()
                 ?smartIoToast.local("No compatible device found","Tidak ada perangkat yang cocok")
-                :smartIoToast.local("Select the device you want to use","Pilih perangkat yang ingin dipakai"));
+                :smartIoSwitch?smartIoToast.local("Choose a different device","Pilih perangkat lain")
+                :smartIoToast.local("No sound yet. Click to choose your output.","Belum ada suara. Klik untuk pilih output."),
+            recommended.has_value());
         if(smartIoSwitch)smartIoToast.setDeviceSwitchCancel();
     }
     void chooseStartupAudioDevice(){
@@ -1433,7 +1435,17 @@ private:
         menu.addSectionHeader(smartIoToast.local("Choose your audio device","Pilih perangkat audio"));
         // One visible row per unambiguous backend/playback. Distinct
         // backends stay distinct; a paired Windows mic is only a route option.
+        const auto recommended=smartIoSwitch?std::nullopt:assistantRecommendedDevice(smartIoRecoveryInventory,choices);
         std::vector<bool> listed(choices.size());
+        if(recommended){
+            const auto i=static_cast<std::size_t>(std::find(choices.begin(),choices.end(),recommended->endpoints)-choices.begin());
+            menu.addSectionHeader(smartIoToast.local("Recommended","Disarankan"));
+            menu.addItem(int(i+1),recommended->endpoints.playback+
+                (recommended->endpoints.backend=="ASIO"?" (ASIO)":" (WASAPI)"),true,true);
+            listed[i]=true;
+            menu.addSeparator();
+            menu.addSectionHeader(smartIoToast.local("Other devices","Perangkat lain"));
+        }
         for(std::size_t i=0;i<choices.size();++i){
             if(listed[i])continue;
             const auto& option=choices[i];
@@ -1448,7 +1460,7 @@ private:
             int count=0;
             for(std::size_t j=i;j<choices.size();++j){
                 const auto& alternate=choices[j];
-                if(alternate.backend!=option.backend||alternate.playback!=option.playback)continue;
+                if(listed[j]||alternate.backend!=option.backend||alternate.playback!=option.playback)continue;
                 listed[j]=true;
                 modes.addItem(int(j+1),mode(alternate));
                 ++count;
@@ -1459,7 +1471,7 @@ private:
         }
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),
-            [safe,choices,generation](int n){
+            [safe,choices,generation,recommended](int n){
             if(!safe||n<=0||std::size_t(n)>choices.size()||(!safe->smartIoStartup&&!safe->smartIoSwitch)||
                !safe->smartIoToast.recoveryShowing()||!safe->smartIoRequest.isEmpty()||safe->audioPanel.isVisible())return;
             const auto& inventory=safe->smartIoRecoveryInventory;
@@ -1470,6 +1482,14 @@ private:
             const auto id="native-io-"+juce::Uuid().toDashedString();
             auto request=nativeDeviceRequest(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,safe->smartIoStartup);
             if(!request.isObject()){safe->showStartupAudioChoices(safe->smartIoToast.local("Device list changed. Choose again.","Daftar perangkat berubah. Pilih lagi."));return;}
+            if(recommended&&choice==recommended->endpoints){
+                if(assistantRecommendedDevice(inventory,current)!=recommended){
+                    safe->showStartupAudioChoices(safe->smartIoToast.local("Recommendation changed. Choose again.","Saran berubah. Pilih lagi."));
+                    return;
+                }
+                if(recommended->endpointId.isNotEmpty())
+                    request.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",recommended->endpointId);
+            }
             safe->smartIoRecoveryRequest=safe->smartIoRequest=id;
             safe->showSmartIoToast(NativeSmartIoToast::Stage::preparing,choice.playback,
                 choice.capture.isEmpty()?safe->smartIoToast.local("Preparing output","Menyiapkan output")

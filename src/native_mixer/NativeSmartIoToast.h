@@ -308,19 +308,21 @@ public:
         if(phase==Stage::standby)refreshIdle();
     }
     juce::Component& choiceAnchor() noexcept {return useDevice;}
-    void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail){
+    void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail,bool recommended=false){
         offerRecovery(deviceName,detail);
         if(!recoveryShowing())return;
         startupPrompt=true;
+        recommendedStartup=recommended&&choices;
         needsManualHelp=!choices&&detail!="Looking for your audio device";
-        useDevice.setButtonText(local("Choose device","Pilih perangkat"));
+        useDevice.setButtonText(recommendedStartup?local("See recommended output","Lihat output saran"):
+                                                   local("Choose audio output","Pilih output audio"));
         useDevice.setVisible(choices);
         resized();repaint();
     }
     void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
-        startupPrompt=false;switchPrompt=false;switchChoosing=false;standbyConsent=false;
+        startupPrompt=false;recommendedStartup=false;switchPrompt=false;switchChoosing=false;standbyConsent=false;
         manual.setButtonText(local("Manual setup","Atur manual"));
         needsManualHelp=suggested.isEmpty()&&reason!="Looking for a replacement output";
         useDevice.setButtonText(local("Use this device","Pakai perangkat ini"));
@@ -434,6 +436,7 @@ public:
             case Stage::recovery:
                 if(switchPrompt)return local("Change audio device?","Ganti perangkat audio?");
                 if(standbyConsent)return local("Use this output?","Pakai output ini?");
+                if(recommendedStartup)return local("Recommended output","Output disarankan");
                 return startupPrompt?local("Choose your audio device","Pilih perangkat audio"):local("Choose an output","Pilih output");
         }
         return {};
@@ -468,8 +471,10 @@ private:
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff273139).withAlpha(surfaceAlpha),
             body.getX(),body.getY(),juce::Colour(0xff161c22).withAlpha(surfaceAlpha),body.getX(),body.getBottom(),false));
         g.fillRoundedRectangle(body,13.f);
-        const auto accent=(phase!=Stage::deviceReady&&phase!=Stage::routeReady)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
-        g.setColour(accent.withAlpha(.50f*surfaceAlpha));
+        const bool helping=phase==Stage::recovery&&!languagePending;
+        const auto accent=helping?juce::Colour(0xffffc674):
+            (phase!=Stage::deviceReady&&phase!=Stage::routeReady)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
+        g.setColour(accent.withAlpha((helping?.86f:.50f)*surfaceAlpha));
         g.drawRoundedRectangle(body,13.f,1.f);
         // Keep imagery and text in separate centred columns (also when the
         // browser dock leaves only a narrow mixer pane).
@@ -1014,7 +1019,7 @@ private:
         const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
         // Leave this once-per-session offer readable until it expires or is answered.
-        if(hasKeyboardFocus(true)||dragHeld||soundPadOffer||
+        if(recoveryShowing()||hasKeyboardFocus(true)||dragHeld||soundPadOffer||
            (isOnDesktop()?isMouseOver(true):
             getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
             keepSurfaceOpaque(now);
@@ -1044,8 +1049,11 @@ private:
     private:
         void paintButton(juce::Graphics& g,bool hover,bool down)override{
             const auto hit=getLocalBounds();
+            const auto* owner=findParentComponentOfClass<NativeSmartIoToast>();
+            const bool attention=owner && this==&owner->useDevice &&
+                owner->phase==Stage::recovery && !owner->languagePending;
             const auto ink=armix::ui::titanium_fx::paintKey(g,hit.toFloat(),
-                juce::Colour(primary_?0xff6fe7ba:0xff64cef1),false,isEnabled(),hover,down,hasKeyboardFocus(false));
+                juce::Colour(primary_?0xff6fe7ba:0xff64cef1),attention,isEnabled(),hover,down,hasKeyboardFocus(false));
             g.setColour(ink);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
             g.drawFittedText(getButtonText(),hit.reduced(4,0),juce::Justification::centred,1);
         }
@@ -1069,6 +1077,7 @@ private:
     juce::Point<int> dragOrigin;
     bool dragHeld=false,dragged=false;
     juce::uint32 started=0,motionStarted=0,life=0,lastEngaged=0;
+    bool recommendedStartup=false;
     float surfaceAlpha=1.f;
     bool overlayAvailable=false,dismissed=false;
 };

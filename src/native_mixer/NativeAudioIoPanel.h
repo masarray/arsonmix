@@ -207,6 +207,19 @@ inline std::vector<NativeDeviceEndpoints> assistantStartupChoices(const juce::va
     if(it!=options.end())std::rotate(options.begin(),it,it+1);
     return options;
 }
+// Reuse CONTROL-ranked verified hardware; never promote the first row of
+// an arbitrary inventory or a virtual cable to a recommended device.
+inline std::optional<NativeRecoveryOutput> assistantRecommendedDevice(const juce::var& inventory,
+        const std::vector<NativeDeviceEndpoints>& choices){
+    if(const auto recovery=recoveryOutputCandidate(inventory);recovery&&
+       std::find(choices.begin(),choices.end(),recovery->endpoints)!=choices.end())return recovery;
+    const auto asio=firstSetupAsioCandidate(inventory);
+    if(asio.isNotEmpty()){
+        const NativeDeviceEndpoints proved{"ASIO",asio,asio};
+        if(std::find(choices.begin(),choices.end(),proved)!=choices.end())return NativeRecoveryOutput{proved,{}};
+    }
+    return {};
+}
 // Read-only counterpart to WebView setupLatencyReadback. Unknown clock or
 // missing driver hints must never look like zero added delay.
 inline juce::String nativeDeviceLatencyLabel(const juce::var& active,bool same){

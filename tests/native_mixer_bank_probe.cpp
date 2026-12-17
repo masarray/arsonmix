@@ -1441,6 +1441,20 @@ int runBankProbe(int argc,char** argv){
         check(firstSetupAsioCandidate(initial)=="A"&&firstSetupAsioCandidate(saved).isEmpty()&&
             firstSetupAsioCandidate(staleSuggestion).isEmpty(),
             "only fresh first use with physical proof preselects a duplex ASIO device");
+        const auto recovery=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"backend":"Windows Audio","deviceGeneration":0},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Virtual Cable","Speakers"]}],"recoveryOutputSuggestion":{"name":"Speakers","endpointId":"realtek-id"}})");
+        const auto options=assistantStartupChoices(recovery);
+        const auto suggestedOutput=assistantRecommendedDevice(recovery,options);
+        check(suggestedOutput&&suggestedOutput->endpoints.playback=="Speakers"&&
+              suggestedOutput->endpointId=="realtek-id"&&suggestedOutput->endpoints.capture.isEmpty(),
+              "Assistant highlights verified physical playback, not the first inventory row");
+        auto noProof=recovery.clone();noProof.getDynamicObject()->removeProperty("recoveryOutputSuggestion");
+        check(!assistantRecommendedDevice(noProof,assistantStartupChoices(noProof)),
+              "Assistant does not highlight an arbitrary device without control-plane proof");
+        auto duplicate=recovery.clone();
+        duplicate.getProperty("types",{})[0].getDynamicObject()->setProperty("outputs",
+            juce::Array<juce::var>{"Virtual Cable","Speakers","Speakers"});
+        check(!assistantRecommendedDevice(duplicate,assistantStartupChoices(duplicate)),
+              "Assistant never highlights a duplicate friendly-name endpoint");
         const auto config=[&](const juce::var& fixture,bool seed){
             return nativeDeviceRequest(fixture,"ASIO","A","A",48000,128,"native-io-fixture",seed).getProperty("config",{});
         };
@@ -4572,6 +4586,12 @@ int runBankProbe(int argc,char** argv){
             enLanguage->onClick();
             check(!enLanguage->isVisible()&&sample.recoveryShowing()&&deviceApplies==0,
                   "language choice reveals the retained recovery prompt without applying audio");
+            sample.clearStatus();
+            sample.offerStartup("Speakers",true,"No sound yet. Click to choose your output.",true);
+            auto* primary=dynamic_cast<juce::Button*>(&sample.choiceAnchor());
+            check(primary&&primary->isVisible()&&primary->getButtonText()=="See recommended output"&&
+                  sample.caption()=="Recommended output"&&deviceApplies==0,
+                  "the visible recovery prompt points to the verified suggestion without applying");
             sample.clearStatus();
             auto* grip=sample.findChildWithID("mixer.smartIo.grip");
             const auto stable=sample.getBounds();

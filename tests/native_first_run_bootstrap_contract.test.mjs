@@ -487,3 +487,13 @@ test('Quiet-mic help requires live scoped dry-strip evidence; advice never chang
   assert.match(mixer,/dispatch\(id,"SET_INPUT_GAIN",juce::var\(before\+2\.\),0\)/);
   assert.match(main,/starterSoundPadNextCheck_=now\+1000[\s\S]+!nativeMixerHost_->soundPadShowing\(\)[\s\S]+starterSoundPadOfferShown_=true/);
 });
+
+test('Audio Assistant highlights only a current ranked device and never applies on arrival',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const picker=host.split('void chooseStartupAudioDevice(){')[1].split('void requestRecoveryStandbyOutputs(){')[0];
+  assert.match(picker,/assistantRecommendedDevice[\s\S]*?Recommended[\s\S]*?true,true[\s\S]*?menu.showMenuAsync/);
+  const consent=picker.split('menu.showMenuAsync')[1];
+  assert.match(consent,/generation!=inventory[\s\S]*?assistantRecommendedDevice\(inventory,current\)!=recommended[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
+  assert.match(toast,/if\(recoveryShowing\(\)\|\|hasKeyboardFocus/);
+});
