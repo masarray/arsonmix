@@ -825,9 +825,21 @@ test('MAIN and MON disclose cached choices without granting stale device authori
     const main=panel.split('void showQuickMainOutput(')[1].split('const HardwareArtwork*')[0];
     assert.match(main,/routingBank&&routingBank->routingReady\(\)\?busPairs/);
     assert.match(main,/listed=v\.isObject\(\)\?v:inventory/);
-    assert.match(main,/deviceChoicesLive&&!selected/);
+    assert.match(main,/deviceChoicesLive&&!inUse,inUse/);
+    assert.match(main,/const auto pinned=pinnedMainOutput\(retained,choices\)/);
+    assert.match(main,/menu.addItem\(displayOnlyMain,[\s\S]*?false,verifiedOpen\)/);
     assert.match(main,/if\(!deviceChoicesLive\|\|n<1000/);
     assert.match(mon,/if\(readId\.isNotEmpty\(\)\|\|suspended\|\|pending\.id\.isNotEmpty\(\)\)\{showQuickMenu\(\);return;\}/);
     assert.match(mon,/if\(message\.isEmpty\(\)\)\{[\s\S]*?if\(const auto\* list=outputs\.getArray\(\)\)\{[\s\S]*?endpointNames\.clear\(\);/);
+    assert.match(mon,/!endpointNames.contains\(selected\)/);
+    assert.match(mon,/menu.addItem\(9999,displayName\(selected\)\+statusSuffix\(\),false,ready\)/);
     assert.match(mon,/if\(canChoose&&n>=2&&n<=names\.size\(\)\+1&&safe->token==expectedToken\)/);
+});
+
+
+test('EXT keeps the requested endpoint visible without making an absent endpoint selectable',()=>{
+    const bank=readFileSync('src/native_mixer/NativeMixerBank.h','utf8');
+    assert.match(bank,/std::none_of\(wasapi.begin\(\),wasapi.end\(\),\[&\]\(const auto& option\)\{return option.id==selectedExt;\}\)/);
+    assert.match(bank,/menu.addItem\(45004,selectedExtName[\s\S]*?false,extState=="active"\)/);
+    assert.match(bank,/wasapiStart\+int\(i\),label[\s\S]*?current&&extState=="active"\)/);
 });

@@ -155,6 +155,18 @@ inline std::vector<NativeDeviceEndpoints> quickMainOutputChoices(const juce::var
     if(current!="Windows Audio"&&(capture.isEmpty()||current.startsWith("Windows Audio")))append("Windows Audio");
     return choices;
 }
+// Display continuity is independent from the catalog that authorizes Apply.
+inline NativeDeviceEndpoints mainOutputIdentity(const juce::var& active){
+    return {active.getProperty("backend",{}).toString(),
+            active.getProperty("captureDevice",{}).toString(),
+            active.getProperty("playbackDevice",{}).toString()};
+}
+inline std::optional<NativeDeviceEndpoints> pinnedMainOutput(
+    const NativeDeviceEndpoints& identity,const std::vector<NativeDeviceEndpoints>& choices){
+    if(identity.backend.isEmpty()||identity.playback.isEmpty()||
+       std::find(choices.begin(),choices.end(),identity)!=choices.end())return {};
+    return identity;
+}
 // Use only live catalog choices. ASIO is duplex; shared Windows Audio retains
 // an offered capture if already present, otherwise the choice is output-only.
 inline std::vector<NativeDeviceEndpoints> firstSetupDeviceChoices(const juce::var& inventory){
@@ -845,9 +857,11 @@ private:
         const bool deviceChoicesLive=v.isObject()&&inventoryFresh&&!busy()&&
             v.getProperty("driverReadbackStale",{})==juce::var(false)&&
             active.getProperty("driverReadbackStale",{})==juce::var(false);
-        const auto current=active.getProperty("backend",{}).toString();
-        const auto playbackName=active.getProperty("playbackDevice",{}).toString();
-        const auto inputsName=active.getProperty("captureDevice",{}).toString();
+        const auto identity=mainOutputIdentity(active);
+        const bool verifiedOpen=active.getProperty("open",{})==juce::var(true)&&
+            active.getProperty("driverReadbackStale",true)==juce::var(false);
+        const auto& retained=identity.playback.isNotEmpty()?identity:lastVerifiedOutput;
+        const auto pinned=pinnedMainOutput(retained,choices);
         const auto previous=routingBank?busPairReadback(routingBank->routingSnapshot(),false).clone():juce::var{};
         const auto pairs=routingBank&&routingBank->routingReady()?busPairs(routingBank->routingProjection(),routingBank->routingSnapshot(),false):std::vector<BusPair>{};
         if(pairs.size()){
@@ -856,15 +870,22 @@ private:
         }
         if(!deviceChoicesLive&&!choices.empty())
             menu.addSectionHeader("Last known devices · waiting for audio I/O");
+        if(pinned){
+            menu.addSectionHeader("Current MAIN device");
+            constexpr int displayOnlyMain=49999;
+            menu.addItem(displayOnlyMain,pinned->playback+juce::String::fromUTF8(" · ")+pinned->backend+
+                (verifiedOpen?" (in use)":" (not connected)"),false,verifiedOpen);
+        }
         juce::String group;
         for(std::size_t i=0;i<choices.size();++i){
             const auto& choice=choices[i];
             if(group!=choice.backend){group=choice.backend;menu.addSectionHeader(group=="ASIO"?"ASIO interface (input and output)":group);}
-            const bool selected=choice.backend==current&&choice.playback==playbackName&&choice.capture==inputsName&&
-                active.getProperty("open",{})==juce::var(true);
-            menu.addItem(1000+int(i),choice.playback,deviceChoicesLive&&!selected,selected);
+            const bool selected=choice==retained;
+            const bool inUse=selected&&verifiedOpen;
+            menu.addItem(1000+int(i),choice.playback+(inUse?" (in use)":selected?" (last selected)":""),
+                deviceChoicesLive&&!inUse,inUse);
         }
-        if(pairs.empty()&&choices.empty())
+        if(pairs.empty()&&choices.empty()&&!pinned)
             menu.addItem(1,error.isEmpty()?"No compatible playback device available":error,false);
         auto* mixerStrip=dynamic_cast<NativeMixerStrip*>(&strip);
         const auto bounds=mixerStrip?mixerStrip->routeMenuBounds(1):strip.getScreenBounds();
@@ -1154,7 +1175,7 @@ private:
     }
     armix::ui::FloatingCloseButton close{"Close Audio I/O"};
     juce::var inventory;
-    NativeDeviceEndpoints endpointBaseline;
+    NativeDeviceEndpoints endpointBaseline,lastVerifiedOutput;
     juce::String pending,message,acceptedDevice{"Device not yet verified"};
     juce::String acceptedDeviceSummary=acceptedDevice,latencyLine=nativeDeviceLatencyLabel({},false);
     bool separate=false,rejected=false,recoveryPanel=false;
@@ -1169,6 +1190,7 @@ private:
         const auto backendName=active.getProperty("backend",{}).toString();
         const auto playbackName=active.getProperty("playbackDevice",{}).toString();
         if(backendName.isEmpty()||playbackName.isEmpty())return;
+        lastVerifiedOutput=mainOutputIdentity(active);
         acceptedDevice="Last verified: "+backendName+" / "+playbackName;
         const auto hz=formatValue(active.getProperty("rate",{}));
         const auto frames=formatValue(active.getProperty("buffer",{}));

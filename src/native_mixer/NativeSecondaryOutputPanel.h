@@ -36,6 +36,7 @@ public:
         ready=s.getProperty("secondaryMainReady",{})==juce::var(true);
         armed=s.getProperty("physicalBusSecondaryArmed",{})==juce::var(true);
         recovering=s.getProperty("secondaryOutputRecovering",{})==juce::var(true);
+        recoveryName=s.getProperty("secondaryOutputRecoveryName",{}).toString();
         fault=s.getProperty("secondaryOutputFault",{})==juce::var(true);
         offered=s.getProperty("nativeSecondaryAvailable",{})==juce::var(true);
         settle();
@@ -131,7 +132,7 @@ private:
         return sharedExt.contains(name)?name+"  |  SUM EXT":name;
     }
     juce::TextButton enable{"Enable output"},disconnect{"Disconnect"},refresh{"Refresh"};
-    juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,standby,message;
+    juce::String scope,readId,token,status{"STREAM / MAIN MON"},accepted,standby,message,recoveryName;
     bool ready=false,armed=false,recovering=false,fault=false,offered=false,saved=false,suspended=false,standbySupported=false;
     juce::Component::SafePointer<juce::Component> quickAnchor;
     juce::Rectangle<int> quickBounds;
@@ -143,12 +144,21 @@ private:
         const bool canChoose=offered&&!suspended&&pending.id.isEmpty()&&readId.isEmpty()&&token.isNotEmpty();
         menu.addItem(1,"None",offered&&canDisconnect(),!ready&&!saved);
         if(!canChoose&&!endpointNames.isEmpty())menu.addSectionHeader("Last known devices · waiting for audio I/O");
+        const auto selected=accepted.isNotEmpty()?accepted:recoveryName;
+        const auto statusSuffix=[&]{
+            return ready?(armed?" (in use)":" (muted)"):recovering?" (reconnecting)":" (not connected)";
+        };
+        if(selected.isNotEmpty()&&!endpointNames.contains(selected)){
+            menu.addSectionHeader("Current MON device");
+            menu.addItem(9999,displayName(selected)+statusSuffix(),false,ready);
+        }
         for(int i=0;i<endpointNames.size();++i){
             const auto name=endpointNames[i];
             names.add(name);
-            menu.addItem(i+2,displayName(name),canChoose,ready&&accepted==name&&armed);
+            const bool current=name==selected;
+            menu.addItem(i+2,displayName(name)+(current?statusSuffix():""),canChoose&&!(current&&ready&&armed),current&&ready);
         }
-        if(names.isEmpty())menu.addItem(2,message.isNotEmpty()?message:
+        if(names.isEmpty()&&selected.isEmpty())menu.addItem(2,message.isNotEmpty()?message:
             canChoose?"No separate playback device available":"Waiting for playback devices",false);
         constexpr int backupNone=10000,backupBase=10001;
         juce::PopupMenu backup;

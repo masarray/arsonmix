@@ -1441,16 +1441,16 @@ int runBankProbe(int argc,char** argv){
         check(firstSetupAsioCandidate(initial)=="A"&&firstSetupAsioCandidate(saved).isEmpty()&&
             firstSetupAsioCandidate(staleSuggestion).isEmpty(),
             "only fresh first use with physical proof preselects a duplex ASIO device");
-        const auto recovery=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"backend":"Windows Audio","deviceGeneration":0},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Virtual Cable","Speakers"]}],"recoveryOutputSuggestion":{"name":"Speakers","endpointId":"realtek-id"}})");
-        const auto options=assistantStartupChoices(recovery);
-        const auto suggestedOutput=assistantRecommendedDevice(recovery,options);
+        const auto outputRecoveryInventory=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"backend":"Windows Audio","deviceGeneration":0},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Virtual Cable","Speakers"]}],"recoveryOutputSuggestion":{"name":"Speakers","endpointId":"realtek-id"}})");
+        const auto options=assistantStartupChoices(outputRecoveryInventory);
+        const auto suggestedOutput=assistantRecommendedDevice(outputRecoveryInventory,options);
         check(suggestedOutput&&suggestedOutput->endpoints.playback=="Speakers"&&
               suggestedOutput->endpointId=="realtek-id"&&suggestedOutput->endpoints.capture.isEmpty(),
               "Assistant highlights verified physical playback, not the first inventory row");
-        auto noProof=recovery.clone();noProof.getDynamicObject()->removeProperty("recoveryOutputSuggestion");
+        auto noProof=outputRecoveryInventory.clone();noProof.getDynamicObject()->removeProperty("recoveryOutputSuggestion");
         check(!assistantRecommendedDevice(noProof,assistantStartupChoices(noProof)),
               "Assistant does not highlight an arbitrary device without control-plane proof");
-        auto duplicate=recovery.clone();
+        auto duplicate=outputRecoveryInventory.clone();
         duplicate.getProperty("types",{})[0].getDynamicObject()->setProperty("outputs",
             juce::Array<juce::var>{"Virtual Cable","Speakers","Speakers"});
         check(!assistantRecommendedDevice(duplicate,assistantStartupChoices(duplicate)),
@@ -3583,6 +3583,12 @@ int runBankProbe(int argc,char** argv){
         pickerActive->setProperty("captureDevice","Unavailable mic");
         check(quickMainOutputChoices(pickerInventory).empty(),
             "MAIN OUT picker does not silently replace a selected missing microphone");
+        const auto retained=mainOutputIdentity(pickerInventory.getProperty("active",{}));
+        const auto pinned=pinnedMainOutput(retained,quickMainOutputChoices(pickerInventory));
+        check(pinned&&pinned->playback=="Logi Speakers"&&pinned->capture=="Unavailable mic",
+            "MAIN retains the exact selected route for display even when the catalog cannot reapply it");
+        check(!pinnedMainOutput(retained,{retained})&&!pinnedMainOutput({},{}),
+            "MAIN never duplicates a selectable route or invents a device");
         const auto request=nativeDeviceRequest(modeInventory,shared->backend,shared->capture,shared->playback,48000,256,"mode-change");
         const auto modeConfig=request.getProperty("config",{});
         check(request.isObject()&&modeConfig.getProperty("captureDevice",{}).toString()=="Logi Mic"&&

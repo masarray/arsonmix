@@ -3014,7 +3014,8 @@ private:
             auto menu=makeStripRouteSvgMenu();
             menu.addSectionHeader("EXT outputs");
             menu.addItem(1,"Choose MAIN output...");
-            menu.addItem(2,"EXT is waiting for audio",false,false);
+            const auto saved=wasapiExtRoute(physicalSnapshot,id).getProperty("name",{}).toString();
+            menu.addItem(2,saved.isNotEmpty()?saved+" (waiting)":"EXT is waiting for audio",false,false);
             const auto bounds=stripAnchor->routeMenuBounds(2);
             const auto scope=menuContext();
             const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
@@ -3149,11 +3150,23 @@ private:
         if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
         if(ext&&choices.size()==1&&wasapi.empty())menu.addItem(45001,"No free stereo output pair",false,false);
-        if(!wasapi.empty()){
+        const auto selectedExt=wasapiRoute.getProperty("endpointId",{}).toString();
+        const auto selectedExtName=wasapiRoute.getProperty("name",{}).toString();
+        const auto extState=wasapiRoute.getProperty("state",{}).toString();
+        const bool showRetainedExt=selectedExt.isNotEmpty()&&selectedExtName.isNotEmpty()&&
+            std::none_of(wasapi.begin(),wasapi.end(),[&](const auto& option){return option.id==selectedExt;});
+        if(!wasapi.empty()||showRetainedExt){
             menu.addSectionHeader("WASAPI");
-            for(std::size_t i=0;i<wasapi.size();++i)
-                menu.addItem(wasapiStart+int(i),wasapi[i].speaker?wasapi[i].name+" (SUM DLMS)":wasapi[i].name,true,
-                    wasapiRoute.getProperty("endpointId",{})==wasapi[i].id);
+            if(showRetainedExt)
+                menu.addItem(45004,selectedExtName+(extState=="active"?" (in use)":
+                    extState=="pending"?" (connecting)":" (not connected)"),false,extState=="active");
+            for(std::size_t i=0;i<wasapi.size();++i){
+                const bool current=selectedExt==wasapi[i].id;
+                const auto label=wasapi[i].speaker?wasapi[i].name+" (SUM DLMS)":wasapi[i].name;
+                menu.addItem(wasapiStart+int(i),label+(current?
+                    (extState=="active"?" (in use)":extState=="pending"?" (connecting)":" (last selected)"):""),
+                    !current||extState!="active",current&&extState=="active");
+            }
         }
         if(ext&&pin<0){
             menu.addSeparator();
