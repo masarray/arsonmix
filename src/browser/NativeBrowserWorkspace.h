@@ -58,6 +58,44 @@ public:
         if(running()){pendingMediaPause_=true;flushMediaPause();}
 #endif
     }
+    // A transport click never opens, unmutes, or remaps the mixer pipeline.
+    bool toggleMediaPlayback(){
+#if defined(_WIN32)
+        auto* mailbox=ui_.get();
+        if(!running()||!mailbox){status="Open Browser and start media first";return false;}
+        const auto ready=Mail::load(mailbox->ready);
+        const auto now=juce::Time::getMillisecondCounter();
+        if(!(ready&Mail::mediaToggleProtocol)){status="Play/Pause requires updated BrowserRuntime";return false;}
+        if((mediaCommandAt_&&now-*mediaCommandAt_<250u)||
+           (ready&Mail::mediaStateMask)==Mail::mediaStateBits(Mail::MediaState::pending))return true;
+        if(lastConfirmedUrl_.isEmpty()){status="Start media in the current page first";return false;}
+        Mail::Event e{};e.op=Mail::Op::toggleMedia;
+        std::memcpy(e.text,lastConfirmedUrl_.toRawUTF8(),lastConfirmedUrl_.getNumBytesAsUTF8());
+        if(!mailbox->push(e)){status="Browser input busy; retry";return false;}
+        mediaCommandAt_=now;
+        return true;
+#else
+        status="Browser runtime is available in Windows FIELD only";return false;
+#endif
+    }
+    juce::String mediaCommandStatus()const{
+#if defined(_WIN32)
+        if(!mediaCommandAt_||juce::Time::getMillisecondCounter()-*mediaCommandAt_>8000u)return {};
+        if(auto* mailbox=ui_.get();mailbox&&running()){
+            const auto bits=Mail::load(mailbox->ready);
+            if(bits&Mail::mediaToggleProtocol)
+                switch(static_cast<Mail::MediaState>((bits&Mail::mediaStateMask)>>8)){
+                    case Mail::MediaState::pending:return "Requesting Play/Pause";
+                    case Mail::MediaState::playing:return "Browser media playing";
+                    case Mail::MediaState::paused:return "Browser media paused";
+                    case Mail::MediaState::unavailable:return "Use the player on this page";
+                    case Mail::MediaState::blocked:return "Page did not accept Play/Pause";
+                    case Mail::MediaState::idle:break;
+                }
+        }
+#endif
+        return {};
+    }
     bool start(){
 #if defined(_WIN32)
         if(process_){
@@ -137,7 +175,7 @@ public:
     }
     void stop()noexcept{
 #if defined(_WIN32)
-        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;
+        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;mediaCommandAt_.reset();
         if(process_&&!stopping_){
             stopping_=true;stopAt_=GetTickCount64();
             if(auto* m=ui_.get())Mail::store(m->closing,1);
@@ -298,6 +336,7 @@ private:
     armix::browser::BrowserProcessJob job_;
     bool attached_{},stopping_{},restart_{},automaticRestart_{},terminationRequested_{},desiredVisible_{};
     bool pendingMediaPause_{};
+    std::optional<juce::uint32> mediaCommandAt_;
     void flushMediaPause(){
         if(!pendingMediaPause_||!running())return;
         if(auto* m=ui_.get()){
@@ -938,6 +977,11 @@ public:
         status.setBounds(foot.withTrimmedLeft(8));
         viewport.setBounds(r.withTrimmedTop(3).withTrimmedBottom(4).reduced(4,0));
     }
+    bool toggleMediaPlayback(){
+        const bool sent=session.toggleMediaPlayback();
+        updateStatus();
+        return sent;
+    }
     void mutePresentation(bool muted){
         session.setPresentationMuted(muted);
         if(muted){audioIntentSent_=false;session.pausePageMedia();}
@@ -995,7 +1039,8 @@ private:
     }
     void send(Action a){if(a==Action::back||a==Action::forward||a==Action::reload)ensureStarted();session.send(a);updateStatus();}
     void updateStatus(){
-        const auto next=session.status+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
+        const auto media=session.mediaCommandStatus();
+        const auto next=(media.isNotEmpty()?media:session.status)+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
         const int percent=session.zoomPercent();
         if(percent!=lastZoom_){
@@ -1129,6 +1174,9 @@ public:
     ~NativeBrowserWorkspace(){stopTimer();if(window_){window_->onSave={};window_->onClose={};window_->onHide={};window_->clearContentComponent();window_.reset();}}
     std::function<void()> onLayoutChanged,onAudioPrepare,onAudioRequested,onAudioCancelled;
     bool audioSessionActive()const noexcept{return panel_.session.running()||panel_.session.reopenPending();}
+    juce::String toggleMediaPlayback(){
+        return panel_.toggleMediaPlayback()?juce::String{}:panel_.session.status;
+    }
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void setVerifiedRuntimeRoot(juce::File root){panel_.session.setVerifiedRuntimeRoot(std::move(root));}
     bool wantsStartupVisible() const noexcept {return !startupApplied_&&restoreVisible_;}

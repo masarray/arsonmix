@@ -17,6 +17,7 @@
 #include "include/cef_audio_handler.h"
 #include "include/cef_render_handler.h"
 #include "include/cef_display_handler.h"
+#include "include/cef_devtools_message_observer.h"
 #include "include/cef_command_line.h"
 #include "include/cef_sandbox_win.h"
 #include "include/cef_task.h"
@@ -25,6 +26,7 @@
 #include "include/cef_request_handler.h"
 #include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserMediaToggleScript.h"
 
 #if defined(ARMIX_BROWSER_AD_FILTER)
 extern "C" void armix_ad_filter_begin();
@@ -52,7 +54,7 @@ public: explicit Tick(CefRefPtr<WorkspaceClient> c);
     void Execute()override;
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
-class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler
+class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver
 #if defined(ARMIX_BROWSER_AD_FILTER)
     ,public CefRequestHandler,public CefResourceRequestHandler
 #endif
@@ -95,7 +97,30 @@ public:
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
-    void OnBeforeClose(CefRefPtr<CefBrowser>)override{audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();}
+    void OnBeforeClose(CefRefPtr<CefBrowser>)override{
+        mediaObservation_=nullptr;
+        mediaRequest_=0;
+        audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
+    }
+    void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool success,const void* result,std::size_t size)override{
+        if(!mediaRequest_||id!=mediaRequest_)return;
+        mediaRequest_=0;
+        auto outcome=Mail::MediaState::blocked;
+        if(success&&result&&size<4096){
+            auto json=CefParseJSON(result,size,JSON_PARSER_RFC);
+            auto response=json?json->GetDictionary():nullptr;
+            auto remote=response?response->GetDictionary("result"):nullptr;
+            if(remote&&remote->GetType("value")==VTYPE_INT){
+                switch(remote->GetInt("value")){
+                    case 1:outcome=Mail::MediaState::playing;break;
+                    case 2:outcome=Mail::MediaState::paused;break;
+                    case 3:outcome=Mail::MediaState::unavailable;break;
+                    default:break;
+                }
+            }
+        }
+        setMediaState(outcome); // only the completed DOM operation earns a success state
+    }
     bool OnBeforePopup(CefRefPtr<CefBrowser> b,CefRefPtr<CefFrame>,int,const CefString& target,const CefString&,
         WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
         CefBrowserSettings&,CefRefPtr<CefDictionaryValue>&,bool*)override{
@@ -108,7 +133,10 @@ public:
         info.rect=CefRect(0,0,width_,height_);info.available_rect=info.rect;return true;
     }
     void OnAddressChange(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,const CefString& url)override{
-        if(frame->IsMain()){url_=url.ToString();publishPending_=true;}
+        if(frame->IsMain()){
+            if(url_!=url.ToString()){mediaRequest_=0;setMediaState(Mail::MediaState::idle);}
+            url_=url.ToString();publishPending_=true;
+        }
     }
     void OnPopupShow(CefRefPtr<CefBrowser> b,bool show)override{
         popupShown_=show;if(!show){popup_.clear();b->GetHost()->Invalidate(PET_VIEW);publishPending_=true;}
@@ -174,6 +202,9 @@ public:
 #if defined(ARMIX_BROWSER_AD_FILTER)
         syncAdFilter();
 #endif
+        if(mediaRequest_&&GetTickCount64()-mediaStarted_>=5000){
+            mediaRequest_=0;setMediaState(Mail::MediaState::blocked);
+        }
         const auto percent=zoomPercent(host->GetZoomLevel());
         if(Mail::load(ui_.zoomPercent)!=percent)Mail::store(ui_.zoomPercent,percent);
         publish();
@@ -181,7 +212,7 @@ public:
     }
 private:
     enum class Capture { waiting, started, streaming, lost };
-    static constexpr LONG64 baseReady=1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol;
+    static constexpr LONG64 baseReady=1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol|Mail::mediaToggleProtocol;
     void publishReady()noexcept{
         Mail::store(ui_.startupStage,5);
 #if defined(ARMIX_BROWSER_AD_FILTER)
@@ -202,7 +233,7 @@ private:
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);
-        const auto flags=baseReady|Mail::adFilterProtocol|(active?Mail::adFilterEnabled:
+        const auto flags=baseReady|Mail::adFilterProtocol|(Mail::load(ui_.ready)&Mail::mediaStateMask)|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
     }
@@ -248,6 +279,37 @@ private:
             if(auto frame=browser->GetFrameByIdentifier(id);frame&&frame->IsValid())
                 frame->ExecuteJavaScript(pause,frame->GetURL(),0);
     }
+    void setMediaState(Mail::MediaState state)noexcept{
+        const auto flags=Mail::load(ui_.ready);
+        if(flags&Mail::mediaToggleProtocol)Mail::store(ui_.ready,(flags&~Mail::mediaStateMask)|Mail::mediaStateBits(state));
+    }
+    void togglePageMedia(const CefRefPtr<CefBrowser>& b,const Mail::Event& e){
+        if(mediaRequest_)return;
+        const auto frame=b->GetMainFrame();
+        const std::string expected(e.text,strnlen(e.text,Mail::textSize));
+        if(!frame||!frame->IsValid()||!webUrl(expected)||frame->GetURL().ToString()!=expected){
+            setMediaState(Mail::MediaState::unavailable);return;
+        }
+        auto host=b->GetHost();
+        if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
+        if(!mediaObservation_){setMediaState(Mail::MediaState::blocked);return;}
+        // In-process CEF API, not a remote debugging endpoint. Static code
+        // receives the exact URL as JSON data and rechecks it in the renderer.
+        auto arguments=CefListValue::Create();
+        arguments->SetSize(1);
+        arguments->SetString(0,expected);
+        auto value=CefValue::Create();
+        value->SetList(arguments);
+        const auto json=CefWriteJSON(value,JSON_WRITER_DEFAULT).ToString();
+        if(json.empty()){setMediaState(Mail::MediaState::blocked);return;}
+        auto parameters=CefDictionaryValue::Create();
+        parameters->SetString("expression",std::string(armix::browser::browserMediaToggleScript)+"(..."+json+")");
+        parameters->SetBool("awaitPromise",true);
+        parameters->SetBool("returnByValue",true);
+        mediaStarted_=GetTickCount64();
+        mediaRequest_=host->ExecuteDevToolsMethod(0,"Runtime.evaluate",parameters);
+        setMediaState(mediaRequest_?Mail::MediaState::pending:Mail::MediaState::blocked);
+    }
     void dispatch(const Mail::Event& e){
         auto b=browser_;if(!b)return;auto h=b->GetHost();
         using O=Mail::Op;
@@ -258,6 +320,7 @@ private:
             case O::forward:if(b->CanGoForward())b->GoForward();break;
             case O::reload:b->Reload();break;
             case O::pauseMedia:pausePageMedia(b);break;
+            case O::toggleMedia:togglePageMedia(b,e);break;
             case O::setAdFilter:
 #if defined(ARMIX_BROWSER_AD_FILTER)
                 filterWanted_=e.a!=0;
@@ -298,6 +361,9 @@ private:
         }
     }
     Mail& ui_;Pcm& audio_;HANDLE parent_;CefRefPtr<CefBrowser> browser_;
+    CefRefPtr<CefRegistration> mediaObservation_;
+    int mediaRequest_{};
+    ULONGLONG mediaStarted_{};
     std::string pendingInitialUrl_;
     const bool awaitPrearmedCapture_;
     std::atomic<Capture> capture_{Capture::waiting};

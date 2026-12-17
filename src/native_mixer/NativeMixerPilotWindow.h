@@ -284,6 +284,11 @@ private:
             if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowser)
                 onBrowser(0);
         };
+        browserPlayPause.setTitle("Play or pause current browser media");
+        browserPlayPause.setTooltip("Play / Pause current Browser media");
+        browserPlayPause.onClick=[this]{
+            if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowser)onBrowser(4);
+        };
         for(std::size_t i=0;i<browserShortcuts.size();++i)
             browserButtons()[i+1]->onClick=[this,i]{
                 if(nativeSelected&&currentWorkflow==Workflow::browser&&onBrowserShortcut)
@@ -371,8 +376,8 @@ private:
         playerStop.setComponentID("mixer.ribbon.player.stop");
         playerNext.setComponentID("mixer.ribbon.player.next");
         playerPrevious.setComponentID("mixer.ribbon.player.previous");
-        quickPlayer.setTitle("Open Player");quickPlayer.setTooltip("Open Player");
-        quickPlayer.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
+        quickPlayer.setTitle("Player controls");quickPlayer.setTooltip("Show Player controls");
+        quickPlayer.onClick=[this]{if(nativeActive())showMixerWorkflow(Workflow::player);};
         playerOpen.onClick=[this]{dispatchAudioIo("nativeAuxPlayer");};
         playerQueue.onClick=[this]{dispatchAudioIo("nativeAuxPlayerQueue");};
         playerToggle.onClick=[this]{dispatchAudioIo("nativePlayerRibbonToggle");};
@@ -424,7 +429,6 @@ private:
             if(workflow==Workflow::dlms){openDlms();return;}
             if(workflow==Workflow::record){openRecord();return;}
             showMixerWorkflow(workflow);
-            if(workflow==Workflow::player)dispatchAudioIo("nativeAuxPlayer");
         };
         audioPanel.onPresented=[this]{presentAudioIoWindow();if(onAudioIoPresented)onAudioIoPresented();};
         audioPanel.onHidden=[this]{if(audioIoWindow)audioIoWindow->setVisible(false);};
@@ -672,7 +676,8 @@ public:
         browserToggle.setTitle(caption);
         browserToggle.setTooltip(visible?"Hide Browser · keep audio playing":"Show Browser");
         browserToggle.setEnabled(bool(onBrowser));
-        for(std::size_t i=1;i<browserButtons().size();++i)browserButtons()[i]->setEnabled(bool(onBrowserShortcut));
+        for(std::size_t i=0;i<browserShortcuts.size();++i)browserButtons()[i+1]->setEnabled(bool(onBrowserShortcut));
+        browserPlayPause.setEnabled(bool(onBrowser));
     }
     std::function<juce::String()> browserMenuLabel;
     std::function<bool()> browserCanClose;
@@ -1084,8 +1089,10 @@ public:
             .withHeight(NativeMixerBank::workflowRibbonHeight));
         if(currentWorkflow==Workflow::browser){
             browserViewport.setBounds(ribbon.getLocalBounds());
-            constexpr std::array<int,6> widths{132,98,96,116,113,82};
-            int x=10;const auto buttons=browserButtons();
+            constexpr std::array<int,7> widths{132,105,98,96,116,113,82};
+            const std::array<juce::TextButton*,7> buttons{&browserToggle,&browserPlayPause,&browserYouTube,
+                &browserSpotify,&browserSoundCloud,&browserApple,&browserSuno};
+            int x=10;
             for(std::size_t i=0;i<buttons.size();++i){buttons[i]->setBounds(x,mixerRibbonControlY,widths[i],mixerRibbonControlHeight);x+=widths[i]+7;}
             browserCommands.setSize(std::max(x+3,browserViewport.getWidth()),36);
         }
@@ -1215,7 +1222,7 @@ private:
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
     std::array<NativeWorkflowTab*,9> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab};}
-    std::array<juce::TextButton*,15> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&playerPrevious,&playerToggle,&playerStop,&playerNext,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
+    std::array<juce::TextButton*,15> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerPrevious,&playerToggle,&playerStop,&playerNext,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,10> routingButtons(){return {&routes,&routing,&sof,&routeTrack,&routeAux,&routeFx,&routeGroup,&groupSelected,&routeSoundPad,&logical};}
     void createRouteStrip(MixerStripKind kind){if(nativeSelected)native.createWorkflowStrip(kind);}
@@ -1734,8 +1741,9 @@ private:
     BrowserServiceButton browserSuno{"Suno",officialSunoShortcutIcon()};
     static constexpr std::array<const char*,5> browserShortcuts{
         "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/","https://suno.com/"};
-    std::array<juce::TextButton*,6> browserButtons(){
-        return {&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno};
+    juce::TextButton browserPlayPause{"Play / Pause"};
+    std::array<juce::TextButton*,7> browserButtons(){
+        return {&browserToggle,&browserYouTube,&browserSpotify,&browserSoundCloud,&browserApple,&browserSuno,&browserPlayPause};
     }
     class MenuCap final:public juce::TextButton{
     public: MenuCap():juce::TextButton("ArSonMix"){}

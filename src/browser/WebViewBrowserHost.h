@@ -147,6 +147,7 @@ public:
         stopPreparation();setPreparationStatus({});workspace_.close();if(onStateChanged)onStateChanged();
     }
     bool audioSessionActive()const noexcept{return workspace_.audioSessionActive();}
+    juce::String toggleMediaPlayback(){return workspace_.toggleMediaPlayback();}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
     void setRibbonMetrics(double navigationBottom,double commandsBottom,double zoom){

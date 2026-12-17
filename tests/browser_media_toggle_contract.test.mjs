@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const read=(path)=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
+const script=read('engine/browser/BrowserMediaToggleScript.h').split('R"JS(')[1].split(')JS"')[0];
+const url='https://example.org/music';
+class Media {
+    paused=true; ended=false; isConnected=true; muted=false; volume=1;
+    currentSrc='blob:https://example.org/object'; played={length:1}; currentTime=23;
+    async play(){if(this.reject)throw new Error('Not allowed');this.paused=false;}
+    pause(){this.paused=true;}
+}
+const run=(items,expected=url,location=url)=>vm.runInNewContext(script,{
+    HTMLMediaElement:Media,document:{querySelectorAll:()=>items},location:new URL(location)
+})(expected);
+test('Browser pauses and resumes the same previously played media without seeking',async()=>{
+    const media=new Media();media.paused=false;
+    const preview=new Media();preview.paused=false;preview.muted=true;
+    assert.equal(await run([media,preview]),2);assert.equal(media.paused,true);assert.equal(preview.paused,false);
+    assert.equal(await run([media,preview]),1);assert.equal(media.paused,false);assert.equal(media.currentTime,23);
+});
+test('Browser never starts unknown media or reports autoplay rejections as playing',async()=>{
+    const fresh=new Media();fresh.played.length=0;
+    assert.equal(await run([fresh]),3);
+    const a=new Media();const b=new Media();
+    assert.equal(await run([a,b]),3);assert.ok(a.paused&&b.paused);
+    a.reject=true;assert.equal(await run([a]),4);assert.equal(a.paused,true);
+    assert.equal(await run([a],url,'https://example.org/other'),3);
+    assert.equal(await run([a],'file:///home.html','file:///home.html'),3);
+});
+test('Ribbon targets only verified BrowserRuntime without opening or rerouting audio',()=>{
+    const workspace=read('src/browser/NativeBrowserWorkspace.h');
+    const command=workspace.split('bool toggleMediaPlayback(){')[1].split('juce::String mediaCommandStatus()')[0];
+    assert.match(command,/mediaToggleProtocol[\s\S]*?Op::toggleMedia/);
+    assert.doesNotMatch(command,/ensureStarted|setPresentationMuted|onAudioStarted/);
+    const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
+    assert.match(broker,/frame->GetURL\(\)\.ToString\(\)!=expected/);
+    assert.match(broker,/OnDevToolsMethodResult[\s\S]*?MediaState::playing/);
+    assert.doesNotMatch(broker,/SetBool\("userGesture"|remote-debugging-port/);
+});

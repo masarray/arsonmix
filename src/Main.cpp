@@ -1594,6 +1594,10 @@ public:
             if(action==1)browserHost_->openYouTube();
             if(action==2)browserHost_->close();
             if(action==3)browserHost_->hideAndMute();
+            if(action==4){
+                const auto result=browserHost_->toggleMediaPlayback();
+                if(result.isNotEmpty())nativeMixerHost_->notice(result,false);
+            }
         };
         }
         setContentNonOwned(browserHost_.get(),false);

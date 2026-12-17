@@ -4765,8 +4765,8 @@ int runBankProbe(int argc,char** argv){
         check(shell.getComponentAt(shortcutPoint)==playerShortcut,"compact Player shortcut owns its titlebar hit target");
         const int beforePlayer=submitted;
         playerShortcut->onClick();
-        check(submitted==beforePlayer+1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
-              "Player shortcut dispatches owned window request without a ready audio device");
+        check(submitted==beforePlayer&&shell.playerRibbonVisible(),
+              "compact Player shortcut shows transport without opening the owned window");
         shell.setSize(1200,780);
         check(playerTab->isShowing()&&playerShortcut->isShowing(),"desktop presents the Player tab and shortcut");
         const auto tabPoint=shell.getLocalPoint(playerTab,playerTab->getLocalBounds().getCentre());
@@ -4774,16 +4774,15 @@ int runBankProbe(int argc,char** argv){
         playerTab->onClick();
         auto* open=findPlayerAction(findPlayerAction,shell,"mixer.ribbon.player.open");
         auto* queue=findPlayerAction(findPlayerAction,shell,"mixer.ribbon.player.queue");
-        check(submitted==beforePlayer+2&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer")&&
-              playerTab->getToggleState()&&open&&open->isShowing()&&queue&&queue->isShowing(),
-              "desktop Player tab opens the existing Player and presents its ribbon");
+        check(submitted==beforePlayer&&playerTab->getToggleState()&&open&&open->isShowing()&&queue&&queue->isShowing(),
+              "desktop Player tab exposes the ribbon without opening the owned window");
         const auto openPoint=shell.getLocalPoint(open,open->getLocalBounds().getCentre());
         check(shell.getComponentAt(openPoint)==open,"Player ribbon Open receives the real pointer target");
         open->onClick();
-        check(submitted==beforePlayer+3&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
+        check(submitted==beforePlayer+1&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayer"),
               "Player ribbon Open requests the same owned window");
         queue->onClick();
-        check(submitted==beforePlayer+4&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayerQueue"),
+        check(submitted==beforePlayer+2&&recoveryRequest.getProperty("action",{})==juce::var("nativeAuxPlayerQueue"),
               "Player ribbon Queue requests the existing queue without changing audio setup");
         shell.setSize(555,780);
         auto* ioTab=findTab(findTab,shell,"Audio I/O");
