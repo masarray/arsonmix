@@ -831,7 +831,7 @@ private:
         g.drawRoundedRectangle(inset.translated(0.f,1.f),4.f,2.f);
         g.setColour(juce::Colour(0xff222b2f));
         g.fillRoundedRectangle(inset,4.f);
-        g.setColour(juce::Colours::black);
+        g.setColour(juce::Colour(0xff020303));
         g.fillRoundedRectangle(inset.reduced(1.5f),3.f);
         g.setColour(juce::Colour(0xff7e9ba8));g.setFont(inter(10.f));
         const auto status=suspect_>=0?juce::String("Persistent peak: ")+
@@ -859,17 +859,18 @@ private:
             const float hue=i<10?.095f+.009f*float(i):i<22?.38f+.015f*float(i-10):.64f+.025f*float(i-22);
             return juce::Colour::fromHSV(hue,.70f,1.f,1.f);
         };
-        const auto w=std::min(cell*.63f,24.f);
+        constexpr float w=18.f;
         for(std::size_t i=0;i<spectrumDb_.size();++i){
             const auto left=bandX(i)-w*.5f;
             const auto active=bandColour(i);
-            g.setColour(juce::Colour(0xff11191d));
+            g.setColour(juce::Colour(0xff101618));
             g.fillRect(left,y0,w,base-y0);
             if(const int lit=steps(spectrumDb_[i]);lit>0){
-                juce::ColourGradient ramp(active.brighter(.65f),0.f,y0,active.darker(.44f),0.f,base,false);
+                const auto leading=base-float(lit)*pitch;
+                juce::ColourGradient ramp(active.brighter(.65f),0.f,leading,active.darker(.44f),0.f,base,false);
                 ramp.addColour(.55,active);
                 g.setGradientFill(ramp);
-                g.fillRect(left,base-float(lit)*pitch,w,float(lit)*pitch);
+                g.fillRect(left,leading,w,float(lit)*pitch);
             }
         }
         // Pass 2: the opaque black rectangular LED frame over the gradient.
