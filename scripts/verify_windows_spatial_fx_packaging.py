@@ -69,19 +69,32 @@ ALL_NATIVE_CATALOG = FULL_FX_CATALOG
 SONKU_NATIVE_EDITOR_MARKERS = (b"SONKU_NATIVE_EDITOR_PRESENTED", b"JUCE_SVG_PNG")
 
 
-def require_all_native_fx(cache: bytes, exe: bytes) -> list[str]:
+def require_all_native_fx(cache: bytes, exe: bytes, *, defer_harmony_v2: bool = False) -> list[str]:
     lines = cache.decode("utf-8-sig", errors="strict").splitlines()
+
+    def expect(flag: str, state: str) -> None:
+        if [line for line in lines if line.startswith(flag + ":")] != [flag + ":BOOL=" + state]:
+            raise ValueError(f"FIELD_NATIVE_FX_FLAG_MISSING:{flag}:expected {state}")
+
+    if defer_harmony_v2:
+        for flag in ("ARMIX_NATIVE_SVG_RC_DEFER_HARMONY_V2", "ARMIX_NATIVE_MIXER_PRIMARY", "ARMIX_NATIVE_WEBVIEW_FREE"):
+            expect(flag, "ON")
     for flag in FULL_FX_FLAGS:
-        if [line for line in lines if line.startswith(flag + ":")] != [flag + ":BOOL=ON"]:
-            raise ValueError(f"FIELD_NATIVE_FX_FLAG_MISSING:{flag}")
+        expect(flag, "OFF" if defer_harmony_v2 and flag == "ARMIX_NATIVE_HARMONY_V2_CANDIDATE" else "ON")
+    admitted = []
     for effect, diagnostic in FULL_FX_CATALOG.items():
         marker = ("NATIVE_" + diagnostic + "_PREPARE_EXCEPTION").encode("ascii")
+        if defer_harmony_v2 and effect == "Harmony V2":
+            if marker in exe:
+                raise ValueError("FIELD_DEFERRED_HARMONY_V2_COMPILED")
+            continue
         if marker not in exe:
             raise ValueError(f"FIELD_NATIVE_FX_NOT_COMPILED:{effect}")
+        admitted.append(effect)
     for marker in SONKU_NATIVE_EDITOR_MARKERS:
         if marker not in exe:
             raise ValueError(f"FIELD_SONKU_SVG_NOT_COMPILED:{marker.decode()}")
-    return list(FULL_FX_CATALOG)
+    return admitted
 
 WEBVIEW_EXCLUDED_FLAGS = (
     "ARMIX_NATIVE_MIXER_PILOT", "ARMIX_NATIVE_MIXER_PRIMARY",
@@ -290,12 +303,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--scene-dir", type=Path, default=Path("assets/imersip/scenes"))
     parser.add_argument("--require-rappson", action="store_true", default=os.environ.get("FIELD_PREVIEW") == "true")
-    parser.add_argument("--native-fx-receipt", type=Path, help="Require full integrated FIELD inventory")
+    parser.add_argument("--native-fx-receipt", type=Path, help="Require integrated native FIELD inventory")
+    parser.add_argument("--defer-harmony-v2", action="store_true")
     parser.add_argument("--webview-full-fx-receipt", type=Path)
     parser.add_argument("--webview-private-field", action="store_true")
     parser.add_argument("--webview-browser-beta", action="store_true")
     parser.add_argument("--require-bender", action="store_true")
     args = parser.parse_args(argv)
+    if args.defer_harmony_v2 and (not args.native_fx_receipt or args.webview_full_fx_receipt or os.environ.get("FIELD_PREVIEW") != "true"):
+        parser.error("--defer-harmony-v2 requires the native SVG installer preview")
     if args.webview_private_field and not args.webview_full_fx_receipt:
         parser.error("--webview-private-field requires --webview-full-fx-receipt")
     if args.require_bender and (not args.webview_full_fx_receipt or not args.webview_browser_beta
@@ -344,11 +360,12 @@ def main(argv: list[str] | None = None) -> int:
             }, indent=2) + "\n", encoding="utf-8")
             print(f"WEBVIEW_FULL_FX_COMPILED_PASS entries={len(effects)}")
         if args.native_fx_receipt:
-            inventory = require_all_native_fx(cache, executable)
+            inventory = require_all_native_fx(cache, executable, defer_harmony_v2=args.defer_harmony_v2)
             args.native_fx_receipt.write_text(json.dumps({
                 "evidence": "CMAKE_CACHE_AND_NATIVE_DESCRIPTORS_IN_DISTRIBUTED_EXE",
                 "exeSha256": result["exeSha256"], "nativeFx": inventory,
                 "sonkuNativeEditor": "JUCE_SVG_PNG",
+                "harmonyV2Deferred": args.defer_harmony_v2,
             }, indent=2) + "\n", encoding="utf-8")
             print(f"INTEGRATED_FIELD_NATIVE_FX_BINARY_PASS entries={len(inventory)}")
 
