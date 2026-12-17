@@ -555,8 +555,6 @@ public:
             const auto saved=prefs.existsAsFile()&&prefs.getSize()<=12?prefs.loadFileAsString().trim():juce::String{};
             const int preferred=saved=="50"?50:saved=="75"?75:100;
             geqPreferredSize_=preferred;
-            fixedFace_->setAuthoredHeight(armix::builtin_fx::GraphicEq31Editor::faceHeight+
-                armix::builtin_fx::GraphicEq31Editor::drawerRailHeight);
             const int applied=applyGeqFaceSize(preferred,false);
             setContentNonOwned(fixedFace_.get(),true);
             geq->bindHostFaceSize(applied,[this](int request){return applyGeqFaceSize(request,true);});

@@ -467,7 +467,7 @@ public:
         for(auto* b:sizeButtons())b->setVisible(bool(requestFaceSize_));
         setFaceSelection(initial);resized();
     }
-    static constexpr int faceHeight=280,drawerRailHeight=36,drawerHeight=156;
+    static constexpr int faceHeight=280,drawerHeight=156;
     void reflectHostFaceSize(int value){setFaceSelection(value);}
     void bindHostDrawerSize(std::function<void(int)> request){
         requestDrawerSize_=std::move(request);
@@ -614,7 +614,7 @@ public:
         setSize(1430,280);
         drawerToggle_.setComponentID("geq31.spectrum.toggle");
         drawerToggle_.setClickingTogglesState(false);
-        drawerToggle_.setTooltip("Show or hide the live post-EQ spectrum");
+        drawerToggle_.setTooltip("Show or hide the live post-EQ spectrum (dBFS)");
         addChildComponent(drawerToggle_);
         drawerToggle_.onClick=[this]{toggleSpectrum();};
         spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);
@@ -696,7 +696,6 @@ public:
         g.drawText(juce::String(level_.getValue(),1)+" dB",
                    outputRailX(),238,
                    rightRailWidth,20,juce::Justification::centred);
-        if(requestDrawerSize_)paintSpectrumRail(g);
         if(spectrum_)paintSpectrum(g);
     }
     void paintOverChildren(juce::Graphics& g) override {
@@ -742,7 +741,10 @@ public:
                                   bandCellWidth,artH);
         // Match the WebView 24px control row in the same 44px header.
         const int r=getWidth();
-        const auto presetX=juce::jlimit(250,r-368,r/2-19);
+        // Native hosting uses the 1430px authored face, then transforms the
+        // whole editor for S/M/L. If narrower, shift the control cluster together.
+        const int presetRightLimit=requestDrawerSize_?r-553:r-368;
+        const auto presetX=juce::jlimit(250,juce::jmax(250,presetRightLimit),r/2-19);
         preset_.setBounds(presetX,11,152,24);
         save_.setBounds(presetX+160,11,56,24);
         flat_.setBounds(presetX+224,11,44,24);
@@ -752,7 +754,7 @@ public:
         }
         power_.setBounds(r-73,11,24,24);
         close_.setBounds(r-45,11,24,24);
-        drawerToggle_.setBounds(14,281,112,26);
+        drawerToggle_.setBounds(presetX+368,10,100,24);
     }
 
 private:
@@ -765,7 +767,7 @@ private:
         suspect_=-1;candidate_=-1;candidateTicks_=0;quietTicks_=0;
         drawerToggle_.setToggleState(bool(spectrum_),juce::dontSendNotification);
         drawerToggle_.setButtonText(spectrum_?"Spectrum  -":"Spectrum  +");
-        requestDrawerSize_(faceHeight+(spectrum_?drawerHeight:drawerRailHeight));
+        requestDrawerSize_(faceHeight+(spectrum_?drawerHeight:0));
         processor_.spectrumTap().setRequested(bool(spectrum_)&&isShowing());
         startTimerHz(spectrum_?24:6);
         repaint();
@@ -809,20 +811,14 @@ private:
             juce::Colours::black.withAlpha(.03f),0.f,float(area.getBottom()),false));
         g.fillRect(area);
     }
-    void paintSpectrumRail(juce::Graphics& g){
-        const int w=getWidth();
-        if(!g.getClipBounds().intersects(juce::Rectangle<int>(0,faceHeight,w,drawerRailHeight)))return;
-        g.setFont(inter(10.f));g.setColour(juce::Colour(0xff344a53));
-        g.drawText("POST EQ  /  dBFS",w-176,281,144,26,juce::Justification::centredRight);
-    }
     void paintSpectrum(juce::Graphics& g){
-        const auto width=getWidth(),top=faceHeight+31;
+        const auto width=getWidth(),top=faceHeight+6;
         const auto first=viewport_.getX();
         const auto cell=float(bandCellWidth);
-        const auto chart=juce::Rectangle<int>(14,top,width-28,drawerHeight-36);
+        const auto chart=juce::Rectangle<int>(14,top,width-28,drawerHeight-16);
         if(!g.getClipBounds().intersects(chart))return;
         const auto inset=chart.toFloat();
-        constexpr float y0=314.f,base=398.f;
+        constexpr float y0=294.f,base=402.f;
         constexpr int segmentCount=12;
         constexpr float pitch=(base-y0)/float(segmentCount),separator=2.f;
         // Recessed metal bevel is two fixed strokes, not a live image blur.
@@ -837,14 +833,19 @@ private:
             juce::String(graphicEq31Hz[static_cast<std::size_t>(suspect_)],
                          graphicEq31Hz[static_cast<std::size_t>(suspect_)]==31.5?1:0)+" Hz":
             juce::String(quietTicks_>=13?"Waiting for signal":"");
-        g.drawText(status,first,top+104,viewport_.getWidth(),16,juce::Justification::centredRight);
+        g.setFont(inter(9.f));g.setColour(juce::Colour(0xffa0adb3));
+        const auto plotRight=first+viewport_.getWidth();
+        const int axisRight=chart.getRight()-15;
+        g.drawText("dBFS",plotRight+10,288,32,12,juce::Justification::centredLeft);
+        g.setColour(suspect_>=0?juce::Colour(0xffffb25a):juce::Colour(0xffa0adb3));
+        g.drawText(status,first,416,viewport_.getWidth(),9,juce::Justification::centredRight);
+        g.setFont(inter(10.f,false,true));
+        g.setColour(juce::Colour(0xffa4b0b7));
         for(int i=0;i<4;++i){
-            const auto y=y0+(base-y0)*float(i)/3.f;
-            g.setColour(juce::Colour(0xff1a2126));
-            g.drawHorizontalLine(juce::roundToInt(y),float(first),float(first+viewport_.getWidth()));
-            g.setColour(juce::Colour(0xff93a0a7));
-            g.drawText(juce::String(-24*i),17,juce::roundToInt(y)-6,first-22,12,juce::Justification::centredRight);
+            const auto y=juce::roundToInt(y0+(base-y0)*float(i)/3.f);
+            g.drawText(juce::String(-24*i),axisRight-40,y-6,40,12,juce::Justification::centredRight);
         }
+        g.setFont(inter(10.f));
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(first,top,viewport_.getWidth(),chart.getHeight());
         const auto steps=[=](float db) noexcept{
@@ -893,6 +894,23 @@ private:
             const auto y=y0+float(i)*pitch;
             g.fillRect(float(first),y,float(viewport_.getWidth()),separator);
         }
+        // Continue the ruler through column gaps only. References remain
+        // visible at the four exact step boundaries without tinting the
+        // black cell frame above any of the live or held LED pieces.
+        g.setColour(juce::Colour(0xff1a2126));
+        constexpr float rulerGap=w*.5f+1.f; // includes light shoulder
+        for(int i=0;i<4;++i){
+            const int y=juce::roundToInt(y0+(base-y0)*float(i)/3.f);
+            float left=static_cast<float>(first);
+            for(std::size_t band=0;band<spectrumDb_.size();++band){
+                const float x=bandX(band);
+                if(x+rulerGap<=float(first))continue;
+                if(x-rulerGap>=float(plotRight))break;
+                if(x-rulerGap>left)g.drawHorizontalLine(y,left,x-rulerGap);
+                left=std::max(left,x+rulerGap);
+            }
+            if(left<float(plotRight))g.drawHorizontalLine(y,left,float(plotRight));
+        }
         // A held peak is one full LED piece above the live bar. Do not
         // repaint the current top cell when peak and live quantize together.
         for(std::size_t i=0;i<spectrumDb_.size();++i){
@@ -903,8 +921,8 @@ private:
                 g.fillRect(x-w*.5f,base-float(peak)*pitch+separator,w,pitch-separator);
             }
             g.setColour(marked?juce::Colour(0xffffb25a):juce::Colour(0xffb1bcc2));
-            g.drawText(graphicEq31Labels[i],juce::roundToInt(x-cell*.5f),404,
-                       juce::roundToInt(cell),14,juce::Justification::centred);
+            g.drawText(graphicEq31Labels[i],juce::roundToInt(x-cell*.5f),403,
+                       juce::roundToInt(cell),13,juce::Justification::centred);
         }
     }
     bool isDragSurface(const juce::MouseEvent& event) const noexcept {
@@ -1156,7 +1174,7 @@ private:
                 return;
             }
             const bool size=button.getComponentID().startsWith("geq31.size.");
-            const bool active=size&&button.getToggleState();
+            const bool active=(size||button.getComponentID()=="geq31.spectrum.toggle")&&button.getToggleState();
             if(size){
                 if(active||highlighted){
                     g.setColour(juce::Colour(active?0xff234456:0xffe8eff1));
