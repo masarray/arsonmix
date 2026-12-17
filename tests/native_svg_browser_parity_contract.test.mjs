@@ -455,6 +455,11 @@ test('Browser has an immediate startup face and only presents copied READY frame
   assert.match(face,/active\|\|session_\.reopenPending\(\)\?Face::loading/);
   assert.match(face,/retry_\.setVisible\(face_==Face::failed\)/);
   assert.match(browser,/viewport\.onRetry=\[this\]\{reloadPage\(\);\}/);
+  assert.match(browser,/clipRegionIntersects\(startupRail\(\)\)/);
+  assert.match(browser,/SPI_GETCLIENTAREAANIMATION/);
+  assert.match(face,/loadAge\(\)>=6000u[\s\S]*?slowLoading_=true[\s\S]*?if\(motionEnabled_\)repaint\(startupRail\(\)\)/);
+  assert.match(browser,/Taking longer than usual/);
+
 });
 
 test('Browser-only buffering and receiver scheduling leave the mixer callback free of IPC and waits',()=>{

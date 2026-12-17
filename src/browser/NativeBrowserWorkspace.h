@@ -359,19 +359,44 @@ public:
             g.drawImage(image_,getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
             return;
         }
-        auto card=startupCard();
-        if(card.isEmpty())return;
-        g.setColour(juce::Colour(0xff1a252b));
-        g.fillRoundedRectangle(card.toFloat(),9.f);
-        auto content=card.reduced(16,10);
         const bool loading=face_==Face::loading;
-        g.setColour(juce::Colour(loading?0xff8ed7df:0xffdae7eb));
+        if(loading&&g.clipRegionIntersects(startupRail())){
+            const auto rail=startupRail().toFloat();
+            g.setColour(juce::Colour(0xff23343c));
+            g.fillRect(rail);
+            const float span=juce::jmin(164.f,rail.getWidth()*.32f);
+            const float t=float(loadAge()%1280u)/1280.f;
+            const float x=(slowLoading_||!motionEnabled_)?rail.getX():
+                rail.getX()+t*(rail.getWidth()+span)-span;
+            const auto sweep=juce::Rectangle<float>{x,rail.getY(),span,rail.getHeight()}.getIntersection(rail);
+            if(!sweep.isEmpty()){
+                const auto edge=juce::Colour(slowLoading_?0xff8b612e:0xff225965);
+                auto sheen=juce::ColourGradient(edge,x,0.f,edge,x+span,0.f,false);
+                sheen.addColour(.65,juce::Colour(slowLoading_?0xffe7b571:0xff80f4ff));
+                g.setGradientFill(sheen);
+                g.fillRect(sweep);
+            }
+        }
+        auto card=startupCard();
+        if(card.isEmpty()||!g.clipRegionIntersects(card.expanded(1,5)))return;
+        const auto body=card.toFloat();
+        g.setColour(juce::Colour(0x38000000));
+        g.fillRoundedRectangle(body.translated(0.f,4.f),10.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff202d34),0.f,body.getY(),
+            juce::Colour(0xff172128),0.f,body.getBottom(),false));
+        g.fillRoundedRectangle(body,10.f);
+        g.setColour(juce::Colour(0xff334850));
+        g.drawRoundedRectangle(body.reduced(.5f),10.f,1.f);
+        auto content=card.reduced(16,10);
+        g.setColour(juce::Colour(loading?(slowLoading_?0xfff4c98c:0xffa6f2fa):0xffe3edf1));
         g.setFont(juce::FontOptions(15.f,juce::Font::bold));
-        g.drawFittedText(loading?"Opening Browser":face_==Face::failed?"Browser could not open":"Browser",
+        g.drawFittedText(loading?(slowLoading_?"Taking longer than usual":"Opening Browser"):
+                         face_==Face::failed?"Browser could not open":"Browser",
                          content.removeFromTop(24),juce::Justification::centredLeft,1);
         g.setColour(juce::Colour(0xffacbdc4));
         g.setFont(juce::FontOptions(12.f));
-        g.drawFittedText(loading?"Waiting for the first page image":lastStatus_,
+        g.drawFittedText(loading?(slowLoading_?"The page hasn’t appeared yet.":
+                         lastStatus_=="Recovering Browser"?"Reconnecting to the browser…":"Waiting for the page to appear…"):lastStatus_,
                          content.removeFromTop(34),juce::Justification::centredLeft,2);
         if(loading&&content.getHeight()>=32){
             // Static skeleton: no synthetic percent, no animation timer.
@@ -552,7 +577,16 @@ private:
     enum class Face { idle, loading, page, failed };
     juce::Rectangle<int> startupCard()const{
         const auto area=getLocalBounds().reduced(14);
-        return area.withSizeKeepingCentre(std::min(332,area.getWidth()),std::min(148,area.getHeight()));
+        return area.withSizeKeepingCentre(std::min(332,area.getWidth()),std::min(118,area.getHeight()));
+    }
+    juce::Rectangle<int> startupRail()const noexcept{return {0,0,getWidth(),3};}
+    juce::uint32 loadAge()const noexcept{return juce::Time::getMillisecondCounter()-loadingSince_;}
+    static bool systemAllowsMotion()noexcept{
+#if defined(_WIN32)
+        BOOL enabled=TRUE;
+        if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0))return enabled!=FALSE;
+#endif
+        return true;
     }
     void updateStartupFace(){
         const bool active=session_.running();
@@ -562,6 +596,10 @@ private:
             active||session_.reopenPending()?Face::loading:inactive?Face::idle:Face::failed;
         if(next==face_&&lastStatus_==status)return;
         const bool shouldRepaint=next!=face_||next!=Face::page;
+        if(next==Face::loading&&face_!=Face::loading){
+            loadingSince_=juce::Time::getMillisecondCounter();
+            slowLoading_=false;
+        }
         face_=next;lastStatus_=status;
         retry_.setVisible(face_==Face::failed);
         if(shouldRepaint)repaint();
@@ -574,6 +612,13 @@ private:
         if(session_.frame(image_,serial_,url)){if(onAddress)onAddress(url);repaint();}
         else if(!session_.running()&&image_.isValid()){image_=juce::Image{};repaint();}
         updateStartupFace();
+        if(face_==Face::loading&&!slowLoading_){
+            if(loadAge()>=6000u){
+                slowLoading_=true;
+                repaint(startupCard().expanded(1,5));
+                repaint(startupRail());
+            }else if(motionEnabled_)repaint(startupRail());
+        }
         if(onStatus)onStatus();
     }
     struct Pointer{int x,y,mods;};
@@ -581,6 +626,9 @@ private:
     BrowserRuntimeSession& session_;juce::Image image_;std::int64_t serial_{};int button_{},dpiTick_{};
     std::uint64_t generation_{};juce::String lastStatus_{"Browser idle"};
     Face face_=Face::idle;
+    juce::uint32 loadingSince_{};
+    const bool motionEnabled_=systemAllowsMotion();
+    bool slowLoading_{};
     juce::TextButton retry_{"Retry"};
 };
 
