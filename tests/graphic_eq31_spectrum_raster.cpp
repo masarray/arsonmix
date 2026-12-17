@@ -7,6 +7,14 @@
 #include <cstring>
 #include <iostream>
 #include <numbers>
+#if defined(_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <chrono>
+ #include <future>
+#endif
 
 namespace armix::builtin_fx {
 struct GraphicEq31RasterProbe {
@@ -15,13 +23,73 @@ struct GraphicEq31RasterProbe {
     static void refresh(GraphicEq31Editor& editor) {editor.timerCallback();}
     static auto levels(const GraphicEq31Editor& editor) {return editor.spectrumDb_;}
     static auto peaks(const GraphicEq31Editor& editor) {return editor.spectrumPeak_;}
+    static void freezeFixtureFrame(GraphicEq31Editor& editor) {editor.stopTimer();}
 };
 }
+#if defined(_WIN32)
+namespace {
+juce::Image captureNativeClient(HWND window){
+    RECT r{};
+    if(!GetClientRect(window,&r)||r.right<=0||r.bottom<=0||r.right>8192||r.bottom>8192)return {};
+    const int w=r.right,h=r.bottom;
+    const auto dc=CreateCompatibleDC(nullptr);
+    if(!dc)return {};
+    BITMAPINFO description{};
+    description.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    description.bmiHeader.biWidth=w;
+    description.bmiHeader.biHeight=-h; // scanlines are top-down
+    description.bmiHeader.biPlanes=1;
+    description.bmiHeader.biBitCount=32;
+    description.bmiHeader.biCompression=BI_RGB;
+    void* bitmapBytes=nullptr;
+    const auto bitmap=CreateDIBSection(dc,&description,DIB_RGB_COLORS,&bitmapBytes,nullptr,0);
+    juce::Image result;
+    if(bitmap&&bitmapBytes){
+        const auto old=SelectObject(dc,bitmap);
+        if(old&&old!=HGDI_ERROR){
+            std::memset(bitmapBytes,0,std::size_t(w)*std::size_t(h)*4);
+            // Win32/DWM client capture from the visible HWND, not JUCE's
+            // software createComponentSnapshot or a scaled copy of a PNG.
+            if(PrintWindow(window,dc,0x0001u|0x0002u)){
+                GdiFlush();
+                result=juce::Image(juce::Image::RGB,w,h,false);
+                juce::Image::BitmapData dest(result,juce::Image::BitmapData::writeOnly);
+                const auto* source=static_cast<const unsigned char*>(bitmapBytes);
+                for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+                    const auto* bgra=source+4*(std::size_t(y)*std::size_t(w)+std::size_t(x));
+                    dest.setPixelColour(x,y,juce::Colour::fromRGB(bgra[2],bgra[1],bgra[0]));
+                }
+            }
+            SelectObject(dc,old);
+        }
+    }
+    if(bitmap)DeleteObject(bitmap);
+    DeleteDC(dc);
+    return result;
+}
+}
+#endif
+
 int main(int argc,char** argv){
-    if(argc!=2)return 2;
+    int nativeScale=0;
+#if defined(_WIN32)
+    if(argc==4&&std::strcmp(argv[2],"--windows-peer")==0){
+        if(std::strcmp(argv[3],"100")==0)nativeScale=100;
+        else if(std::strcmp(argv[3],"150")==0)nativeScale=150;
+        else return 2;
+        (void)SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+#endif
+    if(argc!=2&&nativeScale==0)return 2;
     using namespace armix::builtin_fx;
     using Probe=GraphicEq31RasterProbe;
     juce::ScopedJuceInitialiser_GUI initialise;
+#if defined(_WIN32)
+    if(nativeScale!=0){
+        const auto systemDpi=std::max(96u,GetDpiForSystem());
+        juce::Desktop::getInstance().setGlobalScaleFactor(float(nativeScale)*.96f/float(systemDpi));
+    }
+#endif
     armix::ui::EmbeddedInterLookAndFeel typography;
     typography.install();
     GraphicEq31Processor processor,control;
@@ -44,6 +112,59 @@ int main(int argc,char** argv){
         if(stream){stream->setPosition(0);stream->truncate();}
         check(stream&&juce::PNGImageFormat{}.writeImageToStream(image,*stream),"write exact JUCE raster");
         return image;
+    };
+    const auto captureWindows=[&](const char* state){
+#if defined(_WIN32)
+        if(nativeScale==0)return juce::Image{};
+        auto* peer=host.getPeer();
+        if(peer==nullptr){check(false,"Windows native peer exists for actual capture");return juce::Image{};}
+        const auto engines=peer->getAvailableRenderingEngines();
+        const int d2d=engines.indexOf("Direct2D");
+        if(d2d<0){check(false,"Direct2D renderer available");return juce::Image{};}
+        peer->setCurrentRenderingEngine(d2d);
+        check(peer->getCurrentRenderingEngine()==d2d,"actual peer uses Direct2D");
+        // Freeze the deterministic fixture, not the production UI. This
+        // prevents its valid held frame aging while awaiting Windows capture.
+        Probe::freezeFixtureFrame(editor);
+        host.repaint();
+        peer->performAnyPendingRepaintsNow();
+        // Let the peer present to DWM; keep dispatching while the independent
+        // PrintWindow caller requests the real client frame.
+        auto* messages=juce::MessageManager::getInstance();
+        messages->runDispatchLoopUntil(250);
+        const auto handle=reinterpret_cast<HWND>(peer->getNativeHandle());
+        auto readback=std::async(std::launch::async,[handle]{return captureNativeClient(handle);});
+        while(readback.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)
+            if(!messages->runDispatchLoopUntil(10))break;
+        auto image=readback.get();
+        const auto dpi=GetDpiForWindow(handle);
+        const float wanted=float(nativeScale)*.01f;
+        check(image.isValid(),"PrintWindow returned real Direct2D peer client pixels");
+        if(!image.isValid())return juce::Image{};
+        const float physicalX=float(image.getWidth())/float(host.getWidth());
+        const float physicalY=float(image.getHeight())/float(host.getHeight());
+        check(std::abs(physicalX-wanted)<.015f&&std::abs(physicalY-wanted)<.015f,
+              "measured physical pixels per authored unit match requested render density");
+        const auto path=output.getChildFile(juce::String("geq31-win-")+juce::String(nativeScale)+"-"+juce::String(state)+".png");
+        auto stream=path.createOutputStream();
+        if(stream){stream->setPosition(0);stream->truncate();}
+        check(stream&&juce::PNGImageFormat{}.writeImageToStream(image,*stream),"write actual native client raster");
+        const auto receipt=juce::String("source=")+juce::SystemStats::getEnvironmentVariable("GITHUB_SHA","local")+
+            "\nrenderer="+engines[d2d]+"\ncapture=PrintWindow(PW_CLIENTONLY | PW_RENDERFULLCONTENT)"+
+            "\nmonitorDpi="+juce::String(dpi)+
+            "\nappScale="+juce::String(juce::Desktop::getInstance().getGlobalScaleFactor(),4)+
+            "\nphysicalScaleX="+juce::String(physicalX,4)+"\nphysicalScaleY="+juce::String(physicalY,4)+"\n";
+        check(path.withFileExtension(".txt").replaceWithText(receipt),"write native renderer and scale receipt");
+        return image;
+#else
+        juce::ignoreUnused(state);
+        return juce::Image{};
+#endif
+    };
+    const auto pixelAtNative=[](const juce::Image& frame,int x,int y){
+        const auto xx=juce::jlimit(0,frame.getWidth()-1,int((double(x)+.5)*frame.getWidth()/1430.));
+        const auto yy=juce::jlimit(0,frame.getHeight()-1,int((double(y)+.5)*frame.getHeight()/436.));
+        return frame.getPixelAt(xx,yy);
     };
     const auto colourNear=[](juce::Colour c,juce::Colour target,int tolerance){
         return std::abs(int(c.getRed())-int(target.getRed()))<=tolerance&&
@@ -117,6 +238,7 @@ int main(int argc,char** argv){
     // based on real low-band PCM, never on a warm-up placeholder.
     for(int warmup=0;warmup<6;++warmup)produce(.25,true,true);
     auto lit=capture("geq31-open-spectrum.png");
+    const auto nativeLit=captureWindows("live");
     check(lit.getWidth()==authoredW&&lit.getHeight()==openH,"expanded raster dimensions");
     const auto faceColour=lit.getPixelAt(1074,29);
     check(faceColour.getRed()<86&&faceColour.getGreen()<132&&faceColour.getBlue()<150&&
@@ -145,10 +267,20 @@ int main(int argc,char** argv){
     check(mint.getGreen()>185&&mint.getRed()<155,"vivid mint band rendered");
     check(cyan.getGreen()>140&&cyan.getBlue()>190,"vivid cyan band rendered");
     check(lavender.getBlue()>185&&lavender.getRed()>110,"vivid lavender band rendered");
+    if(nativeLit.isValid()){
+        const auto active=pixelAtNative(nativeLit,1074,29);
+        check(active.getBlue()>active.getRed()&&active.getRed()<100,"Direct2D active Spectrum button retains dark teal");
+        check(colourNear(pixelAtNative(nativeLit,105,293),juce::Colour(0xff020303),7),"Direct2D LCD remains near black");
+        const auto winWarm=pixelAtNative(nativeLit,63+40*7,base-step(Probe::levels(editor)[7])*pitch+4);
+        const auto winCyan=pixelAtNative(nativeLit,63+40*19,base-step(Probe::levels(editor)[19])*pitch+4);
+        check(winWarm.getRed()>165&&winWarm.getGreen()>125&&winWarm.getBlue()<170,"Direct2D warm LED is saturated");
+        check(winCyan.getGreen()>125&&winCyan.getBlue()>170,"Direct2D cyan LED is bright");
+    }
     const auto glow=lit.getPixelAt(x1000-10,base-highStep*pitch+4);
     check(glow.getBlue()>28&&glow.getBlue()<110,"one-pixel shoulder visible without washing out black");
     for(int i=0;i<5;++i)produce(.0625,false,false);
     auto held=capture("geq31-peak-hold.png");
+    const auto nativeHeld=captureWindows("held");
     const auto liveStep=step(Probe::levels(editor)[17]),holdStep=step(Probe::peaks(editor)[17]);
     check(liveStep==8&&holdStep==10,"peak remains above decayed live level");
     int litHeld=0;
@@ -158,6 +290,10 @@ int main(int argc,char** argv){
     check(start>=y0&&litHeld==7,"held LED occupies all seven pixels of one cell");
     check(colourNear(held.getPixelAt(x1000,start+1),juce::Colours::black,2),"held LED does not cross frame separator");
     check(colourNear(held.getPixelAt(x1000,start+pitch+4),juce::Colour(0xff101618),6),"gap above live bar retains unlit track");
+    if(nativeHeld.isValid()){
+        check(blue(pixelAtNative(nativeHeld,x1000,start+4)),"Direct2D holds a bright full-cell peak");
+        check(colourNear(pixelAtNative(nativeHeld,x1000,start+1),juce::Colours::black,18),"Direct2D peak stays inside its dark grid boundary");
+    }
     processor.setBandFromUi(17,-6.0f);control.setBandFromUi(17,-6.0f);
     produce(.1,false,false);
     check(fullBlocks>0&&processor.getLatencySamples()==0&&control.getLatencySamples()==0,

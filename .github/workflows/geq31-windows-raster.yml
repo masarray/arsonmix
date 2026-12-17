@@ -1,0 +1,55 @@
+name: GEQ31 Direct2D native peer (Windows only)
+on:
+  push:
+    branches: ['feature/geq31-spectrum-drawer']
+    paths:
+      - '.github/workflows/geq31-windows-raster.yml'
+      - 'tests/graphic_eq31_spectrum_raster.cpp'
+      - 'engine/builtin_fx/GraphicEq31*.h'
+      - 'tools/geq31_spectrum_raster/**'
+permissions:
+  contents: read
+concurrency:
+  group: geq31-windows-raster
+  cancel-in-progress: true
+jobs:
+  windows-geq31-peer:
+    if: ${{ contains(github.event.head_commit.message, '[geq31-win-raster]') }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Build only the pinned GEQ31 editor probe
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Source attachment mismatch' }
+          cmake -S tools/geq31_spectrum_raster -B build-geq31-win -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$($PWD.Path)/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-geq31-win --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify actual Direct2D HWND pixels at 100% and 150% render density
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'build-geq31-win/ARMixGraphicEq31SpectrumRaster_artefacts/Release/ARMixGraphicEq31SpectrumRaster.exe').Path
+          $failed = $false
+          foreach ($scale in @(100,150)) {
+            $out = (New-Item -ItemType Directory -Path "build-geq31-win/native-$scale" -Force).FullName
+            & $exe $out --windows-peer "$scale" 2>&1 | Tee-Object -FilePath "$out/probe.log"
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+          }
+          if ($failed) { throw 'Actual Direct2D peer raster check failed; inspect captured PNG and scale receipt' }
+      - name: Upload exact-source Windows native peer evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: geq31-windows-raster-${{ github.sha }}
+          path: build-geq31-win/native-*/
+          if-no-files-found: ignore

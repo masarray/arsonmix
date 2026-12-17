@@ -23,6 +23,10 @@ target_compile_definitions(ARMixGraphicEq31SpectrumRaster PRIVATE
     ARMIX_GEQ31_VECTOR_ASSET=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(ARMixGraphicEq31SpectrumRaster PRIVATE Geq31RasterArtwork
     Geq31RasterInter juce::juce_audio_processors juce::juce_recommended_config_flags)
+if(WIN32)
+  target_compile_definitions(ARMixGraphicEq31SpectrumRaster PRIVATE NOMINMAX _WIN32_WINNT=0x0A00 JUCE_MODAL_LOOPS_PERMITTED=1)
+  target_link_libraries(ARMixGraphicEq31SpectrumRaster PRIVATE user32 gdi32)
+endif()
 enable_testing()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/geq31-raster")
 add_test(NAME NativeGEQ31SpectrumRaster COMMAND ARMixGraphicEq31SpectrumRaster
