@@ -28,7 +28,15 @@ public:
         preparationStatus_.setInterceptsMouseClicks(false,false);
         addChildComponent(preparationStatus_);
         workspace_.configure(ingress,settings.getChildFile("ArSonBrowser"));
-        workspace_.onLayoutChanged=[this]{resized();if(onStateChanged)onStateChanged();};
+        workspace_.onLayoutChanged=[this]{
+            if(worker_&&!workspace_.visible())stopPreparation();
+            resized();if(onStateChanged)onStateChanged();
+        };
+        workspace_.setRuntimeSetupRetry([this]{
+            if(canUseRuntime())return false;
+            if(!worker_)beginPreparation(pending_);
+            return true;
+        });
         workspace_.onAudioPrepare=[this]{if(onAudioPrepare)onAudioPrepare();};
         workspace_.onAudioRequested=[this]{if(onAudioRequested)onAudioRequested();};
         workspace_.onAudioCancelled=[this]{if(onAudioCancelled)onAudioCancelled();};
@@ -432,12 +440,14 @@ private:
     }
     void beginPreparation(Intent intent){
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
+        pending_=intent;
         if(!featureAvailable()){
-            if(intent!=Intent::restore&&presentation_==Presentation::nativeMixer)
-                setPreparationStatus("Browser unavailable: BrowserRuntime is missing.");
+            if(intent!=Intent::restore){
+                workspace_.showLocalLanding("BrowserRuntime is missing. Install the companion, then retry.");
+                setPreparationStatus({});
+            }
             return;
         }
-        pending_=intent;
         if(worker_)return;
         const auto shell=juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
             .getChildFile("WindowsPowerShell/v1.0/powershell.exe");
@@ -452,7 +462,8 @@ private:
         }
         worker_=std::move(worker);
         started_=juce::Time::getMillisecondCounter();
-        setPreparationStatus("Preparing Browser. Mixer audio stays active.");
+        workspace_.showLocalLanding("Preparing Browser");
+        setPreparationStatus({});
         startTimer(150);
 #else
         juce::ignoreUnused(intent);
@@ -467,7 +478,7 @@ private:
         if(!worker_){stopTimer();return;}
         if(worker_->isRunning()){
             if(juce::Time::getMillisecondCounter()-started_<15u*60u*1000u)return;
-            stopPreparation();setPreparationStatus("Browser component setup timed out. Open Browser to retry.");return;
+            stopPreparation();workspace_.showLocalLanding("Browser component setup timed out. Reopen Browser to retry.");return;
         }
         stopTimer();
         // Only a digest crosses the child pipe. Derive the path locally
@@ -486,11 +497,11 @@ private:
                 if(pending_==Intent::restore)workspace_.restoreStartup();
                 else if(pending_==Intent::youtube)workspace_.openYouTube();
                 else if(pending_==Intent::shortcut)workspace_.openShortcut(pendingShortcut_);
-                else workspace_.toggle(presentation_!=Presentation::nativeMixer);
+                else workspace_.showPreparedPage(presentation_!=Presentation::nativeMixer);
                 return;
             }
         }
-        setPreparationStatus("Browser setup incomplete. Open Browser to retry.");
+        workspace_.showLocalLanding("Browser setup incomplete. Reopen Browser to retry.");
 #endif
     }
     juce::Label preparationStatus_;

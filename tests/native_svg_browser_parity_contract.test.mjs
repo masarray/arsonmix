@@ -424,7 +424,7 @@ test('compiled Browser handles explicit clicks with missing runtime without poll
   assert.match(main,/if\(armix::browser::WebViewBrowserHost::compiledIn\(\)\)\{\s*nativeMixerHost_->browserMenuLabel/);
   assert.doesNotMatch(main,/browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable\(\)&&browserMixerReady/);
   assert.match(host,/if\(startupRestoreRequested_\)return;\s*startupRestoreRequested_=true;\s*if\(!compiledIn\(\)\)return;/);
-  assert.match(host,/if\(!featureAvailable\(\)\)\{\s*if\(intent!=Intent::restore&&presentation_==Presentation::nativeMixer\)\s*setPreparationStatus\("Browser unavailable: BrowserRuntime is missing."\);\s*return;/);
+  assert.match(host,/if\(!featureAvailable\(\)\)\{[\s\S]*?if\(intent!=Intent::restore\)\{[\s\S]*?workspace_\.showLocalLanding\("BrowserRuntime is missing\./);
 });
 
 test('native IN preserves the Browser source capability after an explicit detach',()=>{
@@ -465,7 +465,7 @@ test('Browser has an immediate startup face and only presents copied READY frame
   const face=browser.split('enum class Face { idle, loading, page, failed }')[1].split('class NativeBrowserWorkspace')[0];
   assert.match(browser,/!Mail::load\(m->ready\)\|\|!Mail::load\(m->heartbeat\)[\s\S]{0,80}tryFrame\(\)/);
   assert.match(face,/active&&image_\.isValid\(\)&&session_\.hasFirstWebsiteFrame\(\)\?Face::page/);
-  assert.match(face,/active\|\|session_\.reopenPending\(\)\?Face::loading/);
+  assert.match(face,/active\|\|session_\.reopenPending\(\)\|\|status=="Preparing Browser"\?Face::loading/);
   assert.match(face,/retry_\.setVisible\(face_==Face::failed\)/);
   assert.match(browser,/viewport\.onRetry=\[this\]\{reloadPage\(\);\}/);
   assert.match(browser,/clipRegionIntersects\(startupRail\(\)\)/);
@@ -475,17 +475,25 @@ test('Browser has an immediate startup face and only presents copied READY frame
 
 });
 
-test('Offline Browser help waits for website pixels and records two cold-start stages',()=>{
+test('Local landing is independent of BrowserRuntime and dissolves on copied content',()=>{
   const browser=read('src/browser/NativeBrowserWorkspace.h');
+  const host=read('src/browser/WebViewBrowserHost.h');
   const paint=browser.split('void paint(juce::Graphics& g)override{')[1].split('void resized()')[0];
-  assert.match(paint,/if\(face_==Face::page\)[\s\S]*?return;[\s\S]*?drawOfflineGuide/);
-  const guide=browser.split('static void drawOfflineGuide(')[1].split('startupRail()const')[0];
-  assert.doesNotMatch(guide,/navigate|startTimer|http|session_/);
-  assert.match(browser,/startupBeginAt_=GetTickCount64\(\);runtimeReadyAt_=firstWebsiteAt_=0/);
-  assert.match(browser,/if\(!runtimeReadyAt_&&ready&&heartbeat\)runtimeReadyAt_=now/);
-  assert.match(browser,/if\(!firstWebsiteAt_&&!website\)\{serial=next;return false;}[\s\S]*?juce::Image nextImage/);
+  const landing=read('src/browser/BrowserLandingView.h');
+  const policy=read('src/browser/BrowserLandingPresentation.h');
+  const cmake=read('CMakeLists.txt');
+  assert.match(landing,/arsonmix256_png[\s\S]*?Your live sound\.[\s\S]*?Under your control\.[\s\S]*?consoleoverview960_jpg/);
+  assert.match(cmake,/site\/media\/console-overview-960\.jpg/);
+  assert.doesNotMatch(landing,/launchURL|WebBrowserComponent|startTimer|loadURL/);
+  assert.match(browser,/if\(!firstWebsiteAt_&&\(!website\|\|!armix::browser::hasVisibleWebsiteContent\(m->pixels,w,h\)\)\)[\s\S]*?juce::Image nextImage/);
   assert.match(browser,/if\(!firstWebsiteAt_\)firstWebsiteAt_=observedAt/);
+  assert.match(browser,/if\(!runtimeReadyAt_&&ready&&heartbeat\)runtimeReadyAt_=now/);
   assert.match(browser,/Copy Browser startup timing/);
+  assert.match(browser,/else if\(face_!=Face::page&&motionEnabled_\)landingFadeSince_=/);
+  assert.match(paint,/landingWebsiteOpacity[\s\S]*?paintBrowserLanding[\s\S]*?g\.setOpacity\(websiteAlpha\)/);
+  assert.match(policy,/landingDissolveMs=1000/);
+  assert.match(host,/workspace_\.showLocalLanding\("Preparing Browser"\)/);
+  assert.match(host,/workspace_\.showPreparedPage\(presentation_!=Presentation::nativeMixer\)/);
 });
 
 test('Browser-only buffering and receiver scheduling leave the mixer callback free of IPC and waits',()=>{

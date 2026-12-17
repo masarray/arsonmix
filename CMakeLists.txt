@@ -617,6 +617,7 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/graphic-eq31/geq31_brushed_metal.jpg"
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/site/media/console-overview-960.jpg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-v3-chassis.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/aurora-fader-silver.png"
@@ -2441,6 +2442,9 @@ if(BUILD_TESTING)
   add_executable(ARMixGraphicEq31SpectrumTests tests/graphic_eq31_spectrum_test.cpp)
   target_compile_features(ARMixGraphicEq31SpectrumTests PRIVATE cxx_std_20)
   add_test(NAME GraphicEq31SpectrumTelemetry COMMAND ARMixGraphicEq31SpectrumTests)
+  add_executable(ARMixBrowserLandingPresentationTests tests/browser_landing_presentation_test.cpp)
+  target_compile_features(ARMixBrowserLandingPresentationTests PRIVATE cxx_std_20)
+  add_test(NAME BrowserLandingPresentation COMMAND ARMixBrowserLandingPresentationTests)
   # GEQ31 has ONE official Pages/WebView2 editor. The actual native
   # processor must ACK typed 31-band and Output requests AFTER the PCM
   # callback, with atomic recall and device-restart safety; never JS PCM.
