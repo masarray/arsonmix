@@ -854,19 +854,33 @@ private:
         const auto bandX=[&](std::size_t i){
             return float(first-viewport_.getViewPositionX())+(float(i)+.5f)*cell;
         };
-        const auto bandColour=[](std::size_t i){
-            const float hue=i<10?.095f+.009f*float(i):i<22?.38f+.015f*float(i-10):.64f+.025f*float(i-22);
-            return juce::Colour::fromHSV(hue,.70f,1.f,1.f);
-        };
+        // Cache the six spectral anchors as a per-band gradient palette.
+        static const auto palette=[]{
+            constexpr std::array<std::size_t,6> at{0,7,12,19,25,30};
+            const std::array<juce::Colour,6> colour{
+                juce::Colour(0xffff791f),juce::Colour(0xffffe14c),juce::Colour(0xff38ffad),
+                juce::Colour(0xff36dcff),juce::Colour(0xff9d86ff),juce::Colour(0xffff65ec)};
+            std::array<juce::Colour,GraphicEq31Core::bandCount> result{};
+            for(std::size_t j=1;j<at.size();++j)
+                for(auto i=at[j-1];i<=at[j];++i)
+                    result[i]=colour[j-1].interpolatedWith(colour[j],
+                        float(i-at[j-1])/float(at[j]-at[j-1]));
+            return result;
+        }();
         constexpr float w=18.f;
         for(std::size_t i=0;i<spectrumDb_.size();++i){
             const auto left=bandX(i)-w*.5f;
-            const auto active=bandColour(i);
+            const auto active=palette[i];
             g.setColour(juce::Colour(0xff101618));
             g.fillRect(left,y0,w,base-y0);
             if(const int lit=steps(spectrumDb_[i]);lit>0){
                 const auto leading=base-float(lit)*pitch;
-                juce::ColourGradient ramp(active.brighter(.65f),0.f,leading,active.darker(.44f),0.f,base,false);
+                // One translucent draw leaves a 1px shoulder on each side.
+                // The existing opaque lattice masks it along with the lamp.
+                g.setColour(active.withAlpha(.22f));
+                g.fillRect(left-1.f,leading,w+2.f,float(lit)*pitch);
+                juce::ColourGradient ramp(active.interpolatedWith(juce::Colours::white,.16f),
+                                          0.f,leading,active.darker(.14f),0.f,base,false);
                 ramp.addColour(.55,active);
                 g.setGradientFill(ramp);
                 g.fillRect(left,leading,w,float(lit)*pitch);
@@ -885,7 +899,7 @@ private:
             const auto x=bandX(i);
             const bool marked=static_cast<int>(i)==suspect_;
             if(const int peak=steps(spectrumPeak_[i]);peak>steps(spectrumDb_[i])){
-                g.setColour(marked?juce::Colour(0xffffb25a):bandColour(i).brighter(.7f));
+                g.setColour(marked?juce::Colour(0xffffb25a):palette[i].interpolatedWith(juce::Colours::white,.22f));
                 g.fillRect(x-w*.5f,base-float(peak)*pitch+separator,w,pitch-separator);
             }
             g.setColour(marked?juce::Colour(0xffffb25a):juce::Colour(0xffb1bcc2));
