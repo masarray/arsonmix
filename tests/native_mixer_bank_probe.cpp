@@ -4602,7 +4602,12 @@ int runBankProbe(int argc,char** argv){
             auto* grip=sample.findChildWithID("mixer.smartIo.grip");
             const auto stable=sample.getBounds();
             const auto inspectNarration=[&](NativeSmartIoToast::Stage stage,const juce::String& message){
-                sample.present(stage,"CH 1",message);
+                if(stage==NativeSmartIoToast::Stage::sessionRestored){
+                    sample.clearStatus();
+                    sample.offerRestoredSession(message);
+                    check(sample.caption()=="Previous mixer restored"&&sample.getDescription().contains(message),
+                          "real session restore keeps its status and accessible detail");
+                }else sample.present(stage,"CH 1",message);
                 check(sample.getBounds()==stable,"narration does not move or resize the robot popup");
                 const auto inspectFrame=[&](bool settled){
                     juce::Image raster(juce::Image::ARGB,sample.getWidth(),sample.getHeight(),true);
@@ -4626,6 +4631,7 @@ int runBankProbe(int argc,char** argv){
             inspectNarration(NativeSmartIoToast::Stage::vocalPreparing,"Preparing your vocal FX.");
             inspectNarration(NativeSmartIoToast::Stage::vocalReady,"Mic ready. Try speaking.");
             inspectNarration(NativeSmartIoToast::Stage::speech,"TWS disconnected. Waiting for output.");
+            inspectNarration(NativeSmartIoToast::Stage::sessionRestored,"Latest autosaved settings restored");
             sample.clearStatus();
             check(grip!=nullptr,"visible Smart I/O drag grip");
             const auto position=sample.getPosition();

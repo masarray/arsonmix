@@ -461,7 +461,7 @@ private:
                     g.beginTransparencyLayer(1.f-.45f*lift);
                 }
                 g.setOpacity(1.f);
-                drawNarrationSkin(g,narrationBounds,phase!=Stage::vocalReady&&phase!=Stage::speech);
+                drawNarrationSkin(g,narrationBounds,usesThoughtBubble(phase));
                 narrationLayout.draw(g,narrationTextBounds.toFloat());
                 if(lift>0.f)g.endTransparencyLayer();
             }
@@ -516,15 +516,19 @@ private:
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,
             phase==Stage::recovery&&needsManualHelp));
     }
+    static bool usesThoughtBubble(Stage stage) noexcept {
+        return stage==Stage::inputPreparing||stage==Stage::vocalPreparing;
+    }
     void rebuildNarration(){
         narrationBounds={};narrationTextBounds={};
         grip.setSurface(panelBounds());
+        const bool thought=usesThoughtBubble(phase);
         if(languagePending||getWidth()<220||
-            (phase!=Stage::inputPreparing&&phase!=Stage::vocalPreparing&&phase!=Stage::vocalReady&&phase!=Stage::speech))return;
-        const bool thought=phase!=Stage::vocalReady&&phase!=Stage::speech;
+            (!thought&&phase!=Stage::vocalReady&&phase!=Stage::speech&&phase!=Stage::sessionRestored))return;
         const auto art=artworkBounds();
         const auto text=phase==Stage::inputPreparing?local("Routing mic to CH 1…","Rute mic ke CH 1…"):
-            phase==Stage::vocalPreparing?local("Setting up vocal FX…","Pasang FX vokal…"):hint;
+            phase==Stage::vocalPreparing?local("Setting up vocal FX…","Pasang FX vokal…"):
+            phase==Stage::sessionRestored?caption():hint;
         if(text.isEmpty())return;
         const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
         const int x=art.getRight()-7; // align the tail to the robot helmet
