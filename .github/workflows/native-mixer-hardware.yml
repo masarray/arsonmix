@@ -47,7 +47,6 @@ jobs:
       browser: ${{ steps.cutover.outputs.browser }}
       menu: ${{ steps.cutover.outputs.menu }}
       installer: ${{ steps.cutover.outputs.installer }}
-      defer_harmony: ${{ steps.cutover.outputs.defer_harmony }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -62,10 +61,6 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           subject="$(git log -1 --format=%s)"
-          case "$subject" in
-            *'[native-svg-harmony-deferred]'*'[native-svg-installer-preview]'*) echo 'defer_harmony=true' >> "$GITHUB_OUTPUT" ;;
-            *) echo 'defer_harmony=false' >> "$GITHUB_OUTPUT" ;;
-          esac
           case "$subject" in
             *'[native-svg-installer-preview]'*) echo 'installer=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'installer=false' >> "$GITHUB_OUTPUT" ;;
@@ -241,7 +236,6 @@ jobs:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       # Enables the opt-in audition only in this exact-branch FIELD job.
       FIELD_PREVIEW: 'true'
-      DEFER_HARMONY_V2: ${{ needs.cutover-request.outputs.defer_harmony }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -288,10 +282,7 @@ jobs:
       - name: Configure exact native pilot Release x64 (app only)
         shell: pwsh
         run: |
-          $harmonyProfile = if ($env:DEFER_HARMONY_V2 -ceq 'true') {
-            @('-DARMIX_NATIVE_SVG_RC_DEFER_HARMONY_V2=ON','-DARMIX_NATIVE_HARMONY_V2_CANDIDATE=OFF')
-          } else { @() }
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" @harmonyProfile
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
           foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
@@ -318,12 +309,10 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $avHead -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
           $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
           $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
-          $inventoryProfile = if ($env:DEFER_HARMONY_V2 -ceq 'true') { @('--defer-harmony-v2') } else { @() }
-          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json @inventoryProfile
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $inventory = Get-Content native-fx-inventory.json -Raw | ConvertFrom-Json
-          if ($inventory.exeSha256 -cne $manifest.exeSha256 -or
-              $inventory.harmonyV2Deferred -ne ($env:DEFER_HARMONY_V2 -ceq 'true')) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
+          if ($inventory.exeSha256 -cne $manifest.exeSha256) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
           $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
           $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
@@ -534,9 +523,6 @@ jobs:
               $cef.sourceCommit -cne $env:EXPECTED_SOURCE_SHA -or
               $cef.workspaceReceipt.adFilterTogglePreservedPcm -ne $true -or
               (Test-Path -LiteralPath dist/BrowserRuntime)) { throw 'NATIVE_INSTALLER_ARTIFACT_MISMATCH' }
-          if ($app.nativeFxInventory.harmonyV2Deferred -ne ('${{ needs.cutover-request.outputs.defer_harmony }}' -ceq 'true')) {
-            throw 'NATIVE_INSTALLER_HARMONY_RELEASE_SCOPE_MISMATCH'
-          }
           $app.browserRuntimeDelivery = 'VERIFIED'
           $app | Add-Member -NotePropertyName browserRuntime -NotePropertyValue @{
             sourceCommit=$env:EXPECTED_SOURCE_SHA; sdkSha256=$cef.sdkSha256

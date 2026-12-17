@@ -33,26 +33,6 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             + b"".join(cls.scenes.values())
         )
 
-    def test_native_installer_can_defer_only_harmony_v2(self):
-        flag = "ARMIX_NATIVE_HARMONY_V2_CANDIDATE"
-        profile = ("ARMIX_NATIVE_SVG_RC_DEFER_HARMONY_V2", "ARMIX_NATIVE_MIXER_PRIMARY", "ARMIX_NATIVE_WEBVIEW_FREE")
-        cache = "\n".join(f"{f}:BOOL={'OFF' if f == flag else 'ON'}" for f in ALL_NATIVE_FLAGS + profile).encode()
-        excluded = b"NATIVE_HARMONY_V2_PREPARE_EXCEPTION"
-        legacy = b"NATIVE_HARMONY_PREPARE_EXCEPTION"
-        markers = tuple(f"NATIVE_{v}_PREPARE_EXCEPTION".encode() for k, v in ALL_NATIVE_CATALOG.items() if k != "Harmony V2")
-        compiled = b"\0".join(markers + SONKU_NATIVE_EDITOR_MARKERS)
-        self.assertEqual(require_all_native_fx(cache, compiled, defer_harmony_v2=True),
-                         [k for k in ALL_NATIVE_CATALOG if k != "Harmony V2"])
-        with self.assertRaisesRegex(ValueError, "FIELD_DEFERRED_HARMONY_V2_COMPILED"):
-            require_all_native_fx(cache, compiled + excluded, defer_harmony_v2=True)
-        with self.assertRaisesRegex(ValueError, "FIELD_NATIVE_FX_NOT_COMPILED:Harmonice"):
-            require_all_native_fx(cache, compiled.replace(legacy, b"omitted"), defer_harmony_v2=True)
-        with self.assertRaisesRegex(ValueError, "FLAG_MISSING"):
-            require_all_native_fx(cache.replace(b"HARMONY_V2_CANDIDATE:BOOL=OFF", b"HARMONY_V2_CANDIDATE:BOOL=ON"),
-                                  compiled, defer_harmony_v2=True)
-        with self.assertRaisesRegex(ValueError, "FLAG_MISSING"):
-            require_all_native_fx(cache, compiled)
-
     def test_integrated_field_rejects_each_missing_fx_and_editor(self):
         cache = ("\n".join(f"{flag}:BOOL=ON" for flag in ALL_NATIVE_FLAGS) + "\n").encode()
         markers = tuple(f"NATIVE_{v}_PREPARE_EXCEPTION".encode() for v in ALL_NATIVE_CATALOG.values())
