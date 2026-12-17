@@ -855,6 +855,11 @@ public:
            active.getProperty("authorized",{})!=juce::var(true)){
             if(assistantRequest&&(smartIoStartup||smartIoSwitch)&&!audioPanel.isVisible()){
                 const auto needsMain=state=="NEEDS_REMAP"||state=="DEVICE_READY_MIXER_PENDING";
+                if(active.isObject()&&smartIoRecoveryInventory.isObject()){
+                    auto updated=smartIoRecoveryInventory.clone();
+                    updated.getDynamicObject()->setProperty("active",active);
+                    smartIoRecoveryInventory=std::move(updated);
+                }
                 showStartupAudioChoices(needsMain
                     ?smartIoToast.local("Device connected; MAIN is not routed.","Perangkat tersambung, tetapi MAIN belum tersambung.")
                     :smartIoToast.local("Device not ready. Choose another.","Perangkat belum siap. Pilih yang lain."));
@@ -1416,13 +1421,18 @@ private:
     }
     void showStartupAudioChoices(const juce::String& detail={}){
         const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
+        const bool hasPlayback=assistantPlaybackVerified(smartIoRecoveryInventory);
+        const auto purpose=smartIoSwitch||hasPlayback?NativeSmartIoToast::StartupPurpose::device:
+            NativeSmartIoToast::StartupPurpose::output;
         const auto recommended=smartIoSwitch?std::nullopt:assistantRecommendedDevice(smartIoRecoveryInventory,choices);
         smartIoToast.offerStartup(recommended?recommended->endpoints.playback:juce::String("Audio Asistant"),
             !choices.empty(),detail.isNotEmpty()?detail:choices.empty()
                 ?smartIoToast.local("No compatible device found","Tidak ada perangkat yang cocok")
                 :smartIoSwitch?smartIoToast.local("Choose a different device","Pilih perangkat lain")
+                :hasPlayback?smartIoToast.local("Output is already connected. Want to set up a mic?",
+                                               "Output sudah tersambung. Mau siapkan mic?")
                 :smartIoToast.local("No sound yet. Click to choose your output.","Belum ada suara. Klik untuk pilih output."),
-            recommended.has_value());
+            recommended.has_value(),purpose);
         if(smartIoSwitch)smartIoToast.setDeviceSwitchCancel();
     }
     void chooseStartupAudioDevice(){

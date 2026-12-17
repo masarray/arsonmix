@@ -219,10 +219,22 @@ inline std::vector<NativeDeviceEndpoints> assistantStartupChoices(const juce::va
     if(it!=options.end())std::rotate(options.begin(),it,it+1);
     return options;
 }
+// A verified, open device does not need output recovery merely because
+// the first-run flow is also offering a microphone.
+inline bool assistantPlaybackVerified(const juce::var& inventory){
+    const auto active=inventory.getProperty("active",{});
+    return inventory.getProperty("driverReadbackStale",{})==juce::var(false)&&
+        active.getProperty("driverReadbackStale",{})==juce::var(false)&&
+        active.getProperty("open",{})==juce::var(true)&&
+        active.getProperty("authorized",{})==juce::var(true)&&
+        active.getProperty("audioPathCode",{})!=juce::var("NATIVE_ROUTE_UNBOUND")&&
+        active.getProperty("playbackDevice",{}).toString().isNotEmpty();
+}
 // Reuse CONTROL-ranked verified hardware; never promote the first row of
 // an arbitrary inventory or a virtual cable to a recommended device.
 inline std::optional<NativeRecoveryOutput> assistantRecommendedDevice(const juce::var& inventory,
         const std::vector<NativeDeviceEndpoints>& choices){
+    if(assistantPlaybackVerified(inventory))return {};
     if(const auto recovery=recoveryOutputCandidate(inventory);recovery&&
        std::find(choices.begin(),choices.end(),recovery->endpoints)!=choices.end())return recovery;
     const auto asio=firstSetupAsioCandidate(inventory);

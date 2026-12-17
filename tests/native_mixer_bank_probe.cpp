@@ -4712,6 +4712,12 @@ int runBankProbe(int argc,char** argv){
         check(offered.size()==3&&offered[0]==NativeDeviceEndpoints{"ASIO","USB Interface","USB Interface"}&&
             offered[1]==NativeDeviceEndpoints{"Windows Audio","Built-in Mic","Built-in Speakers"}&&
             offered[2].capture.isEmpty(),"verified interface first; Windows mic and output-only remain real explicit choices");
+        check(assistantPlaybackVerified(startupCatalog)&&!assistantRecommendedDevice(startupCatalog,offered),
+            "do not recommend replacing verified playback when the user has not selected a mic");
+        auto unboundCatalog=startupCatalog.clone();
+        unboundCatalog.getProperty("active",{}).getDynamicObject()->setProperty("audioPathCode","NATIVE_ROUTE_UNBOUND");
+        check(!assistantPlaybackVerified(unboundCatalog),
+            "an open interface without an admitted MAIN route still needs output setup");
         const auto chosen=nativeDeviceRequest(startupCatalog,offered[0].backend,offered[0].capture,offered[0].playback,0.,0,"native-io-startup-test",true);
         check(chosen.getProperty("config",{}).getProperty("seedStarterInputs",{})==juce::var(true)&&
             submitted==1&&use->isShowing()&&use->getButtonText()=="Choose device"&&manual->isShowing()&&

@@ -308,14 +308,16 @@ public:
         if(phase==Stage::standby)refreshIdle();
     }
     juce::Component& choiceAnchor() noexcept {return useDevice;}
-    void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail,bool recommended=false){
+    enum class StartupPurpose { output, device };
+    void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail,
+                      bool recommended=false,StartupPurpose purpose=StartupPurpose::output){
         offerRecovery(deviceName,detail);
         if(!recoveryShowing())return;
-        startupPrompt=true;
-        recommendedStartup=recommended&&choices;
+        startupPrompt=true;startupPurpose=purpose;
+        recommendedStartup=recommended&&choices&&purpose==StartupPurpose::output;
         needsManualHelp=!choices&&detail!="Looking for your audio device";
-        useDevice.setButtonText(recommendedStartup?local("See recommended output","Lihat output saran"):
-                                                   local("Choose audio output","Pilih output audio"));
+        useDevice.setButtonText(startupActionCaption());
+        setTitle(caption());
         useDevice.setVisible(choices);
         resized();repaint();
     }
@@ -437,7 +439,8 @@ public:
                 if(switchPrompt)return local("Change audio device?","Ganti perangkat audio?");
                 if(standbyConsent)return local("Use this output?","Pakai output ini?");
                 if(recommendedStartup)return local("Recommended output","Output disarankan");
-                return startupPrompt?local("Choose your audio device","Pilih perangkat audio"):local("Choose an output","Pilih output");
+                return startupPrompt&&startupPurpose==StartupPurpose::device?
+                    local("Choose your audio device","Pilih perangkat audio"):local("Choose an output","Pilih output");
         }
         return {};
     }
@@ -636,6 +639,11 @@ private:
         audioActions.setVisible(!languagePending);
         languageId.setVisible(languagePending);languageEn.setVisible(languagePending);
     }
+    juce::String startupActionCaption() const {
+        if(recommendedStartup)return local("See recommended output","Lihat output saran");
+        return startupPurpose==StartupPurpose::device?local("Choose device","Pilih perangkat"):
+            local("Choose audio output","Pilih output audio");
+    }
     void chooseLanguage(bool useId){
         if(!languagePending)return;
         languagePending=false;indonesian=useId;
@@ -648,7 +656,7 @@ private:
                 useDevice.setButtonText(local("Yes","Ya"));
                 manual.setButtonText(local("No","Tidak"));
             }else{
-                useDevice.setButtonText(startupPrompt?local("Choose device","Pilih perangkat"):local("Use this device","Pakai perangkat ini"));
+                useDevice.setButtonText(startupPrompt?startupActionCaption():local("Use this device","Pakai perangkat ini"));
                 manual.setButtonText(switchChoosing?local("Cancel","Batal"):local("Manual setup","Atur manual"));
             }
         }
@@ -1078,6 +1086,7 @@ private:
     bool dragHeld=false,dragged=false;
     juce::uint32 started=0,motionStarted=0,life=0,lastEngaged=0;
     bool recommendedStartup=false;
+    StartupPurpose startupPurpose=StartupPurpose::output;
     float surfaceAlpha=1.f;
     bool overlayAvailable=false,dismissed=false;
 };
