@@ -647,17 +647,7 @@ public:
 
     void paint(juce::Graphics& g) override {
         const int width=getWidth(),height=faceHeight;
-        // Actual operator-supplied horizontal brushed-aluminium texture.
-        // One decode in the editor constructor; one cached Image draw here.
-        if(brushedMetal_.isValid())
-            g.drawImageWithin(brushedMetal_,0,0,width,height,
-                juce::RectanglePlacement::stretchToFit);
-        else
-            g.fillAll(juce::Colour::fromRGB(160,161,161));
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colours::white.withAlpha(.08f),0.f,0.f,
-            juce::Colours::black.withAlpha(.03f),0.f,static_cast<float>(height),false));
-        g.fillRect(0,0,width,height);
+        paintBrushedMetal(g,{0,0,width,height});
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
         g.drawRect(juce::Rectangle<int>(0,0,width,height).reduced(1),1);
         g.setColour(juce::Colour::fromRGB(33,46,52));
@@ -804,23 +794,45 @@ private:
             suspect_=-1;candidate_=-1;candidateTicks_=0;repaint(area);
         }
     }
+    void paintBrushedMetal(juce::Graphics& g,juce::Rectangle<int> area) const {
+        // Identical image and lighting for the approved GEQ face and drawer.
+        if(brushedMetal_.isValid())
+            g.drawImageWithin(brushedMetal_,area.getX(),area.getY(),area.getWidth(),area.getHeight(),
+                              juce::RectanglePlacement::stretchToFit);
+        else {
+            g.setColour(juce::Colour::fromRGB(160,161,161));g.fillRect(area);
+        }
+        g.setGradientFill(juce::ColourGradient(
+            juce::Colours::white.withAlpha(.08f),0.f,float(area.getY()),
+            juce::Colours::black.withAlpha(.03f),0.f,float(area.getBottom()),false));
+        g.fillRect(area);
+    }
     void paintSpectrumRail(juce::Graphics& g){
         const int w=getWidth();
-        g.setColour(juce::Colour(0xff0b1720));g.fillRect(0,faceHeight,w,drawerRailHeight);
-        g.setColour(juce::Colour(0xff2d4654));g.drawRoundedRectangle(14.f,280.f,float(w-28),29.f,4.f,1.f);
-        g.setFont(inter(10.f));g.setColour(juce::Colour(0xff92afbd));
+        const auto drawer=juce::Rectangle<int>(0,faceHeight,w,spectrum_?drawerHeight:drawerRailHeight);
+        if(!g.getClipBounds().intersects(drawer))return;
+        paintBrushedMetal(g,drawer);
+        g.setColour(juce::Colour(0xff78858a));g.drawRoundedRectangle(14.f,280.f,float(w-28),29.f,4.f,1.f);
+        g.setFont(inter(10.f));g.setColour(juce::Colour(0xff344a53));
         g.drawText("POST EQ  /  dBFS",w-176,281,144,26,juce::Justification::centredRight);
     }
     void paintSpectrum(juce::Graphics& g){
         const auto width=getWidth(),top=faceHeight+31;
         const auto first=viewport_.getX();
         const auto cell=float(bandCellWidth);
-        juce::Graphics::ScopedSaveState clip(g);
+        const auto chart=juce::Rectangle<int>(14,top,width-28,drawerHeight-36);
+        if(!g.getClipBounds().intersects(chart))return;
+        const auto inset=chart.toFloat();
         constexpr float y0=314.f,base=398.f;
-        g.setColour(juce::Colour(0xff081219));g.fillRect(0,top,width,drawerHeight-31);
-        g.setColour(juce::Colour(0xff263a46));g.drawRect(0,top,width,drawerHeight-31);
-        g.setColour(juce::Colour(0xffcde9f0));g.setFont(inter(12.f,true));
-        
+        constexpr int segmentCount=12;
+        constexpr float pitch=(base-y0)/float(segmentCount),separator=2.f;
+        // Recessed metal bevel is two fixed strokes, not a live image blur.
+        g.setColour(juce::Colour(0xffd3dadd));
+        g.drawRoundedRectangle(inset.translated(0.f,1.f),4.f,2.f);
+        g.setColour(juce::Colour(0xff222b2f));
+        g.fillRoundedRectangle(inset,4.f);
+        g.setColour(juce::Colours::black);
+        g.fillRoundedRectangle(inset.reduced(1.5f),3.f);
         g.setColour(juce::Colour(0xff7e9ba8));g.setFont(inter(10.f));
         const auto status=suspect_>=0?juce::String("Persistent peak: ")+
             juce::String(graphicEq31Hz[static_cast<std::size_t>(suspect_)],
@@ -829,31 +841,53 @@ private:
         g.drawText(status,first,top+104,viewport_.getWidth(),16,juce::Justification::centredRight);
         for(int i=0;i<4;++i){
             const auto y=y0+(base-y0)*float(i)/3.f;
-            g.setColour(juce::Colour(0xff263541));
+            g.setColour(juce::Colour(0xff1a2126));
             g.drawHorizontalLine(juce::roundToInt(y),float(first),float(first+viewport_.getWidth()));
-            g.setColour(juce::Colour(0xff7893a2));
-            g.drawText(juce::String(-24*i),0,juce::roundToInt(y)-6,first-7,12,juce::Justification::centredRight);
+            g.setColour(juce::Colour(0xff93a0a7));
+            g.drawText(juce::String(-24*i),17,juce::roundToInt(y)-6,first-22,12,juce::Justification::centredRight);
         }
-        g.reduceClipRegion(first,top,viewport_.getWidth(),drawerHeight);
-        const auto anchorY=[&](float dB){return base-(base-y0)*(dB+72.f)/72.f;};
-        for(std::size_t i=0;i<spectrumDb_.size();++i){
-            const auto x=float(first-viewport_.getViewPositionX())+(float(i)+.5f)*cell;
-            const auto w=std::min(cell*.58f,22.f);
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(first,top,viewport_.getWidth(),chart.getHeight());
+        const auto steps=[=](float db) noexcept{
+            return juce::jlimit(0,segmentCount,juce::roundToInt((db+72.f)/6.f));
+        };
+        // Pass 1: one gradient plane per lit column; snap height to a whole cell.
+        const auto bandX=[&](std::size_t i){
+            return float(first-viewport_.getViewPositionX())+(float(i)+.5f)*cell;
+        };
+        const auto bandColour=[](std::size_t i){
             const float hue=i<10?.095f+.009f*float(i):i<22?.38f+.015f*float(i-10):.64f+.025f*float(i-22);
-            const auto active=juce::Colour::fromHSV(hue,.65f,1.f,1.f);
-            const auto level=anchorY(spectrumDb_[i]);
-            if(base-level>=1.f){
-                const auto shape=juce::Rectangle<float>(x-w*.5f,level,w,base-level);
-                g.setColour(active.withAlpha(.11f));g.fillRoundedRectangle(shape.expanded(3.f,1.f),4.f);
-                g.setGradientFill(juce::ColourGradient(active.brighter(.27f),x,level,active.darker(.7f),x,base,false));
-                g.fillRoundedRectangle(shape,3.f);
-                g.setColour(active.brighter(.58f).withAlpha(.8f));g.fillEllipse(x-w*.5f,level,w,3.f);
+            return juce::Colour::fromHSV(hue,.70f,1.f,1.f);
+        };
+        const auto w=std::min(cell*.63f,24.f);
+        for(std::size_t i=0;i<spectrumDb_.size();++i){
+            const auto left=bandX(i)-w*.5f;
+            const auto active=bandColour(i);
+            g.setColour(juce::Colour(0xff11191d));
+            g.fillRect(left,y0,w,base-y0);
+            if(const int lit=steps(spectrumDb_[i]);lit>0){
+                juce::ColourGradient ramp(active.brighter(.65f),0.f,y0,active.darker(.44f),0.f,base,false);
+                ramp.addColour(.55,active);
+                g.setGradientFill(ramp);
+                g.fillRect(left,base-float(lit)*pitch,w,float(lit)*pitch);
             }
-            if(spectrumPeak_[i]>-71.8f){
-                g.setColour(static_cast<int>(i)==suspect_?juce::Colour(0xffffb25a):active.withAlpha(.8f));
-                g.fillRoundedRectangle(x-w*.5f,anchorY(spectrumPeak_[i])-1.f,w,2.f,1.f);
+        }
+        // Pass 2: the opaque black rectangular LED frame over the gradient.
+        // One shared separator strip per row rather than 31 x 12 gap draws.
+        g.setColour(juce::Colours::black);
+        for(int i=0;i<segmentCount;++i){
+            const auto y=y0+float(i)*pitch;
+            g.fillRect(float(first),y,float(viewport_.getWidth()),separator);
+        }
+        // Peak hold sits in the corresponding cell, visually separate from level.
+        for(std::size_t i=0;i<spectrumDb_.size();++i){
+            const auto x=bandX(i);
+            const bool marked=static_cast<int>(i)==suspect_;
+            if(const int peak=steps(spectrumPeak_[i]);peak>0){
+                g.setColour(marked?juce::Colour(0xffffb25a):bandColour(i).brighter(.7f));
+                g.fillRect(x-w*.5f,base-float(peak)*pitch+separator,w,1.5f);
             }
-            g.setColour(static_cast<int>(i)==suspect_?juce::Colour(0xffffb25a):juce::Colour(0xffa7bec9));
+            g.setColour(marked?juce::Colour(0xffffb25a):juce::Colour(0xffb1bcc2));
             g.drawText(graphicEq31Labels[i],juce::roundToInt(x-cell*.5f),404,
                        juce::roundToInt(cell),14,juce::Justification::centred);
         }
