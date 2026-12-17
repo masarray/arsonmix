@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
+const src = read('tools/browser-source-probe/youtube_standard_script.inc').split('R"ARSONYT(')[1].split(')ARSONYT"')[0];
+const broker = read('tools/browser-source-probe/cef_workspace_win.cpp');
+const player = '({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"123"},' +
+    '"streamingData":{"adaptiveFormats":[{"url":"https://media.example/video"}]},' +
+    '"adPlacements":[1],"adSlots":[2],"playerAds":[3]})';
+function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false} = {}) {
+    let style, listener;
+    const window = {};
+    window.top = subframe ? {} : window;
+    class Response {
+        constructor(url, value) { this.url = url; this.value = value; this.calls = 0; }
+        async json() { ++this.calls; return this.value; }
+    }
+    const document = {
+        readyState: 'loading',
+        head: {append(s) { style = s; }},
+        createElement() { return {remove() { style = undefined; }}; },
+        addEventListener(name, callback, options) {
+            assert.equal(name, 'DOMContentLoaded');
+            assert.equal(options.once, true);
+            listener = callback;
+        }
+    };
+    const context = vm.createContext({window, location: new URL(url), document, URL, Response});
+    const evalJS = (s) => vm.runInContext(s, context);
+    evalJS(src);
+    return {evalJS, runReady: () => listener?.(), style: () => style, Response};
+}
+
+test('removes only ad descriptors from playable video or playlist data', () => {
+    const {evalJS} = make();
+    const desc = evalJS('JSON.parse(JSON.stringify(' + player + '))');
+    assert.deepEqual(Object.keys(desc), ['playabilityStatus','videoDetails','streamingData']);
+    assert.equal(desc.streamingData.adaptiveFormats[0].url, 'https://media.example/video');
+    const initial = evalJS('window.ytInitialPlayerResponse = ' + player + '; window.ytInitialPlayerResponse');
+    assert.equal(initial.adPlacements, undefined);
+    assert.equal(initial.streamingData.adaptiveFormats[0].url, 'https://media.example/video');
+    const list = evalJS('JSON.parse(JSON.stringify([{playerResponse:' + player + '},{ads:[1],adSlots:[2]}]))');
+    assert.equal(list[0].playerResponse.adSlots, undefined);
+    assert.equal(list[1].adSlots[0], 2);
+    assert.equal(evalJS("JSON.parse('{\"adSlots\":[8]}').adSlots[0]"),8);
+    const restricted = evalJS('JSON.parse(JSON.stringify({...'+ player + ',playabilityStatus:{status:"LOGIN_REQUIRED"}}))');
+    assert.equal(restricted.adSlots[0], 2);
+    const revived = evalJS('JSON.parse(JSON.stringify(' + player + '), (k,v) => v)');
+    assert.equal(revived.adSlots[0], 2);
+});
+
+test('media/CDN, unrelated sites, embeds, subframes and other origins are untouched', async () => {
+    for (const url of ['https://www.youtube.com.evil.test/watch','https://music.youtube.com/watch',
+        'https://www.youtube.com/embed/123','https://www.youtube.com/tv','http://www.youtube.com/watch']) {
+        assert.equal(make(url).evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'), 2);
+    }
+    assert.equal(make(undefined,{subframe:true}).evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'), 2);
+    const {evalJS,Response} = make();
+    for (const url of ['https://media.example/videoplayback', 'https://www.youtube.com/youtubei/v1/next',
+        'https://offsite.test/youtubei/v1/player']) {
+        const value = evalJS(player);
+        const res = new Response(url, value);
+        assert.equal(await res.json(),value);
+        assert.equal(value.adSlots[0], 2);
+        assert.equal(res.calls, 1);
+    }
+    const value = evalJS(player);
+    const res = new Response('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', value);
+    assert.equal(await res.json(),value);
+    assert.equal(value.adSlots, undefined);
+    assert.equal(res.calls, 1);
+});
+
+test('site UI has one stylesheet, removable and no transport or polling', () => {
+    const {evalJS, runReady, style} = make();
+    runReady();
+    assert.match(style().textContent, /ytd-ad-slot-renderer/);
+    assert.doesNotMatch(style().textContent, /video-ads|video-stream/);
+    assert.doesNotMatch(src, /setInterval|MutationObserver|\.pause\(|\.play\(|currentTime[ ]*=/);
+    const old = style();
+    evalJS(src);
+    assert.equal(style(), old);
+    evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    assert.equal(style(), undefined);
+    assert.equal(evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'),2);
+});
+
+test('production broker registers static code for new documents without opening DevTools or reloading', () => {
+    const integration = broker.slice(broker.indexOf('void configurePageFilter'),broker.indexOf('static int filterKind'));
+    assert.match(integration,/Page\.addScriptToEvaluateOnNewDocument/);
+    assert.match(integration,/Page\.removeScriptToEvaluateOnNewDocument/);
+    assert.match(integration,/youtube_standard_script\.inc/);
+    assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
+    assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
+    assert.match(broker,/Never cancel navigations, media, subframes, styles, or fetch\/XHR/);
+});

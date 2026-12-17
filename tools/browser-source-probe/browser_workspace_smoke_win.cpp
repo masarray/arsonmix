@@ -212,11 +212,12 @@ int wmain(int argc,wchar_t** argv){
         if(Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adFilterPending))return finish(23);
         Mail::Event optIn{};optIn.op=Mail::Op::setAdFilter;optIn.a=1;
         browserHeard=false;
-        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&Mail::adFilterEnabled)&&
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adPageScriptRegistered))==
+            (Mail::adFilterEnabled|Mail::adPageScriptRegistered)&&
             ingress.transferredFrames()>framesBefore+4800&&browserHeard&&graphOk;}))return finish(23);
         optIn.a=0;
         if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&
-            (Mail::adFilterEnabled|Mail::adFilterPending|Mail::adFilterFailed))==0;}))return finish(23);
+            (Mail::adFilterEnabled|Mail::adFilterPending|Mail::adFilterFailed|Mail::adPageScriptRegistered))==0;}))return finish(23);
     }
     m.resize(800,500,1000);
     if(!wait([&]{return color(800,500,0x008040);}))return finish(8);

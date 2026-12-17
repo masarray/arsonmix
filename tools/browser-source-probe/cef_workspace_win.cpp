@@ -104,6 +104,22 @@ public:
         audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
     }
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool success,const void* result,std::size_t size)override{
+    #if defined(ARMIX_BROWSER_AD_FILTER)
+        if(pageFilterRequest_&&id==pageFilterRequest_){
+            const bool adding=pageFilterAdding_;
+            pageFilterRequest_=0;
+            if(adding&&success&&result&&size<=4096){
+                auto json=CefParseJSON(result,size,JSON_PARSER_RFC);
+                auto dict=json?json->GetDictionary():nullptr;
+                if(dict)pageFilterId_=dict->GetString("identifier");
+            }
+            if(!adding&&success)pageFilterId_.clear();
+            // A toggle arriving during an asynchronous command gets the last word.
+            if(filterWanted_!=adding&&(!adding||!pageFilterId_.empty()))
+                configurePageFilter();
+            return;
+        }
+#endif
         if(!mediaRequest_||id!=mediaRequest_)return;
         mediaRequest_=0;
         auto outcome=Mail::MediaState::blocked;
@@ -231,6 +247,44 @@ private:
 #endif
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
+    void configurePageFilter(){
+        if(!browser_)return;
+        auto host=browser_->GetHost();
+        if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
+        if(!mediaObservation_)return;
+        // Turn off the active document immediately; the listener removal only
+        // covers subsequent documents. No browser reload or transport action.
+        if(!filterWanted_){
+            if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
+                frame->ExecuteJavaScript(
+                    "if(location.origin==='https://www.youtube.com')window[Symbol.for('arsonmix.youtube.standard.v1')]?.(false);",
+                    frame->GetURL(),0);
+        }
+        if(pageFilterRequest_)return;
+        const bool registered=!pageFilterId_.empty();
+        if(filterWanted_==registered){
+            if(filterWanted_){
+                if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
+                    frame->ExecuteJavaScript(
+                        "if(location.origin==='https://www.youtube.com')window[Symbol.for('arsonmix.youtube.standard.v1')]?.(true);",
+                        frame->GetURL(),0);
+            }
+            return;
+        }
+        auto params=CefDictionaryValue::Create();
+        pageFilterAdding_=filterWanted_;
+        if(pageFilterAdding_){
+            static constexpr char source[]=
+#include "youtube_standard_script.inc"
+            ;
+            params->SetString("source", source);
+            // Only future documents get their JavaScript hooks at document start.
+            pageFilterRequest_=host->ExecuteDevToolsMethod(0,"Page.addScriptToEvaluateOnNewDocument",params);
+        }else{
+            params->SetString("identifier",pageFilterId_);
+            pageFilterRequest_=host->ExecuteDevToolsMethod(0,"Page.removeScriptToEvaluateOnNewDocument",params);
+        }
+    }
     static int filterKind(cef_resource_type_t type)noexcept{
         // Never cancel navigations, media, subframes, styles, or fetch/XHR.
         if(type==RT_SCRIPT)return 1;
@@ -242,10 +296,14 @@ private:
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);
-        const auto flags=baseReady|Mail::adFilterProtocol|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
+        const auto flags=baseReady|Mail::adFilterProtocol|
+            (pageFilterId_.empty()?0:Mail::adPageScriptRegistered)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
     }
+    int pageFilterRequest_{};
+    bool pageFilterAdding_{};
+    CefString pageFilterId_;
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
 #endif
@@ -337,6 +395,7 @@ private:
 #if defined(ARMIX_BROWSER_AD_FILTER)
                 filterWanted_=e.a!=0;
                 if(filterWanted_)armix_ad_filter_begin();
+                configurePageFilter();
                 syncAdFilter();
 #endif
                 break;

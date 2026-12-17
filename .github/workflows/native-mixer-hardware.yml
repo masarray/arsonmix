@@ -413,7 +413,7 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SOURCE_SHA) { throw 'BROWSER_FIELD_SOURCE_MISMATCH' }
-          node --test tests/browser_webview_source_contract.test.cjs tests/browser_media_toggle_contract.test.mjs
+          node --test tests/browser_webview_source_contract.test.cjs tests/browser_media_toggle_contract.test.mjs tests/browser_youtube_standard.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
