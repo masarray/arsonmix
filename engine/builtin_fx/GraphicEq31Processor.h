@@ -840,6 +840,7 @@ private:
                          graphicEq31Hz[static_cast<std::size_t>(suspect_)]==31.5?1:0)+" Hz":
             juce::String(quietTicks_>=13?"Waiting for signal":"");
         g.setFont(inter(9.f));g.setColour(juce::Colour(0xffa0adb3));
+        const auto plotRight=first+viewport_.getWidth();
         const int axisRight=chart.getRight()-54;
         g.drawText("dBFS",axisRight+8,288,32,12,juce::Justification::centredLeft);
         g.setColour(suspect_>=0?juce::Colour(0xffffb25a):juce::Colour(0xffa0adb3));
