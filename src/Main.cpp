@@ -554,9 +554,16 @@ public:
             const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
             const auto saved=prefs.existsAsFile()&&prefs.getSize()<=12?prefs.loadFileAsString().trim():juce::String{};
             const int preferred=saved=="50"?50:saved=="75"?75:100;
+            geqPreferredSize_=preferred;
+            fixedFace_->setAuthoredHeight(armix::builtin_fx::GraphicEq31Editor::faceHeight+
+                armix::builtin_fx::GraphicEq31Editor::drawerRailHeight);
             const int applied=applyGeqFaceSize(preferred,false);
             setContentNonOwned(fixedFace_.get(),true);
             geq->bindHostFaceSize(applied,[this](int request){return applyGeqFaceSize(request,true);});
+            geq->bindHostDrawerSize([this,geq](int height){
+                fixedFace_->setAuthoredHeight(height);
+                geq->reflectHostFaceSize(applyGeqFaceSize(geqPreferredSize_,false));
+            });
         }else setContentNonOwned (editor, true);
         editor->addMouseListener(this,true); // descendant JUCE controls, not a new editor owner
         centreWithSize(getWidth(),getHeight());
@@ -629,7 +636,11 @@ public:
         if(auto* editor=ownedEditor_.get()){
             editor->removeMouseListener(this);
             if(fixedFace_)
-                static_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)->bindHostFaceSize(100,{});
+                {
+                    auto* geq=static_cast<armix::builtin_fx::GraphicEq31Editor*>(editor);
+                    geq->bindHostDrawerSize({});
+                    geq->bindHostFaceSize(100,{});
+                }
         }
         clearContentComponent();
         fixedFace_.reset(); // detach transformed face before releasing its editor
@@ -726,6 +737,7 @@ private:
         if(isVisible()&&display)
             setTopLeftPosition(armix::ui::FixedFxFace::clampOrigin(origin,{getWidth(),getHeight()},display->userArea));
         if(savePreference&&armix::ui::FixedFxFace::valid(requested)){
+            geqPreferredSize_=requested;
             const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
             (void)prefs.replaceWithText(juce::String(requested));
         }
@@ -742,6 +754,7 @@ private:
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
     std::unique_ptr<armix::ui::FixedFxFace> fixedFace_;
+    int geqPreferredSize_=100;
     armix::ui::FloatingCaptionLookAndFeel floatingCaption_;
     bool everPresented_=false;
 };

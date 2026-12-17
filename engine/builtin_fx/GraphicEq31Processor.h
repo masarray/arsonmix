@@ -4,6 +4,7 @@
 #include "../../src/FxCaptionPower.h"
 #include "NativeMidiScalarOwner.h"
 #include "GraphicEq31Core.h"
+#include "GraphicEq31Spectrum.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -134,6 +135,7 @@ public:
            !queuedGeq_.empty())return false;
         float peak=0.f;
         if(!core_.tryUnityPeak(left,right,static_cast<std::size_t>(frames),peak))return false;
+        spectrum_.push(left,right,frames,core_.sampleRate());
         // Equivalent to settled unity multiplication, with the same meter.
         // No edit ACK is consumed here; first changed block uses processBlock.
         peak_.store(peak,std::memory_order_relaxed);
@@ -167,7 +169,9 @@ public:
             peak=std::max(peak,std::max(std::abs(l[n]),std::abs(r[n])));
         }
         peak_.store(peak,std::memory_order_relaxed);
+        spectrum_.push(l,r,count,core_.sampleRate());
     }
+    GraphicEq31SpectrumTap& spectrumTap() noexcept {return spectrum_;}
     void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override {}
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
     void getStateInformation(juce::MemoryBlock& destination) override {
@@ -369,6 +373,7 @@ private:
     juce::SmoothedValue<float,juce::ValueSmoothingTypes::Linear> levelGain_;
     float lastLevelDb_=0.f;
     std::atomic<float> peak_{0.f};
+    GraphicEq31SpectrumTap spectrum_;
     std::atomic<std::uint32_t> presetWriteSeq_{0u};
     struct GeqEdit {uint64_t id=0;size_t index=0;float db=0;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     FxSpsc<GeqEdit,16> queuedGeq_{};
@@ -461,6 +466,12 @@ public:
         requestFaceSize_=std::move(request);
         for(auto* b:sizeButtons())b->setVisible(bool(requestFaceSize_));
         setFaceSelection(initial);resized();
+    }
+    static constexpr int faceHeight=280,drawerRailHeight=36,drawerHeight=156;
+    void reflectHostFaceSize(int value){setFaceSelection(value);}
+    void bindHostDrawerSize(std::function<void(int)> request){
+        requestDrawerSize_=std::move(request);
+        drawerToggle_.setVisible(bool(requestDrawerSize_));resized();
     }
     using StereoMeterSteps=std::array<int,2>;
     void bindHostStereoMeter(std::function<StereoMeterSteps()> readback){
@@ -601,10 +612,17 @@ public:
         addMouseListener(this,true);
         setResizeLimits(860,280,1760,280);
         setSize(1430,280);
+        drawerToggle_.setComponentID("geq31.spectrum.toggle");
+        drawerToggle_.setClickingTogglesState(false);
+        drawerToggle_.setTooltip("Show or hide the live post-EQ spectrum");
+        addChildComponent(drawerToggle_);
+        drawerToggle_.onClick=[this]{toggleSpectrum();};
+        spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);
         startTimerHz(6); // GUI-only external host readback; no audio work
     }
 
     ~GraphicEq31Editor() override {
+        processor_.spectrumTap().setRequested(false);
         removeMouseListener(this);
         dragWindow_=nullptr;
         stopTimer();
@@ -628,7 +646,7 @@ public:
 
 
     void paint(juce::Graphics& g) override {
-        const int width=getWidth(),height=getHeight();
+        const int width=getWidth(),height=faceHeight;
         // Actual operator-supplied horizontal brushed-aluminium texture.
         // One decode in the editor constructor; one cached Image draw here.
         if(brushedMetal_.isValid())
@@ -639,9 +657,9 @@ public:
         g.setGradientFill(juce::ColourGradient(
             juce::Colours::white.withAlpha(.08f),0.f,0.f,
             juce::Colours::black.withAlpha(.03f),0.f,static_cast<float>(height),false));
-        g.fillRect(getLocalBounds());
+        g.fillRect(0,0,width,height);
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
-        g.drawRect(getLocalBounds().reduced(1),1);
+        g.drawRect(juce::Rectangle<int>(0,0,width,height).reduced(1),1);
         g.setColour(juce::Colour::fromRGB(33,46,52));
         g.setFont(inter(19.f,true));
         g.drawText("Graphic EQ 31",20,7,186,30,juce::Justification::centredLeft);
@@ -686,6 +704,8 @@ public:
         g.drawText(juce::String(level_.getValue(),1)+" dB",
                    outputRailX(),238,
                    rightRailWidth,20,juce::Justification::centred);
+        if(requestDrawerSize_)paintSpectrumRail(g);
+        if(spectrum_)paintSpectrum(g);
     }
     void paintOverChildren(juce::Graphics& g) override {
         // Same ImmerSIB visual language; from host readback only.
@@ -740,9 +760,104 @@ public:
         }
         power_.setBounds(r-73,11,24,24);
         close_.setBounds(r-45,11,24,24);
+        drawerToggle_.setBounds(14,281,112,26);
     }
 
 private:
+    void toggleSpectrum(){
+        if(!requestDrawerSize_)return;
+        if(spectrum_){
+            processor_.spectrumTap().setRequested(false);spectrum_.reset();
+        }else spectrum_=std::make_unique<GraphicEq31Spectrum>();
+        spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);hold_.fill(0);
+        suspect_=-1;candidate_=-1;candidateTicks_=0;quietTicks_=0;
+        drawerToggle_.setToggleState(bool(spectrum_),juce::dontSendNotification);
+        drawerToggle_.setButtonText(spectrum_?"Spectrum  -":"Spectrum  +");
+        requestDrawerSize_(faceHeight+(spectrum_?drawerHeight:drawerRailHeight));
+        processor_.spectrumTap().setRequested(bool(spectrum_)&&isShowing());
+        startTimerHz(spectrum_?24:6);
+        repaint();
+    }
+    void refreshSpectrum(){
+        const auto area=juce::Rectangle<int>(0,faceHeight,getWidth(),drawerHeight);
+        GraphicEq31Spectrum::Bands db{};
+        if(spectrum_->poll(processor_.spectrumTap(),db)){
+            quietTicks_=0;
+            int candidate=-1;float prominence=12.f;
+            for(std::size_t i=1;i+1<db.size();++i){
+                const auto margin=db[i]-std::max(db[i-1],db[i+1]);
+                if(db[i]>-33.f&&margin>prominence){candidate=static_cast<int>(i);prominence=margin;}
+            }
+            if(candidate<0||candidate!=candidate_){candidate_=candidate;candidateTicks_=0;}
+            else if(candidateTicks_<12)++candidateTicks_;
+            suspect_=candidateTicks_>=12?candidate_:-1;
+            for(std::size_t i=0;i<db.size();++i){
+                spectrumDb_[i]=std::max(db[i],spectrumDb_[i]-2.f);
+                if(spectrumDb_[i]>=spectrumPeak_[i]){
+                    spectrumPeak_[i]=spectrumDb_[i];hold_[i]=18;
+                }else if(hold_[i]>0)--hold_[i];
+                else spectrumPeak_[i]=std::max(spectrumDb_[i],spectrumPeak_[i]-1.4f);
+            }
+            repaint(area);
+        }else if(quietTicks_<13&&++quietTicks_==13){
+            spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);hold_.fill(0);
+            suspect_=-1;candidate_=-1;candidateTicks_=0;repaint(area);
+        }
+    }
+    void paintSpectrumRail(juce::Graphics& g){
+        const int w=getWidth();
+        g.setColour(juce::Colour(0xff0b1720));g.fillRect(0,faceHeight,w,drawerRailHeight);
+        g.setColour(juce::Colour(0xff2d4654));g.drawRoundedRectangle(14.f,280.f,float(w-28),29.f,4.f,1.f);
+        g.setFont(inter(10.f));g.setColour(juce::Colour(0xff92afbd));
+        g.drawText("POST EQ  /  dBFS",w-176,281,144,26,juce::Justification::centredRight);
+    }
+    void paintSpectrum(juce::Graphics& g){
+        const auto width=getWidth(),top=faceHeight+31;
+        const auto first=viewport_.getX();
+        const auto cell=float(bandCellWidth);
+        juce::Graphics::ScopedSaveState clip(g);
+        constexpr float y0=314.f,base=398.f;
+        g.setColour(juce::Colour(0xff081219));g.fillRect(0,top,width,drawerHeight-31);
+        g.setColour(juce::Colour(0xff263a46));g.drawRect(0,top,width,drawerHeight-31);
+        g.setColour(juce::Colour(0xffcde9f0));g.setFont(inter(12.f,true));
+        
+        g.setColour(juce::Colour(0xff7e9ba8));g.setFont(inter(10.f));
+        const auto status=suspect_>=0?juce::String("Persistent peak: ")+
+            juce::String(graphicEq31Hz[static_cast<std::size_t>(suspect_)],
+                         graphicEq31Hz[static_cast<std::size_t>(suspect_)]==31.5?1:0)+" Hz":
+            juce::String(quietTicks_>=13?"Waiting for signal":"");
+        g.drawText(status,first,top+104,viewport_.getWidth(),16,juce::Justification::centredRight);
+        for(int i=0;i<4;++i){
+            const auto y=y0+(base-y0)*float(i)/3.f;
+            g.setColour(juce::Colour(0xff263541));
+            g.drawHorizontalLine(juce::roundToInt(y),float(first),float(first+viewport_.getWidth()));
+            g.setColour(juce::Colour(0xff7893a2));
+            g.drawText(juce::String(-24*i),0,juce::roundToInt(y)-6,first-7,12,juce::Justification::centredRight);
+        }
+        g.reduceClipRegion(first,top,viewport_.getWidth(),drawerHeight);
+        const auto anchorY=[&](float dB){return base-(base-y0)*(dB+72.f)/72.f;};
+        for(std::size_t i=0;i<spectrumDb_.size();++i){
+            const auto x=float(first-viewport_.getViewPositionX())+(float(i)+.5f)*cell;
+            const auto w=std::min(cell*.58f,22.f);
+            const float hue=i<10?.095f+.009f*float(i):i<22?.38f+.015f*float(i-10):.64f+.025f*float(i-22);
+            const auto active=juce::Colour::fromHSV(hue,.65f,1.f,1.f);
+            const auto level=anchorY(spectrumDb_[i]);
+            if(base-level>=1.f){
+                const auto shape=juce::Rectangle<float>(x-w*.5f,level,w,base-level);
+                g.setColour(active.withAlpha(.11f));g.fillRoundedRectangle(shape.expanded(3.f,1.f),4.f);
+                g.setGradientFill(juce::ColourGradient(active.brighter(.27f),x,level,active.darker(.7f),x,base,false));
+                g.fillRoundedRectangle(shape,3.f);
+                g.setColour(active.brighter(.58f).withAlpha(.8f));g.fillEllipse(x-w*.5f,level,w,3.f);
+            }
+            if(spectrumPeak_[i]>-71.8f){
+                g.setColour(static_cast<int>(i)==suspect_?juce::Colour(0xffffb25a):active.withAlpha(.8f));
+                g.fillRoundedRectangle(x-w*.5f,anchorY(spectrumPeak_[i])-1.f,w,2.f,1.f);
+            }
+            g.setColour(static_cast<int>(i)==suspect_?juce::Colour(0xffffb25a):juce::Colour(0xffa7bec9));
+            g.drawText(graphicEq31Labels[i],juce::roundToInt(x-cell*.5f),404,
+                       juce::roundToInt(cell),14,juce::Justification::centred);
+        }
+    }
     bool isDragSurface(const juce::MouseEvent& event) const noexcept {
         // Original target identity avoids stealing mouse events from sliders
         // even on transparent/blank pixels within their SVG bounds.
@@ -840,7 +955,11 @@ private:
         }
     }
     void timerCallback() override {
+        processor_.spectrumTap().setRequested(bool(spectrum_)&&isShowing()&&
+            !hostBypassed_.value_or(false)&&(!hostLeaseWasValid_||hostBypassed_.has_value()));
         if(!isShowing())return;
+        if(spectrum_)refreshSpectrum();
+        if(spectrum_&&(++statusTick_%4u)!=0)return;
         refreshHostPower();refreshHostStereoMeter();
         int accepted=matchingFactoryPreset();
         if(selectedUserId_.isNotEmpty()) {
@@ -1260,6 +1379,13 @@ private:
     juce::TextButton flat_,save_,power_;
     juce::TextButton small_{"S"},medium_{"M"},large_{"L"};
     static constexpr std::array<int,3> faceModes_{50,75,100};
+    juce::TextButton drawerToggle_{"Spectrum  +"};
+    std::function<void(int)> requestDrawerSize_;
+    std::unique_ptr<GraphicEq31Spectrum> spectrum_;
+    GraphicEq31Spectrum::Bands spectrumDb_{},spectrumPeak_{};
+    std::array<int,GraphicEq31Core::bandCount> hold_{};
+    int suspect_=-1,candidate_=-1,candidateTicks_=0,quietTicks_=0;
+    unsigned statusTick_=0;
     std::function<int(int)> requestFaceSize_;
     std::array<juce::TextButton*,3> sizeButtons(){return {&small_,&medium_,&large_};}
     void setFaceSelection(int selected){

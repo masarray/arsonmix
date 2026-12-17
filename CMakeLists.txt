@@ -2438,6 +2438,9 @@ if(BUILD_TESTING)
       COMMAND ARMixGraphicEq31CoreTests)
   add_test(NAME GraphicEq31OriginalSvgLayersAndDynamicThumb
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/graphic_eq31_svg_layers_test.py")
+  add_executable(ARMixGraphicEq31SpectrumTests tests/graphic_eq31_spectrum_test.cpp)
+  target_compile_features(ARMixGraphicEq31SpectrumTests PRIVATE cxx_std_20)
+  add_test(NAME GraphicEq31SpectrumTelemetry COMMAND ARMixGraphicEq31SpectrumTests)
   # GEQ31 has ONE official Pages/WebView2 editor. The actual native
   # processor must ACK typed 31-band and Output requests AFTER the PCM
   # callback, with atomic recall and device-restart safety; never JS PCM.

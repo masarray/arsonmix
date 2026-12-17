@@ -15,6 +15,10 @@ public:
         setSize(authored.getWidth(),authored.getHeight());
     }
     ~FixedFxFace()override{removeChildComponent(&editor);editor.setTransform({});}
+    void setAuthoredHeight(int height){
+        if(height<=0||authored.getHeight()==height)return;
+        authored.setHeight(height);applied=0;
+    }
     static bool valid(int value)noexcept{
         return value==50||value==75||value==100;
     }
@@ -46,7 +50,7 @@ public:
     }
 private:
     juce::Component& editor;
-    const juce::Rectangle<int> authored;
+    juce::Rectangle<int> authored;
     int applied=100;
 };
 }
