@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Independent FAT-only GUI installer build AND real per-user install/uninstall.
-param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc,[switch]$BuildOnly)
+param([string]$OutputDir="dist",[string]$InstallerOutput="installer-output",[switch]$IncludePortableUpdater,[switch]$PrivateM9Rc,[switch]$BuildOnly,[switch]$NativeSvgInstallerPreview)
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
 if($BuildOnly -and ($IncludePortableUpdater -or $PrivateM9Rc -or
@@ -12,6 +12,16 @@ $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
 $browserBundled=$null -ne $browserDelivery
+if ($NativeSvgInstallerPreview -and ($BuildOnly -or $IncludePortableUpdater -or $PrivateM9Rc -or
+    $env:ARMIX_RELEASE_TAG -or $env:GITHUB_ACTIONS -cne 'true' -or
+    $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
+    $env:EXPECTED_SOURCE_SHA -cne $sha -or
+    $manifest.mixerPresentation -cne 'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD' -or
+    $manifest.runtimeDependency -cne 'NO_WEBVIEW2_RUNTIME' -or
+    !$browserBundled -or $browserDelivery.Value -cne 'VERIFIED')) {
+    throw 'Native SVG installer preview needs exact untagged native and CEF artifacts'
+}
+$expectedFatStatus=if($NativeSvgInstallerPreview){'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'}else{'SOFTWARE_VERIFIED_PREVIEW_CANDIDATE'}
 if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5','v0.5.0-beta.6') -and
    (-not $browserBundled -or $browserDelivery.Value -cne 'VERIFIED')){
     throw 'Browser-enabled WebView beta requires the verified offline runtime in Setup'
@@ -34,7 +44,7 @@ $appHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvarian
 & python scripts/verify_win10_pe_runtime.py --exe $exe
 if($LASTEXITCODE -ne 0){throw "Packaged PE still requires dynamic MSVC redistributable"}
 if($LASTEXITCODE -ne 0 -or $manifest.sourceCommit -ne $sha -or
-   $manifest.exeSha256 -ne $appHash -or $manifest.fatStatus -ne "SOFTWARE_VERIFIED_PREVIEW_CANDIDATE" -or
+   $manifest.exeSha256 -ne $appHash -or $manifest.fatStatus -cne $expectedFatStatus -or
    (Get-Item -LiteralPath $exe).Length -ne $manifest.guiExeBytes -or
    (Test-Path -LiteralPath (Join-Path $dist "Studio"))) {
     throw "Installer requires an exact source-SHA software-verified Preview GUI PE"
@@ -265,17 +275,26 @@ try {
             Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $stage
         }
     }
+    if($NativeSvgInstallerPreview){
+        $betaInno+=@('/DNativeSvgInstallerPreview=1')
+        foreach($name in @('AntiVals-LICENSE.txt','AntiVals-SOURCE-NOTICE.txt')){
+            Copy-Item -LiteralPath (Join-Path $dist $name) -Destination $stage
+        }
+        if((Get-FileHash -LiteralPath (Join-Path $stage 'AntiVals-LICENSE.txt') -Algorithm SHA256).Hash.ToLowerInvariant() -cne
+           $manifest.antiValsLicenseSha256){throw 'Native SVG installer AntiVals license mismatch'}
+    }
     if($browserBundled){
         Copy-Item -LiteralPath (Join-Path $dist 'BrowserRuntime') -Destination (Join-Path $stage 'BrowserRuntime') -Recurse
         $betaInno+=@('/DBundledBrowserRuntime=1')
     }
     & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" @betaInno "installer/ArSonMix.iss"
-    $setup=Join-Path $out "ArSonMix-Windows-x64-Setup-Preview.exe"
+    $setupName=if($NativeSvgInstallerPreview){'ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe'}else{'ArSonMix-Windows-x64-Setup-Preview.exe'}
+    $setup=Join-Path $out $setupName
     if($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $setup -PathType Leaf) -or
        (Get-Item -LiteralPath $setup).Length -lt 2MB){throw "ISCC failed to build installer RC"}
     # Fail before install/upgrade if prior public updaters cannot accept the package.
     # Leave room for the single-file ZIP envelope, which stores the compressed EXE.
-    if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5','v0.5.0-beta.6') -and
+    if(($NativeSvgInstallerPreview -or $env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5','v0.5.0-beta.6')) -and
        (Get-Item -LiteralPath $setup).Length -gt (200MB-4KB)){
         throw 'Offline Browser Setup exceeds the 200 MiB ceiling used by already-installed updaters'
     }
@@ -318,6 +337,12 @@ try {
         $manifest.startupDiagnosticsSha256) {
         throw "Installed diagnostics helper differs from the verified portable source"
     }
+    if($NativeSvgInstallerPreview) {
+        if(Test-Path -LiteralPath (Join-Path $install 'ArSonMixWebView2Prerequisite.ps1')){
+            throw 'Native SVG clean install unexpectedly includes WebView2 prerequisite'
+        }
+        & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir $install -EvidenceDir (Join-Path $out 'native-startup') -ExpectedSha $sha -NativeSvgField -InstalledLayout
+    } else {
     # Verify the genuine installed GUI enters the approved native WebView.
     # Unique probe GUID inhibits device discovery, plugin restore and output.
     $info=[Diagnostics.ProcessStartInfo]::new()
@@ -342,6 +367,7 @@ try {
         throw "Installed ArSonMix did not complete its native GUI-only startup probe"
     }
     Write-Host "INSTALLER_NATIVE_GUI_READY_NO_AUDIO: runner build $([Environment]::OSVersion.Version.Build)"
+    }
     # Full AGPL and third-party terms live in ArSonMix.exe and Setup itself.
     # The installed directory must have NO redundant top-level legal files.
     & python scripts/verify_embedded_legal.py --binary $installedExe
@@ -444,7 +470,8 @@ try {
     [ordered]@{
         sourceCommit=$sha;appVersion=$appVersion;guiSha256=$appHash
         installerSha256=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-        certification="PREVIEW__INSTALLER_INTEGRITY_AND_UPDATE_TESTED";mode="PER_USER_NO_AUTOARM"
+        certification=if($NativeSvgInstallerPreview){"NATIVE_SVG_PRIVATE_PREVIEW__NOT_PUBLIC_FAT"}else{"PREVIEW__INSTALLER_INTEGRITY_AND_UPDATE_TESTED"}
+        mode="PER_USER_NO_AUTOARM"
         updaterTest="WM_CLOSE_IN_PLACE_SHA256_AND_USER_DATA_PRESERVED"
         factoryFxInstall="VERIFIED_LOCK_AND_RESOURCE_HASHES_FRESH_AND_UPGRADE"
         vbCablePayload="OFFICIAL_STANDARD_ARCHIVE_VERIFIED_FRESH_AND_UPGRADE_NO_DRIVER_EXECUTION_IN_SILENT_TEST"
@@ -453,7 +480,7 @@ try {
         browserRuntimeManifestSha256=if($browserBundled){$manifest.browserRuntime.manifestSha256}else{""}
         factoryFxInstalledScanCount=$factoryFxScanCount
         factoryFxInstalledScan=if($factoryFxScanCount -gt 0){"NATIVE_INSTALLED_EXE_UID_VERSION_MATCH"}else{"NOT_APPLICABLE_CORE_ONLY"}
-        guiStartup="NATIVE_WEBVIEW_READY_NO_AUDIO"
+        guiStartup=if($NativeSvgInstallerPreview){"NATIVE_JUCE_PRIMARY_READY_NO_AUDIO"}else{"NATIVE_WEBVIEW_READY_NO_AUDIO"}
         guiStartupRunnerBuild=[Environment]::OSVersion.Version.Build
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out "INSTALLER_PROVENANCE.json") -Encoding UTF8
     if($IncludePortableUpdater){

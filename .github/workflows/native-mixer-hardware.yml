@@ -46,6 +46,7 @@ jobs:
       requested: ${{ steps.cutover.outputs.requested }}
       browser: ${{ steps.cutover.outputs.browser }}
       menu: ${{ steps.cutover.outputs.menu }}
+      installer: ${{ steps.cutover.outputs.installer }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -60,6 +61,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           subject="$(git log -1 --format=%s)"
+          case "$subject" in
+            *'[native-svg-installer-preview]'*) echo 'installer=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'installer=false' >> "$GITHUB_OUTPUT" ;;
+          esac
           case "$subject" in
             *'[native-svg-cutover]') echo 'requested=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'requested=false' >> "$GITHUB_OUTPUT" ;;
@@ -480,3 +485,66 @@ jobs:
           path: runtime-stage/BrowserRuntime/
           if-no-files-found: error
           retention-days: 14
+
+  # Joins already-tested Windows outputs. It cannot publish anything and does
+  # not build the mixer or Chromium a second time.
+  windows-native-installer-preview:
+    name: Native SVG offline Setup preview (not public FAT)
+    needs: [cutover-request, windows-pilot-field, windows-browser-companion]
+    if: ${{ needs.cutover-request.outputs.installer == 'true' && needs.windows-pilot-field.result == 'success' && needs.windows-browser-companion.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ArSonMix-NativeSVG-JUCE-FIELD-${{ github.event.pull_request.head.sha }}
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ArSonMix-BrowserRuntime-FIELD-${{ github.event.pull_request.head.sha }}
+          path: runtime-incoming
+      - name: Check Native SVG installer contract
+        run: node --test tests/native_svg_installer_preview_contract.test.mjs
+      - name: Seal matching native and CEF artifacts for offline Setup
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_INSTALLER_SOURCE_MISMATCH' }
+          $app = Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          $path = 'runtime-incoming/CEF_RUNTIME_PROVENANCE.json'
+          $cef = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          if ($app.sourceCommit -cne $env:EXPECTED_SOURCE_SHA -or
+              $app.browserRuntimeDelivery -cne 'REQUIRED_PENDING_STAGE' -or
+              $cef.sourceCommit -cne $env:EXPECTED_SOURCE_SHA -or
+              $cef.workspaceReceipt.adFilterTogglePreservedPcm -ne $true -or
+              (Test-Path -LiteralPath dist/BrowserRuntime)) { throw 'NATIVE_INSTALLER_ARTIFACT_MISMATCH' }
+          $app.browserRuntimeDelivery = 'VERIFIED'
+          $app | Add-Member -NotePropertyName browserRuntime -NotePropertyValue @{
+            sourceCommit=$env:EXPECTED_SOURCE_SHA; sdkSha256=$cef.sdkSha256
+            manifestSha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            physicalFat='PENDING'
+          } -Force
+          Move-Item -LiteralPath runtime-incoming -Destination dist/BrowserRuntime
+          $app | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath dist/BUILD_PROVENANCE.json -Encoding utf8
+          python scripts/verify_browser_runtime_tree.py --root dist --sha $env:EXPECTED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, launch native mixer, upgrade and uninstall on Windows
+        shell: pwsh
+        run: |
+          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -NativeSvgInstallerPreview
+          if (-not $?) { exit 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-NativeSVG-Setup-PREVIEW-${{ github.event.pull_request.head.sha }}
+          path: |
+            installer-output/ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe
+            installer-output/INSTALLER_PROVENANCE.json
+            installer-output/native-startup/native-startup.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

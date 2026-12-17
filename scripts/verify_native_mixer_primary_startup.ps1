@@ -3,12 +3,15 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputDir,
     [Parameter(Mandatory=$true)][string]$EvidenceDir,
     [Parameter(Mandatory=$true)][string]$ExpectedSha,
-    [switch]$NativeSvgField
+    [switch]$NativeSvgField,
+    [switch]$InstalledLayout
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $OutputDir).Path
 $manifest = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
-$exe = Join-Path $root 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+if ($InstalledLayout -and !$NativeSvgField) { throw 'INSTALLED_NATIVE_SVG_PROBE_PROFILE_REQUIRED' }
+$exeName = if ($InstalledLayout) {'ArSonMix.exe'} else {'ArSonMix-GUI10CH-P012-Windows-x64.exe'}
+$exe = Join-Path $root $exeName
 $presentation = if ($NativeSvgField) {'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'} else {'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY'}
 if ($manifest.sourceCommit -ne $ExpectedSha -or
     $manifest.mixerPresentation -ne $presentation -or
@@ -40,14 +43,16 @@ try {
     New-Item -ItemType Directory -Path $probeRoot,$probeLocal,$probeApp -Force | Out-Null
     $copy = Join-Path $probeRoot 'portable'
     Copy-Item -LiteralPath $root -Destination $copy -Recurse -Force
-    $probeExe = Join-Path $copy 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+    $probeExe = Join-Path $copy $exeName
     if ((Get-FileHash $probeExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.exeSha256) { throw 'NATIVE_PRIMARY_PROBE_COPY_MISMATCH' }
     $env:LOCALAPPDATA = $probeLocal
     $env:APPDATA = $probeApp
     # Simulate a managed-launcher marker in the extracted test copy.
     # The dedicated FIELD EXE must remain the exact payload, never delegate
     # to ArSonMixAutoUpdate.ps1 even if a copied folder contains this marker.
-    'ARSONMIX_PORTABLE_LAUNCHER_V2' | Set-Content -LiteralPath (Join-Path $copy 'portable_launcher_v2.txt') -Encoding utf8
+    if (!$InstalledLayout) {
+        'ARSONMIX_PORTABLE_LAUNCHER_V2' | Set-Content -LiteralPath (Join-Path $copy 'portable_launcher_v2.txt') -Encoding utf8
+    }
     $process = Start-Process -FilePath $probeExe -ArgumentList '--native-field-visual-check' -WorkingDirectory $copy -PassThru
     if (-not $process.WaitForExit(45000)) { throw 'NATIVE_PRIMARY_STARTUP_TIMEOUT' }
     if ($process.ExitCode -ne 0) { throw "NATIVE_PRIMARY_PROCESS_FAILED: $($process.ExitCode)" }
@@ -80,7 +85,7 @@ try {
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
         $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
         $r.normalFieldVisualProbe -ne $true -or $r.autoUpdateHealthProbe -ne $false -or
-        $r.executableName -ne 'ArSonMix-GUI10CH-P012-Windows-x64.exe' -or
+        $r.executableName -ne $exeName -or
         $r.browserCreated -ne $false -or $r.browserReady -ne $false -or
         $r.visibleStrips -lt 1 -or $r.logicalOnly -ne $true -or
         $r.audioDeviceOpened -ne $false -or $r.width -lt 600 -or $r.height -lt 400 -or
