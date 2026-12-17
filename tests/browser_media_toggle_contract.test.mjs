@@ -51,3 +51,19 @@ test('Browser host correlates playback feedback on its process timer, not its vi
     assert.match(callback,/onBrowser\(4\)/);
     assert.doesNotMatch(callback,/browserVisible|browserToggle|isShowing/);
 });
+
+test('CEF ad-filter readiness updates preserve the complete browser media receipt',()=>{
+    const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
+    const sync=broker.split('void syncAdFilter()')[1].split('bool filterWanted_')[0];
+    assert.match(sync,/Mail::load\(ui_\.ready\)&\(Mail::mediaStateMask\|Mail::mediaTokenMask\)/);
+    const smoke=read('tools/browser-source-probe/browser_workspace_smoke_win.cpp');
+    assert.match(smoke,/hidden-media-ack-retention[\s\S]*?transport\.a=41[\s\S]*?wait\(matches\)[\s\S]*?!matches\(\)/);
+});
+test('CEF publishes the address for the actual paint, not the address of the next document',()=>{
+    const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
+    assert.match(broker,/type==PET_VIEW\)\{viewW_=w;viewH_=h;paintedUrl_=url_;/);
+    assert.match(broker,/std::memcpy\(ui_\.url,paintedUrl_\.data\(\),n\)/);
+    const address=broker.split('void OnAddressChange(')[1].split('void OnPopupShow(')[0];
+    assert.match(address,/if\(fragmentOnly\)\{paintedUrl_=url_;publishPending_=true;\}/);
+    assert.equal((address.match(/publishPending_=true/g)??[]).length,1);
+});

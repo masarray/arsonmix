@@ -227,6 +227,21 @@ int wmain(int argc,wchar_t** argv){
     // Verify producer progress and actual graph contribution while the viewport is hidden.
     if(!wait([&]{return GetTickCount64()-hiddenAt>=500&&
         ingress.transferredFrames()>hiddenFrames+4800&&browserHeard&&graphOk;}))return finish(18);
+    if(Mail::load(m.ready)&Mail::mediaToggleProtocol){
+        faultStage="hidden-media-ack-retention";
+        // The data: fixture is intentionally ineligible for transport. The real
+        // worker must return unavailable WITH the request token, while hidden
+        // and after several ad-filter ticks. Do not relax the URL guard.
+        Mail::Event transport{};transport.op=Mail::Op::toggleMedia;transport.a=41;
+        constexpr auto expected=(LONG64(41)<<Mail::mediaTokenShift)|
+            Mail::mediaStateBits(Mail::MediaState::unavailable);
+        const auto matches=[&]{return
+            (Mail::load(m.ready)&(Mail::mediaTokenMask|Mail::mediaStateMask))==expected;};
+        if(!m.push(transport)||!wait(matches))return finish(24);
+        const auto acknowledgedAt=GetTickCount64();
+        if(!wait([&]{return GetTickCount64()-acknowledgedAt>=340;})||
+            !matches()||Mail::load(m.visible)!=0||!graphOk)return finish(24);
+    }
     const auto serial=Mail::load(m.frameSerial);Mail::store(m.visible,1);
     if(!wait([&]{return Mail::load(m.frameSerial)>serial&&color(800,500,0x008040);}))return finish(9);
     // Real broker UI-thread stall at actual monotonic watchdog expiry.

@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <cmath>
 #include <array>
 #include <algorithm>
@@ -134,8 +135,16 @@ public:
     }
     void OnAddressChange(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,const CefString& url)override{
         if(frame->IsMain()){
-            if(url_!=url.ToString()&&mediaRequest_){mediaRequest_=0;setMediaState(Mail::MediaState::unavailable);}
-            url_=url.ToString();publishPending_=true;
+            auto next=url.ToString();
+            if(next==url_)return;
+            if(mediaRequest_){mediaRequest_=0;setMediaState(Mail::MediaState::unavailable);}
+            // Never put a new document's address on cached pixels. An anchor
+            // within the same painted document may not produce another draw.
+            const auto withoutFragment=[](std::string_view value){return value.substr(0,value.find('#'));};
+            const bool fragmentOnly=!view_.empty()&&paintedUrl_==url_&&
+                withoutFragment(url_)==withoutFragment(next);
+            url_=std::move(next);
+            if(fragmentOnly){paintedUrl_=url_;publishPending_=true;}
         }
     }
     void OnPopupShow(CefRefPtr<CefBrowser> b,bool show)override{
@@ -147,7 +156,7 @@ public:
         auto& dst=type==PET_VIEW?view_:popup_;
         dst.resize(std::size_t(w)*h);
         std::memcpy(dst.data(),buffer,dst.size()*sizeof(std::uint32_t));
-        if(type==PET_VIEW){viewW_=w;viewH_=h;}else{popupW_=w;popupH_=h;}
+        if(type==PET_VIEW){viewW_=w;viewH_=h;paintedUrl_=url_;}else{popupW_=w;popupH_=h;}
         publishPending_=true;publish();
     }
     bool GetAudioParameters(CefRefPtr<CefBrowser>,CefAudioParameters& p)override{
@@ -233,7 +242,7 @@ private:
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);
-        const auto flags=baseReady|Mail::adFilterProtocol|(Mail::load(ui_.ready)&Mail::mediaStateMask)|(active?Mail::adFilterEnabled:
+        const auto flags=baseReady|Mail::adFilterProtocol|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
     }
@@ -263,8 +272,8 @@ private:
             }
         }
         ui_.frameWidth=viewW_;ui_.frameHeight=viewH_;
-        const auto n=std::min(url_.size(),std::size_t(Mail::textSize-1));
-        std::memcpy(ui_.url,url_.data(),n);ui_.url[n]=0;
+        const auto n=std::min(paintedUrl_.size(),std::size_t(Mail::textSize-1));
+        std::memcpy(ui_.url,paintedUrl_.data(),n);ui_.url[n]=0;
         InterlockedIncrement64(&ui_.frameSerial);ui_.releaseFrame();publishPending_=false;
     }
     static void pausePageMedia(const CefRefPtr<CefBrowser>& browser){
@@ -374,7 +383,7 @@ private:
     LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
     bool shown_=true,popupShown_=false,publishPending_=false;
     int viewW_{},viewH_{},popupW_{},popupH_{};CefRect popupRect_;
-    std::vector<std::uint32_t> view_,popup_;std::string url_;
+    std::vector<std::uint32_t> view_,popup_;std::string url_,paintedUrl_;
     IMPLEMENT_REFCOUNTING(WorkspaceClient);
 };
 Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}

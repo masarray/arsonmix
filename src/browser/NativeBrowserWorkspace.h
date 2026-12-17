@@ -101,7 +101,7 @@ public:
         const auto elapsed=[this](ULONGLONG at){return at?
             juce::String(juce::int64(at-startupBeginAt_))+" ms":juce::String("not observed");};
         return "BrowserRuntime ready (observed): "+elapsed(runtimeReadyAt_)+
-            "\nFirst website frame received: "+elapsed(firstWebsiteAt_);
+            "\nFirst HTTP viewport paint received: "+elapsed(firstWebsiteAt_);
 #else
         return {};
 #endif
