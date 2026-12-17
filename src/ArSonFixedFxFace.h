@@ -2,6 +2,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include "NativeFxWin32Owner.h"
 
 namespace armix::ui {
 // DocumentWindow sizes its direct content using untransformed bounds.
@@ -15,6 +16,10 @@ public:
         setSize(authored.getWidth(),authored.getHeight());
     }
     ~FixedFxFace()override{removeChildComponent(&editor);editor.setTransform({});}
+    void setAuthoredHeight(int height){
+        if(height<=0||authored.getHeight()==height)return;
+        authored.setHeight(height);applied=0;
+    }
     static bool valid(int value)noexcept{
         return value==50||value==75||value==100;
     }
@@ -39,6 +44,15 @@ public:
         setSize(extent.x,extent.y);
         return true;
     }
+    bool applyHostCorner(juce::Component& window,int authoredRadius) const noexcept {
+#if defined(_WIN32)
+        if(auto* peer=window.getPeer())
+            return win32::clipHardwareWindow(peer->getNativeHandle(),authored.getWidth(),authoredRadius);
+#else
+        juce::ignoreUnused(window,authoredRadius);
+#endif
+        return false;
+    }
     static juce::Point<int> clampOrigin(juce::Point<int> origin,juce::Point<int> size,
                                       juce::Rectangle<int> workArea)noexcept{
         return {juce::jlimit(workArea.getX(),juce::jmax(workArea.getX(),workArea.getRight()-size.x),origin.x),
@@ -46,7 +60,7 @@ public:
     }
 private:
     juce::Component& editor;
-    const juce::Rectangle<int> authored;
+    juce::Rectangle<int> authored;
     int applied=100;
 };
 }

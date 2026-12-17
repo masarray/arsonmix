@@ -513,7 +513,8 @@ public:
         // Both full-bleed hardware faceplates use the same border policy.
         auto* vocalEditor=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor);
         const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
-        setContentOwnsChrome(opticFaceplate||benderFaceplate_||alosisFaceplate);
+        auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
+        setContentOwnsChrome(opticFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
             float preferred=1.f;
@@ -546,7 +547,6 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
         setResizable (!geq&&editor->isResizable(), false);
         // The owning window controls layout, not the audio processor.
         if(geq){
@@ -554,9 +554,14 @@ public:
             const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
             const auto saved=prefs.existsAsFile()&&prefs.getSize()<=12?prefs.loadFileAsString().trim():juce::String{};
             const int preferred=saved=="50"?50:saved=="75"?75:100;
+            geqPreferredSize_=preferred;
             const int applied=applyGeqFaceSize(preferred,false);
             setContentNonOwned(fixedFace_.get(),true);
             geq->bindHostFaceSize(applied,[this](int request){return applyGeqFaceSize(request,true);});
+            geq->bindHostDrawerSize([this,geq](int height){
+                fixedFace_->setAuthoredHeight(height);
+                geq->reflectHostFaceSize(applyGeqFaceSize(geqPreferredSize_,false));
+            });
         }else setContentNonOwned (editor, true);
         editor->addMouseListener(this,true); // descendant JUCE controls, not a new editor owner
         centreWithSize(getWidth(),getHeight());
@@ -588,7 +593,7 @@ public:
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
         toFront (true);
-        if(benderFaceplate_)triggerAsyncUpdate();
+        if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();
 #if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
 #endif
@@ -629,7 +634,11 @@ public:
         if(auto* editor=ownedEditor_.get()){
             editor->removeMouseListener(this);
             if(fixedFace_)
-                static_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)->bindHostFaceSize(100,{});
+                {
+                    auto* geq=static_cast<armix::builtin_fx::GraphicEq31Editor*>(editor);
+                    geq->bindHostDrawerSize({});
+                    geq->bindHostFaceSize(100,{});
+                }
         }
         clearContentComponent();
         fixedFace_.reset(); // detach transformed face before releasing its editor
@@ -688,8 +697,8 @@ public:
         return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
     }
 #endif
-    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_)triggerAsyncUpdate();}
-    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_)triggerAsyncUpdate();}
+    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
+    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void closeButtonPressed() override {
         if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
         if(benderFaceplate_)juce::PopupMenu::dismissAllActiveMenus();
@@ -726,12 +735,15 @@ private:
         if(isVisible()&&display)
             setTopLeftPosition(armix::ui::FixedFxFace::clampOrigin(origin,{getWidth(),getHeight()},display->userArea));
         if(savePreference&&armix::ui::FixedFxFace::valid(requested)){
+            geqPreferredSize_=requested;
             const auto prefs=settingsDirectory().getChildFile("geq31-native-editor-size-v1.txt");
             (void)prefs.replaceWithText(juce::String(requested));
         }
         return applied;
     }
     void handleAsyncUpdate() override {
+        if(fixedFace_&&isShowing())
+            (void)fixedFace_->applyHostCorner(*this,armix::builtin_fx::GraphicEq31Editor::chassisCornerRadius);
 #if defined(_WIN32) && defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(benderFaceplate_&&isShowing())if(auto* peer=getPeer())
             (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
@@ -742,6 +754,7 @@ private:
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
     std::unique_ptr<armix::ui::FixedFxFace> fixedFace_;
+    int geqPreferredSize_=100;
     armix::ui::FloatingCaptionLookAndFeel floatingCaption_;
     bool everPresented_=false;
 };

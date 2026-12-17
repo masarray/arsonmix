@@ -4,6 +4,7 @@
 #include "../../src/FxCaptionPower.h"
 #include "NativeMidiScalarOwner.h"
 #include "GraphicEq31Core.h"
+#include "GraphicEq31Spectrum.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -134,6 +135,7 @@ public:
            !queuedGeq_.empty())return false;
         float peak=0.f;
         if(!core_.tryUnityPeak(left,right,static_cast<std::size_t>(frames),peak))return false;
+        spectrum_.push(left,right,frames,core_.sampleRate());
         // Equivalent to settled unity multiplication, with the same meter.
         // No edit ACK is consumed here; first changed block uses processBlock.
         peak_.store(peak,std::memory_order_relaxed);
@@ -167,7 +169,9 @@ public:
             peak=std::max(peak,std::max(std::abs(l[n]),std::abs(r[n])));
         }
         peak_.store(peak,std::memory_order_relaxed);
+        spectrum_.push(l,r,count,core_.sampleRate());
     }
+    GraphicEq31SpectrumTap& spectrumTap() noexcept {return spectrum_;}
     void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override {}
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
     void getStateInformation(juce::MemoryBlock& destination) override {
@@ -369,6 +373,7 @@ private:
     juce::SmoothedValue<float,juce::ValueSmoothingTypes::Linear> levelGain_;
     float lastLevelDb_=0.f;
     std::atomic<float> peak_{0.f};
+    GraphicEq31SpectrumTap spectrum_;
     std::atomic<std::uint32_t> presetWriteSeq_{0u};
     struct GeqEdit {uint64_t id=0;size_t index=0;float db=0;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     FxSpsc<GeqEdit,16> queuedGeq_{};
@@ -437,6 +442,7 @@ private:
 };
 
 class GraphicEq31Editor final : public juce::AudioProcessorEditor, private juce::Timer {
+    friend struct GraphicEq31RasterProbe;
 public:
     // Readback from the existing mixer-authoritative global/rack/insert gates.
     struct HostBypassState {
@@ -462,6 +468,12 @@ public:
         for(auto* b:sizeButtons())b->setVisible(bool(requestFaceSize_));
         setFaceSelection(initial);resized();
     }
+    static constexpr int faceHeight=280,drawerHeight=156;
+    void reflectHostFaceSize(int value){setFaceSelection(value);}
+    void bindHostDrawerSize(std::function<void(int)> request){
+        requestDrawerSize_=std::move(request);
+        drawerToggle_.setVisible(bool(requestDrawerSize_));resized();
+    }
     using StereoMeterSteps=std::array<int,2>;
     void bindHostStereoMeter(std::function<StereoMeterSteps()> readback){
         readHostStereoMeter_=std::move(readback);refreshHostStereoMeter();
@@ -482,14 +494,40 @@ public:
     }
 
 public:
+    // Approved Figma GEQ31 expanded and collapsed chassis.
+    static constexpr int chassisCornerRadius=8;
     explicit GraphicEq31Editor(GraphicEq31Processor& processor)
         : juce::AudioProcessorEditor(processor), processor_(processor) {
         setLookAndFeel(&skin_);
 #if defined(ARMIX_GEQ31_VECTOR_ASSET) && ARMIX_GEQ31_VECTOR_ASSET
-        // Decode supplied genuine brushed-aluminium texture ONCE on UI init.
-        brushedMetal_=juce::ImageCache::getFromMemory(
-            BinaryData::geq31_brushed_metal_jpg,
-            BinaryData::geq31_brushed_metal_jpgSize);
+        // Cache an opaque software-backed ARGB chassis, shared by editors.
+        // The raw JPEG blit disappeared in the actual Windows Direct2D peer.
+        // Upload the same explicit pixel format used by the verified knob PNG.
+        static const auto chassis=[]{
+            const auto source=juce::ImageCache::getFromMemory(
+                BinaryData::geq31_brushed_metal_jpg,BinaryData::geq31_brushed_metal_jpgSize);
+            if(!source.isValid())return juce::Image{};
+            const auto w=source.getWidth(),h=source.getHeight();
+            juce::Image result(juce::Image::ARGB,w,h,true,juce::SoftwareImageType{});
+            {
+                const juce::Image::BitmapData in(source,juce::Image::BitmapData::readOnly);
+                juce::Image::BitmapData out(result,juce::Image::BitmapData::writeOnly);
+                for(int y=0;y<h;++y){
+                    const auto t=float(y)/float(juce::jmax(1,h-1));
+                    const auto white=.08f*(1.f-t),black=.03f*t;
+                    for(int x=0;x<w;++x){
+                        const auto src=in.getPixelColour(x,y);
+                        const auto light=[=](juce::uint8 v){
+                            return static_cast<juce::uint8>(juce::roundToInt(v*(1.f-white-black)+255.f*white));
+                        };
+                        out.setPixelColour(x,y,juce::Colour::fromRGB(
+                            light(src.getRed()),light(src.getGreen()),light(src.getBlue())));
+                    }
+                }
+            } // commit upload before retaining or painting the bitmap
+            return result;
+        }();
+        brushedMetal_=chassis;
 #endif
         // The existing ArSonMix rack/ChannelId owns this JUCE editor window.
         // The owner's original grouped SVG provides EVERY track and thumb.
@@ -566,6 +604,7 @@ public:
         };
         addAndMakeVisible(power_);
 
+        close_.useGeq31Lens();
         close_.setComponentID("geq31.close");
         close_.setTooltip("Close Graphic EQ 31");
         close_.onClick=[this]{
@@ -601,10 +640,19 @@ public:
         addMouseListener(this,true);
         setResizeLimits(860,280,1760,280);
         setSize(1430,280);
+        drawerToggle_.setComponentID("geq31.spectrum.toggle");
+        drawerToggle_.setColour(juce::TextButton::textColourOnId,juce::Colour(0xffe2fbff));
+        drawerToggle_.setColour(juce::TextButton::textColourOffId,juce::Colour(0xff253b43));
+        drawerToggle_.setClickingTogglesState(false);
+        drawerToggle_.setTooltip("Show or hide the live post-EQ spectrum (dBFS)");
+        addChildComponent(drawerToggle_);
+        drawerToggle_.onClick=[this]{toggleSpectrum();};
+        spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);
         startTimerHz(6); // GUI-only external host readback; no audio work
     }
 
     ~GraphicEq31Editor() override {
+        processor_.spectrumTap().setRequested(false);
         removeMouseListener(this);
         dragWindow_=nullptr;
         stopTimer();
@@ -628,20 +676,12 @@ public:
 
 
     void paint(juce::Graphics& g) override {
-        const int width=getWidth(),height=getHeight();
-        // Actual operator-supplied horizontal brushed-aluminium texture.
-        // One decode in the editor constructor; one cached Image draw here.
-        if(brushedMetal_.isValid())
-            g.drawImageWithin(brushedMetal_,0,0,width,height,
-                juce::RectanglePlacement::stretchToFit);
-        else
-            g.fillAll(juce::Colour::fromRGB(160,161,161));
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colours::white.withAlpha(.08f),0.f,0.f,
-            juce::Colours::black.withAlpha(.03f),0.f,static_cast<float>(height),false));
-        g.fillRect(getLocalBounds());
+        const int width=getWidth();
+        const auto chassis=getLocalBounds();
+        // Opening Spectrum extends this chassis; there is no second faceplate.
+        paintBrushedMetal(g,chassis);
         g.setColour(juce::Colour::fromRGB(94,102,106).withAlpha(.72f));
-        g.drawRect(getLocalBounds().reduced(1),1);
+        g.drawRoundedRectangle(chassis.toFloat().reduced(.5f),float(chassisCornerRadius)-.5f,1.f);
         g.setColour(juce::Colour::fromRGB(33,46,52));
         g.setFont(inter(19.f,true));
         g.drawText("Graphic EQ 31",20,7,186,30,juce::Justification::centredLeft);
@@ -686,6 +726,7 @@ public:
         g.drawText(juce::String(level_.getValue(),1)+" dB",
                    outputRailX(),238,
                    rightRailWidth,20,juce::Justification::centred);
+        if(spectrum_)paintSpectrum(g);
     }
     void paintOverChildren(juce::Graphics& g) override {
         // Same ImmerSIB visual language; from host readback only.
@@ -730,7 +771,10 @@ public:
                                   bandCellWidth,artH);
         // Match the WebView 24px control row in the same 44px header.
         const int r=getWidth();
-        const auto presetX=juce::jlimit(250,r-368,r/2-19);
+        // Native hosting uses the 1430px authored face, then transforms the
+        // whole editor for S/M/L. If narrower, shift the control cluster together.
+        const int presetRightLimit=requestDrawerSize_?r-553:r-368;
+        const auto presetX=juce::jlimit(250,juce::jmax(250,presetRightLimit),r/2-19);
         preset_.setBounds(presetX,11,152,24);
         save_.setBounds(presetX+160,11,56,24);
         flat_.setBounds(presetX+224,11,44,24);
@@ -740,9 +784,181 @@ public:
         }
         power_.setBounds(r-73,11,24,24);
         close_.setBounds(r-45,11,24,24);
+        drawerToggle_.setBounds(presetX+368,10,100,24);
     }
 
 private:
+    void toggleSpectrum(){
+        if(!requestDrawerSize_)return;
+        if(spectrum_){
+            processor_.spectrumTap().setRequested(false);spectrum_.reset();
+        }else spectrum_=std::make_unique<GraphicEq31Spectrum>();
+        spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);hold_.fill(0);
+        suspect_=-1;candidate_=-1;candidateTicks_=0;quietTicks_=0;
+        drawerToggle_.setToggleState(bool(spectrum_),juce::dontSendNotification);
+        drawerToggle_.setButtonText(juce::String::fromUTF8(spectrum_?"SPECTRUM  ▴":"SPECTRUM  ▾"));
+        requestDrawerSize_(faceHeight+(spectrum_?drawerHeight:0));
+        processor_.spectrumTap().setRequested(bool(spectrum_)&&isShowing());
+        startTimerHz(spectrum_?24:6);
+        repaint();
+    }
+    void refreshSpectrum(){
+        const auto area=juce::Rectangle<int>(0,faceHeight,getWidth(),drawerHeight);
+        GraphicEq31Spectrum::Bands db{};
+        if(spectrum_->poll(processor_.spectrumTap(),db)){
+            quietTicks_=0;
+            int candidate=-1;float prominence=12.f;
+            for(std::size_t i=1;i+1<db.size();++i){
+                const auto margin=db[i]-std::max(db[i-1],db[i+1]);
+                if(db[i]>-33.f&&margin>prominence){candidate=static_cast<int>(i);prominence=margin;}
+            }
+            if(candidate<0||candidate!=candidate_){candidate_=candidate;candidateTicks_=0;}
+            else if(candidateTicks_<12)++candidateTicks_;
+            suspect_=candidateTicks_>=12?candidate_:-1;
+            for(std::size_t i=0;i<db.size();++i){
+                spectrumDb_[i]=std::max(db[i],spectrumDb_[i]-2.f);
+                if(spectrumDb_[i]>=spectrumPeak_[i]){
+                    spectrumPeak_[i]=spectrumDb_[i];hold_[i]=18;
+                }else if(hold_[i]>0)--hold_[i];
+                else spectrumPeak_[i]=std::max(spectrumDb_[i],spectrumPeak_[i]-1.4f);
+            }
+            repaint(area);
+        }else if(quietTicks_<13&&++quietTicks_==13){
+            spectrumDb_.fill(-72.f);spectrumPeak_.fill(-72.f);hold_.fill(0);
+            suspect_=-1;candidate_=-1;candidateTicks_=0;repaint(area);
+        }
+    }
+    void paintBrushedMetal(juce::Graphics& g,juce::Rectangle<int> area) const {
+        // Keep an opaque silver base on either renderer. One cached texture
+        // covers the complete chassis; there's no per-frame gradient overlay.
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(0xffa0a1a1));
+        g.fillRect(area);
+        if(brushedMetal_.isValid()){
+            g.setOpacity(1.f);
+            g.drawImage(brushedMetal_,area.getX(),area.getY(),area.getWidth(),area.getHeight(),
+                        0,0,brushedMetal_.getWidth(),brushedMetal_.getHeight());
+        }
+    }
+    void paintSpectrum(juce::Graphics& g){
+        const auto width=getWidth(),top=faceHeight+6;
+        const auto first=viewport_.getX();
+        const auto cell=float(bandCellWidth);
+        const auto chart=juce::Rectangle<int>(23,top,width-46,140);
+        if(!g.getClipBounds().intersects(chart))return;
+        const auto inset=chart.toFloat();
+        constexpr float y0=294.f,base=402.f;
+        constexpr int segmentCount=12;
+        constexpr float pitch=(base-y0)/float(segmentCount),separator=2.f;
+        // Recessed metal bevel is two fixed strokes, not a live image blur.
+        juce::ColourGradient bevel(juce::Colour(0xff222b2c),0.f,inset.getY(),
+                                   juce::Colour(0xffeff4ef),0.f,inset.getBottom(),false);
+        bevel.addColour(.84,juce::Colour(0xff7b8584));
+        g.setGradientFill(bevel);
+        g.fillRoundedRectangle(inset,7.f);
+        g.setColour(juce::Colour(0xff142020));
+        g.fillRoundedRectangle(inset.reduced(3.f),5.f);
+        g.setColour(juce::Colour(0xff020303));
+        g.fillRoundedRectangle(inset.reduced(6.f,5.f),5.f);
+        g.setColour(juce::Colour(0xff7e9ba8));g.setFont(inter(10.f));
+        const auto status=suspect_>=0?juce::String("Persistent peak: ")+
+            juce::String(graphicEq31Hz[static_cast<std::size_t>(suspect_)],
+                         graphicEq31Hz[static_cast<std::size_t>(suspect_)]==31.5?1:0)+" Hz":
+            juce::String(quietTicks_>=13?"Waiting for signal":"");
+        g.setFont(inter(9.f));g.setColour(juce::Colour(0xffa0adb3));
+        const auto plotRight=first+viewport_.getWidth();
+        const int axisRight=chart.getRight()-54;
+        g.drawText("dBFS",axisRight+8,288,32,12,juce::Justification::centredLeft);
+        g.setColour(suspect_>=0?juce::Colour(0xffffb25a):juce::Colour(0xffa0adb3));
+        g.drawText(status,chart.getRight()-119,411,110,12,juce::Justification::centredRight);
+        g.setFont(inter(10.f,false,true));
+        g.setColour(juce::Colour(0xffa4b0b7));
+        static const std::array<juce::String,4> ruler{
+            "0",juce::String::fromUTF8("−24"),juce::String::fromUTF8("−48"),juce::String::fromUTF8("−72")};
+        for(std::size_t i=0;i<ruler.size();++i){
+            const auto y=juce::roundToInt(y0+(base-y0)*float(i)/3.f);
+            g.drawText(ruler[i],axisRight-40,y-6,40,12,juce::Justification::centredRight);
+        }
+        g.setFont(inter(10.f));
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(first,top,viewport_.getWidth(),chart.getHeight());
+        const auto steps=[=](float db) noexcept{
+            return juce::jlimit(0,segmentCount,juce::roundToInt((db+72.f)/6.f));
+        };
+        // Pass 1: one gradient plane per lit column; snap height to a whole cell.
+        const auto bandX=[&](std::size_t i){
+            return float(first-viewport_.getViewPositionX())+(float(i)+.5f)*cell;
+        };
+        // Cache the six spectral anchors as a per-band gradient palette.
+        static const auto palette=[]{
+            constexpr std::array<std::size_t,6> at{0,7,12,19,25,30};
+            const std::array<juce::Colour,6> colour{
+                juce::Colour(0xffff791f),juce::Colour(0xffffe14c),juce::Colour(0xff38ffad),
+                juce::Colour(0xff36dcff),juce::Colour(0xff9d86ff),juce::Colour(0xffff65ec)};
+            std::array<juce::Colour,GraphicEq31Core::bandCount> result{};
+            for(std::size_t j=1;j<at.size();++j)
+                for(auto i=at[j-1];i<=at[j];++i)
+                    result[i]=colour[j-1].interpolatedWith(colour[j],
+                        float(i-at[j-1])/float(at[j]-at[j-1]));
+            return result;
+        }();
+        constexpr float w=18.f;
+        for(std::size_t i=0;i<spectrumDb_.size();++i){
+            const auto left=bandX(i)-w*.5f;
+            const auto active=palette[i];
+            g.setColour(juce::Colour(0xff101618));
+            g.fillRect(left,y0,w,base-y0);
+            if(const int lit=steps(spectrumDb_[i]);lit>0){
+                const auto leading=base-float(lit)*pitch;
+                // One translucent draw leaves a 1px shoulder on each side.
+                // The existing opaque lattice masks it along with the lamp.
+                g.setColour(active.withAlpha(.22f));
+                g.fillRect(left-1.f,leading,w+2.f,float(lit)*pitch);
+                juce::ColourGradient ramp(active.interpolatedWith(juce::Colours::white,.16f),
+                                          0.f,leading,active.darker(.14f),0.f,base,false);
+                ramp.addColour(.55,active);
+                g.setGradientFill(ramp);
+                g.fillRect(left,leading,w,float(lit)*pitch);
+            }
+        }
+        // Pass 2: the opaque black rectangular LED frame over the gradient.
+        // One shared separator strip per row rather than 31 x 12 gap draws.
+        g.setColour(juce::Colours::black);
+        for(int i=0;i<segmentCount;++i){
+            const auto y=y0+float(i)*pitch;
+            g.fillRect(float(first),y,float(viewport_.getWidth()),separator);
+        }
+        // Continue the ruler through column gaps only. References remain
+        // visible at the four exact step boundaries without tinting the
+        // black cell frame above any of the live or held LED pieces.
+        g.setColour(juce::Colour(0xff1a2126));
+        constexpr float rulerGap=w*.5f+1.f; // includes light shoulder
+        for(int i=0;i<4;++i){
+            const int y=juce::roundToInt(y0+(base-y0)*float(i)/3.f);
+            float left=static_cast<float>(first);
+            for(std::size_t band=0;band<spectrumDb_.size();++band){
+                const float x=bandX(band);
+                if(x+rulerGap<=float(first))continue;
+                if(x-rulerGap>=float(plotRight))break;
+                if(x-rulerGap>left)g.drawHorizontalLine(y,left,x-rulerGap);
+                left=std::max(left,x+rulerGap);
+            }
+            if(left<float(plotRight))g.drawHorizontalLine(y,left,float(plotRight));
+        }
+        // A held peak is one full LED piece above the live bar. Do not
+        // repaint the current top cell when peak and live quantize together.
+        for(std::size_t i=0;i<spectrumDb_.size();++i){
+            const auto x=bandX(i);
+            const bool marked=static_cast<int>(i)==suspect_;
+            if(const int peak=steps(spectrumPeak_[i]);peak>steps(spectrumDb_[i])){
+                g.setColour(marked?juce::Colour(0xffffb25a):palette[i].interpolatedWith(juce::Colours::white,.22f));
+                g.fillRect(x-w*.5f,base-float(peak)*pitch+separator,w,pitch-separator);
+            }
+            g.setColour(marked?juce::Colour(0xffffb25a):juce::Colour(0xffb1bcc2));
+            g.drawText(graphicEq31Labels[i],juce::roundToInt(x-cell*.5f),403,
+                       juce::roundToInt(cell),13,juce::Justification::centred);
+        }
+    }
     bool isDragSurface(const juce::MouseEvent& event) const noexcept {
         // Original target identity avoids stealing mouse events from sliders
         // even on transparent/blank pixels within their SVG bounds.
@@ -840,7 +1056,11 @@ private:
         }
     }
     void timerCallback() override {
+        processor_.spectrumTap().setRequested(bool(spectrum_)&&isShowing()&&
+            !hostBypassed_.value_or(false)&&(!hostLeaseWasValid_||hostBypassed_.has_value()));
         if(!isShowing())return;
+        if(spectrum_)refreshSpectrum();
+        if(spectrum_&&(++statusTick_%4u)!=0)return;
         refreshHostPower();refreshHostStereoMeter();
         int accepted=matchingFactoryPreset();
         if(selectedUserId_.isNotEmpty()) {
@@ -988,7 +1208,19 @@ private:
                 return;
             }
             const bool size=button.getComponentID().startsWith("geq31.size.");
-            const bool active=size&&button.getToggleState();
+            const bool spectrumToggle=button.getComponentID()=="geq31.spectrum.toggle";
+            const bool active=button.getToggleState();
+            if(spectrumToggle){
+                const auto top=juce::Colour(active?0xff355764:0xffdce6e8);
+                const auto bottom=juce::Colour(active?0xff122c39:0xffb4c4cb);
+                g.setGradientFill(juce::ColourGradient(down?bottom:top,0.f,r.getY(),
+                    down?top:bottom,0.f,r.getBottom(),false));
+                g.fillRoundedRectangle(r,4.f);
+                g.setColour(juce::Colour(button.hasKeyboardFocus(false)?0xff2299bb:
+                            highlighted?0xff467787:active?0xff284654:0xff80959b));
+                g.drawRoundedRectangle(r,3.5f,1.f);
+                return;
+            }
             if(size){
                 if(active||highlighted){
                     g.setColour(juce::Colour(active?0xff234456:0xffe8eff1));
@@ -996,10 +1228,8 @@ private:
                 }
                 return;
             }
-            const auto top=active?juce::Colour::fromRGB(209,235,228):
-                      juce::Colour::fromRGB(226,232,233);
-            const auto bottom=active?juce::Colour::fromRGB(166,200,189):
-                      juce::Colour::fromRGB(184,197,201);
+            const auto top=juce::Colour::fromRGB(226,232,233);
+            const auto bottom=juce::Colour::fromRGB(184,197,201);
             g.setGradientFill(juce::ColourGradient(
                 down?bottom:top,0.f,r.getY(),
                 down?top:bottom,0.f,r.getBottom(),false));
@@ -1021,15 +1251,25 @@ private:
                                  juce::Justification::centred,2);
                 return;
             }
-            {
-                juce::Graphics::ScopedSaveState imageState(g);
-                g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
-                g.drawImage(knobImage_,bx,by,side,side,
-                            0,0,knobImage_.getWidth(),knobImage_.getHeight());
-            }
             // Optical centre of PNG alpha, source is 192px square.
             const float cx=bx+side*(96.7f/192.f);
             const float cy=by+side*(97.97f/192.f);
+            // Static contact shadow directly under the cap. Two low-alpha
+            // ellipses keep the raised edge without any blur or temporary image.
+            const auto capShadow=[&](float radius,float offset,juce::Colour ink){
+                g.setColour(ink);
+                g.fillEllipse(cx-radius,cy-radius+offset,2.f*radius,2.f*radius);
+            };
+            capShadow(side*.423f,side*.029f,juce::Colour(0x21030b11));
+            capShadow(side*.400f,side*.037f,juce::Colour(0x43020a10));
+            {
+                juce::Graphics::ScopedSaveState imageState(g);
+                g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+                // The last shadow ink must not attenuate the cap bitmap.
+                g.setOpacity(1.f);
+                g.drawImage(knobImage_,bx,by,side,side,
+                            0,0,knobImage_.getWidth(),knobImage_.getHeight());
+            }
             const auto polar=[cx,cy](float radius,float angle) noexcept {
                 return juce::Point<float>(cx+radius*std::sin(angle),
                                           cy-radius*std::cos(angle));
@@ -1047,17 +1287,26 @@ private:
                 juce::Path arc;
                 arc.addCentredArc(cx,cy,side*.365f,side*.365f,
                                   0.f,start,end,true);
-                g.setColour(juce::Colour(0xff26b8f6));
-                g.strokePath(arc,juce::PathStrokeType(2.0f,
-                    juce::PathStrokeType::curved,
-                    juce::PathStrokeType::rounded));
+                const auto stroke=[&](juce::Colour ink,float pixels){
+                    g.setColour(ink);
+                    g.strokePath(arc,juce::PathStrokeType(side*pixels/92.f,
+                        juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                };
+                stroke(juce::Colour(0x48157dff),6.4f);
+                stroke(juce::Colour(0x9226b8ff),4.6f);
+                stroke(juce::Colour(0xff41deff),3.2f);
+                stroke(juce::Colour(0xff9dedff),1.1f);
             }
             // Dot halo remains inside machined face (source r ~62 < 65).
             const auto dot=polar(side*.292f,end);
-            g.setColour(juce::Colour(0xd1042132));
-            g.fillEllipse(dot.x-2.65f,dot.y-2.65f,5.3f,5.3f);
-            g.setColour(juce::Colour(0xff27c8ff));
-            g.fillEllipse(dot.x-1.9f,dot.y-1.9f,3.8f,3.8f);
+            const auto dotLayer=[&](juce::Colour ink,float diameter){
+                const auto d=side*diameter/92.f;
+                g.setColour(ink);
+                g.fillEllipse(dot.x-d*.5f,dot.y-d*.5f,d,d);
+            };
+            dotLayer(juce::Colour(0x60279aff),6.8f);
+            dotLayer(juce::Colour(0xff27c8ff),4.8f);
+            dotLayer(juce::Colour(0xffbdf6ff),2.0f);
         }
         void drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,
                               float,float,float,juce::Slider::SliderStyle,
@@ -1260,6 +1509,13 @@ private:
     juce::TextButton flat_,save_,power_;
     juce::TextButton small_{"S"},medium_{"M"},large_{"L"};
     static constexpr std::array<int,3> faceModes_{50,75,100};
+    juce::TextButton drawerToggle_{juce::String::fromUTF8("SPECTRUM  ▾")};
+    std::function<void(int)> requestDrawerSize_;
+    std::unique_ptr<GraphicEq31Spectrum> spectrum_;
+    GraphicEq31Spectrum::Bands spectrumDb_{},spectrumPeak_{};
+    std::array<int,GraphicEq31Core::bandCount> hold_{};
+    int suspect_=-1,candidate_=-1,candidateTicks_=0,quietTicks_=0;
+    unsigned statusTick_=0;
     std::function<int(int)> requestFaceSize_;
     std::array<juce::TextButton*,3> sizeButtons(){return {&small_,&medium_,&large_};}
     void setFaceSelection(int selected){

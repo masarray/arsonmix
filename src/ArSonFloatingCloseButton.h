@@ -20,6 +20,7 @@ public:
 
     // Use the same Close action and glyph on the wider machined Alosis header.
     void useMachinedLens() noexcept { machinedLens_=true; }
+    void useGeq31Lens() noexcept { geq31Lens_=true; }
 
     void paintButton(juce::Graphics& g,bool over,bool down) override {
         const auto enabled=isEnabled();
@@ -28,12 +29,12 @@ public:
         const auto extent=juce::jmin(iconExtent,juce::jmin(hit.getWidth(),hit.getHeight())-2.f);
         if(extent<8.f)return;
         const auto face=machinedLens_?hit.reduced(.6f):hit.withSizeKeepingCentre(extent,extent);
-        const auto top=pressed?0xff9d3044u:hover?0xff5c303du:machinedLens_?0xff44343du:0xff34313cu;
-        const auto bottom=pressed?0xff6b2033u:hover?0xff462631u:machinedLens_?0xff221820u:0xff292631u;
-        const auto border=pressed?0xffffb1bdu:hover?0xffd67d90u:machinedLens_?0x8fffaaa7u:0xff686071u;
+        const auto top=pressed?0xff9d3044u:hover?0xff5c303du:geq31Lens_?0xff506b7bu:machinedLens_?0xff44343du:0xff34313cu;
+        const auto bottom=pressed?0xff6b2033u:hover?0xff462631u:geq31Lens_?0xff213a48u:machinedLens_?0xff221820u:0xff292631u;
+        const auto border=pressed?0xffffb1bdu:hover?0xffd67d90u:geq31Lens_?0xff899ba4u:machinedLens_?0x8fffaaa7u:0xff686071u;
         juce::Graphics::ScopedSaveState saved(g);
         if(!enabled)g.beginTransparencyLayer(.55f);
-        const float radius=machinedLens_?6.f:5.f;
+        const float radius=geq31Lens_?4.f:machinedLens_?6.f:5.f;
         if(pressed){
             g.setColour(juce::Colour(0xbaff3658u));
             g.drawRoundedRectangle(face.expanded(.55f),radius+.55f,1.5f);
@@ -64,6 +65,7 @@ private:
     // Parse once per UI instance, never on repaint.
     const juce::Path icon_=juce::Drawable::parseSVGPath(svgPath);
     bool machinedLens_=false;
+    bool geq31Lens_=false;
 };
 } // namespace armix::ui
 
