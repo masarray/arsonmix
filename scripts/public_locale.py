@@ -17,7 +17,7 @@ COPY = json.loads(r'''{
   "Start at low volume. Follow the robot’s suggestions to route your mic. For a new mic channel, it can also set up the compressor and limiter.": "Mulai dengan volume rendah. Ikuti saran robot untuk menyambungkan mikrofon. Untuk kanal mic baru, robot juga bisa menyetel kompresor dan limiter.",
   "Follow Audio Assistant": "Ikuti Audio Assistant",
   "Run the Windows installer, then open ArSonMix.": "Jalankan installer Windows, lalu buka ArSonMix.",
-  "Have headphones or speakers ready. If you’re only playing music, you don’t need a mic.": "Siapkan headphone atau speaker. Kalau hanya memutar musik, Anda tidak perlu mikrofon.",
+  "No extra gear needed. Use your laptop speakers, or connect compatible Bluetooth earbuds, an audio interface, or a sound card.": "Tak perlu alat tambahan. Dengarkan langsung lewat speaker laptop, atau sambungkan TWS, audio interface, atau sound card yang kompatibel.",
   "From install to first sound": "Dari instal sampai keluar suara",
   "WINDOWS QUICK START": "MULAI DI WINDOWS",
   "A little blue robot helps set up your mixer and route your sound.": "Robot biru mungil membantu menyiapkan mixer sesuai kebutuhan dan mengatur jalur suara.",
