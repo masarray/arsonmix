@@ -55,6 +55,23 @@ def check_release_navigation(page):
     ).count() == 0
 
 
+def check_download_anchor(page):
+    # Exercise the ordinary hash link, not JS scrolling or a synthetic download.
+    page.locator("#hero-download").click()
+    page.wait_for_url("**/#download")
+    page.wait_for_function("""() => {
+      const card = document.querySelector('#download .os-card[data-platform="windows"]');
+      const button = card?.querySelector('[data-release-link]')?.getBoundingClientRect();
+      if (!button) return false;
+      const rect = card.getBoundingClientRect();
+      const header = document.querySelector('.site-header').getBoundingClientRect();
+      return rect.top >= header.bottom && rect.bottom <= innerHeight &&
+        button.top >= header.bottom && button.bottom <= innerHeight &&
+        Math.abs((rect.top + rect.bottom) / 2 - innerHeight / 2) < 72;
+    }""", timeout=5000)
+    page.evaluate("window.scrollTo({top:0, behavior:'instant'})")
+
+
 def check_reflow(page):
     # Report actual overflowing DOM owners, not just a pixel count.
     geometry = page.evaluate("""() => {
@@ -474,6 +491,7 @@ def main():
                     assert "Downloads are being prepared" in page.locator("#release-summary").inner_text()
                 assert not errors, errors
                 page.evaluate("window.scrollTo(0,0)")
+                check_download_anchor(page)
                 page.screenshot(path="landing-hero-" + label + ".png", animations="disabled")
                 page.screenshot(path="landing-v1-" + label + ".png",
                                 full_page=True, animations="disabled")
@@ -576,6 +594,7 @@ def main():
                 localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === 3")
                 assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
                 assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                check_download_anchor(localized)
                 localized.screenshot(path="landing-id-"+str(viewport["width"])+".png",full_page=True,animations="disabled")
                 localized.locator(".locale-switch").click()
                 localized.wait_for_url("**/?lang=en")
