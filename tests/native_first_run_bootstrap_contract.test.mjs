@@ -216,14 +216,14 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(host,/const auto safeBody=area\.withTrimmedTop/);
   assert.match(host,/getLocalArea\(&bank,bank\.pinnedMainColumn\(\)\)/);
   assert.match(host,/leftDock:leftOfMain/);
-  assert.match(toast,/idleDelayMs=1800,idleFadeMs=220/);
+  assert.doesNotMatch(toast,/idleDelayMs|idleFadeMs|surfaceAlpha/);
   const speechPaint=toast.split('void paintFrame(')[1].split('bool systemAllowsNarrationMotion')[0];
   assert.match(speechPaint,/smartIoBubblePose\(age,narrationMotionEnabled\)[\s\S]*?bubbleTailY\(\)[\s\S]*?AffineTransform::scale/);
   assert.match(speechPaint,/drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?endTransparencyLayer\(\)/);
   assert.match(toast,/SPI_GETCLIENTAREAANIMATION/);
   assert.match(toast,/if\(needsNarrationEntranceRepaint\(elapsed\)\)\s*repaint\(narrationRepaintBounds\(\)\)/);
   assert.match(toast,/if\(narrationBounds.isEmpty\(\)\|\|narrationEntranceSettled\)return false;[\s\S]*?narrationEntranceSettled=elapsed>=speechEntranceMs;[\s\S]*?setBubbleControlAlpha\(1.f\);\s*return true;/);
-  assert.match(toast,/return 1\.f-\.64f\*easing/);
+  assert.match(toast,/ColourGradient\(juce::Colour\(0xff182f42\)/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
   assert.match(toast,/relative\{1\.f,1\.f\}/);
   assert.match(toast,/positionFile\.replaceWithText/);
@@ -439,7 +439,7 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   const ctrl=read('src/NativeSoundPadController.h');
   const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
   assert.match(toast,/soundPadHasStarterEffects\?[\s\S]*?Saya sudah siapkan empat efek suara\. Mau mencobanya\?/);
-  assert.match(toast,/if\(!isQuietIdle\(\)\|\|hasKeyboardFocus/);
+  assert.doesNotMatch(toast,/surfaceAlpha|idleSurfaceAlpha/);
   assert.match(toast,/Mau saya bukakan SoundPad\?/);
   assert.match(offer,/if\(!starterSoundPadOfferHasPack_\|\|!canInstallAssistantSoundPadPack\(\)\)\{\s*openNativeSoundPad\(\);[\s\S]*?starterSoundPadPackAvailable_[\s\S]*?return;/);
   assert.doesNotMatch(offer.match(/const bool available=[\s\S]*?;/)[0],/PackAvailable|starterSlotCapacity|PackInstalled/);
@@ -524,7 +524,7 @@ test('Audio Assistant highlights only a current ranked device and never applies 
   assert.match(picker,/assistantRecommendedDevice[\s\S]*?Recommended[\s\S]*?true,\{\}\}[\s\S]*?smartIoToast.showChoices/);
   const consent=picker.split('smartIoToast.showChoices')[1];
   assert.match(consent,/generation!=inventory[\s\S]*?assistantRecommendedDevice\(inventory,current\)!=recommended[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
-  assert.match(toast,/if\(!isQuietIdle\(\)\|\|hasKeyboardFocus/);
+  assert.doesNotMatch(toast,/surfaceAlpha|idleSurfaceAlpha/);
 });
 
 test('each guided vocal mutation is a fresh exact-scope, opt-in channel action',()=>{
