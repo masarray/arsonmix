@@ -4461,6 +4461,14 @@ int main(){
     maono.outputNames={"Maono VC Out 1","Maono VC Out 2",
         "Maono Loopback 1","Maono Loopback 2","Maono HP Out 2","Maono HP Out 1",
         "Maono VC Out 3","Maono VC Out 4"};
+    juce::BigInteger allMaonoPins;allMaonoPins.setRange(0,8,true);
+    const auto freshMaono= MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(allMaonoPins,maono.outputNames);
+    assert(freshMaono && freshMaono->first==5 && freshMaono->second==4 && allMaonoPins.countNumberOfSetBits()==8);
+    auto freshAmbiguous=maono.outputNames;
+    freshAmbiguous.set(0,"Main Out 1");freshAmbiguous.set(1,"Main Out 2");
+    assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(allMaonoPins,freshAmbiguous));
+    juce::BigInteger onlyVirtual;onlyVirtual.setRange(0,4,true);
+    assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(onlyVirtual,maono.outputNames));
     const auto hpPair=MixerDeviceBindingPolicy::proposedOutputs(
         asio,maono,8,BindingMode::verifiedDeviceApply);
     assert(hpPair.valid() && hpPair.mainL==5 && hpPair.mainR==4);

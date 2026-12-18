@@ -412,6 +412,18 @@ struct MixerDeviceBindingPolicy final {
            (left!=hw.monitorL && left!=hw.monitorR &&
             right!=hw.monitorL && right!=hw.monitorR);
     }
+    // Fresh vendor-ASIO only. Return physical IDs so the native graph
+    // resolves them against the current verified callback map.
+    static std::optional<std::pair<int,int>> firstRunAsioMainPhysicalPair(
+            const juce::BigInteger& pins,const juce::StringArray& names) {
+        if(const auto pair=uniqueNamedSpeakerPair(pins,names,true))
+            return std::make_pair(physicalAt(pins,pair->first),physicalAt(pins,pair->second));
+        if(pins.countNumberOfSetBits()==2 && names.size()==2 && pins[0] && pins[1] &&
+           uniquePin(names,names[0])==0 && uniquePin(names,names[1])==1 &&
+           !nonMainOutput(names[0]) && !nonMainOutput(names[1]))
+            return std::make_pair(0,1);
+        return {};
+    }
     static bool isAsio4All(const HardwareBinding& binding) {
         return binding.backend=="ASIO" && binding.playback.startsWithIgnoreCase("ASIO4ALL");
     }
