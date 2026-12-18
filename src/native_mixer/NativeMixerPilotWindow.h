@@ -498,6 +498,10 @@ private:
             q->setProperty("accepted",accepted);
             dispatchFile(juce::var(q.release()));
         };
+        smartIoToast.onBrowserAdFilter=[this](bool accepted){
+            smartIoToast.setBrowserAdFilterOffer(false);
+            if(nativeActive()&&onBrowserAdFilterChoice)onBrowserAdFilterChoice(accepted);
+        };
         smartIoToast.onManual=[this]{
             if(asioReturnAccept){
                 clearReturningAsioOffer();
@@ -1032,6 +1036,22 @@ public:
     void starterSoundPadSpeech(const char* en,const char* id){
         if(vocalSetupCanSpeak())showSmartIoToast(NativeSmartIoToast::Stage::advice,"SoundPad",
             smartIoToast.local(en,id));
+    }
+    std::function<void(bool)> onBrowserAdFilterChoice;
+    bool offerBrowserAdFilter(){
+        if(!assistantHostShowing()||audioPanel.isVisible()||!smartIoToast.canOfferBrowserAdFilter())return false;
+        smartIoToast.setBrowserAdFilterOffer(true);
+        return true;
+    }
+    void clearBrowserAdFilterOffer(){smartIoToast.setBrowserAdFilterOffer(false);}
+    bool browserAdFilterSpeech(bool enabled){
+        if(!assistantHostShowing()||audioPanel.isVisible()||!smartIoToast.canOfferBrowserAdFilter())return false;
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
+            enabled?smartIoToast.local("All set! The Browser ad filter is on.",
+                             "Siap! Filter iklan Browser sudah aktif."):
+                    smartIoToast.local("I couldn't confirm the ad filter. Try again in the Browser menu.",
+                             "Filter iklan belum bisa saya pastikan aktif. Coba lagi lewat menu Browser."));
+        return true;
     }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;

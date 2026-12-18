@@ -159,6 +159,11 @@ public:
     juce::String toggleMediaPlayback(){return workspace_.toggleMediaPlayback();}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
+    using AdFilter=NativeBrowserWorkspace::AdFilter;
+    AdFilter adFilterStatus()noexcept{return workspace_.adFilterStatus();}
+    bool mayOfferAdFilter()noexcept{return workspace_.mayOfferAdFilter();}
+    bool requestedAdFilter()const noexcept{return workspace_.requestedAdFilter();}
+    bool respondToAdFilterOffer(bool accepted){return workspace_.respondToAdFilterOffer(accepted);}
     void setRibbonMetrics(double navigationBottom,double commandsBottom,double zoom){
         // CSS pixels -> JUCE logical pixels. Windows DPI is applied by the
         // peer, not here. Ignore malformed or transient startup metrics.

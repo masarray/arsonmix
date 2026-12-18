@@ -1594,6 +1594,17 @@ public:
         browserHost_->onAudioRequested=[this]{queueBrowserMedia(true);};
         browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;browserMediaPlaybackRequested_=false;};
         if(armix::browser::WebViewBrowserHost::compiledIn()){
+        nativeMixerHost_->onBrowserAdFilterChoice=[this](bool accepted){
+            if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+            const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+            browserAdOfferShowing_=false;
+            if(browserHost_->respondToAdFilterOffer(accepted)){
+                if(accepted)browserAdDeadline_=now+15000;
+            }else if(accepted){
+                browserAdReceipt_=false;
+                browserAdReceiptExpires_=now+15000;
+            }
+        };
         nativeMixerHost_->browserMenuLabel=[this]{return browserHost_->browserMenuLabel();};
         nativeMixerHost_->browserCanClose=[this]{return browserHost_->canClose();};
         nativeMixerHost_->browserVisible=[this]{return browserHost_->visible();};
@@ -9246,6 +9257,44 @@ private:
         browserMediaAttempts_=0;
         browserMediaNextTick_=0;
     }
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
+    std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0;
+    std::optional<bool> browserAdReceipt_;
+    void serviceBrowserAdFilterAssistant(){
+        if(!browserHost_||!nativeMixerHost_||!browserHost_->compiledIn()||
+           !mixerWindowPresented_||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+        using Filter=armix::browser::WebViewBrowserHost::AdFilter;
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(browserAdDeadline_){
+            // Respect a subsequent choice in the Browser menu instead of
+            // completing a stale assistant transaction.
+            if(!browserHost_->requestedAdFilter())browserAdDeadline_=0;
+            else{
+                const auto state=browserHost_->adFilterStatus();
+                if(state==Filter::on||state==Filter::unavailable||now>=browserAdDeadline_){
+                    browserAdReceipt_=state==Filter::on;
+                    browserAdReceiptExpires_=now+15000;
+                    browserAdDeadline_=0;
+                }
+            }
+        }
+        if(browserAdReceipt_){
+            if(now>=browserAdReceiptExpires_||
+               (browserAdReceipt_.value()!=(browserHost_->adFilterStatus()==Filter::on))||
+               nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
+            return;
+        }
+        if(browserAdOfferShowing_&&(now>=browserAdOfferExpires_||!browserHost_->mayOfferAdFilter())){
+            nativeMixerHost_->clearBrowserAdFilterOffer();
+            browserAdOfferShowing_=false;
+        }
+        if(!browserAdOfferShown_&&browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
+            browserAdOfferShowing_=browserAdOfferShown_=true;
+            browserAdOfferExpires_=now+25000;
+        }
+    }
+#endif
     void serviceBrowserMediaIntent(){
 #if defined(_WIN32)
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -9264,6 +9313,7 @@ private:
                 if(name.isNotEmpty()&&nativeMixerHost_->browserRouteSpeech(name))browserRouteReceipt_.reset();
             }
         }
+        serviceBrowserAdFilterAssistant();
 #endif
         if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
