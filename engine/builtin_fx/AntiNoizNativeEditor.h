@@ -19,6 +19,7 @@ class AntiNoizNativeEditor final: public juce::AudioProcessorEditor, private juc
     using B=armix::ui::BuiltInFxBypass;
 public:
     struct Preset {juce::String id,name;};
+    static S guidedVocalGentle(){return factory(1);} // same factory preset as the editor menu
     struct Host {
         std::function<bool()> retained,canEdit;
         std::function<B()> bypass;

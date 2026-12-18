@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/device/AssistantContextCadence.h"
+#include "../src/native_mixer/AssistantVocalGuide.h"
 #include <cassert>
 using armix::device::AssistantContextCadence;
 int main(){
+    using namespace armix::native_mixer;
+    GuidedMicSignal mic;
+    for(unsigned i=1;i<12;++i)assert(!mic.observe(i*100,i,-60.f)); // no signal
+    for(unsigned i=12;i<22;++i)assert(!mic.observe(i*100,i,-30.f)); // steady floor
+    assert(!mic.observe(2210,21,-22.f)); // same producer sample cannot count
+    assert(mic.observe(2250,22,-23.f));   // new sample, audible change on acknowledged route
+    GuidedMicSignal pause;
+    assert(!pause.observe(100,1,-30.f)&&!pause.observe(200,2,-10.f));
+    assert(!pause.observe(2100,3,-24.f)); // stale history cannot confirm
+    assert(isGuidedVocalEffect(GuidedVocalFx::reverb,"armix.builtin.alosis-reverb.v2"));
+    assert(!isGuidedVocalEffect(GuidedVocalFx::done,"armix.builtin.alosis-reverb.v2"));
     armix::device::AssistantConversationPacing conversation;
     assert(!conversation.eligible(100,true)); // quiet window begins
     assert(!conversation.eligible(6099,true)&&conversation.eligible(6100,true));

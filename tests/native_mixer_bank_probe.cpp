@@ -46,6 +46,16 @@ struct NativeSmartIoToastRenderProbe {
         toast.setBubbleControlAlpha(1.f);
         return toast.createComponentSnapshot(toast.getLocalBounds(),false);
     }
+    static bool settledBubbleIsOpaque(NativeSmartIoToast& toast) {
+        const auto image=settledOfferRaster(toast);
+        const auto box=toast.narrationBounds;
+        return image.isValid()&&box.getWidth()>40&&box.getHeight()>26&&
+            image.getPixelAt(box.getCentreX(),box.getBottom()-4).getAlpha()==255&&
+            image.getPixelAt(0,0).getAlpha()==0;
+    }
+    static bool interfaceHasRoom(NativeSmartIoToast& toast) {
+        return toast.artworkBounds().getWidth()>=110;
+    }
     static void forceNarrationMotion(NativeSmartIoToast& toast){
         toast.narrationMotionEnabled=true;toast.narrationEntranceSettled=false;
     }
@@ -4671,8 +4681,14 @@ int runBankProbe(int argc,char** argv){
         shell.setMixerPreferredZoom(100);
         shell.setSize(555,780);
         shell.setSmartIoPlaybackDevice("Saved interface");
-        check(pet->caption()=="Playback device"&&pet->getDescription()=="Playback device: Saved interface",
-              "accepted output identity stays on the idle assistant");
+        check(pet->caption()=="Audio device"&&pet->getDescription().contains("Saved interface")&&
+              pet->getDescription().contains("Audio isn't running yet"),
+              "connected is not a verified live-audio claim");
+        shell.setSmartIoPlaybackStatus(NativeSmartIoToast::MixerAudioStatus::working);
+        check(pet->getDescription().contains("Your mixer is running smoothly"),
+              "accepted working status and identity stay on the idle assistant");
+        check(NativeSmartIoToastRenderProbe::settledBubbleIsOpaque(*pet),
+              "settled idle bubble stays opaque while the transparent peer corners pass through");
         check(shell.narrateAudioDevice("Saved interface",false)&&pet->deviceSpeechVisible()&&
               pet->getDescription().contains("Output disconnected")&&submitted==0,
               "under actual host visibility, an output loss displays a speech bubble without audio commands");
@@ -4735,6 +4751,8 @@ int runBankProbe(int argc,char** argv){
                 micOffer.setInputOffer("Maono ASIO / Maono MIC In 1");
                 check(NativeSmartIoToastRenderProbe::compactOffer(micOffer,micOffer.primaryAction()),
                     "mic offer fits its copy and buttons; the raised bubble still points at the robot head");
+                check(NativeSmartIoToastRenderProbe::interfaceHasRoom(micOffer),
+                    "approved interface artwork has a larger foreground lane without shrinking the action bubble");
                 if(argc>1){
                     const auto output=juce::File::getCurrentWorkingDirectory()
                         .getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-assistant-compact-bubble.png");
@@ -4744,6 +4762,20 @@ int runBankProbe(int argc,char** argv){
                     check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),
                         "capture actual compact Indonesian mic-offer bubble");
                 }
+                micOffer.setInputOffer({});
+                int accepts=0,skips=0;
+                micOffer.onGuidedVocalChoice=[&](bool yes){if(yes)++accepts;else ++skips;};
+                micOffer.setGuidedVocalQuestion("Mau pasang kompresor supaya volume vokal lebih rata?");
+                auto* yes=dynamic_cast<juce::Button*>(&micOffer.primaryAction());
+                // Both buttons are hosted inside the foreground action plate.
+                auto* actions=yes?yes->getParentComponent():nullptr;
+                auto* skip=actions?dynamic_cast<juce::Button*>(actions->findChildWithID("mixer.smartIo.manual")):nullptr;
+                check(yes&&skip&&yes->getButtonText()=="Oke"&&skip->getButtonText()=="Lewati"&&
+                    accepts==0&&skips==0&&NativeSmartIoToastRenderProbe::containsControl(micOffer,*yes)&&
+                    NativeSmartIoToastRenderProbe::containsControl(micOffer,*skip),
+                    "guided effect offers two visible controls and no implicit acceptance");
+                yes->onClick();skip->onClick();
+                check(accepts==1&&skips==1,"guided effect distinguishes opt-in from skipping");
             }
             const auto stable=sample.getBounds();
             const auto inspectNarration=[&](NativeSmartIoToast::Stage stage,const juce::String& message){
@@ -4815,7 +4847,7 @@ int runBankProbe(int argc,char** argv){
         shell.setSize(570,780);
         check(!pet->isVisible()&&submitted==0,"close persists through readback and resize without audio intents");
         pet->showAssistant();
-        check(pet->isShowing()&&pet->caption()=="Playback device"&&submitted==0,
+        check(pet->isShowing()&&pet->caption()=="Audio device"&&submitted==0,
               "explicit show restores idle assistant without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
