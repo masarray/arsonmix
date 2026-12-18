@@ -947,3 +947,18 @@ test('only unavailable embedded browser backend offers to repair WebView2', () =
   assert.doesNotMatch(native, /Startup preparation did not finish/);
   assert.match(native, /STARTUP_GUI_REVEAL_WITHOUT_FRAME_RECEIPT/);
 });
+
+test('Native Beta.7 can publish only from the owner-dispatched main lane after draft custody proof', () => {
+  const workflow = read('.github/workflows/native-beta7-promotion-preflight.yml');
+  const [validation, publication] = workflow.split('\n  publish:\n');
+  assert.ok(publication);
+  assert.match(validation, /permissions:\s+actions: read\s+contents: read\s+pull-requests: read/);
+  assert.doesNotMatch(validation, /contents: write|pull_request_target|gh release (?:create|edit)/);
+  assert.match(publication, /needs: verify-candidate/);
+  for (const token of ["github.event_name == 'workflow_dispatch'",
+                       "github.ref == 'refs/heads/main'", "github.actor_id == '258017373'",
+                       "github.triggering_actor == 'masarray'", "inputs.mode == 'publish-manual-beta'"])
+    assert.ok(publication.includes(token), token);
+  assert.match(publication, /gh attestation verify[\s\S]+gh release create[^\n]+--draft[\s\S]+check-remote release[^\n]+ draft[\s\S]+gh release edit[^\n]+--draft=false[\s\S]+check-remote release[^\n]+ public/);
+  assert.doesNotMatch(publication, /--clobber|workflow run pages|update.feed/i);
+});
