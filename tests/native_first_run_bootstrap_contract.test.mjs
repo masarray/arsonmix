@@ -26,7 +26,8 @@ test('first sound pins physical Windows playback before and after opening, with 
   assert.match(open,/Discovery::inspect\(\{\},renders\)/);
   assert.match(open,/Guard::RenderSelection binding\{selected\.renderName,selected\.renderId\}/);
   assert.match(open,/engine_\.start\(nullptr,false,false,&binding\)/);
-  assert.doesNotMatch(open,/seedStartupMonoInputs|switchDryRoutingLabSource|setMonitorEnabled|deviceSettingsDirty_/);
+  const wasapi=open.split('std::vector<std::wstring> renders;')[1];
+  assert.doesNotMatch(wasapi,/seedStartupMonoInputs|switchDryRoutingLabSource|setMonitorEnabled|deviceSettingsDirty_/);
   const engine=read('src/LiveAudioEngine.h');
   const start=engine.split('juce::String start (const juce::XmlElement* savedSettings')[1].split('bool savedAsioStartupRetryAvailable')[0];
   assert.match(start,/firstRunSetup\.setAttribute\("deviceType","Windows Audio"\)/);
@@ -50,8 +51,8 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(gate,/!armix::session::NativeMixerSessionStore\(settingsDirectory\(\)\)\.exists\(\)/);
   assert.match(gate,/engine_\.hasPristineStartupMixer\(\)/);
   assert.match(main,/if\(starterRequested&&smartStarterInputsAllowed\(\)&&engine_\.hasPristineStartupMixer\(\)\)/);
-  assert.match(engine,/int seedStartupMonoInputs\(\)[\s\S]*?!allOutputsDisarmed\(\)/);
-  const seed=lab.split('int seedStartupMonoInputs()')[1].split('NativeBusResult patchNativeInputSource')[0];
+  assert.match(engine,/int seedStartupMonoInputs\(bool verifiedMicOneOnly=false\)[\s\S]*?!allOutputsDisarmed\(\)/);
+  const seed=lab.split('int seedStartupMonoInputs(bool verifiedMicOneOnly=false)')[1].split('NativeBusResult patchNativeInputSource')[0];
   assert.match(seed,/enabledPorts_\[i\]/);
   assert.match(seed,/patchNativeInputSource\(epoch\(\)/);
   assert.match(lab,/second\.inputR=-1;second\.stereo=false;inputs\.push_back\(second\)/);
@@ -543,4 +544,19 @@ test('each guided vocal mutation is a fresh exact-scope, opt-in channel action',
  assert.match(handler,/vocalReverbPresetNames\[program\]\)=="Live Ballad"/);
  assert.match(handler,/MIC VOCAL[\s\S]*?queueSettings[\s\S]*?desktopAntiNoiz_.push_back/);
  assert.doesNotMatch(handler,/setMonitorEnabled|setOutputMute|applyRackFile|requestAutomaticMain/);
+});
+
+test('fresh vendor ASIO preserves all pins and patches only uniquely identified MAIN and mic',()=>{
+  const open=main.split('juce::String openFirstRunPlayback()')[1].split('std::vector<std::wstring> renders;')[0];
+  const engine=read('src/LiveAudioEngine.h'),session=read('src/NativeMixerSessionDocument.h');
+  assert.match(open,/smartStarterInputsAllowed\(\)&&!operatorOutputMuted_&&engine_\.allOutputsDisarmed\(\)/);
+  assert.match(open,/WindowsVendorAsioFirstRun::suggest\(duplex\)[\s\S]*?engine_\.start\(&trial,false,false,nullptr,true\)/);
+  assert.match(open,/micOne&&engine_\.seedStartupMonoInputs\(true\)==1/);
+  assert.doesNotMatch(open,/deviceSettingsDirty_|startupAudioSetupMissingProfile_\s*=/);
+  assert.match(engine,/setup\.outputChannels\.setRange\(0,outs\.size\(\),true\);[\s\S]*?firstRunAsioMainPhysicalPair\(setup\.outputChannels,outs\)/);
+  assert.match(engine,/active->getActiveOutputChannels\(\)!=setup\.outputChannels\)return fail\(\)/);
+  assert.match(session,/firstRunAsioMainPhysicalPair\([\s\S]*?uniqueNamedSpeakerPair\(pins,names,true\)/);
+  assert.match(layout,/mainPhysical\)request->setProperty\("mainOutputs"/);
+  assert.match(layout,/verifiedMicOneOnly&&first!=0/);
+  assert.match(layout,/pair=!verifiedMicOneOnly/);
 });
