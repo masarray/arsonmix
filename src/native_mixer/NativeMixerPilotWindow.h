@@ -1008,7 +1008,14 @@ public:
         smartIoToast.setPlaybackDeviceName(name,status);
         if(name.isEmpty()){offeredAssistantInput.reset();smartIoToast.setInputOffer();}
     }
-    void showFirstPlaybackDevice(const juce::String& name){
+    void showFirstPlaybackDevice(const juce::String& name,bool routed=false){
+        if(routed){
+            setSmartIoPlaybackDevice(name,MixerAudioStatus::running);
+            showSmartIoToast(NativeSmartIoToast::Stage::routeReady,name,
+                smartIoToast.local("I connected the mixer output. You can play audio now.",
+                                   "Output sudah saya sambungkan. Kamu bisa putar audio sekarang."));
+            return;
+        }
         setSmartIoPlaybackDevice(name);
         showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,
             smartIoToast.local("Your device is connected. Let’s get the sound ready.","Perangkat tersambung. Yuk, siapkan suaranya."));
