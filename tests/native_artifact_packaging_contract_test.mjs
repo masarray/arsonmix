@@ -148,7 +148,7 @@ test('native bridge authenticates UI readiness but never hallucinates PCM/VST3 L
 
 test('native SVG FIELD is opt-in, independently binary-verified and cannot satisfy WebView FAT',()=>{
   assert.match(cmake,/option\(ARMIX_NATIVE_WEBVIEW_FREE "[^"]+" OFF\)/);
-  assert.match(cmake,/if\(ARMIX_NATIVE_WEBVIEW_FREE AND \(NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BETA_QUALIFICATION OR\s*ARMIX_M9_PRIVATE_RC OR ARMIX_RELEASE_TAG\)\)/);
+  assert.match(cmake,/if\(ARMIX_NATIVE_WEBVIEW_FREE AND \(NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BETA_QUALIFICATION OR\s*ARMIX_M9_PRIVATE_RC OR\s*\(ARMIX_RELEASE_TAG AND NOT ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG\)\)\)/);
   assert.match(cmake,/if\(ARMIX_NATIVE_WEBVIEW_FREE\)\s*set\(ARMIX_HAS_WEB_BROWSER 0\)\s*set\(ARMIX_NEEDS_WEBVIEW2 FALSE\)/);
   for(const script of [packaging,verify])
     assert.match(script,/if \(\$NativeSvgField\) \{\s*\$\w+ = & \$approvedGuiPython scripts\/verify_windows_native_svg_field\.py --build-dir/);
