@@ -162,8 +162,8 @@ public:
                 juce::Justification::centredLeft);
         }
     }
-#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
-    // Used only by the no-device packaged FIELD startup. Exercise the real
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE) && !JUCE_WEB_BROWSER
+    // Used only by the no-device packaged Native startup probe. Exercise the real
     // rendered search/rows, without clicking a row or creating an insert.
     bool verifyBuiltinSearch(const juce::String& id,const juce::String& label,
                              const juce::StringArray& queries){
