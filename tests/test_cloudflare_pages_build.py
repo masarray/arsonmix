@@ -2,6 +2,7 @@
 from pathlib import Path
 import copy
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -59,7 +60,9 @@ class CloudflarePagesBuildTest(unittest.TestCase):
         title = "<title>ArSonMix — Free and Open-Source Digital Mixer</title>"
         self.assertEqual(original.count(title), 1)
         changed = original.replace(title, "<title>ArSonMix — Your next mix</title>")
-        changed = changed.replace('content="ArSonMix is a free and open-source digital mixer for live vocals, karaoke and streaming. Explore WIRE routing, VST3 hosting and built-in 8D audio effects."', 'content="Mix &amp; create with ArSonMix."')
+        changed, description_count = re.subn(r'(<meta name="description" content=")[^"]+(">)',
+                                               r'\g<1>Mix &amp; create with ArSonMix.\2', changed)
+        self.assertEqual(description_count, 1)
         rendered = render_landing_metadata(changed, DEFAULT_PUBLIC_URL)
         self.assertIn("<title>ArSonMix — Your next mix</title>", rendered)
         self.assertEqual(rendered.count('rel="canonical"'), 1)
