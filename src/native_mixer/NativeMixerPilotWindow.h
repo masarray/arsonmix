@@ -1564,46 +1564,42 @@ private:
         const auto generation=smartIoRecoveryInventory.getProperty("active",{}).getProperty("deviceGeneration",{});
         if(choices.empty())return;
         const auto topology=smartIoRecoveryInventory.getProperty("playbackTopology",{});
-        auto menu=makeStripRouteSvgMenu();
-        menu.addSectionHeader(smartIoToast.local("Choose your audio device","Pilih perangkat audio"));
-        // One visible row per unambiguous backend/playback. Distinct
-        // backends stay distinct; a paired Windows mic is only a route option.
+        using Choice=NativeSmartIoToast::Choice;
+        std::vector<Choice> rows;
+        // Keep one row per backend/playback identity. Choosing a grouped row
+        // opens its modes in the same bubble, without applying a route.
         const auto recommended=smartIoSwitch?std::nullopt:assistantRecommendedDevice(smartIoRecoveryInventory,choices);
         std::vector<bool> listed(choices.size());
         if(recommended){
             const auto i=static_cast<std::size_t>(std::find(choices.begin(),choices.end(),recommended->endpoints)-choices.begin());
-            menu.addSectionHeader(smartIoToast.local("Recommended","Disarankan"));
-            menu.addItem(int(i+1),recommended->endpoints.playback+
-                (recommended->endpoints.backend=="ASIO"?" (ASIO)":" (WASAPI)"),true,true);
-            listed[i]=true;
-            menu.addSeparator();
-            menu.addSectionHeader(smartIoToast.local("Other devices","Perangkat lain"));
+            if(i<choices.size()){
+                rows.push_back({int(i+1),smartIoToast.local("Recommended: ","Disarankan: ")+
+                    recommended->endpoints.playback+(recommended->endpoints.backend=="ASIO"?" (ASIO)":" (WASAPI)"),true,{}});
+                listed[i]=true;
+            }
         }
+        const auto mode=[this](const NativeDeviceEndpoints& route){
+            if(route.capture.isEmpty())return smartIoToast.local("Output only","Output saja");
+            if(route.capture==route.playback)return smartIoToast.local("Input + output","Input + output");
+            return smartIoToast.local("Mic: ","Mic: ")+route.capture;
+        };
         for(std::size_t i=0;i<choices.size();++i){
             if(listed[i])continue;
             const auto& option=choices[i];
             const auto backend=option.backend=="Windows Audio"?juce::String("WASAPI"):option.backend;
             const auto label=option.playback+" ("+backend+")";
-            const auto mode=[this](const NativeDeviceEndpoints& route){
-                if(route.capture.isEmpty())return smartIoToast.local("Output only","Output saja");
-                if(route.capture==route.playback)return smartIoToast.local("Input + output","Input + output");
-                return smartIoToast.local("Mic: ","Mic: ")+route.capture;
-            };
-            auto modes=makeStripRouteSvgMenu();
-            int count=0;
+            std::vector<Choice> modes;
             for(std::size_t j=i;j<choices.size();++j){
                 const auto& alternate=choices[j];
                 if(listed[j]||alternate.backend!=option.backend||alternate.playback!=option.playback)continue;
                 listed[j]=true;
-                modes.addItem(int(j+1),mode(alternate));
-                ++count;
+                modes.push_back({int(j+1),mode(alternate),false,{}});
             }
-            if(count>1)menu.addSubMenu(label,std::move(modes));
-            else if(option.capture!=option.playback)menu.addItem(int(i+1),label+" · "+mode(option));
-            else menu.addItem(int(i+1),label);
+            if(modes.size()>1)rows.push_back({0,label,false,std::move(modes)});
+            else rows.push_back({int(i+1),option.capture==option.playback?label:label+" · "+mode(option),false,{}});
         }
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),
+        smartIoToast.showChoices(smartIoToast.local("Choose your audio device","Pilih perangkat audio"),std::move(rows),
             [safe,choices,generation,topology,recommended](int n){
             if(!safe||n<=0||std::size_t(n)>choices.size()||(!safe->smartIoStartup&&!safe->smartIoSwitch)||
                !safe->smartIoToast.recoveryShowing()||!safe->smartIoRequest.isEmpty()||safe->audioPanel.isVisible())return;
@@ -1688,9 +1684,10 @@ private:
             for(int i=0;i<outputs.size();++i)
                 if(outputs[i].toString()==recommended){select(i+1);return;}
         }
-        auto menu=makeStripRouteSvgMenu();
-        for(int i=0;i<outputs.size();++i)menu.addItem(i+1,outputs[i].toString());
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&smartIoToast.choiceAnchor()).withMinimumWidth(235),select);
+        std::vector<NativeSmartIoToast::Choice> rows;
+        for(int i=0;i<outputs.size();++i)rows.push_back({i+1,outputs[i].toString(),false,{}});
+        smartIoToast.showChoices(smartIoToast.local("Choose a temporary output","Pilih output sementara"),
+            std::move(rows),select);
     }
     void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
         if(!nativeSelected)return;

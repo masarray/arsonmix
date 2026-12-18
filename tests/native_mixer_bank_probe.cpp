@@ -26,6 +26,9 @@ struct NativeSmartIoToastRenderProbe {
     static void paint(NativeSmartIoToast& toast,juce::Graphics& graphics,juce::uint32 age){
         toast.paintFrame(graphics,age);
     }
+    static bool containsControl(NativeSmartIoToast& toast,juce::Component& control){
+        return toast.narrationBounds.contains(toast.getLocalArea(&control,control.getLocalBounds()));
+    }
     static void forceNarrationMotion(NativeSmartIoToast& toast){
         toast.narrationMotionEnabled=true;toast.narrationEntranceSettled=false;
     }
@@ -4681,10 +4684,27 @@ int runBankProbe(int argc,char** argv){
                   "language choice reveals the retained recovery prompt without applying audio");
             sample.clearStatus();
             sample.offerStartup("Speakers",true,"No sound yet. Click to choose your output.",true);
-            auto* primary=dynamic_cast<juce::Button*>(&sample.choiceAnchor());
+            auto* primary=dynamic_cast<juce::Button*>(&sample.primaryAction());
             check(primary&&primary->isVisible()&&primary->getButtonText()=="See recommended output"&&
                   sample.caption()=="Recommended output"&&deviceApplies==0,
                   "the visible recovery prompt points to the verified suggestion without applying");
+            check(NativeSmartIoToastRenderProbe::containsControl(sample,*primary),
+                "the suggested output button stays inside the same opaque bubble");
+            int selected=0;
+            sample.showChoices("Choose your audio device",{{1,"Recommended Realtek",true,{}},
+                {0,"Maono ASIO",false,{{2,"Input and output",false,{}},{3,"Output only",false,{}}}}},
+                [&](int id){selected=id;});
+            auto* row0=dynamic_cast<juce::Button*>(sample.findChildWithID("mixer.smartIo.choice0"));
+            auto* row1=dynamic_cast<juce::Button*>(sample.findChildWithID("mixer.smartIo.choice1"));
+            check(row0&&row1&&row0->isVisible()&&row1->isVisible()&&selected==0&&
+                NativeSmartIoToastRenderProbe::containsControl(sample,*row0)&&
+                NativeSmartIoToastRenderProbe::containsControl(sample,*row1),
+                "device choices are real in-bubble buttons with no selection on open");
+            row1->onClick();
+            check(selected==0&&row0->getButtonText()=="Input and output",
+                "selecting a group reveals modes without applying audio");
+            row1->onClick();
+            check(selected==3&&!row0->isVisible(),"explicit mode returns its original identity once");
             sample.clearStatus();
             auto* grip=sample.findChildWithID("mixer.smartIo.grip");
             const auto stable=sample.getBounds();
@@ -4714,7 +4734,7 @@ int runBankProbe(int argc,char** argv){
                 check(NativeSmartIoToastRenderProbe::lateTickNeedsRepaint(sample)&&
                       !NativeSmartIoToastRenderProbe::lateTickNeedsRepaint(sample),
                       "a delayed timer still invalidates the fully legible bubble exactly once");
-                check(inspectFrame(smartIoBubblePopMs)>120,"real PNG glass and text are painted beside the robot");
+                check(inspectFrame(smartIoBubblePopMs)>120,"opaque speech glass and text are painted beside the robot");
                 check(sample.getBounds()==stable,"bubble keeps its position after entering");
             };
             inspectNarration(NativeSmartIoToast::Stage::inputPreparing,"Routing your mic.");

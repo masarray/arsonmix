@@ -8,16 +8,18 @@
 #include "SmartIoRobotMotion.h"
 #include "SmartIoBubbleMotion.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace armix::native_mixer {
 // Presentation only. The caller supplies the lifecycle receipt; the timer
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int minimumWidth=168,preferredWidth=334,preferredHeight=84,recoveryHeight=114;
+    static constexpr int minimumWidth=168,preferredWidth=382,preferredHeight=108,recoveryHeight=152;
     enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech };
     static constexpr juce::uint32 idleDelayMs=1800,idleFadeMs=220;
     static constexpr float idleSurfaceAlpha(juce::uint32 idleMs) noexcept{
@@ -46,6 +48,18 @@ public:
         audioActions.setInterceptsMouseClicks(false,true);
         audioActions.addChildComponent(useDevice);audioActions.addChildComponent(manual);
         addChildComponent(languageId);addChildComponent(languageEn);
+        for(std::size_t i=0;i<choiceKeys.size();++i){
+            addChildComponent(choiceKeys[i]);
+            choiceKeys[i].setComponentID("mixer.smartIo.choice"+juce::String(int(i)));
+            choiceKeys[i].onClick=[this,i]{selectChoice(i);};
+        }
+        for(auto* key:{&choiceBack,&choicePrev,&choiceNext})addChildComponent(*key);
+        choiceBack.onClick=[this]{
+            if(choiceGroup){choiceGroup.reset();choicePage=0;syncChoiceKeys();resized();}
+            else closeChoices();
+        };
+        choicePrev.onClick=[this]{if(choicePage>0){--choicePage;syncChoiceKeys();}};
+        choiceNext.onClick=[this]{++choicePage;syncChoiceKeys();};
         languageId.setComponentID("mixer.smartIo.languageId");
         languageEn.setComponentID("mixer.smartIo.languageEn");
         languageId.onClick=[this]{chooseLanguage(true);};
@@ -251,7 +265,7 @@ public:
 #endif
         placement=area;
         if(dragHeld)return;
-        const int height=std::min(area.getHeight(),hasActions()?recoveryHeight:preferredHeight);
+        const int height=std::min(area.getHeight(),desiredBubbleHeight(width));
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
@@ -308,7 +322,22 @@ public:
         inputOffer=input.isNotEmpty();
         if(phase==Stage::standby)refreshIdle();
     }
-    juce::Component& choiceAnchor() noexcept {return useDevice;}
+    juce::Component& primaryAction() noexcept {return useDevice;}
+    struct Choice {
+        int id{};
+        juce::String label;
+        bool recommended{};
+        std::vector<Choice> alternatives;
+    };
+    void showChoices(juce::String question,std::vector<Choice> choices,std::function<void(int)> select){
+        if(!recoveryShowing()||languagePending||choices.empty()||!select)return;
+        choiceQuestion=std::move(question);
+        choiceRows=std::move(choices);
+        choiceSelected=std::move(select);
+        choiceGroup.reset();choicePage=0;
+        syncChoiceKeys();
+        relayoutPlacement();resized();beginBubbleEntrance();
+    }
     enum class StartupPurpose { output, device };
     void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail,
                       bool recommended=false,StartupPurpose purpose=StartupPurpose::output){
@@ -376,17 +405,17 @@ public:
     }
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()||!isVisible()||dismissed)return;
+        resetChoices();
         phase=stage;
         if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
         relayoutPlacement();
         device=endpoint.substring(0,96);
-        hint=detail.substring(0,96);
+        hint=detail.substring(0,180);
         rebuildNarration();
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
-        narrationMotionEnabled=systemAllowsNarrationMotion();
-        narrationEntranceSettled=!narrationMotionEnabled;
+        prepareBubbleEntrance();
         keepSurfaceOpaque(started);
         life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::inputPreparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:6'000u;
         scheduleNextFrame(0u);
@@ -396,6 +425,8 @@ public:
         return isShowing()&&phase==Stage::speech&&!narrationBounds.isEmpty();
     }
     void clearStatus(){
+        resetChoices();
+        narrationEntranceSettled=true;setBubbleControlAlpha(1.f);
         if(dismissed)quietMicOffer=false;
         phase=Stage::standby;
         useDevice.setVisible(false);manual.setVisible(false);
@@ -405,29 +436,38 @@ public:
         refreshIdle();
         showRestoredSessionIfIdle();
         if(isVisible()){
-            scheduleNextFrame(0u);
+            if(languagePending)beginBubbleEntrance();
+            else scheduleNextFrame(0u);
             repaint();
         }
     }
     void resized() override {
         grip.setBounds(getLocalBounds());
-        grip.setSurface(panelBounds());
         rebuildNarration();
-        close.setBounds(getWidth()-32,7,24,24);
+        auto content=narrationBounds.reduced(12,7);
+        close.setBounds(content.getRight()-21,content.getY(),21,21);
         audioActions.setBounds(getLocalBounds());
-        auto actions=getLocalBounds().reduced(10,0).removeFromBottom(38).withHeight(27);
-        if(languagePending){
-            auto choices=actions;
-            languageId.setBounds(choices.removeFromLeft((choices.getWidth()-6)/2));
-            choices.removeFromLeft(6);
-            languageEn.setBounds(choices);
+        if(choiceSelected){
+            auto rows=content.withTrimmedTop(51);
+            for(auto& key:choiceKeys){key.setBounds(rows.removeFromTop(25));rows.removeFromTop(3);}
+            auto nav=content.removeFromBottom(24);
+            choiceBack.setBounds(nav.removeFromLeft(nav.getWidth()/2).withTrimmedRight(4));
+            choiceNext.setBounds(nav.removeFromRight(nav.getWidth()/2).withTrimmedLeft(4));
+            choicePrev.setBounds(nav);
+            return;
         }
-        if(useDevice.isVisible()){
-            if(manual.isVisible()){
-                useDevice.setBounds(actions.removeFromLeft((actions.getWidth()-6)/2));actions.removeFromLeft(6);
-            }else useDevice.setBounds(actions);
-        }
-        manual.setBounds(actions);
+        auto actions=content.removeFromBottom(26);
+        const auto split=[&](auto& first,auto& second){
+            if(content.getWidth()<160){
+                first.setBounds(actions.translated(0,-29));second.setBounds(actions);return;
+            }
+            first.setBounds(actions.removeFromLeft((actions.getWidth()-5)/2));
+            actions.removeFromLeft(5);second.setBounds(actions);
+        };
+        if(languagePending)split(languageId,languageEn);
+        else if(useDevice.isVisible()&&manual.isVisible())split(useDevice,manual);
+        else if(useDevice.isVisible())useDevice.setBounds(actions);
+        else manual.setBounds(actions);
     }
     juce::String caption() const {
         if(languagePending)return "Bahasa / Language";
@@ -458,63 +498,21 @@ public:
 private:
     friend struct NativeSmartIoToastRenderProbe;
     void paintFrame(juce::Graphics& g,juce::uint32 age) {
-        if(!narrationBounds.isEmpty()){
-            drawCurrentRobot(g);
-            if(g.clipRegionIntersects(narrationRepaintBounds())){
-                juce::Graphics::ScopedSaveState speechState(g);
-                const auto pose=smartIoBubblePose(age,narrationMotionEnabled);
-                if(narrationMotionEnabled&&age<speechEntranceMs){
-                    // Stretch from the tail beside the helmet, never from the window centre.
-                    const auto anchor=narrationBounds.toFloat().getBottomLeft().translated(5.f,-9.f);
-                    g.addTransform(juce::AffineTransform::scale(pose.scaleX,pose.scaleY,anchor.x,anchor.y)
-                        .translated(pose.dx,pose.dy));
-                }
-                if(pose.alpha<1.f)g.beginTransparencyLayer(pose.alpha);
-                g.setOpacity(1.f);
-                drawNarrationSkin(g,narrationBounds,usesThoughtBubble(phase));
-                narrationLayout.draw(g,narrationTextBounds.toFloat());
-                if(pose.alpha<1.f)g.endTransparencyLayer();
-            }
-            return; // no card, with pass-through around the robot and bubble
-        }
-        const auto body=panelBounds();
-        // Fade only the shell; robot, device PNG, text, and controls stay sharp.
-        g.setColour(juce::Colour(0x69000000).withMultipliedAlpha(surfaceAlpha));
-        g.fillRoundedRectangle(body.translated(0.f,3.f).expanded(1.f),13.f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff273139).withAlpha(surfaceAlpha),
-            body.getX(),body.getY(),juce::Colour(0xff161c22).withAlpha(surfaceAlpha),body.getX(),body.getBottom(),false));
-        g.fillRoundedRectangle(body,13.f);
-        const bool helping=phase==Stage::recovery&&!languagePending;
-        const auto accent=helping?juce::Colour(0xffffc674):
-            (phase!=Stage::deviceReady&&phase!=Stage::routeReady)?juce::Colour(0xff65dde9):juce::Colour(0xff79e1ae);
-        g.setColour(accent.withAlpha((helping?.86f:.50f)*surfaceAlpha));
-        g.drawRoundedRectangle(body,13.f,1.f);
-        // Keep imagery and text in separate centred columns (also when the
-        // browser dock leaves only a narrow mixer pane).
-        const auto art=artworkBounds();
         drawCurrentRobot(g);
-        const bool shortRecovery=hasActions()&&getHeight()<104;
-        const int textHeight=languagePending?67:hint.isEmpty()||shortRecovery?39:(inputOffer||quietMicOffer||soundPadOffer)&&phase==Stage::standby?67:55;
-        const auto textY=hasActions()?juce::roundToInt(body.withTrimmedBottom(31.f).getCentreY()):juce::roundToInt(body.getCentreY());
-        auto text=juce::Rectangle<int>(art.getRight()+12,textY-textHeight/2,
-            juce::jmax(0,juce::roundToInt(body.getRight())-art.getRight()-36),textHeight);
-        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
-        g.setColour(juce::Colour(0xfff4fafc));
-        g.drawFittedText(languagePending?juce::String("Audio Asistant"):device,text.removeFromTop(20),juce::Justification::centredLeft,1);
-        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
-        g.setColour(accent);
-        const auto subtitle=!languagePending&&phase==Stage::standby&&playbackDevice.isNotEmpty()?playbackDevice:caption();
-        g.drawFittedText(subtitle,text.removeFromTop(17),juce::Justification::centredLeft,1);
-        if(languagePending){
-            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
-            g.setColour(juce::Colour(0xffd1e0e5));
-            g.drawFittedText(indonesian?"Mau ngobrol pakai bahasa apa?":"Which language works for you?",
-                text,juce::Justification::centredLeft,2);
-        }else if(hint.isNotEmpty()&&!shortRecovery){
-            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f));
-            g.setColour(juce::Colour(0xffa4b6bf));
-            g.drawFittedText(hint,text,juce::Justification::centredLeft,phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer)?2:1);
+        if(narrationBounds.isEmpty()||!g.clipRegionIntersects(narrationRepaintBounds()))return;
+        juce::Graphics::ScopedSaveState speechState(g);
+        const auto pose=smartIoBubblePose(age,narrationMotionEnabled);
+        if(narrationMotionEnabled&&age<speechEntranceMs){
+            const auto x=float(narrationBounds.getX()),y=bubbleTailY();
+            g.addTransform(juce::AffineTransform::scale(pose.scaleX,pose.scaleY,x,y).translated(pose.dx,pose.dy));
         }
+        if(pose.alpha<1.f)g.beginTransparencyLayer(pose.alpha);
+        drawNarrationSkin(g);
+        const float idleAlpha=isQuietIdle()?surfaceAlpha:1.f;
+        if(idleAlpha<1.f)g.beginTransparencyLayer(idleAlpha);
+        narrationLayout.draw(g,narrationTextBounds.toFloat());
+        if(idleAlpha<1.f)g.endTransparencyLayer();
+        if(pose.alpha<1.f)g.endTransparencyLayer();
     }
     juce::Rectangle<int> narrationBounds,narrationTextBounds;
     bool narrationEntranceSettled=true,narrationMotionEnabled=true;
@@ -526,8 +524,7 @@ private:
         return true;
     }
     juce::Rectangle<int> narrationRepaintBounds()const noexcept{
-        // Includes both the inward launch and the single short overshoot.
-        return narrationBounds.expanded(19,11).getIntersection(getLocalBounds());
+        return narrationBounds.expanded(26,17).getIntersection(getLocalBounds());
     }
     juce::TextLayout narrationLayout;
     void drawCurrentRobot(juce::Graphics& g) const {
@@ -537,60 +534,132 @@ private:
         paintArtwork(g,art,phase,motionAge,smartIoRobotPose(motionAge,motionStarted,
             phase==Stage::recovery&&needsManualHelp));
     }
-    static bool usesThoughtBubble(Stage stage) noexcept {
-        return stage==Stage::inputPreparing||stage==Stage::vocalPreparing;
+    bool isQuietIdle()const noexcept{return phase==Stage::standby&&!hasActions();}
+    int desiredBubbleHeight(int width)const noexcept {
+        const int base=choiceSelected?230:(hasActions()?recoveryHeight:preferredHeight);
+        return width<250?base+56:base;
+    }
+    float bubbleTailY()const noexcept{
+        return juce::jlimit(float(narrationBounds.getY()+15),float(narrationBounds.getBottom()-15),
+            float(artworkBounds().getY()+20));
     }
     void rebuildNarration(){
-        narrationBounds={};narrationTextBounds={};
-        grip.setSurface(panelBounds());
-        const bool thought=usesThoughtBubble(phase);
-        if(languagePending||getWidth()<220||
-            (!thought&&phase!=Stage::vocalReady&&phase!=Stage::speech&&phase!=Stage::sessionRestored))return;
         const auto art=artworkBounds();
-        const auto text=phase==Stage::inputPreparing?local("Routing mic to CH 1…","Rute mic ke CH 1…"):
-            phase==Stage::vocalPreparing?local("Setting up vocal FX…","Pasang FX vokal…"):
-            phase==Stage::sessionRestored?caption():hint;
-        if(text.isEmpty())return;
-        const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
-        const int x=art.getRight()-7; // align the tail to the robot helmet
-        const int maximum=juce::jmin(thought?150:185,getWidth()-x-27);
-        if(maximum<78)return;
-        const int width=juce::jmin(maximum,juce::jmax(102,juce::GlyphArrangement::getStringWidthInt(font,text)+30));
+        const int x=art.getRight()+7;
+        narrationBounds={x,7,juce::jmax(0,getWidth()-x-8),juce::jmax(0,getHeight()-16)};
+        const auto question=languagePending?
+            juce::String::fromUTF8("Kamu nyaman ngobrol pakai Bahasa atau English?"):
+            choiceSelected?(choiceGroup?choiceRows[*choiceGroup].label:choiceQuestion):hint;
+        const auto title=choiceSelected?local("Audio Assistant","Asisten Audio"):caption();
+        const auto identity=(phase==Stage::standby&&!hasActions())?playbackDevice:
+            (phase==Stage::standby&&inputOffer?inputOfferName:
+                (phase!=Stage::standby&&device!="Audio Asistant"?device:juce::String{}));
         juce::AttributedString copy;
         copy.setJustification(juce::Justification::topLeft);
-        copy.append(text,font,juce::Colour(0xfff0faff));
-        narrationLayout.createLayout(copy,float(width-30));
-        const int height=juce::jmax(42,juce::roundToInt(narrationLayout.getHeight())+25);
-        if(height>getHeight()-3)return; // retain accessible legacy layout at extreme widths
-        const int y=juce::jlimit(1,getHeight()-height-1,art.getY()+37-height);
-        narrationBounds={x,y,width,height};
-        narrationTextBounds={x+15,y+8,width-30,height-21};
+        const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true);
+        const auto normal=armix::ui::EmbeddedInterLookAndFeel::cssSize(getWidth()<250?12.f:13.f);
+        const auto ink=juce::Colour(0xffeffaff);
+        const bool informativeTitle=phase!=Stage::standby||question.isEmpty();
+        if(informativeTitle||choiceSelected)copy.append(title,heading,juce::Colour(0xff8ff4ff));
+        if(!languagePending&&!choiceSelected&&identity.isNotEmpty()&&
+            (question.isEmpty()||!question.containsIgnoreCase(identity)))
+            copy.append((informativeTitle?"\n":"")+identity,heading,ink);
+        if(question.isNotEmpty())
+            copy.append((copy.getText().isNotEmpty()?"\n":"")+question,normal,ink);
+        // Keep copy clear of the close button and reserve room for actions.
+        narrationTextBounds=narrationBounds.reduced(12,8).withTrimmedRight(23);
+        if(choiceSelected)narrationTextBounds=narrationTextBounds.withHeight(43);
+        else if(hasActions())narrationTextBounds=narrationTextBounds.withTrimmedBottom(narrationBounds.getWidth()-24<160?58:29);
+        narrationLayout.createLayout(copy,float(juce::jmax(1,narrationTextBounds.getWidth())),
+            float(juce::jmax(1,narrationTextBounds.getHeight())));
         grip.setSurfaces(art.toFloat(),narrationBounds.toFloat());
     }
-    static void drawNarrationSkin(juce::Graphics& g,juce::Rectangle<int> r,bool thought){
-        static const auto thoughtPng=juce::ImageFileFormat::loadFrom(
-            NativeMixerArtworkBinary::smart_io_thought_bubble_png,NativeMixerArtworkBinary::smart_io_thought_bubble_pngSize);
-        static const auto chatPng=juce::ImageFileFormat::loadFrom(
-            NativeMixerArtworkBinary::smart_io_chat_bubble_png,NativeMixerArtworkBinary::smart_io_chat_bubble_pngSize);
-        const auto& img=thought?thoughtPng:chatPng;
-        if(!img.isValid()){
-            auto card=r.toFloat().reduced(2.f);
-            juce::Path shell;
-            shell.addRoundedRectangle(card,12.f);
-            shell.addTriangle(card.getX()+1.f,card.getCentreY()-6.f,card.getX()-5.f,
-                              card.getCentreY()+3.f,card.getX()+1.f,card.getCentreY()+9.f);
-            g.setColour(juce::Colour(0xee152735));g.fillPath(shell);
-            return;
+    void drawNarrationSkin(juce::Graphics& g) const {
+        const auto r=narrationBounds.toFloat();
+        if(r.getWidth()<24.f||r.getHeight()<32.f)return;
+        const auto x=r.getX(),y=r.getY(),right=r.getRight(),bottom=r.getBottom(),t=bubbleTailY();
+        constexpr float radius=11.f;
+        juce::Path shell;
+        shell.startNewSubPath(x+radius,y);
+        shell.lineTo(right-radius,y);shell.quadraticTo(right,y,right,y+radius);
+        shell.lineTo(right,bottom-radius);shell.quadraticTo(right,bottom,right-radius,bottom);
+        shell.lineTo(x+radius,bottom);shell.quadraticTo(x,bottom,x,bottom-radius);
+        shell.lineTo(x,t+7.f);shell.quadraticTo(x-4.f,t+4.f,x-11.f,t+2.f);
+        shell.quadraticTo(x-4.f,t,x,t-5.f);shell.lineTo(x,y+radius);
+        shell.quadraticTo(x,y,x+radius,y);shell.closeSubPath();
+        const float opacity=isQuietIdle()?surfaceAlpha:1.f;
+        g.setColour(juce::Colour(0x90000000).withMultipliedAlpha(opacity));
+        g.fillPath(shell,juce::AffineTransform::translation(0.f,3.f));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff182f42).withAlpha(opacity),x,y,
+            juce::Colour(0xff0a1521).withAlpha(opacity),x,bottom,false));
+        g.fillPath(shell);
+        const auto edge=juce::Colour(hasActions()?0xff76eaff:0xff48adcb);
+        g.setColour(edge.withAlpha(.20f*opacity));g.strokePath(shell,juce::PathStrokeType(3.5f));
+        g.setColour(edge.withAlpha(.92f*opacity));g.strokePath(shell,juce::PathStrokeType(1.15f));
+    }
+    void prepareBubbleEntrance(){
+        narrationMotionEnabled=systemAllowsNarrationMotion();
+        narrationEntranceSettled=!narrationMotionEnabled;
+        setBubbleControlAlpha(narrationEntranceSettled?1.f:0.f);
+    }
+    void setBubbleControlAlpha(float opacity){
+        for(auto* control:std::array<juce::Component*,7>{&close,&audioActions,
+            &languageId,&languageEn,&choiceBack,&choicePrev,&choiceNext})
+            control->setAlpha(opacity);
+        for(auto& key:choiceKeys)key.setAlpha(opacity);
+    }
+    void beginBubbleEntrance(){
+        started=juce::Time::getMillisecondCounter();
+        prepareBubbleEntrance();
+        if(isVisible()){scheduleNextFrame(0u);repaint(narrationRepaintBounds());}
+    }
+    const std::vector<Choice>& visibleChoices() const {
+        return choiceGroup?choiceRows[*choiceGroup].alternatives:choiceRows;
+    }
+    void syncChoiceKeys(){
+        const bool showing=bool(choiceSelected);
+        audioActions.setVisible(!languagePending&&!showing);
+        const auto& rows=visibleChoices();
+        const auto offset=choicePage*choiceKeys.size();
+        for(std::size_t i=0;i<choiceKeys.size();++i){
+            auto& key=choiceKeys[i];
+            key.setVisible(showing&&offset+i<rows.size());
+            if(key.isVisible()){
+                const auto& row=rows[offset+i];
+                key.setButtonText(row.label);
+                key.setTitle(row.label);
+                key.setTooltip(row.label);
+                key.setToggleState(row.recommended,juce::dontSendNotification);
+            }
         }
-        // Source slices retain the original bevel and thought trail at 2x.
-        // Grow only the long edges and panel centre, not the corners/tail.
-        const int sx[]{0,54,img.getWidth()-42,img.getWidth()};
-        const int sy[]{0,19,img.getHeight()-40,img.getHeight()};
-        const int dx[]{r.getX(),r.getX()+27,r.getRight()-21,r.getRight()};
-        const int dy[]{r.getY(),r.getY()+10,r.getBottom()-20,r.getBottom()};
-        for(int y=0;y<3;++y)for(int x=0;x<3;++x)
-            g.drawImage(img,dx[x],dy[y],dx[x+1]-dx[x],dy[y+1]-dy[y],
-                sx[x],sy[y],sx[x+1]-sx[x],sy[y+1]-sy[y]);
+        choiceBack.setButtonText(choiceGroup?local("Back","Kembali"):local("Close list","Tutup daftar"));
+        choicePrev.setButtonText(local("Prev","Sebelum"));
+        choiceNext.setButtonText(local("Next","Lanjut"));
+        choiceBack.setVisible(showing);
+        choicePrev.setVisible(showing&&choicePage>0);
+        choiceNext.setVisible(showing&&offset+choiceKeys.size()<rows.size());
+        repaint();
+    }
+    void resetChoices(){
+        if(!choiceSelected)return;
+        choiceSelected={};choiceGroup.reset();choicePage=0;choiceRows.clear();
+        syncChoiceKeys();
+    }
+    void closeChoices(){
+        resetChoices();relayoutPlacement();resized();repaint();
+    }
+    void selectChoice(std::size_t slot){
+        if(!choiceSelected||!recoveryShowing())return;
+        const auto i=choicePage*choiceKeys.size()+slot;
+        const auto& rows=visibleChoices();
+        if(i>=rows.size())return;
+        const auto id=rows[i].id;
+        if(!rows[i].alternatives.empty()){
+            choiceGroup=i;choicePage=0;syncChoiceKeys();resized();beginBubbleEntrance();return;
+        }
+        auto selected=choiceSelected;
+        closeChoices();
+        selected(id);
     }
     void relayoutPlacement(){
 #if JUCE_WINDOWS
@@ -636,7 +705,7 @@ private:
         const armix::ui::popup::Box work{left,top,int(std::floor(area.getRight()))-left,
                                       int(std::floor(area.getBottom()))-top};
         if(work.w<=0||work.h<=0)return;
-        const armix::ui::popup::Size desired{preferredWidth,hasActions()?recoveryHeight:preferredHeight};
+        const armix::ui::popup::Size desired{preferredWidth,desiredBubbleHeight(preferredWidth)};
         const auto placed=desktopPosition
             ?armix::ui::popup::fit(work,desired,{desktopPosition->x,desktopPosition->y})
             :armix::ui::popup::firstPlacement(work,desired);
@@ -661,7 +730,7 @@ private:
         present(Stage::sessionRestored,"Previous mixer",detail);
     }
     void syncLanguageControls(){
-        audioActions.setVisible(!languagePending);
+        audioActions.setVisible(!languagePending&&!choiceSelected);
         languageId.setVisible(languagePending);languageEn.setVisible(languagePending);
     }
     juce::String startupActionCaption() const {
@@ -689,6 +758,7 @@ private:
     }
     bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer||vocalOffer));}
     void refreshInputAction(){
+        const auto previous=hint;
         if(inputOffer){
             useDevice.setButtonText(local("OK","Oke"));
             manual.setButtonText(local("Not now","Nanti"));
@@ -715,13 +785,14 @@ private:
                 local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
         relayoutPlacement();
         resized();repaint();
+        if(hint.isNotEmpty()&&hint!=previous)beginBubbleEntrance();
     }
     void refreshIdle(){
         refreshInputAction();
         device="Audio Asistant";
         setTitle("Audio Asistant");
-        setDescription(playbackDevice.isEmpty()?juce::String("Audio device setup and recovery"):
-            "Playback device: "+playbackDevice+(hint.isNotEmpty()?". "+hint:juce::String{}));
+        setDescription((playbackDevice.isEmpty()?local("Audio device setup and recovery","Penyiapan dan pemulihan audio"):
+            local("Playback device: ","Perangkat output: ")+playbackDevice)+(hint.isNotEmpty()?". "+hint:juce::String{}));
         if(isVisible())repaint();
     }
     class DragGrip final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer{
@@ -736,10 +807,6 @@ private:
         std::function<bool(juce::Point<int>&)> desktopPointer;
         bool usesDesktopPointer()const noexcept{return nativePointer;}
         std::function<void(juce::Point<int>,juce::Point<int>)> onMove;
-        void setSurface(juce::Rectangle<float> bounds){
-            surface.clear();
-            surface.addRoundedRectangle(bounds,13.f);
-        }
         void setSurfaces(juce::Rectangle<float> art,juce::Rectangle<float> bubble){
             surface.clear();
             surface.addRoundedRectangle(art.reduced(2.f),8.f);
@@ -851,8 +918,8 @@ private:
     }
     juce::Rectangle<int> artworkBounds() const noexcept {
         const auto body=panelBounds();
-        const float artWidth=juce::jmin(128.f,body.getWidth()*.405f);
-        const auto artArea=hasActions()?body.withTrimmedBottom(31.f):body;
+        const float artWidth=juce::jmin(96.f,body.getWidth()*.28f);
+        const auto artArea=body.withHeight(81.f);
         const auto height=juce::jlimit(1.f,60.f,artArea.getHeight()-5.f);
         return juce::Rectangle<float>(body.getX()+5.f,artArea.getCentreY()-height*.5f,artWidth,height).toNearestInt();
     }
@@ -1040,6 +1107,7 @@ private:
         // JUCE timers can miss the entire entrance while the message thread is
         // busy. Invalidate the final frame once even if that callback is late.
         narrationEntranceSettled=elapsed>=speechEntranceMs;
+        if(narrationEntranceSettled)setBubbleControlAlpha(1.f);
         return true;
     }
     void timerCallback() override {
@@ -1052,7 +1120,7 @@ private:
         const auto elapsed=now-started;
         if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
         // Leave this once-per-session offer readable until it expires or is answered.
-        if(recoveryShowing()||hasKeyboardFocus(true)||dragHeld||soundPadOffer||
+        if(!isQuietIdle()||hasKeyboardFocus(true)||dragHeld||
            (isOnDesktop()?isMouseOver(true):
             getPeer()&&getPeer()->isFocused()&&panelBounds().contains(getMouseXYRelative().toFloat())))
             keepSurfaceOpaque(now);
@@ -1086,12 +1154,19 @@ private:
             const bool attention=owner && this==&owner->useDevice &&
                 owner->phase==Stage::recovery && !owner->languagePending;
             const auto ink=armix::ui::titanium_fx::paintKey(g,hit.toFloat(),
-                juce::Colour(primary_?0xff6fe7ba:0xff64cef1),attention,isEnabled(),hover,down,hasKeyboardFocus(false));
+                juce::Colour(primary_?0xff6fe7ba:0xff64cef1),attention||getToggleState(),isEnabled(),hover,down,hasKeyboardFocus(false));
             g.setColour(ink);g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));
             g.drawFittedText(getButtonText(),hit.reduced(4,0),juce::Justification::centred,1);
         }
         const bool primary_;
     };
+    std::array<RecoveryKey,3> choiceKeys{{{"",false},{"",false},{"",false}}};
+    RecoveryKey choiceBack{"Back",false},choicePrev{"Prev",false},choiceNext{"Next",false};
+    std::vector<Choice> choiceRows;
+    std::optional<std::size_t> choiceGroup;
+    std::size_t choicePage=0;
+    juce::String choiceQuestion;
+    std::function<void(int)> choiceSelected;
     DismissButton close;
     bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
     juce::String inputOfferName;
