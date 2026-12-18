@@ -159,6 +159,12 @@ public:
     juce::String toggleMediaPlayback(){return workspace_.toggleMediaPlayback();}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
+    using AdFilter=NativeBrowserWorkspace::AdFilter;
+    AdFilter adFilterStatus()noexcept{return workspace_.adFilterStatus();}
+    using AdFilterAnswer=NativeBrowserWorkspace::AdFilterAnswer;
+    bool mayOfferAdFilter(){return workspace_.mayOfferAdFilter(installedFilterHint());}
+    bool requestedAdFilter()const noexcept{return workspace_.requestedAdFilter();}
+    AdFilterAnswer respondToAdFilterOffer(bool accepted){return workspace_.respondToAdFilterOffer(accepted,installedFilterHint());}
     void setRibbonMetrics(double navigationBottom,double commandsBottom,double zoom){
         // CSS pixels -> JUCE logical pixels. Windows DPI is applied by the
         // peer, not here. Ignore malformed or transient startup metrics.
@@ -432,6 +438,13 @@ private:
                root.getChildFile("ArSonBrowser.dll").existsAsFile()&&root.getChildFile("libcef.dll").existsAsFile();
     }
     bool canUseRuntime() const {return prepared_||runtimeAvailable();}
+    bool installedFilterHint(){
+        if(!filterInstallHint_){
+            const auto root=executableDirectory().getChildFile("BrowserRuntime");
+            filterInstallHint_=completeRuntime(root)&&root.getChildFile("AD-FILTER-NOTICES.txt").existsAsFile();
+        }
+        return *filterInstallHint_;
+    }
     void setPreparationStatus(const juce::String& message){
         preparationStatus_.setText(message,juce::dontSendNotification);
         preparationStatus_.setVisible(message.isNotEmpty());
@@ -493,6 +506,7 @@ private:
                 .getChildFile(digest).getChildFile("BrowserRuntime");
             if(completeRuntime(root)){
                 workspace_.setVerifiedRuntimeRoot(root);prepared_=true;
+                filterInstallHint_=root.getChildFile("AD-FILTER-NOTICES.txt").existsAsFile();
                 setPreparationStatus({});
                 if(pending_==Intent::restore)workspace_.restoreStartup();
                 else if(pending_==Intent::youtube)workspace_.openYouTube();
@@ -510,6 +524,7 @@ private:
     Intent pending_=Intent::restore;
     juce::String pendingShortcut_;
     bool prepared_{},startupRestoreRequested_{};
+    std::optional<bool> filterInstallHint_;
     juce::Component& mixer_;
     const Presentation presentation_;
     juce::Component mixerPlane_;

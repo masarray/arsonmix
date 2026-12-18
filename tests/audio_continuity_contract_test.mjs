@@ -1928,7 +1928,14 @@ test('passive Assistant uses existing render receipts, not new PCM work or actio
  assert.doesNotMatch(probe,/setMonitorEnabled|setOutputMuted|dispatch|readAudio|std::async|startTimer/);
  const native=read('src/native_mixer/NativeMixerPilotWindow.h');
  const copy=native.split('bool mixerHealthSpeech(')[1].split('bool vocalSetupCanSpeak')[0];
- assert.match(copy,/!smartIoToast\.canNarratePassive\(\)/);
+ assert.match(copy,/!smartIoToast\.canNarrateAudioWarning\(\)/);
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ const priority=toast.split('bool canNarrateAudioWarning()')[1].split('bool canOfferContextHelp()')[0];
+ assert.match(priority,/canNarratePassive\(\)\|\|/);
+ assert.match(priority,/isShowing\(\)&&!dismissed&&!languagePending/);
+ assert.match(priority,/phase==Stage::standby&&browserAdOffer&&!inputOffer&&!quietMicOffer&&!soundPadOffer&&!vocalOffer/);
+ const present=native.split('void showSmartIoToast(')[1].split('dispatchFile;')[0];
+ assert.match(present,/setBrowserAdFilterOffer\(false\);\s*smartIoToast\.present/);
  assert.match(copy,/Stage::speech/);
  assert.doesNotMatch(copy,/dispatch|openAudioIo|showAssistant/);
 });
@@ -1977,4 +1984,18 @@ test('opt-in ASIO return verifies accepted pins before binding or rolls back ins
  assert.match(apply,/if\(!prepared\.returningAsioPins&&Apply::retainDeviceForRemap/);
  assert.match(host,/onUseDevice=\[this\]\{\s*if\(asioReturnAccept\)[\s\S]*?accept\(\)/);
  assert.match(host,/onManual=\[this\]\{\s*if\(asioReturnAccept\)\{\s*clearReturningAsioOffer\(\);\s*return;/);
+});
+
+test('Assistant idle mixer copy distinguishes live render from mere connection, mute and standby',()=>{
+ const part=main.split('using Copy=armix::native_mixer::NativeMixerHostSurface::MixerAudioStatus;')[1]
+    .split('// Both startup and runtime prompts')[0];
+ assert.match(part,/deviceApply_\.busy\(\)\|\|pendingDeviceApply_/);
+ assert.match(part,/performanceRenderToken/);
+ assert.match(part,/renderPressureWindowValid/);
+ assert.match(part,/operatorOutputMuted_\?Copy::paused:masterMuted\?Copy::muted/);
+ assert.match(part,/healthy\?Copy::working:running\?Copy::running:Copy::connected/);
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ assert.match(toast,/Perangkat audio/);
+ assert.match(toast,/Mixer aktif dan bekerja dengan baik/);
+ assert.match(toast,/else if\(idleDevice\)/);
 });
