@@ -44,3 +44,14 @@ test('Native Beta.7 qualifier clears FIELD_PREVIEW for every later step, not jus
   assert.match(job, /if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true'\) \{\s+Remove-Item Env:FIELD_PREVIEW[^\n]*\n(?:\s*#[^\n]*\n)*\s*'FIELD_PREVIEW=' >> \$env:GITHUB_ENV\s+cmake[^\n]*ARMIX_NATIVE_WINDOWS_RC=ON/);
   assert.match(job, /--native-beta7-rc/);
 });
+
+test('versioned Native startup keeps private FIELD picker proof separate from the RC catalogue',()=>{
+  const p=read('scripts/verify_native_mixer_primary_startup.ps1');
+  assert.match(p,/\$env:GITHUB_HEAD_REF -cne 'qualification\/native-windows-beta7'[\s\S]+\$manifest.nativeRcAppVersion -cne '0\.5\.0-beta\.7'[\s\S]+\$manifest.nativeFxInventory.exeSha256 -cne \$manifest.exeSha256/);
+  assert.match(p,/'Harmony V2' -cnotin \$manifest.nativeFxInventory.nativeFx/);
+  assert.match(p,/'Multiband Dynamics' -cin \$manifest.nativeFxInventory.nativeFx/);
+  assert.match(p,/if \(\$nativeBeta7Rc -and \$r.nativeMultibandPickerVerified -eq \$true\).*NATIVE_RC_UNEXPECTED_MULTIBAND_PICKER/);
+  assert.match(p,/if \(\$NativeSvgField -and !\$nativeBeta7Rc -and \$r.nativeMultibandPickerVerified -ne \$true\).*NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING/);
+  assert.match(p,/if \(\$NativeSvgField -and \$r.nativeOwnedPlayerOpenCloseReopen -ne \$true\)/);
+  assert.match(p,/\$r.audioDeviceOpened -ne \$false/);
+});
