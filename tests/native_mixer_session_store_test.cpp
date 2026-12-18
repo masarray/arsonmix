@@ -4510,6 +4510,41 @@ int main(){
     vendorCurrent.capture="Other capture";
     assert(!MixerDeviceBindingPolicy::proposedOutputs(
         genericAsio,vendorCurrent,2,BindingMode::verifiedAsioRestart).valid());
+    // Same Maono, saved hardware MAIN labels are stale, all eight current
+    // outputs exist. Restore one named HP pair, not VC or loopback.
+    auto maonoSaved=asio;
+    maonoSaved.binding=maono;
+    maonoSaved.binding.outputMask="3";
+    maonoSaved.binding.outputNames={"Legacy Main 1","Legacy Main 2"};
+    maonoSaved.outputs={2,0,1,-1,-1,false};
+    maonoSaved.resumeMain=true;
+    auto liveMaono=maono;
+    liveMaono.outputNames={"Maono HP Out 1","Maono HP Out 2",
+        "Maono VC Out 1","Maono VC Out 2","Maono VC Out 3","Maono VC Out 4",
+        "Maono Loopback 1","Maono Loopback 2"};
+    const auto recoveredHp=MixerDeviceBindingPolicy::proposedOutputs(
+        maonoSaved,liveMaono,8,BindingMode::verifiedAsioRestart);
+    assert(recoveredHp.valid() && recoveredHp.mainL==0 && recoveredHp.mainR==1);
+    auto resumedMaono=maonoSaved;
+    assert(MixerDeviceBindingPolicy::apply(resumedMaono,liveMaono,recoveredHp,2,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(resumedMaono.binding.outputMask=="ff" && resumedMaono.outputs.activeOutputChannels==8);
+    auto heldMaono=maonoSaved;heldMaono.resumeMain=false;
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(heldMaono,liveMaono,8,
+        BindingMode::verifiedAsioRestart).valid());
+    heldMaono.resumeMain.reset();
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(heldMaono,liveMaono,8,
+        BindingMode::verifiedAsioRestart).valid());
+    auto savedLoop=maonoSaved;savedLoop.binding.outputNames={"Legacy Loopback 1","Legacy Loopback 2"};
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(savedLoop,liveMaono,8,
+        BindingMode::verifiedAsioRestart).valid());
+    auto ambiguousMaono=liveMaono;ambiguousMaono.outputNames.set(2,"Main Out 1");
+    ambiguousMaono.outputNames.set(3,"Main Out 2");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(maonoSaved,ambiguousMaono,8,
+        BindingMode::verifiedAsioRestart).valid());
+    auto vcOnly=liveMaono;vcOnly.outputMask="fc";
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(maonoSaved,vcOnly,6,
+        BindingMode::verifiedAsioRestart).valid());
     auto lostCapture=genericAsio.binding;
     lostCapture.inputMask="0";
     auto unboundCapture=genericAsio;

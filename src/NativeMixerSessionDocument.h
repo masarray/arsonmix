@@ -510,6 +510,21 @@ struct MixerDeviceBindingPolicy final {
             outputs.monitorL=outputs.monitorR=-1;
             outputs.monitorEnabled=false;
         }
+        // With a saved request to resume MAIN, a dedicated ASIO interface
+        // may recover to its sole named hardware output. Do not reinterpret a
+        // deliberate VC/Loopback route, a MON/EXT layout, or a logical alias.
+        // Keep the live ASIO mask: these are existing callback ordinals.
+        if(!outputs.valid() && mode==Mode::verifiedAsioRestart && !isAsio4All(live) &&
+           document.resumeMain.value_or(false) && !document.outputs.monitorEnabled &&
+           document.externalOutputs.empty() && document.logicalOutputs.empty() &&
+           newPins.countNumberOfSetBits()==count) {
+            const int l=physicalAt(oldPins,document.outputs.mainL);
+            const int r=physicalAt(oldPins,document.outputs.mainR);
+            if(l>=0 && r>=0 && l!=r && l<saved.outputNames.size() && r<saved.outputNames.size() &&
+               !nonMainOutput(saved.outputNames[l]) && !nonMainOutput(saved.outputNames[r]))
+                if(const auto pair=uniqueNamedSpeakerPair(newPins,live.outputNames,true))
+                    return {count,pair->first,pair->second,-1,-1,false};
+        }
         // The same approved ASIO4ALL driver can expose a different speaker
         // after a WDM selection. Adopt the sole verified physical pair.
         if(!outputs.valid() && (mode==Mode::verifiedDeviceApply || mode==Mode::verifiedAsioRestart) &&

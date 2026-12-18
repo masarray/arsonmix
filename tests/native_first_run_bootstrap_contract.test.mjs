@@ -58,9 +58,14 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(main,/if\(startupAudioSetupMissingProfile_\)return;/);
   assert.doesNotMatch(main,/SetDefaultEndpoint|setDefaultAudioEndpoint/);
 });
-test('no-profile startup offers the Assistant even when playback-only has started',()=>{
+test('verified first-run playback needs no setup click and only narrates a verified MAIN arm',()=>{
   const gate=main.split('const bool setupNeeded=')[1].split('setProperty("startupAudioSetupRequired"')[0];
-  assert.match(gate,/startupAudioSetupMissingProfile_\|\|savedMixerNeedsDevice/);
+  assert.match(gate,/!firstOutputAlreadySelected\|\|savedMixerNeedsDevice/);
+  assert.match(main,/firstOutputAlreadySelected=firstRunPlaybackReady_&&engine_\.directRouteAuthorized/);
+  const firstOpen=main.split('juce::String openFirstRunPlayback()')[1].split('struct LoopbackJob')[0];
+  assert.match(firstOpen,/if\(firstRunPlaybackReady_\)\s*\{[\s\S]*?requestAutomaticMain\(false\)/);
+  const narration=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
+  assert.match(narration,/isMonitorEnabled\(\)[\s\S]*?verifiedMainPlaybackObserved\(\)[\s\S]*?showFirstPlaybackDevice\(label,true\)/);
   assert.match(main,/if\(setupNeeded\)\{\s*startupAudioSetupPresented_=true;\s*nativeMixerHost_->offerStartupAudioSetup\(\)/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
 });
