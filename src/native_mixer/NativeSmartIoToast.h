@@ -297,6 +297,10 @@ public:
         if(phase==Stage::standby)refreshIdle();
     }
     bool canOfferBrowserAdFilter() const noexcept {return canOfferContextHelp()&&!vocalOffer;}
+    bool canNarrateAudioWarning() const noexcept {
+        return canNarratePassive()||(isShowing()&&!dismissed&&!languagePending&&
+            phase==Stage::standby&&browserAdOffer&&!inputOffer&&!quietMicOffer&&!soundPadOffer&&!vocalOffer);
+    }
     bool canOfferContextHelp() const noexcept {
         return isVisible()&&!dismissed&&!languagePending&&phase==Stage::standby&&
             !inputOffer&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer;

@@ -1598,10 +1598,11 @@ public:
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
             browserAdOfferShowing_=false;
-            if(browserHost_->respondToAdFilterOffer(accepted)){
-                if(accepted)browserAdDeadline_=now+15000;
-            }else if(accepted){
-                browserAdReceipt_=false;
+            using Answer=armix::browser::WebViewBrowserHost::AdFilterAnswer;
+            const auto result=browserHost_->respondToAdFilterOffer(accepted);
+            if(result==Answer::waiting)browserAdDeadline_=now+15000;
+            else if(result==Answer::nextOpen||result==Answer::couldNotSet){
+                browserAdReceipt_=result==Answer::nextOpen?BrowserAdFeedback::nextOpen:BrowserAdFeedback::unconfirmed;
                 browserAdReceiptExpires_=now+15000;
             }
         };
@@ -9259,13 +9260,16 @@ private:
     }
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
-    std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0;
-    std::optional<bool> browserAdReceipt_;
+    std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0;
+    using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
+    std::optional<BrowserAdFeedback> browserAdReceipt_;
     void serviceBrowserAdFilterAssistant(){
         if(!browserHost_||!nativeMixerHost_||!browserHost_->compiledIn()||
            !mixerWindowPresented_||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         using Filter=armix::browser::WebViewBrowserHost::AdFilter;
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<browserAdNextCheck_)return;
+        browserAdNextCheck_=now+((browserAdDeadline_||browserAdReceipt_)?250:1000);
         if(browserAdDeadline_){
             // Respect a subsequent choice in the Browser menu instead of
             // completing a stale assistant transaction.
@@ -9273,15 +9277,20 @@ private:
             else{
                 const auto state=browserHost_->adFilterStatus();
                 if(state==Filter::on||state==Filter::unavailable||now>=browserAdDeadline_){
-                    browserAdReceipt_=state==Filter::on;
+                    browserAdReceipt_=state==Filter::on?BrowserAdFeedback::active:BrowserAdFeedback::unconfirmed;
                     browserAdReceiptExpires_=now+15000;
                     browserAdDeadline_=0;
                 }
             }
         }
         if(browserAdReceipt_){
+            const auto state=browserHost_->adFilterStatus();
+            if(*browserAdReceipt_==BrowserAdFeedback::nextOpen&&state==Filter::on)
+                browserAdReceipt_=BrowserAdFeedback::active;
             if(now>=browserAdReceiptExpires_||
-               (browserAdReceipt_.value()!=(browserHost_->adFilterStatus()==Filter::on))||
+               (*browserAdReceipt_!=BrowserAdFeedback::unconfirmed&&!browserHost_->requestedAdFilter())||
+               (*browserAdReceipt_==BrowserAdFeedback::active&&state!=Filter::on)||
+               (*browserAdReceipt_==BrowserAdFeedback::unconfirmed&&state==Filter::on)||
                nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
             return;
         }

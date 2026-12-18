@@ -1224,6 +1224,11 @@ public:
             // Existing opted-in profiles keep their choice. Legacy false was
             // serialized even before the operator had ever opened the menu.
             adFilterChoiceMade_=requested||(adChoice.isBool()&&bool(adChoice));
+            const auto snooze=p.getProperty("adFilterSnoozeUntil",{});
+            if(snooze.isInt64()||snooze.isInt())
+                adFilterSnoozeUntil_=juce::jlimit<juce::int64>(0,
+                    juce::Time::getCurrentTime().toMilliseconds()+adFilterSnoozeMs,
+                    static_cast<juce::int64>(snooze));
             // V8 had no visible state. Apply the new 50:50 YouTube welcome
             // once on upgrade, preserving bookmarks; subsequent starts
             // restore the actual explicit user choice from this same file.
@@ -1356,17 +1361,28 @@ public:
     bool visible()const noexcept{return model.visible;}
     using AdFilter=BrowserRuntimeSession::AdFilter;
     AdFilter adFilterStatus()noexcept{return panel_.session.adFilter();}
-    bool mayOfferAdFilter() noexcept {
-        return model.visible&&!adFilterChoiceMade_&&adFilterStatus()==AdFilter::off;
+    enum class AdFilterAnswer { ignored, declined, nextOpen, waiting, couldNotSet };
+    bool mayOfferAdFilter(bool installedFilterHint) noexcept {
+        if(adFilterChoiceMade_||requestedAdFilter()||
+           adFilterSnoozeUntil_>juce::Time::getCurrentTime().toMilliseconds())return false;
+        // A stopped Browser has no runtime receipt. Its bundled-notice hint
+        // only permits offering a preference, never a claim about live state.
+        return panel_.session.running()?adFilterStatus()==AdFilter::off:installedFilterHint;
     }
     bool requestedAdFilter()const noexcept{return panel_.session.adFilterPreference();}
-    bool respondToAdFilterOffer(bool accepted){
-        if(adFilterChoiceMade_||!model.visible||adFilterStatus()!=AdFilter::off)return false;
-        if(!accepted){adFilterChoiceMade_=true;save();return true;}
-        if(!panel_.session.setAdFilter(true))return false;
+    AdFilterAnswer respondToAdFilterOffer(bool accepted,bool installedFilterHint){
+        if(!mayOfferAdFilter(installedFilterHint))return AdFilterAnswer::ignored;
+        if(!accepted){
+            adFilterSnoozeUntil_=juce::Time::getCurrentTime().toMilliseconds()+adFilterSnoozeMs;
+            save();
+            return AdFilterAnswer::declined;
+        }
+        const bool running=panel_.session.running();
+        if(running&&!panel_.session.setAdFilter(true))return AdFilterAnswer::couldNotSet;
+        if(!running)panel_.session.restoreAdFilterPreference(true); // no CEF launch
         adFilterChoiceMade_=true;
         save();
-        return true; // command accepted; user feedback must wait for runtime ready flags
+        return running?AdFilterAnswer::waiting:AdFilterAnswer::nextOpen;
     }
     void setForegroundOcclusion(bool occluded)noexcept{
         foregroundOccluded_=occluded;applyFloatingOcclusion();
@@ -1431,6 +1447,8 @@ private:
         p->setProperty("visible",model.visible);p->setProperty("url",panel_.savedAddress());
         p->setProperty("blockAds",panel_.session.adFilterPreference());
         if(adFilterChoiceMade_)p->setProperty("adFilterChoiceMade",true);
+        if(adFilterSnoozeUntil_>juce::Time::getCurrentTime().toMilliseconds())
+            p->setProperty("adFilterSnoozeUntil",adFilterSnoozeUntil_);
         const auto& generation=startupApplied_&&setupWelcome_.isNotEmpty()?setupWelcome_:seenWelcome_;
         if(generation.isNotEmpty())p->setProperty("welcomeGeneration",generation);
         p->setProperty("side",model.side==BrowserDock::left?"left":"right");
@@ -1443,6 +1461,8 @@ private:
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
     juce::String setupWelcome_,seenWelcome_;
     bool adFilterChoiceMade_=false;
+    static constexpr juce::int64 adFilterSnoozeMs=7LL*24*60*60*1000;
+    juce::int64 adFilterSnoozeUntil_=0;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
     juce::Rectangle<int> body_,normalBounds_;bool floating_{},startupApplied_{},restoreVisible_=true;
     bool foregroundOccluded_{},tuningOccluded_{};

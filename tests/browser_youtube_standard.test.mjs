@@ -158,12 +158,14 @@ test('broker arms persisted opt-in at document start with a bounded YouTube navi
     assert.doesNotMatch(request, /Reload|pausePageMedia|LoadURL|audio_/);
 });
 
-test('assistant offers filter on visible supported Browser without activating on its own', () => {
+test('assistant checks filter without opening a browser and requires an explicit choice', () => {
     const panel = read('src/browser/NativeBrowserWorkspace.h');
     const toast = read('src/native_mixer/NativeSmartIoToast.h');
-    const offer = panel.split('bool respondToAdFilterOffer(bool accepted)')[1].split('return true; // command accepted')[0];
-    assert.match(panel,/model\.visible&&!adFilterChoiceMade_&&adFilterStatus\(\)==AdFilter::off/);
-    assert.match(offer,/if\(!accepted\)\{adFilterChoiceMade_=true;save\(\);return true;\}[\s\S]*?setAdFilter\(true\)/);
+    const offer = panel.split('AdFilterAnswer respondToAdFilterOffer(')[1].split('AdFilterAnswer::nextOpen;')[0];
+    assert.match(panel,/panel_\.session\.running\(\)\?adFilterStatus\(\)==AdFilter::off:installedFilterHint/);
+    assert.match(offer,/if\(!accepted\)\{[\s\S]*?adFilterSnoozeUntil_[\s\S]*?return AdFilterAnswer::declined;[\s\S]*?setAdFilter\(true\)/);
+    assert.match(offer,/if\(!running\)panel_\.session\.restoreAdFilterPreference\(true\)/);
+    assert.doesNotMatch(offer,/\.start\(|\.open\(|\.reload\(/);
     assert.match(panel,/adFilterChoiceMade_=requested\|\|\(adChoice\.isBool\(\)&&bool\(adChoice\)\)/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(true\)/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(false\)/);
@@ -173,7 +175,8 @@ test('assistant waits for the runtime receipt and does not restart playback', ()
     const shell = read('src/Main.cpp');
     const flow = shell.split('void serviceBrowserAdFilterAssistant(){')[1].split('void serviceBrowserMediaIntent(){')[0];
     assert.match(flow,/if\(!browserHost_->requestedAdFilter\(\)\)browserAdDeadline_=0/);
-    assert.match(flow,/browserAdReceipt_=state==Filter::on/);
+    assert.match(flow,/browserAdReceipt_=state==Filter::on\?BrowserAdFeedback::active/);
+    assert.match(flow,/browserAdNextCheck_=now\+/);
     assert.match(flow,/browserAdFilterSpeech\(\*browserAdReceipt_\)/);
     assert.match(flow,/now>=browserAdDeadline_/);
     assert.doesNotMatch(flow,/Reload|reload|audioSessionActive|\.pause\(|setAdFilter\(/);
