@@ -57,6 +57,7 @@ test('CMake accepts only the exact native release context and required product i
     ['old Beta.6 tag', '', {}, 'v0.5.0-beta.6'],
     ['wrong architecture', 'set(CMAKE_GENERATOR_PLATFORM Win32)', {}],
     ['missing Harmony', 'set(ARMIX_NATIVE_HARMONY_V2_CANDIDATE OFF)', {}, tag, /requires ARMIX_NATIVE_HARMONY_V2_CANDIDATE/],
+    ['missing Multiband', 'set(ARMIX_NATIVE_MULTIBAND_CANDIDATE OFF)', {}, tag, /requires ARMIX_NATIVE_MULTIBAND_CANDIDATE/],
     ['private OPTIC', 'set(ARMIX_NATIVE_OPTIC_CANDIDATE ON)', {}, tag, /excludes ARMIX_NATIVE_OPTIC_CANDIDATE/],
     ['research flag', 'set(ARMIX_SONKU_EXPERIMENTAL_TEST ON CACHE BOOL "")', {}, tag, /excludes research option/],
   ]) {
@@ -92,6 +93,7 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
       [{FIELD_PREVIEW: 'true'}, ''],
       [{}, 'set(ARMIX_RELEASE_TAG v0.5.0-beta.7)'],
       [{}, 'set(ARMIX_NATIVE_HARMONY_V2_CANDIDATE OFF)'],
+      [{}, 'set(ARMIX_NATIVE_MULTIBAND_CANDIDATE OFF)'],
       [{}, 'set(ARMIX_NATIVE_OPTIC_CANDIDATE ON)']
     ]) assert.notEqual(configure(changes, override).status, 0);
     const w = readFileSync(path.join(root, '.github/workflows/native-mixer-hardware.yml'), 'utf8');

@@ -19,7 +19,7 @@ if ($nativeBeta7Rc -and (!$NativeSvgField -or $env:GITHUB_ACTIONS -cne 'true' -o
     $env:EXPECTED_SOURCE_SHA -cne $ExpectedSha -or $manifest.nativeRcAppVersion -cne '0.5.0-beta.7' -or
     $manifest.nativeFxInventory.exeSha256 -cne $manifest.exeSha256 -or
     'Harmony V2' -cnotin $manifest.nativeFxInventory.nativeFx -or
-    'Multiband Dynamics' -cin $manifest.nativeFxInventory.nativeFx)) {
+    'Multiband Dynamics' -cnotin $manifest.nativeFxInventory.nativeFx)) {
     throw 'NATIVE_BETA7_RC_STARTUP_PROFILE_MISMATCH'
 }
 $exeName = if ($InstalledLayout) {'ArSonMix.exe'} else {'ArSonMix-GUI10CH-P012-Windows-x64.exe'}
@@ -81,8 +81,7 @@ try {
         ($r.separateBrowserRuntimeAvailable -ne $false -or $r.separateBrowserActionsAvailable -ne $false)) {
         throw 'NATIVE_SVG_BROWSER_STAGING_STATE_MISMATCH'
     }
-    if ($nativeBeta7Rc -and $r.nativeMultibandPickerVerified -eq $true) { throw 'NATIVE_RC_UNEXPECTED_MULTIBAND_PICKER' }
-    if ($NativeSvgField -and !$nativeBeta7Rc -and $r.nativeMultibandPickerVerified -ne $true) { throw 'NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING' }
+    if ($NativeSvgField -and $r.nativeMultibandPickerVerified -ne $true) { throw 'NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING' }
     if ($NativeSvgField -and $r.nativeOwnedPlayerOpenCloseReopen -ne $true) { throw 'NATIVE_PLAYER_OWNED_REOPEN_NOT_VERIFIED' }
     if ($NativeSvgField) {
         if ($r.alosisEditorRasterVerified -ne $true -or $r.alosisSizeButtonsVerified -ne $true) { throw 'NATIVE_ALOSIS_RASTER_RECEIPT_MISSING' }

@@ -36,6 +36,8 @@ WEBVIEW_FX = (
 )
 BROWSER_WEBVIEW_FX = tuple("Vocal Throw" if name == "Vocal Delay (legacy recall)" else name for name in WEBVIEW_FX)
 BROWSER_SETUP_WEBVIEW_FX = (*BROWSER_WEBVIEW_FX, "ArSon Bender FLUX")
+# Inventory identity only: does not add Beta.7 to the existing publisher.
+NATIVE_BETA7_WINDOWS_FX = (*BROWSER_SETUP_WEBVIEW_FX, "Multiband Dynamics")
 M9_SOURCE = "CORRESPONDING_SOURCE.json"
 M9_EXTERNAL = (
     ("AntiVals", "masarray/antivals", "91fc3db70b5ba1d628a1979965f3864937f241d0"),

@@ -812,11 +812,16 @@ endif()
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
+# The Beta.7 Native profile admits the previously merged Multiband engine.
+# Those two explicit identities are verified by the exact-source gates below;
+# all ordinary/WebView paths retain their existing default and public exclusions.
 if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND
+   NOT (ARMIX_NATIVE_WEBVIEW_FREE AND
+        (ARMIX_NATIVE_WINDOWS_RC OR ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG)) AND
    (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR
     ((ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY) AND
      NOT (ARMIX_NATIVE_WEBVIEW_FREE AND "$ENV{FIELD_PREVIEW}" STREQUAL "true"))))
-  message(FATAL_ERROR "Multiband requires a private WebView or browser-free FIELD profile")
+  message(FATAL_ERROR "Multiband requires a qualified Native Beta.7 or private FIELD profile")
 endif()
 if(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][456]$")
   if(NOT WIN32 OR NOT ARMIX_BROWSER_WORKSPACE OR NOT ARMIX_NATIVE_BENDER_CANDIDATE OR

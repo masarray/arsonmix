@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 import sys
 
-from release_trust_manifest import BROWSER_SETUP_WEBVIEW_FX
+from release_trust_manifest import BROWSER_SETUP_WEBVIEW_FX, NATIVE_BETA7_WINDOWS_FX
 
 FLAGS = ("ARMIX_IMMERSIB_RELEASE_CANDIDATE", "ARMIX_SONKU_APPROVED_P99_MAIN")
 # Markers exclusively owned by the C++ native descriptor, not by JS preview.
@@ -353,13 +353,14 @@ def main(argv: list[str] | None = None) -> int:
                 lines = cache.decode("utf-8-sig").splitlines()
                 if lines.count("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=0.5.0-beta.7") != 1:
                     raise ValueError("NATIVE_RC_APP_VERSION_MISMATCH")
-                for check in (require_optic_field, require_multiband_field, require_dynamic_eq_field):
+                for check in (require_optic_field, require_dynamic_eq_field):
                     if check(cache, executable, required=False):
                         raise ValueError("NATIVE_RC_PRIVATE_AUDITION_FORBIDDEN")
                 require_bender_field(cache, executable, required=True)
                 inventory[inventory.index("Vocal Delay (legacy recall)")] = "Vocal Throw"
-                inventory.append("ArSon Bender FLUX")
-                if tuple(inventory) != BROWSER_SETUP_WEBVIEW_FX:
+                require_multiband_field(cache, executable, required=True)
+                inventory.extend(("ArSon Bender FLUX", "Multiband Dynamics"))
+                if tuple(inventory) != NATIVE_BETA7_WINDOWS_FX:
                     raise ValueError("NATIVE_RC_APPROVED_INVENTORY_MISMATCH")
             args.native_fx_receipt.write_text(json.dumps({
                 "evidence": "CMAKE_CACHE_AND_NATIVE_DESCRIPTORS_IN_DISTRIBUTED_EXE",
