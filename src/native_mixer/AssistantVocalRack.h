@@ -5,7 +5,7 @@
 namespace armix::native_mixer {
 // Explicit preset on an existing, verified mic input. A physical pin alone
 // does not establish that it carries a mic; the user confirms via the action.
-inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot){
+inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx=false){
     if(!p.main||!p.liveRosterVerified||!physicalPatchAdmitted(p,snapshot)||
        !p.globalFxBypassed.has_value()||*p.globalFxBypassed||
        snapshot.getProperty("driverReadbackStale",false)!=juce::var(false)||
@@ -13,7 +13,7 @@ inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const ju
     const auto first=std::find_if(p.channels.begin(),p.channels.end(),
         [](const auto& c){return c.displayOrdinal==1&&c.role=="INPUT";});
     if(first==p.channels.end()||!first->known||first->mute||first->out!=p.main||
-       first->rackBypassed.value_or(true)||!first->effects.empty())return nullptr;
+       first->rackBypassed.value_or(true)||(!allowExistingFx&&!first->effects.empty()))return nullptr;
     if(first->name!="CH 1"&&first->name!="CH 01"&&first->name!="MIC")return nullptr;
     for(const auto& c:p.channels)if(c.id!=first->id&&c.name.equalsIgnoreCase("MIC"))return nullptr;
     if(!std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
