@@ -220,7 +220,7 @@ COPY = json.loads(r'''{
   "Previous screenshot": "Gambar sebelumnya",
   "Next screenshot": "Gambar berikutnya",
   "Windows Native Beta.7 ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns.": "Windows Native Beta.7 hadir dengan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics, serta Audio Assistant yang bisa menawarkan kembali perangkat pilihan ketika terdeteksi.",
-  "EARLY ACCESS": "AKSES AWAL",
+  "FREE DOWNLOAD": "UNDUH GRATIS",
   "AVAILABLE": "TERSEDIA",
   "Download installer ZIP": "Unduh installer ZIP",
   "Download Windows installer": "Unduh installer Windows",
