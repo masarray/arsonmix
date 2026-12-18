@@ -36,6 +36,11 @@ source_media=ROOT/"site/media"
 target_media=OUT/"media"
 if target_media.exists(): shutil.rmtree(target_media)
 target_media.mkdir()
+# This compact PNG depicts the shipped Audio Assistant, not a mixer capture.
+assistant_icon = source_media / "audio-assistant.png"
+if not assistant_icon.is_file() or not 0 < assistant_icon.stat().st_size <= 32768:
+    raise SystemExit("Missing or oversized landing Audio Assistant PNG")
+shutil.copyfile(assistant_icon, target_media / assistant_icon.name)
 mixer_manifest_path = source_media / "console-capture-provenance.json"
 if not mixer_manifest_path.is_file():
     raise SystemExit("Missing owner Windows console screenshot manifest")
