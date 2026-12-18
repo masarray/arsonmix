@@ -107,9 +107,9 @@
 #include "NativeFxControlRequest.h"
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
 #include "NativeLimiterWebControl.h"
+#endif
 #if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
 #include "NativeDetachedBuiltInFx.h"
-#endif
 #endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
@@ -8050,6 +8050,7 @@ private:
 #endif
     bool firstRunPlaybackArrivalAllowed_ = false;
     std::uint64_t firstRunPlaybackLastArrivalAttempt_=0;
+#if defined(_WIN32)
     juce::String openFirstRunPlayback()
     {
         using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
@@ -8080,6 +8081,7 @@ private:
         }
         return error;
     }
+#endif
 
     struct LoopbackJob {
         juce::String id, identity;
@@ -14212,7 +14214,7 @@ private:
         return applyNativeChannelIdentity(juce::var(request.release()));
     }
     void prepareAssistantVocal(const juce::var& request){
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         using namespace armix::builtin_fx;
         using Toast=armix::native_mixer::NativeSmartIoToast;
         using Projection=armix::native_mixer::MixerProjection;
@@ -14320,6 +14322,12 @@ private:
                     broadcast?safe->nativeMixerHost_->assistantCopy("Broadcast voice is ready. Try speaking.","Setelan siaran siap. Coba bicara ke mic."):
                               safe->nativeMixerHost_->assistantCopy("Singing setup is ready. Try a phrase.","Setelan nyanyi siap. Coba nyanyikan satu baris."));
         },true);
+#elif defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        juce::ignoreUnused(request);
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()&&nativeMixerHost_->vocalSetupCanSpeak())
+            nativeMixerHost_->vocalSetupSpeech(armix::native_mixer::NativeSmartIoToast::Stage::advice,
+                nativeMixerHost_->assistantCopy("The complete vocal preset is unavailable in this build.",
+                                                "Setelan vokal lengkap belum tersedia di versi ini."));
 #else
         juce::ignoreUnused(request);
 #endif

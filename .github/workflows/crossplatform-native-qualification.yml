@@ -116,7 +116,10 @@ jobs:
           if [[ -z "$RELEASE_TAG" ]]; then
             # Read-only candidate: native mixer, no legacy WebKit or Windows CEF.
             # Do not impersonate the public Windows feature inventory or tag.
-            options+=(-DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_NATIVE_WEBVIEW_FREE=ON)
+            # The Assistant's fixed vocal rack is atomic: include its accepted
+            # Limiter and Enhancer, rather than shipping a partial voice preset.
+            options+=(-DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_NATIVE_WEBVIEW_FREE=ON
+                      -DARMIX_NATIVE_LIMITER_CANDIDATE=ON -DARMIX_NATIVE_ENHANCER_CANDIDATE=ON)
           fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" -DBUILD_TESTING=ON "${options[@]}"
       - name: Compile native ArSonMix GUI before regression executables
