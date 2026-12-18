@@ -3,7 +3,9 @@
 #include "BuiltInFxAcceptedSnapshot.h"
 #include "BuiltInFxUserPresetStore.h"
 #include "NativeBuiltInFxBypassOverlay.h"
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
 #include "NativeLimiterWebControl.h"
+#endif
 #if defined(ARMIX_NATIVE_KEYCONTROL_EDITOR)
 #include "../engine/builtin_fx/KeyControlProcessor.h"
 #endif

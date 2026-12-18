@@ -107,9 +107,9 @@
 #include "NativeFxControlRequest.h"
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
 #include "NativeLimiterWebControl.h"
+#endif
 #if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
 #include "NativeDetachedBuiltInFx.h"
-#endif
 #endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
@@ -1205,7 +1205,20 @@ static bool isNativeFieldVisualProbe()
     return false;
 #endif
 }
-static bool isMixerNoAudioProbe(){return isAutoUpdateHealthProbe()||isNativeFieldVisualProbe();}
+static bool isMacPackageVisualProbe()
+{
+#if JUCE_MAC && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    return juce::JUCEApplication::getCommandLineParameterArray().contains("--native-field-visual-check") &&
+        armix::storage::PortableWorkspace::probeDataRoot()!=juce::File() &&
+        juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{}).isNotEmpty();
+#else
+    return false;
+#endif
+}
+static bool isMixerNoAudioProbe()
+{
+    return isAutoUpdateHealthProbe()||isNativeFieldVisualProbe()||isMacPackageVisualProbe();
+}
 
 class ConsoleWindow final : public juce::DocumentWindow, private juce::Timer, private juce::ChangeListener
 {
@@ -2548,6 +2561,9 @@ private:
             result->setProperty("alosisEditorRasterVerified",true);
         }
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
+#if JUCE_MAC
+        result->setProperty("macPackageVisualProbe",isMacPackageVisualProbe());
+#endif
         result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
         result->setProperty("executableName",juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName());
         result->setProperty("visibleStrips",static_cast<int>(strips));
@@ -5046,7 +5062,7 @@ private:
 #if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
     std::uint64_t detachedFxSequence_=0;
     bool bindDetachedBuiltInFx(juce::AudioProcessorEditor& editor,LogicalVendorEditor& fx){
-        using namespace armix::ui;
+        namespace detached_fx=::armix::ui::detached_fx;
         if(!detached_fx::supports(fx.insert.catalogId))return false;
         auto* identity=fx.processor.get();
         const auto power=[this,identity]{return logicalEditorFxPower(identity);};
@@ -5064,7 +5080,7 @@ private:
         if(opening.isEmpty())return false;
         const bool bound=detached_fx::bind(editor,*identity,builtinFxUserPresets_,{
             retained,access,[power]{const auto p=power();
-                return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+                return ::armix::ui::builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
             [this,access,power,identity]{
                 if(access())(void)setLogicalEditorFxPower(identity,!power().slotBypassed);
             },[this,retained,id]{
@@ -8047,6 +8063,7 @@ private:
 #endif
     bool firstRunPlaybackArrivalAllowed_ = false;
     std::uint64_t firstRunPlaybackLastArrivalAttempt_=0;
+#if defined(_WIN32)
     juce::String openFirstRunPlayback()
     {
         using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
@@ -8077,6 +8094,7 @@ private:
         }
         return error;
     }
+#endif
 
     struct LoopbackJob {
         juce::String id, identity;
@@ -14410,7 +14428,7 @@ private:
 #endif
     }
     void prepareAssistantVocal(const juce::var& request){
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         using namespace armix::builtin_fx;
         using Toast=armix::native_mixer::NativeSmartIoToast;
         using Projection=armix::native_mixer::MixerProjection;
@@ -14518,6 +14536,12 @@ private:
                     broadcast?safe->nativeMixerHost_->assistantCopy("Broadcast voice is ready. Try speaking.","Setelan siaran siap. Coba bicara ke mic."):
                               safe->nativeMixerHost_->assistantCopy("Singing setup is ready. Try a phrase.","Setelan nyanyi siap. Coba nyanyikan satu baris."));
         },true);
+#elif defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        juce::ignoreUnused(request);
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()&&nativeMixerHost_->vocalSetupCanSpeak())
+            nativeMixerHost_->vocalSetupSpeech(armix::native_mixer::NativeSmartIoToast::Stage::advice,
+                nativeMixerHost_->assistantCopy("The complete vocal preset is unavailable in this build.",
+                                                "Setelan vokal lengkap belum tersedia di versi ini."));
 #else
         juce::ignoreUnused(request);
 #endif
@@ -24904,7 +24928,6 @@ public:
         if (startupAttempted_)
         {
             if (splash_ && splash_->finished()) splash_.reset();
-#if defined(_WIN32)
             if (isMixerNoAudioProbe())
             {
                 // Give the verifier time to observe GUI_READY_NO_AUDIO,
@@ -24916,6 +24939,7 @@ public:
                     return;
                 }
             }
+#if defined(_WIN32)
             else if (++updatePromptTicks_ % 40 == 0)
             {
                 serviceSmartUpdateAcknowledgement();
@@ -25008,7 +25032,7 @@ public:
                     if (window_) window_->setVisible (false);
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
-                else if (isNativeFieldVisualProbe())
+                else if (isNativeFieldVisualProbe() || isMacPackageVisualProbe())
                 {
                     // Dedicated FIELD validation leaves the actual native
                     // window visible until the verifier's normal exit.

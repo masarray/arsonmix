@@ -4847,7 +4847,7 @@ int runBankProbe(int argc,char** argv){
         shell.setSize(570,780);
         check(!pet->isVisible()&&submitted==0,"close persists through readback and resize without audio intents");
         pet->showAssistant();
-        check(pet->isShowing()&&pet->caption()=="Playback device"&&submitted==0,
+        check(pet->isShowing()&&pet->caption()=="Audio device"&&submitted==0,
               "explicit show restores idle assistant without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
