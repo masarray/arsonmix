@@ -131,7 +131,7 @@
     const zipped = card.dataset.platform === "windows" && item.name.endsWith("-Setup.zip");
     card.classList.add("is-available");
     card.querySelector("[data-release-state]").textContent =
-      item.prerelease ? tr("EARLY ACCESS", "AKSES AWAL") : tr("AVAILABLE", "TERSEDIA");
+      item.prerelease ? tr("FREE DOWNLOAD", "UNDUH GRATIS") : tr("AVAILABLE", "TERSEDIA");
     card.querySelector("[data-link-label]").textContent =
       zipped ? tr("Download installer ZIP", "Unduh installer ZIP") : (card.dataset.platform === "windows"
         ? tr("Download Windows installer", "Unduh installer Windows") : tr("Download for ", "Unduh untuk ") + labels[card.dataset.platform]);
