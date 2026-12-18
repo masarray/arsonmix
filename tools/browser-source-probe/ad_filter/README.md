@@ -1,19 +1,25 @@
-# Browser ad filter (private FIELD)
-Open **Browser → … → Block ads**. Off by default in every new runtime
-session. Enabling or disabling does not reload the page or control playback.
-The menu is hidden with an older or non-FIELD runtime. If a page misbehaves,
-turn the filter off; choose Reload only if the page needs it.
+# Browser ad filter
 
-This integration uses Brave's open-source adblock-rust engine, not the full
-Brave Shields product. Only positively matched third-party HTTP(S) script and
-image GET requests are eligible. Document navigations, downloads, frames,
-audio/video, fetch/XHR and styles are excluded. No JavaScript or CSS injection.
-First-party/in-stream ads may still play.
+Open **Browser → … → Block ads**. Off by default until explicitly enabled;
+your choice is retained when BrowserRuntime restarts. The menu is hidden with
+an older runtime. The toggle does not reload, seek, or stop playback. A video
+or ad already loaded is not rewound or skipped. Turn the filter off if a site
+misbehaves.
 
-The exact EasyList revision and Cargo dependency versions are pinned. Build
-time compiles the network rules. An opt-in starts one background deserialization
-per BrowserRuntime process; unavailable or unready filters pass traffic.
-Decisions run in the broker's CEF network callback; the mixer, PCM transport,
-audio callback and negotiated buffer do not take part. The Windows FIELD
-smoke must observe real mixer PCM after opt-in and acknowledge opt-out before
-staging the companion. Website-specific playback still needs a field test.
+This is not the full Brave Shields product. The CEF broker uses Brave's
+adblock-rust with pinned EasyList network rules. Only positively matched
+third-party HTTP(S) script and image GET requests are eligible; navigation,
+downloads, frames, audio/video, fetch/XHR requests and styles are not cancelled.
+Brave's separate resource and component updater is not bundled.
+
+The shipped static YouTube compatibility script is limited to the top-level
+www.youtube.com watch/playlist site (not embeds or TV). It removes known ad
+descriptors only from recognized, playable player data, including JSON, text
+and completed XHR responses from the exact player endpoints. It never changes
+media URLs, manifests, playback authorization or transport. An unrecognized
+or oversized response is passed through. In-stream ads can still appear.
+
+Filter decisions are outside the mixer and never run in the audio callback.
+Source fixtures exercise scope, opt-out and preservation of the content media
+path. The Windows FIELD smoke checks real mixer PCM and acknowledges filter
+toggles on a controlled page; that does not prove live YouTube ad coverage.

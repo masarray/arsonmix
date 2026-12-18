@@ -85,8 +85,9 @@ class BrowserRuntimeDelivery(unittest.TestCase):
         source = (SCRIPT.parents[1] / "src/browser/NativeBrowserWorkspace.h").read_text(encoding="utf-8")
         ensure = source.split("void ensureStarted(bool requestAudio=true)", 1)[1].split("void closeRuntime()", 1)[0]
         self.assertIn("if(!session.running()&&!session.reopenPending())", ensure)
-        self.assertIn("if(requestAudio&&!audioIntentSent_&&onAudioStarted)", ensure)
-        self.assertIn("audioIntentSent_=true;onAudioStarted();", ensure)
+        self.assertRegex(ensure, r"if\(requestAudio&&!audioIntentSent_\)\{[\s\S]*?"
+                         r"session\.setPresentationMuted\(false\);\s*"
+                         r"if\(onAudioStarted\)\{audioIntentSent_=true;onAudioStarted\(\);\}")
         self.assertIn("if(!started)return;", ensure)
         self.assertIn("panel_.showSavedPage(false);", source)
         self.assertIn("if(audioSessionActive()&&onAudioPrepare)onAudioPrepare();", source)

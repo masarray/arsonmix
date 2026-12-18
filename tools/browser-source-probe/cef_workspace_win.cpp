@@ -319,7 +319,9 @@ private:
 #include "youtube_standard_script.inc"
             ;
             params->SetString("source", source);
-            // Only future documents get their JavaScript hooks at document start.
+            // Arm future documents and later playlist requests in the current document.
+            // No reload or attempt to seek/skip an already playing ad.
+            params->SetBool("runImmediately", true);
             pageFilterRequest_=host->ExecuteDevToolsMethod(0,"Page.addScriptToEvaluateOnNewDocument",params);
         }else{
             params->SetString("identifier",pageFilterId_);

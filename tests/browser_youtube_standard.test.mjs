@@ -17,6 +17,17 @@ function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false} = 
     class Response {
         constructor(url, value) { this.url = url; this.value = value; this.calls = 0; }
         async json() { ++this.calls; return this.value; }
+        async text() { ++this.calls; return this.value; }
+    }
+    class XMLHttpRequest {
+        constructor(url, body, kind = '', ready = 4) {
+            this.responseURL = url; this.body = body; this.responseType = kind; this.readyState = ready;
+        }
+        get response() { return this.body; }
+        get responseText() {
+            if (this.responseType === 'json') throw new TypeError('responseType is json');
+            return this.body;
+        }
     }
     const document = {
         readyState: 'loading',
@@ -28,10 +39,10 @@ function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false} = 
             listener = callback;
         }
     };
-    const context = vm.createContext({window, location: new URL(url), document, URL, Response});
+    const context = vm.createContext({window, location: new URL(url), document, URL, Response, XMLHttpRequest});
     const evalJS = (s) => vm.runInContext(s, context);
     evalJS(src);
-    return {evalJS, runReady: () => listener?.(), style: () => style, Response};
+    return {evalJS, runReady: () => listener?.(), style: () => style, Response, XMLHttpRequest};
 }
 
 test('removes only ad descriptors from playable video or playlist data', () => {
@@ -74,6 +85,37 @@ test('media/CDN, unrelated sites, embeds, subframes and other origins are untouc
     assert.equal(res.calls, 1);
 });
 
+test('known player responses delivered as text or XHR retain the same content stream', async () => {
+    const {evalJS, Response, XMLHttpRequest} = make();
+    const endpoint = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+    const value = evalJS(player);
+    const raw = JSON.stringify(value);
+    const good = body => {
+        const data = typeof body === 'string' ? JSON.parse(body) : body;
+        assert.deepEqual(data, {playabilityStatus:{status:'OK'},videoDetails:{videoId:'123'},
+            streamingData:{adaptiveFormats:[{url:'https://media.example/video'}]}});
+    };
+    const res = new Response(endpoint, raw);
+    good(await res.text());
+    assert.equal(res.calls, 1);
+    good(new XMLHttpRequest(endpoint, raw).responseText);
+    good(new XMLHttpRequest(endpoint, raw).response);
+    const typed = new XMLHttpRequest(endpoint, JSON.parse(raw), 'json');
+    good(typed.response);
+    assert.throws(() => typed.responseText, /responseType is json/);
+    for (const body of ['  {"value":8,"adSlots":[]}  ', '{"adSlots":', raw + ' '.repeat(1048576)])
+        assert.equal(await new Response(endpoint, body).text(), body);
+    for (const url of ['https://www.youtube.com/youtubei/v1/next',
+        'https://www.youtube.com.evil.test/youtubei/v1/player','https://media.example/videoplayback']) {
+        assert.equal(await new Response(url, raw).text(), raw);
+        assert.equal(new XMLHttpRequest(url, raw).responseText, raw);
+    }
+    assert.equal(new XMLHttpRequest(endpoint, raw, '', 3).responseText, raw);
+    evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    assert.equal(await new Response(endpoint, raw).text(), raw);
+    assert.equal(new XMLHttpRequest(endpoint, raw).responseText, raw);
+});
+
 test('site UI has one stylesheet, removable and no transport or polling', () => {
     const {evalJS, runReady, style} = make();
     runReady();
@@ -92,6 +134,7 @@ test('production broker registers static code for new documents without opening 
     const integration = broker.slice(broker.indexOf('void configurePageFilter'),broker.indexOf('static int filterKind'));
     assert.match(integration,/Page\.addScriptToEvaluateOnNewDocument/);
     assert.match(integration,/Page\.removeScriptToEvaluateOnNewDocument/);
+    assert.match(integration,/SetBool\("runImmediately", true\)/);
     assert.match(integration,/youtube_standard_script\.inc/);
     assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
     assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
