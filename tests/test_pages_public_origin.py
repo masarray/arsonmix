@@ -273,7 +273,13 @@ class PagesPublicOriginTest(unittest.TestCase):
                 cmake, re.S)
             self.assertIsNotNone(field_config)
             self.assertIn("FIELD requires FLUX native candidate", field_config.group(0))
-            self.assertRegex(cmake, r'if\(ARMIX_NATIVE_BENDER_CANDIDATE AND \(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*\n\s*message\(FATAL_ERROR')
+            self.assertRegex(cmake,
+                r'elseif\(ARMIX_NATIVE_BENDER_CANDIDATE AND\s*'
+                r'\(\(ARMIX_RELEASE_TAG AND NOT ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG\) OR\s*'
+                r'ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC\)\)\s*'
+                r'message\(FATAL_ERROR')
+            public_profile = (ROOT / "cmake/NativeWindowsPublicProfile.cmake").read_text(encoding="utf-8")
+            self.assertIn('set(ARMIX_NATIVE_WINDOWS_PUBLIC_TAG "v0.5.0-beta.7")', public_profile)
             guarded = re.findall(r"#if defined\(ARMIX_NATIVE_BENDER_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
             entries = [identity for block in guarded for identity in
                        re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
