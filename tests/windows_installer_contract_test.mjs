@@ -949,7 +949,8 @@ test('only unavailable embedded browser backend offers to repair WebView2', () =
 });
 
 test('Native Beta.7 can publish only from the owner-dispatched main lane after draft custody proof', () => {
-  const workflow = read('.github/workflows/native-beta7-promotion-preflight.yml');
+  const workflow = read('.github/workflows/native-beta7-promotion-preflight.yml')
+    .replace(/\r\n/g, '\n').replace(/\\\n[ \t]*/g, ' ');
   const [validation, publication] = workflow.split('\n  publish:\n');
   assert.ok(publication);
   assert.match(validation, /permissions:\s+actions: read\s+contents: read\s+pull-requests: read/);
