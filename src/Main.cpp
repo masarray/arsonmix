@@ -8051,10 +8051,11 @@ private:
             firstPlaybackToast_.reset();return;
         }
         if(!nativeMixerHost_||!nativeGuiReady_||!isShowing()||deviceApply_.busy()||
-           !engine_.hasBoundMixerRoute())return;
+           !engine_.hasBoundMixerRoute()||!engine_.isMonitorEnabled()||
+           !engine_.verifiedMainPlaybackObserved())return;
         const auto label=firstPlaybackToast_->name;
         firstPlaybackToast_.reset();
-        nativeMixerHost_->showFirstPlaybackDevice(label);
+        nativeMixerHost_->showFirstPlaybackDevice(label,true);
         // Fresh playback startup has no automatic Audio I/O modal. Run the
         // same first-setup inventory once so an eligible ASIO recommendation
         // can still be surfaced without opening or switching a driver.
@@ -8088,6 +8089,9 @@ private:
         firstRunPlaybackReady_=error.isEmpty();
         if(firstRunPlaybackReady_) {
             diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Windows Audio playback only; profile unmodified");
+            // Reuse the current epoch and canonical MAIN gate after driver open.
+            // First-run music does not require opening or guessing a microphone.
+            requestAutomaticMain(false);
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             firstPlaybackToast_=FirstPlaybackToast{juce::String(selected.renderName.c_str()),engine_.dryRoutingLabEpoch()};
 #endif
@@ -24399,7 +24403,9 @@ private:
         // shared by onboarding, recovery and manual opening. Neither status
         // delivery nor a new fault resets it, including a WebView reload.
         const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
-        const bool setupNeeded=(startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
+        const bool firstOutputAlreadySelected=firstRunPlaybackReady_&&engine_.directRouteAuthorized();
+        const bool setupNeeded=(!firstOutputAlreadySelected||savedMixerNeedsDevice)&&
+            (startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !startupFxGuard_&&!logicalVendorEditor_&&!vendorSafeRecoveryActive()&&

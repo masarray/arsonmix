@@ -159,9 +159,9 @@ public:
     juce::String toggleMediaPlayback(){return workspace_.toggleMediaPlayback();}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
-    using AdFilter=NativeBrowserWorkspace::AdFilter;
+    using AdFilter=armix::native_mixer::NativeBrowserWorkspace::AdFilter;
     AdFilter adFilterStatus()noexcept{return workspace_.adFilterStatus();}
-    using AdFilterAnswer=NativeBrowserWorkspace::AdFilterAnswer;
+    using AdFilterAnswer=armix::native_mixer::NativeBrowserWorkspace::AdFilterAnswer;
     bool mayOfferAdFilter(){return workspace_.mayOfferAdFilter(installedFilterHint());}
     bool requestedAdFilter()const noexcept{return workspace_.requestedAdFilter();}
     AdFilterAnswer respondToAdFilterOffer(bool accepted){return workspace_.respondToAdFilterOffer(accepted,installedFilterHint());}
