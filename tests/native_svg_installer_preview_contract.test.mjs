@@ -37,3 +37,10 @@ test('private Native Setup boots after a signed public Beta.6 upgrade and verifi
   assert.match(script,/gh attestation verify[\s\S]+Run-Silent \$baseline\.installer 'Beta\.6 baseline'[\s\S]+Run-Silent \$CandidateInstaller 'Native in-place upgrade'[\s\S]+verify_native_mixer_primary_startup\.ps1[\s\S]+Run-Silent \$baseline\.installer 'Beta\.6 manual rollback'[\s\S]+Verify-InstalledBrowserRuntime \$baseline\.sha 'Beta\.6 manual rollback'/);
   assert.match(script,/automaticRollback='NOT_TESTED'\s+hardwareFat='PENDING'\s+publicRelease=\$false/);
 });
+
+test('Native Beta.7 qualifier clears FIELD_PREVIEW for every later step, not just CMake', () => {
+  const w = read('.github/workflows/native-mixer-hardware.yml');
+  const job = w.slice(w.indexOf('  windows-pilot-field:'), w.indexOf('  windows-native-installer-preview:'));
+  assert.match(job, /if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true'\) \{\s+Remove-Item Env:FIELD_PREVIEW[^\n]*\n(?:\s*#[^\n]*\n)*\s*'FIELD_PREVIEW=' >> \$env:GITHUB_ENV\s+cmake[^\n]*ARMIX_NATIVE_WINDOWS_RC=ON/);
+  assert.match(job, /--native-beta7-rc/);
+});
