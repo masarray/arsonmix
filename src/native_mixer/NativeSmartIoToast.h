@@ -69,12 +69,14 @@ public:
             else if(phase==Stage::standby&&quietMicOffer){if(onQuietMicGain)onQuietMicGain(true);}
             else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(true);}
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(false);}
+            else if(phase==Stage::standby&&browserAdOffer){if(onBrowserAdFilter)onBrowserAdFilter(true);}
             else if(phase==Stage::recovery&&onUseDevice)onUseDevice();};
         manual.onClick=[this]{
             if(phase==Stage::standby&&inputOffer){if(onDeferInput)onDeferInput();}
             else if(phase==Stage::standby&&quietMicOffer){if(onQuietMicGain)onQuietMicGain(false);}
             else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(false);}
             else if(phase==Stage::standby&&vocalOffer){if(onPrepareVocal)onPrepareVocal(true);}
+            else if(phase==Stage::standby&&browserAdOffer){if(onBrowserAdFilter)onBrowserAdFilter(false);}
             else if(phase==Stage::recovery&&onManual)onManual();
         };
 #if JUCE_WINDOWS
@@ -270,7 +272,7 @@ public:
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
     std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut;
-    std::function<void(bool)> onPrepareVocal,onStarterSoundPad,onQuietMicGain;
+    std::function<void(bool)> onPrepareVocal,onStarterSoundPad,onQuietMicGain,onBrowserAdFilter;
     void offerDeviceSwitch(){
         offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
         if(!recoveryShowing())return;
@@ -288,11 +290,23 @@ public:
         if(available)keepSurfaceOpaque(juce::Time::getMillisecondCounter());
         if(phase==Stage::standby)refreshIdle();
     }
+    void setBrowserAdFilterOffer(bool available){
+        if(browserAdOffer==available)return;
+        browserAdOffer=available;
+        if(available)keepSurfaceOpaque(juce::Time::getMillisecondCounter());
+        if(phase==Stage::standby)refreshIdle();
+    }
+    bool canOfferBrowserAdFilter() const noexcept {return canOfferContextHelp()&&!vocalOffer;}
+    bool canNarrateAudioWarning() const noexcept {
+        return canNarratePassive()||(isShowing()&&!dismissed&&!languagePending&&
+            phase==Stage::standby&&browserAdOffer&&!inputOffer&&!quietMicOffer&&!soundPadOffer&&!vocalOffer);
+    }
     bool canOfferContextHelp() const noexcept {
-        return isVisible()&&!dismissed&&!languagePending&&phase==Stage::standby&&!inputOffer&&!quietMicOffer&&!soundPadOffer;
+        return isVisible()&&!dismissed&&!languagePending&&phase==Stage::standby&&
+            !inputOffer&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer;
     }
     bool showQuietMicOffer(){
-        if(!isVisible()||dismissed||languagePending||phase!=Stage::standby||inputOffer||soundPadOffer||quietMicOffer)return false;
+        if(!isVisible()||dismissed||languagePending||phase!=Stage::standby||inputOffer||soundPadOffer||quietMicOffer||browserAdOffer)return false;
         setQuietMicOffer(true);
         keepSurfaceOpaque(juce::Time::getMillisecondCounter());
         return true;
@@ -310,7 +324,7 @@ public:
     bool inputRoutingInProgress() const noexcept{return phase==Stage::inputPreparing;}
     bool hasPriorityDevicePrompt() const noexcept {return phase==Stage::recovery||phase==Stage::preparing;}
     bool canNarratePassive() const noexcept {
-        return isVisible()&&!dismissed&&!languagePending&&((phase==Stage::standby&&!quietMicOffer&&!soundPadOffer)||phase==Stage::advice);
+        return isVisible()&&!dismissed&&!languagePending&&((phase==Stage::standby&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer)||phase==Stage::advice);
     }
     void offerRestoredSession(const juce::String& detail){
         pendingRestoreDetail=detail;
@@ -382,11 +396,28 @@ public:
         setTitle(caption());resized();repaint();
     }
     bool recoveryShowing()const noexcept{return isVisible()&&phase==Stage::recovery;}
-    void setPlaybackDeviceName(const juce::String& name){
+    enum class MixerAudioStatus { connected, running, working, checking, paused, muted, backup };
+    void setPlaybackDeviceName(const juce::String& name,MixerAudioStatus status=MixerAudioStatus::connected){
         const auto next=name.trim().substring(0,160);
-        if(next==playbackDevice)return;
+        if(next==playbackDevice&&status==mixerAudioStatus)return;
         playbackDevice=next;
+        mixerAudioStatus=status;
         if(phase==Stage::standby)refreshIdle();
+    }
+    void setPlaybackAudioStatus(MixerAudioStatus status){
+        setPlaybackDeviceName(playbackDevice,status);
+    }
+    juce::String standbyMixerCopy() const {
+        switch(mixerAudioStatus){
+            case MixerAudioStatus::working:return local("Your mixer is running smoothly.","Mixer aktif dan bekerja dengan baik.");
+            case MixerAudioStatus::running:return local("Your mixer is running.","Mixer sudah jalan.");
+            case MixerAudioStatus::checking:return local("I’m checking the audio connection.","Saya lagi cek sambungan audio.");
+            case MixerAudioStatus::paused:return local("Your mixer is ready. Sound is paused.","Mixer siap. Suaranya lagi dijeda.");
+            case MixerAudioStatus::muted:return local("Your mixer is ready. Sound is muted.","Mixer siap. Suaranya lagi dibisukan.");
+            case MixerAudioStatus::backup:return local("You’re on a backup audio device.","Suara dialihkan ke perangkat cadangan.");
+            case MixerAudioStatus::connected:return local("Your device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
+        }
+        return {};
     }
     void setOverlayAvailable(bool available){
         if(overlayAvailable==available)return;
@@ -472,7 +503,7 @@ public:
     juce::String caption() const {
         if(languagePending)return "Bahasa / Language";
         switch(phase){
-            case Stage::standby:return playbackDevice.isEmpty()?local("Here to help","Siap membantu"):local("Playback device","Perangkat output");
+            case Stage::standby:return playbackDevice.isEmpty()?local("Here to help","Siap membantu"):local("Audio device","Perangkat audio");
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
@@ -552,6 +583,7 @@ private:
         const auto question=languagePending?
             juce::String::fromUTF8("Kamu nyaman ngobrol pakai Bahasa atau English?"):
             choiceSelected?(choiceGroup?choiceRows[*choiceGroup].label:choiceQuestion):hint;
+        const bool idleDevice=phase==Stage::standby&&!hasActions()&&!playbackDevice.isEmpty();
         const auto title=choiceSelected?local("Audio Assistant","Asisten Audio"):caption();
         const auto identity=(phase==Stage::standby&&!hasActions())?playbackDevice:
             (phase==Stage::standby&&inputOffer?inputOfferName:
@@ -568,6 +600,8 @@ private:
             copy.append((informativeTitle?"\n":"")+identity,heading,ink);
         if(question.isNotEmpty())
             copy.append((copy.getText().isNotEmpty()?"\n":"")+question,normal,ink);
+        else if(idleDevice)
+            copy.append("\n"+standbyMixerCopy(),normal,juce::Colour(0xffcee6ef));
         // Size the speech shell to the wrapped copy, not to the full popup.
         // The transparent peer stays stable (dragging, animation, and placement).
         const int textWidth=juce::jmax(1,narrationBounds.getWidth()-24-23);
@@ -769,7 +803,7 @@ private:
         }
         setTitle(caption());relayoutPlacement();resized();repaint();
     }
-    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer||vocalOffer));}
+    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer));}
     void refreshInputAction(){
         const auto previous=hint;
         if(inputOffer){
@@ -788,14 +822,19 @@ private:
             useDevice.setButtonText(local("Sing","Nyanyi"));
             manual.setButtonText(local("Broadcast","Siaran"));
         }
-        useDevice.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer);
-        manual.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer);
+        else if(browserAdOffer){
+            useDevice.setButtonText(local("OK","Oke"));
+            manual.setButtonText(local("Not now","Nanti"));
+        }
+        useDevice.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer);
+        manual.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer);
         hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
             local(" as your mic on CH 1?"," sebagai mic di CH 1?"):
             quietMicOffer?local("Your mic sounds quiet. Turn it up a little?","Mic kamu terdengar pelan. Mau saya naikkan sedikit?"):
             soundPadOffer?(soundPadHasStarterEffects?
                 local("I have four sound effects for you. Want to try them?","Saya sudah siapkan empat efek suara. Mau mencobanya?"):
-                local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):"";
+                local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):vocalOffer?local("How should I set up your mic?","Mau saya siapkan mic untuk apa?"):
+            browserAdOffer?local("Want fewer ads in the Browser?","Mau saya bantu kurangi iklan di Browser?"):"";
         relayoutPlacement();
         resized();repaint();
         if(hint.isNotEmpty()&&hint!=previous)beginBubbleEntrance();
@@ -805,7 +844,8 @@ private:
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription((playbackDevice.isEmpty()?local("Audio device setup and recovery","Penyiapan dan pemulihan audio"):
-            local("Playback device: ","Perangkat output: ")+playbackDevice)+(hint.isNotEmpty()?". "+hint:juce::String{}));
+            local("Audio device: ","Perangkat audio: ")+playbackDevice+". "+standbyMixerCopy())+
+            (hint.isNotEmpty()?". "+hint:juce::String{}));
         if(isVisible())repaint();
     }
     class DragGrip final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer{
@@ -1183,11 +1223,12 @@ private:
     DismissButton close;
     bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
     juce::String inputOfferName;
+    MixerAudioStatus mixerAudioStatus=MixerAudioStatus::connected;
     juce::Component audioActions;
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
     juce::File languageFile;
     bool languagePending=false,switchChoosing=false;
-    bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,soundPadHasStarterEffects=false,vocalOffer=false,needsManualHelp=false;
+    bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,soundPadHasStarterEffects=false,vocalOffer=false,browserAdOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
     bool standbyConsent=false;

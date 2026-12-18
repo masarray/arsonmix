@@ -4,6 +4,24 @@
 #include <cstdint>
 
 namespace armix::device {
+// Soft suggestions never queue. Re-check the current condition once the
+// assistant has a quiet foreground window, and reserve one shared time slot.
+class AssistantConversationPacing final {
+public:
+    bool eligible(std::uint64_t now, bool available) noexcept {
+        if(!available){quiet_=false;return false;}
+        if(!quiet_){quiet_=true;quietSince_=now;return false;}
+        return now>=quietSince_&&now-quietSince_>=6'000&&now>=nextOptional_;
+    }
+    void spoke(std::uint64_t now) noexcept {
+        quiet_=false;
+        nextOptional_=now+18'000;
+    }
+private:
+    std::uint64_t quietSince_=0,nextOptional_=0;
+    bool quiet_=false;
+};
+
 // Message thread only. Infer a candidate from live channel peak snapshots,
 // not voice recognition, integrated LUFS, or hardware preamp gain.
 class AssistantContextCadence final {

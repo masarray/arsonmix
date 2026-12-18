@@ -1607,6 +1607,18 @@ public:
         browserHost_->onAudioRequested=[this]{queueBrowserMedia(true);};
         browserHost_->onAudioCancelled=[this]{browserMediaPending_=false;browserMediaPlaybackRequested_=false;};
         if(armix::browser::WebViewBrowserHost::compiledIn()){
+        nativeMixerHost_->onBrowserAdFilterChoice=[this](bool accepted){
+            if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+            const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+            browserAdOfferShowing_=false;
+            using Answer=armix::browser::WebViewBrowserHost::AdFilterAnswer;
+            const auto result=browserHost_->respondToAdFilterOffer(accepted);
+            if(result==Answer::waiting)browserAdDeadline_=now+15000;
+            else if(result==Answer::nextOpen||result==Answer::couldNotSet){
+                browserAdReceipt_=result==Answer::nextOpen?BrowserAdFeedback::nextOpen:BrowserAdFeedback::unconfirmed;
+                browserAdReceiptExpires_=now+15000;
+            }
+        };
         nativeMixerHost_->browserMenuLabel=[this]{return browserHost_->browserMenuLabel();};
         nativeMixerHost_->browserCanClose=[this]{return browserHost_->canClose();};
         nativeMixerHost_->browserVisible=[this]{return browserHost_->visible();};
@@ -9264,6 +9276,52 @@ private:
         browserMediaAttempts_=0;
         browserMediaNextTick_=0;
     }
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
+    std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0;
+    using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
+    std::optional<BrowserAdFeedback> browserAdReceipt_;
+    void serviceBrowserAdFilterAssistant(){
+        if(!browserHost_||!nativeMixerHost_||!browserHost_->compiledIn()||
+           !mixerWindowPresented_||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+        using Filter=armix::browser::WebViewBrowserHost::AdFilter;
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<browserAdNextCheck_)return;
+        browserAdNextCheck_=now+((browserAdDeadline_||browserAdReceipt_)?250:1000);
+        if(browserAdDeadline_){
+            // Respect a subsequent choice in the Browser menu instead of
+            // completing a stale assistant transaction.
+            if(!browserHost_->requestedAdFilter())browserAdDeadline_=0;
+            else{
+                const auto state=browserHost_->adFilterStatus();
+                if(state==Filter::on||state==Filter::unavailable||now>=browserAdDeadline_){
+                    browserAdReceipt_=state==Filter::on?BrowserAdFeedback::active:BrowserAdFeedback::unconfirmed;
+                    browserAdReceiptExpires_=now+15000;
+                    browserAdDeadline_=0;
+                }
+            }
+        }
+        if(browserAdReceipt_){
+            const auto state=browserHost_->adFilterStatus();
+            if(*browserAdReceipt_==BrowserAdFeedback::nextOpen&&state==Filter::on)
+                browserAdReceipt_=BrowserAdFeedback::active;
+            if(now>=browserAdReceiptExpires_||
+               (*browserAdReceipt_!=BrowserAdFeedback::unconfirmed&&!browserHost_->requestedAdFilter())||
+               (*browserAdReceipt_==BrowserAdFeedback::active&&state!=Filter::on)||
+               (*browserAdReceipt_==BrowserAdFeedback::unconfirmed&&state==Filter::on)||
+               nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
+            return;
+        }
+        if(browserAdOfferShowing_&&(now>=browserAdOfferExpires_||!browserHost_->mayOfferAdFilter())){
+            nativeMixerHost_->clearBrowserAdFilterOffer();
+            browserAdOfferShowing_=false;
+        }
+        if(!browserAdOfferShown_&&browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
+            browserAdOfferShowing_=browserAdOfferShown_=true;
+            browserAdOfferExpires_=now+25000;
+        }
+    }
+#endif
     void serviceBrowserMediaIntent(){
 #if defined(_WIN32)
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -9282,6 +9340,7 @@ private:
                 if(name.isNotEmpty()&&nativeMixerHost_->browserRouteSpeech(name))browserRouteReceipt_.reset();
             }
         }
+        serviceBrowserAdFilterAssistant();
 #endif
         if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
@@ -24253,10 +24312,36 @@ private:
 #endif
             // Read existing accepted runtime status only; don't query the
             // driver or use the draft Audio I/O selection for this label.
-            if(!deviceApply_.busy()&&!callbackFault)
-                nativeMixerHost_->setSmartIoPlaybackDevice(!endpointLost&&
-                    bool(state.getProperty("connected",false))&&int(state.getProperty("deviceOutputChannels",0))>0
-                    ?state.getProperty("outputDevice",{}).toString():juce::String{});
+            using Copy=armix::native_mixer::NativeMixerHostSurface::MixerAudioStatus;
+            const bool masterMuted=bool(state.getProperty("masterMute",false));
+            if(deviceApply_.busy()||pendingDeviceApply_){
+                nativeMixerHost_->setSmartIoPlaybackStatus(Copy::checking);
+            }
+#if defined(_WIN32)
+            else if(alternativeAlreadyLive&&(endpointLost||callbackFault)){
+                nativeMixerHost_->setSmartIoPlaybackDevice(engine_.standbyOutputName(),
+                    backupStatus=="Muted"||masterMuted?Copy::muted:Copy::backup);
+            }
+#endif
+            else if(callbackFault)nativeMixerHost_->setSmartIoPlaybackStatus(Copy::checking);
+            else {
+                const bool connected=!endpointLost&&bool(state.getProperty("connected",false))&&
+                    int(state.getProperty("deviceOutputChannels",0))>0;
+                const auto device=connected?state.getProperty("outputDevice",{}).toString():juce::String{};
+                // A fresh armed render receipt counts even when the mic is
+                // silent. A connected endpoint alone is not proof of audio.
+                const bool running=connected&&engine_.hasBoundMixerRoute()&&engine_.isMonitorEnabled()&&
+                    engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
+                    (outputSignal||state.getProperty("performanceRenderToken",{}).toString().isNotEmpty());
+                const bool healthy=running&&bool(state.getProperty("renderPressureWindowValid",false))&&
+                    int(state.getProperty("renderPressureOverThenOnTime",0))+
+                        int(state.getProperty("renderPressureOverThenLate",0))<3&&
+                    int(state.getProperty("renderPressureWithinThenLate",0))+
+                        int(state.getProperty("renderPressureOverThenLate",0))<3;
+                nativeMixerHost_->setSmartIoPlaybackDevice(device,
+                    operatorOutputMuted_?Copy::paused:masterMuted?Copy::muted:
+                    healthy?Copy::working:running?Copy::running:Copy::connected);
+            }
             // Both startup and runtime prompts stay on the mixer. The full
             // setup window belongs to an explicit operator action only.
             if(nativeGuiReady_&&isShowing()){
