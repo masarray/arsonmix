@@ -10,17 +10,18 @@ import re
 import shutil
 
 COPY = json.loads(r'''{
+  "Watch the ArSonMix demo": "Tonton demo ArSonMix",
   "Set up audio and hear your first mix.": "Atur perangkat audio dan dengarkan hasilnya.",
   "Windows Native Beta.7 includes Audio Assistant and 23 built-in effects, including Harmony V2 and Multiband Dynamics.": "Windows Native Beta.7 menyertakan Audio Assistant dan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics.",
   "Windows gets the newest features. Linux and macOS have earlier previews.": "Windows mendapat fitur terbaru. Linux dan macOS menyediakan versi uji coba sebelumnya.",
-  "Speak or play a song at low volume. Try a built-in effect preset, then adjust to taste.": "Coba bicara ke mic atau putar lagu pelan-pelan. Pilih preset efek yang cocok.",
-  "Start at low volume. Follow the robot’s suggestions to route your mic. For a new mic channel, it can also set up the compressor and limiter.": "Mulai dari volume kecil. Robot bantu sambungkan mic. Untuk kanal mic baru, robot juga bisa atur kompresor dan limiter.",
+  "Speak or play a song. Try a ready-made effect or EQ preset to shape your sound.": "Coba bicara ke mic atau putar lagu. Pilih setelan efek atau equalizer (EQ) yang siap dipakai.",
+  "Start at low volume. The robot helps connect your mic and can set up starter effects, including a compressor and limiter, on a new mic channel.": "Mulai dengan volume kecil. Robot bantu sambungkan mic. Buat kanal mic baru, robot juga bisa siapin efek dasar, termasuk kompresor dan limiter.",
   "Follow Audio Assistant": "Minta bantuan robot",
   "Run the Windows installer, then open ArSonMix.": "Buka file yang sudah diunduh, ikuti langkah instalasi, lalu buka ArSonMix.",
   "No extra gear needed. Play through your laptop speakers, or use Bluetooth earbuds, an audio interface, or a sound card.": "Nggak perlu alat tambahan. Pakai speaker laptop, earbud Bluetooth (TWS), audio interface, atau sound card.",
   "From install to first sound": "Cara mulai dalam 3 langkah",
   "WINDOWS QUICK START": "MULAI DI WINDOWS",
-  "A little blue robot helps set up your mixer and route your sound.": "Robot biru bantu siapkan mixer dan atur jalur suara.",
+  "A little blue robot helps set up your mixer so you can hear your first sound.": "Robot biru bantu atur mixer dan sambungkan jalur suara sampai kamu bisa mulai tes suara.",
   "New to mixing?": "Baru pertama kali pakai mixer?",
   "See how to start": "Lihat cara mulai",
   "Start with a built-in preset. No need to set everything up from scratch.": "Pakai preset, setelan siap pakai. Nggak perlu mulai dari nol.",
