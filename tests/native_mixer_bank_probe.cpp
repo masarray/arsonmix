@@ -4767,7 +4767,9 @@ int runBankProbe(int argc,char** argv){
                 micOffer.onGuidedVocalChoice=[&](bool yes){if(yes)++accepts;else ++skips;};
                 micOffer.setGuidedVocalQuestion("Mau pasang kompresor supaya volume vokal lebih rata?");
                 auto* yes=dynamic_cast<juce::Button*>(&micOffer.primaryAction());
-                auto* skip=dynamic_cast<juce::Button*>(micOffer.findChildWithID("mixer.smartIo.manual"));
+                // Both buttons are hosted inside the foreground action plate.
+                auto* actions=yes?yes->getParentComponent():nullptr;
+                auto* skip=actions?dynamic_cast<juce::Button*>(actions->findChildWithID("mixer.smartIo.manual")):nullptr;
                 check(yes&&skip&&yes->getButtonText()=="Oke"&&skip->getButtonText()=="Lewati"&&
                     accepts==0&&skips==0&&NativeSmartIoToastRenderProbe::containsControl(micOffer,*yes)&&
                     NativeSmartIoToastRenderProbe::containsControl(micOffer,*skip),
