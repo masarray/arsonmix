@@ -98,7 +98,7 @@ Download size is shown on the Windows download card. Allow extra space for insta
 | Graphics | Integrated graphics | Integrated graphics |
 | Display | 1366 × 768 | 1920 × 1080 or higher |
 | Operating system | Windows 10 (1809+) / 11 x64 | Windows 11 x64 |
-| Runtime | Microsoft Edge WebView2 Runtime | Microsoft Edge WebView2 Runtime |
+| Runtime | Browser Runtime included in Setup | Browser Runtime included in Setup |
 | Audio driver | Compatible WASAPI or ASIO | Native ASIO driver preferred |
 
 The CPU and RAM figures are workload estimates for basic mixing and karaoke, not installer admission thresholds. More channels, effects and streaming may need more CPU and RAM. Windows 10 build 17763+ / Windows 11 x64 is the tested baseline, not a product-specific OS build gate. Setup packages an x64-compatible executable; actual OS loader and WebView2 availability determine whether it can run. Older Windows versions are not automatically refused based on build number, but are not yet qualified. If startup fails, use Start Menu > ArSonMix Support > Diagnose ArSonMix Startup and compare the executable SHA256, Windows build, CPU model, RAM and faulting module with the affected machine. An illegal-instruction exception is a diagnostic clue, not proof that a CPU upgrade is necessary.
