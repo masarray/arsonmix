@@ -1205,7 +1205,20 @@ static bool isNativeFieldVisualProbe()
     return false;
 #endif
 }
-static bool isMixerNoAudioProbe(){return isAutoUpdateHealthProbe()||isNativeFieldVisualProbe();}
+static bool isMacPackageVisualProbe()
+{
+#if JUCE_MAC && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    return juce::JUCEApplication::getCommandLineParameterArray().contains("--native-field-visual-check") &&
+        armix::storage::PortableWorkspace::probeDataRoot()!=juce::File() &&
+        juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{}).isNotEmpty();
+#else
+    return false;
+#endif
+}
+static bool isMixerNoAudioProbe()
+{
+    return isAutoUpdateHealthProbe()||isNativeFieldVisualProbe()||isMacPackageVisualProbe();
+}
 
 class ConsoleWindow final : public juce::DocumentWindow, private juce::Timer, private juce::ChangeListener
 {
@@ -2536,6 +2549,9 @@ private:
             result->setProperty("alosisEditorRasterVerified",true);
         }
         result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
+#if JUCE_MAC
+        result->setProperty("macPackageVisualProbe",isMacPackageVisualProbe());
+#endif
         result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
         result->setProperty("executableName",juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName());
         result->setProperty("visibleStrips",static_cast<int>(strips));
@@ -24663,7 +24679,6 @@ public:
         if (startupAttempted_)
         {
             if (splash_ && splash_->finished()) splash_.reset();
-#if defined(_WIN32)
             if (isMixerNoAudioProbe())
             {
                 // Give the verifier time to observe GUI_READY_NO_AUDIO,
@@ -24675,6 +24690,7 @@ public:
                     return;
                 }
             }
+#if defined(_WIN32)
             else if (++updatePromptTicks_ % 40 == 0)
             {
                 serviceSmartUpdateAcknowledgement();
@@ -24767,7 +24783,7 @@ public:
                     if (window_) window_->setVisible (false);
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
-                else if (isNativeFieldVisualProbe())
+                else if (isNativeFieldVisualProbe() || isMacPackageVisualProbe())
                 {
                     // Dedicated FIELD validation leaves the actual native
                     // window visible until the verifier's normal exit.

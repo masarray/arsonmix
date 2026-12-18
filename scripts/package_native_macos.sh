@@ -2,6 +2,8 @@
 # FREE ad-hoc signature, unnotarized macOS native test DMG.
 set -euo pipefail
 expected="${1:?expected SHA}" tag="${2:?prerelease tag}" out="${3:-dist-macos}"
+profile="${4:-legacy}"
+[[ "$profile" == legacy || ( "$profile" == native-candidate && "$tag" == v0.5.0-alpha.0 ) ]] || exit 2
 [[ "$expected" =~ ^[0-9a-f]{40}$ && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] || exit 2
 [[ "$(uname -s)" == "Darwin" ]] || { echo "macOS runner required"; exit 2; }
 [[ "$(git rev-parse HEAD)" == "$expected" ]] || { echo "Source SHA mismatch"; exit 2; }
@@ -49,15 +51,17 @@ asset="ArSonMix-${tag}-macOS-${arch}.dmg"
 hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "ArSonMix Test" -srcfolder "$tmp/ArSonMix" "$out/$asset"
 hdiutil verify "$out/$asset" >/dev/null
 printf '%s  %s\n' "$(shasum -a 256 "$out/$asset" | cut -d' ' -f1)" "$asset" > "$out/SHA256SUMS-macOS.txt"
-EXPECTED="$expected" TAG="$tag" ARCH="$arch" ASSET="$asset" OUTPUT="$out" python3 - <<'PY'
+EXPECTED="$expected" TAG="$tag" ARCH="$arch" ASSET="$asset" OUTPUT="$out" PROFILE="$profile" python3 - <<'PY'
 import hashlib,json,os,pathlib
 out=pathlib.Path(os.environ["OUTPUT"]); asset=out/os.environ["ASSET"]
 data={"schemaVersion":1,"platform":"macos","architecture":os.environ["ARCH"],"slices":["arm64","x86_64"],
       "sourceCommit":os.environ["EXPECTED"],"tag":os.environ["TAG"],
       "asset":asset.name,"assetSha256":hashlib.sha256(asset.read_bytes()).hexdigest(),
       "format":"native Mach-O .app in DMG","signing":"ad-hoc (free; NOT Developer ID)",
-      "notarized":False,"guiAuthority":"/preview/",
+      "notarized":False,"guiAuthority":("native JUCE" if os.environ["PROFILE"]=="native-candidate" else "/preview/"),
       "audioBackend":"CoreAudio","hardwareAudioFAT":"PENDING"}
+if os.environ["PROFILE"] == "native-candidate":
+    data["qualificationOnly"] = True
 (out/"MACOS_PROVENANCE.json").write_text(json.dumps(data,indent=2,sort_keys=True)+"\n")
 PY
 echo "ARSONMIX_MACOS_NATIVE_PACKAGE_VERIFIED=$asset SHA=$expected"

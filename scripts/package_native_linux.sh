@@ -2,6 +2,8 @@
 # Exact-source, unsigned Linux x86_64 release package: NO CTest binary is eligible.
 set -euo pipefail
 expected="${1:?expected 40-char SHA}" tag="${2:?prerelease tag}" out="${3:-dist-linux}"
+profile="${4:-legacy-alpha}"
+[[ "$profile" == legacy-alpha || ( "$profile" == native-candidate && "$tag" == v0.5.0-alpha.0 ) ]] || { echo "Unknown Linux package profile"; exit 2; }
 [[ "$expected" =~ ^[0-9a-f]{40}$ && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]] || exit 2
 [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]] || { echo "Linux x86_64 required"; exit 2; }
 [[ "$(git rev-parse HEAD)" == "$expected" ]] || { echo "Source SHA mismatch"; exit 2; }
@@ -15,6 +17,14 @@ file -b "$exe" | grep -Eq '^ELF 64-bit.*x86-64' || { echo "Not ELF x86_64"; exit
 readelf -h "$exe" | grep -q 'Machine:.*Advanced Micro Devices X86-64'
 deps="$(ldd "$exe")"
 if printf '%s\n' "$deps" | grep -q 'not found'; then echo "$deps"; exit 2; fi
+if [[ "$profile" == native-candidate ]]; then
+  # An ldd result from the development host is not a cold-launch qualification.
+  if grep -Eqi 'lib(webkit|javascriptcore|gtk)' <<< "$deps"; then
+    echo "WebView library linked into the native-only Linux candidate"
+    echo "$deps"
+    exit 2
+  fi
+fi
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/ArSonMix"
@@ -22,6 +32,20 @@ cp "$exe" "$tmp/ArSonMix/ArSonMix"
 # The compiled app carries all original AGPL and third-party notices.
 # Fail closed on missing bytes, without cluttering the tarball/DMG root.
 python3 scripts/verify_embedded_legal.py --binary "$exe"
+runtime='Ubuntu 24.04 x86_64 WebKitGTK 4.1/ALSA/JACK'
+gui='/preview/'
+if [[ "$profile" == native-candidate ]]; then
+  runtime='Ubuntu 24.04 x86_64 with X11/XWayland and ALSA'
+  gui='Native JUCE mixer'
+  cat > "$tmp/ArSonMix/README-TEST.txt" <<'INFO'
+ArSonMix Linux x86_64 qualification build; not for public distribution.
+Extract the archive, then open the ArSonMix executable. If your file manager
+requires it, enable permission to run as a program in the file's Properties.
+Target: Ubuntu 24.04 LTS with an X11 session or XWayland and ALSA.
+Test at low volume. Windows drivers and the Windows Browser Runtime are not
+included. This package does not certify physical device or plug-in compatibility.
+INFO
+else
 cat > "$tmp/ArSonMix/README-TEST.txt" <<'INFO'
 ArSonMix native Linux alpha; UNSIGNED OPEN-SOURCE TEST BUILD.
 Extract and run ./ArSonMix (chmod +x ArSonMix if needed).
@@ -31,10 +55,11 @@ Exact approved embedded /preview/ GUI with native JUCE mixer; no extra GUI.
 External VST3 and optional FactoryFX are NOT bundled.
 Back up Shows. Not certified for critical live performance.
 INFO
+fi
 asset="ArSonMix-${tag}-Linux-x86_64.tar.gz"
 tar -czf "$out/$asset" -C "$tmp" ArSonMix
 printf '%s  %s\n' "$(sha256sum "$out/$asset" | cut -d' ' -f1)" "$asset" > "$out/SHA256SUMS-Linux.txt"
-EXPECTED="$expected" TAG="$tag" EXE="$exe" ASSET="$asset" OUTPUT="$out" python3 - <<'PY'
+EXPECTED="$expected" TAG="$tag" EXE="$exe" RUNTIME="$runtime" GUI="$gui" PROFILE="$profile" ASSET="$asset" OUTPUT="$out" python3 - <<'PY'
 import hashlib,json,os,pathlib
 out=pathlib.Path(os.environ["OUTPUT"]); exe=pathlib.Path(os.environ["EXE"])
 asset=out/os.environ["ASSET"]
@@ -43,8 +68,10 @@ data={"schemaVersion":1,"platform":"linux","architecture":"x86_64",
       "asset":asset.name,"assetSha256":hashlib.sha256(asset.read_bytes()).hexdigest(),
       "executableSha256":hashlib.sha256(exe.read_bytes()).hexdigest(),
       "format":"ELF-64 in tar.gz","signing":"none",
-      "runtime":"Ubuntu 24.04 x86_64 WebKitGTK 4.1/ALSA/JACK",
-      "guiAuthority":"/preview/","hardwareAudioFAT":"PENDING"}
+      "runtime":os.environ["RUNTIME"],
+      "guiAuthority":os.environ["GUI"],"hardwareAudioFAT":"PENDING"}
+if os.environ["PROFILE"] == "native-candidate":
+    data["qualificationOnly"] = True
 (out/"LINUX_PROVENANCE.json").write_text(json.dumps(data,indent=2,sort_keys=True)+"\n")
 PY
 echo "ARSONMIX_LINUX_NATIVE_PACKAGE_VERIFIED=$asset SHA=$expected"
