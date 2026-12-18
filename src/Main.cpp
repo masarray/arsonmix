@@ -2448,7 +2448,7 @@ private:
         nativeMixerHost_->nativeSurface().snapshot(approvedNativeSnapshot());
         const auto strips=nativeMixerHost_->nativeSurface().visibleStrips();
         if(strips==0)return false;
-#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE) && !JUCE_WEB_BROWSER
         // This is the actual app catalogue and native picker, not a fake
         // entry, browser fallback or mutation of the startup session.
         armix::native_mixer::NativeFxCatalogPicker picker("Add FX",
@@ -2485,7 +2485,7 @@ private:
 #endif
 
         result->setProperty("browserReady",browser_.loaded);
-#if defined(ARMIX_MULTIBAND_FIELD_SMOKE) && !JUCE_WEB_BROWSER
+#if defined(ARMIX_NATIVE_MULTIBAND_CANDIDATE) && !JUCE_WEB_BROWSER
         result->setProperty("nativeMultibandPickerVerified",true);
 #endif
         if(isNativeFieldVisualProbe()){

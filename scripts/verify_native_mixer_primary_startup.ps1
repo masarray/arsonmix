@@ -10,6 +10,18 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $OutputDir).Path
 $manifest = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
 if ($InstalledLayout -and !$NativeSvgField) { throw 'INSTALLED_NATIVE_SVG_PROBE_PROFILE_REQUIRED' }
+# The versioned RC deliberately excludes private audition effects. Never let
+# an arbitrary manifest or caller disable the normal FIELD Multiband probe.
+$nativeBeta7Rc = $env:ARMIX_NATIVE_BETA7_RC -ceq 'true'
+if ($nativeBeta7Rc -and (!$NativeSvgField -or $env:GITHUB_ACTIONS -cne 'true' -or
+    $env:GITHUB_EVENT_NAME -cne 'pull_request' -or $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
+    $env:GITHUB_HEAD_REF -cne 'qualification/native-windows-beta7' -or $env:GITHUB_BASE_REF -cne 'main' -or
+    $env:EXPECTED_SOURCE_SHA -cne $ExpectedSha -or $manifest.nativeRcAppVersion -cne '0.5.0-beta.7' -or
+    $manifest.nativeFxInventory.exeSha256 -cne $manifest.exeSha256 -or
+    'Harmony V2' -cnotin $manifest.nativeFxInventory.nativeFx -or
+    'Multiband Dynamics' -cnotin $manifest.nativeFxInventory.nativeFx)) {
+    throw 'NATIVE_BETA7_RC_STARTUP_PROFILE_MISMATCH'
+}
 $exeName = if ($InstalledLayout) {'ArSonMix.exe'} else {'ArSonMix-GUI10CH-P012-Windows-x64.exe'}
 $exe = Join-Path $root $exeName
 $presentation = if ($NativeSvgField) {'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'} else {'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY'}

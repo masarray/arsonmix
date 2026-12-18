@@ -41,6 +41,7 @@ struct NativeSmartIoToastRenderProbe {
             std::abs((shell.getX()-11)-art.getRight())<=4;
     }
     static juce::Image settledOfferRaster(NativeSmartIoToast& toast){
+        toast.started=juce::Time::getMillisecondCounter()-NativeSmartIoToast::speechEntranceMs;
         toast.narrationEntranceSettled=true;
         toast.setBubbleControlAlpha(1.f);
         return toast.createComponentSnapshot(toast.getLocalBounds(),false);

@@ -231,7 +231,8 @@ class PagesPublicOriginTest(unittest.TestCase):
                               re.findall(r"NativeBuiltInFx\{([\w:]+),", block)], [optic])
             self.assertNotIn(optic, NATIVE_FX_GUIDES)
             identities.remove(optic)
-        # Multiband is a private FIELD candidate, not a public guide.
+        # Multiband is additionally admitted by the versioned Native Beta.7 profile,
+        # not by the currently published WebView release or its public guide.
         # Keep the exception conditional on real build/registry/release guards.
         multiband = "MultibandProcessor::catalogIdentity"
         multiband_flag = "ARMIX_NATIVE_MULTIBAND_CANDIDATE"
@@ -246,10 +247,12 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertIsNotNone(field_config)
             self.assertIn("FIELD requires Multiband V4.1 native candidate", field_config.group(0))
             self.assertIn("target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MULTIBAND_CANDIDATE=1)", cmake)
-            # Keep release exclusion strict and explicitly require both
-            # browser-free and private FIELD for the native mixer exception.
+            # Preserve WebView release exclusions; only the exact Native profile
+            # or an existing private FIELD path may enable the feature.
             self.assertRegex(cmake,
                 r'if\(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND\s*'
+                r'NOT \(ARMIX_NATIVE_WEBVIEW_FREE AND\s*'
+                r'\(ARMIX_NATIVE_WINDOWS_RC OR ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG\)\) AND\s*'
                 r'\(ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR\s*'
                 r'\(\(ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY\) AND\s*'
                 r'NOT \(ARMIX_NATIVE_WEBVIEW_FREE AND "\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\)\)\)'

@@ -37,3 +37,20 @@ test('private Native Setup boots after a signed public Beta.6 upgrade and verifi
   assert.match(script,/gh attestation verify[\s\S]+Run-Silent \$baseline\.installer 'Beta\.6 baseline'[\s\S]+Run-Silent \$CandidateInstaller 'Native in-place upgrade'[\s\S]+verify_native_mixer_primary_startup\.ps1[\s\S]+Run-Silent \$baseline\.installer 'Beta\.6 manual rollback'[\s\S]+Verify-InstalledBrowserRuntime \$baseline\.sha 'Beta\.6 manual rollback'/);
   assert.match(script,/automaticRollback='NOT_TESTED'\s+hardwareFat='PENDING'\s+publicRelease=\$false/);
 });
+
+test('Native Beta.7 qualifier clears FIELD_PREVIEW for every later step, not just CMake', () => {
+  const w = read('.github/workflows/native-mixer-hardware.yml');
+  const job = w.slice(w.indexOf('  windows-pilot-field:'), w.indexOf('  windows-native-installer-preview:'));
+  assert.match(job, /if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true'\) \{\s+Remove-Item Env:FIELD_PREVIEW[^\n]*\n(?:\s*#[^\n]*\n)*\s*'FIELD_PREVIEW=' >> \$env:GITHUB_ENV\s+cmake[^\n]*ARMIX_NATIVE_WINDOWS_RC=ON/);
+  assert.match(job, /--native-beta7-rc/);
+});
+
+test('versioned Native startup requires the admitted Multiband catalogue and picker proof',()=>{
+  const p=read('scripts/verify_native_mixer_primary_startup.ps1');
+  assert.match(p,/\$env:GITHUB_HEAD_REF -cne 'qualification\/native-windows-beta7'[\s\S]+\$manifest.nativeRcAppVersion -cne '0\.5\.0-beta\.7'[\s\S]+\$manifest.nativeFxInventory.exeSha256 -cne \$manifest.exeSha256/);
+  assert.match(p,/'Harmony V2' -cnotin \$manifest.nativeFxInventory.nativeFx/);
+  assert.match(p,/'Multiband Dynamics' -cnotin \$manifest.nativeFxInventory.nativeFx/);
+  assert.match(p,/if \(\$NativeSvgField -and \$r.nativeMultibandPickerVerified -ne \$true\).*NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING/);
+  assert.match(p,/if \(\$NativeSvgField -and \$r.nativeOwnedPlayerOpenCloseReopen -ne \$true\)/);
+  assert.match(p,/\$r.audioDeviceOpened -ne \$false/);
+});

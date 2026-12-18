@@ -57,6 +57,7 @@ test('CMake accepts only the exact native release context and required product i
     ['old Beta.6 tag', '', {}, 'v0.5.0-beta.6'],
     ['wrong architecture', 'set(CMAKE_GENERATOR_PLATFORM Win32)', {}],
     ['missing Harmony', 'set(ARMIX_NATIVE_HARMONY_V2_CANDIDATE OFF)', {}, tag, /requires ARMIX_NATIVE_HARMONY_V2_CANDIDATE/],
+    ['missing Multiband', 'set(ARMIX_NATIVE_MULTIBAND_CANDIDATE OFF)', {}, tag, /requires ARMIX_NATIVE_MULTIBAND_CANDIDATE/],
     ['private OPTIC', 'set(ARMIX_NATIVE_OPTIC_CANDIDATE ON)', {}, tag, /excludes ARMIX_NATIVE_OPTIC_CANDIDATE/],
     ['research flag', 'set(ARMIX_SONKU_EXPERIMENTAL_TEST ON CACHE BOOL "")', {}, tag, /excludes research option/],
   ]) {
@@ -64,4 +65,41 @@ test('CMake accepts only the exact native release context and required product i
     assert.notEqual(result.status, 0, desc);
     assert.match(result.stderr, expected ?? /exact protected Windows publisher context/, desc);
   }
+});
+
+test('read-only Native Beta.7 RC shares product flags and cannot use a public tag', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'armix-native-rc-'));
+  try {
+    const file = path.join(dir, 'rc.cmake');
+    const candidate = { ...env, GITHUB_EVENT_NAME: 'pull_request',
+      GITHUB_HEAD_REF: 'qualification/native-windows-beta7', GITHUB_BASE_REF: 'main',
+      GITHUB_WORKFLOW_REF: 'masarray/arsonmix/.github/workflows/native-mixer-hardware.yml@refs/pull/1100/merge',
+      ARMIX_NATIVE_BETA7_RC: 'true', EXPECTED_SOURCE_SHA: sha };
+    function configure(changes = {}, override = '') {
+      writeFileSync(file, ['cmake_minimum_required(VERSION 3.22)',
+        'set(WIN32 ON)', 'set(MSVC ON)', 'set(CMAKE_SIZEOF_VOID_P 8)',
+        'set(CMAKE_GENERATOR_PLATFORM x64)', 'include("' + cache + '")',
+        override, 'armix_check_native_windows_rc_context("' + sha + '")'].join('\n'));
+      const result = spawnSync('cmake', ['-P', file], {env: {...candidate, ...changes}, encoding: 'utf8'});
+      assert.ifError(result.error);
+      return result;
+    }
+    let result = configure();
+    assert.equal(result.status, 0, result.stderr);
+    for (const [changes, override] of [
+      [{GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF}, ''],
+      [{GITHUB_HEAD_REF: 'feature/untrusted'}, ''],
+      [{EXPECTED_SOURCE_SHA: 'f'.repeat(40)}, ''],
+      [{FIELD_PREVIEW: 'true'}, ''],
+      [{}, 'set(ARMIX_RELEASE_TAG v0.5.0-beta.7)'],
+      [{}, 'set(ARMIX_NATIVE_HARMONY_V2_CANDIDATE OFF)'],
+      [{}, 'set(ARMIX_NATIVE_MULTIBAND_CANDIDATE OFF)'],
+      [{}, 'set(ARMIX_NATIVE_OPTIC_CANDIDATE ON)']
+    ]) assert.notEqual(configure(changes, override).status, 0);
+    const w = readFileSync(path.join(root, '.github/workflows/native-mixer-hardware.yml'), 'utf8');
+    assert.match(w,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.base_ref == 'main' && github\.head_ref == 'qualification\/native-windows-beta7'/);
+    assert.match(w,/\[native-windows-beta7-rc\]/);
+    assert.match(w,/permissions:\s+contents: read/);
+    assert.doesNotMatch(w,/gh release|contents: write|deploy-pages/);
+  } finally { rmSync(dir, {recursive:true, force:true}); }
 });
