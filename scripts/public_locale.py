@@ -72,6 +72,8 @@ COPY = json.loads(r'''{
   "Built-in sound effects": "Efek audio bawaan",
   "Add vocal harmonies, echoes, spacious sound and guitar tones. Shape your mix with EQ and compression, or add compatible VST3 audio plug-ins.": "Tambahkan harmoni vokal, echo, nuansa ruang, dan karakter gitar. Bentuk mix dengan EQ dan kompresi, atau tambahkan plugin audio VST3 yang kompatibel.",
   "Play music alongside your mix, with key and tempo information at hand.": "Putar musik bersama mix Anda, dengan informasi key dan tempo.",
+  "Karaoke with YouTube": "Karaoke dengan YouTube",
+  "Play a backing track from YouTube in the built-in browser. Mix it with your voice and add reverb or echo.": "Putar musik pengiring dari YouTube di browser bawaan. Padukan dengan vokal Anda, lalu tambahkan reverb atau echo.",
   "03 / BUILT-IN AUDIO EFFECTS": "03 / EFEK AUDIO BAWAAN",
   "Transform your sound.": "Ubah karakter suara Anda.",
   "Explore the sound tools.": "Jelajahi perangkat efek audio.",
