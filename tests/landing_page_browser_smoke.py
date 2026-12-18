@@ -116,6 +116,10 @@ def browser_check(page):
     assert "no ssd required" not in page.locator("body").inner_text().lower()
     assert "Free to download" in page.locator(".availability-note").inner_text()
     assert "little blue robot" in page.locator(".hero-assist").inner_text()
+    robot = page.locator(".hero-assist img")
+    assert robot.get_attribute("src") == "./media/audio-assistant.png"
+    assert robot.evaluate("img => img.decode().then(() => img.naturalWidth === 128)")
+    assert robot.evaluate("img => img.getBoundingClientRect().width === 38")
     assert page.locator('.hero a[href="#getting-started"]').is_visible()
     assert "Browser Runtime included in Setup" in requirements.inner_text()
     assert page.locator('.hero a[href="#system-requirements"]').is_visible()
