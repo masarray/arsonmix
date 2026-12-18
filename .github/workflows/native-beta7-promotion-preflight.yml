@@ -1,0 +1,62 @@
+name: Native Beta.7 promotion preflight (read only)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-beta7-promotion-preflight.yml'
+      - 'scripts/verify_native_beta7_receipt.py'
+      - 'docs/releases/v0.5.0-beta.7.md'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify-candidate:
+    if: >-
+      github.repository == 'masarray/arsonmix' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'qualification/native-beta7-promotion') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'masarray'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE: 6bd288539a928b919f3eeb5cbf06ee0865490bca
+      RUN_ID: '50239876457'
+      ARTIFACT_ID: '17201687967'
+      ARTIFACT_SHA: 093a80f7438fb5b196c710f7f4139c4b67f31229cfef88d4591b6a13c1313059
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify canonical source, exact Actions producer and artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/1263" |
+            jq -e --arg sha "$SOURCE" '
+              .merged == true and .head.sha == $sha and .base.ref == "main" and
+              .head.repo.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE...main" |
+            jq -e --arg sha "$SOURCE" '.behind_by == 0 and .merge_base_commit.sha == $sha' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg sha "$SOURCE" '
+              .head_sha == $sha and .head_branch == "qualification/native-windows-beta7" and
+              .path == ".github/workflows/native-mixer-hardware.yml" and
+              .event == "pull_request" and .conclusion == "success" and
+              .repository.full_name == "masarray/arsonmix" and .head_repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" |
+            jq -e --arg id "$ARTIFACT_ID" --arg sha "$SOURCE" --arg digest "sha256:$ARTIFACT_SHA" '
+              [.artifacts[] | select((.id | tostring) == $id and
+                .name == ("ArSonMix-NativeSVG-Setup-PREVIEW-" + $sha) and
+                .expired == false and .digest == $digest)] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/native-beta7-candidate.zip"
+      - name: Verify exact Setup and installed migration evidence
+        run: python3 scripts/verify_native_beta7_receipt.py "$RUNNER_TEMP/native-beta7-candidate.zip"
+      - name: Report scope
+        run: |
+          printf '%s\n' "Verified candidate $SOURCE" "Read-only qualification; no release, tag, update feed or full physical FAT claim." >> "$GITHUB_STEP_SUMMARY"
