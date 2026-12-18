@@ -421,7 +421,10 @@ test('Record is a native workflow tab sharing the existing Audio Editor body',()
 });
 
 test('compiled Browser handles explicit clicks with missing runtime without polling disk on startup ticks',()=>{
-  assert.match(main,/if\(armix::browser::WebViewBrowserHost::compiledIn\(\)\)\{\s*nativeMixerHost_->browserMenuLabel/);
+  const nativeBrowserSetup=main.split('browserHost_->onAudioCancelled=[this]')[1]
+    .split('setContentNonOwned(browserHost_.get(),false);')[0];
+  assert.match(nativeBrowserSetup,
+    /if\(armix::browser::WebViewBrowserHost::compiledIn\(\)\)\{[\s\S]*?nativeMixerHost_->browserMenuLabel=\[this\]\{return browserHost_->browserMenuLabel\(\);\};[\s\S]*?nativeMixerHost_->onBrowser=\[this\]/);
   assert.doesNotMatch(main,/browserHost_&&armix::browser::WebViewBrowserHost::featureAvailable\(\)&&browserMixerReady/);
   assert.match(host,/if\(startupRestoreRequested_\)return;\s*startupRestoreRequested_=true;\s*if\(!compiledIn\(\)\)return;/);
   assert.match(host,/if\(!featureAvailable\(\)\)\{[\s\S]*?if\(intent!=Intent::restore\)\{[\s\S]*?workspace_\.showLocalLanding\("BrowserRuntime is missing\./);
@@ -455,9 +458,9 @@ test('Browser Assistant narrates only a newly assigned canonical rendered input'
   assert.match(native,/if\(!smartIoToast\.canNarratePassive\(\)\)return false/);
   const passive=read('src/native_mixer/NativeSmartIoToast.h')
     .split('bool canNarratePassive() const noexcept {')[1].split('\n    }')[0];
-  // Passive browser speech must not cover the visible SoundPad response buttons.
+  // Passive narration must not cover a pending SoundPad, ad filter or vocal response.
   assert.match(passive,
-    /return isVisible\(\)&&!dismissed&&!languagePending&&\(\(phase==Stage::standby&&!quietMicOffer&&!soundPadOffer\)\|\|phase==Stage::advice\)/);
+    /return isVisible\(\)&&!dismissed&&!languagePending&&\(\(phase==Stage::standby&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer&&guidedVocalQuestion\.isEmpty\(\)\)\|\|phase==Stage::advice\)/);
 });
 
 test('Browser has an immediate startup face and only presents copied READY frames',()=>{
