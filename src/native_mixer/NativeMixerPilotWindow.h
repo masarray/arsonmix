@@ -980,22 +980,25 @@ public:
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
         const auto input=active.getProperty("captureDevice",{}).toString();
-        const auto detail=userSwitch&&live
-            ? (input.isEmpty()?smartIoToast.local("Output active · no input","Output aktif · tanpa input")
-                              :smartIoToast.local("Input active: ","Input aktif: ")+input)
-            : active.getProperty("backend",{}).toString()+(live?smartIoToast.local(" | Mixer routing active"," | Routing aktif")
-                                                               :smartIoToast.local(" | Output not armed"," | Output belum aktif"));
+        const auto detail=live
+            ? (userSwitch&&input.isNotEmpty()
+                ?smartIoToast.local("Your mixer is running. Mic: ","Mixer sudah jalan. Mic: ")+input
+                :smartIoToast.local("Your mixer is running. Try your sound.","Mixer sudah jalan. Coba tes suaranya."))
+            : smartIoToast.local("The device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
         showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
                          active.getProperty("playbackDevice",{}).toString(),detail);
     }
-    void setSmartIoPlaybackDevice(const juce::String& name){
+    using MixerAudioStatus=NativeSmartIoToast::MixerAudioStatus;
+    void setSmartIoPlaybackStatus(MixerAudioStatus status){smartIoToast.setPlaybackAudioStatus(status);}
+    void setSmartIoPlaybackDevice(const juce::String& name,MixerAudioStatus status=MixerAudioStatus::connected){
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        smartIoToast.setPlaybackDeviceName(name);
+        smartIoToast.setPlaybackDeviceName(name,status);
         if(name.isEmpty()){offeredAssistantInput.reset();smartIoToast.setInputOffer();}
     }
     void showFirstPlaybackDevice(const juce::String& name){
         setSmartIoPlaybackDevice(name);
-        showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,"Windows Audio | Playback device ready");
+        showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,
+            smartIoToast.local("Your device is connected. Let’s get the sound ready.","Perangkat tersambung. Yuk, siapkan suaranya."));
     }
     void showStartupSessionRestored(bool previous,bool held){
         if(!nativeSelected)return;

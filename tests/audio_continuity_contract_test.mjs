@@ -1985,3 +1985,17 @@ test('opt-in ASIO return verifies accepted pins before binding or rolls back ins
  assert.match(host,/onUseDevice=\[this\]\{\s*if\(asioReturnAccept\)[\s\S]*?accept\(\)/);
  assert.match(host,/onManual=\[this\]\{\s*if\(asioReturnAccept\)\{\s*clearReturningAsioOffer\(\);\s*return;/);
 });
+
+test('Assistant idle mixer copy distinguishes live render from mere connection, mute and standby',()=>{
+ const part=main.split('using Copy=armix::native_mixer::NativeMixerHostSurface::MixerAudioStatus;')[1]
+    .split('// Both startup and runtime prompts')[0];
+ assert.match(part,/deviceApply_\.busy\(\)\|\|pendingDeviceApply_/);
+ assert.match(part,/performanceRenderToken/);
+ assert.match(part,/renderPressureWindowValid/);
+ assert.match(part,/operatorOutputMuted_\?Copy::paused:masterMuted\?Copy::muted/);
+ assert.match(part,/healthy\?Copy::working:running\?Copy::running:Copy::connected/);
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ assert.match(toast,/Perangkat audio/);
+ assert.match(toast,/Mixer aktif dan bekerja dengan baik/);
+ assert.match(toast,/else if\(idleDevice\)/);
+});

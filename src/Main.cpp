@@ -24288,10 +24288,36 @@ private:
 #endif
             // Read existing accepted runtime status only; don't query the
             // driver or use the draft Audio I/O selection for this label.
-            if(!deviceApply_.busy()&&!callbackFault)
-                nativeMixerHost_->setSmartIoPlaybackDevice(!endpointLost&&
-                    bool(state.getProperty("connected",false))&&int(state.getProperty("deviceOutputChannels",0))>0
-                    ?state.getProperty("outputDevice",{}).toString():juce::String{});
+            using Copy=armix::native_mixer::NativeMixerHostSurface::MixerAudioStatus;
+            const bool masterMuted=bool(state.getProperty("masterMute",false));
+            if(deviceApply_.busy()||pendingDeviceApply_){
+                nativeMixerHost_->setSmartIoPlaybackStatus(Copy::checking);
+            }
+#if defined(_WIN32)
+            else if(alternativeAlreadyLive&&(endpointLost||callbackFault)){
+                nativeMixerHost_->setSmartIoPlaybackDevice(engine_.standbyOutputName(),
+                    backupStatus=="Muted"||masterMuted?Copy::muted:Copy::backup);
+            }
+#endif
+            else if(callbackFault)nativeMixerHost_->setSmartIoPlaybackStatus(Copy::checking);
+            else {
+                const bool connected=!endpointLost&&bool(state.getProperty("connected",false))&&
+                    int(state.getProperty("deviceOutputChannels",0))>0;
+                const auto device=connected?state.getProperty("outputDevice",{}).toString():juce::String{};
+                // A fresh armed render receipt counts even when the mic is
+                // silent. A connected endpoint alone is not proof of audio.
+                const bool running=connected&&engine_.hasBoundMixerRoute()&&engine_.isMonitorEnabled()&&
+                    engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&
+                    (outputSignal||state.getProperty("performanceRenderToken",{}).toString().isNotEmpty());
+                const bool healthy=running&&bool(state.getProperty("renderPressureWindowValid",false))&&
+                    int(state.getProperty("renderPressureOverThenOnTime",0))+
+                        int(state.getProperty("renderPressureOverThenLate",0))<3&&
+                    int(state.getProperty("renderPressureWithinThenLate",0))+
+                        int(state.getProperty("renderPressureOverThenLate",0))<3;
+                nativeMixerHost_->setSmartIoPlaybackDevice(device,
+                    operatorOutputMuted_?Copy::paused:masterMuted?Copy::muted:
+                    healthy?Copy::working:running?Copy::running:Copy::connected);
+            }
             // Both startup and runtime prompts stay on the mixer. The full
             // setup window belongs to an explicit operator action only.
             if(nativeGuiReady_&&isShowing()){

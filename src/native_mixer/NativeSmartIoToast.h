@@ -396,11 +396,28 @@ public:
         setTitle(caption());resized();repaint();
     }
     bool recoveryShowing()const noexcept{return isVisible()&&phase==Stage::recovery;}
-    void setPlaybackDeviceName(const juce::String& name){
+    enum class MixerAudioStatus { connected, running, working, checking, paused, muted, backup };
+    void setPlaybackDeviceName(const juce::String& name,MixerAudioStatus status=MixerAudioStatus::connected){
         const auto next=name.trim().substring(0,160);
-        if(next==playbackDevice)return;
+        if(next==playbackDevice&&status==mixerAudioStatus)return;
         playbackDevice=next;
+        mixerAudioStatus=status;
         if(phase==Stage::standby)refreshIdle();
+    }
+    void setPlaybackAudioStatus(MixerAudioStatus status){
+        setPlaybackDeviceName(playbackDevice,status);
+    }
+    juce::String standbyMixerCopy() const {
+        switch(mixerAudioStatus){
+            case MixerAudioStatus::working:return local("Your mixer is running smoothly.","Mixer aktif dan bekerja dengan baik.");
+            case MixerAudioStatus::running:return local("Your mixer is running.","Mixer sudah jalan.");
+            case MixerAudioStatus::checking:return local("I’m checking the audio connection.","Saya lagi cek sambungan audio.");
+            case MixerAudioStatus::paused:return local("Your mixer is ready. Sound is paused.","Mixer siap. Suaranya lagi dijeda.");
+            case MixerAudioStatus::muted:return local("Your mixer is ready. Sound is muted.","Mixer siap. Suaranya lagi dibisukan.");
+            case MixerAudioStatus::backup:return local("You’re on a backup audio device.","Suara dialihkan ke perangkat cadangan.");
+            case MixerAudioStatus::connected:return local("Your device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
+        }
+        return {};
     }
     void setOverlayAvailable(bool available){
         if(overlayAvailable==available)return;
@@ -486,7 +503,7 @@ public:
     juce::String caption() const {
         if(languagePending)return "Bahasa / Language";
         switch(phase){
-            case Stage::standby:return playbackDevice.isEmpty()?local("Here to help","Siap membantu"):local("Playback device","Perangkat output");
+            case Stage::standby:return playbackDevice.isEmpty()?local("Here to help","Siap membantu"):local("Audio device","Perangkat audio");
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
@@ -566,6 +583,7 @@ private:
         const auto question=languagePending?
             juce::String::fromUTF8("Kamu nyaman ngobrol pakai Bahasa atau English?"):
             choiceSelected?(choiceGroup?choiceRows[*choiceGroup].label:choiceQuestion):hint;
+        const bool idleDevice=phase==Stage::standby&&!hasActions()&&!playbackDevice.isEmpty();
         const auto title=choiceSelected?local("Audio Assistant","Asisten Audio"):caption();
         const auto identity=(phase==Stage::standby&&!hasActions())?playbackDevice:
             (phase==Stage::standby&&inputOffer?inputOfferName:
@@ -582,6 +600,8 @@ private:
             copy.append((informativeTitle?"\n":"")+identity,heading,ink);
         if(question.isNotEmpty())
             copy.append((copy.getText().isNotEmpty()?"\n":"")+question,normal,ink);
+        else if(idleDevice)
+            copy.append("\n"+standbyMixerCopy(),normal,juce::Colour(0xffcee6ef));
         // Size the speech shell to the wrapped copy, not to the full popup.
         // The transparent peer stays stable (dragging, animation, and placement).
         const int textWidth=juce::jmax(1,narrationBounds.getWidth()-24-23);
@@ -824,7 +844,8 @@ private:
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription((playbackDevice.isEmpty()?local("Audio device setup and recovery","Penyiapan dan pemulihan audio"):
-            local("Playback device: ","Perangkat output: ")+playbackDevice)+(hint.isNotEmpty()?". "+hint:juce::String{}));
+            local("Audio device: ","Perangkat audio: ")+playbackDevice+". "+standbyMixerCopy())+
+            (hint.isNotEmpty()?". "+hint:juce::String{}));
         if(isVisible())repaint();
     }
     class DragGrip final:public juce::Component,public juce::SettableTooltipClient,private juce::Timer{
@@ -1202,6 +1223,7 @@ private:
     DismissButton close;
     bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
     juce::String inputOfferName;
+    MixerAudioStatus mixerAudioStatus=MixerAudioStatus::connected;
     juce::Component audioActions;
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
     juce::File languageFile;
