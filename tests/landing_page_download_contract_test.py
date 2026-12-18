@@ -8,6 +8,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist-pages"
 
 class LandingReleaseContract(unittest.TestCase):
+    def test_audio_assistant_png_is_published(self):
+        source = (ROOT / "site/media/audio-assistant.png").read_bytes()
+        self.assertEqual(source[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertLessEqual(len(source), 32768)
+        self.assertEqual(source[16:24], (128).to_bytes(4, "big") * 2)
+        self.assertEqual(source[25], 6, "assistant portrait must be RGBA")
+        self.assertEqual((DIST / "media/audio-assistant.png").read_bytes(), source)
+
     def test_windows_requirements_match_readme(self):
         readme = (ROOT / "README.md").read_text("utf-8")
         md = readme.split("## System requirements (Windows)", 1)[1].split("\n## ", 1)[0]
