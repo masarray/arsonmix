@@ -4809,14 +4809,19 @@ int runBankProbe(int argc,char** argv){
         offeredRecovery.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
         shell.secondaryOutputInventory(offeredRecovery);
         use->onClick();
-        auto* picker=juce::Component::getCurrentlyModalComponent();
-        check(picker&&picker->isShowing()&&submitted==2&&!shell.audioIoShowing(),
-              "real anchored picker presents devices without applying a route before selection");
-        juce::PopupMenu::dismissAllActiveMenus();
+        auto* speakers=findAction(findAction,*pet,"mixer.smartIo.choice0");
+        auto* headphones=findAction(findAction,*pet,"mixer.smartIo.choice1");
+        check(speakers&&headphones&&speakers->isShowing()&&headphones->isShowing()&&
+              speakers->getButtonText()=="Built-in Speakers"&&headphones->getButtonText()=="USB Headphones"&&
+              NativeSmartIoToastRenderProbe::containsControl(*pet,*speakers)&&
+              NativeSmartIoToastRenderProbe::containsControl(*pet,*headphones)&&
+              juce::Component::getCurrentlyModalComponent()==nullptr&&submitted==2&&!shell.audioIoShowing(),
+              "recovery outputs are real buttons inside the speech bubble and never apply on open");
         auto arrived=juce::JSON::parse(R"({"outputs":["Bluetooth Headphones"],"recommendedRecoveryOutput":"Bluetooth Headphones","recoveryScope":"91/4","playbackTopology":"9"})");
         shell.refreshAssistantRecoveryPlayback("9");
-        check(submitted==3&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory"),
-              "Windows topology refresh repopulates the robot without opening Audio I/O");
+        check(submitted==3&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory")&&
+              !speakers->isShowing()&&!headphones->isShowing()&&!shell.audioIoShowing(),
+              "Windows topology refresh retires stale bubble choices without applying a route");
         arrived.getDynamicObject()->setProperty("requestId",recoveryRequest.getProperty("requestId",{}));
         shell.secondaryOutputInventory(arrived);
         use->onClick();
