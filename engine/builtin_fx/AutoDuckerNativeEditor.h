@@ -3,6 +3,7 @@
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/FxCaptionPowerControl.h"
 #include "../../src/FxParameterGesture.h"
+#include "../../src/NativeFxIllumination.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
@@ -26,6 +27,8 @@ public:
             auto& knob=knobs_[i];
             const auto& field=fields_[i];
             knob.setTitle(juce::String::fromUTF8(field.name));
+            // Approved Figma: threshold amber, remaining value arcs seafoam.
+            knob.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(i==0?0xffffc76b:0xff69e0ca));
             knob.setRange(field.minimum,field.maximum,field.step);
             knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             knob.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
@@ -152,13 +155,26 @@ private:
     struct KnobLook final : juce::LookAndFeel_V4 {
         const juce::Image cap;
         explicit KnobLook(juce::Image image):cap(std::move(image)) {}
-        void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float progress,float,float,juce::Slider&) override {
+        bool lamps=true;
+        void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float progress,float,float,juce::Slider& knob) override {
             const auto area=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).reduced(3);
             g.setColour(juce::Colour(0xff152530));g.fillEllipse(area);
             g.drawImage(cap,area,juce::RectanglePlacement::centred);
             const auto centre=area.getCentre();
-            const auto angle=juce::degreesToRadians(-135.f+270.f*progress);
-            g.setColour(juce::Colour(0xffe9d6ab));
+            const float start=juce::degreesToRadians(-135.f), end=juce::degreesToRadians(135.f);
+            const float angle=start+progress*(end-start);
+            const float radius=area.getWidth()*.5f-1.f;
+            juce::Path track;
+            track.addCentredArc(centre.x,centre.y,radius,radius,0.f,start,end,true);
+            g.setColour(juce::Colour(0xff253740));
+            g.strokePath(track,juce::PathStrokeType(1.2f));
+            if(lamps&&knob.isEnabled()&&progress>0.f){
+                juce::Path acceptedArc;
+                acceptedArc.addCentredArc(centre.x,centre.y,radius,radius,0.f,start,angle,true);
+                armix::ui::fx_illumination::stroke(g,acceptedArc,
+                    knob.findColour(juce::Slider::rotarySliderFillColourId),1.55f);
+            }
+            g.setColour(juce::Colour(lamps?0xfff4e7cd:0xffa0a6a6));
             g.drawLine({centre.getPointOnCircumference(22,angle),centre.getPointOnCircumference(14,angle)},1.6f);
         }
     };
@@ -222,7 +238,11 @@ private:
         const auto previousGate=bypass_;
         bypass_=armix::ui::builtInFxBypass(p.valid,p.slot,p.rack,p.global);
         power_.present(armix::ui::captionPowerFromReadback(p.valid,bypass_),p.valid&&!p.rack&&!p.global);
-        if(previousGate!=bypass_)repaint(0,39,getWidth(),getHeight()-39);
+        if(previousGate!=bypass_){
+            knobLook_.lamps=bypass_==armix::ui::BuiltInFxBypass::none;
+            for(auto& knob:knobs_)knob.repaint();
+            repaint(0,39,getWidth(),getHeight()-39);
+        }
     }
     static bool matches(const AutoDuckerSettings& lhs,const AutoDuckerSettings& rhs) {
         return std::all_of(fields_.begin(),fields_.end(),[&](const auto& field){
