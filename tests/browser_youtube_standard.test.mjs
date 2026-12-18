@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
+const src = read('tools/browser-source-probe/youtube_standard_script.inc').split('R"ARSONYT(')[1].split(')ARSONYT"')[0];
+const broker = read('tools/browser-source-probe/cef_workspace_win.cpp');
+const player = '({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"123"},' +
+    '"streamingData":{"adaptiveFormats":[{"url":"https://media.example/video"}]},' +
+    '"adPlacements":[1],"adSlots":[2],"playerAds":[3]})';
+function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false} = {}) {
+    let style, listener;
+    const window = {};
+    window.top = subframe ? {} : window;
+    class Response {
+        constructor(url, value) { this.url = url; this.value = value; this.calls = 0; }
+        async json() { ++this.calls; return this.value; }
+        async text() { ++this.calls; return this.value; }
+    }
+    class XMLHttpRequest {
+        constructor(url, body, kind = '', ready = 4) {
+            this.responseURL = url; this.body = body; this.responseType = kind; this.readyState = ready;
+        }
+        get response() { return this.body; }
+        get responseText() {
+            if (this.responseType === 'json') throw new TypeError('responseType is json');
+            return this.body;
+        }
+    }
+    const document = {
+        readyState: 'loading',
+        head: {append(s) { style = s; }},
+        createElement() { return {remove() { style = undefined; }}; },
+        addEventListener(name, callback, options) {
+            assert.equal(name, 'DOMContentLoaded');
+            assert.equal(options.once, true);
+            listener = callback;
+        }
+    };
+    const context = vm.createContext({window, location: new URL(url), document, URL, Response, XMLHttpRequest});
+    const evalJS = (s) => vm.runInContext(s, context);
+    evalJS(src);
+    return {evalJS, runReady: () => listener?.(), style: () => style, Response, XMLHttpRequest};
+}
+
+test('removes only ad descriptors from playable video or playlist data', () => {
+    const {evalJS} = make();
+    const desc = evalJS('JSON.parse(JSON.stringify(' + player + '))');
+    assert.deepEqual(Object.keys(desc), ['playabilityStatus','videoDetails','streamingData']);
+    assert.equal(desc.streamingData.adaptiveFormats[0].url, 'https://media.example/video');
+    const initial = evalJS('window.ytInitialPlayerResponse = ' + player + '; window.ytInitialPlayerResponse');
+    assert.equal(initial.adPlacements, undefined);
+    assert.equal(initial.streamingData.adaptiveFormats[0].url, 'https://media.example/video');
+    const list = evalJS('JSON.parse(JSON.stringify([{playerResponse:' + player + '},{ads:[1],adSlots:[2]}]))');
+    assert.equal(list[0].playerResponse.adSlots, undefined);
+    assert.equal(list[1].adSlots[0], 2);
+    assert.equal(evalJS("JSON.parse('{\"adSlots\":[8]}').adSlots[0]"),8);
+    const restricted = evalJS('JSON.parse(JSON.stringify({...'+ player + ',playabilityStatus:{status:"LOGIN_REQUIRED"}}))');
+    assert.equal(restricted.adSlots[0], 2);
+    const revived = evalJS('JSON.parse(JSON.stringify(' + player + '), (k,v) => v)');
+    assert.equal(revived.adSlots[0], 2);
+});
+
+test('media/CDN, unrelated sites, embeds, subframes and other origins are untouched', async () => {
+    for (const url of ['https://www.youtube.com.evil.test/watch','https://music.youtube.com/watch',
+        'https://www.youtube.com/embed/123','https://www.youtube.com/tv','http://www.youtube.com/watch']) {
+        assert.equal(make(url).evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'), 2);
+    }
+    assert.equal(make(undefined,{subframe:true}).evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'), 2);
+    const {evalJS,Response} = make();
+    for (const url of ['https://media.example/videoplayback', 'https://www.youtube.com/youtubei/v1/next',
+        'https://offsite.test/youtubei/v1/player']) {
+        const value = evalJS(player);
+        const res = new Response(url, value);
+        assert.equal(await res.json(),value);
+        assert.equal(value.adSlots[0], 2);
+        assert.equal(res.calls, 1);
+    }
+    const value = evalJS(player);
+    const res = new Response('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', value);
+    assert.equal(await res.json(),value);
+    assert.equal(value.adSlots, undefined);
+    assert.equal(res.calls, 1);
+});
+
+test('known player responses delivered as text or XHR retain the same content stream', async () => {
+    const {evalJS, Response, XMLHttpRequest} = make();
+    const endpoint = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+    const value = evalJS(player);
+    const raw = JSON.stringify(value);
+    const good = body => {
+        const data = typeof body === 'string' ? JSON.parse(body) : body;
+        assert.deepEqual(data, {playabilityStatus:{status:'OK'},videoDetails:{videoId:'123'},
+            streamingData:{adaptiveFormats:[{url:'https://media.example/video'}]}});
+    };
+    const res = new Response(endpoint, raw);
+    good(await res.text());
+    assert.equal(res.calls, 1);
+    good(new XMLHttpRequest(endpoint, raw).responseText);
+    good(new XMLHttpRequest(endpoint, raw).response);
+    const typed = new XMLHttpRequest(endpoint, JSON.parse(raw), 'json');
+    good(typed.response);
+    assert.throws(() => typed.responseText, /responseType is json/);
+    for (const body of ['  {"value":8,"adSlots":[]}  ', '{"adSlots":', raw + ' '.repeat(1048576)])
+        assert.equal(await new Response(endpoint, body).text(), body);
+    for (const url of ['https://www.youtube.com/youtubei/v1/next',
+        'https://www.youtube.com.evil.test/youtubei/v1/player','https://media.example/videoplayback']) {
+        assert.equal(await new Response(url, raw).text(), raw);
+        assert.equal(new XMLHttpRequest(url, raw).responseText, raw);
+    }
+    assert.equal(new XMLHttpRequest(endpoint, raw, '', 3).responseText, raw);
+    evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    assert.equal(await new Response(endpoint, raw).text(), raw);
+    assert.equal(new XMLHttpRequest(endpoint, raw).responseText, raw);
+});
+
+test('site UI has one stylesheet, removable and no transport or polling', () => {
+    const {evalJS, runReady, style} = make();
+    runReady();
+    assert.match(style().textContent, /ytd-ad-slot-renderer/);
+    assert.doesNotMatch(style().textContent, /video-ads|video-stream/);
+    assert.doesNotMatch(src, /setInterval|MutationObserver|\.pause\(|\.play\(|currentTime[ ]*=/);
+    const old = style();
+    evalJS(src);
+    assert.equal(style(), old);
+    evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    assert.equal(style(), undefined);
+    assert.equal(evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'),2);
+});
+
+test('production broker registers static code for new documents without opening DevTools or reloading', () => {
+    const integration = broker.slice(broker.indexOf('void configurePageFilter'),broker.indexOf('static int filterKind'));
+    assert.match(integration,/Page\.addScriptToEvaluateOnNewDocument/);
+    assert.match(integration,/Page\.removeScriptToEvaluateOnNewDocument/);
+    assert.match(integration,/SetBool\("runImmediately", true\)/);
+    assert.match(integration,/youtube_standard_script\.inc/);
+    assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
+    assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
+    assert.match(broker,/Never cancel navigations, media, subframes, styles, or fetch\/XHR/);
+});
+
+test('broker arms persisted opt-in at document start with a bounded YouTube navigation wait', () => {
+    const panel = read('src/browser/NativeBrowserWorkspace.h');
+    assert.match(panel, /bool adFilterRequested_\{\}/);
+    assert.match(panel, /restoreAdFilterPreference\(blockAds.isBool\(\)&&bool\(blockAds\)\)/);
+    assert.match(panel, /setProperty\("blockAds",panel_\.session\.adFilterPreference\(\)\)/);
+    assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
+    assert.match(panel, /m&&m->push\(event\)\)\{\s*adFilterRequested_=event.a!=0/);
+    assert.match(broker, /HasSwitch\("armix-block-ads"\)/);
+    assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?startFilter\?std::string\("about:blank"\):initial/);
+    assert.match(broker, /setFilterWanted\(true\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
+    assert.match(broker, /if\(enabled&&!filterWanted_\)pageFilterDeadline_=GetTickCount64\(\)\+400/);
+    assert.match(broker, /requested&&!registered&&now<deadline/);
+    assert.match(broker, /waitingForPageFilter\(url\)\)\{deferredFilterUrl_=std::move\(url\);break;\}/);
+    const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
+    assert.doesNotMatch(request, /Reload|pausePageMedia|LoadURL|audio_/);
+});

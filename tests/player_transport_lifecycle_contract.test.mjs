@@ -17,7 +17,10 @@ const loop=timer.indexOf('if(playerLoopCurrent_ && activeCurrent');
 // the main WebView reloads. Neither UI consumer owns Player transport.
 const uiGate=timer.indexOf('if(!browser_.loaded&&!performanceJob_)return;');
 const statusPublish=source.indexOf('servicePerformance(state);',after);
+const nativeUiGate=source.indexOf('if(!mixerPresentationReady())return;',statusPublish);
 const mainWebViewGate=source.indexOf('if(!browser_.loaded)return;',statusPublish);
+assert.ok(statusPublish>after && nativeUiGate>statusPublish && mainWebViewGate>nativeUiGate,
+          'native and legacy presentation each gate only publication after transport/monitor servicing');
 const playerStatePublish=source.indexOf('browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);',mainWebViewGate);
 assert.ok(statusPublish>after && mainWebViewGate>statusPublish && playerStatePublish>mainWebViewGate,
           'owned monitor status can be serviced, main WebView publication must stay gated');

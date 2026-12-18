@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeFxWin32Owner.h"
+#include "NativePopupPlacement.h"
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <commctrl.h>
+#include <windowsx.h>
+#include <new>
+#if defined(_MSC_VER)
+#pragma comment(lib,"Comctl32.lib")
+#endif
 
 // Keep every Win32 declaration and SDK macro in this implementation TU.
 // Never undefine near/far: later SDK multimedia headers require them.
@@ -82,6 +89,135 @@ bool attachOwnedPopup(void* nativePopup, void* nativeOwner) noexcept {
         popup,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(owner));
     if (previous==0 && ::GetLastError()!=0) return false;
     return ::GetWindow(popup,GW_OWNER)==owner;
+}
+namespace {
+struct PopupInput { void* context; PopupHit hit; };
+LRESULT CALLBACK passivePopupProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,
+                                 UINT_PTR id,DWORD_PTR ref) {
+    auto* input=reinterpret_cast<PopupInput*>(ref);
+    if(msg==WM_NCHITTEST) {
+        POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        RECT r{};
+        if(::ScreenToClient(hwnd,&pt)&&::GetClientRect(hwnd,&r)&&r.right>0&&r.bottom>0)
+            return input->hit(input->context,double(pt.x)/double(r.right),
+                              double(pt.y)/double(r.bottom))?HTCLIENT:HTTRANSPARENT;
+    }
+    if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE; // still deliver the button click
+    if(msg==WM_NCDESTROY){
+        ::RemoveWindowSubclass(hwnd,passivePopupProc,id);
+        delete input;
+    }
+    return ::DefSubclassProc(hwnd,msg,wp,lp);
+}
+}
+bool installPassivePopupInput(void* nativePopup,void* context,PopupHit hit) noexcept {
+    const auto hwnd=static_cast<HWND>(nativePopup);
+    if(!hwnd||!context||!hit)return false;
+    constexpr UINT_PTR id=0xA51;
+    DWORD_PTR existing=0;
+    if(::GetWindowSubclass(hwnd,passivePopupProc,id,&existing)) {
+        auto* input=reinterpret_cast<PopupInput*>(existing);
+        return input->context==context&&input->hit==hit;
+    }
+    auto* input=new (std::nothrow) PopupInput{context,hit};
+    if(!input)return false;
+    if(::SetWindowSubclass(hwnd,passivePopupProc,id,reinterpret_cast<DWORD_PTR>(input)))
+        return true;
+    delete input;
+    return false;
+}
+namespace {
+constexpr UINT_PTR ownerMoveSubclassId=0xA52;
+struct OwnerMoveInput { void* context; PopupOwnerMove callback; };
+LRESULT CALLBACK popupOwnerMoveProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,
+                                   UINT_PTR id,DWORD_PTR ref){
+    auto* input=reinterpret_cast<OwnerMoveInput*>(ref);
+    if(msg==WM_ENTERSIZEMOVE)input->callback(input->context,true);
+    if(msg==WM_EXITSIZEMOVE)input->callback(input->context,false);
+    if(msg==WM_NCDESTROY){
+        ::RemoveWindowSubclass(hwnd,popupOwnerMoveProc,id);
+        delete input;
+    }
+    return ::DefSubclassProc(hwnd,msg,wp,lp);
+}
+}
+bool installPopupOwnerMoveObserver(void* nativeOwner,void* context,PopupOwnerMove callback) noexcept{
+    const auto hwnd=static_cast<HWND>(nativeOwner);
+    if(!hwnd||!context||!callback)return false;
+    DWORD_PTR existing=0;
+    if(::GetWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId,&existing)){
+        auto* input=reinterpret_cast<OwnerMoveInput*>(existing);
+        return input->context==context&&input->callback==callback;
+    }
+    auto* input=new (std::nothrow) OwnerMoveInput{context,callback};
+    if(!input)return false;
+    if(::SetWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId,reinterpret_cast<DWORD_PTR>(input)))
+        return true;
+    delete input;
+    return false;
+}
+void removePopupOwnerMoveObserver(void* nativeOwner,void* context) noexcept{
+    const auto hwnd=static_cast<HWND>(nativeOwner);
+    DWORD_PTR existing=0;
+    if(hwnd&&::GetWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId,&existing)){
+        auto* input=reinterpret_cast<OwnerMoveInput*>(existing);
+        if(input->context==context&&::RemoveWindowSubclass(hwnd,popupOwnerMoveProc,ownerMoveSubclassId))delete input;
+    }
+}
+bool getPopupWindowPosition(void* nativePopup, PopupDragPoint& point) noexcept{
+    RECT r{};
+    if(!nativePopup||!::GetWindowRect(static_cast<HWND>(nativePopup),&r))return false;
+    point={static_cast<int>(r.left),static_cast<int>(r.top)};
+    return true;
+}
+bool getPopupCursorPosition(PopupDragPoint& point) noexcept{
+    POINT p{};
+    if(!::GetCursorPos(&p))return false;
+    point={static_cast<int>(p.x),static_cast<int>(p.y)};
+    return true;
+}
+bool isPopupPrimaryButtonDown() noexcept{
+    const auto key=::GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
+    return ::GetAsyncKeyState(key)<0;
+}
+bool beginPopupDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor& anchor) noexcept{
+    RECT r{};
+    if(!nativePopup||!::GetWindowRect(static_cast<HWND>(nativePopup),&r))return false;
+    const auto grip=popup::grabAt({int(r.left),int(r.top),int(r.right-r.left),int(r.bottom-r.top)},
+                                  {cursor.x,cursor.y});
+    anchor={grip.x,grip.y};
+    return true;
+}
+bool movePopupDuringDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor anchor) noexcept{
+    // GetCursorPos, GetWindowRect and rcWork use one Win32 desktop coordinate
+    // space. The pointer, not the partially overlapping window, chooses the
+    // monitor. This also handles negative and vertically offset displays.
+    const auto window=static_cast<HWND>(nativePopup);
+    const auto monitor=::MonitorFromPoint({cursor.x,cursor.y},MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info{};info.cbSize=sizeof(info);
+    RECT current{};
+    if(!window||!monitor||!::GetMonitorInfoW(monitor,&info)||!::GetWindowRect(window,&current))return false;
+    const auto& r=info.rcWork;
+    const popup::Box work{int(r.left),int(r.top),int(r.right-r.left),int(r.bottom-r.top)};
+    if(work.w<=0||work.h<=0)return false;
+    const auto place=[&](const RECT& actual) noexcept {
+        const popup::Size oldSize{int(actual.right-actual.left),int(actual.bottom-actual.top)};
+        const auto next=popup::underCursor(work,oldSize,{anchor.x,anchor.y},{cursor.x,cursor.y});
+        const bool sameSize=next.w==oldSize.w&&next.h==oldSize.h;
+        if(sameSize&&next.x==actual.left&&next.y==actual.top)return true;
+        return ::SetWindowPos(window,nullptr,next.x,next.y,next.w,next.h,
+            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER|(sameSize?SWP_NOSIZE:0))!=FALSE;
+    };
+    if(!place(current))return false;
+    RECT moved{};
+    // Per-monitor DPI may synchronously resize the owned HWND on crossing.
+    // Correct that native receipt once with the same cursor and work area.
+    if(::GetWindowRect(window,&moved)&&
+       (moved.left<r.left||moved.top<r.top||moved.right>r.right||moved.bottom>r.bottom||
+        moved.right-moved.left!=current.right-current.left||
+        moved.bottom-moved.top!=current.bottom-current.top))
+        return place(moved);
+    return true;
 }
 // A JUCE visible flag alone is not a Windows presentation receipt.
 // Recover an OS-hidden owned popup only while its mixer is actually visible.

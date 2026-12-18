@@ -1,6 +1,7 @@
 #pragma once
 // Private DSP primitives. Non-platform, allocation-free processing interfaces.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -107,6 +108,18 @@ struct Delay {
     float read(float samples) const noexcept {
         // Moving taps retain exactly the original fractional interpolation.
         return readPrepared(prepareTap(samples));
+    }
+    // Alosis tank only: 4-point Lagrange at the same fractional position.
+    // The inner samples are weighted by the linear term; the curvature
+    // correction reduces treble loss during repeated feedback traversals.
+    float readLagrange(float samples) const noexcept {
+        const auto tap=prepareTap(samples);
+        const auto a=(write-tap.integer)&mask;
+        const auto x=tap.fraction;
+        const float u=data[a],v=data[(a-1)&mask];
+        const auto correction=x*(1.f-x)*(1.f/6.f);
+        return u+x*(v-u)+correction*((2.f-x)*(u-data[(a+1)&mask])+
+                                      (1.f+x)*(v-data[(a-2)&mask]));
     }
     // Fixed, prepare-validated tap: no clamp, float conversion or
     // interpolation needed for a stationary early reflection.
@@ -218,6 +231,34 @@ struct AlbumLateTone {
             y-=depth*band;
             *out[c]=x+blend*(y-x);
         }
+    }
+};
+
+// Native Alosis: one little band-limited second-harmonic particle from
+// wet presence. AC-coupled, envelope-bounded; no broadband excitation.
+struct AlosisHarmonicColour {
+    struct Lane { LowPass lower{},upper{},residueDC{},residueTop{},envelope{}; };
+    std::array<Lane,2> lanes{};
+    float lower=0.f,upper=0.f,dc=0.f,top=0.f,env=0.f,available=0.f;
+    void prepare(float fs) noexcept {
+        lower=lowPassCoeff(1050.f,fs);upper=lowPassCoeff(2700.f,fs);
+        dc=lowPassCoeff(1450.f,fs);top=lowPassCoeff(5500.f,fs);
+        env=lowPassCoeff(45.f,fs);
+        // Keep this optional color out of narrow-band live formats.
+        available=clamp((fs-24000.f)/16000.f,0.f,1.f);
+        reset();
+    }
+    void reset() noexcept {lanes={};}
+    float process(float wet,std::size_t index) noexcept {
+        if(available==0.f)return wet;
+        auto& c=lanes[index];
+        const auto x=c.upper.process(wet,upper)-c.lower.process(wet,lower);
+        const auto p=x*x;
+        const auto residue=c.residueTop.process(p,top)-c.residueDC.process(p,dc);
+        const auto envelope=c.envelope.process(std::fabs(x),env);
+        const auto limit=.025f*envelope;
+        const auto tint=clamp(.012f*residue/(.015f+envelope),-limit,limit);
+        return wet+available*tint;
     }
 };
 

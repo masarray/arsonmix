@@ -4,7 +4,8 @@
 #include "GuitarRigForge65Art.h"
 #include "GuitarRigOpticalMeter.h"
 #include "GuitarRigPrecision82Art.h"
-#include "../../src/ArSonWindowChrome.h"
+#include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPower.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <cmath>
@@ -424,6 +425,7 @@ public:
             if(usesPrecisionChrome()){navButtons_[3].setButtonText("Library");navButtons_[3].onClick=[this]{if(libraryMenu_.isVisible()){libraryMenu_.setVisible(false);repaint();}else libraryMenu_.open();};}
             rigPower_.setButtonText("Rig bypass");rigPower_.setTitle("Bypass entire Guitar FX insert");
             rigPower_.setLookAndFeel(&hitLook_);
+            rigPower_.onStateChange=[this]{repaint(rigPower_.getBounds());};
             rigPower_.onClick=[this]{
                 if(hostBypassRequest_&&(hostOverlay_==HostOverlay::none||hostOverlay_==HostOverlay::slot)){
                     (void)hostBypassRequest_(hostOverlay_==HostOverlay::none);
@@ -637,27 +639,21 @@ public:
     void mouseUp(const juce::MouseEvent&) override {windowDragging_=false;}
     void visibilityChanged() override {if(!isShowing()){windowDragging_=false;needleTimer_.stopTimer();dismissPresetMenu();libraryMenu_.setVisible(false);}}
     void paintOverChildren(juce::Graphics& g) override {
+        if(rigPower_.isVisible()&&!rigPower_.getBounds().isEmpty()){
+            const auto power=armix::ui::captionPowerFromReadback(hostOverlay_!=HostOverlay::unavailable,visualBypass());
+            armix::ui::paintFxCaptionPower(g,rigPower_.getBounds().toFloat(),power,
+                rigPower_.isEnabled()&&rigPower_.isOver(),rigPower_.isEnabled()&&rigPower_.isDown(),
+                rigPower_.isEnabled()&&rigPower_.hasKeyboardFocus(false));
+        }
+        if(!hostBypassReadback_)return;
+        juce::Graphics::ScopedSaveState clip(g);
         if(usesPrecisionChrome()){
-            if(hostOverlay_==HostOverlay::none)return;
-            juce::Graphics::ScopedSaveState save(g);
             if(presetMenu_.isVisible())g.excludeClipRegion(scaled82({588,75,344,190}));
             if(libraryMenu_.isVisible())g.excludeClipRegion(scaled82({1218,166,416,363}));
-            g.addTransform(juce::AffineTransform::scale(float(getWidth())/forge82::canvasW,float(getHeight())/forge82::canvasH));
-            g.setColour(juce::Colour(0x8a0a0e10));g.fillRoundedRectangle(juce::Rectangle<float>{38,181,1596,350},12);
-            forge82::text(g,"BYPASSED",{38,311,1596,90},60,juce::Colour(0xffe1e3e3));
-            forge82::text(g,"Stored module states preserved",{38,397,1596,25},16,juce::Colour(0xffb8c0c0));return;
         }
-        if(usesHardwareChrome()||!hostBypassReadback_)return;
-        const auto state=hostOverlay_;
-        if(state==HostOverlay::none)return;
-        const auto bounds=getLocalBounds().withTrimmedTop(64);
-        g.setColour(juce::Colour(0xb803060a));g.fillRect(bounds);
-        g.setColour(juce::Colour(0xeeffa53c));
-        g.setFont(juce::Font(juce::FontOptions(51.f,juce::Font::bold)));
-        const auto label=state==HostOverlay::global?"GLOBAL FX BYPASSED":
-            state==HostOverlay::rack?"FX RACK BYPASSED":
-            state==HostOverlay::unavailable?"FX UNAVAILABLE":"BYPASSED";
-        g.drawFittedText(label,bounds.reduced(12),juce::Justification::centred,1);
+        const auto title=usesPrecisionChrome()?scaled82({0,0,1672,93}).getBottom():
+            usesHardwareChrome()?scaled({0,0,1320,78}).getBottom():64;
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),title,visualBypass());
     }
     void resized() override {
         if(usesPrecisionChrome()){layout82();return;}
@@ -701,6 +697,15 @@ private:
             const auto area=d->userArea,b=top->getBounds();
             top->setTopLeftPosition(juce::jlimit(area.getX(),juce::jmax(area.getX(),area.getRight()-b.getWidth()),b.getX()),
                 juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-b.getHeight()),b.getY()));
+        }
+    }
+    armix::ui::BuiltInFxBypass visualBypass() const noexcept {
+        using B=armix::ui::BuiltInFxBypass;
+        switch(hostOverlay_){
+            case HostOverlay::slot:return B::insert;
+            case HostOverlay::rack:return B::rack;
+            case HostOverlay::global:return B::global;
+            default:return B::none;
         }
     }
     void synchronizeHostPower(){
@@ -1076,8 +1081,8 @@ private:
         bankButtons_[0].setBounds(scaled({707,26,32,32}));bankButtons_[1].setBounds(scaled({744,26,32,32}));
         status_.setBounds(scaled({1028,22,76,41}));status_.setFont(juce::Font(juce::FontOptions(9.f*getWidth()/1320.f)));
         studio_.setBounds(scaled({25,84,177,32}));
-        rigPower_.setBounds(scaled({1105,24,100,34}));
-        presetHit_.setBounds(scaled({366,21,330,43}));close_.setBounds(scaled({1262,29,24,24}));scale_.setBounds(scaled({1214,24,32,34}));
+        rigPower_.setBounds(scaled({1105,24,100,34}).withSizeKeepingCentre(24,24).translated(-24,0));
+        presetHit_.setBounds(scaled({366,21,330,43}));close_.setBounds(scaled({1262,29,24,24}).withSizeKeepingCentre(24,24));scale_.setBounds(scaled({1214,24,32,34}));
         presetMenu_.setBounds(getLocalBounds());
         for(unsigned i=1;i<7;++i)navButtons_[i-1].setBounds(scaled({forge66::navX(float(i)),84,177,32}));
         for(unsigned i=0;i<4;++i){
@@ -1174,10 +1179,8 @@ private:
             text(name,{378,36,280,22},15,gold);
         }
         const bool rigOn=hostOverlay_==HostOverlay::none;
-        image(g,rigOn?shell_.rigOn:shell_.rigOff,{1105,24,100,34});
-        text(rigOn?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1105,24,100,34},10,rigOn?gold:muted,juce::Justification::centred);
+        text(rigOn?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1146,24,58,34},10,rigOn?ink:hostOverlay_==HostOverlay::unavailable?muted:juce::Colour(0xffffa53c),juce::Justification::centred);
         image(g,shell_.scale,{1214,24,32,34});
-        image(g,shell_.captionBezel,{1258,24,32,34});
         for(unsigned i=0;i<2;++i){const bool on=i==selectedBank_;const float x=707.f+37.f*i;
             image(g,on?shell_.keyOn:shell_.keyOff,{x,26,32,32});
             text(i==0?"A":"B",{x,26,32,32},12,on?gold:ink,juce::Justification::centred);
@@ -1267,7 +1270,7 @@ private:
     juce::ComponentDragger windowDragger_;
     bool windowDragging_=false;
     HeaderButton presetHit_{},scale_{};
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};
+    armix::ui::FloatingCloseButton close_{"Close Guitar FX"};
     HardwareKnobs driveLook_{};
     forge65::StompLook forgeStompLook_{};
     forge65::RockerLook forgeRockerLook_{};

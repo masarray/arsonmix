@@ -38,16 +38,18 @@ public:
     }
     RecorderService(const RecorderService&)=delete;
     RecorderService& operator=(const RecorderService&)=delete;
-    void record(std::filesystem::path root){
+    std::uint64_t record(std::filesystem::path root){
+        std::uint64_t session{};
         {
             std::lock_guard lock(mutex_);
-            if(shutdown_||command_.mode==CaptureIntent::record)return;
+            if(shutdown_||command_.mode==CaptureIntent::record)return 0;
             if(command_.mode==CaptureIntent::stopped){
                 ++command_.session;command_.root=std::move(root);
             }
-            command_.mode=CaptureIntent::record;++command_.revision;
+            command_.mode=CaptureIntent::record;++command_.revision;session=command_.session;
         }
         wake_.notify_one();
+        return session;
     }
     void pause(){
         {

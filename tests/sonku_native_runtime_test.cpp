@@ -202,8 +202,8 @@ int main(int argc,char** argv){
                 std::cout<<key->getComponentID()<<" changed pixels idle/hover/press "<<ih<<"/"<<hd<<"/"<<id<<"\n";
                 require(ih>100&&hd>100&&id>100,"distinct rendered idle hover and pressed colors");
             }
-            require(Skin::iconPalette(false,PS::rackOff,false,true,true).ink==sonkuColour(0xf0c483),"rack bypass amber");
-            require(Skin::iconPalette(false,PS::unknown,false,true,true).ink==sonkuColour(0x8498a4),"unavailable grey");
+            require(Skin::iconPalette(PS::rackOff,false,true,true).ink==juce::Colour(builtInFxBypassAmber),"rack bypass shares the global amber");
+            require(Skin::iconPalette(PS::unknown,false,true,true).ink==sonkuColour(0x7d8b90),"unavailable grey");
         }
         snapshot(*face,dir,"large");
         std::ofstream metrics(dir.getChildFile("focused-process.csv").getFullPathName().toStdString());
@@ -245,13 +245,17 @@ int main(int argc,char** argv){
         click(button(*face,"OFF"));ep.finish(true);require(!find<juce::Slider>(*face,"DISTANCE")->isEnabled(),"direct-only distance");
         auto& power=button(*face,"ON");
         require(ep.state.powered&&!ep.state.bypassed&&power.getToggleState(),"power initial accepted ON");
+        require(face->bypassVisual()==BuiltInFxBypass::none,"active SonKu must have no bypass overlay");
         click(power);
         require(ep.powerRequests==1&&ep.requestedBypass,"power OFF dispatch must request bypass=true");
         pump(100);
         require(ep.state.powered&&power.getToggleState(),"power changed before engine acceptance");
+        require(face->bypassVisual()==BuiltInFxBypass::none,"pending power request must not dim SonKu");
         ep.acceptPower();
         awaitState([&]{return !power.getToggleState();},"power OFF accepted readback");
         require(!ep.state.powered&&ep.state.bypassed,"power OFF endpoint state");
+        require(face->bypassVisual()==BuiltInFxBypass::insert&&power.isEnabled(),"accepted bypass shows overlay and power remains reachable");
+        snapshot(*face,dir,"bypassed");
         if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::off),"power OFF accepted palette");
         click(power);
         require(ep.powerRequests==2&&!ep.requestedBypass,"power ON dispatch must request bypass=false");
@@ -260,6 +264,7 @@ int main(int argc,char** argv){
         ep.acceptPower();
         awaitState([&]{return power.getToggleState();},"power ON accepted readback");
         require(ep.state.powered&&!ep.state.bypassed,"power restore endpoint state");
+        require(face->bypassVisual()==BuiltInFxBypass::none,"accepted enable clears overlay");
         if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::on),"power ON restored palette");
         // No engine acceptance: the bounded readback boost must expire without
         // changing the accepted visual state or disabling the next click.
@@ -271,6 +276,11 @@ int main(int argc,char** argv){
         ep.acceptPower();awaitState([&]{return !power.getToggleState();},"power retry accepted");
         click(power);require(ep.powerRequests==5&&!ep.requestedBypass,"power restore after retry");
         ep.acceptPower();awaitState([&]{return power.getToggleState();},"power final restore accepted");
+        ep.state.rackOff=true;ep.state.powered=false;
+        awaitState([&]{return face->bypassVisual()!=BuiltInFxBypass::none&&!power.isEnabled();},"accepted rack or global bypass dims SonKu without pretending the insert is off");
+        require(!ep.state.bypassed&&ep.powerRequests==5,"shared bypass overlay sends no audio command");
+        ep.state.rackOff=false;ep.state.powered=true;
+        awaitState([&]{return face->bypassVisual()==BuiltInFxBypass::none&&power.isEnabled();},"rack restore clears overlay without reopening");
         click(button(*face,"SMALL"));pump(50);snapshot(*window.getContentComponent(),dir,"compact");
         require(window.getContentComponent()->getWidth()<=int(face->getWidth()*.8f),"compact bounds");
         click(button(*face,"LARGE"));pump(50);

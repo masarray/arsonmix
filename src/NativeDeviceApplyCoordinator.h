@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../engine/device/AudioSetupRecoveryPolicy.h"
+#include "../engine/device/AudioContinuityPolicy.h"
 #include "../engine/device/DeviceSessionTransitionPolicy.h"
 #include "../engine/device/NamedDevicePins.h"
+#include "../engine/device/WasapiEndpointIdentityGuard.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace armix::device {
@@ -104,7 +107,8 @@ public:
     struct Request {
         juce::String backend,capture,playback;
         double rate=0.,block=0.;
-        bool assignMain=false,confirmRetainedPinMapping=false;
+        bool assignMain=false,confirmRetainedPinMapping=false,useStereoPlayback=false;
+        juce::String suggestedRenderId{};
     };
     struct Parsed {
         Request value{};
@@ -165,7 +169,33 @@ public:
         }
         r.assignMain=static_cast<bool>(assign);
         r.confirmRetainedPinMapping=static_cast<bool>(confirm);
+        const auto stereo=config.getProperty("useStereoPlayback",false);
+        if(!stereo.isBool()||(static_cast<bool>(stereo)&&
+           (!r.capture.isEmpty()||!DirectWasapiRecoveryMode::supported(r.backend.toRawUTF8())||
+            r.assignMain||r.confirmRetainedPinMapping||
+            !config.getProperty("enabledInputs",{}).isVoid()||!config.getProperty("enabledOutputs",{}).isVoid()||
+            config.getProperty("enableAllDevicePins",false)!=juce::var(false)))) {
+            out.error="Stereo playback requires an output-only Windows Audio selection without manual pins";
+            return out;
+        }
+        r.useStereoPlayback=static_cast<bool>(stereo);
+        const auto endpoint=config.getProperty("suggestedRenderId",{});
+        if(!endpoint.isVoid()){
+            if(!endpoint.isString()||endpoint.toString().isEmpty()||endpoint.toString().length()>512||
+               !DirectWasapiRecoveryMode::supported(r.backend.toRawUTF8())||r.assignMain||r.confirmRetainedPinMapping){
+                out.error="Invalid suggested playback device";
+                return out;
+            }
+            r.suggestedRenderId=endpoint.toString();
+        }
         return out;
+    }
+
+    static juce::String verifySuggestedRender(const Request& r) {
+        if(r.suggestedRenderId.isEmpty())return {};
+        const auto found=WasapiEndpointIdentityGuard::resolveRender(r.playback);
+        return found.ok()&&juce::String(found.selection.id.c_str())==r.suggestedRenderId?
+            juce::String{}:juce::String("Suggested output changed. Refresh Audio I/O and choose again.");
     }
 
     static juce::String validateNames(const Request& r,
@@ -403,9 +433,11 @@ public:
         Request requested;
         Setup before,candidate;
         juce::String previousBackend,error;
+        // CONTROL-only: exact accepted ASIO map, never populated from JSON.
+        std::optional<std::pair<juce::StringArray,juce::StringArray>> returningAsioPins;
         juce::StringArray originalInputNames,originalOutputNames;
         AudioSetupRecoveryPolicy::Plan recovery{};
-        bool canConfirmRetainedPins=false;
+        bool canConfirmRetainedPins=false,enableAllDevicePins=false;
     };
 
     // Snapshot and validate before suspending the installed engine. No
@@ -465,6 +497,8 @@ public:
         }
 
         const bool outputOnly=separate&&r.capture.isEmpty();
+        plan.enableAllDevicePins=config.getProperty("enableAllDevicePins",false)==juce::var(true)&&!r.assignMain;
+
         if(plan.recovery.reuseActivePins) {
             if(!parsePinMasks(input,output,plan.originalInputNames.size(),
                              plan.originalOutputNames.size(),outputOnly,
@@ -479,6 +513,14 @@ public:
             candidate.useDefaultInputChannels=!outputOnly;
             if(outputOnly)candidate.inputChannels.clear();
             candidate.useDefaultOutputChannels=true;
+        }
+        if(r.useStereoPlayback){
+            // JUCE's default count can inherit the previous six-channel mask.
+            // Request FL/FR explicitly; verify both pins against fresh readback
+            // before binding MAIN. No second open to enable every pin.
+            candidate.outputChannels.clear();
+            candidate.outputChannels.setRange(0,2,true);
+            candidate.useDefaultOutputChannels=false;
         }
 
         if(sameEndpoint && priorOpen) {
@@ -623,7 +665,8 @@ public:
 
         if(bindOpenWasapi&&canBindOpenWasapi(plan,inspectRollback(manager))) {
             hooks.suspend();
-            if(!canBindOpenWasapi(plan,inspectRollback(manager)))
+            if(!canBindOpenWasapi(plan,inspectRollback(manager))||
+               verifySuggestedRender(plan.requested).isNotEmpty())
                 return {Outcome::topologyChanged,"Playback changed. Choose your speakers and apply again."};
             hooks.record("CUSTOM_AUDIO_PHASE","BIND_OPEN_WASAPI");
             return complete({},false,[&]{return hooks.bind(BindingMode::verifiedDeviceApply);},
@@ -650,7 +693,15 @@ public:
             opened && opened->isOpen() &&
             (opened->getInputChannelNames()!=plan.originalInputNames ||
              opened->getOutputChannelNames()!=plan.originalOutputNames);
-        const bool refreshAsio4All=r.backend=="ASIO" && r.playback.startsWithIgnoreCase("ASIO4ALL") &&
+        if(plan.returningAsioPins){
+            // A return offer is not permission to keep an incompatible
+            // interface. Fail through the existing rollback, not Needs Remap.
+            changedPins=false;
+            const auto& [inputs,outputs]=*plan.returningAsioPins;
+            if(error.isEmpty()&&!matchesRollback(candidate,"ASIO",inputs,outputs,inspectRollback(manager)))
+                error="Returning ASIO device did not confirm its saved ports or format";
+        }
+        const bool refreshAsio4All=!plan.returningAsioPins&&r.backend=="ASIO" && r.playback.startsWithIgnoreCase("ASIO4ALL") &&
             plan.recovery.reuseActivePins && (changedPins || error.isNotEmpty());
         bool explicitPairStillIdentified=r.assignMain;
         if(refreshAsio4All) {
@@ -673,11 +724,33 @@ public:
                 ((capturePins && opened->getInputChannelNames()!=freshInputs) ||
                  (playbackPins && opened->getOutputChannelNames()!=freshOutputs));
         }
+        if(error.isEmpty()&&!changedPins&&plan.enableAllDevicePins&&opened&&opened->isOpen()){
+            const auto inNames=opened->getInputChannelNames(),outNames=opened->getOutputChannelNames();
+            auto full=candidate;
+            full.inputChannels.clear();full.outputChannels.clear();
+            if(r.capture.isNotEmpty())full.inputChannels.setRange(0,inNames.size(),true);
+            full.outputChannels.setRange(0,outNames.size(),true);
+            full.useDefaultInputChannels=false;full.useDefaultOutputChannels=false;
+            if(outNames.size()>=2&&(opened->getActiveInputChannels()!=full.inputChannels||
+                                    opened->getActiveOutputChannels()!=full.outputChannels)){
+                // Only the exact opened endpoint may contribute its pin indices.
+                // Do this once, before binding MAIN or publishing a success receipt.
+                full.sampleRate=opened->getCurrentSampleRate();
+                full.bufferSize=opened->getCurrentBufferSizeSamples();
+                phase("ENABLE_ALL_DEVICE_PINS");
+                error=openSelected(manager,r.backend,full,false,phase);
+                opened=manager.getCurrentAudioDevice();
+                changedPins=error.isEmpty()&&opened&&
+                    (opened->getInputChannelNames()!=inNames||opened->getOutputChannelNames()!=outNames);
+            }
+            candidate=std::move(full);
+        }
         if(changedPins)
             error="ASIO pin layout changed. Output remains muted; review the new playback pins.";
         if(error.isEmpty()) {
             const auto actual=inspectApplied(manager);
-            if(!matchesApplied(r,candidate,actual,false))
+            if(const auto identity=verifySuggestedRender(r);identity.isNotEmpty())error=identity;
+            else if(!matchesApplied(r,candidate,actual,false))
                 error="Driver identity or physical pin readback mismatch; device setting was not accepted";
             else if(!matchesApplied(r,candidate,actual))
                 phase("NEGOTIATED_FORMAT | "+juce::String(actual.deviceRate)+" Hz / "+

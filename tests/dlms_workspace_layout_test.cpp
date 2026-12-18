@@ -8,6 +8,14 @@
 using namespace armix::lms::ui;
 void check(bool ok){if(!ok){std::cerr<<"DLMS assertion failed\n";std::abort();}}
 int main(){
+    for(int w:{544,900,1440})for(int h:{704,844,990}){
+        const auto legacy=embeddedLayout(w,h,8,0);
+        const auto hosted=embeddedLayout(w,h,8,0,false,0,true);
+        check(legacy.fits&&hosted.fits);
+        check(legacy.graph.y-hosted.graph.y==dlmsHeaderHeight(w));
+        check(hosted.graph.y>=32&&hosted.bank.y+hosted.bank.h<=h);
+        check(legacy.visibleOutputs==hosted.visibleOutputs);
+    }
     check(delayDisplayRange(0.)==5.&&delayDisplayRange(2.5)==5.&&delayDisplayRange(4.01)==10.&&delayDisplayRange(500.)==500.);
     check(std::abs(2.5*speedOfSoundMetresPerMs-.8575)<1.e-8);
     check(delayDragValue(2.5,40,200,5.)==3.5&&delayDragValue(2.5,40,200,5.,true)==2.6);

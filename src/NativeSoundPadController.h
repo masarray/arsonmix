@@ -2,6 +2,7 @@
 #pragma once
 #include "LiveAudioEngine.h"
 #include "NativeSoundPadBank.h"
+#include "NativeSoundPadStarterPack.h"
 #include "NativeSoundPadStreamReader.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
@@ -72,6 +73,37 @@ public:
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
     }
+    bool starterSlotCapacity()const noexcept{
+        int n=0;
+        for(int i=0;i<StarterPack::firstPagePads;++i)if(StarterPack::pristine(pads_[i]))++n;
+        return n>=int(StarterPack::entries.size());
+    }
+    bool installStarterPack(const StarterPack::Samples& samples,std::uint64_t expectedBank){
+        if(!writable_||preparing()||expectedBank!=bankRevision_||!starterSlotCapacity())return false;
+        // Exact pack files may already be assigned on any page. Do not clone
+        // them or replace authored settings, even after retry or Show recall.
+        for(const auto& pad:pads_)for(const auto& sample:samples)
+            if(pad.file==sample.file)return false;
+        std::size_t n=0;
+        for(int i=0;i<StarterPack::firstPagePads&&n<samples.size();++i)if(StarterPack::pristine(pads_[i])){
+            pads_[i]=Pad{};
+            static_cast<BankPad&>(pads_[i])=samples[n++];
+        }
+        dirty(); // one metadata commit; ordinary worker queues PCM when the device is live
+        return true;
+    }
+    int starterPackReadyCount(const juce::File& folder)const{
+        int n=0;
+        for(const auto& effect:StarterPack::entries){
+            const auto file=folder.getChildFile(effect.file);
+            for(std::size_t i=0;i<padCount;++i)if(pads_[i].file==file&&ready(i)){++n;break;}
+        }
+        return n;
+    }
+    bool sampleLoadReady() const noexcept {return !preparing();}
+    std::uint64_t padGeneration(std::size_t pad) const noexcept {
+        return pad<padCount?pads_[pad].generation:0;
+    }
     bool midiPadReady(std::size_t i)const noexcept{return i<padCount&&ready(i);}
     juce::var hotkeyTriggerRequest(int pad,std::uint64_t requestSerial) const {
         if(pad<0||static_cast<std::size_t>(pad)>=padCount||!ready(static_cast<std::size_t>(pad)))return {};
@@ -129,11 +161,22 @@ public:
                 const auto error=engine_.prepareSoundPadRoute();
                 if(error.isNotEmpty()){setError(error);return false;}
             }
-            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain,p.loop);
+            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain,p.loop,p.style);
             if(r.result!=Runtime::Result::accepted){
                 setError(r.result==Runtime::Result::invalid?"SoundPad stream unavailable; reload sample":"Trigger rejected; retry when ready");return false;
             }
             lastAdmittedSequence_=r.sequence;setError({});return true;
+        }
+        if(action=="soundPadPlaybackStyle"){
+            const auto value=request.getProperty("value",{});
+            if(!value.isInt()||!validPlaybackStyle(int(value)))return false;
+            const auto next=PlaybackStyle(int(value));
+            if(next!=p.style){
+                // Keep the live voice running; only the next trigger uses
+                // the new style. Never send a synthetic playback request.
+                p.style=next;setError({});dirty();
+            }
+            return true;
         }
         if(action=="soundPadLoop"){
             const auto value=request.getProperty("value",{});
@@ -176,8 +219,13 @@ public:
             const auto rawGain=request.getProperty("value",{});
             if(!(rawGain.isDouble()||rawGain.isInt()))return false;
             const auto gain=static_cast<float>(rawGain);
-            if(!std::isfinite(gain)||gain<0.f||gain>1.f)return false;
-            if(p.gain!=gain){p.gain=gain;dirty();}return true;
+            if(!std::isfinite(gain)||gain<0.f||gain>maxPadGain)return false;
+            if(p.gain!=gain){
+                if(engine_.soundPadSetGain(i,gain).result!=Runtime::Result::accepted){
+                    setError("Pad level is busy; try again.");return false;
+                }
+                p.gain=gain;dirty();
+            }return true;
         }
         return false;
     }
@@ -194,12 +242,15 @@ public:
             try {
                 auto& r=*staged_;auto& p=pads_[jobPad_];
                 if(jobBankRevision_!=bankRevision_){} // obsolete session worker result
-                else if(r.error.isNotEmpty())setError(r.error);
+                else if(r.error.isNotEmpty()){
+                    if(!jobManual_){p.loadError=r.error;p.needsFile=r.needsFile;}
+                    setError(r.error);
+                }
                 else if(jobOffline_){
                     // Validated file selected without a live device. Commit only
                     // metadata; prepare the PCM at the eventual device rate.
                     // Never start playback or publish fallback-rate PCM.
-                    commitFile(p);p.generation=0;p.preparedEpoch=0;p.attemptedEpoch=0;
+                    commitFile(p);p.generation=0;p.preparedEpoch=0;p.attemptedEpoch=0;p.loadError=juce::String{};p.needsFile=false;
                     setError({});
                 }
                 else if(jobEpoch_!=ep||jobRate_!=engine_.soundPadRate())setError("Audio device changed; sample preserved");
@@ -210,7 +261,7 @@ public:
                         complete=false;
                     }else if(receipt.result!=Runtime::Result::accepted)setError("PCM budget or queue rejected sample; previous assignment preserved");
                     else {
-                        p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;
+                        p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;p.loadError=juce::String{};p.needsFile=false;
                         if(jobManual_)commitFile(p);
                         setError({});
                     }
@@ -250,6 +301,7 @@ public:
     }
     std::uint64_t revision()const noexcept{return revision_;}
     std::uint64_t lastAdmittedSequence()const noexcept{return lastAdmittedSequence_;}
+    const juce::String& lastError()const noexcept{return error_;}
     juce::var snapshot(bool detached)const {
         auto state=std::make_unique<juce::DynamicObject>();
         state->setProperty("revision",decimal(revision_));
@@ -280,8 +332,11 @@ public:
             row->setProperty("color",p.color);
             row->setProperty("gain",static_cast<double>(p.gain));
             row->setProperty("loop",p.loop);
+            row->setProperty("playbackStyle",int(p.style));
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
+            row->setProperty("loadError",p.loadError);
+            row->setProperty("needsFile",p.needsFile);
             row->setProperty("loading",preparing()&&jobBankRevision_==bankRevision_&&jobPad_==i);
             row->setProperty("active",status_.epoch==engine_.soundPadEpoch()&&(status_.active&(1u<<i))!=0);
             row->setProperty("generation",decimal(p.generation));
@@ -298,8 +353,10 @@ public:
 private:
     struct Pad : BankPad {
         std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
+        juce::String loadError;
+        bool needsFile=false;
     };
-    struct Loaded {Runtime::ValidatedClip clip;juce::String error;};
+    struct Loaded {Runtime::ValidatedClip clip;juce::String error;bool needsFile=false;};
     static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
     static bool validIcon(const juce::String& s){return BankCodec::validIcon(s);}
     static bool validColor(const juce::String& s){return BankCodec::validColor(s);}
@@ -363,12 +420,12 @@ private:
     };
     static Loaded decode(const juce::File& file,int rate,std::size_t available,bool offline,NativeSoundPadStreamReader& streams) {
         Loaded result;
-        if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";return result;}
+        if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";result.needsFile=true;return result;}
         juce::AudioFormatManager formats;formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>192000||
            reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<3){
-            result.error="Use valid mono/stereo audio";return result;}
+            result.error="Use valid mono/stereo audio";result.needsFile=true;return result;}
         using Reader=NativeSoundPadStreamReader;
         const auto frames=Runtime::preparedFrames(static_cast<std::uint64_t>(reader->lengthInSamples),reader->sampleRate,rate,Reader::maxDecodedBytes);
         if(!frames){result.error="SoundPad sample exceeds decoded media limit; use ArSon Player for longer tracks";return result;}

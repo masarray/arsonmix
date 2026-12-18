@@ -2342,6 +2342,29 @@ static void verifyNativeFxRackTransactions() {
         source,{},false,candidate,candidateBank));
     roster=std::move(candidate);bank=std::make_shared<DynamicChannelFxLeaseBank>(std::move(candidateBank));publish(true);
     assert(publisher.latencySamples(11,revision)==0&&!bank->retainsEditor(saved));
+    // Restore one portable track in the same graph operation that replaces
+    // its rack. Other channels, routes and MAIN must remain unchanged.
+    NativeTrackMix track;
+    track.role=ChannelRole::input;track.format=ProcessingFormat::mono;
+    track.gain=.5f;track.pan=0.f;track.mute=true;
+    track.inputGain=1.5f;track.wireSumGain=.25f;track.polarity=true;
+    assert(!prepareNativeFxRackReplacement(11,revision,roster.revision(),roster,*bank,
+        source,{},true,candidate,candidateBank,nullptr,&track)); // format mismatch
+    track.format=ProcessingFormat::stereo;
+    assert(!prepareNativeFxRackReplacement(11,revision,roster.revision(),roster,*bank,
+        main,{},true,candidate,candidateBank,nullptr,&track));
+    assert(!prepareNativeFxRackReplacement(11,revision,roster.revision()-1,roster,*bank,
+        source,{},true,candidate,candidateBank,nullptr,&track));
+    assert(!roster.find(source)->mute&&roster.find(source)->faderLinear==1.f);
+    assert(prepareNativeFxRackReplacement(11,revision,roster.revision(),roster,*bank,
+        source,{},true,candidate,candidateBank,nullptr,&track));
+    const auto* mixed=candidate.find(source);
+    assert(mixed->faderLinear==.5f&&mixed->pan==0.f&&mixed->mute&&mixed->inputGainLinear==1.5f&&
+           mixed->wireSumGainLinear==.25f&&mixed->polarityInverted&&mixed->sends.front().destination==main&&
+           candidate.find(dest)->faderLinear==roster.find(dest)->faderLinear&&
+           candidate.find(main)->faderLinear==roster.find(main)->faderLinear);
+    roster=std::move(candidate);bank=std::make_shared<DynamicChannelFxLeaseBank>(std::move(candidateBank));publish(true);
+    samples(.1f); // independent destination remains audible, imported channel is muted
     // Portable rack file round trip; opaque states and ordering, not IDs.
     armix::storage::FxRackFile rack;rack.rackBypassed=true;
     armix::storage::FxState entry;entry.catalogId="gain";entry.name="Gain";entry.bypass=true;

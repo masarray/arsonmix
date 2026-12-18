@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#include "NativeRibbonGlass.h"
+#endif
 
 namespace armix::ui
 {
@@ -13,7 +16,7 @@ public:
     {
         // Exact operator-provided SVG path geometry, in its native 24x24 coordinates.
         const auto* iconPath = kind == juce::DocumentWindow::closeButton
-            ? "M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z"
+            ? closePath_
             : kind == juce::DocumentWindow::minimiseButton
             ? "M6,21V19H18v2H6Z"
             : "M3,21V3H21V21H3Zm2-2H19V5H5V19Zm0,0V5V19Z";
@@ -41,6 +44,16 @@ public:
         idleArt_=std::move(idle);hoverArt_=std::move(hover);pressedArt_=std::move(pressed);repaint();
     }
 
+    // Main mixer chrome only; other captions keep their accepted states.
+    void useNeonPressedFace(bool enable)
+    {
+        if(neonPressedFace_==enable)return;
+        neonPressedFace_=enable;
+        if(enable&&kind_==juce::DocumentWindow::closeButton&&!neonCloseInk_)
+            neonCloseInk_=load(closePath_,"#51131e");
+        repaint();
+    }
+
     // Opt in per editor; keep existing caption focus rendering elsewhere.
     void useHardwareFocusTone(bool enabled) {hardwareFocusTone_=enabled;repaint();}
 
@@ -62,6 +75,27 @@ public:
         // Native window caption: semantic, low-glare hover followed by a
         // clearly lit pressed face. No animations, timers, CSS or WebView2.
         // Keep the existing 34 px click target and original SVG geometry.
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const auto tone = kind_ == juce::DocumentWindow::closeButton ? 0xfff06978u
+                        : kind_ == juce::DocumentWindow::minimiseButton ? 0xff64dfa3u : 0xffffcc65u;
+        const bool neonDown=neonPressedFace_&&isEnabled()&&down;
+        const auto face=getLocalBounds().toFloat().reduced(2.0f,3.0f);
+        if(neonDown)
+        {
+            const auto palette=paletteFor(kind_);
+            // Tight edge halo with no live blur, polling or animation.
+            const auto lamp=juce::Colour(tone);
+            g.setColour(lamp.withAlpha(.18f));g.fillRoundedRectangle(face.expanded(1.75f),5.f);
+            g.setColour(lamp.withAlpha(.36f));g.fillRoundedRectangle(face.expanded(.75f),4.f);
+            juce::ColourGradient fill(palette.pressedEdge,0.f,face.getY(),
+                palette.pressedFace,0.f,face.getBottom(),false);
+            fill.addColour(.42,lamp);
+            g.setGradientFill(fill);g.fillRoundedRectangle(face,3.5f);
+            g.setColour(palette.pressedEdge.withAlpha(.86f));
+            g.drawRoundedRectangle(face.reduced(.55f),3.f,1.1f);
+        }
+        else armix::ribbon_glass::drawKey(g,face,isEnabled(),false,over,down,hasKeyboardFocus(true),juce::Colour(tone));
+#else
         if (over || down)
         {
             const auto palette = paletteFor (kind_);
@@ -76,12 +110,23 @@ public:
             g.setColour (juce::Colour (0xff68d9f2));
             g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.5f, 2.5f), 3.0f, 1.0f);
         }
+#endif
         auto* parent = findParentComponentOfClass<juce::DocumentWindow>();
         const bool restoring = kind_ == juce::DocumentWindow::maximiseButton &&
                                parent != nullptr && parent->isFullScreen();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        auto* image = restoring ? restoreIcon_.get() : icon_.get();
+        if(neonDown)
+        {
+            if(restoring&&pressedRestoreIcon_)image=pressedRestoreIcon_.get();
+            else if(kind_==juce::DocumentWindow::closeButton&&neonCloseInk_)image=neonCloseInk_.get();
+            else if(pressedIcon_)image=pressedIcon_.get();
+        }
+#else
         auto* image = restoring
                     ? (down && pressedRestoreIcon_ != nullptr ? pressedRestoreIcon_.get() : restoreIcon_.get())
                     : (down && pressedIcon_ != nullptr ? pressedIcon_.get() : icon_.get());
+#endif
         if (image != nullptr)
         {
             const auto b = getLocalBounds().toFloat();
@@ -96,6 +141,8 @@ private:
     {
         juce::Colour hoverFace, hoverEdge, pressedFace, pressedEdge;
     };
+
+    static constexpr auto* closePath_="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z";
 
     // Each action has one authoritative native palette. A dark hover
     // identifies the action without flashing; a bright press confirms it.
@@ -123,11 +170,11 @@ private:
             return juce::Drawable::createFromSVG (*xml);
         return {};
     }
-    bool hardwareFocusTone_=false;
+    bool hardwareFocusTone_=false,neonPressedFace_=false;
     juce::Image idleArt_,hoverArt_,pressedArt_;
     int kind_;
     float glyphSize_;
-    std::unique_ptr<juce::Drawable> icon_, restoreIcon_, pressedIcon_, pressedRestoreIcon_;
+    std::unique_ptr<juce::Drawable> icon_, restoreIcon_, pressedIcon_, pressedRestoreIcon_, neonCloseInk_;
 };
 
 #ifndef ARMIX_CAPTION_BUTTON_ONLY
@@ -180,9 +227,13 @@ public:
                                      int w, int h, int titleX, int titleW,
                                      const juce::Image* icon, bool) override
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        armix::ribbon_glass::drawBand(g,{0,0,w,h});
+#else
         g.fillAll (juce::Colour (0xff112632));
         g.setColour (juce::Colour (0xff365b6b));
         g.drawHorizontalLine (h - 1, 0.0f, static_cast<float> (w));
+#endif
         int x = juce::jmax (10, titleX + 9);
         if (icon != nullptr && icon->isValid())
         {

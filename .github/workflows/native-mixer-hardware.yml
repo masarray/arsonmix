@@ -1,0 +1,562 @@
+name: Native mixer hardware primitives (isolated)
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'src/native_mixer/**'
+      - 'src/Main.cpp'
+      - 'src/LiveAudioEngine.h'
+      - 'third_party/arsonverb/src/**'
+      - 'engine/builtin_fx/ReverbSisFactoryPrograms.h'
+      - 'engine/device/PreparedExtOutputBank.h'
+      - 'engine/device/DlmsWasapiSink.h'
+      - 'src/ArSonFloatingCloseButton.h'
+      - 'scripts/verify_native_mixer_primary_startup.ps1'
+      - 'scripts/verify_native_mixer_normal_launch.ps1'
+      - 'scripts/package_native_windows.ps1'
+      - 'docs/HARDWARE_FAT_GUI10_ENGINE_P012_20261027.md'
+      - 'scripts/verify_native_windows_artifact.ps1'
+      - 'scripts/windows_zip_member_paths.ps1'
+      - 'assets/soundpad-starter/**'
+      - 'scripts/patch_juce_wasapi_endpoint_scan.py'
+      - 'scripts/patch_juce_directsound_buffer_restore.py'
+      - 'CMakeLists.txt'
+      - 'tools/native_mixer_hardware/**'
+      - 'tests/native_mixer_hardware_probe.cpp'
+      - 'tests/native_mixer_fader_probe.cpp'
+      - 'tests/native_mixer_layout_test.cpp'
+      - 'tests/native_mixer_wire_*.cpp'
+      - 'tests/native_mixer_bank_probe.cpp'
+      - 'tests/native_mixer_scalar_queue_test.cpp'
+      - 'tests/native_mixer_offline_fx_test.cpp'
+      - 'scripts/stage_native_mixer_artwork.py'
+      - '.github/workflows/native-mixer-hardware.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-mixer-hardware-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  cutover-request:
+    # A normal source push must not compile JUCE or package Windows.
+    if: ${{ github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      requested: ${{ steps.cutover.outputs.requested }}
+      browser: ${{ steps.cutover.outputs.browser }}
+      menu: ${{ steps.cutover.outputs.menu }}
+      installer: ${{ steps.cutover.outputs.installer }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check exact integrated SVG cutover request
+        id: cutover
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          subject="$(git log -1 --format=%s)"
+          case "$subject" in
+            *'[native-svg-installer-preview]'*) echo 'installer=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'installer=false' >> "$GITHUB_OUTPUT" ;;
+          esac
+          case "$subject" in
+            *'[native-svg-cutover]'*) echo 'requested=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'requested=false' >> "$GITHUB_OUTPUT" ;;
+          esac
+          case "$subject" in
+            *'[browser-runtime-field]'*) echo 'browser=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'browser=false' >> "$GITHUB_OUTPUT" ;;
+          esac
+          case "$subject" in
+            *'[native-menu-raster]'*) echo 'menu=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'menu=false' >> "$GITHUB_OUTPUT" ;;
+          esac
+  native-hardware:
+    needs: cutover-request
+    if: ${{ needs.cutover-request.outputs.requested == 'true' || needs.cutover-request.outputs.menu == 'true' }}
+    runs-on: ubuntu-latest
+    # Cold JUCE builds reached 93% when the former 15-minute job expired.
+    # Keep the complete graphical + accepted-state gate on a cold cache.
+    timeout-minutes: 25
+    env:
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 1G
+      MENU_RASTER_ONLY: ${{ needs.cutover-request.outputs.menu == 'true' && needs.cutover-request.outputs.requested != 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install JUCE graphics build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils gdb ninja-build ccache
+          echo "CCACHE_DIR=$RUNNER_TEMP/arsonmix-native-mixer-ccache" >> "$GITHUB_ENV"
+      - name: Restore scoped native mixer compiler cache
+        id: mixer-compiler-cache
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
+          key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
+          restore-keys: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-
+      - name: Verify original Figma FX Rack assets and render-layer contract
+        run: node --test tests/native_fx_rack_figma_assets_test.mjs
+      - name: Configure only native hardware probe
+        run: cmake -G Ninja -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DJUCE_ROOT="$PWD/third_party/JUCE"
+      - name: Compile native hardware probe
+        run: cmake --build build-native-hardware --config Release --parallel 2
+      - name: Run actual JUCE graphics and accepted-state tests
+        shell: bash
+        run: |
+          set +e
+          # Rack drag and floating windows need a real JUCE native peer.
+          # Bare Xvfb has no WM_PROTOCOLS: JUCE's XChangeProperty sees atom 0.
+          xvfb-run -a bash -ec '
+            openbox --sm-disable >build-native-hardware/window-manager.log 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            for i in {1..50}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
+                result=0
+                selection=()
+                if [[ "$MENU_RASTER_ONLY" == "true" ]]; then
+                  selection=(-R "^NativeMixerBankCanonicalProjection$")
+                fi
+                ctest --test-dir build-native-hardware --verbose --output-on-failure "${selection[@]}" || result=$?
+                # Capture the failing GUI probe, not an unrelated fader
+                # backtrace. Reuse the same ready X11 window manager.
+                if [ "$result" -ne 0 ] && [ -s build-native-hardware/Testing/Temporary/LastTestsFailed.log ]; then
+                  while IFS=: read -r index name; do
+                    case "$name" in
+                      NativeMixerBankCanonicalProjection) mode=bank ;;
+                      NativeMixerFaderPanel) mode=fader ;;
+                      NativeMixerWirePanel) mode=wire ;;
+                      *) continue ;;
+                    esac
+                    gdb --batch -ex "set pagination off" -ex run -ex "thread apply all bt" \
+                      --args "$PWD/build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe" \
+                      "--$mode" "$PWD/build-native-hardware/native-$mode-debug.png" \
+                      2>&1 | tee "build-native-hardware/native-$mode-backtrace.txt" || true
+                  done < build-native-hardware/Testing/Temporary/LastTestsFailed.log
+                fi
+                exit "$result"
+              fi
+              sleep 0.1
+            done
+            echo "Native renderer probe requires a ready X11 window manager" >&2
+            exit 1
+          '
+          status=$?
+          exit "$status"
+      - name: Record local replay executable identity
+        if: ${{ success() }}
+        shell: bash
+        run: |
+          cd build-native-hardware
+          sha256sum ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe > native-probe-sha256.txt
+          ldd ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe > native-probe-dependencies.txt
+      - name: Save compiler cache after verified native tests
+        if: ${{ success() && steps.mixer-compiler-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
+          key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
+      - name: Store native component evidence (partial on failure)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-mixer-hardware-${{ github.event.pull_request.head.sha }}
+          path: |
+            build-native-hardware/native-hardware.png
+            build-native-hardware/native-assistant-compact-bubble.png
+            build-native-hardware/native-fader-panels.png
+            build-native-hardware/native-wire-panels.png
+            build-native-hardware/native-mixer-bank.png
+            build-native-hardware/native-workflow-header-768.png
+            build-native-hardware/native-workflow-header-1440.png
+            build-native-hardware/native-mixer-full-fx.png
+            build-native-hardware/native-mixer-full-gain.png
+            build-native-hardware/mixer-visual/native-mixer-full-fx.png
+            build-native-hardware/mixer-visual/native-mixer-full-gain.png
+            build-native-hardware/mixer-visual/native-mixer-compact-fx.png
+            build-native-hardware/mixer-visual/native-parity-*.png
+            build-native-hardware/mixer-visual/native-wire-snap-docked.png
+            build-native-hardware/mixer-visual/native-wire-snap-free.png
+            build-native-hardware/native-mixer-rack-detail.png
+            build-native-hardware/native-floating-close-states.png
+            build-native-hardware/native-mixer-catalog-picker.png
+            build-native-hardware/native-plugin-manager.png
+            build-native-hardware/native-mixer-routing-overview.png
+            build-native-hardware/native-mixer-crosspoints.png
+            build-native-hardware/native-mixer-pin-matrix.png
+            build-native-hardware/native-mixer-logical-inputs.png
+            build-native-hardware/native-mixer-logical-outputs.png
+            build-native-hardware/native-mixer-named-presets.png
+            build-native-hardware/native-aux-performance.png
+            build-native-hardware/native-aux-soundpad.png
+            build-native-hardware/native-menu-svg.png
+            build-native-hardware/native-aux-player.png
+            build-native-hardware/native-aux-player-compact.png
+            build-native-hardware/native-aux-midi.png
+            build-native-hardware/native-channel-identity.png
+            build-native-hardware/native-soundpad-strip.png
+            build-native-hardware/native-*-debug.png
+            build-native-hardware/native-*-backtrace.txt
+            build-native-hardware/Testing/Temporary/LastTest.log
+            build-native-hardware/original-artwork/provenance.json
+            build-native-hardware/native-probe-sha256.txt
+            build-native-hardware/native-probe-dependencies.txt
+            build-native-hardware/ARMixNativeMixerHardwareProbe_artefacts/Release/ARMixNativeMixerHardwareProbe
+          if-no-files-found: error
+          retention-days: 14
+
+  # Explicitly requested feature pilot only, not the protected nativeFull,
+  # official integrated FIELD, installer, release or publishing workflow.
+  # Reuse the canonical package + independent verifier; no relaxed checks.
+  windows-pilot-field:
+    name: Native mixer development FIELD pilot (not release qualification)
+    needs: [cutover-request, native-hardware]
+    if: ${{ needs.cutover-request.outputs.requested == 'true' && needs.native-hardware.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      # Enables the opt-in audition only in this exact-branch FIELD job.
+      FIELD_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and existing canonical GUI contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs tests/native_svg_fx_editor_parity_contract.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
+          path: av-source
+          persist-credentials: false
+      - name: Stage pinned AntiVals editor atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm pinned JUCE shared application lock contract
+        shell: pwsh
+        run: |
+          $source = Get-Content -LiteralPath third_party/JUCE/modules/juce_events/messages/juce_ApplicationBase.cpp -Raw
+          if (!$source.Contains('appLock ("juceAppLock_" + appName)') -or !$source.Contains('if (appLock.enter (0))')) { throw 'NATIVE_MIXER_SHARED_LOCK_CONTRACT_CHANGED' }
+      - name: Configure exact native pilot Release x64 (app only)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
+            if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
+          }
+          if (Test-Path -LiteralPath build/approved_gui) { throw 'NATIVE_SVG_FIELD_LEGACY_GUI_STAGED' }
+      - name: Build only ARMixConsole Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Canonical portable package and approved FactoryFX inventory
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $path = 'dist/BUILD_PROVENANCE.json'
+          $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          if ($manifest.immersibAcousticProfile -cne 'P102_3_OWNER_APPROVED_REFERENCE') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
+          $avHead = (git -C av-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '91fc3db70b5ba1d628a1979965f3864937f241d0') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
+          $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inventory = Get-Content native-fx-inventory.json -Raw | ConvertFrom-Json
+          if ($inventory.exeSha256 -cne $manifest.exeSha256) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
+          $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+          if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }
+          @(
+            'Integrated Windows FIELD for owner testing; not an official release.',
+            'Browser testing: copy the existing compatible BrowserRuntime alongside the EXE. This FIELD does not rebundle CEF.'
+            "ArSonMix exact source: https://github.com/masarray/arsonmix/tree/$env:EXPECTED_SOURCE_SHA"
+            "AntiVals exact source: https://github.com/masarray/antivals/tree/$avHead"
+          ) | Set-Content -LiteralPath dist/AntiVals-SOURCE-NOTICE.txt -Encoding utf8
+      - name: Verify actual packaged native primary startup without audio
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify normal packaged EXE launch and cross-folder mixer exclusion
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Store actual Windows native startup receipt and raster
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-primary-startup-${{ github.event.pull_request.head.sha }}
+          path: |
+            native-startup-evidence/
+            native-fx-inventory.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload private-to-repository pilot FIELD evidence (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-NativeSVG-JUCE-FIELD-${{ github.event.pull_request.head.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  # Stage and verify the pinned Windows SDK on Linux. The monolithic Windows setup timed out
+  # after its source tests and before reporting any compilation or viewport smoke.
+  browser-companion-sdk:
+    name: Stage pinned BrowserRuntime SDK
+    needs: cutover-request
+    if: ${{ needs.cutover-request.outputs.browser == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Download and verify official SDK
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+      - name: Extract and fingerprint SDK
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir stage
+          timeout 120s tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - name: Transfer verified SDK to Windows
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-cef-sdk-transport
+          path: stage/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+  # Optional exact-source companion only when the Browser worker itself changed.
+  # The temporary SDK transfer is separate from the user-facing portable and companion.
+  windows-browser-companion:
+    name: Windows BrowserRuntime companion (not public release)
+    needs: browser-companion-sdk
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and Browser contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SOURCE_SHA) { throw 'BROWSER_FIELD_SOURCE_MISMATCH' }
+          node --test tests/browser_webview_source_contract.test.cjs tests/browser_media_toggle_contract.test.mjs tests/browser_youtube_standard.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-cef-sdk-transport
+          path: ${{ runner.temp }}/native-cef-sdk
+      - name: Verify SDK and build pinned ad-filter dependency
+        timeout-minutes: 16
+        shell: pwsh
+        run: |
+          $transport = Join-Path $env:RUNNER_TEMP 'native-cef-sdk'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $filter = Join-Path $PWD 'tools/browser-source-probe/ad_filter'
+          $lists = Join-Path $env:RUNNER_TEMP 'arsonmix-filter-list-source'
+          $revision = 'fee5f101d836544c7c54dc07f963411083c63c91'
+          git init $lists
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $lists fetch --no-tags --depth 1 https://github.com/easylist/easylist.git $revision
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((git -C $lists rev-parse FETCH_HEAD).Trim() -cne $revision) { throw 'FILTER_LIST_SOURCE_MISMATCH' }
+          $env:ARMIX_AD_FILTER_RULES = Join-Path $env:RUNNER_TEMP 'armix-easylist-network.txt'
+          python "$filter/assemble_easylist.py" $lists $env:ARMIX_AD_FILTER_RULES
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notices = Join-Path $env:RUNNER_TEMP 'armix-ad-filter-notices.txt'
+          $env:RUSTFLAGS = "-C target-feature=+crt-static" # match the pinned CEF SDK /MT
+          Push-Location $filter
+          try {
+            cargo test --locked --release --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo build --locked --release --target x86_64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python third_party_notices.py $notices
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+      - name: Compile BrowserRuntime and run Windows viewport smoke
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $cef = Join-Path $env:RUNNER_TEMP 'native-cef-sdk/sdk'
+          $filter = Join-Path $PWD 'tools/browser-source-probe/ad_filter'
+          $notices = Join-Path $env:RUNNER_TEMP 'armix-ad-filter-notices.txt'
+          $rustLib = (Join-Path $filter 'target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'Browser viewport smoke timeout' }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+            if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+            throw "Browser viewport smoke failed: $($p.ExitCode)"
+          }
+          New-Item -ItemType Directory -Force runtime-stage | Out-Null
+          @{ sourceCommit = $env:EXPECTED_SOURCE_SHA; browserRuntimeDelivery = 'REQUIRED_PENDING_STAGE' } |
+            ConvertTo-Json | Set-Content -LiteralPath runtime-stage/BUILD_PROVENANCE.json -Encoding utf8
+          python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json --ad-filter-notices $notices
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-BrowserRuntime-FIELD-${{ github.event.pull_request.head.sha }}
+          path: runtime-stage/BrowserRuntime/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Joins already-tested Windows outputs. It cannot publish anything and does
+  # not build the mixer or Chromium a second time.
+  windows-native-installer-preview:
+    name: Native SVG offline Setup preview (not public FAT)
+    needs: [cutover-request, windows-pilot-field, windows-browser-companion]
+    if: ${{ needs.cutover-request.outputs.installer == 'true' && needs.windows-pilot-field.result == 'success' && needs.windows-browser-companion.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ArSonMix-NativeSVG-JUCE-FIELD-${{ github.event.pull_request.head.sha }}
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ArSonMix-BrowserRuntime-FIELD-${{ github.event.pull_request.head.sha }}
+          path: runtime-incoming
+      - name: Check Native SVG installer contract
+        run: node --test tests/native_svg_installer_preview_contract.test.mjs
+      - name: Seal matching native and CEF artifacts for offline Setup
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_INSTALLER_SOURCE_MISMATCH' }
+          $app = Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          $path = 'runtime-incoming/CEF_RUNTIME_PROVENANCE.json'
+          $cef = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+          if ($app.sourceCommit -cne $env:EXPECTED_SOURCE_SHA -or
+              $app.browserRuntimeDelivery -cne 'REQUIRED_PENDING_STAGE' -or
+              $cef.sourceCommit -cne $env:EXPECTED_SOURCE_SHA -or
+              $cef.workspaceReceipt.adFilterTogglePreservedPcm -ne $true -or
+              (Test-Path -LiteralPath dist/BrowserRuntime)) { throw 'NATIVE_INSTALLER_ARTIFACT_MISMATCH' }
+          $app.browserRuntimeDelivery = 'VERIFIED'
+          $app | Add-Member -NotePropertyName browserRuntime -NotePropertyValue @{
+            sourceCommit=$env:EXPECTED_SOURCE_SHA; sdkSha256=$cef.sdkSha256
+            manifestSha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            physicalFat='PENDING'
+          } -Force
+          Move-Item -LiteralPath runtime-incoming -Destination dist/BrowserRuntime
+          $app | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath dist/BUILD_PROVENANCE.json -Encoding utf8
+          python scripts/verify_browser_runtime_tree.py --root dist --sha $env:EXPECTED_SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, launch native mixer, upgrade and uninstall on Windows
+        shell: pwsh
+        run: |
+          & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -NativeSvgInstallerPreview
+          if (-not $?) { exit 1 }
+      - name: Migrate signed public Beta.6 to this exact Native Setup and roll back
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          & ./scripts/test_two_genuine_inno_releases_windows.ps1 -NativeSvgPreview `
+            -CandidateSource $env:EXPECTED_SOURCE_SHA -CandidateInstaller installer-output/ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe `
+            -NativeEvidenceDir installer-output/native-migration
+          if (-not $?) { exit 1 }
+          if (!(Test-Path -LiteralPath installer-output/native-migration/NATIVE_INSTALLER_MIGRATION.json)) { throw 'NATIVE_MIGRATION_RECEIPT_MISSING' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-NativeSVG-Setup-PREVIEW-${{ github.event.pull_request.head.sha }}
+          path: |
+            installer-output/ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe
+            installer-output/INSTALLER_PROVENANCE.json
+            installer-output/native-startup/native-startup.json
+            installer-output/native-migration/NATIVE_INSTALLER_MIGRATION.json
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

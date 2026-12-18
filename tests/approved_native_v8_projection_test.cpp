@@ -75,6 +75,20 @@ static juce::var realBusReadbackFixture() {
       ]
     })JSON");
 }
+static void auxLimiterProjectionRegression() {
+    auto source=realBusReadbackFixture();
+    auto channel=source.getProperty("channels",{})[0];
+    channel.getDynamicObject()->setProperty("role","GROUP");
+    channel.getDynamicObject()->setProperty("auxOutputLimiter",true);
+    auto current=canonicalSnapshot();
+    assert(projectApprovedNativeV8(current,source,true));
+    const auto controls=current.getProperty("graph",{}).getProperty("channels",{})[0].getProperty("controls",{});
+    assert(controls.getProperty("auxOutputLimiter",{})==juce::var(true));
+    channel.getDynamicObject()->setProperty("role","INPUT");
+    auto invalid=canonicalSnapshot();
+    assert(!projectApprovedNativeV8(invalid,source,true));
+}
+
 static void nativeInsertCatalogInstanceProjectionRegression() {
     auto source=realBusReadbackFixture();
     auto item=std::make_unique<juce::DynamicObject>();
@@ -1094,6 +1108,7 @@ int main() {
     assert(!static_cast<bool>(snap.getProperty("productionCallbackLive",false)));
 
     controlIntentTranslationCases(snap,bus);
+    auxLimiterProjectionRegression();
     nativeInsertCatalogInstanceProjectionRegression();
     approvedNativeMstTranslationRegression();
     approvedNativeGroupMuteSoloRegression();

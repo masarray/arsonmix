@@ -44,10 +44,11 @@ public:
         // CONTROL only: derive sidechain topology from exact owned FX state.
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
         void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
-        ChannelId rackJoin{}; // archive replacement only
-        ChannelId sourceJoin{}; // local physical input changes on same timeline
+        ChannelId rackJoin{}; // verified FX-local transition
+        ChannelId sourceJoin{}; // one strip source handoff on an unchanged timeline
+        ChannelId rackMoveDestination{}; // optional second joined rack, never a general live edit
         bool valid() const noexcept {
-            return (!owner&&!rackJoin.value&&!sourceJoin.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
+            return (!owner&&!rackJoin.value&&!sourceJoin.value&&!rackMoveDestination.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
                    (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
                     deviceEpoch>0&&graphRevision>0);
         }
@@ -138,7 +139,7 @@ public:
                         std::uint64_t proposedDeviceEpoch,
                         std::uint64_t activeDeviceEpoch,
                         bool allOutputsDisarmed,
-                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr,{},{}},bool verifiedInternalWireOnly=false,
+                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr,{},{},{}},bool verifiedInternalWireOnly=false,
                         bool verifiedInternalFxOnly=false,
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
@@ -166,6 +167,10 @@ public:
             !verifiedInternalFxOnly||verifiedInternalWireOnly||initialExternal||qualifiedInputMap||
             retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||runtimeRetime||
             (fx.rackJoin.value&&fx.sourceJoin.value)||!roster.find(localJoin))){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        if(fx.rackMoveDestination.value&&(!fx.rackJoin.value||
+           fx.rackMoveDestination==fx.rackJoin||!roster.find(fx.rackMoveDestination))){
             report.fault=Fault::invalidCandidate;return report;
         }
         if(runtimeRetime&&(allOutputsDisarmed||!continuousFx||!verifiedInternalFxOnly||
@@ -394,11 +399,14 @@ public:
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
                ((previous->inputMap||qualifiedInputMap)&&!carriedInputMap)||initialExternal||
                !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,
-                   wireAddition,wireRemoval,runtimeRetime,prepared->fx.sourceJoin)){
+                   wireAddition,wireRemoval,runtimeRetime,prepared->fx.sourceJoin,
+                   prepared->fx.rackMoveDestination.value?prepared->fx.rackJoin:ChannelId{},
+                   prepared->fx.rackMoveDestination)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
             if(prepared->fx.rackJoin.value)
                 prepared->continuity.rackJoin=prepared->fx.rackJoin;
+            prepared->continuity.rackMoveDestination=prepared->fx.rackMoveDestination;
             if(runtimeRetime)prepareRuntimeRetime(prepared->continuity.retimeFrames);
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);
@@ -567,7 +575,9 @@ public:
                     DynamicPflCapture* pfl=nullptr,std::uint64_t pflRoute=0,
                     DynamicProgrammeTap* programme=nullptr,
                     CallbackRender* callback=nullptr,
-                    std::bitset<256>* occupiedOutputs=nullptr) noexcept {
+                    std::bitset<256>* occupiedOutputs=nullptr,
+                    ChannelPostFaderTap endpointTap={},float auxRelease=.000115734f,
+                    bool runAcceptedFx=true) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -668,6 +678,7 @@ public:
             // selected and role-checked on CONTROL. No analysis on AUDIO.
             musicTempo_.capture(id,l,r,n,snap->deviceEpoch,snap->graphRevision);
             const auto& acceptedFx=snap->prepared->fx;
+            if(!runAcceptedFx) return; // drain-only when FX cannot leave the hardware lifecycle
             if(acceptedFx.renderForRole)
                 acceptedFx.renderForRole(acceptedFx.context,id,l,r,n,role);
             else if(acceptedFx.render)
@@ -682,10 +693,11 @@ public:
         const bool ok=snap->prepared->graph->process(
              physical,physicalCount,mainL,mainR,frames,
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
-              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme,occupiedOutputs);
+              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme,occupiedOutputs,endpointTap,auxRelease);
         if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
         if(!callback->deferredPfl_)pflMonitor_.finish(ok,monitorL,monitorR,frames);
         if(!ok) {
+            if(programme)programme->reset();
             // A rejected physical callback (including aliased independent
             // amplifier buffers) emits silence, not a stale LIVE snapshot.
             // The approved GUI will report PENDING until a later successful
@@ -697,6 +709,52 @@ public:
         if(ok&&renderedRevision)*renderedRevision=snap->graphRevision;
         if(ok&&renderedMeterCount)*renderedMeterCount=channelPeaksL.size();
         return ok;
+    }
+
+    // One no-device render quantum for the clock owner. Reuse the installed
+    // graph/FX and its existing lease, never publish a hardware callback or
+    // forward PCM to MAIN, MON, EXT, DLMS, STREAM or a recorder. The host must
+    // transfer clock ownership before calling this; a free render permit alone
+    // is not proof that the hardware clock has stopped.
+    struct DiscardScratch final {
+        std::array<float,DynamicProgrammeTap::capacity> left{},right{};
+    };
+    // CONTROL preflight only. The worker still verifies the same epoch,
+    // revision and graph capacity under the render lease every block.
+    bool canRenderDiscard(std::uint64_t epoch,std::uint64_t revision,int frames) const noexcept{
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&frames>0&&frames<=DynamicProgrammeTap::capacity&&
+               frames<=p->graph->capacity();
+    }
+    template<class Fx>
+    bool renderDiscardOnly(std::uint64_t epoch,std::uint64_t revision,
+                           int frames,DiscardScratch& scratch,
+                           std::span<const DynamicPlayerPcmBlock> virtualPcm,
+                           Fx&& effect,bool runAcceptedFx=true,
+                           std::span<float> channelPeaksL={},
+                           std::span<float> channelPeaksR={},
+                           std::size_t* renderedMeterCount=nullptr) noexcept {
+        if(!epoch||!revision||frames<=0||
+           frames>static_cast<int>(scratch.left.size())||
+           virtualPcm.size()>maxVirtualPcmSources)return false;
+        CallbackRender callback(*this);
+        if(!callback.permit_)return false;
+        const auto* snap=callback.lease_.get(epoch);
+        if(!snap||snap->graphRevision!=revision||!snap->prepared||
+           frames>snap->prepared->graph->capacity())return false;
+        // Feed the prepared map one unadmitted block per device. No device
+        // pointers or epochs are invented; assemble() maps each to silence.
+        using InputPlan=armix::device::MultiDeviceInputPlan;
+        const auto* inputMap=snap->prepared->inputMap.get();
+        const std::array<InputPlan::CaptureBlock,InputPlan::maxDevices> missing{};
+        const std::array<const float*,256> noPhysicalInput{};
+        const auto absent=inputMap?std::span(missing).first(std::size_t(inputMap->deviceCount())):
+            std::span<const InputPlan::CaptureBlock>{};
+        return render(epoch,inputMap?nullptr:noPhysicalInput.data(),inputMap?0:snap->prepared->physicalInputs,
+                      scratch.left.data(),scratch.right.data(),frames,false,
+                      std::forward<Fx>(effect),nullptr,nullptr,channelPeaksL,channelPeaksR,virtualPcm,
+                      nullptr,0,absent,0,nullptr,renderedMeterCount,true,nullptr,0,nullptr,&callback,
+                      nullptr,{},.000115734f,runAcceptedFx);
     }
 
     // CONTROL ONLY: choose an actual active backing input/GROUP/FX return.
@@ -816,6 +874,16 @@ public:
             [&](Prepared& active) noexcept {
                 return active.graph->setChannelInputGain(id,gain);
             });
+    }
+    bool setAuxOutputLimiter(std::uint64_t epoch,std::uint64_t revision,ChannelId id,bool enabled) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept {
+            return active.graph->setAuxOutputLimiter(id,enabled);
+        });
+    }
+    bool setChannelPolarity(std::uint64_t epoch,std::uint64_t revision,ChannelId id,bool inverted) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept {
+            return active.graph->setChannelPolarity(id,inverted);
+        });
     }
     bool setChannelWireSumGain(std::uint64_t epoch,std::uint64_t revision,
                              ChannelId id,float gain) noexcept {

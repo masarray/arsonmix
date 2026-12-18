@@ -292,7 +292,7 @@ public:
                     }
                 }
                 const float voice = sample * roleGain_[role] * (shift ? coverage : natural?.38f*coverage*quality:.38f);
-                if (!shift) meter_.observe(role+1,voice);
+                meter_.observe(role+1,voice); // Synthesized stem only; excludes Shift dry fallback.
                 if (shift) {
                     shiftCoverage = roleGain_[role] * coverage;
                     sum[0] += voice; sum[1] += voice;
@@ -307,7 +307,6 @@ public:
             if (shift) {
                 sum[0] += dryLeft_[lead] * (1.f-shiftCoverage);
                 sum[1] += dryRight_[lead] * (1.f-shiftCoverage);
-                meter_.observe(1,std::max(std::abs(sum[0]),std::abs(sum[1])));
             }
             const bool legacy=cfg.values.mode==Mode::legacy;
             auto wetLeft = processWet(sum[0],0,legacy,natural), wetRight = processWet(sum[1],1,legacy,natural);

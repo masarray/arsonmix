@@ -2,6 +2,36 @@
 
 > **CURRENT FIELD QUICKSTART — 31 OCT 2026 / FAST1 + P0:** This packaged file is retained under its historical filename, but **FIRST SOUND is now a one-click AUDIO I/O → START AUDIO operation** after driver/device selection and verification. The old manual INPUT PATCH workflow below is an **advanced override/negative test**, NOT required for the initial audible smoke test. Output ARM always requires a deliberate user click; emergency MUTE is immediate, and device/Show reopens never auto-unmute.
 
+
+## Hot-plug recovery gate (Windows native FIELD)
+
+Run with headphones low, a disposable copy of a saved Show, one dry input, and
+a continuous programme source. Record exact EXE/source SHA, Windows build,
+backend, endpoint/driver, roles (IN, MAIN, MON, EXT/DLMS), actual sample rate
+and block size. Never do destructive hardware tests during a stream.
+
+| Scenario | Required hardware result |
+| --- | --- |
+| WASAPI shared: TWS power off/on as MAIN, then as MON only | No exit, hang, or disabled mixer controls. With MON-only loss, MAIN keeps sounding and its callback is not restarted. With MAIN loss, no unrelated speaker is armed. Original verified TWS recovers when available. |
+| WASAPI shared: USB and built-in audio; try unplugging capture only, then only playback | A removed capture is silent, not replaced by another mic. Retained FX/routing remain editable, and unrelated output stays audible. Restore the intended endpoint and pins, not a merely similar name. |
+| ASIO vendor: wired USB removal/return; then vendor buffer change | Verify exact driver and physical pins on return, with one PCM owner and current format. Observe a usable UI during recovery; no indefinite call or restart loop. Repeat on a second vendor before claiming broad ASIO support. |
+| DirectSound, WASAPI Low Latency/Exclusive, and every other exposed backend/mode | Run equivalent removal/return using the same named device and deliberate mute/stop cases. If stable automatic recovery is unavailable, record UNSUPPORTED/NOT RUN explicitly; do not count as PASS. |
+| Every supported scenario | Repeat three times (including rapid changes, and keeping the device absent at least 30 seconds). Move a fader and open the FX rack while absent. Resume only a previously running route, honour Stop/Mute, retain the Show, and listen for clicks or doubled audio on return. |
+
+When all authorized outputs are absent, check the internal clock/continuity
+status, not audibility. A configured fallback may sound only if previously
+approved; otherwise silence is the correct behavior until the chosen output
+returns. Time first responsive UI action and first real audio after Windows
+reports the original endpoint ready. An app exit, hung UI, wrong endpoint,
+unexpected unmute, duplicate render, or failure to regain a previously
+supported route is a fail. Save the Audio Report and Windows Reliability
+Monitor technical details on failure. Do not repeat a known crash just to
+complete the row.
+
+The CI `syntheticDevnodesUiProbe` receipt shows only that the packaged Windows
+UI survives generic topology notifications on a no-audio startup. It does
+not certify a Bluetooth, ASIO, DirectSound, or any other physical return.
+
 ### FAST1 current first audible route (physical FAT, not a release certification)
 
 1. Verify `BUILD_PROVENANCE.json/sourceCommit` equals the downloaded GitHub Actions run SHA and the EXE hash matches its manifest. Prefer a Windows artifact **after merged #247** to obtain capture continuity counters; old ZIPs do NOT contain those counters.
@@ -92,3 +122,40 @@ This is P0 **hardware qualification**, not a demo. Close GitHub issue #15 ONLY a
 6. Run 0FX first and only proceed to FX if physical audio is clean. Capture full SIGNAL CHECK report and MARK CRACKLE at the first click. For practical qualification repeat at 48 kHz and, when supported, 44.1 kHz, with actual buffer size shown. At least 30 minutes clean on the chosen wired configuration is required before describing that configuration as stable.
 
 **Return evidence:** screenshot of CH1–CH3 native patch ACK, separate stereo L/R meters (left-only and right-only signal), distinct FX names in CH2/CH3, one APPLY/ACK, CH2 bypass A/B, device/rate/buffer, and full diagnostic log if audio crackles. Report whether sound demonstrably passes through each VST, not merely whether its button changes.
+
+## Known physical case: TWS is the primary MAIN output, zero hardware inputs (16 Dec 2026)
+
+This is not a secondary MON unplug. The primary output device clocks the programme even when no physical capture pins are active. The reported failing baseline is `fc6a466`: Windows detected heap corruption during WASAPI inventory retirement. Previously passed synthetic notifications do not qualify this topology.
+
+- After an exact candidate has passed Windows validation, use a spare show and a low-level, internally generated or browser signal. Assign TWS to **MAIN OUT**, set physical inputs to **None**, and hold MON fixed. Record the selected route/backend and input count rather than inferring the backend from the device name.
+- Observe the actual device STOP, internal-clock block readback, UI responsiveness, and exact MAIN return independently. No phantom mic, auto-unmute or unauthorised speaker fallback. A stall without STOP must not steal the current render owner.
+- Compare against separately tested **TWS on MON** with a healthy wired primary. Log programme/REC packet or sample sequence separately if a stream is armed; an alive UI, silent dummy clock, or a healthy monitor meter alone is not streaming continuity.
+- Stop at the first freeze/crash, retain crash evidence privately, and do not repeatedly re-run the failing hardware case.
+
+### WASAPI Low Latency recovery candidate
+
+The prior diagnostic FIELD survived one physical unplug, but the original TWS did not recover. The log showed Windows Audio (Low Latency Mode), an unauthorised alternate endpoint, and no internal-clock blocks. This is a no-crash result only, not audio continuity.
+
+1. In a spare show outside live, select **Windows Audio (Low Latency Mode)**, the affected TWS as **MAIN**, and **None** for physical inputs. Confirm sound before changing anything; use a low volume.
+2. On one disconnect, check that the UI stays responsive, the output-loss message appears, and no unauthorised speaker plays. When the same TWS returns, do not click Apply or choose another output. It must restore MAIN in the original mode, with no new input pins, before the assistant says the routing is back. Confirm actual sound separately.
+3. If silent or frozen, stop the trial; capture the diagnostic report and distinguish device ready, native route ready, and heard output. Record internal-clock or STREAM/REC continuity separately; do not infer either from a working reconnect or the assistant message.
+
+### Mode-specific recovery qualification
+
+Run once per mode using a spare session, low volume, and an exact Windows candidate. Do not reuse Low Latency evidence for other backends. Stable selected output identity, unchanged approved mode, unchanged input/pin intent, no unintended speaker, fresh native MAIN render, and a responsive mixer are separate checks. A valid return must not require choosing another device or clicking Apply again.
+
+| Mode | Qualification case |
+| --- | --- |
+| WASAPI Shared | Explicit selected endpoint, output-only then paired capture/render; unplug and return. Windows default change must not authorize a substitute. |
+| WASAPI Low Latency | TWS MAIN without hardware inputs; verify the same endpoint and Low Latency mode return. |
+| WASAPI Exclusive | Test only on an endpoint that supported Exclusive before the unplug. Repeat with endpoint busy in another app: stay safe and wait; do not silently drop to Shared. |
+| ASIO | Verify same registered vendor driver and actual I/O pins. Test repeated attach/detach and physical round-trip latency before claiming parity. |
+| DirectSound | Buffer-loss retry is bounded. Exact-device automatic reopen is not yet admitted: require verified non-default render/capture GUIDs and pin/format evidence before enabling it. Do not use friendly-name or default substitution. |
+
+Source admission is not a driver or hardware pass. If a backend cannot supply a verified active output, keep the session available and offer an explicit alternative; do not claim audio is playing.
+
+### Portable for owner testing: all WASAPI modes
+
+This app-only FIELD candidate includes the WASAPI recovery policy for Shared, Low Latency and Exclusive. First reproduce with the TWS as MAIN in Low Latency and no physical input, not during a live session. Observe UI responsiveness, loss/return messages, and actual sound on the same TWS after reconnection. Test the other WASAPI modes separately on hardware that supports each mode. DirectSound now pins the GUIDs resolved at device creation, so a fresh enumeration cannot redirect the open by ordinal; this is **not** DirectSound auto-reconnect. No added buffer in the existing direct PCM path. A passing startup receipt does not prove hardware recovery or uninterrupted recording/streaming.
+
+The first candidate `a194434` failed at MSVC because two DirectSound open-error labels still referenced the removed secondary enumeration. This candidate uses the pinned endpoint labels on both failure paths. The GUID, fallback policy, and realtime audio path are unchanged. Do not use the earlier artifact for this qualification.

@@ -36,5 +36,15 @@ int main()
     different=endpoints;
     different[0].id.clear();
     check(P::resolve(different,L"Virtual Cable",L"Wired Monitor").error==E::captureMissing);
+    // A no-mic playback profile is never a valid capture/render pair.
+    // It may match only the same accepted render ID in DIRECT recovery.
+    const P::Selection tws{{},L"BT Monitor",{},L"render-bt"};
+    const P::Selection speaker{{},L"Wired Monitor",{},L"render-001"};
+    const P::Selection recreated{{},L"BT Monitor",{},L"render-other"};
+    const P::Selection incomplete{L"Mic",L"BT Monitor",{},L"render-bt"};
+    check(!tws.valid()&&!P::sameIdentity(tws,tws)&&P::sameDirectIdentity(tws,tws));
+    check(!P::sameDirectIdentity(tws,speaker)&&!P::sameDirectIdentity(tws,recreated));
+    check(!P::sameDirectIdentity(tws,incomplete)&&!P::sameDirectIdentity({},{}));
+    check(P::sameDirectIdentity(a.selection,a.selection)&&!P::sameDirectIdentity(a.selection,tws));
     return 0;
 }

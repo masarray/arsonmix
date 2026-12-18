@@ -19,6 +19,180 @@ int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     using namespace armix::builtin_fx;
     static_assert(VocalReverbProcessor::stateBytes==68);
+    {
+        using P=VocalReverbProcessor;
+        const auto* old=findNativeBuiltInFx(P::catalogIdentity);
+        const auto* entry=findNativeBuiltInFx(P::alosisIdentity);
+        assert(old&&entry&&entry->showInPicker);
+        auto alosis=entry->prepare(48000.,128,nullptr,0);
+        auto previous=old->prepare(48000.,128,nullptr,0);
+        auto* p=dynamic_cast<P*>(alosis.get());
+        assert(p&&previous&&p->alosisMode()&&p->getName()=="Alosis Reverb"&&p->getLatencySamples()==0);
+        assert(p->factoryPresetCount()==15&&p->factoryPreset(4).values[1]==75.f);
+        for(int i=0;i<p->factoryPresetCount();++i) {
+            const auto state=p->factoryPreset(i);
+            assert(state.preset==i&&validVocalReverbSettings(state));
+            assert((i==0||i>=5)==(state.sculpt.values!=arverb::AlosisSculpt{}.values));
+        }
+        juce::MemoryBlock oldState,newState;
+        previous->getStateInformation(oldState);
+        p->getStateInformation(newState);
+        assert(!old->prepare(48000.,128,newState.getData(),static_cast<int>(newState.getSize())));
+        assert(!entry->prepare(48000.,128,oldState.getData(),static_cast<int>(oldState.getSize())));
+        auto restored=entry->prepare(48000.,128,newState.getData(),static_cast<int>(newState.getSize()));
+        assert(restored&&restored->getName()=="Alosis Reverb");
+        auto editor=std::unique_ptr<juce::AudioProcessorEditor>(p->createEditor());
+        assert(editor&&editor->getWidth()==768&&editor->getHeight()==482);
+        // Exercise the real JUCE children, not a duplicate drawing of the layout.
+        const auto findControl=[&](const juce::String& id)->juce::Component* {
+            for(auto* child:editor->getChildren())
+                if(child->getComponentID()=="armix.reverb."+id)return child;
+            return nullptr;
+        };
+        for(const auto* id:{"preset.save","power","close"}) {
+            auto* button=findControl(id);
+            assert(button&&button->getY()==10&&button->getWidth()==35&&button->getHeight()==29);
+        }
+        for(const auto* id:{"param.0","param.1","param.2","param.10","sculpt.body","sculpt.air","sculpt.output"}) {
+            auto* knob=dynamic_cast<juce::Slider*>(findControl(id));
+            assert(knob);
+            const juce::String key(id);
+            const bool tail=key=="param.2", lower=key=="param.0"||key=="sculpt.output";
+            const auto layout=knob->getLookAndFeel().getSliderLayout(*knob);
+            assert(layout.sliderBounds.getWidth()==(tail?106:lower?72:78));
+            assert(layout.textBoxBounds.getWidth()==(tail?88:76));
+            assert(layout.textBoxBounds.getHeight()==(tail?24:22));
+            const auto top=layout.textBoxBounds.translated(knob->getX(),knob->getY());
+            assert(editor->getLocalBounds().contains(top));
+            // Preserve the center PEQ inspector area between bottom displays.
+            if(lower)assert(!top.intersects(reverb_ui::AlosisPanel::inspector));
+        }
+        juce::AudioBuffer<float> pcm(2,128);
+        juce::MidiBuffer midi;
+        pcm.clear();pcm.setSample(0,0,.5f);pcm.setSample(1,0,-.25f);
+        p->processBlock(pcm,midi);
+        assert(pcm.getSample(0,0)==.5f&&pcm.getSample(1,0)==-.25f);
+        auto desired=p->factoryPreset(4);
+        const auto id=p->queueSettings(desired);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(id&&p->appliedRequestId()==id);
+        p->getStateInformation(newState);
+        VocalReverbSettings read;
+        assert(P::decodeState(newState.getData(),static_cast<int>(newState.getSize()),read));
+        assert(read.values==desired.values&&read.preset==4);
+        const auto airBloom=p->factoryPreset(14);
+        const auto bloomId=p->queueSettings(airBloom);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(bloomId&&p->appliedRequestId()==bloomId);
+        p->getStateInformation(newState);
+        assert(P::decodeState(newState.getData(),int(newState.getSize()),read));
+        assert(read.preset==14&&read.values==airBloom.values&&read.sculpt.values==airBloom.sculpt.values);
+        auto* view=dynamic_cast<VocalReverbEditor*>(editor.get());
+        assert(view);
+        view->bindAlosisScale(.8f,{0,0,1600,900},{});
+        assert(editor->getWidth()==614&&editor->getHeight()==386);
+        view->bindAlosisScale(1.25f,{0,0,1600,900},{});
+        assert(editor->getWidth()==960&&editor->getHeight()==603);
+        // Test the exact slider and one editable LCD Q hit region at 125%, without requiring focus.
+        const auto wheelEvent=[](juce::Component* target,juce::Point<float> pos){
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
+                juce::ModifierKeys{},1.f,0.f,0.f,0.f,0.f,target,target,
+                juce::Time::getCurrentTime(),pos,juce::Time::getCurrentTime(),0,false);
+        };
+        for(const auto* key:{"param.0","param.1","param.2","param.10","sculpt.body","sculpt.air","sculpt.output"}){
+            juce::Slider* knob=nullptr;
+            for(auto* child:editor->getChildren())
+                if(child->getComponentID()=="armix.reverb."+juce::String(key))
+                    knob=dynamic_cast<juce::Slider*>(child);
+            assert(knob&&knob->isVisible());
+            const auto before=knob->getValue();
+            juce::MouseWheelDetails scroll{};
+            scroll.deltaY=knob->valueToProportionOfLength(before)<.9?.20f:-.20f;
+            knob->mouseWheelMove(wheelEvent(knob,{4.f,4.f}),scroll);
+            assert(knob->getValue()!=before&&p->settingsPending());
+            pcm.clear();p->processBlock(pcm,midi);
+        }
+        juce::MouseWheelDetails qWheel{};
+        qWheel.deltaY=.20f;
+        const auto oldQ=p->desiredSettings().sculpt.values[arverb::AlosisSculpt::frequency(2)+2];
+        view->mouseWheelMove(wheelEvent(view,{480.f*1.25f,439.f*1.25f}),qWheel);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(p->desiredSettings().sculpt.values[arverb::AlosisSculpt::frequency(2)+2]>oldQ);
+        assert(reverb_ui::AlosisPanel::wheelQ(8.f,1.f,false)==8.f);
+        assert(reverb_ui::AlosisPanel::wheelQ(.25f,-1.f,false)==.25f);
+        for(float scale:{.8f,1.f}){
+            juce::Image lcd(juce::Image::RGB,int(65.f*scale),int(20.f*scale),true);
+            juce::Graphics g(lcd);g.fillAll(juce::Colours::black);
+            g.addTransform(juce::AffineTransform::scale(scale));
+            reverb_ui::drawAlosisDigits(g,"100%",{0.f,0.f,65.f,20.f},juce::Colour::fromRGB(224,255,176));
+            assert(lcd.getPixelAt(0,0)==juce::Colours::black);
+            int bright=0;
+            for(int y=0;y<lcd.getHeight();++y)for(int x=0;x<lcd.getWidth();++x)
+                bright+=lcd.getPixelAt(x,y).getGreen()>180;
+            assert(bright>28);
+        }
+
+        auto edited=desired;
+        edited.sculpt.values[arverb::AlosisSculpt::body]=2.f;
+        edited.sculpt.values[arverb::AlosisSculpt::frequency(2)+1]=-6.f;
+        edited.preset=-1;
+        const auto editedId=p->queueSettings(edited);
+        pcm.clear();p->processBlock(pcm,midi);
+        assert(editedId&&p->appliedRequestId()==editedId);
+        p->getStateInformation(newState);
+        assert(newState.getSize()==P::sculptStateBytes);
+        assert(P::decodeState(newState.getData(),int(newState.getSize()),read));
+        assert(read.sculpt.values==edited.sculpt.values);
+        assert(!old->prepare(48000.,128,newState.getData(),int(newState.getSize())));
+        auto fromShow=entry->prepare(48000.,128,newState.getData(),int(newState.getSize()));
+        assert(fromShow&&dynamic_cast<P*>(fromShow.get())->desiredSettings().sculpt.values==edited.sculpt.values);
+        assert(!P::decodeState(newState.getData(),int(newState.getSize())-1,read));
+        {
+            const auto karaoke=p->factoryPreset(p->factoryPresetCount()-1);
+            assert(karaoke.karaoke&&juce::String(p->factoryPresetName(karaoke.preset))=="Karaoke");
+            assert(p->queueSettings(karaoke));
+            pcm.clear();p->processBlock(pcm,midi);
+            juce::MemoryBlock state;
+            p->getStateInformation(state);
+            assert(state.getSize()==P::karaokeStateBytes);
+            assert(P::decodeState(state.getData(),int(state.getSize()),read)&&read.karaoke);
+            assert(!old->prepare(48000.,128,state.getData(),int(state.getSize())));
+            const auto reopened=entry->prepare(48000.,128,state.getData(),int(state.getSize()));
+            auto* karaokeProcessor=dynamic_cast<P*>(reopened.get());
+            assert(karaokeProcessor&&karaokeProcessor->desiredSettings().karaoke);
+            using armix::builtin_fx::vocal_delay::MusicObservation;
+            auto observation=MusicObservation{7,1,1,1000,120.f,.9f,true};
+            karaokeProcessor->publishKaraokeMusic(observation,7,50.);
+            assert(karaokeProcessor->karaokeBpm()==0.f); // refuses to hear its own strip
+            karaokeProcessor->publishKaraokeMusic(observation,6,100.);
+            assert(karaokeProcessor->karaokeBpm()==0.f);
+            observation.frame+=24000;
+            karaokeProcessor->publishKaraokeMusic(observation,6,600.);
+            assert(karaokeProcessor->karaokeBpm()==120.f);
+            observation.locked=false;
+            karaokeProcessor->publishKaraokeMusic(observation,6,900.);
+            assert(karaokeProcessor->karaokeBpm()==120.f); // hold last confirmed grid
+            std::unique_ptr<juce::AudioProcessorEditor> simple(karaokeProcessor->createEditor());
+            assert(simple);
+            int visibleDials=0;
+            for(auto* child:simple->getChildren())
+                if(dynamic_cast<juce::Slider*>(child)&&child->isVisible())++visibleDials;
+            assert(visibleDials==2);
+            assert(p->queueSettings(edited));
+            pcm.clear();p->processBlock(pcm,midi);
+        }
+        auto malformed=edited;malformed.sculpt.values[3]=std::numeric_limits<float>::quiet_NaN();
+        assert(!p->queueSettings(malformed));
+        p->requestWetScope();
+        for(int j=0;j<16;++j){
+            for(int i=0;i<128;++i){pcm.setSample(0,i,.13f);pcm.setSample(1,i,-.13f);}
+            p->processBlock(pcm,midi);
+        }
+        P::StereoScope frame;std::uint64_t seen=0;float rate=0;
+        assert(p->copyWetScope(frame,seen,rate)&&seen!=0&&rate==48000.f);
+        assert(!p->copyWetScope(frame,seen,rate));
+
+    }
     // Catalog/lease, not preset bytes, owns the wet-only routing authority.
     {
         using Delay=vocal_delay::JuceVocalDelayProcessor;
@@ -465,13 +639,13 @@ int main() {
     assert(algorithmSelect->getBounds().getBottom()<mainMix->getY()+40);
     assert(mainMix->getY()==reverb_ui::FaceplateLayout::heroTop && mainDecay->getY()==reverb_ui::FaceplateLayout::heroTop);
     auto* power=dynamic_cast<juce::TextButton*>(ui->findChildWithID("armix.reverb.power"));
-    auto* close=dynamic_cast<juce::TextButton*>(ui->findChildWithID("armix.reverb.close"));
+    auto* close=dynamic_cast<armix::ui::FloatingCloseButton*>(ui->findChildWithID("armix.reverb.close"));
     assert(power&&close&&power->isVisible()&&close->isVisible()&&!power->isEnabled());
     assert(power->getWidth()==26&&power->getHeight()==26);
-    assert(close->getWidth()==26&&close->getHeight()==26);
-    assert(power->getRight()+8==close->getX());
-    assert(power->getY()==close->getY()&&close->getRight()==ui->getWidth()-25);
-    assert(power->getButtonText().isEmpty()&&close->getButtonText().isEmpty());
+    assert(close->getWidth()==24&&close->getHeight()==24);
+    assert(power->getRight()+10==close->getX());
+    assert(power->getY()+1==close->getY()&&close->getRight()==ui->getWidth()-25);
+    assert(power->getButtonText().isEmpty()&&close->getTitle()=="Close Reverb-Sis");
     assert(power->getProperties().getWithDefault("armixFxState","").toString()=="unknown");
     assert(power->getBounds().getCentreY()==presetSelect->getBounds().getCentreY()-2);
     assert(close->getBounds().getCentreY()==power->getBounds().getCentreY());

@@ -152,12 +152,27 @@ struct Forge65RuntimeProbe {
   // Restore baseline A/B for the pre-existing close rollback probe.
   require(p.queueProgram(bankA,p.nextRequestId()),"restore legacy tone after board probe");for(int n=0;n<8;++n){block();p.serviceCompletions();}ui.syncAudibleTone();
   if(ui.boardEditing_)ui.toggleBoardEditor();
-  require(ui.close_.getWidth()==44&&ui.close_.getHeight()==44,"V8.2 close hit geometry with canonical glyph");
+  // The 44 px artwork anchor is not the shared Close hitbox.
+  constexpr auto closeExtent=armix::ui::FloatingCloseButton::extent;
+  auto requireCloseGeometry=[&]{
+   const auto bounds=ui.close_.getBounds();
+   const auto anchor=ui.scaled82({1602,25,44,44});
+   require(bounds.getWidth()==closeExtent&&bounds.getHeight()==closeExtent&&
+           bounds.getCentre()==anchor.getCentre()&&anchor.contains(bounds)&&ui.getLocalBounds().contains(bounds),
+           "V8.2 canonical Close hitbox stays inside its header anchor");
+  };
+  requireCloseGeometry();
   for(float x:{20.f,560.f,980.f,1140.f,1260.f,1500.f,1660.f})require(ui.headerDragArea({x,45.f}),"full header drag area");
   require(!ui.headerDragArea({1500,109}),"navigation is not titlebar");
   require(ui.getComponentAt(1500,45)==&ui&&ui.getComponentAt(560,45)==&ui,"right and left background header hit");
   require(ui.presetHit_.owner==&ui&&ui.rigPower_.owner==&ui&&ui.scale_.owner==&ui&&ui.bankButtons_[1].owner==&ui,"interactive header drag owners");
-  bool closed=false;ui.bindHostWindow([&]{closed=true;},{});ui.setWindowScale(1.f);click(ui.close_);require(closed,"host close callback");
+  bool closed=false;ui.bindHostWindow([&]{closed=true;},{});
+  ui.setWindowScale(.70f);requireCloseGeometry();hit(ui.close_);
+  ui.setWindowScale(1.f);requireCloseGeometry();
+  const auto closeAt=ui.close_.getBounds().getCentre();
+  require(ui.getComponentAt(ui.close_.getRight()+2,closeAt.y)==&ui,
+          "space next to Close still hits draggable background");
+  click(ui.close_);require(closed,"host close callback");
   // Offline timeout and quantized unchanged state are tested without sleeping.
   // Consume the final manually rendered restore blocks before simulating inactivity.
   // Otherwise the next UI poll correctly sees a fresh serial and resets the timeout.

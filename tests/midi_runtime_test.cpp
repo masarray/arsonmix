@@ -160,7 +160,8 @@ int main(){
             unsigned hits=0,reads=0;
             std::optional<Accepted> read(Target){++reads;return {};}
             std::optional<Accepted> apply(ControlWrite){assert(false);return {};}
-            bool trigger(Target t){assert(t.param==Param::panic);++hits;return true;}
+            Param expected=Param::panic;
+            bool trigger(Target t){assert(t.param==expected&&t.channel==10);++hits;return true;}
         } p;
         Runtime rr;Registry maps;Target panic{1,10,Param::panic};
         assert(maps.upsert({1,m,panic})==Edit::ok);
@@ -168,6 +169,15 @@ int main(){
         rr.receive({m,1,1,127},1,p);rr.receive({m,1,2,0},1,p);
         rr.receive({m,1,3,127},1,p);rr.receive({m,1,4,127},1,p);assert(p.hits==1&&p.reads==0);
         rr.receive({m,1,5,0},1,p);rr.receive({m,1,6,127},1,p);assert(p.hits==2);
+        // PFL learns a fixed, edge-triggered button (no oscillator-like repeats or scalar route writes).
+        Runtime pfl;Registry cues;Target target{1,10,Param::pflToggle};
+        assert(valid(target));target.banked=true;assert(!valid(target));target.banked=false;
+        assert(cues.upsert({1,m,target})==Edit::ok);
+        assert(pfl.setContext(1,1)&&pfl.publish(cues,1,1)&&pfl.connect(1,1));
+        p.expected=Param::pflToggle;p.hits=0;
+        pfl.receive({m,1,1,0},1,p);pfl.receive({m,1,2,127},1,p);pfl.receive({m,1,3,127},1,p);
+        pfl.receive({m,1,4,0},1,p);pfl.receive({m,1,5,127},1,p);assert(p.hits==2&&p.reads==0);
+        assert(pfl.setContext(1,2));pfl.receive({m,1,6,127},1,p);assert(p.hits==2);
     }
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

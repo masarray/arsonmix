@@ -9,11 +9,17 @@ namespace armix::browser {
 // authority. The shared BrowserWorkspace owns docking and process lifetime.
 class WebViewBrowserHost final : public juce::Component,private juce::Timer {
 public:
-    WebViewBrowserHost(juce::Component& mixer,BrowserEngineIngress& ingress,juce::File settings)
-        : mixer_(mixer),workspace_(*this,settings.getChildFile("browser-workspace.json")){
-        mixerPlane_.setOpaque(true);
-        addAndMakeVisible(mixerPlane_);
-        mixerPlane_.addAndMakeVisible(mixer_);
+    enum class Presentation { webView, nativeMixer };
+    WebViewBrowserHost(juce::Component& mixer,BrowserEngineIngress& ingress,juce::File settings,
+                       Presentation presentation=Presentation::webView)
+        : mixer_(mixer),presentation_(presentation),
+          workspace_(presentation==Presentation::nativeMixer?mixer:*this,settings.getChildFile("browser-workspace.json")){
+        if(presentation_==Presentation::nativeMixer)addAndMakeVisible(mixer_);
+        else{
+            mixerPlane_.setOpaque(true);
+            addAndMakeVisible(mixerPlane_);
+            mixerPlane_.addAndMakeVisible(mixer_);
+        }
         dockPane_.setOpaque(true);
         bodyPane_.setOpaque(true);
         preparationStatus_.setColour(juce::Label::backgroundColourId,juce::Colour(0xff152126));
@@ -22,7 +28,15 @@ public:
         preparationStatus_.setInterceptsMouseClicks(false,false);
         addChildComponent(preparationStatus_);
         workspace_.configure(ingress,settings.getChildFile("ArSonBrowser"));
-        workspace_.onLayoutChanged=[this]{resized();if(onStateChanged)onStateChanged();};
+        workspace_.onLayoutChanged=[this]{
+            if(worker_&&!workspace_.visible())stopPreparation();
+            resized();if(onStateChanged)onStateChanged();
+        };
+        workspace_.setRuntimeSetupRetry([this]{
+            if(canUseRuntime())return false;
+            if(!worker_)beginPreparation(pending_);
+            return true;
+        });
         workspace_.onAudioPrepare=[this]{if(onAudioPrepare)onAudioPrepare();};
         workspace_.onAudioRequested=[this]{if(onAudioRequested)onAudioRequested();};
         workspace_.onAudioCancelled=[this]{if(onAudioCancelled)onAudioCancelled();};
@@ -31,9 +45,14 @@ public:
         stopPreparation();
         workspace_.onLayoutChanged={};workspace_.onAudioPrepare={};workspace_.onAudioRequested={};workspace_.onAudioCancelled={};
         workspace_.stopForShutdown();
-        mixerPlane_.removeChildComponent(&mixer_);
+        if(presentation_==Presentation::nativeMixer)removeChildComponent(&mixer_);
+        else mixerPlane_.removeChildComponent(&mixer_);
     }
     std::function<void()> onStateChanged,onAudioPrepare,onAudioRequested,onAudioCancelled;
+    // Native renderer owns a JUCE sibling dock, not a WebView HWND or JS bridge.
+    std::function<void(juce::Rectangle<int>)> onNativeMixerBody;
+    void setNativeRibbonBottom(int y){ribbonBottom_=y;resized();}
+    juce::String browserMenuLabel()const{return workspace_.toggleLabel();}
     void setMixerForeground(bool modal,const juce::Array<juce::var>* values){
         if(values==nullptr||values->size()>64)return;
         std::vector<juce::Rectangle<float>> next;
@@ -62,6 +81,13 @@ public:
     double dockBodyWidth()const noexcept{return dockWidth_/ribbonZoom_;}
     double dockBodyLeft()const noexcept{return dockLeft_/ribbonZoom_;}
     static bool runtimeAvailable(){return completeRuntime(executableDirectory().getChildFile("BrowserRuntime"));}
+    static constexpr bool compiledIn() noexcept {
+#if defined(ARMIX_BROWSER_WORKSPACE)
+        return true;
+#else
+        return false;
+#endif
+    }
     static bool featureAvailable(){
 #if !defined(ARMIX_BROWSER_WORKSPACE)
         return false; // Dock shell remains available in non-CEF builds.
@@ -85,20 +111,52 @@ public:
 #endif
     }
     void restoreStartup(){
-        if(canUseRuntime()||!workspace_.wantsStartupVisible())workspace_.restoreStartup();
+        // The mixer services this from its 12 Hz control tick. Auto-restore
+        // must neither poll the filesystem forever nor relaunch failed setup.
+        if(startupRestoreRequested_)return;
+        startupRestoreRequested_=true;
+        if(!compiledIn())return;
+        if(!workspace_.wantsStartupVisible()||canUseRuntime())workspace_.restoreStartup();
         else beginPreparation(Intent::restore);
     }
     void openYouTube(){
-        if(canUseRuntime())workspace_.openYouTube();
-        else beginPreparation(Intent::youtube);
+        startupRestoreRequested_=true; // explicit intent supersedes startup
+        if(canUseRuntime()){
+            stopPreparation();setPreparationStatus({});
+            if(presentation_==Presentation::nativeMixer&&workspace_.hasRetainedPage())workspace_.showCurrentPage();
+            else workspace_.openYouTube();
+        }else beginPreparation(Intent::youtube);
+    }
+    void openShortcut(const juce::String& url){
+        if(!armix::browser::isHttpAddress(url.toStdString()))return;
+        startupRestoreRequested_=true;
+        if(canUseRuntime()){
+            stopPreparation();setPreparationStatus({});workspace_.openShortcut(url);
+        }else{
+            pendingShortcut_=url;beginPreparation(Intent::shortcut);
+        }
+    }
+    void hideAndMute(){
+        startupRestoreRequested_=true;stopPreparation();setPreparationStatus({});
+        workspace_.hideAndMute();
     }
     void toggle(){
-        if(canUseRuntime())workspace_.toggle();
-        else if(worker_){stopPreparation();setPreparationStatus({});}
+        // Resolve current visibility here; neither the label nor a missing
+        // runtime file may turn the native ribbon toggle into a media command.
+        startupRestoreRequested_=true;
+        const bool requestAudio=presentation_!=Presentation::nativeMixer;
+        if(workspace_.visible()||canUseRuntime()){
+            stopPreparation();setPreparationStatus({});workspace_.toggle(requestAudio);
+        }else if(worker_){stopPreparation();setPreparationStatus({});}
         else beginPreparation(Intent::toggle);
     }
-    void close(){stopPreparation();setPreparationStatus({});workspace_.close();if(onStateChanged)onStateChanged();}
+    void close(){
+        startupRestoreRequested_=true;
+        stopPreparation();setPreparationStatus({});workspace_.close();if(onStateChanged)onStateChanged();
+    }
     bool audioSessionActive()const noexcept{return workspace_.audioSessionActive();}
+    void setMediaFeedback(std::function<void(const juce::String&)> fn){workspace_.setMediaFeedback(std::move(fn));}
+    juce::String toggleMediaPlayback(){return workspace_.toggleMediaPlayback();}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
     void setRibbonMetrics(double navigationBottom,double commandsBottom,double zoom){
@@ -113,8 +171,8 @@ public:
         if(onStateChanged)onStateChanged();
     }
     void setBodyWorkspace(juce::Component* dlms,juce::Component* editor,
-                          armix::editor::Geometry geometry,std::function<void(int)> drag){
-        const bool changed=embeddedView_.getComponent()!=dlms||editorView_.getComponent()!=editor||
+                          armix::editor::Geometry geometry,std::function<void(int)> drag,bool focusTuning=false){
+        const bool changed=tuningFocus_!=focusTuning||embeddedView_.getComponent()!=dlms||editorView_.getComponent()!=editor||
             editorGeometry_.effective!=geometry.effective||editorGeometry_.editor!=geometry.editor||
             editorGeometry_.mixer!=geometry.mixer||editorGeometry_.splitter!=geometry.splitter;
         const auto detach=[](juce::Component* old,juce::Component* next){
@@ -123,6 +181,7 @@ public:
         detach(embeddedView_.getComponent(),dlms);
         detach(editorView_.getComponent(),editor);
         embeddedView_=dlms;editorView_=editor;editorGeometry_=geometry;editorSplitter_.drag=std::move(drag);
+        tuningFocus_=focusTuning;
         if(changed)resized();
     }
     bool audioEditorFullFallback()const noexcept{return editorFullFallback_;}
@@ -138,6 +197,13 @@ public:
         const auto base=workspace_.geometry(area);
         const int ribbon=juce::jlimit(0,area.getHeight(),ribbonBottom_);
         auto g=belowMixerRibbon(base,ribbon);
+        const bool tuning=embeddedView_.getComponent()!=nullptr&&tuningFocus_;
+        workspace_.setTuningOcclusion(tuning);
+        if(tuning){
+            // Suppress presentation only. Preserve playback, URL and dock preference.
+            g={};g.mixer={0,0,area.getWidth(),area.getHeight()};
+            workspace_.suspendDockPresentation();
+        }
         if(editor){
             g={};g.mixer={0,0,area.getWidth(),area.getHeight()};
             if(editorDock){
@@ -147,6 +213,30 @@ public:
             workspace_.suspendDockPresentation(); // view-only; preserve browser PCM and preference
         }
         const auto dock=dockedBody(g);
+        if(presentation_==Presentation::nativeMixer){
+            mixer_.setBounds(area);
+            // DLMS takes only the mixer pane. Record keeps its own dock/full
+            // policy. Do not stop or reload the Browser when switching bodies.
+            auto* const bodyView=editor?editor:embeddedView_.getComponent();
+            const auto pane=nativePaneBelowRibbon(g.mixer,ribbon);
+            const juce::Rectangle<int> mixerBody{pane.x,pane.y,pane.w,pane.h};
+            if(!editor&&!tuning)workspace_.place(area,g);
+            const auto m=editorFull?armix::browser::Bounds{0,ribbon,area.getWidth(),area.getHeight()-ribbon}:g.mixer;
+            if(onNativeMixerBody)onNativeMixerBody({m.x,m.y,m.w,m.h});
+            if(bodyView){
+                const auto b=editorGeometry_.editor;
+                const auto bounds=editorDock?juce::Rectangle<int>(b.x,b.y,b.w,b.h):mixerBody;
+                if(bodyView->getParentComponent()!=&mixer_)mixer_.addChildComponent(bodyView);
+                bodyView->setBounds(bounds);bodyView->setVisible(true);bodyView->toFront(false);
+            }
+            if(editorDock){
+                const auto split=editorGeometry_.splitter;
+                if(editorSplitter_.getParentComponent()!=&mixer_)mixer_.addChildComponent(editorSplitter_);
+                editorSplitter_.setBounds(split.x,split.y,split.w,split.h);editorSplitter_.origin=split.x;
+                editorSplitter_.setVisible(true);editorSplitter_.toFront(false);
+            }else editorSplitter_.setVisible(false);
+            return;
+        }
         auto* bodyView=editor?editor:embeddedView_.getComponent();
         auto body=area.withTrimmedTop(ribbon);
         juce::Component* pane=nullptr;
@@ -240,7 +330,7 @@ public:
         bodyPane_.setVisible(bodyPeer);
         // Keep the Browser's peer, renderer, bounds and audio stable when only the body view changes.
         if(!pane&&dock.w>0&&dock.h>0){present.floating=true;present.browser={};present.splitter={};}
-        if(!editor)workspace_.place(area,present,pane);
+        if(!editor&&!tuning)workspace_.place(area,present,pane);
         if(editorDock&&bodyPeer){
             const auto s=editorGeometry_.splitter;
             if(editorSplitter_.getParentComponent()!=&bodyPane_)bodyPane_.addChildComponent(editorSplitter_);
@@ -333,7 +423,7 @@ private:
         void mouseDrag(const juce::MouseEvent& e)override{const auto callback=drag;if(callback)callback(start+e.getDistanceFromDragStartX());}
         std::function<void(int)> drag;int origin{},start{};
     };
-    enum class Intent {restore,toggle,youtube};
+    enum class Intent {restore,toggle,youtube,shortcut};
     static juce::File executableDirectory(){
         return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
     }
@@ -350,8 +440,14 @@ private:
     }
     void beginPreparation(Intent intent){
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
-        if(!featureAvailable())return;
         pending_=intent;
+        if(!featureAvailable()){
+            if(intent!=Intent::restore){
+                workspace_.showLocalLanding("BrowserRuntime is missing. Install the companion, then retry.");
+                setPreparationStatus({});
+            }
+            return;
+        }
         if(worker_)return;
         const auto shell=juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
             .getChildFile("WindowsPowerShell/v1.0/powershell.exe");
@@ -366,7 +462,8 @@ private:
         }
         worker_=std::move(worker);
         started_=juce::Time::getMillisecondCounter();
-        setPreparationStatus("Preparing Browser. Mixer audio stays active.");
+        workspace_.showLocalLanding("Preparing Browser");
+        setPreparationStatus({});
         startTimer(150);
 #else
         juce::ignoreUnused(intent);
@@ -381,7 +478,7 @@ private:
         if(!worker_){stopTimer();return;}
         if(worker_->isRunning()){
             if(juce::Time::getMillisecondCounter()-started_<15u*60u*1000u)return;
-            stopPreparation();setPreparationStatus("Browser setup timed out. Open Browser to retry.");return;
+            stopPreparation();workspace_.showLocalLanding("Browser component setup timed out. Reopen Browser to retry.");return;
         }
         stopTimer();
         // Only a digest crosses the child pipe. Derive the path locally
@@ -399,22 +496,26 @@ private:
                 setPreparationStatus({});
                 if(pending_==Intent::restore)workspace_.restoreStartup();
                 else if(pending_==Intent::youtube)workspace_.openYouTube();
-                else workspace_.toggle();
+                else if(pending_==Intent::shortcut)workspace_.openShortcut(pendingShortcut_);
+                else workspace_.showPreparedPage(presentation_!=Presentation::nativeMixer);
                 return;
             }
         }
-        setPreparationStatus("Browser setup incomplete. Open Browser to retry.");
+        workspace_.showLocalLanding("Browser setup incomplete. Reopen Browser to retry.");
 #endif
     }
     juce::Label preparationStatus_;
     std::unique_ptr<juce::ChildProcess> worker_;
     juce::uint32 started_{};
     Intent pending_=Intent::restore;
-    bool prepared_{};
+    juce::String pendingShortcut_;
+    bool prepared_{},startupRestoreRequested_{};
     juce::Component& mixer_;
+    const Presentation presentation_;
     juce::Component mixerPlane_;
     DockPane dockPane_,bodyPane_;
     armix::native_mixer::NativeBrowserWorkspace workspace_;
+    bool tuningFocus_{};
     juce::Component::SafePointer<juce::Component> embeddedView_;
     juce::Component::SafePointer<juce::Component> editorView_;
     armix::editor::Geometry editorGeometry_;

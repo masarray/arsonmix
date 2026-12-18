@@ -38,10 +38,8 @@ function(armix_enable_optic_v22_assets target)
       "${d}/popup_lamp_effect.png"
       "${d}/popup_lamp_space.png")
   endif()
-  if(NOT TARGET ARMixReverbInterFont)
-    juce_add_binary_data(ARMixReverbInterFont NAMESPACE ARMixReverbInter
-      HEADER_NAME ARMixReverbInterBinary.h SOURCES "${root}/assets/fx/reverb/Inter-Regular.ttf")
-  endif()
+  include("${root}/cmake/EmbeddedInter.cmake")
+  armix_embed_inter("${root}")
   if(NOT TARGET ARMixRappSonDoto)
     juce_add_binary_data(ARMixRappSonDoto NAMESPACE RappSonFonts
       HEADER_NAME RappSonFonts.h SOURCES "${root}/assets/fx/sonku-native/flagship-v2/Doto.ttf")

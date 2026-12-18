@@ -14,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -61,6 +62,7 @@ struct OutputPatch final {
     bool confirmedSpeakerProfile=false;
     std::optional<DriverVoltageModel> voltageModel; // host CONTROL only
     OutputCompressor compressor{};
+    bool prepareAdditionalInput=false; // opt-in CONTROL authority for this exact speaker output
 };
 struct SpeakerSystemRequest final {
     std::uint64_t deviceEpoch=0,graphRevision=0;
@@ -134,7 +136,8 @@ private:
         bool hasHigh=false,hasLow=false;
     };
     struct Destination final {
-        int source=0,physical=0;
+        int source=0,physical=0,additionalSection=-1;
+        bool additionalTouched=false;
         float gain=1.f,ceiling=1.f,polarity=1.f;
         float gainTarget=1.f,gainStep=0.f;
         int gainRemaining=0;
@@ -166,7 +169,7 @@ private:
     std::uint64_t epoch_=0,revision_=0;
     int capacity_=0,physicalCount_=0,ways_=0;
     bool stereo_=false,digitalOutputOnly_=false;
-    std::vector<Section> sections_;
+    std::vector<Section> sections_,additionalSections_;
     std::vector<Destination> destinations_;
     std::vector<float> scratch_;
     // Separate lock-free telemetry storage; all writes are AUDIO, CONTROL
@@ -255,7 +258,7 @@ public:
         }
         std::unordered_set<std::string> logical;
         std::unordered_set<std::string> physical;
-        std::size_t totalRing=0,totalEq=0;
+        std::size_t totalRing=0,totalEq=0,additionalSectionCount=0;
         for(const auto& p:req.outputs){
             if(p.outputId.empty()||p.portIdentity.empty()||
                !logical.insert(p.outputId).second||
@@ -288,6 +291,7 @@ public:
                     result.fault=SpeakerPlanFault::invalidOutputDsp;return result;
                 }
             totalEq+=p.peq.size();
+            additionalSectionCount+=p.prepareAdditionalInput?1U:0U;
             if(p.voltageModel) {
                 const auto& m=*p.voltageModel;
                 const auto safe=[](double v,double lo,double hi) noexcept {
@@ -335,7 +339,7 @@ public:
            totalRing>maxFloats-totalSamples||
            floatBytes>req.scratchBudgetBytes||
            telemetryBytes>req.scratchBudgetBytes-floatBytes||
-           totalEq*sizeof(Biquad)>req.scratchBudgetBytes-floatBytes-telemetryBytes){
+           totalEq*sizeof(Biquad)+additionalSectionCount*sizeof(Section)>req.scratchBudgetBytes-floatBytes-telemetryBytes){
             result.fault=SpeakerPlanFault::scratchBudget;return result;
         }
             auto next=std::make_unique<PreparedSpeakerSystem>();
@@ -358,6 +362,7 @@ public:
                 next->sections_.push_back(s);
               }
             next->destinations_.reserve(req.outputs.size());
+            next->additionalSections_.reserve(additionalSectionCount);
             if(!req.outputs.empty()) {
                 next->lastGrDb_=std::make_unique<std::atomic<float>[]>(req.outputs.size());
                 next->lastRms_=std::make_unique<std::atomic<float>[]>(req.outputs.size());
@@ -377,6 +382,10 @@ public:
                     [&](const auto& x){return x.identity==p.portIdentity;});
                 d.physical=pin->callbackOrdinal;
                 d.source=p.sourceSide*req.ways+p.section;
+                if(p.prepareAdditionalInput){
+                    d.additionalSection=static_cast<int>(next->additionalSections_.size());
+                    next->additionalSections_.push_back(next->sections_[static_cast<std::size_t>(d.source)]);
+                }
                 d.gain=d.gainTarget=static_cast<float>(std::pow(10.,p.gainDb/20.));
                 d.mute=p.mute;d.limit=p.limiterEnabled;
                 d.polarity=p.polarityInverted?-1.f:1.f;
@@ -415,7 +424,7 @@ public:
             next->usedBytes_=next->scratch_.size()*sizeof(float);
             for(const auto& d:next->destinations_)
                 next->usedBytes_+=d.ring.size()*sizeof(float)+d.eq.size()*sizeof(Biquad);
-            next->usedBytes_+=telemetryBytes;
+            next->usedBytes_+=telemetryBytes+additionalSectionCount*sizeof(Section);
             result.scratchBytes=next->usedBytes_;
             accepted=std::move(next);
             return result;
@@ -429,7 +438,8 @@ public:
     [[nodiscard]] bool process(std::uint64_t currentDeviceEpoch,
         std::uint64_t acceptedGraphRevision,const float* mainL,
         const float* mainR,float* const* output,int physicalCount,
-        int frames,bool nativeOutputAuthorized,int tapDestination=-1,float* tap=nullptr,int limiterDestination=-1) noexcept {
+        int frames,bool nativeOutputAuthorized,int tapDestination=-1,float* tap=nullptr,int limiterDestination=-1,
+        std::span<const float* const> additionalInputByDestination={}) noexcept {
         if(!nativeOutputAuthorized||currentDeviceEpoch!=epoch_||
            acceptedGraphRevision!=revision_||physicalCount!=physicalCount_||
            frames<1||frames>capacity_||!mainL||(stereo_&&!mainR)||!output)
@@ -437,6 +447,17 @@ public:
         for(const auto& d:destinations_)
             if(d.physical<0||d.physical>=physicalCount||!output[d.physical])
                 return false;
+        // The optional PCM inputs are borrowed per callback in accepted plan
+        // order. They are never driver buffers or aliases of destinations.
+        if(!additionalInputByDestination.empty()){
+            if(additionalInputByDestination.size()!=destinations_.size())return false;
+            for(std::size_t i=0;i<destinations_.size();++i){
+                const auto* feed=additionalInputByDestination[i];
+                if(!feed)continue;
+                if(destinations_[i].additionalSection<0)return false;
+                for(const auto& d:destinations_)if(feed==output[d.physical])return false;
+            }
+        }
         if(destinations_.empty())return true; // no active physical pins
         for(std::size_t idx=0;idx<sections_.size();++idx){
             auto& s=sections_[idx];
@@ -454,7 +475,19 @@ public:
             auto& d=destinations_[destIndex];
             float* out=output[d.physical];
             const float* band=scratch_.data()+static_cast<std::size_t>(d.source)*capacity_;
+            const auto* const feed=additionalInputByDestination.empty()?nullptr:additionalInputByDestination[destIndex];
+            d.additionalTouched=d.additionalTouched||feed!=nullptr;
+            auto* const extra=!d.additionalTouched||d.additionalSection<0?nullptr:&additionalSections_[static_cast<std::size_t>(d.additionalSection)];
+            const auto filteredContribution=[extra,feed](int i) noexcept {
+                auto x=feed?feed[i]:0.f;
+                if(!std::isfinite(x))x=0.f;
+                if(extra->hasHigh)for(auto& b:extra->hp)x=b.process(x);
+                if(extra->hasLow)for(auto& b:extra->lp)x=b.process(x);
+                return std::isfinite(x)?x:0.f;
+            };
             if(d.mute){
+                // Drain the optional crossover without emitting any PCM.
+                if(extra)for(int i=0;i<frames;++i)(void)filteredContribution(i);
                 std::fill_n(out,frames,0.f);
                 lastCompGr_[destIndex].store(0,std::memory_order_release);if(d.limiterMeter.active){d.limiterMeter.clear();lastLimiter_[destIndex].store(0,std::memory_order_release);}
                 lastGrDb_[destIndex].store(0.f,std::memory_order_release);
@@ -467,7 +500,10 @@ public:
             const bool meter=int(destIndex)==limiterDestination;
             if(!meter&&d.limiterMeter.active){d.limiterMeter.clear();lastLimiter_[destIndex].store(0,std::memory_order_release);}
             const auto shape=[&](int i) noexcept {
-                float x=band[i];
+                // Separate linear LR4 histories let this destination hear
+                // only its own added input. Everything nonlinear is downstream.
+                float x=extra?band[i]+filteredContribution(i):band[i];
+                if(extra&&!std::isfinite(x))x=0.f;
                 if(d.safetyHpf)for(auto& hp:d.safetyHp)x=hp.process(x);
                 for(auto& eq:d.eq)x=eq.process(x);
                 if(capture)capture[i]=x;

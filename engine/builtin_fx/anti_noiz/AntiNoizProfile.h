@@ -23,8 +23,13 @@ public:
         alpha_=float(1.-std::exp(-double(hop)/(rate*2.)));
         blendFrames_=std::max(1,int(std::ceil(.1*rate/hop)));blendRemaining_=0;
         drift_.prepare(rate,hop,channels,bins);
-        valid_=false;qualified_=false;anchor_={};working_={};variability_={};cancel();
+        valid_=factory_=false;qualified_=false;anchor_={};working_={};variability_={};cancel();
     }
+    // Called only on an unpublished core. A factory seed is not a qualified capture.
+    void seedFactory(const Powers& powers) noexcept {
+        anchor_=working_=powers;valid_=factory_=true;
+    }
+    bool factory() const noexcept {return factory_;}
     bool begin() noexcept {
         if(learning_)return false;
         candidate_={};checkpoint_={};energy_={};checkpointEnergy_={};windowEnergy_={};
@@ -33,7 +38,7 @@ public:
         boundary_=windowAccepted_=seedReset_=seedRetried_=windowVeto_=false; seedWindows_=0;seedLevel_={};
         learning_=true;idle_=0;drift_.reset();return true;
     }
-    void clear() noexcept {cancel();blendRemaining_=0;valid_=qualified_=false;anchor_={};working_={};variability_={};checkpoint_={};checkpointCount_=0;}
+    void clear() noexcept {cancel();blendRemaining_=0;valid_=factory_=qualified_=false;anchor_={};working_={};variability_={};checkpoint_={};checkpointCount_=0;}
     void cancel() noexcept {learning_=false;idle_=0;drift_.reset();}
     // Revoke the extra Voice authority at a policy boundary, not on each
     // foreground frame. No Learn invalidation or new profile transaction.
@@ -179,7 +184,7 @@ public:
             const double second=acceptedSquares_[c]/count_;
             variability_[c]=mean>1e-12?float(std::sqrt(std::max(0.,second/(mean*mean)-1.))):0.f;
         }
-        qualified_=valid_=true;return LearnResult::accepted;
+        factory_=false;qualified_=valid_=true;return LearnResult::accepted;
     }
     // Ordinary confirmed-idle tracking retains the original 70-130% bounds.
     // An independently qualified coherent upward drift may extend working PSD,
@@ -221,6 +226,6 @@ private:
     std::array<float,2> seedLevel_{};
     bool boundary_=false,windowAccepted_=false,seedReset_=false,seedRetried_=false,windowVeto_=false;
     float alpha_=0,seedFloor_=0;
-    bool valid_=false,learning_=false,qualified_=false;
+    bool valid_=false,learning_=false,qualified_=false,factory_=false;
 };
 } // namespace armix::builtin_fx::anti_noiz

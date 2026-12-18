@@ -76,6 +76,31 @@ inline ApprovedNativeControlIntent translateApprovedNativeControl(
     // before passing device/graph/roster-fenced native identities.
     // GAIN is a REAL pre-insert PCM scalar; never alias SET_FADER, the ASIO
     // microphone preamp or an unadmitted browser-only `trim` variable.
+    if(op=="SET_INPUT_POLARITY") {
+        if(!approvedHasOperation(caps.getProperty("supportedOps",{}),"SET_INPUT_POLARITY")||
+           !approvedHasOperation(installedBus.getProperty("supportedOps",{}),"NATIVE_SET_INPUT_POLARITY"))
+            return reject("NATIVE_INPUT_POLARITY_NOT_ADMITTED");
+        juce::var owner,producer;
+        for(const auto& row:*rows.getArray())
+            if(row.getProperty("id",{})==ids)owner=row;
+        for(const auto& row:*nativeRows.getArray())
+            if(row.getProperty("id",{})==ids)producer=row;
+        const auto prior=owner.getProperty("controls",{}).getProperty("polarityInverted",{});
+        const auto value=publicIntent.getProperty("payload",{}).getProperty("value",{});
+        if(owner.getProperty("role",{})!=juce::var("INPUT")||
+           producer.getProperty("role",{})!=juce::var("INPUT")||!prior.isBool()||
+           prior!=producer.getProperty("polarityInverted",{})||!value.isBool())
+            return reject("INVALID_INPUT_POLARITY_OR_READBACK");
+        auto translated=std::make_unique<juce::DynamicObject>();
+        translated->setProperty("requestId",request);
+        translated->setProperty("deviceEpoch",epoch);
+        translated->setProperty("baseGraphRevision",revision);
+        translated->setProperty("baseRosterRevision",roster);
+        translated->setProperty("targetChannelId",ids);
+        translated->setProperty("operation","NATIVE_SET_INPUT_POLARITY");
+        translated->setProperty("payload",publicIntent.getProperty("payload",{}));
+        return {juce::var(translated.release()),{}};
+    }
     if(op=="SET_INPUT_GAIN") {
         if(!approvedHasOperation(caps.getProperty("supportedOps",{}),"SET_INPUT_GAIN")||
            !approvedHasOperation(installedBus.getProperty("supportedOps",{}),
@@ -680,6 +705,13 @@ inline bool executeApprovedNativeControl(Engine& engine,
             if(nativeError&&!result.accepted)*nativeError=result.error;
             return result.accepted&&result.error&&result.error[0]==0;
         }else return false;
+    }
+    if(operation=="NATIVE_SET_INPUT_POLARITY") {
+        const auto inverted=payload.getProperty("value",{});
+        if(!inverted.isBool())return false;
+        if constexpr(requires(Engine& e){e.setNativeInputPolarity(epoch,revision,channel,true);})
+            return engine.setNativeInputPolarity(epoch,revision,channel,static_cast<bool>(inverted));
+        return false;
     }
     if(operation=="NATIVE_SET_INPUT_GAIN") {
         double gain=0.;

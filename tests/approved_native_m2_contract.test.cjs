@@ -1858,7 +1858,11 @@ test("Native FX GUI routes through ChannelId PCM with no operator MONITOR ritual
  assert.match(main,/engine_\.installNativeVst3\(/);
  assert.match(contract,/if \(operation === "LOAD_INSERT"\)/);
  assert.match(contract,/ch\.inserts\[payload\.slot\]\?\.catalogId===payload\.catalogId/);
- assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true,nullptr,nullptr,false,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(ep\)\)/);
+ const attach=lab.slice(lab.indexOf("NativeBusResult attachNativeInsert("),lab.indexOf("NativeBusResult editNativeFxRack("));
+ assert.match(attach,/expectedEpoch,epoch\(\),explicitlyDisarmed,std::move\(fx\),false,true,nullptr,nullptr,\s*zeroLatencyDynamics&&!explicitlyDisarmed,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(expectedEpoch\)\)/);
+ const move=lab.slice(lab.indexOf("NativeBusResult editNativeFxRack("),lab.indexOf("// Exact current owner + revision"));
+ assert.match(move,/const bool continuousMove=target\.value&&!outputsDisarmed;[\s\S]*?fx\.rackJoin=source;[\s\S]*?if\(target!=source\)fx\.rackMoveDestination=target;/);
+ assert.match(move,/sameEpochExternalCount\(ep\)\);[\s\S]*?if\(!committed\.ok\(\)\)[\s\S]*?return reply;/);
  assert.match(pub,/verifiedInternalFxOnly/);
  for(const [start,end] of [
    ["installNativeBuiltInFx(","bool selectNativeMusicTempoSource("],
@@ -4197,7 +4201,11 @@ test("O2 independent per-track external ASIO transactions and clear rejected ACK
 test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Monitor click",()=>{
  const native=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
  const routing=read("src/LiveDryRoutingLab.h");
- const start=native.indexOf('if(action=="routingExternalOutput")');
+ // Anchor the actual mutating handler, not the earlier BUSY receipt router.
+ const start=native.indexOf('if(action=="routingExternalOutput") {');
+ assert.equal(native.indexOf('if(action=="routingExternalOutput") {',start+1),-1,"one mutating EXT handler");
+ const busyReceipt=native.indexOf('if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);');
+ if(busyReceipt>=0)assert.ok(busyReceipt<start,"busy receipt remains separate from physical mutation");
  const end=native.indexOf('if(action=="routingChannelPatch")',start);
  assert.ok(start>=0&&end>start,"real native external-output action is present");
  const control=native.slice(start,end);
@@ -7762,7 +7770,7 @@ test("P0 bounded editor retry stays on same owner and native failure class",()=>
 test("P0 native busy guard and all physical presentations produce explicit receipts",()=>{
  const m=read("src/Main.cpp"),w=read("src/NativeOwnedFloatingWindow.h");
  assert.match(m,/const bool outputIntent=action=="monitor"&&args\.getProperty\("value",\{\}\)\.isBool\(\)/);
- assert.match(m,/if\(deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent\)\{/);
+ assert.match(m,/if\(deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent && !catalogPreference\)\{/);
  const monitor=m.split('else if (action == "monitor" && value.isBool())')[1].split('else if (action == "dryTest"')[0];
  assert.match(monitor,/if \(arm && deviceApply_\.busy\(\)\)/);
  assert.match(monitor,/setOutputHoldReason\(arm\?nullptr:"OPERATOR_STOP"\)/);
@@ -8159,7 +8167,15 @@ test("FAST workflow directly opens active ASIO vendor panel and one native secon
  assert.match(vendor,/finishAudioSetupAndRecoverMixer\(\)/);
  assert.doesNotMatch(vendor,/AudioSetupWindow|setMonitorEnabled\(true\)/);
  const enable=e.slice(e.indexOf("juce::String enableSecondaryOutput("),e.indexOf("juce::String armSecondaryOutput("));
- assert.match(enable,/connectSecondaryOutput\(selected,expectedEndpointId\)/);assert.match(enable,/armSecondaryOutput\(true\)/);
+ assert.match(enable,/connectSecondaryOutput\(selected,expectedEndpointId,allowExtSum\)/);
+ assert.match(enable,/armSecondaryOutput\(true\)/);
+ const shared=e.slice(e.indexOf("if(allowExtSum||extWasapi_.owns"),e.indexOf("const auto error=secondaryOutput_.open(selected,device->getName()"));
+ assert.match(shared,/!allowExtSum\|\|\(!dlms&&!canShareWithExt\(selected,expectedEndpointId\)\)/);
+ assert.match(shared,/dlms&&!hasDlmsWasapiChoice\(shared\)/);
+ assert.match(shared,/current.selection.id!=expectedEndpointId/);
+ assert.match(shared,/extWasapi_\.plainReady\(current.selection,epoch,dlms\)/);
+ assert.match(shared,/secondaryOutput_\.openShared\(selected,expectedEndpointId/);
+ assert.doesNotMatch(shared,/secondaryOutput_\.open\(/);
  assert.doesNotMatch(enable,/setMonitorEnabled|setOutputMuted/);
  assert.match(s,/createAudioIODeviceType_WASAPI\(juce::WASAPIDeviceMode::shared\)/);
  assert.match(s,/createDevice\(target,\{\}\)/);assert.doesNotMatch(s,/manager_\.initialise/);
@@ -8175,7 +8191,7 @@ test("FAST-U1 vendor restart restores only captured full endpoint identity once"
  assert.match(r,/outputArmRevision\(\)!=p.revision/);
  assert.match(r,/p.waitForMain&&!engine_.isMonitorEnabled\(\)/);
  assert.match(r,/pendingVendorStream_\.reset\(\);\s*const auto error=engine_.restoreSecondaryOutput/);
- assert.match(e,/connectSecondaryOutput\(intent.name,intent.endpointId\)/);
+ assert.match(e,/connectSecondaryOutput\(intent.name,intent.endpointId,intent.shareExt\)/);
  assert.match(s,/selected.selection.id!=expectedEndpointId/);
  assert.match(s,/endpointId_=selected.selection.id/);
  assert.doesNotMatch(r,/setMonitorEnabled|setOutputMuted/);
@@ -8282,7 +8298,7 @@ test("U3 Stop supersedes native opens and approved output selection pins invento
  const n=read("src/Main.cpp"),b=read("web/approved-native-bridge.js"),e=read("src/LiveAudioEngine.h");
  assert.match(n,/secondaryPublishedIds_\.emplace\(label,ep.id\)/);
  assert.match(n,/token!=secondaryPublishedInventory_/);
- assert.match(n,/engine_\.enableSecondaryOutput\(value.toString\(\),expected\)/);
+ assert.match(n,/engine_\.enableSecondaryOutput\(value\.toString\(\),expected,!expected\.empty\(\)&&\s*bool\(args\.getProperty\("allowExtSum",false\)\)\)/);
  assert.match(n,/engine_\.disarmSecondaryOutput\(\);\s*pendingSecondaryStop_=args/);
  assert.match(n,/generation!=secondaryRetry_\.generation\(\)/);
  assert.match(e,/secondaryOutput_\.endpointId\(\)==expectedEndpointId/);
@@ -8334,7 +8350,9 @@ test("U4 preserves authored monitor WIREs and reuses healthy prepared render aft
  const e=read("src/LiveAudioEngine.h");const f=e.slice(e.indexOf("juce::String restoreSecondaryOutput("),e.indexOf("void disarmSecondaryOutput()"));
  assert.match(f,/secondaryOutput_\.ready\(\)&&!secondaryOutput_\.faulted\(\)/);
  assert.match(f,/current.selection.id!=intent.endpointId/);
- assert.ok(f.indexOf("return armSecondaryOutput(true);")<f.indexOf("connectSecondaryOutput(intent.name,intent.endpointId)"));
+ const reuse=f.indexOf("return armSecondaryOutput(true);");
+ const reconnect=f.indexOf("connectSecondaryOutput(intent.name,intent.endpointId,intent.shareExt)");
+ assert.ok(reuse>=0&&reconnect>reuse);
 });
 
 
@@ -8586,16 +8604,30 @@ test("no stock JUCE device selector survives in the production host",()=>{
 
 test("startup recovery and update use branded non-modal native notice, not stock JUCE",()=>{
  const host=read("src/Main.cpp");
+ const floatingChrome=read("src/ArSonFloatingCloseButton.h");
+ const mixerChrome=read("src/ArSonWindowChrome.h");
+ assert.match(host,/#include "ArSonFloatingCloseButton\.h"/);
+ assert.match(host,/#include "ArSonWindowChrome\.h"/);
+ assert.match(floatingChrome,/class FloatingCaptionLookAndFeel : public juce::LookAndFeel_V4[\s\S]*?createDocumentWindowButton\(int kind\) override[\s\S]*?if\(kind==juce::DocumentWindow::closeButton\)return new FloatingCloseButton;/);
+ assert.match(mixerChrome,/class MixerCaptionLookAndFeel final[\s\S]*?createDocumentWindowButton \(int kind\) override[\s\S]*?return new MixerCaptionButton \(kind\);/);
+ assert.match(host,/armix::ui::MixerCaptionLookAndFeel mixerCaption_;/);
+ assert.match(host,/setLookAndFeel\s*\(&mixerCaption_\);/);
+ const assertNoticeCaption=(notice)=>{
+  assert.match(notice,/armix::ui::FloatingCaptionLookAndFeel caption_;/);
+  assert.match(notice,/setLookAndFeel\(&caption_\);/);
+  assert.match(notice,/setLookAndFeel\(nullptr\);/);
+  assert.match(notice,/ArSonNoticeButton/);
+ };
  assert.doesNotMatch(host,/juce::NativeMessageBox::showAsync|juce::AlertWindow/);
  const recovery=host.slice(host.indexOf("class ArSonRecoveryNotice"),host.indexOf("class Browser final"));
- assert.match(recovery,/MixerCaptionLookAndFeel/);assert.match(recovery,/ArSonNoticeButton/);
+ assertNoticeCaption(recovery);
  assert.match(recovery,/clearContentComponent\(\)/);assert.match(recovery,/MessageManager::callAsync/);
  assert.match(recovery,/if\(accepted\)juce::URL/);
  const archive=host.slice(host.indexOf('if(commandLine.trim()=="--archive-mixer-session"'),host.indexOf("// Paint the approved dark native splash"));
  assert.match(archive,/if\(!accepted\)\{systemRequestedQuit\(\);return;\}/);
  assert.match(archive,/quarantineForStartupRecovery/);
  const update=host.slice(host.indexOf("class ArSonMixUpdateNotice"),host.indexOf("class ConsoleApp"));
- assert.match(update,/MixerCaptionLookAndFeel/);assert.match(update,/ArSonNoticeButton/);
+ assertNoticeCaption(update);
  assert.match(update,/onAccept_ && onAccept_\(\)/);
 });
 
@@ -8644,7 +8676,11 @@ test("Session MON retains verified preference without implying output ARM",()=>{
  assert.deepEqual(pick(["Other"],"Speakers",true),{value:"__armix_saved_missing__",label:"Saved device unavailable · off",endpoint:""});
  assert.equal(pick(["CABLE Input"],"",false).value,"");
  const n=read("src/Main.cpp"), b=read("web/approved-native-bridge.js");
- assert.match(n,/preferenceSaved=rememberSecondaryPreference\(name,engine_\.secondarySelectedEndpointId\(\),true,engine_\.secondaryArmed\(\)\)/);
+ assert.match(n,/preferenceSaved=rememberSecondaryPreference\(name,engine_\.secondarySelectedEndpointId\(\),\s*true,engine_\.secondaryArmed\(\),engine_\.secondarySharesExt\(\)\)/);
+ assert.match(n,/setProperty\("shareExt",wanted\.shareExt\)/);
+ assert.match(n,/const bool protectedDlms=engine_\.hasDlmsIntentForEndpoint\(wanted\.id\);/);
+ assert.match(n,/const bool shared=protectedDlms\|\|\(wanted\.shareExt&&engine_\.hasExtIntentForEndpoint\(wanted\.id\)\);/);
+ assert.match(n,/if\(shared&&!\(protectedDlms\?engine_\.canShareWithDlms\(wanted\.name,wanted\.id\):\s*engine_\.canShareWithExt\(wanted\.name,wanted\.id\)\)\)return;/);
  assert.match(b,/active&&v\.name\?v\.name:saved\.value/);
  assert.match(b,/value==="__armix_saved__"\|\|value==="__armix_saved_missing__"\)return/);
 });
@@ -8669,7 +8705,9 @@ test("Channel context menu exposes non-destructive FX save and real native recei
  assert.doesNotMatch(choose,/operatorOutputMuted_|setMonitorEnabled|disarmSecondaryOutput|fxRackConsent_/);
  assert.match(choose,/runRackFileOperation\(ep,rev,needsQuiet,false/);
  assert.match(choose,/prepareRackFile/);
- assert.match(choose,/rackArchive\(\[file,rack\]\{return Archive::save/);
+ assert.match(choose,/rackArchive\(\[file,rack,track,manifest\]\{\s*return track\?armix::storage::NativeTrackExport::save\(file,\*manifest,\*rack\):Archive::save\(file,\*rack\);/);
+ assert.match(choose,/const auto extension=juce::String\(track\?"\.zip":"\.arfx"\);/);
+ assert.match(choose,/file=file\.withFileExtension\(extension\);\s*if\(file\.exists\(\)\)return finish\("FAILED"/);
  const transition=n.slice(n.indexOf("void finishRackTransition("),n.indexOf("void chooseFxRackFile("));
  assert.match(transition,/physicalBusPatchFadeReady\(\)/);
  assert.match(transition,/rackOutputRevisionObserved\(job.epoch,job.revision\)/);
@@ -8679,7 +8717,6 @@ test("Channel context menu exposes non-destructive FX save and real native recei
  assert.match(choose,/retireStaleRoutedEditors\(\)/);
  assert.doesNotMatch(choose,/closeAllPluginEditors\(\)/);
  assert.match(n,/cancelPendingFxRackTransition\("Cancelled by emergency stop"\)/);
- assert.match(n,/file=file\.withFileExtension\("\.arfx"\)/);
  assert.match(b,/notice\?\.error===true\|\|rackReceipt/);
 });
 
@@ -8709,6 +8746,15 @@ test("V6 native window resize keeps WebView out of the eight-direction grip",()=
  assert.match(chrome,/drawResizableWindowBorder[\s\S]*g\.drawRect \(0, 0, w, h, 1\)/);
 });
 
+
+test("SVG MAIN is full bleed while the Windows resize hit zones remain live",()=>{
+ const native=read("src/Main.cpp");
+ const border=native.slice(native.indexOf("    juce::BorderSize<int> getBorderThickness() const override"),
+                           native.indexOf("    WindowControlKind findControlAtPoint (juce::Point<float> point) const override"));
+ assert.match(border,/#if JUCE_WINDOWS && defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s+if \(!isUsingNativeTitleBar\(\)\)\s+return \{\};/);
+ assert.match(border,/#endif\s+if \(hasOperatorResizeGrip\(\)\)\s+return juce::BorderSize<int> \(armix::windowchrome::resizeEdge\)/);
+ assert.match(native,/if\(!content\|\|content->getBounds\(\)!=getLocalBounds\(\)\)\{\s+diagnostics_\.record\("NATIVE_MIXER_WINDOW_GEOMETRY"/);
+});
 
 test("V6 Player window owns only desktop presentation, never another player engine",()=>{
  const native=read("src/Main.cpp"),js=read("site/preview-v2/assets/arson-player.js"),bundle=read("scripts/build_approved_native_gui.py");
@@ -8997,7 +9043,7 @@ test("Offline SOF unity reset uses the saved SEND path, not admitted PCM",()=>{
 
 test("Busy native device transaction sends correlated terminal NACKs without touching driver or graph",()=>{
  const native=read("src/Main.cpp"),coordinator=read("src/NativeDeviceApplyCoordinator.h");
- const start=native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)');
+ const start=native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent && !catalogPreference)');
  const end=native.indexOf('// Graph/epoch checks also reject stale deferred recovery.',start);
  assert.ok(start>=0&&end>start);
  const busy=native.slice(start,end);
@@ -9044,9 +9090,9 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.match(helper,/emitFxAddResult\(static_cast<int>\(args\.getProperty\("requestId",0\)\)/);
  assert.match(helper,/if\(!catalog_\.busy\(\)\)\{[\s\S]*?setProperty\("rejected",true\)/);
  assert.match(helper,/emitEventIfBrowserIsVisible\("arMixScanProgress",progress\)/);
- assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"[\s\S]*?emitCatalog\(\)/);
+ assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"\|\|action=="setPluginListed"[\s\S]*?emitCatalog\(\)/);
  assert.doesNotMatch(helper,/scanDefaults\(|tryBegin\(|setFavorite\(|removeDirectory\(|chooseImport\(/);
- const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
+ const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent && !catalogPreference)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
  assert.match(busy,/else if\(rejectPluginCatalogAction\(action,args,/);
  const studio=native.slice(native.indexOf('if ((studioBackupBusy_ || nativeShowBusy_) && (action.startsWith'),native.indexOf('// Native structural VST3 edits'));
  assert.match(studio,/if\(rejectPluginCatalogAction\(action,args,[\s\S]*?\)\)return;/);
@@ -9601,8 +9647,13 @@ test("Show confirmations are correlated and bounded; worker completion waits for
    assert.ok(end>start);
    const block=native.slice(start,end);
    assert.match(block,/const auto requestId=args.getProperty\("requestId",\{\}\)/);
-   assert.equal((block.match(/setProperty\("requestId",requestId\)/g)||[]).length,2);
+   assert.match(block,new RegExp('rejectNativeShowReceipt\\("arMixNativeShow'+action+'Ack",requestId,'));
+   assert.match(block,/setProperty\("requestId",requestId\)/);
  }
+ const receipt=native.slice(native.indexOf('void publishNativeShowReceipt'),native.indexOf('// ChannelId Show uses'));
+ assert.match(receipt,/nativeMixerHost_->showReceipt\(event,ack\)[\s\S]*?if\(browser_\.loaded\)/,
+   'native Show receipts do not depend on allocating WebView first');
+ assert.match(receipt,/rejectNativeShowReceipt[\s\S]*?setProperty\("requestId",id\)/);
  assert.match(worker,/if\(isThreadRunning\(\)\) \{\s*juce::Timer::callAfterDelay\(1,/);
  assert.match(worker,/if\(done\)done\(std::move\(\*delivered\)\)/);
  assert.match(bridge,/showPending!==null\|\|hardware\?\.raw\?\.nativeShowBusy===true/);
@@ -9674,11 +9725,23 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  assert.equal(writes,0);assert.equal(picker.value,"music");assert.equal(picker.disabled,false);
  state.drag=null;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
- const beforeTransport=writes;
  state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
- assert.equal(picker.disabled,false);assert.equal(writes,beforeTransport);
- // Ordinary transport holds the command admission fence, not the visual
- // availability. Only timeout recovery actually disables the selector.
+ assert.equal(picker.disabled,false,"transport hold must not flicker the preset control");assert.equal(writes,1);
+ const listeners={};state.root={addEventListener:(type,fn,opts)=>{assert.equal(opts.capture,true);listeners[type]=fn;}};
+ const fenceStart=source.indexOf('for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","keydown","keyup","wheel","input"])');
+ const fenceEnd=source.indexOf('$("skPreset").addEventListener("change"',fenceStart);
+ assert.ok(fenceStart>=0&&fenceEnd>fenceStart,"capture admission fence present");
+ vm.runInNewContext(source.slice(fenceStart,fenceEnd),state);
+ function attempt(type,key="",inside=true){
+  let blocked=false,prevented=false;
+  listeners[type]({type,key,target:{closest:()=>inside},cancelable:true,preventDefault:()=>{prevented=true;},stopImmediatePropagation:()=>{blocked=true;}});
+  return blocked&&prevented;
+ }
+ for(const type of Object.keys(listeners))assert.equal(attempt(type),true,"hold blocks "+type);
+ assert.equal(Object.keys(listeners).length,9);
+ assert.equal(attempt("keydown","Tab"),false);assert.equal(attempt("click","",false),false);
+ state.pending=null;assert.equal(attempt("click"),false);
+ assert.match(source,/!presetAvailable\(draft\)\|\|!preset\|\|pending\?\.holdOrbitPhase/);
  state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
  assert.equal(picker.disabled,true);
  state.pending=null;state.renderPresetPicker({renderMode:9});

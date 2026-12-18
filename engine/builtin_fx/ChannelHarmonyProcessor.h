@@ -27,8 +27,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override {return false;} // approved WebView2 editor
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
         return b.getMainInputChannelSet()==juce::AudioChannelSet::stereo() &&
                b.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -299,3 +304,10 @@ private:
     double sampleRate_=0.;bool ready_=false,published_=false;
 };
 } // namespace armix::builtin_fx
+
+#if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
+#include "LegacyHarmonyNativeEditor.h"
+inline juce::AudioProcessorEditor* armix::builtin_fx::ChannelHarmonyProcessor::createEditor(){
+    return new armix::builtin_fx::LegacyHarmonyNativeEditor(*this);
+}
+#endif

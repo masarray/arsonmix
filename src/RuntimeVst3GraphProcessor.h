@@ -80,8 +80,8 @@ public:
         // last recovery checkpoint. No IPC, wait or vendor call here.
         if(!stateSnapshotQuiescent())throw std::runtime_error("Isolated state receipt unavailable");
         out=checkpoint_;
-        // Vendor-originated scalar notifications may race the copy even
-        // with the editor closed. Never return a now-stale receipt.
+        // Vendor-originated scalar notifications may race the copy.
+        // A stable editor lifetime is allowed; a stale revision is not.
         if(!stateSnapshotQuiescent()){
             invalidateFreshState();out.reset();
             throw std::runtime_error("Isolated state changed during capture");
@@ -99,7 +99,6 @@ public:
         return freshStateReady_&&!parameterWorkPending()&&!needsReprepare()&&fault()==Host::Fault::none&&
             !pending_&&!editorCommand_&&editorResult_!=EditorResult::pending&&!closeRequested_&&active_->ready()&&
             !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
-            !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             (!orbitActive()||(active_->shared()->orbitHeld.load(std::memory_order_acquire)&&
                               active_->shared()->orbitCaptureHold.load(std::memory_order_acquire)))&&
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==freshStateRevision_&&
@@ -114,8 +113,6 @@ public:
         // Wait for its receipt, rather than rejecting the next Save/Show
         // while the vendor HWND is asynchronously closing.
         if(closeRequested_||editorCommand_==2)return FreshState::pending;
-        if(active_->shared()->editorOpen.load(std::memory_order_acquire))
-            return FreshState::rejected;
         if(stateSnapshotQuiescent())return FreshState::ready;
         if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending())return FreshState::pending;
         invalidateFreshState();
@@ -931,7 +928,7 @@ private:
             }
         }
         const bool open=active_->shared()->editorOpen.load(std::memory_order_acquire)!=0;
-        if(open)invalidateFreshState();
+        if(open!=editorWasOpen_)invalidateFreshState();
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
         if(active_->controllerStalled()){

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../engine/browser/BrowserSourceIdentity.h"
+#include "../engine/core/StandbyMeterMailbox.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include "Vst3DescriptionCache.h"
 #include "RuntimeVendorCrashJournal.h"
@@ -129,6 +130,8 @@ public:
         armix::device::JuceActivePortSnapshot::Fault reason;
         if(!armix::device::JuceActivePortSnapshot::capture(
                device,generation,snapshot,reason))return;
+        auxLimiterRelease_.store(armix::mixer::DynamicPreparedMixerBlock::auxLimiterRelease(
+            device->getCurrentSampleRate()),std::memory_order_release);
         const int inputs=snapshot.inputs.enabledCount;
         const int outputs=snapshot.outputCount;
         if(inputs<0 || outputs<2) return; // output-only is a real SILENT native session
@@ -1605,7 +1608,7 @@ public:
     }
     NativeBusResult editNativeFxRack(std::uint64_t ep,std::uint64_t revision,
             std::uint64_t rosterRevision,armix::mixer::ChannelId source,std::size_t slot,
-            const juce::String& token,armix::mixer::ChannelId target,std::size_t position) {
+            const juce::String& token,armix::mixer::ChannelId target,std::size_t position,bool outputsDisarmed=false) {
         using namespace armix::mixer;
         NativeBusResult reply;reply.error="STALE_NATIVE_FX_RACK";
         if(!channelIdPhysicalPcmActive()||!ready()||ep!=epoch()||
@@ -1629,10 +1632,19 @@ public:
             fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
+            const bool continuousMove=target.value&&!outputsDisarmed;
+            if(continuousMove){
+                fx.rackJoin=source;
+                if(target!=source)fx.rackMoveDestination=target;
+            }
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                revision,ep,epoch(),false,std::move(fx),false,true,nullptr,nullptr,false,{},0,{},false,false,false,
+                revision,ep,epoch(),outputsDisarmed,std::move(fx),false,true,nullptr,nullptr,continuousMove,{},0,{},false,false,false,
                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
-            if(!committed.ok()){reply.error="NATIVE_FX_RACK_PCM_COMMIT_REJECTED";return reply;}
+            if(!committed.ok()){
+                reply.error=continuousMove?"FX move would change live latency or routing; current racks retained. Stop outputs to move."
+                                          :"NATIVE_FX_RACK_PCM_COMMIT_REJECTED";
+                return reply;
+            }
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
             reapplyExternalOutputsSameEpoch();nativeStructureLive_=true;
@@ -1748,7 +1760,8 @@ public:
         }
         return true;
     }
-    bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot) const noexcept {
+    bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot,
+                                  bool explicitPortable=false) const noexcept {
         const auto& owners=nativeAccepted_.fxOwners;
         if(!owners)return false;
         const auto count=owners->insertCount(target);
@@ -1756,13 +1769,13 @@ public:
         for(std::size_t i=0;i<count;++i){
             if(slot>=0&&i!=static_cast<std::size_t>(slot))continue;
             const auto* owner=owners->ownerForControl(target,i);
-            if(!owner||!*owner||!(*owner)->supportsLiveStateSnapshot())return false;
+            if(!owner||!*owner||!supportsSessionLiveCapture(**owner,explicitPortable))return false;
         }
         return true;
     }
     juce::String captureRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target,int slot,const juce::String& token,
-            armix::storage::FxRackFile& result,bool live) {
+            armix::storage::FxRackFile& result,bool live,bool explicitPortable=false) {
         if(!rackFileTargetCurrent(ep,rev,roster,target))return "FX rack changed or unsupported";
         try {
             auto owners=nativeAccepted_.fxOwners;
@@ -1788,7 +1801,7 @@ public:
                 armix::storage::FxState fx;
                 fx.catalogId=(*owner)->catalogId;fx.name=(*owner)->name;
                 fx.bypass=(*owner)->bypassRequested.load(std::memory_order_acquire);
-                const bool captured=live?(*owner)->captureLiveState(fx.binary):
+                const bool captured=live?captureAcceptedLiveFxState(**owner,fx.binary,explicitPortable):
                     (*owner)->tryCaptureState(fx.binary);
                 if(!captured||((*owner)->nativeControl&&fx.binary.getSize()==0))
                     return "FX state unavailable; wait for pending edits and retry";
@@ -1804,10 +1817,12 @@ public:
     NativeBusResult replaceRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t rosterRev,
             armix::mixer::ChannelId target,std::vector<FxGraph::InstanceLease> fresh,
             bool append,bool rackBypassed,int removeSlot,const juce::String& token,
-            bool outputsDisarmed,const armix::mixer::LegacyPresetMix* presetMix=nullptr) {
+            bool outputsDisarmed,const armix::mixer::LegacyPresetMix* presetMix=nullptr,
+            const armix::mixer::NativeTrackMix* trackMix=nullptr) {
         using namespace armix::mixer;
         NativeBusResult reply;reply.error="FX_RACK_STALE_OR_OUTPUT_ARMED";
         if(presetMix&&(append||removeSlot>=0||target!=nativeAccepted_.graph.ids.inputs[0]))return reply;
+        if(trackMix&&(presetMix||append||removeSlot>=0))return reply;
         if((presetMix&&!outputsDisarmed)||!rackFileTargetCurrent(ep,rev,rosterRev,target))return reply;
         try{
             const auto& prior=*nativeAccepted_.fxOwners;
@@ -1830,7 +1845,7 @@ public:
             }
             DynamicChannelRoster roster;DynamicChannelFxLeaseBank prepared;
             if(!prepareNativeFxRackReplacement(ep,rev,rosterRev,nativeAccepted_.graph.roster,
-                 prior,target,std::move(fresh),rackBypassed,roster,prepared,presetMix)){
+                 prior,target,std::move(fresh),rackBypassed,roster,prepared,presetMix,trackMix)){
                 reply.error="FX_RACK_PREPARE_REJECTED";return reply;
             }
             auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(prepared));
@@ -2391,6 +2406,15 @@ public:
                nativeAccepted_.graph.roster.find(p.id))
                 return p.id;
         return {};
+    }
+
+    juce::String verifiedNativeMediaChannelName(std::uint64_t deck,armix::mixer::ChannelId id,
+                                                std::uint64_t ep,std::uint64_t rev) const {
+        const auto current=nativeAccepted_.pcmRevision;
+        if(!id.value||current<rev||!nativeTopologyMatches(ep,current)||
+           renderedNativeRevision()!=current||nativePlayerSource(deck)!=id)return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        return row?juce::String(row->name):juce::String{};
     }
 
     struct ApplicationRestoreLease {std::uint64_t epoch{},revision{},roster{};};
@@ -3675,6 +3699,31 @@ public:
         nativeControlDirty_=true;
         return true;
     }
+    bool setNativeAuxOutputLimiter(std::uint64_t epochValue,std::uint64_t revision,
+                                   armix::mixer::ChannelId id,bool enabled) noexcept {
+        if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epochValue||
+           epochValue!=epoch()||revision!=nativeAccepted_.pcmRevision)return false;
+        const auto* channel=nativeAccepted_.graph.roster.find(id);
+        if(!channel||channel->role!=armix::mixer::ChannelRole::group||
+           !nativePublisher_.setAuxOutputLimiter(epochValue,revision,id,enabled))return false;
+        if(!nativeAccepted_.graph.roster.rememberLiveAuxOutputLimiter(id,enabled))return false;
+        nativeControlDirty_=true;
+        return true;
+    }
+    bool setNativeInputPolarity(std::uint64_t epochValue,std::uint64_t revision,
+                                armix::mixer::ChannelId id,bool inverted) noexcept {
+        if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epochValue||
+           epochValue!=epoch()||revision!=nativeAccepted_.pcmRevision)return false;
+        const auto* channel=nativeAccepted_.graph.roster.find(id);
+        if(!channel||channel->role!=armix::mixer::ChannelRole::input||
+           !nativePublisher_.setChannelPolarity(epochValue,revision,id,inverted))return false;
+        if(!nativeAccepted_.graph.roster.rememberLivePolarity(id,inverted)){
+            topologyFault_.store(true,std::memory_order_release);
+            return false;
+        }
+        nativeControlDirty_=true;
+        return true;
+    }
     bool setNativeWireSumGain(std::uint64_t epochValue,std::uint64_t revision,
                             armix::mixer::ChannelId id,float gain) noexcept {
         if(!channelIdPhysicalPcmActive()||
@@ -3827,9 +3876,10 @@ public:
             target->setProperty("id",juce::String(std::to_string(channel.id.value)));
             target->setProperty("name",juce::String(channel.name));channels.add(juce::var(target.release()));
             identity<<juce::String(std::to_string(channel.id.value))<<"/"<<juce::String(channel.name)<<"/"<<
-                static_cast<int>(channel.role)<<"/"<<static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
+                static_cast<int>(channel.role)<<"/"<<static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<static_cast<int>(channel.polarityInverted)<<"/"<<
                 channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
                 static_cast<int>(channel.mute)<<"/"<<static_cast<int>(channel.solo)<<"\n";
+            if(channel.auxOutputLimiter)identity<<"aux-ext-limiter:on\n";
             for(const auto& edge:channel.sends)
                 identity<<juce::String(std::to_string(edge.destination.value))<<"/"<<edge.gain<<"/"<<edge.pan<<"/"<<
                     static_cast<int>(edge.enabled)<<"/"<<static_cast<int>(edge.preFader)<<"\n";
@@ -3895,9 +3945,10 @@ public:
                 juce::String(std::to_string(input.deckId))<<"\n";
         for(const auto& channel:roster.channels()){
             fingerprint<<id(channel.id)<<"/"<<static_cast<int>(channel.role)<<"/"<<
-                static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
+                static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<static_cast<int>(channel.polarityInverted)<<"/"<<
                 channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
                 static_cast<int>(channel.mute)<<"/"<<static_cast<int>(channel.solo)<<"\n";
+            if(channel.auxOutputLimiter)fingerprint<<"aux-ext-limiter:on\n";
             for(const auto& edge:channel.sends)
                 fingerprint<<id(edge.destination)<<"/"<<edge.gain<<"/"<<edge.pan<<"/"<<
                     static_cast<int>(edge.enabled)<<"/"<<static_cast<int>(edge.preFader)<<"\n";
@@ -4198,8 +4249,8 @@ public:
         return true;
     }
     using DlmsStage=armix::lms::LiveSpeakerOutputStage;
-    struct DlmsPort {int physical=-1,ordinal=-1;juce::String name;bool occupied=false;};
-    std::vector<DlmsPort> dlmsPorts(const juce::StringArray& names) const {
+    struct DlmsPort {int physical=-1,ordinal=-1;juce::String name;bool occupied=false,sharesExternal=false;};
+    std::vector<DlmsPort> dlmsPorts(const juce::StringArray& names,const juce::String& shareAsioDevice={}) const {
         std::vector<DlmsPort> result;
         if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epoch())return result;
         const int count=callbackOutputCount_.load(std::memory_order_acquire);
@@ -4209,10 +4260,17 @@ public:
         const auto reserved=sink.reserved();
         for(std::size_t i=0;i<sink.reservedCount();++i)
             if(reserved[i]>=0&&reserved[i]<count)used.set(static_cast<std::size_t>(reserved[i]));
+        DlmsStage::Occupied canSum;
+        const auto ep=epoch();
         for(const auto& row:nativeAccepted_.graph.roster.channels()){
-            const auto pair=nativePublisher_.externalOutput(epoch(),nativeAccepted_.pcmRevision,row.id);
+            const auto pair=nativePublisher_.externalOutput(ep,nativeAccepted_.pcmRevision,row.id);
+            // Only an accepted direct ASIO EXT is eligible; a logical alias
+            // or an unknown occupant keeps exclusive ownership of its pins.
+            const bool verified=shareAsioDevice.isNotEmpty()&&externalOutputEpoch_==ep&&
+                !logicalOutputs_.assignedPort(row.id.value)&&
+                std::find(externalOutputVerified_.begin(),externalOutputVerified_.end(),row.id.value)!=externalOutputVerified_.end();
             for(int ordinal:{pair.first,pair.second})if(ordinal>=0&&ordinal<count)
-                used.set(static_cast<std::size_t>(ordinal));
+                (verified?canSum:used).set(static_cast<std::size_t>(ordinal));
         }
         result.reserve(static_cast<std::size_t>(count));
         for(int i=0;i<count;++i){
@@ -4220,7 +4278,10 @@ public:
             if(physical<0||physical>=names.size())continue;
             const auto name=names[physical];
             if(name.isEmpty()||armix::device::uniqueNamedPin(names,name)!=physical)continue;
-            result.push_back({physical,i,name,used.test(static_cast<std::size_t>(i))});
+            const auto index=static_cast<std::size_t>(i);
+            const bool occupied=used.test(index)||(shareAsioDevice.isNotEmpty()&&
+                logicalOutputPairReserved(shareAsioDevice,physical,physical));
+            result.push_back({physical,i,name,occupied,!occupied&&canSum.test(index)});
         }
         return result;
     }
@@ -4249,19 +4310,28 @@ public:
     // Route authority is an explicit selection against the current named device
     // inventory. Design and ordinary controls do not requery or reopen the driver.
     bool setDlmsRoute(std::uint64_t expected,const armix::device::JuceActivePortSnapshot& pins,
-                      double rate,const std::string& id,int physical,const juce::String& name,bool muted=true){
+                      double rate,const std::string& id,int physical,const juce::String& name,bool muted=true,bool explicitPatch=false){
         if(expected!=dlmsDesignRevision_||!dlmsDesign_||!channelIdPhysicalPcmActive()||
            !matchesSessionDevice(pins)||pins.epoch!=nativeAccepted_.deviceEpoch)return false;
         auto routes=dlmsStage_.desiredEpoch()==pins.epoch?dlmsStage_.routes():std::vector<DlmsStage::Route>{};
         std::erase_if(routes,[&](const auto& r){return r.outputId==id;});
-        const auto ports=dlmsPorts(pins.outputNames);
+        const auto ports=dlmsPorts(pins.outputNames,explicitPatch&&pins.typeName=="ASIO"?pins.deviceName:juce::String{});
         const auto it=std::find_if(ports.begin(),ports.end(),[&](const auto& p){
             return p.physical==physical&&p.name==name&&!p.occupied&&std::none_of(routes.begin(),routes.end(),[&](const auto& r){return r.ordinal==p.ordinal;});
         });
         if(it==ports.end())return false;
         const auto identity=(pins.typeName+"|"+pins.deviceName+"|"+name+"|"+juce::String(physical)).toStdString();
         routes.push_back({id,identity,it->ordinal,muted}); // preserve the selecting strip’s mute intent
-        return dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,*dlmsDesign_,std::move(routes),true);
+        if(!dlmsStage_.submit(pins.epoch,rate,nativeAccepted_.graph.request.maxFrames,pins.outputCount,
+            *dlmsDesign_,std::move(routes),true,it->sharesExternal?it->ordinal:-1))return false;
+        if(it->sharesExternal){
+            for(auto& patch:externalOutputAssignments_)
+                if(patch.playbackDevice==pins.deviceName&&(patch.left==physical||patch.right==physical)&&
+                   std::find(externalOutputVerified_.begin(),externalOutputVerified_.end(),patch.channel.value)!=externalOutputVerified_.end())
+                    patch.speakerProtected=true;
+            nativeControlDirty_=true;
+        }
+        return true;
     }
     int dlmsAuxFirstOrdinal() const noexcept {
         if(!channelIdPhysicalPcmActive()||nativeAccepted_.deviceEpoch!=epoch())return -1;
@@ -4269,15 +4339,19 @@ public:
         return physical>0&&DlmsStage::destinationCount(physical)>physical?physical:-1;
     }
     bool setDlmsAuxRoute(std::uint64_t expected,std::uint64_t ep,double rate,const std::string& id,
-                         int side,const std::string& identity,bool muted){
+                         int lane,const std::string& identity,bool muted,std::uint64_t speakerStamp,
+                         std::span<const int> refreshedLanes={}){
         const auto first=dlmsAuxFirstOrdinal();
-        if(first<0||side<0||side>=DlmsStage::extraChannels||ep!=epoch()||
+        if(first<0||lane<0||first+lane>=DlmsStage::destinationCount(first)||ep!=epoch()||
            expected!=dlmsDesignRevision_||!dlmsDesign_)return false;
-        const auto ordinal=first+side;
+        const auto ordinal=first+lane;
         auto routes=dlmsStage_.desiredEpoch()==ep?dlmsStage_.routes():std::vector<DlmsStage::Route>{};
         std::erase_if(routes,[&](const auto& r){return r.outputId==id;});
         if(std::any_of(routes.begin(),routes.end(),[&](const auto& r){return r.ordinal==ordinal;}))return false;
-        routes.push_back({id,identity,ordinal,muted});
+        for(auto& route:routes)if(route.ordinal>=first&&
+            std::find(refreshedLanes.begin(),refreshedLanes.end(),route.ordinal-first)!=refreshedLanes.end())
+            route.speakerStamp=speakerStamp;
+        routes.push_back({id,identity,ordinal,muted,speakerStamp});
         return dlmsStage_.submit(ep,rate,nativeAccepted_.graph.request.maxFrames,first,*dlmsDesign_,
                                  std::move(routes),true);
     }
@@ -4353,6 +4427,25 @@ public:
 #endif
     }
 
+    static bool captureAcceptedLiveFxState(armix::mixer::LiveChannelFxGraph::FxInstance& fx,
+                                          juce::MemoryBlock& bytes,bool explicitPortable) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(explicitPortable)
+            if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
+                if(!proxy->stateSnapshotQuiescent())return false;
+                try{
+                    // Copies a fresh verified single-use receipt. No vendor
+                    // call, IPC wait, render permit or FxInstance process lock.
+                    proxy->getStateInformation(bytes);
+                    return !bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&!fx.processFaulted();
+                }catch(...){bytes.reset();return false;}
+            }
+#else
+        juce::ignoreUnused(explicitPortable);
+#endif
+        return fx.captureLiveState(bytes);
+    }
+
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
@@ -4423,24 +4516,8 @@ public:
                        (*owner)->catalogId.isEmpty())
                         return "Native FX lease missing during capture";
                     juce::MemoryBlock bytes;
-                    bool captured=false;
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                    if(live&&explicitPortable)
-                        if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
-                            // CONTROL copies a single-use receipt, never waits on the
-                            // process, calls a vendor or takes FxInstance::processing.
-                            if(proxy->stateSnapshotQuiescent()){
-                                try{
-                                    proxy->getStateInformation(bytes);
-                                    captured=!bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&
-                                        !(*owner)->processFaulted();
-                                }catch(...){/* a worker parameter receipt changed; retry explicit Save */}
-                            }
-                            if(!captured)return "FX state not quiescent: "+(*owner)->name;
-                        }
-#endif
-                    if(!captured)
-                        captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
+                    const bool captured=live?captureAcceptedLiveFxState(**owner,bytes,explicitPortable):
+                                             (*owner)->tryCaptureState(bytes);
                     if(!captured)
                         return "FX state not quiescent: "+(*owner)->catalogId;
                     total+=static_cast<juce::int64>(bytes.getSize());
@@ -4496,6 +4573,7 @@ public:
         if(logicalOutputs_.assignedPort(channel.value))
             return "EXTERNAL OUT: channel owns a logical output; edit its logical reference";
         int left=-1,right=-1;
+        bool sharedLeft=false,sharedRight=false;
         armix::session::StoredExternalOutput candidate;
         candidate.channel=channel;
         if(!none) {
@@ -4523,6 +4601,16 @@ public:
             if(logicalOutputPairReserved(pins->deviceName,physicalLeft,physicalRight))
                 return "EXTERNAL OUT: physical pair reserved by logical output";
             if(!confirmed)return "EXTERNAL OUT: confirm the exact physical pair";
+            const auto dlmsOwns=[&](int pin){
+                if(dlmsStage_.desiredEpoch()!=expectedEpoch)return false;
+                const auto& routes=dlmsStage_.routes();
+                return std::any_of(routes.begin(),routes.end(),[&](const auto& route){return route.ordinal==pin;});
+            };
+            sharedLeft=dlmsOwns(left);sharedRight=dlmsOwns(right);
+            if((!sharedLeft&&dlmsStage_.externalPinProtected(expectedEpoch,left))||
+               (!sharedRight&&dlmsStage_.externalPinProtected(expectedEpoch,right)))
+                return "EXTERNAL OUT: confirm speaker routing in DLMS or choose another output pair";
+            candidate.speakerProtected=sharedLeft||sharedRight;
             candidate.left=physicalLeft;candidate.right=physicalRight;
             candidate.leftName=pins->outputNames[physicalLeft];
             candidate.rightName=pins->outputNames[physicalRight];
@@ -4540,6 +4628,9 @@ public:
         std::erase(verified,channel.value);
         if(!none)verified.push_back(channel.value);
         const auto outputCount=none?nativeAccepted_.hardware.activeOutputChannels:pins->outputCount;
+        // Publish the guard BEFORE the graph can observe the new pair.
+        if(sharedLeft)dlmsStage_.protectExternalPin(expectedEpoch,left);
+        if(sharedRight)dlmsStage_.protectExternalPin(expectedEpoch,right);
         if(!nativePublisher_.setExternalOutput(expectedEpoch,expectedRevision,
                 channel,left,right,outputCount))
             return "EXTERNAL OUT: native graph rejected; previous sound retained";
@@ -5082,7 +5173,8 @@ public:
         return current==std::numeric_limits<std::uint64_t>::max()?0:current+1;
     }
 
-    juce::var nativeBusStatus(bool retained=false) const {
+    juce::var nativeBusStatus(bool retained=false,
+                             const armix::rt::StandbyMeterMailbox::Frame* standby=nullptr) const {
         if(!nativeAccepted_.fxOwners ||
            (!retained && !channelIdPhysicalPcmActive()))return {};
         const auto* routing=nativePublisher_.acceptedRouting(
@@ -5109,7 +5201,7 @@ public:
                              "NATIVE_SET_SEND_ENABLED",
                              "NATIVE_SET_PROCESSING_FORMAT",
                              "NATIVE_SET_CHANNEL_MIX",
-                             "NATIVE_SET_INPUT_GAIN",
+                             "NATIVE_SET_INPUT_GAIN","NATIVE_SET_INPUT_POLARITY",
                              "NATIVE_SET_WIRE_SUM_GAIN",
                              "NATIVE_SET_CHANNEL_MUTE_SOLO",
                              "NATIVE_SET_BUS_MUTE_SOLO",
@@ -5205,6 +5297,12 @@ public:
         // callback-observed graph revision authorizes operator diagnosis.
         if(pcmMeterValid)state->setProperty("meterGraphRevision",
             juce::String(std::to_string(nativeAccepted_.pcmRevision)));
+        const bool standbyMeterValid=retained&&standby&&
+            standby->epoch==nativeAccepted_.deviceEpoch&&
+            standby->revision==nativeAccepted_.pcmRevision&&
+            !routing->channels.empty()&&standby->count==routing->channels.size();
+        if(standbyMeterValid)state->setProperty("standbyMeterGraphRevision",
+            juce::String(std::to_string(standby->revision)));
         std::size_t meterIndex=0;
         for(const auto& ch:routing->channels) {
             auto row=std::make_unique<juce::DynamicObject>();
@@ -5226,6 +5324,10 @@ public:
             if(const auto* accepted=nativeAccepted_.graph.roster.find(ch.id)) {
                 row->setProperty("fader",static_cast<double>(accepted->faderLinear));
                 row->setProperty("inputGain",static_cast<double>(accepted->inputGainLinear));
+                if(ch.role==armix::mixer::ChannelRole::input)
+                    row->setProperty("polarityInverted",accepted->polarityInverted);
+                if(ch.role==armix::mixer::ChannelRole::group)
+                    row->setProperty("auxOutputLimiter",accepted->auxOutputLimiter);
                 row->setProperty("wireSumGain",static_cast<double>(accepted->wireSumGainLinear));
                 row->setProperty("pan",static_cast<double>(accepted->pan));
                 row->setProperty("mute",accepted->mute);
@@ -5313,6 +5415,9 @@ public:
                     nativeMeterPeaksL_[meterIndex].load(std::memory_order_relaxed)));
                 row->setProperty("peakR",static_cast<double>(
                     nativeMeterPeaksR_[meterIndex].load(std::memory_order_relaxed)));
+            } else if(standbyMeterValid) {
+                row->setProperty("peakL",static_cast<double>(standby->left[meterIndex]));
+                row->setProperty("peakR",static_cast<double>(standby->right[meterIndex]));
             } else {
                 row->setProperty("peakL",0.);
                 row->setProperty("peakR",0.);
@@ -5453,6 +5558,28 @@ public:
         const auto* row=nativeAccepted_.graph.roster.find(id);
         return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role);
     }
+    bool nativeExtTopologyReady() const noexcept {
+        return nativeTopologyMatches(epoch(),nativeAccepted_.pcmRevision);
+    }
+    bool wasapiExtIntentEligible(armix::mixer::ChannelId id) const noexcept {
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role)&&
+            !logicalOutputs_.assignedPort(id.value)&&
+            std::none_of(externalOutputAssignments_.begin(),externalOutputAssignments_.end(),
+                [id](const auto& output){return output.channel==id;});
+    }
+    std::pair<int,int> assignedAsioExtPair(armix::mixer::ChannelId id) const noexcept {
+        for(const auto& route:externalOutputAssignments_)
+            if(route.channel==id)return {route.left,route.right};
+        return {-1,-1};
+    }
+    bool wasapiExtSourceEligible(armix::mixer::ChannelId id,bool replacingAsio=false) const noexcept {
+        if(!channelIdPhysicalPcmActive()||nativeAccepted_.hardware.secondaryMain())return false;
+        if(!replacingAsio)return wasapiExtIntentEligible(id);
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role)&&
+            !logicalOutputs_.assignedPort(id.value);
+    }
     bool programmeSourceRequestMatches(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId id) const noexcept {
         return nativeTopologyMatches(ep,rev)&&nativeAccepted_.graph.roster.revision()==roster&&
@@ -5550,6 +5677,36 @@ public:
     // Never downgrade this dynamic document to the fixed 10CH/4AUX schema.
     std::uint64_t retainedNativeEpoch() const noexcept {
         return hasRetainedNativeSession()?nativeAccepted_.deviceEpoch:0;
+    }
+    struct DiscardSession {
+        std::uint64_t epoch{},revision{};
+        bool padRouted=false,fxSafe=false;
+        explicit operator bool() const noexcept {return epoch&&revision;}
+    };
+    using DiscardScratch=armix::mixer::DynamicNativeSessionPublisher::DiscardScratch;
+    DiscardSession discardSession(int frames,std::uint64_t padDeck) const noexcept {
+        // Never run the original CH1 loan or a vendor processor from this
+        // worker. START is free to prepare device/legacy state immediately.
+        if(channelIdPhysicalPcmActive()||!nativeAccepted_.fxOwners)return {};
+        const bool fxSafe=allAcceptedOwnedFx([](const auto& fx) noexcept {
+            return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+        });
+        const auto ep=nativeAccepted_.deviceEpoch,rev=nativeAccepted_.pcmRevision;
+        if(!nativePublisher_.canRenderDiscard(ep,rev,frames))return {};
+        const bool padRouted=std::any_of(nativeAccepted_.graph.request.sources.begin(),
+            nativeAccepted_.graph.request.sources.end(),[&](const auto& source){
+                return source.kind==armix::mixer::DynamicSourceKind::playerDeck&&source.deckId==padDeck;
+            });
+        return {ep,rev,padRouted,fxSafe};
+    }
+    bool renderDiscard(DiscardSession session,int frames,DiscardScratch& scratch,
+                       std::span<const armix::mixer::DynamicPlayerPcmBlock> padPcm,
+                       armix::rt::StandbyMeterMailbox::Frame& meter) noexcept {
+        // Only lease-scoped SoundPad PCM is admitted. Browser, application
+        // capture and Player retain their separate JUCE lifecycle fences.
+        return nativePublisher_.renderDiscardOnly(session.epoch,session.revision,frames,scratch,padPcm,
+           [](armix::mixer::ChannelId,float*,float*,int) noexcept {},session.fxSafe,
+           meter.left,meter.right,&meter.count);
     }
     bool hasRetainedNativeSession() const noexcept {
         return !channelIdPhysicalPcmActive() && nativeAccepted_.fxOwners && hasAuthoredMixerContent();
@@ -5717,7 +5874,12 @@ public:
                  bool secondaryUsesProgramme=false,bool dlmsHardwareAllowed=false,
                  armix::editor::LogicalMainTap* recorderMainTap=nullptr,
                  bool* editorMainReady=nullptr,
-                 const std::array<float*,2>& dlmsAuxiliary={}) noexcept {
+                 const std::array<float*,DlmsStage::extraChannels>& dlmsAuxiliary={},
+                 armix::mixer::ExternalStereoMix::Block* wasapiExt=nullptr,
+                 bool* extGraphComplete=nullptr,std::uint64_t protectedMonitorTicket=0,
+                 bool (*monitorTicketCurrent)(const void*,std::uint64_t)noexcept=nullptr,
+                 const void* monitorTicketOwner=nullptr) noexcept {
+        if(extGraphComplete)*extGraphComplete=false;
         if(editorMainReady)*editorMainReady=false;
         if(recorderMainTap)*recorderMainTap={};
         if(secondaryPflTap)*secondaryPflTap={{nullptr,nullptr}};
@@ -6009,7 +6171,9 @@ public:
                      secondaryPflChannel.value?&secondaryPflSlice_:nullptr,
                      privateCueAllowed&&(!internalMain||splitMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback,
-                     dlmsRender.active()?&occupied:nullptr);
+                     &occupied,
+                     wasapiExt?wasapiExt->slice(offset,n):armix::mixer::ChannelPostFaderTap{},
+                     auxLimiterRelease_.load(std::memory_order_acquire));
                 if(processed) {
                     if(secondaryPflChannel.value)
                         secondaryPflValid=nativePublisher_.appendSecondaryPfl(
@@ -6108,13 +6272,43 @@ public:
             // The single leased graph has completed this slice, including
             // EXTERNAL fade ownership and MAIN gain/mute/mono. No output can
             // be stolen from MAIN/MONITOR, even if their PCM lives in scratch.
-            if(dlmsRender.active()&&epoch()==generation){
-                for(int i=0;i<4;++i){const int pin=nativePin(native,i);
-                    if(pin>=0&&pin<outputCount)occupied.set(static_cast<std::size_t>(pin));}
-                const auto at=[&](int side){return dlmsAuxiliary[side]?dlmsAuxiliary[side]+offset:nullptr;};
-                dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,occupied,
-                                   {{at(0),at(1)}});
+            auto shared=dlmsStage_.sharedExternalPins(generation,outputCount,occupied);
+            for(int i=0;i<4;++i){const int pin=nativePin(native,i);
+                if(pin>=0&&pin<outputCount){
+                    occupied.set(static_cast<std::size_t>(pin));
+                    shared.reset(static_cast<std::size_t>(pin));
+                }
             }
+            DlmsStage::Occupied written;
+            if(dlmsRender.active()&&epoch()==generation){
+                if(captureProgramme&&wasapiExt&&protectedMonitorTicket&&monitorTicketCurrent&&
+                   wasapiExt->usesProtectedMonitor(protectedMonitorTicket)&&
+                   monitorTicketCurrent(monitorTicketOwner,protectedMonitorTicket)){
+                    const auto pcm=programme->renderedSlice(offset,n);
+                    wasapiExt->addProtectedMonitor(protectedMonitorTicket,offset,n,pcm[0],pcm[1]);
+                }
+                std::array<float*,DlmsStage::extraChannels> dest{};
+                std::array<const float*,DlmsStage::extraChannels> auxFeed{};
+                DlmsStage::LaneStamps stamps{};
+                if(wasapiExt)for(unsigned lane=0;lane<dest.size();++lane)if(dlmsAuxiliary[lane]){
+                    dest[lane]=dlmsAuxiliary[lane]+offset;
+                    auxFeed[lane]=wasapiExt->speakerLaneFeed(lane,offset,n);
+                    stamps[lane]=wasapiExt->laneStamp(lane);
+                }
+                const auto feed=dlmsStage_.authorizedExternalFeed(generation,outputCount,shared);
+                written=dlmsRender.process(mainL+offset,mainR+offset,outputSlices.data(),outputCount,n,
+                                           occupied&~shared,dest,feed,auxFeed,stamps);
+            }
+            if(wasapiExt&&wasapiExt->hasSpeakers()){
+                std::array<const float*,DlmsStage::extraChannels> processed{};
+                for(int lane=0;lane<DlmsStage::extraChannels;++lane)
+                    if(outputCount+lane<DlmsStage::maxPins&&written.test(static_cast<std::size_t>(outputCount+lane))&&dlmsAuxiliary[lane])
+                        processed[lane]=dlmsAuxiliary[lane]+offset;
+                wasapiExt->installSpeakerLanes(offset,n,processed);
+            }
+            // The borrowed hardware slice held EXT PCM only until DLMS consumed it.
+            // Never let it reach the speaker raw if the plan is missing/muted/stale.
+            DlmsStage::suppressUnprocessedExternal(outputSlices.data(),outputCount,n,shared,written);
         }
         if(channelIdRender&&(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation)){
             renderAudit_.failed(auditPath);silence();return true;
@@ -6202,11 +6396,14 @@ public:
         if(editorMainReady&&channelIdRender&&!masterMuted&&!splitMain&&!missingMain&&
            !mixedNativeRevisions&&completedNativeRevision&&epoch()==generation)
             *editorMainReady=true;
+        if(extGraphComplete)*extGraphComplete=channelIdRender&&completedNativeRevision&&
+            !meterOnly&&!mixedNativeRevisions&&epoch()==generation;
         renderAudit_.completed(auditPath);
         return true;
     }
 
-    juce::var status(juce::AudioIODevice* device) const {
+    juce::var status(juce::AudioIODevice* device,
+                     const armix::rt::StandbyMeterMailbox::Frame* standby=nullptr) const {
         auto out=std::make_unique<juce::DynamicObject>();
         out->setProperty("active",active());
         out->setProperty("topologyFault",topologyFault_.load(std::memory_order_acquire));
@@ -6236,7 +6433,7 @@ public:
         out->setProperty("nativeBusStructural",nativeStructureLive_);
         if(nativePcm)out->setProperty("nativeBus",nativeBusStatus());
         else if(hasAuthoredMixerContent()) {
-            auto retained=nativeBusStatus(true);
+            auto retained=nativeBusStatus(true,standby);
             if(retained.isObject())
                 out->setProperty("retainedNativeBus",std::move(retained));
         }
@@ -6374,6 +6571,7 @@ public:
         out->setProperty("busPatchPending",nativeBusPatchAwaitingCallback());
         out->setProperty("monitorSends",juce::var(liveMonitorSends));
         juce::Array<juce::var> external;
+        std::optional<DlmsStage::Readback> sharedReadback;
         for(const auto& patch:externalOutputAssignments_) {
             auto row=std::make_unique<juce::DynamicObject>();
             row->setProperty("channelId",juce::String(std::to_string(patch.channel.value)));
@@ -6381,6 +6579,7 @@ public:
             row->setProperty("physicalRight",patch.right);
             row->setProperty("leftName",patch.leftName);
             row->setProperty("rightName",patch.rightName);
+            row->setProperty("speakerProtected",patch.speakerProtected);
             const auto live=nativePublisher_.externalOutput(
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
             const auto applied=nativePublisher_.appliedExternalOutput(
@@ -6391,12 +6590,21 @@ public:
                 live.second<callbackOutputCount_.load(std::memory_order_acquire) &&
                 enabledOutputPorts_[live.first].load(std::memory_order_relaxed)==patch.left &&
                 enabledOutputPorts_[live.second].load(std::memory_order_relaxed)==patch.right;
+            bool suspended=false,speakerSilent=false,speakerPending=false;
+            if(verified&&patch.speakerProtected){
+                if(!sharedReadback)sharedReadback=dlmsStage_.readback(epoch());
+                for(int pin:{live.first,live.second})if(dlmsStage_.externalPinProtected(epoch(),pin)){
+                    suspended|=!dlmsStage_.externalShareAuthorized(epoch(),pin);
+                    const auto state=sharedReadback->status[static_cast<std::size_t>(pin)];
+                    speakerSilent|=state==DlmsStage::Status::muted;
+                    speakerPending|=state!=DlmsStage::Status::live||sharedReadback->pending;
+                }
+            }
             const bool silent=verified&&nativePublisher_.externalOutputDormant(
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
-            // A verified assignment on an unscheduled strip is complete,
-            // but never represents callback-observed PCM or a live signal.
-            row->setProperty("status",silent?"ASSIGNED_SILENT":
-                verified?(applied==live?"LIVE":"PENDING"):"NEEDS_REMAP");
+            // Label shared EXT as live only after the speaker render accepts it.
+            row->setProperty("status",suspended?"NEEDS_REMAP":(silent||speakerSilent)?"ASSIGNED_SILENT":
+                verified?(applied==live&&!speakerPending?"LIVE":"PENDING"):"NEEDS_REMAP");
             external.add(juce::var(row.release()));
         }
         out->setProperty("externalOutputs",juce::var(external));
@@ -6474,6 +6682,7 @@ private:
     std::atomic<std::uint64_t> channelIdPcmEpoch_{0};
     bool nativeStructureLive_=false; // CONTROL only; never read by callback
     bool nativeControlDirty_=false; // Native edit cannot fall back to stale M4 PCM
+    std::atomic<float> auxLimiterRelease_{.000115734f}; // written on verified device preparation, read by AUDIO
     std::atomic<float> monitorPeakL_{0.f},monitorPeakR_{0.f};
     armix::dsp::MasterOutputMonoPolicy masterMonoPolicy_; // audio thread only
     std::array<ChannelEdit,count> channelEdits_{}; // JUCE message thread only

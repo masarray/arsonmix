@@ -123,5 +123,65 @@ int main(){
         lease.process(l.data(),r.data(),wrong.data(),6,256,occupied);
         assert(extraL.back()==.77f);
     }
-    std::puts("PASS DLMS primary/aux sink: occupied pin isolation, coalesced gain, route and epoch revocation");
+    // Renderer consumes the actual borrowed EXT hardware slice before its
+    // final writes. MAIN and the unrelated speaker remain independent.
+    for(bool dlmsAfterExt:{false,true}){
+        constexpr std::uint64_t ep=11;
+        LiveSpeakerOutputStage sharedStage;
+        auto config=source;
+        config.outputs[0].limiterEnabled=true;config.outputs[0].ceilingDbfs=-12.;
+        config.outputs[1].limiterEnabled=false;
+        auto busy=occupied;busy.set(2);
+        if(dlmsAfterExt){
+            // Old EXT is already writing this pin. A nonexistent or AUX
+            // destination may not accidentally arm or suppress its output.
+            assert(!sharedStage.submit(ep,48000.,256,4,config,stereo,true,1));
+            assert(!sharedStage.submit(ep,48000.,256,4,config,stereo,true,4));
+            assert(!sharedStage.externalPinProtected(ep,2));
+            assert(sharedStage.submit(ep,48000.,256,4,config,stereo,true,2));
+            // Between the accepted patch and the first compiled speaker
+            // plan no raw EXT may reach the newly designated speaker.
+            const auto guarded=sharedStage.sharedExternalPins(ep,4,busy);
+            buf[2].fill(.8f);buf[3].fill(.7f);
+            LiveSpeakerOutputStage::suppressUnprocessedExternal(hw.data(),4,256,guarded,{});
+            assert(guarded.count()==1&&guarded.test(2)&&buf[2].back()==0.f&&buf[3].back()==.7f);
+        }else{
+            assert(sharedStage.submit(ep,48000.,256,4,config,stereo));
+            sharedStage.protectExternalPin(ep,2);
+        }
+        sharedStage.poll(ep);
+        const auto pinMask=sharedStage.sharedExternalPins(ep,4,busy);
+        assert(pinMask.count()==1&&pinMask.test(2));
+        assert(sharedStage.sharedExternalPins(ep+1,4,busy).none());
+        l.fill(.1f);r.fill(-.1f);buf[0].fill(.12f);buf[1].fill(-.2f);
+        const auto main0=buf[0],main1=buf[1];
+        const auto renderShared=[&](float ext,bool allow=true) {
+            buf[2].fill(ext);
+            LiveSpeakerOutputStage::Render lease(sharedStage,ep,allow);
+            const auto applied=lease.process(l.data(),r.data(),hw.data(),4,256,busy&~pinMask,{},
+                sharedStage.authorizedExternalFeed(ep,4,pinMask));
+            LiveSpeakerOutputStage::suppressUnprocessedExternal(hw.data(),4,256,pinMask,applied);
+            assert(buf[0]==main0&&buf[1]==main1);
+        };
+        for(int i=0;i<12;++i)renderShared(.08f);
+        assert(std::abs(buf[2].back()-.18f)<.0001f&&std::abs(buf[3].back()+.1f)<.0001f);
+        for(int i=0;i<12;++i)renderShared(.75f);
+        assert(std::abs(buf[2].back()-std::pow(10.f,-12.f/20.f))<.0001f);
+        renderShared(.9f,false);
+        assert(std::all_of(buf[2].cbegin(),buf[2].cend(),[](float x){return x==0.f;}));
+        auto muted=stereo;muted[0].mute=true;
+        assert(sharedStage.updateRoutes(config,muted));
+        renderShared(.9f);
+        assert(buf[2].back()==0.f); // silence immediately, even before polling
+        auto replaced=stereo;replaced[0].identity="test:newSpeaker";
+        assert(sharedStage.updateRoutes(config,replaced));
+        assert(!sharedStage.externalShareAuthorized(ep,2));
+        sharedStage.poll(ep);
+        for(int i=0;i<12;++i)renderShared(.9f);
+        assert(std::abs(buf[2].back()-.1f)<.0001f); // own DLMS audio, no stale EXT to new speaker
+        sharedStage.clear();
+        renderShared(.9f);
+        assert(buf[2].back()==0.f); // never sends raw EXT when DLMS disappears
+    }
+    std::puts("PASS DLMS primary/aux sink and protected EXT: both patch orders, limiting, MAIN isolation and route revocation");
 }

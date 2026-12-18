@@ -37,14 +37,18 @@ struct RealtimeSlew64 final {
         }
         for(int i=0;i<frames;++i){const float gain=next();left[i]*=gain;right[i]*=gain;}
     }
-    // Zero-PDC PRE/POST route. Preserve the original two multiplications
-    // and accumulation order, including zero gain and nonfinite PCM.
+    // Zero-PDC PRE/POST route. Preserve accumulation order and all
+    // non-unity arithmetic, including zero gain and nonfinite PCM.
     // A settled gain has no per-sample ramp-state reads or writes.
     void accumulateStereo(const float* left,const float* right,
                           float* destL,float* destR,int frames,
                           float panL,float panR) noexcept {
         if(remaining==0){
             const float gain=current;
+            if(gain==1.f&&panL==1.f&&panR==1.f){
+                for(int i=0;i<frames;++i){destL[i]+=left[i];destR[i]+=right[i];}
+                return;
+            }
             for(int i=0;i<frames;++i){
                 destL[i]+=left[i]*gain*panL;destR[i]+=right[i]*gain*panR;
             }

@@ -91,6 +91,8 @@ test("The Browser is a body-only child; the original ribbon and caption stay int
  assert.match(css,/\.app\[data-armix-browser-docked\] > :is\(\.console-pane,\.status-bar\)\s*\{/);
  assert.doesNotMatch(host,/DockCaption|shellOwnsWindowButtons/);
  assert.doesNotMatch(toolbar,/hideButton|closeButton\.setComponentID/);
+ assert.doesNotMatch(toolbar,/dockL\.onClick|dockR\.onClick|floatButton\.onClick|nav\.expanded/);
+ assert.match(toolbar,/m\.addSectionHeader\("Browser placement"\);[\s\S]*?m\.addItem\(5,"Dock left"[\s\S]*?m\.addItem\(6,"Dock right"[\s\S]*?m\.addItem\(7,toolbarFloating_\?"Dock back":"Float"\);/);
 });
 
 test("Inline popups hide the whole Browser presentation without manipulating media",()=>{
@@ -151,7 +153,8 @@ test("Focused browser consumes native key messages before JUCE can synthesize an
  assert.match(legacy,/if\(text\)\{[\s\S]*session_\.send\(Action::key,scan==-1\?VK_PACKET:scan&255,int\(key\)/);
  assert.match(legacy,/else if\(down&&key!=VK_PROCESSKEY&&key!=VK_PACKET/);
  assert.match(host,/text\?KeyMail::KeyPhase::text:down\?KeyMail::KeyPhase::down:KeyMail::KeyPhase::up/);
- assert.match(broker,/Mail::store\(ui_\.ready,1\|Mail::nativeKeyProtocol\)/);
+ assert.match(broker,/baseReady=1\|Mail::nativeKeyProtocol\|Mail::pauseMediaProtocol\|Mail::mediaToggleProtocol;/);
+ assert.match(broker,/Mail::store\(ui_\.ready,baseReady\);/);
  const separate=broker.split('if(e.c!=int(Mail::KeyPhase::legacy)){')[1]?.split('MapVirtualKeyW')[0];
  assert.ok(separate);
  assert.equal((separate.match(/->SendKeyEvent\(/g)||[]).length,1);
@@ -206,7 +209,8 @@ test("DLMS brushed steel and real device-first controls preserve hardware assets
  assert.match(dlms,/void openPorts\([\s\S]*?engine_\.scanDlmsWasapi\(\);loadExternalInventory\(\);/);
  assert.match(dlms,/if\(i>=externalStartRow\(\)\)\{/);
  assert.match(dlms,/menuDevice_\+" \/ "\+port\.name/);
- assert.match(dlms,/label=juce::String\(menuExternalDevices_\[/);
+ assert.match(dlms,/label=juce::String\(device.name.c_str\(\)\);/);
+ assert.match(dlms,/engine_\.dlmsWasapiSharesMonitor\(device\)\?"SUM MON"/);
  assert.doesNotMatch(dlms,/juce::String\("Not assigned"\)/);
  assert.match(dlms,/faderBay\(strip\(i\)\)\.contains\(at\)/);
  assert.match(dlms,/mainMeterRows\(geo_\.main\.h\)/);
@@ -304,21 +308,31 @@ test("Remembered application source restores only the selected image into an eli
  assert.equal(project("7",{sourceFormat:"MONO",portId:"in:1"}).input,"Hardware IN");
 });
 
-test("DLMS WASAPI gets post-crossover PCM through a separate render-only stream",()=>{
+test("DLMS WASAPI publishes only protected PCM through the shared render-only endpoint owner",()=>{
  const engine=read("src/LiveAudioEngine.h"), dry=read("src/LiveDryRoutingLab.h");
  const ws=read("src/lms/NativeDlmsWorkspace.h"), sink=read("engine/device/DlmsWasapiSink.h");
  const choice=engine.slice(engine.indexOf("bool selectDlmsWasapi("),engine.indexOf("juce::String dlmsPlaybackDevice()"));
- assert.match(choice,/dlmsWasapi_\.connect\(/);
- assert.doesNotMatch(choice,/applyCustomAudioDevice|setAudioDeviceSetup|secondaryOutput_\.(?:open|arm|stop)\(/);
- assert.match(choice,/secondaryOutput_\.endpointId\(\)==target\.id/);
+ assert.match(choice,/extWasapi_\.open\(target,device->getName\(\),epoch,rate,period,true\)/);
+ assert.doesNotMatch(choice,/applyCustomAudioDevice|setAudioDeviceSetup|secondaryOutput_\.(?:open|arm)\(/);
+ assert.match(choice,/if\(dlmsWasapiSharesMonitor\(target\)\)/);
+ assert.match(engine,/target\.valid\(\)&&secondaryOutput_\.ready\(\)&&secondaryOutput_\.endpointId\(\)==target\.id/);
+ assert.match(choice,/if\(monitor->wasStandalone\)secondaryOutput_\.stop\(\)/);
+ assert.ok(choice.indexOf("secondaryOutput_.stop()")<choice.indexOf("extWasapi_.open("));
  const stream=engine.slice(engine.indexOf("juce::String connectSecondaryOutput("),engine.indexOf("bool hasSecondaryProgrammeSource()"));
  assert.ok(stream.indexOf("dlmsOwnsWasapiEndpoint(selected,expectedEndpointId)")>=0);
  assert.ok(stream.indexOf("dlmsOwnsWasapiEndpoint(selected,expectedEndpointId)")<stream.indexOf("secondaryOutput_.open("));
  assert.match(stream,/dlmsOwnsWasapiEndpoint\(\{\},secondaryOutput_\.endpointId\(\)\)/);
- assert.match(engine,/matches\(dlmsWasapiPending_->target\).*matches\(dlmsWasapiAccepted_\)/);
- assert.match(engine,/dlmsWasapi_\.publish\(outputLease\.epoch,dlmsTicket/);
- assert.match(dry,/dlmsAuxiliary\[side\]\?dlmsAuxiliary\[side\]\+offset/);
- assert.match(dry,/dlmsRender\.process\([^;]*\{\{at\(0\),at\(1\)\}\}/);
+ assert.match(engine,/matches\(dlmsWasapiPending_->target\)\)\|\|\s*std::any_of\(dlmsWasapiRoutes_\.begin\(\),dlmsWasapiRoutes_\.end\(\),\[&\]\(const auto& r\)\{return matches\(r.target\);\}\)/);
+ assert.match(engine,/if\(p.monitor&&p.monitor->wasStandalone&&monitorSelectionCurrent\(\*p.monitor,p.epoch\)&&\s*!secondaryOutput_\.ready\(\)\)\{\s*secondaryOutput_\.openShared/);
+ assert.match(engine,/extBlock\.usesProtectedMonitor\(secondaryTicket\)[\s\S]*?extBlock\.protectedMonitorRendered\(secondaryTicket\)/);
+ assert.match(engine,/extWasapi_\.finish\(extBlock,routed&&outputGate\.hardware/);
+ assert.doesNotMatch(engine,/DlmsWasapiSink dlmsWasapi_/);
+ assert.match(dry,/wasapiExt->addProtectedMonitor\(protectedMonitorTicket,offset,n,pcm\[0\],pcm\[1\]\)/);
+ assert.ok(dry.indexOf("wasapiExt->addProtectedMonitor(")<dry.indexOf("dlmsRender.process("));
+ assert.match(dry,/wasapiExt->speakerLaneFeed\(lane,offset,n\)/);
+ assert.match(dry,/wasapiExt->installSpeakerLanes\(offset,n,processed\)/);
+ assert.match(dry,/dest\[lane\]=dlmsAuxiliary\[lane\]\+offset/);
+ assert.match(dry,/dlmsRender\.process\([^;]*occupied&~shared,dest,feed,auxFeed,stamps\)/);
  assert.match(ws,/engine_\.keepDlmsDirectRoute\(id\)/);
  assert.match(sink,/LiveSecondaryOutputDevice output_;/);
 });
@@ -332,10 +346,10 @@ test("DLMS worker owns COM and the real shell timer commits its selected endpoin
  assert.match(worker,/CoInitializeEx\(nullptr,COINIT_MULTITHREADED\)/);
  assert.match(worker,/~Apartment\(\)\{if\(SUCCEEDED\(result\)\)CoUninitialize\(\);\}/);
  assert.ok(worker.indexOf("} apartment;")<worker.indexOf("output_.open("));
- assert.match(worker,/if\(error\.isEmpty\(\)\)error=output_\.open\(/);
+ assert.match(worker,/if\(error\.isEmpty\(\)&&\(!c.keepVerifiedStream\|\|close\|\|output_\.faulted\(\)\|\|!output_\.ready\(\)\|\|\s*output_\.endpointId\(\)!=c.selected.id\)\)\s*error=output_\.open\(name,c.primary,c.rate,c.period,c.selected.id\);/);
  assert.match(worker.trimEnd(),/output_\.stop\(\);\s*\}$/);
- assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*engine_\.serviceDlmsEndpointControl\(\);/);
- assert.match(engine,/void serviceDlmsEndpointControl\(\) \{pollDlmsWasapi\(\);\}/);
+ assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*const bool extSelected=engine_\.serviceDlmsEndpointControl\(\);/);
+ assert.match(engine,/bool serviceDlmsEndpointControl\(\) \{\s*const bool selected=pollExtWasapi\(\);\s*pollDlmsWasapi\(\);\s*return selected;\s*\}/);
  assert.match(engine,/dlmsWasapiFailed_=DlmsWasapiFailure\{p\.id,p\.label\};/);
  assert.match(ws,/pending\.label\+" \(opening\)"/);
  assert.match(ws,/pending\.label\+" \(unavailable\)"/);
@@ -357,6 +371,33 @@ test("DLMS persists the per-session design and output intent without serializing
  assert.match(recall,/dlmsPlaybackDevice\(\)==intent\.device&&dlmsDirectIdentity\(\)==intent\.identity/);
  assert.match(recall,/selectDlmsWasapi\(dlmsDesignRevision\(\),ep,id,target,intent\.pin,intent\.mute\)/);
  assert.doesNotMatch(recall,/armSecondaryOutput|setAudioDeviceSetup|requestMain/);
- assert.match(engine,/rememberDlmsWasapi\(p\.id,result->device,p\.side,p\.mute\)/);
+ assert.match(engine,/rememberDlmsWasapi\(p\.id,p\.target,p\.side,p\.mute\)/);
  assert.match(ws,/engine_\.dlmsSavedMute\(id\)/);
+});
+
+test('Browser startup keeps distinct component, engine and first-frame failure messages',()=>{
+ const host=read('src/browser/WebViewBrowserHost.h');
+ const workspace=read('src/browser/NativeBrowserWorkspace.h');
+ assert.match(host,/Browser component setup timed out/);
+ assert.match(workspace,/now-startedAt_>=25000&&\(!ready\|\|!heartbeat\)[\s\S]*?Browser engine did not respond/);
+ assert.match(workspace,/now-startedAt_>=25000&&desiredVisible_&&!firstWebsiteAt_[\s\S]*?Browser engine ready but no frame/);
+ assert.match(workspace,/browserHeartbeatExpired\(now,heartbeat\)[\s\S]*?Browser unresponsive - reopen to retry",true/);
+});
+
+test("optional Browser filter is acknowledged and does not control media",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ const mailbox=read("engine/browser/BrowserViewportMailboxWin.h");
+ assert.match(mailbox,/zoom,pauseMedia,setAdFilter/); // append without altering wire offsets
+ assert.match(panel,/flags&Mail::adFilterProtocol/); // old brokers don't receive the event
+ const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
+ assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
+ const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE"]);
+ const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
+ assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
+ const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
+ assert.match(request,/armix_ad_filter_begin\(\)/);
+ assert.doesNotMatch(request,/Reload|audio_|pausePageMedia|LoadURL/);
+ assert.doesNotMatch(toggle,/Reload|audio_|pausePageMedia|LoadURL/);
 });

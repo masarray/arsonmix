@@ -7,7 +7,13 @@ inline juce::Image darkenDlmsPadPhoto(juce::Image photo) {
     if(!photo.isValid())return {};
     auto image=photo.createCopy();
     juce::Graphics g(image);
-    g.fillAll(juce::Colours::black.withAlpha(.59f));
+    g.fillAll(juce::Colours::black.withAlpha(.48f));
+    // Bake the chrome sheen into the texture once, never in button paint.
+    const auto depth=std::max(1,image.getHeight()/2);
+    for(int y=0;y<depth;++y){
+        g.setColour(juce::Colour(0xffdee8ef).withAlpha(.16f*(1.f-float(y)/float(depth))));
+        g.fillRect(0,y,image.getWidth(),1);
+    }
     return image;
 }
 // Flat photographic cap on a raised pedestal. A few bounded, composited

@@ -14,6 +14,7 @@ public:
         float thresholdDb=-40,ratio=4,rangeDb=60,attackMs=1,holdMs=100,releaseMs=120,kneeDb=0,hpHz=120,lpHz=12000;
         bool smartVoice=false;
         float smartMarginDb=9,smartMaxLiftDb=12;
+        bool operator==(const Settings&) const noexcept = default;
     };
     struct Prepared {Settings s{};float threshold=.01f,closeThreshold=.007079458f,floor=.001f,kneeOpen=.01f,margin=2.818383f,maxLift=3.981072f;};
     static bool valid(const Settings& s) noexcept {
@@ -30,9 +31,13 @@ public:
     void prepare(double rate,int channels,int delay) noexcept {
         rate_=float(rate);channels_=channels;delay_=delay;sampleEvery_=std::max(1,int(rate_*.001f));
         for(unsigned i=0;i<edges_.size();++i)edges_[i]=std::pow(10.f,(-120.f+3.f*float(i))/20.f);
-        clearReference();reset();apply(p_);
+        clearReference();reset();applied_=false;apply(p_);
     }
     void apply(const Prepared& p) noexcept {
+        // A spectral-only knob edit must not retime the detector, clamp
+        // hold again, or recompute the rate-dependent expander coefficients.
+        if(applied_&&p.s==p_.s)return;
+        applied_=true;
         const bool timingChanged=p.s.attackMs!=p_.s.attackMs||p.s.releaseMs!=p_.s.releaseMs;
         const bool filterChanged=p.s.hpHz!=p_.s.hpHz||p.s.lpHz!=p_.s.lpHz;
         p_=p;
@@ -178,6 +183,6 @@ private:
     float attackFollow_=1.f,releaseFollow_=1.f;
     float segmentStart_=1.f,segmentTarget_=1.f,segmentInv_=1.f;
     int attackSamples_=1,releaseSamples_=1,segmentSize_=1,segmentRemaining_=0;
-    int channels_=1,delay_=256,holdSamples_=0,hold_=0,ticks_=0;bool open_=true;
+    int channels_=1,delay_=256,holdSamples_=0,hold_=0,ticks_=0;bool open_=true,applied_=false;
 };
 }

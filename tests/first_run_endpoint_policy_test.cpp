@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/device/FirstRunEndpointPolicy.h"
+#include "../engine/device/WindowsVendorAsioFirstRun.h"
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -24,6 +25,15 @@ int main()
 {
     try
     {
+        using armix::device::asioServerInDevicePackage;
+        expect(asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
+                                         LR"(C:\Store\driver_123\x64\nativeasio.dll)"),
+               "exact local package with a subfolder");
+        expect(!asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
+                                          LR"(C:\Store\driver_123_other\nativeasio.dll)")&&
+               !asioServerInDevicePackage(LR"(C:\Store\driver_123\driver.inf)",
+                                          LR"(C:\Program Files\VirtualAsio.dll)"),
+               "neighboring and external packages cannot be mistaken for the physical driver");
         const auto physical = ep (L"{real-01}", L"Speakers Realtek",
             P::Direction::render, P::Kind::physical, true);
         const auto cable = ep (L"{cable-01}", L"CABLE Output (VB-Audio)",
@@ -69,10 +79,11 @@ int main()
                 "historical physical speaker preferred over changed default");
         inventory[0].currentDefaultRender = true;
         d = P::choose (inventory, false);
-        expect (d.renderId == secondPhysical.id,
-                "preinstall physical default outranks new current default");
+        expect (d.renderId == physical.id,
+                "current verified physical Windows default outranks old history");
 
         inventory[0].preInstallDefaultRender = true;
+        inventory[0].currentDefaultRender = false;
         d = P::choose (inventory, false);
         expect (d.outcome == P::Outcome::chooseSpeakers &&
                 !d.mayAttemptApply(),
@@ -80,10 +91,23 @@ int main()
         inventory[0].preInstallDefaultRender = false;
         inventory[1].preInstallDefaultRender = false;
         inventory[1].currentDefaultRender = true;
+        inventory[0].currentDefaultRender = true;
         d = P::choose (inventory, false);
         expect (d.outcome == P::Outcome::chooseSpeakers &&
                 !d.mayAttemptApply(),
                 "two contradictory active defaults must fail closed");
+
+        auto duplicate = secondPhysical;
+        duplicate.id = L"{real-03}";
+        inventory = {physical, secondPhysical, duplicate};
+        d = P::choose (inventory, false);
+        expect (d.outcome == P::Outcome::playbackOnly && d.renderId == physical.id,
+                "duplicate unrelated names do not defeat a verified default");
+        inventory[0].currentDefaultRender = false;
+        inventory[1].currentDefaultRender = true;
+        d = P::choose (inventory, false);
+        expect (d.outcome == P::Outcome::chooseSpeakers && !d.mayAttemptApply(),
+                "ambiguous default name never redirects to an unrelated device");
 
         inventory = {physical, cable, cable};
         inventory[2].id = L"{cable-02}";
@@ -130,7 +154,41 @@ int main()
         expect (d.outcome == P::Outcome::playbackOnly && !d.hasCapture(),
                 "name alone never certifies vendor identity");
 
-        std::cout << "FirstRunEndpointPolicy 15 deterministic safety scenarios PASS\n";
+        // Recovery choices are read-only and follow explicit exact-ID history.
+        auto headphones=ep(L"{hp-id}",L"Headphones",P::Direction::render,P::Kind::physical);
+        auto monitors=ep(L"{monitor-id}",L"Monitors",P::Direction::render,P::Kind::physical);
+        std::vector<std::wstring> recent;
+        P::rememberRender(recent,monitors.id);
+        P::rememberRender(recent,headphones.id);
+        P::rememberRender(recent,virtualRender.id); // even bad/legacy history grants no eligibility
+        P::rememberRender(recent,L"bad\nid");
+        inventory={virtualRender,physical,monitors,headphones,cable};
+        const auto choice=[&](std::wstring_view lost={}) {
+            const auto result=P::suggestRecoveryRender(inventory,recent,lost);
+            return result?result->id:std::wstring{};
+        };
+        expect(choice()==headphones.id,"recent verified physical output beats Windows default");
+        expect(choice(L"Headphones")==monitors.id,"lost preferred endpoint cannot win");
+        inventory[3].name=L"Headphones renamed"; // same MMDevice ID
+        expect(choice()==headphones.id,"rename keeps identity");
+        inventory[3].id=L"{lookalike-other-id}";
+        expect(choice()==monitors.id,"same name with a new endpoint ID is not learned");
+        inventory[2].stereo=false;
+        expect(choice()==physical.id,"no available learned output uses verified Windows default");
+        inventory[1].currentDefaultRender=false;
+        expect(choice().empty(),"multiple verified alternatives: let the user choose");
+        inventory[3].active=false;
+        expect(choice()==physical.id,"sole physical stereo candidate is offered even when default is virtual");
+        inventory[3].active=true;
+        inventory[2]=monitors;
+        inventory.push_back(monitors);
+        expect(choice().empty(),"duplicate ID or duplicate label cannot be a suggestion");
+        for(int i=0;i!=14;++i)P::rememberRender(recent,std::to_wstring(i));
+        P::rememberRender(recent,L"11");
+        expect(recent.size()==P::recentLimit&&recent.front()==L"11"&&recent.back()==L"8",
+               "history is deduplicated, size-capped and most-recent-first");
+
+        std::cout << "FirstRunEndpointPolicy deterministic safety scenarios PASS\n";
         return EXIT_SUCCESS;
     }
     catch (const std::exception& e)

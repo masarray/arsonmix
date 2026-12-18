@@ -4574,7 +4574,8 @@
         {
           "heading": "Keep the vocal clear",
           "paragraphs": [
-            "Use Ducker to reduce ambience around the active vocal if needed. Compare bypass at matched loudness; excessive tail can obscure the next phrase."
+            "Use Ducker to reduce ambience around the active vocal if needed. Compare bypass at matched loudness; excessive tail can obscure the next phrase.",
+            "If your build includes Alosis, it appears as a separate vocal insert. Start with Default, use BODY/AIR and the bell EQ to shape the reverb return, and use BLEND for level. Velvet Lift, Neon Plate and K500 Spotlight have a stronger return; leave output headroom. Alosis does not replace Reverb-Sis or its shared return."
           ]
         },
         {
@@ -4667,7 +4668,8 @@
         {
           "heading": "Jaga vokal jelas",
           "paragraphs": [
-            "Gunakan Ducker untuk mengurangi ambience saat vokal aktif jika perlu. Bandingkan bypass pada loudness serupa; ekor berlebihan dapat menutupi frasa berikutnya."
+            "Gunakan Ducker untuk mengurangi ambience saat vokal aktif jika perlu. Bandingkan bypass pada loudness serupa; ekor berlebihan dapat menutupi frasa berikutnya.",
+            "Jika build Anda menyertakan Alosis, efek itu muncul sebagai insert vokal terpisah. Mulai dari Default, gunakan BODY/AIR serta bell EQ untuk membentuk reverb, dan atur level lewat BLEND. Velvet Lift, Neon Plate, dan K500 Spotlight punya return lebih kuat; sisakan headroom. Alosis tidak menggantikan Reverb-Sis atau return bersamanya."
           ]
         },
         {

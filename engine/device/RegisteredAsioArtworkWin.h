@@ -54,7 +54,7 @@ class RegisteredAsioArtworkWin final {
         return icon;
     }
 public:
-    static juce::String pngDataUri(const juce::String& selected) {
+    static juce::Image image(const juce::String& selected) {
         const auto match=AsioRegistryIdentityProbe::resolve(selected.toWideCharPointer());
         if(!match.registration.ok())return {};
         const auto key=L"CLSID\\"+match.registration.identity.canonicalClsid;
@@ -85,9 +85,14 @@ public:
         juce::Image image(juce::Image::RGB,size,size,false);
         for(int y=0;y<size;++y)for(int x=0;x<size;++x)
             image.setPixelAt(x,y,juce::Colour(pixels[y*size+x]|0xff000000u));
+        return image;
+    }
+    static juce::String pngDataUri(const juce::String& selected) {
+        const auto artwork=image(selected);
+        if(!artwork.isValid())return {};
         juce::MemoryOutputStream out;
         juce::PNGImageFormat png;
-        if(!png.writeImageToStream(image,out)||out.getDataSize()>16384)return {};
+        if(!png.writeImageToStream(artwork,out)||out.getDataSize()>16384)return {};
         return "data:image/png;base64,"+juce::Base64::toBase64(out.getData(),out.getDataSize());
     }
 };

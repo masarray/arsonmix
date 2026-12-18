@@ -9,8 +9,8 @@
         using namespace forge82;
         preset_.setVisible(false);presetHit_.setBounds(scaled82({588,26,344,48}));
         for(unsigned i=0;i<2;++i)bankButtons_[i].setBounds(scaled82(bank(i)));
-        rigPower_.setBounds(scaled82({1302,23,166,48}));scale_.setBounds(scaled82({1554,25,43,44}));
-        close_.setBounds(scaled82({1602,25,44,44}));studio_.setBounds(scaled82(nav(0)));
+        rigPower_.setBounds(scaled82({1315,23,42,48}).withSizeKeepingCentre(24,24));scale_.setBounds(scaled82({1554,25,43,44}));
+        close_.setBounds(scaled82({1602,25,44,44}).withSizeKeepingCentre(24,24));studio_.setBounds(scaled82(nav(0)));
         for(unsigned i=1;i<7;++i){navButtons_[i-1].setVisible(i<=4);if(i<=3)navButtons_[i-1].setBounds(scaled82(nav(i)));}
         navButtons_[3].setBounds(scaled82({1260,109,368,48}));
         const bool overview=tab_==0,pedals=tab_==1;
@@ -72,10 +72,9 @@
             label(selectedPreset_>0?juce::String(selectedPreset_).paddedLeft('0',2)+" / 04":juce::String("CUSTOM"),{951,45,90,19},13,gold);
             for(unsigned i=0;i<2;++i){const bool on=i==displayBank();image(g,on?precision_.keyOn:precision_.keyOff,bank(i));label(i==0?"A":"B",bank(i),25,on?gold:ink);}
             label(processor_.auditionActive()?"TRY":"A/B",{1110,30,56,34},13,muted);
-            const bool on=hostOverlay_==HostOverlay::none;image(g,on?precision_.rigOn:precision_.rigOff,{1302,23,166,48});
-            hardwareIcon(g,{1324,37,20,20},4);label(on?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1345,23,113,48},18,on?gold:muted);
+            const bool on=hostOverlay_==HostOverlay::none;
+            label(on?"RIG ON":hostOverlay_==HostOverlay::slot?"BYPASS":hostOverlay_==HostOverlay::global?"GLOBAL OFF":hostOverlay_==HostOverlay::rack?"RACK OFF":"UNAVAILABLE",{1361,23,113,48},18,on?ink:hostOverlay_==HostOverlay::unavailable?muted:juce::Colour(0xffffa53c));
             image(g,precision_.fit,{1554,25,43,44});hardwareIcon(g,{1565.5f,37,20,20},2);
-            image(g,close_.isDown()?precision_.closePressed:close_.isOver()?precision_.closeHover:precision_.close,{1602,25,44,44});
             constexpr const char* tabs[]={"RIG","PEDALS","AMP","CAB"};
             for(unsigned i=0;i<4;++i){image(g,i==tab_?precision_.navOn:precision_.navOff,nav(i));label(tabs[i],nav(i),18,i==tab_?gold:ink);}
             image(g,libraryMenu_.isVisible()?precision_.navOn:precision_.navOff,{1260,109,368,48});label("LIBRARY",{1260,109,350,48},17,gold);hardwareIcon(g,{1487,126,14,14},1);

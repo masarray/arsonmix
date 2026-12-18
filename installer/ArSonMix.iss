@@ -27,7 +27,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; No product-specific Windows build floor; installer compiler and payload determine executable compatibility.
 WizardStyle=modern
 OutputDir={#OutputRoot}
+#ifdef NativeSvgInstallerPreview
+OutputBaseFilename=ArSonMix-NativeSVG-Windows-x64-Setup-Preview
+#else
 OutputBaseFilename=ArSonMix-Windows-x64-Setup-Preview
+#endif
 SetupIconFile={#SourceRoot}\arsonmix-app.ico
 UninstallDisplayIcon={app}\ArSonMix.exe
 #ifdef BundledBrowserRuntime
@@ -76,6 +80,10 @@ Type: files; Name: "{autoprograms}\Install optional VB-CABLE (Administrator appr
 ; Release builds may include only a manifest-verified CEF tree, no runtime download from Setup.
 Source: "{#SourceRoot}\BrowserRuntime\*"; DestDir: "{app}\BrowserRuntime"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
+#ifdef NativeSvgInstallerPreview
+Source: "{#SourceRoot}\AntiVals-LICENSE.txt"; DestDir: "{app}\ThirdParty\NativeSVGSource"; Flags: ignoreversion
+Source: "{#SourceRoot}\AntiVals-SOURCE-NOTICE.txt"; DestDir: "{app}\ThirdParty\NativeSVGSource"; Flags: ignoreversion
+#endif
 #ifdef M9PublicBeta
 ; Exact-source delivery is scoped to this public Beta, not the installed root.
 Source: "{#SourceRoot}\CORRESPONDING_SOURCE.json"; DestDir: "{app}\ThirdParty\M9Source"; Flags: ignoreversion
@@ -87,7 +95,9 @@ Source: "{#SourceRoot}\VBCABLE_Driver_Pack45.zip"; DestDir: "{app}\ThirdParty\VB
 Source: "{#SourceRoot}\VB-CABLE-NOTICE.txt"; DestDir: "{app}\ThirdParty\VB-Audio"; Flags: ignoreversion
 Source: "ArSonMixVBCableInstall.ps1"; DestDir: "{app}\ThirdParty\VB-Audio"; Flags: ignoreversion
 ; Microsoft-signed WebView2 Evergreen prerequisite, no bundled old runtime.
+#ifndef NativeSvgInstallerPreview
 Source: "ArSonMixWebView2Prerequisite.ps1"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 ; The shutdown helper is EMBEDDED TEMPORARILY in Setup, never installed.
 ; It handles installed legacy builds that do not implement the new event.
 Source: "ArSonMixUpdateShutdown.ps1"; Flags: dontcopy
@@ -112,6 +122,11 @@ Source: "..\third_party\signalsmith\LICENSE-LINEAR.txt"; Flags: dontcopy
 Source: "..\web\assets\fonts\OFL-LICENSE-Inter.txt"; Flags: dontcopy
 ; VB-CABLE vendor notice is already inside the vendor [Files] payload.
 Source: "{#SourceRoot}\FactoryFX\*"; DestDir: "{app}\FactoryFX"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#SourceRoot}\SoundPad Starter\*"; DestDir: "{app}\SoundPad Starter"; Flags: ignoreversion skipifsourcedoesntexist
+[INI]
+; A fresh generation for every successful install/update, including reinstall
+; of the same binary. Separate from Studio and Browser preferences.
+Filename: "{app}\browser-welcome.ini"; Section: "Setup"; Key: "Generation"; String: "{code:BrowserWelcomeGeneration}"; Flags: uninsdeleteentry uninsdeletesectionifempty
 [Icons]
 Name: "{autoprograms}\ArSonMix"; Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"
 ; Keep a single normal launcher; group non-destructive support actions separately.
@@ -131,7 +146,9 @@ Name: "{autoprograms}\ArSonMix Support\Install optional VB-CABLE (Administrator 
 [Run]
 ; WebView2 is a real GUI prerequisite. Check/install only when missing;
 ; silent/enterprise/auto-update installs never fetch or alter OS components.
+#ifndef NativeSvgInstallerPreview
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ArSonMixWebView2Prerequisite.ps1"""; WorkingDir: "{app}"; StatusMsg: "Checking Microsoft WebView2 for ArSonMix..."; Flags: runasoriginaluser skipifsilent waituntilterminated runhidden
+#endif
 ; The helper checks Windows for existing or pending VB-CABLE first, then
 ; opens only the pinned vendor installer when genuinely missing. Windows
 ; retains UAC and the vendor UI; neither delays the main app installation.
@@ -146,6 +163,14 @@ Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginal
 ; legacy versions with no shutdown handshake, verify the EXE is replaceable.
 ; Never force silently, skip an occupied file, or erase Studio.
 [Code]
+function BrowserSetupTicks(): LongWord;
+  external 'GetTickCount@kernel32.dll stdcall';
+
+function BrowserWelcomeGeneration(Param: String): String;
+begin
+  Result := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(BrowserSetupTicks());
+end;
+
 function CloseWinHandle(EventHandle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 function OpenExclusiveFile(Path: string; DesiredAccess, ShareMode: LongWord;

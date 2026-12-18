@@ -3,18 +3,115 @@
 #ifdef NDEBUG
  #undef NDEBUG
 #endif
+#include "../engine/device/MixerAssistantNoticePolicy.h"
 #include "../engine/device/AudioContinuityPolicy.h"
 #include "../engine/device/DirectRouteFence.h"
 #include "../engine/device/EndpointIdentityPolicy.h"
 #include "../engine/core/BusPatchEnvelope.h"
 #include "../engine/core/PerformanceCapturePolicy.h"
+#include "../engine/core/PrimaryRenderClock.h"
+#include "../engine/device/StandbyPlaybackPolicy.h"
+#include <limits>
 #include <cstring>
 #include <array>
 #include <cassert>
 #include <cstdint>
 
-int main() {
+static void verifySingleClockHandoff(){
+    using Clock=armix::rt::PrimaryRenderClock;
+    Clock clock;
+    assert(!clock.stoppedProof()&&!clock.tryStandby(0));
+    {
+        Clock::Lease hardware(clock);
+        assert(hardware&&clock.hardwareInFlight());
+        clock.hardwareStopped(); // even STOP cannot erase in-flight ownership
+        assert(clock.hardwareInFlight()&&!clock.stoppedProof());
+        assert(!Clock::Lease(clock));
+    }
+    const auto stale=clock.stoppedProof();
+    clock.hardwareStarting(); // automatic restart before the controller acts
+    assert(!clock.tryStandby(stale));
+    {Clock::Lease hardware(clock);assert(hardware);}
+    clock.hardwareStopped();
+    const auto first=clock.tryStandby(clock.stoppedProof());
+    assert(first&&!clock.hardwareInFlight());
+    assert(!Clock::Lease(clock));
+    {
+        Clock::Lease standIn(clock,first);
+        assert(standIn&&!clock.hardwareInFlight());
+        clock.hardwareStarting(); // returns immediately; no join or stolen lease
+        assert(!clock.standbyCurrent(first));
+        assert(!Clock::Lease(clock));
+        assert(!Clock::Lease(clock,first));
+    }
+    {Clock::Lease hardware(clock);assert(hardware&&clock.hardwareInFlight());}
+    clock.hardwareStopped();
+    {Clock::Lease retirement(clock,Clock::Role::quiescentControl);assert(retirement&&!clock.stoppedProof());}
+    const auto next=clock.tryStandby(clock.stoppedProof());
+    assert(next&&next!=first);
+    clock.cancelStandby(first);
+    assert(clock.standbyCurrent(next));
+    {Clock::Lease software(clock,next);assert(software);clock.cancelStandby(next);assert(!clock.stoppedProof());}
+    assert(!Clock::Lease(clock,next)&&clock.stoppedProof()&&!Clock::Lease(clock));
+}
+
+static void verifyStandbyPlaybackPolicy(){
     using namespace armix::device;
+    StandbyPlaybackAttempt attempt;
+    assert(!attempt.begin(0,1,1));
+    assert(attempt.begin(20,7,1000));
+    assert(!attempt.begin(20,8,5000)); // still opening
+    attempt.finish(19,true); // late completion cannot authorize this episode
+    assert(!attempt.begin(20,8,5000));
+    attempt.finish(20,false);
+    assert(!attempt.begin(20,7,4000)); // no topology change
+    assert(!attempt.begin(20,8,2900)); // no retry storm
+    assert(attempt.begin(20,8,3000));
+    attempt.finish(20,false);
+    assert(!attempt.begin(20,9,8000));
+    assert(attempt.begin(36,9,8000));
+    attempt.finish(36,true);
+    assert(!attempt.begin(36,10,12000)); // do not replace a verified active sink
+    attempt.lost(35);
+    assert(!attempt.begin(36,10,12000)); // stale sink STOP
+    attempt.lost(36);
+    assert(!attempt.begin(36,9,12000));
+    assert(attempt.begin(36,10,12000)); // exact sink can reappear once
+
+    StandbyPlaybackEnvelope envelope;
+    std::array<float,256> l{},r{};
+    l.fill(4.f);r.fill(-4.f);
+    envelope.process(20,41,48000,2.f,false,l.data(),r.data(),256);
+    assert(l.front()>0.f&&l.front()<.001f&&l.back()>l.front()&&l.back()<.125f);
+    for(int j=0;j<9;++j){
+        l.fill(5.f);r.fill(-5.f);
+        envelope.process(20,41,48000,2.f,false,l.data(),r.data(),256);
+        for(std::size_t i=0;i<l.size();++i)assert(l[i]<=.125f&&l[i]==-r[i]);
+    }
+    assert(l.back()==.125f);
+    l.fill(.2f);r.fill(-.1f);
+    envelope.process(20,41,48000,0.f,false,l.data(),r.data(),256);
+    assert(l[80]==0.f&&r[80]==0.f); // MAIN fader zero is not undone
+    l.fill(.6f);r.fill(.2f);
+    r[10]=std::numeric_limits<float>::infinity();
+    envelope.process(36,42,48000,1.f,true,l.data(),r.data(),256);
+    assert(l.front()>0.f&&l.front()<.001f&&l[42]==r[42]);
+    assert(l[10]==0.f&&r[10]==0.f);
+}
+int main() {
+    verifySingleClockHandoff();
+    verifyStandbyPlaybackPolicy();
+    using namespace armix::device;
+    static_assert(DirectWasapiRecoveryMode::same("Windows Audio","Windows Audio"));
+    static_assert(DirectWasapiRecoveryMode::same("Windows Audio (Low Latency Mode)","Windows Audio (Low Latency Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::same("Windows Audio (Low Latency Mode)","Windows Audio"));
+    static_assert(DirectWasapiRecoveryMode::same("Windows Audio (Exclusive Mode)","Windows Audio (Exclusive Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::same("Windows Audio (Exclusive Mode)","Windows Audio"));
+    static_assert(!DirectWasapiRecoveryMode::same("Windows Audio (Exclusive Mode)","Windows Audio (Low Latency Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::same("Windows Audio","Windows Audio (Exclusive Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::same("Windows Audio (Low Latency Mode)","Windows Audio (Exclusive Mode)"));
+    static_assert(!DirectWasapiRecoveryMode::supported("Windows Audio (unexpected)"));
+    static_assert(!DirectWasapiRecoveryMode::supported("ASIO"));
     using armix::diagnostics::PerformanceCaptureScope;
     using armix::diagnostics::performanceCaptureDurationMs;
     static_assert(performanceCaptureDurationMs(false)==60000u);
@@ -226,7 +323,94 @@ int main() {
     assert(offer.observe(3700,false,true)==0);
     assert(offer.observe(3800,true,true)==0);
     assert(offer.observe(3900,false,true)==0); // transient restart never offers setup
+    AudioRecoveryOffer detached;
+    assert(detached.observe(100,true,true,true)==0);
+    assert(detached.observe(1099,true,true,true)==0);
+    const auto detachedOffer=detached.observe(1100,true,true,true);
+    assert(detachedOffer!=0&&detached.observe(1200,true,true,true)==detachedOffer);
+    assert(detached.observe(1250,false,true,true)==0); // standby or primary is already live
 
+    {
+        using Policy=armix::device::MixerAssistantNoticePolicy;
+        using Notice=Policy::Notice;
+        Policy robot;
+        Policy::Sample frame{1,1,0,true,0.f};
+        // Silence and an isolated near-limit tick are not fault episodes.
+        assert(robot.observe(100,frame)==Notice::none);
+        ++frame.callbacks;frame.outputPeak=1.f;
+        assert(robot.observe(200,frame)==Notice::none);
+        ++frame.callbacks;frame.outputPeak=0.f;
+        assert(robot.observe(300,frame)==Notice::none);
+        frame.overBudgetInWindow=3;frame.outputPeak=1.f;
+        Notice result=Notice::none;
+        for(std::uint64_t t=400;t<=1400;t+=100){
+            ++frame.callbacks;
+            result=robot.observe(t,frame);
+            if(t<1150)assert(result==Notice::none);
+        }
+        assert(result==Notice::renderLate); // priority over near-limit
+        robot.acknowledge(result,1400);
+        ++frame.callbacks;
+        assert(robot.observe(1500,frame)==Notice::none); // single global cooldown
+        assert(robot.observe(1600,frame)==Notice::none); // stale callback
+        frame={}; // manual mute, unplug, or unproven render invalidates pending
+        assert(robot.observe(1700,frame)==Notice::none);
+        frame={2,1,0,false,1.f}; // a new scope has no evidence from the old one
+        assert(robot.observe(13'500,frame)==Notice::none);
+        for(std::uint64_t t=13'600;t<=14'400;t+=100){
+            ++frame.callbacks;
+            result=robot.observe(t,frame);
+        }
+        assert(result==Notice::outputNearLimit);
+        // Declining to show due to a higher-priority bubble must not consume it.
+        ++frame.callbacks;
+        assert(robot.observe(14'500,frame)==Notice::outputNearLimit);
+        robot.acknowledge(Notice::outputNearLimit,14'500);
+        for(std::uint64_t t=14'600;t<=28'000;t+=100){
+            ++frame.callbacks;
+            assert(robot.observe(t,frame)==Notice::none); // no repeat on sustained fault
+        }
+        for(std::uint64_t t=28'100;t<=32'200;t+=100){
+            ++frame.callbacks;frame.outputPeak=0.f;
+            assert(robot.observe(t,frame)==Notice::none);
+        }
+        for(std::uint64_t t=32'300;t<=33'100;t+=100){
+            ++frame.callbacks;frame.outputPeak=1.f;
+            result=robot.observe(t,frame);
+        }
+        assert(result==Notice::outputNearLimit); // a new real episode may speak
+    }
+
+    // Hotplug neither acts before a real arrival nor replaces operator intent.
+    static_assert(firstPlaybackArrival(2000,0,true,true)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(1999,1000,true,true)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(2000,1000,true,true)==FirstPlaybackArrival::inspect);
+    static_assert(firstPlaybackArrival(2000,1000,true,false)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(3000,1000,true,true)==FirstPlaybackArrival::inspect);
+    static_assert(firstPlaybackArrival(3000,1000,false,true)==FirstPlaybackArrival::discard);
+    static_assert(firstPlaybackArrival(9001,1000,true,true)==FirstPlaybackArrival::discard);
+    static_assert(firstPlaybackArrival(6500,5000,true,true,2000)==FirstPlaybackArrival::wait);
+    static_assert(firstPlaybackArrival(7000,5000,true,true,2000)==FirstPlaybackArrival::inspect);
+
+    std::uint64_t arrivalAt=1000, callbackBaseline=40;
+    refreshEndpointArrival(arrivalAt,callbackBaseline,8900,50);
+    assert(arrivalAt==8900 && callbackBaseline==40); // late ACTIVE is not lost
+    assert(firstPlaybackArrival(9001,arrivalAt,true,true)==FirstPlaybackArrival::wait);
+    assert(firstPlaybackArrival(9900,arrivalAt,true,true)==FirstPlaybackArrival::inspect);
+    refreshEndpointArrival(arrivalAt,callbackBaseline,16901,55);
+    assert(arrivalAt==16901 && callbackBaseline==55); // a new episode
+
+    static_assert(!retainedReopenWindowExpired(120000,0)); // long uptime, no attempt
+    static_assert(!retainedReopenWindowExpired(1999,2000)); // no unsigned underflow
+    static_assert(!retainedReopenWindowExpired(9999,2000));
+    static_assert(retainedReopenWindowExpired(10000,2000));
+    static_assert(mayStartGenericEndpointArrival(1000,0,0));
+    // Sustained device-list echoes neither delay a live episode nor renew
+    // the reopen budget, even after a first attempt clears the hint.
+    for(std::uint64_t tick=1010;tick<=9000;tick+=10)
+        assert(!mayStartGenericEndpointArrival(tick,1000,0));
+    static_assert(!mayStartGenericEndpointArrival(9999,0,2000));
+    static_assert(mayStartGenericEndpointArrival(10000,0,2000));
     AudioContinuityRetry retry;
     retry.fault(100);
     const auto generation=retry.generation();
@@ -242,6 +426,8 @@ int main() {
     for(unsigned i=0;i<100;++i)retry.failed(42450);
     assert(retry.attempts()==4 && !retry.due(72449) && retry.due(72450));
     retry.endpointReturned(42500);
+    for(std::uint64_t tick=42510;tick<=42850;tick+=10)
+        retry.endpointReturned(tick);
     assert(!retry.due(42849) && retry.due(42850));
     retry.recovered();
     assert(!retry.pending() && retry.generation()>generation);

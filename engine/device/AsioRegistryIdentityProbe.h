@@ -66,7 +66,7 @@ public:
             const bool hasGuid = readString(entry.handle,L"clsid",guid);
             const auto canonical = hasGuid ? Policy::canonicalGuid(guid) : std::wstring{};
             entries.push_back({description,keyName,guid,
-                               !canonical.empty() && hasComServer(canonical)});
+                               !canonical.empty() && !comServer(canonical).empty()});
         }
         return {{{},Policy::Error::registryScanFailed},entries.size()};
 #else
@@ -75,6 +75,16 @@ public:
 #endif
     }
 
+    // Read the exact COM server registration without loading the driver DLL.
+    static std::wstring inProcessServer(const Policy::Identity& identity)
+    {
+#if defined(_WIN32)
+        return identity.valid()?comServer(identity.canonicalClsid):std::wstring{};
+#else
+        (void)identity;
+        return {};
+#endif
+    }
     // A one-way correlation label only; security/physical identity is NOT
     // guaranteed by this short hash. Compare FULL CLSIDs for authorization.
     static std::uint64_t diagnosticFingerprint(const Policy::Identity& identity) noexcept
@@ -125,17 +135,17 @@ private:
         return allowEmpty || !result.empty();
     }
 
-    static bool hasComServer(const std::wstring& canonical)
+    static std::wstring comServer(const std::wstring& canonical)
     {
         HKEY raw=nullptr;
         const auto keyPath=L"CLSID\\"+canonical+L"\\InprocServer32";
         if (RegOpenKeyExW(HKEY_CLASSES_ROOT,keyPath.c_str(),0,
-                          KEY_READ,&raw)!=ERROR_SUCCESS) return false;
+                          KEY_READ,&raw)!=ERROR_SUCCESS) return {};
         const Key key(raw);
         std::wstring path;
         // The DLL path is never reported, opened, resolved or probed for
         // existence here: JUCE itself only checks nonempty registration.
-        return readString(key.handle,nullptr,path);
+        return readString(key.handle,nullptr,path)?path:std::wstring{};
     }
 #endif
 };

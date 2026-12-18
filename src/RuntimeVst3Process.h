@@ -683,9 +683,10 @@ private:
         bool ok=false;
         try {
             const auto kind=shared_->controlKind;
-            // A raw or stale capture request must obey the same editor
-            // ownership fence as the host graph adapter.
-            if(kind==RuntimeVst3Shared::captureState&&!editor_){
+            // This mailbox is serviced on the vendor worker's message thread.
+            // It serializes state capture with editor operations without taking
+            // the mixer's render permit or closing an active editor.
+            if(kind==RuntimeVst3Shared::captureState){
                 if(shared_->orbitCaptureHold.load(std::memory_order_acquire)&&orbit_.active()){
                     orbit_.pauseForStateCapture();
                     orbitHoldAt_=std::chrono::steady_clock::now();

@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Regression: FAT must fail when a successful generic build omits ImmerSIB."""
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
+from contextlib import redirect_stdout, redirect_stderr
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from verify_windows_spatial_fx_packaging import (  # noqa: E402
     FLAGS, NATIVE_CATALOG_MARKERS, PNG_MAGIC, SCENES, main,
     require_spatial_products, require_rappson_product, rappson_configured, RAPPSON_FLAG, RAPPSON_MARKERS,
+    ALL_NATIVE_FLAGS, ALL_NATIVE_CATALOG, SONKU_NATIVE_EDITOR_MARKERS, require_all_native_fx,
 )
 
 
@@ -30,6 +32,19 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             + b"".join(marker + b"\0" for marker in NATIVE_CATALOG_MARKERS)
             + b"".join(cls.scenes.values())
         )
+
+    def test_integrated_field_rejects_each_missing_fx_and_editor(self):
+        cache = ("\n".join(f"{flag}:BOOL=ON" for flag in ALL_NATIVE_FLAGS) + "\n").encode()
+        markers = tuple(f"NATIVE_{v}_PREPARE_EXCEPTION".encode() for v in ALL_NATIVE_CATALOG.values())
+        compiled = b"\0".join(markers + SONKU_NATIVE_EDITOR_MARKERS)
+        self.assertEqual(require_all_native_fx(cache, compiled), list(ALL_NATIVE_CATALOG))
+        for marker in markers + SONKU_NATIVE_EDITOR_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "FIELD_"):
+                require_all_native_fx(cache, compiled.replace(marker, b"OMITTED"))
+        for flag in ALL_NATIVE_FLAGS:
+            enabled = f"{flag}:BOOL=ON".encode()
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "FLAG_MISSING"):
+                require_all_native_fx(cache.replace(enabled, b"OMITTED"), compiled)
 
     def test_catalog_flag_and_all_six_real_embedded_scenes_are_required(self):
         evidence = require_spatial_products(self.cache, self.valid_exe, self.scenes)
@@ -136,6 +151,7 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
                 with redirect_stderr(io.StringIO()):
                     self.assertEqual(main(args + ["--require-rappson"]), 1)
 
+    @patch.dict(os.environ, {"FIELD_PREVIEW": "false"})
     def test_cli_error_is_nonzero_and_success_reports_approved_identity(self):
         # This fixture represents the ordinary spatial-only profile. The
         # FIELD profile deliberately requires more products in the real PE.

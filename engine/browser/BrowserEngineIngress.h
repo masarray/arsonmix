@@ -34,6 +34,8 @@ public:
             std::lock_guard lock(producer_);
             observed_=0;
             transferred_.store(0,std::memory_order_relaxed);
+            mailboxDropped_=maxPumpGapUs_=0;
+            mmcssRegistered_=precisionTimer_=false;
         }
         finished_.store(false,std::memory_order_relaxed);
         connected_.store(true,std::memory_order_release);
@@ -75,29 +77,123 @@ public:
         std::lock_guard lock(producer_);
         ready_=false;source_.stop();observed_=0;flush_=true;
     }
+    // Control-thread only. Retain the broker/page and revoke only this
+    // Browser source; the render callback never waits for the worker.
+    void setPresentationMuted(bool muted)noexcept {
+        const auto state=presentation_.load(std::memory_order_relaxed);
+        if(bool(state&1u)!=muted)presentation_.store(state+1u,std::memory_order_release);
+    }
     bool pull(float* l,float* r,int frames)noexcept {
-        if(!connected_.load(std::memory_order_acquire))return false;
+        const auto state=presentation_.load(std::memory_order_acquire);
+        if((state&1u)||state!=preparedPresentation_.load(std::memory_order_acquire)||
+           !connected_.load(std::memory_order_acquire))return false;
         source_.pull(l,r,frames);
-        return connected_.load(std::memory_order_acquire);
+        if(state==presentation_.load(std::memory_order_acquire)&&connected_.load(std::memory_order_acquire))return true;
+        if(l&&r&&frames>0){std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);}
+        return false;
     }
     std::uint64_t transferredFrames()const noexcept{return transferred_.load(std::memory_order_relaxed);}
+    struct Diagnostic {
+        device::AdaptiveClockBridge::Status fifo;
+        std::uint64_t transferred=0,ipcDropped=0,maxPumpGapUs=0;
+        double targetMs=0.;
+        bool attached=false,prepared=false,presentationMuted=false,mmcss=false,precisionTimer=false;
+    };
+    // One-click diagnostic only. Does not wait on or sample the primary callback.
+    Diagnostic diagnostic(){
+        std::lock_guard lock(producer_);
+        return {source_.status(),transferred_.load(std::memory_order_relaxed),mailboxDropped_,
+            maxPumpGapUs_,source_.targetMs(),connected_.load(std::memory_order_acquire),
+            ready_,bool(presentation_.load(std::memory_order_acquire)&1u),mmcssRegistered_,precisionTimer_};
+    }
     device::AdaptiveClockBridge::Status status(){
         std::lock_guard lock(producer_);
         return source_.status();
     }
 private:
+    // Best-effort scheduling for the bounded IPC receiver, never CEF,
+    // the mixer callback, or the UI. No process-wide timer/priority change.
+    struct ReceiverSchedule {
+        using Enter=HANDLE(WINAPI*)(LPCWSTR,LPDWORD);
+        using Leave=BOOL(WINAPI*)(HANDLE);
+        HMODULE avrt=LoadLibraryExW(L"avrt.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        HANDLE task=nullptr,timer=nullptr;
+        Leave leave=nullptr;
+        ReceiverSchedule() noexcept {
+            if(avrt){
+                const auto enter=reinterpret_cast<Enter>(GetProcAddress(avrt,"AvSetMmThreadCharacteristicsW"));
+                leave=reinterpret_cast<Leave>(GetProcAddress(avrt,"AvRevertMmThreadCharacteristics"));
+                DWORD index=0;
+                if(enter&&leave)task=enter(L"Audio",&index);
+            }
+            // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+).
+            // Older/limited systems use the existing bounded wait fallback.
+            constexpr DWORD highResolution=0x00000002;
+            timer=CreateWaitableTimerExW(nullptr,nullptr,highResolution,TIMER_MODIFY_STATE|SYNCHRONIZE);
+        }
+        ~ReceiverSchedule(){
+            if(timer)CloseHandle(timer);
+            if(task&&leave)(void)leave(task);
+            if(avrt)FreeLibrary(avrt);
+        }
+        bool wait(HANDLE process,bool playing)noexcept {
+            // An idle page needs no high-frequency timer wakes.
+            if(!playing)return WaitForSingleObject(process,15)==WAIT_TIMEOUT;
+            if(timer){
+                LARGE_INTEGER due{};due.QuadPart=-50'000; // 5 ms, relative
+                if(SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE)){
+                    const HANDLE wake[]{process,timer};
+                    const auto waited=WaitForMultipleObjects(2,wake,FALSE,20);
+                    if(waited==WAIT_OBJECT_0)return false;
+                    if(waited==WAIT_OBJECT_0+1||waited==WAIT_TIMEOUT)return true;
+                }
+                CloseHandle(timer);timer=nullptr; // ordinary fallback for this attachment
+            }
+            return WaitForSingleObject(process,5)==WAIT_TIMEOUT;
+        }
+    };
     void receive(std::stop_token token)noexcept {
+        ReceiverSchedule schedule;
         auto* mailbox=mapping_.get();
+        using Clock=std::chrono::steady_clock;
+        auto lastPump=Clock::time_point{};
+        {
+            std::lock_guard lock(producer_);
+            mmcssRegistered_=schedule.task!=nullptr;
+            precisionTimer_=schedule.timer!=nullptr;
+        }
+        unsigned observedPresentation=preparedPresentation_.load(std::memory_order_relaxed);
         while(!token.stop_requested()&&WaitForSingleObject(process_,0)==WAIT_TIMEOUT){
+            bool playing=false;
             {
                 std::lock_guard lock(producer_);
-                if(flush_||!ready_){
+                const auto state=presentation_.load(std::memory_order_acquire);
+                if(state!=observedPresentation){
+                    source_.stop();mailbox->discardQueued();observed_=0;
+                    observedPresentation=state;
+                    preparedPresentation_.store(state,std::memory_order_release);
+                }
+                if(flush_||!ready_||(state&1u)){
                     mailbox->discardQueued();observed_=0;flush_=false;
                 }
-                if(ready_)transferred_.fetch_add(mailbox->pump(source_,observed_),
-                                                  std::memory_order_relaxed);
+                // Measure actual time between pumps on this worker, not
+                // process CPU and not an ASIO driver xrun count.
+                precisionTimer_=schedule.timer!=nullptr;
+                mailboxDropped_=static_cast<std::uint64_t>(BrowserPcmMailbox::load(mailbox->dropped));
+                if(ready_&&!(state&1u)){
+                    playing=(BrowserPcmMailbox::load(mailbox->stream)&1)!=0;
+                    if(playing){
+                        const auto now=Clock::now();
+                        if(lastPump!=Clock::time_point{}){
+                            const auto gap=std::chrono::duration_cast<std::chrono::microseconds>(now-lastPump).count();
+                            maxPumpGapUs_=(std::max)(maxPumpGapUs_,static_cast<std::uint64_t>(gap));
+                        }
+                        lastPump=now;
+                    }else lastPump={};
+                    transferred_.fetch_add(mailbox->pump(source_,observed_),std::memory_order_relaxed);
+                }else lastPump={};
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if(!schedule.wait(process_,playing))break;
         }
         {
             std::lock_guard lock(producer_);
@@ -112,6 +208,9 @@ private:
     HANDLE process_=nullptr;
     LONG64 observed_=0;
     bool ready_=false,flush_=false;
+    bool mmcssRegistered_=false,precisionTimer_=false; // protected by producer_
+    std::uint64_t mailboxDropped_=0,maxPumpGapUs_=0;
+    std::atomic<unsigned> presentation_{0},preparedPresentation_{0};
     std::atomic<bool> connected_{false},finished_{true};
     std::atomic<std::uint64_t> transferred_{0};
     std::jthread worker_;

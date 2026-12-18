@@ -26,10 +26,11 @@ public:
         int profile=0;
         float customLufs=-16,customDbtp=-1;
         bool outputLock=false;
+        bool operator==(const Delivery&) const noexcept=default;
     };
     struct Target {const char* name;float lufs,dbtp;};
     static constexpr std::array<Target,6> targets{{
-        {"Balanced",-16,-1},{"Dynamic",-18,-1},{"Loud",-14,-1},
+        {"Balanced",-13,-1},{"Dynamic",-18,-1},{"Loud",-14,-1},
         {"Safe",-16,-2},{"Broadcast",-23,-1},{"Custom",-16,-1}}};
     enum class Submit {applied,queued,coalesced,unchanged,busy,rejected};
     struct Meter {
@@ -55,9 +56,15 @@ public:
     void setCurrentProgram(int) override{}
     const juce::String getProgramName(int) override{return "Current";}
     void changeProgramName(int,const juce::String&) override{}
-    // The mixer owns ONE approved WebGUI. No second JUCE editor path.
+    // Only the browser-free profile enables the JUCE presenter. The public
+    // WebView profile continues to use the existing accepted editor.
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+    bool hasEditor() const override{return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override{return false;}
     juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& b) const override{
         return b.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
                b.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -107,7 +114,9 @@ public:
         const auto n=static_cast<unsigned>(pcm.getNumSamples());
         const bool meterActive=!bypassRequested_&&!fullyBypassed_&&meterEnabled_.load(std::memory_order_acquire);
         const auto meterGeneration=meterGeneration_.load(std::memory_order_acquire);
-        const auto block=core_.process(l,r,n,meterActive);
+        limiter::Summary block;
+        if(meterActive)block=core_.process(l,r,n,true);
+        else core_.processUnmetered(l,r,n);
         if(bypassRequested_||fullyBypassed_)return;
         armix::dsp::NativeInsertAnalysisScope::publish(this,l,r,static_cast<int>(n));
         if(!meterActive||!meterEnabled_.load(std::memory_order_acquire)||meterGeneration!=meterGeneration_.load(std::memory_order_acquire)){interval_={};intervalFrames_=0;return;}
@@ -266,7 +275,11 @@ public:
         const auto locked=in.readInt();
         if(style<0||style>2||automatic<0||automatic>1||locked<0||locked>1)return false;
         s.style=static_cast<limiter::Style>(style);s.autoRelease=automatic!=0;d.outputLock=locked!=0;
-        if(!in.isExhausted()||!valid(next)||!validDelivery(d))return false;
+        return in.isExhausted()&&applyUnpublishedState(next,d);
+    }
+    bool applyUnpublishedState(const Selection& next,const Delivery& d){
+        if(published_||!stateSnapshotQuiescent()||!valid(next)||!validDelivery(d))return false;
+        const auto& s=next.settings;
         if(core_.ready()){
             const auto p=limiter::Prepared::make(s,acceptedSampleRate());
             if(!p||!core_.apply(*p))return false;
@@ -298,7 +311,9 @@ private:
     FxSpsc<Edit,2> edits_{};
     FxSpsc<Receipt,2> receipts_{};
     FxSpsc<Meter,8> meters_{};
-    Selection accepted_{},inFlightSelection_{};
+    // Only a newly inserted processor starts from the factory settings.
+    // Serialized sessions restore explicit parameters, even legacy preset 0.
+    Selection accepted_{limiter::presets.front().settings,0},inFlightSelection_{};
     std::optional<Selection> pending_{};
     Delivery delivery_{};
     std::shared_ptr<Analysis> analysis_{};
@@ -315,3 +330,7 @@ private:
     static_assert(std::atomic<double>::is_always_lock_free&&std::atomic<std::uint64_t>::is_always_lock_free&&std::atomic<bool>::is_always_lock_free);
 };
 } // namespace armix::builtin_fx
+
+#if defined(ARMIX_NATIVE_LIMITER_EDITOR)
+#include "LimiterNativeEditor.h"
+#endif

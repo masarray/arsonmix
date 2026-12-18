@@ -117,6 +117,19 @@ test('Floating closes share one token family; Plugin Manager actions have one lo
   assert.match(css,/cursor:grab;touch-action:none;user-select:none/);
 });
 
+test('SoundPad and unavailable FX use the same SVG Close as native captions',()=>{
+  const native=read('src/ArSonFloatingCloseButton.h');
+  const path=native.match(/svgPath="([^"]+)"/)?.[1];
+  assert.ok(path&&css.includes(path),'SVG path must be identical');
+  const pad=read('site/preview-v2/assets/soundpad.js');
+  const frame=read('scripts/build_approved_native_gui.py');
+  assert.match(pad,/data-op="close" class="armix-floating-close" aria-label="Close SoundPad"><\/button>/);
+  assert.match(frame,/id="fxWindowAbort" class="armix-floating-close"/);
+  assert.match(frame,/#fxWindowBody #fxWindowAbort\[hidden\]\{display:none!important\}/);
+  assert.match(css,/radial-gradient\(circle closest-side,#a2dce9d0,#a2dce900\)/);
+  assert.match(native,/0xd0a2dce9u/);
+});
+
 test('P0-C shared FX workspace raises existing nodes, bounds z-order and closes only active',()=>{
  const marker='/* FX RACK workstation recovery';
  const source=code.slice(code.indexOf(marker));

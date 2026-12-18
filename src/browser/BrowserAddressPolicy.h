@@ -6,6 +6,11 @@
 
 namespace armix::browser {
 inline constexpr std::string_view youtubeHome="https://www.youtube.com/";
+inline constexpr char youtubeWelcome[]="https://www.youtube.com/watch?v=xTgwuDeJuqU&list=PLMsF6yrKIFI0";
+constexpr bool browserWelcomePending(std::string_view installed,std::string_view seen) noexcept {
+    // Portable installs have no Setup token. Keep their existing preferences.
+    return !installed.empty() && installed!=seen;
+}
 struct AddressService {std::string_view alias, completion, url;};
 inline constexpr std::array<AddressService,11> addressServices{{
     {"youtube","youtube.com",youtubeHome},

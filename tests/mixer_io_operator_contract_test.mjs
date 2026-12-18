@@ -376,9 +376,11 @@ test('DEVICE2 native device list is cached on overlay open; explicit scan is fai
  assert.doesNotMatch(section,/scanForDevices/);
  const inventory=native.slice(native.indexOf('juce::var collectDeviceInventory('),
                               native.indexOf('void emitDeviceInventory('));
- assert.match(inventory,/explicitRescan && scanSafe/);
- assert.match(inventory,/engine_\.allOutputsDisarmed\(\)/);
- assert.match(inventory,/type->scanForDevices\(\)/);
+ assert.match(inventory,/bool explicitRescan,\s*bool assistantPlaybackScan\s*=\s*false/);
+ assert.match(inventory,/const bool scanSafe\s*=\s*engine_\.allOutputsDisarmed\(\)\s*&&\s*!readbackBlocked\s*&&\s*!engine_\.independentClockActive\(\)\s*&&\s*!engine_\.hasTemporaryDiagnosticDevice\(\)\s*&&\s*!engine_\.isGraphSwitchPending\(\)/);
+ // The Assistant may refresh only WASAPI, and neither path may scan while unsafe.
+ assert.match(inventory,/if\s*\(\s*scanSafe\s*&&\s*\(\s*explicitRescan\s*\|\|\s*\(\s*assistantPlaybackScan\s*&&\s*armix::device::DirectWasapiRecoveryMode::supported\(type->getTypeName\(\)\.toRawUTF8\(\)\)\s*\)\s*\)\s*\)\s*\{\s*try\s*\{\s*type->scanForDevices\(\);/);
+ assert.equal((inventory.match(/type->scanForDevices\(\)/g)||[]).length,1);
  assert.match(inventory,/scanDurationMs/);
  assert.match(gui,/rescan\?'audioDeviceRefresh':'audioDeviceInventory'/);
  assert.match(gui,/SCAN_ERROR|BLOCKED_ARMED/);
@@ -666,13 +668,16 @@ test('Missing ASIO device can reopen only the pinned registered user-selected dr
   assert.match(service,/else if\(!engine_\.selectedRetainedAsioDriverForReopen\(\)\)/);
   assert.match(service,/if\(!device \|\| !device->isOpen\(\)/);
   assert.match(service,/ASIO_DEVICE_MISSING/);
-  const selected=engine.slice(engine.indexOf('bool selectedRetainedAsioDriverForReopen()'),
+  const selected=engine.slice(engine.indexOf('retainedAsioSetupForReopen()'),
                               engine.indexOf('bool authorizeRetainedAsioRestart()'));
   assert.match(selected,/deviceManager_\.getCurrentAudioDevice\(\)/);
   assert.match(selected,/deviceManager_\.getCurrentAudioDeviceType\(\)!="ASIO"/);
   assert.match(selected,/acceptedMixerBinding_->backend!="ASIO"/);
-  assert.match(selected,/setup\.outputDeviceName!=acceptedMixerBinding_->playback/);
-  assert.match(selected,/setup\.inputDeviceName!=acceptedMixerBinding_->capture/);
+  assert.match(selected,/setup\.outputDeviceName=accepted\.playback/);
+  assert.match(selected,/setup\.inputDeviceName=accepted\.capture/);
+  assert.match(selected,/setup\.inputChannels.parseString\(accepted.inputMask,16\)/);
+  assert.match(selected,/setup\.outputChannels.parseString\(accepted.outputMask,16\)/);
+  assert.doesNotMatch(selected,/getAudioDeviceSetup\(/);
   assert.match(selected,/asioPinnedRegistration_\.sameDriverClass\(registered\.registration\.identity\)/);
 });
 
@@ -813,4 +818,30 @@ test('EXT settles from independent readback regardless of ACK order',()=>{
   clear.push(undefined);assert.equal(clear.pendingExternal.size,1,
     'missing external inventory does not prove that an output was cleared');
   clear.push([]);assert.equal(clear.pendingExternal.size,0);
+});
+
+
+test('MAIN and MON disclose cached choices without granting stale device authority',()=>{
+    const panel=readFileSync('src/native_mixer/NativeAudioIoPanel.h','utf8');
+    const mon=readFileSync('src/native_mixer/NativeSecondaryOutputPanel.h','utf8');
+    const main=panel.split('void showQuickMainOutput(')[1].split('const HardwareArtwork*')[0];
+    assert.match(main,/routingBank&&routingBank->routingReady\(\)\?busPairs/);
+    assert.match(main,/listed=v\.isObject\(\)\?v:inventory/);
+    assert.match(main,/deviceChoicesLive&&!inUse,inUse/);
+    assert.match(main,/const auto pinned=pinnedMainOutput\(retained,choices\)/);
+    assert.match(main,/menu.addItem\(displayOnlyMain,[\s\S]*?false,verifiedOpen\)/);
+    assert.match(main,/if\(!deviceChoicesLive\|\|n<1000/);
+    assert.match(mon,/if\(readId\.isNotEmpty\(\)\|\|suspended\|\|pending\.id\.isNotEmpty\(\)\)\{showQuickMenu\(\);return;\}/);
+    assert.match(mon,/if\(message\.isEmpty\(\)\)\{[\s\S]*?if\(const auto\* list=outputs\.getArray\(\)\)\{[\s\S]*?endpointNames\.clear\(\);/);
+    assert.match(mon,/!endpointNames.contains\(selected\)/);
+    assert.match(mon,/menu.addItem\(9999,displayName\(selected\)\+statusSuffix\(\),false,ready\)/);
+    assert.match(mon,/if\(canChoose&&n>=2&&n<=names\.size\(\)\+1&&safe->token==expectedToken\)/);
+});
+
+
+test('EXT keeps the requested endpoint visible without making an absent endpoint selectable',()=>{
+    const bank=readFileSync('src/native_mixer/NativeMixerBank.h','utf8');
+    assert.match(bank,/std::none_of\(wasapi.begin\(\),wasapi.end\(\),\[&\]\(const auto& option\)\{return option.id==selectedExt;\}\)/);
+    assert.match(bank,/menu.addItem\(45004,selectedExtName[\s\S]*?false,extState=="active"\)/);
+    assert.match(bank,/wasapiStart\+int\(i\),label[\s\S]*?current&&extState=="active"\)/);
 });

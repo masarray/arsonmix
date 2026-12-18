@@ -46,6 +46,7 @@ public:
         if(catalog=="armix.builtin.de-ezzer.v1")return "de-ezzer";
         if(catalog=="armix.builtin.enhancer.v1")return "enhancer";
         if(catalog=="armix.builtin.vocal-reverb.v1")return "reverb-sis";
+        if(catalog=="armix.builtin.alosis-reverb.v2")return "alosis-reverb";
         return {};
     }
     static bool safeText(const juce::String& value,int maxLen) {
@@ -103,13 +104,16 @@ public:
             armix::builtin_fx::vocal_delay::Parameters p{};
             return armix::builtin_fx::vocal_delay::PortablePreset::decode(settings,p);
         }
-        if(catalog=="armix.builtin.vocal-reverb.v1") {
+        if(catalog=="armix.builtin.vocal-reverb.v1"||catalog=="armix.builtin.alosis-reverb.v2") {
+            const bool alosis=catalog=="armix.builtin.alosis-reverb.v2";
+            if(alosis&&!integer(settings,"voicing",arverb::alosisVoicingProfile,arverb::alosisVoicingProfile))return false;
             // Stable v1 portable parameter order; do not persist factory
             // index, mixer identity, bypass or a vendor-specific blob.
-            if(!containsOnly(settings,{"algorithm","values","voicing"})||
+            if(!(alosis?containsOnly(settings,{"algorithm","values","voicing","karaoke","sculpt"})
+                       :containsOnly(settings,{"algorithm","values","voicing"}))||
                !integer(settings,"algorithm",0,3)||
                (settings.getDynamicObject()->hasProperty("voicing")&&
-                !integer(settings,"voicing",0,static_cast<int>(arverb::maxVoicingProfile))))return false;
+                !integer(settings,"voicing",0,alosis?arverb::alosisVoicingProfile:9)))return false;
             const auto values=settings.getProperty("values",{});
             constexpr std::array<float,13> lo{{0,0,.15f,.65f,0,800,30,1000,0,.05f,0,0,0}};
             constexpr std::array<float,13> hi{{1,250,12,2,1,18000,1200,20000,1.2f,2,1.6f,1,1}};
@@ -121,6 +125,23 @@ public:
                 if(!std::isfinite(x)||x < -1.e6||x > 1.e6)return false;
                 const float f=static_cast<float>(x);
                 if(f<lo[i]||f>hi[i])return false;
+            }
+            if(alosis){
+                auto* obj=settings.getDynamicObject();
+                if(obj->hasProperty("karaoke")&&!boolean(settings,"karaoke"))return false;
+                if(obj->hasProperty("sculpt")){
+                    const auto record=settings.getProperty("sculpt",{});
+                    arverb::AlosisSculpt sculpt;
+                    if(!record.isArray()||record.size()!=int(sculpt.values.size()))return false;
+                    for(std::size_t i=0;i<sculpt.values.size();++i){
+                        const auto& x=(*record.getArray())[static_cast<int>(i)];
+                        if(!(x.isInt()||x.isDouble()))return false;
+                        const double n=static_cast<double>(x);
+                        if(!std::isfinite(n)||std::abs(n)>1.e6)return false;
+                        sculpt.values[i]=static_cast<float>(n);
+                    }
+                    if(!sculpt.valid())return false;
+                }
             }
             return true;
         }

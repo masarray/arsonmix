@@ -1,11 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/browser/BrowserWorkspaceLayout.h"
 #include "../src/browser/BrowserAddressPolicy.h"
+#include "../engine/browser/BrowserRecoveryBudget.h"
 #include <cassert>
 using namespace armix::browser;
+static int checkBrowserRecovery(){
+    armix::browser::BrowserRecoveryBudget budget;
+    budget.begin();
+    if(budget.claim(25000,true))return 1; // failed startup is not restarted
+    budget.observedFrame(25001);
+    if(budget.claim(25002,false)||!budget.claim(25003,true))return 2; // visible only
+    if(budget.claim(25004,true))return 3; // retiring process cannot queue twice
+    budget.begin();
+    if(budget.claim(50000,true))return 4; // replacement never became usable
+    budget.observedFrame(50001);
+    budget.observedFrame(70000); // animation does not move the stable timestamp
+    if(budget.claim(110000,true)||!budget.claim(110001,true))return 5;
+    budget.begin();
+    budget.observedFrame(112000);
+    if(budget.claim(112001,true))return 6; // consecutive crashes don't loop
+    budget.reset(); // deliberate Close ends this user's session
+    budget.begin();
+    budget.observedFrame(115000);
+    if(!budget.claim(115001,true))return 7;
+    return 0;
+}
 int main(){
+    if(const int result=checkBrowserRecovery())return result;
     static_assert(browserToolbarHeight==36&&browserToolbarControlHeight==28);
     assert(resolveAddress(" YOUTUBE ")==youtubeHome);
+    assert(resolveAddress(youtubeWelcome)==youtubeWelcome);
+    assert(std::string_view(youtubeWelcome).find("autoplay")==std::string_view::npos);
+    static_assert(!browserWelcomePending("", "old-install"));
+    static_assert(browserWelcomePending("new-install", ""));
+    static_assert(browserWelcomePending("new-install", "old-install"));
+    static_assert(!browserWelcomePending("new-install", "new-install"));
     assert(resolveAddress("youtube music")=="https://music.youtube.com/");
     assert(resolveAddress("Spotify.com")=="https://open.spotify.com/");
     assert(resolveAddress("apple music")=="https://music.apple.com/");
@@ -30,7 +59,6 @@ int main(){
     assert(completeAddress("https://").empty());
     for(int w=480;w<=3840;++w){
         const auto bar=browserToolbarGeometry(w);
-        assert(bar.expanded==(w>=620));
         int right=0;
         const auto fit=[&](Bounds b){
             assert(b.x>=right&&b.y==4&&b.h==browserToolbarControlHeight&&b.w>0);
@@ -39,8 +67,9 @@ int main(){
         for(auto b:bar.navigation)fit(b);
         fit(bar.address);assert(bar.address.w>=100);
         fit(bar.more);
-        if(bar.expanded){fit(bar.dockLeft);fit(bar.dockRight);fit(bar.floating);}
-        else assert(bar.dockLeft.w==0&&bar.dockRight.w==0&&bar.floating.w==0);
+        fit(bar.close);
+        // Placement actions live in More at every width; address gets all available space.
+        assert(bar.address.w==w-223);
         assert(right==w-6);
         // Device-pixel projection of logical geometry at common Windows scale factors.
         // This proves rounding and non-overlap, not actual monitor DPI transitions.
@@ -53,8 +82,7 @@ int main(){
                 edge=px(q.x+q.w);
             };
             for(auto q:bar.navigation)checkPixels(q);
-            checkPixels(bar.address);checkPixels(bar.more);
-            if(bar.expanded){checkPixels(bar.dockLeft);checkPixels(bar.dockRight);checkPixels(bar.floating);}
+            checkPixels(bar.address);checkPixels(bar.more);checkPixels(bar.close);
         }
     }
     BrowserWorkspaceLayout s;
@@ -67,6 +95,7 @@ int main(){
     assert((below.browser==Bounds{964,76,956,860}));
     assert((below.splitter==Bounds{956,76,8,860}));
     assert(below.mixer==right.mixer);
+    assert((nativePaneBelowRibbon(below.mixer,76)==Bounds{0,76,956,860}));
     assert(belowMixerRibbon(right,-5)==right);
     // DLMS owns the full-height mixer pane and dock with zero ribbon.
     // Restoring Mixer must use the same persisted split and full ribbon.
@@ -82,6 +111,7 @@ int main(){
     const auto left=s.geometry(1920,936);
     assert((left.browser==Bounds{0,0,956,936}));
     assert((left.mixer==Bounds{964,0,956,936}));
+    assert((nativePaneBelowRibbon(left.mixer,76)==Bounds{964,76,956,860}));
     s.dock(DockSide::right);
     assert(s.ratioForDivider(1920,544)==7155);
     s.restoreRatio(s.ratioForDivider(1920,544));

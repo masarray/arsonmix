@@ -3,8 +3,22 @@
 #include <atomic>
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 
 namespace armix::device {
+
+/** Passive recovery reuses the exact approved backend. Shared, low-latency
+    shared, and Exclusive are separate profiles, never fallback aliases. */
+struct DirectWasapiRecoveryMode final {
+    static constexpr bool supported(std::string_view name) noexcept {
+        return name == "Windows Audio"
+            || name == "Windows Audio (Low Latency Mode)"
+            || name == "Windows Audio (Exclusive Mode)";
+    }
+    static constexpr bool same(std::string_view approved, std::string_view active) noexcept {
+        return supported(approved) && approved == active;
+    }
+};
 
 // UI/display power is deliberately NOT audio power. These notifications must
 // never change the operator's mixer graph, MAIN intent or driver selection.
@@ -96,6 +110,20 @@ private:
     bool observed_=false,stalled_=false;
     std::uint64_t tickMs_=0,progressMs_=0,completed_=0;
 };
+
+// A first-run retry consumes one debounced OS arrival. It is eligible only
+// before the operator applies a setup or any workspace claims the binding.
+enum class FirstPlaybackArrival { wait, discard, inspect };
+constexpr FirstPlaybackArrival firstPlaybackArrival(std::uint64_t now,std::uint64_t seen,
+        bool pristineAndAutomatic,bool availableForOpen,std::uint64_t lastAttempt=0) noexcept {
+    if(!seen)return FirstPlaybackArrival::wait;
+    if(!pristineAndAutomatic||now<seen||now-seen>8000)return FirstPlaybackArrival::discard;
+    // Re-enumerating a USB driver can produce a new OS notification.
+    // Cap those failure loops without disabling a later genuine reconnect.
+    if(!availableForOpen||now-seen<1000||(lastAttempt&&
+       (now<lastAttempt||now-lastAttempt<5000)))return FirstPlaybackArrival::wait;
+    return FirstPlaybackArrival::inspect;
+}
 
 // A device epoch is disposable; the accepted mixer workspace and selected
 // programme are not. This proof grants only permission to carry intent,
@@ -197,17 +225,43 @@ constexpr bool audioRecoveryNeedsSetup(bool endpointLost,bool mainExpected,
 // it may actually open Audio I/O. No hardware calls or PCM mutation.
 class AudioRecoveryOffer final {
 public:
-    std::uint64_t observe(std::uint64_t now,bool needsSetup,bool eligible) noexcept {
+    std::uint64_t observe(std::uint64_t now,bool needsSetup,bool eligible,bool deviceLost=false) noexcept {
         if(!needsSetup){tracking_=false;offered_=false;return 0;}
         if(!eligible){if(!offered_)tracking_=false;return 0;}
         if(!tracking_){tracking_=true;since_=now;++episode_;}
-        if(now>=since_ && now-since_>=1500)offered_=true;
+        if(now>=since_ && now-since_>=(deviceLost?1000u:1500u))offered_=true;
         return offered_?episode_:0;
     }
 private:
     bool tracking_=false,offered_=false;
     std::uint64_t since_=0,episode_=0;
 };
+
+// A render endpoint can become ACTIVE after a generic device-list hint.
+// Keep the progress baseline for an open episode, but let the newer event
+// have its own settling window. This does not grant another driver retry.
+inline void refreshEndpointArrival(std::uint64_t& arrivalAt,
+                                   std::uint64_t& callbackBaseline,
+                                   std::uint64_t now,
+                                   std::uint64_t completedCallbacks) noexcept {
+    if(!arrivalAt||now-arrivalAt>8000)callbackBaseline=completedCallbacks;
+    arrivalAt=now;
+}
+
+// Zero means no reopen has been attempted, not a timestamp at boot.
+constexpr bool retainedReopenWindowExpired(std::uint64_t now,std::uint64_t lastReopen) noexcept {
+    return lastReopen&&now>=lastReopen&&now-lastReopen>=8000;
+}
+
+// A broad PnP/JUCE notification may be an echo of our own reopen (or
+// an unrelated USB device). Never slide an existing episode or replenish
+// its attempts just because more generic notifications arrived.
+constexpr bool mayStartGenericEndpointArrival(std::uint64_t now,
+                                              std::uint64_t arrivalAt,
+                                              std::uint64_t lastReopen) noexcept {
+    return (!arrivalAt||(now>=arrivalAt&&now-arrivalAt>8000)) &&
+           (!lastReopen||retainedReopenWindowExpired(now,lastReopen));
+}
 
 // CONTROL-thread scheduler: event-driven, non-blocking and generation-safe.
 // A device can be absent for hours; never exhaust all attempts permanently,
@@ -222,7 +276,11 @@ public:
         ++generation_;
     }
     void endpointReturned(std::uint64_t now) noexcept {
-        if (pending_) dueMs_ = now + 350;
+        if (!pending_) return;
+        const auto settled = now > UINT64_MAX - 350 ? UINT64_MAX : now + 350;
+        // Arrival can accelerate slow backoff, never postpone a queued
+        // attempt every time Windows repeats an ACTIVE notification.
+        if(settled<dueMs_)dueMs_=settled;
     }
     bool due(std::uint64_t now) const noexcept {
         return pending_ && now >= dueMs_;

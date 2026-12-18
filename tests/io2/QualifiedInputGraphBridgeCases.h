@@ -147,6 +147,20 @@ inline void run() {
     require(near(l[frames-1],2.f*.2f*center),
             "swapped device lease cannot leak B to MAIN");
     blocks[1].deviceLease=202;
+    m::DynamicNativeSessionPublisher::DiscardScratch sink;
+    int drainFx=0,returnFx=0;
+    auto countFx=[&](m::ChannelId id,float*,float*,int) noexcept {if(id==bus)++drainFx;};
+    require(native.canRenderDiscard(epoch,1,frames)&&
+            native.renderDiscardOnly(epoch,1,frames,sink,{},countFx)&&
+            drainFx==1&&near(sink.left[frames-1],0)&&near(sink.right[frames-1],0),
+            "mapped graph drains on the same renderer with missing captures silent");
+    require(native.renderDiscardOnly(epoch,1,frames,sink,{},countFx,false)&&drainFx==1,
+            "unsafe FX are not called on a discard-only clock");
+    require(!native.renderDiscardOnly(epoch+1,1,frames,sink,{},countFx),
+            "unrelated hardware epoch cannot consume retained graph");
+    require(render(returnFx)&&returnFx==1&&
+            near(l[frames-1],2.f*(.2f*center+.4f))&&near(r[frames-1],2.f*(.2f*center+.6f)),
+            "hardware return uses exact original A and B pins after drain");
     require(!plan.assemble(epoch+1,frames,blocks,virtualFrame) &&
             virtualFrame.count==0,"changed primary render epoch invalidates all");
     // Same-epoch FX/PDC edits must carry the qualified namespace. A missing

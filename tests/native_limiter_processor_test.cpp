@@ -19,6 +19,22 @@ int main(){
     juce::ScopedJuceInitialiser_GUI init;
     LimiterProcessor p;juce::AudioBuffer<float> pcm(2,128);
     p.prepareToPlay(48000,128);check(p.isReady()&&p.getLatencySamples()==0,"prepared zero latency");
+    const auto fresh=p.accepted();
+    check(fresh.preset==0&&fresh.settings.gainDb==3&&fresh.settings.ceilingDb==-2,
+          "fresh insert uses streaming factory values");
+    {
+        // Preset index 0 alone must not rewrite parameters from a saved Show.
+        LimiterProcessor old;old.prepareToPlay(48000,128);
+        auto oldDefault=fresh;oldDefault.settings.gainDb=0;oldDefault.settings.ceilingDb=-1;
+        check(old.submit(oldDefault,false)==LimiterProcessor::Submit::applied,"legacy values in detached insert");
+        juce::MemoryBlock saved;old.getStateInformation(saved);
+        LimiterProcessor recall;
+        check(recall.restoreUnpublishedState(saved.getData(),int(saved.getSize())),"load legacy default");
+        recall.prepareToPlay(48000,128);
+        check(recall.accepted()==oldDefault,"legacy preset 0 preserves serialized settings");
+        check(recall.selectPreset(0)==LimiterProcessor::Submit::applied&&recall.accepted()==fresh,
+              "explicit recall applies new factory default");
+    }
     p.sealForRealtime();
     auto s=p.accepted();s.preset=-1;s.settings.ceilingDb=-6;
     check(p.submit(s,true)==LimiterProcessor::Submit::queued,"first edit");

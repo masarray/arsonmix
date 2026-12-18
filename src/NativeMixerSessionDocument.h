@@ -56,6 +56,13 @@ struct StoredExternalOutput final {
     // Never overwrite this when a .smix is rebound to a different device:
     // generic OUT 3/4 labels do not authorize a new physical amplifier.
     juce::String playbackDevice;
+    bool speakerProtected=false; // requires explicit re-arm against the current DLMS patch
+};
+// Opaque machine-local Windows render endpoint; its label is presentation only.
+struct StoredWasapiExternalOutput final {
+    ChannelId channel{};
+    juce::String endpointId,label;
+    bool speakerProtected=false;
 };
 struct StoredInsert final {
     ChannelId channel{};
@@ -82,6 +89,7 @@ struct MixerSessionDocument final {
     armix::device::LogicalInputRegistry logicalInputs;
     armix::device::LogicalOutputRegistry logicalOutputs;
     std::vector<StoredExternalOutput> externalOutputs;
+    std::vector<StoredWasapiExternalOutput> wasapiExternalOutputs;
     std::vector<StoredInsert> inserts;
     std::vector<ChannelId> rackBypassed;
     // Logical-only per-slot bypass intentions; no fabricated FX processor
@@ -378,7 +386,7 @@ struct MixerDeviceBindingPolicy final {
             std::span<const int> physicalByCallback,
             const juce::StringArray& physicalNames,
             const VerifiedNativeOutputs& hw) {
-        if(patch.playbackDevice.isEmpty() ||
+        if(patch.speakerProtected || patch.playbackDevice.isEmpty() ||
            patch.playbackDevice!=currentDevice ||
            !hw.valid() ||
            hw.activeOutputChannels!=static_cast<int>(physicalByCallback.size()) ||
@@ -1094,9 +1102,25 @@ public:
                 set(row,"rightName",patch.rightName);
                 if(patch.playbackDevice.isNotEmpty())
                     set(row,"playbackDevice",patch.playbackDevice);
+                if(patch.speakerProtected)set(row,"speakerProtected",true);
                 assignments.add(row);
             }
             if(!assignments.isEmpty())set(root,"externalOutputs",juce::var(assignments));
+        }
+        if(!d.wasapiExternalOutputs.empty()) {
+            juce::Array<juce::var> assignments;
+            for(const auto& patch:d.wasapiExternalOutputs) {
+                if(!d.roster.find(patch.channel)||d.logicalOutputs.assignedPort(patch.channel.value)||
+                   std::any_of(d.externalOutputs.begin(),d.externalOutputs.end(),
+                       [&](const auto& p){return p.channel==patch.channel;}))continue;
+                auto row=object();
+                set(row,"channelId",decimal(patch.channel.value));
+                set(row,"endpointId",patch.endpointId);
+                set(row,"label",patch.label);
+                if(patch.speakerProtected)set(row,"speakerProtected",true);
+                assignments.add(row);
+            }
+            if(!assignments.isEmpty())set(root,"wasapiExternalOutputs",juce::var(assignments));
         }
         auto master=object();
         set(master,"gain",d.masterGain);set(master,"mute",d.masterMute);
@@ -1110,6 +1134,9 @@ public:
             set(ch,"name",juce::String::fromUTF8(row.name.c_str()));
             set(ch,"gain",row.faderLinear);
             set(ch,"inputGain",row.inputGainLinear);
+            // Old documents default to normal; only non-default needs storage.
+            if(row.polarityInverted)set(ch,"polarityInverted",true);
+            if(row.auxOutputLimiter)set(ch,"auxOutputLimiter",true);
             set(ch,"wireSumGain",row.wireSumGainLinear);
             set(ch,"pan",row.pan);set(ch,"mute",row.mute);set(ch,"solo",row.solo);
             juce::Array<juce::var> catalogs,sends;
@@ -1285,6 +1312,12 @@ public:
                 if(!real(inputGain,n,0.,16.))return false;
                 row.inputGainLinear=static_cast<float>(n);
             }
+            const auto polarity=get(ch,"polarityInverted");
+            if(!polarity.isVoid()&&(!strictBool(polarity,row.polarityInverted)||
+               (row.polarityInverted&&row.role!=ChannelRole::input)))return false;
+            const auto auxLimit=get(ch,"auxOutputLimiter");
+            if(!auxLimit.isVoid()&&(!strictBool(auxLimit,row.auxOutputLimiter)||
+               row.role!=ChannelRole::group))return false;
             const auto wireSumGain=get(ch,"wireSumGain");
             if(!wireSumGain.isVoid()) {
                 if(!real(wireSumGain,n,0.,2.))return false;
@@ -1337,6 +1370,9 @@ public:
                    !textField(get(item,"leftName"),patch.leftName,256) ||
                    !textField(get(item,"rightName"),patch.rightName,256))
                     return false;
+                const auto protectedIntent=get(item,"speakerProtected");
+                if(!protectedIntent.isVoid()&&!protectedIntent.isBool())return false;
+                patch.speakerProtected=protectedIntent==juce::var(true);
                 const auto origin=get(item,"playbackDevice");
                 if(!origin.isVoid() &&
                    !textField(origin,patch.playbackDevice,256))return false;
@@ -1347,6 +1383,27 @@ public:
                               owner->role!=ChannelRole::group &&
                               owner->role!=ChannelRole::fxReturn))return false;
                 doc.externalOutputs.push_back(std::move(patch));
+            }
+        }
+        const auto wasapi=get(root,"wasapiExternalOutputs");
+        if(!wasapi.isVoid()) {
+            const auto* assignments=wasapi.getArray();
+            if(!assignments||assignments->size()>channels->size())return false;
+            std::set<std::uint64_t> seen;
+            for(const auto& patch:doc.externalOutputs)seen.insert(patch.channel.value);
+            for(const auto& item:*assignments) {
+                StoredWasapiExternalOutput patch;
+                if(!parseDecimal(get(item,"channelId"),patch.channel.value)||
+                   !seen.insert(patch.channel.value).second||
+                   !textField(get(item,"endpointId"),patch.endpointId,4096)||patch.endpointId.length()>1024||
+                   !textField(get(item,"label"),patch.label,1024))return false;
+                const auto protectedField=get(item,"speakerProtected");
+                if(!protectedField.isVoid()&&!protectedField.isBool())return false;
+                patch.speakerProtected=protectedField==juce::var(true);
+                const auto* owner=doc.roster.find(patch.channel);
+                if(!owner||(owner->role!=ChannelRole::input&&owner->role!=ChannelRole::group&&
+                            owner->role!=ChannelRole::fxReturn))return false;
+                doc.wasapiExternalOutputs.push_back(std::move(patch));
             }
         }
         // Optional additive H1 field. Old .smix sessions decode unchanged.
@@ -1513,6 +1570,7 @@ public:
             }
             std::set<std::uint64_t> seen;
             for(const auto& p:doc.externalOutputs)seen.insert(p.channel.value);
+            for(const auto& p:doc.wasapiExternalOutputs)seen.insert(p.channel.value);
             for(const auto& row:*refs.getArray()){
                 std::uint64_t channel=0,port=0;
                 const auto role=get(row,"role").toString();

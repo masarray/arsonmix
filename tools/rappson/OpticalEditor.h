@@ -8,13 +8,10 @@
 #include "MeterMailbox.h"
 #include "PitchDisplay.h"
 #include "HostChrome.h"
+#include "../../src/ArSonFloatingCloseButton.h"
+#include "../../src/FxCaptionPowerControl.h"
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-#include "../../src/ArSonWindowChrome.h"
 #include "NativeSmartCore.h"
-#else
-#define ARMIX_CAPTION_BUTTON_ONLY
-#include "../../src/ArSonWindowChrome.h"
-#undef ARMIX_CAPTION_BUTTON_ONLY
 #endif
 #include "dsp/NoteDecision.h"
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -433,20 +430,25 @@ public:
             combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
         }
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-        if(native_)nativePower_=&action("BYPASS",{745,9,66,23},[this]{
-            if(writePower_&&readPower_){const int state=readPower_();if(state>=0&&state<2)writePower_(state==0);}
-            syncNativeControls();
-        });
-        else
+        if(native_){
+            auto key=std::make_unique<armix::ui::FxCaptionPowerControl>("RappSon FX power");
+            nativePower_=key.get();nativePower_->setComponentID("native.rappson.power");
+            nativePower_->onClick=[this]{
+                if(writePower_&&readPower_){const int state=readPower_();if(state>=0&&state<2)writePower_(state==0);}
+                syncNativeControls();
+            };
+            canvas.addAndMakeVisible(*nativePower_);
+            placements.push_back({nativePower_,{795,9,24,24}});
+            owned.push_back(std::move(key));
+        }else
 #endif
             button(Param::bypass,"BYPASS",{745,9,66,23});
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
         if(nativePower_)nativePower_->setEnabled(false);
 #endif
         if(smart_){
-            auto close=std::make_unique<armix::ui::MixerCaptionButton>(DocumentWindow::closeButton);
+            auto close=std::make_unique<armix::ui::FloatingCloseButton>("Close RappSon Smart editor");
             closeButton_=close.get();closeButton_->setComponentID("smart.window.close");
-            closeButton_->setTitle("Close RappSon Smart editor");
             closeButton_->onClick=[this]{
                 if(native_){
                     if(auto* window=findParentComponentOfClass<DocumentWindow>()){
@@ -455,7 +457,9 @@ public:
                     }
                 }else hostChrome::requestClose(*this);
             };
-            canvas.addChildComponent(*closeButton_);placements.push_back({closeButton_,{818,5,34,32}});
+            constexpr int closeSize=armix::ui::FloatingCloseButton::extent;
+            canvas.addChildComponent(*closeButton_);
+            placements.push_back({closeButton_,{835-closeSize/2,21-closeSize/2,closeSize,closeSize}});
             owned.push_back(std::move(close));
         }
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);
@@ -564,6 +568,15 @@ public:
         owned.clear();setLookAndFeel(nullptr);
     }
     void paint(Graphics& g) override {g.fillAll(colour(smart_?0x101419:0x101820));}
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+    void paintOverChildren(Graphics& g) override {
+        if(!native_)return;
+        juce::Graphics::ScopedSaveState clip(g);
+        g.addTransform(canvas.getTransform());
+        armix::ui::paintBuiltInFxBypass(g,canvas.getLocalBounds(),39,
+            armix::ui::builtInFxBypass(shownPower_>=0,shownPower_==1,shownPower_==2,false));
+    }
+#endif
     void resized() override {
         const int height=smart_?430:510;
         const float scale=std::min(getWidth()/860.f,getHeight()/static_cast<float>(height));
@@ -935,7 +948,12 @@ private:
     void syncNativeControls(){
         if(!native_)return;
         if(nativePower_&&readPower_){
-            const int state=readPower_();if(state!=shownPower_){shownPower_=state;nativePower_->setEnabled(state>=0&&state<2);nativePower_->setToggleState(state>0,dontSendNotification);}
+            const int state=readPower_();if(state!=shownPower_){
+                shownPower_=state;
+                const auto gate=armix::ui::builtInFxBypass(state>=0,state==1,state==2,false);
+                nativePower_->present(armix::ui::captionPowerFromReadback(state>=0,gate),state==0||state==1);
+                repaint();
+            }
         }
         if(!guideButton_||!readSource_||!readGuide_)return;
         const auto source=readSource_();const auto g=readGuide_();const auto packet=g.encode();
@@ -989,7 +1007,8 @@ private:
     const bool smart_,native_;
     Component headerDrag;Component::SafePointer<DocumentWindow> dragWindow_;juce::Point<int> dragOffset_{};
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-    TextButton *guideButton_=nullptr,*nativePower_=nullptr;
+    TextButton* guideButton_=nullptr;
+    armix::ui::FxCaptionPowerControl* nativePower_=nullptr;
     Label *guideStatus_=nullptr,*chordStatus_=nullptr;
     std::function<std::vector<MusicSource>()> listSources_;std::function<bool(const MusicSource&)> selectSource_;
     std::function<NativeGuideReadback()> readGuide_;std::function<std::uint64_t()> readSource_;

@@ -116,10 +116,10 @@ constexpr Rect dlmsTitleKey(const Geometry& g,int width,bool bankFocus,int n) no
     return n==1?Rect{width-12-w,y,w,dlmsCommandHeight}:n==2?Rect{width-17-2*w,y,w,dlmsCommandHeight}:Rect{};
 }
 inline constexpr int shellHeight=76;
-constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0) noexcept {
+constexpr Geometry embeddedLayout(int w,int h,int count,int first,bool focus=false,int splitOffset=0,bool hostedRibbon=false) noexcept {
     Geometry g;if(w<288||h<576)return g;
     g.fits=true;g.focused=focus;g.compact=w<1500||h<850;
-    const int top=dlmsHeaderHeight(w)+36;
+    const int top=(hostedRibbon?0:dlmsHeaderHeight(w))+36;
     const int bottom=h-footer-6;
     const int available=bottom-top-51;
     const int maxGraph=available-282;

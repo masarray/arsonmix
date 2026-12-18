@@ -6,20 +6,34 @@
 #include <windows.h>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <cmath>
 #include <array>
 #include <algorithm>
+#include <atomic>
+#include <utility>
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_frame.h"
 #include "include/cef_audio_handler.h"
 #include "include/cef_render_handler.h"
 #include "include/cef_display_handler.h"
+#include "include/cef_devtools_message_observer.h"
 #include "include/cef_command_line.h"
 #include "include/cef_sandbox_win.h"
 #include "include/cef_task.h"
 #include "include/cef_parser.h"
+#include "include/cef_request_context.h"
+#include "include/cef_request_handler.h"
+#include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserMediaToggleScript.h"
+
+#if defined(ARMIX_BROWSER_AD_FILTER)
+extern "C" void armix_ad_filter_begin();
+extern "C" int armix_ad_filter_state();
+extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::size_t,int);
+#endif
 
 namespace {
 using Mail=armix::browser::BrowserViewportMailbox;
@@ -35,29 +49,112 @@ int nextZoom(int percent,int direction)noexcept{
     return zoomSteps.front();
 }
 bool webUrl(const std::string& url){return url.rfind("https://",0)==0||url.rfind("http://",0)==0;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+constexpr bool holdYouTubeNavigation(std::string_view url,bool requested,bool registered,
+                                     ULONGLONG now,ULONGLONG deadline)noexcept{
+    return requested&&!registered&&now<deadline&&
+        (url=="https://www.youtube.com"||url.starts_with("https://www.youtube.com/")||
+         url=="https://youtube.com"||url.starts_with("https://youtube.com/")||
+         url.starts_with("https://youtu.be/"));
+}
+static_assert(holdYouTubeNavigation("https://www.youtube.com/watch?v=1",true,false,399,400));
+static_assert(holdYouTubeNavigation("https://youtu.be/1",true,false,399,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com/",true,false,400,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com/",true,true,5,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com/",false,false,5,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com.evil.example/",true,false,5,400));
+#endif
 class WorkspaceClient;
 class Tick final:public CefTask {
 public: explicit Tick(CefRefPtr<WorkspaceClient> c);
     void Execute()override;
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
-class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler {
+class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    ,public CefRequestHandler,public CefResourceRequestHandler
+#endif
+{
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent):ui_(ui),audio_(audio),parent_(parent){
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false)
+        :ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
+         awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
+
         readGeometry(Mail::load(ui_.geometry));
     }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
     CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request,
+        bool isNavigation,bool isDownload,const CefString&,bool&)override{
+        if(!filterActive_.load(std::memory_order_acquire)||!request||isNavigation||isDownload||
+           !filterKind(request->GetResourceType()))return nullptr;
+        return this;
+    }
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,
+        CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
+        if(!filterActive_.load(std::memory_order_acquire)||!request||!frame)return RV_CONTINUE;
+        const int kind=filterKind(request->GetResourceType());
+        if(!kind||request->GetMethod()!="GET")return RV_CONTINUE;
+        const auto url=request->GetURL().ToString();
+        const auto source=frame->GetURL().ToString();
+        return armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)
+            ?RV_CANCEL:RV_CONTINUE;
+    }
+#endif
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
-        browser_=b;Mail::store(ui_.startupStage,5);Mail::store(ui_.ready,1|Mail::nativeKeyProtocol);
+        browser_=b;
+        if(awaitPrearmedCapture_)captureDeadline_=GetTickCount64()+8000;
+        else publishReady();
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
-    void OnBeforeClose(CefRefPtr<CefBrowser>)override{audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();}
+    void OnBeforeClose(CefRefPtr<CefBrowser>)override{
+        mediaObservation_=nullptr;
+        mediaRequest_=0;
+        audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
+    }
+    void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool success,const void* result,std::size_t size)override{
+    #if defined(ARMIX_BROWSER_AD_FILTER)
+        if(pageFilterRequest_&&id==pageFilterRequest_){
+            const bool adding=pageFilterAdding_;
+            pageFilterRequest_=0;
+            if(adding&&success&&result&&size<=4096){
+                auto json=CefParseJSON(result,size,JSON_PARSER_RFC);
+                auto dict=json?json->GetDictionary():nullptr;
+                if(dict)pageFilterId_=dict->GetString("identifier");
+            }
+            if(!adding&&success)pageFilterId_.clear();
+            // A toggle arriving during an asynchronous command gets the last word.
+            if(filterWanted_!=adding&&(!adding||!pageFilterId_.empty()))
+                configurePageFilter();
+            return;
+        }
+#endif
+        if(!mediaRequest_||id!=mediaRequest_)return;
+        mediaRequest_=0;
+        auto outcome=Mail::MediaState::blocked;
+        if(success&&result&&size<4096){
+            auto json=CefParseJSON(result,size,JSON_PARSER_RFC);
+            auto response=json?json->GetDictionary():nullptr;
+            auto remote=response?response->GetDictionary("result"):nullptr;
+            if(remote&&remote->GetType("value")==VTYPE_INT){
+                switch(remote->GetInt("value")){
+                    case 1:outcome=Mail::MediaState::playing;break;
+                    case 2:outcome=Mail::MediaState::paused;break;
+                    case 3:outcome=Mail::MediaState::unavailable;break;
+                    default:break;
+                }
+            }
+        }
+        setMediaState(outcome); // only the completed DOM operation earns a success state
+    }
     bool OnBeforePopup(CefRefPtr<CefBrowser> b,CefRefPtr<CefFrame>,int,const CefString& target,const CefString&,
-        WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
+        CefLifeSpanHandler::WindowOpenDisposition,bool gesture,const CefPopupFeatures&,CefWindowInfo&,CefRefPtr<CefClient>&,
         CefBrowserSettings&,CefRefPtr<CefDictionaryValue>&,bool*)override{
         if(gesture&&webUrl(target.ToString()))b->GetMainFrame()->LoadURL(target);
         return true; // one session; new-tab support is a separate milestone
@@ -68,7 +165,18 @@ public:
         info.rect=CefRect(0,0,width_,height_);info.available_rect=info.rect;return true;
     }
     void OnAddressChange(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,const CefString& url)override{
-        if(frame->IsMain()){url_=url.ToString();publishPending_=true;}
+        if(frame->IsMain()){
+            auto next=url.ToString();
+            if(next==url_)return;
+            if(mediaRequest_){mediaRequest_=0;setMediaState(Mail::MediaState::unavailable);}
+            // Never put a new document's address on cached pixels. An anchor
+            // within the same painted document may not produce another draw.
+            const auto withoutFragment=[](std::string_view value){return value.substr(0,value.find('#'));};
+            const bool fragmentOnly=!view_.empty()&&paintedUrl_==url_&&
+                withoutFragment(url_)==withoutFragment(next);
+            url_=std::move(next);
+            if(fragmentOnly){paintedUrl_=url_;publishPending_=true;}
+        }
     }
     void OnPopupShow(CefRefPtr<CefBrowser> b,bool show)override{
         popupShown_=show;if(!show){popup_.clear();b->GetHost()->Invalidate(PET_VIEW);publishPending_=true;}
@@ -79,21 +187,55 @@ public:
         auto& dst=type==PET_VIEW?view_:popup_;
         dst.resize(std::size_t(w)*h);
         std::memcpy(dst.data(),buffer,dst.size()*sizeof(std::uint32_t));
-        if(type==PET_VIEW){viewW_=w;viewH_=h;}else{popupW_=w;popupH_=h;}
+        if(type==PET_VIEW){viewW_=w;viewH_=h;paintedUrl_=url_;}else{popupW_=w;popupH_=h;}
         publishPending_=true;publish();
     }
     bool GetAudioParameters(CefRefPtr<CefBrowser>,CefAudioParameters& p)override{
         p.sample_rate=48000;p.channel_layout=CEF_CHANNEL_LAYOUT_STEREO;p.frames_per_buffer=480;return true;
     }
-    void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int n)override{audio_.transition(n==2&&p.sample_rate==48000);}
-    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t)override{audio_.push(pcm,n);}
-    void OnAudioStreamStopped(CefRefPtr<CefBrowser>)override{audio_.transition(false);}
-    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&)override{audio_.transition(false);}
+    void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int n)override{
+        const bool valid=n==2&&p.sample_rate==48000;
+        audio_.transition(valid);
+        if(awaitPrearmedCapture_){
+            auto expected=Capture::waiting;
+            capture_.compare_exchange_strong(expected,valid?Capture::started:Capture::lost);
+        }
+    }
+    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t)override{
+        audio_.push(pcm,n);
+        if(awaitPrearmedCapture_&&pcm&&n>0){
+            auto expected=Capture::started;
+            capture_.compare_exchange_strong(expected,Capture::streaming);
+        }
+    }
+    void OnAudioStreamStopped(CefRefPtr<CefBrowser>)override{captureStopped();}
+    void OnAudioStreamError(CefRefPtr<CefBrowser>,const CefString&)override{captureStopped();}
     void tick(){
         if(!browser_)return;
         Mail::store(ui_.heartbeat,static_cast<LONG64>(GetTickCount64()));
         auto host=browser_->GetHost();
         if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        if(filterAtStartup_&&!filterStartupArmed_){
+            filterStartupArmed_=true;
+            setFilterWanted(true);
+            deferredFilterUrl_="https://www.youtube.com/";
+        }
+#endif
+        if(awaitPrearmedCapture_){
+            const auto state=capture_.load();
+            if(state==Capture::lost||(!pendingInitialUrl_.empty()&&GetTickCount64()>=captureDeadline_)){
+                host->CloseBrowser(true);return;
+            }
+            if(!pendingInitialUrl_.empty()){
+                if(state!=Capture::streaming){CefPostDelayedTask(TID_UI,new Tick(this),16);return;}
+                auto frame=browser_->GetMainFrame();
+                if(!frame){CefPostDelayedTask(TID_UI,new Tick(this),16);return;}
+                frame->LoadURL(pendingInitialUrl_);
+                pendingInitialUrl_.clear();
+                publishReady();
+            }
+        }
         const auto geom=Mail::load(ui_.geometry);
         if(geom!=lastGeometry_){
             const auto oldScale=scale_;readGeometry(geom);
@@ -104,12 +246,117 @@ public:
         if(show!=shown_){shown_=show;host->WasHidden(!show);if(show)host->Invalidate(PET_VIEW);}
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        syncAdFilter();
+        flushFilterNavigation(); // coalesce the launcher default and user URL
+#endif
+        if(mediaRequest_&&GetTickCount64()-mediaStarted_>=5000){
+            mediaRequest_=0;setMediaState(Mail::MediaState::blocked);
+        }
         const auto percent=zoomPercent(host->GetZoomLevel());
         if(Mail::load(ui_.zoomPercent)!=percent)Mail::store(ui_.zoomPercent,percent);
         publish();
         CefPostDelayedTask(TID_UI,new Tick(this),shown_?16:100);
     }
 private:
+    enum class Capture { waiting, started, streaming, lost };
+    static constexpr LONG64 baseReady=1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol|Mail::mediaToggleProtocol;
+    void publishReady()noexcept{
+        Mail::store(ui_.startupStage,5);
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        Mail::store(ui_.ready,baseReady|Mail::adFilterProtocol);
+#else
+        Mail::store(ui_.ready,baseReady);
+#endif
+    }
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    void setFilterWanted(bool enabled){
+        if(enabled&&!filterWanted_)pageFilterDeadline_=GetTickCount64()+400;
+        filterWanted_=enabled;
+        if(filterWanted_)armix_ad_filter_begin();
+        configurePageFilter();
+        syncAdFilter();
+    }
+    bool waitingForPageFilter(std::string_view url)const noexcept{
+        return holdYouTubeNavigation(url,filterWanted_,!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
+    }
+    void flushFilterNavigation(){
+        if(deferredFilterUrl_.empty()||waitingForPageFilter(deferredFilterUrl_))return;
+        if(auto frame=browser_->GetMainFrame()){
+            const auto url=std::move(deferredFilterUrl_);
+            deferredFilterUrl_.clear();
+            frame->LoadURL(url);
+        }
+    }
+    void configurePageFilter(){
+        if(!browser_)return;
+        auto host=browser_->GetHost();
+        if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
+        if(!mediaObservation_)return;
+        // Turn off the active document immediately; the listener removal only
+        // covers subsequent documents. No browser reload or transport action.
+        if(!filterWanted_){
+            if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
+                frame->ExecuteJavaScript(
+                    "if(location.origin==='https://www.youtube.com')window[Symbol.for('arsonmix.youtube.standard.v1')]?.(false);",
+                    frame->GetURL(),0);
+        }
+        if(pageFilterRequest_)return;
+        const bool registered=!pageFilterId_.empty();
+        if(filterWanted_==registered){
+            if(filterWanted_){
+                if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
+                    frame->ExecuteJavaScript(
+                        "if(location.origin==='https://www.youtube.com')window[Symbol.for('arsonmix.youtube.standard.v1')]?.(true);",
+                        frame->GetURL(),0);
+            }
+            return;
+        }
+        auto params=CefDictionaryValue::Create();
+        pageFilterAdding_=filterWanted_;
+        if(pageFilterAdding_){
+            static constexpr char source[]=
+#include "youtube_standard_script.inc"
+            ;
+            params->SetString("source", source);
+            // Arm future documents and later playlist requests in the current document.
+            // No reload or attempt to seek/skip an already playing ad.
+            params->SetBool("runImmediately", true);
+            pageFilterRequest_=host->ExecuteDevToolsMethod(0,"Page.addScriptToEvaluateOnNewDocument",params);
+        }else{
+            params->SetString("identifier",pageFilterId_);
+            pageFilterRequest_=host->ExecuteDevToolsMethod(0,"Page.removeScriptToEvaluateOnNewDocument",params);
+        }
+    }
+    static int filterKind(cef_resource_type_t type)noexcept{
+        // Never cancel navigations, media, subframes, styles, or fetch/XHR.
+        if(type==RT_SCRIPT)return 1;
+        if(type==RT_IMAGE)return 2;
+        return 0;
+    }
+    void syncAdFilter()noexcept{
+        const auto state=filterWanted_?armix_ad_filter_state():0;
+        const auto active=filterWanted_&&state==1;
+        if(filterActive_.load(std::memory_order_relaxed)!=active)
+            filterActive_.store(active,std::memory_order_release);
+        const auto flags=baseReady|Mail::adFilterProtocol|
+            (pageFilterId_.empty()?0:Mail::adPageScriptRegistered)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
+            !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
+        if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
+    }
+    ULONGLONG pageFilterDeadline_{};
+    std::string deferredFilterUrl_;
+    bool filterStartupArmed_{};
+    int pageFilterRequest_{};
+    bool pageFilterAdding_{};
+    CefString pageFilterId_;
+    bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
+    std::atomic<bool> filterActive_{};
+#endif
+    void captureStopped()noexcept{
+        if(awaitPrearmedCapture_)capture_.store(Capture::lost);
+        audio_.transition(false);
+    }
     void readGeometry(LONG64 geom)noexcept{
         lastGeometry_=geom;
         width_=std::clamp(int(geom&0xffff),1,Mail::maxWidth);
@@ -129,19 +376,80 @@ private:
             }
         }
         ui_.frameWidth=viewW_;ui_.frameHeight=viewH_;
-        const auto n=std::min(url_.size(),std::size_t(Mail::textSize-1));
-        std::memcpy(ui_.url,url_.data(),n);ui_.url[n]=0;
+        const auto n=std::min(paintedUrl_.size(),std::size_t(Mail::textSize-1));
+        std::memcpy(ui_.url,paintedUrl_.data(),n);ui_.url[n]=0;
         InterlockedIncrement64(&ui_.frameSerial);ui_.releaseFrame();publishPending_=false;
+    }
+    static void pausePageMedia(const CefRefPtr<CefBrowser>& browser){
+        // In-page pause preserves the retained URL and current playback position.
+        // A constant script has no page-to-native messaging or arbitrary eval input.
+        constexpr char pause[]=R"JS(document.querySelectorAll('video,audio').forEach(media=>{
+    if(!media.paused)media.pause();
+});)JS";
+        std::vector<CefString> frames;
+        browser->GetFrameIdentifiers(frames);
+        for(const auto& id:frames)
+            if(auto frame=browser->GetFrameByIdentifier(id);frame&&frame->IsValid())
+                frame->ExecuteJavaScript(pause,frame->GetURL(),0);
+    }
+    void setMediaState(Mail::MediaState state)noexcept{
+        const auto flags=Mail::load(ui_.ready);
+        if(flags&Mail::mediaToggleProtocol)
+            Mail::store(ui_.ready,(flags&~(Mail::mediaStateMask|Mail::mediaTokenMask))|
+                Mail::mediaStateBits(state)|(LONG64(mediaToken_)<<Mail::mediaTokenShift));
+    }
+    void togglePageMedia(const CefRefPtr<CefBrowser>& b,const Mail::Event& e){
+        if(mediaRequest_||e.a<=0)return;
+        mediaToken_=e.a;
+        const auto frame=b->GetMainFrame();
+        const std::string expected(e.text,strnlen(e.text,Mail::textSize));
+        if(!frame||!frame->IsValid()||!webUrl(expected)||frame->GetURL().ToString()!=expected){
+            setMediaState(Mail::MediaState::unavailable);return;
+        }
+        auto host=b->GetHost();
+        if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
+        if(!mediaObservation_){setMediaState(Mail::MediaState::blocked);return;}
+        // In-process CEF API, not a remote debugging endpoint. Static code
+        // receives the exact URL as JSON data and rechecks it in the renderer.
+        auto arguments=CefListValue::Create();
+        arguments->SetSize(1);
+        arguments->SetString(0,expected);
+        auto value=CefValue::Create();
+        value->SetList(arguments);
+        const auto json=CefWriteJSON(value,JSON_WRITER_DEFAULT).ToString();
+        if(json.empty()){setMediaState(Mail::MediaState::blocked);return;}
+        auto parameters=CefDictionaryValue::Create();
+        parameters->SetString("expression",std::string(armix::browser::browserMediaToggleScript)+"(..."+json+")");
+        parameters->SetBool("awaitPromise",true);
+        parameters->SetBool("returnByValue",true);
+        mediaStarted_=GetTickCount64();
+        mediaRequest_=host->ExecuteDevToolsMethod(0,"Runtime.evaluate",parameters);
+        setMediaState(mediaRequest_?Mail::MediaState::pending:Mail::MediaState::blocked);
     }
     void dispatch(const Mail::Event& e){
         auto b=browser_;if(!b)return;auto h=b->GetHost();
         using O=Mail::Op;
         CefMouseEvent mouse;mouse.x=e.a;mouse.y=e.b;mouse.modifiers=e.modifiers;
         switch(e.op){
-            case O::navigate: {const std::string url(e.text,strnlen(e.text,Mail::textSize));if(webUrl(url))b->GetMainFrame()->LoadURL(url);break;}
+            case O::navigate: {
+                std::string url(e.text,strnlen(e.text,Mail::textSize));
+                if(!webUrl(url))break;
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                if(waitingForPageFilter(url)){deferredFilterUrl_=std::move(url);break;}
+                deferredFilterUrl_.clear();
+#endif
+                b->GetMainFrame()->LoadURL(url);break;
+            }
             case O::back:if(b->CanGoBack())b->GoBack();break;
             case O::forward:if(b->CanGoForward())b->GoForward();break;
             case O::reload:b->Reload();break;
+            case O::pauseMedia:pausePageMedia(b);break;
+            case O::toggleMedia:togglePageMedia(b,e);break;
+            case O::setAdFilter:
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                setFilterWanted(e.a!=0);
+#endif
+                break;
             case O::mouseMove:case O::mouseLeave:h->SendMouseMoveEvent(mouse,e.op==O::mouseLeave);break;
             case O::mouseDown:case O::mouseUp:h->SendMouseClickEvent(mouse,e.c==2?MBT_RIGHT:e.c==1?MBT_MIDDLE:MBT_LEFT,e.op==O::mouseUp,std::clamp(e.d,1,3));break;
             case O::wheel:h->SendMouseWheelEvent(mouse,e.c,e.d);break;
@@ -175,18 +483,33 @@ private:
         }
     }
     Mail& ui_;Pcm& audio_;HANDLE parent_;CefRefPtr<CefBrowser> browser_;
+    CefRefPtr<CefRegistration> mediaObservation_;
+    int mediaRequest_{},mediaToken_{};
+    ULONGLONG mediaStarted_{};
+    std::string pendingInitialUrl_;
+    const bool awaitPrearmedCapture_;
+    [[maybe_unused]] const bool filterAtStartup_;
+    std::atomic<Capture> capture_{Capture::waiting};
+    ULONGLONG captureDeadline_=0;
     LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
     bool shown_=true,popupShown_=false,publishPending_=false;
     int viewW_{},viewH_{},popupW_{},popupH_{};CefRect popupRect_;
-    std::vector<std::uint32_t> view_,popup_;std::string url_;
+    std::vector<std::uint32_t> view_,popup_;std::string url_,paintedUrl_;
     IMPLEMENT_REFCOUNTING(WorkspaceClient);
 };
 Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture){}
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch)
+        :ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
+         filterOnLaunch_(filterOnLaunch){}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
+#if defined(ARMIX_CEF_PREARM_QUALIFICATION)
+    void OnBeforeCommandLineProcessing(const CefString& type,CefRefPtr<CefCommandLine> command)override{
+        if(type.empty())command->AppendSwitch("armix-prearm-audio-capture");
+    }
+#endif
     void OnContextInitialized()override{
         Mail::store(ui_.startupStage,3);
         // CEF parser helpers can depend on Chromium FeatureList. Never call
@@ -202,15 +525,47 @@ addEventListener('click',e=>{
     document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});
 });
 </script>)HTML";
+        constexpr char resumeFixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>
+let context;
+addEventListener('click',async()=>{
+    context ??= new AudioContext({sampleRate:48000});
+    await context.resume();
+    const sampleRate=context.sampleRate;
+    const buffer=context.createBuffer(2,sampleRate,sampleRate);
+    for(let channel=0;channel<2;++channel){
+        const data=buffer.getChannelData(channel);
+        for(let i=0;i<data.length;++i)data[i]=i%96<48?.16:-.16;
+    }
+    const audio=context.createBufferSource();
+    audio.buffer=buffer;audio.connect(context.destination);audio.start();
+});
+</script>)HTML";
         const auto initial=fixture_?
-            "data:text/html;base64,"+CefBase64Encode(fixture,sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
+            "data:text/html;base64,"+CefBase64Encode(resumeFixture_?resumeFixture:fixture,
+                resumeFixture_?sizeof(resumeFixture)-1:sizeof(fixture)-1).ToString():std::string("https://www.youtube.com/");
         CefWindowInfo win;win.SetAsWindowless(nullptr);win.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
         CefBrowserSettings settings;settings.windowless_frame_rate=30;
+        settings.background_color=CefColorSetARGB(255,20,25,29);
+        auto context=CefRequestContext::GetGlobalContext();
+        if(context)context->SetChromeColorScheme(CEF_COLOR_VARIANT_DARK,0);
         Mail::store(ui_.startupStage,4);
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_),initial,settings,nullptr,nullptr))CefQuitMessageLoop();
+#if defined(ARMIX_CEF_PREARM_QUALIFICATION)
+        // Only a runtime compiled with the pinned CEF patch will send packets
+        // before a page plays. Stock runtimes can't accidentally pass this.
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,initial),"",settings,nullptr,context))CefQuitMessageLoop();
+#else
+        bool startFilter=false;
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        startFilter=filterOnLaunch_&&!fixture_;
+#endif
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter),
+            startFilter?std::string("about:blank"):initial,settings,nullptr,context))CefQuitMessageLoop();
+#endif
     }
 private:
-    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
+    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;
+    [[maybe_unused]] bool filterOnLaunch_;
+    IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
@@ -232,6 +587,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     Mail::store(viewport.get()->startupStage,2);
-    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture")),sandbox)){CloseHandle(parent);return 5;}
+    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
+        cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }

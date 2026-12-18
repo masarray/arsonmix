@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "ExternalStereoMix.h"
 #include "DynamicChannelRoster.h"
 #include "NativePcmSourceIdentity.h"
 #include "FxLifecyclePolicy.h"
@@ -158,6 +159,13 @@ public:
         std::copy_n(slice_.right().data(),frames,right_.data()+offset);
         written_+=frames;slice_.reset();return true;
     }
+    // Borrow a successfully assembled private programme slice. Consumers
+    // use this within the same callback, never after a rejected graph lease.
+    std::array<const float*,2> renderedSlice(int offset,int count)const noexcept {
+        if(!valid_||offset<0||count<=0||offset>written_||count>written_-offset)
+            return {nullptr,nullptr};
+        return {left_.data()+offset,right_.data()+offset};
+    }
     // Apply the host's existing startup/output ramp to the exact sample
     // already assembled. Invalid/absent optional tap remains a no-op.
     void scale(int index,float gain) noexcept {
@@ -260,10 +268,42 @@ class DynamicPreparedMixerBlock final {
         return {gain*(pan>0.f?1.f-pan:1.f),
                 gain*(pan<0.f?1.f+pan:1.f)};
     }
+    struct AuxExtLimiter final {
+        static constexpr float ceiling=0.7943282347f; // -2 dBFS sample peak
+        float gain=1.f,releaseStep=0.f;
+        int disabling=0;
+        bool enabled=false;
+        bool pending(bool wanted) const noexcept {return wanted||enabled||disabling>0;}
+        void process(float* left,float* right,int frames,bool wanted,float release) noexcept {
+            if(wanted){enabled=true;disabling=0;}
+            else if(enabled){
+                enabled=false;disabling=64;
+                releaseStep=(1.f-gain)/64.f;
+            }
+            for(int f=0;f<frames;++f){
+                const auto l=armix::rt::finitePcmOrZero(left[f]),r=armix::rt::finitePcmOrZero(right[f]);
+                if(wanted){
+                    const auto peak=std::max(std::abs(l),std::abs(r));
+                    const auto safe=peak>ceiling?ceiling/peak:1.f;
+                    gain=std::min(safe,gain+(1.f-gain)*release);
+                    left[f]=std::clamp(l*gain,-ceiling,ceiling);
+                    right[f]=std::clamp(r*gain,-ceiling,ceiling);
+                }else if(disabling>0){
+                    gain+=releaseStep;
+                    if(--disabling==0)gain=1.f;
+                    left[f]=l*gain;right[f]=r*gain;
+                }else break; // fully bypassed: leave original PCM untouched
+            }
+        }
+    };
     struct ChannelTarget final {
         std::atomic<std::uint64_t> state{Word::encode(1.f,1.f,false,false)};
         armix::dsp::RealtimeSlew64 appliedL{},appliedR{},gate{},inputApplied{},wireSumApplied{}; // AUDIO only
         std::atomic<float> inputGain{1.f}; // CONTROL writes, AUDIO reads
+        std::atomic<bool> polarityInverted{false};
+        static_assert(std::atomic<bool>::is_always_lock_free);
+        std::atomic<bool> auxOutputLimiter{false};
+        AuxExtLimiter auxExtLimiter; // AUDIO only
         std::atomic<float> wireSumGain{1.f};
         // A topology retirement is NOT a persisted MUTE/fader edit.
         static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
@@ -362,6 +402,22 @@ public:
             return false;
         channelTargets_[found->second].inputGain.store(gain,std::memory_order_release);
         return true;
+    }
+    bool setChannelPolarity(ChannelId id,bool inverted) noexcept {
+        const auto found=controlIndex_.find(id.value);
+        if(!id.value||found==controlIndex_.end()||lanes_[found->second].role!=ChannelRole::input)return false;
+        channelTargets_[found->second].polarityInverted.store(inverted,std::memory_order_release);
+        return true;
+    }
+    bool setAuxOutputLimiter(ChannelId id,bool enabled) noexcept {
+        const auto found=controlIndex_.find(id.value);
+        if(found==controlIndex_.end()||lanes_[found->second].role!=ChannelRole::group)return false;
+        channelTargets_[found->second].auxOutputLimiter.store(enabled,std::memory_order_release);
+        return true;
+    }
+    static float auxLimiterRelease(double rate) noexcept {
+        return std::isfinite(rate)&&rate>=8000.&&rate<=768000.?
+            static_cast<float>(-std::expm1(-1./(.18*rate))):.000115734f;
     }
     bool setChannelWireSumGain(ChannelId id,float gain) noexcept {
         if(!id.value || !std::isfinite(gain) || gain<0.f || gain>2.f)return false;
@@ -870,6 +926,7 @@ public:
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
         ChannelId rackJoin{}; // exact lane to de-click after continuity proof
+        ChannelId rackMoveDestination{}; // optional second exact lane
         ChannelId sourceJoin{}; // retain the prepared source of this lane
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
@@ -880,8 +937,22 @@ public:
     // Never inherit a half-adopted transition.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
-                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
+                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={},
+                           ChannelId rackMoveSource={},ChannelId rackMoveDestination={}) {
         const bool wireEdit=wireAddition||wireRemoval;
+        const bool rackTransfer=rackMoveSource.value&&rackMoveDestination.value;
+        if(rackTransfer&&(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||sourceEdit.value||
+           !controlIndex_.contains(rackMoveSource.value)||!controlIndex_.contains(rackMoveDestination.value)))
+            return false;
+        const auto movedRack=[&](ChannelId id){return id==rackMoveSource||id==rackMoveDestination;};
+        if(rackTransfer){
+            // Freeze the scheduling order of unrelated strips; a previously
+            // silent transfer endpoint may join/leave its old audible schedule.
+            std::vector<ChannelId> priorOrder,nextOrder;
+            for(auto i:old.renderOrder_)if(!movedRack(old.lanes_[i].id))priorOrder.push_back(old.lanes_[i].id);
+            for(auto i:renderOrder_)if(!movedRack(lanes_[i].id))nextOrder.push_back(lanes_[i].id);
+            if(priorOrder!=nextOrder)return false;
+        }
         std::vector<unsigned char> sourceActivation; // CONTROL only
         if(sourceEdit.value){
             if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
@@ -984,6 +1055,9 @@ public:
             }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
             const bool waking=sourceEdit.value&&sourceActivation[i];
+            // A single strip may replace a prepared deck source with capture
+            // (or vice versa). Both already supply device-rate stereo blocks;
+            // permit the handoff only under the same order/PDC/ring proof.
             if(changingSource&&(n.role!=ChannelRole::input||
                (!waking&&wasScheduled!=nowScheduled)))return false;
             if(n.role!=o.role||n.format!=o.format||
@@ -1005,6 +1079,7 @@ public:
                    newMix.mute!=oldMix.mute||newMix.solo!=oldMix.solo||
                    (!changingSource&&nextWord!=oldWord)||
                    channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+               channelTargets_[i].polarityInverted.load()!=old.channelTargets_[j].polarityInverted.load()||
                    channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
                 plan.lanes.push_back({i,j,true});
                 externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
@@ -1013,6 +1088,19 @@ public:
             if(sourceEdit.value&&wasScheduled&&initialAudible_[i]!=old.initialAudible_[j])
                 return false; // a newly reachable SOLO closure must not change a healthy lane
 
+            if(rackTransfer){
+                if(insertLatencies_[i]!=old.insertLatencies_[j]||
+                   n.keyLast-n.keyFirst!=o.keyLast-o.keyFirst)return false;
+                for(std::size_t k=0;k<n.keyLast-n.keyFirst;++k)
+                    if(postKeys_[n.keyFirst+k].id!=old.postKeys_[o.keyFirst+k].id)return false;
+                if(wasScheduled!=nowScheduled){
+                    if(!movedRack(n.id)||n.inputL>=0||n.playerDeckId||insertLatencies_[i]||
+                       n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
+                       !postKeyPublish_[i].empty()||!old.postKeyPublish_[j].empty())return false;
+                    externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
+                    continue;
+                }
+            }
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
@@ -1049,6 +1137,7 @@ public:
             if((nextWord!=oldWord&&(!changingSource||n.monoPan==o.monoPan||
                 nextMix.mute!=oldMix.mute||nextMix.solo!=oldMix.solo))||
                channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+               channelTargets_[i].polarityInverted.load()!=old.channelTargets_[j].polarityInverted.load()||
                channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
             std::size_t survivingEdges=0;
             for(std::size_t k=o.first;k<o.last;++k)
@@ -1146,12 +1235,14 @@ public:
             auto& n=channelTargets_[i];auto& o=old.channelTargets_[j];
             n.appliedL=o.appliedL;n.appliedR=o.appliedR;n.gate=o.gate;
             n.inputApplied=o.inputApplied;n.wireSumApplied=o.wireSumApplied;
+            n.auxExtLimiter=o.auxExtLimiter;
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             n.postFxL=o.postFxL;n.postFxR=o.postFxR;
             n.joinL=o.joinL;n.joinR=o.joinR;n.joinRemaining=o.joinRemaining;
             const bool changingSource=plan.sourceJoin.value&&lanes_[i].id==plan.sourceJoin;
-            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)){
+            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)||
+               (plan.rackMoveDestination.value&&lanes_[i].id==plan.rackMoveDestination)){
                 n.joinL=o.postFxL;n.joinR=o.postFxR;
                 n.joinRemaining=armix::dsp::RealtimeSlew64::samples;
             }
@@ -1252,7 +1343,7 @@ public:
                row.faderLinear<0.f || row.faderLinear>4.f ||
                !std::isfinite(row.inputGainLinear) || row.inputGainLinear<0.f ||
                row.inputGainLinear>16.f ||
-               (row.role!=ChannelRole::input && row.inputGainLinear!=1.f) ||
+               (row.role!=ChannelRole::input && (row.inputGainLinear!=1.f||row.polarityInverted)) ||
                !std::isfinite(row.wireSumGainLinear) || row.wireSumGainLinear<0.f || row.wireSumGainLinear>2.f ||
                ((row.role!=ChannelRole::input && row.role!=ChannelRole::group && row.role!=ChannelRole::fxReturn) && row.wireSumGainLinear!=1.f) ||
                !std::isfinite(row.pan) || row.pan< -1.f || row.pan>1.f ||
@@ -1506,7 +1597,9 @@ public:
             target.appliedR.reset(next.lanes_[i].gainR);
             target.gate.reset(next.initialAudible_[i]?1.f:0.f);
             target.inputGain.store(rows[i].inputGainLinear,std::memory_order_relaxed);
-            target.inputApplied.reset(rows[i].inputGainLinear);
+            target.polarityInverted.store(rows[i].polarityInverted,std::memory_order_relaxed);
+            target.auxOutputLimiter.store(rows[i].auxOutputLimiter,std::memory_order_relaxed);
+            target.inputApplied.reset(rows[i].polarityInverted?-rows[i].inputGainLinear:rows[i].inputGainLinear);
             target.wireSumGain.store(rows[i].wireSumGainLinear,std::memory_order_relaxed);
             target.wireSumApplied.reset(rows[i].wireSumGainLinear);
         }
@@ -1546,7 +1639,8 @@ public:
                  int hardwareOutputCount=0,bool allowUnmappedMonitor=false,
                  DynamicPflCapture* pfl=nullptr,
                  DynamicProgrammeTap* programme=nullptr,
-                 std::bitset<256>* occupiedOutputs=nullptr) noexcept {
+                 std::bitset<256>* occupiedOutputs=nullptr,
+                 ChannelPostFaderTap endpointTap={},float auxRelease=.000115734f) noexcept {
         if(occupiedOutputs)occupiedOutputs->reset();
         if(pfl)pfl->reset();
         if(programme)programme->reset();
@@ -1692,23 +1786,40 @@ public:
                 else if(!oldL&&newL&&fade.remaining)fade.returnRemaining=0;
                 auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
-                for(int f=0;f<frames;++f) {
-                    float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
-                    if(fade.remaining>0) {
-                        const float alpha=1.f-static_cast<float>(fade.remaining-1)/
-                            static_cast<float>(armix::dsp::RealtimeSlew64::samples);
-                        vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
-                        vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
-                        if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
+                // In a settled same-callback capture, leave the transition
+                // and alignment branches out of the inner sample loop. Keep
+                // the same finite-PCM boundary, including under fast-math.
+                if(oldL && fade.remaining==0 && fade.returnRemaining==0 && !physicalDelay) {
+                    if(oldL==oldR) {
+                        for(int f=0;f<frames;++f) {
+                            const auto sample=armix::rt::finitePcmOrZero(oldL[f]);
+                            l[f]+=sample;r[f]+=sample;
+                        }
+                    } else {
+                        for(int f=0;f<frames;++f) {
+                            l[f]+=armix::rt::finitePcmOrZero(oldL[f]);
+                            r[f]+=armix::rt::finitePcmOrZero(oldR[f]);
+                        }
                     }
-                    if(fade.returnRemaining>0&&(oldL||newL)) {
-                        const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
-                            armix::dsp::RealtimeSlew64::samples;
-                        vl*=gain;vr*=gain;
+                } else {
+                    for(int f=0;f<frames;++f) {
+                        float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
+                        if(fade.remaining>0) {
+                            const float alpha=1.f-static_cast<float>(fade.remaining-1)/
+                                static_cast<float>(armix::dsp::RealtimeSlew64::samples);
+                            vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
+                            vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
+                            if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
+                        }
+                        if(fade.returnRemaining>0&&(oldL||newL)) {
+                            const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
+                                armix::dsp::RealtimeSlew64::samples;
+                            vl*=gain;vr*=gain;
+                        }
+                        if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
+                        if(physicalDelay)physicalDelay->process(vl,vr);
+                        l[f]+=vl;r[f]+=vr;
                     }
-                    if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
-                    if(physicalDelay)physicalDelay->process(vl,vr);
-                    l[f]+=vl;r[f]+=vr;
                 }
             }
             // A silent/starved deck never blocks the mixer or microphone.
@@ -1716,18 +1827,26 @@ public:
             // once per sample. Shared decks do NOT advance any producer FIFO.
             if(lane.playerDeckId!=0) {
                 const DynamicPlayerPcmBlock* found=nullptr;
-                for(const auto& deck:playerPcm)
-                    if(deck.deckId==lane.playerDeckId&&deck.deckId!=parkedApplicationPcmSourceId) {found=&deck;break;}
-                // Even when the worker runs dry, advance the prepared PDC
-                // delay with silence: otherwise returning music would release
-                // stale buffered frames at the wrong callback time.
-                auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
+                if(lane.playerDeckId!=parkedApplicationPcmSourceId)
+                    for(const auto& deck:playerPcm)
+                        if(deck.deckId==lane.playerDeckId) {found=&deck;break;}
+                const auto* left=found?found->left:nullptr;
+                const auto* right=found?found->right:nullptr;
+                auto* const delay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
-                for(int f=0;f<frames;++f) {
-                    float vl=(found&&found->left)?found->left[f]:0.f;
-                    float vr=(found&&found->right)?found->right[f]:0.f;
-                    if(physicalDelay)physicalDelay->process(vl,vr);
-                    l[f]+=vl;r[f]+=vr;
+                if(delay) {
+                    // Alignment history must advance even during starvation.
+                    // Skipping these silent inputs would replay stale PCM late.
+                    for(int f=0;f<frames;++f) {
+                        float vl=left?left[f]:0.f,vr=right?right[f]:0.f;
+                        delay->process(vl,vr);
+                        l[f]+=vl;r[f]+=vr;
+                    }
+                } else {
+                    // No source samples means no work here; still process
+                    // incoming WIREs, inserts, and tails on this same lane.
+                    if(left) for(int f=0;f<frames;++f)l[f]+=left[f];
+                    if(right)for(int f=0;f<frames;++f)r[f]+=right[f];
                 }
             }
             if(lane.format==ProcessingFormat::mono)
@@ -1739,7 +1858,10 @@ public:
             // over existing scratch; no heap, lock, graph rebuild or extra FX.
             if(lane.role==ChannelRole::input){
                 auto& trim=channelTargets_[i];
-                trim.inputApplied.retarget(trim.inputGain.load(std::memory_order_acquire));
+                // Share the existing trim slew. Once settled there is no
+                // extra sample pass, callback, latency or graph publication.
+                const auto gain=trim.inputGain.load(std::memory_order_acquire);
+                trim.inputApplied.retarget(trim.polarityInverted.load(std::memory_order_acquire)?-gain:gain);
                 trim.inputApplied.applyStereo(l,r,frames);
             }
             {
@@ -1906,6 +2028,29 @@ public:
         // All input reads and native plugin calls are already complete. The
         // host must not clear these dedicated output buffers a second time.
         snapshotExternalTargets(); // also supplies coherent retirement evidence
+        // Internal edges, MAIN, MONITOR, PFL and meters have already read
+        // this scratch. Only the direct external taps receive this limit.
+        if(hardwareOutputs||endpointTap)for(const auto i:renderOrder_){
+            const auto& lane=lanes_[i];
+            if(lane.role!=ChannelRole::group)continue;
+            auto& target=channelTargets_[i];
+            const bool wanted=target.auxOutputLimiter.load(std::memory_order_acquire);
+            if(!target.auxExtLimiter.pending(wanted))continue;
+            auto* const l=scratch_.data()+lane.slot*2*block;
+            if(programme&&programme->requested==lane.id)programme->capture(lane.id,l,l+block,frames);
+            target.auxExtLimiter.process(l,l+block,frames,wanted,auxRelease);
+        }
+        if(endpointTap)for(const auto i:renderOrder_){
+            const auto& lane=lanes_[i];
+            const auto& fade=externalFades_[i];
+            // The opened WASAPI worker and ASIO pin fade are different
+            // clocks. Only hand the channel to WASAPI after the last
+            // slice that could carry samples to the old ASIO pair.
+            if(!DynamicProgrammeTap::eligible(lane.role)||externalBlockTargets_[i]!=noExternal||
+               fade.current!=noExternal||(fade.remaining>0&&fade.next!=noExternal))continue;
+            const auto* l=scratch_.data()+lane.slot*2*block;
+            endpointTap.consume(endpointTap.context,lane.id.value,l,l+block,frames);
+        }
         if(hardwareOutputs && hardwareOutputCount) {
             // A JUCE/ASIO callback ordinal must own a unique physical PCM
             // buffer. Two DIFFERENT EXTERNAL pairs can otherwise alias the
@@ -2000,7 +2145,20 @@ public:
                 }
                 for(int f=0;f<frames;++f) {
                     float l=src[f],r=srcR[f];
-                    if(externalDelay)externalDelay->process(l,r);
+                    if(externalDelay){
+                        externalDelay->process(l,r);
+                        // A delay ring can contain pre-toggle samples. Keep
+                        // that queued contribution within the enabled ceiling
+                        // without resetting history, clock, or peer outputs.
+                        if(channelTargets_[i].auxExtLimiter.enabled){
+                            const auto peak=std::max(std::abs(l),std::abs(r));
+                            if(peak>AuxExtLimiter::ceiling){
+                                const auto gain=AuxExtLimiter::ceiling/peak;
+                                l=std::clamp(l*gain,-AuxExtLimiter::ceiling,AuxExtLimiter::ceiling);
+                                r=std::clamp(r*gain,-AuxExtLimiter::ceiling,AuxExtLimiter::ceiling);
+                            }
+                        }
+                    }
                     float nextWeight=1.f,oldWeight=0.f;
                     if(fade.remaining>0) {
                         nextWeight=1.f-static_cast<float>(fade.remaining-1)/
@@ -2042,7 +2200,7 @@ public:
             // Receipt for a completed physical crossfade. An explicit
             // detach is intentional silence, not a failed/missing pin. Same loop as retirement.
             const auto& lane=lanes_[i];
-            if(programme&&programme->requested==lane.id&&
+            if(programme&&programme->state()==DynamicProgrammeTap::State::unavailable&&programme->requested==lane.id&&
                DynamicProgrammeTap::eligible(lane.role)){
                 const float* const l=scratch_.data()+lane.slot*2*block;
                 programme->capture(lane.id,l,l+block,frames);

@@ -48,6 +48,8 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
     juce::Array<juce::var> channels,wires,destinations;
     std::unordered_set<std::string> ids,edgeIds,fxInstanceTokens;
     auto meters=std::make_unique<juce::DynamicObject>();
+    const auto standbyRev=bus.getProperty("standbyMeterGraphRevision",{});
+    const bool standby=!installed&&standbyRev.isString()&&standbyRev==rev;
     juce::String mainId;
     for(const auto& row:*rows) {
         const auto id=row.getProperty("id",{}),name=row.getProperty("name",{});
@@ -79,6 +81,7 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
         auto controls=std::make_unique<juce::DynamicObject>();
         const double db=linear>0.?20.*std::log10(linear):-60.;
         controls->setProperty("faderDb",juce::jlimit(-60.,12.,db));
+        controls->setProperty("faderLinear",linear); // lossless Track Package, not a display value
         // Source-owned native digital trim is not the hardware preamp.
         // Missing field on legacy snapshots remains unadmitted, never 0 dB guessed.
         const auto trim=row.getProperty("inputGain",{});
@@ -88,15 +91,30 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
         } else {
             if(!nativeV8Number(trim,inputLinear)||inputLinear<0.||inputLinear>16.||
                (role!="INPUT"&&inputLinear!=1.))return false;
-            if(role=="INPUT")controls->setProperty("inputGainDb",
-                inputLinear>0.?20.*std::log10(inputLinear):-144.);
+            if(role=="INPUT"){
+                controls->setProperty("inputGainDb",inputLinear>0.?20.*std::log10(inputLinear):-144.);
+                controls->setProperty("inputGainLinear",inputLinear);
+            }
+        }
+        const auto polarity=row.getProperty("polarityInverted",{});
+        if(!polarity.isVoid()){
+            if(!polarity.isBool()||role!="INPUT")return false;
+            controls->setProperty("polarityInverted",polarity);
+        }
+        const auto auxLimit=row.getProperty("auxOutputLimiter",{});
+        if(!auxLimit.isVoid()){
+            if(!auxLimit.isBool()||role!="GROUP")return false;
+            controls->setProperty("auxOutputLimiter",auxLimit);
         }
         const auto sum=row.getProperty("wireSumGain",{});
         if(!sum.isVoid()) {
             double gain=0.;
             const bool eligible=role=="INPUT"||role=="GROUP"||role=="FX_RETURN";
             if(!nativeV8Number(sum,gain)||gain<0.||gain>2.||(!eligible&&gain!=1.))return false;
-            if(eligible)controls->setProperty("wireSumGainDb",gain>0.?std::max(-60.,20.*std::log10(gain)):-60.);
+            if(eligible){
+                controls->setProperty("wireSumGainDb",gain>0.?std::max(-60.,20.*std::log10(gain)):-60.);
+                controls->setProperty("wireSumGainLinear",gain);
+            }
         }
         controls->setProperty("pan",p);
         controls->setProperty("mute",mute);controls->setProperty("solo",solo);
@@ -148,7 +166,7 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             destinations.add(juce::var(dst.release()));
         }
         double left=0.,right=0.;
-        if(installed && nativeV8Number(row.getProperty("peakL",{}),left) &&
+        if((installed||standby) && nativeV8Number(row.getProperty("peakL",{}),left) &&
            nativeV8Number(row.getProperty("peakR",{}),right) &&
            left>=0.&&right>=0.){
             auto peak=std::make_unique<juce::DynamicObject>();
@@ -219,7 +237,14 @@ inline bool projectNativeGraph(juce::var& snapshot,const juce::var& bus,
             if(list->contains(juce::var("NATIVE_SET_WIRE_GAIN")))ops.add("SET_WIRE_GAIN");
         caps->setProperty("supportedOps",juce::var(ops));
     }
-    t->setProperty("channelMeterRmsPeak",juce::var(meters.release()));
+    if(standby){
+        t->setProperty("standbyChannelMeterGraphRevision",rev);
+        t->setProperty("standbyChannelMeterPeak",juce::var(meters.release()));
+    }else{
+        t->setProperty("standbyChannelMeterGraphRevision",juce::var());
+        t->setProperty("standbyChannelMeterPeak",juce::var());
+    }
+    t->setProperty("channelMeterRmsPeak",meters?juce::var(meters.release()):juce::var());
     const auto meterRev=bus.getProperty("meterGraphRevision",{});
     t->setProperty("channelMeterGraphRevision",
         installed&&meterRev.isString()&&meterRev.toString()==rev.toString()?rev:juce::var());

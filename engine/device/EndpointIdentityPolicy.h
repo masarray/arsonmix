@@ -65,6 +65,16 @@ public:
             result.selection.renderId, Error::renderMissing, Error::renderAmbiguous);
         return result;
     }
+    // Direct playback-only is a separate, explicit mode: the caller must
+    // verify no capture pins are selected. Keep independent pair admission strict.
+    static bool sameDirectIdentity(const Selection& before,const Selection& after) noexcept
+    {
+        if (before.captureName.empty()&&before.captureId.empty()&&
+            after.captureName.empty()&&after.captureId.empty())
+            return !before.renderName.empty()&&!before.renderId.empty()&&
+                before.renderName==after.renderName&&before.renderId==after.renderId;
+        return sameIdentity(before,after);
+    }
     static bool sameIdentity (const Selection& before,
                               const Selection& after) noexcept
     {

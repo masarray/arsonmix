@@ -1,0 +1,32 @@
+{
+  "figmaFile": "fI4OYD8s0Tj91TmIZKQpcW",
+  "sourceNodes": {
+    "rack_power_on.svg": "37:4054",
+    "rack_power_off.svg": "236:9939",
+    "rack_remove.svg": "37:4062"
+  },
+  "publishedBeta2": "b3cbfb933b8225bc44f6a6e46942835381ac6d20",
+  "materialSource": "scripts/compose_rounded_micro_keys.py",
+  "materialSourceSha256": "00d2f29f945c77fa620240ea67a60607cb87ae306ae2f23519d35924805966f6",
+  "assets": {
+    "rack_face_off.svg": "8b41c5dbed848c8762ba4f719d206eedbaaf3dcdf26c5d0088a125cd8577bf54",
+    "rack_face_on.svg": "22ea8a260537bcc897c25ae7a5df26fdf1d54dcf4cd3596eb32a65f50844eb93",
+    "rack_face_remove.svg": "8b41c5dbed848c8762ba4f719d206eedbaaf3dcdf26c5d0088a125cd8577bf54",
+    "rack_face_remove_press.svg": "a931576b99496e794424bf43de0866dc9ae10435eb390edd666842a0dd7146bb",
+    "rack_power_off.svg": "358fce72e6a7f2ad55f8b3163ba0bc19f58eec18e795c9c887ece8663cead2f3",
+    "rack_power_on.svg": "cf91bb09356cd8266e1cff8979703974f5fb4fd1d2a13d3bde8021f9c656e8bb",
+    "rack_remove.svg": "34a7076a5bbd7e7c99834e5a80958db7311838fffc1f6a08d97adca0e0a6e868",
+    "rack_add.png": "a1dec0f9fe8cc580c5882e39bb27a561628401aed1746d9ef7b46f39b71abbeb",
+    "rack_header.png": "7c0bc09d19f2bf8f4d0e5947c5239c6e7f3d5a69ebbc1c0cf579ac1c12a5cb29",
+    "rack_row_off.png": "ebd6397c8662b6dc1d929838ec133239967554ea0cca1fd600d3787d9b0a1dd2",
+    "rack_row_on.png": "a0c2477efef21e92c3789f4dc066957fdf7f569dd18afae81b5d42c2e58847ee",
+    "rack_well.png": "872661f8b924b107e1db07d127a4b01d9903a450eac4b037320e5b2d3731be72"
+  },
+  "surfaceNodes": {
+    "rack_header.png": "37:4035",
+    "rack_well.png": "37:4050",
+    "rack_row_on.png": "37:4052",
+    "rack_row_off.png": "236:9938",
+    "rack_add.png": "37:4067"
+  }
+}

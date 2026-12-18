@@ -35,11 +35,20 @@ assert.match(windowChrome,/!ribbonChromeRequested_ \|\| !browser_\.loaded \|\| !
 assert.match(windowChrome,/setTitleBarHeight\(0\)/);
 assert.doesNotMatch(windowChrome,/setTitleBarButtonsRequired\(0/); // preserve desktop style flags and Alt+F4
 assert.match(windowChrome,/setMinimised\(true\)/);
-assert.match(windowChrome,/setFullScreen\(!isFullScreen\(\)\)/);
+assert.match(windowChrome,/operation=="TOGGLE_MAXIMISE"\)\s*\{\s*toggleMixerMaximise\(\);/);
+const maximise=main.slice(main.indexOf('void toggleMixerMaximise()'),main.indexOf('void publishRibbonWindowState()'));
+assert.match(maximise,/if\(operatorFullscreen_\)\s*\{\s*toggleOperatorFullscreen\(\);[^\n]*\n\s*return;/);
+assert.match(maximise,/setFullScreen\(!isFullScreen\(\)\);\s*refreshVisibleFloatingOwners\(\);/);
 assert.match(windowChrome,/safe->closeButtonPressed\(\)/);
 assert.match(windowChrome,/arMixRibbonWindowState/);
 assert.doesNotMatch(windowChrome,/engine_|quit\(\)/);
-assert.match(main,/setTitleBarHeight\(ribbonChromeActive_ \? 0 : 31\)/);
+if (main.includes('integratedCaption')) {
+ const fullscreen=main.slice(main.indexOf('bool integratedCaption=ribbonChromeActive_;'));
+ assert.match(fullscreen,/integratedCaption=integratedCaption\|\|\(nativeMixerHost_&&nativeMixerHost_->nativeActive\(\)\);/);
+ assert.match(fullscreen,/setTitleBarHeight\(integratedCaption \? 0 : 31\)/);
+} else {
+ assert.match(main,/setTitleBarHeight\(ribbonChromeActive_ \? 0 : 31\)/);
+}
 const ribbon=read('site/preview-v2/assets/clean-ribbon-v6.js');
 assert.match(ribbon,/windowSend\('READY'\)/);
 assert.match(ribbon,/windowAdmitted\)windowSend\(operation\)/);
@@ -55,7 +64,7 @@ assert.match(chrome, /MixerCaptionButton \(int kind, float glyphSize = 12\.0f\)/
 assert.match(chrome, /b\.getCentreX\(\) - size\*\.5f, b\.getCentreY\(\) - size\*\.5f, size, size/);
 assert.match(chrome, /juce::jmin\(b\.getWidth\(\),b\.getHeight\(\)\)-4\.0f/);
 const deq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
-assert.match(deq,/MixerCaptionButton close_\{juce::DocumentWindow::closeButton,16\.f\}/);
+assert.match(deq,/FloatingCloseButton close_\{"Close Dynamic EQ"\}/);
 assert.match(deq,/close_\.setBounds\(rect\(922,15,24,24\)/);
 // Exact semantic hover/pressed palette of the REAL JUCE caption, not WebView.
 const palette = chrome.slice(chrome.indexOf('static CaptionPalette paletteFor'),

@@ -1,0 +1,3 @@
+# ArSon Player Figma portrait
+Canonical visual part: Figma 94:4938 (410×804), not its scaled documentation thumbnail. Source art reused verbatim: 94:4961 (cover), 94:4974 (Previous), 94:4978 (Stop), 106:5367 (Play), 94:4984 (Next), 94:4988 (Loop). The native renderer binds the existing accepted Player projection and retains cue/output/volume/rename actions under Playback controls; it does not create an alternate transport.
+The portrait migration gives the primary header, cover, timeline, transport, and collection their intended places. Collection search, caption tool glyphs, remaining optical refinements, and Windows visual acceptance are still open. Do not use a passing graphics smoke test to claim full pixel or window parity.

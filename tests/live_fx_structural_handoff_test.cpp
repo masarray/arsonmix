@@ -56,6 +56,29 @@ int main(){
   original.reset();
   check(deleted.load()==1001);
   check(released.load()==1001); // never two releases of reused processor
+  // Driver disappears before ADD receives a callback. A returning driver
+  // declines the stale candidate at the buffer boundary, even before the
+  // control timer gets a chance to withdraw it.
+  auto accepted=std::make_unique<Graph>();
+  auto stale=std::make_unique<Graph>();
+  auto retry=std::make_unique<Graph>();
+  publisher.initialize(accepted.get());
+  check(publisher.stage(stale.get()));
+  auto returning=publisher.beginCycle([&](const Graph& g) noexcept {return &g!=stale.get();});
+  check(returning.graph==accepted.get()&&!returning.fadeOut&&!returning.fadeIn);
+  publisher.endCycle(returning);
+  check(publisher.current()==accepted.get()&&publisher.takeRetired()==nullptr);
+  check(!publisher.withdrawQueuedWhileQuiescent(retry.get()));
+  check(publisher.withdrawQueuedWhileQuiescent(stale.get()));
+  check(publisher.busy());
+  stale.reset();
+  publisher.completeRetirement();
+  check(!publisher.busy()&&publisher.current()==accepted.get());
+  check(publisher.stage(retry.get()));
+  publisher.endCycle(publisher.beginCycle());
+  check(!publisher.withdrawQueuedWhileQuiescent(retry.get())); // already acknowledged
+  check(publisher.takeRetired()==accepted.get()&&publisher.current()==retry.get());
+  publisher.completeRetirement();
   // Failed stage on control thread must also release a prepared vendor instance.
   { auto cancelled=newVendor(9999); check(released.load()==1001); }
   check(released.load()==1002);

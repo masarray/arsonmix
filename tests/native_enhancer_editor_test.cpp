@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/EnhancerProcessor.h"
+#include "../src/NativeOwnedFloatingWindow.h"
+#include <cstdlib>
+#include <iostream>
+using namespace armix::builtin_fx;
+namespace {
+void check(bool v,const char* reason){if(!v){std::cerr<<reason<<'\n';std::exit(1);}}
+template<class T>T* control(juce::Component& c,const char* name){
+    auto* found=dynamic_cast<T*>(c.findChildWithID(name));check(found,"Enhancer control exists");return found;
+}
+}
+int main(int argc,char** argv){
+    juce::ScopedJuceInitialiser_GUI gui;
+    EnhancerProcessor p;p.prepareToPlay(48000.,128);
+    check(p.isReady()&&p.hasEditor(),"registered native processor factory");
+    auto owned=armix::ui::createHostedAudioEditor(p);
+    auto* view=dynamic_cast<EnhancerNativeEditor*>(owned.get());
+    check(view,"actual browser-free editor factory");
+    EnhancerNativeEditor::Reply pending;
+    int sent=0,power=0;
+    armix::ui::BuiltInFxBypass bypass=armix::ui::BuiltInFxBypass::none;
+    view->bindHost({[]{return true;},[&](auto values,std::uint64_t base,auto done){
+        if(!p.queue({p.epoch(),base+1,values}))return false;
+        ++sent;pending=std::move(done);return true;
+    },[&]{return bypass;},[&]{++power;}});
+    auto* amount=control<juce::Slider>(*view,"amount");
+    auto* trim=control<juce::Slider>(*view,"trimDb");
+    auto* smart=control<juce::TextButton>(*view,"smart");
+    control<juce::TextButton>(*view,"enhancer.power")->onClick();check(power==1,"power routes to host only");
+    juce::TextButton* preset=nullptr;
+    for(auto* child:view->getChildren())
+        if(child->getTitle()=="Factory preset")preset=dynamic_cast<juce::TextButton*>(child);
+    check(preset&&preset->isEnabled(),"native preset control is accessible");
+    const auto initialPreset=preset->getButtonText();
+    amount->onDragStart();
+    amount->setValue(.77,juce::sendNotificationSync);trim->setValue(-3,juce::sendNotificationSync);smart->onClick();
+    amount->onDragEnd();
+    check(p.accepted().amount==.65f&&sent==0&&preset->getButtonText()==initialPreset,"draft does not change the accepted preset");
+
+    view->setHostVisible(true);
+    const auto tick=[](){juce::Thread::sleep(55);juce::Timer::callPendingTimersSynchronously();};
+    tick();check(sent==1&&pending&&p.accepted().trimDb==0,"one coalesced edit; no optimistic persistence");
+    p.consumeRealtimeEdits();
+    enhancer::Control::Ack ack{};check(p.pollAck(ack)&&ack.applied,"bounded PCM command accepted");
+    auto reply=std::exchange(pending,{});reply(true);
+    check(p.accepted().amount==.77f&&p.accepted().trimDb==-3.f&&!p.accepted().smart,"true receipt updates all edited controls");
+    check(view->choosePreset(1),"factory preset is actionable");
+    tick();check(sent==2,"factory preset uses same CONTROL queue");
+    p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied&&p.accepted().smart,"factory preset restored through DSP");
+    reply=std::exchange(pending,{});reply(true);
+    auto image=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);check(image.isValid(),"live face captures");
+    if(argc==2){
+        auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
+        check(!dir.exists()||dir.deleteFile(),"remove stale Enhancer evidence");
+        juce::FileOutputStream s(dir);check(s.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,s),"face evidence");
+    }
+    bypass=armix::ui::BuiltInFxBypass::insert;tick();
+    auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
+    check(dim.getPixelAt(3,3)==image.getPixelAt(3,3)&&dim.getPixelAt(230,120)!=image.getPixelAt(230,120),"bypass dims body, not header");
+    bypass=armix::ui::BuiltInFxBypass::none;
+    amount->setValue(.21,juce::sendNotificationSync);
+    auto external=p.accepted();external.width=.47f;
+    check(p.queue({p.epoch(),p.revision()+1,external}),"an independent authorized control changes revision");
+    p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"foreign receipt is accepted");
+    tick();check(sent==2&&p.accepted().amount==.65f&&p.accepted().width==.47f,
+                 "stale native draft does not overwrite the independent edit");
+    const auto presetBefore=preset->getButtonText();
+    amount->onDragStart();
+    amount->setValue(.72,juce::sendNotificationSync);
+    tick();check(sent==3&&pending,"next user gesture remains usable");
+    amount->setValue(.81,juce::sendNotificationSync);
+    amount->onDragEnd();
+    check(std::abs(amount->getValue()-.81)<.001&&preset->getButtonText()==presetBefore,"release keeps knob and preset stable");
+    p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"engine accepts earlier draft");
+    reply=std::exchange(pending,{});reply(true);
+    check(std::abs(amount->getValue()-.81)<.001&&preset->getButtonText()==presetBefore,"earlier receipt cannot rewind knob or preset");
+    tick();check(sent==4&&pending,"latest drag value follows the earlier receipt");
+    view->setHostVisible(false);owned.reset();
+    p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"closing window does not cancel an admitted PCM edit");
+    reply=std::exchange(pending,{});reply(true);
+    auto reopened=armix::ui::createHostedAudioEditor(p);
+    check(reopened&&std::abs(control<juce::Slider>(*reopened,"amount")->getValue()-.81)<.001,"reopen reads accepted state");
+}

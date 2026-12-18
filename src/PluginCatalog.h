@@ -22,6 +22,7 @@ struct CatalogEntry
     int uid = 0;
     int variant = 0;
     bool favorite = false; // Portable user preference; never inferred from vendor scanner.
+    bool hidden = false; // A user-removed listing; keep the descriptor for saved sessions.
     bool factory = false; // Verified app-managed binary, not user Vault.
     juce::String factoryProductId;
     juce::String factoryArtifactSha256; // Reviewed binary SHA; validated by Registry before reuse.
@@ -39,6 +40,7 @@ struct CatalogEntry
         o->setProperty ("uid", uid);
         o->setProperty ("variant", variant);
         o->setProperty ("favorite", favorite);
+        o->setProperty ("hidden", hidden);
         o->setProperty ("source", factory ? "factory" : "user");
         if (factory)
         {
@@ -58,6 +60,7 @@ struct CatalogEntry
         e.uid = static_cast<int> (v.getProperty ("uid", 0));
         e.variant = static_cast<int> (v.getProperty ("variant", 0));
         e.favorite = static_cast<bool> (v.getProperty ("favorite", false));
+        e.hidden = v.getProperty ("hidden", {}) == juce::var (true);
         e.factory = v.getProperty ("source", {}).toString() == "factory";
         e.factoryProductId = v.getProperty ("factoryProductId", {}).toString();
         e.factoryArtifactSha256 = v.getProperty ("factoryArtifactSha256", {}).toString();
@@ -138,9 +141,10 @@ public:
         return {};
     }
 
-    juce::String removeDirectory (const juce::String& path)
+    juce::String removeDirectory (const juce::String& path, bool unlistPlugins = false)
     {
         if (busy()) return "Wait for the current VST3 scan to finish.";
+        if (unlistPlugins) return removeDirectoryAndUnlist (path);
         const auto index = customFolders_.indexOf (path, !juce::File::areFileNamesCaseSensitive());
         if (index < 0 || defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
             return "Only a registered custom scan folder can be removed.";
@@ -153,6 +157,42 @@ public:
         }
         // Removal changes future scan scope. Existing rack, catalog and
         // favorite identities remain valid while the actual modules exist.
+        scanMessage_ = "Scan folder removed. Plugin files and existing inserts kept.";
+        if (onChanged) onChanged();
+        return {};
+    }
+
+    // Update scan scope and listing in one persisted transaction. Keep descriptors
+    // and favorite flags for saved sessions, and never delete or unload modules.
+    juce::String removeDirectoryAndUnlist (const juce::String& path)
+    {
+        const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
+        const auto system = defaultFolders_.indexOf (path, ignoreCase);
+        const auto custom = customFolders_.indexOf (path, ignoreCase);
+        if (system < 0 && custom < 0) return "Unknown VST3 scan folder.";
+        const juce::File root (system >= 0 ? defaultFolders_[system] : customFolders_[custom]);
+        const auto previousCustom = customFolders_;
+        const auto previousDisabled = disabledSystemFolders_;
+        std::vector<std::size_t> changed;
+        for (std::size_t i = 0; i < entries_.size(); ++i)
+        {
+            const auto& entry = entries_[i];
+            if (!entry.factory && !entry.hidden && juce::File::isAbsolutePath (entry.path)
+                && juce::File (entry.path).isAChildOf (root))
+                changed.push_back (i);
+        }
+        if (system >= 0) disabledSystemFolders_.addIfNotAlreadyThere (defaultFolders_[system], ignoreCase);
+        else customFolders_.remove (custom);
+        for (const auto i : changed) entries_[i].hidden = true;
+        if (!save())
+        {
+            customFolders_ = previousCustom;
+            disabledSystemFolders_ = previousDisabled;
+            for (const auto i : changed) entries_[i].hidden = false;
+            return "Could not save the scan folder and VST3 listings.";
+        }
+        scanMessage_ = (system >= 0 ? juce::String ("Scan folder disabled. ") : juce::String ("Scan folder removed. "))
+            + juce::String (changed.size()) + " VST3 listings removed. Files and existing inserts kept.";
         if (onChanged) onChanged();
         return {};
     }
@@ -235,6 +275,23 @@ public:
         scan (juce::StringArray { file.getFullPathName() }, copyToVault);
     }
 
+    bool builtInFavorite (const juce::String& id) const { return builtInFavorites_.contains (id); }
+    bool builtInHidden (const juce::String& id) const { return hiddenBuiltIns_.contains (id); }
+
+    // The host validates the built-in identity against its canonical registry.
+    bool setBuiltInPreference (const juce::String& id, bool value, bool listing)
+    {
+        auto& set = listing ? hiddenBuiltIns_ : builtInFavorites_;
+        const bool enabled = listing ? !value : value;
+        if (set.contains (id) == enabled) return true;
+        auto previous = set;
+        if (enabled) set.add (id);
+        else set.removeString (id);
+        if (!save()) { set = std::move (previous); return false; }
+        if (onChanged) onChanged();
+        return true;
+    }
+
     // Preference writes only on the JUCE message thread, never during DSP processing.
     // Stored alongside each catalog variant so the Studio backup carries favorites.
     bool setFavorite (const juce::String& id, bool favorite)
@@ -264,6 +321,34 @@ public:
         return false;
     }
 
+    // Remove from the searchable library, not from the filesystem or rack.
+    // The same descriptor still resolves for session/preset recall.
+    juce::String setListed (const juce::String& id, bool listed)
+    {
+        if (busy()) return "Wait for the current VST3 scan to finish.";
+        const auto it = std::find_if (entries_.begin(), entries_.end(),
+            [&] (const CatalogEntry& e) { return !e.factory && e.key() == id; });
+        if (it == entries_.end()) return "The user VST3 listing is no longer available.";
+        const bool before = it->hidden;
+        if (before == !listed) return {};
+        it->hidden = !listed;
+        if (!save())
+        {
+            it->hidden = before;
+            return "Could not save the VST3 listing.";
+        }
+        scanMessage_ = listed ? "VST3 restored to the list."
+                              : "VST3 removed from the list. Files and existing inserts kept.";
+        if (onChanged) onChanged();
+        return {};
+    }
+
+    const CatalogEntry* findListed (const juce::String& id) const
+    {
+        const auto* entry = find (id);
+        return entry && !entry->hidden ? entry : nullptr;
+    }
+
     const CatalogEntry* find (const juce::String& id) const
     {
         for (const auto& entry : entries_)
@@ -272,30 +357,33 @@ public:
         return nullptr;
     }
 
-    juce::var snapshot() const
+    juce::var snapshot(bool includeScanFolders=true) const
     {
         auto o = std::make_unique<juce::DynamicObject>();
         juce::Array<juce::var> list;
         for (const auto& entry : entries_)
             list.add (entry.toVar());
         o->setProperty ("items", juce::var (list));
-        juce::Array<juce::var> folders;
-        const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
+        if(includeScanFolders)
         {
-            auto row = std::make_unique<juce::DynamicObject>();
-            row->setProperty ("path", path);
-            row->setProperty ("custom", custom);
-            row->setProperty ("enabled", enabled);
-            row->setProperty ("available", juce::File (path).isDirectory());
-            folders.add (juce::var (row.release()));
-        };
-        for (const auto& path : defaultFolders_)
-            addFolder (path, false, !disabledSystemFolders_.contains (
-                path, !juce::File::areFileNamesCaseSensitive()));
-        for (const auto& path : customFolders_)
-            if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
-                addFolder (path, true, true);
-        o->setProperty ("scanPaths", juce::var (folders));
+            juce::Array<juce::var> folders;
+            const auto addFolder = [&folders] (const juce::String& path, bool custom, bool enabled)
+            {
+                auto row = std::make_unique<juce::DynamicObject>();
+                row->setProperty ("path", path);
+                row->setProperty ("custom", custom);
+                row->setProperty ("enabled", enabled);
+                row->setProperty ("available", juce::File (path).isDirectory());
+                folders.add (juce::var (row.release()));
+            };
+            for (const auto& path : defaultFolders_)
+                addFolder (path, false, !disabledSystemFolders_.contains (
+                    path, !juce::File::areFileNamesCaseSensitive()));
+            for (const auto& path : customFolders_)
+                if (! defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
+                    addFolder (path, true, true);
+            o->setProperty ("scanPaths", juce::var (folders));
+        }
         o->setProperty ("scanning", busy());
         o->setProperty ("message", scanMessage_);
         o->setProperty ("count", static_cast<int> (entries_.size()));
@@ -524,9 +612,10 @@ private:
                 entries_.push_back (e);
             else
             {
-                const bool favorite = iter->favorite;
+                const bool favorite = iter->favorite, hidden = iter->hidden;
                 *iter = e;
                 iter->favorite = favorite; // Rescan must NEVER erase user favorites.
+                iter->hidden = hidden; // Rescan must not re-list an explicitly removed entry.
             }
         }
         std::sort (entries_.begin(), entries_.end(),
@@ -619,6 +708,16 @@ private:
         if (auto* favorites = storedFactoryFavorites.getArray())
             for (const auto& id : *favorites)
                 factoryFavorites_.addIfNotAlreadyThere (id.toString());
+        const auto loadBuiltIns = [&json](const char* key, juce::StringArray& target)
+        {
+            const auto persisted = json.getProperty (key, {});
+            if (const auto* values = persisted.getArray())
+                for (const auto& id : *values)
+                    if (id.isString() && id.toString().isNotEmpty() && id.toString().length() <= 256 && target.size() < 256)
+                        target.addIfNotAlreadyThere (id.toString());
+        };
+        loadBuiltIns ("builtInFavorites", builtInFavorites_);
+        loadBuiltIns ("hiddenBuiltIns", hiddenBuiltIns_);
         scanMessage_ = "Ready - " + juce::String (entries_.size()) + " cached VST3 effects";
     }
 
@@ -650,13 +749,18 @@ private:
         juce::Array<juce::var> factoryFav;
         for (const auto& id : factoryFavorites_) factoryFav.add (id);
         o->setProperty ("factoryFavorites", juce::var (factoryFav));
+        juce::Array<juce::var> builtInFav, builtInHidden;
+        for (const auto& id : builtInFavorites_) builtInFav.add (id);
+        for (const auto& id : hiddenBuiltIns_) builtInHidden.add (id);
+        o->setProperty ("builtInFavorites", juce::var (builtInFav));
+        o->setProperty ("hiddenBuiltIns", juce::var (builtInHidden));
         return dataFolder_.getChildFile ("plugin-catalog.json")
             .replaceWithText (juce::JSON::toString (juce::var (o.release()), true));
     }
 
     juce::File dataFolder_;
     std::vector<CatalogEntry> entries_;
-    juce::StringArray defaultFolders_, customFolders_, disabledSystemFolders_, factoryFavorites_;
+    juce::StringArray defaultFolders_, customFolders_, disabledSystemFolders_, factoryFavorites_, builtInFavorites_, hiddenBuiltIns_;
     std::atomic<bool> alive_ { true }, scanning_ { false };
     std::shared_ptr<std::atomic<bool>> lifetime_ = std::make_shared<std::atomic<bool>> (true);
     mutable juce::CriticalSection progressLock_;

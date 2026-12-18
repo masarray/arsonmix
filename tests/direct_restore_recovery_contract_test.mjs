@@ -135,8 +135,13 @@ test('ASIO/WASAPI DIRECT authorizes the exact active input/output channel map',(
   assert.ok(fence.includes('!validMask(inputMask,true)'));
   assert.ok(fence.includes('!validMask(outputMask,false)'));
   const callback=engine.slice(engine.indexOf('void audioDeviceIOCallbackWithContext'));
-  assert.ok(callback.indexOf('!directFence_.permitted()')>=0);
-  assert.ok(callback.indexOf('!directFence_.permitted()')<callback.indexOf('handoff_.beginCycle()'));
+  const fenceBranch = callback.match(
+    /if\s*\(\s*!independent_\.active\(\)[^{}]*&&\s*!directFence_\.permitted\(\)\s*\)\s*\{([\s\S]*?)\n\s*\}/);
+  const handoff = callback.indexOf('handoff_.beginCycle(');
+  assert.ok(fenceBranch && handoff >= 0 && fenceBranch.index < handoff,
+    'DIRECT render authorization must precede graph adoption');
+  assert.match(fenceBranch[1], /FloatVectorOperations::clear\s*\(outputs\[c\],\s*samples\)/);
+  assert.match(fenceBranch[1], /return;\s*$/);
   assert.ok(!callback.includes('fingerprint(') && !callback.includes('toString (16)'));
   assert.ok(cmake.includes('P0AsioLiveDirectRouteFence'));
 });
@@ -164,7 +169,8 @@ test('retained workspace capture is bounded and independent of FX navigation',()
   assert.match(service,/retainedFxSafeForAutomaticCapture\(\)/);
   assert.match(engine,/allAcceptedOwnedFx\([\s\S]*?findNativeBuiltInFx[\s\S]*?dynamic_cast<armix::vst::RuntimeVst3GraphProcessor\*>/);
   assert.match(service,/startRetainedWorkspaceCapture\(epoch,revision,\{\}\)/);
-  assert.match(main,/serviceWasapiDeviceContinuity\(\);\s*serviceDetachedMixerWorkspace\(\);/);
+  // Only the known native playback observers may sit between continuity and capture.
+  assert.match(main,/serviceWasapiDeviceContinuity\(\);\s*(?:#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*serviceFirstPlaybackToast\(\);\s*(?:#if defined\(_WIN32\)\s*serviceAssistantPlaybackInventory\(\);\s*#endif\s*)?#endif\s*)?serviceDetachedMixerWorkspace\(\);/);
   const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
   assert.ok(capture.indexOf('pending.startedMs>=8000')<capture.indexOf('deviceApply_.tryBegin('));
   assert.match(capture,/scheduleRetainedFxCaptureStep\(25\)/);

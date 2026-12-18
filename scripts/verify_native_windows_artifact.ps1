@@ -2,7 +2,7 @@
 # Independent post-package acceptance. An EXE build and 24 CTests can pass
 # while upload-artifact delivers a WRONG console executable: verify the
 # DISTRIBUTION, its actual GUI resources and its compressed ZIP integrity.
-param([string] $OutputDir = "dist", [switch] $BrowserRuntimeStaging, [switch] $BrowserRuntimeExternal)
+param([string] $OutputDir = "dist", [switch] $NativeMixerPrimary, [switch] $NativeSvgField, [switch] $BrowserRuntimeStaging, [switch] $BrowserRuntimeExternal)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "windows_zip_member_paths.ps1")
@@ -28,9 +28,11 @@ foreach ($name in $expected) {
 & python scripts/factoryfx_release_bundle.py verify --lock config/factoryfx-approved-releases.json --output $OutputDir --best-effort
 if ($LASTEXITCODE -ne 0) { throw "FactoryFX resource, manifest or licence gate failed" }
 $factoryPath = Join-Path $OutputDir "FactoryFX"
-$topDirs = @(Get-ChildItem -LiteralPath $OutputDir -Directory | ForEach-Object Name)
-if (@($topDirs | Where-Object { $_ -ne "FactoryFX" }).Count -gt 0) {
-    throw "Unapproved directory in public release: $($topDirs -join ', ')"
+$allowedDirs = @("FactoryFX")
+if ($NativeMixerPrimary) { $allowedDirs += "SoundPad Starter" }
+$topDirs = @(Get-ChildItem -LiteralPath $OutputDir -Directory -Force | ForEach-Object Name)
+if (@($topDirs | Where-Object { $_ -cnotin $allowedDirs }).Count -gt 0) {
+    throw "Unapproved directory in Windows distribution: $($topDirs -join ', ')"
 }
 $actual = @(Get-ChildItem -LiteralPath $OutputDir -File | ForEach-Object Name)
 if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count -ne 0) {
@@ -38,6 +40,39 @@ if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count
 }
 
 $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+# A native package must carry exactly the versioned starter assets. Compare
+# checkout bytes as well as provenance; a rewritten manifest cannot admit a
+# modified payload. Keep all other distribution directories disallowed.
+$starterField = $manifest.PSObject.Properties["soundPadStarterSha256"]
+$starterZipFiles = @()
+if ($NativeMixerPrimary) {
+    $starterNames = @("gasp.wav", "wah-wah.wav", "laugh.wav", "cartoon-punch.wav", "SOURCE-NOTICE.txt")
+    $starterPath = Join-Path $OutputDir "SoundPad Starter"
+    $sourcePath = Join-Path $PSScriptRoot "../assets/soundpad-starter"
+    if ($null -eq $starterField -or $starterField.Value -isnot [PSCustomObject] -or
+        -not (Test-Path -LiteralPath $starterPath -PathType Container) -or
+        ((Get-Item -LiteralPath $starterPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Missing or invalid SoundPad Starter payload or manifest"
+    }
+    $starterEntries = @(Get-ChildItem -LiteralPath $starterPath -Force)
+    $hashFields = @($starterField.Value.PSObject.Properties | ForEach-Object Name)
+    if ($starterEntries.Count -ne $starterNames.Count -or $hashFields.Count -ne $starterNames.Count -or
+        @(Compare-Object $starterNames @($starterEntries | ForEach-Object Name) -CaseSensitive).Count -ne 0 -or
+        @(Compare-Object $starterNames $hashFields -CaseSensitive).Count -ne 0 -or
+        @($starterEntries | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count -ne 0) {
+        throw "SoundPad Starter files do not match the exact packaged inventory"
+    }
+    foreach ($name in $starterNames) {
+        $expectedHash = (Get-FileHash -LiteralPath (Join-Path $sourcePath $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+        $stagedHash = (Get-FileHash -LiteralPath (Join-Path $starterPath $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($starterField.Value.PSObject.Properties[$name].Value -cne $expectedHash -or $stagedHash -cne $expectedHash) {
+            throw "SoundPad Starter source/manifest/payload SHA256 mismatch: $name"
+        }
+        $starterZipFiles += "SoundPad Starter/$name"
+    }
+} elseif ($null -ne $starterField) {
+    throw "SoundPad Starter manifest is only valid for native mixer primary"
+}
 $browserDelivery = $manifest.PSObject.Properties["browserRuntimeDelivery"]
 if ($BrowserRuntimeExternal) {
     if ($BrowserRuntimeStaging -or $env:FIELD_PREVIEW -cne 'true' -or
@@ -103,13 +138,23 @@ foreach ($filename in $fatTools.Keys) {
         throw "FAT tool differs from exact source / manifest: $filename"
     }
 }
-& node scripts/m3e_fat_evidence_gate.mjs $OutputDir
+$fieldMode = @()
+if ($NativeSvgField) { $fieldMode += '--native-svg-field' }
+& node scripts/m3e_fat_evidence_gate.mjs $OutputDir @fieldMode
 if ($LASTEXITCODE -ne 0) { throw "Independent M3-E FAT bundle verifier failed" }
 # No physical FAT journal in a build artifact is PENDING, never a false PASS.
 # App-only ZIP does not ship an untracked dynamic WebView2Loader.dll.
-if ($manifest.webView2LoaderMode -ne "JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1" -or
-    $manifest.guiStartupVerification -ne "WEBVIEW2_PREFLIGHT_AND_AR_MIX_GUI_READY_HANDSHAKE") {
-    throw "Missing Windows WebView2 startup / static loader provenance"
+if ($NativeSvgField) {
+    if (!$NativeMixerPrimary -or $manifest.runtimeDependency -ne 'NO_WEBVIEW2_RUNTIME' -or
+        $manifest.webView2LoaderMode -ne 'JUCE_WEB_BROWSER_COMPILED_OUT' -or
+        $manifest.guiStartupVerification -ne 'NATIVE_PRIMARY_STARTUP_VERIFICATION_REQUIRED') {
+        throw 'REJECT: native SVG development package lacks the explicit no-WebView identity'
+    }
+} else {
+    if ($manifest.webView2LoaderMode -ne "JUCE_WEBVIEW2_LOADER_STATIC_LINKED_V1" -or
+        $manifest.guiStartupVerification -ne "WEBVIEW2_PREFLIGHT_AND_AR_MIX_GUI_READY_HANDSHAKE") {
+        throw "Missing Windows WebView2 startup / static loader provenance"
+    }
 }
 if ($manifest.nativeDSP -ne "NATIVE_TEN_INPUT_CHANNELS_FOUR_DEDICATED_STEREO_AUX_RETURNS_MASTER__EXPLICIT_PATCH_ACK") {
     throw "Native mixer routing provenance is not the current 10CH/4AUX production graph"
@@ -174,51 +219,82 @@ $approvedGuiPython = Resolve-ArSonMixApprovedGuiPython -BuildDir "build"
 # Independent post-package check of the EXE that will go INSIDE the ZIP.
 & $approvedGuiPython scripts/verify_windows_pe_brand_icon.py --exe $exePath --approved assets/icon/arsonmix-256.png
 if ($LASTEXITCODE -ne 0) { throw "REJECT: distributed Windows PE icon does not match current approved brand" }
-& $approvedGuiPython scripts/build_approved_native_gui.py --out $approvedGuiDir --verify
-if ($LASTEXITCODE -ne 0) { throw "REJECT: native GUI is not built from current approved Pages" }
-$approvedPath = Join-Path $approvedGuiDir "approved-gui-manifest.json"
-$approved = Get-Content -LiteralPath $approvedPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$approvedHash = (Get-FileHash -LiteralPath $approvedPath -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($manifest.approvedGuiManifestSha256 -ne $approvedHash -or
-    $manifest.approvedGuiRoute -ne "/preview/" -or
-    $manifest.approvedGuiOutput -ne "preview/index.html" -or
-    $manifest.approvedGuiPagesSha256 -ne $approved.approvedPagesHtmlSha256 -or
-    $manifest.approvedGuiNativeHtmlSha256 -ne $approved.nativeHtmlSha256 -or
-    $manifest.approvedGuiCanonicalSha256 -ne $approved.canonicalSourceSha256 -or
-    $manifest.approvedGuiAdapterStatus -ne "SCAFFOLD_ONLY__NOT_LIVE_PCM" -or
-    $manifest.guiCalibration -ne "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY" -or
-    $manifest.approvedGuiResourceCount -ne @($approved.files).Count) {
-    throw "REJECT: native release provenance does not match the approved Pages GUI"
-}
-$cmakeSource = Get-Content -LiteralPath "CMakeLists.txt" -Raw -Encoding UTF8
-$nativeSource = Get-Content -LiteralPath "src/Main.cpp" -Raw -Encoding UTF8
-if (-not $cmakeSource.Contains('juce_add_binary_data(ARMixAssets SOURCES') -or
-    -not $cmakeSource.Contains('ARMIX_APPROVED_GUI_DIR') -or
-    -not $nativeSource.Contains('resolveApprovedGuiResource (path, data, size, mime)') -or
-    $nativeSource.Contains('BinaryData::consolenative_html') -or
-    $nativeSource.Contains('BinaryData::index_html')) {
-    throw "REJECT: competing legacy GUI renderer is compiled or served"
-}
-# PNG artwork is binary; CSS/JS/SVG/HTML are compared as exact UTF8 text,
-# rather than mere marker matches. Each staged resource is also SHA-attested.
-# Byte-identical GUI parity is verified against the DISTRIBUTED executable,
-# not just source manifests. Python mmap.find is compiled/native and avoids
-# the former PowerShell O(EXE_size * resource_count * resource_size) loop.
-# Keep the PowerShell PE/header, icon and release provenance checks above.
-& $approvedGuiPython scripts/verify_embedded_gui_resources.py --exe $exePath --bundle $approvedGuiDir --manifest $approvedPath
-if ($LASTEXITCODE -ne 0) {
-    throw "REJECT: APPROVED GUI BYTE RESOURCE NOT IN WINDOWS EXE"
+if ($NativeSvgField) {
+    $receipt = & $approvedGuiPython scripts/verify_windows_native_svg_field.py --build-dir build --exe $exePath
+    if ($LASTEXITCODE -ne 0) { throw 'REJECT: actual packaged app is not the attested native SVG product' }
+    $actual = $receipt | ConvertFrom-Json
+    if ($actual.exeSha256 -cne $manifest.exeSha256 -or
+        $manifest.nativeSvgBinaryEvidence.exeSha256 -cne $actual.exeSha256) {
+        throw 'REJECT: native SVG executable evidence changed during packaging'
+    }
+} else {
+    & $approvedGuiPython scripts/build_approved_native_gui.py --out $approvedGuiDir --verify
+    if ($LASTEXITCODE -ne 0) { throw "REJECT: native GUI is not built from current approved Pages" }
+    $approvedPath = Join-Path $approvedGuiDir "approved-gui-manifest.json"
+    $approved = Get-Content -LiteralPath $approvedPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $approvedHash = (Get-FileHash -LiteralPath $approvedPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($manifest.approvedGuiManifestSha256 -ne $approvedHash -or
+        $manifest.approvedGuiRoute -ne "/preview/" -or
+        $manifest.approvedGuiOutput -ne "preview/index.html" -or
+        $manifest.approvedGuiPagesSha256 -ne $approved.approvedPagesHtmlSha256 -or
+        $manifest.approvedGuiNativeHtmlSha256 -ne $approved.nativeHtmlSha256 -or
+        $manifest.approvedGuiCanonicalSha256 -ne $approved.canonicalSourceSha256 -or
+        $manifest.approvedGuiAdapterStatus -ne "SCAFFOLD_ONLY__NOT_LIVE_PCM" -or
+        $manifest.guiCalibration -ne "APPROVED_PAGES_VISUAL_PROVENANCE_ONLY__M1_NOT_PRODUCT_READY" -or
+        $manifest.approvedGuiResourceCount -ne @($approved.files).Count) {
+        throw "REJECT: native release provenance does not match the approved Pages GUI"
+    }
+    $cmakeSource = Get-Content -LiteralPath "CMakeLists.txt" -Raw -Encoding UTF8
+    $nativeSource = Get-Content -LiteralPath "src/Main.cpp" -Raw -Encoding UTF8
+    if (-not $cmakeSource.Contains('juce_add_binary_data(ARMixAssets SOURCES') -or
+        -not $cmakeSource.Contains('ARMIX_APPROVED_GUI_DIR') -or
+        -not $nativeSource.Contains('resolveApprovedGuiResource (path, data, size, mime)') -or
+        $nativeSource.Contains('BinaryData::consolenative_html') -or
+        $nativeSource.Contains('BinaryData::index_html')) {
+        throw "REJECT: competing legacy GUI renderer is compiled or served"
+    }
+    # PNG artwork is binary; CSS/JS/SVG/HTML are compared as exact UTF8 text,
+    # rather than mere marker matches. Each staged resource is also SHA-attested.
+    # Byte-identical GUI parity is verified against the DISTRIBUTED executable,
+    # not just source manifests. Python mmap.find is compiled/native and avoids
+    # the former PowerShell O(EXE_size * resource_count * resource_size) loop.
+    # Keep the PowerShell PE/header, icon and release provenance checks above.
+    & $approvedGuiPython scripts/verify_embedded_gui_resources.py --exe $exePath --bundle $approvedGuiDir --manifest $approvedPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "REJECT: APPROVED GUI BYTE RESOURCE NOT IN WINDOWS EXE"
+    }
 }
 # Human-readable startup markers are additional checks, never a substitute
 # for the raw byte fingerprint of every HTML/CSS/JS/SVG/PNG resource.
 $embeddedText = [Text.Encoding]::UTF8.GetString($bytes)
-if ($embeddedText.IndexOf('APPROVED_PAGES_PREVIEW_BUTTONS', [StringComparison]::Ordinal) -lt 0 -or
-    $embeddedText.IndexOf('M1_VISUAL_BUNDLE_ONLY__NOT_AUDIO_READY', [StringComparison]::Ordinal) -lt 0 -or
-    $embeddedText.IndexOf('WEBVIEW2_GUI_READY_TIMEOUT', [StringComparison]::Ordinal) -lt 0 -or
-    $embeddedText.IndexOf('AUDIO_GLITCH_WINDOW', [StringComparison]::Ordinal) -lt 0) {
-    throw "REJECT: approved GUI bridge or native device safety markers absent"
+# The primary build intentionally compiles out the legacy browser startup
+# timeout. Require its actual fail-closed native startup diagnostic instead.
+# This exception is explicit, scoped to development FIELD, and cannot be
+# inferred from a package manifest alone. The legacy verifier stays strict.
+$cache = @(Get-Content -LiteralPath "build/CMakeCache.txt" -Encoding UTF8)
+if ($NativeMixerPrimary) {
+    $presentation = if ($NativeSvgField) {'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'} else {'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY'}
+    if ('ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON' -notin $cache -or
+        'ARMIX_NATIVE_MIXER_PILOT:BOOL=ON' -notin $cache -or
+        $manifest.fatStatus -ne 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN' -or
+        $manifest.mixerPresentation -ne $presentation) {
+        throw "REJECT: native primary FIELD verification mode/config mismatch"
+    }
+    $startupMarker = 'NATIVE_MIXER_PRIMARY_FAILED'
+} else {
+    if ('ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON' -in $cache) {
+        throw "REJECT: native primary FIELD requires its explicit verification mode"
+    }
+    $startupMarker = 'WEBVIEW2_GUI_READY_TIMEOUT'
 }
-Write-Host "APPROVED_GUI_EMBEDDED: /preview/ exact PNG skin and renderer resource hashes verified"
+$markers = @($startupMarker, 'AUDIO_GLITCH_WINDOW')
+if (!$NativeSvgField) { $markers += @('APPROVED_PAGES_PREVIEW_BUTTONS', 'M1_VISUAL_BUNDLE_ONLY__NOT_AUDIO_READY') }
+foreach ($marker in $markers) {
+    if ($embeddedText.IndexOf($marker, [StringComparison]::Ordinal) -lt 0) {
+        throw "REJECT: approved GUI bridge or native device safety marker absent: $marker"
+    }
+}
+if (!$NativeSvgField) { Write-Host "APPROVED_GUI_EMBEDDED: /preview/ exact PNG skin and renderer resource hashes verified" }
 Write-Host "NOT_PRODUCT_READY: native accepted PCM/ACK + hardware/FAT remain separate release blockers"
 
 # Probe a fresh compressed archive outside dist/ using the SAME dist folder
@@ -235,16 +311,15 @@ try {
     Add-Type -AssemblyName System.IO.Compression
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
-        # ZIP includes VST3 directories. Compare actual FILE entries to all
-        # reviewed FactoryFX files; directory entries themselves are harmless.
-        $expectedZipFiles = @($expected)
-        $factoryZipFiles = @()
+        # Include only the separately verified starter and FactoryFX members.
+        $expectedZipFiles = @($expected) + $starterZipFiles
+        $payloadZipFiles = @($starterZipFiles)
         if (Test-Path -LiteralPath $factoryPath -PathType Container) {
             $distRoot = (Resolve-Path -LiteralPath $OutputDir).Path
             foreach ($file in Get-ChildItem -LiteralPath $factoryPath -File -Recurse) {
                 $rel = Get-ArSonMixZipRelativePath $distRoot $file.FullName
                 $expectedZipFiles += $rel
-                $factoryZipFiles += $rel
+                $payloadZipFiles += $rel
             }
         }
         Assert-ArSonMixZipFileSet $zip $expectedZipFiles
@@ -277,9 +352,9 @@ try {
             }
         }
 
-        foreach ($rel in $factoryZipFiles) {
+        foreach ($rel in $payloadZipFiles) {
             $item = $zip.GetEntry($rel)
-            if ($null -eq $item) { throw "FactoryFX file missing in ZIP: $rel" }
+            if ($null -eq $item) { throw "Verified payload missing in ZIP: $rel" }
             $itemStream = $item.Open()
             $factoryHash = [Security.Cryptography.SHA256]::Create()
             try {
@@ -289,15 +364,20 @@ try {
                 $factoryHash.Dispose()
             }
             $outside = (Get-FileHash -LiteralPath (Join-Path $OutputDir $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($inside -ne $outside) { throw "FactoryFX ZIP file digest differs: $rel" }
+            if ($inside -ne $outside) { throw "Verified ZIP payload digest differs: $rel" }
         }
     } finally {
         $zip.Dispose()
     }
-    Write-Host "FAT_RELEASE_ACCEPTED: source=$sha GUI_WIN64_PE32+=2"
-    Write-Host "FAT_RELEASE_ACCEPTED: exeBytes=$($bytes.Length) testZipBytes=$archiveBytes sha256=$appHash"
-    Write-Host "FAT_RESOURCE_ACCEPTED: approved Pages GUI HTML/CSS/JS/SVG/PNG are embedded exact bytes; native controls NOT YET QUALIFIED"
-    Write-Host "FAT_RELEASE_ACCEPTED: P0-12 and static WebView2 startup contract verified"
+    $tag = if ($NativeSvgField) {'NATIVE_SVG_FIELD_PACKAGE_VERIFIED'} else {'FAT_RELEASE_ACCEPTED'}
+    Write-Host "${tag}: source=$sha GUI_WIN64_PE32+=2"
+    Write-Host "${tag}: exeBytes=$($bytes.Length) testZipBytes=$archiveBytes sha256=$appHash"
+    if ($NativeSvgField) {
+        Write-Host "NATIVE_SVG_FIELD_PE_AND_ZIP_VERIFIED: awaiting independent actual Windows startup and physical acceptance"
+    } else {
+        Write-Host "FAT_RESOURCE_ACCEPTED: approved Pages GUI HTML/CSS/JS/SVG/PNG are embedded exact bytes; native controls NOT YET QUALIFIED"
+        Write-Host "FAT_RELEASE_ACCEPTED: P0-12 and static WebView2 startup contract verified"
+    }
 } finally {
     if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
 }

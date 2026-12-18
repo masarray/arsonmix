@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../../../src/FxCaptionPower.h"
 #include "DynamicEqEditorModel.h"
 #include "DynamicEqVisualMotion.h"
 #include "../../../src/MixerLedMeter.h"
-#include "../../../src/ArSonWindowChrome.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <DynamicEqArtworkData.h>
 #include <functional>
@@ -52,18 +53,22 @@ public:
             drawQuick(g);
         }
         drawFooter(g);
-        if(bypassed()||(readHostPower_&&hostPower_<0)){
-            g.setColour(col(0xff080e15).withAlpha(.68f));g.fillRect(rect(9,9,942,542));
+        if(readHostPower_&&hostPower_<0){
+            g.setColour(col(0xff080e15).withAlpha(.68f));g.fillRect(rect(9,45,942,506));
             g.setColour(ink().withAlpha(.88f));g.setFont(juce::FontOptions(36.f,juce::Font::bold));
-            g.drawFittedText(readHostPower_&&hostPower_<0?"UNAVAILABLE":"BYPASSED",rect(260,176,440,60).toNearestInt(),juce::Justification::centred,1);
-            drawPower(g);
+            g.drawFittedText("UNAVAILABLE",rect(260,176,440,60).toNearestInt(),juce::Justification::centred,1);
+        }else if(bypassed()){
+            const auto gate=hostPower_==2?armix::ui::BuiltInFxBypass::rack:armix::ui::BuiltInFxBypass::insert;
+            armix::ui::paintBuiltInFxBypass(g,{9,9,942,542},36,gate);
         }
         if(presetMenuOpen_)drawPresetMenu(g);
         if(detectorMenuOpen_)drawDetectorMenu(g);
     }
     void mouseDown(const juce::MouseEvent& e) override {
         grabKeyboardFocus();draggingWindow_=false;
-        if(e.mods.isLeftButtonDown()&&!presetMenuOpen_&&!detectorMenuOpen_&&rect(9,9,236,36).contains(logical(e.position))){
+        const auto p=logical(e.position);
+        if(e.mods.isLeftButtonDown()&&!presetMenuOpen_&&!detectorMenuOpen_&&
+           rect(9,9,942,36).contains(p)&&!headerCommandAt(p)){
             if(auto* w=findParentComponentOfClass<juce::DocumentWindow>()){windowDrag_.startDraggingComponent(w,e);draggingWindow_=true;return;}
         }
         pointerDown(logical(e.position),e.mods,e.getNumberOfClicks());
@@ -634,7 +639,11 @@ private:
     }
     void drawPower(juce::Graphics& g){
         const auto b=rect(626,14,62,26);const bool on=!bypassed()&&powerAvailable();
-        buttonSurface(g,b,on,powerAvailable());art(g,Art::powerGlyph,rect(633,20,14,14),on?1.f:.50f);
+        buttonSurface(g,b,on,powerAvailable());
+        using Power=armix::ui::FxCaptionPower;
+        armix::ui::paintSonKuCaptionPower(g,rect(629,15,23,24),
+            hostPower_==2?Power::inheritedBypass:!powerAvailable()?Power::unavailable:
+            on?Power::active:Power::bypassed,powerAvailable(),hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
         label(g,hostPower_==2?"RACK":hostPower_<0?"--":"FX",rect(651,16,32,22),10.5f,on?accent():muted());
     }
     void drawHeader(juce::Graphics& g){
@@ -944,20 +953,26 @@ private:
     void selectPreset(int id){
         if(!model_.ready())return;id=std::clamp(id,0,3);model_.loadProgram(presetProgram(id));model_.select(id?0:-1);
     }
+    int headerCommandAt(P p) const noexcept {
+        constexpr std::array<std::array<int,2>,12> areas{{{{252,31}},{{283,32}},{{321,36}},{{358,43}},{{405,33}},{{571,32}},{{441,123}},{{626,62}},{{690,40}},{{745,40}},{{801,50}},{{874,28}}}};
+        for(int i=0;i<int(areas.size());++i)
+            if(rect(areas[i][0],9,areas[i][1],36).contains(p))return i+1;
+        return 0;
+    }
     bool topClick(P p){
-        if(p.y<9||p.y>45)return false;
-        if(rect(252,9,31,36).contains(p))model_.undo();
-        else if(rect(283,9,32,36).contains(p))model_.redo();
-        else if(rect(321,9,36,36).contains(p))model_.swapAB();
-        else if(rect(358,9,43,36).contains(p))model_.copyToOther();
-        else if(rect(405,9,33,36).contains(p))selectPreset(currentPreset()<0?3:(currentPreset()+3)%4);
-        else if(rect(571,9,32,36).contains(p))selectPreset(currentPreset()<0?1:(currentPreset()+1)%4);
-        else if(rect(441,9,123,36).contains(p)){presetMenuOpen_=true;presetFocus_=std::max(0,currentPreset());}
-        else if(rect(626,9,62,36).contains(p))togglePower();
-        else if(rect(690,9,40,36).contains(p))model_.toggleDelta();
-        else if(rect(745,9,40,36).contains(p))juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: reset default. Click numeric value: direct entry. Shift: fine. Alt-wheel band: dynamic range. Delete: remove band. Auto: one-shot threshold calibration.");
-        else if(rect(801,9,50,36).contains(p)){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
-        else if(rect(874,9,28,36).contains(p)){if(toggleFullscreen)toggleFullscreen();}
+        const int command=headerCommandAt(p);
+        if(command==1)model_.undo();
+        else if(command==2)model_.redo();
+        else if(command==3)model_.swapAB();
+        else if(command==4)model_.copyToOther();
+        else if(command==5)selectPreset(currentPreset()<0?3:(currentPreset()+3)%4);
+        else if(command==6)selectPreset(currentPreset()<0?1:(currentPreset()+1)%4);
+        else if(command==7){presetMenuOpen_=true;presetFocus_=std::max(0,currentPreset());}
+        else if(command==8)togglePower();
+        else if(command==9)model_.toggleDelta();
+        else if(command==10)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: reset default. Click numeric value: direct entry. Shift: fine. Alt-wheel band: dynamic range. Delete: remove band. Auto: one-shot threshold calibration.");
+        else if(command==11){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
+        else if(command==12){if(toggleFullscreen)toggleFullscreen();}
         else return false;
         repaint();return true;
     }
@@ -994,7 +1009,7 @@ private:
     P auditionStart_{};float auditionHzX_=0.f;
     std::function<bool(bool)> setHostPower_;
     std::function<int()> readHostPower_;
-    armix::ui::MixerCaptionButton close_{juce::DocumentWindow::closeButton,16.f};
+    armix::ui::FloatingCloseButton close_{"Close Dynamic EQ"};
     juce::ComponentDragger windowDrag_;
     MotionTimer motionTimer_{*this};
     Drag drag_=Drag::none;

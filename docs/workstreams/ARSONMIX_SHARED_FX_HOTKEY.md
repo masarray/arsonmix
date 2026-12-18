@@ -1,7 +1,10 @@
 # Shared FX power shortcuts
 
 Assign the same chord to separate FX power targets via the existing FX
-context menu. The registry labels compatible active rows as **GROUP · N**.
+context menu. In the native primary mixer choose **Assign or edit FX shortcut**
+from the insert menu, select the key/modifiers and click **Save**. The rack
+menu offers the same editor for rack bypass. Both renderers use the same
+canonical registry and persistence. The WebView registry labels compatible active rows as **GROUP · N**.
 The first press bypasses the whole group if any member is enabled; once all
 members are bypassed, the next press enables them all. This reads saved local
 FX bypass flags, not the independent Global FX A/B override.

@@ -246,7 +246,11 @@ body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){d
 }
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):hover:not(:disabled){color:#fff!important;border-color:#b27078!important;background:linear-gradient(#633840,#48292f)!important}
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):active:not(:disabled){color:#fff!important;border-color:#ee8b93!important;background:linear-gradient(#ef3e50,#c52d40)!important;box-shadow:inset 0 2px 4px #4c0c1790,0 0 0 1px #ef698069!important;transition:none!important}
-:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible{outline:2px solid #a2dce9!important;outline-offset:2px!important}
+:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible:not(:disabled){outline:none!important}
+:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible:not(:disabled)::after{
+  background:var(--armix-floating-close-icon) center / 22px 22px no-repeat,
+    radial-gradient(circle closest-side,#a2dce9d0,#a2dce900) center / 100% 100% no-repeat!important;
+}
 /* Fixed caption pair: one right-aligned, non-wrapping 52px group.
    Do not distribute free space between Power and Close. */
 body .armix-fx-caption-pair{
@@ -260,34 +264,46 @@ body .armix-fx-caption-pair > :is(.armix-builtin-fx-power,.armix-builtin-fx-clos
  margin:0!important;box-sizing:border-box!important;border-radius:4px!important;
  align-self:center!important;
 }
-/* Built-in editor Power is a caption key, not a circular mixer-rack key.
-   Share the Close face geometry; only semantic colors and icon differ.
-   Keep the existing data-fx-state/ARIA and accepted native readback contract. */
+/* Shared optical caption key. Do not style Rack power here. Glyph tint follows
+   accepted DSP readback; hover/press changes relief without moving the hitbox. */
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){
+ --fx-power-ink:#849398;--fx-power-light:transparent;
+ --fx-power-face:linear-gradient(155deg,#39444b 0%,#2a353b 46%,#1b2429 100%);
  margin-inline-start:0!important;justify-self:auto!important;
  opacity:1!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
- font-weight:700!important;letter-spacing:0!important;transition:none!important;
- color:#9ba8ae!important;cursor:pointer!important;
+ font-weight:700!important;letter-spacing:0!important;
+ color:var(--fx-power-ink)!important;cursor:pointer!important;
+ border-color:#637179!important;background:var(--fx-power-face)!important;
+ box-shadow:inset 0 1px #ecf8fb24,inset 0 -2px 3px #05080b8a,0 1px 2px #030508aa!important;
+ transition:box-shadow .12s,background-color .12s,color .10s!important
 }
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="on"]{color:#38f568!important;border-color:#428969!important;background:linear-gradient(#335c51,#204539)!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="off"]{color:#9ba8ae!important;border-color:#52636b!important;background:linear-gradient(#3a454b,#273238)!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="rack-off"]{color:#f0c483!important;border-color:#846948!important;background:linear-gradient(#544737,#41382d)!important;cursor:not-allowed!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="unknown"]{color:#8498a4!important;border-color:#4b5d66!important;background:linear-gradient(#3a4751,#2b3941)!important;cursor:not-allowed!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):disabled{cursor:not-allowed!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):hover:not(:disabled){filter:brightness(1.15)!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):active:not(:disabled){box-shadow:inset 0 2px 4px #07141c90,0 0 0 1px #91b8bd30!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):focus-visible{outline:2px solid #a2dce9!important;outline-offset:2px!important}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="on"]{--fx-power-ink:#a0e8c4;--fx-power-light:#71e4ad36}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="off"]{--fx-power-ink:#c0ccd0}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="rack-off"]{--fx-power-ink:#e9be83;--fx-power-light:#f3b96c27;cursor:not-allowed!important}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="unknown"],body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):disabled{cursor:not-allowed!important}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):hover:not(:disabled){--fx-power-face:linear-gradient(155deg,#49555c 0%,#343f45 46%,#222c32 100%)}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):active:not(:disabled){
+ --fx-power-face:linear-gradient(155deg,#222c32,#192126);
+ box-shadow:inset 0 2px 4px #05090ccc,inset 0 -1px #e4f6f020,0 1px 1px #03050880!important
+}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):focus-visible{outline:none!important;box-shadow:inset 0 1px #ecf8fb24,0 0 0 1px #b0d6d7b3,0 0 5px #86c4ce77!important}
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power) svg{display:none!important}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)::before{content:none!important;display:none!important}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)::before{
+ content:""!important;display:block!important;position:absolute!important;inset:0!important;
+ pointer-events:none!important;transform:none!important;box-shadow:none!important;
+ border:0!important;border-radius:inherit!important;
+ background:radial-gradient(ellipse at 50% 55%,var(--fx-power-light),transparent 66%)!important;
+}
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)::after,body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):active:not(:disabled)::after{
  content:""!important;display:block!important;position:absolute!important;
  inset:0!important;width:auto!important;height:auto!important;opacity:1!important;
  border:0!important;border-radius:0!important;transform:none!important;
  box-shadow:none!important;pointer-events:none!important;
  background:currentColor!important;
- /* Restore the previous small-size legible stroke glyph (owner feedback). */
- mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.5 6.4a7 7 0 1 0 7 0M12 4.5v7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 22px 22px no-repeat!important;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.5 6.4a7 7 0 1 0 7 0M12 4.5v7' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E") center / 22px 22px no-repeat!important;
 }
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):active:not(:disabled)::after{transform:translateY(0.7px)!important}
+@media(prefers-reduced-motion:reduce){body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){transition:none!important}}
 /* ArSon Player: compact stage-first drawer inside the ONE approved mixer GUI. */
 #playerToggle{min-width:86px;letter-spacing:.01em}
 #playerToggle[aria-expanded="true"]{color:#8cf0d0;border-color:#358c78}

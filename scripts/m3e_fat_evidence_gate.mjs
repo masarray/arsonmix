@@ -54,17 +54,23 @@ function readExact(root,filename,expectedHash){
     throw Error('SHA256 mismatch: '+filename);
   return bytes;
 }
-export function inspectM3ePackage(root){
+export function inspectM3ePackage(root,{nativeSvg=false}={}){
   const p=resolve(root),manifest=readJsonFile(join(p,'BUILD_PROVENANCE.json'));
+  const guiScope=nativeSvg
+    ? manifest.mixerPresentation==='NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD'&&
+      manifest.fatStatus==='FIELD_PREVIEW_FULL_CTEST_NOT_RUN'&&
+      manifest.runtimeDependency==='NO_WEBVIEW2_RUNTIME'&&
+      manifest.webView2LoaderMode==='JUCE_WEB_BROWSER_COMPILED_OUT'&&
+      manifest.nativeSvgBinaryEvidence?.legacyBrowserMarkersAbsent===true&&
+      manifest.nativeSvgBinaryEvidence?.exeSha256===manifest.exeSha256
+    : manifest.approvedGuiRoute==='/preview/'&&manifest.approvedGuiOutput==='preview/index.html'&&
+      HEX64.test(manifest.approvedGuiPagesSha256||'')&&
+      HEX64.test(manifest.approvedGuiNativeHtmlSha256||'')&&
+      HEX64.test(manifest.approvedGuiManifestSha256||'');
   if(manifest.schema!=='arsonmix.native-artifact-provenance.v1'||
      !HEX40.test(manifest.sourceCommit||'')||
      manifest.executable!=='ArSonMix-GUI10CH-P012-Windows-x64.exe'||
-     manifest.approvedGuiRoute!=='/preview/'||
-     manifest.approvedGuiOutput!=='preview/index.html'||
-     !HEX64.test(manifest.approvedGuiPagesSha256||'')||
-     !HEX64.test(manifest.approvedGuiNativeHtmlSha256||'')||
-     !HEX64.test(manifest.approvedGuiManifestSha256||'')||
-     !M3E_PACKAGE_QUALIFICATIONS.includes(manifest.fatStatus))
+     !guiScope||!M3E_PACKAGE_QUALIFICATIONS.includes(manifest.fatStatus))
     throw Error('Source/GUI/qualification manifest is not approved and fail-closed');
   const exe=readExact(p,manifest.executable,manifest.exeSha256);
   checkPe64Gui(exe);
@@ -75,7 +81,7 @@ export function inspectM3ePackage(root){
   // inspection. This tool does not claim compressed ZIP verification.
   return {sourceSha:manifest.sourceCommit,exeSha256:manifest.exeSha256,
     build:'EXE_AND_FAT_BYTES_VERIFIED',zip:'EXTERNAL_WINDOWS_VERIFIER_REQUIRED',
-    gui:'APPROVED_PREVIEW_PROVENANCE_MANIFEST',
+    gui:nativeSvg?'NATIVE_SVG_FIELD_PROVENANCE':'APPROVED_PREVIEW_PROVENANCE_MANIFEST',
     softwareQualification:manifest.fatStatus,manifest};
 }
 function verifySession(run,mode,rate,root,blockers){
@@ -169,9 +175,9 @@ export function inspectM3eJournal(journal,{root='.'}={}){
     operatorObservations:'SELF_REPORTED_NOT_AUTOMATICALLY_CERTIFIED',
     hardwareCertified:false};
 }
-export function assessM3eFat(root){
+export function assessM3eFat(root,opts){
   let packageResult;
-  try{packageResult=inspectM3ePackage(root);}
+  try{packageResult=inspectM3ePackage(root,opts);}
   catch(error){return {build:'BLOCKED',nativePcm:'PENDING_NATIVE_CALLBACK_PROOF',
     physical:'PENDING',releaseReady:false,hardwareCertified:false,
     blockers:['Package integrity: '+error.message]};}
@@ -206,7 +212,7 @@ export function assessM3eFat(root){
 // CLI is read-only. Exit 2 only on invalid package; missing hardware logs
 // are an explicit PENDING result, not a CI packaging failure and never PASS.
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const output=assessM3eFat(process.argv[2]||'.');
+  const output=assessM3eFat(process.argv[2]||'.',{nativeSvg:process.argv[3]==='--native-svg-field'});
   console.log(JSON.stringify(output,null,2));
   if(output.build==='BLOCKED')process.exitCode=2;
 }

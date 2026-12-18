@@ -1121,6 +1121,88 @@ static void verifyLatencyCheckObservation(){
     std::puts("LATENCY_CHECK_REAL_PCM_0_1_63_256_1408_5708_NO_ALLOC_CANCEL_PASS");
 }
 
+
+static void verifyArmedRackMovesPreserveIndependentSinks(){
+    constexpr std::uint64_t ep=941;
+    DynamicChannelRoster roster;
+    const auto add=[](std::size_t position,ChannelRole role){
+        ChannelEdit row;row.kind=ChannelEdit::Kind::add;row.position=position;
+        row.role=role;row.format=ProcessingFormat::stereo;row.text="rack lane";return row;
+    };
+    auto created=roster.edit(0,std::array{add(0,ChannelRole::input),add(1,ChannelRole::input),
+        add(2,ChannelRole::input),add(3,ChannelRole::main),add(4,ChannelRole::monitor)});
+    assert(created.ok());
+    const auto ids=created.createdIds;
+    const auto a=ids[0],b=ids[1],dry=ids[2],main=ids[3],mon=ids[4];
+    const auto wire=[](ChannelId from,ChannelId to,bool primary=true){
+        ChannelEdit verb;verb.kind=primary?ChannelEdit::Kind::setPrimaryOutput:ChannelEdit::Kind::addSendReference;
+        verb.id=from;verb.target=to;verb.value=1.f;return verb;
+    };
+    assert(roster.edit(1,std::array{wire(a,main),wire(b,main),wire(dry,main),wire(dry,mon,false)}).ok());
+    ChannelEdit insert;insert.kind=ChannelEdit::Kind::addInsertReference;insert.id=a;insert.text="Multiply";
+    auto addOffset=insert;addOffset.text="Offset";
+    assert(roster.edit(2,std::array{insert,addOffset}).ok());
+    DynamicGraphRequest request;request.physicalInputs=6;request.maxFrames=64;
+    request.sources={{a,0,1,true},{b,2,3,true},{dry,4,5,true}};
+    request.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
+    struct Plan { ChannelId mul{},add{}; bool reverse=false; int samples=0; };
+    const auto plan=[&](std::uint64_t revision,ChannelId mul,ChannelId add,
+                        bool reverse=false,int samples=0){
+        auto owner=std::make_shared<Plan>(Plan{mul,add,reverse,samples});
+        DynamicNativeSessionPublisher::FxPlan fx;
+        fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=revision;
+        fx.latency=+[](void* p,ChannelId id) noexcept {auto& f=*static_cast<Plan*>(p);return id==f.mul?f.samples:0;};
+        fx.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
+            auto& f=*static_cast<Plan*>(p);
+            const bool m=id==f.mul,d=id==f.add;
+            for(int i=0;i<n;++i){
+                if(d&&f.reverse){l[i]+=.2f;r[i]+=.2f;}
+                if(m){l[i]*=.5f;r[i]*=.5f;}
+                if(d&&!f.reverse){l[i]+=.2f;r[i]+=.2f;}
+            }
+        };
+        return fx;
+    };
+    DynamicNativeSessionPublisher publisher{MainLatencyPolicy::independentChannels};
+    assert(publisher.commit(roster,request,0,ep,ep,true,plan(1,a,a)).ok());
+    assert(publisher.setExternalOutput(ep,1,dry,2,3,4));
+    std::array<std::array<float,64>,6> ins{},out{};
+    const float* pins[]{ins[0].data(),ins[1].data(),ins[2].data(),ins[3].data(),ins[4].data(),ins[5].data()};
+    float* hw[]{out[0].data(),out[1].data(),out[4].data(),out[5].data()};
+    for(auto& p:ins)p.fill(.1f);
+    const auto render=[&]{
+        const auto count=allocations;
+        assert(publisher.render(ep,pins,6,out[0].data(),out[1].data(),64,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),{},{},{},hw,4));
+        assert(allocations==count);
+    };
+    render();render();
+    const auto witness=out;
+    assert(witness[2][63]>0.f&&witness[4][63]>0.f);
+    const auto checkHealthy=[&]{for(auto i:{2,3,4,5})assert(out[i]==witness[i]);};
+    ChannelEdit move;move.kind=ChannelEdit::Kind::moveInsertReference;move.id=a;move.target=a;move.position=0;move.insertPosition=1;
+    assert(roster.edit(3,std::array{move}).ok());
+    auto reordered=plan(2,a,a,true);reordered.rackJoin=a;
+    assert(publisher.commit(roster,request,1,ep,ep,false,reordered,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4).ok());
+    render();checkHealthy();render();checkHealthy();
+    assert(std::abs(out[0][63]-witness[0][63])>.01f);
+    move.target=b;move.position=1;move.insertPosition=0;
+    auto target=roster;assert(target.edit(4,std::array{move}).ok());
+    auto incompatible=plan(3,b,a,false,1);incompatible.rackJoin=a;incompatible.rackMoveDestination=b;
+    const auto rejected=publisher.commit(target,request,2,ep,ep,false,incompatible,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4);
+    assert(!rejected.ok()&&publisher.acceptedRevision()==2);
+    render();checkHealthy();
+    auto transferred=plan(3,b,a);transferred.rackJoin=a;transferred.rackMoveDestination=b;
+    assert(publisher.commit(target,request,2,ep,ep,false,transferred,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4).ok());
+    render();checkHealthy();render();checkHealthy();
+    assert(publisher.acceptedRevision()==3&&
+           target.find(a)->insertCatalogIds==std::vector<std::string>{"Offset"}&&
+           target.find(b)->insertCatalogIds==std::vector<std::string>{"Multiply"});
+    std::puts("PASS armed FX reorder and transfer: live rack join, isolated MON+EXT sample equality and safe incompatible latency rejection");
+}
 // A browser source is not a physical pin or the player/soundpad. Change
 // one existing stereo lane at a callback boundary, retain the microphone,
 // and prove the old lane's last sample -> new source join. Do not weaken
@@ -1172,7 +1254,26 @@ static void verifyBrowserLiveSourceJoin() {
     assert(near(outL[63],micSide+.4f)&&near(outR[63],micSide-.2f));
     // Browser process loss: no old samples, no mute of unrelated MIC.
     assert(next.process(pins,3,outL.data(),outR.data(),64,fx));
-    assert(near(outL[63],micSide)&&near(outR[63],micSide));
+    assert(allocations==before);
+    for(int f=0;f<64;++f)
+        assert(near(outL[f],micSide)&&near(outR[f],micSide));
+    // Resume Browser and prove the physical input keeps its sample index
+    // across running, starved and resumed media, within the same graph.
+    microphone.fill(0.f);
+    microphone[63]=.5f;
+    for(bool playing:{true,false,true}) {
+        const auto source=playing?std::span<const DynamicPlayerPcmBlock>(decks):
+            std::span<const DynamicPlayerPcmBlock>{};
+        assert(next.process(pins,3,outL.data(),outR.data(),64,fx,nullptr,nullptr,{},{},source));
+        assert(allocations==before);
+        for(int f=0;f<64;++f) {
+            const float dry=f==63?.5f*std::sqrt(.5f):0.f;
+            assert(near(outL[f],dry+(playing?.4f:0.f)));
+            assert(near(outR[f],dry+(playing?-.2f:0.f)));
+        }
+    }
+    microphone.fill(.2f);
+    std::puts("LIVE_DRY_SAMPLE_INDEX_INDEPENDENT_OF_BROWSER_RESUME_PASS");
     // A change to the same source lane with different PDC still needs
     // the existing gated transaction; never declare arbitrary joins safe.
     DynamicPreparedMixerBlock retimed;
@@ -1187,8 +1288,50 @@ static void verifyBrowserLiveSourceJoin() {
     assert(restored.process(pins,3,outL.data(),outR.data(),64,fx));
     assert(near(outL[63],micSide+.3f)&&near(outR[63],micSide+.1f));
 }
+// Compare real dry WIRE graphs with different depths; the impulse at the
+// last index also detects an accidental one-quantum delay.
+static void verifyUnityWireDepthZeroAddedSamples(){
+    for(int hops:{0,2,8}){
+        DynamicChannelRoster roster;
+        std::vector<ChannelEdit> create;
+        for(int i=0;i<hops+2;++i){
+            auto& e=create.emplace_back();
+            e.kind=ChannelEdit::Kind::add;e.position=i;
+            e.role=i==hops+1?ChannelRole::main:ChannelRole::input;
+            e.format=ProcessingFormat::stereo;e.text="node";
+        }
+        auto added=roster.edit(0,create);assert(added.ok());
+        std::vector<ChannelEdit> wire;
+        for(int i=0;i<hops+1;++i){
+            auto& e=wire.emplace_back();
+            e.kind=ChannelEdit::Kind::setPrimaryOutput;
+            e.id=added.createdIds[i];e.target=added.createdIds[i+1];
+        }
+        assert(roster.edit(1,wire).ok());
+        DynamicPreparedMixerBlock graph;DynamicGraphError error;
+        DynamicGraphRequest request;request.physicalInputs=2;request.maxFrames=128;
+        request.sources={{added.createdIds.front(),0,1,true}};
+        assert(DynamicPreparedMixerBlock::compile(roster,request,graph,error));
+        assert(graph.prepareLatency([](ChannelId)noexcept{return 0;},request.maxScratchBytes,error,
+                                    SidechainTimingPolicy::requireCoincidence,MainLatencyPolicy::independentChannels));
+        std::array<float,128> l{},r{},outL{},outR{};
+        const float* pins[]={l.data(),r.data()};
+        const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+        for(int n:{1,32,64,127,3,128}){
+            l.fill(0.f);r.fill(0.f);
+            l[n-1]=.25f;r[n-1]=-.125f;
+            const auto before=allocations;
+            assert(graph.process(pins,2,outL.data(),outR.data(),n,fx));
+            assert(allocations==before);
+            for(int i=0;i<n;++i)assert(l[i]==outL[i]&&r[i]==outR[i]);
+        }
+    }
+    std::puts("DRY_WIRE_ZERO_ADDED_SAMPLES_0_2_8_HOPS_PASS");
+}
 int main(){
+    verifyUnityWireDepthZeroAddedSamples();
     verifyBrowserLiveSourceJoin();
+    verifyArmedRackMovesPreserveIndependentSinks();
     verifyLatencyCheckObservation();
     verifyMultiSourceLiveFirstDownstream();
     verifyLiveFirstMainPhase();

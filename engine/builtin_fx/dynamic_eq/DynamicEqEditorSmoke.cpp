@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Reproduce the Win32 RPC/MIDL header order from the integrated mixer.
+#include <juce_audio_processors/juce_audio_processors.h>
+#pragma push_macro("small")
+#undef small
+#define small char
 #include "../DynamicEqProcessor.h"
+#pragma pop_macro("small")
 #include "../../../src/NativeOwnedFloatingWindow.h"
 #include <cstdio>
 #include <cstring>

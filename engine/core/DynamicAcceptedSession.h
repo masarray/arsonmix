@@ -314,6 +314,12 @@ public:
            !publisher_.setChannelInputGain(epoch,graphRevision,id,linear))return false;
         return accepted_.rememberLiveInputGain(id,linear);
     }
+    bool setLiveInputPolarity(std::uint64_t epoch,std::uint64_t graphRevision,ChannelId id,bool inverted) noexcept {
+        const auto* row=accepted_.find(id);
+        if(!row||row->role!=ChannelRole::input||
+           !publisher_.setChannelPolarity(epoch,graphRevision,id,inverted))return false;
+        return accepted_.rememberLivePolarity(id,inverted);
+    }
     bool setLiveWireSumGain(std::uint64_t epoch,std::uint64_t graphRevision,
                           ChannelId id,float linear) noexcept {
         const auto* row=accepted_.find(id);

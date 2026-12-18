@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string_view>
 #include "../src/NativeMixerSessionStore.h"
+#include "../src/NativeMixerSessionFxIdentity.h"
 #include "../engine/lms/OfflineSpeakerEditor.h"
 #include "../src/lms/DlmsLocalProfile.h"
 #include "../src/NativeSoundPadStreamReader.h"
@@ -72,6 +73,24 @@ static MixerSessionDocument makeSession() {
     d.request.sources.push_back({{1},0,-1,false});
     d.rackBypassed.push_back({1});
     return d;
+}
+
+static void checkAuxLimiterSessionRoundTrip() {
+    auto d=makeSession();
+    assert(!d.roster.find({16})->auxOutputLimiter);
+    const auto previous=d.roster.liveStateRevision();
+    assert(!d.roster.rememberLiveAuxOutputLimiter({1},true));
+    assert(d.roster.rememberLiveAuxOutputLimiter({16},true));
+    assert(d.roster.revision()==d.acceptedRevision&&d.roster.liveStateRevision()==previous+1);
+    const auto serialized=Codec::encode(d);
+    MixerSessionDocument reopened;
+    assert(Codec::decode(serialized,reopened));
+    assert(reopened.roster.find({16})->auxOutputLimiter);
+    assert(!reopened.roster.find({1})->auxOutputLimiter);
+    assert(Codec::encode(reopened)==serialized);
+    auto bad=juce::JSON::parse(serialized);
+    bad.getProperty("channels",{})[0].getDynamicObject()->setProperty("auxOutputLimiter",true);
+    assert(!Codec::decode(juce::JSON::toString(bad,false),reopened));
 }
 
 static void checkRecoveryPlan(const MixerSessionDocument& session) {
@@ -180,7 +199,7 @@ static void checkSessionControlPlans() {
     save.m4Installed=true;
     assert(Recovery::planSave(save).action==Save::exportLogical);
     save.secondaryArmed=true;
-    assert(Recovery::planSave(save).action==Save::reject);
+    assert(Recovery::planSave(save).action==Save::exportLogical); // read-only export, no stream operation
     save.secondaryArmed=false;
     save.vendorEditorOpen=true;
     assert(Recovery::planSave(save).action==Save::reject);
@@ -216,7 +235,10 @@ static void checkSessionControlPlans() {
     assert(Recovery::planSave(save).action==Save::reject);
     save.mainInterrupted=false;
     save.secondaryArmed=true;
-    assert(Recovery::planSave(save).action==Save::reject);
+    assert(Recovery::planSave(save).action==Save::reject); // automatic checkpoints retain existing fences
+    save.automatic=false;
+    assert(Recovery::planSave(save).action==Save::captureInstalled); // explicit may export controls without stopping STREAM
+    save.automatic=true;
     save.liveCapture=true;
     assert(Recovery::planSave(save).action==Save::captureInstalled);
     save.retainedNative=true;
@@ -1275,25 +1297,36 @@ static void verifyOfflineLogicalSessionAndFile() {
     assert(reopenedEq.restoreUnpublishedState(headStates.front().bytes.getData(),
         static_cast<int>(headStates.front().bytes.getSize())));
     assert(reopenedEq.acceptedBands()[2].gainDb==5.f);
-    // Move the actual stored EQ, including its binary state, across racks
-    // without a device; move it back before continuing existing tests.
+    // A planned bypass and a concrete state travel with their FX, not
+    // the source slot index; stale drag leases cannot move either.
     auto move=juce::var(new juce::DynamicObject());
     move.getDynamicObject()->setProperty("slot",1);
-    move.getDynamicObject()->setProperty("toChannelId","2");
+    move.getDynamicObject()->setProperty("instanceId","stale");
+    move.getDynamicObject()->setProperty("toChannelId",track);
     move.getDynamicObject()->setProperty("toSlot",0);
+    const auto beforeMove=workspace.revision();
+    assert(!workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted&&workspace.revision()==beforeMove);
+    const auto digest=workspace.storedFx(trackId,1)->sha256;
     move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(trackId,1));
     assert(workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
-    assert(!workspace.storedFx(trackId,1)&&workspace.storedFx({2},0)&&workspace.states().size()==1);
-    assert(liveStore.commit(workspace.document(),workspace.states()).isEmpty());
-    assert(liveStore.load(verifiedHead,headStates).isEmpty()&&headStates.size()==1);
-    assert(verifiedHead.inserts.front().channel==ChannelId{2});
-    assert(!workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
+    assert(workspace.storedFx(trackId,0)&&workspace.storedFx(trackId,0)->sha256==digest);
+    assert(workspace.states().size()==1);
+    const auto mainId=workspace.document().legacyIds.main;
+    const auto mainText=juce::String(std::to_string(mainId.value));
     move.getDynamicObject()->setProperty("slot",0);
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(trackId,0));
+    move.getDynamicObject()->setProperty("toChannelId",mainText);
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,track)).accepted);
+    assert(!workspace.storedFx(trackId,0)&&workspace.storedFx(mainId,0)&&
+        workspace.storedFx(mainId,0)->sha256==digest);
+    assert(liveStore.commit(workspace.document(),workspace.states()).isEmpty());
+    assert(liveStore.load(verifiedHead,headStates).isEmpty()&&headStates.size()==1&&
+           verifiedHead.inserts.front().channel==mainId&&verifiedHead.inserts.front().sha256==digest);
+    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken(mainId,0));
     move.getDynamicObject()->setProperty("toChannelId",track);
     move.getDynamicObject()->setProperty("toSlot",1);
-    move.getDynamicObject()->setProperty("instanceId",workspace.fxToken({2},0));
-    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,"2")).accepted);
-    assert(workspace.storedFx(trackId,1)&&workspace.states().size()==1);
+    assert(workspace.apply(command("MOVE_FX_REFERENCE",move,mainText)).accepted);
+    {
     auto source=juce::var(new juce::DynamicObject());
     source.getDynamicObject()->setProperty("mode","PLAYER");
     source.getDynamicObject()->setProperty("deckId","1");
@@ -1311,6 +1344,7 @@ static void verifyOfflineLogicalSessionAndFile() {
     assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,track)).accepted);
     assert(workspace.apply(command("SET_INTERNAL_SOURCE",source,"2")).accepted);
     assert(workspace.document().request.sources.empty());
+    }
     auto slot=juce::var(new juce::DynamicObject());
     slot.getDynamicObject()->setProperty("slot",0);
     assert(workspace.apply(command("REMOVE_FX_REFERENCE",slot,track)).accepted);
@@ -1959,6 +1993,37 @@ static void verifyHotkeyDocumentIdentityAndMigration() {
     assert(!Codec::decode(juce::JSON::toString(unsafe,false),decoded));
 }
 
+static void verifyWasapiExternalIntentExactIdentity() {
+    auto doc=makeSession();
+    const juce::String exact="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000001}";
+    const juce::String twin="{0.0.0.00000000}.{00000000-0000-0000-0000-000000000002}";
+    doc.wasapiExternalOutputs={{{1},exact,"Headphones",true},{{2},exact,"Headphones"},{{3},twin,"Headphones"}};
+    MixerSessionDocument decoded;
+    assert(Codec::decode(Codec::encode(doc),decoded));
+    assert(decoded.wasapiExternalOutputs.size()==3);
+    assert(decoded.wasapiExternalOutputs[0].channel.value==1&&decoded.wasapiExternalOutputs[0].endpointId==exact);
+    assert(decoded.wasapiExternalOutputs[0].speakerProtected&&!decoded.wasapiExternalOutputs[1].speakerProtected);
+    assert(decoded.wasapiExternalOutputs[1].endpointId==exact&&decoded.wasapiExternalOutputs[2].endpointId==twin);
+    assert(decoded.outputs.mainL==doc.outputs.mainL&&decoded.outputs.mainR==doc.outputs.mainR);
+    auto invalid=juce::JSON::parse(Codec::encode(doc));
+    invalid.getProperty("wasapiExternalOutputs",{}).getArray()->getReference(0)
+        .getDynamicObject()->setProperty("channelId","15");
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),decoded));
+    invalid=juce::JSON::parse(Codec::encode(doc));
+    invalid.getProperty("wasapiExternalOutputs",{}).getArray()->getReference(0)
+        .getDynamicObject()->setProperty("channelId","2");
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),decoded));
+    invalid=juce::JSON::parse(Codec::encode(doc));
+    invalid.getProperty("wasapiExternalOutputs",{}).getArray()->getReference(0)
+        .getDynamicObject()->setProperty("endpointId","");
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),decoded));
+    auto malicious=Codec::encode(doc);
+    malicious=malicious.replace(exact,exact+juce::String(R"(\u0000suffix)"));
+    assert(!Codec::decode(malicious,decoded)); // never match a truncated ID
+    doc.wasapiExternalOutputs.clear();
+    assert(Codec::decode(Codec::encode(doc),decoded)&&decoded.wasapiExternalOutputs.empty());
+}
+
 static void verifyIndependentAsioExternalRestoreProvenance() {
     auto doc=makeSession();
     doc.binding.outputMask="ff";
@@ -1982,6 +2047,12 @@ static void verifyIndependentAsioExternalRestoreProvenance() {
     };
     assert(same(loaded.externalOutputs[0]));
     assert(same(loaded.externalOutputs[1]));
+    auto protectedShow=doc;
+    protectedShow.externalOutputs[0].speakerProtected=true;
+    MixerSessionDocument protectedReload;
+    assert(Codec::decode(Codec::encode(protectedShow),protectedReload));
+    assert(protectedReload.externalOutputs[0].speakerProtected&&!same(protectedReload.externalOutputs[0]));
+    assert(!protectedReload.externalOutputs[1].speakerProtected&&same(protectedReload.externalOutputs[1]));
     auto ambiguous=doc.binding.outputNames;
     ambiguous.set(7,ambiguous[2]);
     assert(!MixerDeviceBindingPolicy::canRestoreExternalOutput(
@@ -2085,6 +2156,7 @@ static void verifyChannelInputGainSessionRoundtrip() {
     auto session=makeSession();
     auto rows=session.roster.channels();
     rows[0].inputGainLinear=2.f;
+    rows[0].polarityInverted=true;
     assert(session.roster.restoreExact(session.acceptedRevision,rows));
     const auto json=Codec::encode(session);
     MixerSessionDocument restored;
@@ -2092,20 +2164,28 @@ static void verifyChannelInputGainSessionRoundtrip() {
     assert(std::abs(restored.roster.find({1})->inputGainLinear-2.f)<1.e-6f);
     assert(std::abs(restored.roster.find({1})->faderLinear-1.f)<1.e-6f);
     assert(restored.roster.find({1})->sends[0].edgeId==100);
+    assert(restored.roster.find({1})->polarityInverted);
     assert(Codec::encode(restored)==json);
     // Pre-GAIN v1 sessions have no inputGain property; absence means unity
     // without inventing a new schema or erasing WIRE/VST references.
     auto old=juce::JSON::parse(json);
     auto channels=old.getProperty("channels",{});
-    for(auto& item:*channels.getArray())
+    for(auto& item:*channels.getArray()){
         item.getDynamicObject()->removeProperty("inputGain");
+        item.getDynamicObject()->removeProperty("polarityInverted");
+    }
     assert(Codec::decode(juce::JSON::toString(old,false),restored));
     assert(restored.roster.find({1})->inputGainLinear==1.f);
+    assert(!restored.roster.find({1})->polarityInverted);
     // Present but malformed/off-role input gain cannot be normalized.
     auto invalid=juce::JSON::parse(json);
     auto values=invalid.getProperty("channels",{});
     values.getArray()->getReference(0).getDynamicObject()
         ->setProperty("inputGain",juce::String("NaN"));
+    assert(!Codec::decode(juce::JSON::toString(invalid,false),restored));
+    invalid=juce::JSON::parse(json);
+    values=invalid.getProperty("channels",{});
+    values.getArray()->getReference(0).getDynamicObject()->setProperty("polarityInverted","true");
     assert(!Codec::decode(juce::JSON::toString(invalid,false),restored));
     invalid=juce::JSON::parse(json);
     values=invalid.getProperty("channels",{});
@@ -3564,6 +3644,28 @@ static void checkLiveControlsCheckpoint() {
     assert(loaded.masterGain==.21f&&loaded.resumeMain==false&&loaded.inserts[0].bypass);
     assert(states.size()==1&&states[0].bytes==blob.bytes);
     assert(loaded.roster.find({1})->faderLinear==.32f);
+
+    // Save during playback exports a separate file. Exact matching checkpoint
+    // FX remains usable and an unknown instance cannot inherit someone
+    // else's blob even if the vendor and slot match.
+    NativeMixerSessionStore::LivePortableResult portable;
+    const auto exactFile=studio.getChildFile("verified-live.smix");
+    assert(store.exportLiveSnapshot(exactFile,live,portable).isEmpty());
+    assert(portable.usedVerifiedFx&&portable.omittedFx==0);
+    assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.21f&&loaded.inserts.front().bypass&&states[0].bytes==blob.bytes);
+    const auto exactHash=juce::SHA256(exactFile);
+    auto unknown=live;
+    unknown.inserts[0].instanceId="g5c-777";
+    assert(store.exportLiveSnapshot(exactFile,unknown,portable).isNotEmpty());
+    assert(juce::SHA256(exactFile)==exactHash);
+    const auto partialFile=studio.getChildFile("controls-live.smix");
+    assert(store.exportLiveSnapshot(partialFile,unknown,portable).isEmpty());
+    assert(!portable.usedVerifiedFx&&portable.omittedFx==1);
+    assert(NativeMixerSessionStore::readFile(partialFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.21f&&loaded.roster.find({1})->faderLinear==.32f);
+    assert(loaded.inserts.empty()&&loaded.roster.find({1})->insertCatalogIds.empty()&&states.empty());
+    assert(head.loadFileAsString()==generation);
     const auto overlay=studio.getChildFile("MixerSession").getChildFile("LIVE_CONTROLS");
     juce::String durable;
     assert(NativeMixerSessionStore::Input::text(overlay,NativeMixerSessionStore::maxJson+128,durable));
@@ -3639,6 +3741,57 @@ static void verifySharedRestoreBlobPreflight(){
     std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
 }
 
+static void verifyLocalInsertRestoreFailure(){
+    using Mode=LiveChannelFxGraph::RestoreMode;
+    using EQ=armix::builtin_fx::ChannelEqProcessor;
+    using Comp=armix::builtin_fx::ChannelCompressorProcessor;
+    auto d=makeSession();
+    auto rows=d.roster.channels();
+    for(auto& row:rows){
+        if(row.id.value==1)row.insertCatalogIds={EQ::catalogIdentity,Comp::catalogIdentity};
+        if(row.id.value==2)row.insertCatalogIds={EQ::catalogIdentity};
+        if(row.id.value==11)row.insertCatalogIds={"armix.builtin.vocal-reverb-return.v1"};
+    }
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    BinaryState valid,unsupported;
+    auto eq=armix::builtin_fx::prepareNativeBuiltInFx<EQ>(48000.,480,nullptr,0);
+    assert(eq);eq->getStateInformation(valid.bytes);assert(!valid.bytes.isEmpty());
+    valid.sha256=juce::SHA256(valid.bytes).toHexString();
+    unsupported.bytes.append("Unsupported state",17);
+    unsupported.sha256=juce::SHA256(unsupported.bytes).toHexString();
+    d.inserts={{{1},0,EQ::catalogIdentity,{},unsupported.sha256,"EQ",0,false,"g5c-99101"},
+               {{1},1,Comp::catalogIdentity,{},unsupported.sha256,"Comp",0,true,"g5c-99102"},
+               {{2},0,EQ::catalogIdentity,{},valid.sha256,"EQ",0,false,"g5c-99103"},
+               {{11},0,"armix.builtin.vocal-reverb-return.v1",{},unsupported.sha256,"Return",0,true,"g5c-99104"}};
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    juce::StringArray held;
+    assert(NativeMixerSessionFxRestore::prepare(d,{unsupported,valid},formats,48000.,480,7,2,bank,nullptr,&held).isEmpty()&&bank);
+    assert(held.size()==3);
+    const auto failed=*bank->ownerForControl({1},0),otherFailed=*bank->ownerForControl({1},1),
+        healthy=*bank->ownerForControl({2},0),wet=*bank->ownerForControl({11},0);
+    assert(failed->restoreMode==Mode::dryOnSerial&&otherFailed->restoreMode==Mode::dryOnSerial);
+    assert(failed->latencySamples==0&&!failed->processor->hasEditor()&&failed->dryLeft.empty());
+    assert(healthy->restoreMode==Mode::ready&&healthy->instanceId=="g5c-99103");
+    assert(failed->instanceId=="g5c-99101"&&!failed->bypassRequested.load()&&otherFailed->bypassRequested.load());
+    assert(wet->restoreMode==Mode::silent&&wet->silenceBypass);
+    juce::MemoryBlock roundtrip;
+    assert(failed->captureLiveState(roundtrip)&&roundtrip==unsupported.bytes);
+    std::array<float,480> left{},right{};left.fill(.18f);right.fill(-.14f);
+    const auto expectedL=left,expectedR=right;
+    for(bool bypass:{false,true}){
+        failed->bypassRequested.store(bypass);
+        (*bank)({1},left.data(),right.data(),int(left.size()),true);
+        assert(left==expectedL&&right==expectedR);
+    }
+    (*bank)({11},left.data(),right.data(),int(left.size()),false);
+    assert(std::all_of(left.begin(),left.end(),[](float v){return v==0.f;}));
+    assert(std::all_of(right.begin(),right.end(),[](float v){return v==0.f;}));
+    const auto prior=bank;
+    unsupported.bytes.append("x",1); // true digest corruption still rejects
+    assert(NativeMixerSessionFxRestore::prepare(d,{unsupported,valid},formats,48000.,480,7,3,bank,nullptr,&held).isNotEmpty()&&bank==prior);
+}
+
 static void checkSoundPadSessionBank(){
     using Bank=armix::soundpad::BankCodec;
     assert(Bank::preferCheckpoint(false,"","A"));
@@ -3648,6 +3801,7 @@ static void checkSoundPadSessionBank(){
     Bank::Bank pads{};
     pads[0].file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("soundpad sample.wav");
     pads[0].label="Intro";pads[0].icon="guitar";pads[0].color="#19bfff";pads[0].gain=.75f;pads[0].loop=true;
+    pads[0].style=armix::soundpad::PlaybackStyle::pause;
     pads[19].icon="car";
     auto doc=makeSession();
     const auto legacy=Codec::encode(doc);
@@ -3660,6 +3814,13 @@ static void checkSoundPadSessionBank(){
     assert(Bank::decode(read.soundPadBank,restored));
     assert(restored[0].file==pads[0].file&&restored[0].label=="Intro"&&restored[0].loop&&restored[0].gain==.75f);
     assert(restored[0].icon=="guitar"&&restored[19].icon=="car"&&restored[0].color=="#19bfff");
+    assert(restored[0].style==armix::soundpad::PlaybackStyle::pause);
+    auto oldBank=Bank::encode(pads);
+    auto oldRows=oldBank.getProperty("pads",{});
+    (*oldRows.getArray())[0].getDynamicObject()->removeProperty("playbackStyle");
+    assert(Bank::decode(oldBank,restored)&&restored[0].style==armix::soundpad::PlaybackStyle::replay);
+    (*oldRows.getArray())[0].getDynamicObject()->setProperty("playbackStyle",9);
+    assert(!Bank::decode(oldBank,restored)&&restored[0].style==armix::soundpad::PlaybackStyle::replay);
     {
         juce::TemporaryFile file(juce::String(".smix"));
         std::vector<BinaryState> states;
@@ -3709,6 +3870,64 @@ static void checkSoundPadDiskReader(){
     assert(received&&sample.l==.25f&&sample.r==-.25f);
     cache->deactivate();
 }
+static void checkFxIdentityPreflight() {
+    using Issue=FxIdentityIssue;
+    const juce::String missing="armix.builtin.bender.v1";
+    const juce::String present="armix.builtin.antivals.v1";
+    struct Vendor {
+        juce::String path="C:/FX/XComp.vst3";
+        int uid=19;
+        juce::String key() const {return path+"|19|0";}
+    } vendor;
+    unsigned lookups=0;
+    const auto available=[&](const juce::String& key){return key==present;};
+    const auto find=[&](const juce::String& key) -> const Vendor* {
+        ++lookups;
+        return key==vendor.key()?&vendor:nullptr;
+    };
+    assert(inspectFxIdentity(missing,{},0,true,available,find)==Issue::builtinUnavailable);
+    assert(describeFxIdentityIssue(Issue::builtinUnavailable,missing).contains(missing));
+    assert(describeFxIdentityIssue(Issue::builtinUnavailable,missing).contains("saved session is unchanged"));
+    assert(inspectFxIdentity(present,{},0,true,available,find)==Issue::none);
+    assert(inspectFxIdentity(present,vendor.path,vendor.uid,false,available,find)==Issue::builtinModified);
+    assert(lookups==0); // Neither built-in nor unavailable built-in enters the vendor catalog.
+    assert(inspectFxIdentity(vendor.key(),vendor.path,vendor.uid,true,available,find)==Issue::none);
+    assert(inspectFxIdentity(vendor.key(),vendor.path,12,true,available,find)==Issue::externalMismatch);
+    assert(inspectFxIdentity(vendor.key(),"C:/Other/XComp.vst3",vendor.uid,true,available,find)==Issue::externalMismatch);
+    assert(inspectFxIdentity(vendor.key(),{},0,false,available,find)==Issue::none);
+    assert(inspectFxIdentity("C:/FX/Missing.vst3|1|0",{},0,true,available,find)==Issue::externalMismatch);
+    assert(lookups==5);
+
+    // Round-trip the real portable codec, not just an in-memory FX name.
+    // A missing FLUX build must retain the rack identity, bypass, graph and
+    // opaque state so the same archive is usable in an available build.
+    auto doc=makeSession();
+    auto rows=doc.roster.channels();
+    for(auto& row:rows)if(row.id.value==1)row.insertCatalogIds.push_back(missing.toStdString());
+    assert(doc.roster.restoreExact(doc.acceptedRevision,rows));
+    BinaryState blob;
+    const unsigned char opaque[]={0x00,0xff,0x45,0x00,0x5a};
+    blob.bytes.append(opaque,sizeof(opaque));
+    blob.sha256=juce::SHA256(blob.bytes).toHexString();
+    doc.inserts.push_back({{1},0,missing,{},blob.sha256,"ArSon Bender FLUX",0,true,"g5c-99003"});
+    juce::TemporaryFile archive(juce::String(".smix"));
+    const auto& file=archive.getFile();
+    assert(NativeMixerSessionStore::writeFile(file,doc,{blob}).isEmpty());
+    const auto original=juce::SHA256(file);
+    MixerSessionDocument opened;
+    std::vector<BinaryState> states;
+    assert(NativeMixerSessionStore::readFile(file,opened,states).isEmpty());
+    assert(opened.inserts.size()==1&&states.size()==1);
+    const auto& fx=opened.inserts.front();
+    assert(fx.channel.value==1&&fx.slot==0&&fx.bypass&&fx.instanceId=="g5c-99003");
+    assert(fx.sha256==blob.sha256&&states.front().bytes==blob.bytes);
+    const auto before=Codec::encode(opened);
+    assert(inspectFxIdentity(fx.catalogId,fx.path,fx.uid,true,available,find)==Issue::builtinUnavailable);
+    assert(inspectFxIdentity(fx.catalogId,fx.path,fx.uid,true,
+                             [&](const auto& id){return id==missing;},find)==Issue::none);
+    assert(lookups==5&&Codec::encode(opened)==before&&juce::SHA256(file)==original);
+}
+
 static void verifySavedBoundVocalThrowOfflineOwner() {
     using Processor=armix::builtin_fx::VocalThrowProcessor;
     auto saved=makeSession(); // physically bound saved ASIO metadata, no actual device
@@ -3887,6 +4106,8 @@ static void verifyDlmsLocalProfile(){
 }
 
 int main(){
+    checkAuxLimiterSessionRoundTrip();
+    checkFxIdentityPreflight();
     verifyDlmsLocalProfile();
     verifyOutputOnlyWindowsStartupBinding();
     verifyEditionMissingFluxSession();
@@ -3895,6 +4116,7 @@ int main(){
     checkSoundPadSessionBank();
     checkSoundPadDiskReader();
     verifySharedRestoreBlobPreflight();
+    verifyLocalInsertRestoreFailure();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();
@@ -3943,6 +4165,7 @@ int main(){
     checkRecoveryPlan(d);
     checkSessionControlPlans();
     verifyExternalOutputPortableIntent();
+    verifyWasapiExternalIntentExactIdentity();
     verifyIndependentAsioExternalRestoreProvenance();
     const auto before=Codec::encode(d);
     MixerSessionDocument restored;

@@ -10,7 +10,7 @@
 /* Both pages fill the same available area without borrowing fader height. */
 .sp-pad-matrix{--pad-gap:4px;flex:1 1 0;min-height:0;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(5,minmax(0,1fr));gap:var(--pad-gap);justify-content:center;align-content:start}
 
-.sp-pager{height:15px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:2px;color:inherit;font:9px Consolas,monospace}
+.sp-pager{height:24px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:2px;color:inherit;font:9px Consolas,monospace}
 .sp-pager button{appearance:none;min-width:15px;line-height:13px;padding:0 2px;border:0;background:transparent;color:inherit;cursor:pointer}
 .sp-pager button:disabled{opacity:.35;cursor:default}
 .sp-child{margin:0;height:100vh;overflow:hidden}.sp-child .console-body{height:100%;--channel-w:100%;display:flex}

@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 # Pure failure classification: this is NOT a dependency installer, a crash fix
 # or a declaration that a third-party VST is defective. It labels clues only.
 function Classify-StartupEvidence([string]$evidence, [string]$osSupport,
-    [bool]$exePresent, [bool]$webViewHealthy, [string]$installerState) {
+    [bool]$exePresent, [bool]$webViewHealthy, [string]$installerState, [bool]$requiresWebView = $true) {
     if ($osSupport -eq 'UNSUPPORTED') {
         return [pscustomobject]@{
             Code='UNSUPPORTED_WINDOWS'
@@ -49,13 +49,13 @@ function Classify-StartupEvidence([string]$evidence, [string]$osSupport,
             Action='Record missing DLL name, architecture and exception code. Use verified Repair ArSonMix; a third-party VST3 may require its own vendor runtime.'
         }
     }
-    if ($evidence -match '(?i)WEBVIEW_STARTUP_FAILED|WEBVIEW_GUI_READY_TIMEOUT|WEBVIEW_AWAITING_GUI_READY') {
+    if ($requiresWebView -and $evidence -match '(?i)WEBVIEW_STARTUP_FAILED|WEBVIEW_GUI_READY_TIMEOUT|WEBVIEW_AWAITING_GUI_READY') {
         return [pscustomobject]@{
             Code='WEBVIEW2_OR_PROFILE_STARTUP_FAILURE'
             Action='Check WebView2 Evergreen status and Windows profile folder permissions. Use Repair WebView2 if needed. If the problem persists, contact support for targeted browser-profile recovery; keep .smix.'
         }
     }
-    if (-not $webViewHealthy -or $installerState -eq 'NEEDS_ATTENTION') {
+    if ($requiresWebView -and (-not $webViewHealthy -or $installerState -eq 'NEEDS_ATTENTION')) {
         return [pscustomobject]@{
             Code='WEBVIEW2_RUNTIME_NOT_VERIFIED'
             Action='Use the official Microsoft WebView2 Evergreen Runtime installer/repair and retry. If offline or blocked by group policy, show this local report to support.'
@@ -103,6 +103,8 @@ if ($PolicySelfTest) {
     Assert-DiagnosticCategory '' 'SUPPORTED' $true $true 'NEEDS_ATTENTION' 'WEBVIEW2_RUNTIME_NOT_VERIFIED'
     Assert-DiagnosticCategory 'Faulting application name: ArSonMix.exe, Exception code: 0xc0000005' 'SUPPORTED' $true $true '' 'WINDOWS_APP_FAILURE_NEEDS_FAULT_MODULE'
     Assert-DiagnosticCategory '' 'SUPPORTED' $true $true '' 'NO_FATAL_STARTUP_CAUSE_IDENTIFIED'
+    $nativeCategory = (Classify-StartupEvidence 'WEBVIEW_GUI_READY_TIMEOUT' 'SUPPORTED' $true $false 'NEEDS_ATTENTION' $false).Code
+    if ($nativeCategory -cne 'NO_FATAL_STARTUP_CAUSE_IDENTIFIED') { throw 'NATIVE_SVG_WEBVIEW_WARNING_REGRESSION' }
     Write-Output 'ARSONMIX_STARTUP_DIAGNOSTIC_POLICY_PASS'
     exit 0
 }
@@ -148,11 +150,29 @@ try {
     } else { $lines += 'Physical RAM: UNAVAILABLE' }
 } catch { $lines += 'Physical RAM: UNAVAILABLE' }
 $lines += 'CPU and RAM values are diagnostic observations, not launch eligibility thresholds.'
+$requiresWebView = $true
+$installerState = ''
+$webViewHealthy = $false
 if ($exe) {
-    $lines += "Executable SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
+    $exeSha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $lines += "Executable SHA256: $exeSha"
+    $provenance = Join-Path $PSScriptRoot 'BUILD_PROVENANCE.json'
+    if (Test-Path -LiteralPath $provenance -PathType Leaf) {
+        try {
+            $packaged = Get-Content -LiteralPath $provenance -Raw | ConvertFrom-Json -ErrorAction Stop
+            if ($packaged.exeSha256 -ieq $exeSha -and
+                $packaged.mixerPresentation -ceq 'NATIVE_JUCE_PRIMARY__WEBVIEW_FREE_FIELD' -and
+                $packaged.runtimeDependency -ceq 'NO_WEBVIEW2_RUNTIME') {
+                $requiresWebView = $false
+            }
+        } catch { } # Unknown package: keep the existing WebView diagnostics.
+    }
 } else {
     $lines += 'Executable missing. Try Repair ArSonMix under ArSonMix Support in the Start menu.'
 }
+if (!$requiresWebView) {
+    $lines += 'Native SVG mixer: Microsoft Edge WebView2 is not required. The optional internet Browser uses separate CEF.'
+} else {
 # Evergreen WebView2 Runtime registration is per-machine or per-user.
 $webViewKey = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 $registrations = @(
@@ -203,6 +223,7 @@ if (Test-Path -LiteralPath $preflight -PathType Leaf) {
         $lines += 'Installer WebView2 prerequisite status unreadable.'
     }
 }
+}
 $startupEvidence = ''
 $windowsEventEvidence = ''
 $startupLog = Join-Path $folder 'startup-failure.txt'
@@ -237,13 +258,13 @@ try {
 } catch {
     $lines += "Application log could not be read: $($_.Exception.Message)"
 }
-$category = Classify-StartupEvidence ($windowsEventEvidence + [Environment]::NewLine + $startupEvidence) $osSupport ([bool]$exe) $webViewHealthy $installerState
+$category = Classify-StartupEvidence ($windowsEventEvidence + [Environment]::NewLine + $startupEvidence) $osSupport ([bool]$exe) $webViewHealthy $installerState $requiresWebView
 $lines += ''
 $lines += "STARTUP_DIAGNOSIS: $($category.Code)"
 $lines += "RECOMMENDED_ACTION: $($category.Action)"
 $lines += 'This is a local clue, not a proven root cause. No diagnostics are uploaded.'
 $lines += 'Do not send licences, plugin serials, saved .smix content or personal Windows paths.'
-if ($SafeWebViewProfile -and $exe) {
+if ($SafeWebViewProfile -and $exe -and $requiresWebView) {
     try {
         Start-Process -FilePath $exe -ArgumentList '--safe-webview-profile' -WorkingDirectory $PSScriptRoot
         $lines += 'Recovery requested with a separate WebView2 profile. Check the native trace for GUI_READY.'

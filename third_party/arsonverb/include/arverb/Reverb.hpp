@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AlosisSculpt.hpp"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -42,7 +43,8 @@ constexpr std::size_t parameterCount = static_cast<std::size_t>(Parameter::Count
 // Independent from the 13 original scalar parameter IDs and C ABI.
 enum class Algorithm : std::uint32_t { Classic=0, Plate=1, Chamber=2, Hall=3 };
 constexpr unsigned algorithmCount = 4;
-constexpr unsigned maxVoicingProfile = 9; // append-only native voicing identity
+constexpr unsigned alosisVoicingProfile = 10;
+constexpr unsigned maxVoicingProfile = alosisVoicingProfile; // append-only native voicing identity
 const char* algorithmName (Algorithm) noexcept;
 const ParameterInfo& parameterInfo(Parameter param) noexcept;
 
@@ -127,6 +129,16 @@ public:
     // 0 original, 1 historical Album, 2 Signature, 3 Vocal Anchor, 4 Studio Finish, 5 Singer Feel, 6 Angelic Silk, 7 Coherent Silk, 8 Fresh Air, 9 Post-Sum Silk.
     void setVoicing(unsigned profile) noexcept;
 
+    // CONTROL while stopped or the single audio consumer at a block boundary.
+    // Settings are carried by the host's acknowledged packet, not a second mailbox.
+    void setAlosisSculpt(const AlosisSculpt& settings) noexcept;
+    // Stopped or the single callback owner. BPM=0 uses decay-derived free time.
+    void setAlosisKaraoke(bool enabled, float bpm=0.f) noexcept {
+        karaokeEnabled_=enabled; karaokeBpm_=bpm;
+    }
+    using WetTap = void (*)(void*,float,float) noexcept;
+    void setAlosisWetTap(void* user,WetTap tap) noexcept {wetTapUser_=user;wetTap_=tap;}
+
     // Planar stereo f32. In-place per channel supported. Avoid cross-channel buffer aliases.
     // All input/output pointers must be valid when frames > 0. No allocation, locks or I/O.
     void process(const float* inputLeft, const float* inputRight,
@@ -136,6 +148,11 @@ private:
     void prepareMode(double sampleRate, bool musicalReturn, bool wetOnly);
     struct State;
     std::unique_ptr<State> state_;
+    AlosisSculpt sculptSettings_;
+    bool karaokeEnabled_=false;
+    float karaokeBpm_=0.f;
+    void* wetTapUser_=nullptr;
+    WetTap wetTap_=nullptr;
     std::array<std::atomic<float>, parameterCount> parameters_;
     std::atomic<std::uint32_t> algorithm_ {0};
     std::atomic<unsigned> voicing_{0};

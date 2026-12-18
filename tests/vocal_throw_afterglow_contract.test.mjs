@@ -91,10 +91,13 @@ test('Afterglow owns a single full-opacity faceplate and the frame is a drag sur
   assert.match(ui,/g\.setOpacity\(1\.f\);\s*g\.drawImageAt\(faceplate_,0,0\)/);
   assert.match(ui,/indexOf\("Software Renderer"\);\s*if\(software>=0\)ownPeer->setCurrentRenderingEngine\(software\)/);
   assert.match(ui,/faceplate_\.getBounds\(\)\.contains\(x,y\)/);
-  assert.match(ui,/movingWindow_=e\.mods\.isLeftButtonDown\(\)&&e\.eventComponent==this/);
-  assert.match(ui,/if\(movingWindow_\)drag_\.dragComponent\(this,e,nullptr\)/);
-  assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{movingWindow_=false;\}/);
-  assert.doesNotMatch(ui,/e\.y<55|mouseDownPosition\.y<55/);
+  assert.match(ui,/!e.mods.isLeftButtonDown\(\)\|\|e.eventComponent!=this\|\|!captionSurface\(e.getPosition\(\)\)/);
+  assert.match(ui,/p.y<64&&!closeBox.contains\(p\)&&hitTest\(p.x,p.y\)/);
+  const down=ui.split('    void mouseDown(')[1].split('    void mouseDrag(')[0];
+  assert.match(down,/getScreenPosition\(\).roundToInt\(\)/);
+  assert.doesNotMatch(down,/set(?:Bounds|TopLeftPosition)|placeFloatingEditor|toFront/);
+  assert.match(ui,/captionDrag_.move\(\{pointer.x,pointer.y\}\)\)\s*setTopLeftPosition\(next->x,next->y\)/);
+  assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{captionDrag_.end\(\);\}/);
 });
 
 test('Afterglow HIT indicators follow audio-owner readback and keep echo tail distinct',()=>{
@@ -102,7 +105,7 @@ test('Afterglow HIT indicators follow audio-owner readback and keep echo tail di
   const ui=read('src/VocalThrowAfterglowWindow.h');
   const fx=read('engine/builtin_fx/VocalThrowProcessor.h');
   assert.match(host,/state.sending=fx->observedHitActive\(\)/);
-  assert.match(ui,/const bool lit=sending\|\|tail\|\|trigger_.isDown\(\)/);
+  assert.match(ui,/const bool lit=state_&&!state_->bypass&&\(sending\|\|tail\|\|trigger_\.isDown\(\)\)/);
   assert.match(ui,/sending\?"SENDING":tail\?"ECHO TAIL":"READY"/);
   assert.match(ui,/Settings s\{\};s.mode=Settings::hitMode/);
   assert.match(fx,/observedHit_\.store\(core_\.hitSending\(\)/);
@@ -122,4 +125,27 @@ test('saved ASIO/WASAPI binding metadata cannot block the offline Afterglow edit
   assert.match(workspace,/current->sha256==owner.sha256/);
   assert.match(workspace,/current->instanceId==owner.instanceId/);
   assert.doesNotMatch(workspace,/logicalOnly|binding\.rate/);
+});
+
+test('Afterglow only animates accepted SEND/TAIL, preserves chrome position and leaves idle pixels alone',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  const paint=ui.split('void paint(juce::Graphics& g) override')[1].split('using R=')[0];
+  assert.match(paint,/layer\(g,3,\{56,81,128,128\}\)/);
+  assert.match(paint,/layer\(g,7,\{67,92,106,106\},\.64f\+\.36f\*accent\)/);
+  assert.match(ui,/return s.bypass\?LightState::idle:s.sending\?LightState::sending:s.tail\?LightState::tail:LightState::idle/);
+  assert.match(ui,/if\(light_==LightState::idle\)return 0.f/);
+  assert.match(paint,/drawImageAt\(triggerEmitter\(\),67,92\)/);
+  assert.match(paint,/drawImage\(art_\[6\],cap,juce::RectanglePlacement::stretchToFit,true\)/);
+  assert.match(ui,/getMillisecondCounterHiRes\(\)/);
+  assert.match(ui,/sync\(false\)/);
+  assert.match(ui,/if\(!changed&&!refreshControls\)return/);
+  assert.doesNotMatch(ui,/\+\+step_|%9/);
+});
+
+test('native Mixer recovery notice never runs a caption or window move',()=>{
+  const host=read('src/Main.cpp');
+  const recovery=host.split('if(recoveryEpisode!=0&&recoveryEpisode!=nativeRecoveryEpisodeShown_&&nativeMixerHost_->nativeActive()){')[1]
+    .split('#endif')[0];
+  assert.match(recovery,/^\s*nativeRecoveryEpisodeShown_=recoveryEpisode;[\s\S]*?nativeMixerHost_->notice\("[^"]+",true\);\s*\}\s*\}\s*$/);
+  assert.doesNotMatch(recovery,/openAudioIo\(|callAsync\(|placeFloatingEditor\(|\}\);/);
 });

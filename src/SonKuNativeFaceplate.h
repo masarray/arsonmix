@@ -12,6 +12,8 @@
 #include <optional>
 #include <deque>
 #include "NativeOwnedFloatingWindow.h"
+#include "NativeBuiltInFxBypassOverlay.h"
+#include "ArSonFloatingCloseButton.h"
 
 namespace armix::ui {
 inline juce::Image sonkuArtwork(const char* name) {
@@ -273,20 +275,8 @@ public:
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
                               bool hover,bool down) override {
         if(flagship_&&SonKuFlagshipV2Skin::headerButton(b)){flagship_->drawHeaderButton(g,b,hover,down);return;}
-        if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close"){
-            const bool power=b.getComponentID()=="sonku.power";
-            const auto bounds=b.getLocalBounds().toFloat().reduced(.5f);
-            const auto ink=sonkuColour(!b.isEnabled()?0x6b7981:power&&b.getToggleState()?0x73d9d0:0xa6b6bd);
-            g.setColour(sonkuColour(down?0x263941:hover?0x21323a:0x1c262d));
-            g.fillRoundedRectangle(bounds,5.f);
-            g.setColour(sonkuColour(hover?0x4c6870:0x34464e));g.drawRoundedRectangle(bounds,5.f,1.f);
-            const auto cx=bounds.getCentreX(),cy=bounds.getCentreY();
-            g.setColour(ink);
-            if(power){juce::Path ring;ring.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
-                g.strokePath(ring,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-                g.drawLine(cx,cy-7.5f,cx,cy-1.f,1.8f);
-            }else{g.drawLine(cx-4.5f,cy-4.5f,cx+4.5f,cy+4.5f,1.7f);
-                g.drawLine(cx+4.5f,cy-4.5f,cx-4.5f,cy+4.5f,1.7f);}
+        if(b.getComponentID()=="sonku.power"){
+            SonKuFlagshipV2Skin::drawHeaderButton(g,b,hover,down);
             return;
         }
         if(flagship_&&SonKuFlagshipV2Skin::keyRow(b)>=0){flagship_->drawKey(g,b,hover,down);return;}
@@ -310,7 +300,7 @@ public:
         if(flagship_&&SonKuFlagshipV2Skin::headerButton(b)){flagship_->drawHeaderButtonText(g,b);return;}
         if(flagship_&&SonKuFlagshipV2Skin::keyRow(b)>=0){flagship_->drawKeyText(g,b);return;}
         const int row=metalKeyRow(b);
-        if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close")return;
+        if(b.getComponentID()=="sonku.power")return;
         if(row<0){juce::LookAndFeel_V4::drawButtonText(g,b,hover,down);return;}
         const bool selected=b.getToggleState();
         const auto font=juce::Font(juce::FontOptions(row==0?11.f:10.f,juce::Font::bold));
@@ -469,9 +459,9 @@ public:
         button(motion_,"ORBIT",[this]{edit("moving",!bool(state_.settings.getProperty("moving",false)),false,true);});
         button(direction_,"CLOCKWISE",[this]{edit("clockwise",!bool(state_.settings.getProperty("clockwise",true)));});
         button(powerButton_,"ON",[this]{requestPower();});
-        button(closeButton_,"Close",std::move(close));
+        closeButton_.onClick=std::move(close);addAndMakeVisible(closeButton_);
         powerButton_.setComponentID("sonku.power");closeButton_.setComponentID("sonku.close");
-        powerButton_.setTitle("Effect power");closeButton_.setTitle("Close editor");
+        powerButton_.setTitle("Effect power");
         button(small_,"SMALL",[sizeMode]{if(sizeMode)sizeMode(true);});
         button(large_,"LARGE",[sizeMode]{if(sizeMode)sizeMode(false);});
         motion_.setComponentID("sonku.motion");direction_.setComponentID("sonku.direction");
@@ -563,7 +553,13 @@ public:
     }
     void deactivate(){
         stopTimer();queued_.clear();pending_.clear();drag_=-1;stage_.cancelGesture();
-        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
+        const auto previousBypass=bypassVisual();
+        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();repaintBypassChange(previousBypass);
+    }
+    BuiltInFxBypass bypassVisual()const noexcept {
+        // SonKu's accepted rackOff combines channel rack and global gates.
+        // Do not claim which gate won; both use the same prominent BYPASSED label.
+        return builtInFxBypass(state_.valid,state_.bypassed||state_.rackOff,false,false);
     }
     void resized() override {
         if(sonkuFlagshipV2Enabled()){layoutFlagship();return;}
@@ -593,7 +589,14 @@ public:
         if(sonkuFlagshipV2Enabled())g.fillEllipse(444.f,56.f,6.f,6.f);
         else g.fillEllipse(440.f,54.f,6.f,6.f);
     }
+    void paintOverChildren(juce::Graphics& g)override{
+        paintBuiltInFxBypass(g,getLocalBounds(),captionHeight(),bypassVisual());
+    }
 private:
+    int captionHeight()const noexcept{return sonkuFlagshipV2Enabled()?43:37;}
+    void repaintBypassChange(BuiltInFxBypass previous){
+        if(previous!=bypassVisual())repaint(getLocalBounds().withTrimmedTop(captionHeight()));
+    }
     void label(juce::Label& l,const juce::String& text,juce::Justification align,float size,bool gold) {
         l.setText(text,juce::dontSendNotification);l.setJustificationType(align);l.setFont(juce::FontOptions(size));
         l.setColour(juce::Label::textColourId,sonkuColour(gold?0xe4c298:0xc8cfca));
@@ -605,7 +608,8 @@ private:
         preset_.setBounds(242,8,228,26);status_.setBounds(474,8,132,26);channel_.setBounds(608,8,94,26);
         small_.setBounds(704,6,54,30);large_.setBounds(760,6,54,30);
         constexpr int iconSize=SonKuFlagshipV2Geometry::headerIconButtonSize;
-        powerButton_.setBounds(823,8,iconSize,iconSize);closeButton_.setBounds(856,8,iconSize,iconSize);
+        powerButton_.setBounds(823,8,iconSize,iconSize);closeButton_.setBounds(856+(iconSize-FloatingCloseButton::extent)/2,
+            8+(iconSize-FloatingCloseButton::extent)/2,FloatingCloseButton::extent,FloatingCloseButton::extent);
         az_.setBounds(367,48,69,22);screenState_.setBounds(455,48,105,22);
         key(motion_,577,74,151,SonKuFlagshipV2Geometry::transportFaceHeight);key(direction_,731,74,151,SonKuFlagshipV2Geometry::transportFaceHeight);
         space_.setBounds(590,128,120,26);roomSize_.setBounds(766,130,104,24);
@@ -849,11 +853,12 @@ private:
         updateTimerCadence();
     }
     void refresh(){
+        const auto previousBypass=bypassVisual();
         auto next=read_?read_():SonKuNativeViewState{};
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(!next.valid){
             const bool changed=state_.valid||forceProjection_||status_.getText()!="TARGET UNAVAILABLE";
-            state_=std::move(next);queued_.clear();pending_.clear();running_=false;drag_=-1;
+            state_=std::move(next);repaintBypassChange(previousBypass);queued_.clear();pending_.clear();running_=false;drag_=-1;
             if(changed){
                 resetPresentation();stage_.cancelGesture();
                 status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
@@ -872,7 +877,7 @@ private:
             next.rackOff!=state_.rackOff||next.bypassed!=state_.bypassed||next.channel!=state_.channel||
             next.applied!=state_.applied||next.inFlight!=state_.inFlight||
             !sonkuSettingsEqual(next.settings,state_.settings);
-        observedAt_=now;state_=std::move(next);
+        observedAt_=now;state_=std::move(next);repaintBypassChange(previousBypass);
         if(powerPollUntil_>0&&(now>=powerPollUntil_||state_.bypassed==powerExpectedBypass_||state_.rackOff))
             powerPollUntil_=0;
         const bool finished=pending_.isNotEmpty()&&state_.inFlight!=pending_;
@@ -911,7 +916,7 @@ private:
         motion_.setToggleState(state_.valid&&bool(s.getProperty("moving",false)),juce::dontSendNotification);
         direction_.setToggleState(state_.valid&&bool(s.getProperty("clockwise",true)),juce::dontSendNotification);
         powerButton_.setToggleState(state_.powered,juce::dontSendNotification);
-        if(sonkuFlagshipV2Enabled()){
+        {
             using PowerState=SonKuFlagshipV2Skin::PowerVisualState;
             const auto visual=!state_.valid?PowerState::unknown:state_.rackOff?PowerState::rackOff:
                 state_.powered?PowerState::on:PowerState::off;
@@ -1039,7 +1044,8 @@ private:
     SonKuNativeLook look_; SonKuNativeStage stage_;
     std::array<juce::Slider,9> sliders_;std::array<juce::Label,9> labels_,values_;
     std::array<juce::TextButton,4> rooms_;
-    juce::TextButton motion_,direction_,powerButton_,closeButton_,small_,large_;
+    juce::TextButton motion_,direction_,powerButton_,small_,large_;
+    FloatingCloseButton closeButton_{"Close 8D-SonKu"};
     SonKuNativePresetCombo preset_;juce::Label channel_,status_,az_,space_,roomSize_,screenState_;
     juce::Image chassis_;
     bool chassisArtworkReady_=false,fastenerReady_=false;

@@ -41,7 +41,7 @@ public:
         fading_.store(false,std::memory_order_release);
         pending_.store(false,std::memory_order_release);
         failed_.store(false,std::memory_order_release);
-        preloadedFile_={};
+        preloadedFile_= juce::File{};
         const int index=active_.load(std::memory_order_acquire);
         decks_[static_cast<std::size_t>(1-index)].stop();
         decks_[static_cast<std::size_t>(index)].load(file,autoPlay);
@@ -87,7 +87,7 @@ public:
         // STOP supersedes all queued transitions and no stale PCM may play
         // after an output/device restart.
         pending_.store(false,std::memory_order_release);
-        preloadedFile_={};
+        preloadedFile_= juce::File{};
         failed_.store(false,std::memory_order_release);
         fading_.store(false,std::memory_order_release);
         for(auto& deck:decks_)deck.stop();
@@ -169,7 +169,7 @@ public:
         if(standby.state==NativePlayerDeck::State::error) {
             pending_.store(false,std::memory_order_release);
             failed_.store(true,std::memory_order_release);
-            preloadedFile_={};
+            preloadedFile_= juce::File{};
             return false;
         }
         if(!standby.outputReady)return false;
@@ -185,7 +185,7 @@ public:
         fading_.store(true,std::memory_order_release);
         active_.store(to,std::memory_order_release);
         pending_.store(false,std::memory_order_release);
-        preloadedFile_={};
+        preloadedFile_= juce::File{};
         return true;
     }
     void pull(float* left,float* right,int frames) noexcept {

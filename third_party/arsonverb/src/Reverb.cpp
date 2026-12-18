@@ -1,3 +1,4 @@
+#include "arverb/AlosisKaraoke.hpp"
 #include "arverb/Reverb.hpp"
 #include "dsp/Primitives.hpp"
 
@@ -38,6 +39,11 @@ inline float sineQuarterWave(float normalized) noexcept {
 inline float dryMixTarget(float mix,bool anchor) noexcept {
     // Preserve the historical floating-point endpoints as well as pure wet.
     return anchor&&mix>0.f&&mix<1.f?1.f-mix*mix*mix:sineQuarterWave(1.f-mix);
+}
+inline float alosisDryGain(float mix) noexcept {
+    // Unity at vocal insert levels; a smooth transition to a pure wet send.
+    const auto t=detail::clamp(2.f*mix-1.f,0.f,1.f);
+    return 1.f-t*t*(3.f-2.f*t);
 }
 inline float wetMixTarget(float mix, bool musicalReturn) noexcept {
     const float base = sineQuarterWave(mix);
@@ -175,6 +181,114 @@ using detail::killDenormal;
 using detail::clamp;
 using detail::lowPassCoeff;
 
+// Output-only, no positive gain in the recirculating matrix. A denser
+// stereo late field without chorus on the direct voice or fake L/R delay.
+struct AlosisLateField {
+    Allpass diffuse[2];
+    LowPass sideLow,sideAir;
+    float lowCoeff=0.f,airCoeff=0.f;
+    bool prepared=false;
+    void prepare(float fs,bool enabled){
+        prepared=enabled;
+        if(!enabled)return;
+        diffuse[0].prepare(2.09f,fs);
+        diffuse[1].prepare(3.83f,fs);
+        lowCoeff=lowPassCoeff(420.f,fs);
+        airCoeff=lowPassCoeff(4400.f,fs);
+    }
+    void reset() noexcept {
+        if(prepared)for(auto& ap:diffuse)ap.reset();
+        sideLow.reset();sideAir.reset();
+    }
+    void render(float lateL,float lateR,float earlyL,float earlyR,
+                float lateGain,float earlyGain,float& l,float& r) noexcept {
+        const float mid=.5f*(lateL+lateR);
+        float side=.5f*(lateL-lateR);
+        if(prepared){
+            side=diffuse[1].process(diffuse[0].process(side,.38f),.32f);
+            // Weight broad upper harmonics in the tail, not the vocal's
+            // first reflection or the low-mid body. Width=0 still sums mono.
+            side=side-.52f*sideLow.process(side,lowCoeff)+
+                .88f*(side-sideAir.process(side,airCoeff));
+        }
+        const float earlyMid=.5f*(earlyL+earlyR);
+        const float earlySide=.5f*(earlyL-earlyR)*.42f;
+        l=lateGain*(mid+side)+earlyGain*(earlyMid+earlySide);
+        r=lateGain*(mid-side)+earlyGain*(earlyMid-earlySide);
+    }
+};
+
+// Two cross-feedback rings only; the plate tank is never in the echo loop.
+// On retime, crossfade fixed reads rather than slewing delay (pitch bends).
+struct KaraokeEcho {
+    Delay ring[2];
+    LowPass low[2], high[2];
+    Delay::FractionalTap current{}, next{};
+    AlosisKaraokeTiming timing{};
+    float scale=0.f, lowCoeff=0.f, highCoeff=0.f, step=0.f;
+    float target=0.f, activeTime=0.f, nextTime=0.f, blend=1.f;
+    float wet=0.f, regen=0.f, lastDecay=-1.f, lastBpm=-1.f;
+    std::size_t flush=0;
+    bool prepared=false;
+    void prepare(float fs,bool enabled) {
+        prepared=enabled;
+        if(!enabled)return;
+        for(auto& r:ring)r.prepare(static_cast<std::size_t>(std::ceil(fs*1.125f)));
+        scale=.001f*fs;
+        lowCoeff=lowPassCoeff(310.f,fs);
+        highCoeff=lowPassCoeff(6100.f,fs);
+        step=1.f/(.045f*fs);
+    }
+    void reset() noexcept {
+        if(prepared)for(auto& r:ring)r.reset();
+        for(auto& f:low)f.reset();
+        for(auto& f:high)f.reset();
+        flush=0; wet=regen=target=activeTime=nextTime=0.f;
+        blend=1.f; lastDecay=lastBpm=-1.f;
+    }
+    void configure(float decay,float bpm) noexcept {
+        if(decay==lastDecay&&bpm==lastBpm)return;
+        lastDecay=decay;lastBpm=bpm;timing=alosisKaraokeTiming(decay,bpm);
+        target=timing.echoMs*scale;
+        if(!flush){
+            current=next=ring[0].prepareTap(target);
+            activeTime=nextTime=target;
+            blend=1.f;
+            regen=timing.feedback;
+            // Empty rings cannot click on enable. Preserve the first syllable
+            // in the echo, even when recording/render starts at sample zero.
+            wet=1.f;
+        }
+    }
+    void process(bool on,float mono,float envelope,float& l,float& r) noexcept {
+        if(on)flush=ring[0].data.size();
+        else if(!flush)return;
+        else --flush;
+        wet=on?std::min(1.f,wet+step):std::max(0.f,wet-step);
+        if(blend>=1.f&&target!=activeTime){
+            next=ring[0].prepareTap(target);
+            nextTime=target;
+            blend=0.f;
+        }
+        float a=ring[0].readPrepared(current),b=ring[1].readPrepared(current);
+        if(blend<1.f){
+            a+=blend*(ring[0].readPrepared(next)-a);
+            b+=blend*(ring[1].readPrepared(next)-b);
+            blend=std::min(1.f,blend+step);
+            if(blend>=1.f){current=next;activeTime=nextTime;}
+        }
+        regen+=step*(timing.feedback-regen);
+        // Colour repeats progressively; no gain boost or duck in feedback.
+        const float x=high[0].process(a-low[0].process(a,lowCoeff),highCoeff);
+        const float y=high[1].process(b-low[1].process(b,lowCoeff),highCoeff);
+        ring[0].push(on?mono*wet+regen*y:0.f);
+        ring[1].push(on?regen*x:0.f);
+        const float gain=wet*.30f*(1.f-.84f*envelope/(.055f+envelope));
+        l=gain*x;
+        r=gain*y;
+    }
+};
+
 }  // namespace
 
 const ParameterInfo& parameterInfo(Parameter parameter) noexcept {
@@ -191,6 +305,7 @@ struct Engine::State {
     float smoother = 0.0f;
     float envelopeAttack = 0.0f;
     float envelopeRelease = 0.0f;
+    float alosisDuckAttack = 0.0f, alosisDuckRelease = 0.0f;
     Delay pre[2];
     Delay early[2];
     Allpass diffuser[2][4];
@@ -222,11 +337,15 @@ struct Engine::State {
     // Separate from early level, feedback gain and dry/wet Mix.
     float lateReturn=.34f, targetLateReturn=.34f;
     float cachedMix=-1.0f;
-    bool cachedAnchor=false, cachedAngelic=false;
+    bool cachedAnchor=false, cachedAngelic=false, cachedAlosis=false;
     detail::PresenceDucker presence;
     detail::AlbumLateTone albumTone;
     detail::StudioWetTone studioTone;
     detail::SilkDeEsser silkDeEsser;
+    detail::AlosisHarmonicColour alosisColour;
+    AlosisLateField alosisLateField;
+    KaraokeEcho karaokeEcho;
+    AlosisWetSculpt sculpt;
     detail::PostSumSilkGuard postSumSilk;
     float studioBlend=0.f,singerBlend=0.f,angelicBlend=0.f;
     LowPass angelicSideLow;
@@ -285,6 +404,9 @@ struct Engine::State {
         albumTone.reset();
         studioTone.reset();
         silkDeEsser.reset();
+        alosisColour.reset();
+        alosisLateField.reset();
+        karaokeEcho.reset();
         postSumSilk.reset();
         angelicSideLow.reset();
         coherentEarlyLow.reset();
@@ -310,6 +432,12 @@ void Engine::prepare(double sampleRate) { prepare(sampleRate,false); }
 void Engine::prepare(double sampleRate, bool musicalReturn) {
     prepareMode(sampleRate,musicalReturn,false);
 }
+void Engine::setAlosisSculpt(const AlosisSculpt& p) noexcept {
+    if (!p.valid() || p.values==sculptSettings_.values)return;
+    sculptSettings_=p;
+    if(state_&&state_->musicalReturn)state_->sculpt.set(p,state_->sampleRate,false);
+}
+
 void Engine::prepareWetReturn(double sampleRate, bool musicalReturn) {
     prepareMode(sampleRate,musicalReturn,true);
 }
@@ -362,10 +490,16 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.smoother = 1.0f - std::exp(-1.0f / (0.025f * fs));
     s.envelopeAttack = 1.0f - std::exp(-1.0f / ((musicalReturn ? 0.008f : 0.012f) * fs));
     s.envelopeRelease = 1.0f - std::exp(-1.0f / ((musicalReturn ? 0.16f : 0.34f) * fs));
+    s.alosisDuckAttack = 1.f - std::exp(-1.f / (.009f * fs));
+    s.alosisDuckRelease = 1.f - std::exp(-1.f / (.105f * fs));
     s.presence.prepare(fs,musicalReturn);
     s.albumTone.prepare(fs);
     s.studioTone.prepare(fs);
     s.silkDeEsser.prepare(fs);
+    if(musicalReturn) {s.alosisColour.prepare(fs);s.sculpt.set(sculptSettings_,fs,true);}
+    s.alosisLateField.prepare(fs,musicalReturn);
+    s.karaokeEcho.prepare(fs,musicalReturn&&!wetOnly&&
+        voicing_.load(std::memory_order_relaxed)==alosisVoicingProfile);
     s.postSumSilk.prepare(fs);
     s.albumStep=1.f/(.045f*fs);
     s.albumBassCoeff=lowPassCoeff(300.f,fs);
@@ -382,13 +516,18 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
     s.cachedMix = s.wetOnly?1.f:s.smooth[static_cast<unsigned>(Parameter::Mix)];
     s.cachedAnchor=musicalReturn&&voicing_.load(std::memory_order_relaxed)>=3u;
     s.cachedAngelic=musicalReturn&&voicing_.load(std::memory_order_relaxed)>=6u;
-    s.currentDryGain = s.targetDryGain = s.cachedAngelic&&s.cachedMix==0.f
+    s.cachedAlosis=musicalReturn&&voicing_.load(std::memory_order_relaxed)==alosisVoicingProfile;
+    s.currentDryGain = s.targetDryGain = s.cachedAlosis?alosisDryGain(s.cachedMix):s.cachedAngelic&&s.cachedMix==0.f
         ?1.f:dryMixTarget(s.cachedMix,s.cachedAnchor);
     s.currentWetGain = s.targetWetGain = wetMixTarget(s.cachedMix, s.musicalReturn);
     // Freeze initial taps at the host's actual restored preset.
     s.preTapCurrent = s.preTapNext = s.preTapTarget =
         s.smooth[static_cast<unsigned>(Parameter::PreDelayMs)]
         * s.millisecondsToSamples;
+    if(karaokeEnabled_&&s.karaokeEcho.prepared){
+        s.karaokeEcho.configure(s.smooth[static_cast<unsigned>(Parameter::DecaySeconds)],karaokeBpm_);
+        s.preTapCurrent=s.preTapNext=s.preTapTarget=s.karaokeEcho.timing.preMs*s.millisecondsToSamples;
+    }
     s.sizeTapCurrent = s.sizeTapNext = s.sizeTapTarget =
         s.smooth[static_cast<unsigned>(Parameter::Size)];
     s.preTapBlend = s.sizeTapBlend = 1.0f;
@@ -439,17 +578,19 @@ void Engine::prepareMode(double sampleRate, bool musicalReturn, bool wetOnly) {
 void Engine::reset() noexcept {
     state_->reset();
     State& s=*state_;
+    if(s.musicalReturn)s.sculpt.set(sculptSettings_,s.sampleRate,true);
     s.fromAlgorithm=s.toAlgorithm=algorithm_.load(std::memory_order_relaxed);
     s.algorithmBlend=1.0f;
     const auto profile=s.musicalReturn?voicing_.load(std::memory_order_relaxed):0u;
-    s.albumBlend=profile!=0u?1.f:0.f;
-    s.signatureBlend=profile>=2u?1.f:0.f;
-    s.studioBlend=profile>=4u?1.f:0.f;
-    s.singerBlend=profile>=5u?1.f:0.f;
-    s.angelicBlend=profile>=6u?1.f:0.f;
-    s.coherentBlend=profile>=7u?1.f:0.f;
-    s.freshBlend=profile>=8u?1.f:0.f;
-    s.postSumSilkBlend=profile>=9u?1.f:0.f;
+    const auto sis=profile==alosisVoicingProfile?0u:profile;
+    s.albumBlend=sis!=0u?1.f:0.f;
+    s.signatureBlend=sis>=2u?1.f:0.f;
+    s.studioBlend=sis>=4u?1.f:0.f;
+    s.singerBlend=sis>=5u?1.f:0.f;
+    s.angelicBlend=sis>=6u?1.f:0.f;
+    s.coherentBlend=sis>=7u?1.f:0.f;
+    s.freshBlend=sis>=8u?1.f:0.f;
+    s.postSumSilkBlend=profile==9u?1.f:0.f;
     s.coefficientCooldownSamples=0;
     // Transport resets must not re-open an old half-finished tap transition.
     s.preTapCurrent = s.preTapNext;
@@ -506,25 +647,30 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     const float requestedMix = s.wetOnly?1.f:target[idx(Parameter::Mix)];
     const auto profile=s.musicalReturn?voicing_.load(std::memory_order_relaxed):0u;
     const bool anchor=profile>=3u;
+    const bool alosis=profile==alosisVoicingProfile;
     const bool angelic=profile>=6u;
     const bool exactEndpoint=angelic&&(requestedMix==0.f||requestedMix==1.f);
-    if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor || angelic!=s.cachedAngelic) {
+    if (requestedMix != s.cachedMix || anchor!=s.cachedAnchor || angelic!=s.cachedAngelic || alosis!=s.cachedAlosis) {
         s.cachedMix = requestedMix;
         s.cachedAnchor=anchor;
         s.cachedAngelic=angelic;
+        s.cachedAlosis=alosis;
         // The legacy sine polynomial evaluates unity with a tiny rounding
         // error; profile 6 explicitly pins the dry endpoint to exact unity.
-        s.targetDryGain = angelic&&requestedMix==0.f?1.f:dryMixTarget(requestedMix,anchor);
+        s.targetDryGain = alosis?alosisDryGain(requestedMix):angelic&&requestedMix==0.f?1.f:dryMixTarget(requestedMix,anchor);
         s.targetWetGain = wetMixTarget(requestedMix, s.musicalReturn);
     }
-    const float albumTarget=profile!=0u?1.f:0.f;
-    const float signatureTarget=profile>=2u?1.f:0.f;
-    const float studioTarget=profile>=4u?1.f:0.f;
-    const float singerTarget=profile>=5u?1.f:0.f;
-    const float angelicTarget=profile>=6u?1.f:0.f;
-    const float coherentTarget=profile>=7u?1.f:0.f;
-    const float freshTarget=profile>=8u?1.f:0.f;
-    const float postSumSilkTarget=profile>=9u?1.f:0.f;
+    // Alosis owns a single wet voicing. It must not opt into every
+    // Reverb-Sis layer simply because its serialized ID is numerically higher.
+    const auto sis=alosis?0u:profile;
+    const float albumTarget=sis!=0u?1.f:0.f;
+    const float signatureTarget=sis>=2u?1.f:0.f;
+    const float studioTarget=sis>=4u?1.f:0.f;
+    const float singerTarget=sis>=5u?1.f:0.f;
+    const float angelicTarget=sis>=6u?1.f:0.f;
+    const float coherentTarget=sis>=7u?1.f:0.f;
+    const float freshTarget=sis>=8u?1.f:0.f;
+    const float postSumSilkTarget=profile==9u?1.f:0.f;
     bool profileMoving=s.albumBlend!=albumTarget||s.signatureBlend!=signatureTarget||s.studioBlend!=studioTarget||s.singerBlend!=singerTarget||s.angelicBlend!=angelicTarget||s.coherentBlend!=coherentTarget||s.freshBlend!=freshTarget||s.postSumSilkBlend!=postSumSilkTarget;
     const unsigned requested = algorithm_.load(std::memory_order_relaxed);
     if (requested != s.toAlgorithm && (profile<2u || s.algorithmBlend>=1.f)) {
@@ -620,7 +766,10 @@ void Engine::process(const float* inputLeft, const float* inputRight,
     }};
     // Publish only the latest requested tap locations; avoid repeatedly
     // interrupting an in-flight morph and introducing discontinuities.
-    s.preTapTarget = target[idx(Parameter::PreDelayMs)] * s.millisecondsToSamples;
+    const bool karaoke=alosis&&s.karaokeEcho.prepared&&karaokeEnabled_;
+    if(karaoke)s.karaokeEcho.configure(target[idx(Parameter::DecaySeconds)],karaokeBpm_);
+    s.preTapTarget = (karaoke?s.karaokeEcho.timing.preMs:target[idx(Parameter::PreDelayMs)])
+        * s.millisecondsToSamples;
     s.sizeTapTarget = target[idx(Parameter::Size)];
     // Block-local prepared taps: re-prime from authoritative state every
     // callback, including after transport reset and sample-rate changes.
@@ -768,7 +917,8 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             preR += s.preTapBlend * (nextR - preR);
         }
         float nearL=0.f,nearR=0.f;
-        if(s.singerBlend>0.f) {
+        // Alosis keeps the near field behind the selected predelay too.
+        if(!alosis&&s.singerBlend>0.f) {
             constexpr float gains[3]{.35f,.23f,.15f};
             for(int t=0;t<3;++t) {
                 const float a=s.pre[0].readFixed(s.nearL[t]);
@@ -806,10 +956,14 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         s.early[0].push(preL);
         s.early[1].push(preR);
 
+        float echoL=0.f,echoR=0.f;
+        const bool echoRunning=karaoke||(alosis&&s.karaokeEcho.flush);
+        if(echoRunning)s.karaokeEcho.process(karaoke,.5f*(inL+inR),s.duckEnvelope,echoL,echoR);
         const float earlySend = 0.28f + 0.12f * density;
         const float directSend = 1.0f - earlySend;
         float diffL = preL * directSend + earlyL * earlySend;
         float diffR = preR * directSend + earlyR * earlySend;
+        if(echoRunning){diffL+=.13f*echoL;diffR+=.13f*echoR;}
         for (int i = 0; i < 4; ++i) {
             diffL = s.diffuser[0][i].process(diffL, g);
             diffR = s.diffuser[1][i].process(diffR, g);
@@ -821,10 +975,11 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         for (std::size_t i = 0; i < kLines; ++i) {
             const float base = s.fdnBaseSamples[i] * size;
             const float modulation = modDepth * s.lfo[i].sinPhase;
-            taps[i] = s.lines[i].read(base + modulation);
+            taps[i] = alosis?s.lines[i].readLagrange(base+modulation):
+                s.lines[i].read(base+modulation);
             if (s.sizeTapBlend < 1.0f) {
-                const float nextTap = s.lines[i].read(
-                    s.fdnBaseSamples[i] * s.sizeTapNext + modulation);
+                const float next=s.fdnBaseSamples[i]*s.sizeTapNext+modulation;
+                const float nextTap=alosis?s.lines[i].readLagrange(next):s.lines[i].read(next);
                 taps[i] += s.sizeTapBlend * (nextTap - taps[i]);
             }
             sumHouseholder += kReflect[i] * taps[i];
@@ -884,12 +1039,16 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         if(album>0.f)s.albumTone.process(inL,inR,tailL,tailR,duckAmount,album,signature);
         float wetL = tailL * s.lateReturn + earlyL * (0.42f * earlyAmount);
         float wetR = tailR * s.lateReturn + earlyR * (0.42f * earlyAmount);
-        if(s.singerBlend>0.f) {
+        if(alosis) {
+            s.alosisLateField.render(tailL,tailR,earlyL,earlyR,
+                1.31f*s.lateReturn,.34f*earlyAmount,wetL,wetR);
+        } else if(s.singerBlend>0.f) {
             // Use previous-sample stereo-linked envelope (one sample, not
             // audio latency). Only the output tail is ducked, never feedback.
             // Early=0 disables both reflection returns. Duck=0 disables
             // added tail attenuation; near support stays independent.
-            const float activity=s.duckEnvelope/(.045f+s.duckEnvelope);
+            // Alosis has one broadband stage on the complete wet signal below.
+            const float activity=alosis?0.f:s.duckEnvelope/(.045f+s.duckEnvelope);
             const float tailGain=1.f-(.80f-.45f*s.angelicBlend)*duckAmount*activity;
             const float e=.42f*earlyAmount;
             const float nearMix=.65f*s.singerBlend*(1.f-.70f*s.angelicBlend);
@@ -936,9 +1095,11 @@ void Engine::process(const float* inputLeft, const float* inputRight,
 
         // Presence shaping is a wet-only complement to existing broadband
         // ducking; no lookahead, new parameter, or FDN topology change.
-        if(album>0.f)
-            s.presence.process(inL,inR,wetL,wetR,duckAmount*(s.presenceDuckScale+.65f*album));
-        else s.presence.process(inL, inR, wetL, wetR, duckAmount * s.presenceDuckScale);
+        if(!alosis){
+            if(album>0.f)
+                s.presence.process(inL,inR,wetL,wetR,duckAmount*(s.presenceDuckScale+.65f*album));
+            else s.presence.process(inL,inR,wetL,wetR,duckAmount*s.presenceDuckScale);
+        }
 
         // Final full-wet musical contour (early + late); leave the existing
         // wet filters/ducking authoritative and all historical profiles exact.
@@ -946,13 +1107,14 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // Profiles 6-8 retain their exact historical wet de-esser.
         // Profile 9 transfers this dedicated de-essing to the final sum.
         // Crossfade the two placements only during a profile transition.
-        if(s.angelicBlend>0.f&&s.postSumSilkBlend<1.f) {
+        if(!alosis&&s.angelicBlend>0.f&&s.postSumSilkBlend<1.f) {
             float silkDuck=s.smooth[idx(Parameter::DuckAmount)];
             // Retain true Duck=0 bypass; more protection only for the
             // boosted fresh wet return, not a dry vocal processor.
             if(s.freshBlend>0.f)silkDuck=clamp(silkDuck*(1.f+.75f*s.freshBlend),0.f,1.f);
             s.silkDeEsser.process(wetL,wetR,silkDuck,s.angelicBlend*(1.f-s.postSumSilkBlend));
         }
+        if(echoRunning){wetL+=echoL;wetR+=echoR;}
         const float mid = 0.5f * (wetL + wetR);
         float side = 0.5f * (wetL - wetR);
         // Filter the unscaled side, then apply Width. A changing Width must
@@ -962,14 +1124,20 @@ void Engine::process(const float* inputLeft, const float* inputRight,
             side-=.65f*s.angelicBlend*s.angelicSideLow.process(side,s.angelicSideCoeff);
         side*=width;
         const float loudness = std::max(std::fabs(inL), std::fabs(inR));
-        const float envCoef = loudness > s.duckEnvelope ? s.envelopeAttack : s.envelopeRelease;
+        const bool rising = loudness > s.duckEnvelope;
+        const float envCoef = alosis ? (rising ? s.alosisDuckAttack : s.alosisDuckRelease)
+                                     : (rising ? s.envelopeAttack : s.envelopeRelease);
         s.duckEnvelope += envCoef * (loudness - s.duckEnvelope);
         // Reverb-Sis: let the frequency-selective presence shaper create
         // articulation space. Broadband ducking is lighter (max -3.74dB)
         // so warmth/air survive; the faster release blooms between phrases.
         // The smooth knee is level-dependent, never a gate or hidden dry.
-        const float duckFraction=s.musicalReturn?s.duckEnvelope/(0.12f+s.duckEnvelope):0.f;
-        const float duckGain = s.musicalReturn
+        const float duckFraction = s.musicalReturn && !alosis
+            ? s.duckEnvelope / (0.12f + s.duckEnvelope) : 0.f;
+        // Alosis: a continuous soft knee with a 0.52 gain floor even at max
+        // Focus; no gate. Recover between syllables without touching the tank or dry.
+        const float duckGain = alosis ? 1.f - .48f * duckAmount *
+            (s.duckEnvelope / (.10f + s.duckEnvelope)) : s.musicalReturn
             ? 1.0f - 0.35f * duckAmount * duckFraction
             : 1.0f / (1.0f + 6.0f * duckAmount * s.duckEnvelope);
         const float returnGain = wetGain * s.wetReturnTrim * (album>0.f?
@@ -978,8 +1146,19 @@ void Engine::process(const float* inputLeft, const float* inputRight,
         // bounded musical high-Mix compensation folded into the existing
         // wet gain target. Historical 50% retains -3dB direct; Anchor
         // retains -1.16dB. Both 100% endpoints remain pure wet/send.
-        float outL = dryGain * inL + returnGain * (mid + side);
-        float outR = dryGain * inR + returnGain * (mid - side);
+        float colourL=mid+side,colourR=mid-side;
+        if(alosis) {
+            colourL=s.alosisColour.process(colourL,0);
+            colourR=s.alosisColour.process(colourR,1);
+            // Independent of Vocal Focus: the latter is wet-level ducking.
+            // Self-keyed on the actual stereo wet return after Air + Color.
+            // Post EQ is outside the tank: it never changes feedback or the dry path.
+            s.sculpt.process(colourL,colourR);
+            s.postSumSilk.process(colourL,colourR,.82f,.82f);
+            if(wetTap_)wetTap_(wetTapUser_,returnGain*colourL,returnGain*colourR);
+        }
+        float outL = dryGain * inL + returnGain * colourL;
+        float outR = dryGain * inR + returnGain * colourR;
         // One self-keyed, stereo-linked dynamic band on the audible sum,
         // AFTER Width, wet duck, and dry/wet gains. No source/FDN change.
         // Mix=0 stays exactly dry, with a smooth fade at low Mix. In

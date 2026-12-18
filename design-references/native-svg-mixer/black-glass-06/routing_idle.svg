@@ -1,0 +1,33 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="126" height="32" viewBox="0 0 126 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Icon">
+<g id="Tinted glass &#194;&#183; Routing &#194;&#183; idle" clip-path="url(#clip0_0_436)">
+<path id="Vector" d="M1 2.15H101.4C107 2.15 111 5.8 115.3 13.3L125.3 31.7H1V2.15Z" fill="#0B151B"/>
+<path id="Vector_2" d="M1 2.15H101.4C107 2.15 111 5.8 115.3 13.3L125.3 31.7H1V2.15Z" fill="url(#paint0_linear_0_436)" stroke-width="1.15" stroke="#010305"/>
+<path id="Vector_3" d="M101.4 2.5C107 2.65 112 7 116.2 14L125.3 31.5" stroke-width="2.8" stroke="#020405" stroke-opacity="0.95"/>
+<path id="Vector_4" d="M2 2.8H101.1C106.4 2.8 110 6.6 114.1 13.5L123.6 30.4" stroke="url(#paint1_linear_0_436)"/>
+<path id="Vector_5" d="M7 3.6H100.7C104 3.6 107 4.8 110.6 9.2" stroke-width="0.9" stroke="url(#paint2_linear_0_436)"/>
+</g>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_436" x1="1" y1="2.15" x2="1" y2="31.7" gradientUnits="userSpaceOnUse">
+<stop stop-color="#53678A" stop-opacity="0.78"/>
+<stop offset="0.27" stop-color="#29425E" stop-opacity="0.67"/>
+<stop offset="0.61" stop-color="#29425E" stop-opacity="0.55"/>
+<stop offset="1" stop-color="#040A0F" stop-opacity="0.99"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_436" x1="2" y1="2.8" x2="2" y2="30.4" gradientUnits="userSpaceOnUse">
+<stop stop-color="#8EAFF0" stop-opacity="0.5"/>
+<stop offset="0.42" stop-color="#8EAFF0" stop-opacity="0.4"/>
+<stop offset="1" stop-color="#8EAFF0" stop-opacity="0.15"/>
+</linearGradient>
+<linearGradient id="paint2_linear_0_436" x1="7" y1="3.6" x2="110.6" y2="3.6" gradientUnits="userSpaceOnUse">
+<stop stop-color="#8EAFF0" stop-opacity="0"/>
+<stop offset="0.26" stop-color="#EAFAFF" stop-opacity="0.18"/>
+<stop offset="0.68" stop-color="#8EAFF0" stop-opacity="0.27"/>
+<stop offset="1" stop-color="#8EAFF0" stop-opacity="0"/>
+</linearGradient>
+<clipPath id="clip0_0_436">
+<rect width="126" height="32" fill="white"/>
+</clipPath>
+</defs>
+</svg>

@@ -10,6 +10,7 @@
 #include "AntiNoizContext.h"
 #include "AntiNoizGain.h"
 #include "AntiNoizProfile.h"
+#include "AntiNoizFactoryProfile.h"
 #include "AntiNoizAutoGain.h"
 #include "AntiNoizTonal.h"
 #include "AntiNoizManualExpander.h"
@@ -119,6 +120,7 @@ public:
         }
         fft_.prepare(n_);
         prepareTiming();
+        auditionStep_=200.f/float(rate_);
         context_.prepare(rate_,hop_);
         manual_.prepare(rate_,channels_,n_);manualActive_=false;
         voiceGain_.prepare(rate_,hop_);
@@ -134,7 +136,9 @@ public:
     bool setSettings(Settings s) noexcept {return applySettings(prepareSettings(s));}
     bool applySettings(const PreparedSettings& p) noexcept {
         if(!p.valid_)return false;
-        cancelAudition();
+        // Settings acceptance stays at the block boundary. Let an active
+        // Noise Only audition hand back to the aligned wet stream in 5 ms.
+        auditionRemaining_=0;
         const auto s=p.settings_;
         const auto next=resolveMode(s.mode,sourceRole_);
         if(profile_.learning()&&(s.manual.hpHz!=settings_.manual.hpHz||s.manual.lpHz!=settings_.manual.lpHz))cancelNativeLearn();
@@ -155,16 +159,26 @@ public:
         effectiveMode_=next;
         settings_=s; applyGains(p); return true;
     }
+    // Native insert/restore only, before publishing the new graph epoch.
+    void useUnpublishedFactoryProfile(bool enabled) noexcept {
+        if(!ready_)return;
+        if(!enabled){if(profile_.factory())profile_.clear();return;}
+        if(sourceRole_==SourceRole::Music||sourceRole_==SourceRole::Mixed||profile_.valid())return;
+        NoiseProfile<maxBins>::Powers noise{};
+        for(int k=0;k<=hop_;++k)noise[0][k]=noise[1][k]=factoryPower(k,rate_,n_);
+        profile_.seedFactory(noise);
+    }
+    bool factoryProfile() const noexcept {return profile_.factory();}
     bool beginLearn() noexcept {
         if(!ready_||!profile_.begin())return false;
-        cancelAudition();manual_.beginReference();
+        auditionRemaining_=0;manual_.beginReference();
         if(!profile_.valid()){context_.reset();voiceGain_.reset();tonalIdle_=false;powerValid_=false;}
         tonal_.begin(profile_.valid());return true;
     }
     // Audio-owned transient commands; preserve WOLA timeline on reset.
     bool clearProfile() noexcept {
         if(!ready_)return false;
-        cancelAudition();profile_.clear();manual_.clearReference();tonal_.clear();tonalIdle_=false;
+        auditionRemaining_=0;profile_.clear();manual_.clearReference();tonal_.clear();tonalIdle_=false;
         context_.reset();voiceGain_.reset();powerValid_=false;
         return true;
     }
@@ -198,8 +212,9 @@ public:
     // In-place mono/stereo, arbitrary partitions. Invalid layout leaves audio unchanged.
     void process(float* left,float* right,int samples) noexcept {
         if(!ready_||!left||(channels_==2&&(!right||left==right))||samples<=0)return;
+        float* const p[2]={left,right};
+        const bool useManual=settings_.enabled&&settings_.manual.enabled&&effectiveMode_!=Mode::Music;
         for(int i=0;i<samples;++i) {
-            float* const p[2]={left,right};
             const bool preview=auditionActive();
             float dry[2]={};
             for(int c=0;c<channels_;++c) {
@@ -219,7 +234,6 @@ public:
                 tonal_.apply(left[i],channels_==2?right[i]:unused,1.f-cleanFloor_);
             }
             if(preview)for(int c=0;c<channels_;++c)dry[c]-=p[c][i];
-            const bool useManual=settings_.enabled&&settings_.manual.enabled&&effectiveMode_!=Mode::Music;
             if(useManual){
                 const float gain=manual_.step(in_[0][pos_],channels_==2?in_[1][pos_]:0.f);
                 left[i]*=gain;if(channels_==2)right[i]*=gain;
@@ -230,7 +244,7 @@ public:
                 if(gain==1.f){manual_.reset();manualActive_=false;}
             }
             if(preview){
-                const float target=auditionRemaining_>0?1.f:0.f,step=200.f/float(rate_);
+                const float target=auditionRemaining_>0?1.f:0.f,step=auditionStep_;
                 auditionMix_=target>auditionMix_?std::min(target,auditionMix_+step):std::max(target,auditionMix_-step);
                 for(int c=0;c<channels_;++c)p[c][i]+=auditionMix_*(dry[c]-p[c][i]);
                 if(auditionRemaining_>0)--auditionRemaining_;
@@ -275,9 +289,16 @@ private:
     }
     void renderUnity() noexcept {
         // Algebraically equivalent unity WOLA, with the same delay and overlap.
-        for(int c=0;c<channels_;++c)for(int i=0;i<n_;++i) {
-            const int j=(pos_+i)&ringMask_;
-            out_[c][j]+=in_[c][j]*win_[i]*win_[i];
+        // Split at the ring wrap once per channel, not once per sample.
+        // These contiguous spans vectorize while preserving multiplication
+        // and accumulation order, including across a learned-mask handover.
+        const auto mix=[](float* dst,const float* input,const float* win,int count) noexcept {
+            for(int i=0;i<count;++i)dst[i]+=(input[i]*win[i])*win[i];
+        };
+        const int first=n_-pos_;
+        for(int c=0;c<channels_;++c){
+            mix(out_[c].data()+pos_,in_[c].data()+pos_,win_.data(),first);
+            mix(out_[c].data(),in_[c].data(),win_.data()+first,pos_);
         }
         mask_.fill(1); expansion_=1;
     }
@@ -319,6 +340,8 @@ private:
             if(profile_.tonalCaptureSafe())tonal_.commit(smooth);else tonal_.replaceWithNone(smooth);
         }
         if(!hadProfile&&result!=NoiseProfile<maxBins>::LearnResult::waiting){context_.reset();voiceGain_.reset();}
+        const bool starter=profile_.factory();
+        const bool manualMask=settings_.spectralManual||starter;
         const bool protect=!profile_.valid()||!settings_.enabled||effectiveMode_==Mode::Music;
         // Only Voice with nonzero Silence may use the extra residual label.
         // Strict idle remains the sole authority for profile and spectral DSP.
@@ -332,28 +355,28 @@ private:
         // Only explicit Voice or source-aware SpeechMic permits independently
         // qualified coherent drift. Unknown/Mixed and musical policies keep
         // the original confirmed-idle tracking; anchor-based guards unchanged.
-        if(!settings_.spectralManual)profile_.track(power_,idle,!protect&&effectiveMode_==Mode::Voice,
+        if(!manualMask)profile_.track(power_,idle,!protect&&effectiveMode_==Mode::Voice,
                        context_.broadbandRatio(),context_.subbandPeakRatio());
         const bool selective=!settings_.spectralManual&&!protect&&!idle&&effectiveMode_==Mode::AutoProtect;
         const bool activeVoice=!protect&&!idle&&effectiveMode_==Mode::Voice;
         const float ratio=context_.broadbandRatio();
-        const float floor=protect||!settings_.spectralEnabled?1.f:settings_.spectralManual||idle||effectiveMode_==Mode::Voice?cleanFloor_:
+        const float floor=protect||!settings_.spectralEnabled?1.f:starter?std::max(.63095734f,cleanFloor_):settings_.spectralManual||idle||effectiveMode_==Mode::Voice?cleanFloor_:
             effectiveMode_==Mode::Singing?singingFloor_:AutoGain::activeFloor(autoFloor_,ratio,context_.subbandPeakRatio());
         // Uncertainty reserve is prepared once per frame. The band-local
         // budget avoids giving dominant learned noise a global dry path.
-        const float reserve=settings_.spectralManual?0.f:activeVoice?AutoGain::detailReserve(ratio,.75f):
+        const float reserve=manualMask?0.f:activeVoice?AutoGain::detailReserve(ratio,.75f):
             selective?AutoGain::detailReserve(ratio,.25f+.55f*settings_.musicProtect):0.f;
         if(protect||idle)voiceGain_.reset();
         // Analysis remains live, but when both gains are exactly unity no
         // inverse FFT is needed. Preserve the context and profile histories.
         if(floor==1.f&&expTarget==1.f){renderUnity();return;}
-        const auto& estimate=settings_.spectralManual?liveAnchor:profile_.processingPowers();
+        const auto& estimate=manualMask?liveAnchor:profile_.processingPowers();
         for(int k=0;k<bins;++k) {
             float evidence=0;
             for(int c=0;c<channels_;++c)
                 evidence=std::max(evidence,power_[c][k]/std::max(estimate[c][k],eps));
             // Only explicit Voice opts into the stronger causal estimator.
-            if(settings_.spectralManual){target_[k]=ManualSpectral::target(evidence,inverseNoiseScale_,floor,settings_.vocalProtection);continue;}
+            if(manualMask){target_[k]=ManualSpectral::target(evidence,inverseNoiseScale_,floor,settings_.vocalProtection);continue;}
             float gain=selective?AutoGain::target(floor,context_.temporalRatio(liveAnchor,channels_,bins,k),evidence):
                 activeVoice?voiceGain_.estimate(k,evidence):
                 std::sqrt(std::max(0.f,1.f-1.f/std::max(1.f,evidence)));
@@ -379,7 +402,7 @@ private:
         }
         const float manualClose=maskClose_/(1.f+3.f*settings_.artifactControl);
         for(int k=0;k<bins;++k) {
-            if(settings_.spectralManual){
+            if(manualMask){
                 const float g=ManualSpectral::smooth(target_[k],target_[std::max(0,k-1)],target_[std::min(bins-1,k+1)],settings_.artifactControl);
                 mask_[k]=g>=mask_[k]?g:mask_[k]+manualClose*(g-mask_[k]);continue;
             }
@@ -418,7 +441,7 @@ private:
     ManualExpander manual_{};
     bool manualActive_=false;
     int auditionRemaining_=0;
-    float auditionMix_=0;
+    float auditionMix_=0,auditionStep_=200.f/48000.f;
     float inverseNoiseScale_=1.f;
     TonalNoise tonal_{};
     bool tonalIdle_=false;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "HarmonyMeter.h"
+#include "HarmonyLiveRenderer.h"
+#include <memory>
 #include <atomic>
 #include <cassert>
 #include <limits>
@@ -32,4 +33,27 @@ int main()
         for (unsigned i=0;i<n;++i) meter.finishSample();
         assert(meter.frame()==0);
     }
+    // The Shift fallback keeps signal audible but must not light a
+    // synthesized note. Real shifted PCM must still light the wet stem.
+    using namespace arsonmix::harmony_v2;
+    auto core=std::make_unique<HarmonyVoiceCore>();
+    constexpr double rate=48000.;
+    assert(core->prepare(rate,true));
+    Controls controls; controls.mode=Mode::shift;controls.pitchSemitones=7.f;controls.mix=1.f;
+    PreparedControls prepared;assert(core->prepareControls(controls,prepared));
+    std::array<float,480> left{},right{};
+    int frame=0;
+    const auto run=[&](const Voicing& voice){
+        for(int block=0;block<40;++block){
+            for(std::size_t i=0;i<left.size();++i)
+                left[i]=right[i]=.25f*std::sin(float(6.28318530718*220.*frame++/rate));
+            core->process(left.data(),right.data(),left.size(),prepared,voice);
+        }
+        return core->meterFrame();
+    };
+    auto silentWet=run({});
+    assert(HarmonyMeter::level(silentWet,0)>.20f&&HarmonyMeter::level(silentWet,1)==0.f);
+    assert(std::any_of(left.begin(),left.end(),[](float v){return std::abs(v)>.1f;}));
+    auto realWet=run(prepareVoicing(220.f,prepared,rate));
+    assert(HarmonyMeter::level(realWet,1)>.02f);
 }

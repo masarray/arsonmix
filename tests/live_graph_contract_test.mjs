@@ -16,7 +16,7 @@ test('live recall stages complete VST state before pointer publication',()=>{
   assert.doesNotMatch(restore,/\bdetach\s*\(/);
 });
 test('RT callback owns pointer switch and message thread owns third party destruction',()=>{
-  assert.match(e,/handoff_\.beginCycle\(\)/);
+  assert.match(e,/handoff_\.beginCycle\([\s\S]*?matchesGraphStage\(candidate\)/);
   assert.match(e,/handoff_\.endCycle \(cycle\)/);
   assert.match(e,/handoff_\.takeRetired\(\)/);
   assert.match(e,/handoff_\.completeRetirement\(\)/);
@@ -151,7 +151,7 @@ test('R0B major milestone: ADD and REMOVE are prepared control-thread transactio
 test('R0B B3 NORMAL output is fail-silent while FX graph retirement still progresses',()=>{
   const beginning=e.indexOf('void audioDeviceIOCallbackWithContext');
   const fence=e.indexOf('if (!independent_.active()',beginning);
-  const lease=e.indexOf('const auto cycle = handoff_.beginCycle()',beginning);
+  const lease=e.indexOf('handoff_.beginCycle(',beginning);
   const failSilent=e.indexOf('if (renderOwner ==',lease);
   const entryTimestamp=e.indexOf('const std::uint64_t beginUs = clockMicros()',beginning);
   const callbackMetrics=e.indexOf('const double periodUs =',beginning);
@@ -272,10 +272,18 @@ test('R0B B3 never processes MASTER FX, strips or AUX until explicit ACK',()=>{
 test('OUTPUT1 secondary MAIN stays meter-visible before physically muted MAIN/MONITOR buffers are cleared',()=>{
   const source=readFileSync(new URL('../src/LiveAudioEngine.h',import.meta.url),'utf8');
   const controller=readFileSync(new URL('../web/monitor.js',import.meta.url),'utf8');
-  const a=source.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)');
-  const b=source.indexOf('masterLoudness_.publish(measured,2,samples)',a);
+  // Direct endpoints publish through the helper; shared MON/EXT commits that
+  // same transaction once at finish(). Check both routes before hardware mute.
+  const a=source.indexOf('const auto publishSecondary=');
+  const direct=source.indexOf('secondaryOutput_.publish(secondaryTicket,l,r,samples)',a);
+  const shared=source.indexOf('extBlock.monitor(secondaryTicket,l,r)',a);
+  const main=source.indexOf('admitted=publishSecondary(nativeMain[0],nativeMain[1])',a);
+  const finish=source.indexOf('extWasapi_.finish(extBlock,routed&&outputGate.hardware&&extScopeCurrent)',main);
+  const b=source.indexOf('masterLoudness_.publish(measured,2,samples)',finish);
   const c=source.indexOf('if(!outputGate.hardware)',b);
-  assert.ok(a>=0&&b>a&&c>b,'secondary PCM publish → MAIN meter → physical output clear');
+  assert.ok(a>=0&&direct>a&&shared>direct&&main>shared&&finish>main&&b>finish&&c>b,
+    'direct/shared secondary MAIN publication → MAIN meter → physical output clear');
+  assert.match(source.slice(c,c+300),/FloatVectorOperations::clear\(outputs\[channel\],samples\)/);
   assert.match(source,/nativeMonitorPair/);
   assert.match(controller,/if\(state\.secondaryOutputArmed\)[\s\S]{0,130}DISARM ADDITIONAL OUTPUT before APPLY routing/);
 });
@@ -291,4 +299,13 @@ test('RTR master analysis producer is a bounded PCM copy, never inline meter DSP
   assert.match(tap,/meter\.process\(pcm,b\.channels,b\.frames\)/);
   assert.match(tap,/queue_=std::make_unique<Queue>\(\)/);
   assert.doesNotMatch(e,/masterLoudness_\.process/);
+});
+
+test('device lifecycle cancels a stale queued FX edit without acknowledging it',()=>{
+  const withdraw=e.split('bool withdrawInterruptedGraphSwitch()')[1].split('bool finalizeGraphSwitch()')[0];
+  assert.match(withdraw,/matchesGraphStage[\s\S]*?PrimaryRenderClock::Lease[\s\S]*?withdrawQueuedWhileQuiescent[\s\S]*?stagedOwner_\.reset/);
+  assert.match(e,/g\.stagedStart==deviceStartCount_[\s\S]*?g\.stagedStop==deviceStopCount_/);
+  const interrupted=m.split('if(engine_.withdrawInterruptedGraphSwitch())')[1].split('serviceApplicationCapture();')[0];
+  assert.match(interrupted,/GRAPH_SWAP_INTERRUPTED[\s\S]*?pendingFxAddRequestId_=-1[\s\S]*?pendingFxRemoveSlot_=-1/);
+  assert.doesNotMatch(interrupted,/GRAPH_SWAP_ACK|arMixNativePresetLoaded|setOutputMuted/);
 });

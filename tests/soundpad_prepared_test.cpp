@@ -6,6 +6,39 @@
 using armix::soundpad::PreparedSoundPad;
 using armix::soundpad::ClipView;
 int main() {
+    {
+        using Style=armix::soundpad::PlaybackStyle;
+        PreparedSoundPad modes(4);
+        std::array<float,128> curve{};
+        for(std::size_t i=0;i<curve.size();++i)curve[i]=(i+1)*.001f;
+        ClipView clip{curve.data(),curve.data(),curve.size()};
+        std::array<float,8> l{},r{};
+        const auto render=[&]{assert(modes.render(l.data(),r.data(),l.size()));};
+        const auto near=[](float x,float y){return std::abs(x-y)<.000001f;};
+        const auto hit=[&](Style style,bool loop=false){assert(modes.trigger(0,clip,1.f,loop,style));};
+        // Latch: extra press fades to stop rather than replay.
+        hit(Style::latch);render();assert(near(l[7],curve[7]));
+        hit(Style::latch);render();assert(!modes.activeMask()&&l[7]==0.f);
+        // Pause: silence holds cursor, and the resume ends at the next
+        // original sample index, not the beginning of the clip.
+        hit(Style::pause);render();hit(Style::pause);render();
+        assert(!modes.activeMask()&&l.back()==0.f);
+        render();assert(l.front()==0.f);
+        hit(Style::pause);render();assert(near(l[7],curve[15]));
+        modes.reset();
+        hit(Style::replay);render();hit(Style::replay);render();
+        assert(near(l[7],curve[7]));
+        modes.reset();
+        hit(Style::play);render();hit(Style::play);render();
+        assert(near(l[7],curve[15]));
+        modes.reset();
+        hit(Style::play,true);render();hit(Style::play,true);render();
+        assert(!modes.activeMask()&&l[7]==0.f);
+        hit(Style::pause);render();hit(Style::pause);render();assert(modes.stop(0));render();
+        hit(Style::pause);render();assert(near(l[7],curve[7]));
+        hit(Style::pause);render();assert(!modes.activeMask());
+        hit(Style::latch);render();assert(near(l[7],curve[7])); // changing mode never eats the first press
+    }
     PreparedSoundPad m(4);
     std::array<float,12> a,b,l,r;
     a.fill(.25f);b.fill(-.5f);
@@ -44,6 +77,15 @@ int main() {
         assert(l[0]==previous);
         assert(m.render(l.data(),r.data(),1));
     }
+    m.reset();
+    assert(m.trigger(2,clip,1.f,true));
+    assert(m.render(l.data(),r.data(),11));
+    m.setGain(2,2.f);
+    for(int i=0;i<7;++i)assert(m.render(l.data(),r.data(),11));
+    assert(m.activeMask()==(1u<<2)&&l[10]==.5f&&r[10]==-1.f);
+    m.setGain(2,44.f);
+    assert(m.render(l.data(),r.data(),11)&&l[10]==.5f);
+    m.reset();
     m.reset();
     // Loop period is exact across arbitrary block boundaries, with no
     // one-shot end fade or extra voice; click again stops, third click starts.

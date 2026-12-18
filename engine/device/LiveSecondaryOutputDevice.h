@@ -54,10 +54,12 @@ class LiveSecondaryOutputDevice final {
                 owner.bridge_.pull(output,2,frames);
                 // A STOP/fault racing the pull cannot leave old audio in
                 // this callback's destination after the gate was revoked.
-                if(!owner.ticketValid(ticket)){
+                const auto silence=[&]{
                     juce::FloatVectorOperations::clear(output[0],frames);
                     juce::FloatVectorOperations::clear(output[1],frames);
-                }
+                };
+                if(!owner.ticketValid(ticket))silence();
+                else if(owner.contentMuted_.load(std::memory_order_acquire))silence();
             }
             owner.consumers_.fetch_sub(1);
         }
@@ -94,11 +96,15 @@ public:
         device_.reset(type_->createDevice(target,{}));
         if(!device_){stop();return "Cannot create selected Windows playback endpoint";}
         auto* device=device_.get();
-        const auto rates=device->getAvailableSampleRates();
-        if(rates.isEmpty()){stop();return "Playback endpoint reports no sample rates";}
-        const double requestedRate=rates.contains(sourceRate)?sourceRate:rates[0];
+        if(device->getAvailableSampleRates().isEmpty()){
+            stop();return "Playback endpoint reports no sample rates";
+        }
+        // Pinned JUCE WASAPI resolves a zero rate to this output device's
+        // GetMixFormat rate. The independent ASRC converts once, before the
+        // endpoint. Do not ask Windows to convert MAIN's format again: a
+        // Hi-Fi Cable configured at 44.1 kHz stays 44.1 kHz with a 48 kHz MAIN.
         juce::BigInteger in,out;out.setBit(0);out.setBit(1);
-        auto error=device->open(in,out,requestedRate,device->getDefaultBufferSize());
+        auto error=device->open(in,out,0.0,device->getDefaultBufferSize());
         if(error.isNotEmpty()){stop();return error;}
         if(!device->isOpen() || !device->getActiveInputChannels().isZero() ||
            device->getActiveOutputChannels()!=out){
@@ -128,10 +134,23 @@ public:
         return {};
     }
 
+    // Logical producer on an already verified bank-owned endpoint. The
+    // bank owns all PCM, so this facade never opens or writes a second sink.
+    void openShared(const juce::String& name,const std::wstring& id,double rate) {
+        stop();
+        name_=name;endpointId_=id;
+        endpointHash_=WasapiEndpointIdentityGuard::fingerprint(id);
+        renderRate_=rate;
+        shared_.store(true,std::memory_order_release);
+        expectedRunning_.store(true,std::memory_order_release);
+        ready_.store(true,std::memory_order_release);
+    }
+    bool shared() const noexcept{return shared_.load(std::memory_order_acquire);}
     void stop() {
         expectedRunning_.store(false,std::memory_order_release);
         admission_.revoke();
         ready_.store(false,std::memory_order_release);
+        shared_.store(false,std::memory_order_release);
         // Wait on CONTROL, never on the audio callback. Reservations and
         // revocation share an SC order, including late old-generation work.
         while(publishers_.load()!=0)
@@ -149,6 +168,7 @@ public:
         // healthy authorized endpoint preserves the producer ticket, FIFO
         // history and ASRC phase. A real STOP/fault/source change revokes it.
         if(captureProducerTicket())return true;
+        if(shared())return admission_.authorize(admission_.beginRearm())&&!faulted();
         // A genuine re-arm is a new PCM generation, not merely a bool. Old
         // primary DSP blocks and consumer callbacks cannot enter the reset ring.
         const auto ticket=admission_.beginRearm();
@@ -166,6 +186,7 @@ public:
         ready_.store(true,std::memory_order_release);
         return admission_.authorize(ticket)&&!faulted();
     }
+    void setContentMuted(bool value) noexcept {contentMuted_.store(value,std::memory_order_release);}
     void disarm() noexcept {admission_.revoke();}
     // Any direct clock restart invalidates the prepared source-rate ASRC.
     // Reconnect explicitly; never resume using stale sample-rate assumptions.
@@ -190,7 +211,7 @@ public:
             s.primingFrames,s.underflowFrames)&&ticketValid(ticket);
     }
     void publish(Ticket ticket,const float* left,const float* right,int frames) noexcept {
-        if(!ticket||frames<=0)return;
+        if(!ticket||frames<=0||shared())return;
         publishers_.fetch_add(1);
         if(ticketValid(ticket)) {
             if(left&&right) {
@@ -236,7 +257,8 @@ private:
      juce::String name_,endpointHash_;
     std::wstring endpointId_;
     double renderRate_=0,targetMs_=0;
-    std::atomic<bool> ready_{false},fault_{false},expectedRunning_{false};
+    std::atomic<bool> contentMuted_{false}; // optionally gate a verified fallback sink only
+    std::atomic<bool> ready_{false},fault_{false},expectedRunning_{false},shared_{false};
     SecondaryOutputGeneration admission_;
     std::atomic<unsigned> publishers_{0},consumers_{0};
     std::atomic<std::uint64_t> substitutedFrames_{0};

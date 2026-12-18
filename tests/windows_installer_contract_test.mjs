@@ -26,7 +26,7 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
   // x64 payload compatibility is real; product-specific OS build gating is not.
   assert.doesNotMatch(iss, /^\s*MinVersion\s*=/im);
   assert.doesNotMatch(read('installer/ArSonMixWebView2Prerequisite.ps1'), /CurrentBuildNumber|Is64BitOperatingSystem/);
-  assert.match(read('installer/ArSonMixStartupDiagnostics.ps1'), /if \(\$SafeWebViewProfile -and \$exe\)/);
+  assert.match(read('installer/ArSonMixStartupDiagnostics.ps1'), /if \(\$SafeWebViewProfile -and \$exe -and \$requiresWebView\)/);
   assert.doesNotMatch(iss, /^\[UninstallDelete\]/m);
   assert.doesNotMatch(iss, /^Source:.*portable_mode\.txt/m);
   assert.doesNotMatch(iss, /taskkill|Stop-Process|TerminateProcess|CloseApplications=force/i);
@@ -881,7 +881,8 @@ test('M9 installer FAT pins the authentic Alpha .34 bridge before either install
   const real = read('scripts/test_two_genuine_inno_releases_windows.ps1');
   assert.match(real, /\$candidateTag=if\(\$M9Beta\)\{'v0\.5\.0-beta\.1'\}/);
   assert.match(real, /\$candidateRef="releases\/alpha\/\$candidateTag"/);
-  assert.match(real, /\$env:GITHUB_REF_NAME -cne \$candidateRef/);
+  assert.match(real, /\$exactCandidate=if\(\$NativeSvgPreview\)\{\s*\(git rev-parse HEAD\)\.Trim\(\) -ceq \$CandidateSource\s*\}else\{\s*\$CandidateSource -ceq \$env:GITHUB_SHA -and \$env:GITHUB_REF_NAME -ceq \$candidateRef\s*\}/);
+  assert.match(real, /-not \$exactCandidate -or\s+\$env:GITHUB_REPOSITORY -cne \$repo/);
   assert.match(real, /if\(\$QualificationOnly\)\{\s*if\(-not \$M9Beta -or \$env:ARMIX_RELEASE_TAG\)/);
   assert.match(real, /\$candidateRef='qualification\/m9-beta-windows-rc'/);
   assert.match(real, /\$env:GITHUB_REPOSITORY -cne \$repo/);

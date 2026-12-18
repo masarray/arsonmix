@@ -1083,7 +1083,8 @@ int main() {
     for(int y=activePowerBounds.getY()+3;y<activePowerBounds.getBottom()-3;++y)
         for(int x=activePowerBounds.getX()+3;x<activePowerBounds.getRight()-3;++x) {
             const auto px=bypassFrame.getPixelAt(x,y);
-            if(px.getRed()>112 && px.getGreen()>120 && px.getBlue()>125)
+            if(px.getRed()>165 && px.getGreen()>100 &&
+               int(px.getRed())>int(px.getGreen())+35 && int(px.getGreen())>int(px.getBlue())+35)
                 ++powerHighlightPixels;
         }
     assert(powerHighlightPixels>=15);

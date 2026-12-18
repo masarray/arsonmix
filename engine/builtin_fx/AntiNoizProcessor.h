@@ -29,8 +29,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override {return "Current";}
     void changeProgramName(int,const juce::String&) override {}
-    bool hasEditor() const override {return false;} // existing approved WebView owner, not a second editor
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+    bool hasEditor() const override {return true;}
+    juce::AudioProcessorEditor* createEditor() override;
+#else
+    bool hasEditor() const override {return false;} // approved WebView owner
     juce::AudioProcessorEditor* createEditor() override {return nullptr;}
+#endif
     bool isBusesLayoutSupported(const BusesLayout& b) const override {
         auto in=b.getMainInputChannelSet();
         return in==b.getMainOutputChannelSet()&&(in==juce::AudioChannelSet::mono()||in==juce::AudioChannelSet::stereo());
@@ -131,17 +136,29 @@ public:
     }
     void getStateInformation(juce::MemoryBlock& out) override {
         out.reset();if(!session_.quiescent())return;
+        if(session_.savesFactoryProfile()){
+            const auto bytes=anti_noiz::NativeState::encodeFactory(session_.acceptedSettings());
+            out.append(bytes.data(),bytes.size());return;
+        }
         const auto bytes=anti_noiz::NativeState::encode(session_.acceptedSettings());
         out.append(bytes.data(),bytes.size());
     }
     bool restoreUnpublishedState(const void* data,int bytes) noexcept {
-        if(!data||(bytes!=static_cast<int>(anti_noiz::NativeState::size)&&bytes!=static_cast<int>(anti_noiz::NativeState::legacySize)&&bytes!=static_cast<int>(anti_noiz::NativeState::v2Size)&&bytes!=static_cast<int>(anti_noiz::NativeState::v3Size)))return false;
+        if(!data||(bytes!=static_cast<int>(anti_noiz::NativeState::size)&&bytes!=static_cast<int>(anti_noiz::NativeState::legacySize)&&bytes!=static_cast<int>(anti_noiz::NativeState::v2Size)&&bytes!=static_cast<int>(anti_noiz::NativeState::v3Size)&&bytes!=static_cast<int>(anti_noiz::NativeState::factorySize)))return false;
         return session_.restore({static_cast<const std::uint8_t*>(data),static_cast<std::size_t>(bytes)});
     }
     void setStateInformation(const void* data,int bytes) override {(void)restoreUnpublishedState(data,bytes);}
 private:
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+    anti_noiz::NativeSession session_{true};
+#else
     anti_noiz::NativeSession session_;
+#endif
     Core::SourceRole sourceRole_=Core::SourceRole::Unknown;
     bool sealed_=false;
 };
 }
+
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+#include "AntiNoizNativeEditor.h"
+#endif

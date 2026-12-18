@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const profile = path.join(root, 'cmake/NativeWindowsPublicProfile.cmake').replaceAll('\\', '/');
+const cache = path.join(root, 'cmake/NativeWindowsPublicCache.cmake').replaceAll('\\', '/');
+const sha = '0123456789abcdef0123456789abcdef01234567';
+const tag = 'v0.5.0-beta.7';
+const ref = 'refs/heads/releases/alpha/' + tag;
+const env = { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'workflow_dispatch',
+  GITHUB_REPOSITORY: 'masarray/arsonmix', GITHUB_REF: ref, GITHUB_SHA: sha,
+  GITHUB_WORKFLOW_REF: 'masarray/arsonmix/.github/workflows/alpha-preview-publish.yml@' + ref,
+  FIELD_PREVIEW: '' };
+
+function run(script = '', changes = {}, tagOverride = tag) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'armix-native-profile-'));
+  try {
+    const file = path.join(dir, 'profile.cmake');
+    writeFileSync(file, [
+      'cmake_minimum_required(VERSION 3.22)',
+      'set(WIN32 ON)', 'set(MSVC ON)', 'set(CMAKE_SIZEOF_VOID_P 8)',
+      'set(CMAKE_GENERATOR_PLATFORM x64)', 'set(ARMIX_RELEASE_TAG ' + tagOverride + ')',
+      'include("' + cache + '")', script,
+      'armix_check_native_windows_public_context("' + sha + '")'
+    ].join('\n'));
+    const result = spawnSync('cmake', ['-P', file], { env: { ...env, ...changes }, encoding: 'utf8' });
+    assert.ifError(result.error);
+    return result;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('Native beta.7 has a separate version fence; while Beta.6 retains its existing fence', () => {
+  const source = readFileSync(path.join(root, 'CMakeLists.txt'), 'utf8');
+  const publisher = readFileSync(path.join(root, '.github/workflows/alpha-preview-publish.yml'), 'utf8');
+  const contract = readFileSync(profile, 'utf8');
+  assert.match(source, /elseif\(ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG\)\s*armix_check_native_windows_public_context/);
+  assert.match(source, /elseif\(ARMIX_RELEASE_TAG MATCHES "\^v0\[\.\]5\[\.\]0-beta\[\.\]\[23456\]\$"\)/);
+  assert.match(publisher, /v0\.5\.0-beta\.6/);
+  assert.match(contract, /ARMIX_NATIVE_HARMONY_V2_CANDIDATE/);
+  assert.match(contract, /ARMIX_NATIVE_WEBVIEW_FREE/);
+});
+
+test('CMake accepts only the exact native release context and required product inventory', () => {
+  const accepted = run();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  for (const [desc, script, changes, override, expected] of [
+    ['private FIELD', '', { FIELD_PREVIEW: 'true' }],
+    ['different SHA', '', { GITHUB_SHA: 'f'.repeat(40) }],
+    ['different workflow', '', { GITHUB_WORKFLOW_REF: 'unexpected@' + ref }],
+    ['PR dispatch', '', { GITHUB_EVENT_NAME: 'pull_request' }],
+    ['old Beta.6 tag', '', {}, 'v0.5.0-beta.6'],
+    ['wrong architecture', 'set(CMAKE_GENERATOR_PLATFORM Win32)', {}],
+    ['missing Harmony', 'set(ARMIX_NATIVE_HARMONY_V2_CANDIDATE OFF)', {}, tag, /requires ARMIX_NATIVE_HARMONY_V2_CANDIDATE/],
+    ['private OPTIC', 'set(ARMIX_NATIVE_OPTIC_CANDIDATE ON)', {}, tag, /excludes ARMIX_NATIVE_OPTIC_CANDIDATE/],
+    ['research flag', 'set(ARMIX_SONKU_EXPERIMENTAL_TEST ON CACHE BOOL "")', {}, tag, /excludes research option/],
+  ]) {
+    const result = run(script, changes, override);
+    assert.notEqual(result.status, 0, desc);
+    assert.match(result.stderr, expected ?? /exact protected Windows publisher context/, desc);
+  }
+});
