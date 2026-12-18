@@ -187,3 +187,9 @@ a{color:inherit;text-decoration:none}button,input{font:inherit}img,svg{display:b
 /* Compact, explicit locale switch outside the five workflow nav links. */
 .locale-switch{font-size:.75rem;line-height:1;padding:6px 8px;color:inherit;text-decoration:none;border:1px solid currentColor;border-radius:4px;flex:none}
 .locale-switch:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+
+/* Quiet secondary guidance: no new bitmap, font, or script requests. */
+.hero-assist{display:flex;align-items:center;justify-content:center;gap:9px;width:fit-content;max-width:100%;margin:14px auto 0;color:var(--muted);font-size:13px;line-height:1.5;text-align:left}
+.hero-assist>svg{flex:none;color:var(--cyan)}.hero-assist strong{color:var(--text)}
+.try-steps,.downloads{scroll-margin-top:84px}
+@media(max-width:440px){.hero-assist{margin-top:12px;font-size:12px}}
