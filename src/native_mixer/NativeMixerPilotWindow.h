@@ -325,6 +325,12 @@ private:
         native.setRoutingStateListener([this](bool track,bool bus,bool hasSof){
             routeTrack.setEnabled(track);routeAux.setEnabled(bus);routeFx.setEnabled(bus);routeGroup.setEnabled(bus);
             sof.setEnabled(hasSof);
+            const bool active=native.routingBank().sendsOnFadersActive();
+            sof.setToggleState(active,juce::dontSendNotification);
+            if(sof.getButtonText()!=(active?"SEND":"SOF")){
+                sof.setButtonText(active?"SEND":"SOF");
+                sof.setTitle(active?"Send mix active: return to MAIN":"Sends on faders");
+            }
         });
         routeTrack.setEnabled(false);routeAux.setEnabled(false);routeFx.setEnabled(false);routeGroup.setEnabled(false);
         sof.setEnabled(false);

@@ -2295,6 +2295,24 @@ int runBankProbe(int argc,char** argv){
             for(auto* child:navBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
                 if(wire->onSelect)wire->onSelect(9223372036854775808ull);
             check(hasSof,"existing accepted edge is selected before navigation");
+            navBank.toggleSendsOnFaders(nullptr); // existing accepted EdgeId supplies target
+            const auto sendButtonCount=[&]{
+                int visible=0;
+                for(auto* child:navBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+                    if(auto* button=strip->findChildWithID("mixer.sof.send");button&&button->isVisible())++visible;
+                return visible;
+            };
+            check(sendButtonCount()>0&&edits==0,"entering SOF swaps the real bank processing faces without editing routing");
+            const auto image=navBank.createComponentSnapshot(navBank.getLocalBounds(),true,1.f);
+            auto output=juce::File::getCurrentWorkingDirectory().getChildFile("native-sof-send-mix.png");
+            output.deleteFile();
+            juce::FileOutputStream sofStream(output);
+            check(image.isValid()&&sofStream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,sofStream),
+                  "compact native SOF bank raster");
+            navBank.toggleSendsOnFaders(nullptr);
+            check(sendButtonCount()==0&&edits==0,"leaving SOF restores the real bank faces without editing MAIN");
+            for(auto* child:navBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
+                if(wire->onSelect)wire->onSelect(9223372036854775808ull);
             for(auto* child:navBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
                 check(wire->selectedWire()==9223372036854775808ull,"Selected parallel cable retains exact visual EdgeId");
             HardwareArtwork artwork;NativeRoutingNavigator routes(artwork);
@@ -4223,15 +4241,41 @@ int runBankProbe(int argc,char** argv){
         NativeFaderPanel* fader=nullptr;
         for(auto* child:strip.getChildren())if(auto* panel=dynamic_cast<NativeFaderPanel*>(child))fader=panel;
         check(fader!=nullptr,"SOF uses the actual native fader");
-        strip.bind(mix,other,false,false,send.to);
+        mix.ops.add("SET_SEND_ENABLED");
+        mix.ops.add("APPLY_WIRE_TRANSACTION");
+        strip.setSize(126,780);
+        strip.setLayout(solveLayout(780,{}),{});
+        strip.bind(mix,other,false,false,send.to,{},false,{}, {},false,false,true);
+        auto* sendKey=dynamic_cast<juce::TextButton*>(strip.findChildWithID("mixer.sof.send"));
+        auto* tapKey=dynamic_cast<juce::TextButton*>(strip.findChildWithID("mixer.sof.tap"));
+        check(sendKey&&tapKey&&sendKey->isVisible()&&tapKey->isVisible()&&
+              sendKey->isEnabled()&&tapKey->isEnabled()&&sendKey->getButtonText()=="OFF"&&tapKey->getButtonText()=="PRE"&&
+              !sendKey->getBounds().intersects(tapKey->getBounds())&&
+              strip.row(Row::effects).contains(sendKey->getBounds())&&strip.row(Row::effects).contains(tapKey->getBounds()),
+              "real narrow native SOF strip renders separate accepted SEND and PRE actions inside the old FX row");
+        sendKey->onClick();
+        check(editedOperation=="SET_SEND_ENABLED"&&editedEdge==second.id,"send ON targets only the accepted edge");
+        tapKey->onClick();
+        check(editedOperation=="WIRE_TAP"&&editedEdge==second.id,"tap toggle targets only the accepted edge");
         check(std::abs(fader->displayedDb()-float(20.*std::log10(second.gain)))<.01f&&
               fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&
               editedChannel==other.id&&editedEdge==second.id&&editedOperation=="SET_WIRE_GAIN",
               "SOF edits the second source send, not source one's selected edge or the FOH fader");
-        strip.bind(mix,unpatched,false,false,send.to);
+        std::uint64_t addSource=0,addTarget=0;
+        strip.onSofAdd=[&](auto source,auto target){addSource=source;addTarget=target;};
+        strip.bind(mix,unpatched,false,false,send.to,{},false,{}, {},false,true,true);
+        check(sendKey->getButtonText()=="+ Send"&&sendKey->isEnabled()&&!tapKey->isVisible()&&
+              addSource==0,"unpatched fader offers explicit add without creating anything on viewing");
+        sendKey->onClick();
+        check(addSource==unpatched.id&&addTarget==send.to,"explicit Add Send forwards the exact source and destination");
         check(!fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&editedChannel==other.id,
               "unpatched channel never falls through to the FOH fader during SOF");
+        unpatched.out=send.to;
+        strip.bind(mix,unpatched,false,false,send.to,{},false,{}, {},false,false,true);
+        check(sendKey->getButtonText()=="PRIMARY OUT"&&!sendKey->isEnabled(),
+              "primary-only route is not misrepresented as an editable parallel send");
         strip.bind(mix,other,false,false,0);
+        check(!sendKey->isVisible()&&!tapKey->isVisible(),"ordinary strip restores its processing view");
         check(fader->displayedDb()==other.db&&fader->keyPressed(juce::KeyPress(juce::KeyPress::upKey))&&
               editedOperation=="SET_FADER"&&editedEdge==0,"returning to MAIN restores its original fader");
     }
