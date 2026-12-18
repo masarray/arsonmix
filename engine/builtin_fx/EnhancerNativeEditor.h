@@ -40,7 +40,7 @@ public:
             k.onDragEnd=[this,i]{dragging[i]=false;update();};
             k.onValueChange=[this,i]{edit(i,float(knobs[i].getValue()));};
             addAndMakeVisible(k);
-            v.setColour(juce::Label::textColourId,juce::Colour(0xffa6d3e0));
+            v.setColour(juce::Label::textColourId,juce::Colour(0xffb2e9ff));
             v.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),13.f,juce::Font::plain));v.setJustificationType(juce::Justification::centred);
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
@@ -90,14 +90,22 @@ public:
                 juce::Colour(0xff4e3417),screw.getBottomRight(),false));g.fillEllipse(screw);
             g.setColour(juce::Colour(0xff6c502a));g.drawLine(float(x)+1,float(y)+4,float(x)+5,float(y)+2,1.f);
         }
-        auto tubes=col(0,1).reduced(4,0).withTrimmedTop(44).withHeight(132);
+        auto tubes=tubeBounds();
         auto drawTube=[&](juce::Rectangle<int> socket){
             socket=socket.withSizeKeepingCentre(std::min(83,socket.getWidth()),132);
             g.setColour(juce::Colour(0xff0d1010));g.fillRoundedRectangle(socket.toFloat(),17.f);
             g.drawImage(art().cold,socket.toFloat().reduced(3,2),juce::RectanglePlacement::centred);
-            if(state==armix::ui::BuiltInFxBypass::none&&host.canEdit){
-                g.setOpacity(.82f);g.drawImage(art().warm,socket.toFloat().reduced(3,2),
-                    juce::RectanglePlacement::centred);g.setOpacity(1.f);
+            if(heater>0.f){
+                juce::Graphics::ScopedSaveState optics(g);
+                const auto glass=socket.toFloat().reduced(7.f,10.f);
+                const auto glow=glass.withSizeKeepingCentre(glass.getWidth(),glass.getHeight()*.58f)
+                                     .withCentre({glass.getCentreX(),glass.getY()+glass.getHeight()*.69f});
+                // A bounded warm halo beneath the original KT88 artwork.
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff78027).withAlpha(heater*.27f),
+                    glow.getCentre(),juce::Colours::transparentBlack,glow.getBottomRight(),true));
+                g.fillEllipse(glow);
+                g.setOpacity(heater);
+                g.drawImage(art().warm,socket.toFloat().reduced(3,2),juce::RectanglePlacement::centred);
             }
         };
         if(g.clipRegionIntersects(tubes)){
@@ -200,6 +208,7 @@ private:
             g.setFont(juce::FontOptions(12.f,juce::Font::bold));
             g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(2),juce::Justification::centred,1);
         }
+        bool lampsOn=true;
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s)override{
             const float d=float(std::min(w,h));auto r=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).withSizeKeepingCentre(d,d).reduced(2);
             if(r.isEmpty())return;
@@ -211,22 +220,31 @@ private:
                 juce::Path face;face.addEllipse(cap);g.reduceClipRegion(face);
                 g.drawImage(art().knob,cap.expanded(cap.getWidth()*.13f),juce::RectanglePlacement::stretchToFit);
             }
-            auto arc=[&](float sweep,float width,juce::Colour ink){
-                juce::Path p;p.addCentredArc(c.x,c.y,rad-2.f,rad-2.f,0,start,sweep,true);
-                g.setColour(ink);g.strokePath(p,juce::PathStrokeType(width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            };
-            arc(end,2.5f,juce::Colour(0xff242825));
             const auto angle=start+(end-start)*pos;
-            // Approved face has a stationary, short dash LED ladder.
             constexpr int cells=21;
+            const int lit=lampsOn&&pos>0.f?std::min(cells,juce::roundToInt(pos*float(cells-1))+1):0;
+            juce::Path inactive,active;
             for(int j=0;j<cells;++j){
                 const float turn=start+(end-start)*float(j)/float(cells-1);
-                const float a=rad-2.f;
+                const float a=rad*.87f;
                 const auto centre=c.getPointOnCircumference(a,turn);
-                const juce::Point<float> delta{std::cos(turn)*rad*.051f,std::sin(turn)*rad*.051f};
-                g.setColour(juce::Colour(turn<=angle&&pos>.002f?0xff9cdef1:0xff22404c));
-                g.drawLine(juce::Line<float>(centre-delta,centre+delta),std::max(1.f,rad*.045f));
+                const juce::Point<float> delta{std::cos(turn)*rad*.052f,std::sin(turn)*rad*.052f};
+                auto& path=j<lit?active:inactive;
+                path.startNewSubPath(centre-delta);
+                path.lineTo(centre+delta);
             }
+            const auto stroke=[&](const juce::Path& p,float width,juce::uint32 ink){
+                if(p.isEmpty())return;
+                g.setColour(juce::Colour(ink));
+                g.strokePath(p,juce::PathStrokeType(width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            };
+            const float unit=std::clamp(rad/40.f,.40f,1.30f);
+            stroke(inactive,2.0f*unit,lampsOn?0xff30454e:0xff263033);
+            // No blur, intermediate bitmap or timer: draw halo, blue emitter
+            // and white-hot core as three clipped strokes on the same path.
+            stroke(active,6.0f*unit,0x640875cc);
+            stroke(active,3.25f*unit,0xff2ca8f7);
+            stroke(active,1.35f*unit,0xffbceeff);
             const auto tip=c.getPointOnCircumference(rad*.58f,angle);
             const auto inner=c.getPointOnCircumference(rad*.38f,angle);
             g.setColour(juce::Colour(0xff2c1a09));g.drawLine(juce::Line<float>(tip,inner),2);
@@ -246,6 +264,8 @@ private:
     std::uint64_t draftBase=0,flightRevision=0;
     std::array<float,2> peak{};
     int silentTicks=0;
+    float heater=0.f;
+    juce::Rectangle<int> tubeBounds()const{return col(0,1).reduced(4,0).withTrimmedTop(44).withHeight(132);}
     bool syncing=false;
     static float get(Parameters p,unsigned i){
         switch(i){case 0:return p.amount;case 1:return p.bass;case 2:return p.body;case 3:return p.detail;
@@ -336,7 +356,19 @@ private:
         const bool available=host.canEdit&&host.canEdit();
         const auto previous=state;
         state=host.bypass?host.bypass():armix::ui::BuiltInFxBypass::none;
-        if(previous!=state)repaint(0,header,getWidth(),getHeight()-header);
+        const bool lamps=state==armix::ui::BuiltInFxBypass::none;
+        if(previous!=state){
+            look.lampsOn=lamps;
+            for(auto& k:knobs)k.repaint();
+            for(auto& v:values)v.setVisible(lamps);
+            repaint(0,header,getWidth(),getHeight()-header);
+        }
+        // Cosmetic only: the approved V6 heat curve reads confirmed values,
+        // not the drag draft, PCM activity, Smart or a perpetual animation.
+        const auto heat=juce::jlimit(0.f,1.f,accepted.amount*
+            (.45f*accepted.bass+.15f*accepted.body+.40f*accepted.detail));
+        const float nextHeater=lamps&&host.canEdit?.22f+.78f*std::sqrt(heat):0.f;
+        if(heater!=nextHeater){heater=nextHeater;repaint(tubeBounds());}
         juce::ScopedValueSetter<bool> guard(syncing,true);
         for(unsigned i=0;i<knobs.size();++i){
             auto& k=knobs[i];
@@ -360,6 +392,7 @@ private:
     void paintMeters(juce::Graphics& g,juce::Rectangle<int> cell){
         auto well=cell.withSizeKeepingCentre(std::min(88,cell.getWidth()),cell.getHeight()).toFloat();
         g.setColour(juce::Colour(0xff0c1115));g.fillRoundedRectangle(well,3.f);
+        if(state!=armix::ui::BuiltInFxBypass::none)return;
         constexpr int steps=14;
         const auto face=well.withTrimmedBottom(32).withTrimmedTop(8).withTrimmedLeft(12);
         const float dy=face.getHeight()/steps;
@@ -374,7 +407,7 @@ private:
             const float x=face.getX()+float(side)*12.f;
             for(int j=0;j<steps;++j){
                 const float threshold=-60.f+float(j)*60.f/float(steps-1);
-                g.setColour(juce::Colour(peak[side]>0.f&&db>=threshold?(j==steps-1?0xfff34b35:j>=11?0xffd2a13a:0xff329c76):0xff203033));
+                g.setColour(juce::Colour(peak[side]>0.f&&db>=threshold?(j==steps-1?0xfff34b35:j>=11?0xffffd35b:0xff3bc996):0xff203033));
                 g.fillRect(x,face.getBottom()-(j+1)*dy,7.f,std::max(1.f,dy-2.f));
             }
             g.setColour(juce::Colour(0xff91a8ad));
