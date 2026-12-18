@@ -150,6 +150,13 @@ jobs:
           fi
           bash "scripts/package_native_$PLATFORM.sh" "$SOURCE_SHA" "$TAG" "dist-$PLATFORM" "${package_mode[@]}"
           python3 scripts/release_trust_manifest.py create --directory "dist-$PLATFORM" --platform "$PLATFORM" --tag "$TAG" --sha "$SOURCE_SHA"
+      - name: Store candidate for inspection (not proof of physical audio)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArSonMix-${{ inputs.platform }}-${{ inputs.expected_sha }}
+          path: dist-${{ inputs.platform }}/
+          if-no-files-found: error
+          retention-days: 14
       - name: Launch copied app from the mounted macOS candidate DMG
         if: inputs.release_tag == '' && inputs.platform == 'macos'
         shell: bash
@@ -164,13 +171,7 @@ jobs:
           path: macos-startup-evidence/
           retention-days: 14
           if-no-files-found: ignore
-      - name: Store candidate for inspection (not proof of physical audio)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ArSonMix-${{ inputs.platform }}-${{ inputs.expected_sha }}
-          path: dist-${{ inputs.platform }}/
-          if-no-files-found: error
-          retention-days: 14
+
   linux-runtime:
     name: Launch packaged Linux mixer on clean Ubuntu 24.04
     if: inputs.release_tag == '' && inputs.platform == 'linux'

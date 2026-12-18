@@ -35,7 +35,8 @@ usage="$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/
 [[ -n "$usage" ]]
 bundle_exe="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")"
 exe="$app/Contents/MacOS/$bundle_exe"
-lipo -verify_arch arm64 x86_64 "$exe"
+# -verify_arch consumes all remaining arguments on Apple's lipo.
+lipo "$exe" -verify_arch arm64 x86_64
 for arch in arm64 x86_64; do
   xcrun vtool -arch "$arch" -show-build "$exe" > "$report/deployment-$arch.txt"
 done
