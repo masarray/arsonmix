@@ -20,7 +20,7 @@ COPY = json.loads(r'''{
   "Have headphones or speakers ready. If you’re only playing music, you don’t need a mic.": "Siapkan headphone atau speaker. Kalau hanya memutar musik, Anda tidak perlu mikrofon.",
   "From install to first sound": "Dari instal sampai keluar suara",
   "WINDOWS QUICK START": "MULAI DI WINDOWS",
-  "On Windows, a little blue robot helps set up your mixer and route your sound.": "Di Windows, robot biru mungil membantu menyiapkan mixer sesuai kebutuhan dan mengatur jalur suara.",
+  "A little blue robot helps set up your mixer and route your sound.": "Robot biru mungil membantu menyiapkan mixer sesuai kebutuhan dan mengatur jalur suara.",
   "New to mixing?": "Baru belajar mixing?",
   "See how to start": "Lihat cara mulai",
   "Start with a built-in preset. No need to set everything up from scratch.": "Mulai dari preset bawaan. Tidak perlu atur semuanya dari nol.",
