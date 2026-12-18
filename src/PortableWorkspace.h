@@ -103,6 +103,11 @@ struct PortableWorkspace final
         const auto local=juce::SystemStats::getEnvironmentVariable("LOCALAPPDATA",{});
         if(token.length()==36 && juce::Uuid(token).toDashedString()==token && local.isNotEmpty())
             return juce::File(local).getChildFile("ArSonMix/Updates/probes").getChildFile(token);
+#elif JUCE_MAC && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const auto token=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_VISUAL_PROBE",{});
+        if (token.length()==36 && juce::Uuid(token).toDashedString()==token)
+            return juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("ArSonMix-Package-Probes").getChildFile(token);
 #endif
         return {};
     }

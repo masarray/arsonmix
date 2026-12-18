@@ -77,11 +77,20 @@ private:
     // Worker publishes immutable copies; mutex only between non-RT readers.
     mutable std::mutex snapshotMutex_;
     Snapshot snapshot_{};
+#if defined(__APPLE__)
+    std::atomic<bool> stop_{false};
+    std::thread worker_;
+#else
     std::jthread worker_;
+#endif
     static Mode mode(std::uint64_t v) noexcept {return static_cast<Mode>(v&7U);}
     static Source source(std::uint64_t v) noexcept {return static_cast<Source>(v&3U);}
     static bool detecting(Mode m) noexcept{return m==Mode::fixed||m==Mode::live||m==Mode::detect;}
+#if defined(__APPLE__)
+    void worker() noexcept {
+#else
     void worker(std::stop_token stop) noexcept {
+#endif
         Analysis pre,post;pre.reset(rate_);post.reset(rate_);
         std::unique_ptr<Analysis> peqAnalyzer;
         Snapshot local;local.spectrum.fill(-90.f);local.rate=rate_;local.captured=seed_;
@@ -91,7 +100,11 @@ private:
         {std::lock_guard guard(snapshotMutex_);snapshot_=local;}
         std::optional<Proposal> pending;
         std::uint64_t lastEnd=0,lastIntent=~std::uint64_t{0},lastContinuity=0,lastDisplay=0,nextRev=0,lastSpectrum=0;
+#if defined(__APPLE__)
+        while(!stop_.load(std::memory_order_acquire)){
+#else
         while(!stop.stop_requested()){
+#endif
             const bool peqWork=peqTap_.consume(peqAnalyzer,rate_);
             bool changed=false;
             if(pending){
@@ -163,8 +176,21 @@ private:
         }
     }
 public:
-    explicit Runtime(double rate,SavedSettings saved={}):rate_(rate),peqTap_(rate),seed_(prepareFixed(saved,rate)),options_(saved.options.valid()?saved.options.encode():Options{}.encode()),retained_(seed_){bank_.reset(rate_);snapshot_.captured=seed_;snapshot_.rate=rate_;worker_=std::jthread([this](std::stop_token s){worker(s);});}
-    ~Runtime(){worker_.request_stop();if(worker_.joinable())worker_.join();}
+    explicit Runtime(double rate,SavedSettings saved={}):rate_(rate),peqTap_(rate),seed_(prepareFixed(saved,rate)),options_(saved.options.valid()?saved.options.encode():Options{}.encode()),retained_(seed_){bank_.reset(rate_);snapshot_.captured=seed_;snapshot_.rate=rate_;
+#if defined(__APPLE__)
+        worker_=std::thread([this]{worker();});
+#else
+        worker_=std::jthread([this](std::stop_token s){worker(s);});
+#endif
+    }
+    ~Runtime(){
+#if defined(__APPLE__)
+        stop_.store(true,std::memory_order_release);
+#else
+        worker_.request_stop();
+#endif
+        if(worker_.joinable())worker_.join();
+    }
     Runtime(const Runtime&)=delete;Runtime& operator=(const Runtime&)=delete;
     // CONTROL only; mode and display revisions independently coalesce.
     void setMode(Mode m) noexcept {auto v=intent_.load(std::memory_order_relaxed);if(mode(v)!=m)intent_.store(((v&~7ULL)+8)|static_cast<unsigned>(m),std::memory_order_release);}
