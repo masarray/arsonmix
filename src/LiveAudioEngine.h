@@ -198,7 +198,7 @@ public:
 
     juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false,
                         bool deferPhysicalOpen=false,
-                        const armix::device::WasapiEndpointIdentityGuard::RenderSelection* firstRunPlayback=nullptr)
+                        const armix::device::WasapiEndpointIdentityGuard::RenderSelection* firstRunPlayback=nullptr, bool firstRunVendorAsio=false)
     {
         if(!retrySavedAsio)startupAsioRetryIdentity_.reset();
         else if(!startupAsioRetryIdentity_||!attached_||directRouteAuthorized()||
@@ -367,6 +367,32 @@ public:
                 deviceManager_.closeAudioDevice();
                 return "Saved audio route identity changed: choose an explicit ASIO/WASAPI device in AUDIO SETUP";
             }
+        }
+        if(firstRunVendorAsio) {
+            // No topology guessing on unattended startup: exactly one stereo
+            // pair, and every exposed native input inside the supported mask.
+            const auto fail=[this]{deviceManager_.closeAudioDevice();
+                return juce::String("First-run ASIO pins or MAIN pair could not be verified");};
+            const auto ins=active->getInputChannelNames(),outs=active->getOutputChannelNames();
+            if(!savedAsioPreflight||!active->isOpen()||outs.size()!=2||
+                outs[0].trim().isEmpty()||outs[1].trim().isEmpty()||
+                outs[0].trim().equalsIgnoreCase(outs[1].trim())||ins.size()>64)return fail();
+            auto setup=deviceManager_.getAudioDeviceSetup();
+            setup.inputChannels.clear();setup.outputChannels.clear();
+            setup.inputChannels.setRange(0,ins.size(),true);
+            setup.outputChannels.setRange(0,2,true);
+            setup.useDefaultInputChannels=false;setup.useDefaultOutputChannels=false;
+            if(active->getActiveInputChannels()!=setup.inputChannels||
+               active->getActiveOutputChannels()!=setup.outputChannels){
+                if(deviceManager_.setAudioDeviceSetup(setup,false).isNotEmpty())return fail();
+                active=deviceManager_.getCurrentAudioDevice();
+            }
+            const auto actual=deviceManager_.getAudioDeviceSetup();
+            if(!active||!active->isOpen()||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
+                actual.inputDeviceName!=setup.inputDeviceName||actual.outputDeviceName!=setup.outputDeviceName||
+                active->getInputChannelNames()!=ins||active->getOutputChannelNames()!=outs||
+                active->getActiveInputChannels()!=setup.inputChannels||
+                active->getActiveOutputChannels()!=setup.outputChannels)return fail();
         }
         if(firstRunPlayback) {
             const auto setup=deviceManager_.getAudioDeviceSetup();
@@ -3174,13 +3200,13 @@ public:
     }
     // CONTROL only, after accepted explicit Audio Setup. Never open a
     // driver, unmute MAIN, or publish a second graph for the two inputs.
-    int seedStartupMonoInputs() {
+    int seedStartupMonoInputs(bool verifiedMicOneOnly=false) {
         if(!hasPristineStartupMixer()||!allOutputsDisarmed()||
            driverReadbackBlocked_||!attached_||!directFence_.permitted()||
            independent_.active()||routeReconfiguring_.load(std::memory_order_acquire)||
            handoff_.busy()||diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
             return 0;
-        return dryRoutingLab_.seedStartupMonoInputs();
+        return dryRoutingLab_.seedStartupMonoInputs(verifiedMicOneOnly);
     }
     // A single explicit user Play gesture prepares the previously verified
     // MAIN and creates its owned virtual MUSIC channel if absent. No manual
