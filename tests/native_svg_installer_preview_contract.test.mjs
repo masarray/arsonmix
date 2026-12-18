@@ -7,6 +7,7 @@ test('Native SVG Setup is explicit and exact-source; never a publication lane', 
   const job = w.slice(w.indexOf('  windows-native-installer-preview:'));
   assert.match(w, /1049 && github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   assert.match(w, /\[native-svg-installer-preview\].*installer=true/);
+  assert.match(w, /\*'\[native-svg-cutover\]'\*\).*requested=true/);
   assert.match(job, /needs\.cutover-request\.outputs\.installer == 'true'/);
   assert.match(job, /needs: \[cutover-request, windows-pilot-field, windows-browser-companion\]/);
   assert.match(job, /\$app\.sourceCommit -cne \$env:EXPECTED_SOURCE_SHA[\s\S]*\$cef\.sourceCommit -cne \$env:EXPECTED_SOURCE_SHA/);
