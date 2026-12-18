@@ -1955,3 +1955,26 @@ test('standby meter readback remains separate from physical PCM and edited offli
  const projection=read('src/native_mixer/CanonicalMixerProjection.h');
  assert.match(projection,/offline\?retainedOfflineCommitted&&[\s\S]*?standbyMeterMatches[\s\S]*?retainedGraphRevision[\s\S]*?!p\.admitted&&matchingStandby/);
 });
+
+test('temporary WASAPI preserves the prior ASIO intent and only offers it after independent PnP proof',()=>{
+ const control=main.split('struct TemporaryAsioReturn')[1].split('void requestSecondaryInventory(')[0];
+ const arrival=control.split('void serviceTemporaryAsioReturn()')[1].split('void selectTemporaryStandbyOutput')[0];
+ const consent=control.split('void acceptReturningAsio(')[1].split('void serviceTemporaryAsioReturn()')[0];
+ assert.match(control,/captureAsioReturnBinding\(\)[\s\S]*?temporaryAsioReturn_\.emplace[\s\S]*?onAction\(primaryRequest\)/);
+ assert.match(control,/verifiedLiveWasapiRenderId\(\)==state\.endpointId/);
+ assert.match(arrival,/result\.serial==state->serial&&result\.topology==topology&&result\.pnp==pnp/);
+ assert.match(arrival,/state->scans<2[\s\S]*?std::async[\s\S]*?stillRegistered\(binding\)&&\s*armix::device::WindowsVendorAsioFirstRun::suggest/);
+ assert.match(arrival,/!state->ready\|\|!state->present\|\|state->offered[\s\S]*?offerReturningAsio[\s\S]*?acceptReturningAsio\(id\)/);
+ assert.doesNotMatch(arrival,/openSelectedAudioDevice|initialise\(|applyCustomAudioDevice\(/);
+ assert.match(consent,/workspace!=workspaceGeneration_[\s\S]*?topology!=playbackTopologyRevision\(\)[\s\S]*?pnp!=asioReturnPnpRevision_[\s\S]*?temporaryAsioFallbackLive[\s\S]*?operatorOutputMuted_[\s\S]*?onAction/);
+});
+test('opt-in ASIO return verifies accepted pins before binding or rolls back instead of leaving Needs Remap',()=>{
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport(')[0];
+ const transaction=read('src/NativeDeviceApplyCoordinator.h');
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(apply,/returningAsio\)\{[\s\S]*?stillRegistered\(original\.binding\)[\s\S]*?prepared\.candidate=original\.binding\.setup[\s\S]*?prepared\.returningAsioPins\.emplace/);
+ assert.match(transaction,/if\(plan\.returningAsioPins\)\{[\s\S]*?changedPins=false;[\s\S]*?matchesRollback\(candidate,"ASIO",inputs,outputs,inspectRollback\(manager\)\)/);
+ assert.match(apply,/if\(!prepared\.returningAsioPins&&Apply::retainDeviceForRemap/);
+ assert.match(host,/onUseDevice=\[this\]\{\s*if\(asioReturnAccept\)[\s\S]*?accept\(\)/);
+ assert.match(host,/onManual=\[this\]\{\s*if\(asioReturnAccept\)\{\s*clearReturningAsioOffer\(\);\s*return;/);
+});

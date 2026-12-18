@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace armix::device {
@@ -432,6 +433,8 @@ public:
         Request requested;
         Setup before,candidate;
         juce::String previousBackend,error;
+        // CONTROL-only: exact accepted ASIO map, never populated from JSON.
+        std::optional<std::pair<juce::StringArray,juce::StringArray>> returningAsioPins;
         juce::StringArray originalInputNames,originalOutputNames;
         AudioSetupRecoveryPolicy::Plan recovery{};
         bool canConfirmRetainedPins=false,enableAllDevicePins=false;
@@ -690,7 +693,15 @@ public:
             opened && opened->isOpen() &&
             (opened->getInputChannelNames()!=plan.originalInputNames ||
              opened->getOutputChannelNames()!=plan.originalOutputNames);
-        const bool refreshAsio4All=r.backend=="ASIO" && r.playback.startsWithIgnoreCase("ASIO4ALL") &&
+        if(plan.returningAsioPins){
+            // A return offer is not permission to keep an incompatible
+            // interface. Fail through the existing rollback, not Needs Remap.
+            changedPins=false;
+            const auto& [inputs,outputs]=*plan.returningAsioPins;
+            if(error.isEmpty()&&!matchesRollback(candidate,"ASIO",inputs,outputs,inspectRollback(manager)))
+                error="Returning ASIO device did not confirm its saved ports or format";
+        }
+        const bool refreshAsio4All=!plan.returningAsioPins&&r.backend=="ASIO" && r.playback.startsWithIgnoreCase("ASIO4ALL") &&
             plan.recovery.reuseActivePins && (changedPins || error.isNotEmpty());
         bool explicitPairStillIdentified=r.assignMain;
         if(refreshAsio4All) {

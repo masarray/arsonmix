@@ -323,6 +323,12 @@ public:
         resized();repaint();
     }
     void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
+    void offerAsioReturn(const juce::String& device){
+        offerRecovery(device,local("ASIO detected. Switch back?","ASIO terdeteksi. Mau saya sambungkan kembali?"));
+        if(!recoveryShowing())return;
+        useDevice.setButtonText(local("Return to ASIO","Pakai ASIO"));
+        manual.setButtonText(local("Not now","Nanti saja"));
+    }
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
         startupPrompt=false;recommendedStartup=false;switchPrompt=false;switchChoosing=false;standbyConsent=false;

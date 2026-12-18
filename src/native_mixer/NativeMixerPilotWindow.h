@@ -450,7 +450,24 @@ private:
         smartIoToast.setComponentID("mixer.smartIo.toast");
         smartIoToast.setAlwaysOnTop(true);
         smartIoToast.onUseDevice=[this]{
-            if(smartIoSwitchAwaitingConsent){
+            if(asioReturnAccept){
+                auto accept=std::move(asioReturnAccept);
+                asioReturnAccept={};
+                const auto id=std::exchange(asioReturnRequest,juce::String{});
+                smartIoRecoveryRequest=smartIoRequest=id;
+                asioReturnApplying=id;
+                const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+                juce::Timer::callAfterDelay(30'000,[safe,id]{
+                    if(!safe||safe->asioReturnApplying!=id)return;
+                    safe->asioReturnApplying.clear();
+                    if(safe->smartIoRequest==id)safe->smartIoRequest.clear();
+                    if(safe->smartIoRecoveryRequest==id)safe->smartIoRecoveryRequest.clear();
+                    safe->smartIoToast.clearStatus();
+                });
+                showSmartIoToast(NativeSmartIoToast::Stage::preparing,
+                    asioReturnName,smartIoToast.local("Checking saved audio routing","Memeriksa rute audio sebelumnya"));
+                accept();
+            }else if(smartIoSwitchAwaitingConsent){
                 smartIoSwitchAwaitingConsent=false;
                 smartIoSwitch=true;smartIoRecoveryInventory=juce::var{};
                 smartIoToast.offerStartup("Audio Asistant",false,smartIoToast.local("Looking for audio devices","Mencari perangkat audio"));
@@ -460,7 +477,7 @@ private:
         };
         smartIoToast.onDeviceShortcut=[this]{
             if(!nativeActive()||!dispatchFile||audioPanel.isVisible()||smartIoStartup||
-               smartIoRecoveryEpisode||!smartIoRequest.isEmpty())return;
+               smartIoRecoveryEpisode||asioReturnAccept||!smartIoRequest.isEmpty())return;
             smartIoSwitch=false;smartIoSwitchAwaitingConsent=true;
             smartIoRecoveryInventory=juce::var{};
             smartIoToast.offerDeviceSwitch();
@@ -482,6 +499,10 @@ private:
             dispatchFile(juce::var(q.release()));
         };
         smartIoToast.onManual=[this]{
+            if(asioReturnAccept){
+                clearReturningAsioOffer();
+                return;
+            }
             if(smartIoSwitchAwaitingConsent||smartIoSwitch){
                 smartIoSwitchAwaitingConsent=smartIoSwitch=false;
                 smartIoRecoveryInventory=juce::var{};
@@ -762,6 +783,25 @@ public:
         if(!smartIoStartup)smartIoRecoveryInventory=juce::var{};
         if(!smartIoStartup&&smartIoToast.recoveryShowing())smartIoToast.clearStatus();
     }
+    bool offerReturningAsio(const juce::String& name,const juce::String& request,std::function<void()> accept){
+        if(!assistantHostShowing()||audioPanel.isVisible()||smartIoStartup||
+           smartIoSwitch||smartIoSwitchAwaitingConsent||smartIoRequest.isNotEmpty())return false;
+        clearAudioIoRecovery();
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        if(!smartIoToast.isShowing())return false;
+        smartIoToast.offerAsioReturn(name);
+        if(!smartIoToast.recoveryShowing())return false;
+        asioReturnRequest=request;
+        asioReturnName=name;
+        asioReturnAccept=std::move(accept);
+        return true;
+    }
+    void clearReturningAsioOffer(){
+        if(!asioReturnAccept)return;
+        asioReturnAccept={};
+        asioReturnRequest.clear();
+        smartIoToast.clearStatus();
+    }
     bool narrateAudioDevice(const juce::String& name,bool restored){
         // The floating assistant belongs to the whole native window, not just the
         // visible Mixer bank. Browser and other tabs may own the foreground.
@@ -900,6 +940,8 @@ public:
         const bool acceptedByPanel=audioPanel.acceptAck(v);
         const bool assistantRequest=correlated&&!smartIoRecoveryRequest.isEmpty()&&smartIoRecoveryRequest==smartIoRequest;
         if(!correlated)return;
+        const bool returningAsio=asioReturnApplying==smartIoRequest;
+        if(returningAsio)asioReturnApplying.clear();
         smartIoRequest.clear();
         if(assistantRequest)smartIoRecoveryRequest.clear();
         const auto active=v.getProperty("active",{});
@@ -909,7 +951,10 @@ public:
            active.getProperty("driverReadbackStale",{})!=juce::var(false)||
            active.getProperty("open",{})!=juce::var(true)||
            active.getProperty("authorized",{})!=juce::var(true)){
-            if(assistantRequest&&(smartIoStartup||smartIoSwitch)&&!audioPanel.isVisible()){
+            if(returningAsio&&!audioPanel.isVisible()){
+                showSmartIoToast(NativeSmartIoToast::Stage::speech,asioReturnName,
+                    smartIoToast.local("Could not confirm ASIO routing.","Rute ASIO belum bisa saya konfirmasi."));
+            }else if(assistantRequest&&(smartIoStartup||smartIoSwitch)&&!audioPanel.isVisible()){
                 const auto needsMain=state=="NEEDS_REMAP"||state=="DEVICE_READY_MIXER_PENDING";
                 if(active.isObject()&&smartIoRecoveryInventory.isObject()){
                     auto updated=smartIoRecoveryInventory.clone();
@@ -1392,6 +1437,8 @@ private:
         bool operator==(const AssistantInputOffer&)const=default;
     };
     std::optional<AssistantInputOffer> offeredAssistantInput,deferredAssistantInput;
+    std::function<void()> asioReturnAccept;
+    juce::String asioReturnRequest,asioReturnName,asioReturnApplying;
     std::optional<AssistantInputOffer> assistantMicSetup;
     juce::uint32 assistantMicStart=0;
     std::uint64_t assistantFocusSerial=0;

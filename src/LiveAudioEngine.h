@@ -984,6 +984,18 @@ public:
         if(setup.outputChannels.countNumberOfSetBits()<2)return {};
         return setup;
     }
+    struct AsioReturnBinding {
+        juce::AudioDeviceManager::AudioDeviceSetup setup;
+        juce::StringArray inputs,outputs;
+        armix::device::AsioRegistrationPolicy::Identity registration;
+    };
+    std::optional<AsioReturnBinding> captureAsioReturnBinding() {
+        // Read the accepted binding, never the vanished driver object's pins.
+        const auto setup=retainedAsioSetupForReopen();
+        if(!setup||acceptedMixerBinding_->outputNames.size()<2)return {};
+        return AsioReturnBinding{*setup,acceptedMixerBinding_->inputNames,
+            acceptedMixerBinding_->outputNames,asioPinnedRegistration_};
+    }
     bool selectedRetainedAsioDriverForReopen() {
         return !deviceManager_.getCurrentAudioDevice()&&retainedAsioSetupForReopen().has_value();
     }

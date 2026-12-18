@@ -3149,6 +3149,7 @@ private:
     static constexpr GUID audioRenderInterface_{
         0x65e8773e,0x8f56,0x11d0,{0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}};
     std::uint64_t renderInterfaceArrivalAt_=0;
+    std::uint64_t asioReturnPnpRevision_=0; // message-thread hint, never driver readiness
     bool actualSystemResumePending_=false;
     bool actualSystemSuspendObserved_=false;
     std::uint64_t deviceArrivalAt_=0,deviceArrivalOwner_=0,lastArrivalReopenAt_=0,deviceArrivalCallback_=0;
@@ -3168,6 +3169,9 @@ private:
                         armix::device::NativePowerEvent::systemResume))
                 self->actualSystemResumePending_=true;
         }
+        if(message==WM_DEVICECHANGE && self &&
+           (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVICEREMOVECOMPLETE||wp==DBT_DEVNODES_CHANGED))
+            ++self->asioReturnPnpRevision_;
         if(message==WM_DEVICECHANGE && self &&
            (wp==DBT_DEVICEARRIVAL||wp==DBT_DEVNODES_CHANGED)){
             bool renderInterface=false;
@@ -3539,6 +3543,9 @@ private:
     // One control owner; recovery policy, telemetry and bounded retries live
     // in the dedicated Native coordinator. No change to ASIO callback path.
     void serviceDirectRestore() {
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(awaitAsioReturnConsent())return;
+#endif
         if(pendingDeviceApply_)return; // user choice precedes passive driver recovery
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_ ||
            startupDeviceQuarantined_ || automaticDriverLifecycleBlocked())return;
@@ -9402,6 +9409,14 @@ private:
         // JUCE device lifecycle runs on the message thread, including ASIO's
         // modal callbacks. Serialize transactions across nested dispatch.
         const auto id=args.getProperty("requestId",{}).toString().substring(0,64);
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool returningAsio=temporaryAsioReturn_&&temporaryAsioReturn_->consented&&
+            temporaryAsioReturn_->returnRequest==id;
+        if(temporaryAsioReturn_&&!returningAsio&&
+           temporaryAsioReturn_->fallbackRequest!=id&&
+           args.getProperty("action",{}).toString()!="nativeAudioPinsApply")
+            clearTemporaryAsioReturn(); // a different explicit device selection supersedes the offer
+#endif
         const bool preserveOutputIntent=args.getProperty("action",{}).toString()=="nativeAudioPinsApply";
         if(!resumed&&(deviceApply_.busy()||pendingDeviceApply_||
             (!automaticDriverLifecycleBlocked()&&explicitApplyTransitionPending()))) {
@@ -9507,8 +9522,23 @@ private:
             if(error.isNotEmpty())return send(false,"RECOVERY_REQUIRED",error);
         }
         using Apply=armix::device::NativeDeviceApplyCoordinator;
-        const auto prepared=Apply::prepare(engine_.devices(),config);
+        auto prepared=Apply::prepare(engine_.devices(),config);
         if(prepared.error.isNotEmpty())return send(false,"REJECTED",prepared.error);
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(returningAsio){
+            const auto original=std::move(*temporaryAsioReturn_);
+            clearTemporaryAsioReturn();
+            if(original.workspace!=workspaceGeneration_||original.topology!=playbackTopologyRevision()||
+               original.pnp!=asioReturnPnpRevision_||!temporaryAsioFallbackLive(original)||
+               operatorOutputMuted_||!stillRegistered(original.binding)||
+               prepared.requested.backend!="ASIO"||
+               prepared.requested.playback!=original.binding.setup.outputDeviceName)
+                return send(false,"REJECTED","Previous ASIO device changed; temporary output kept.");
+            prepared.candidate=original.binding.setup;
+            prepared.enableAllDevicePins=false;
+            prepared.returningAsioPins.emplace(original.binding.inputs,original.binding.outputs);
+        }
+#endif
         if(prepared.requested.suggestedRenderId.isNotEmpty()&&
            engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute())
             return send(false,"REJECTED","Audio recovered. Refresh Audio I/O if you still want a different output.");
@@ -9777,7 +9807,7 @@ private:
                     stageLive?DeferredLiveApply(finishLiveApply):DeferredLiveApply{},
                     &liveApplyDeferred,true))
                     return {{},false,false,liveApplyDeferred};
-                if(Apply::retainDeviceForRemap(mode,engine_.directRouteAuthorized(),
+                if(!prepared.returningAsioPins&&Apply::retainDeviceForRemap(mode,engine_.directRouteAuthorized(),
                    engine_.hasRetainedUnboundMixer() || mixerSessionRecoveryPending_,
                    previousMixerBound,mixerSessionError_)) {
                     const auto error=mixerSessionError_.isNotEmpty()?mixerSessionError_:
@@ -10084,6 +10114,130 @@ private:
         return juce::String(std::to_string(engine_.dryRoutingLabEpoch()))+"/"+
             juce::String(std::to_string(workspaceGeneration_));
     }
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    // The temporary sink is not a new preferred-device choice. Keep the
+    // accepted ASIO binding for this workspace, even if MAIN becomes WASAPI.
+    struct TemporaryAsioReturn {
+        LiveAudioEngine::AsioReturnBinding binding;
+        juce::String temporaryOutput,fallbackRequest,returnRequest;
+        std::wstring endpointId;
+        std::uint64_t workspace{},serial{},topology{},pnp{},changedAt{};
+        unsigned scans{};
+        bool ready{},present{},offered{},consented{},standby{};
+    };
+    struct AsioReturnProbe {std::uint64_t serial,topology,pnp;bool present;};
+    std::optional<TemporaryAsioReturn> temporaryAsioReturn_;
+    std::future<AsioReturnProbe> asioReturnFlight_;
+    std::uint64_t asioReturnSerial_{};
+    void clearTemporaryAsioReturn(){
+        temporaryAsioReturn_.reset();
+        if(nativeMixerHost_)nativeMixerHost_->clearReturningAsioOffer();
+    }
+    bool temporaryAsioFallbackLive(const TemporaryAsioReturn& state) const {
+        if(state.standby)
+            return engine_.standbyOutputStatus()=="Connected"&&
+                engine_.standbyOutputName()==state.temporaryOutput;
+        return engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
+            engine_.isMonitorEnabled()&&!directCallbackStalled_&&engine_.verifiedMainPlaybackObserved()&&
+            engine_.verifiedLiveWasapiRenderId()==state.endpointId;
+    }
+    bool awaitAsioReturnConsent() const {
+        if(!temporaryAsioReturn_)return false;
+        const auto& state=*temporaryAsioReturn_;
+        if(state.consented||state.workspace!=workspaceGeneration_||!state.standby||
+           !temporaryAsioFallbackLive(state))return false;
+        // Give the read-only probe priority; an unprovable package must not
+        // permanently disable the existing retained same-driver recovery.
+        return !state.changedAt||state.topology!=playbackTopologyRevision()||
+            state.pnp!=asioReturnPnpRevision_||(state.ready&&state.present)||
+            monotonicMilliseconds()-state.changedAt<3000u;
+    }
+    static bool stillRegistered(const LiveAudioEngine::AsioReturnBinding& b){
+        const auto name=std::wstring(b.setup.outputDeviceName.toWideCharPointer());
+        const auto r=armix::device::AsioRegistryIdentityProbe::resolve(name).registration;
+        return r.ok()&&b.registration.sameDriverClass(r.identity);
+    }
+    void acceptReturningAsio(const juce::String& id){
+        auto& state=temporaryAsioReturn_;
+        if(!state||state->returnRequest!=id||!state->ready||!state->present||
+           state->workspace!=workspaceGeneration_||
+           state->topology!=playbackTopologyRevision()||state->pnp!=asioReturnPnpRevision_||
+           !temporaryAsioFallbackLive(*state)||operatorOutputMuted_||
+           deviceApply_.busy()||pendingDeviceApply_||automaticDriverLifecycleBlocked()){
+            sendDeviceApplyStatus(id,"REJECTED","Audio devices changed; the temporary output was not changed.");
+            return;
+        }
+        state->consented=true;
+        const auto& saved=state->binding.setup;
+        auto config=std::make_unique<juce::DynamicObject>();
+        config->setProperty("backend","ASIO");
+        config->setProperty("captureDevice",saved.inputDeviceName);
+        config->setProperty("playbackDevice",saved.outputDeviceName);
+        config->setProperty("sampleRate",saved.sampleRate);
+        config->setProperty("bufferSize",saved.bufferSize);
+        auto args=std::make_unique<juce::DynamicObject>();
+        args->setProperty("action","audioDeviceApply");
+        args->setProperty("requestId",id);
+        args->setProperty("expectedDeviceGeneration",engine_.status().getProperty("deviceGeneration",0));
+        args->setProperty("config",juce::var(config.release()));
+        onAction(juce::var(args.release()));
+    }
+    void serviceTemporaryAsioReturn(){
+        const auto topology=playbackTopologyRevision(),pnp=asioReturnPnpRevision_;
+        auto& state=temporaryAsioReturn_;
+        if(asioReturnFlight_.valid()&&asioReturnFlight_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try {
+                const auto result=asioReturnFlight_.get();
+                if(state&&result.serial==state->serial&&result.topology==topology&&result.pnp==pnp){
+                    state->ready=true;
+                    if(state->present&&!result.present)state->offered=false;
+                    state->present=result.present;
+                    if(!result.present&&nativeMixerHost_)nativeMixerHost_->clearReturningAsioOffer();
+                }
+            }catch(...){ /* Negative evidence: only retry within this event window. */ }
+        }
+        if(!state||state->consented||updaterProbeMode_)return;
+        if(state->workspace!=workspaceGeneration_||
+           (engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
+            engine_.devices().getCurrentAudioDeviceType()=="ASIO")){
+            clearTemporaryAsioReturn();return;
+        }
+        const auto now=monotonicMilliseconds();
+        if(!state->changedAt||topology!=state->topology||pnp!=state->pnp){
+            state->topology=topology;state->pnp=pnp;state->changedAt=now;
+            state->scans=0;state->ready=false;
+        }
+        if(!temporaryAsioFallbackLive(*state)||operatorOutputMuted_||
+           deviceApply_.busy()||pendingDeviceApply_||automaticDriverLifecycleBlocked())return;
+        if(!asioReturnFlight_.valid()&&state->scans<2&&(!state->ready||!state->present)&&
+           now-state->changedAt>=(state->scans?2300u:600u)){
+            ++state->scans;
+            const auto serial=state->serial;
+            auto binding=state->binding;
+            // PnP + exact registry/package proof on a worker. No open, rescan
+            // via JUCE, route mutation or inferred match by display name.
+            try {
+                asioReturnFlight_=std::async(std::launch::async,[serial,topology,pnp,binding=std::move(binding)]{
+                    const auto name=std::wstring(binding.setup.outputDeviceName.toWideCharPointer());
+                    const bool present=stillRegistered(binding)&&
+                        armix::device::WindowsVendorAsioFirstRun::suggest({name})==name;
+                    return AsioReturnProbe{serial,topology,pnp,present};
+                });
+            }catch(const std::system_error&){
+                diagnostics_.record("SMART_IO_ASIO_PROBE_UNAVAILABLE","Could not start PnP inspection");
+            }
+            return;
+        }
+        if(!state->ready||!state->present||state->offered||!nativeMixerHost_)return;
+        const auto id="asio-return-"+juce::Uuid().toDashedString();
+        if(nativeMixerHost_->offerReturningAsio(state->binding.setup.outputDeviceName,id,
+                [this,id]{acceptReturningAsio(id);})){
+            state->returnRequest=id;
+            state->offered=true;
+            diagnostics_.record("SMART_IO_ASIO_RETURN_OFFER",state->binding.setup.outputDeviceName);
+        }
+    }
+#endif
     void selectTemporaryStandbyOutput(const juce::var& args){
         const auto id=args.getProperty("requestId",{}).toString();
         const auto token=args.getProperty("inventoryId",{}).toString();
@@ -10115,6 +10269,24 @@ private:
                 primaryRequest.getDynamicObject()->setProperty("expectedPlaybackTopology",juce::String(std::to_string(before)));
                 primaryRequest.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",
                     juce::String(found->second.c_str()));
+            }
+        }
+#endif
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(accepted||primaryRequest.isObject()){
+            auto binding=engine_.captureAsioReturnBinding();
+            if(binding) {
+                clearTemporaryAsioReturn();
+                temporaryAsioReturn_.emplace(TemporaryAsioReturn{std::move(*binding),
+                    name.toString(),id,{},found->second,workspaceGeneration_,++asioReturnSerial_});
+                temporaryAsioReturn_->standby=accepted;
+            }else if(temporaryAsioReturn_&&temporaryAsioReturn_->workspace==workspaceGeneration_){
+                // A replacement of the temporary output does not discard the original ASIO.
+                auto original=std::move(temporaryAsioReturn_->binding);
+                clearTemporaryAsioReturn();
+                temporaryAsioReturn_.emplace(TemporaryAsioReturn{std::move(original),
+                    name.toString(),id,{},found->second,workspaceGeneration_,++asioReturnSerial_});
+                temporaryAsioReturn_->standby=accepted;
             }
         }
 #endif
@@ -21952,6 +22124,9 @@ private:
     // Device binding is verified by the existing recovery services, NOT here.
     void serviceRetainedDeviceArrival() {
         if(!deviceArrivalAt_||pendingDeviceApply_)return; // explicit choice owns the next device open
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(awaitAsioReturnConsent())return;
+#endif
         const auto now=monotonicMilliseconds();
         if(now-deviceArrivalAt_>8000){deviceArrivalAt_=0;return;}
         if(now-deviceArrivalAt_<1000||deviceApply_.busy()||mixerSessionWorker_.busy()||
@@ -23561,8 +23736,14 @@ private:
             serviceFirstRunPlaybackArrival();
         else serviceRetainedDeviceArrival();
 #endif
-        serviceRetainedOfflineRecovery();
-        serviceAsioMixerRestart();
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        serviceTemporaryAsioReturn();
+        if(!awaitAsioReturnConsent())
+#endif
+        {
+            serviceRetainedOfflineRecovery();
+            serviceAsioMixerRestart();
+        }
         serviceWasapiDeviceContinuity();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         serviceFirstPlaybackToast();
