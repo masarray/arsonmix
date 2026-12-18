@@ -368,19 +368,21 @@ public:
                 return "Saved audio route identity changed: choose an explicit ASIO/WASAPI device in AUDIO SETUP";
             }
         }
+        std::optional<std::pair<int,int>> firstRunMain;
         if(firstRunVendorAsio) {
-            // No topology guessing on unattended startup: exactly one stereo
-            // pair, and every exposed native input inside the supported mask.
+            // Preserve all verified pins; a unique hardware MAIN pair is
+            // independent of the total number of exposed playback pins.
             const auto fail=[this]{deviceManager_.closeAudioDevice();
                 return juce::String("First-run ASIO pins or MAIN pair could not be verified");};
             const auto ins=active->getInputChannelNames(),outs=active->getOutputChannelNames();
-            if(!savedAsioPreflight||!active->isOpen()||outs.size()!=2||
-                outs[0].trim().isEmpty()||outs[1].trim().isEmpty()||
-                outs[0].trim().equalsIgnoreCase(outs[1].trim())||ins.size()>64)return fail();
+            if(!savedAsioPreflight||!active->isOpen()||outs.size()<2||outs.size()>64||
+                ins.size()>64)return fail();
             auto setup=deviceManager_.getAudioDeviceSetup();
             setup.inputChannels.clear();setup.outputChannels.clear();
             setup.inputChannels.setRange(0,ins.size(),true);
-            setup.outputChannels.setRange(0,2,true);
+            setup.outputChannels.setRange(0,outs.size(),true);
+            firstRunMain=armix::session::MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(setup.outputChannels,outs);
+            if(!firstRunMain)return fail();
             setup.useDefaultInputChannels=false;setup.useDefaultOutputChannels=false;
             if(active->getActiveInputChannels()!=setup.inputChannels||
                active->getActiveOutputChannels()!=setup.outputChannels){
@@ -416,7 +418,7 @@ public:
         }
         if (savedAsioPreflight)
             asioRegistrationScope_ = "SAVED_PREFLIGHT_POSTOPEN_REGISTRATION_CONSISTENT";
-        const auto sessionError=startUnpatchedProductionSession();
+        const auto sessionError=startUnpatchedProductionSession(firstRunMain);
         if(sessionError.isNotEmpty())
             return "Native production mixer cannot start: "+sessionError;
         return {};
@@ -2052,7 +2054,7 @@ public:
     // R0B B3 single graph owner: verified physical DIRECT device only.
     // Never restore a previous device's input port numbers or auto-arm output.
     // All plan preparation / JUCE vars remain on the control thread.
-    juce::String startUnpatchedProductionSession() {
+    juce::String startUnpatchedProductionSession(std::optional<std::pair<int,int>> firstRunMain={}) {
         setOutputMuted(true);
         secondaryOutput_.disarm(); // never carry LIVE STREAM into a new unpatched graph
         if(hasRetainedUnboundMixer())
@@ -2065,7 +2067,7 @@ public:
         const auto error=dryRoutingLab_.startUnpatchedSession(
             directFence_.permitted(),independent_.active(),graphOwned_->count,
             formats_,device->getCurrentSampleRate(),
-            juce::jmax(32,device->getCurrentBufferSizeSamples()));
+            juce::jmax(32,device->getCurrentBufferSizeSamples()),firstRunMain);
         if(error.isEmpty() && dryRoutingLab_.epoch()==epoch) {
             // The real SOURCE NONE graph is editable before any hardware IN
             // patch; one ChannelId publisher remains the PCM authority.

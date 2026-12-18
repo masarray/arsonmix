@@ -182,7 +182,7 @@ public:
     // Message/control thread ONLY; all allocations happen outside realtime.
     juce::String startUnpatchedSession(bool directPermitted, bool independentClock,
                        int loadedFx, juce::AudioPluginFormatManager& formats,
-                       double sampleRate,int deviceFrames) {
+                       double sampleRate,int deviceFrames,std::optional<std::pair<int,int>> mainPhysical={}) {
         if(!directPermitted || independentClock)
             return "Production session requires a verified DIRECT audio device";
         if(!registryValid_.load(std::memory_order_acquire) ||
@@ -215,6 +215,8 @@ public:
             channels.add(juce::var(row.release()));
         }
         request->setProperty("channels",juce::var(channels));
+        if(mainPhysical)request->setProperty("mainOutputs",juce::var(juce::Array<juce::var>{
+            mainPhysical->first,mainPhysical->second}));
         const FxSelections none{};
         // Keep M4's historical unpatched/fail-silent behavior. Startup
         // explicitly promotes this same genuine SOURCE NONE graph to PCM.
