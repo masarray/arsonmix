@@ -272,8 +272,11 @@ if(ARMIX_NATIVE_MIXER_PRIMARY AND NOT ARMIX_NATIVE_MIXER_PILOT)
 endif()
 # An explicit engineering profile, not a change to public WebView packaging.
 option(ARMIX_NATIVE_WEBVIEW_FREE "Exclude legacy WebView code and UI resources from the native FIELD executable" OFF)
+set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
+include(cmake/NativeWindowsPublicProfile.cmake)
 if(ARMIX_NATIVE_WEBVIEW_FREE AND (NOT ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_M9_BETA_QUALIFICATION OR
-                                  ARMIX_M9_PRIVATE_RC OR ARMIX_RELEASE_TAG))
+                                  ARMIX_M9_PRIVATE_RC OR
+                                  (ARMIX_RELEASE_TAG AND NOT ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG)))
   message(FATAL_ERROR "Browser-free profile requires the dedicated native mixer and cannot qualify a public WebView build")
 endif()
 # FIELD always enables Multiband and Dynamic EQ. Reject an incompatible
@@ -808,7 +811,6 @@ endif()
 # artifact. The release controller validates and passes ARMIX_RELEASE_TAG
 # BEFORE the tag is published; an existing checkout of a release tag is also
 # supported. All other builds are visibly marked dev, never as a release.
-set(ARMIX_RELEASE_TAG "" CACHE STRING "Verified official release tag")
 if(ARMIX_NATIVE_MULTIBAND_CANDIDATE AND
    (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC OR
     ((ARMIX_NATIVE_MIXER_PILOT OR ARMIX_NATIVE_MIXER_PRIMARY) AND
@@ -820,8 +822,10 @@ if(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][456]$")
      ARMIX_NATIVE_MIXER_PRIMARY OR ARMIX_NATIVE_MIXER_PILOT)
     message(FATAL_ERROR "WebView installer beta requires the native FLUX FX and Browser workspace")
   endif()
-elseif(ARMIX_NATIVE_BENDER_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
-  message(FATAL_ERROR "FLUX is only public-release admitted for the WebView installer beta")
+elseif(ARMIX_NATIVE_BENDER_CANDIDATE AND
+       ((ARMIX_RELEASE_TAG AND NOT ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG) OR
+        ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
+  message(FATAL_ERROR "FLUX requires an explicitly admitted Windows installer profile")
 endif()
 if(ARMIX_NATIVE_OPTIC_CANDIDATE AND (ARMIX_RELEASE_TAG OR ARMIX_M9_BETA_QUALIFICATION OR ARMIX_M9_PRIVATE_RC))
   message(FATAL_ERROR "OPTIC is a private FIELD candidate, not public-release admitted")
@@ -856,6 +860,9 @@ elseif(ARMIX_RELEASE_TAG STREQUAL "v0.5.0-beta.1")
   armix_check_m9_public_context()
   set(ARMIX_APP_VERSION "0.5.0-beta.1")
   set(ARMIX_M9_PUBLIC_APP_VERSION "${ARMIX_APP_VERSION}" CACHE INTERNAL "Public M9 application identity")
+elseif(ARMIX_RELEASE_TAG STREQUAL ARMIX_NATIVE_WINDOWS_PUBLIC_TAG)
+  armix_check_native_windows_public_context("${ARMIX_BUILD_SOURCE_SHA}")
+  string(SUBSTRING "${ARMIX_RELEASE_TAG}" 1 -1 ARMIX_APP_VERSION)
 elseif(ARMIX_RELEASE_TAG MATCHES "^v0[.]5[.]0-beta[.][23456]$")
   set(browser_public_ref "refs/heads/releases/alpha/${ARMIX_RELEASE_TAG}")
   if(NOT PROJECT_VERSION STREQUAL "0.5.0" OR NOT WIN32 OR
