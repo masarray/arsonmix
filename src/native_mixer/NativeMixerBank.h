@@ -294,6 +294,22 @@ public:
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),formatKey(a),phaseKey(a){
         for(auto* c:std::array<juce::Component*,8>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey,&phaseKey})addAndMakeVisible(*c);
         addChildComponent(mainLufs);
+        for(auto* button:{&sofSend,&sofTap}){
+            button->setLookAndFeel(&scrollLook);
+            button->getProperties().set("armixDesktopV6",true);
+            panelRibbonGlass(*button);
+            addChildComponent(*button);
+        }
+        sofSend.setToggleable(true);sofSend.setClickingTogglesState(false);
+        sofSend.setComponentID("mixer.sof.send");
+        sofTap.setComponentID("mixer.sof.tap");
+        sofSend.onClick=[this]{
+            if(sofEdge)submit(channel.id,"SET_SEND_ENABLED",!sofEnabled,sofEdge,true);
+            else if(onSofAdd)onSofAdd(channel.id,sofDestination);
+        };
+        sofTap.onClick=[this]{
+            if(sofEdge)submit(channel.id,"WIRE_TAP",sofPre?"POST_FADER":"PRE_FADER",sofEdge,true);
+        };
         const auto bindRoute=[this](StripRouteKey& key,const char* id,auto callback){
             key.setComponentID(id);addChildComponent(key);
             key.onClick=[this,callback]{
@@ -348,8 +364,11 @@ public:
         };
         setOpaque(true);
     }
-    ~NativeMixerStrip()override{removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);}
-    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false){
+    ~NativeMixerStrip()override{
+        sofSend.setLookAndFeel(nullptr);sofTap.setLookAndFeel(nullptr);
+        removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);
+    }
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false,bool sofPatchAllowed=false,bool sofControlsReady=false){
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
         const bool nextPan=!busy&&p.allows(c,"SET_PAN");
@@ -400,17 +419,47 @@ public:
             routeExt.setTitle(routeExt.getButtonText()+juce::String::fromUTF8(" · ")+c.name+
                               juce::String::fromUTF8(" · ")+(main?monitorName:extName));
         }
-        if(mainChanged)resized();
+        const auto* mix=p.find(sof);
+        const auto sendTarget=mix&&c.id!=p.main&&c.id!=sof?sof:0;
+        const bool isMixMaster=mix&&c.id==sof;
+        const auto* send=p.sendToMix(c.id,sendTarget);
+        const auto nextSendMix=sendTarget?mix->name:juce::String{};
+        const bool primary=sendTarget&&c.out==sendTarget;
+        const auto nextEdge=send?send->id:0;
+        const bool nextEnabled=send&&send->sendEnabled,nextPre=send&&send->tap=="PRE_FADER";
+        const bool layoutChanged=(sofDestination!=0)!=(sendTarget!=0);
+        const bool sofFaceChanged=sofDestination!=sendTarget||sofMaster!=isMixMaster||
+            sofEdge!=nextEdge||sofMixName!=nextSendMix||sofPrimary!=primary||sofEnabled!=nextEnabled||sofPre!=nextPre;
+        if(sofFaceChanged){
+            if(layoutChanged){cancelFxPointer();drag=Drag::none;}
+            sofDestination=sendTarget;sofMixName=nextSendMix;sofMaster=isMixMaster;sofEdge=nextEdge;sofPrimary=primary;
+            sofEnabled=nextEnabled;sofPre=nextPre;
+            sofSend.setButtonText(send?(nextEnabled?"ON":"OFF"):primary?"PRIMARY OUT":sofPatchAllowed?"+ Send":"NO SEND");
+            sofSend.setTitle(send?(nextEnabled?"Turn send off":"Turn send on"):
+                primary?"Primary output is adjusted in MAIN":"+ Send (starts silent)");
+            sofTap.setButtonText(nextPre?"PRE":"POST");
+            sofTap.setTitle(nextPre?"PRE fader: switch to POST":"POST fader: switch to PRE");
+            fader.setTitle(sendTarget?"Send level to "+sofMixName:juce::String(isMixMaster?"Mix bus master fader":"Channel fader"));
+        }
+        // The add option can change independently of strip identity or level.
+        if(sendTarget&&!send&&!primary){
+            const auto label=sofPatchAllowed?"+ Send":"NO SEND";
+            if(sofSend.getButtonText()!=label)sofSend.setButtonText(label);
+        }
+        sofSend.setEnabled(sofControlsReady&&(send?p.allows(c,"SET_SEND_ENABLED"):sofPatchAllowed&&!primary));
+        sofSend.setToggleState(nextEnabled,juce::dontSendNotification);
+        sofTap.setEnabled(send&&sofControlsReady&&p.allows(c,p.logicalOnly?"SET_SEND_TAP":"APPLY_WIRE_TRANSACTION"));
+        if(mainChanged||sofFaceChanged)resized();
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
         v.authorized=p.allows(c,"SET_FADER")&&c.db<=10;v.available=!busy&&v.authorized;
         v.meterLeft=c.peakL;v.meterRight=c.peakR;v.clip=p.admitted&&c.clip;
         v.meterEpoch=p.epoch;v.meterWorkspace=p.workspace;v.roster=p.roster;
         v.logicalOnly=p.logicalOnly;v.inFlight=faderInFlight;
         v.accent=accent();
-        if(sof&&!v.main&&c.id!=sof){
-            v.available=v.authorized=false;v.readable=false;v.edge=0;
-            if(const auto* e=p.sendToMix(c.id,sof)){
-                v.edge=e->id;v.db=e->gain>0?float(std::max(-60.,20*std::log10(e->gain))):-60.f;
+        if(sendTarget){
+            v.accent=juce::Colour(0xfff6be69);v.available=v.authorized=false;v.readable=false;v.edge=0;
+            if(send){
+                v.edge=send->id;v.db=send->gain>0?float(std::max(-60.,20*std::log10(send->gain))):-60.f;
                 v.authorized=p.allows(c,"SET_WIRE_GAIN")&&v.db<=6;v.available=!busy&&v.authorized;v.readable=true;
             }
         }
@@ -441,13 +490,14 @@ public:
         rackPower.setEnabled(!busy&&p.allows(c,"FX_RACK_POWER"));
         rackPower.setFace(fxPowerFace(globalBypass,false,c.rackBypassed));
         rackPower.setToggleState(c.rackBypassed == false, juce::dontSendNotification);
-        if(chromeChanged)repaint();
+        if(chromeChanged||sofFaceChanged)repaint();
         else{
             if(rackFaceChanged||availabilityChanged)repaint(row(Row::effects));
             if(wireFaceChanged||wireAdmissionChanged)repaint(row(Row::wire));
         }
     }
     std::function<void(std::uint64_t)> onOutMenu,onInMenu,onExtMenu,onVisualSelect;
+    std::function<void(std::uint64_t,std::uint64_t)> onSofAdd;
     std::function<void(std::uint64_t,juce::Point<int>)> onWireMenu;
     bool isVisuallySelected()const noexcept{return chosen;}
     juce::Rectangle<int> assistantSpotlightBounds(bool fx)const{
@@ -542,6 +592,15 @@ public:
         rackPower.setBounds(effects.reduced(7, 4).removeFromTop(24).removeFromRight(24));
         rackAccess.setVisible(fold.effects&&processingView()==ProcessingView::effects&&effects.getHeight()>=30);
         rackAccess.setBounds(effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29).removeFromRight(30));
+        auto sendPanel=effects.reduced(5,2);
+        if(fold.effects)sendPanel.removeFromTop(32);
+        sendPanel=sendPanel.removeFromTop(fold.effects?26:19);
+        const bool haveSend=sofEdge!=0;
+        if(haveSend){
+            sofSend.setBounds(sendPanel.removeFromLeft((sendPanel.getWidth()-4)/2));
+            sendPanel.removeFromLeft(4);sofTap.setBounds(sendPanel);
+        }else sofSend.setBounds(sendPanel);
+        sofSend.setVisible(sofDestination!=0);sofTap.setVisible(sofDestination!=0&&haveSend);
         syncRackScroll();
     }
     void paint(juce::Graphics& g)override{
@@ -559,6 +618,10 @@ public:
         art.drawSwitchSocket(g,row(Row::keys).withTrimmedRight(1));
         const auto face=identityFace();
         paintChannelIdentityHeader(g,row(Row::identity).withTrimmedRight(1),face);
+        if(sofMaster){
+            auto band=row(Row::identity).withTrimmedRight(1);
+            g.setColour(juce::Colour(0xfff6be69));g.fillRect(band.removeFromBottom(2));
+        }
         g.setFont(juce::FontOptions(11.f));
         auto route=row(Row::route).reduced(4,3);
         if(fold.route){
@@ -583,7 +646,10 @@ public:
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
         }
         g.setColour(juce::Colour(0xffdfe3e5));
-        g.drawFittedText(processingView()==ProcessingView::gain?
+        if(sofDestination){
+            g.setColour(juce::Colour(0xfff6be69));
+            if(fold.effects)g.drawFittedText("SEND "+juce::String::charToString(0x2192)+" "+sofMixName,processingTitle,juce::Justification::centredLeft,1,.75f);
+        }else g.drawFittedText(sofMaster?"BUS MASTER":processingView()==ProcessingView::gain?
             (channel.role=="INPUT"?"INPUT GAIN":"WIRE GAIN"):"FX RACK",
             processingTitle,juce::Justification::centredLeft,1,.8f);
         if(fold.effects&&processingView()==ProcessingView::effects){
@@ -635,7 +701,7 @@ public:
                     g.setFont(addFont);
                     g.drawText("+ Add FX",r.withTrimmedLeft(27).withTrimmedRight(2),juce::Justification::centredLeft,true);
                 }
-            }else{
+            }else if(processingView()==ProcessingView::gain){
                 g.setColour(juce::Colour(0x150a1015));g.fillRect(fx);
                 g.setColour(juce::Colour(0x554f565c));g.drawRect(fx,1);
                 paintGainDial(g);
@@ -934,11 +1000,16 @@ private:
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
     std::optional<bool> globalBypass;
     ChannelView channel;juce::String outName,extName,monitorName;Layout layout;FoldState fold;
+    juce::TextButton sofSend,sofTap;
+    juce::String sofMixName;
+    std::uint64_t sofDestination=0,sofEdge=0;
+    bool sofMaster=false,sofPrimary=false,sofEnabled=false,sofPre=false;
     bool wireOutConnected=false,wireInConnected=false,wireLevelEnabled=false;
     bool outHovered=false,wireOutEditable=false;
     ProcessingView processingView()const noexcept{
         // WebView switches input strips to GAIN but keeps MAIN FX accessible.
-        return channel.role=="MAIN"?ProcessingView::effects:fold.view;
+        return sofDestination?ProcessingView::sends:
+            channel.role=="MAIN"||sofMaster?ProcessingView::effects:fold.view;
     }
     void paintWireTray(juce::Graphics& g)const{
         const auto rowBounds=row(Row::wire).withTrimmedRight(1);
@@ -1237,8 +1308,8 @@ public:
         bankSelect.onClick=[this]{showBankMenu();};
         addAudio.setTitle("Add audio track");addAudio.setTooltip("Add an unpatched stereo audio track routed to MAIN");
         addAudio.onClick=[this]{createWorkflowStrip(MixerStripKind::audio);};
-        fx.onClick=[this]{auto s=fold;s.view=ProcessingView::effects;s.effects=true;setFold(s);};
-        gain.onClick=[this]{auto s=fold;s.view=ProcessingView::gain;s.effects=true;setFold(s);};
+        fx.onClick=[this]{if(sof){setSendsOnFaders(0);return;}auto s=fold;s.view=ProcessingView::effects;s.effects=true;setFold(s);};
+        gain.onClick=[this]{if(sof){showSofDestinations(&gain);return;}auto s=fold;s.view=ProcessingView::gain;s.effects=true;setFold(s);};
         railRoute.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
         railEffects.onClick=[this]{auto s=fold;s.effects=!s.effects;setFold(s);};
         railWire.onClick=[this]{auto s=fold;s.wire=!s.wire;setFold(s);};
@@ -1314,7 +1385,8 @@ public:
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
+        if(projection.workspace!=p->workspace)sof=0;
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;selectedEdge=0;layoutDirty=true;queue.clear();}
         std::optional<MixerIntentGate::FxPickerEditorTarget> pickerEditor;
         gate.observe(*p,now(),&pickerEditor);rackGate.observe(*p,now(),&pickerEditor);pflGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
@@ -1323,14 +1395,17 @@ public:
         if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;wireProjectionDirty=true;}
-        if(sof&&!projection.find(sof)){sof=0;queue.dropUnfinished();wireProjectionDirty=true;}
+        if(sof){
+            const auto* target=projection.find(sof);
+            if(!target||!canTargetSendMix(*target)){sof=0;queue.dropUnfinished();wireProjectionDirty=true;}
+        }
         rebind();
         if(completed&&(pending->op=="WIRE_CONNECT"||pending->op=="WIRE_CONNECT_PRE")){
             auto to=decimalId(pending->value);
             if(to)if(const auto* e=projection.sendToMix(pending->channel,*to)){
                 if(pending->op=="WIRE_CONNECT_PRE"){
-                    queue.dropUnfinished();sof=*to;selectedEdge=e->id;
-                    rebind();repaintStatus();
+                    selectedEdge=e->id;
+                    setSendsOnFaders(*to);repaintStatus();
                 }
                 layer.beginAcceptedImpact(e->id);
             }
@@ -1553,7 +1628,7 @@ public:
     std::unordered_map<std::uint64_t,NavigatorLink> navigatorBusSources(std::uint64_t bus)const{
         std::unordered_map<std::uint64_t,NavigatorLink> links;
         const auto* dest=projection.find(bus);
-        if(!dest||!dest->known||dest->role!="GROUP")return links;
+        if(!dest||!canTargetSendMix(*dest))return links;
         std::unordered_map<std::uint64_t,std::vector<std::uint64_t>> successors;
         std::unordered_set<std::uint64_t> linked;
         for(const auto& row:projection.channels)if(row.out){
@@ -1854,28 +1929,33 @@ public:
         }else managerTarget.reset();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}
+    bool sendsOnFadersActive()const noexcept{return sof!=0;}
     void toggleSendsOnFaders(juce::Component* anchor){
         if(sof){setSendsOnFaders(0);return;}
-        if(const auto destination=selectedSendDestination()){
-            setSendsOnFaders(destination);return;
-        }
+        if(const auto destination=selectedSendDestination()){setSendsOnFaders(destination);return;}
+        showSofDestinations(anchor);
+    }
+    void showSofDestinations(juce::Component* anchor){
         if(!anchor||!hasSofWorkspace())return;
-        juce::PopupMenu menu;menu.setLookAndFeel(&panelLook);
-        menu.addSectionHeader("Sends on faders");
+        auto menu=makeMixerSvgMenu();
+        menu.addSectionHeader("Send mix");
         std::vector<std::uint64_t> destinations;
         for(const auto& row:projection.channels)
-            if(isSendsDestination(row)){
+            if(canTargetSendMix(row)){
                 destinations.push_back(row.id);
-                menu.addItem(int(destinations.size()),row.name);
+                menu.addItem(int(destinations.size()),row.name,true,row.id==sof);
             }
-        if(destinations.empty())return;
+        constexpr int addAux=10000;
+        if(destinations.empty())menu.addItem(addAux,"+ Add AUX bus",stripCreationAvailable(MixerStripKind::aux,now()));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
             [safe=juce::Component::SafePointer<NativeMixerBank>(this),context=scalarContext(),
              token=projection.logicalToken,destinations=std::move(destinations)](int item){
-                if(!safe||item<=0||std::size_t(item)>destinations.size()||
-                   !safe->hasSofWorkspace()||safe->projection.logicalToken!=token||!(safe->scalarContext()==context))return;
+                if(!safe||item<=0||!safe->hasSofWorkspace()||safe->projection.logicalToken!=token||
+                   !(safe->scalarContext()==context))return;
+                if(item==addAux){safe->createWorkflowStrip(MixerStripKind::aux);return;}
+                if(std::size_t(item)>destinations.size())return;
                 const auto id=destinations[std::size_t(item-1)];
-                if(const auto* row=safe->projection.find(id);row&&safe->isSendsDestination(*row))
+                if(const auto* row=safe->projection.find(id);row&&safe->canTargetSendMix(*row))
                     safe->setSendsOnFaders(id);
             });
     }
@@ -2173,9 +2253,12 @@ private:
         return {&prev,&bankSelect,&next,&gain,&fx,&globalPower,&sofRibbon,&filter,&addAudio,&pluginRibbon,&midiRibbon,&padRibbon};
     }
     void updateProcessingViewFace(){
-        railEffects.setGainMode(fold.view==ProcessingView::gain);
-        panelTab(fx,fold.view==ProcessingView::effects);
-        panelTab(gain,fold.view==ProcessingView::gain);
+        railEffects.setGainMode(!sof&&fold.view==ProcessingView::gain);
+        gain.setButtonText(sof?"BUS":"GAIN");
+        fx.setButtonText(sof?"MAIN MIX":"FX RACK");
+        panelTab(fx,!sof&&fold.view==ProcessingView::effects);
+        panelTab(gain,sof||fold.view==ProcessingView::gain);
+        sofRibbon.setToggleState(sof!=0,juce::dontSendNotification);
     }
     void layoutMixerCommands(){
         const auto width=hostedRibbonWidth.value_or(getWidth());
@@ -3335,22 +3418,51 @@ private:
         // AUX and FX Return share the canonical FX_RETURN role.
         return row.known&&(row.role=="GROUP"||row.role=="FX_RETURN");
     }
+    bool canTargetSendMix(const ChannelView& row)const{
+        if(isSendsDestination(row))return true;
+        // Keep legal intentional returns to an audio channel; a plain input
+        // without an accepted parallel send is not advertised as a mix bus.
+        return row.known&&row.role=="INPUT"&&std::any_of(projection.edges.begin(),projection.edges.end(),
+            [&row](const auto& edge){return edge.to==row.id&&edge.enabled&&!edge.primary;});
+    }
+    bool sofAddEligible(std::uint64_t source){
+        if(sofEligibilityTarget!=sof||sofEligibilityRevision!=projection.revision||
+           sofEligibilityContext!=scalarContext()||sofEligibilityToken!=projection.logicalToken){
+            sofEligibilityTarget=sof;sofEligibilityRevision=projection.revision;
+            sofEligibilityContext=scalarContext();sofEligibilityToken=projection.logicalToken;
+            sofEligibility=navigatorBusSources(sof);
+        }
+        const auto found=sofEligibility.find(source);
+        return found!=sofEligibility.end()&&found->second==NavigatorLink::choice;
+    }
+    std::unordered_map<std::uint64_t,NavigatorLink> sofEligibility;
+    std::uint64_t sofEligibilityTarget=0,sofEligibilityRevision=0;
+    ScalarContext sofEligibilityContext{};
+    juce::String sofEligibilityToken;
     bool canAddSilentSofSend(std::uint64_t source,std::uint64_t target)const{
         const auto* destination=projection.find(target);
-        if(!destination||!isSendsDestination(*destination)||!hasSofWorkspace()||!wireReady())return false;
+        if(!destination||!canTargetSendMix(*destination)||!hasSofWorkspace()||!wireReady())return false;
         const auto links=navigatorLinks(source);
         const auto link=links.find(target);
         return link!=links.end()&&(link->second==NavigatorLink::send||link->second==NavigatorLink::choice);
     }
     void setSendsOnFaders(std::uint64_t destination){
         if(sof==destination)return;
+        if(destination){
+            const auto* row=projection.find(destination);
+            if(!row||!canTargetSendMix(*row)||!hasSofWorkspace())return;
+        }
+        cancelFxDrag();dismissFxPicker();cancelWireDraft();dismissWireBusChoice();
         queue.dropUnfinished();
         sof=destination;
-        rebind();repaint(0,0,getWidth(),commandHeight);
+        rebind();repaint(0,0,getWidth(),commandHeight);repaintStatus();
     }
     std::uint64_t selectedSendDestination()const{
+        if(const auto* row=projection.find(soundPadSelected?0:visualSelection?visualSelection:selection);
+           row&&isSendsDestination(*row))return row->id;
         for(const auto& e:projection.edges)
-            if(e.id==selectedEdge&&e.enabled&&!e.primary&&e.to!=projection.main&&projection.find(e.to))return e.to;
+            if(e.id==selectedEdge&&e.enabled&&!e.primary)
+                if(const auto* row=projection.find(e.to);row&&canTargetSendMix(*row))return e.to;
         return 0;
     }
     bool selectAcceptedWire(std::uint64_t id){
@@ -3358,7 +3470,7 @@ private:
             if(selectedEdge!=id||selection!=e.from||visualSelection!=e.from||soundPadSelected){
                 soundPadSelected=false;if(soundPad)soundPad->setVisualSelected(false);
                 queue.dropUnfinished();selection=visualSelection=e.from;selectedEdge=id;
-                if(sof&&sof!=e.to)sof=e.primary?0:e.to;
+                // Wire inspection never silently changes the active Send Mix.
                 layoutDirty=true;rebind();
             }
             return true;
@@ -3455,10 +3567,15 @@ private:
     }
     void rebind(){
         const auto* mix=projection.find(sof);
-        const auto sofLabel=mix?"Sends to "+mix->name+" (right-click a fader to add a send; click SOF to return)":juce::String("Sends on faders");
+        const auto sofLabel=mix?"Send mix: "+mix->name+" (MAIN MIX returns to channel levels)":juce::String("Sends on faders");
+        const auto activeLabel=mix?juce::String("SEND"):juce::String("SOF");
+        if(sofRibbon.getButtonText()!=activeLabel)sofRibbon.setButtonText(activeLabel);
+        const auto busLabel=mix?"Change send bus: "+mix->name:juce::String("Input gain");
+        if(gain.getTitle()!=busLabel){gain.setTitle(busLabel);gain.setTooltip(busLabel);}
         if(sofRibbon.getTooltip()!=sofLabel){sofRibbon.setTooltip(sofLabel);sofRibbon.setTitle(sofLabel);}
         if(paintedSofBadge!=sof){
             paintedSofBadge=sof;
+            updateProcessingViewFace();
             if(onMixerRibbonBadgeChanged)onMixerRibbonBadgeChanged();
         }
         syncFxManagerInsert();
@@ -3488,6 +3605,10 @@ private:
                 onIntent(juce::var(request.release()));
             };
             s->onWireMenu=[this](auto id,auto screenPoint){showConnectMenu(id,screenPoint);};
+            s->onSofAdd=[this](auto id,auto target){
+                if(target==sof&&canAddSilentSofSend(id,target)&&!projection.sendToMix(id,target))
+                    send(id,"WIRE_CONNECT_SILENT",decimalText(target),0);
+            };
             s->onOutMenu=[this,strip=s.get()](auto id){showOutMenu(id,strip);};
             s->onInMenu=[this,strip=s.get()](auto id){
                 if(onPickStripInput)onPickStripInput(*strip);
@@ -3512,13 +3633,18 @@ private:
         // send() still serializes topology/format changes and uses exact ACKs.
         const auto& pending=gate.pending;
         const bool geometryBusy=pending&&pending->op!="SET_PROCESSING_FORMAT"&&MixerIntentGate::structural(pending->op);
+        const bool sofReady=sof&&wireReady();
         for(i=0;i<strips.size();++i){
             const auto& row=*visible[i];
+            // Cache topology-derived eligibility for this pass; meter-only
+            // refresh must not recompute a WIRE navigator for every source.
+            const bool canAdd=sof&&row.id!=sof&&row.id!=projection.main&&row.out!=sof&&
+                !projection.sendToMix(row.id,sof)&&sofAddEligible(row.id);
             const bool formatPending=pending&&pending->op=="SET_PROCESSING_FORMAT"&&pending->channel==row.id;
             strips[i]->bind(projection,row,geometryBusy,!soundPadSelected&&(visualSelection?visualSelection:selection)==row.id,sof,
                 stripExtLabel(projection,physicalSnapshot,row.id),
                 formatPending,row.role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
-                row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id));
+                row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id),canAdd,sofReady);
         }
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
@@ -3529,8 +3655,8 @@ private:
         const bool trackAvailable=stripCreationAvailable(MixerStripKind::audio,t);
         addAudio.setEnabled(trackAvailable);syncGlobalFx();syncGroupSelection();
         const bool hasSof=sof||(hasSofWorkspace()&&
-            (selectedSendDestination()||std::any_of(projection.channels.begin(),projection.channels.end(),
-                [this](const auto& row){return isSendsDestination(row);})));
+            (MixerIntentGate::canCreateStrip(projection,MixerStripKind::aux)||selectedSendDestination()||
+             std::any_of(projection.channels.begin(),projection.channels.end(),isSendsDestination)));
         sofRibbon.setEnabled(hasSof);
         // Admission of an in-flight topology command belongs to the dispatcher,
         // not to the resting faces of the other create buttons.

@@ -9,7 +9,7 @@ namespace armix::native_mixer {
 // Layout is presentation state, never a second mixer/session authority.
 // Constants from approved operator composer + qualification capture 46980523898.
 enum class Row : std::size_t { identity, route, effects, wire, pan, keys, fader, footer, count };
-enum class ProcessingView { effects, gain };
+enum class ProcessingView { effects, gain, sends };
 struct FoldState {
     bool route=true, effects=true, wire=false;
     ProcessingView view=ProcessingView::effects;
