@@ -114,7 +114,18 @@
     }
     return selected;
   }
+  // Use the selected, verified release's publish time, not the page build time.
+  const NEW_RELEASE_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+  function updateNewBadge(card, item) {
+    const badge = card.querySelector("[data-release-new]");
+    if (!badge) return;
+    const age = Date.now() - Date.parse(item?.publishedAt);
+    const recent = age >= 0 && age < NEW_RELEASE_WINDOW_MS;
+    badge.hidden = !recent;
+    badge.textContent = recent ? tr("NEW VERSION", "VERSI BARU") : "";
+  }
   function unavailable(card, message) {
+    updateNewBadge(card, null);
     card.classList.remove("is-available");
     const link = card.querySelector("[data-release-link]");
     link.removeAttribute("href");
@@ -130,8 +141,9 @@
     const link = card.querySelector("[data-release-link]");
     const zipped = card.dataset.platform === "windows" && item.name.endsWith("-Setup.zip");
     card.classList.add("is-available");
+    updateNewBadge(card, item);
     card.querySelector("[data-release-state]").textContent =
-      item.prerelease ? tr("EARLY ACCESS", "AKSES AWAL") : tr("AVAILABLE", "TERSEDIA");
+      item.prerelease ? tr("FREE DOWNLOAD", "UNDUH GRATIS") : tr("AVAILABLE", "TERSEDIA");
     card.querySelector("[data-link-label]").textContent =
       zipped ? tr("Download installer ZIP", "Unduh installer ZIP") : (card.dataset.platform === "windows"
         ? tr("Download Windows installer", "Unduh installer Windows") : tr("Download for ", "Unduh untuk ") + labels[card.dataset.platform]);

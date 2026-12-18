@@ -36,12 +36,12 @@ function node() {
 function card(platform) {
   const nodes={};
   for(const id of ['[data-release-link]','[data-release-state]','[data-link-label]',
-                   '[data-release-note]'])nodes[id]=node();
+                   '[data-release-note]','[data-release-new]'])nodes[id]=node();
   return {dataset:{platform},classList:{add(){},remove(){}},
     querySelector(sel){if(!nodes[sel])throw Error('bad selector '+sel);return nodes[sel];},
     nodes};
 }
-async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null) {
+async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en') {
   const cards=['windows','linux','macos'].map(card),summary=node(),hero=node(),calls=[];
   if (seed) {
     const c = cards[0], value = seed;
@@ -55,7 +55,7 @@ async function render(staticCatalog, releases, failLive=false, failStatic=false,
   hero.href='#download';
   const fetch=async url=>{
     calls.push(url);
-    if(url==='./release-catalog.json'){
+    if(url==='./release-catalog.json'||url==='../release-catalog.json'){
       if(failStatic)throw Error('Static catalog unavailable');
       return {ok:true,json:async()=>({schemaVersion:1,
         platforms:{windows:staticCatalog,linux:null,macos:null}})};
@@ -66,6 +66,7 @@ async function render(staticCatalog, releases, failLive=false, failStatic=false,
     return {ok:true,json:async()=>releases};
   };
   runInNewContext(code,{document:{
+    documentElement:{lang},
     querySelectorAll:()=>cards,
     getElementById:id=>id==='release-summary' ? summary : id==='hero-download' ? hero : null
   },navigator:{platform:'Win32'},fetch,URL});
@@ -184,4 +185,24 @@ test('verified public Beta replaces cached Alpha and is labeled Beta', async()=>
   assert.match(nodes['[data-release-link]'].href,/beta\.1-Windows-x64-Setup\.zip$/);
   assert.match(nodes['[data-release-note]'].textContent,/Public beta/);
   assert.doesNotMatch(nodes['[data-release-note]'].textContent,/Alpha preview/);
+});
+
+test('fresh verified version gets a localized badge and keeps the free download status', async()=>{
+  const bundle = {...local(5),publishedAt:new Date(Date.now()-60000).toISOString()};
+  for(const [lang,label,free] of [['en','NEW VERSION','FREE DOWNLOAD'],['id','VERSI BARU','UNDUH GRATIS']]){
+    const {cards}=await render(bundle,[],true,false,null,lang);
+    const nodes=cards[0].nodes;
+    assert.equal(nodes['[data-release-new]'].textContent,label);
+    assert.equal(nodes['[data-release-new]'].hidden,false);
+    assert.equal(nodes['[data-release-state]'].textContent,free);
+    assert.equal(cards[1].nodes['[data-release-new]'].hidden,true);
+  }
+});
+test('past, future and invalid publish times never show a new-version badge', async()=>{
+  for(const time of [Date.now()-15*86400000,Date.now()+86400000,NaN]){
+    const bundle={...local(5),publishedAt:Number.isFinite(time)?new Date(time).toISOString():'invalid'};
+    const {cards}=await render(bundle,[],true);
+    assert.equal(cards[0].nodes['[data-release-new]'].hidden,true);
+    assert.equal(cards[0].nodes['[data-release-new]'].textContent,'');
+  }
 });

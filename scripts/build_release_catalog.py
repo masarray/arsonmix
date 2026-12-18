@@ -161,7 +161,7 @@ def hydrate_landing(html_source, verified):
         card = card.replace('class="os-card"', 'class="os-card is-available"', 1)
         card = card.replace(f'data-platform="{platform}"',
                             f'data-platform="{platform}"{additional}', 1)
-        status = "EARLY ACCESS" if item["prerelease"] else "AVAILABLE"
+        status = "FREE DOWNLOAD" if item["prerelease"] else "AVAILABLE"
         label = ("Download installer ZIP" if platform == "windows" and
                  name.endswith("-Setup.zip") else
                  "Download Windows installer" if platform == "windows" else
