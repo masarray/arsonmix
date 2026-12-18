@@ -37,7 +37,8 @@ class LandingReleaseContract(unittest.TestCase):
             for obsolete in ("5 GB free", "10 GB free", "i5-8250U", "i5-1235U"):
                 self.assertNotIn(obsolete, block)
                 self.assertNotIn(obsolete, md)
-            self.assertIn("Compact installer", html)
+            self.assertIn("Browser Runtime included in Setup", block)
+            self.assertNotIn("Microsoft Edge WebView2 Runtime", block)
             for phrase in ("no ssd required", "no dedicated gpu or ssd required",
                            "try on older pcs", "try first"):
                 self.assertNotIn(phrase, html.lower())
