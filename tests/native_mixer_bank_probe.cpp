@@ -29,6 +29,22 @@ struct NativeSmartIoToastRenderProbe {
     static bool containsControl(NativeSmartIoToast& toast,juce::Component& control){
         return toast.narrationBounds.contains(toast.getLocalArea(&control,control.getLocalBounds()));
     }
+    static bool compactOffer(NativeSmartIoToast& toast,juce::Component& action){
+        const auto shell=toast.narrationBounds,art=toast.artworkBounds();
+        const auto actionBounds=toast.getLocalArea(&action,action.getLocalBounds());
+        const float textBottom=float(toast.narrationTextBounds.getY())+toast.narrationLayout.getHeight();
+        const float tip=toast.bubbleTailY()+2.f;
+        return shell.getY()<=4&&shell.getHeight()<toast.getHeight()-30&&
+            shell.contains(actionBounds)&&textBottom<=float(actionBounds.getY())&&
+            textBottom>=float(actionBounds.getY()-10)&&
+            tip>=float(art.getY()+16)&&tip<=float(art.getY()+23)&&
+            std::abs((shell.getX()-11)-art.getRight())<=4;
+    }
+    static juce::Image settledOfferRaster(NativeSmartIoToast& toast){
+        toast.narrationEntranceSettled=true;
+        toast.setBubbleControlAlpha(1.f);
+        return toast.createComponentSnapshot(toast.getLocalBounds(),false);
+    }
     static void forceNarrationMotion(NativeSmartIoToast& toast){
         toast.narrationMotionEnabled=true;toast.narrationEntranceSettled=false;
     }
@@ -4707,6 +4723,27 @@ int runBankProbe(int argc,char** argv){
             check(selected==3&&!row0->isVisible(),"explicit mode returns its original identity once");
             sample.clearStatus();
             auto* grip=sample.findChildWithID("mixer.smartIo.grip");
+            {
+                NativeSmartIoToast micOffer;
+                micOffer.setPositionFile(preferences.getChildFile("id-offer").getChildFile("position.txt"));
+                micOffer.placeIn(area,NativeSmartIoToast::preferredWidth);
+                micOffer.setOverlayAvailable(true);
+                auto* language=dynamic_cast<juce::Button*>(micOffer.findChildWithID("mixer.smartIo.languageId"));
+                check(language&&language->isVisible(),"Indonesian mic offer fixture language button");
+                language->onClick();
+                micOffer.setInputOffer("Maono ASIO / Maono MIC In 1");
+                check(NativeSmartIoToastRenderProbe::compactOffer(micOffer,micOffer.primaryAction()),
+                    "mic offer fits its copy and buttons; the raised bubble still points at the robot head");
+                if(argc>1){
+                    const auto output=juce::File::getCurrentWorkingDirectory()
+                        .getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-assistant-compact-bubble.png");
+                    check(!output.exists()||output.deleteFile(),"clear old compact bubble evidence");
+                    const auto raster=NativeSmartIoToastRenderProbe::settledOfferRaster(micOffer);
+                    juce::FileOutputStream stream(output);
+                    check(raster.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),
+                        "capture actual compact Indonesian mic-offer bubble");
+                }
+            }
             const auto stable=sample.getBounds();
             const auto inspectNarration=[&](NativeSmartIoToast::Stage stage,const juce::String& message){
                 if(stage==NativeSmartIoToast::Stage::sessionRestored){

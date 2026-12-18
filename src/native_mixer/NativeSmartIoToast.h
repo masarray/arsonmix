@@ -411,7 +411,7 @@ public:
         relayoutPlacement();
         device=endpoint.substring(0,96);
         hint=detail.substring(0,180);
-        rebuildNarration();
+        resized();
         setTitle(caption());
         setDescription(device + " - " + hint);
         started=juce::Time::getMillisecondCounter();
@@ -541,12 +541,14 @@ private:
     }
     float bubbleTailY()const noexcept{
         return juce::jlimit(float(narrationBounds.getY()+15),float(narrationBounds.getBottom()-15),
-            float(artworkBounds().getY()+20));
+            float(artworkBounds().getY()+18));
     }
     void rebuildNarration(){
         const auto art=artworkBounds();
         const int x=art.getRight()+7;
-        narrationBounds={x,7,juce::jmax(0,getWidth()-x-8),juce::jmax(0,getHeight()-16)};
+        constexpr int bubbleTop=3, textInset=8;
+        const int availableHeight=juce::jmax(0,getHeight()-bubbleTop-8);
+        narrationBounds={x,bubbleTop,juce::jmax(0,getWidth()-x-8),availableHeight};
         const auto question=languagePending?
             juce::String::fromUTF8("Kamu nyaman ngobrol pakai Bahasa atau English?"):
             choiceSelected?(choiceGroup?choiceRows[*choiceGroup].label:choiceQuestion):hint;
@@ -566,12 +568,23 @@ private:
             copy.append((informativeTitle?"\n":"")+identity,heading,ink);
         if(question.isNotEmpty())
             copy.append((copy.getText().isNotEmpty()?"\n":"")+question,normal,ink);
-        // Keep copy clear of the close button and reserve room for actions.
-        narrationTextBounds=narrationBounds.reduced(12,8).withTrimmedRight(23);
+        // Size the speech shell to the wrapped copy, not to the full popup.
+        // The transparent peer stays stable (dragging, animation, and placement).
+        const int textWidth=juce::jmax(1,narrationBounds.getWidth()-24-23);
+        const int actionsHeight=hasActions()?(narrationBounds.getWidth()-24<160?58:29):0;
+        if(!choiceSelected){
+            narrationLayout.createLayout(copy,float(textWidth));
+            const int compactHeight=juce::jmax(54,2*textInset+actionsHeight+
+                int(std::ceil(narrationLayout.getHeight())));
+            narrationBounds=narrationBounds.withHeight(juce::jmin(availableHeight,compactHeight));
+        }
+        // Mirror the action row in resized(), and leave room for close at top right.
+        narrationTextBounds=narrationBounds.reduced(12,textInset).withTrimmedRight(23);
         if(choiceSelected)narrationTextBounds=narrationTextBounds.withHeight(43);
-        else if(hasActions())narrationTextBounds=narrationTextBounds.withTrimmedBottom(narrationBounds.getWidth()-24<160?58:29);
-        narrationLayout.createLayout(copy,float(juce::jmax(1,narrationTextBounds.getWidth())),
-            float(juce::jmax(1,narrationTextBounds.getHeight())));
+        else if(actionsHeight>0)narrationTextBounds=narrationTextBounds.withTrimmedBottom(actionsHeight);
+        if(choiceSelected||narrationLayout.getHeight()>float(narrationTextBounds.getHeight()))
+            narrationLayout.createLayout(copy,float(textWidth),
+                float(juce::jmax(1,narrationTextBounds.getHeight())));
         grip.setSurfaces(art.toFloat(),narrationBounds.toFloat());
     }
     void drawNarrationSkin(juce::Graphics& g) const {
@@ -921,7 +934,7 @@ private:
         const float artWidth=juce::jmin(96.f,body.getWidth()*.28f);
         const auto artArea=body.withHeight(81.f);
         const auto height=juce::jlimit(1.f,60.f,artArea.getHeight()-5.f);
-        return juce::Rectangle<float>(body.getX()+5.f,artArea.getCentreY()-height*.5f,artWidth,height).toNearestInt();
+        return juce::Rectangle<float>(body.getX()+5.f,artArea.getCentreY()-height*.5f+6.f,artWidth,height).toNearestInt();
     }
     juce::Rectangle<int> robotRepaintBounds() const noexcept {
         const auto art=artworkBounds();
