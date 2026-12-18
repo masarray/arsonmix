@@ -1014,6 +1014,9 @@ public:
             held?"Autosave restored · MAIN paused":"Latest autosaved settings restored");
     }
     void offerStarterSoundPad(bool available,bool hasStarterEffects=false){
+        // A still-live SoundPad suggestion must not reappear on the next
+        // CONTROL tick while the operator is in a mic walkthrough.
+        available=available&&!guidedVocal_;
         if(available&&!assistantSoundPadVisible_)assistantPacing_.spoke(assistantNow());
         assistantSoundPadVisible_=available;
         smartIoToast.setStarterSoundPadOffer(available,hasStarterEffects);
