@@ -97,3 +97,20 @@ test('production broker registers static code for new documents without opening 
     assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
     assert.match(broker,/Never cancel navigations, media, subframes, styles, or fetch\/XHR/);
 });
+
+test('broker arms persisted opt-in at document start with a bounded YouTube navigation wait', () => {
+    const panel = read('src/browser/NativeBrowserWorkspace.h');
+    assert.match(panel, /bool adFilterRequested_\{\}/);
+    assert.match(panel, /restoreAdFilterPreference\(blockAds.isBool\(\)&&bool\(blockAds\)\)/);
+    assert.match(panel, /setProperty\("blockAds",panel_\.session\.adFilterPreference\(\)\)/);
+    assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
+    assert.match(panel, /m&&m->push\(event\)\)\{\s*adFilterRequested_=event.a!=0/);
+    assert.match(broker, /HasSwitch\("armix-block-ads"\)/);
+    assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?startFilter\?std::string\("about:blank"\):initial/);
+    assert.match(broker, /setFilterWanted\(true\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
+    assert.match(broker, /if\(enabled&&!filterWanted_\)pageFilterDeadline_=GetTickCount64\(\)\+400/);
+    assert.match(broker, /requested&&!registered&&now<deadline/);
+    assert.match(broker, /waitingForPageFilter\(url\)\)\{deferredFilterUrl_=std::move\(url\);break;\}/);
+    const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
+    assert.doesNotMatch(request, /Reload|pausePageMedia|LoadURL|audio_/);
+});

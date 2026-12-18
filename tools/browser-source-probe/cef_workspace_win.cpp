@@ -49,6 +49,21 @@ int nextZoom(int percent,int direction)noexcept{
     return zoomSteps.front();
 }
 bool webUrl(const std::string& url){return url.rfind("https://",0)==0||url.rfind("http://",0)==0;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+constexpr bool holdYouTubeNavigation(std::string_view url,bool requested,bool registered,
+                                     ULONGLONG now,ULONGLONG deadline)noexcept{
+    return requested&&!registered&&now<deadline&&
+        (url=="https://www.youtube.com"||url.starts_with("https://www.youtube.com/")||
+         url=="https://youtube.com"||url.starts_with("https://youtube.com/")||
+         url.starts_with("https://youtu.be/"));
+}
+static_assert(holdYouTubeNavigation("https://www.youtube.com/watch?v=1",true,false,399,400));
+static_assert(holdYouTubeNavigation("https://youtu.be/1",true,false,399,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com/",true,false,400,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com/",true,true,5,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com/",false,false,5,400));
+static_assert(!holdYouTubeNavigation("https://www.youtube.com.evil.example/",true,false,5,400));
+#endif
 class WorkspaceClient;
 class Tick final:public CefTask {
 public: explicit Tick(CefRefPtr<WorkspaceClient> c);
@@ -61,9 +76,9 @@ class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public Ce
 #endif
 {
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl)
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false)
         :ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
-         awaitPrearmedCapture_(!pendingInitialUrl_.empty()){
+         awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
 
         readGeometry(Mail::load(ui_.geometry));
     }
@@ -200,6 +215,13 @@ public:
         Mail::store(ui_.heartbeat,static_cast<LONG64>(GetTickCount64()));
         auto host=browser_->GetHost();
         if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        if(filterAtStartup_&&!filterStartupArmed_){
+            filterStartupArmed_=true;
+            setFilterWanted(true);
+            deferredFilterUrl_="https://www.youtube.com/";
+        }
+#endif
         if(awaitPrearmedCapture_){
             const auto state=capture_.load();
             if(state==Capture::lost||(!pendingInitialUrl_.empty()&&GetTickCount64()>=captureDeadline_)){
@@ -226,6 +248,7 @@ public:
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
 #if defined(ARMIX_BROWSER_AD_FILTER)
         syncAdFilter();
+        flushFilterNavigation(); // coalesce the launcher default and user URL
 #endif
         if(mediaRequest_&&GetTickCount64()-mediaStarted_>=5000){
             mediaRequest_=0;setMediaState(Mail::MediaState::blocked);
@@ -247,6 +270,24 @@ private:
 #endif
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
+    void setFilterWanted(bool enabled){
+        if(enabled&&!filterWanted_)pageFilterDeadline_=GetTickCount64()+400;
+        filterWanted_=enabled;
+        if(filterWanted_)armix_ad_filter_begin();
+        configurePageFilter();
+        syncAdFilter();
+    }
+    bool waitingForPageFilter(std::string_view url)const noexcept{
+        return holdYouTubeNavigation(url,filterWanted_,!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
+    }
+    void flushFilterNavigation(){
+        if(deferredFilterUrl_.empty()||waitingForPageFilter(deferredFilterUrl_))return;
+        if(auto frame=browser_->GetMainFrame()){
+            const auto url=std::move(deferredFilterUrl_);
+            deferredFilterUrl_.clear();
+            frame->LoadURL(url);
+        }
+    }
     void configurePageFilter(){
         if(!browser_)return;
         auto host=browser_->GetHost();
@@ -301,6 +342,9 @@ private:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
     }
+    ULONGLONG pageFilterDeadline_{};
+    std::string deferredFilterUrl_;
+    bool filterStartupArmed_{};
     int pageFilterRequest_{};
     bool pageFilterAdding_{};
     CefString pageFilterId_;
@@ -385,7 +429,15 @@ private:
         using O=Mail::Op;
         CefMouseEvent mouse;mouse.x=e.a;mouse.y=e.b;mouse.modifiers=e.modifiers;
         switch(e.op){
-            case O::navigate: {const std::string url(e.text,strnlen(e.text,Mail::textSize));if(webUrl(url))b->GetMainFrame()->LoadURL(url);break;}
+            case O::navigate: {
+                std::string url(e.text,strnlen(e.text,Mail::textSize));
+                if(!webUrl(url))break;
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                if(waitingForPageFilter(url)){deferredFilterUrl_=std::move(url);break;}
+                deferredFilterUrl_.clear();
+#endif
+                b->GetMainFrame()->LoadURL(url);break;
+            }
             case O::back:if(b->CanGoBack())b->GoBack();break;
             case O::forward:if(b->CanGoForward())b->GoForward();break;
             case O::reload:b->Reload();break;
@@ -393,10 +445,7 @@ private:
             case O::toggleMedia:togglePageMedia(b,e);break;
             case O::setAdFilter:
 #if defined(ARMIX_BROWSER_AD_FILTER)
-                filterWanted_=e.a!=0;
-                if(filterWanted_)armix_ad_filter_begin();
-                configurePageFilter();
-                syncAdFilter();
+                setFilterWanted(e.a!=0);
 #endif
                 break;
             case O::mouseMove:case O::mouseLeave:h->SendMouseMoveEvent(mouse,e.op==O::mouseLeave);break;
@@ -437,6 +486,7 @@ private:
     ULONGLONG mediaStarted_{};
     std::string pendingInitialUrl_;
     const bool awaitPrearmedCapture_;
+    [[maybe_unused]] const bool filterAtStartup_;
     std::atomic<Capture> capture_{Capture::waiting};
     ULONGLONG captureDeadline_=0;
     LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
@@ -449,7 +499,9 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture):ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture){}
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch)
+        :ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
+         filterOnLaunch_(filterOnLaunch){}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
 #if defined(ARMIX_CEF_PREARM_QUALIFICATION)
     void OnBeforeCommandLineProcessing(const CefString& type,CefRefPtr<CefCommandLine> command)override{
@@ -500,11 +552,18 @@ addEventListener('click',async()=>{
         // before a page plays. Stock runtimes can't accidentally pass this.
         if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,initial),"",settings,nullptr,context))CefQuitMessageLoop();
 #else
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{}),initial,settings,nullptr,context))CefQuitMessageLoop();
+        bool startFilter=false;
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        startFilter=filterOnLaunch_&&!fixture_;
+#endif
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter),
+            startFilter?std::string("about:blank"):initial,settings,nullptr,context))CefQuitMessageLoop();
 #endif
     }
 private:
-    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;IMPLEMENT_REFCOUNTING(WorkspaceApp);
+    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;
+    [[maybe_unused]] bool filterOnLaunch_;
+    IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
@@ -527,6 +586,6 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     Mail::store(viewport.get()->startupStage,2);
     if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
-        cmd->HasSwitch("armix-workspace-resume-fixture")),sandbox)){CloseHandle(parent);return 5;}
+        cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }

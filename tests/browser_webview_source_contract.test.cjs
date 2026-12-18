@@ -395,6 +395,9 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
  assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE"]);
  const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
- assert.match(toggle,/armix_ad_filter_begin\(\)/);
+ assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
+ const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
+ assert.match(request,/armix_ad_filter_begin\(\)/);
+ assert.doesNotMatch(request,/Reload|audio_|pausePageMedia|LoadURL/);
  assert.doesNotMatch(toggle,/Reload|audio_|pausePageMedia|LoadURL/);
 });

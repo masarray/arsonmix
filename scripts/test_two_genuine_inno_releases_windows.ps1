@@ -2,7 +2,7 @@
 # Opt-in FAT ONLY: two genuine historical ArSonMix releases, update,
 # rollback, user-data retention. Not used by the low-cost PR smoke path.
 # This requires a disposable GitHub Windows runner, NEVER a user PC.
-param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta,[switch]$QualificationOnly,[switch]$WebViewBeta)
+param([string]$CandidateInstaller="",[string]$CandidateSource="",[switch]$M9Beta,[switch]$QualificationOnly,[switch]$WebViewBeta,[switch]$NativeSvgPreview,[string]$NativeEvidenceDir="")
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if($env:GITHUB_ACTIONS -cne 'true' -or
@@ -45,10 +45,22 @@ if($QualificationOnly){
     $candidateRef='qualification/m9-beta-windows-rc'
     $candidateLabel='untagged M9 Windows qualification'
 }
-if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta){
+if($NativeSvgPreview) {
+    if($M9Beta -or $QualificationOnly -or $WebViewBeta -or $env:ARMIX_RELEASE_TAG -or
+       $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
+       $env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -or
+       [string]::IsNullOrWhiteSpace($NativeEvidenceDir)) {
+        throw 'Native migration requires private, exact-source PR qualification'
+    }
+}
+if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta -or $NativeSvgPreview){
+    $exactCandidate=if($NativeSvgPreview){
+        (git rev-parse HEAD).Trim() -ceq $CandidateSource
+    }else{
+        $CandidateSource -ceq $env:GITHUB_SHA -and $env:GITHUB_REF_NAME -ceq $candidateRef
+    }
     if(-not $bridge -or $CandidateSource -cnotmatch '^[a-f0-9]{40}$' -or
-       $CandidateSource -cne $env:GITHUB_SHA -or
-       $env:GITHUB_REF_NAME -cne $candidateRef -or
+       -not $exactCandidate -or
        $env:GITHUB_REPOSITORY -cne $repo){
         throw 'Exact ArSonMix release source required for installer migration FAT'
     }
@@ -58,12 +70,24 @@ if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta){
        $candidateReceipt.installerSha256 -cne (Get-FileHash -LiteralPath $CandidateInstaller -Algorithm SHA256).Hash.ToLowerInvariant()){
         throw 'Candidate installer differs from its verified receipt'
     }
+    if($NativeSvgPreview -and (
+       $candidateReceipt.certification -cne 'NATIVE_SVG_PRIVATE_PREVIEW__NOT_PUBLIC_FAT' -or
+       $candidateReceipt.guiStartup -cne 'NATIVE_JUCE_PRIMARY_READY_NO_AUDIO' -or
+       $candidateReceipt.browserRuntimeInstall -cne 'VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE')){
+        throw 'Candidate is not a verified Native SVG offline preview'
+    }
 }
 $matrix=@(
     @{tag='v0.5.0-alpha.4';sha='7447d82e84a52e583c7e4c30b9a7bbcded1abd11'},
     @{tag='v0.5.0-alpha.5';sha='d7cf109ad1d45f0666431ce748d72572dd49facc'}
 )
-if($WebViewBeta){
+if($NativeSvgPreview){
+    $matrix=@(@{
+        tag='v0.5.0-beta.6'
+        sha='b12142f5a624602f5425817a5aa738a211a340bc'
+        installerSha='5a3e080ad170a88a7c3cf96a1fd713f6e872fc595d53a89ad007650e3667be66'
+    })
+}elseif($WebViewBeta){
     if(('v'+$candidateReceipt.appVersion) -cne $candidateTag){throw 'WebView installer version mismatch'}
     if($candidateTag -ceq 'v0.5.0-beta.3'){
         $matrix=@(@{tag='v0.5.0-beta.2';sha='b3cbfb933b8225bc44f6a6e46942835381ac6d20'})
@@ -132,6 +156,10 @@ function Verify-Installed([string]$sha,[string]$label) {
     Assert-True ((Get-Content -LiteralPath $sentinel -Raw) -ceq 'real-release-upgrade-and-rollback') "$label private .smix changed"
     Assert-True ((Get-Content -LiteralPath $installSentinel -Raw) -ceq 'first-party-unrecognized-user-file') "$label install-local user file deleted"
 }
+function Verify-InstalledBrowserRuntime([string]$sha,[string]$label) {
+    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha
+    if($LASTEXITCODE -ne 0){throw "$label installed BrowserRuntime does not match its source"}
+}
 $downloaded=@()
 try {
     foreach($item in $matrix) {
@@ -153,6 +181,9 @@ try {
         Fetch-Verified $sumAsset $sums
         $proof=Get-Content -LiteralPath $proofFile -Raw | ConvertFrom-Json
         $digest=([string]$installerAsset.digest).Substring(7)
+        if($NativeSvgPreview){
+            Assert-True ($digest -ceq $item.installerSha) 'Official Beta.6 installer differs from pinned release'
+        }
         Assert-True ($proof.sourceCommit -ceq $item.sha -and
                      $proof.installerSha256 -ceq $digest) "Release installer provenance disagrees with official SHA"
         $line=$digest+'  '+$name
@@ -163,6 +194,48 @@ try {
             if($LASTEXITCODE -ne 0){throw "Published $tag attestation failed; did not run installer"}
         }
         $downloaded+=@{sha=$item.sha;tag=$tag;installer=$installer}
+    }
+    if($NativeSvgPreview){
+        $baseline=$downloaded[0]
+        Run-Silent $baseline.installer 'Beta.6 baseline'
+        Verify-Installed $baseline.sha 'Beta.6 baseline'
+        Verify-InstalledBrowserRuntime $baseline.sha 'Beta.6 baseline'
+        Run-Silent $CandidateInstaller 'Native in-place upgrade'
+        Verify-Installed $CandidateSource 'Native in-place upgrade'
+        Verify-InstalledBrowserRuntime $CandidateSource 'Native in-place upgrade'
+        & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir $install `
+            -EvidenceDir (Join-Path $NativeEvidenceDir 'native-startup') -ExpectedSha $CandidateSource -NativeSvgField -InstalledLayout
+        if(-not $?){throw 'Native GUI failed after authentic Beta.6 upgrade'}
+        # Native adds runtime notices/files the immutable Beta.6 Setup does not own.
+        # Use the normal per-user uninstaller, not a test-only folder deletion.
+        $nativeUninstaller=Join-Path $install 'unins000.exe'
+        Assert-True (Test-Path -LiteralPath $nativeUninstaller -PathType Leaf) 'Native uninstaller missing'
+        $u=Start-Process -FilePath $nativeUninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+        try {Assert-True ($u.ExitCode -eq 0) 'Native uninstall failed during manual rollback'} finally {$u.Dispose()}
+        Assert-True (Test-Path -LiteralPath $sentinel -PathType Leaf) 'Native uninstall removed private .smix'
+        Assert-True (Test-Path -LiteralPath $installSentinel -PathType Leaf) 'Native uninstall removed unknown user file'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $install 'ArSonMix.exe'))) 'Native executable remains after uninstall'
+        Run-Silent $baseline.installer 'Beta.6 manual rollback'
+        Verify-Installed $baseline.sha 'Beta.6 manual rollback'
+        Verify-InstalledBrowserRuntime $baseline.sha 'Beta.6 manual rollback'
+        New-Item -ItemType Directory -Force -Path $NativeEvidenceDir | Out-Null
+        [ordered]@{
+            schema='arsonmix.native-installer-migration.v1'
+            baselineTag=$baseline.tag
+            baselineSourceCommit=$baseline.sha
+            baselineInstallerSha256=$matrix[0].installerSha
+            candidateSourceCommit=$CandidateSource
+            candidateInstallerSha256=$candidateReceipt.installerSha256
+            installedNativeGui='READY_NO_AUDIO'
+            preservedUserFiles=$true
+            manualRollback=$true
+            manualRollbackMethod='UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'
+            automaticRollback='NOT_TESTED'
+            hardwareFat='PENDING'
+            publicRelease=$false
+        } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $NativeEvidenceDir 'NATIVE_INSTALLER_MIGRATION.json') -Encoding utf8
+        Write-Host 'NATIVE_AUTHENTIC_BETA6_UPGRADE_AND_MANUAL_ROLLBACK_PASS'
+        return
     }
     if($bridge){
         $baselineTag=$downloaded[0].tag

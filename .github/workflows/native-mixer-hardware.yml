@@ -538,6 +538,16 @@ jobs:
         run: |
           & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -NativeSvgInstallerPreview
           if (-not $?) { exit 1 }
+      - name: Migrate signed public Beta.6 to this exact Native Setup and roll back
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          & ./scripts/test_two_genuine_inno_releases_windows.ps1 -NativeSvgPreview `
+            -CandidateSource $env:EXPECTED_SOURCE_SHA -CandidateInstaller installer-output/ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe `
+            -NativeEvidenceDir installer-output/native-migration
+          if (-not $?) { exit 1 }
+          if (!(Test-Path -LiteralPath installer-output/native-migration/NATIVE_INSTALLER_MIGRATION.json)) { throw 'NATIVE_MIGRATION_RECEIPT_MISSING' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ArSonMix-NativeSVG-Setup-PREVIEW-${{ github.event.pull_request.head.sha }}
@@ -545,6 +555,7 @@ jobs:
             installer-output/ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe
             installer-output/INSTALLER_PROVENANCE.json
             installer-output/native-startup/native-startup.json
+            installer-output/native-migration/NATIVE_INSTALLER_MIGRATION.json
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

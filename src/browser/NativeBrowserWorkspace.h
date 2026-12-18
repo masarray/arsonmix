@@ -134,6 +134,7 @@ public:
         auto command=exe.getFullPathName().quoted()+" --armix-pcm-map="+pcmName.quoted()+
             " --armix-ui-map="+uiName.quoted()+" --armix-parent-pid="+juce::String(GetCurrentProcessId())+" --force-dark-mode";
         if(profile_.getFullPathName().isNotEmpty())command+=" --armix-profile="+profile_.getFullPathName().quoted();
+        if(adFilterRequested_)command+=" --armix-block-ads";
         std::wstring writable(command.toWideCharPointer());
         PROCESS_INFORMATION pi{};
         if(!job_.launch(exe.getFullPathName().toWideCharPointer(),writable.data(),
@@ -301,14 +302,21 @@ public:
 #endif
         return AdFilter::unsupported;
     }
-    void toggleAdFilter(){
+    void restoreAdFilterPreference(bool requested) noexcept {adFilterRequested_=requested;}
+    bool adFilterPreference()const noexcept{return adFilterRequested_;}
+    bool toggleAdFilter(){
 #if defined(_WIN32)
         const auto state=adFilter();
         if(state!=AdFilter::unsupported&&state!=AdFilter::unavailable){
             Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=state==AdFilter::off;
-            if(auto* m=ui_.get();m&&!m->push(event))status="Browser input busy; retry";
+            if(auto* m=ui_.get();m&&m->push(event)){
+                adFilterRequested_=event.a!=0;
+                return true; // remember accepted user intent, not a filter-ready receipt
+            }
+            status="Browser input busy; retry";
         }
 #endif
+        return false;
     }
     juce::String status{"Browser idle"};
 private:
@@ -353,6 +361,7 @@ private:
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
+    bool adFilterRequested_{}; // explicit opt-in, retained across broker recovery
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
     armix::browser::BrowserViewportMapping ui_;
@@ -945,7 +954,9 @@ public:
                     if(i==1)juce::SystemClipboard::copyTextToClipboard(url);
                     else if(i==2)safe->reloadPage();
                     else if(i==11)juce::SystemClipboard::copyTextToClipboard(safe->session.startupTiming());
-                    else if(i==10)safe->session.toggleAdFilter();
+                    else if(i==10){
+                        if(safe->session.toggleAdFilter()&&safe->onFilterPreference)safe->onFilterPreference();
+                    }
                     else if(i==3){if(safe->onClose)safe->onClose();}
                     else if(i==8){if(safe->onHide)safe->onHide();}
                     else if(i==4){if(safe->bookmarks.contains(url))safe->bookmarks.removeString(url);
@@ -963,7 +974,8 @@ public:
         back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("8D-SonKu demo on YouTube");more.setTitle("Browser menu and bookmarks");
     }
     ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
-    std::function<void(BrowserDock)> onDock;std::function<void()> onFloat,onPreferences,onHide,onQuietHide,onClose,onAudioStarted;
+    std::function<void(BrowserDock)> onDock;
+    std::function<void()> onFloat,onPreferences,onFilterPreference,onHide,onQuietHide,onClose,onAudioStarted;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
     void syncPresentation(){viewport.visibilityChanged();}
     void ensureStarted(bool requestAudio=true){
@@ -1196,11 +1208,14 @@ public:
         panel_.onDock=[this](auto side){model.dock(side);change();save();};
         panel_.onFloat=[this]{if(floating_||model.placement==armix::browser::Placement::floating)model.dockBack();else model.undock();change();save();};
         panel_.onPreferences=[this]{startTimer(450);};
+        panel_.onFilterPreference=[this]{save();};
         panel_.onHide=[this]{hide();};panel_.onClose=[this]{close();};
         panel_.onQuietHide=[this]{hideAndMute();};
         panel_.onAudioStarted=[this]{if(onAudioRequested)onAudioRequested();};
         if(prefs_.existsAsFile()&&prefs_.getSize()<=262144){
             const auto p=juce::JSON::parse(prefs_);
+            const auto blockAds=p.getProperty("blockAds",{});
+            panel_.session.restoreAdFilterPreference(blockAds.isBool()&&bool(blockAds));
             // V8 had no visible state. Apply the new 50:50 YouTube welcome
             // once on upgrade, preserving bookmarks; subsequent starts
             // restore the actual explicit user choice from this same file.
@@ -1392,6 +1407,7 @@ private:
         stopTimer();scheduleSave();if(prefs_.getFullPathName().isEmpty())return;
         auto p=std::make_unique<juce::DynamicObject>();p->setProperty("schema",1);
         p->setProperty("visible",model.visible);p->setProperty("url",panel_.savedAddress());
+        p->setProperty("blockAds",panel_.session.adFilterPreference());
         const auto& generation=startupApplied_&&setupWelcome_.isNotEmpty()?setupWelcome_:seenWelcome_;
         if(generation.isNotEmpty())p->setProperty("welcomeGeneration",generation);
         p->setProperty("side",model.side==BrowserDock::left?"left":"right");
