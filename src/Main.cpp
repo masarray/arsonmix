@@ -7689,7 +7689,7 @@ private:
         ack->setProperty("ok",result.accepted);
         ack->setProperty("error",result.error?result.error:"NATIVE_CHANNEL_DELETE_UNKNOWN");
         ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativeTrackDeleteAck",juce::var(ack.release()));
+        publishPhysicalPatchAck("arMixNativeTrackDeleteAck",juce::var(ack.release()));
         if(result.accepted&&orbit_.active()&&nativeOrbitChannelId_==rawId.toString())stopOrbit();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(result.accepted&&activeRuntimeOrbit_&&activeRuntimeOrbit_->channel==rawId.toString())stopRuntimeOrbit();
