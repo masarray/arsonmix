@@ -13,7 +13,7 @@
 #include "../../engine/lms/OfflineSpeakerEditor.h"
 #include <BinaryData.h>
 #include <ARMixReverbInterBinary.h>
-#include <charconv>
+#include "../../engine/core/FiniteDecimalText.h"
 
 namespace armix::lms::ui {
 // UI owns only selection, gesture and viewport state. Native session owns DSP
@@ -540,8 +540,7 @@ class NativeDlmsWorkspace final : public juce::Component, private juce::Timer {
     void finishEntry(){
         if(!entryActive_)return;
         const auto input=numeric_.getText().trim().toStdString();double value=0.;
-        const auto result=std::from_chars(input.data(),input.data()+input.size(),value);
-        if(result.ec!=std::errc{}||result.ptr!=input.data()+input.size()||!std::isfinite(value)){notice_="Enter a valid number";repaint();return;}
+        if(!armix::numeric::parseFiniteDecimal(input,value)){notice_="Enter a valid number";repaint();return;}
         if(entryRev_!=model_.revision()){cancelEntry();notice_="Design changed / enter again";repaint();return;}
         if(scalarEdit(field_,fieldBand_,value,entryRev_)){cancelEntry();grabKeyboardFocus();}
     }

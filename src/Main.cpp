@@ -5049,7 +5049,7 @@ private:
 #if defined(ARMIX_NATIVE_LEGACY_HARMONY_EDITOR)
     std::uint64_t detachedFxSequence_=0;
     bool bindDetachedBuiltInFx(juce::AudioProcessorEditor& editor,LogicalVendorEditor& fx){
-        using namespace armix::ui;
+        namespace detached_fx=::armix::ui::detached_fx;
         if(!detached_fx::supports(fx.insert.catalogId))return false;
         auto* identity=fx.processor.get();
         const auto power=[this,identity]{return logicalEditorFxPower(identity);};
@@ -5067,7 +5067,7 @@ private:
         if(opening.isEmpty())return false;
         const bool bound=detached_fx::bind(editor,*identity,builtinFxUserPresets_,{
             retained,access,[power]{const auto p=power();
-                return builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
+                return ::armix::ui::builtInFxBypass(p.valid,p.slotBypassed,p.rackBypassed,p.globalBypassed);},
             [this,access,power,identity]{
                 if(access())(void)setLogicalEditorFxPower(identity,!power().slotBypassed);
             },[this,retained,id]{

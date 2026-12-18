@@ -30,10 +30,18 @@ public:
         if(worker_.joinable()||!clock.standbyCurrent(ticket))return false;
         DiscardClockCadence cadence;
         if(!cadence.start(nsec(),rate,frames))return false;
+#if defined(__APPLE__)
+        stop_.store(false,std::memory_order_relaxed);
+#endif
         done_.store(false,std::memory_order_release);
         try{
+#if defined(__APPLE__)
+            worker_=std::thread([this,&clock,ticket,cadence,render=std::move(render)]() mutable noexcept {
+                while(!stop_.load(std::memory_order_acquire)&&clock.standbyCurrent(ticket)){
+#else
             worker_=std::jthread([&,ticket,cadence,render=std::move(render)](std::stop_token stop) mutable noexcept {
                 while(!stop.stop_requested()&&clock.standbyCurrent(ticket)){
+#endif
                     auto now=nsec();
                     if(const auto count=cadence.take(now)){
                         PrimaryRenderClock::Lease lease(clock,ticket);
@@ -41,7 +49,13 @@ public:
                     }else{
                         using namespace std::chrono;
                         std::unique_lock lock(waitMutex_);
+#if defined(__APPLE__)
+                        wait_.wait_for(lock,nanoseconds(cadence.nextDeadline()-now),[this] {
+                            return stop_.load(std::memory_order_acquire);
+                        });
+#else
                         wait_.wait_for(lock,stop,nanoseconds(cadence.nextDeadline()-now),[] {return false;});
+#endif
                     }
                 }
                 clock.cancelStandby(ticket);
@@ -55,7 +69,16 @@ public:
     }
     bool running() const noexcept {return !done_.load(std::memory_order_acquire);}
     void reap(){if(worker_.joinable()&&!running())worker_.join();}
-    void requestStop() noexcept {worker_.request_stop();}
+    void requestStop() noexcept {
+#if defined(__APPLE__)
+        // CONTROL only. Set under the same mutex to avoid a missed wakeup;
+        // the worker never holds it while executing a render block.
+        {std::lock_guard lock(waitMutex_);stop_.store(true,std::memory_order_release);}
+        wait_.notify_one();
+#else
+        worker_.request_stop();
+#endif
+    }
     void stopAndJoin(){
         requestStop();
         if(worker_.joinable())worker_.join();
@@ -64,7 +87,13 @@ public:
 private:
     std::atomic<bool> done_{true};
     std::mutex waitMutex_;
+#if defined(__APPLE__)
+    std::condition_variable wait_;
+    std::atomic<bool> stop_{false};
+    std::thread worker_;
+#else
     std::condition_variable_any wait_;
     std::jthread worker_;
+#endif
 };
 }

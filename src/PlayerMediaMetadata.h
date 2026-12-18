@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <charconv>
+#include "../engine/core/FiniteDecimalText.h"
 #include <limits>
 #include <cstdint>
 #include <cstring>
@@ -147,8 +148,7 @@ struct PlayerMediaMetadata {
         if(!field.isString())return false;
         const auto text=field.toString().toStdString();
         if(text.empty()||text.size()>63)return false;
-        const auto decoded=std::from_chars(text.data(),text.data()+text.size(),value,std::chars_format::general);
-        return decoded.ec==std::errc{}&&decoded.ptr==text.data()+text.size()&&std::isfinite(value)&&value>0;
+        return armix::numeric::parseFiniteDecimal(text,value)&&value>0;
     }
     static PlayerMediaMetadata probeCached(const juce::File& file,juce::AudioFormatManager& formats,
                                           const juce::File& directory,bool force=false,bool* hit=nullptr){
