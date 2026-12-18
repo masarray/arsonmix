@@ -100,6 +100,7 @@ COPY = json.loads(r'''{
   "Follow the full beginner guide": "Baca panduan lengkap pemula",
   "Download and install": "Unduh dan instal",
   "Download the Windows installer below and run Setup.exe. Then open ArSonMix.": "Unduh installer Windows di bawah, jalankan Setup.exe, lalu buka ArSonMix.",
+  "Browser Runtime included in Setup": "Browser sudah disertakan dalam installer",
   "Let Audio Assistant help": "Atur perangkat dengan Audio Assistant",
   "Keep the volume low. When the blue robot offers help, review its device suggestion and confirm if it’s the one you want. You can also choose devices in Audio I/O.": "Mulai dengan volume rendah. Saat robot biru menawarkan bantuan, cek perangkat yang disarankan dan konfirmasi jika sesuai. Anda juga bisa memilih perangkat di Audio I/O.",
   "Speak into the microphone or play a song. Raise the volume slowly, try an effect, and save your mix.": "Bicara ke mikrofon atau putar lagu. Naikkan volume perlahan, coba satu efek, lalu simpan setelan Anda.",
