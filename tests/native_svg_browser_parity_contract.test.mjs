@@ -455,9 +455,9 @@ test('Browser Assistant narrates only a newly assigned canonical rendered input'
   assert.match(native,/if\(!smartIoToast\.canNarratePassive\(\)\)return false/);
   const passive=read('src/native_mixer/NativeSmartIoToast.h')
     .split('bool canNarratePassive() const noexcept {')[1].split('\n    }')[0];
-  // Passive browser speech must not cover the visible SoundPad response buttons.
+  // Passive narration must not cover a pending SoundPad, ad filter or vocal response.
   assert.match(passive,
-    /return isVisible\(\)&&!dismissed&&!languagePending&&\(\(phase==Stage::standby&&!quietMicOffer&&!soundPadOffer\)\|\|phase==Stage::advice\)/);
+    /return isVisible\(\)&&!dismissed&&!languagePending&&\(\(phase==Stage::standby&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer&&guidedVocalQuestion\.isEmpty\(\)\)\|\|phase==Stage::advice\)/);
 });
 
 test('Browser has an immediate startup face and only presents copied READY frames',()=>{
