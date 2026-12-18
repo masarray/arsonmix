@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert power.get_attribute("data-fx-state")==state
     assert power.evaluate("(e)=>{const s=getComputedStyle(e);return [s.width,s.height,s.color,s.opacity]}")==["24px","24px",color,"1"]
     assert power.evaluate("(e)=>getComputedStyle(e).backgroundImage.startsWith('linear-gradient')")
-   chrome("on","rgb(56, 245, 104)")
+   # Shared approved caption optical palette; preserve sizing and state assertions.
+   chrome("on","rgb(160, 232, 196)")
    assert host.locator(".armix-fx-caption-pair").evaluate("(g)=>{const a=g.querySelector('#power').getBoundingClientRect(),b=g.querySelector('#close').getBoundingClientRect();return Math.abs(b.left-a.right-4)<.6&&Math.abs(g.getBoundingClientRect().width-52)<.6&&a.width===24&&b.width===24}")
    assert host.locator("#close").evaluate("(e)=>{const s=getComputedStyle(e),p=getComputedStyle(e,'::after');return s.width==='24px'&&s.height==='24px'&&s.fontSize==='0px'&&p.backgroundImage.includes('data:image/svg+xml')}")
    assert host.locator(".signature-wordmark").evaluate("(e)=>{const b=e.getBoundingClientRect(),p=e.closest('.head').querySelector('.preset').getBoundingClientRect(),h=e.closest('.head').getBoundingClientRect(),v=e.viewBox.baseVal,g=e.querySelector('g').getBBox();return e.getAttribute('aria-label')==='Enhancer'&&e.querySelectorAll('path').length===8&&b.width>75&&b.height<=45&&b.right<=p.left&&b.top>=h.top&&b.bottom<=h.bottom&&g.x>=v.x&&g.y>=v.y&&g.x+g.width<=v.x+v.width&&g.y+g.height<=v.y+v.height&&getComputedStyle(e.querySelector('path')).fill.includes('enhancer-signature-gold')}")
@@ -69,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
    # No optimistic blackout before canonical graph readback.
    page.wait_for_function("fixture.fx.bypassed===true")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('.unit').dataset.enabled==='false'")
-   chrome("off","rgb(155, 168, 174)")
+   chrome("off","rgb(192, 204, 208)")
    assert host.locator(".read").first.evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator("#meter-l").evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator(".tube-light").first.evaluate("(e)=>getComputedStyle(e).opacity==='0'")
@@ -79,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.evaluate("fixture.row.fxRackBypassed=true;ArSonMixNativeEnhancer.refreshPower()")
    assert host.locator(".unit").evaluate("(e)=>e.dataset.enabled==='false'")
    assert host.locator("#power").is_disabled()
-   chrome("rack-off","rgb(240, 196, 131)")
+   chrome("rack-off","rgb(233, 190, 131)")
    page.evaluate("fixture.row.fxRackBypassed=false;ArSonMixNativeEnhancer.refreshPower()")
    assert host.locator(".unit").evaluate("(e)=>e.dataset.enabled==='true'")
    # Changing unrelated graph revision must not reset the same exact insert.
