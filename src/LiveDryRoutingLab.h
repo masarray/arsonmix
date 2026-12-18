@@ -182,7 +182,7 @@ public:
     // Message/control thread ONLY; all allocations happen outside realtime.
     juce::String startUnpatchedSession(bool directPermitted, bool independentClock,
                        int loadedFx, juce::AudioPluginFormatManager& formats,
-                       double sampleRate,int deviceFrames) {
+                       double sampleRate,int deviceFrames,std::optional<std::pair<int,int>> mainPhysical={}) {
         if(!directPermitted || independentClock)
             return "Production session requires a verified DIRECT audio device";
         if(!registryValid_.load(std::memory_order_acquire) ||
@@ -215,6 +215,8 @@ public:
             channels.add(juce::var(row.release()));
         }
         request->setProperty("channels",juce::var(channels));
+        if(mainPhysical)request->setProperty("mainOutputs",juce::var(juce::Array<juce::var>{
+            mainPhysical->first,mainPhysical->second}));
         const FxSelections none{};
         // Keep M4's historical unpatched/fail-silent behavior. Startup
         // explicitly promotes this same genuine SOURCE NONE graph to PCM.
@@ -2847,7 +2849,7 @@ public:
     // active callback's source vector or create an audio JS path.
     // One atomic source publication on the untouched starter only.
     // Select actual active physical ordinals, not guessed channel names.
-    int seedStartupMonoInputs() {
+    int seedStartupMonoInputs(bool verifiedMicOneOnly=false) {
         using namespace armix::mixer;
         if(!canReplacePristineStartupMixer())return 0;
         std::array<ChannelId,2> ids{};
@@ -2866,8 +2868,8 @@ public:
             if(first<0||pin<first){second=first;first=pin;}
             else if(second<0||pin<second)second=pin;
         }
-        if(first<0)return 0;
-        const bool pair=found==2&&second>=0;
+        if(first<0||(verifiedMicOneOnly&&first!=0))return 0;
+        const bool pair=!verifiedMicOneOnly&&found==2&&second>=0;
         const auto result=patchNativeInputSource(epoch(),nativeAccepted_.pcmRevision,
             nativeAccepted_.graph.roster.revision(),ids[0],first,-1,false,true,{},0,{},
             pair?ids[1]:ChannelId{},pair?second:-1);

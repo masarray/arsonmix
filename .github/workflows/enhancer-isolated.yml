@@ -62,3 +62,43 @@ jobs:
         with:
           name: enhancer-E2-audition
           path: enhancer-audition/
+
+  native-enhancer-raster:
+    # This opt-in JUCE target never builds the mixer executable or installer.
+    if: github.event_name == 'pull_request' && github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-enhancer-v6-glow'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Prepare JUCE raster dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev xvfb openbox ninja-build
+      - name: Build and render only the Enhancer editor probe
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          cmake -G Ninja -S tools/native_mixer_hardware -B build-native-enhancer -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$PWD/third_party/JUCE"
+          cmake --build build-native-enhancer --target ARMixNativeEnhancerEditorTest --parallel 2
+          xvfb-run -a bash -ec '
+            openbox --sm-disable >/tmp/enhancer-openbox.log 2>&1 &
+            ctest --test-dir build-native-enhancer --output-on-failure --no-tests=error -R "^NativeEnhancerEditor$"
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: Native-Enhancer-Raster-${{ github.event.pull_request.head.sha }}
+          path: |
+            build-native-enhancer/enhancer-native*.png
+            build-native-enhancer/Testing/Temporary/LastTest.log
+          if-no-files-found: warn

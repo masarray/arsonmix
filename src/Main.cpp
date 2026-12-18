@@ -8069,6 +8069,43 @@ private:
     {
         using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
         using Guard=armix::device::WasapiEndpointIdentityGuard;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(smartStarterInputsAllowed()&&!operatorOutputMuted_&&engine_.allOutputsDisarmed()&&
+           !engine_.hasBoundMixerRoute()&&!automaticDriverLifecycleBlocked()){
+            std::vector<std::wstring> duplex;
+            for(auto* type:engine_.devices().getAvailableDeviceTypes()){
+                if(!type||type->getTypeName()!="ASIO")continue;
+                const auto outputs=type->getDeviceNames(false);
+                for(const auto& name:type->getDeviceNames(true))
+                    if(outputs.contains(name))duplex.emplace_back(name.toWideCharPointer());
+                break;
+            }
+            const auto proved=armix::device::WindowsVendorAsioFirstRun::suggest(duplex);
+            if(!proved.empty()){
+                const juce::String name(proved.c_str());
+                juce::XmlElement trial("DEVICESETUP");
+                trial.setAttribute("deviceType","ASIO");
+                trial.setAttribute("audioDeviceName",name);
+                const auto fault=engine_.start(&trial,false,false,nullptr,true);
+                if(fault.isEmpty()){
+                    // Only positive pin-one metadata can seed a mic. A generic
+                    // ordinal, line input or loopback stays SOURCE NONE.
+                    auto* device=engine_.devices().getCurrentAudioDevice();
+                    const auto label=device?device->getInputChannelNames()[0].trim().toLowerCase():juce::String{};
+                    const bool micOne=label=="mic 1"||label=="microphone 1"||
+                        label=="mic in 1"||label=="microphone input 1";
+                    if(micOne&&engine_.seedStartupMonoInputs(true)==1)
+                        diagnostics_.record("SMART_STARTER_INPUTS","Verified ASIO Mic 1 → pristine CH1 mono");
+                    firstRunPlaybackReady_=true;
+                    firstRunPlaybackToast_=FirstPlaybackToast{name,engine_.dryRoutingLabEpoch()};
+                    requestAutomaticMain(false);
+                    diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Verified ASIO stereo MAIN; profile unmodified");
+                    return {};
+                }
+                diagnostics_.record("FIRST_RUN_ASIO_UNAVAILABLE",fault);
+            }
+        }
+#endif
         std::vector<std::wstring> renders;
         for(auto* type:engine_.devices().getAvailableDeviceTypes()) {
             if(type==nullptr||type->getTypeName()!="Windows Audio")continue;
