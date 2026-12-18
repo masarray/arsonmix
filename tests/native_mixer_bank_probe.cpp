@@ -2296,8 +2296,8 @@ int runBankProbe(int argc,char** argv){
             const auto image=navBank.createComponentSnapshot(navBank.getLocalBounds(),true,1.f);
             auto output=juce::File::getCurrentWorkingDirectory().getChildFile("native-sof-send-mix.png");
             output.deleteFile();
-            juce::FileOutputStream stream(output);
-            check(image.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),
+            juce::FileOutputStream sofStream(output);
+            check(image.isValid()&&sofStream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,sofStream),
                   "compact native SOF bank raster");
             navBank.toggleSendsOnFaders(nullptr);
             check(sendButtonCount()==0&&edits==0,"leaving SOF restores the real bank faces without editing MAIN");
@@ -4859,7 +4859,7 @@ int runBankProbe(int argc,char** argv){
         shell.setSize(570,780);
         check(!pet->isVisible()&&submitted==0,"close persists through readback and resize without audio intents");
         pet->showAssistant();
-        check(pet->isShowing()&&pet->caption()=="Playback device"&&submitted==0,
+        check(pet->isShowing()&&pet->caption()=="Audio device"&&submitted==0,
               "explicit show restores idle assistant without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);

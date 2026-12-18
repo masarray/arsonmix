@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "HarmonyV2Parameters.h"
-#include <charconv>
+#include "../../core/FiniteDecimalText.h"
 #include <string_view>
 #include <optional>
 #include <algorithm>
@@ -31,8 +31,8 @@ inline std::optional<float> parseControlValue(std::size_t index,std::string_view
     else (void)strip("%");
     if(!s.empty()&&s.front()=='+')s.remove_prefix(1);
     if(s.empty())return {};
-    float v=0.f;const auto result=std::from_chars(s.data(),s.data()+s.size(),v,std::chars_format::general);
-    if(result.ec!=std::errc{}||result.ptr!=s.data()+s.size()||!std::isfinite(v))return {};
+    float v=0.f;
+    if(!armix::numeric::parseFiniteDecimal(s,v))return {};
     v*=factor;const auto& spec=parameterSpecs[index];
     if(!std::isfinite(v)||v<spec.low-.000001f||v>spec.high+.000001f)return {};
     v=std::clamp(v,spec.low,spec.high);
