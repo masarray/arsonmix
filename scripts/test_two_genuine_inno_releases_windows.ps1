@@ -48,7 +48,9 @@ if($QualificationOnly){
 if($NativeSvgPreview) {
     if($M9Beta -or $QualificationOnly -or $WebViewBeta -or $env:ARMIX_RELEASE_TAG -or
        $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
-       $env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -or
+       ($env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -and
+        -not ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:GITHUB_BASE_REF -ceq 'main' -and
+              $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta7')) -or
        [string]::IsNullOrWhiteSpace($NativeEvidenceDir)) {
         throw 'Native migration requires private, exact-source PR qualification'
     }
@@ -72,6 +74,7 @@ if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta -or $NativeSvgPrevi
     }
     if($NativeSvgPreview -and (
        $candidateReceipt.certification -cne 'NATIVE_SVG_PRIVATE_PREVIEW__NOT_PUBLIC_FAT' -or
+       ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $candidateReceipt.appVersion -cne '0.5.0-beta.7') -or
        $candidateReceipt.guiStartup -cne 'NATIVE_JUCE_PRIMARY_READY_NO_AUDIO' -or
        $candidateReceipt.browserRuntimeInstall -cne 'VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE')){
         throw 'Candidate is not a verified Native SVG offline preview'

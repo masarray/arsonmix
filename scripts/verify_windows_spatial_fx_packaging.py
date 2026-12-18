@@ -290,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--scene-dir", type=Path, default=Path("assets/imersip/scenes"))
     parser.add_argument("--require-rappson", action="store_true", default=os.environ.get("FIELD_PREVIEW") == "true")
-    parser.add_argument("--native-fx-receipt", type=Path, help="Require full integrated FIELD inventory")
+    parser.add_argument("--native-fx-receipt", type=Path, help="Require full integrated native inventory")
+    parser.add_argument("--native-beta7-rc", action="store_true", help="Verify the restricted Native RC PE inventory")
     parser.add_argument("--webview-full-fx-receipt", type=Path)
     parser.add_argument("--webview-private-field", action="store_true")
     parser.add_argument("--webview-browser-beta", action="store_true")
@@ -301,6 +302,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.require_bender and (not args.webview_full_fx_receipt or not args.webview_browser_beta
                                 or args.webview_private_field):
         parser.error("--require-bender requires the public WebView Browser beta inventory")
+    if args.native_beta7_rc and (not args.native_fx_receipt or args.webview_full_fx_receipt or
+                                 os.environ.get("FIELD_PREVIEW")):
+        parser.error("Native RC requires its native receipt and excludes private FIELD")
     try:
         scenes = {name: (args.scene_dir / (name + ".png")).read_bytes() for name in SCENES}
         cache = (args.build_dir / "CMakeCache.txt").read_bytes()
@@ -345,6 +349,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"WEBVIEW_FULL_FX_COMPILED_PASS entries={len(effects)}")
         if args.native_fx_receipt:
             inventory = require_all_native_fx(cache, executable)
+            if args.native_beta7_rc:
+                lines = cache.decode("utf-8-sig").splitlines()
+                if lines.count("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=0.5.0-beta.7") != 1:
+                    raise ValueError("NATIVE_RC_APP_VERSION_MISMATCH")
+                for check in (require_optic_field, require_multiband_field, require_dynamic_eq_field):
+                    if check(cache, executable, required=False):
+                        raise ValueError("NATIVE_RC_PRIVATE_AUDITION_FORBIDDEN")
+                require_bender_field(cache, executable, required=True)
+                inventory[inventory.index("Vocal Delay (legacy recall)")] = "Vocal Throw"
+                inventory.append("ArSon Bender FLUX")
+                if tuple(inventory) != BROWSER_SETUP_WEBVIEW_FX:
+                    raise ValueError("NATIVE_RC_APPROVED_INVENTORY_MISMATCH")
             args.native_fx_receipt.write_text(json.dumps({
                 "evidence": "CMAKE_CACHE_AND_NATIVE_DESCRIPTORS_IN_DISTRIBUTED_EXE",
                 "exeSha256": result["exeSha256"], "nativeFx": inventory,
