@@ -54,7 +54,7 @@ inline juce::Colour paintKey(juce::Graphics& g,juce::Rectangle<float> bounds,juc
 }
 // One painter for the approved compressor cap (baked contact shadow),
 // engraved outer track, illuminated arc and fixed-body moving pointer.
-enum class KnobLamp { titanium, bright, inactive };
+enum class KnobLamp { titanium, bright, inactive, titaniumForward };
 inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,
                       juce::Colour ink,const juce::Image& cap,KnobLamp lamp=KnobLamp::titanium,float diameter=56.f,
                       float capScale=1.f,float pointerHalo=1.f,bool capUnderArc=false,float capOffset=2.f){
@@ -75,17 +75,20 @@ inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float fr
         }
         g.drawImage(cap,target);
     };
-    if(capUnderArc)drawCap();
+    // Compressor keeps the photographed contact shadow, but the lamp sits above it.
+    const bool forward=lamp==KnobLamp::titaniumForward;
+    if(capUnderArc||forward)drawCap();
     g.setColour(juce::Colour(0xff5a6c75));juce::Path path;path.addCentredArc(c.x,c.y,r,r,0,from,to,true);g.strokePath(path,juce::PathStrokeType(1.2f));
     const bool bright=lamp==KnobLamp::bright;
+    const bool wideHalo=bright||forward;
     const bool on=lamp!=KnobLamp::inactive;
     if(f>0&&on){
         juce::Path arc;arc.addCentredArc(c.x,c.y,r,r,0,from,from+f*(to-from),true);
-        g.setColour(ink.withAlpha(bright?.18f:.11f));g.strokePath(arc,juce::PathStrokeType(bright?6.5f:5.5f));
-        g.setColour(ink.withAlpha(bright?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(bright?4.3f:3.8f));
-        g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(bright?1.8f:1.5f));
+        g.setColour(ink.withAlpha(wideHalo?.18f:.11f));g.strokePath(arc,juce::PathStrokeType(wideHalo?6.5f:5.5f));
+        g.setColour(ink.withAlpha(wideHalo?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(wideHalo?4.3f:3.8f));
+        g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(wideHalo?1.8f:1.5f));
     }
-    if(!capUnderArc)drawCap();
+    if(!capUnderArc&&!forward)drawCap();
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
     const juce::Line<float> pointer{off(9.f*scale),off(17.f*scale)};
     if(on&&pointerHalo>0.f){

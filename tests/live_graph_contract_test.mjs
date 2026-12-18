@@ -179,9 +179,9 @@ test('R0B B3 always-on native 10CH startup is verified, muted and unpatched',()=
   const initial=e.slice(e.indexOf('juce::String start ('),e.indexOf('void stop()'));
   assert.match(initial,/monitor_\.store \(false/);
   assert.match(initial,/approveDirectRoute/);
-  assert.match(initial,/startUnpatchedProductionSession\(\)/);
-  assert.ok(initial.indexOf('approveDirectRoute')<initial.lastIndexOf('startUnpatchedProductionSession()'));
-  const start=e.slice(e.indexOf('juce::String startUnpatchedProductionSession()'),
+  assert.match(initial,/startUnpatchedProductionSession\(firstRunMain\)/);
+  assert.ok(initial.indexOf('approveDirectRoute')<initial.lastIndexOf('startUnpatchedProductionSession(firstRunMain)'));
+  const start=e.slice(e.indexOf('juce::String startUnpatchedProductionSession('),
                       e.indexOf('juce::String clearProductionRouting()'));
   assert.match(start,/setOutputMuted\(true\)/);
   assert.match(start,/!directFence_\.permitted\(\)/);

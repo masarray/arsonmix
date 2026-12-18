@@ -1417,6 +1417,13 @@ public:
         if(safe)safe->flushDeferredStrip();
     }
     bool acceptAck(const juce::var& a){
+        if(trackDeleteRequest.isNotEmpty()&&a.getProperty("requestId",{}).toString()==trackDeleteRequest){
+            trackDeleteRequest.clear();
+            if(a.getProperty("ok",{})!=juce::var(true))
+                setHostStatus("Delete track: "+a.getProperty("error","not accepted").toString());
+            else setHostStatus({});
+            return true;
+        }
         if(globalFxIntent.acceptAck(a)){syncGlobalFx();return true;}
         if(busPatch.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
@@ -2130,7 +2137,7 @@ private:
     bool freshReceipt=false,freshScalarReceipt=false,rackFreshReceipt=false,layoutDirty=true,wireProjectionDirty=false;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
-    juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam;
+    juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam,trackDeleteRequest;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
 public: // Shared ribbon hardware face for the host workflow lane.
@@ -2822,6 +2829,40 @@ private:
         request->setProperty("workspaceGeneration",decimalText(projection.workspace));
         onIntent(juce::var(request.release()));
     }
+    bool canDeleteAudioTrack(std::uint64_t id) const{
+        const auto* c=projection.find(id);
+        const auto ops=physicalSnapshot.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{});
+        const auto* supported=ops.getArray();
+        return c&&c->known&&c->role=="INPUT"&&routingReady()&&!projection.logicalOnly&&
+               onIntent&&trackDeleteRequest.isEmpty()&&supported&&supported->contains(juce::String("DELETE_CHANNEL"));
+    }
+    void confirmDeleteAudioTrack(std::uint64_t id,const MenuContext& scope){
+        if(!matches(scope)||!canDeleteAudioTrack(id))return;
+        const auto* c=projection.find(id);
+        const juce::Component::SafePointer<NativeMixerBank> safe(this);
+        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,"Delete audio track?",
+            "Remove "+c->name+" and its routing and effects from this mixer? Audio files are not deleted.",
+            "Delete Track","Cancel",this,juce::ModalCallbackFunction::create([safe,scope,id](int result){
+            if(result!=1||!safe||!safe->matches(scope)||!safe->canDeleteAudioTrack(id))return;
+            const auto requestId="track-delete-"+juce::Uuid().toDashedString();
+            auto q=std::make_unique<juce::DynamicObject>();
+            q->setProperty("action","routingNativeTrackDelete");
+            q->setProperty("requestId",requestId);
+            q->setProperty("channelId",decimalText(id));
+            q->setProperty("deviceEpoch",decimalText(scope.epoch));
+            q->setProperty("graphRevision",decimalText(scope.revision));
+            q->setProperty("rosterRevision",decimalText(scope.roster));
+            safe->trackDeleteRequest=requestId;
+            safe->setHostStatus("Deleting track...");
+            juce::Timer::callAfterDelay(8000,[safe,requestId]{
+                if(!safe||safe->trackDeleteRequest!=requestId)return;
+                safe->trackDeleteRequest.clear();
+                safe->setHostStatus("Delete track not confirmed. Check the mixer before retrying.");
+            });
+            auto dispatch=safe->onIntent;
+            dispatch(juce::var(q.release()));
+        }));
+    }
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
         const auto* channel=projection.find(id);
         if(!channel||!channel->known||!isShowing())return;
@@ -2832,7 +2873,7 @@ private:
         const bool canMap=(channel->role=="INPUT"||channel->role=="GROUP"||channel->role=="FX_RETURN")&&
             (action=="SET_PFL"?(projection.logicalOnly||projection.admitted):projection.allows(*channel,editOp));
         auto menu=makeContextSvgMenu();
-        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=20, openTrackItem=21, sofAddSendItem=22;
+        constexpr int performanceItem=3, firstRackFileItem=4, saveTrackItem=20, openTrackItem=21, sofAddSendItem=22, deleteTrackItem=23;
         if(identity){
             menu.addItem(1,juce::String::fromUTF8("Edit channel…"));
             if(projection.admitted&&channel->role!="MONITOR")menu.addItem(performanceItem,"Performance Check");
@@ -2848,6 +2889,10 @@ private:
                         rackReady()&&FxRackFileIntent::allows(projection,*channel,op)&&
                         (juce::StringRef(op)!=juce::StringRef("PASTE_SINGLE")||copiedFxReady));
                 }
+            }
+            if(channel->role=="INPUT"&&projection.admitted){
+                menu.addSeparator();
+                menu.addItem(deleteTrackItem,juce::String::fromUTF8("Delete Audio Track…"),canDeleteAudioTrack(id));
             }
         }
         else if(action=="SET_PFL"){
@@ -2877,6 +2922,7 @@ private:
                     safe->send(id,"WIRE_CONNECT_SILENT",decimalText(sofTarget),0);
                 return;
             }
+            if(identity&&n==deleteTrackItem){safe->confirmDeleteAudioTrack(id,context);return;}
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
             if(identity&&(n==saveTrackItem||n==openTrackItem)){
                 if(safe->matchesFxContext(context))safe->startRackFile(id,n==saveTrackItem?"SAVE_TRACK":"OPEN_TRACK",0,{});
