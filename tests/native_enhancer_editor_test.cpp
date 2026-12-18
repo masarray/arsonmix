@@ -50,14 +50,33 @@ int main(int argc,char** argv){
     p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied&&p.accepted().smart,"factory preset restored through DSP");
     reply=std::exchange(pending,{});reply(true);
     auto image=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);check(image.isValid(),"live face captures");
+    const auto blueEmitters=[](const juce::Image& art,juce::Rectangle<int> r){
+        int count=0;
+        for(int y=r.getY();y<r.getBottom();++y)for(int x=r.getX();x<r.getRight();++x){
+            const auto p=art.getPixelAt(x,y);
+            if(p.getBlue()>145 && p.getBlue()-p.getRed()>45 && p.getGreen()>90)++count;
+        }
+        return count;
+    };
+    const auto activeBlue=blueEmitters(image,amount->getBounds());
+    check(activeBlue>40,"live rotary shows saturated blue emitters, not a dark track");
+    auto hiDpi=view->createComponentSnapshot(view->getLocalBounds(),true,1.5f);
+    check(hiDpi.isValid()&&blueEmitters(hiDpi,amount->getBounds().toFloat().transformedBy(
+        juce::AffineTransform::scale(1.5f)).getSmallestIntegerContainer())>activeBlue,
+        "real 150% raster retains the LED treatment");
     if(argc==2){
         auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
         check(!dir.exists()||dir.deleteFile(),"remove stale Enhancer evidence");
         juce::FileOutputStream s(dir);check(s.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,s),"face evidence");
+        const auto scaledFile=dir.getSiblingFile("enhancer-native-150.png");
+        check(!scaledFile.exists()||scaledFile.deleteFile(),"remove stale HiDPI Enhancer evidence");
+        juce::FileOutputStream scaled(scaledFile);
+        check(scaled.openedOk()&&juce::PNGImageFormat().writeImageToStream(hiDpi,scaled),"150% face evidence");
     }
     bypass=armix::ui::BuiltInFxBypass::insert;tick();
     auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
     check(dim.getPixelAt(3,3)==image.getPixelAt(3,3)&&dim.getPixelAt(230,120)!=image.getPixelAt(230,120),"bypass dims body, not header");
+    check(blueEmitters(dim,amount->getBounds())<activeBlue/5,"bypass extinguishes emitter halo and core");
     bypass=armix::ui::BuiltInFxBypass::none;
     amount->setValue(.21,juce::sendNotificationSync);
     auto external=p.accepted();external.width=.47f;
