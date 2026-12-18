@@ -216,14 +216,14 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(host,/const auto safeBody=area\.withTrimmedTop/);
   assert.match(host,/getLocalArea\(&bank,bank\.pinnedMainColumn\(\)\)/);
   assert.match(host,/leftDock:leftOfMain/);
-  assert.match(toast,/idleDelayMs=1800,idleFadeMs=220/);
+  assert.doesNotMatch(toast,/idleDelayMs|idleFadeMs|surfaceAlpha/);
   const speechPaint=toast.split('void paintFrame(')[1].split('bool systemAllowsNarrationMotion')[0];
   assert.match(speechPaint,/smartIoBubblePose\(age,narrationMotionEnabled\)[\s\S]*?bubbleTailY\(\)[\s\S]*?AffineTransform::scale/);
   assert.match(speechPaint,/drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?endTransparencyLayer\(\)/);
   assert.match(toast,/SPI_GETCLIENTAREAANIMATION/);
   assert.match(toast,/if\(needsNarrationEntranceRepaint\(elapsed\)\)\s*repaint\(narrationRepaintBounds\(\)\)/);
   assert.match(toast,/if\(narrationBounds.isEmpty\(\)\|\|narrationEntranceSettled\)return false;[\s\S]*?narrationEntranceSettled=elapsed>=speechEntranceMs;[\s\S]*?setBubbleControlAlpha\(1.f\);\s*return true;/);
-  assert.match(toast,/return 1\.f-\.64f\*easing/);
+  assert.match(toast,/ColourGradient\(juce::Colour\(0xff182f42\)/);
   assert.match(host,/smartIoToast\.placeIn\(petArea,toastWidth\)/);
   assert.match(toast,/relative\{1\.f,1\.f\}/);
   assert.match(toast,/positionFile\.replaceWithText/);
@@ -361,7 +361,7 @@ test('assistant applies vocal setup only from a verified explicit action and spe
   assert.match(eligibility,/first->displayOrdinal|c.displayOrdinal==1/);
   assert.match(eligibility,/!first->effects.empty\(\)/);
   assert.match(eligibility,/requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
-  assert.match(host,/smartIoToast.onPrepareVocal=\[this\]\(bool broadcast\)\{requestAssistantVocal\(broadcast\);\}/);
+  assert.match(host,/smartIoToast.onPrepareVocal=[\s\S]*?if\(!later\)beginGuidedVocalFromCurrentInput\(\)/);
   assert.match(apply,/secondaryArmed\(\)[\s\S]*?captureRequested\(\)/);
   assert.match(apply,/applyRackFile[\s\S]*?nativeTopologyMatches\(ep,rev\+1\)[\s\S]*?Stage::vocalReady/);
   assert.doesNotMatch(apply,/setMonitorEnabled|setMaster|setOutputMute|assignNewlyOpenedInput/);
@@ -394,11 +394,12 @@ test('native Player ribbon uses the canonical transport without opening its wind
   assert.match(main,/action=="playerPrevious"\)[\s\S]*?playerPendingIndex_>=0[\s\S]*?playerSelected_=index-1[\s\S]*?playSelectedMusic\(\)/);
 });
 
-test('Audio Assistant makes singing and broadcast explicit, distinct native rack choices',()=>{
+test('Legacy rack presets retain their two recipes but the default Assistant invites guided setup',()=>{
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const apply=main.split('void prepareAssistantVocal(')[1].split('void chooseFxRackFile(')[0];
-  assert.match(toast,/local\("Sing","Nyanyi"\)[\s\S]*?local\("Broadcast","Siaran"\)/);
+  assert.match(toast,/local\("Start","Mulai"\)[\s\S]*?local\("Not now","Nanti"\)/);
+  assert.match(toast,/Mau saya pandu siapkan mic dan efek vokalnya satu per satu/);
   assert.match(toast,/onPrepareVocal\(false\)[\s\S]*?onPrepareVocal\(true\)/);
   assert.match(host,/setProperty\("profile",broadcast\?"broadcast":"singing"\)/);
   assert.match(apply,/profile!="singing"&&profile!="broadcast"/);
@@ -418,15 +419,16 @@ test('the first Assistant prompt picks a persistent language without gating or c
 });
 
 
-test('Assistant chains a still-exact mic route into one autonomous voice setup with passive feedback',()=>{
+test('Assistant chains a still-exact mic route into naming and signal verification without a rack-wide apply',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const bank=read('src/native_mixer/NativeMixerBank.h');
   const vocal=read('src/native_mixer/AssistantVocalRack.h');
   const route=host.split('void chooseAssistantInput()')[1].split('void showStartupAudioChoices')[0];
   assert.match(route,/assistantMicSetup=approved[\s\S]*?Stage::inputPreparing[\s\S]*?assignNewlyOpenedInput/);
   const service=host.split('void serviceAssistantMicSetup()')[1].split('void requestAssistantVocal')[0];
-  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?Timer::callAfterDelay/);
-  assert.match(service,/requestAssistantVocal\(true,approved\)/);
+  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?beginGuidedVocal\(approved\)/);
+  assert.doesNotMatch(service,/requestAssistantVocal\(/);
+  assert.match(host,/observeGuidedMicSignal[\s\S]*?channelMeterGraphRevision[\s\S]*?enabledInputs[\s\S]*?captureCallbackPeaks[\s\S]*?meter.observe[\s\S]*?Suara mic sudah masuk ke mixer/);
   assert.match(vocal,/assistantMicRouteMatches[\s\S]*?portId[\s\S]*?requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
   assert.match(bank,/assistantSpotlightId[\s\S]*?assistantSpotlightBounds/);
   assert.doesNotMatch(service,/audioDeviceApply|setMonitorEnabled|requestAutomaticMain|setOutputMute/);
@@ -437,7 +439,7 @@ test('Assistant SoundPad starter has explicit consent, additive bank writes and 
   const ctrl=read('src/NativeSoundPadController.h');
   const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
   assert.match(toast,/soundPadHasStarterEffects\?[\s\S]*?Saya sudah siapkan empat efek suara\. Mau mencobanya\?/);
-  assert.match(toast,/if\(!isQuietIdle\(\)\|\|hasKeyboardFocus/);
+  assert.doesNotMatch(toast,/surfaceAlpha|idleSurfaceAlpha/);
   assert.match(toast,/Mau saya bukakan SoundPad\?/);
   assert.match(offer,/if\(!starterSoundPadOfferHasPack_\|\|!canInstallAssistantSoundPadPack\(\)\)\{\s*openNativeSoundPad\(\);[\s\S]*?starterSoundPadPackAvailable_[\s\S]*?return;/);
   assert.doesNotMatch(offer.match(/const bool available=[\s\S]*?;/)[0],/PackAvailable|starterSlotCapacity|PackInstalled/);
@@ -484,7 +486,10 @@ test('every visible Assistant receipt and offer uses one opaque animated speech 
   const renderer=toast.split('void paintFrame(')[1].split('void relayoutPlacement(')[0];
   assert.match(renderer,/smartIoBubblePose[\s\S]*drawNarrationSkin[\s\S]*narrationLayout.draw/);
   assert.match(renderer,/languagePending\?[\s\S]*choiceSelected\?[\s\S]*:hint/);
-  assert.match(renderer,/const float opacity=isQuietIdle\(\)\?surfaceAlpha:1.f/);
+  assert.match(renderer,/ColourGradient\(juce::Colour\(0xff182f42\)/);
+  assert.doesNotMatch(renderer,/idleAlpha|surfaceAlpha|withAlpha\(opacity\)/);
+  assert.match(toast,/ensureOwnedPopupVisible/);
+  assert.match(toast,/scene.getWidth\(\)\*\.815f/);
   assert.match(renderer,/grip.setSurfaces\(art.toFloat\(\),narrationBounds.toFloat\(\)\)/);
   assert.match(toast,/if\(hint.isNotEmpty\(\)&&hint!=previous\)beginBubbleEntrance\(\)/);
   assert.doesNotMatch(renderer,/shortRecovery|drawFittedText/);
@@ -519,5 +524,18 @@ test('Audio Assistant highlights only a current ranked device and never applies 
   assert.match(picker,/assistantRecommendedDevice[\s\S]*?Recommended[\s\S]*?true,\{\}\}[\s\S]*?smartIoToast.showChoices/);
   const consent=picker.split('smartIoToast.showChoices')[1];
   assert.match(consent,/generation!=inventory[\s\S]*?assistantRecommendedDevice\(inventory,current\)!=recommended[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
-  assert.match(toast,/if\(!isQuietIdle\(\)\|\|hasKeyboardFocus/);
+  assert.doesNotMatch(toast,/surfaceAlpha|idleSurfaceAlpha/);
+});
+
+test('each guided vocal mutation is a fresh exact-scope, opt-in channel action',()=>{
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const policy=read('src/native_mixer/AssistantVocalGuide.h');
+ const handler=main.split('void applyGuidedVocal(')[1].split('void prepareAssistantVocal(')[0];
+ assert.match(policy,/anti-noiz.v1[\s\S]*?channel-compressor.v1[\s\S]*?channel-eq.v1[\s\S]*?vocal-reverb.v1[\s\S]*?vocal-delay.v2/);
+ assert.match(host,/if\(yes\)[\s\S]*?submitGuidedVocal\("insert",GuidePhase::installing\)/);
+ assert.match(handler,/assistantMicRouteMatches[\s\S]*?exact\("channelId"[\s\S]*?exact\("deviceEpoch"[\s\S]*?exact\("workspaceGeneration"[\s\S]*?exact\("graphRevision"/);
+ assert.match(handler,/installNativeBuiltInFx[\s\S]*?row->effects.size\(\)!=size\+1[\s\S]*?row->effects.back\(\).instance/);
+ assert.match(handler,/vocalReverbPresetNames\[program\]\)=="Live Ballad"/);
+ assert.match(handler,/MIC VOCAL[\s\S]*?queueSettings[\s\S]*?desktopAntiNoiz_.push_back/);
+ assert.doesNotMatch(handler,/setMonitorEnabled|setOutputMute|applyRackFile|requestAutomaticMain/);
 });

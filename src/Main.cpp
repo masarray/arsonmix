@@ -2678,6 +2678,7 @@ private:
                 emitApprovedNativeSnapshot();emitNotice("MAIN test tone active. Use low speaker volume.");return;
             }
             if(action=="nativeAuxPrepareVocal"){prepareAssistantVocal(request);return;}
+            if(action=="nativeAuxGuidedVocal"){applyGuidedVocal(request);return;}
             if(action=="nativeAuxStarterSoundPad"){
                 const auto choice=request.getProperty("accepted",{});
                 if(choice.isBool())startAssistantSoundPad(bool(choice));
@@ -14272,6 +14273,160 @@ private:
         request->setProperty("iconSelectionExplicit",true);
         return applyNativeChannelIdentity(juce::var(request.release()));
     }
+    void applyGuidedVocal(const juce::var& request){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        using namespace armix::native_mixer;
+        using namespace armix::builtin_fx;
+        const auto token=request.getProperty("requestId",{}).toString();
+        if(!token.startsWith("voice-guide-")||token.length()!=48||!nativeMixerHost_)return;
+        const auto finish=[this,token](bool ok,const juce::String& instance={},const juce::String& preset={}){
+            if(nativeMixerHost_)nativeMixerHost_->guidedVocalResult(token,ok,instance,preset);
+        };
+        if(sessionLifecycleShuttingDown_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           mixerSessionWorker_.busy()||engine_.isGraphSwitchPending()||
+           directCallbackStalled_||!nativeMixerHost_->nativeActive()||!nativeMixerHost_->vocalSetupCanSpeak())
+            return finish(false);
+        const auto snap=approvedNativeSnapshot();
+        const auto projection=MixerProjection::read(snap);
+        const auto* mic=projection?assistantVocalTarget(*projection,snap,true):nullptr;
+        auto exact=[&](const char* key,std::uint64_t value){
+            return request.getProperty(key,{})==juce::var(decimalText(value));
+        };
+        const auto pin=request.getProperty("pin",{});
+        if(!mic||!pin.isInt()||!assistantMicRouteMatches(snap,mic->id,int(pin))||
+           !exact("channelId",mic->id)||!exact("deviceEpoch",projection->epoch)||
+           !exact("workspaceGeneration",projection->workspace)||!exact("rosterRevision",projection->roster)||
+           !exact("graphRevision",projection->revision)||
+           std::any_of(projection->edges.begin(),projection->edges.end(),[&](const auto& edge){
+               return edge.to==mic->id&&edge.enabled&&edge.gain>0.;
+           }))return finish(false);
+
+        const auto& p=*projection;
+        const armix::mixer::ChannelId channel{mic->id};
+        const auto operation=request.getProperty("operation",{}).toString();
+        if(operation=="name"){
+            if(mic->name!="MIC"||mic->icon!="inst:mic"){
+                armix::storage::NativeTrackExport::Contents identity;
+                identity.name="MIC";identity.icon="inst:mic";identity.color=mic->color;
+                if(restoreTrackPackageAppearance(channel,identity).isNotEmpty())return finish(false);
+                emitApprovedNativeSnapshot();
+            }
+            const auto after=approvedNativeSnapshot();
+            const auto proof=MixerProjection::read(after);
+            const auto* row=proof?proof->find(mic->id):nullptr;
+            return finish(row&&proof->epoch==p.epoch&&proof->workspace==p.workspace&&
+                row->name=="MIC"&&row->icon=="inst:mic"&&assistantMicRouteMatches(after,mic->id,int(pin)));
+        }
+        if(mic->name!="MIC"||mic->icon!="inst:mic")return finish(false);
+        const auto rawStep=request.getProperty("step",{});
+        if(!rawStep.isInt()||int(rawStep)<0||int(rawStep)>=int(guidedVocalCatalog.size()))return finish(false);
+        const auto step=static_cast<GuidedVocalFx>(int(rawStep));
+        const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
+        if(operation=="insert"){
+            if(mic->effects.size()>=8||!p.allows(*mic,"LOAD_INSERT")||
+               std::any_of(mic->effects.begin(),mic->effects.end(),[&](const auto& effect){
+                    return isGuidedVocalEffect(step,effect.catalog.toStdString());
+               }))return finish(false);
+            const auto* factory=findNativeBuiltInFx(exactFx);
+            if(!factory)return finish(false);
+            auto prepared=*factory;
+            juce::String preset;
+            if(step==GuidedVocalFx::compressor){
+                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
+                    auto fx=prepareNativeBuiltInFx<ChannelCompressorProcessor>(rate,frames,nullptr,0);
+                    auto* compressor=dynamic_cast<ChannelCompressorProcessor*>(fx.get());
+                    if(!compressor)return {};
+                    auto cfg=compressor->acceptedSettings();
+                    // Existing singing starter, no automatic gain boost.
+                    cfg.thresholdDb=-18.f;cfg.ratio=2.5f;cfg.attackMs=15.f;
+                    cfg.releaseMs=110.f;cfg.kneeDb=8.f;cfg.makeupDb=0.f;
+                    if(!compressor->applyUnpublishedSettings(cfg))return {};
+                    return fx;
+                };
+            }
+            if(step==GuidedVocalFx::delay)preset="Smart Live";
+            if(step==GuidedVocalFx::reverb){
+                // Reverb-Sis owns the shipped Live Ballad program. Stage it
+                // before publication, not by changing a live processor twice.
+                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
+                    auto fx=prepareNativeBuiltInFx<VocalReverbProcessor>(rate,frames,nullptr,0);
+                    auto* reverb=dynamic_cast<VocalReverbProcessor*>(fx.get());
+                    constexpr int program=18;
+                    static_assert(std::string_view(vocalReverbPresetNames[program])=="Live Ballad");
+                    if(!reverb||!reverb->queueSettings(reverb->factoryPreset(program)))return {};
+                    reverb->consumeRealtimeEdits(); // unpublished CONTROL owner only
+                    VocalReverbSettings accepted;
+                    if(!reverb->acceptedSettings(accepted)||accepted.preset!=program)return {};
+                    return fx;
+                };
+                preset="Live Ballad";
+            }
+            const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,channel);
+            if(!result.accepted)return finish(false);
+            const auto after=approvedNativeSnapshot();
+            const auto read=MixerProjection::read(after);
+            const auto* row=read?read->find(mic->id):nullptr;
+            const auto size=mic->effects.size();
+            if(!row||read->epoch!=p.epoch||read->workspace!=p.workspace||
+               !assistantMicRouteMatches(after,mic->id,int(pin))||row->effects.size()!=size+1||
+               !std::equal(mic->effects.begin(),mic->effects.end(),row->effects.begin())||
+               row->effects.back().catalog!=exactFx||row->effects.back().instance.isEmpty())
+                return finish(false);
+            emitApprovedNativeSnapshot();
+            return finish(true,row->effects.back().instance,preset);
+        }
+#if defined(ARMIX_NATIVE_ANTI_NOIZ_EDITOR)
+        if(operation=="noise-preset"&&step==GuidedVocalFx::noise){
+            using P=AntiNoizProcessor;
+            const auto instance=request.getProperty("instanceId",{}).toString();
+            const auto slot=std::find_if(mic->effects.begin(),mic->effects.end(),[&](const auto& item){
+                return item.catalog==exactFx&&!instance.isEmpty()&&item.instance==instance;
+            });
+            if(slot==mic->effects.end()||slot->bypassed.value_or(true))return finish(false);
+            const auto index=static_cast<std::size_t>(std::distance(mic->effects.begin(),slot));
+            auto owner=engine_.leaseNativeVst3Editor(p.epoch,p.revision,channel,index,instance);
+            auto* proc=owner?dynamic_cast<P*>(owner->processor.get()):nullptr;
+            if(!proc||!proc->stateSnapshotQuiescent()||pendingNativeAntiNoiz_.owner==owner||
+               desktopAntiNoiz_.size()>=64||
+               std::any_of(desktopAntiNoiz_.begin(),desktopAntiNoiz_.end(),[&](const auto& job){return job.owner==owner;}))
+                return finish(false);
+            auto settings=AntiNoizNativeEditor::guidedVocalGentle();
+            juce::String chosen="Vocal / Gentle";
+            // MIC VOCAL is a user preset, not a factory label. Resolve one
+            // exact match through the existing catalog and validated codec.
+            const auto presets=builtinFxUserPresets_.enumerate(P::catalogIdentity);
+            const auto named=std::find_if(presets.begin(),presets.end(),[](const auto& item){
+                return item.name.trim().equalsIgnoreCase("MIC VOCAL");
+            });
+            if(named!=presets.end()){
+                if(std::any_of(std::next(named),presets.end(),[](const auto& item){
+                    return item.name.trim().equalsIgnoreCase("MIC VOCAL");
+                }))return finish(false);
+                armix::storage::BuiltInFxUserPreset item;
+                if(builtinFxUserPresets_.read(P::catalogIdentity,named->id,item).isNotEmpty()||
+                   !AntiNoizPortableSettings::parseSettings(item.settings,settings))return finish(false);
+                chosen=item.name;
+            }
+            const auto ep=p.epoch,workspace=p.workspace;
+            PendingNativeAntiNoiz job;
+            if(++nativeDesktopAntiNoizSequence_==0)++nativeDesktopAntiNoizSequence_;
+            job.owner=owner;job.id=nativeDesktopAntiNoizSequence_;
+            job.desktopRetains=[this,owner,ep,workspace,channel,index,instance]{
+                return workspaceGeneration_==workspace&&engine_.retainsRoutedFxEditor(ep,owner)&&
+                    engine_.retainedNativeFxPower(owner,channel,index,instance).valid;
+            };
+            job.desktopCompletion=[finish,chosen](bool ok){finish(ok,{},ok?chosen:juce::String{});};
+            if(desktopAntiNoiz_.capacity()<64)desktopAntiNoiz_.reserve(64);
+            if(!proc->queueSettings(settings,job.id))return finish(false);
+            desktopAntiNoiz_.push_back(std::move(job)); // existing callback receipt owns the success
+            return;
+        }
+#endif
+        finish(false);
+#else
+        juce::ignoreUnused(request);
+#endif
+    }
     void prepareAssistantVocal(const juce::var& request){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY) && defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         using namespace armix::builtin_fx;
@@ -24422,6 +24577,7 @@ private:
                 observation.outputPeak=static_cast<float>(observedOutputPeak);
             }
             const auto now=monotonicMilliseconds();
+            nativeMixerHost_->observeGuidedMicSignal(state);
             nativeMixerHost_->serviceAssistantMicLevel(now,observation.scope,observation.callbacks);
             const auto notice=mixerAssistantNotice_.observe(now,observation);
             if(notice!=NoticePolicy::Notice::none&&nativeMixerHost_->mixerHealthSpeech(notice))
