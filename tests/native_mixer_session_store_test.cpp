@@ -4530,6 +4530,29 @@ int main(){
     liveMaono.outputNames={"Maono HP Out 1","Maono HP Out 2",
         "Maono VC Out 1","Maono VC Out 2","Maono VC Out 3","Maono VC Out 4",
         "Maono Loopback 1","Maono Loopback 2"};
+    auto legacyMaono=maonoSaved;legacyMaono.resumeMain.reset();
+    assert(MixerDeviceBindingPolicy::eligibleColdLegacyAsioMainRecovery(legacyMaono));
+    assert(MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono MIC In 1"));
+    assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono MIC In 2"));
+    assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Line In 1"));
+    assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Loopback Mic In 1"));
+    assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono VC Mic In 1"));
+    auto stoppedAtLaunch=maonoSaved;stoppedAtLaunch.resumeMain=false;
+    assert(!MixerDeviceBindingPolicy::eligibleColdLegacyAsioMainRecovery(stoppedAtLaunch));
+    auto separateMon=legacyMaono;separateMon.outputs.monitorEnabled=true;
+    assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(separateMon));
+    auto alteredIdentity=legacyMaono;alteredIdentity.binding.capture="Different capture device";
+    assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(alteredIdentity));
+    auto strictStart=maonoSaved;
+    const auto exactPair=MixerDeviceBindingPolicy::proposedOutputs(
+        maonoSaved,liveMaono,8,BindingMode::exact);
+    assert(MixerDeviceBindingPolicy::apply(strictStart,liveMaono,exactPair,2,
+        BindingMode::exact).isNotEmpty());
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(legacyMaono,liveMaono,8,
+        BindingMode::verifiedAsioRestart).valid()); // unprojected legacy intent remains strict
+    legacyMaono.resumeMain=true; // same transient projection as guarded cold resume
+    assert(MixerDeviceBindingPolicy::proposedOutputs(legacyMaono,liveMaono,8,
+        BindingMode::verifiedAsioRestart).valid());
     const auto recoveredHp=MixerDeviceBindingPolicy::proposedOutputs(
         maonoSaved,liveMaono,8,BindingMode::verifiedAsioRestart);
     assert(recoveredHp.valid() && recoveredHp.mainL==0 && recoveredHp.mainR==1);

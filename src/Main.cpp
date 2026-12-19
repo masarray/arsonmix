@@ -8091,9 +8091,8 @@ private:
                     // Only positive pin-one metadata can seed a mic. A generic
                     // ordinal, line input or loopback stays SOURCE NONE.
                     auto* device=engine_.devices().getCurrentAudioDevice();
-                    const auto label=device?device->getInputChannelNames()[0].trim().toLowerCase():juce::String{};
-                    const bool micOne=label=="mic 1"||label=="microphone 1"||
-                        label=="mic in 1"||label=="microphone input 1";
+                    const bool micOne=device&&armix::session::MixerDeviceBindingPolicy::isPhysicalAsioMicOne(
+                        device->getInputChannelNames()[0]);
                     if(micOne&&engine_.seedStartupMonoInputs(true)==1)
                         diagnostics_.record("SMART_STARTER_INPUTS","Verified ASIO Mic 1 → pristine CH1 mono");
                     firstRunPlaybackReady_=true;
@@ -13028,6 +13027,31 @@ private:
                current.outputs.valid()&&Policy::sameWasapiStartupPlayback(doc,current.live))
                 bindingMode=mode;
         }
+#if defined(_WIN32)
+        // A legacy HEAD without a MAIN intent has the same startup resume
+        // default as Recovery::plan. Project that default only for the
+        // already pinned driver and a uniquely verified hardware pair.
+        if(startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact&&
+           checkpoint.source==Recovery::Source::head&&!startupAudioSetupMissingProfile_&&
+           !operatorOutputMuted_&&engine_.hasPristineStartupMixer()){
+            using Policy=armix::session::MixerDeviceBindingPolicy;
+            if(Policy::eligibleColdLegacyAsioMainRecovery(doc)&&engine_.matchesPinnedAsioDriver(doc.binding.playback)){
+                LiveAudioEngine::MixerBindingInspection current;
+                const auto mode=MixerBindingMode::verifiedAsioRestart;
+                if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()&&!current.outputs.valid()){
+                    auto draft=doc;
+                    draft.resumeMain=true; // in-memory projection, never a disk write
+                    const auto recovered=Policy::proposedOutputs(draft,current.live,current.pins.outputCount,mode);
+                    if(Policy::apply(draft,current.live,recovered,current.callbackInputs,mode).isEmpty()){
+                        doc.resumeMain=true;
+                        bindingMode=mode;
+                        diagnostics_.record("STARTUP_ASIO_MAIN_REBIND_ADMITTED",
+                            "Legacy session on pinned driver; verified hardware MAIN pair");
+                    }
+                }
+            }
+        }
+#endif
         std::vector<armix::session::StoredInsert> missingDefaults;
         error=materializeLogicalFxForBinding(doc,states,missingDefaults);
         if(error.isNotEmpty())return error;

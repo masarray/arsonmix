@@ -376,6 +376,26 @@ struct MixerDeviceBindingPolicy final {
                 return patch.kind==DynamicSourceKind::physical;
             }));
     }
+    // Many vendor drivers prefix their positively named physical mic.
+    static bool isPhysicalAsioMicOne(juce::String label) {
+        label=label.trim().toLowerCase();
+        if(label.contains("loopback")||label.contains("virtual")||label.contains("cable")||
+           label.contains("monitor")||label.contains("stream")||label.contains(" vc "))return false;
+        for(const auto* bare:{"mic 1","microphone 1","mic in 1","microphone input 1"}){
+            const juce::String descriptor(bare);
+            if(label==descriptor||label.endsWith(" "+descriptor))return true;
+        }
+        return false;
+    }
+    // Legacy means no intent field, not an explicit STOP. A separate or
+    // logically assigned output must not become an automatic speaker change.
+    static bool eligibleColdLegacyAsioMainRecovery(const MixerSessionDocument& doc) {
+        return doc.binding.backend=="ASIO"&&!doc.binding.playback.isEmpty()&&
+            doc.binding.capture==doc.binding.playback&&!isAsio4All(doc.binding)&&
+            !doc.logicalOnly&&!doc.resumeMain.has_value()&&
+            !doc.outputs.secondaryMain()&&!doc.outputs.monitorEnabled&&
+            doc.externalOutputs.empty()&&doc.logicalOutputs.empty();
+    }
     // CONTROL-only independent ASIO EXTERNAL restore admission. Each saved
     // ChannelId is judged against its original driver and currently enabled
     // physical pins; a missing pair or MAIN/MONITOR collision cannot arm an
