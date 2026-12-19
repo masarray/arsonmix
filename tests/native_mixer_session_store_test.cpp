@@ -4556,6 +4556,18 @@ int main(){
     const auto recoveredHp=MixerDeviceBindingPolicy::proposedOutputs(
         maonoSaved,liveMaono,8,BindingMode::verifiedAsioRestart);
     assert(recoveredHp.valid() && recoveredHp.mainL==0 && recoveredHp.mainR==1);
+    assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(liveMaono,recoveredHp));
+    auto intactLegacy=legacyMaono;
+    intactLegacy.binding=maono;
+    intactLegacy.outputs={8,5,4,-1,-1,false};
+    const auto intactLegacyPair=MixerDeviceBindingPolicy::proposedOutputs(
+        intactLegacy,maono,8,BindingMode::verifiedAsioRestart);
+    assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(maono,intactLegacyPair));
+    auto sparseHardware=liveMaono;sparseHardware.outputMask="33";
+    assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(
+        sparseHardware,{4,0,1,-1,-1,false}));
+    assert(!MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(
+        sparseHardware,{4,2,3,-1,-1,false}));
     auto resumedMaono=maonoSaved;
     assert(MixerDeviceBindingPolicy::apply(resumedMaono,liveMaono,recoveredHp,2,
         BindingMode::verifiedAsioRestart).isEmpty());

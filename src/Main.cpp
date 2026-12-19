@@ -13030,7 +13030,9 @@ private:
 #if defined(_WIN32)
         // A legacy HEAD without a MAIN intent has the same startup resume
         // default as Recovery::plan. Project that default only for the
-        // already pinned driver and a uniquely verified hardware pair.
+        // already pinned driver and a uniquely verified hardware pair. This
+        // also admits playback-only legacy sessions with an intact pair:
+        // a missing mic must not keep their otherwise valid MAIN disarmed.
         if(startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact&&
            checkpoint.source==Recovery::Source::head&&!startupAudioSetupMissingProfile_&&
            !operatorOutputMuted_&&engine_.hasPristineStartupMixer()){
@@ -13038,11 +13040,12 @@ private:
             if(Policy::eligibleColdLegacyAsioMainRecovery(doc)&&engine_.matchesPinnedAsioDriver(doc.binding.playback)){
                 LiveAudioEngine::MixerBindingInspection current;
                 const auto mode=MixerBindingMode::verifiedAsioRestart;
-                if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()&&!current.outputs.valid()){
+                if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()){
                     auto draft=doc;
                     draft.resumeMain=true; // in-memory projection, never a disk write
                     const auto recovered=Policy::proposedOutputs(draft,current.live,current.pins.outputCount,mode);
-                    if(Policy::apply(draft,current.live,recovered,current.callbackInputs,mode).isEmpty()){
+                    if(Policy::sameVerifiedPhysicalAsioMain(current.live,recovered)&&
+                       Policy::apply(draft,current.live,recovered,current.callbackInputs,mode).isEmpty()){
                         doc.resumeMain=true;
                         bindingMode=mode;
                         diagnostics_.record("STARTUP_ASIO_MAIN_REBIND_ADMITTED",

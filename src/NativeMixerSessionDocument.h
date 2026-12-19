@@ -570,6 +570,18 @@ struct MixerDeviceBindingPolicy final {
         }
         return outputs;
     }
+    // An intact MAIN route can still be held by legacy capture-first startup.
+    // Only promote a pair that really is the physical stereo sink; do not
+    // treat callback ordinals as physical indexes on a sparse ASIO mask.
+    static bool sameVerifiedPhysicalAsioMain(const HardwareBinding& live,
+                                             const VerifiedNativeOutputs& outputs) {
+        if(live.backend!="ASIO"||isAsio4All(live)||!outputs.valid())return false;
+        const auto pins=mask(live.outputMask);
+        if(pins.countNumberOfSetBits()!=outputs.activeOutputChannels)return false;
+        const auto pair=firstRunAsioMainPhysicalPair(pins,live.outputNames);
+        return pair&&physicalAt(pins,outputs.mainL)==pair->first&&
+            physicalAt(pins,outputs.mainR)==pair->second;
+    }
     static juce::String apply(MixerSessionDocument& document,
             const HardwareBinding& live,
             const VerifiedNativeOutputs& outputs,

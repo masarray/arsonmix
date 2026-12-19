@@ -567,6 +567,6 @@ test('cold saved vendor ASIO reuses verified MAIN recovery without an Apply clic
   const restore=main.split('juce::String restoreSavedMixerSession')[1].split('std::vector<armix::session::StoredInsert> missingDefaults;')[0];
   assert.match(restore,/checkpoint.source==Recovery::Source::head&&!startupAudioSetupMissingProfile_&&\s*!operatorOutputMuted_&&engine_\.hasPristineStartupMixer\(\)/);
   assert.match(restore,/eligibleColdLegacyAsioMainRecovery\(doc\)&&engine_\.matchesPinnedAsioDriver\(doc.binding.playback\)/);
-  assert.match(restore,/verifiedAsioRestart[\s\S]*inspectNativeMixerSessionBinding\(doc,current,mode\)[\s\S]*draft.resumeMain=true[\s\S]*Policy::proposedOutputs[\s\S]*Policy::apply\(draft,current.live,recovered[\s\S]*STARTUP_ASIO_MAIN_REBIND_ADMITTED/);
+  assert.match(restore,/verifiedAsioRestart[\s\S]*inspectNativeMixerSessionBinding\(doc,current,mode\)[\s\S]*draft.resumeMain=true[\s\S]*Policy::proposedOutputs[\s\S]*sameVerifiedPhysicalAsioMain\(current.live,recovered\)[\s\S]*Policy::apply\(draft,current.live,recovered[\s\S]*STARTUP_ASIO_MAIN_REBIND_ADMITTED/);
   assert.doesNotMatch(restore.split('eligibleColdLegacyAsioMainRecovery')[1],/setMonitorEnabled|engine_\.start\(|openSelectedAudioDevice/);
 });
