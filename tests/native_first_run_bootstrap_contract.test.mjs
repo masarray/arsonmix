@@ -407,7 +407,7 @@ test('Legacy rack presets retain their two recipes but the default Assistant inv
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const apply=main.split('void prepareAssistantVocal(')[1].split('void chooseFxRackFile(')[0];
   assert.match(toast,/local\("Start","Mulai"\)[\s\S]*?local\("Not now","Nanti"\)/);
-  assert.match(toast,/Mau saya pandu siapkan mic dan efek vokalnya satu per satu/);
+  assert.match(toast,/Mau saya bantu siapkan mic, kompresor, dan limiter/);
   assert.match(toast,/onPrepareVocal\(false\)[\s\S]*?onPrepareVocal\(true\)/);
   assert.match(host,/setProperty\("profile",broadcast\?"broadcast":"singing"\)/);
   assert.match(apply,/profile!="singing"&&profile!="broadcast"/);
