@@ -387,15 +387,6 @@ struct MixerDeviceBindingPolicy final {
         }
         return false;
     }
-    // Legacy means no intent field, not an explicit STOP. A separate or
-    // logically assigned output must not become an automatic speaker change.
-    static bool eligibleColdLegacyAsioMainRecovery(const MixerSessionDocument& doc) {
-        return doc.binding.backend=="ASIO"&&!doc.binding.playback.isEmpty()&&
-            doc.binding.capture==doc.binding.playback&&!isAsio4All(doc.binding)&&
-            !doc.logicalOnly&&!doc.resumeMain.has_value()&&
-            !doc.outputs.secondaryMain()&&!doc.outputs.monitorEnabled&&
-            doc.externalOutputs.empty()&&doc.logicalOutputs.empty();
-    }
     // CONTROL-only independent ASIO EXTERNAL restore admission. Each saved
     // ChannelId is judged against its original driver and currently enabled
     // physical pins; a missing pair or MAIN/MONITOR collision cannot arm an
@@ -569,6 +560,80 @@ struct MixerDeviceBindingPolicy final {
                 return {count,pair->first,pair->second,-1,-1,false};
         }
         return outputs;
+    }
+    // CONTROL, after the caller pins the currently opened ASIO driver.
+    // Reconcile the saved MAIN without letting a stale optional monitor or
+    // separate EXT destination veto a positively identified physical pair.
+    // Only output provenance is projected; apply() still remaps capture
+    // independently and validates the projected route against the device.
+    static bool projectColdAsioMain(MixerSessionDocument& doc,
+                                    const HardwareBinding& live,int count) {
+        const auto& saved=doc.binding;
+        if(doc.logicalOnly||!doc.resumeMain.value_or(true)||doc.masterMute||
+           doc.outputs.secondaryMain()||saved.backend!="ASIO"||live.backend!="ASIO"||
+           isAsio4All(saved)||saved.playback.isEmpty()||saved.playback!=live.playback||
+           saved.capture!=live.capture||
+           doc.logicalOutputs.assignedPort(doc.legacyIds.main.value))return false;
+        const auto oldPins=mask(saved.outputMask),newPins=mask(live.outputMask);
+        if(newPins.countNumberOfSetBits()!=count)return false;
+        const auto physical=firstRunAsioMainPhysicalPair(newPins,live.outputNames);
+        if(!physical)return false;
+        const auto named=proposedOutputs(doc,live,count,Mode::verifiedAsioRestart);
+        if(named.valid()){
+            // A working explicit route is never replaced as a side effect.
+            if(!sameVerifiedPhysicalAsioMain(live,named))return false;
+            doc.resumeMain=true;
+            return true;
+        }
+        const int left=physicalAt(oldPins,doc.outputs.mainL);
+        const int right=physicalAt(oldPins,doc.outputs.mainR);
+        if(left<0||right<0||left==right)return false;
+        const auto unsafeName=[&](int p){
+            const auto name=saved.outputNames[p];
+            return name.isNotEmpty()&&nonMainOutput(name);
+        };
+        if(unsafeName(left)||unsafeName(right))return false;
+        const auto oldPhysical=firstRunAsioMainPhysicalPair(oldPins,saved.outputNames);
+        const bool oldKnownStereo=oldPhysical&&*oldPhysical==std::make_pair(left,right);
+        // Missing/generic legacy labels can only retain the exact original
+        // physical pins after they are identified as the live speaker pair.
+        if(!oldKnownStereo&&*physical!=std::make_pair(left,right))return false;
+        if(!doc.logicalOutputs.empty())return false; // never redirect a reserved logical sink
+        for(const auto& ext:doc.externalOutputs)
+            if((ext.playbackDevice.isEmpty()||ext.playbackDevice==live.playback)&&
+               (ext.left==physical->first||ext.left==physical->second||
+                ext.right==physical->first||ext.right==physical->second))return false;
+
+        VerifiedNativeOutputs recovered{count,callbackAt(newPins,physical->first),
+            callbackAt(newPins,physical->second),-1,-1,false};
+        if(doc.outputs.monitorEnabled){
+            // Only preserve a separate MON when both original names resolve.
+            // Do not invent/disable an explicit monitor assignment here.
+            if(saved.outputNames.isEmpty())return false;
+            recovered.monitorL=remapPin(oldPins,newPins,saved.outputNames,live.outputNames,
+                                        doc.outputs.monitorL,true);
+            recovered.monitorR=remapPin(oldPins,newPins,saved.outputNames,live.outputNames,
+                                        doc.outputs.monitorR,true);
+            recovered.monitorEnabled=true;
+        }
+        if(!recovered.valid())return false;
+        doc.outputs=recovered;
+        doc.binding.outputMask=live.outputMask;
+        doc.binding.outputNames=live.outputNames;
+        doc.resumeMain=true;
+        return true;
+    }
+    // An intact MAIN route can still be held by legacy capture-first startup.
+    // Only promote a pair that really is the physical stereo sink; do not
+    // treat callback ordinals as physical indexes on a sparse ASIO mask.
+    static bool sameVerifiedPhysicalAsioMain(const HardwareBinding& live,
+                                             const VerifiedNativeOutputs& outputs) {
+        if(live.backend!="ASIO"||isAsio4All(live)||!outputs.valid())return false;
+        const auto pins=mask(live.outputMask);
+        if(pins.countNumberOfSetBits()!=outputs.activeOutputChannels)return false;
+        const auto pair=firstRunAsioMainPhysicalPair(pins,live.outputNames);
+        return pair&&physicalAt(pins,outputs.mainL)==pair->first&&
+            physicalAt(pins,outputs.mainR)==pair->second;
     }
     static juce::String apply(MixerSessionDocument& document,
             const HardwareBinding& live,
