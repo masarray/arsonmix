@@ -213,7 +213,7 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(readiness,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)[\s\S]*?return nativeGuiReady_;\s*#else\s*return browser_\.loaded;\s*#endif/);
  assert.doesNotMatch(readiness,/nativeGuiReady_\s*\|\|\s*browser_\.loaded/);
  assert.match(native,/if\(!presentNativeMixerPrimary\(\)\)\{[\s\S]*?stopTimer\(\);engine_\.stop\(\);setEnabled\(false\);[\s\S]*?return;\s*\}\s*nativeGuiReady_=true;/);
- assert.match(native,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
+ assert.match(native,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_\.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
 });
 
 test('canonical restore verifies each unique referenced state before constructing any owner',()=>{
