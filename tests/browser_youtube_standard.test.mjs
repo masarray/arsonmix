@@ -162,13 +162,13 @@ test('assistant checks filter without opening a browser and requires an explicit
     const panel = read('src/browser/NativeBrowserWorkspace.h');
     const toast = read('src/native_mixer/NativeSmartIoToast.h');
     const offer = panel.split('AdFilterAnswer respondToAdFilterOffer(')[1].split('AdFilterAnswer::nextOpen;')[0];
-    assert.match(panel,/panel_\.session\.running\(\)\?adFilterStatus\(\)==AdFilter::off:installedFilterHint/);
+    assert.match(panel,/panel_\.session\.running\(\)\?adFilterStatus\(\)==AdFilter::off:\s*!requestedAdFilter\(\)&&installedFilterHint/);
     assert.match(offer,/if\(!accepted\)\{[\s\S]*?adFilterSnoozeUntil_[\s\S]*?return AdFilterAnswer::declined;[\s\S]*?setAdFilter\(true\)/);
     assert.match(offer,/if\(!running\)panel_\.session\.restoreAdFilterPreference\(true\)/);
     assert.doesNotMatch(offer,/\.start\(|\.open\(|\.reload\(/);
     assert.doesNotMatch(panel,/adFilterChoiceMade_/);
     assert.match(panel,/restoreAdFilterPreference\(blockAds.isBool\(\)&&bool\(blockAds\)\)/);
-    assert.match(panel,/if\(requestedAdFilter\(\)\|\|[\s\S]*?adFilterSnoozeUntil_/);
+    assert.match(panel,/if\(adFilterSnoozeUntil_>juce::Time::getCurrentTime\(\).toMilliseconds\(\)\)return false/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(true\)/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(false\)/);
 });

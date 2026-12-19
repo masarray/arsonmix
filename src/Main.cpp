@@ -9453,6 +9453,12 @@ private:
     std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0,browserAdEligibleSince_=0;
     using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
     std::optional<BrowserAdFeedback> browserAdReceipt_;
+    bool browserAdTurnSettled(){
+        if(!browserHost_||!browserHost_->compiledIn())return true;
+        if(browserAdDeadline_||browserAdReceipt_||browserAdOfferShowing_)return false;
+        return browserAdOfferShown_||browserAdOfferPresentations_>=2||
+            !browserHost_->mayOfferAdFilter();
+    }
     void serviceBrowserAdFilterAssistant(){
         if(!browserHost_||!nativeMixerHost_||!browserHost_->compiledIn()||
            !mixerWindowPresented_||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
@@ -9498,7 +9504,8 @@ private:
             }
             return;
         }
-        if(browserAdOfferShown_||browserAdOfferPresentations_>=2||!canOffer)return;
+        if(browserAdOfferShown_||browserAdOfferPresentations_>=2||!canOffer||
+           !starterMainFxPassDone_||nativeMixerHost_->starterMixerPending())return;
         if(!browserAdEligibleSince_)browserAdEligibleSince_=now;
         if(now-browserAdEligibleSince_<2000u)return; // ignore transient OFF at Browser startup
         if(nativeMixerHost_->offerBrowserAdFilter()){
@@ -14640,6 +14647,7 @@ private:
     std::optional<MusicFxOffer> musicOffer_,musicTrial_;
     std::uint64_t musicFxNext_=0,musicOfferUntil_=0,musicLastSample_=0,musicTrialAudibleMs_=0;
     std::array<bool,5> musicFxOffered_{};
+    bool starterMainFxPassDone_=false;
     std::array<unsigned,5> musicFxAttempts_{};
     std::uint64_t musicQuietMs_=0,musicQuietEpoch_=0,musicQuietWorkspace_=0;
     juce::String musicQuietInstance_;
@@ -14669,7 +14677,7 @@ private:
         const auto rec=engine_.audioEditorRecorder().snapshot().phase;
         return !sessionLifecycleShuttingDown_&&!updaterProbeMode_&&!operatorOutputMuted_&&
             !deviceApply_.busy()&&!pendingDeviceApply_&&!nativeShowBusy_&&!studioBackupBusy_&&
-            !mixerSessionRecoveryPending_&&!mixerSessionWorker_.busy()&&!engine_.isGraphSwitchPending()&&
+            (!mixerSessionRecoveryPending_||startupFallbackWorkspaceCurrent())&&!mixerSessionWorker_.busy()&&!engine_.isGraphSwitchPending()&&
             !directCallbackStalled_&&!automaticDriverLifecycleBlocked()&&!vendorSafeRecoveryActive()&&
             engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&engine_.verifiedMainPlaybackObserved()&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&!soundPadTake_.recorder&&
@@ -14864,6 +14872,9 @@ private:
             musicFxNext_=now+15000u; // bounded retry after a priority message
             return;
         }
+        if(nativeMixerHost_->starterMixerPending()){
+            starterMainFxPassDone_=false;musicQuietMs_=0;return;
+        }
         if(!musicFxControlReady()){musicQuietMs_=0;return;}
         if(!span)musicQuietMs_=0;
         const auto p=armix::native_mixer::MixerProjection::read(approvedNativeSnapshot());
@@ -14931,6 +14942,10 @@ private:
             applyAssistantMusicFx(limit,true);
             return;
         }
+        // Required starter FX have been checked before optional suggestions.
+        // Existing/rack-full effects aren't replaced; receipts still report
+        // the actual transaction outcome rather than promising a LUFS value.
+        starterMainFxPassDone_=main!=nullptr;
         if(main&&!musicFxOffered_[4]&&musicFxAttempts_[4]<2&&
            std::max(main->peakL,main->peakR)>-42.f){
             const auto& fx=main->effects;
@@ -16698,7 +16713,11 @@ private:
         if(now<starterSoundPadNextCheck_)return;
         starterSoundPadNextCheck_=now+1000;
         // Opening the panel is useful even without distributable starter clips.
-        const bool available=!starterSoundPadResolved_&&!soundPadChooser_&&!soundPadTake_.recorder&&
+        const bool available=starterMainFxPassDone_&&!nativeMixerHost_->starterMixerPending()&&
+#if defined(_WIN32)
+            browserAdTurnSettled()&&
+#endif
+            !starterSoundPadResolved_&&!soundPadChooser_&&!soundPadTake_.recorder&&
             !nativeShowBusy_&&!studioBackupBusy_&&!nativeMixerHost_->soundPadShowing()&&
             !(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready());
         if(!available||(starterSoundPadOfferShowing_&&now>=starterSoundPadOfferUntil_)){
@@ -25300,6 +25319,9 @@ private:
                 observation.outputPeak=static_cast<float>(observedOutputPeak);
             }
             const auto now=monotonicMilliseconds();
+            if(!setupNeeded&&!recoveryNeeded&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&
+               !deviceApply_.busy()&&!pendingDeviceApply_&&!masterMuted&&engine_.isMonitorEnabled())
+                nativeMixerHost_->serviceStarterMixer(engine_.verifiedMainPlaybackObserved());
             nativeMixerHost_->observeGuidedMicSignal(state);
             nativeMixerHost_->serviceAssistantMicLevel(now,observation.scope,observation.callbacks);
             const auto notice=mixerAssistantNotice_.observe(now,observation);
