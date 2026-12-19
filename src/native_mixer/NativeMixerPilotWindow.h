@@ -218,6 +218,7 @@ private:
 // is created lazily by the host only on an explicit operator request.
 class NativeMixerHostSurface final:public juce::Component {
     using Workflow=NativeWorkflowTab::Workflow;
+    enum class AssistantGoal { karaoke=1,music,host };
 public:
     // The View/ViewModel shell owns no browser. Wire only the C++ port in
     // native-only development; the shipping compatibility adapter is explicit.
@@ -491,6 +492,7 @@ private:
             smartIoToast.offerDeviceSwitch();
         };
         smartIoToast.onConnectInput=[this]{chooseAssistantInput();};
+        smartIoToast.onGoalShortcut=[this]{showAssistantGoalMenu();};
         smartIoToast.onDeferInput=[this]{
             deferredAssistantInput=offeredAssistantInput;
             offeredAssistantInput.reset();
@@ -834,8 +836,8 @@ public:
         showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
             restored?smartIoToast.local("Output is back. Routing restored.",
                                       "Output kembali. Rute pulih."):
-                     smartIoToast.local("Output disconnected. Waiting…",
-                                       "Output terlepas. Saya tunggu…"));
+                     smartIoToast.local("Your audio device disconnected. I'll check whether it returns.",
+                                       "Perangkat audio terlepas. Saya cek apakah bisa tersambung lagi."));
         return smartIoToast.deviceSpeechVisible();
     }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
@@ -874,7 +876,10 @@ public:
             const bool openAfterConsent=freshAssistantScan&&std::exchange(assistantPickerOnReceipt,false);
             smartIoRecoveryInventory=v;
             showStartupAudioChoices();
-            if(openAfterConsent)chooseStartupAudioDevice();
+            if(freshAssistantScan&&assistantGoalWaiting()&&!assistantGoalAutoAttempted_){
+                assistantGoalAutoAttempted_=true;
+                chooseStartupAudioDevice(true);
+            }else if(openAfterConsent)chooseStartupAudioDevice();
             return;
         }
         if(smartIoRecoveryEpisode)return; // legacy driver inventory does not own the recovery picker
@@ -893,7 +898,7 @@ public:
         const auto outputs=v.getProperty("outputs",{});
         const auto recommended=v.getProperty("recommendedRecoveryOutput",{}).toString();
         smartIoToast.offerStandbyOutput(recommended,recommended.isNotEmpty()?
-            smartIoToast.local("Use this temporary output?","Pakai output sementara ini?"):
+            smartIoToast.local("Your device disconnected. Use this one for now?","Perangkat audio lepas. Mau pakai yang ini sementara?"):
             outputs.isArray()&&outputs.size()>0?
             smartIoToast.local("Main output lost. Choose a temporary output.","Output utama terputus. Pilih output sementara."):
             smartIoToast.local("Main output lost. Waiting for a device.","Output utama terputus. Menunggu perangkat."),
@@ -939,7 +944,7 @@ public:
         if(status.isEmpty()&&rendered&&recoveryStandbyRequest.isEmpty()&&
            recoveryStandbyInventory.getProperty("recommendedRecoveryOutput",{}).toString().isEmpty())
             smartIoToast.offerStandbyOutput({},smartIoToast.local(
-                "Mixer running without output","Mixer berjalan tanpa output"));
+                "The mixer is still running, but there's nowhere to play the sound.","Mixer tetap jalan. Suaranya belum bisa keluar."));
         if(status=="Connected")smartIoToast.offerStandbyOutput(endpoint,
             smartIoToast.local("Temporary output connected","Output sementara tersambung"));
         else if(status=="Muted")smartIoToast.offerStandbyOutput(endpoint,
@@ -1005,6 +1010,10 @@ public:
             : smartIoToast.local("The device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
         showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
                          active.getProperty("playbackDevice",{}).toString(),detail);
+        if(assistantRequest&&assistantGoalWaiting()){
+            const auto goal=std::exchange(assistantGoalWaiting_,{});
+            if(live)finishAssistantGoal(*goal);
+        }
     }
     using MixerAudioStatus=NativeSmartIoToast::MixerAudioStatus;
     void setSmartIoPlaybackStatus(MixerAudioStatus status){smartIoToast.setPlaybackAudioStatus(status);}
@@ -1189,7 +1198,7 @@ public:
         if(was==GuidePhase::naming){
             guidedVocal_->phase=GuidePhase::signal;
             showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",smartIoToast.local(
-                "I named channel 01 MIC. Try saying a few words.","Channel 01 sudah saya beri nama dan ikon MIC. Coba bicara sebentar."));
+                "Try saying a few words so I can check your mic.","Coba ngomong sebentar, ya. Saya cek mic kamu."));
             return;
         }
         if(was==GuidePhase::installing){
@@ -1198,6 +1207,7 @@ public:
                 guidedVocal_->antiInstance=instance;
                 guidedVocal_->phase=GuidePhase::chooseNoisePreset;
             }else advanceGuidedVocal();
+            if(guidedVocal_->goal)return; // one success notice for the setup, not one per effect
             auto message=guidedEffectName(fx)+smartIoToast.local(" is on your mic channel."," sudah terpasang di channel mic.");
             if(preset.isNotEmpty())message+=smartIoToast.local(" Preset: "," Preset: ")+preset+".";
             if(fx==GuidedVocalFx::eq)message+=smartIoToast.local(" I left it flat so you can shape your tone.",
@@ -1225,6 +1235,9 @@ public:
     void setOutputState(bool main,bool secondary,bool driverStalled=false,bool held=false,bool signal=false){
         const bool layoutChanged=held!=outputHeld;
         outputHeld=held;
+        assistantMainReady_=main&&!driverStalled;
+        assistantSecondaryReady_=secondary;
+        assistantDriverStalled_=driverStalled;
         const auto now=juce::Time::getMillisecondCounter();
         if(signal&&!held&&!driverStalled)lastOutputSignal=now;
         if(held||driverStalled)lastOutputSignal=0;
@@ -1609,7 +1622,69 @@ private:
     std::function<void()> asioReturnAccept;
     juce::String asioReturnRequest,asioReturnName,asioReturnApplying;
     std::optional<AssistantInputOffer> assistantMicSetup;
-    juce::uint32 assistantMicStart=0;
+    std::optional<AssistantGoal> assistantMicGoal_,assistantGoalWaiting_;
+    juce::uint32 assistantMicStart=0,assistantGoalStarted_=0;
+    bool assistantGoalAutoAttempted_=false,assistantMainReady_=false,assistantSecondaryReady_=false,assistantDriverStalled_=false;
+    bool assistantGoalWaiting(){
+        if(assistantGoalWaiting_&&juce::Time::getMillisecondCounter()-assistantGoalStarted_>30000u)
+            assistantGoalWaiting_.reset();
+        return assistantGoalWaiting_.has_value();
+    }
+    void showAssistantGoalMenu(){
+        if(!assistantHostShowing()||audioPanel.isVisible()||guidedVocal_||assistantMicSetup||
+           smartIoStartup||smartIoRecoveryEpisode||smartIoSwitch||smartIoSwitchAwaitingConsent||
+           asioReturnAccept||!smartIoRequest.isEmpty())return;
+        using Choice=NativeSmartIoToast::Choice;
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        if(smartIoToast.showGoalChoices({
+            Choice{int(AssistantGoal::karaoke),smartIoToast.local("Karaoke","Karaoke"),false,{}},
+            Choice{int(AssistantGoal::music),smartIoToast.local("Listen to music","Dengerin musik"),false,{}},
+            Choice{int(AssistantGoal::host),smartIoToast.local("Host a show","Jadi host"),false,{}}
+        },[safe](int id){
+            if(safe&&id>=int(AssistantGoal::karaoke)&&id<=int(AssistantGoal::host))
+                safe->startAssistantGoal(static_cast<AssistantGoal>(id));
+        }))assistantPacing_.spoke(assistantNow());
+    }
+    void startAssistantGoal(AssistantGoal goal){
+        if(!assistantHostShowing()||audioPanel.isVisible()||smartIoToast.hasPriorityDevicePrompt()||
+           smartIoStartup||smartIoRecoveryEpisode||smartIoRequest.isNotEmpty())return;
+        assistantGoalWaiting_.reset();
+        if(outputHeld){
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
+                "Sound is paused. Use Resume Audio when you're ready.","Suara lagi dijeda. Klik Lanjutkan audio kalau sudah siap."));
+            return;
+        }
+        if(assistantDriverStalled_){
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
+                "The audio device has stopped responding. I won't restart your mix.","Perangkat audio belum merespons. Setelan mixer kamu tetap saya jaga."));
+            return;
+        }
+        if(!assistantMainReady_&&!assistantSecondaryReady_){
+            assistantGoalWaiting_=goal;assistantGoalStarted_=juce::Time::getMillisecondCounter();
+            assistantGoalAutoAttempted_=false;
+            offerStartupAudioSetup(); // existing inventory, identity checks and Apply path
+            return;
+        }
+        finishAssistantGoal(goal);
+    }
+    void finishAssistantGoal(AssistantGoal goal){
+        if(!assistantHostShowing()||audioPanel.isVisible())return;
+        if(goal==AssistantGoal::music){
+            if(browserVisible&&onBrowser){
+                showMixerWorkflow(Workflow::browser);
+                if(!browserVisible())onBrowser(0);
+            }
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
+                "Pick a song. I won't switch on your mic.","Pilih lagu yang mau kamu dengar. Saya nggak menyalakan mic."));
+            return;
+        }
+        if(!nativeActive())showMixerWorkflow(Workflow::mixer);
+        if(beginGuidedVocalFromCurrentInput(goal))return;
+        if(const auto input=currentAssistantInput();input&&applyAssistantInput(input,goal))return;
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
+            "I couldn't find an available mic. Check that it's plugged in, then tap me again.",
+            "Saya belum menemukan mic yang bisa dipakai. Cek sambungannya, lalu klik saya lagi."));
+    }
     enum class GuidePhase { naming, signal, chooseEffect, installing, chooseNoisePreset, settingNoise };
     struct GuidedVocalSession {
         AssistantInputOffer scope;
@@ -1618,6 +1693,7 @@ private:
         GuidedMicSignal meter;
         juce::String token,antiInstance;
         juce::uint32 started=0;
+        std::optional<AssistantGoal> goal;
     };
     std::optional<GuidedVocalSession> guidedVocal_;
     bool guideIntroDeferred_=false,guideIntroShown_=false;
@@ -1661,6 +1737,10 @@ private:
         }
         return {};
     }
+    static bool assistantGoalUsesEffect(AssistantGoal goal,GuidedVocalFx fx)noexcept{
+        return fx==GuidedVocalFx::compressor||fx==GuidedVocalFx::limiter||
+            (goal==AssistantGoal::karaoke&&fx==GuidedVocalFx::reverb);
+    }
     void advanceGuidedVocal(){
         if(!guidedVocal_)return;
         guidedVocal_->step=static_cast<GuidedVocalFx>(static_cast<unsigned>(guidedVocal_->step)+1);
@@ -1673,25 +1753,28 @@ private:
         if(en&&id&&vocalSetupCanSpeak()&&smartIoToast.isShowing())
             showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",smartIoToast.local(en,id));
     }
-    void beginGuidedVocalFromCurrentInput(){
+    bool beginGuidedVocalFromCurrentInput(std::optional<AssistantGoal> goal={}){
         const auto& bank=native.routingBank();
         const auto& p=bank.routingProjection();
         const auto& snap=bank.routingSnapshot();
         const auto* row=assistantVocalTarget(p,snap,true);
-        if(!row||!bank.routingReady()||audioPanel.isVisible())return;
+        if(!row||!bank.routingReady()||audioPanel.isVisible())return false;
         for(const auto& [pin,name]:verifiedPhysicalPins(snap,false))
             if(assistantMicRouteMatches(snap,row->id,pin)){
-                beginGuidedVocal({row->id,p.epoch,p.workspace,pin,name,{}});
-                return;
+                beginGuidedVocal({row->id,p.epoch,p.workspace,pin,name,{}},goal);
+                return guidedVocal_.has_value();
             }
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,"CH 01",smartIoToast.local(
+        if(!goal)showSmartIoToast(NativeSmartIoToast::Stage::speech,"CH 01",smartIoToast.local(
             "This guide needs one mic input on channel 01.","Panduan ini perlu satu input mic di channel 01."));
+        return false;
     }
-    void beginGuidedVocal(const AssistantInputOffer& scope){
+    void beginGuidedVocal(const AssistantInputOffer& scope,std::optional<AssistantGoal> goal={}){
         if(guidedVocal_||!dispatchFile||!vocalSetupCanSpeak())return;
         guideIntroDeferred_=true;
         guidedVocal_.emplace();
         guidedVocal_->scope=scope;
+        guidedVocal_->goal=goal;
+        if(goal)guidedVocal_->step=GuidedVocalFx::compressor;
         smartIoToast.setVocalOffer(false);
         smartIoToast.setQuietMicOffer(false);
         smartIoToast.setStarterSoundPadOffer(false);
@@ -1742,15 +1825,18 @@ private:
         const auto& p=native.routingBank().routingProjection();
         if(p.epoch!=guidedVocal_->scope.epoch||p.workspace!=guidedVocal_->scope.workspace||gap>=limit){
             if(phase==GuidePhase::signal)
-                stopGuidedVocal("I didn't get a clear mic signal. I left the effects alone.",
-                                "Sinyal mic belum terbaca jelas. Efeknya belum saya ubah.");
+                stopGuidedVocal("I haven't heard your mic. Check its mute switch and try again.",
+                                "Suara mic belum masuk. Cek tombol mute di mic, lalu coba lagi, ya.");
             else stopGuidedVocal(nullptr,nullptr);
             return;
         }
         if(phase!=GuidePhase::chooseEffect&&phase!=GuidePhase::chooseNoisePreset)return;
         const auto* row=liveGuidedVocalTarget();
         if(!row)return;
-        if(!smartIoToast.guidedVocalCanAsk())return;
+        const auto goal=guidedVocal_->goal;
+        if(!goal&&!smartIoToast.guidedVocalCanAsk())return;
+        if(goal&&!vocalSetupCanSpeak())return;
+        // Explicit goals use verified graph readback, never a bubble timer.
         if(phase==GuidePhase::chooseNoisePreset){
             smartIoToast.setGuidedVocalQuestion(smartIoToast.local("Want me to tune Anti Noiz for your mic?",
                                                                  "Mau saya setel pengurang bisingnya khusus untuk suara kamu?"));
@@ -1759,10 +1845,17 @@ private:
         // Skip matching effects, including equivalent reverb/delay. Never
         // re-order, reconfigure, unbypass or replace existing inserts.
         while(guidedVocal_->step!=GuidedVocalFx::done&&
-              std::any_of(row->effects.begin(),row->effects.end(),[&](const auto& effect){
+              ((goal&&!assistantGoalUsesEffect(*goal,guidedVocal_->step))||
+               std::any_of(row->effects.begin(),row->effects.end(),[&](const auto& effect){
                   return isGuidedVocalEffect(guidedVocal_->step,effect.catalog.toStdString());
-              }))advanceGuidedVocal();
+              })))advanceGuidedVocal();
         if(guidedVocal_->step==GuidedVocalFx::done){
+            if(goal==AssistantGoal::host)
+                return stopGuidedVocal("Your mic is ready in the mixer. The broadcast hasn't started.",
+                                       "Mic sudah siap di mixer. Siarannya belum dimulai.");
+            if(goal==AssistantGoal::karaoke)
+                return stopGuidedVocal("Your mic is ready. Play a song and try a line.",
+                                       "Mic sudah siap. Putar lagu dan coba nyanyi satu baris, ya.");
             stopGuidedVocal("That's the vocal walkthrough. Try a line and listen to the difference.",
                             "Panduan vokalnya selesai. Coba nyanyi satu baris dan dengarkan bedanya.");
             return;
@@ -1770,6 +1863,10 @@ private:
         if(row->effects.size()>=8){
             stopGuidedVocal("Your mic rack is full. I kept your effects.",
                             "Rack efek mic sudah penuh. Efek lama tetap utuh.");
+            return;
+        }
+        if(goal){
+            submitGuidedVocal("insert",GuidePhase::installing);
             return;
         }
         smartIoToast.setGuidedVocalQuestion(guidedEffectQuestion(guidedVocal_->step));
@@ -1792,6 +1889,7 @@ private:
         if(p.epoch!=setup.epoch||p.workspace!=setup.workspace||
            juce::Time::getMillisecondCounter()-assistantMicStart>6000u){
             assistantMicSetup.reset();
+            assistantMicGoal_.reset();
             if(smartIoToast.inputRoutingInProgress())
                 vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
                     "I could not confirm this mic setup. I left the FX rack unchanged.",
@@ -1804,7 +1902,7 @@ private:
         if(!target||target->id!=setup.id||!assistantMicRouteMatches(snapshot,setup.id,setup.pin))return;
         const auto approved=setup;
         assistantMicSetup.reset(); // once, before any async or reentrant readback
-        beginGuidedVocal(approved);
+        beginGuidedVocal(approved,std::exchange(assistantMicGoal_,{}));
     }
     void requestAssistantVocal(bool broadcast,const std::optional<AssistantInputOffer>& approved={}){
         auto& bank=native.routingBank();
@@ -1840,11 +1938,10 @@ private:
             bank.routingSnapshot().getProperty("device",{}).getProperty("captureDevice",{}).toString()};
     }
     void chooseAssistantInput(){
-        const auto approved=offeredAssistantInput;
-        if(!approved||!smartIoToast.isShowing()||approved!=currentAssistantInput()){
-            refreshAssistantInputOffer();
-            return;
-        }
+        if(!applyAssistantInput(offeredAssistantInput,{}))refreshAssistantInputOffer();
+    }
+    bool applyAssistantInput(std::optional<AssistantInputOffer> approved,std::optional<AssistantGoal> goal){
+        if(!approved||!smartIoToast.isShowing()||approved!=currentAssistantInput())return false;
         // Latch the handled offer before dispatch: readback may arrive on
         // this stack. Never reroute silently to a different device or strip.
         deferredAssistantInput=approved;
@@ -1852,17 +1949,20 @@ private:
         smartIoToast.setInputOffer();
         auto& bank=native.routingBank();
         assistantMicSetup=approved;
+        assistantMicGoal_=goal;
         assistantMicStart=juce::Time::getMillisecondCounter();
         highlightAssistant(approved->id,false);
         showSmartIoToast(NativeSmartIoToast::Stage::inputPreparing,"CH 1",smartIoToast.local(
             "I am connecting your mic to CH 1.","Saya sambungkan input mic ke CH 1."));
         if(!bank.assignNewlyOpenedInput(approved->id,approved->workspace,approved->pin,approved->label)){
             assistantMicSetup.reset();
+            assistantMicGoal_.reset();
             deferredAssistantInput.reset();
             vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
                 "I could not connect the input. Your routing is unchanged.","Input belum tersambung. Rute sebelumnya tetap utuh."));
-            refreshAssistantInputOffer();
+            return false;
         }
+        return true;
     }
     void showStartupAudioChoices(const juce::String& detail={}){
         const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
@@ -1884,7 +1984,7 @@ private:
         assistantPickerOnReceipt=reopenPicker;
         dispatchAudioIo("nativeAssistantPlaybackInventory");
     }
-    void chooseStartupAudioDevice(){
+    void chooseStartupAudioDevice(bool automatic=false){
         if(!dispatchFile||(!smartIoStartup&&!smartIoSwitch)||!smartIoRequest.isEmpty()||
            !smartIoToast.recoveryShowing()||audioPanel.isVisible())return;
         const auto choices=assistantStartupChoices(smartIoRecoveryInventory);
@@ -1896,6 +1996,9 @@ private:
         // Keep one row per backend/playback identity. Choosing a grouped row
         // opens its modes in the same bubble, without applying a route.
         const auto recommended=smartIoSwitch?std::nullopt:assistantRecommendedDevice(smartIoRecoveryInventory,choices);
+        if(automatic&&(!recommended||!smartIoStartup||!assistantGoalWaiting()||
+           assistantPlaybackVerified(smartIoRecoveryInventory)||
+           (*assistantGoalWaiting_==AssistantGoal::music&&recommended->endpoints.capture.isNotEmpty())))return;
         std::vector<bool> listed(choices.size());
         if(recommended){
             const auto i=static_cast<std::size_t>(std::find(choices.begin(),choices.end(),recommended->endpoints)-choices.begin());
@@ -1926,8 +2029,7 @@ private:
             else rows.push_back({int(i+1),option.capture==option.playback?label:label+" · "+mode(option),false,{}});
         }
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
-        smartIoToast.showChoices(smartIoToast.local("Choose your audio device","Pilih perangkat audio"),std::move(rows),
-            [safe,choices,generation,topology,recommended](int n){
+        auto apply=[safe,choices,generation,topology,recommended](int n){
             if(!safe||n<=0||std::size_t(n)>choices.size()||(!safe->smartIoStartup&&!safe->smartIoSwitch)||
                !safe->smartIoToast.recoveryShowing()||!safe->smartIoRequest.isEmpty()||safe->audioPanel.isVisible())return;
             const auto& inventory=safe->smartIoRecoveryInventory;
@@ -1963,7 +2065,13 @@ private:
                     safe->showStartupAudioChoices(safe->smartIoToast.local("No device response yet","Perangkat belum merespons"));
             });
             safe->dispatchFile(std::move(request));
-        });
+        };
+        if(automatic){
+            const auto found=std::find(choices.begin(),choices.end(),recommended->endpoints);
+            if(found!=choices.end())apply(int(found-choices.begin())+1);
+            return;
+        }
+        smartIoToast.showChoices(smartIoToast.local("Choose your audio device","Pilih perangkat audio"),std::move(rows),std::move(apply));
     }
     void requestRecoveryStandbyOutputs(){
         if(!dispatchFile||!smartIoRecoveryEpisode||recoveryStandbyRequest.isNotEmpty())return;
