@@ -545,11 +545,12 @@ test('each guided vocal mutation is a fresh exact-scope, opt-in channel action',
  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
  const policy=read('src/native_mixer/AssistantVocalGuide.h');
  const handler=main.split('void applyGuidedVocal(')[1].split('void prepareAssistantVocal(')[0];
- assert.match(policy,/anti-noiz.v1[\s\S]*?channel-compressor.v1[\s\S]*?channel-eq.v1[\s\S]*?vocal-reverb.v1[\s\S]*?vocal-delay.v2/);
+ assert.match(policy,/anti-noiz.v1[\s\S]*?channel-compressor.v1[\s\S]*?channel-eq.v1[\s\S]*?alosis-reverb.v2[\s\S]*?vocal-delay.v2/);
  assert.match(host,/if\(yes\)[\s\S]*?submitGuidedVocal\("insert",GuidePhase::installing\)/);
  assert.match(handler,/assistantMicRouteMatches[\s\S]*?exact\("channelId"[\s\S]*?exact\("deviceEpoch"[\s\S]*?exact\("workspaceGeneration"[\s\S]*?exact\("graphRevision"/);
  assert.match(handler,/installNativeBuiltInFx[\s\S]*?row->effects.size\(\)!=size\+1[\s\S]*?row->effects.back\(\).instance/);
- assert.match(handler,/vocalReverbPresetNames\[program\]\)=="Live Ballad"/);
+ assert.match(handler,/auto prepared=\*factory;[\s\S]*?if\(step==GuidedVocalFx::reverb\)preset="Default";/);
+ assert.doesNotMatch(handler,/Live Ballad|reverb->queueSettings/);
  assert.match(handler,/MIC VOCAL[\s\S]*?queueSettings[\s\S]*?desktopAntiNoiz_.push_back/);
  assert.doesNotMatch(handler,/setMonitorEnabled|setOutputMute|applyRackFile|requestAutomaticMain/);
 });

@@ -10,13 +10,13 @@ namespace armix::native_mixer {
 enum class GuidedVocalFx : unsigned { noise, compressor, eq, reverb, delay, enhancer, limiter, done };
 inline constexpr std::array guidedVocalCatalog{
     "armix.builtin.anti-noiz.v1","armix.builtin.channel-compressor.v1",
-    "armix.builtin.channel-eq.v1","armix.builtin.vocal-reverb.v1",
+    "armix.builtin.channel-eq.v1","armix.builtin.alosis-reverb.v2",
     "armix.builtin.vocal-delay.v2","armix.builtin.enhancer.v1","armix.builtin.limiter.v1"};
 constexpr bool isGuidedVocalEffect(GuidedVocalFx step,std::string_view catalog) noexcept {
     const auto i=static_cast<unsigned>(step);
     if(i>=guidedVocalCatalog.size())return false;
     return catalog==guidedVocalCatalog[i]||
-        (step==GuidedVocalFx::reverb&&catalog=="armix.builtin.alosis-reverb.v2")||
+        (step==GuidedVocalFx::reverb&&catalog=="armix.builtin.vocal-reverb.v1")||
         (step==GuidedVocalFx::delay&&catalog=="armix.builtin.vocal-throw.v1");
 }
 // CONTROL only: prove changing signal on the accepted mic strip, not speech

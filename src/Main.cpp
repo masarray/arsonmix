@@ -14908,22 +14908,8 @@ private:
                 };
             }
             if(step==GuidedVocalFx::delay)preset="Smart Live";
-            if(step==GuidedVocalFx::reverb){
-                // Reverb-Sis owns the shipped Live Ballad program. Stage it
-                // before publication, not by changing a live processor twice.
-                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
-                    auto fx=prepareNativeBuiltInFx<VocalReverbProcessor>(rate,frames,nullptr,0);
-                    auto* reverb=dynamic_cast<VocalReverbProcessor*>(fx.get());
-                    constexpr int program=18;
-                    static_assert(std::string_view(vocalReverbPresetNames[program])=="Live Ballad");
-                    if(!reverb||!reverb->queueSettings(reverb->factoryPreset(program)))return {};
-                    reverb->consumeRealtimeEdits(); // unpublished CONTROL owner only
-                    VocalReverbSettings accepted;
-                    if(!reverb->acceptedSettings(accepted)||accepted.preset!=program)return {};
-                    return fx;
-                };
-                preset="Live Ballad";
-            }
+            // Alosis is prepared by its own catalog factory. Leave its program 0 untouched.
+            if(step==GuidedVocalFx::reverb)preset="Default";
             const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,channel);
             if(!result.accepted)return finish(false);
             const auto after=approvedNativeSnapshot();

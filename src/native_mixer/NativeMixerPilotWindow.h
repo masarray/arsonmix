@@ -1718,7 +1718,7 @@ private:
             case GuidedVocalFx::noise:return "Anti Noiz";
             case GuidedVocalFx::compressor:return "Compressor";
             case GuidedVocalFx::eq:return "Parametric EQ";
-            case GuidedVocalFx::reverb:return "Reverb-Sis";
+            case GuidedVocalFx::reverb:return "Alosis";
             case GuidedVocalFx::delay:return "Vocal Delay";
             case GuidedVocalFx::enhancer:return "Enhancer";
             case GuidedVocalFx::limiter:return "Limiter";
@@ -1731,7 +1731,7 @@ private:
             case GuidedVocalFx::noise:return smartIoToast.local("Add Anti Noiz to tame background noise?","Mau pasang Anti Noiz untuk mengurangi suara latar?");
             case GuidedVocalFx::compressor:return smartIoToast.local("Add a compressor to even out your voice?","Mau pasang kompresor supaya volume vokal lebih rata?");
             case GuidedVocalFx::eq:return smartIoToast.local("Add EQ to shape your vocal tone?","Mau saya rapikan warna suaranya supaya vokal lebih jelas?");
-            case GuidedVocalFx::reverb:return smartIoToast.local("Try Reverb-Sis with Live Ballad?","Mau saya beri sedikit suasana ruang supaya vokal nggak terdengar kering?");
+            case GuidedVocalFx::reverb:return smartIoToast.local("Try Alosis with its default preset?","Mau saya beri sedikit suasana ruang supaya vokal nggak terdengar kering?");
             case GuidedVocalFx::delay:return smartIoToast.local("Add Vocal Delay for an echo at the ends of phrases?","Mau saya tambahkan gema tipis di akhir frasa?");
             case GuidedVocalFx::enhancer:return smartIoToast.local("Add a gentle Enhancer to bring your voice forward?","Mau saya pasang Enhancer ringan supaya vokal lebih jelas?");
             case GuidedVocalFx::limiter:return smartIoToast.local("Add a limiter to tame sudden peaks?","Mau saya pasang Limiter untuk menahan puncak suara?");

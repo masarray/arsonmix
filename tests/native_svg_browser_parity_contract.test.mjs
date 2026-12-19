@@ -524,7 +524,9 @@ test('assistant offers ad filtering from the saved OFF preference without openin
   assert.match(service,/!nativeMixerHost_->browserAdFilterOfferVisible\(\)[\s\S]*?if\(dismissed\)browserAdOfferShown_=true;[\s\S]*?browserAdNextCheck_=now\+\(expired\?90'000u:10'000u\)/);
   assert.match(service,/browserAdOfferPresentations_>=2\|\|!canOffer/);
   assert.match(service,/now-browserAdEligibleSince_<2000u/);
-  assert.match(native,/if\(!assistantHostShowing\(\)\|\|!assistantContextReady\(\)\|\|!smartIoToast.canOfferBrowserAdFilter\(\)\)return false;/);
+  const adOffer=native.split("bool offerBrowserAdFilter(){")[1].split("bool browserAdFilterOfferVisible")[0];
+  assert.match(adOffer,/assistantOptionalSlot\(assistantHostShowing\(\)&&!guidedVocal_&&!assistantMicSetup&&\s*!audioPanel.isVisible\(\)&&smartIoToast.canOfferBrowserAdFilter\(\)\)/);
+  assert.doesNotMatch(adOffer,/nativeActive|assistantContextReady/);
   assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/Mau saya bantu kurangi iklan yang mengganggu/);
   assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/return browserAdOffer&&bubbleDismissed/);
 });
