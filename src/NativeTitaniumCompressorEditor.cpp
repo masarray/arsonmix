@@ -427,7 +427,8 @@ void NativeTitaniumCompressorEditor::paintScale(juce::Graphics& g){
 }
 void NativeTitaniumCompressorEditor::KnobLook::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float f,float from,float to,juce::Slider& s){
     armix::ui::titanium_fx::paintKnob(g,x,y,w,h,f,from,to,
-        s.findColour(juce::Slider::rotarySliderFillColourId),cap);
+        s.findColour(juce::Slider::rotarySliderFillColourId),cap,
+        armix::ui::titanium_fx::KnobLamp::titaniumForward);
 }
 juce::AudioProcessorEditor* ChannelCompressorProcessor::createEditor(){return new NativeTitaniumCompressorEditor(*this);}
 }

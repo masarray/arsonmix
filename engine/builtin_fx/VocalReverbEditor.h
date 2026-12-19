@@ -191,9 +191,11 @@ public:
                     id.endsWith(".output")?rgb(214,137,255):id.endsWith(".10")?rgb(182,244,92):
                     id.endsWith(".0")?rgb(66,249,208):rgb(68,192,255);
                 const auto path=arc(std::max(start+.001f,angle));
-                const auto core=lit.interpolatedWith(juce::Colours::white,.38f);
-                g.setColour(lit.withAlpha(live?.46f:.32f));
-                g.strokePath(path,juce::PathStrokeType(7.5f));
+                const auto core=lit.interpolatedWith(juce::Colours::white,.46f);
+                g.setColour(lit.withAlpha(live?.19f:.13f));
+                g.strokePath(path,juce::PathStrokeType(8.5f));
+                g.setColour(lit.withAlpha(live?.46f:.36f));
+                g.strokePath(path,juce::PathStrokeType(6.5f));
                 // Narrow tinted bevel over a separate emissive core. No full-editor blur.
                 auto lens=juce::ColourGradient(lit.interpolatedWith(juce::Colours::white,.24f),
                     cx-rad,cy-rad,lit.darker(.21f),cx+rad,cy+rad,false);
@@ -201,6 +203,9 @@ public:
                 g.setGradientFill(lens);g.strokePath(path,juce::PathStrokeType(4.5f));
                 g.setColour(core);g.strokePath(path,juce::PathStrokeType(2.15f));
                 const auto tipX=cx+std::sin(angle)*rad, tipY=cy-std::cos(angle)*rad;
+                g.setColour(lit.withAlpha(.34f));
+                g.fillEllipse(tipX-2.3f,tipY-2.3f,4.6f,4.6f);
+                g.setColour(core);
                 g.fillEllipse(tipX-1.5f,tipY-1.5f,3.f,3.f);
             }
             // Chassis and light pipe are already drawn. The fixed contact
@@ -878,9 +883,6 @@ public:
                 juce::Rectangle<float>(713.f,y-7.f,28.f,14.f),juce::Justification::centred,false);}
         }
         if(scope_)scope_->draw(g);
-        juce::ColourGradient line(rgb(120,220,240).withAlpha(0.f),0.f,301.f,rgb(186,143,255).withAlpha(0.f),768.f,301.f,false);
-        line.addColour(.12,rgb(116,229,244));line.addColour(.48,rgb(137,238,248));line.addColour(.88,rgb(190,165,255));
-        g.setGradientFill(line);
         if(responseDirty_){
             std::array<arverb::AlosisCoefficients,7> c{};
             const float rate=juce::jmax(8000.f,float(processor_.getSampleRate()));
@@ -892,6 +894,21 @@ public:
             }
             responseDirty_=false;
         }
+        // Each transparent endpoint retains the hue of its neighbouring stop.
+        // Stroke the existing cached response twice; no blur buffer or new repaint source.
+        const auto left=rgb(92,221,250),middle=rgb(113,241,248),right=rgb(184,155,255);
+        const auto responseInk=[&](float opacity,bool core){
+            const auto shade=[&](juce::Colour tint){return core?tint.interpolatedWith(juce::Colours::white,.22f):tint;};
+            const auto l=shade(left),m=shade(middle),r=shade(right);
+            juce::ColourGradient ink(l.withAlpha(0.f),0.f,301.f,r.withAlpha(0.f),768.f,301.f,false);
+            ink.addColour(.12,l.withAlpha(opacity));
+            ink.addColour(.48,m.withAlpha(opacity));
+            ink.addColour(.88,r.withAlpha(opacity));
+            return ink;
+        };
+        g.setGradientFill(responseInk(.32f,false));
+        g.strokePath(response_,juce::PathStrokeType(5.75f,juce::PathStrokeType::curved));
+        g.setGradientFill(responseInk(1.f,true));
         g.strokePath(response_,juce::PathStrokeType(2.6f,juce::PathStrokeType::curved));
         if(draft_.karaoke)return; // display-only; shaping is automatic in this mode
         for(int i=0;i<int(arverb::AlosisSculpt::bands);++i){

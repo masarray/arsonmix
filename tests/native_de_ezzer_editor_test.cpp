@@ -40,6 +40,18 @@ void captureFace(juce::AudioProcessorEditor& editor,const juce::File& path,int w
     check(juce::PNGImageFormat().writeImageToStream(image,*output),"Write native capture");
 }
 
+int emitterPixels(juce::AudioProcessorEditor& editor,juce::Rectangle<int> area,bool amber){
+    const auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+    int pixels=0;
+    for(int y=area.getY();y<area.getBottom();++y)
+        for(int x=area.getX();x<area.getRight();++x){
+            const auto c=image.getPixelAt(x,y);
+            const int r=c.getRed(),g=c.getGreen(),b=c.getBlue();
+            if(amber?(r>170&&r-b>34):(g>145&&g-r>29&&b>105))++pixels;
+        }
+    return pixels;
+}
+
 void exercise(const char* capture) {
     constexpr int frames=256;
     constexpr int lane=2;
@@ -97,6 +109,9 @@ void exercise(const char* capture) {
     const juce::File capturePath(capture);
     captureFace(*first,capturePath.getSiblingFile(capturePath.getFileNameWithoutExtension()+"-active.png"));
     auto& amount=control<juce::Slider>(*first,"Amount");
+    const auto amountFace=amount.getBounds();
+    const auto activeNeedle=emitterPixels(*first,amountFace,true);
+    check(activeNeedle>=5,"de-Ezzer approved warm needle has a visible emitter");
     auto& preset=control<juce::ComboBox>(*first,"de-Ezzer preset");
     auto* face=dynamic_cast<NativeEditor*>(first.get());
     check(face!=nullptr,"exercise the real de-Ezzer editor");
@@ -140,6 +155,7 @@ void exercise(const char* capture) {
     auto bypassed=open();
     check(!control<juce::TextButton>(*bypassed,"de-Ezzer Power").getToggleState(),"Bypass persists on reopen");
     captureFace(*bypassed,capturePath);
+    check(emitterPixels(*bypassed,amountFace,true)<activeNeedle,"de-Ezzer bypass extinguishes the warm emitter");
     control<juce::ComboBox>(*bypassed,"de-Ezzer preset").setSelectedId(10,juce::sendNotificationSync);
     check(dsp.readback().settings.amount==.68f,"Preset recall must wait for the audio owner");
     (void)render(held);
@@ -201,6 +217,9 @@ void exerciseDucker(const char* capture) {
     auto first=open();
     captureFace(*first,juce::File(capture),720,377);
     auto& depth=control<juce::Slider>(*first,juce::String::fromUTF8("Depth · dB"));
+    const auto depthFace=depth.getBounds();
+    const auto activeArc=emitterPixels(*first,depthFace,false);
+    check(activeArc>=12,"Auto Ducker has the approved mint depth arc");
     auto* face=dynamic_cast<AutoDuckerNativeEditor*>(first.get());
     check(face!=nullptr,"exercise the actual Ducker editor");
     depth.onDragStart();
@@ -239,6 +258,7 @@ void exerciseDucker(const char* capture) {
     check(control<juce::Slider>(*reopened,juce::String::fromUTF8("Depth · dB")).getValue()==20,"Ducker close/reopen accepted state");
     control<juce::TextButton>(*reopened,"Auto Ducker rack power").onClick();
     check(graph.insertBypassed(2,0),"Ducker power uses rack bypass");
+    check(emitterPixels(*reopened,depthFace,false)<activeArc,"Ducker bypass extinguishes its arc");
     for(int i=30;i<38;++i)render(i);
     check(left.back()==.125f&&right.back()==-.25f,"Ducker bypass preserves stereo dry PCM");
     window.clearContentComponent();reopened.reset();

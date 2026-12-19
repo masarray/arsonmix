@@ -3,6 +3,7 @@
 #include "../../../src/ArSonFloatingCloseButton.h"
 #include "../../../src/FxCaptionPowerControl.h"
 #include "../../../src/FxParameterGesture.h"
+#include "../../../src/NativeFxIllumination.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
@@ -191,7 +192,8 @@ private:
                 g.drawRoundedRectangle(box.reduced(1),2,1);
             }
         }
-        void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,juce::Slider&) override {
+        bool lamps=true;
+        void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,juce::Slider& knob) override {
             const auto box=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).reduced(7);
             g.setColour(juce::Colour(0xff121a1e));g.fillEllipse(box.expanded(3));
             g.drawImage(cap,box.expanded(5),juce::RectanglePlacement::centred);
@@ -199,8 +201,15 @@ private:
             const auto origin=box.getCentre();
             const auto edge=origin.getPointOnCircumference(box.getWidth()*.42f,angle);
             const auto end=origin.getPointOnCircumference(box.getWidth()*.24f,angle);
-            g.setColour(juce::Colour(0xffffe4ad));
-            g.drawLine({edge,end},2.5f);
+            // The approved face has a narrow warm needle, never an outer ring.
+            juce::Path needle;
+            needle.startNewSubPath(edge);needle.lineTo(end);
+            if(lamps&&knob.isEnabled())
+                armix::ui::fx_illumination::stroke(g,needle,juce::Colour(0xffffcf83),1.65f);
+            else{
+                g.setColour(juce::Colour(0xff968b76));
+                g.drawLine({edge,end},1.65f);
+            }
         }
     };
     static Settings factory(int choice) {
@@ -321,7 +330,11 @@ private:
         if(previousCue!=cue_.available)repaint(342,447,277,20);
         if(previousFrames!=snapshot_.frames||previousObservation!=snapshot_.observation.valid||
            previousReduction!=snapshot_.gainReductionDb)repaint(analysisArea);
-        if(previousGate!=bypass_)repaint(0,38,getWidth(),getHeight()-38);
+        if(previousGate!=bypass_){
+            knobLook_.lamps=bypass_==armix::ui::BuiltInFxBypass::none;
+            for(auto& knob:knobs_)knob.repaint();
+            repaint(0,38,getWidth(),getHeight()-38);
+        }
     }
     static void panel(juce::Graphics& g,juce::Rectangle<float> box,juce::uint32 top,juce::uint32 bottom) {
         g.setGradientFill(juce::ColourGradient(juce::Colour(top),0,box.getY(),juce::Colour(bottom),0,box.getBottom(),false));
