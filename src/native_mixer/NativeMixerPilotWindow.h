@@ -1102,6 +1102,7 @@ public:
         smartIoToast.setGuidedVocalQuestion(smartIoToast.local(en,id),review);
         return true;
     }
+    bool musicQuestionDismissed()const noexcept{return smartIoToast.isChatBubbleDismissed();}
     bool musicQuestionVisible()const noexcept{
         return bool(musicQuestionAnswer_)&&smartIoToast.assistantQuestionVisible();
     }

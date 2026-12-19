@@ -595,7 +595,7 @@ test('failed startup MAIN restore permits only verified Browser playback and kee
 
 test('music Assistant offers MAIN effects without mic and only removes its own Browser trial on consent',()=>{
   const span=main.split('enum class MusicFxAction')[1].split('void applyGuidedVocal')[0];
-  assert.doesNotMatch(span,/assistantMicRouteMatches|assistantVocalTarget/);
+  assert.doesNotMatch(span,/assistantMicRouteMatches|assistantVocalTarget|p\.mainAvailable/);
   assert.match(span,/return row->id==p.main\?row:nullptr/);
   assert.match(span,/row->id==engine_.browserInputChannel\(\).value/);
   assert.match(span,/offer.action==MusicFxAction::review\)\{\s*musicTrial_.reset\(\);\s*if\(accept\)return/);
@@ -603,4 +603,17 @@ test('music Assistant offers MAIN effects without mic and only removes its own B
   assert.match(span,/offer.instance=now->effects.back\(\).instance/);
   assert.match(span,/verifiedBrowserChannelName[\s\S]*?musicTrialAudibleMs_\+=span[\s\S]*?musicTrialAudibleMs_>=180000u/);
   assert.match(span,/engine_.installNativeBuiltInFx[\s\S]*?std::equal\(old.begin\(\),old.end\(\),now->effects.begin\(\)\)/);
+});
+
+
+test('MAIN music tuning uses native rack authority and measured loudness with peak margin',()=>{
+  const span=main.split('enum class MusicFxAction')[1].split('void applyGuidedVocal')[0];
+  assert.match(span,/vivid\{1.f,1.f,1.f,1.f,1.f,-2.f,true\}/);
+  assert.match(span,/values.amount=values.bass=values.body=values.detail=values.width=1.f/);
+  assert.match(span,/delivery.customLufs=-14.f;delivery.customDbtp=-2.f/);
+  assert.match(span,/std::min\(\{3.,-14.-\*p.mainIntegratedLufs,[\s\S]*?double\(ceiling\)-.5-\*p.mainTruePeakDbtp/);
+  assert.match(span,/musicQuietMs_>=12000u/);
+  assert.match(span,/limiter->submit\(next,false\)!=LimiterProcessor::Submit::queued/);
+  assert.match(span,/!owner->pending\(\)&&owner->accepted\(\).settings.gainDb==job.gain/);
+  assert.match(span,/musicFxAttempts_\[idx\]>=2/);
 });

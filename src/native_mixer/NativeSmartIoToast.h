@@ -336,6 +336,7 @@ public:
             !inputOffer&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer;
     }
     bool isAssistantDismissed()const noexcept{return dismissed;}
+    bool isChatBubbleDismissed()const noexcept{return bubbleDismissed;}
     void setVocalOffer(bool available){
         if(vocalOffer==available)return;
         vocalOffer=available;
