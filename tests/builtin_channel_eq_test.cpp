@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/ChannelEq.h"
+#include "../engine/builtin_fx/ChannelEqFactoryPresets.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -280,7 +281,32 @@ static void testExactIdentityAdmission(){
     check(eq.resetToFlat(),"reset flat");check(!eq.exactIdentity(),"fade must finish");
     runUntilSettled(eq);check(eq.exactIdentity(),"settled flat identity");
 }
+static void testFactoryPresets(){
+    namespace p=armix::builtin_fx::peq_presets;
+    check(p::factory.size()==14,"shipped preset count");
+    check(!p::resolve("factory:unknown",48000.)&&!p::resolve("factory:flat",0.),"invalid ids/rates do not recall");
+    for(std::size_t n=0;n<p::factory.size();++n){
+        const auto& entry=p::factory[n];
+        for(std::size_t j=0;j<n;++j)check(entry.id!=p::factory[j].id,"unique factory id");
+        for(const double rate:{8000.,16000.,44100.,48000.,96000.,192000.}){
+            auto bank=p::resolve(entry.id,rate);
+            check(bank.has_value(),"known preset maps to full bank");
+            ChannelEq eq;check(eq.prepare(rate),"prepare rate");
+            std::array<ChannelEq::PreparedBandEdit,ChannelEq::bandCount> edits{};
+            for(std::size_t i=0;i<bank->size();++i)
+                check(ChannelEq::prepareBandEdit(i,(*bank)[i],rate,edits[i]),"actual coefficients validate");
+            check(eq.applyPreparedBank(edits),"factory recall applies as one bank");
+            check((eq.activeBands()==0)==(entry.id=="factory:flat"),"only Flat has all bands off");
+        }
+    }
+    const auto air=*p::resolve("factory:air-fresh",48000.);
+    const auto smooth=*p::resolve("factory:smooth-s",48000.);
+    const auto karaoke=*p::resolve("factory:karaoke-backing",48000.);
+    check(air[6].enabled&&air[6].gainDb>0.f&&smooth[5].gainDb<0.f&&karaoke[4].gainDb<0.f,
+          "air, sibilance-softening and karaoke space are distinct curves");
+}
 int main() {
+    testFactoryPresets();
     testExactIdentityAdmission();
     testCatalogAndDefault();
     testResponse();
