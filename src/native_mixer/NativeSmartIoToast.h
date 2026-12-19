@@ -545,10 +545,9 @@ private:
             const auto x=float(narrationBounds.getX()),y=bubbleTailY();
             g.addTransform(juce::AffineTransform::scale(pose.scaleX,pose.scaleY,x,y).translated(pose.dx,pose.dy));
         }
-        if(pose.alpha<1.f)g.beginTransparencyLayer(pose.alpha);
+        // The cartoon entrance moves the bubble without fading it into the mixer.
         drawNarrationSkin(g);
         narrationLayout.draw(g,narrationTextBounds.toFloat());
-        if(pose.alpha<1.f)g.endTransparencyLayer();
     }
     juce::Rectangle<int> narrationBounds,narrationTextBounds;
     bool narrationEntranceSettled=true,narrationMotionEnabled=true;

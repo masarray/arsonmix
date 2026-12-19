@@ -225,7 +225,9 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.doesNotMatch(toast,/idleDelayMs|idleFadeMs|surfaceAlpha/);
   const speechPaint=toast.split('void paintFrame(')[1].split('bool systemAllowsNarrationMotion')[0];
   assert.match(speechPaint,/smartIoBubblePose\(age,narrationMotionEnabled\)[\s\S]*?bubbleTailY\(\)[\s\S]*?AffineTransform::scale/);
-  assert.match(speechPaint,/drawNarrationSkin[\s\S]*?narrationLayout.draw[\s\S]*?endTransparencyLayer\(\)/);
+  assert.match(speechPaint,/drawNarrationSkin[\s\S]*?narrationLayout\.draw/);
+  assert.doesNotMatch(speechPaint,/TransparencyLayer|pose\.alpha|setOpacity/);
+  assert.match(toast,/ColourGradient\(juce::Colour\(0xff182f42\),x,y,\s*juce::Colour\(0xff0a1521\)/);
   assert.match(toast,/SPI_GETCLIENTAREAANIMATION/);
   assert.match(toast,/if\(needsNarrationEntranceRepaint\(elapsed\)\)\s*repaint\(narrationRepaintBounds\(\)\)/);
   assert.match(toast,/if\(narrationBounds.isEmpty\(\)\|\|narrationEntranceSettled\)return false;[\s\S]*?narrationEntranceSettled=elapsed>=speechEntranceMs;[\s\S]*?setBubbleControlAlpha\(1.f\);\s*return true;/);
