@@ -298,7 +298,7 @@ test('Automatic standby only reuses a previously accepted endpoint ID and preser
 
 test('Assistant uses the same Apply with starter capture consent, without opening the full pane',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
-  const use=host.split('void chooseStartupAudioDevice()')[1].split('void useSmartIoRecoveryOutput()')[0];
+  const use=host.split('void chooseStartupAudioDevice(')[1].split('void useSmartIoRecoveryOutput()')[0];
   assert.match(use,/generation!=inventory[\s\S]*?nativeDeviceRequest\(inventory,choice.backend,choice.capture,choice.playback,0.,0,id,safe->smartIoStartup\)/);
   assert.doesNotMatch(use,/presentAudioIoRecovery|openAudioIo/);
   const input=host.split('std::uint64_t assistantInputTarget()')[1].split('void showStartupAudioChoices')[0];
@@ -354,7 +354,7 @@ test('Assistant drag selects the pointer monitor, clamps on motion and saves nat
   assert.match(toast,/nativePointer=desktopPointer&&desktopPointer\(point\)[\s\S]*?pointerDown=lastSample=point[\s\S]*?point-pointerDown/);
   const dragGrip=toast.split('class DragGrip final')[1].split('} grip;')[0];
   assert.match(dragGrip,/if\(nativePointer\)startTimer\(16\)/);
-  assert.match(dragGrip,/isPopupPrimaryButtonDown\(\)[\s\S]*?desktopPointer\(point\)[\s\S]*?sample\(point\)[\s\S]*?else\{\s*finish\(\)/);
+  assert.match(dragGrip,/isPopupPrimaryButtonDown\(\)[\s\S]*?desktopPointer\(point\)[\s\S]*?sample\(point\)[\s\S]*?else\{[\s\S]*?finish\(\)/);
   const owner=read('src/NativeFxWin32Owner.cpp');
   assert.match(owner,/getPopupWindowPosition[\s\S]*?GetWindowRect[\s\S]*?getPopupCursorPosition[\s\S]*?GetCursorPos[\s\S]*?movePopupDuringDrag[\s\S]*?SWP_NOACTIVATE/);
   assert.match(owner,/MonitorFromPoint\(\{cursor.x,cursor.y\},MONITOR_DEFAULTTONEAREST\)[\s\S]*?GetMonitorInfoW[\s\S]*?rcWork[\s\S]*?popup::underCursor/);
@@ -440,7 +440,7 @@ test('Assistant chains a still-exact mic route into naming and signal verificati
   const route=host.split('void chooseAssistantInput()')[1].split('void showStartupAudioChoices')[0];
   assert.match(route,/assistantMicSetup=approved[\s\S]*?Stage::inputPreparing[\s\S]*?assignNewlyOpenedInput/);
   const service=host.split('void serviceAssistantMicSetup()')[1].split('void requestAssistantVocal')[0];
-  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?beginGuidedVocal\(approved\)/);
+  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?beginGuidedVocal\(approved,std::exchange\(assistantMicGoal_,\{\}\)\)/);
   assert.doesNotMatch(service,/requestAssistantVocal\(/);
   assert.match(host,/observeGuidedMicSignal[\s\S]*?channelMeterGraphRevision[\s\S]*?enabledInputs[\s\S]*?captureCallbackPeaks[\s\S]*?meter.observe[\s\S]*?Suara mic sudah masuk ke mixer/);
   assert.match(vocal,/assistantMicRouteMatches[\s\S]*?portId[\s\S]*?requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
@@ -512,7 +512,7 @@ test('every visible Assistant receipt and offer uses one opaque animated speech 
 test('Assistant offers grouped device modes and temporary output inside its own bubble',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const io=read('src/native_mixer/NativeAudioIoPanel.h');
-  const picker=host.split('void chooseStartupAudioDevice(){')[1].split('void showSmartIoToast(')[0];
+  const picker=host.split('void chooseStartupAudioDevice(bool automatic=false){')[1].split('void showSmartIoToast(')[0];
   assert.match(picker,/alternate.backend!=option.backend\|\|alternate.playback!=option.playback/);
   assert.match(picker,/modes.push_back\(\{int\(j\+1\),mode\(alternate\)/);
   assert.equal((picker.match(/smartIoToast.showChoices\(/g)||[]).length,2);
@@ -534,9 +534,9 @@ test('Quiet-mic help requires live scoped dry-strip evidence; advice never chang
 test('Audio Assistant highlights only a current ranked device and never applies on arrival',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
-  const picker=host.split('void chooseStartupAudioDevice(){')[1].split('void requestRecoveryStandbyOutputs(){')[0];
+  const picker=host.split('void chooseStartupAudioDevice(bool automatic=false){')[1].split('void requestRecoveryStandbyOutputs(){')[0];
   assert.match(picker,/assistantRecommendedDevice[\s\S]*?Recommended[\s\S]*?true,\{\}\}[\s\S]*?smartIoToast.showChoices/);
-  const consent=picker.split('smartIoToast.showChoices')[1];
+  const consent=picker.split('auto apply=')[1].split('if(automatic)')[0];
   assert.match(consent,/generation!=inventory[\s\S]*?assistantRecommendedDevice\(inventory,current\)!=recommended[\s\S]*?suggestedRenderId[\s\S]*?dispatchFile/);
   assert.doesNotMatch(toast,/surfaceAlpha|idleSurfaceAlpha/);
 });
@@ -645,4 +645,31 @@ test('robot painter waits for next motion cue without delaying bubble expiry',()
   assert.match(frame,/jlimit\(1u,1500u,juce::jmin\(remaining,frame\)\)/);
   assert.doesNotMatch(frame,/jmin\(120u/);
   assert.match(toast,/repaint\(robotRepaintBounds\(\)\)/);
+});
+
+test('a clean robot click opens a goal menu; drag and device recovery retain priority',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  assert.match(toast,/clickArmed=artHit.contains\(e.position\)&&e.getNumberOfClicks\(\)==1/);
+  assert.match(toast,/clicked=clickArmed&&!moving;[\s\S]*?if\(clicked&&onClick\)onClick\(\)/);
+  assert.match(toast,/showGoalChoices[\s\S]*?hasPriorityDevicePrompt\(\)[\s\S]*?life=0u/);
+  assert.match(host,/onGoalShortcut=\[this\]\{showAssistantGoalMenu\(\);\}/);
+  const intent=host.split('void showAssistantGoalMenu()')[1].split('enum class GuidePhase')[0];
+  assert.match(intent,/smartIoStartup\|\|smartIoRecoveryEpisode/);
+  assert.match(intent,/Karaoke[\s\S]*?Dengerin musik[\s\S]*?Jadi host/);
+  assert.match(intent,/if\(outputHeld\)[\s\S]*?if\(!assistantMainReady_&&!assistantSecondaryReady_\)[\s\S]*?offerStartupAudioSetup\(\)/);
+  const music=intent.split('if(goal==AssistantGoal::music)')[1].split('if(beginGuidedVocalFromCurrentInput')[0];
+  assert.doesNotMatch(music,/applyAssistantInput|onResumeAudio|beginGuidedVocal|onBrowser\(4\)/);
+  assert.match(intent,/applyAssistantInput\(input,goal\)/);
+});
+
+test('chosen goal claims a fresh device recommendation and stages voice FX through existing readback',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  assert.match(host,/freshAssistantScan&&assistantGoalWaiting\(\)&&!assistantGoalAutoAttempted_/);
+  assert.match(host,/if\(automatic&&\(!recommended[\s\S]*?AssistantGoal::music&&recommended->endpoints.capture.isNotEmpty\(\)/);
+  assert.match(host,/expectedPlaybackTopology[\s\S]*?if\(automatic\)\{[\s\S]*?apply\(int\(found-choices.begin\(\)\)\+1\)/);
+  assert.match(host,/AssistantGoal::karaoke&&fx==GuidedVocalFx::reverb/);
+  assert.match(host,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\)/);
+  assert.match(host,/if\(guidedVocal_->goal\)return;[^\n]*one success notice/);
+  assert.match(host,/Mic sudah siap di mixer\. Siarannya belum dimulai/);
 });
