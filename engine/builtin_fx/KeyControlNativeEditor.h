@@ -167,8 +167,8 @@ private:
         bool armed=false;
     };
     static constexpr int stateTimer=1, motionTimer=2;
-    static constexpr juce::Rectangle<int> drumArea{90,80,500,116};
-    static constexpr juce::Rectangle<int> readoutArea{286,214,44,33};
+    inline static const juce::Rectangle<int> drumArea{90,80,500,116};
+    inline static const juce::Rectangle<int> readoutArea{286,214,44,33};
     double detentElapsed()const noexcept{return juce::Time::getMillisecondCounterHiRes()-detentStart;}
     float currentDrum()const noexcept{return detentActive?detent.position(detentElapsed()):float(key);}
     void stopDetent(){stopTimer(motionTimer);detentActive=false;}
