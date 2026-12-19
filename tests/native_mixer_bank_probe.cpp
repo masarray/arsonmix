@@ -4747,7 +4747,8 @@ int runBankProbe(int argc,char** argv){
         check(NativeSmartIoToastRenderProbe::settledBubbleIsOpaque(*pet),
               "settled idle bubble stays opaque while the transparent peer corners pass through");
         check(shell.narrateAudioDevice("Saved interface",false)&&pet->deviceSpeechVisible()&&
-              pet->getDescription().contains("Output disconnected")&&submitted==0,
+              pet->getDescription().contains("Your audio device disconnected")&&
+              pet->getDescription().contains("whether it returns")&&submitted==0,
               "under actual host visibility, an output loss displays a speech bubble without audio commands");
         check(shell.narrateAudioDevice("Saved interface",true)&&pet->deviceSpeechVisible()&&
               pet->getDescription().contains("Routing restored")&&submitted==0,
