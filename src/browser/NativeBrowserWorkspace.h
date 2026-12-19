@@ -1211,19 +1211,21 @@ public:
         panel_.onDock=[this](auto side){model.dock(side);change();save();};
         panel_.onFloat=[this]{if(floating_||model.placement==armix::browser::Placement::floating)model.dockBack();else model.undock();change();save();};
         panel_.onPreferences=[this]{startTimer(450);};
-        panel_.onFilterPreference=[this]{adFilterChoiceMade_=true;save();};
+        panel_.onFilterPreference=[this]{
+            // A manual OFF is respected without disabling assistance forever.
+            adFilterSnoozeUntil_=requestedAdFilter()?0:
+                juce::Time::getCurrentTime().toMilliseconds()+adFilterManualOffSnoozeMs;
+            save();
+        };
         panel_.onHide=[this]{hide();};panel_.onClose=[this]{close();};
         panel_.onQuietHide=[this]{hideAndMute();};
         panel_.onAudioStarted=[this]{if(onAudioRequested)onAudioRequested();};
         if(prefs_.existsAsFile()&&prefs_.getSize()<=262144){
             const auto p=juce::JSON::parse(prefs_);
             const auto blockAds=p.getProperty("blockAds",{});
-            const auto adChoice=p.getProperty("adFilterChoiceMade",{});
+            // blockAds is the actual preference. Ignore the old permanent
+            // adFilterChoiceMade latch: it also meant a manual OFF.
             panel_.session.restoreAdFilterPreference(blockAds.isBool()&&bool(blockAds));
-            const bool requested=panel_.session.adFilterPreference();
-            // Existing opted-in profiles keep their choice. Legacy false was
-            // serialized even before the operator had ever opened the menu.
-            adFilterChoiceMade_=requested||(adChoice.isBool()&&bool(adChoice));
             const auto snooze=p.getProperty("adFilterSnoozeUntil",{});
             if(snooze.isInt64()||snooze.isInt())
                 adFilterSnoozeUntil_=juce::jlimit<juce::int64>(0,
@@ -1363,7 +1365,7 @@ public:
     AdFilter adFilterStatus()noexcept{return panel_.session.adFilter();}
     enum class AdFilterAnswer { ignored, declined, nextOpen, waiting, couldNotSet };
     bool mayOfferAdFilter(bool installedFilterHint) noexcept {
-        if(adFilterChoiceMade_||requestedAdFilter()||
+        if(requestedAdFilter()||
            adFilterSnoozeUntil_>juce::Time::getCurrentTime().toMilliseconds())return false;
         // A stopped Browser has no runtime receipt. Its bundled-notice hint
         // only permits offering a preference, never a claim about live state.
@@ -1380,7 +1382,7 @@ public:
         const bool running=panel_.session.running();
         if(running&&!panel_.session.setAdFilter(true))return AdFilterAnswer::couldNotSet;
         if(!running)panel_.session.restoreAdFilterPreference(true); // no CEF launch
-        adFilterChoiceMade_=true;
+        adFilterSnoozeUntil_=0;
         save();
         return running?AdFilterAnswer::waiting:AdFilterAnswer::nextOpen;
     }
@@ -1446,7 +1448,6 @@ private:
         auto p=std::make_unique<juce::DynamicObject>();p->setProperty("schema",1);
         p->setProperty("visible",model.visible);p->setProperty("url",panel_.savedAddress());
         p->setProperty("blockAds",panel_.session.adFilterPreference());
-        if(adFilterChoiceMade_)p->setProperty("adFilterChoiceMade",true);
         if(adFilterSnoozeUntil_>juce::Time::getCurrentTime().toMilliseconds())
             p->setProperty("adFilterSnoozeUntil",adFilterSnoozeUntil_);
         const auto& generation=startupApplied_&&setupWelcome_.isNotEmpty()?setupWelcome_:seenWelcome_;
@@ -1460,7 +1461,7 @@ private:
     }
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
     juce::String setupWelcome_,seenWelcome_;
-    bool adFilterChoiceMade_=false;
+    static constexpr juce::int64 adFilterManualOffSnoozeMs=24LL*60*60*1000;
     static constexpr juce::int64 adFilterSnoozeMs=7LL*24*60*60*1000;
     juce::int64 adFilterSnoozeUntil_=0;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;

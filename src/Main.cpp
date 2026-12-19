@@ -1610,7 +1610,9 @@ public:
         nativeMixerHost_->onBrowserAdFilterChoice=[this](bool accepted){
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+            nativeMixerHost_->clearBrowserAdFilterOffer();
             browserAdOfferShowing_=false;
+            browserAdOfferShown_=true; // an actual answer ends this session's offer
             using Answer=armix::browser::WebViewBrowserHost::AdFilterAnswer;
             const auto result=browserHost_->respondToAdFilterOffer(accepted);
             if(result==Answer::waiting)browserAdDeadline_=now+15000;
@@ -9319,6 +9321,7 @@ private:
     }
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
+    unsigned browserAdOfferPresentations_=0;
     std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0;
     using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
     std::optional<BrowserAdFeedback> browserAdReceipt_;
@@ -9353,12 +9356,24 @@ private:
                nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
             return;
         }
-        if(browserAdOfferShowing_&&(now>=browserAdOfferExpires_||!browserHost_->mayOfferAdFilter())){
-            nativeMixerHost_->clearBrowserAdFilterOffer();
-            browserAdOfferShowing_=false;
+        if(browserAdOfferShowing_){
+            if(!browserHost_->mayOfferAdFilter()||now>=browserAdOfferExpires_){
+                nativeMixerHost_->clearBrowserAdFilterOffer();
+                browserAdOfferShowing_=false;
+                browserAdOfferShown_=true; // expired or changed in the menu
+            }else if(!nativeMixerHost_->browserAdFilterOfferVisible()){
+                // A higher-priority bubble replaced the tip. Try at most
+                // once more, through the same foreground/quiet-slot gate.
+                nativeMixerHost_->clearBrowserAdFilterOffer();
+                browserAdOfferShowing_=false;
+                browserAdNextCheck_=now+10000u;
+            }
+            return;
         }
-        if(!browserAdOfferShown_&&browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
-            browserAdOfferShowing_=browserAdOfferShown_=true;
+        if(!browserAdOfferShown_&&browserAdOfferPresentations_<2&&
+           browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
+            ++browserAdOfferPresentations_;
+            browserAdOfferShowing_=true;
             browserAdOfferExpires_=now+25000;
         }
     }
