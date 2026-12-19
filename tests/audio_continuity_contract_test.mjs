@@ -107,8 +107,9 @@ test('automatic checkpoints cannot overwrite saved MAIN and device binding durin
     assert.doesNotMatch(intent,new RegExp(transient));
   assert.match(main,/pending\.capture\.usedRecoveryCheckpoint\|\|pending\.capture\.hasUnavailableState\)\s*\?std::optional<bool>\{false\}:checkpointMainIntent\(pending\.resumeMain\)/);
   assert.match(sessionRecovery,/context\.source==Source::head && !doc\.outputs\.secondaryMain\(\) && doc\.resumeMain\.value_or\(true\)/);
-  const persistence=main.split('if (deviceSettingsDirty_)')[1]
-      .split('if (timerTicks_')[0];
+  const persistence=main.split('void persistApprovedAudioSettings(bool shutdown)')[1]
+      .split('void timerCallback()')[0];
+  assert.match(persistence,/if \(deviceSettingsDirty_\|\|saveVerifiedFirstRun\)/);
   assert.match(persistence,/activeDevice != nullptr && activeDevice->isOpen\(\)/);
   assert.match(persistence,/deviceSettingsDirty_ = false/);
   assert.ok(persistence.indexOf('deviceSettingsDirty_ = false')>

@@ -97,8 +97,8 @@ test('healthy independent sessions never arm restoration; setup can replace miss
   assert.match(main,/DIRECT_RESTORE_ABANDON/);
   // A selected JUCE device pointer can survive while its driver is CLOSED.
   // Persist only once a physical, authorized native device is actually open.
-  const persistence=main.split('if (deviceSettingsDirty_)')[1]
-      .split('// A hidden/reloading WebView')[0];
+  const persistence=main.split('void persistApprovedAudioSettings(bool shutdown)')[1]
+      .split('void timerCallback()')[0];
   assert.ok(persistence, 'device-profile persistence path must exist');
   assert.match(persistence, /activeDevice=engine_\.devices\(\)\.getCurrentAudioDevice\(\)/);
   assert.match(persistence, /engine_\.directRouteAuthorized\(\)/);
