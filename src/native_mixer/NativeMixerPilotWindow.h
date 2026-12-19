@@ -438,6 +438,7 @@ private:
             showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);
             serviceAssistantMicSetup();
             serviceGuidedVocal();
+            scheduleKaraokeStarter();
             // The selected purpose owns mic setup; do not open a second wizard.
         };
         const auto tabs=workflowTabs();
@@ -1678,6 +1679,88 @@ private:
         }
         finishAssistantGoal(goal);
     }
+    // Explicit Karaoke selection starts one bounded setup, not another wizard.
+    // Each operation uses the same intent/ACK as the mixer controls; wait
+    // for their snapshot before moving to the next stage.
+    struct KaraokeStarter {
+        std::uint64_t epoch,workspace;
+        juce::uint32 started;
+        unsigned step=0;
+    };
+    std::optional<KaraokeStarter> karaokeStarter_;
+    bool karaokeStarterPosted_=false;
+    void scheduleKaraokeStarter(){
+        if(!karaokeStarter_||karaokeStarterPosted_)return;
+        karaokeStarterPosted_=true;
+        const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+        juce::MessageManager::callAsync([safe]{
+            if(!safe)return;
+            safe->karaokeStarterPosted_=false;
+            safe->serviceKaraokeStarter();
+        });
+    }
+    void serviceKaraokeStarter(){
+        if(!karaokeStarter_)return;
+        auto& bank=native.routingBank();
+        const auto& p=bank.routingProjection();
+        const auto& state=bank.routingSnapshot();
+        auto& job=*karaokeStarter_;
+        if(!nativeActive()||audioPanel.isVisible()||outputHeld||
+           job.epoch!=p.epoch||job.workspace!=p.workspace||
+           juce::Time::getMillisecondCounter()-job.started>=15000u){
+            karaokeStarter_.reset();return;
+        }
+        if(guidedVocal_||assistantMicSetup||!bank.routingReady()||!vocalSetupCanSpeak())return;
+        const PhysicalChoice browser{"Browser Audio","BROWSER",-1,-1};
+        const PhysicalChoice pads{"SoundPad","PLAYER",-1,-1,"2"};
+        // Advance before dispatch: accepting an intent can reenter snapshot
+        // delivery. There is never more than one mutation per iteration.
+        while(job.step<5){
+            switch(job.step++){
+                case 0:
+                    if(const auto* target=assistantKaraokeMediaTarget(p,state,2,browser);
+                       target&&bank.submitAssistantMediaPatch(target->id,browser))return;
+                    break;
+                case 1:
+                    if(const auto* target=assistantKaraokeMediaTarget(p,state,3,pads);
+                       target&&bank.submitAssistantMediaPatch(target->id,pads))return;
+                    break;
+                case 2:
+                case 3:{
+                    const auto* row=assistantKaraokeStrip(p,2);
+                    if(!row||!row->inputGain||!row->effects.empty()||row->name!="CH 2"||
+                       std::abs(row->pan)>.01f||std::abs(row->db+12.0412f)>.06f||
+                       !physicalChoiceMatches(state,row->id,false,browser))break;
+                    if(job.step==3&&std::abs(*row->inputGain)<.01&&
+                       bank.submitAssistantKaraokeLevel(row->id,"SET_INPUT_GAIN",-10.))return;
+                    if(job.step==4&&std::abs(*row->inputGain+10.)<.01&&
+                       bank.submitAssistantKaraokeLevel(row->id,"SET_FADER",0.))return;
+                    break;
+                }
+                case 4:{
+                    const auto* mic=assistantVocalTarget(p,state,true);
+                    if(!mic||!mic->inputGain||std::abs(*mic->inputGain)>.01||
+                       std::abs(mic->pan)>.01f||std::abs(mic->db+12.0412f)>.06f)break;
+                    // Only lift the untouched fader on the confirmed mono mic.
+                    for(const auto& [pin,label]:verifiedPhysicalPins(state,false))
+                        if(armix::device::isPhysicalAsioMicOne(label)&&
+                           assistantMicRouteMatches(state,mic->id,pin)&&
+                           bank.submitAssistantKaraokeLevel(mic->id,"SET_FADER",0.))return;
+                    break;
+                }
+            }
+        }
+        karaokeStarter_.reset();
+        const auto* browserRow=assistantKaraokeStrip(p,2);
+        const auto* padsRow=assistantKaraokeStrip(p,3);
+        if(browserRow&&padsRow&&physicalChoiceMatches(state,browserRow->id,false,browser)&&
+           physicalChoiceMatches(state,padsRow->id,false,pads)&&
+           browserRow->inputGain&&std::abs(*browserRow->inputGain+10.)<.01&&
+           std::abs(browserRow->db)<.06)
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"Karaoke",smartIoToast.local(
+                "Browser is on CH 2 and SoundPad is on CH 3.",
+                "Musik Browser sudah di CH 02, SoundPad di CH 03."));
+    }
     void finishAssistantGoal(AssistantGoal goal){
         if(!assistantHostShowing()||audioPanel.isVisible())return;
         if(goal==AssistantGoal::music){
@@ -1690,6 +1773,11 @@ private:
             return;
         }
         if(!nativeActive())showMixerWorkflow(Workflow::mixer);
+        if(goal==AssistantGoal::karaoke){
+            const auto& p=native.routingBank().routingProjection();
+            karaokeStarter_=KaraokeStarter{p.epoch,p.workspace,juce::Time::getMillisecondCounter()};
+            scheduleKaraokeStarter();
+        }
         if(beginGuidedVocalFromCurrentInput(goal))return;
         const auto& bank=native.routingBank();
         const auto& p=bank.routingProjection();

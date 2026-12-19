@@ -37,6 +37,54 @@ struct KeyControlDetentMotion {
     }
 };
 
+namespace detail {
+// The shell artwork is a composite, not a clean moving part: its crop
+// contains the drum lighting. Paint a dedicated solid cap once, using the
+// same metal stops and note silhouette as the approved V6.1 WebView grip.
+inline const juce::Image& keyControlGripLayer() {
+    static const auto layer=[]{
+        juce::Image image(juce::Image::ARGB,62,49,true);
+        juce::Graphics g(image);
+        const auto b=image.getBounds().toFloat().reduced(.5f);
+        juce::Path cap;
+        cap.addRoundedRectangle(b.getX(),b.getY(),b.getWidth(),b.getHeight(),12.f,17.f,
+                                true,true,true,true);
+        juce::ColourGradient chrome(juce::Colour(0xffd6d9db),9.f,1.f,
+                                   juce::Colour(0xff4b5257),49.f,48.f,false);
+        chrome.addColour(.23,juce::Colour(0xff9da4a8));
+        chrome.addColour(.56,juce::Colour(0xff6d757a));
+        g.setGradientFill(chrome);
+        g.fillPath(cap);
+        juce::ColourGradient bevel(juce::Colour(0xffecf1f4),0.f,1.f,
+                                  juce::Colour(0xff2e3439),0.f,48.f,false);
+        bevel.addColour(.30,juce::Colour(0xffb2b9bf));
+        g.setGradientFill(bevel);
+        g.strokePath(cap,juce::PathStrokeType(1.f));
+        {
+            juce::Graphics::ScopedSaveState inside(g);
+            g.reduceClipRegion(cap);
+            juce::ColourGradient shine(juce::Colour(0xa6f7fbff),0.f,2.f,
+                                      juce::Colour(0x00f7fbff),0.f,13.f,false);
+            g.setGradientFill(shine);
+            g.fillRect(5.f,2.f,52.f,11.f);
+        }
+        auto note=juce::Drawable::parseSVGPath(
+            "M25 4v27.5C21.4 29.4 15.8 30 11.7 33c-4.4 3.2-5.5 7.7-2.6 10.2 3.1 2.7 9.7 1.5 13.9-2.1 "
+            "3.2-2.7 5-5.8 5-9.8V15c3.3 2.5 8.3 4.8 9.2 8.5.5 2.3-.5 5.1-2.9 7.8 5.8-2.3 8.2-6.2 7-10.4"
+            "C39.6 15.4 31.6 13.4 28 4Z");
+        note.scaleToFit(17.f,7.f,28.f,33.f,true);
+        g.setColour(juce::Colour(0xffabb2b7));
+        g.fillPath(note,juce::AffineTransform::translation(0.f,1.f));
+        g.setColour(juce::Colour(0xff202428));
+        g.fillPath(note);
+        g.setColour(juce::Colour(0xffffbd6d));
+        g.fillRoundedRectangle(25.f,43.f,12.f,2.f,1.f);
+        return image;
+    }();
+    return layer;
+}
+} // namespace detail
+
 class KeyControlNativeEditor final : public juce::AudioProcessorEditor, private juce::MultiTimer {
     using Bypass=armix::ui::BuiltInFxBypass;
 public:
@@ -235,18 +283,6 @@ private:
         }();
         return layer;
     }
-    static const juce::Image& gripLayer(){
-        static const auto layer=[]{
-            juce::Image img(juce::Image::ARGB,gripInk.getWidth(),gripInk.getHeight(),true);
-            juce::Graphics g(img);
-            juce::Path clip;
-            clip.addRoundedRectangle(img.getBounds().toFloat(),13.f);
-            g.reduceClipRegion(clip);
-            g.drawImageAt(face(),-gripInk.getX(),-gripInk.getY());
-            return img;
-        }();
-        return layer;
-    }
     static void drawGrip(juce::Graphics& g,const KeyControlDetentMotion::GripPose& pose){
         constexpr float x=340.f,y=87.f; // optical anchor near bottom of grip
         juce::Graphics::ScopedSaveState scoped(g);
@@ -255,7 +291,7 @@ private:
             .translated(pose.x,pose.y));
         g.setColour(juce::Colour(0x72000000));
         g.fillRoundedRectangle(gripInk.toFloat().translated(0.f,3.f).reduced(1.f),13.f);
-        g.drawImageAt(gripLayer(),gripInk.getX(),gripInk.getY());
+        g.drawImageAt(detail::keyControlGripLayer(),gripInk.getX(),gripInk.getY());
     }
     static void setup(Button& b,const char* title,const char* id,std::function<void()> invoke){
         b.setComponentID(id);b.setButtonText(title);b.setTitle(title);b.setWantsKeyboardFocus(true);

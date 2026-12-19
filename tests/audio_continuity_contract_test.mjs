@@ -1427,7 +1427,7 @@ test('contained VST3 fault fences full binary capture but not verified live cont
  assert.match(common,/!vendorSafeRecoveryActive\(\)/);
  assert.match(common,/engine_\.directRouteAuthorized\(\)/);
  assert.match(gate,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\)\|\|liveFullCheckpoint,\s*checkpointReady&&!engine_\.hasRuntimeFxFault\(\)/);
- assert.match(gate,/liveCheckpointCadence_\.observeLive\(checkpointNow,!engine_\.allOutputsDisarmed\(\),\s*checkpointReady&&!fullCheckpointSubmitted&&!mixerSessionWorker_\.busy\(\),engine_\.sessionCheckpointStamp\(\)/);
+ assert.match(gate,/liveCheckpointCadence_\.observeLive\(checkpointNow,!engine_\.allOutputsDisarmed\(\),\s*checkpointReady&&!mixerSessionRecoveryPending_&&!fullCheckpointSubmitted&&\s*!mixerSessionWorker_\.busy\(\),engine_\.sessionCheckpointStamp\(\)/);
  const live=main.split('juce::String saveLiveMixerControls()')[1].split('juce::String saveMixerSession(')[0];
  assert.match(live,/engine_\.captureLiveMixerControls\(doc\)/);
  assert.match(live,/ArchiveMode::none,false,true/);

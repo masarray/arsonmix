@@ -1562,6 +1562,18 @@ public:
         if(!request.isObject())return false;
         busPatch.status.clear();auto callback=onIntent;callback(request);return true;
     }
+    bool submitAssistantMediaPatch(std::uint64_t id,const PhysicalChoice& choice){
+        if(!routingReady())return false;
+        auto request=physical.begin(projection,physicalSnapshot,id,false,choice,now());
+        if(!request.isObject())return false;
+        busPatch.status.clear();auto callback=onIntent;callback(request);return true;
+    }
+    bool submitAssistantKaraokeLevel(std::uint64_t id,const char* op,double db){
+        const auto* row=projection.find(id);
+        if(!routingReady()||!row||!projection.allows(*row,MixerIntentGate::projectedOp(projection,op)))return false;
+        dispatch(id,op,juce::var(db),0);
+        return true;
+    }
     bool pickMainPair(const BusPair& pair,const juce::var& previous){
         if(!routingReady())return false;
         auto request=busPatch.begin(projection,physicalSnapshot,false,pair,previous,now());

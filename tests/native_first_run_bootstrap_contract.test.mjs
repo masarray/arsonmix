@@ -586,9 +586,9 @@ test('failed startup MAIN restore permits only verified Browser playback and kee
   assert.doesNotMatch(proof,/setMonitorEnabled|setOutputMuted|openSelectedAudioDevice/);
   const startup=main.split('const bool mayKeepBrowserPlayable=')[1].split('// Explicit Apply can restore')[0];
   assert.match(startup,/Recovery::Source::head&&!operatorOutputMuted_[\s\S]*?!doc.masterMute&&doc.resumeMain.value_or\(true\)/);
-  assert.match(startup,/NEEDS_REMAP: saved MAIN pair unavailable[\s\S]*?verifiedColdAsioMediaStarter\(\)[\s\S]*?StartupBrowserFallback\{engine_.dryRoutingLabEpoch\(\),workspaceGeneration_\}/);
+  assert.match(startup,/NEEDS_REMAP: saved MAIN pair unavailable[\s\S]*?verifiedColdAsioMediaStarter\(\)[\s\S]*?StartupBrowserFallback\{engine_.dryRoutingLabEpoch\(\),workspaceGeneration_,\s*engine_.sessionCheckpointStamp\(\)\}/);
   assert.doesNotMatch(startup,/mixerSessionRecoveryPending_=false|acceptSessionIdentity\(\)|setMonitorEnabled/);
-  assert.match(main,/startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch\(\)&&[\s\S]*?startupBrowserFallback_->workspace==workspaceGeneration_&&[\s\S]*?browserManualDetachWorkspace_!=workspaceGeneration_/);
+  assert.match(main,/startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch\(\)&&[\s\S]*?startupBrowserFallback_->workspace==workspaceGeneration_;[\s\S]*?startupFallbackWorkspaceCurrent\(\)&&browserManualDetachWorkspace_!=workspaceGeneration_/);
   assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
   assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)/);
 });
@@ -720,4 +720,16 @@ test('orphaned native HEAD only reopens an independently nominated exact physica
   assert.match(open,/inspectNativeMixerSessionBinding\(saved,current,MixerBindingMode::exact\)[\s\S]*?Policy::apply\(saved,current\.live,current\.outputs,current\.callbackInputs,MixerBindingMode::exact\)/);
   assert.doesNotMatch(open,/requestAutomaticMain|setMonitorEnabled|seedStartupMonoInputs|restoreNativeMixerSession/);
   assert.match(main,/else if\(const auto verified=reopenVerifiedOrphanMixerPlayback\(\)\)\s*\{\s*startupError_=\*verified;/);
+});
+
+test('verified authored fallback checkpoints archive the original session before adopting the active mix',()=>{
+  const ready=main.split('bool startupFallbackCheckpointReady()')[1].split('void serviceAutomaticMain')[0];
+  assert.match(ready,/startupFallbackWorkspaceCurrent[\s\S]*?directRouteAuthorized[\s\S]*?now.live!=initial.live/);
+  const save=main.split('juce::String saveMixerSession(')[1].split('void openMixerFile')[0];
+  assert.match(save,/automatic&&startupFallbackCheckpointReady/);
+  assert.match(save,/save.recoveryPending=mixerSessionRecoveryPending_&&!fallback/);
+  assert.match(save,/sameVerifiedPhysicalAsioMain[\s\S]*?Archive::verifiedFallback/);
+  assert.match(save,/if\(failure.isEmpty\(\)\) \{[\s\S]*?mixerSessionRecoveryPending_=false/);
+  const store=read('src/NativeMixerSessionStore.h').split('juce::String commitNewSession')[1].split('static juce::String writeFile')[0];
+  assert.match(store,/sameVerifiedPhysicalAsioMain[\s\S]*?writeFile\(file,old,oldStates\)[\s\S]*?readFile\(file,checked,checkedStates\)[\s\S]*?return commit\(doc,states\)/);
 });

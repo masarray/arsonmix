@@ -4105,7 +4105,37 @@ static void verifyDlmsLocalProfile(){
     assert(dir.deleteRecursively());
 }
 
+static void verifyAuditedFallbackCheckpoint(){
+    const auto studio=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("ArSonMixFallbackCheckpoint","",false);
+    assert(studio.createDirectory().wasOk());
+    NativeMixerSessionStore store(studio);
+    auto old=makeSession(),next=old;
+    old.masterGain=.61f;
+    next.id="77777777-2222-4333-8444-555555555555";
+    next.binding.outputNames=juce::StringArray{"Maono HP Out 1","Maono HP Out 2"};
+    next.masterGain=.83f;
+    next.masterMute=false;
+    next.resumeMain=true;
+    using Archive=NativeMixerSessionStore::ArchiveMode;
+    assert(store.commitNewSession(next,{},Archive::verifiedFallback).isNotEmpty());
+    assert(store.commit(old,{}).isEmpty());
+    auto wrong=next;wrong.binding.outputNames=juce::StringArray{"Maono VC Out 1","Maono VC Out 2"};
+    assert(store.commitNewSession(wrong,{},Archive::verifiedFallback).isNotEmpty());
+    MixerSessionDocument opened;std::vector<BinaryState> states;
+    assert(NativeMixerSessionStore(studio).load(opened,states).isEmpty()&&opened.id==old.id);
+    assert(store.commitNewSession(next,{},Archive::verifiedFallback).isEmpty());
+    // Re-open the canonical on-disk store, not the previous in-memory document.
+    assert(NativeMixerSessionStore(studio).load(opened,states).isEmpty());
+    assert(opened.id==next.id&&opened.masterGain==.83f&&opened.resumeMain.value_or(false));
+    const auto files=store.archiveDirectory().findChildFiles(juce::File::findFiles,false,"*.smix");
+    assert(files.size()==1&&NativeMixerSessionStore::readFile(files.getFirst(),opened,states).isEmpty());
+    assert(opened.id==old.id&&opened.masterGain==.61f&&!opened.resumeMain.has_value());
+    assert(studio.deleteRecursively());
+}
+
 int main(){
+    verifyAuditedFallbackCheckpoint();
     checkAuxLimiterSessionRoundTrip();
     checkFxIdentityPreflight();
     verifyDlmsLocalProfile();

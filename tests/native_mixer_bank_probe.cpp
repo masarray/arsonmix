@@ -4667,6 +4667,33 @@ int runBankProbe(int argc,char** argv){
         })JSON");
         auto rows=state.getProperty("graph",{}).getProperty("channels",{});auto& ch=*(*rows.getArray())[0].getDynamicObject();
         auto source=[&](const char* json){ch.setProperty("source",juce::JSON::parse(json));};
+        const auto karaoke=juce::JSON::parse(R"JSON({
+          "device":{"epoch":"7"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"7"},
+          "graph":{"channels":[{"id":"1","role":"INPUT"},{"id":"11","role":"INPUT"},{"id":"12","role":"INPUT"}]}
+        })JSON");
+        auto karaokeProjection=current;
+        auto& music=karaokeProjection.channels[1];
+        music.displayOrdinal=2;music.name="CH 2";music.stereo=true;
+        music.db=-12.0412f;music.inputGain=0.;
+        auto sfx=music;sfx.id=12;sfx.displayOrdinal=3;sfx.name="CH 3";
+        karaokeProjection.channels.push_back(sfx);
+        karaokeProjection.edges.push_back({3,12,15,1.,true,true,true,"POST_FADER"});
+        const PhysicalChoice browser{"Browser Audio","BROWSER",-1,-1},pads{"SoundPad","PLAYER",-1,-1,"2"};
+        const auto kRows=karaoke.getProperty("graph",{}).getProperty("channels",{});
+        auto* bRow=(*kRows.getArray())[1].getDynamicObject();
+        const auto* proposedBrowser=assistantKaraokeMediaTarget(karaokeProjection,karaoke,2,browser);
+        const auto* proposedPads=assistantKaraokeMediaTarget(karaokeProjection,karaoke,3,pads);
+        check(proposedBrowser&&proposedBrowser->id==11&&proposedPads&&proposedPads->id==12,
+              "reference Karaoke maps Browser to CH 02 and SoundPad to CH 03");
+        bRow->setProperty("source",juce::JSON::parse(R"({"sourceFormat":"MONO","portId":"in:0"})"));
+        check(!assistantKaraokeMediaTarget(karaokeProjection,karaoke,2,browser)&&
+              assistantKaraokeMediaTarget(karaokeProjection,karaoke,3,pads),
+              "authored CH 02 is preserved without blocking free CH 03");
+        bRow->setProperty("source",juce::JSON::parse(R"({"sourceFormat":"PLAYER","playerDeckId":"2"})"));
+        check(!assistantKaraokeMediaTarget(karaokeProjection,karaoke,3,pads),"do not steal SoundPad from another strip");
+        bRow->removeProperty("source");
+        karaokeProjection.channels[1].db=-9.f;
+        check(!assistantKaraokeMediaTarget(karaokeProjection,karaoke,2,browser),"do not use a customized spare strip");
         check(assistantInputSuggestion(current,state)==1,"exact empty graph offers a qualified input");
         check(assistantUnpatchedVocalTarget(current,state)==&current.channels[0],
               "explicit setup can prepare CH 01 before any microphone is routed");

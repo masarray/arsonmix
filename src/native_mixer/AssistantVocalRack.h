@@ -107,4 +107,49 @@ inline bool assistantMicRouteMatches(const juce::var& snapshot,std::uint64_t id,
     }
     return false;
 }
+// Portable subset of the reference Show: local device, file paths,
+// hotkeys, and existing assignments are not part of a Karaoke starter.
+inline const ChannelView* assistantKaraokeStrip(const MixerProjection& p,unsigned ordinal){
+    for(const auto& row:p.channels)if(row.role=="INPUT"&&row.displayOrdinal==ordinal){
+        if(!row.known||row.mute||row.solo||row.out!=p.main||!p.main||
+           !std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& edge){
+               return edge.from==row.id&&edge.to==p.main&&edge.primary&&edge.enabled&&edge.gain>0.;
+           }))return nullptr;
+        return &row;
+    }
+    return nullptr;
+}
+inline const ChannelView* assistantKaraokeMediaTarget(const MixerProjection& p,const juce::var& snapshot,
+        unsigned ordinal,const PhysicalChoice& choice) {
+    const auto* row=assistantKaraokeStrip(p,ordinal);
+    if(!row||!row->stereo||!physicalPatchAdmitted(p,snapshot)||
+       snapshot.getProperty("driverReadbackStale",false)!=juce::var(false)||
+       snapshot.getProperty("primaryCallbackStalled",false)!=juce::var(false)||
+       std::abs(row->db+12.0412f)>.06f||std::abs(row->pan)>.01f||
+       !row->inputGain||std::abs(*row->inputGain)>.01||!row->effects.empty()||
+       row->name!="CH "+juce::String(ordinal))return nullptr;
+    const auto refs=snapshot.getProperty("logicalInputRegistry",{}).getProperty("references",{});
+    if(!refs.isVoid()&&(!refs.isArray()||refs.size()!=0))return nullptr;
+    const auto rows=snapshot.getProperty("graph",{}).getProperty("channels",{});
+    const auto* channels=rows.getArray();
+    if(!channels)return nullptr;
+    const auto current=physicalRow(rows,row->id,"id");
+    if(!current.isObject())return nullptr;
+    const auto source=current.getProperty("source",{});
+    if(!source.isVoid()&&(!source.isObject()||source.getProperty("sourceFormat",{})!=juce::var("NONE")||
+        source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
+        source.getProperty("requestedSwitchTicket",{})!=source.getProperty("appliedSwitchTicket",{})))return nullptr;
+    // Don't move an existing source, even with an in-flight switch ticket.
+    for(const auto& entry:*channels){
+        const auto other=entry.getProperty("source",{});
+        if(other.getProperty("sourceFormat",{})==juce::var(choice.mode)&&
+           (choice.mode=="BROWSER"||other.getProperty("playerDeckId",{})==juce::var(choice.deckId)))
+            return nullptr;
+    }
+    if(std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& edge){
+        return (edge.to==row->id&&edge.enabled&&edge.gain>0.)||
+               (edge.from==row->id&&!edge.primary);
+    }))return nullptr;
+    return row;
+}
 } // namespace armix::native_mixer
