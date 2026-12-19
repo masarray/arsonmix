@@ -444,3 +444,17 @@ test('native SVG track menu sends only confirmed current ChannelId and receives 
   assert.match(ack,/publishPhysicalPatchAck\("arMixNativeTrackDeleteAck"/);
   assert.match(bank,/trackDeleteRequest\.isNotEmpty\(\)&&a.getProperty\("requestId",\{\}\).toString\(\)==trackDeleteRequest/);
 });
+
+test("Open prepares the saved graph before automatically parking the live additional output",()=>{
+
+  const plan=readFileSync(new URL("../src/NativeMixerSessionRecovery.h",import.meta.url),"utf8");
+  const open=main.split("    void openMixerFile(")[1].split("    void chooseMixerFile(")[0];
+  const restore=engine.split("juce::String restoreNativeMixerSession(")[1].split("juce::String startBlankWorkspaceWithVerifiedMain")[0];
+  assert.doesNotMatch(plan,/Stop STREAM before opening/);
+  assert.match(plan,/c.secondaryArmed && !c.channelIdInstalled && !c.m4Installed/);
+  assert.doesNotMatch(open,/\|\|live.secondaryArmed\(\)/);
+  assert.match(restore,/NativeMixerSessionFxRestore::prepare[\s\S]*?if\(error.isNotEmpty\(\)\)return[\s\S]*?matchesSessionDevice\(inspected.pins\)[\s\S]*?\(\*pauseSecondaryAtCommit\)\(\)[\s\S]*?dryRoutingLab_\.restoreNativeMixerSession/);
+  assert.match(open,/captureSecondaryResumeIntent\(\)[\s\S]*?disarmSecondaryOutput\(\)[\s\S]*?showCompletion\?nullptr:&pauseSecondary/);
+  assert.match(open,/sameRequest[\s\S]*?ownsSecondaryResumeWorkspace[\s\S]*?secondarySourceMatches[\s\S]*?retokenReattachedSecondaryIntent[\s\S]*?pendingVendorStream_/);
+  assert.doesNotMatch(open,/disconnectSecondaryOutput\(|\.openShared\(|\.start\(/);
+});

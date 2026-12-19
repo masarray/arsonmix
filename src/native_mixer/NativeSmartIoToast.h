@@ -375,12 +375,15 @@ public:
         syncChoiceKeys();
         relayoutPlacement();resized();beginBubbleEntrance();
     }
-    bool showGoalChoices(std::vector<Choice> choices,std::function<void(int)> select){
+    bool showGoalChoices(std::vector<Choice> choices,std::function<void(int)> select,bool micReady=false){
         if(!isShowing()||dismissed||languagePending||hasPriorityDevicePrompt()||
-           phase==Stage::inputPreparing||phase==Stage::goal)return false;
+           (phase==Stage::inputPreparing&&!micReady)||phase==Stage::goal)return false;
         present(Stage::goal,"Audio Asistant",{});
         life=0u; // An explicit menu is not transient speech.
-        showChoices(local("What would you like to do?","Mau ngapain sekarang?"),std::move(choices),std::move(select));
+        showChoices(micReady?local("Your mic is on CH 01. What would you like to do?",
+                                  "Mic sudah masuk CH 01. Mau ngapain sekarang?"):
+                             local("What would you like to do?","Mau ngapain sekarang?"),
+                    std::move(choices),std::move(select));
         return true;
     }
     enum class StartupPurpose { output, device };

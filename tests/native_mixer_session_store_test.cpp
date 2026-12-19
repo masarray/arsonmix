@@ -264,8 +264,18 @@ static void checkSessionControlPlans() {
     open.m4Installed=false;
     open.retainedNative=false;
     open.secondaryArmed=true;
-    assert(Recovery::planOpen(open).action==Open::reject);
+    assert(Recovery::planOpen(open).action==Open::reject); // inconsistent: no installed graph
+    open.channelIdInstalled=true;
+    assert(Recovery::planOpen(open).action==Open::restoreInstalled);
+    open.channelIdInstalled=false;
     open.secondaryArmed=false;
+    assert(Recovery::mayResumeSecondaryAfterOpen(true,true,false,true,true,0));
+    assert(!Recovery::mayResumeSecondaryAfterOpen(true,true,false,true,true,19));
+    assert(!Recovery::mayResumeSecondaryAfterOpen(true,false,false,true,true,0));
+    assert(Recovery::mayResumeSecondaryAfterOpen(false,false,true,true,true,19));
+    assert(!Recovery::mayResumeSecondaryAfterOpen(false,false,false,true,true,19));
+    assert(!Recovery::mayResumeSecondaryAfterOpen(true,true,false,false,true,0));
+    assert(!Recovery::mayResumeSecondaryAfterOpen(true,true,false,true,false,0));
     open.epochChanged=true;
     assert(Recovery::planOpen(open).action==Open::reject);
     open.epochChanged=false;
