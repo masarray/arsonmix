@@ -83,6 +83,7 @@
 #endif
 #if defined(ARMIX_NATIVE_TITANIUM_EQ)
 #include "NativeTitaniumEqEditor.h"
+#include "../engine/builtin_fx/ChannelEqFactoryPresets.h"
 #endif
 #include "StudioBackup.h"
 #include "NativeLiveShowCapture.h"
@@ -4948,6 +4949,11 @@ private:
         };
         h.recall=[this,get,apply=std::move(apply),catalog](const juce::String& id){
             auto* p=get();if(!p||!p->stateSnapshotQuiescent())return false;
+            if(id.startsWith("factory:")){
+                const auto factory=armix::builtin_fx::peq_presets::resolve(id.toStdString(),p->acceptedSampleRate());
+                if(factory&&apply(*factory))return true;
+                emitNotice("EQ preset not applied: the insert or device changed",true);return false;
+            }
             armix::storage::BuiltInFxUserPreset entry;
             const auto error=builtinFxUserPresets_.read(catalog,id,entry);
             if(error.isNotEmpty()){emitNotice("EQ preset not loaded: "+error,true);return false;}

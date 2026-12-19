@@ -44,7 +44,7 @@ public:
 private:
     static inline const juce::Rectangle<int> plot{33,56,585,262};
     static constexpr std::array<const char*,8> bandNames{"HPF","LS","P1","P2","P3","P4","HS","LPF"};
-    static constexpr std::array<juce::uint32,8> bandInk{0xffa58bfa,0xfff180b1,0xffe8b35d,0xff86c58e,0xff71dadd,0xff77b5fc,0xffc18afe,0xffed83b2};
+    static constexpr std::array<juce::uint32,8> bandInk{0xffa78bfa,0xfff578b2,0xffffb454,0xff70f6a6,0xff42edd0,0xff61baff,0xffc69aff,0xffff7787};
     struct KnobLook final:armix::native_mixer::NativePanelLook{
         juce::Image cap;
         void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&)override;
@@ -72,7 +72,7 @@ private:
     KnobLook look;
     std::array<juce::Slider,3> knobs;
     std::array<juce::TextButton,8> selects,powers;
-    juce::TextButton preset{"My Presets..."},save{"+ Save As"},slope{"12 dB/oct"};
+    juce::TextButton preset{"Presets..." },save{"+ Save As"},slope{"12 dB/oct"};
     juce::TextEditor presetName;
     armix::ui::FloatingCloseButton close{"Close Parametric EQ"};
     juce::Image metal;
