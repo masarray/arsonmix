@@ -12,6 +12,13 @@ template<class T>T& find(juce::Component& root,const char* id){
 }
 }
 int main(int argc,char** argv){
+    const KeyControlDetentMotion detent{0.f,1.f};
+    check(detent.position(0.)==0.f&&detent.position(30.)>0.f&&detent.position(30.)<1.f,
+          "detent starts from previous rendered position and rolls");
+    check(detent.position(175.)>1.f&&detent.position(310.)==1.f&&detent.pulse(310.)==0.f,
+          "bounded mechanical rebound ends at the accepted note, with no glow timer tail");
+    const KeyControlDetentMotion end{5.9f,6.f};
+    check(end.position(175.)<=6.18f&&end.position(1000.)==6.f,"bounded boundary after a rapid retarget");
     juce::ScopedJuceInitialiser_GUI gui;
     KeyControlProcessor p;p.prepareToPlay(48000.,128);p.sealForRealtime();
     check(p.isReady(),"actual processor prepared");
@@ -54,6 +61,18 @@ int main(int argc,char** argv){
     p.consumeRealtimeEdits();p.serviceMidiKey();native->refreshHostState();
     check(p.acceptedKey()==-2&&find<juce::Component>(*native,"key.wheel").getDescription().endsWith("2 semitones"),"MIDI readback visible");
     const auto bright=snap();bypass=Bypass::insert;native->refreshHostState();const auto dim=snap();
+    const auto hotPixels=[](const juce::Image& image,juce::Rectangle<int> region){
+        int total=0;
+        for(int y=region.getY();y<region.getBottom();++y)
+            for(int x=region.getX();x<region.getRight();++x){
+                const auto c=image.getPixelAt(x,y);
+                total+=c.getRed()>224&&c.getGreen()>142&&c.getRed()>c.getBlue()+55;
+            }
+        return total;
+    };
+    for(const auto region:{juce::Rectangle<int>{313,119,54,49},juce::Rectangle<int>{289,217,38,27}})
+        check(hotPixels(bright,region)>16&&hotPixels(dim,region)<hotPixels(bright,region),
+              "real JUCE drum and LCD emit bounded warm color only while active");
     check(bright.getPixelAt(400,5)==dim.getPixelAt(400,5)&&bright.getPixelAt(200,120)!=dim.getPixelAt(200,120),
           "bypass dims body, not chrome");
     find<juce::Button>(*native,"key.power").onClick();check(powers==1,"power delegates to rack");

@@ -1,0 +1,41 @@
+name: KeyControl native canvas visual regression
+on:
+  pull_request:
+    paths:
+      - 'engine/builtin_fx/KeyControlNativeEditor.h'
+      - 'tests/native_key_control_editor_test.cpp'
+      - '.github/workflows/key-control-native-canvas.yml'
+permissions:
+  contents: read
+concurrency:
+  group: key-control-native-canvas-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native-canvas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Compile only the existing KeyControl native editor probe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb ninja-build
+          cmake -G Ninja -S tools/native_mixer_hardware -B build-keycontrol -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$PWD/third_party/JUCE"
+          cmake --build build-keycontrol --target ARMixNativeKeyControlEditorTest --parallel 2
+      - name: Verify warm active pixels, mechanical motion and accepted pitch readback
+        run: xvfb-run -a ctest --test-dir build-keycontrol -R '^NativeKeyControlEditor$' --output-on-failure --no-tests=error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: KeyControl-native-canvas-${{ github.event.pull_request.head.sha }}
+          path: build-keycontrol/key-control-native.png
+          retention-days: 7
