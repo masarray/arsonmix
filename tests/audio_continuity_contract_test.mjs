@@ -192,7 +192,8 @@ test('last saved MAIN mute and previous-generation recovery remain muted after r
  const s=main.split('juce::String restoreSavedMixerSession(')[1].split('juce::String saveMixerSession(')[0];
  assert.match(s,/const bool holdMain=usedPrevious\|\|\(doc.resumeMain.has_value\(\)&&!doc.resumeMain.value\(\)\)/);
  assert.match(s,/if\(holdMain\)\s*\{\s*setOutputHoldReason\(usedPrevious\?"CHECKPOINT_RECOVERY":"SAVED_MUTED"\);\s*autoMainEpoch_=0;\s*engine_\.setMonitorEnabled\(false\)/);
- assert.match(main,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
+ assert.match(main,/if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
+ assert.match(main,/checkpoint.source==Recovery::Source::head&&!operatorOutputMuted_&&[\s\S]*?!doc.masterMute&&doc.resumeMain.value_or\(true\)/);
 });
 
 test('smart checkpoint debounces and captures armed audio only with live-safe capability',()=>{
@@ -1738,7 +1739,7 @@ test('P0 explicit device Apply isolates authenticated rejected slots and retains
 });
 
 test('P0 successful device restore consumes startup checkpoint authority before automatic MAIN',()=>{
- const restore=main.split('const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,')[1].split('#if defined(_WIN32)')[0];
+ const restore=main.split('const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,')[1].split('if(editionFxHeld)')[0];
  assert.ok(restore.indexOf('if(error.isNotEmpty())')<restore.indexOf('mixerSessionStartupInspected_=true;'));
  assert.match(restore,/mixerSessionStartupInspected_=true;\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\)/);
  const offline=main.split('bool finishOfflineMixerRebind(')[1].split('#if defined(_WIN32)')[0];
@@ -1749,7 +1750,7 @@ test('P0 successful device restore consumes startup checkpoint authority before 
  const apply=main.split('case Apply::Outcome::accepted:')[1].split('case Apply::Outcome::topologyChanged:')[0];
  assert.match(apply,/if\(!preserveOutputIntent\|\|previousMonitor\)requestAutomaticMain\(false\);\s*else autoMainEpoch_=0;\s*resumeStream\(false\);/);
  const service=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain(')[0];
- assert.match(service,/if\(mixerSessionRecoveryPending_\)return;/); // never bypass a real outstanding restore
+ assert.match(service,/startupBrowserFallbackCurrent\(\)&&engine_\.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/); // preserve pending work, permit only the verified fallback
  assert.match(service,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
  assert.ok(service.indexOf('engine_.liveOutputArmFault(requireInput)')<service.indexOf('engine_.setMonitorEnabled(true)'));
 });
