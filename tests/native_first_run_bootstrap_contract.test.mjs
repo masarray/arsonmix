@@ -705,6 +705,19 @@ test('verified first-run playback has durable exact hardware for mixer reopen wi
   assert.match(save,/audioDeviceInChans",inputs\.toString\(2\)[\s\S]*?audioDeviceOutChans",outputs\.toString\(2\)/);
   assert.match(save,/profile\.replaceWithText\(text\)[\s\S]*?return; \/\/ keep dirty[\s\S]*?startupAudioSetupMissingProfile_=false/);
   assert.doesNotMatch(save,/setAudioDeviceSetup|requestAutomaticMain|setMonitorEnabled|openFirstRunPlayback/);
+  assert.match(main,/persistApprovedAudioSettings\(false\);\s*const bool checkpointReady=/);
+  assert.match(main,/persistApprovedAudioSettings\(true\);[\s\S]*?saveMixerSession\(resumeMain,\{\},true\)/);
   const engine=read('src/LiveAudioEngine.h');
   assert.match(engine,/if\(firstRunVendorAsio\)[\s\S]*?setAudioDeviceSetup\(setup,true\)[\s\S]*?getActiveOutputChannels\(\)!=setup\.outputChannels/);
+});
+
+test('orphaned native HEAD only reopens an independently nominated exact physical route',()=>{
+  const open=main.split('std::optional<juce::String> reopenVerifiedOrphanMixerPlayback()')[1]
+    .split('juce::String openFirstRunPlayback()')[0];
+  assert.match(open,/inspectGeneration\(false,saved\)[\s\S]*?saved\.logicalOnly/);
+  assert.match(open,/WindowsVendorAsioFirstRun::suggest\(duplex\)[\s\S]*?nominated\.empty\(\)\|\|juce::String\(nominated.c_str\(\)\)!=binding.playback[\s\S]*?engine_\.start\(&exact\)/);
+  assert.match(open,/Discovery::inspect\(\{\},renders\)[\s\S]*?found\.decision\.renderName\.c_str\(\)\)!=binding\.playback[\s\S]*?engine_\.start\(nullptr,false,false,&endorsed\)/);
+  assert.match(open,/inspectNativeMixerSessionBinding\(saved,current,MixerBindingMode::exact\)[\s\S]*?Policy::apply\(saved,current\.live,current\.outputs,current\.callbackInputs,MixerBindingMode::exact\)/);
+  assert.doesNotMatch(open,/requestAutomaticMain|setMonitorEnabled|seedStartupMonoInputs|restoreNativeMixerSession/);
+  assert.match(main,/else if\(const auto verified=reopenVerifiedOrphanMixerPlayback\(\)\)\s*\{\s*startupError_=\*verified;/);
 });

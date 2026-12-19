@@ -8093,6 +8093,73 @@ private:
         firstRunAudioCheckpoint_=FirstRunAudioCheckpoint{backend,playback,engine_.dryRoutingLabEpoch(),
                                                          engine_.directCallbackCount()};
     }
+    // A previous native build could save HEAD before the autonomous opener
+    // committed any machine device XML. Do not reopen a driver named only
+    // in a portable document: require the independent first-run discovery
+    // to nominate that exact device here, then use normal guarded restore.
+    std::optional<juce::String> reopenVerifiedOrphanMixerPlayback() {
+        using Policy=armix::session::MixerDeviceBindingPolicy;
+        using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
+        armix::session::MixerSessionDocument saved;
+        if(armix::session::NativeMixerSessionStore(settingsDirectory()).inspectGeneration(false,saved).isNotEmpty()||
+           saved.logicalOnly)return {};
+        const auto& binding=saved.binding;
+        juce::BigInteger inputMask,outputMask;
+        inputMask.parseString(binding.inputMask,16);
+        outputMask.parseString(binding.outputMask,16);
+        if(inputMask.getHighestBit()>=64||outputMask.getHighestBit()>=64||
+           outputMask.countNumberOfSetBits()<2)return {};
+        juce::String error;
+        if(binding.backend=="ASIO"&&binding.capture==binding.playback) {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            std::vector<std::wstring> duplex;
+            for(auto* type:engine_.devices().getAvailableDeviceTypes()) {
+                if(!type||type->getTypeName()!="ASIO")continue;
+                const auto outputs=type->getDeviceNames(false);
+                for(const auto& name:type->getDeviceNames(true))
+                    if(outputs.contains(name))duplex.emplace_back(name.toWideCharPointer());
+                break;
+            }
+            const auto nominated=armix::device::WindowsVendorAsioFirstRun::suggest(duplex);
+            if(nominated.empty()||juce::String(nominated.c_str())!=binding.playback)return {};
+            juce::XmlElement exact("DEVICESETUP");
+            exact.setAttribute("deviceType",binding.backend);
+            exact.setAttribute("audioDeviceName",binding.playback);
+            exact.setAttribute("audioDeviceInChans",inputMask.toString(2));
+            exact.setAttribute("audioDeviceOutChans",outputMask.toString(2));
+            exact.setAttribute("audioDeviceRate",binding.rate);
+            exact.setAttribute("audioDeviceBufferSize",binding.frames);
+            error=engine_.start(&exact);
+#else
+            return {};
+#endif
+        } else if(binding.backend=="Windows Audio"&&binding.capture.isEmpty()&&
+                  inputMask.isZero()) {
+            std::vector<std::wstring> renders;
+            for(auto* type:engine_.devices().getAvailableDeviceTypes()) {
+                if(!type||type->getTypeName()!="Windows Audio")continue;
+                for(const auto& name:type->getDeviceNames(false))
+                    renders.emplace_back(name.toWideCharPointer());
+                break;
+            }
+            const auto found=Discovery::inspect({},renders);
+            if(!found.inspected||!found.decision.mayAttemptApply()||
+               juce::String(found.decision.renderName.c_str())!=binding.playback)return {};
+            const armix::device::WasapiEndpointIdentityGuard::RenderSelection endorsed{
+                found.decision.renderName,found.decision.renderId};
+            error=engine_.start(nullptr,false,false,&endorsed);
+        } else return {};
+        if(error.isNotEmpty())return error;
+        LiveAudioEngine::MixerBindingInspection current;
+        error=engine_.inspectNativeMixerSessionBinding(saved,current,MixerBindingMode::exact);
+        if(error.isNotEmpty())return error;
+        const auto backend=binding.backend,playback=binding.playback;
+        error=Policy::apply(saved,current.live,current.outputs,current.callbackInputs,MixerBindingMode::exact);
+        if(error.isNotEmpty())return error;
+        prepareFirstRunAudioCheckpoint(backend,playback);
+        diagnostics_.record("STARTUP_ORPHAN_BINDING_VERIFIED","Same physical device and pins; guarded mixer restore follows");
+        return juce::String{};
+    }
     juce::String openFirstRunPlayback()
     {
         using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
@@ -24435,6 +24502,8 @@ private:
                     if(!armix::session::NativeMixerSessionStore(settingsDirectory()).exists()) {
                         startupError_=openFirstRunPlayback();
                         firstRunPlaybackArrivalAllowed_=startupError_.isNotEmpty();
+                    } else if(const auto verified=reopenVerifiedOrphanMixerPlayback()) {
+                        startupError_=*verified;
                     } else {
                         (void)engine_.start(nullptr,false,true);
                         startupError_="Choose an output to reconnect the saved mixer";
@@ -24638,6 +24707,9 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         manualSavePreparing=pendingRuntimeSave_.has_value();
 #endif
+        // Save the verified machine profile before submitting a new mixer
+        // checkpoint, so the same local device can be reopened next launch.
+        persistApprovedAudioSettings(false);
         const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
@@ -24730,7 +24802,6 @@ private:
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (health,evidence.memory), true));
         }
 
-        persistApprovedAudioSettings(false);
         // A hidden/reloading WebView MUST NOT suspend the native player's
         // control-thread ACK, Auto Next, or A-B loop. Browser events are
         // optional observers; JUCE transport is the authority.
