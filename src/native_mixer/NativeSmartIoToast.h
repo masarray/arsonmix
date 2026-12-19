@@ -35,7 +35,10 @@ public:
         // Transparent corners and the shadow still pass input through.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
-        grip.onDoubleClick=[this]{if(!languagePending&&onDeviceShortcut)onDeviceShortcut();};
+        grip.onDoubleClick=[this]{
+            if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();return;}
+            if(!languagePending&&onDeviceShortcut)onDeviceShortcut();
+        };
         addAndMakeVisible(grip);
         addAndMakeVisible(close);
         addAndMakeVisible(audioActions);
@@ -142,10 +145,10 @@ public:
             dragged=false;
         };
         close.setComponentID("mixer.smartIo.dismiss");
-        close.setTitle("Hide Audio Asistant");
-        close.setDescription("Hides the assistant without changing audio");
-        close.setTooltip("Hide Audio Asistant");
-        close.onClick=[this]{dismissed=true;pendingRestoreDetail.clear();clearStatus();syncVisibility();};
+        close.setTitle("Close chat bubble");
+        close.setDescription("Closes this message; the Audio Assistant stays active");
+        close.setTooltip("Close chat bubble");
+        close.onClick=[this]{closeChatBubble();};
         setVisible(false);
     }
     ~NativeSmartIoToast() override {
@@ -235,6 +238,7 @@ public:
             const juce::Point<int> p{int(nx*toast.getWidth()),int(ny*toast.getHeight())};
             if(nx<0||ny<0||nx>=1||ny>=1)return false;
             if(toast.grip.isVisible()&&toast.grip.hitTest(p.x,p.y))return true;
+            if(toast.bubbleDismissed)return false;
             if(toast.close.isVisible()&&toast.close.getBounds().contains(p)&&
                toast.close.hitTest(p.x-toast.close.getX(),p.y-toast.close.getY()))return true;
             return (toast.useDevice.isVisible()&&toast.useDevice.getBounds().contains(p))||
@@ -298,7 +302,7 @@ public:
         if(phase==Stage::standby)refreshIdle();
     }
     bool browserAdFilterOfferVisible() const noexcept {
-        return isShowing()&&phase==Stage::standby&&browserAdOffer&&!dismissed;
+        return isShowing()&&phase==Stage::standby&&browserAdOffer&&!dismissed&&!bubbleDismissed;
     }
     bool canOfferBrowserAdFilter() const noexcept {return canOfferContextHelp()&&!vocalOffer;}
     bool canNarrateAudioWarning() const noexcept {
@@ -319,10 +323,13 @@ public:
         quietMicOffer=active;
         if(phase==Stage::standby)refreshIdle();
     }
-    void setGuidedVocalQuestion(const juce::String& question){
-        if(guidedVocalQuestion==question)return;
-        guidedVocalQuestion=question;
+    void setGuidedVocalQuestion(const juce::String& question,bool musicReview=false){
+        if(guidedVocalQuestion==question&&musicReviewChoice==musicReview)return;
+        guidedVocalQuestion=question;musicReviewChoice=musicReview;
         if(phase==Stage::standby)refreshIdle();
+    }
+    bool assistantQuestionVisible()const noexcept {
+        return isShowing()&&!dismissed&&!bubbleDismissed&&phase==Stage::standby&&guidedVocalQuestion.isNotEmpty();
     }
     bool guidedVocalCanAsk()const noexcept{
         return isShowing()&&!dismissed&&!languagePending&&phase==Stage::standby&&
@@ -413,9 +420,13 @@ public:
     void setPlaybackDeviceName(const juce::String& name,MixerAudioStatus status=MixerAudioStatus::connected){
         const auto next=name.trim().substring(0,160);
         if(next==playbackDevice&&status==mixerAudioStatus)return;
+        const bool deviceChanged=next!=playbackDevice;
         playbackDevice=next;
         mixerAudioStatus=status;
-        if(phase==Stage::standby)refreshIdle();
+        if(phase==Stage::standby){
+            refreshIdle();
+            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()){dismissedHint.clear();beginBubbleEntrance();}
+        }
     }
     void setPlaybackAudioStatus(MixerAudioStatus status){
         setPlaybackDeviceName(playbackDevice,status);
@@ -441,6 +452,7 @@ public:
     void showAssistant(){
         dismissed=false;
         syncVisibility();
+        if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();}
         if(isVisible()&&!isOnDesktop())toFront(false);
 #if JUCE_WINDOWS
         if(isVisible()&&isOnDesktop())layoutDesktop(); // unplugged monitor: recover on explicit Show
@@ -448,6 +460,7 @@ public:
     }
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()||!isVisible()||dismissed)return;
+        bubbleDismissed=false;dismissedHint.clear();
         resetChoices();
         phase=stage;
         if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
@@ -464,7 +477,7 @@ public:
         repaint();
     }
     bool deviceSpeechVisible() const noexcept {
-        return isShowing()&&phase==Stage::speech&&!narrationBounds.isEmpty();
+        return isShowing()&&!bubbleDismissed&&phase==Stage::speech&&!narrationBounds.isEmpty();
     }
     void clearStatus(){
         resetChoices();
@@ -483,9 +496,28 @@ public:
             repaint();
         }
     }
+    void closeChatBubble(){
+        if(bubbleDismissed)return;
+        dismissedHint=hint; // identical optional prompts do not immediately return
+        bubbleDismissed=true;
+        narrationEntranceSettled=true;
+        resized();
+        repaint(); // clear the old transparent peer pixels, not the robot
+    }
     void resized() override {
         grip.setBounds(getLocalBounds());
         rebuildNarration();
+        close.setVisible(!bubbleDismissed);
+        if(bubbleDismissed){
+            grip.setSurfaces(artworkBounds().toFloat(),{});
+            audioActions.setVisible(false);
+            languageId.setVisible(false);languageEn.setVisible(false);
+            for(auto& key:choiceKeys)key.setVisible(false);
+            for(auto* key:{&choiceBack,&choicePrev,&choiceNext})key->setVisible(false);
+            return;
+        }
+        syncLanguageControls();
+        if(choiceSelected)syncChoiceKeys();
         auto content=narrationBounds.reduced(12,7);
         close.setBounds(content.getRight()-21,content.getY(),21,21);
         audioActions.setBounds(getLocalBounds());
@@ -541,6 +573,7 @@ private:
     friend struct NativeSmartIoToastRenderProbe;
     void paintFrame(juce::Graphics& g,juce::uint32 age) {
         drawCurrentRobot(g);
+        if(bubbleDismissed)return;
         if(narrationBounds.isEmpty()||!g.clipRegionIntersects(narrationRepaintBounds()))return;
         juce::Graphics::ScopedSaveState speechState(g);
         const auto pose=smartIoBubblePose(age,narrationMotionEnabled);
@@ -662,6 +695,11 @@ private:
         for(auto& key:choiceKeys)key.setAlpha(opacity);
     }
     void beginBubbleEntrance(){
+        if(bubbleDismissed){
+            if(dismissedHint.isNotEmpty()&&hint==dismissedHint)return;
+            bubbleDismissed=false;dismissedHint.clear();
+            resized();
+        }
         started=juce::Time::getMillisecondCounter();
         prepareBubbleEntrance();
         if(isVisible()){scheduleNextFrame(0u);repaint(narrationRepaintBounds());}
@@ -825,8 +863,8 @@ private:
             manual.setButtonText(local("Not now","Nanti"));
         }
         else if(guidedVocalQuestion.isNotEmpty()){
-            useDevice.setButtonText(local("OK","Oke"));
-            manual.setButtonText(local("Skip","Lewati"));
+            useDevice.setButtonText(musicReviewChoice?local("I like it","Suka"):local("OK","Oke"));
+            manual.setButtonText(musicReviewChoice?local("Remove 8D","Hapus 8D"):local("Skip","Lewati"));
         }
         else if(vocalOffer){
             useDevice.setButtonText(local("Start","Mulai"));
@@ -1220,6 +1258,7 @@ private:
     DismissButton close;
     bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
     juce::String inputOfferName,guidedVocalQuestion;
+    bool musicReviewChoice=false;
     MixerAudioStatus mixerAudioStatus=MixerAudioStatus::connected;
     juce::Component audioActions;
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
@@ -1238,7 +1277,8 @@ private:
     juce::uint32 started=0,motionStarted=0,life=0;
     bool recommendedStartup=false;
     StartupPurpose startupPurpose=StartupPurpose::output;
-    bool overlayAvailable=false,dismissed=false;
+    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false;
+    juce::String dismissedHint;
 };
 } // namespace armix::native_mixer
 

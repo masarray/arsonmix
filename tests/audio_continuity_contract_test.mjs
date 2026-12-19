@@ -1936,7 +1936,7 @@ test('passive Assistant uses existing render receipts, not new PCM work or actio
  assert.match(priority,/isShowing\(\)&&!dismissed&&!languagePending/);
  assert.match(priority,/phase==Stage::standby&&browserAdOffer&&!inputOffer&&!quietMicOffer&&!soundPadOffer&&!vocalOffer/);
  const present=native.split('void showSmartIoToast(')[1].split('dispatchFile;')[0];
- assert.match(present,/setBrowserAdFilterOffer\(false\);\s*smartIoToast\.present/);
+ assert.match(present,/setBrowserAdFilterOffer\(false\);\s*clearMusicQuestion\(\);\s*smartIoToast\.present/);
  assert.match(copy,/Stage::speech/);
  assert.doesNotMatch(copy,/dispatch|openAudioIo|showAssistant/);
 });

@@ -2058,7 +2058,11 @@ int runBankProbe(int argc,char** argv){
             host.deviceApplyAck(juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_LIVE"})"));
             check(toast->getTitle()=="Audio interface connected","unrelated apply receipt cannot update toast");
             dismiss->onClick();
-            check(!toast->isVisible()&&dispatched==0,"closing the assistant dispatches no audio command");
+            check(toast->isVisible()&&!dismiss->isVisible()&&dispatched==0,
+                  "closing a bubble keeps the robot and dispatches no audio command");
+            host.showFirstPlaybackDevice("Another verified output");
+            check(toast->isVisible()&&dismiss->isVisible()&&dispatched==0,
+                  "new narration reopens the bubble without dispatching audio");
         }
         host.showNative(false);
         check(host.nativeSurface().isVisible()&&changes==0,"native-only host cannot enter an absent browser adapter");
@@ -4899,18 +4903,18 @@ int runBankProbe(int argc,char** argv){
             check(preferences.deleteRecursively(),"clean up isolated assistant preferences");
         }
         petClose->onClick();
-        shell.showFirstPlaybackDevice("Test verified playback");
         shell.setSize(570,780);
-        check(!pet->isVisible()&&submitted==0,"close persists through readback and resize without audio intents");
-        pet->showAssistant();
-        check(pet->isShowing()&&pet->caption()=="Audio device"&&submitted==0,
-              "explicit show restores idle assistant without replaying audio");
+        check(pet->isShowing()&&!petClose->isVisible()&&submitted==0,
+              "closed bubble stays closed through resize while the robot remains visible");
+        shell.showFirstPlaybackDevice("Test verified playback");
+        check(pet->isShowing()&&petClose->isVisible()&&submitted==0,
+              "a fresh message appears without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
-        check(!shell.offerAudioIoRecovery(23)&&submitted==0&&!pet->isShowing(),
-              "a dismissed Assistant does not open itself or consume the recovery episode");
-        pet->showAssistant();
-        check(shell.offerAudioIoRecovery(23),"visible Assistant accepts the still-current episode");
+        check(pet->isShowing()&&!petClose->isVisible()&&submitted==0,
+              "bubble close does not dismiss the Assistant or dispatch audio");
+        check(shell.offerAudioIoRecovery(23),"the visible robot can narrate a new recovery episode");
+        check(petClose->isVisible(),"a new recovery reopens the bubble");
         check(submitted==1&&recoveryRequest.getProperty("action",{})==juce::var("secondaryOutputInventory")&&
               !shell.audioIoShowing()&&pet->recoveryShowing()&&uncoveredMain(),
               "disconnect asks the WASAPI output worker, not the primary device manager");
