@@ -56,7 +56,7 @@ test('starter routing is explicit, pristine-only and publishes both mono pins in
   assert.match(seed,/enabledPorts_\[i\]/);
   assert.match(seed,/patchNativeInputSource\(epoch\(\)/);
   assert.match(lab,/second\.inputR=-1;second\.stereo=false;inputs\.push_back\(second\)/);
-  assert.match(main,/if\(startupAudioSetupMissingProfile_\)return;/);
+  assert.match(main,/if\(startupAudioSetupMissingProfile_&&!saveVerifiedFirstRun\)return;/);
   assert.doesNotMatch(main,/SetDefaultEndpoint|setDefaultAudioEndpoint/);
 });
 test('verified first-run playback needs no setup click and only narrates a verified MAIN arm',()=>{
@@ -167,7 +167,7 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(ack,/ACCEPTED_LIVE[\s\S]*?driverReadbackStale[\s\S]*?authorized/);
   assert.match(ack,/mixerBound[\s\S]*?outputMuted[\s\S]*?Stage::routeReady/);
   const timer=toast.split('void timerCallback() override {')[1].split('void visibilityChanged()')[0];
-  assert.doesNotMatch(timer,/phase\s*=|present\(/);
+  assert.doesNotMatch(timer,/phase\s*=\s*Stage::(?!standby)|present\(/);
   assert.match(toast,/setInterceptsMouseClicks\(false,true\)/);
   const panelBounds=toast.split('panelBounds() const noexcept')[1].split('artworkBounds() const noexcept')[0];
   assert.doesNotMatch(panelBounds,/visibility|pose|elapsed/);
@@ -248,7 +248,7 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;(?:idleInfoAutoClosed=false;)?dismissedHint.clear\(\)/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
-  assert.match(toast,/elapsed>=life\)\{\s*if\(phase!=Stage::standby\)\{clearStatus\(\);return;\}/);
+  assert.match(toast,/elapsed>=life\)\{[\s\S]*?phase==Stage::speech[\s\S]*?closeChatBubble\(\);[\s\S]*?phase=Stage::standby;[\s\S]*?else if\(phase!=Stage::standby\)\{clearStatus\(\);return;\}/);
   assert.match(toast,/return dx\*dx\+dy\*dy<=144.f/);
   assert.doesNotMatch(toast,/dispatchAudioIo|dispatchFile|onApply|beginManualAudioSetup/);
 });
@@ -672,7 +672,7 @@ test('chosen goal claims a fresh device recommendation and stages voice FX throu
   assert.match(host,/AssistantGoal::karaoke&&fx==GuidedVocalFx::reverb/);
   assert.match(host,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\)/);
   assert.match(host,/if\(guidedVocal_->goal\)return;[^\n]*one success notice/);
-  assert.match(host,/Mic sudah siap di mixer\. Siarannya belum dimulai/);
+  assert.match(host,/Efek vokalnya siap\. Coba mic dulu sebelum mulai siaran/);
 });
 
 test('Assistant keeps main effects out of MIC and advertises filters outside Mixer bank',()=>{
@@ -691,4 +691,33 @@ test('Assistant keeps main effects out of MIC and advertises filters outside Mix
   assert.doesNotMatch(ad,/nativeActive|assistantContextReady/);
   assert.match(toast,/reduceClipRegion\(narrationTextBounds\)/);
   assert.match(toast,/byChar[\s\S]*?\.trimEnd\(\)\+"\.\.\."/);
+});
+
+
+test('verified first-run playback has durable exact hardware for mixer reopen without an Apply click',()=>{
+  const open=main.split('juce::String openFirstRunPlayback()')[1].split('struct LoopbackJob')[0];
+  assert.match(open,/prepareFirstRunAudioCheckpoint\("ASIO",name\)/);
+  assert.match(open,/prepareFirstRunAudioCheckpoint\("Windows Audio",juce::String\(selected.renderName.c_str\(\)\)\)/);
+  const save=main.split('void persistApprovedAudioSettings(bool shutdown)')[1].split('void timerCallback()')[0];
+  assert.match(save,/firstRunAudioCheckpoint_->epoch!=engine_\.dryRoutingLabEpoch\(\)[\s\S]*?firstRunAudioCheckpoint_\.reset\(\)/);
+  assert.match(save,/engine_\.directCallbackCount\(\)>firstRunAudioCheckpoint_->callbacks&&\s*engine_\.verifiedMainPlaybackObserved\(\)/);
+  assert.match(save,/setup\.outputDeviceName!=expected\.playback[\s\S]*?expected\.epoch!=engine_\.dryRoutingLabEpoch\(\)/);
+  assert.match(save,/audioDeviceInChans",inputs\.toString\(2\)[\s\S]*?audioDeviceOutChans",outputs\.toString\(2\)/);
+  assert.match(save,/profile\.replaceWithText\(text\)[\s\S]*?return; \/\/ keep dirty[\s\S]*?startupAudioSetupMissingProfile_=false/);
+  assert.doesNotMatch(save,/setAudioDeviceSetup|requestAutomaticMain|setMonitorEnabled|openFirstRunPlayback/);
+  assert.match(main,/persistApprovedAudioSettings\(false\);\s*const bool checkpointReady=/);
+  assert.match(main,/persistApprovedAudioSettings\(true\);[\s\S]*?saveMixerSession\(resumeMain,\{\},true\)/);
+  const engine=read('src/LiveAudioEngine.h');
+  assert.match(engine,/if\(firstRunVendorAsio\)[\s\S]*?setAudioDeviceSetup\(setup,true\)[\s\S]*?getActiveOutputChannels\(\)!=setup\.outputChannels/);
+});
+
+test('orphaned native HEAD only reopens an independently nominated exact physical route',()=>{
+  const open=main.split('std::optional<juce::String> reopenVerifiedOrphanMixerPlayback()')[1]
+    .split('juce::String openFirstRunPlayback()')[0];
+  assert.match(open,/inspectGeneration\(false,saved\)[\s\S]*?saved\.logicalOnly/);
+  assert.match(open,/WindowsVendorAsioFirstRun::suggest\(duplex\)[\s\S]*?nominated\.empty\(\)\|\|juce::String\(nominated.c_str\(\)\)!=binding.playback[\s\S]*?engine_\.start\(&exact\)/);
+  assert.match(open,/Discovery::inspect\(\{\},renders\)[\s\S]*?found\.decision\.renderName\.c_str\(\)\)!=binding\.playback[\s\S]*?engine_\.start\(nullptr,false,false,&endorsed\)/);
+  assert.match(open,/inspectNativeMixerSessionBinding\(saved,current,MixerBindingMode::exact\)[\s\S]*?Policy::apply\(saved,current\.live,current\.outputs,current\.callbackInputs,MixerBindingMode::exact\)/);
+  assert.doesNotMatch(open,/requestAutomaticMain|setMonitorEnabled|seedStartupMonoInputs|restoreNativeMixerSession/);
+  assert.match(main,/else if\(const auto verified=reopenVerifiedOrphanMixerPlayback\(\)\)\s*\{\s*startupError_=\*verified;/);
 });

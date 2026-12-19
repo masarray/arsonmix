@@ -74,6 +74,20 @@ struct NativeSmartIoToastRenderProbe {
     static void forceNarrationMotion(NativeSmartIoToast& toast){
         toast.narrationMotionEnabled=true;toast.narrationEntranceSettled=false;
     }
+    static bool expiredSpeechLeavesRobot(NativeSmartIoToast& toast){
+        const auto bounds=toast.getBounds();
+        toast.started=juce::Time::getMillisecondCounter()-toast.life;
+        toast.timerCallback();
+        const auto art=toast.artworkBounds();
+        const auto image=toast.createComponentSnapshot(toast.getLocalBounds(),false);
+        if(!toast.isShowing()||!toast.isChatBubbleDismissed()||toast.getBounds()!=bounds||
+           !toast.grip.hitTest(art.getCentreX(),art.getCentreY())||!image.isValid())return false;
+        const auto artClipped=art.getIntersection(image.getBounds());
+        for(int y=artClipped.getY();y<artClipped.getBottom();++y)
+            for(int x=artClipped.getX();x<artClipped.getRight();++x)
+                if(image.getPixelAt(x,y).getAlpha()==255)return true;
+        return false;
+    }
     static bool lateTickNeedsRepaint(NativeSmartIoToast& toast){
         return toast.needsNarrationEntranceRepaint(NativeSmartIoToast::speechEntranceMs+500u);
     }
@@ -4654,6 +4668,12 @@ int runBankProbe(int argc,char** argv){
         auto rows=state.getProperty("graph",{}).getProperty("channels",{});auto& ch=*(*rows.getArray())[0].getDynamicObject();
         auto source=[&](const char* json){ch.setProperty("source",juce::JSON::parse(json));};
         check(assistantInputSuggestion(current,state)==1,"exact empty graph offers a qualified input");
+        check(assistantUnpatchedVocalTarget(current,state)==&current.channels[0],
+              "explicit setup can prepare CH 01 before any microphone is routed");
+        source(R"({"sourceFormat":"NONE","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
+        check(!assistantUnpatchedVocalTarget(current,state),"unpatched setup must not touch a pending route");
+        source(R"({"sourceFormat":"BROWSER"})");
+        check(!assistantUnpatchedVocalTarget(current,state),"do not reuse the browser strip for vocals");
         source(R"({"sourceFormat":"MONO","portId":"in:0"})");
         check(assistantInputSuggestion(current,state)==0,"CH1 hardware route suppresses setup on spare strips");
         check(assistantVocalTarget(current,state)==&current.channels[0],"verified CH 01 offers vocal preset");
@@ -4759,6 +4779,9 @@ int runBankProbe(int argc,char** argv){
         check(shell.narrateAudioDevice("Saved interface",true)&&pet->deviceSpeechVisible()&&
               pet->getDescription().contains("Routing restored")&&submitted==0,
               "a verified return replaces loss speech without issuing a route");
+        check(NativeSmartIoToastRenderProbe::expiredSpeechLeavesRobot(*pet)&&submitted==0,
+              "completed speech expires only its bubble, leaving painted interactive artwork");
+        pet->showAssistant();
         pet->clearStatus();
         {
             const auto preferences=juce::File::getSpecialLocation(juce::File::tempDirectory)

@@ -386,7 +386,9 @@ public:
             setup.useDefaultInputChannels=false;setup.useDefaultOutputChannels=false;
             if(active->getActiveInputChannels()!=setup.inputChannels||
                active->getActiveOutputChannels()!=setup.outputChannels){
-                if(deviceManager_.setAudioDeviceSetup(setup,false).isNotEmpty())return fail();
+                // Cache the exact accepted pin selection in JUCE's state too;
+                // the first-run owner authorizes disk persistence separately.
+                if(deviceManager_.setAudioDeviceSetup(setup,true).isNotEmpty())return fail();
                 active=deviceManager_.getCurrentAudioDevice();
             }
             const auto actual=deviceManager_.getAudioDeviceSetup();
