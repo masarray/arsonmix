@@ -222,7 +222,7 @@ test('watch prefetch from resolve_url removes only ads inside the verified YouTu
             assert.equal(w.unserializedPrefetchData.playerResponse.adSlots,undefined);
             assert.equal(w.unserializedPrefetchData.playerResponse.streamingData.adaptiveFormats[0].url,
                          'https://media.example/video');
-            assert.deepEqual(payload.other.playerResponse.adSlots,[2]);
+            assert.deepEqual(Array.from(payload.other.playerResponse.adSlots),[2]);
             assert.deepEqual(payload.adSlots,['unrelated']);
         }
     }
