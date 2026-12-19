@@ -514,14 +514,17 @@ test('Browser-only buffering and receiver scheduling leave the mixer callback fr
 test('assistant offers ad filtering from the saved OFF preference without opening Browser',()=>{
   const workspace=read('src/browser/NativeBrowserWorkspace.h');
   assert.doesNotMatch(workspace, /adFilterChoiceMade_/);
-  assert.match(workspace,/if\(requestedAdFilter\(\)\|\|[\s\S]*?adFilterSnoozeUntil_>juce::Time::getCurrentTime/);
-  assert.match(workspace,/panel_.session.running\(\)\?adFilterStatus\(\)==AdFilter::off:installedFilterHint/);
+  assert.match(workspace,/if\(adFilterSnoozeUntil_>juce::Time::getCurrentTime/);
+  assert.match(workspace,/panel_.session.running\(\)\?adFilterStatus\(\)==AdFilter::off:\s*!requestedAdFilter\(\)&&installedFilterHint/);
+  assert.match(workspace,/adFilterManualOffSnoozeMs=90LL\*1000/);
   assert.match(workspace,/if\(!running\)panel_.session.restoreAdFilterPreference\(true\); \/\/ no CEF launch/);
   assert.match(workspace,/requestedAdFilter\(\)\?0:[\s\S]*?\+adFilterManualOffSnoozeMs/);
   const service=main.split('void serviceBrowserAdFilterAssistant()')[1].split('void serviceBrowserMediaIntent()')[0];
   assert.doesNotMatch(service,/audioSessionActive\(|browserHost_->visible\(|openYouTube|openShortcut/);
-  assert.match(service,/!nativeMixerHost_->browserAdFilterOfferVisible\(\)[\s\S]*?browserAdNextCheck_=now\+10000u/);
-  assert.match(service,/browserAdOfferPresentations_<2&&[\s\S]*?mayOfferAdFilter\(\)&&nativeMixerHost_->offerBrowserAdFilter\(\)/);
+  assert.match(service,/!nativeMixerHost_->browserAdFilterOfferVisible\(\)[\s\S]*?if\(dismissed\)browserAdOfferShown_=true;[\s\S]*?browserAdNextCheck_=now\+\(expired\?90'000u:10'000u\)/);
+  assert.match(service,/browserAdOfferPresentations_>=2\|\|!canOffer/);
+  assert.match(service,/now-browserAdEligibleSince_<2000u/);
   assert.match(native,/if\(!assistantHostShowing\(\)\|\|!assistantContextReady\(\)\|\|!smartIoToast.canOfferBrowserAdFilter\(\)\)return false;/);
-  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/Mau saya bantu blokir iklan yang mengganggu di Browser\?/);
+  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/Mau saya bantu kurangi iklan yang mengganggu/);
+  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/return browserAdOffer&&bubbleDismissed/);
 });

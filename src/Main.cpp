@@ -9345,7 +9345,7 @@ private:
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
     unsigned browserAdOfferPresentations_=0;
-    std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0;
+    std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0,browserAdEligibleSince_=0;
     using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
     std::optional<BrowserAdFeedback> browserAdReceipt_;
     void serviceBrowserAdFilterAssistant(){
@@ -9379,22 +9379,24 @@ private:
                nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
             return;
         }
+        const bool canOffer=browserHost_->mayOfferAdFilter();
+        if(!canOffer)browserAdEligibleSince_=0;
         if(browserAdOfferShowing_){
-            if(!browserHost_->mayOfferAdFilter()||now>=browserAdOfferExpires_){
+            const bool dismissed=nativeMixerHost_->browserAdFilterOfferDismissed();
+            const bool expired=now>=browserAdOfferExpires_;
+            if(!canOffer||dismissed||expired||!nativeMixerHost_->browserAdFilterOfferVisible()){
                 nativeMixerHost_->clearBrowserAdFilterOffer();
                 browserAdOfferShowing_=false;
-                browserAdOfferShown_=true; // expired or changed in the menu
-            }else if(!nativeMixerHost_->browserAdFilterOfferVisible()){
-                // A higher-priority bubble replaced the tip. Try at most
-                // once more, through the same foreground/quiet-slot gate.
-                nativeMixerHost_->clearBrowserAdFilterOffer();
-                browserAdOfferShowing_=false;
-                browserAdNextCheck_=now+10000u;
+                if(dismissed)browserAdOfferShown_=true;
+                // Don't treat an unseen or preempted bubble as a refusal.
+                browserAdNextCheck_=now+(expired?90'000u:10'000u);
             }
             return;
         }
-        if(!browserAdOfferShown_&&browserAdOfferPresentations_<2&&
-           browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
+        if(browserAdOfferShown_||browserAdOfferPresentations_>=2||!canOffer)return;
+        if(!browserAdEligibleSince_)browserAdEligibleSince_=now;
+        if(now-browserAdEligibleSince_<2000u)return; // ignore transient OFF at Browser startup
+        if(nativeMixerHost_->offerBrowserAdFilter()){
             ++browserAdOfferPresentations_;
             browserAdOfferShowing_=true;
             browserAdOfferExpires_=now+25000;
@@ -14568,13 +14570,17 @@ private:
         if(musicOffer_!=offer)return;
         musicOffer_.reset();
         musicFxOffered_[static_cast<std::size_t>(offer.action)]=true;
+        applyAssistantMusicFx(std::move(offer),accept);
+    }
+    void applyAssistantMusicFx(MusicFxOffer offer,bool accept){
         if(offer.action==MusicFxAction::review){
             musicTrial_.reset();
             if(accept)return;
         }else if(!accept)return;
-        const auto noChange=[this]{
-            nativeMixerHost_->musicFxSpeech("The mixer changed, so I kept your effects.",
-                                           "Kondisi mixer berubah. Efek kamu tetap utuh.");
+        const auto noChange=[this,action=offer.action]{
+            if(action==MusicFxAction::enhancer)return finishAutomaticEnhancer(false);
+            nativeMixerHost_->musicFxSpeech("I couldn't finish that mixer change.",
+                                           "Saya belum bisa menyelesaikan setelannya.");
         };
         if(!nativeMixerHost_||!musicFxControlReady())return;
         using Projection=armix::native_mixer::MixerProjection;
@@ -14621,8 +14627,7 @@ private:
                 juce::Time::getMillisecondCounter(),false,lease,[safe](bool ok){
                     if(!safe||!safe->nativeMixerHost_)return;
                     if(ok)safe->emitApprovedNativeSnapshot();
-                    safe->nativeMixerHost_->musicFxSpeech(ok?"Enhancer levels are now 100%.":"I couldn't confirm that change.",
-                        ok?"Lima kontrol Enhancer sudah 100%. Trim tetap.":"Perubahan Enhancer belum bisa saya pastikan.");
+                    safe->finishAutomaticEnhancer(ok);
                 }};
             pendingNativeEnhancers_.reserve(64);
             if(!proc->queue({pending.epoch,pending.revision,values}))return noChange();
@@ -14695,14 +14700,25 @@ private:
             nativeMixerHost_->musicFxSpeech("8D is on the Browser channel. I'll ask how it sounds after you've listened.",
                                            "8D sudah terpasang di channel Browser. Nanti saya tanya apakah kamu suka.");
         else if(offer.action==MusicFxAction::enhancer)
-            nativeMixerHost_->musicFxSpeech("Enhancer is on MAIN at 100%, with output trim.",
-                                             "Enhancer sudah di MAIN. Lima kontrol 100%, trim −2 dB.");
-        else nativeMixerHost_->musicFxSpeech("Limiter is on MAIN. I'll check your loudness before suggesting gain.",
-                                             "Limiter sudah di MAIN. Saya ukur dulu apakah levelnya mendekati −14 LUFS.");
+            finishAutomaticEnhancer(true);
+        else nativeMixerHost_->musicFxSpeech("I've set up a limiter to catch sudden peaks.",
+                                             "Saya sudah pasang pembatas supaya suara nggak tiba-tiba terlalu keras.");
+    }
+    struct EnhancerNotice { bool applied; std::uint64_t until; };
+    std::optional<EnhancerNotice> musicEnhancerNotice_;
+    void finishAutomaticEnhancer(bool applied){
+        musicEnhancerNotice_=EnhancerNotice{applied,static_cast<std::uint64_t>(monotonicMilliseconds())+8000u};
     }
     void serviceAssistantMusicFx(std::uint64_t now){
         if(!nativeMixerHost_||now<musicFxNext_)return;
         musicFxNext_=now+1000u;
+        if(musicEnhancerNotice_){
+            const auto notice=*musicEnhancerNotice_;
+            if(now>=notice.until||nativeMixerHost_->musicFxSpeech(
+                notice.applied?"I've set up the Enhancer. Have a listen!":"I couldn't finish setting up the Enhancer.",
+                notice.applied?"Enhancer sudah saya setel. Coba dengarkan musiknya sekarang.":"Saya belum bisa menyelesaikan setelan Enhancer."))
+                musicEnhancerNotice_.reset();
+        }
         const auto span=musicLastSample_&&now>musicLastSample_&&now-musicLastSample_<=1500u?now-musicLastSample_:0u;
         musicLastSample_=now;
         if(pendingMusicGain_){
@@ -14754,7 +14770,7 @@ private:
         };
         if(musicTrial_&&audible&&musicTrialAudibleMs_>=180000u&&
            ask(*musicTrial_,"Do you like 8D? I can remove just the effect I added.",
-                "Suka suara 8D-nya? Saya bisa hapus efek percobaannya.",true))return;
+                "Gimana suara 8D-nya? Kalau kurang cocok, saya bisa kembalikan seperti tadi.",true))return;
         const auto eligible=[&](const MusicFxOffer& o){
             const auto* row=musicFxTarget(o,*p);
             return row&&row->effects.size()<8&&p->allows(*row,"LOAD_INSERT")&&
@@ -14779,10 +14795,19 @@ private:
             }else if(it==fx.end())canEnhance=eligible(enhance)&&std::none_of(fx.begin(),fx.end(),
                 [](const auto& v){return v.catalog==LimiterProcessor::catalogIdentity;});
         }
-        if(canEnhance&&ask(enhance,"Want me to set Enhancement on MAIN to 100%?",
-                                  "Mau saya set lima kontrol Enhancer di MAIN ke 100%?"))return;
-        if(eligible(limit)&&ask(limit,"Want a limiter on MAIN? I'll check toward −14 LUFS.",
-                                      "Mau saya pasang Limiter di MAIN dan cek level menuju −14 LUFS?"))return;
+        // Narration never controls whether the eligible transaction runs.
+        if(canEnhance){
+            musicFxOffered_[0]=true;
+            nativeMixerHost_->musicFxSpeech("I'll set up the Enhancer for a clearer, fuller sound.",
+                                           "Saya setel Enhancer supaya musiknya lebih jelas dan terasa penuh.");
+            applyAssistantMusicFx(enhance,true);
+            return;
+        }
+        if(!musicFxOffered_[1]&&eligible(limit)){
+            musicFxOffered_[1]=true;
+            applyAssistantMusicFx(limit,true);
+            return;
+        }
         if(main&&!musicFxOffered_[4]&&musicFxAttempts_[4]<2&&
            std::max(main->peakL,main->peakR)>-42.f){
             const auto& fx=main->effects;
@@ -14802,8 +14827,8 @@ private:
                 musicQuietMs_=delta?musicQuietMs_+span:0u;
                 if(delta&&musicQuietMs_>=12000u&&ask(
                     {MusicFxAction::loudness,p->epoch,p->workspace,p->main,it->instance,*delta},
-                    "MAIN is below −14 LUFS. Want a small gain adjustment?",
-                    "Level MAIN masih di bawah −14 LUFS. Mau saya naikkan sedikit?"))return;
+                    "The music sounds a little quiet. Want me to turn it up a touch?",
+                    "Musiknya masih agak pelan. Mau saya naikkan sedikit?"))return;
             }else musicQuietMs_=0;
         }else musicQuietMs_=0;
         if(audible&&eligible(try8D))ask(try8D,"Want to try wider, moving 8D sound on Browser?",

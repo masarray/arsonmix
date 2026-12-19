@@ -245,10 +245,10 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.doesNotMatch(dismiss,/dismissed=true|setVisible|syncVisibility|stopTimer|clearStatus/);
   assert.match(toast,/drawCurrentRobot\(g\);\s*if\(bubbleDismissed\)return;/);
   assert.match(toast,/close.setVisible\(!bubbleDismissed\)[\s\S]*?grip.setSurfaces\(artworkBounds\(\).toFloat\(\),\{\}\)/);
-  assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;dismissedHint.clear\(\)/);
+  assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;(?:idleInfoAutoClosed=false;)?dismissedHint.clear\(\)/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
-  assert.match(toast,/elapsed>=life\)\{clearStatus/);
+  assert.match(toast,/elapsed>=life\)\{\s*if\(phase!=Stage::standby\)\{clearStatus\(\);return;\}/);
   assert.match(toast,/return dx\*dx\+dy\*dy<=144.f/);
   assert.doesNotMatch(toast,/dispatchAudioIo|dispatchFile|onApply|beginManualAudioSetup/);
 });
@@ -616,4 +616,33 @@ test('MAIN music tuning uses native rack authority and measured loudness with pe
   assert.match(span,/limiter->submit\(next,false\)!=LimiterProcessor::Submit::queued/);
   assert.match(span,/!owner->pending\(\)&&owner->accepted\(\).settings.gainDb==job.gain/);
   assert.match(span,/musicFxAttempts_\[idx\]>=2/);
+});
+
+test('MAIN setup runs without a question or narration dependency; taste and gain remain optional',()=>{
+  const span=main.split('enum class MusicFxAction')[1].split('void applyGuidedVocal')[0];
+  assert.match(span,/if\(canEnhance\)\{\s*musicFxOffered_\[0\]=true;\s*nativeMixerHost_->musicFxSpeech\([\s\S]*?;\s*applyAssistantMusicFx\(enhance,true\);/);
+  assert.match(span,/if\(!musicFxOffered_\[1\]&&eligible\(limit\)\)\{[\s\S]*?applyAssistantMusicFx\(limit,true\);/);
+  assert.doesNotMatch(span,/ask\((enhance|limit),/);
+  assert.match(span,/ask\([\s\S]*?\{MusicFxAction::loudness,p->epoch/);
+  assert.match(span,/audible&&eligible\(try8D\)\)ask\(try8D,/);
+  assert.match(span,/finishAutomaticEnhancer\(ok\)/);
+  assert.match(span,/Saya setel Enhancer supaya musiknya lebih jelas dan terasa penuh\./);
+});
+
+test('healthy informational status auto-closes only the bubble; choices remain visible',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(toast,/return phase==Stage::standby&&!bubbleDismissed&&!hasActions\(\)&&!choiceSelected&&\s*!playbackDevice.isEmpty\(\)&&isHealthyPlaybackStatus\(\)/);
+  assert.match(toast,/if\(life\)return;[^\n]*\n\s*started=[^\n]*\n\s*life=5000u;/);
+  assert.match(toast,/if\(idleInfoCanExpire\(\)\)\{\s*closeChatBubble\(\);[^\n]*\n\s*idleInfoAutoClosed=true;/);
+  assert.match(toast,/const bool newStatus=idleInfoAutoClosed&&!isHealthyPlaybackStatus\(\)/);
+});
+
+test('robot painter waits for next motion cue without delaying bubble expiry',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const frame=toast.split('void scheduleNextFrame(')[1].split('bool needsNarrationEntranceRepaint(')[0];
+  assert.match(frame,/remaining=life\?life-elapsed:pose.nextFrame/);
+  assert.match(frame,/\?16u:pose.nextFrame/);
+  assert.match(frame,/jlimit\(1u,1500u,juce::jmin\(remaining,frame\)\)/);
+  assert.doesNotMatch(frame,/jmin\(120u/);
+  assert.match(toast,/repaint\(robotRepaintBounds\(\)\)/);
 });

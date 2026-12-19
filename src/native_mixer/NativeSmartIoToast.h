@@ -36,7 +36,7 @@ public:
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
         grip.onDoubleClick=[this]{
-            if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();return;}
+            if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();return;}
             if(!languagePending&&onDeviceShortcut)onDeviceShortcut();
         };
         addAndMakeVisible(grip);
@@ -304,6 +304,7 @@ public:
     bool browserAdFilterOfferVisible() const noexcept {
         return isShowing()&&phase==Stage::standby&&browserAdOffer&&!dismissed&&!bubbleDismissed;
     }
+    bool browserAdFilterOfferDismissed() const noexcept {return browserAdOffer&&bubbleDismissed;}
     bool canOfferBrowserAdFilter() const noexcept {return canOfferContextHelp()&&!vocalOffer;}
     bool canNarrateAudioWarning() const noexcept {
         return canNarratePassive()||(isShowing()&&!dismissed&&!languagePending&&
@@ -388,7 +389,7 @@ public:
     }
     void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
     void offerAsioReturn(const juce::String& device){
-        offerRecovery(device,local("ASIO detected. Switch back?","ASIO terdeteksi. Mau saya sambungkan kembali?"));
+        offerRecovery(device,local("ASIO detected. Switch back?","Perangkat audio kamu sudah tersambung lagi. Mau saya pakai kembali?"));
         if(!recoveryShowing())return;
         useDevice.setButtonText(local("Return to ASIO","Pakai ASIO"));
         manual.setButtonText(local("Not now","Nanti saja"));
@@ -425,8 +426,11 @@ public:
         playbackDevice=next;
         mixerAudioStatus=status;
         if(phase==Stage::standby){
+            const bool newStatus=idleInfoAutoClosed&&!isHealthyPlaybackStatus();
             refreshIdle();
-            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()){dismissedHint.clear();beginBubbleEntrance();}
+            if(bubbleDismissed&&((deviceChanged&&next.isNotEmpty())||newStatus)){
+                dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();
+            }
         }
     }
     void setPlaybackAudioStatus(MixerAudioStatus status){
@@ -453,7 +457,7 @@ public:
     void showAssistant(){
         dismissed=false;
         syncVisibility();
-        if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();}
+        if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();}
         if(isVisible()&&!isOnDesktop())toFront(false);
 #if JUCE_WINDOWS
         if(isVisible()&&isOnDesktop())layoutDesktop(); // unplugged monitor: recover on explicit Show
@@ -461,7 +465,7 @@ public:
     }
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()||!isVisible()||dismissed)return;
-        bubbleDismissed=false;dismissedHint.clear();
+        bubbleDismissed=false;idleInfoAutoClosed=false;dismissedHint.clear();
         resetChoices();
         phase=stage;
         if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
@@ -501,6 +505,8 @@ public:
         if(bubbleDismissed)return;
         dismissedHint=hint; // identical optional prompts do not immediately return
         bubbleDismissed=true;
+        idleInfoAutoClosed=false;
+        if(phase==Stage::standby)life=0u;
         narrationEntranceSettled=true;
         resized();
         repaint(); // clear the old transparent peer pixels, not the robot
@@ -698,7 +704,7 @@ private:
     void beginBubbleEntrance(){
         if(bubbleDismissed){
             if(dismissedHint.isNotEmpty()&&hint==dismissedHint)return;
-            bubbleDismissed=false;dismissedHint.clear();
+            bubbleDismissed=false;idleInfoAutoClosed=false;dismissedHint.clear();
             resized();
         }
         started=juce::Time::getMillisecondCounter();
@@ -884,13 +890,29 @@ private:
                 local("I have four sound effects for you. Want to try them?","Saya sudah siapkan empat efek suara. Mau mencobanya?"):
                 local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):guidedVocalQuestion.isNotEmpty()?guidedVocalQuestion:
             vocalOffer?local("Want help setting up your mic, compressor and limiter?","Mau saya bantu siapkan mic, kompresor, dan limiter?"):
-            browserAdOffer?local("Want me to block distracting ads in the Browser?","Mau saya bantu blokir iklan yang mengganggu di Browser?"):"";
+            browserAdOffer?local("Want me to block distracting ads in the Browser?","Mau saya bantu kurangi iklan yang mengganggu saat kamu nonton atau putar musik?"):"";
         relayoutPlacement();
         resized();repaint();
         if(hint.isNotEmpty()&&hint!=previous)beginBubbleEntrance();
     }
+    bool isHealthyPlaybackStatus()const noexcept{
+        return mixerAudioStatus==MixerAudioStatus::working||mixerAudioStatus==MixerAudioStatus::running;
+    }
+    bool idleInfoCanExpire()const noexcept{
+        return phase==Stage::standby&&!bubbleDismissed&&!hasActions()&&!choiceSelected&&
+            !playbackDevice.isEmpty()&&isHealthyPlaybackStatus();
+    }
+    void updateIdleInfoLifetime(){
+        if(phase!=Stage::standby)return;
+        if(!idleInfoCanExpire()){life=0u;return;}
+        if(life)return; // unchanged status/telemetry must not extend the bubble
+        started=juce::Time::getMillisecondCounter();
+        life=5000u;
+        if(isShowing())scheduleNextFrame(0u);
+    }
     void refreshIdle(){
         refreshInputAction();
+        updateIdleInfoLifetime();
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription((playbackDevice.isEmpty()?local("Audio device setup and recovery","Penyiapan dan pemulihan audio"):
@@ -1198,7 +1220,10 @@ private:
         const auto pose=smartIoRobotPose(age,motionStarted,phase==Stage::recovery&&needsManualHelp);
         const auto remaining=life?life-elapsed:pose.nextFrame;
         const auto frame=age<settleEnds||(!narrationBounds.isEmpty()&&!narrationEntranceSettled&&elapsed<speechEntranceMs+16u)?16u:pose.nextFrame;
-        startTimer(int(juce::jmax(1u,juce::jmin(120u,juce::jmin(remaining,frame)))));
+        // The pose already schedules its next changing pixel. Do not redraw a
+        // static face every 120 ms; active motion still wakes at 16 ms.
+        // Keep a bounded wake even if an animation has no forthcoming cue.
+        startTimer(int(juce::jlimit(1u,1500u,juce::jmin(remaining,frame))));
     }
     bool needsNarrationEntranceRepaint(juce::uint32 elapsed) noexcept {
         if(narrationBounds.isEmpty()||narrationEntranceSettled)return false;
@@ -1216,7 +1241,13 @@ private:
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
-        if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
+        if(life&&elapsed>=life){
+            if(phase!=Stage::standby){clearStatus();return;}
+            if(idleInfoCanExpire()){
+                closeChatBubble(); // do not hide or stop the robot
+                idleInfoAutoClosed=true;
+            }else life=0u;
+        }
         scheduleNextFrame(elapsed);
         repaint(robotRepaintBounds()); // no repaint of the mixer or panel shell
         if(needsNarrationEntranceRepaint(elapsed))
@@ -1278,7 +1309,7 @@ private:
     juce::uint32 started=0,motionStarted=0,life=0;
     bool recommendedStartup=false;
     StartupPurpose startupPurpose=StartupPurpose::output;
-    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false;
+    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false,idleInfoAutoClosed=false;
     juce::String dismissedHint;
 };
 } // namespace armix::native_mixer

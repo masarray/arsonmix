@@ -1365,11 +1365,12 @@ public:
     AdFilter adFilterStatus()noexcept{return panel_.session.adFilter();}
     enum class AdFilterAnswer { ignored, declined, nextOpen, waiting, couldNotSet };
     bool mayOfferAdFilter(bool installedFilterHint) noexcept {
-        if(requestedAdFilter()||
-           adFilterSnoozeUntil_>juce::Time::getCurrentTime().toMilliseconds())return false;
+        if(adFilterSnoozeUntil_>juce::Time::getCurrentTime().toMilliseconds())return false;
         // A stopped Browser has no runtime receipt. Its bundled-notice hint
         // only permits offering a preference, never a claim about live state.
-        return panel_.session.running()?adFilterStatus()==AdFilter::off:installedFilterHint;
+        // A checked preference is not proof the running filter is active.
+        return panel_.session.running()?adFilterStatus()==AdFilter::off:
+            !requestedAdFilter()&&installedFilterHint;
     }
     bool requestedAdFilter()const noexcept{return panel_.session.adFilterPreference();}
     AdFilterAnswer respondToAdFilterOffer(bool accepted,bool installedFilterHint){
@@ -1461,7 +1462,7 @@ private:
     }
     juce::Component& owner_;juce::File prefs_;BrowserLayout model;BrowserPanel panel_;
     juce::String setupWelcome_,seenWelcome_;
-    static constexpr juce::int64 adFilterManualOffSnoozeMs=24LL*60*60*1000;
+    static constexpr juce::int64 adFilterManualOffSnoozeMs=90LL*1000;
     static constexpr juce::int64 adFilterSnoozeMs=7LL*24*60*60*1000;
     juce::int64 adFilterSnoozeUntil_=0;
     Divider divider_;Preview preview_;std::unique_ptr<FloatWindow> window_;
