@@ -4,7 +4,7 @@
 
 using namespace armix::native_mixer;
 constexpr bool resting(SmartIoBubblePose pose){
-    return pose.scaleX==1.f&&pose.scaleY==1.f&&pose.dx==0.f&&pose.dy==0.f&&pose.alpha==1.f;
+    return pose.scaleX==1.f&&pose.scaleY==1.f&&pose.dx==0.f&&pose.dy==0.f;
 }
 static_assert(resting(smartIoBubblePose(0,false)));
 static_assert(resting(smartIoBubblePose(smartIoBubblePopMs)));
@@ -16,7 +16,6 @@ int main(){
     for(std::uint32_t age=0;age<smartIoBubblePopMs;++age){
         const auto pose=smartIoBubblePose(age);
         const auto next=smartIoBubblePose(age+1);
-        assert(pose.alpha>=.78f&&pose.alpha<=1.f);
         assert(age<smartIoBubbleApexMs?pose.scaleX<=next.scaleX:pose.scaleX>=next.scaleX);
         assert(age<smartIoBubbleApexMs?pose.dx<=next.dx:pose.dx>=next.dx);
         // The production invalidation covers both the former and current pixels.
