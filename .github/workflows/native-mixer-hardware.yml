@@ -74,9 +74,14 @@ jobs:
             exit 0
           fi
           if [[ "$GITHUB_HEAD_REF" == qualification/native-app-browser-field ]]; then
-            [[ "$subject" == *'[native-app-browser-field]'* ]]
-            # Explicit matched portable and companion. Never build Setup here.
-            printf '%s\n' native_rc=false requested=true browser=true installer=false menu=false >> "$GITHUB_OUTPUT"
+            # Private field packages only. Reuse BrowserRuntime if its source
+            # did not change; the combined marker still builds both binaries.
+            case "$subject" in
+              *'[native-app-browser-field]'*) browser=true ;;
+              *'[native-app-field]'*) browser=false ;;
+              *) exit 1 ;;
+            esac
+            printf '%s\n' native_rc=false requested=true "browser=$browser" installer=false menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 ]]; then

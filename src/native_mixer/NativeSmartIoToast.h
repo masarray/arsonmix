@@ -319,10 +319,13 @@ public:
         quietMicOffer=active;
         if(phase==Stage::standby)refreshIdle();
     }
-    void setGuidedVocalQuestion(const juce::String& question){
-        if(guidedVocalQuestion==question)return;
-        guidedVocalQuestion=question;
+    void setGuidedVocalQuestion(const juce::String& question,bool musicReview=false){
+        if(guidedVocalQuestion==question&&musicReviewChoice==musicReview)return;
+        guidedVocalQuestion=question;musicReviewChoice=musicReview;
         if(phase==Stage::standby)refreshIdle();
+    }
+    bool assistantQuestionVisible()const noexcept {
+        return isShowing()&&!dismissed&&phase==Stage::standby&&guidedVocalQuestion.isNotEmpty();
     }
     bool guidedVocalCanAsk()const noexcept{
         return isShowing()&&!dismissed&&!languagePending&&phase==Stage::standby&&
@@ -825,8 +828,8 @@ private:
             manual.setButtonText(local("Not now","Nanti"));
         }
         else if(guidedVocalQuestion.isNotEmpty()){
-            useDevice.setButtonText(local("OK","Oke"));
-            manual.setButtonText(local("Skip","Lewati"));
+            useDevice.setButtonText(musicReviewChoice?local("I like it","Suka"):local("OK","Oke"));
+            manual.setButtonText(musicReviewChoice?local("Remove 8D","Hapus 8D"):local("Skip","Lewati"));
         }
         else if(vocalOffer){
             useDevice.setButtonText(local("Start","Mulai"));
@@ -1220,6 +1223,7 @@ private:
     DismissButton close;
     bool indonesian=useIndonesian(juce::SystemStats::getUserLanguage(),juce::SystemStats::getUserRegion());
     juce::String inputOfferName,guidedVocalQuestion;
+    bool musicReviewChoice=false;
     MixerAudioStatus mixerAudioStatus=MixerAudioStatus::connected;
     juce::Component audioActions;
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};

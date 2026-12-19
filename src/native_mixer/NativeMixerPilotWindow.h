@@ -501,7 +501,12 @@ private:
             smartIoToast.setVocalOffer(false);
             if(!later)beginGuidedVocalFromCurrentInput();
         };
-        smartIoToast.onGuidedVocalChoice=[this](bool accept){chooseGuidedVocal(accept);};
+        smartIoToast.onGuidedVocalChoice=[this](bool accept){
+            if(auto answer=std::exchange(musicQuestionAnswer_,{})){
+                smartIoToast.setGuidedVocalQuestion({});
+                answer(accept);
+            }else chooseGuidedVocal(accept);
+        };
         smartIoToast.onQuietMicGain=[this](bool accepted){chooseAssistantMicGain(accepted);};
         smartIoToast.onStarterSoundPad=[this](bool accepted){
             smartIoToast.setStarterSoundPadOffer(false);
@@ -1090,6 +1095,24 @@ public:
                                    "Filter iklan belum bisa saya pastikan aktif. Coba lagi lewat menu Browser."));
         return true;
     }
+    bool offerMusicFx(const char* en,const char* id,bool review,std::function<void(bool)> answer){
+        if(musicQuestionAnswer_||!assistantContextReady())return false;
+        musicQuestionAnswer_=std::move(answer);
+        assistantPacing_.spoke(assistantNow());
+        smartIoToast.setGuidedVocalQuestion(smartIoToast.local(en,id),review);
+        return true;
+    }
+    bool musicQuestionVisible()const noexcept{
+        return bool(musicQuestionAnswer_)&&smartIoToast.assistantQuestionVisible();
+    }
+    void clearMusicQuestion(){
+        if(!musicQuestionAnswer_)return;
+        musicQuestionAnswer_={};smartIoToast.setGuidedVocalQuestion({});
+    }
+    void musicFxSpeech(const char* en,const char* id){
+        if(assistantHostShowing()&&!audioPanel.isVisible()&&smartIoToast.canNarratePassive())
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
+    }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
@@ -1100,7 +1123,8 @@ public:
     }
     bool mixerHealthSpeech(armix::device::MixerAssistantNoticePolicy::Notice notice){
         using Notice=armix::device::MixerAssistantNoticePolicy::Notice;
-        if(!nativeActive()||audioPanel.isVisible()||!smartIoToast.canNarrateAudioWarning())return false;
+        if(!nativeActive()||audioPanel.isVisible()||
+           (!smartIoToast.canNarrateAudioWarning()&&!musicQuestionVisible()))return false;
         if(notice==Notice::none)return false;
         showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",
             notice==Notice::renderLate
@@ -1990,6 +2014,7 @@ private:
             std::move(rows),select);
     }
     armix::device::AssistantConversationPacing assistantPacing_;
+    std::function<void(bool)> musicQuestionAnswer_;
     bool assistantSoundPadVisible_=false;
     static std::uint64_t assistantNow() noexcept {
         return static_cast<std::uint64_t>(juce::Time::getMillisecondCounterHiRes());
@@ -2005,6 +2030,7 @@ private:
         // A newer useful event replaces optional chatter rather than
         // replaying the old pitch after a device warning or action receipt.
         smartIoToast.setBrowserAdFilterOffer(false);
+        clearMusicQuestion();
         smartIoToast.present(stage,endpoint,detail);
     }
     std::function<void(juce::var)> dispatchFile;

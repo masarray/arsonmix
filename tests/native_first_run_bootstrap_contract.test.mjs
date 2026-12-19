@@ -585,3 +585,16 @@ test('failed startup MAIN restore permits only verified Browser playback and kee
   assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
   assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)/);
 });
+
+
+test('music Assistant offers MAIN effects without mic and only removes its own Browser trial on consent',()=>{
+  const span=main.split('enum class MusicFxAction')[1].split('void applyGuidedVocal')[0];
+  assert.doesNotMatch(span,/assistantMicRouteMatches|assistantVocalTarget/);
+  assert.match(span,/return row->id==p.main\?row:nullptr/);
+  assert.match(span,/row->id==engine_.browserInputChannel\(\).value/);
+  assert.match(span,/offer.action==MusicFxAction::review\)\{\s*musicTrial_.reset\(\);\s*if\(accept\)return/);
+  assert.match(span,/fx.catalog==cat&&fx.instance==offer.instance[\s\S]*?editNativeFxRack[\s\S]*?now->effects!=remaining/);
+  assert.match(span,/offer.instance=now->effects.back\(\).instance/);
+  assert.match(span,/verifiedBrowserChannelName[\s\S]*?musicTrialAudibleMs_\+=span[\s\S]*?musicTrialAudibleMs_>=180000u/);
+  assert.match(span,/engine_.installNativeBuiltInFx[\s\S]*?std::equal\(old.begin\(\),old.end\(\),now->effects.begin\(\)\)/);
+});

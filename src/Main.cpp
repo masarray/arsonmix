@@ -11350,6 +11350,16 @@ private:
         result << "CALLBACK CADENCE: START-to-START estimates use PREVIOUS callback frame count; "
                   "normal variable block sizes are not driver xruns. 1.5x/2.3x flags "
                   "are scheduling heuristics only, not WASAPI/ASIO underrun evidence.\n";
+        if(status.getProperty("driver",{}).toString().equalsIgnoreCase("ASIO")&&
+           status.getProperty("outputDevice",{}).toString().containsIgnoreCase("ASIO4ALL")){
+            result << "ASIO4ALL CALLBACK WINDOW (proxies, not driver XRuns): ";
+            if(!readbackBlocked&&bool(status.getProperty("renderPressureWindowValid",false)))
+                result << "within budget then late=" << int(status.getProperty("renderPressureWithinThenLate",0))
+                       << " | over budget then late=" << int(status.getProperty("renderPressureOverThenLate",0))
+                       << " | over budget then on time=" << int(status.getProperty("renderPressureOverThenOnTime",0));
+            else result << "UNAVAILABLE";
+            result << "\n";
+        }
         result << "No user audio samples, passwords or plugin vendor state are included.\n";
         result << "Check device names and local paths before sharing this report.\n\n";
 #if defined(_WIN32)
@@ -14493,6 +14503,189 @@ private:
         request->setProperty("iconSelectionExplicit",true);
         return applyNativeChannelIdentity(juce::var(request.release()));
     }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    enum class MusicFxAction : unsigned {enhancer,limiter,trial,review};
+    struct MusicFxOffer {
+        MusicFxAction action;
+        std::uint64_t epoch,workspace,channel;
+        juce::String instance;
+        bool operator==(const MusicFxOffer&)const=default;
+    };
+    std::optional<MusicFxOffer> musicOffer_,musicTrial_;
+    std::uint64_t musicFxNext_=0,musicOfferUntil_=0,musicLastSample_=0,musicTrialAudibleMs_=0;
+    std::array<bool,4> musicFxOffered_{};
+    static const char* musicFxCatalog(MusicFxAction action){
+        using namespace armix::builtin_fx;
+        switch(action){
+            case MusicFxAction::enhancer:return EnhancerProcessor::catalogIdentity;
+            case MusicFxAction::limiter:return LimiterProcessor::catalogIdentity;
+            default:return SonKuSpatialProcessor::catalogIdentity;
+        }
+    }
+    bool musicFxControlReady() {
+        const auto rec=engine_.audioEditorRecorder().snapshot().phase;
+        return !sessionLifecycleShuttingDown_&&!updaterProbeMode_&&!operatorOutputMuted_&&
+            !deviceApply_.busy()&&!pendingDeviceApply_&&!nativeShowBusy_&&!studioBackupBusy_&&
+            !mixerSessionRecoveryPending_&&!mixerSessionWorker_.busy()&&!engine_.isGraphSwitchPending()&&
+            !directCallbackStalled_&&!automaticDriverLifecycleBlocked()&&!vendorSafeRecoveryActive()&&
+            engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&engine_.verifiedMainPlaybackObserved()&&
+            engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&!soundPadTake_.recorder&&
+            !(audioEditorService_&&audioEditorService_->captureRequested())&&
+            (rec==armix::editor::CapturePhase::ready||rec==armix::editor::CapturePhase::error);
+    }
+    const armix::native_mixer::ChannelView* musicFxTarget(
+            const MusicFxOffer& offer,const armix::native_mixer::MixerProjection& p)const{
+        if(!p.admitted||p.logicalOnly||!p.liveRosterVerified||!p.mainAvailable||
+           p.globalFxBypassed.value_or(true)||p.epoch!=offer.epoch||p.workspace!=offer.workspace)return nullptr;
+        const auto* row=p.find(offer.channel);
+        if(!row||row->mute||row->rackBypassed.value_or(true))return nullptr;
+        if(offer.action==MusicFxAction::enhancer||offer.action==MusicFxAction::limiter)
+            return row->id==p.main?row:nullptr;
+        return row->id==engine_.browserInputChannel().value&&row->role=="INPUT"?row:nullptr;
+    }
+    void finishMusicFxChoice(MusicFxOffer offer,bool accept){
+        if(musicOffer_!=offer)return;
+        musicOffer_.reset();
+        if(offer.action==MusicFxAction::review){
+            musicTrial_.reset();
+            if(accept)return;
+        }else if(!accept)return;
+        const auto noChange=[this]{
+            nativeMixerHost_->musicFxSpeech("The mixer changed, so I kept your effects.",
+                                           "Kondisi mixer berubah. Efek kamu tetap utuh.");
+        };
+        if(!nativeMixerHost_||!musicFxControlReady())return;
+        using Projection=armix::native_mixer::MixerProjection;
+        const auto p=Projection::read(approvedNativeSnapshot());
+        const auto* row=p?musicFxTarget(offer,*p):nullptr;
+        if(!row)return noChange();
+        const auto cat=juce::String(musicFxCatalog(offer.action));
+        const auto old=row->effects;
+        using Id=armix::mixer::ChannelId;
+        if(offer.action==MusicFxAction::review){
+            const auto it=std::find_if(old.begin(),old.end(),[&](const auto& fx){
+                return fx.catalog==cat&&fx.instance==offer.instance;
+            });
+            if(it==old.end()||offer.instance.isEmpty()||!p->allows(*row,"REMOVE_INSERT"))return noChange();
+            const auto slot=static_cast<std::size_t>(it-old.begin());
+            auto q=std::make_unique<juce::DynamicObject>(),payload=std::make_unique<juce::DynamicObject>();
+            q->setProperty("operation","NATIVE_REMOVE_INSERT");
+            q->setProperty("targetChannelId",juce::String(std::to_string(row->id)));
+            payload->setProperty("instanceId",offer.instance);
+            q->setProperty("payload",juce::var(payload.release()));
+            closeEditorsForNativeRackEdit(juce::var(q.release()));
+            if(!engine_.editNativeFxRack(p->epoch,p->revision,p->roster,Id{row->id},
+                                         slot,offer.instance,Id{},0).accepted)return noChange();
+            const auto after=Projection::read(approvedNativeSnapshot());
+            const auto* now=after?after->find(row->id):nullptr;
+            auto remaining=old;remaining.erase(remaining.begin()+slot);
+            if(!now||after->workspace!=p->workspace||after->epoch!=p->epoch||now->effects!=remaining)return noChange();
+            emitApprovedNativeSnapshot();
+            nativeMixerHost_->musicFxSpeech("I removed the 8D effect I added. Your other effects are unchanged.",
+                                           "Efek 8D percobaan sudah saya hapus. Efek lain tetap utuh.");
+            return;
+        }
+        using namespace armix::builtin_fx;
+        const auto has=[&](const char* id){return std::any_of(old.begin(),old.end(),[&](const auto& fx){return fx.catalog==id;});};
+        if(old.size()>=8||!p->allows(*row,"LOAD_INSERT")||has(musicFxCatalog(offer.action))||
+           (offer.action==MusicFxAction::enhancer&&has(LimiterProcessor::catalogIdentity)))return noChange();
+        const auto* factory=findNativeBuiltInFx(cat);
+        if(!factory)return noChange();
+        auto preset=*factory;
+        if(offer.action==MusicFxAction::enhancer)
+            preset.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
+                auto fx=prepareNativeBuiltInFx<EnhancerProcessor>(rate,frames,nullptr,0);
+                auto* processor=dynamic_cast<EnhancerProcessor*>(fx.get());
+                enhancer::StateCodec::Bytes bytes{};
+                const enhancer::Parameters gentle{.20f,.10f,.20f,.22f,0.f,-2.f,true};
+                if(!processor||!enhancer::StateCodec::encode(gentle,bytes)||
+                   !processor->restoreUnpublishedState(bytes.data(),static_cast<int>(bytes.size())))return {};
+                return fx;
+            };
+        if(offer.action==MusicFxAction::limiter)
+            preset.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
+                auto fx=prepareNativeBuiltInFx<LimiterProcessor>(rate,frames,nullptr,0);
+                auto* processor=dynamic_cast<LimiterProcessor*>(fx.get());
+                LimiterProcessor::Selection settings;
+                settings.settings.gainDb=0.f;settings.settings.ceilingDb=-2.f;settings.preset=-1;
+                if(!processor||!processor->applyUnpublishedState(settings,{}))return {};
+                return fx;
+            };
+        if(!engine_.installNativeBuiltInFx(preset,p->epoch,p->revision,p->roster,Id{row->id}).accepted)return noChange();
+        const auto after=Projection::read(approvedNativeSnapshot());
+        const auto* now=after?after->find(row->id):nullptr;
+        if(!now||after->epoch!=p->epoch||after->workspace!=p->workspace||now->effects.size()!=old.size()+1||
+           !std::equal(old.begin(),old.end(),now->effects.begin())||
+           now->effects.back().catalog!=cat||now->effects.back().instance.isEmpty())return noChange();
+        if(offer.action==MusicFxAction::trial){
+            offer.action=MusicFxAction::review;offer.instance=now->effects.back().instance;
+            musicTrial_=offer;musicTrialAudibleMs_=0;musicLastSample_=0;
+        }
+        emitApprovedNativeSnapshot();
+        if(offer.action==MusicFxAction::trial||offer.action==MusicFxAction::review)
+            nativeMixerHost_->musicFxSpeech("8D is on the Browser channel. I'll ask how it sounds after you've listened.",
+                                           "8D sudah terpasang di channel Browser. Nanti saya tanya apakah kamu suka.");
+        else if(offer.action==MusicFxAction::enhancer)
+            nativeMixerHost_->musicFxSpeech("Gentle Enhancer is on MAIN.","Enhancer ringan sudah terpasang di MAIN.");
+        else nativeMixerHost_->musicFxSpeech("The limiter is on MAIN, without extra gain.",
+                                             "Limiter sudah terpasang di MAIN tanpa menaikkan gain.");
+    }
+    void serviceAssistantMusicFx(std::uint64_t now){
+        if(!nativeMixerHost_||now<musicFxNext_||
+           (!musicOffer_&&!musicTrial_&&musicFxOffered_[0]&&musicFxOffered_[1]&&musicFxOffered_[2]))return;
+        musicFxNext_=now+1000u;
+        const auto span=musicLastSample_&&now>musicLastSample_&&now-musicLastSample_<=1500u?now-musicLastSample_:0u;
+        musicLastSample_=now;
+        if(musicOffer_&&(!nativeMixerHost_->musicQuestionVisible()||now>=musicOfferUntil_||!musicFxControlReady())){
+            nativeMixerHost_->clearMusicQuestion();musicOffer_.reset();
+        }
+        if(!musicFxControlReady())return;
+        const auto p=armix::native_mixer::MixerProjection::read(approvedNativeSnapshot());
+        if(!p)return;
+        const auto browser=engine_.browserInputChannel().value;
+        const MusicFxOffer try8D{MusicFxAction::trial,p->epoch,p->workspace,browser,{}};
+        const auto* media=musicFxTarget(try8D,*p);
+        const bool audible=media&&std::max(media->peakL,media->peakR)>-42.f&&
+            engine_.verifiedBrowserChannelName(armix::mixer::ChannelId{browser},p->epoch,p->revision).isNotEmpty();
+        if(musicTrial_){
+            const auto* row=musicFxTarget(*musicTrial_,*p);
+            if(!row||std::none_of(row->effects.begin(),row->effects.end(),[&](const auto& fx){
+                return fx.instance==musicTrial_->instance&&fx.catalog==musicFxCatalog(MusicFxAction::trial);
+            })){musicTrial_.reset();musicTrialAudibleMs_=0;}
+            else if(audible&&!musicOffer_)musicTrialAudibleMs_+=span;
+        }
+        if(musicOffer_)return;
+        const auto ask=[this,now](const MusicFxOffer& offer,const char* en,const char* id,bool review=false){
+            const auto idx=static_cast<std::size_t>(offer.action);
+            if(musicFxOffered_[idx])return false;
+            auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            if(!nativeMixerHost_->offerMusicFx(en,id,review,[safe,offer](bool yes){
+                if(safe)safe->finishMusicFxChoice(offer,yes);
+            }))return false;
+            musicFxOffered_[idx]=true;musicOffer_=offer;musicOfferUntil_=now+25000u;
+            return true;
+        };
+        if(musicTrial_&&audible&&musicTrialAudibleMs_>=180000u&&
+           ask(*musicTrial_,"Do you like 8D? I can remove just the effect I added.",
+                "Suka suara 8D-nya? Saya bisa hapus efek percobaannya.",true))return;
+        const auto eligible=[&](const MusicFxOffer& o){
+            const auto* row=musicFxTarget(o,*p);
+            return row&&row->effects.size()<8&&p->allows(*row,"LOAD_INSERT")&&
+                std::none_of(row->effects.begin(),row->effects.end(),[&](const auto& fx){return fx.catalog==musicFxCatalog(o.action);});
+        };
+        if(audible&&eligible(try8D)&&ask(try8D,"Want to try wider, moving 8D sound on Browser?",
+                                               "Mau coba efek 8D biar suara Browser terasa lebih hidup?"))return;
+        const MusicFxOffer enhance{MusicFxAction::enhancer,p->epoch,p->workspace,p->main,{}};
+        const MusicFxOffer limit{MusicFxAction::limiter,p->epoch,p->workspace,p->main,{}};
+        const auto* main=musicFxTarget(enhance,*p);
+        if(main&&eligible(enhance)&&std::none_of(main->effects.begin(),main->effects.end(),
+                       [](const auto& fx){return fx.catalog==armix::builtin_fx::LimiterProcessor::catalogIdentity;})&&
+           ask(enhance,"Want a gentle Enhancer on MAIN to bring the music forward?",
+                       "Mau saya pasang Enhancer ringan di MAIN supaya musik lebih jelas?"))return;
+        if(eligible(limit))ask(limit,"Want a Limiter on MAIN to tame sudden peaks?",
+                                   "Mau saya pasang Limiter di MAIN untuk menahan puncak suara?");
+    }
+#endif
     void applyGuidedVocal(const juce::var& request){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         using namespace armix::native_mixer;
@@ -24825,6 +25018,7 @@ private:
             const auto notice=mixerAssistantNotice_.observe(now,observation);
             if(notice!=NoticePolicy::Notice::none&&nativeMixerHost_->mixerHealthSpeech(notice))
                 mixerAssistantNotice_.acknowledge(notice,now);
+            serviceAssistantMusicFx(now);
         }
 #endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);
