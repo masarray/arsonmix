@@ -2991,7 +2991,7 @@ private:
     juce::String lastNativeSonKuEpoch_,lastNativeSonKuRevision_;
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
     std::unique_ptr<armix::ui::SonKuNativeWindow> sonkuNativeWindow_;
-    juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_;
+    juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_,sonkuOfflineWorkspace_;
     int sonkuNativeSlot_=-1;
     juce::var sonkuPassiveSnapshot_;
     double sonkuPassiveSnapshotAt_=0;
@@ -5371,6 +5371,15 @@ private:
             emitLogicalEditorResult(request,error.isEmpty(),error);
             return;
         }
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        if(const auto* row=logicalMixer_.workspace().document().roster.find({channel});
+           row&&slot<row->insertCatalogIds.size()&&
+           row->insertCatalogIds[slot]==armix::builtin_fx::SonKuSpatialProcessor::catalogIdentity) {
+            const auto error=presentLogicalSonKu(request,channel,slot);
+            emitLogicalEditorResult(request,error.isEmpty(),error);
+            return;
+        }
+#endif
         const auto requestedInstance=request.getProperty("instanceId",{}).toString();
         if(logicalVendorEditor_) {
             auto& existing=*logicalVendorEditor_;
@@ -12148,6 +12157,103 @@ private:
         ctx->setProperty("slot",slot);state.context=juce::var(ctx.release());
         return state;
     }
+    juce::String presentLogicalSonKu(const juce::var& request,std::uint64_t channel,std::size_t slot) {
+        using Processor=armix::builtin_fx::SonKuSpatialProcessor;
+        struct Detached {
+            std::unique_ptr<juce::AudioProcessor> owner;
+            armix::session::StoredInsert insert;
+            juce::String workspace,applied,pending;
+            juce::var accepted;
+            std::uint64_t generation=0,sequence=0;
+        };
+        const auto& workspace=logicalMixer_.workspace();
+        const auto token=request.getProperty("instanceId",{}).toString();
+        if(sonkuNativeWindow_&&sonkuOfflineWorkspace_==workspace.workspaceToken()&&
+           sonkuNativeInstance_==token&&sonkuNativeSlot_==static_cast<int>(slot)&&
+           sonkuNativeChannel_==juce::String(std::to_string(channel))&&sonkuNativeWindow_->present())return {};
+        auto state=std::make_shared<Detached>();
+        auto failure=prepareLogicalFx(workspace,{channel},slot,state->insert,state->owner);
+        if(failure.isNotEmpty())return failure;
+        const auto* fx=dynamic_cast<Processor*>(state->owner.get());
+        if(!fx||state->insert.catalogId!=Processor::catalogIdentity)
+            return "Saved 8D SonKu slot changed";
+        state->workspace=workspace.workspaceToken();
+        state->generation=workspaceGeneration_;
+        state->accepted=armix::builtin_fx::sonku_bridge::acceptedSettings(fx->acceptedSettings());
+        const auto current=[this,state]{
+            return state->generation==workspaceGeneration_&&
+                (mixerSessionRecoveryPending_||!engine_.hasBoundMixerRoute()||retainedOfflineFxActive_)&&
+                (!engine_.hasRetainedNativeSession()||retainedOfflineFxActive_)&&
+                logicalMixer_.workspace().matchesStoredFxOwner(state->workspace,state->insert);
+        };
+        const auto read=[this,state,current]{
+            armix::ui::SonKuNativeViewState view;
+            if(!current())return view;
+            const auto& w=logicalMixer_.workspace();
+            const auto& slot=state->insert;
+            const auto* row=w.document().roster.find(slot.channel);
+            if(!row)return view;
+            view.settings=state->accepted;
+            view.azimuth=static_cast<double>(state->accepted.getProperty("startAzimuthDegrees",0.));
+            view.channel=juce::String(row->name)+" - FX "+juce::String(static_cast<int>(slot.slot)+1);
+            view.valid=true;view.offline=true;
+            view.rackOff=w.rackFxBypassed(slot.channel);
+            view.bypassed=w.slotFxBypassed(slot.channel,slot.slot,w.storedFx(slot.channel,slot.slot));
+            view.powered=!view.rackOff&&!view.bypassed;
+            view.busy=state->pending.isNotEmpty()||logicalMixer_.readOnly()||
+                mixerSessionWorker_.busy()||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_;
+            view.inFlight=state->pending;view.applied=state->applied;
+            return view;
+        };
+        const auto submit=[this,state,read](const juce::String& requestId,const juce::var& settings,
+                                           const juce::var& expected,bool hold){
+            const auto view=read();
+            armix::sonku::Settings next{};
+            if(!view.valid||view.busy||!armix::ui::sonkuSettingsEqual(view.settings,expected)||
+               !approvedNativeSnapshot().getProperty("logicalMixer",{}).isObject()||
+               !armix::builtin_fx::sonku_bridge::decodeSettings(settings,next))return false;
+            auto* processor=static_cast<Processor*>(state->owner.get());
+            const auto sequence=++state->sequence;
+            if(!processor->queueSettings(next,sequence,hold))return false;
+            processor->consumeRealtimeEdits(); // detached owner, no PCM callback
+            Processor::Completion ack{};
+            if(!processor->pollCompletion(ack)||ack.requestId!=sequence||!ack.applied)return false;
+            juce::MemoryBlock bytes;processor->getStateInformation(bytes);
+            if(bytes.getSize()==0)return false;
+            const auto accepted=armix::builtin_fx::sonku_bridge::acceptedSettings(processor->acceptedSettings());
+            auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            state->pending=requestId;
+            const auto originalToken=sonkuNativeInstance_;
+            if(logicalMixer_.saveFx(state->insert,std::move(bytes),[safe,state,requestId,accepted,originalToken](juce::String error) {
+                state->pending.clear();
+                if(!safe)return;
+                if(error.isNotEmpty()){safe->emitNotice("8D SonKu settings not saved: "+error,true);return;}
+                const auto& w=safe->logicalMixer_.workspace();
+                if(w.workspaceToken()!=state->workspace||safe->workspaceGeneration_!=state->generation)return;
+                const auto ch=state->insert.channel;
+                const auto i=state->insert.slot;
+                if(const auto* saved=w.storedFx(ch,i)){
+                    state->insert=*saved;state->accepted=accepted;state->applied=requestId;
+                    if(safe->sonkuOfflineWorkspace_==state->workspace&&safe->sonkuNativeInstance_==originalToken)
+                        safe->sonkuNativeInstance_=w.fxToken(ch,i);
+                }
+            }))return true;
+            state->pending.clear();return false;
+        };
+        try {
+            auto window=std::make_unique<armix::ui::SonKuNativeWindow>(*this,read,submit,[this,state,read](bool bypass){
+                const auto view=read();
+                if(view.valid&&!view.busy&&!view.rackOff&&
+                   approvedNativeSnapshot().getProperty("logicalMixer",{}).isObject())
+                    (void)submitLogicalSlotPower(state->insert,bypass);
+            });
+            if(!window->ready()||!window->present())return "8D SonKu editor could not be displayed";
+            sonkuNativeWindow_=std::move(window);
+            sonkuNativeChannel_=juce::String(std::to_string(channel));sonkuNativeSlot_=static_cast<int>(slot);
+            sonkuNativeInstance_=token;sonkuNativeEpoch_.clear();sonkuOfflineWorkspace_=state->workspace;
+            return {};
+        } catch(...) {return "8D SonKu editor could not be opened";}
+    }
     void openNativeSonKuPilot(const juce::var& args,bool rackReceipt=false) {
         const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
         const auto channel=req.rawChannel.toString(),instance=req.rawInstance.toString(),epoch=req.rawEpoch.toString();
@@ -12177,7 +12283,8 @@ private:
             if(!ok)sonkuNativeWindow_.reset();
             return receipt(ok,ok?"":"WINDOW_PRESENTATION_FAILED");
         }
-        sonkuNativeWindow_.reset();sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
+        sonkuNativeWindow_.reset();sonkuOfflineWorkspace_.clear();
+        sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
         const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         const auto read=[safe,channel,instance,epoch,slot=req.slot]{
             return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,false):armix::ui::SonKuNativeViewState{};
@@ -24662,7 +24769,7 @@ private:
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
             const auto snapshot=approvedNativeSnapshot(state);
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
-            if(sonkuNativeWindow_&&sonkuNativeWindow_->isShowing()){
+            if(sonkuNativeWindow_&&sonkuOfflineWorkspace_.isEmpty()&&sonkuNativeWindow_->isShowing()){
                 sonkuPassiveSnapshot_=snapshot;
                 sonkuPassiveSnapshotAt_=juce::Time::getMillisecondCounterHiRes();
             }else{sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;}
