@@ -31,7 +31,7 @@ test('native CEF dock uses JUCE ownership and never enters the WebView peer path
   assert.match(plan,/mixer_\.addChildComponent\(bodyView\)/);
   assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
   assert.match(native,/audioPanel\.toFront\(false\)/);
-  assert.match(native,/menu\.addItem\(14,"YouTube"\)/);
+  assert.match(native,/menu\.addItem\(14,"YouTube",bool\(onBrowserShortcut\)\)/);
 });
 
 test('Record and DLMS bind the same session-owned workspace without creating a web surface',()=>{
@@ -567,4 +567,19 @@ test('Karaoke applies the portable source layout and factory-only levels without
   assert.match(service,/assistantKaraokeMediaTarget\(p,state,3,pads\)/);
   assert.match(service,/physicalChoiceMatches\(state,row->id,false,browser\)[\s\S]*?SET_INPUT_GAIN",-10[\s\S]*?SET_FADER",0/);
   assert.doesNotMatch(service,/openAudioIo|openNativeSoundPad|triggerSoundPad|setOutputMuted/);
+});
+
+test('explicit YouTube shortcuts navigate to the SonKuPik channel, not a retained tab',()=>{
+  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const host=read('src/browser/WebViewBrowserHost.h');
+  const workspace=read('src/browser/NativeBrowserWorkspace.h');
+  assert.match(shell,/browserShortcuts\{\s*"https:\/\/www\.youtube\.com\/@sonkupik"/);
+  assert.match(shell,/quickYouTube\.onClick=\[this\]\{openYouTubeChannelShortcut\(\);\}/);
+  assert.match(shell,/result==14\)safe->openYouTubeChannelShortcut\(\)/);
+  assert.match(shell,/onBrowserShortcut\(browserShortcuts\[i\]\)/);
+  const open=shell.split('void openYouTubeChannelShortcut()')[1].split('juce::Label browserTransportReadout')[0];
+  assert.match(open,/showMixerWorkflow\(Workflow::mixer\);\s*onBrowserShortcut\(browserShortcuts\.front\(\)\)/);
+  assert.doesNotMatch(open,/onBrowser\(1\)|toggleMediaPlayback/);
+  assert.match(host,/workspace_\.openShortcut\(url\)/);
+  assert.match(workspace,/void openShortcut\(const juce::String& url\)\{\s*if\(currentUrl==url\)showSavedPage\(true\);\s*else navigate\(url\);/);
 });

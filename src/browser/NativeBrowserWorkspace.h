@@ -288,14 +288,15 @@ public:
 #endif
         return false;
     }
-    enum class AdFilter { unsupported,off,starting,on,unavailable };
+    enum class AdFilter { unsupported,off,starting,networkOnly,on,unavailable };
     AdFilter adFilter()noexcept{
 #if defined(_WIN32)
         if(auto* m=ui_.get();m&&running()){
             const auto flags=Mail::load(m->ready);
             if(!(flags&Mail::adFilterProtocol))return AdFilter::unsupported;
             if(flags&Mail::adFilterFailed)return AdFilter::unavailable;
-            if(flags&Mail::adFilterEnabled)return AdFilter::on;
+            if(flags&Mail::adFilterEnabled)
+                return flags&Mail::adPageScriptRegistered?AdFilter::on:AdFilter::networkOnly;
             if(flags&Mail::adFilterPending)return AdFilter::starting;
             return AdFilter::off;
         }
@@ -937,7 +938,8 @@ public:
             const auto filter=session.adFilter();
             if(filter!=Filter::unsupported)
                 m.addItem(10,filter==Filter::starting?"Cancel starting ad filter":
-                    filter==Filter::unavailable?"Ad filter unavailable":"Block ads",
+                    filter==Filter::unavailable?"Ad filter unavailable":
+                    filter==Filter::networkOnly?"Block ads (network only)":"Block ads",
                     filter!=Filter::unavailable,filter==Filter::on);
             m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());

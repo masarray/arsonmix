@@ -29,7 +29,13 @@ R"ARSONYT(
         let changed = false;
         try {
             changed = !!clean(value);
-            if (isObject(value)) changed = !!clean(value.playerResponse) || changed;
+            if (isObject(value)) {
+                changed = !!clean(value.playerResponse) || changed;
+                // YouTube prefetches a watch response while resolving a
+                // link or Mix entry. Match the documented envelope, not
+                // arbitrary nested keys, and leave navigation data intact.
+                changed = !!clean(value.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse) || changed;
+            }
             if (Array.isArray(value) && value.length <= 32)
                 for (const item of value) if (isObject(item))
                     changed = !!clean(item.playerResponse) || changed;
@@ -60,8 +66,8 @@ R"ARSONYT(
         try {
             const url = new URL(address);
             return url.origin === 'https://www.youtube.com' &&
-                (/^\/youtubei\/v1\/(?:player|get_watch)\/?$/.test(url.pathname) ||
-                 url.pathname === '/get_watch' ||
+                (/^\/youtubei\/v1\/(?:player|get_watch|resolve_url)\/?$/.test(url.pathname) ||
+                 url.pathname === '/get_watch' || url.pathname === '/resolve_url' ||
                  (url.pathname === '/playlist' && !!url.searchParams.get('list')) ||
                  (url.pathname === '/watch' && !!url.searchParams.get('v')));
         } catch (_) { return false; }
