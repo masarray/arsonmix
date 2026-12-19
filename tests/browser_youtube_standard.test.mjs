@@ -203,3 +203,42 @@ test('filters get_watch and Mix responses without touching media or unrelated UR
     for(const route of ['/watch','/playlist','/youtubei/v1/get_watch_more','/youtubei/v1/next'])
         assert.equal(await new Response('https://www.youtube.com'+route,raw).text(),raw);
 });
+
+test('watch prefetch from resolve_url removes only ads inside the verified YouTube envelope', async () => {
+    const {evalJS, Response, XMLHttpRequest} = make();
+    const makePayload = () => ({endpoint:{watchEndpoint:{videoId:'123',
+        unserializedPrefetchData:{playerResponse:evalJS(player)}}},
+        other:{playerResponse:evalJS(player)}, adSlots:['unrelated']});
+    for (const path of ['/youtubei/v1/resolve_url?prettyPrint=false','/resolve_url?prettyPrint=false']) {
+        const url='https://www.youtube.com'+path;
+        const original=makePayload();
+        const raw=JSON.stringify(original);
+        const json=await new Response(url,makePayload()).json();
+        const text=JSON.parse(await new Response(url,raw).text());
+        const xhr=JSON.parse(new XMLHttpRequest(url,raw).responseText);
+        for(const payload of [json,text,xhr]){
+            const w=payload.endpoint.watchEndpoint;
+            assert.equal(w.videoId,'123');
+            assert.equal(w.unserializedPrefetchData.playerResponse.adSlots,undefined);
+            assert.equal(w.unserializedPrefetchData.playerResponse.streamingData.adaptiveFormats[0].url,
+                         'https://media.example/video');
+            assert.deepEqual(payload.other.playerResponse.adSlots,[2]);
+            assert.deepEqual(payload.adSlots,['unrelated']);
+        }
+    }
+    const raw=JSON.stringify(makePayload());
+    for (const url of ['https://other.example/youtubei/v1/resolve_url',
+        'https://www.youtube.com/youtubei/v1/resolve_url_other']) {
+        assert.equal(await new Response(url,raw).text(),raw);
+    }
+    evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    assert.equal(await new Response('https://www.youtube.com/youtubei/v1/resolve_url',raw).text(),raw);
+});
+
+test('Block ads checkmark requires the page registration receipt in addition to the network engine',()=>{
+    const header=read('src/browser/NativeBrowserWorkspace.h');
+    const status=header.split('AdFilter adFilter()noexcept{')[1].split('void restoreAdFilterPreference')[0];
+    assert.match(status,/if\(flags&Mail::adFilterEnabled\)\s*return flags&Mail::adPageScriptRegistered\?AdFilter::on:AdFilter::networkOnly/);
+    assert.match(header,/filter==Filter::networkOnly\?"Block ads \(network only\)":"Block ads",\s*filter!=Filter::unavailable,filter==Filter::on/);
+    assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(adFilter\(\)==AdFilter::off\);\}/);
+});
