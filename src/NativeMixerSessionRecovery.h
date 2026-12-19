@@ -164,12 +164,22 @@ public:
                     "Mixer or audio device changed while opening the file"};
         if(c.vendorEditorOpen)
             return {OpenAction::reject, "Close the vendor FX editor to save its settings first"};
-        if(c.secondaryArmed)
-            return {OpenAction::reject, "Stop STREAM before opening a mixer"};
+        if(c.secondaryArmed && !c.channelIdInstalled && !c.m4Installed)
+            return {OpenAction::reject, "The active output has no replaceable mixer; wait for audio recovery"};
         if(!c.channelIdInstalled && !c.m4Installed && c.retainedNative)
             return {OpenAction::reject, "Retained native mixer still owns the session"};
         return {c.channelIdInstalled || c.m4Installed ?
                 OpenAction::restoreInstalled : OpenAction::openLogical, nullptr};
+    }
+
+    // Rejected publication can restore the exact old programme only if its
+    // graph still owns the output. An accepted different workspace may carry
+    // a MAIN copy on identical pins, never a per-channel publication.
+    static constexpr bool mayResumeSecondaryAfterOpen(bool accepted,bool sameMain,
+            bool previousGraphRetained,bool endpointVerified,bool stillWanted,
+            std::uint64_t source) noexcept {
+        return endpointVerified&&stillWanted&&
+            (accepted?(sameMain&&source==0):previousGraphRetained);
     }
 
     struct Context {

@@ -1074,6 +1074,36 @@ public:
         if(vocalSetupCanSpeak())showSmartIoToast(NativeSmartIoToast::Stage::advice,"SoundPad",
             smartIoToast.local(en,id));
     }
+    std::function<bool()> canSubmitVocalSetup;
+    bool starterWorkInFlight()const noexcept{
+        return assistantMicSetup||(guidedVocal_&&guidedVocal_->goal)||karaokeStarter_;
+    }
+    bool starterMixerPending(){
+        return starterWorkInFlight()||guidedVocal_||assistantGoalWaiting()||
+            (!assistantGoalChosen_&&starterMixerNeedsGoal());
+    }
+    void serviceStarterMixer(bool verifiedMain){
+        // The file worker can finish without a graph notification.
+        if(guidedVocal_&&guidedVocal_->goal)serviceGuidedVocal();
+        if(!verifiedMain||!nativeActive()||outputHeld||assistantDriverStalled_||
+           audioPanel.isVisible()||assistantMicSetup||guidedVocal_||karaokeStarter_||
+           assistantGoalWaiting()||assistantGoalChosen_||starterGoalPresented_||
+           !smartIoToast.canOfferContextHelp()||!juce::Process::isForegroundProcess()||
+           juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()||
+           juce::Component::getNumCurrentlyModalComponents()!=0)return;
+        if(!starterMixerNeedsGoal())return;
+        const auto& p=native.routingBank().routingProjection();
+        // Only an exact, verified ASIO Mic 1 may be routed before the user
+        // chooses a use case. Never replace a saved or manually assigned source.
+        if(starterMicAttempt_!=std::pair{p.epoch,p.workspace}){
+            if(const auto pin=currentAssistantInput(true)){
+                starterMicAttempt_=std::pair{p.epoch,p.workspace};
+                if(applyAssistantInput(pin,{},true))return;
+            }
+        }
+        // If there is no safe capture pin, setup still moves forward.
+        showAssistantGoalMenu();
+    }
     std::function<void(bool)> onBrowserAdFilterChoice;
     bool offerBrowserAdFilter(){
         // Filter preference belongs to the app, even when the Mixer bank is not visible.
@@ -1635,7 +1665,20 @@ private:
             assistantGoalWaiting_.reset();
         return assistantGoalWaiting_.has_value();
     }
-    void showAssistantGoalMenu(){
+    bool assistantGoalChosen_=false,starterGoalPresented_=false;
+    std::pair<std::uint64_t,std::uint64_t> starterMicAttempt_{};
+    bool starterMixerNeedsGoal(){
+        auto& bank=native.routingBank();
+        const auto& p=bank.routingProjection();
+        const auto& state=bank.routingSnapshot();
+        if(!p.liveRosterVerified)return !assistantMainReady_;
+        const auto* strip=assistantKaraokeStrip(p,1);
+        if(!strip||!strip->effects.empty()||!strip->inputGain||
+           (strip->name!="CH 1"&&strip->name!="CH 01")||std::abs(strip->inputGain.value())>.01||
+           std::abs(strip->pan)>.01f||std::abs(strip->db+12.0412f)>.06f)return false;
+        return assistantUnpatchedVocalTarget(p,state)==strip||assistantVocalTarget(p,state,true)==strip;
+    }
+    void showAssistantGoalMenu(bool micReady=false){
         if(!assistantHostShowing()||audioPanel.isVisible()||guidedVocal_||assistantMicSetup||
            smartIoStartup||smartIoRecoveryEpisode||smartIoSwitch||smartIoSwitchAwaitingConsent||
            asioReturnAccept||!smartIoRequest.isEmpty())return;
@@ -1648,12 +1691,16 @@ private:
         },[safe](int id){
             if(safe&&id>=int(AssistantGoal::karaoke)&&id<=int(AssistantGoal::host))
                 safe->startAssistantGoal(static_cast<AssistantGoal>(id));
-        }))assistantPacing_.spoke(assistantNow());
+        },micReady)){
+            starterGoalPresented_=true;
+            assistantPacing_.spoke(assistantNow());
+        }
     }
     void startAssistantGoal(AssistantGoal goal){
         if(!assistantHostShowing()||audioPanel.isVisible()||smartIoToast.hasPriorityDevicePrompt()||
            smartIoStartup||smartIoRecoveryEpisode||smartIoRequest.isNotEmpty())return;
         assistantGoalWaiting_.reset();
+        assistantGoalChosen_=true;
         if(outputHeld){
             showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
                 "Sound is paused. Use Resume Audio when you're ready.","Suara lagi dijeda. Klik Lanjutkan audio kalau sudah siap."));
@@ -1878,7 +1925,9 @@ private:
         smartIoToast.setVocalOffer(false);
         smartIoToast.setQuietMicOffer(false);
         smartIoToast.setStarterSoundPadOffer(false);
-        submitGuidedVocal("name",GuidePhase::naming);
+        guidedVocal_->started=juce::Time::getMillisecondCounter();
+        if(!goal||!canSubmitVocalSetup||canSubmitVocalSetup())
+            submitGuidedVocal("name",GuidePhase::naming);
     }
     void submitGuidedVocal(const char* operation,GuidePhase pending){
         const auto* row=liveGuidedVocalTarget();
@@ -1928,7 +1977,15 @@ private:
             if(phase==GuidePhase::signal)
                 stopGuidedVocal("I haven't heard your mic. Check its mute switch and try again.",
                                 "Suara mic belum masuk. Cek tombol mute di mic, lalu coba lagi, ya.");
+            else if(guidedVocal_->goal&&p.epoch==guidedVocal_->scope.epoch&&p.workspace==guidedVocal_->scope.workspace)
+                stopGuidedVocal("I couldn't finish the vocal setup. Existing effects are safe.",
+                                "Efek vokalnya belum selesai saya siapkan. FX yang sudah ada tetap aman.");
             else stopGuidedVocal(nullptr,nullptr);
+            return;
+        }
+        if(guidedVocal_->goal&&canSubmitVocalSetup&&!canSubmitVocalSetup())return;
+        if(phase==GuidePhase::naming&&guidedVocal_->goal&&guidedVocal_->token.isEmpty()){
+            submitGuidedVocal("name",GuidePhase::naming);
             return;
         }
         if(phase!=GuidePhase::chooseEffect&&phase!=GuidePhase::chooseNoisePreset)return;
@@ -2025,6 +2082,7 @@ private:
         assistantMicSetup.reset(); // once, before any async or reentrant readback
         const auto goal=std::exchange(assistantMicGoal_,{});
         if(std::exchange(assistantMicRackReady_,false)){
+            if(!goal){showAssistantGoalMenu(true);return;}
             vocalSetupSpeech(NativeSmartIoToast::Stage::vocalReady,smartIoToast.local(
                 "Mic input is routed to CH 1. Sing a line to check the signal.",
                 "Input mic sudah saya arahkan ke CH 01. Coba satu baris, ya."));

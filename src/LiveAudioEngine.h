@@ -648,6 +648,11 @@ public:
         return SecondaryResumeIntent{secondaryOutput_.name(),driver,secondaryOutput_.endpointId(),
             dryRoutingLab_.programmeWorkspace(),secondaryProgrammeSource_.load(std::memory_order_acquire),secondaryOutput_.shared()};
     }
+    bool ownsSecondaryResumeWorkspace(const SecondaryResumeIntent& intent) const noexcept {
+        return intent.workspace==dryRoutingLab_.programmeWorkspace()&&
+            intent.source==secondaryProgrammeSource_.load(std::memory_order_acquire)&&
+            secondaryProgrammeSourceValid();
+    }
     // CONTROL only, also safe while the device object is absent. The old
     // accepted ASIO identity is checked again by reattachRetainedAsioMixer().
     bool retainedSecondaryIntentMatches(const SecondaryResumeIntent& intent,
@@ -3086,8 +3091,9 @@ public:
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
-            bool keepVerifiedMain=false,juce::StringArray* heldBuiltIns=nullptr) {
-        if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
+            bool keepVerifiedMain=false,juce::StringArray* heldBuiltIns=nullptr,
+            const std::function<bool()>* pauseSecondaryAtCommit=nullptr) {
+        if((replaceActive?secondaryOutput_.armed()&&!pauseSecondaryAtCommit:!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
@@ -3164,6 +3170,12 @@ public:
         if(!directFence_.permitted())
             return "NEEDS_REMAP: DIRECT authorization changed during FX preparation";
         auto profile=inspectWasapiBinding();
+        // Prepare and validate first. A bad file or failed processor must
+        // never interrupt the old program; only manual Open can pause this sink.
+        if(ep!=dryRoutingLab_.epoch()||!dryRoutingLab_.matchesSessionDevice(inspected.pins))
+            return "NEEDS_REMAP: device changed during mixer preparation";
+        if(secondaryOutput_.armed()&&(!pauseSecondaryAtCommit||!(*pauseSecondaryAtCommit)()||secondaryOutput_.armed()))
+            return "Additional output changed during Open; previous mixer retained";
         const auto gain=document.masterGain;
         const auto mute=document.masterMute;
         const auto mono=document.masterMono;

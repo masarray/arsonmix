@@ -451,7 +451,7 @@ test('Assistant chains a still-exact mic route into naming and signal verificati
 test('Assistant SoundPad starter has explicit consent, additive bank writes and no autoplay',()=>{
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const ctrl=read('src/NativeSoundPadController.h');
-  const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('#if defined(_WIN32)')[0];
+  const offer=main.split('void startAssistantSoundPad(bool accepted)')[1].split('std::unique_ptr<juce::Component> nativeSoundPadShortcut')[0];
   assert.match(toast,/soundPadHasStarterEffects\?[\s\S]*?Saya sudah siapkan empat efek suara\. Mau mencobanya\?/);
   assert.doesNotMatch(toast,/surfaceAlpha|idleSurfaceAlpha/);
   assert.match(toast,/Mau saya bukakan SoundPad\?/);
@@ -655,7 +655,7 @@ test('a clean robot click opens a goal menu; drag and device recovery retain pri
   assert.match(toast,/clicked=clickArmed&&!moving;[\s\S]*?if\(clicked&&onClick\)onClick\(\)/);
   assert.match(toast,/showGoalChoices[\s\S]*?hasPriorityDevicePrompt\(\)[\s\S]*?life=0u/);
   assert.match(host,/onGoalShortcut=\[this\]\{showAssistantGoalMenu\(\);\}/);
-  const intent=host.split('void showAssistantGoalMenu()')[1].split('enum class GuidePhase')[0];
+  const intent=host.split('void showAssistantGoalMenu(')[1].split('enum class GuidePhase')[0];
   assert.match(intent,/smartIoStartup\|\|smartIoRecoveryEpisode/);
   assert.match(intent,/Karaoke[\s\S]*?Setel musik[\s\S]*?Siaran radio/);
   assert.match(intent,/if\(outputHeld\)[\s\S]*?if\(!assistantMainReady_&&!assistantSecondaryReady_\)[\s\S]*?offerStartupAudioSetup\(\)/);
@@ -705,7 +705,7 @@ test('verified first-run playback has durable exact hardware for mixer reopen wi
   assert.match(save,/audioDeviceInChans",inputs\.toString\(2\)[\s\S]*?audioDeviceOutChans",outputs\.toString\(2\)/);
   assert.match(save,/profile\.replaceWithText\(text\)[\s\S]*?return; \/\/ keep dirty[\s\S]*?startupAudioSetupMissingProfile_=false/);
   assert.doesNotMatch(save,/setAudioDeviceSetup|requestAutomaticMain|setMonitorEnabled|openFirstRunPlayback/);
-  assert.match(main,/persistApprovedAudioSettings\(false\);\s*const bool checkpointReady=/);
+  assert.match(main,/persistApprovedAudioSettings\(false\);\s*serviceQueuedMixerOpen\(\);[\s\S]*?const bool checkpointReady=/);
   assert.match(main,/persistApprovedAudioSettings\(true\);[\s\S]*?saveMixerSession\(resumeMain,\{\},true\)/);
   const engine=read('src/LiveAudioEngine.h');
   assert.match(engine,/if\(firstRunVendorAsio\)[\s\S]*?setAudioDeviceSetup\(setup,true\)[\s\S]*?getActiveOutputChannels\(\)!=setup\.outputChannels/);
@@ -732,4 +732,32 @@ test('verified authored fallback checkpoints archive the original session before
   assert.match(save,/if\(failure.isEmpty\(\)\) \{[\s\S]*?mixerSessionRecoveryPending_=false/);
   const store=read('src/NativeMixerSessionStore.h').split('juce::String commitNewSession')[1].split('static juce::String writeFile')[0];
   assert.match(store,/sameVerifiedPhysicalAsioMain[\s\S]*?writeFile\(file,old,oldStates\)[\s\S]*?readFile\(file,checked,checkedStates\)[\s\S]*?return commit\(doc,states\)/);
+});
+
+test('starter sequence is verified MAIN, safe ASIO mic, intent, racks, ads, then pads',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const start=host.split('void serviceStarterMixer(bool verifiedMain)')[1].split('onBrowserAdFilterChoice')[0];
+  const mic=host.split('void serviceAssistantMicSetup()')[1].split('void requestAssistantVocal')[0];
+  assert.match(main,/serviceStarterMixer\(engine_\.verifiedMainPlaybackObserved\(\)\)/);
+  assert.match(start,/!verifiedMain[\s\S]*?starterMixerNeedsGoal\(\)[\s\S]*?currentAssistantInput\(true\)[\s\S]*?applyAssistantInput\(pin,\{\},true\)\)return[\s\S]*?showAssistantGoalMenu\(\)/);
+  assert.match(start,/starterMicAttempt_!=std::pair\{p.epoch,p.workspace\}/);
+  assert.match(mic,/assistantMicRouteMatches[\s\S]*?if\(!goal\)\{showAssistantGoalMenu\(true\);return;\}/);
+  assert.match(toast,/if\(!isShowing\(\)\|\|dismissed[\s\S]*?\(phase==Stage::inputPreparing&&!micReady\)/);
+  assert.match(host,/starterWorkInFlight\(\)[\s\S]*?assistantMicSetup[\s\S]*?guidedVocal_->goal[\s\S]*?karaokeStarter_[\s\S]*?starterMixerPending\(\)/);
+  const fx=main.split('void serviceAssistantMusicFx(')[1].split('void applyGuidedVocal')[0];
+  assert.match(fx,/starterMixerPending\(\)[\s\S]*?if\(canEnhance\)[\s\S]*?eligible\(limit\)[\s\S]*?starterMainFxPassDone_=main!=nullptr/);
+  const ads=main.split('bool browserAdTurnSettled()')[1].split('void serviceBrowserMediaIntent')[0];
+  assert.match(ads,/browserAdDeadline_\|\|browserAdReceipt_\|\|browserAdOfferShowing_/);
+  assert.match(ads,/!starterMainFxPassDone_\|\|nativeMixerHost_->starterMixerPending\(\)[\s\S]*?offerBrowserAdFilter\(\)/);
+  assert.match(main,/const bool available=starterMainFxPassDone_&&!nativeMixerHost_->starterMixerPending\(\)[\s\S]*?browserAdTurnSettled\(\)&&[\s\S]*?!starterSoundPadResolved_/);
+});
+
+test('a running autosave neither aborts initial vocal setup nor starts a competing checkpoint',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const start=host.split('void beginGuidedVocal(')[1].split('void submitGuidedVocal')[0];
+  const drive=host.split('void serviceGuidedVocal(){')[1].split('std::uint64_t assistantFocusSerial')[0];
+  assert.match(start,/guidedVocal_->started=[\s\S]*?canSubmitVocalSetup\(\)[\s\S]*?submitGuidedVocal\("name"/);
+  assert.match(drive,/!canSubmitVocalSetup\(\)\)return;[\s\S]*?token.isEmpty\(\)[\s\S]*?submitGuidedVocal\("name"/);
+  assert.match(main,/serviceQueuedMixerOpen\(\);[\s\S]*?assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight\(\);[\s\S]*?const bool checkpointReady=!queuedMixerOpen_&&!assistantApplying/);
 });
