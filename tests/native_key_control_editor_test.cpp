@@ -35,11 +35,12 @@ int main(int argc,char** argv){
     };
     auto snap=[&]{return native->createComponentSnapshot(native->getLocalBounds(),true,1.f);};
     const auto face=snap();check(face.getWidth()==680&&face.getHeight()==266,"authoritative V6.1 face geometry");
-    if(argc==2){
-        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]);
+    const auto saveRaster=[](const juce::Image& snapshot,const juce::File& file){
         check(!file.exists()||file.deleteFile(),"remove stale raster");
-        juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(face,out),"save native raster");
-    }
+        juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(snapshot,out),"save native raster");
+    };
+    const auto rasterBase=argc==2?juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]):juce::File{};
+    if(argc==2)saveRaster(face,rasterBase);
     auto& up=find<juce::Button>(*native,"key.up");
     auto& wheel=find<juce::Component>(*native,"key.wheel");
     up.onClick();up.onClick();
@@ -61,18 +62,28 @@ int main(int argc,char** argv){
     p.consumeRealtimeEdits();p.serviceMidiKey();native->refreshHostState();
     check(p.acceptedKey()==-2&&find<juce::Component>(*native,"key.wheel").getDescription().endsWith("2 semitones"),"MIDI readback visible");
     const auto bright=snap();bypass=Bypass::insert;native->refreshHostState();const auto dim=snap();
+    if(argc==2){
+        saveRaster(bright,rasterBase.getSiblingFile("key-control-native-active.png"));
+        saveRaster(dim,rasterBase.getSiblingFile("key-control-native-bypassed.png"));
+    }
     const auto hotPixels=[](const juce::Image& image,juce::Rectangle<int> region){
         int total=0;
         for(int y=region.getY();y<region.getBottom();++y)
             for(int x=region.getX();x<region.getRight();++x){
                 const auto c=image.getPixelAt(x,y);
-                total+=c.getRed()>224&&c.getGreen()>142&&c.getRed()>c.getBlue()+55;
+                // The centered orange BYPASSED word overlaps the drum. Its
+                // green channel is 165, unlike the active warm-white LED core.
+                total+=c.getRed()>224&&c.getGreen()>185&&c.getRed()>c.getBlue()+55;
             }
         return total;
     };
-    for(const auto region:{juce::Rectangle<int>{313,119,54,49},juce::Rectangle<int>{289,217,38,27}})
-        check(hotPixels(bright,region)>16&&hotPixels(dim,region)<hotPixels(bright,region),
-              "real JUCE drum and LCD emit bounded warm color only while active");
+    const auto checkEmitter=[&](juce::Rectangle<int> region,const char* label){
+        const auto on=hotPixels(bright,region),off=hotPixels(dim,region);
+        if(on<=16||off>=on)std::cerr<<label<<": active "<<on<<", bypassed "<<off<<'\n';
+        check(on>16&&off<on,label);
+    };
+    checkEmitter({313,119,54,49},"drum LED core is warm and turns off in bypass");
+    checkEmitter({289,217,38,27},"LCD LED core is warm and turns off in bypass");
     check(bright.getPixelAt(400,5)==dim.getPixelAt(400,5)&&bright.getPixelAt(200,120)!=dim.getPixelAt(200,120),
           "bypass dims body, not chrome");
     find<juce::Button>(*native,"key.power").onClick();check(powers==1,"power delegates to rack");

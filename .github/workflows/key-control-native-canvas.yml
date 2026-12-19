@@ -37,5 +37,5 @@ jobs:
         if: ${{ always() }}
         with:
           name: KeyControl-native-canvas-${{ github.event.pull_request.head.sha }}
-          path: build-keycontrol/key-control-native.png
+          path: build-keycontrol/key-control-native*.png
           retention-days: 7
