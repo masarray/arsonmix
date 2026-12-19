@@ -3,9 +3,9 @@
 #include "NativePhysicalPatch.h"
 
 namespace armix::native_mixer {
-// Explicit preset on an existing, verified mic input. A physical pin alone
-// does not establish that it carries a mic; the user confirms via the action.
-inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx=false){
+// Shared strip admission. Source ownership is checked separately for an
+// already routed mic and for a clean, initially unpatched CH 01.
+inline const ChannelView* assistantVocalStrip(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx){
     if(!p.main||!p.liveRosterVerified||!physicalPatchAdmitted(p,snapshot)||
        !p.globalFxBypassed.has_value()||*p.globalFxBypassed||
        snapshot.getProperty("driverReadbackStale",false)!=juce::var(false)||
@@ -19,8 +19,29 @@ inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const ju
     if(!std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
         return e.from==first->id&&e.to==p.main&&e.primary&&e.enabled&&e.gain>0.;
     }))return nullptr;
-    // Physical source readback is mandatory. Internal, stale and remapped
-    // sources are not reinterpreted as the microphone by this preset.
+    return &*first;
+}
+inline const ChannelView* assistantUnpatchedVocalTarget(const MixerProjection& p,const juce::var& snapshot){
+    const auto* strip=assistantVocalStrip(p,snapshot,true);
+    if(!strip)return nullptr;
+    const auto refs=snapshot.getProperty("logicalInputRegistry",{}).getProperty("references",{});
+    if(!refs.isVoid()&&(!refs.isArray()||refs.size()!=0))return nullptr;
+    const auto rows=snapshot.getProperty("graph",{}).getProperty("channels",{});
+    if(const auto* channels=rows.getArray())for(const auto& row:*channels){
+        if(decimalId(row.getProperty("id",{})).value_or(0)!=strip->id)continue;
+        const auto source=row.getProperty("source",{});
+        return (source.isVoid()||(source.isObject()&&
+            source.getProperty("sourceFormat",{})==juce::var("NONE")&&
+            source.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
+            source.getProperty("requestedSwitchTicket",{})==source.getProperty("appliedSwitchTicket",{})))
+            ?strip:nullptr;
+    }
+    return nullptr;
+}
+inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx=false){
+    const auto* first=assistantVocalStrip(p,snapshot,allowExistingFx);
+    if(!first)return nullptr;
+    // Internal, stale and remapped sources are not treated as the microphone.
     const auto rows=snapshot.getProperty("graph",{}).getProperty("channels",{});
     if(!rows.isArray())return nullptr;
     const auto pins=verifiedPhysicalPins(snapshot,false);
@@ -39,7 +60,7 @@ inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const ju
            source.getProperty("requestedSwitchTicket",{})!=source.getProperty("appliedSwitchTicket",{})||
            !validPin(source.getProperty("portId",{})))return nullptr;
         if(format==juce::var("MONO")||(format==juce::var("STEREO")&&
-                                      validPin(source.getProperty("portIdRight",{}))))return &*first;
+                                      validPin(source.getProperty("portIdRight",{}))))return first;
     }
     return nullptr;
 }

@@ -530,3 +530,17 @@ test('assistant offers ad filtering from the saved OFF preference without openin
   assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/Mau saya bantu kurangi iklan yang mengganggu/);
   assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/return browserAdOffer&&bubbleDismissed/);
 });
+
+
+test('an explicit vocal mode installs after verified routing without waiting for microphone activity',()=>{
+  const result=native.split('void guidedVocalResult(')[1].split('juce::String assistantCopy')[0];
+  assert.match(result,/!success\|\|!liveGuidedVocalTarget\(\)/);
+  assert.match(result,/if\(guidedVocal_->goal\)\{\s*guidedVocal_->phase=GuidePhase::chooseEffect;[\s\S]*?return;\s*\}\s*guidedVocal_->phase=GuidePhase::signal;/);
+  const service=native.split('void serviceGuidedVocal(){')[1].split('void highlightAssistant(')[0];
+  assert.match(service,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\);\s*return;/);
+  assert.match(native,/assistantUnpatchedVocalTarget\(p,bank.routingSnapshot\(\)\)/);
+  assert.match(main,/unpatched\?assistantUnpatchedVocalTarget\(\*projection,snap\)/);
+  assert.match(native,/Efek vokal siap di CH 01\. Mic belum tersambung\./);
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  assert.match(toast,/phase==Stage::speech\|\|phase==Stage::routeReady\|\|phase==Stage::vocalReady\)\{[\s\S]*?closeChatBubble\(\);[\s\S]*?phase=Stage::standby;/);
+});

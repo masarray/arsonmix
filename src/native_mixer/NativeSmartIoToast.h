@@ -847,6 +847,7 @@ private:
     juce::Rectangle<int> desktopOwnerBounds;
     void* desktopOwner=nullptr;
     bool desktopOwnerMoving=false,desktopDragValid=false;
+    juce::uint32 lastOwnedPopupCheck=0;
     armix::ui::win32::PopupDragAnchor desktopDragAnchor;
     juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
@@ -1276,12 +1277,32 @@ private:
         if(!isVisible()){stopTimer();return;}
 #if JUCE_WINDOWS
         if(desktopOwnerMoving){startTimer(120);return;}
+        if(desktopOwner&&isOnDesktop()){
+            // The OS may hide an owned HWND while the JUCE visible flag stays true.
+            // Reuse the existing animator, with one bounded, non-activating check.
+            const auto tick=juce::Time::getMillisecondCounter();
+            if(tick-lastOwnedPopupCheck>=1000u){
+                lastOwnedPopupCheck=tick;
+                if(auto* popup=getPeer())
+                    (void)armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner);
+            }
+        }
 #endif
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
         if(life&&elapsed>=life){
-            if(phase!=Stage::standby){clearStatus();return;}
+            if(phase==Stage::speech||phase==Stage::routeReady||phase==Stage::vocalReady){
+                // A finished message retires only the bubble. Keep the artwork,
+                // mouse target and owned native window alive in the same position.
+                life=0u;
+                closeChatBubble();
+                // Return to resting status without reopening or moving the bubble.
+                phase=Stage::standby;
+                idleInfoAutoClosed=true;
+                hint.clear();
+                showRestoredSessionIfIdle();
+            }else if(phase!=Stage::standby){clearStatus();return;}
             if(idleInfoCanExpire()){
                 closeChatBubble(); // do not hide or stop the robot
                 idleInfoAutoClosed=true;

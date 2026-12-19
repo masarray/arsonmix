@@ -8082,6 +8082,84 @@ private:
     bool firstRunPlaybackArrivalAllowed_ = false;
     std::uint64_t firstRunPlaybackLastArrivalAttempt_=0;
 #if defined(_WIN32)
+    // The first-run opener has already verified the backend and the physical
+    // device. Storage awaits a real callback on that same accepted epoch.
+    struct FirstRunAudioCheckpoint {
+        juce::String backend, playback;
+        std::uint64_t epoch, callbacks;
+    };
+    std::optional<FirstRunAudioCheckpoint> firstRunAudioCheckpoint_;
+    void prepareFirstRunAudioCheckpoint(const juce::String& backend,const juce::String& playback) {
+        firstRunAudioCheckpoint_=FirstRunAudioCheckpoint{backend,playback,engine_.dryRoutingLabEpoch(),
+                                                         engine_.directCallbackCount()};
+    }
+    // A previous native build could save HEAD before the autonomous opener
+    // committed any machine device XML. Do not reopen a driver named only
+    // in a portable document: require the independent first-run discovery
+    // to nominate that exact device here, then use normal guarded restore.
+    std::optional<juce::String> reopenVerifiedOrphanMixerPlayback() {
+        using Policy=armix::session::MixerDeviceBindingPolicy;
+        using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
+        armix::session::MixerSessionDocument saved;
+        if(armix::session::NativeMixerSessionStore(settingsDirectory()).inspectGeneration(false,saved).isNotEmpty()||
+           saved.logicalOnly)return {};
+        const auto& binding=saved.binding;
+        juce::BigInteger inputMask,outputMask;
+        inputMask.parseString(binding.inputMask,16);
+        outputMask.parseString(binding.outputMask,16);
+        if(inputMask.getHighestBit()>=64||outputMask.getHighestBit()>=64||
+           outputMask.countNumberOfSetBits()<2)return {};
+        juce::String error;
+        if(binding.backend=="ASIO"&&binding.capture==binding.playback) {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            std::vector<std::wstring> duplex;
+            for(auto* type:engine_.devices().getAvailableDeviceTypes()) {
+                if(!type||type->getTypeName()!="ASIO")continue;
+                const auto outputs=type->getDeviceNames(false);
+                for(const auto& name:type->getDeviceNames(true))
+                    if(outputs.contains(name))duplex.emplace_back(name.toWideCharPointer());
+                break;
+            }
+            const auto nominated=armix::device::WindowsVendorAsioFirstRun::suggest(duplex);
+            if(nominated.empty()||juce::String(nominated.c_str())!=binding.playback)return {};
+            juce::XmlElement exact("DEVICESETUP");
+            exact.setAttribute("deviceType",binding.backend);
+            exact.setAttribute("audioDeviceName",binding.playback);
+            exact.setAttribute("audioDeviceInChans",inputMask.toString(2));
+            exact.setAttribute("audioDeviceOutChans",outputMask.toString(2));
+            exact.setAttribute("audioDeviceRate",binding.rate);
+            exact.setAttribute("audioDeviceBufferSize",binding.frames);
+            error=engine_.start(&exact);
+#else
+            return {};
+#endif
+        } else if(binding.backend=="Windows Audio"&&binding.capture.isEmpty()&&
+                  inputMask.isZero()) {
+            std::vector<std::wstring> renders;
+            for(auto* type:engine_.devices().getAvailableDeviceTypes()) {
+                if(!type||type->getTypeName()!="Windows Audio")continue;
+                for(const auto& name:type->getDeviceNames(false))
+                    renders.emplace_back(name.toWideCharPointer());
+                break;
+            }
+            const auto found=Discovery::inspect({},renders);
+            if(!found.inspected||!found.decision.mayAttemptApply()||
+               juce::String(found.decision.renderName.c_str())!=binding.playback)return {};
+            const armix::device::WasapiEndpointIdentityGuard::RenderSelection endorsed{
+                found.decision.renderName,found.decision.renderId};
+            error=engine_.start(nullptr,false,false,&endorsed);
+        } else return {};
+        if(error.isNotEmpty())return error;
+        LiveAudioEngine::MixerBindingInspection current;
+        error=engine_.inspectNativeMixerSessionBinding(saved,current,MixerBindingMode::exact);
+        if(error.isNotEmpty())return error;
+        const auto backend=binding.backend,playback=binding.playback;
+        error=Policy::apply(saved,current.live,current.outputs,current.callbackInputs,MixerBindingMode::exact);
+        if(error.isNotEmpty())return error;
+        prepareFirstRunAudioCheckpoint(backend,playback);
+        diagnostics_.record("STARTUP_ORPHAN_BINDING_VERIFIED","Same physical device and pins; guarded mixer restore follows");
+        return juce::String{};
+    }
     juce::String openFirstRunPlayback()
     {
         using Discovery=armix::device::WindowsFirstRunEndpointDiscovery;
@@ -8113,9 +8191,10 @@ private:
                     if(micOne&&engine_.seedStartupMonoInputs(true)==1)
                         diagnostics_.record("SMART_STARTER_INPUTS","Verified ASIO Mic 1 → pristine CH1 mono");
                     firstRunPlaybackReady_=true;
+                    prepareFirstRunAudioCheckpoint("ASIO",name);
                     firstPlaybackToast_=FirstPlaybackToast{name,engine_.dryRoutingLabEpoch()};
                     requestAutomaticMain(false);
-                    diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Verified ASIO stereo MAIN; profile unmodified");
+                    diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Verified ASIO stereo MAIN; awaiting verified callback");
                     return {};
                 }
                 diagnostics_.record("FIRST_RUN_ASIO_UNAVAILABLE",fault);
@@ -8141,7 +8220,8 @@ private:
         const auto error=engine_.start(nullptr,false,false,&binding);
         firstRunPlaybackReady_=error.isEmpty();
         if(firstRunPlaybackReady_) {
-            diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Windows Audio playback only; profile unmodified");
+            prepareFirstRunAudioCheckpoint("Windows Audio",juce::String(selected.renderName.c_str()));
+            diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Windows Audio playback only; awaiting verified callback");
             // Reuse the current epoch and canonical MAIN gate after driver open.
             // First-run music does not require opening or guessing a microphone.
             requestAutomaticMain(false);
@@ -14856,12 +14936,21 @@ private:
             return finish(false);
         const auto snap=approvedNativeSnapshot();
         const auto projection=MixerProjection::read(snap);
-        const auto* mic=projection?assistantVocalTarget(*projection,snap,true):nullptr;
+        const auto pin=request.getProperty("pin",{});
+        if(!pin.isInt())return finish(false);
+        const auto mode=request.getProperty("mode",{}).toString();
+        const bool unpatched=int(pin)==-1&&(mode=="karaoke"||mode=="host");
+        const auto* mic=projection?(unpatched?assistantUnpatchedVocalTarget(*projection,snap):
+            assistantVocalTarget(*projection,snap,true)):nullptr;
+        const auto sameSource=[&](const MixerProjection& after,const juce::var& state,std::uint64_t id){
+            if(!unpatched)return assistantMicRouteMatches(state,id,int(pin));
+            const auto* target=assistantUnpatchedVocalTarget(after,state);
+            return target&&target->id==id;
+        };
         auto exact=[&](const char* key,std::uint64_t value){
             return request.getProperty(key,{})==juce::var(decimalText(value));
         };
-        const auto pin=request.getProperty("pin",{});
-        if(!mic||!pin.isInt()||!assistantMicRouteMatches(snap,mic->id,int(pin))||
+        if(!mic||!sameSource(*projection,snap,mic->id)||
            !exact("channelId",mic->id)||!exact("deviceEpoch",projection->epoch)||
            !exact("workspaceGeneration",projection->workspace)||!exact("rosterRevision",projection->roster)||
            !exact("graphRevision",projection->revision)||
@@ -14883,13 +14972,15 @@ private:
             const auto proof=MixerProjection::read(after);
             const auto* row=proof?proof->find(mic->id):nullptr;
             return finish(row&&proof->epoch==p.epoch&&proof->workspace==p.workspace&&
-                row->name=="MIC"&&row->icon=="inst:mic"&&assistantMicRouteMatches(after,mic->id,int(pin)));
+                row->name=="MIC"&&row->icon=="inst:mic"&&sameSource(*proof,after,mic->id));
         }
         if(mic->name!="MIC"||mic->icon!="inst:mic")return finish(false);
         const auto rawStep=request.getProperty("step",{});
         if(!rawStep.isInt()||int(rawStep)<0||int(rawStep)>=int(guidedVocalCatalog.size()))return finish(false);
         const auto step=static_cast<GuidedVocalFx>(int(rawStep));
         const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
+        if(unpatched&&(operation!="insert"||(step!=GuidedVocalFx::compressor&&
+            !(mode=="karaoke"&&step==GuidedVocalFx::reverb))))return finish(false);
         if(operation=="insert"){
             if(step==GuidedVocalFx::enhancer||step==GuidedVocalFx::limiter)return finish(false); // MAIN only
             if(mic->effects.size()>=8||!p.allows(*mic,"LOAD_INSERT")||
@@ -14923,7 +15014,7 @@ private:
             const auto* row=read?read->find(mic->id):nullptr;
             const auto size=mic->effects.size();
             if(!row||read->epoch!=p.epoch||read->workspace!=p.workspace||
-               !assistantMicRouteMatches(after,mic->id,int(pin))||row->effects.size()!=size+1||
+               !sameSource(*read,after,mic->id)||row->effects.size()!=size+1||
                !std::equal(mic->effects.begin(),mic->effects.end(),row->effects.begin())||
                row->effects.back().catalog!=exactFx||row->effects.back().instance.isEmpty())
                 return finish(false);
@@ -23965,10 +24056,21 @@ private:
         // A queued user choice gets a chance to settle before passive
         // checkpointing. Shutdown can still save the last verified route.
         if(pendingDeviceApply_&&!shutdown)return;
-        if (deviceSettingsDirty_) {
-            // Do not persist an unconfirmed automatic default as if the
-            // user had completed first-use Audio Setup.
-            if(startupAudioSetupMissingProfile_)return;
+        bool saveVerifiedFirstRun=false;
+#if defined(_WIN32)
+        if(firstRunAudioCheckpoint_&&(!startupAudioSetupMissingProfile_||
+           firstRunAudioCheckpoint_->epoch!=engine_.dryRoutingLabEpoch()))
+            firstRunAudioCheckpoint_.reset();
+        if(firstRunAudioCheckpoint_){
+            // An untouched bootstrap keeps the full first-use device choices
+            // until the user edits the mixer (or closes the application).
+            saveVerifiedFirstRun=(shutdown||!engine_.hasPristineStartupMixer())&&
+                engine_.directCallbackCount()>firstRunAudioCheckpoint_->callbacks&&
+                engine_.verifiedMainPlaybackObserved();
+        }
+#endif
+        if (deviceSettingsDirty_||saveVerifiedFirstRun) {
+            if(startupAudioSetupMissingProfile_&&!saveVerifiedFirstRun)return;
             const auto now=monotonicMilliseconds();
             if(!shutdown&&now<deviceSettingsRetryAt_)return;
             // Preserve the last verified profile and dirty intent; do not
@@ -23979,14 +24081,44 @@ private:
                 engine_.directRouteAuthorized() && !engine_.hasRetainedUnboundMixer() &&
                 !deviceApply_.busy() && activeDevice != nullptr && activeDevice->isOpen();
             if(!verified)return;
-            auto xml=engine_.devices().createStateXml();
+            auto& manager=engine_.devices();
+            auto xml=manager.createStateXml();
+#if defined(_WIN32)
+            if(saveVerifiedFirstRun){
+                const auto setup=manager.getAudioDeviceSetup();
+                const auto& expected=*firstRunAudioCheckpoint_;
+                const auto inputs=activeDevice->getActiveInputChannels();
+                const auto outputs=activeDevice->getActiveOutputChannels();
+                const auto rate=activeDevice->getCurrentSampleRate();
+                const auto frames=activeDevice->getCurrentBufferSizeSamples();
+                if(manager.getCurrentAudioDeviceType()!=expected.backend||
+                   activeDevice->getTypeName()!=expected.backend||
+                   setup.outputDeviceName!=expected.playback||outputs.countNumberOfSetBits()<2||
+                   (expected.backend=="Windows Audio"&&
+                    (setup.inputDeviceName.isNotEmpty()||!inputs.isZero()))||
+                   !std::isfinite(rate)||rate<=0.||frames<=0||
+                   expected.epoch!=engine_.dryRoutingLabEpoch()||!engine_.directRouteAuthorized())return;
+                // JUCE createStateXml clones the last explicit setting, not
+                // the actual first-run ASIO full-pin setup. Preserve its
+                // unrelated MIDI entries but write the exact verified masks.
+                if(!xml)xml=std::make_unique<juce::XmlElement>("DEVICESETUP");
+                xml->removeAttribute("audioDeviceName");
+                xml->setAttribute("deviceType",expected.backend);
+                xml->setAttribute("audioInputDeviceName",setup.inputDeviceName);
+                xml->setAttribute("audioOutputDeviceName",setup.outputDeviceName);
+                xml->setAttribute("audioDeviceInChans",inputs.toString(2));
+                xml->setAttribute("audioDeviceOutChans",outputs.toString(2));
+                xml->setAttribute("audioDeviceRate",rate);
+                xml->setAttribute("audioDeviceBufferSize",frames);
+            }
+#endif
             if(!xml)return;
             const auto text=xml->toString();
             const auto machineFolder=machineSettingsDirectory();
             const auto profile=machineFolder.getChildFile("audio-devices.xml");
             // The cached XML is not disk evidence after an interrupted
             // transaction. Restore the verified profile if missing/changed.
-            if(text!=lastAudioXml_||(startupDeviceRecoveryClearing_&&
+            if(saveVerifiedFirstRun||text!=lastAudioXml_||(startupDeviceRecoveryClearing_&&
                 profile.loadFileAsString()!=text)) {
                 if(machineFolder.createDirectory().failed()||
                    !profile.replaceWithText(text)) {
@@ -24011,6 +24143,14 @@ private:
                 startupDeviceRecoveryClearing_=false;
                 startupDeviceQuarantined_=false;
             }
+#if defined(_WIN32)
+            if(saveVerifiedFirstRun){
+                rememberSavedWasapiProfile(xml.get());
+                startupAudioSetupMissingProfile_=false;
+                firstRunAudioCheckpoint_.reset();
+                diagnostics_.record("FIRST_RUN_AUDIO_SAVED","Saved the callback-verified playback profile");
+            }
+#endif
             deviceSettingsDirty_ = false;
             deviceSettingsRetryAt_=0;
         }
@@ -24373,6 +24513,8 @@ private:
                     if(!armix::session::NativeMixerSessionStore(settingsDirectory()).exists()) {
                         startupError_=openFirstRunPlayback();
                         firstRunPlaybackArrivalAllowed_=startupError_.isNotEmpty();
+                    } else if(const auto verified=reopenVerifiedOrphanMixerPlayback()) {
+                        startupError_=*verified;
                     } else {
                         (void)engine_.start(nullptr,false,true);
                         startupError_="Choose an output to reconnect the saved mixer";
@@ -24576,6 +24718,9 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         manualSavePreparing=pendingRuntimeSave_.has_value();
 #endif
+        // Save the verified machine profile before submitting a new mixer
+        // checkpoint, so the same local device can be reopened next launch.
+        persistApprovedAudioSettings(false);
         const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
@@ -24668,7 +24813,6 @@ private:
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (health,evidence.memory), true));
         }
 
-        persistApprovedAudioSettings(false);
         // A hidden/reloading WebView MUST NOT suspend the native player's
         // control-thread ACK, Auto Next, or A-B loop. Browser events are
         // optional observers; JUCE transport is the authority.

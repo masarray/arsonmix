@@ -1198,6 +1198,15 @@ public:
         }
         guidedVocal_->started=juce::Time::getMillisecondCounter();
         if(was==GuidePhase::naming){
+            // Explicit Karaoke/Radio choice is permission to prepare the rack.
+            // The route has already been verified; silence is not a setup failure.
+            if(guidedVocal_->goal){
+                guidedVocal_->phase=GuidePhase::chooseEffect;
+                showSmartIoToast(NativeSmartIoToast::Stage::vocalPreparing,"MIC / CH 01",smartIoToast.local(
+                    "I'll set up the vocal effects now.",
+                    "Sekarang saya siapkan efek vokalnya."));
+                return;
+            }
             guidedVocal_->phase=GuidePhase::signal;
             showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(
                 "Try saying a few words so I can check your mic.","Coba ngomong sebentar, ya. Saya cek mic kamu."));
@@ -1682,6 +1691,13 @@ private:
         }
         if(!nativeActive())showMixerWorkflow(Workflow::mixer);
         if(beginGuidedVocalFromCurrentInput(goal))return;
+        const auto& bank=native.routingBank();
+        const auto& p=bank.routingProjection();
+        if(const auto* strip=assistantUnpatchedVocalTarget(p,bank.routingSnapshot());
+           strip&&bank.routingReady()){
+            beginGuidedVocal({strip->id,p.epoch,p.workspace,-1,{},{}},goal);
+            if(guidedVocal_)return;
+        }
         if(const auto input=currentAssistantInput();input&&applyAssistantInput(input,goal))return;
         showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
             "I couldn't find an available mic. Check that it's plugged in, then tap me again.",
@@ -1706,9 +1722,9 @@ private:
         const auto& p=bank.routingProjection();
         const auto& snap=bank.routingSnapshot();
         const auto& key=guidedVocal_->scope;
-        if(!bank.routingReady()||p.epoch!=key.epoch||p.workspace!=key.workspace||
-           !assistantMicRouteMatches(snap,key.id,key.pin))return nullptr;
-        const auto* c=assistantVocalTarget(p,snap,true);
+        if(!bank.routingReady()||p.epoch!=key.epoch||p.workspace!=key.workspace)return nullptr;
+        const auto* c=key.pin==-1&&guidedVocal_->goal?assistantUnpatchedVocalTarget(p,snap):
+            assistantMicRouteMatches(snap,key.id,key.pin)?assistantVocalTarget(p,snap,true):nullptr;
         if(!c||c->id!=key.id||
            std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.to==c->id&&e.enabled&&e.gain>0.;}))return nullptr;
         return c;
@@ -1752,7 +1768,7 @@ private:
     void stopGuidedVocal(const char* en,const char* id){
         guidedVocal_.reset();
         smartIoToast.setGuidedVocalQuestion({});
-        if(en&&id&&vocalSetupCanSpeak()&&smartIoToast.isShowing())
+        if(en&&id&&vocalSetupCanSpeak())
             showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(en,id));
     }
     bool beginGuidedVocalFromCurrentInput(std::optional<AssistantGoal> goal={}){
@@ -1792,6 +1808,7 @@ private:
         auto rq=std::make_unique<juce::DynamicObject>();
         rq->setProperty("action","nativeAuxGuidedVocal");rq->setProperty("operation",operation);
         rq->setProperty("requestId",token);rq->setProperty("step",static_cast<int>(guide.step));
+        if(guide.goal)rq->setProperty("mode",*guide.goal==AssistantGoal::karaoke?"karaoke":"host");
         rq->setProperty("instanceId",guide.antiInstance);rq->setProperty("pin",guide.scope.pin);
         rq->setProperty("channelId",decimalText(row->id));rq->setProperty("deviceEpoch",decimalText(p.epoch));
         rq->setProperty("graphRevision",decimalText(p.revision));rq->setProperty("rosterRevision",decimalText(p.roster));
@@ -1853,12 +1870,15 @@ private:
                   return isGuidedVocalEffect(guidedVocal_->step,effect.catalog.toStdString());
               })))advanceGuidedVocal();
         if(guidedVocal_->step==GuidedVocalFx::done){
+            if(goal&&guidedVocal_->scope.pin==-1)
+                return stopGuidedVocal("Vocal effects are ready on CH 1. The mic is not connected yet.",
+                                       "Efek vokal siap di CH 01. Mic belum tersambung.");
             if(goal==AssistantGoal::host)
-                return stopGuidedVocal("Your mic is ready in the mixer. The broadcast hasn't started.",
-                                       "Mic sudah siap di mixer. Siarannya belum dimulai.");
+                return stopGuidedVocal("Your vocal effects are ready. Try your mic before going live.",
+                                       "Efek vokalnya siap. Coba mic dulu sebelum mulai siaran.");
             if(goal==AssistantGoal::karaoke)
-                return stopGuidedVocal("Your mic is ready. Play a song and try a line.",
-                                       "Mic sudah siap. Putar lagu dan coba nyanyi satu baris, ya.");
+                return stopGuidedVocal("Your vocal effects are ready. Play a song and try a line.",
+                                       "Efek vokalnya siap. Putar lagu dan coba nyanyi satu baris, ya.");
             stopGuidedVocal("That's the vocal walkthrough. Try a line and listen to the difference.",
                             "Panduan vokalnya selesai. Coba nyanyi satu baris dan dengarkan bedanya.");
             return;
@@ -2140,6 +2160,7 @@ private:
     }
     void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
         if(!nativeSelected)return;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         if(smartIoToast.isShowing())assistantPacing_.spoke(assistantNow());
         // A newer useful event replaces optional chatter rather than
         // replaying the old pitch after a device warning or action receipt.
