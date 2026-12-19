@@ -628,3 +628,10 @@ test('MAIN setup runs without a question or narration dependency; taste and gain
   assert.match(span,/finishAutomaticEnhancer\(ok\)/);
   assert.match(span,/Saya setel Enhancer supaya musiknya lebih jelas dan terasa penuh\./);
 });
+
+test('healthy informational status auto-closes only the bubble; choices remain visible',()=>{
+  assert.match(toast,/return phase==Stage::standby&&!bubbleDismissed&&!hasActions\(\)&&!choiceSelected&&\s*!playbackDevice.isEmpty\(\)&&isHealthyPlaybackStatus\(\)/);
+  assert.match(toast,/if\(life\)return;[^\n]*\n\s*started=[^\n]*\n\s*life=5000u;/);
+  assert.match(toast,/if\(idleInfoCanExpire\(\)\)\{\s*closeChatBubble\(\);[^\n]*\n\s*idleInfoAutoClosed=true;/);
+  assert.match(toast,/const bool newStatus=idleInfoAutoClosed&&!isHealthyPlaybackStatus\(\)/);
+});

@@ -36,7 +36,7 @@ public:
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
         grip.onDoubleClick=[this]{
-            if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();return;}
+            if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();return;}
             if(!languagePending&&onDeviceShortcut)onDeviceShortcut();
         };
         addAndMakeVisible(grip);
@@ -425,8 +425,11 @@ public:
         playbackDevice=next;
         mixerAudioStatus=status;
         if(phase==Stage::standby){
+            const bool newStatus=idleInfoAutoClosed&&!isHealthyPlaybackStatus();
             refreshIdle();
-            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()){dismissedHint.clear();beginBubbleEntrance();}
+            if(bubbleDismissed&&((deviceChanged&&next.isNotEmpty())||newStatus)){
+                dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();
+            }
         }
     }
     void setPlaybackAudioStatus(MixerAudioStatus status){
@@ -453,7 +456,7 @@ public:
     void showAssistant(){
         dismissed=false;
         syncVisibility();
-        if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();}
+        if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();}
         if(isVisible()&&!isOnDesktop())toFront(false);
 #if JUCE_WINDOWS
         if(isVisible()&&isOnDesktop())layoutDesktop(); // unplugged monitor: recover on explicit Show
@@ -461,7 +464,7 @@ public:
     }
     void present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
         if(endpoint.isEmpty()||!isVisible()||dismissed)return;
-        bubbleDismissed=false;dismissedHint.clear();
+        bubbleDismissed=false;idleInfoAutoClosed=false;dismissedHint.clear();
         resetChoices();
         phase=stage;
         if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
@@ -501,6 +504,8 @@ public:
         if(bubbleDismissed)return;
         dismissedHint=hint; // identical optional prompts do not immediately return
         bubbleDismissed=true;
+        idleInfoAutoClosed=false;
+        if(phase==Stage::standby)life=0u;
         narrationEntranceSettled=true;
         resized();
         repaint(); // clear the old transparent peer pixels, not the robot
@@ -698,7 +703,7 @@ private:
     void beginBubbleEntrance(){
         if(bubbleDismissed){
             if(dismissedHint.isNotEmpty()&&hint==dismissedHint)return;
-            bubbleDismissed=false;dismissedHint.clear();
+            bubbleDismissed=false;idleInfoAutoClosed=false;dismissedHint.clear();
             resized();
         }
         started=juce::Time::getMillisecondCounter();
@@ -889,8 +894,24 @@ private:
         resized();repaint();
         if(hint.isNotEmpty()&&hint!=previous)beginBubbleEntrance();
     }
+    bool isHealthyPlaybackStatus()const noexcept{
+        return mixerAudioStatus==MixerAudioStatus::working||mixerAudioStatus==MixerAudioStatus::running;
+    }
+    bool idleInfoCanExpire()const noexcept{
+        return phase==Stage::standby&&!bubbleDismissed&&!hasActions()&&!choiceSelected&&
+            !playbackDevice.isEmpty()&&isHealthyPlaybackStatus();
+    }
+    void updateIdleInfoLifetime(){
+        if(phase!=Stage::standby)return;
+        if(!idleInfoCanExpire()){life=0u;return;}
+        if(life)return; // unchanged status/telemetry must not extend the bubble
+        started=juce::Time::getMillisecondCounter();
+        life=5000u;
+        if(isShowing())scheduleNextFrame(0u);
+    }
     void refreshIdle(){
         refreshInputAction();
+        updateIdleInfoLifetime();
         device="Audio Asistant";
         setTitle("Audio Asistant");
         setDescription((playbackDevice.isEmpty()?local("Audio device setup and recovery","Penyiapan dan pemulihan audio"):
@@ -1216,7 +1237,13 @@ private:
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
-        if(life&&elapsed>=life){clearStatus();return;} // retain floating assistant, not stale Ready
+        if(life&&elapsed>=life){
+            if(phase!=Stage::standby){clearStatus();return;}
+            if(idleInfoCanExpire()){
+                closeChatBubble(); // do not hide or stop the robot
+                idleInfoAutoClosed=true;
+            }else life=0u;
+        }
         scheduleNextFrame(elapsed);
         repaint(robotRepaintBounds()); // no repaint of the mixer or panel shell
         if(needsNarrationEntranceRepaint(elapsed))
@@ -1278,7 +1305,7 @@ private:
     juce::uint32 started=0,motionStarted=0,life=0;
     bool recommendedStartup=false;
     StartupPurpose startupPurpose=StartupPurpose::output;
-    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false;
+    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false,idleInfoAutoClosed=false;
     juce::String dismissedHint;
 };
 } // namespace armix::native_mixer
