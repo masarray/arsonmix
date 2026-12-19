@@ -20,7 +20,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=410,preferredHeight=108,recoveryHeight=152;
-    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech };
+    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, goal };
     static bool useIndonesian(juce::String language,juce::String region){
         language=language.trim().toLowerCase().replaceCharacter('_','-');
         region=region.trim().toUpperCase();
@@ -35,6 +35,7 @@ public:
         // Transparent corners and the shadow still pass input through.
         setInterceptsMouseClicks(false,true);
         setWantsKeyboardFocus(false);
+        grip.onClick=[this]{if(!languagePending&&onGoalShortcut)onGoalShortcut();};
         grip.onDoubleClick=[this]{
             if(bubbleDismissed){dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();return;}
             if(!languagePending&&onDeviceShortcut)onDeviceShortcut();
@@ -278,7 +279,7 @@ public:
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut;
+    std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut,onGoalShortcut;
     std::function<void(bool)> onPrepareVocal,onStarterSoundPad,onQuietMicGain,onBrowserAdFilter,onGuidedVocalChoice;
     void offerDeviceSwitch(){
         offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
@@ -366,13 +367,21 @@ public:
         std::vector<Choice> alternatives;
     };
     void showChoices(juce::String question,std::vector<Choice> choices,std::function<void(int)> select){
-        if(!recoveryShowing()||languagePending||choices.empty()||!select)return;
+        if((!recoveryShowing()&&phase!=Stage::goal)||languagePending||choices.empty()||!select)return;
         choiceQuestion=std::move(question);
         choiceRows=std::move(choices);
         choiceSelected=std::move(select);
         choiceGroup.reset();choicePage=0;
         syncChoiceKeys();
         relayoutPlacement();resized();beginBubbleEntrance();
+    }
+    bool showGoalChoices(std::vector<Choice> choices,std::function<void(int)> select){
+        if(!isShowing()||dismissed||languagePending||hasPriorityDevicePrompt()||
+           phase==Stage::inputPreparing||phase==Stage::goal)return false;
+        present(Stage::goal,"Audio Asistant",{});
+        life=0u; // An explicit menu is not transient speech.
+        showChoices(local("What would you like to do?","Mau ngapain sekarang?"),std::move(choices),std::move(select));
+        return true;
     }
     enum class StartupPurpose { output, device };
     void offerStartup(const juce::String& deviceName,bool choices,const juce::String& detail,
@@ -503,6 +512,7 @@ public:
     }
     void closeChatBubble(){
         if(bubbleDismissed)return;
+        if(phase==Stage::goal)closeChoices();
         dismissedHint=hint; // identical optional prompts do not immediately return
         bubbleDismissed=true;
         idleInfoAutoClosed=false;
@@ -557,7 +567,7 @@ public:
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
-            case Stage::speech:return local("Audio Assistant","Asisten Audio");
+            case Stage::speech:case Stage::goal:return local("Audio Assistant","Asisten Audio");
             case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
             case Stage::detected:return local("Interface detected","Perangkat terdeteksi");
             case Stage::inputPreparing:return local("Routing your mic","Menyambungkan mic");
@@ -744,10 +754,11 @@ private:
         syncChoiceKeys();
     }
     void closeChoices(){
+        if(phase==Stage::goal){clearStatus();return;}
         resetChoices();relayoutPlacement();resized();repaint();
     }
     void selectChoice(std::size_t slot){
-        if(!choiceSelected||!recoveryShowing())return;
+        if(!choiceSelected||(!recoveryShowing()&&phase!=Stage::goal))return;
         const auto i=choicePage*choiceKeys.size()+slot;
         const auto& rows=visibleChoices();
         if(i>=rows.size())return;
@@ -928,19 +939,21 @@ private:
             setMouseCursor(juce::MouseCursor::DraggingHandCursor);
         }
         std::function<void(juce::Point<int>)> onStart;
-        std::function<void()> onEnd,onDoubleClick;
+        std::function<void()> onEnd,onDoubleClick,onClick;
         std::function<bool(juce::Point<int>&)> desktopPointer;
         bool usesDesktopPointer()const noexcept{return nativePointer;}
         std::function<void(juce::Point<int>,juce::Point<int>)> onMove;
         void setSurfaces(juce::Rectangle<float> art,juce::Rectangle<float> bubble){
             surface.clear();
-            surface.addRoundedRectangle(art.reduced(2.f),8.f);
+            artHit=art.reduced(2.f);
+            surface.addRoundedRectangle(artHit,8.f);
             surface.addRoundedRectangle(bubble.reduced(2.f),6.f);
         }
         bool hitTest(int x,int y)override{return surface.contains(float(x),float(y));}
         void mouseDown(const juce::MouseEvent& e)override{
             if(!armed&&e.mods.isLeftButtonDown()&&onStart){
                 armed=true;
+                clickArmed=artHit.contains(e.position)&&e.getNumberOfClicks()==1;
                 // Save a fixed desktop anchor before the peer starts moving.
                 auto point=e.getScreenPosition();
                 nativePointer=desktopPointer&&desktopPointer(point);
@@ -955,14 +968,15 @@ private:
         void mouseDrag(const juce::MouseEvent& e)override{
             if(armed&&!nativePointer)sample(e.getScreenPosition());
         }
-        void mouseUp(const juce::MouseEvent&)override{
+        void mouseUp(const juce::MouseEvent& e)override{
             if(!armed)return;
             if(nativePointer){timerCallback();return;}
+            sample(e.getScreenPosition());
             finish();
         }
         void cancel(){
             stopTimer();
-            armed=false;moving=false;nativePointer=false;
+            armed=false;moving=false;nativePointer=false;clickArmed=false;
         }
         void mouseDoubleClick(const juce::MouseEvent& e)override{
             if(!e.mouseWasDraggedSinceMouseDown()&&e.mods.isLeftButtonDown()&&onDoubleClick)onDoubleClick();
@@ -984,8 +998,10 @@ private:
             }
         }
         void finish(){
+            const bool clicked=clickArmed&&!moving;
             cancel();
             if(onEnd)onEnd();
+            if(clicked&&onClick)onClick();
         }
         void timerCallback()override{
 #if JUCE_WINDOWS
@@ -994,6 +1010,8 @@ private:
                     juce::Point<int> point;
                     if(desktopPointer&&desktopPointer(point))sample(point);
                 }else{
+                    juce::Point<int> point;
+                    if(desktopPointer&&desktopPointer(point))sample(point);
                     finish();
                 }
                 return;
@@ -1002,8 +1020,9 @@ private:
             stopTimer();
         }
         juce::Path surface;
+        juce::Rectangle<float> artHit;
         juce::Point<int> pointerDown,lastSample;
-        bool over=false,armed=false,moving=false,nativePointer=false;
+        bool over=false,armed=false,moving=false,nativePointer=false,clickArmed=false;
     } grip;
     class DismissButton final:public juce::Button{
     public:
