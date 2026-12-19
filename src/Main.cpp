@@ -9324,14 +9324,33 @@ private:
         return std::nullopt;
     }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
-    struct StartupBrowserFallback {std::uint64_t epoch,workspace;};
+    struct StartupBrowserFallback {
+        std::uint64_t epoch,workspace;
+        armix::session::CheckpointStamp initial;
+    };
     std::optional<StartupBrowserFallback> startupBrowserFallback_;
-    bool startupBrowserFallbackCurrent() const noexcept {
+    bool startupFallbackWorkspaceCurrent() const noexcept {
         return startupBrowserFallback_&&mixerSessionRecoveryPending_&&
             mixerSessionStatus_=="NEEDS_REMAP"&&
             startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch()&&
-            startupBrowserFallback_->workspace==workspaceGeneration_&&
-            browserManualDetachWorkspace_!=workspaceGeneration_;
+            startupBrowserFallback_->workspace==workspaceGeneration_;
+    }
+    bool startupBrowserFallbackCurrent() const noexcept {
+        return startupFallbackWorkspaceCurrent()&&browserManualDetachWorkspace_!=workspaceGeneration_;
+    }
+    bool startupFallbackCheckpointReady() const noexcept {
+        if(!startupFallbackWorkspaceCurrent()||
+           !engine_.directRouteAuthorized()||!engine_.hasBoundMixerRoute()||
+           engine_.mainInterruptedByDevice()||engine_.hasRetainedNativeSession())return false;
+        const auto now=engine_.sessionCheckpointStamp();
+        const auto& initial=startupBrowserFallback_->initial;
+        // Bootstrap Browser alone is not an authored Show. A subsequent
+        // gain/fader edit or additional accepted routing/FX can be saved.
+        return now.live!=initial.live||now.logicalIn!=initial.logicalIn||
+            now.logicalOut!=initial.logicalOut||now.masterGain!=initial.masterGain||
+            now.masterMute!=initial.masterMute||now.masterMono!=initial.masterMono||
+            (now.graph>initial.graph&&
+             now.graph-initial.graph>(engine_.browserInputChannel().value?1u:0u));
     }
     void serviceAutomaticMain() {
         // A returned DSP exception already mutes its own FX path. It is
@@ -13333,7 +13352,8 @@ private:
                 if(mayKeepBrowserPlayable&&!operatorOutputMuted_&&
                    error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
                    engine_.verifiedColdAsioMediaStarter()){
-                    startupBrowserFallback_=StartupBrowserFallback{engine_.dryRoutingLabEpoch(),workspaceGeneration_};
+                    startupBrowserFallback_=StartupBrowserFallback{engine_.dryRoutingLabEpoch(),workspaceGeneration_,
+                                                                  engine_.sessionCheckpointStamp()};
                     diagnostics_.record("STARTUP_BROWSER_FALLBACK_READY",
                         "Verified hardware stereo; saved mixer not restored or changed");
                 }
@@ -13639,6 +13659,7 @@ private:
     juce::String saveMixerSession(bool resumeMain, const juce::File& exportFile={},
                                     bool shutdownCheckpoint=false) {
         const bool automatic=exportFile==juce::File{};
+        const bool fallback=automatic&&startupFallbackCheckpointReady();
         if(automatic&&startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())
             return {}; // unconfirmed, untouched bootstrap
         if(automatic && vendorSafeRecoveryActive())return "Safe recovery: saved mixer checkpoint preserved";
@@ -13676,7 +13697,7 @@ private:
         // store stays the source even if a device reconnects before Open.
         save.retainedOfflinePending=retainedOfflineFxActive_ &&
             logicalMixer_.loaded() && !logicalMixer_.readOnly();
-        save.recoveryPending=mixerSessionRecoveryPending_;
+        save.recoveryPending=mixerSessionRecoveryPending_&&!fallback;
         save.shutdownCheckpoint=shutdownCheckpoint;
         save.physicalOpen=audio!=nullptr && audio->isOpen();
         save.directAuthorized=engine_.directRouteAuthorized();
@@ -13766,7 +13787,10 @@ private:
         // be gated for snapshot capture. That does NOT mean the operator
         // disabled MAIN. Capture desired intent independently of the gate.
         if(automatic)doc.resumeMain=checkpointMainIntent(resumeMain || engine_.wantsMainContinuation());
-        doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
+        if(fallback&&(!startupFallbackCheckpointReady()||
+           !armix::session::MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(doc.binding,doc.outputs)))
+            return "Fallback checkpoint no longer matches verified hardware MAIN";
+        doc.id=!fallback&&mixerSessionId_.isNotEmpty()?mixerSessionId_:
             juce::Uuid().toDashedString().toLowerCase();
         // Shortcut entries are additive .smix data, never callback state.
         if(hotkeys_.activeSession()==doc.id)
@@ -13782,16 +13806,29 @@ private:
         if(staged.unchanged)return {};
         const auto fingerprint=staged.fingerprint;
         const auto pendingId=doc.id;
+        const auto saveWorkspace=workspaceGeneration_;
+        const auto saveEpoch=engine_.dryRoutingLabEpoch();
+        using Archive=armix::session::NativeMixerSessionStore::ArchiveMode;
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(doc),
                   std::move(states),
-                  [safe,pendingId,fingerprint,automatic,exportFile,liveCapture=save.liveCapture](juce::String failure){
+                  [safe,pendingId,fingerprint,automatic,exportFile,liveCapture=save.liveCapture,
+                   fallback,saveWorkspace,saveEpoch](juce::String failure){
             if(safe==nullptr)return;
             if(!automatic) {
                 safe->finishMixerFileSave(exportFile,failure);
                 return;
             }
+            if(fallback&&(saveWorkspace!=safe->workspaceGeneration_||
+               saveEpoch!=safe->engine_.dryRoutingLabEpoch()))return;
             if(failure.isEmpty()) {
+                if(fallback){
+                    safe->startupBrowserFallback_.reset();
+                    safe->mixerSessionRecoveryPending_=false;
+                    (void)safe->hotkeys_.activateSession(pendingId);
+                    safe->diagnostics_.record("DYNAMIC_MIXER_FALLBACK_SAVED",
+                        "Verified live configuration saved after archiving original mixer");
+                }
                 safe->mixerSessionId_=pendingId;
                 safe->soundPad_.bindBankOwner(pendingId);
                 safe->lastMixerSessionFingerprint_=fingerprint;
@@ -13801,12 +13838,12 @@ private:
                     "AUTO_CHECKPOINT");
             }else{
                 safe->sessionCheckpointCadence_.failed(monotonicMilliseconds());
-                safe->mixerSessionStatus_="SAVE_REJECTED";
+                if(!fallback)safe->mixerSessionStatus_="SAVE_REJECTED";
                 safe->mixerSessionError_=failure;
                 safe->diagnostics_.record("DYNAMIC_MIXER_SAVE_REJECTED",failure);
             }
-        },exportFile))return "Mixer session IO worker unavailable";
-        if(automatic)mixerSessionStatus_="SAVING";
+        },exportFile,fallback?Archive::verifiedFallback:Archive::none))return "Mixer session IO worker unavailable";
+        if(automatic&&!fallback)mixerSessionStatus_="SAVING";
         return {};
     }
 
@@ -24723,7 +24760,7 @@ private:
         persistApprovedAudioSettings(false);
         const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
-            !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
+            (!mixerSessionRecoveryPending_||startupFallbackCheckpointReady())&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
@@ -24741,7 +24778,8 @@ private:
         // A pending native edit can reject full capture; retain the ordinary
         // metadata path. Never start competing IO jobs on the same tick.
         if(liveCheckpointCadence_.observeLive(checkpointNow,!engine_.allOutputsDisarmed(),
-                 checkpointReady&&!fullCheckpointSubmitted&&!mixerSessionWorker_.busy(),engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!mixerSessionRecoveryPending_&&!fullCheckpointSubmitted&&
+                 !mixerSessionWorker_.busy(),engine_.sessionCheckpointStamp())) {
             const auto error=saveLiveMixerControls();
             if(error.isNotEmpty()) {
                 liveCheckpointCadence_.failed(checkpointNow);

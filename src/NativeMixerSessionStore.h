@@ -142,15 +142,19 @@ public:
     // Explicit NEW replaces HEAD only after archiving the independently
     // verified previous checkpoint. PREVIOUS alone is not enough: the next
     // normal edit rotates it. All IO stays on the existing session worker.
-    enum class ArchiveMode { none, newSession, resetIo, reopenArchive };
+    enum class ArchiveMode { none, newSession, resetIo, reopenArchive, verifiedFallback };
     juce::File archiveDirectory() const {return root_.getSiblingFile("SessionArchive");}
     juce::String commitNewSession(const MixerSessionDocument& doc,
                         const std::vector<armix::shows::BinaryState>& states,
                         ArchiveMode mode=ArchiveMode::newSession,const juce::var& archivedSoundPadBank={}) const {
         const bool reset=mode==ArchiveMode::resetIo;
         const bool reopen=mode==ArchiveMode::reopenArchive;
-        if(mode==ArchiveMode::none || doc.resumeMain.value_or(false) ||
-           (!reopen && (!doc.logicalOnly ||
+        const bool fallback=mode==ArchiveMode::verifiedFallback;
+        if(fallback && (doc.logicalOnly || doc.outputs.secondaryMain() ||
+           !MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(doc.binding,doc.outputs)))
+            return "Fallback checkpoint requires verified physical ASIO MAIN";
+        if(mode==ArchiveMode::none || (!fallback&&doc.resumeMain.value_or(false)) ||
+           (!fallback && !reopen && (!doc.logicalOnly ||
              !doc.logicalInputs.references().empty() || !doc.logicalOutputs.references().empty() ||
              (!reset && (!states.empty() || !doc.inserts.empty() || !doc.hotkeys.empty() ||
                          !doc.request.sources.empty())))))
@@ -186,6 +190,7 @@ public:
         }else if(root_.getChildFile("PREVIOUS").exists())
             return "Previous checkpoint requires explicit recovery";
         else if(reset)return "Save an offline session before resetting its I/O";
+        else if(fallback)return "Original session not available to archive";
         return commit(doc,states);
     }
 
