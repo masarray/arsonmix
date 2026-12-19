@@ -3205,6 +3205,25 @@ public:
     bool hasPristineStartupMixer() const noexcept {
         return dryRoutingLab_.canReplacePristineStartupMixer();
     }
+#if defined(_WIN32)
+    // CONTROL only: verify the existing bootstrap MAIN, not an output
+    // proposed from a failed checkpoint. No driver reopen or graph mutation.
+    bool verifiedColdAsioMediaStarter() {
+        if(!hasPristineStartupMixer()||!allOutputsDisarmed()||hasRetainedNativeSession())
+            return false;
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        if(!device||driverReadbackBlocked_||device->getTypeName()!="ASIO"||
+           device->getName().startsWithIgnoreCase("ASIO4ALL")||
+           !matchesPinnedAsioDriver(device->getName()))return false;
+        MixerBindingInspection current;
+        if(inspectNativeMixerSessionBinding({},current,
+                armix::session::MixerDeviceBindingPolicy::Mode::exact).isNotEmpty())return false;
+        const auto pair=dryRoutingLab_.acceptedMainCallbackPair();
+        using Binding=armix::session::MixerDeviceBindingPolicy;
+        return Binding::sameVerifiedPhysicalAsioMain(current.live,
+            {current.pins.outputCount,pair[0],pair[1],-1,-1,false});
+    }
+#endif
     // CONTROL only, after accepted explicit Audio Setup. Never open a
     // driver, unmute MAIN, or publish a second graph for the two inputs.
     int seedStartupMonoInputs(bool verifiedMicOneOnly=false) {

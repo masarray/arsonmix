@@ -570,3 +570,17 @@ test('cold saved vendor ASIO reuses verified MAIN recovery without an Apply clic
   assert.match(restore,/verifiedAsioRestart[\s\S]*inspectNativeMixerSessionBinding\(doc,current,mode\)[\s\S]*Policy::projectColdAsioMain\(draft,current.live,current.pins.outputCount\)[\s\S]*Policy::proposedOutputs[\s\S]*Policy::apply\(verified,current.live,recovered[\s\S]*STARTUP_ASIO_MAIN_REBIND_ADMITTED/);
   assert.doesNotMatch(restore.split('Cold saved ASIO session')[1],/setMonitorEnabled|engine_\.start\(|openSelectedAudioDevice/);
 });
+
+
+test('failed startup MAIN restore permits only verified Browser playback and keeps recovery pending',()=>{
+  const proof=engine.split('bool verifiedColdAsioMediaStarter()')[1].split('// CONTROL only, after accepted explicit Audio Setup')[0];
+  assert.match(proof,/hasPristineStartupMixer\(\)[\s\S]*?allOutputsDisarmed\(\)[\s\S]*?matchesPinnedAsioDriver[\s\S]*?inspectNativeMixerSessionBinding[\s\S]*?acceptedMainCallbackPair[\s\S]*?sameVerifiedPhysicalAsioMain/);
+  assert.doesNotMatch(proof,/setMonitorEnabled|setOutputMuted|openSelectedAudioDevice/);
+  const startup=main.split('const bool mayKeepBrowserPlayable=')[1].split('// Explicit Apply can restore')[0];
+  assert.match(startup,/Recovery::Source::head&&!operatorOutputMuted_[\s\S]*?!doc.masterMute&&doc.resumeMain.value_or\(true\)/);
+  assert.match(startup,/NEEDS_REMAP: saved MAIN pair unavailable[\s\S]*?verifiedColdAsioMediaStarter\(\)[\s\S]*?StartupBrowserFallback\{engine_.dryRoutingLabEpoch\(\),workspaceGeneration_\}/);
+  assert.doesNotMatch(startup,/mixerSessionRecoveryPending_=false|acceptSessionIdentity\(\)|setMonitorEnabled/);
+  assert.match(main,/startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch\(\)&&[\s\S]*?startupBrowserFallback_->workspace==workspaceGeneration_&&[\s\S]*?browserManualDetachWorkspace_!=workspaceGeneration_/);
+  assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
+  assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)/);
+});
