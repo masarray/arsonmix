@@ -1110,9 +1110,10 @@ public:
         if(!musicQuestionAnswer_)return;
         musicQuestionAnswer_={};smartIoToast.setGuidedVocalQuestion({});
     }
-    void musicFxSpeech(const char* en,const char* id){
-        if(assistantHostShowing()&&!audioPanel.isVisible()&&smartIoToast.canNarratePassive())
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
+    bool musicFxSpeech(const char* en,const char* id){
+        if(!assistantHostShowing()||audioPanel.isVisible()||!smartIoToast.canNarratePassive())return false;
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
+        return true;
     }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
@@ -1650,9 +1651,9 @@ private:
         switch(fx){
             case GuidedVocalFx::noise:return smartIoToast.local("Add Anti Noiz to tame background noise?","Mau pasang Anti Noiz untuk mengurangi suara latar?");
             case GuidedVocalFx::compressor:return smartIoToast.local("Add a compressor to even out your voice?","Mau pasang kompresor supaya volume vokal lebih rata?");
-            case GuidedVocalFx::eq:return smartIoToast.local("Add EQ to shape your vocal tone?","Mau tambahkan EQ untuk membentuk warna suara?");
-            case GuidedVocalFx::reverb:return smartIoToast.local("Try Reverb-Sis with Live Ballad?","Mau coba nuansa ruang lewat Reverb-Sis preset Live Ballad?");
-            case GuidedVocalFx::delay:return smartIoToast.local("Add Vocal Delay for an echo at the ends of phrases?","Mau tambahkan Vocal Delay untuk gema di ujung kalimat?");
+            case GuidedVocalFx::eq:return smartIoToast.local("Add EQ to shape your vocal tone?","Mau saya rapikan warna suaranya supaya vokal lebih jelas?");
+            case GuidedVocalFx::reverb:return smartIoToast.local("Try Reverb-Sis with Live Ballad?","Mau saya beri sedikit suasana ruang supaya vokal nggak terdengar kering?");
+            case GuidedVocalFx::delay:return smartIoToast.local("Add Vocal Delay for an echo at the ends of phrases?","Mau saya tambahkan gema tipis di akhir frasa?");
             case GuidedVocalFx::enhancer:return smartIoToast.local("Add a gentle Enhancer to bring your voice forward?","Mau saya pasang Enhancer ringan supaya vokal lebih jelas?");
             case GuidedVocalFx::limiter:return smartIoToast.local("Add a limiter to tame sudden peaks?","Mau saya pasang Limiter untuk menahan puncak suara?");
             case GuidedVocalFx::done:return {};
@@ -1751,7 +1752,7 @@ private:
         if(!smartIoToast.guidedVocalCanAsk())return;
         if(phase==GuidePhase::chooseNoisePreset){
             smartIoToast.setGuidedVocalQuestion(smartIoToast.local("Want me to tune Anti Noiz for your mic?",
-                                                                 "Mau saya pilihkan preset Anti Noiz untuk mic kamu?"));
+                                                                 "Mau saya setel pengurang bisingnya khusus untuk suara kamu?"));
             return;
         }
         // Skip matching effects, including equivalent reverb/delay. Never

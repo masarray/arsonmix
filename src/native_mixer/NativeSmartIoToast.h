@@ -388,7 +388,7 @@ public:
     }
     void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
     void offerAsioReturn(const juce::String& device){
-        offerRecovery(device,local("ASIO detected. Switch back?","ASIO terdeteksi. Mau saya sambungkan kembali?"));
+        offerRecovery(device,local("ASIO detected. Switch back?","Perangkat audio kamu sudah tersambung lagi. Mau saya pakai kembali?"));
         if(!recoveryShowing())return;
         useDevice.setButtonText(local("Return to ASIO","Pakai ASIO"));
         manual.setButtonText(local("Not now","Nanti saja"));

@@ -617,3 +617,14 @@ test('MAIN music tuning uses native rack authority and measured loudness with pe
   assert.match(span,/!owner->pending\(\)&&owner->accepted\(\).settings.gainDb==job.gain/);
   assert.match(span,/musicFxAttempts_\[idx\]>=2/);
 });
+
+test('MAIN setup runs without a question or narration dependency; taste and gain remain optional',()=>{
+  const span=main.split('enum class MusicFxAction')[1].split('void applyGuidedVocal')[0];
+  assert.match(span,/if\(canEnhance\)\{\s*musicFxOffered_\[0\]=true;\s*nativeMixerHost_->musicFxSpeech\([\s\S]*?;\s*applyAssistantMusicFx\(enhance,true\);/);
+  assert.match(span,/if\(!musicFxOffered_\[1\]&&eligible\(limit\)\)\{[\s\S]*?applyAssistantMusicFx\(limit,true\);/);
+  assert.doesNotMatch(span,/ask\((enhance|limit),/);
+  assert.match(span,/ask\([\s\S]*?\{MusicFxAction::loudness,p->epoch/);
+  assert.match(span,/audible&&eligible\(try8D\)\)ask\(try8D,/);
+  assert.match(span,/finishAutomaticEnhancer\(ok\)/);
+  assert.match(span,/Saya setel Enhancer supaya musiknya lebih jelas dan terasa penuh\./);
+});
