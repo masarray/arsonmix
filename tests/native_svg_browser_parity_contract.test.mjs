@@ -509,3 +509,19 @@ test('Browser-only buffering and receiver scheduling leave the mixer callback fr
   const report=main.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
   assert.match(report,/BROWSER PCM \/ SCHEDULING[\s\S]+IPC dropped[\s\S]+FIFO starvation entries[\s\S]+Longest receiver pump interval/);
 });
+
+
+test('assistant offers ad filtering from the saved OFF preference without opening Browser',()=>{
+  const workspace=read('src/browser/NativeBrowserWorkspace.h');
+  assert.doesNotMatch(workspace, /adFilterChoiceMade_/);
+  assert.match(workspace,/if\(requestedAdFilter\(\)\|\|[\s\S]*?adFilterSnoozeUntil_>juce::Time::getCurrentTime/);
+  assert.match(workspace,/panel_.session.running\(\)\?adFilterStatus\(\)==AdFilter::off:installedFilterHint/);
+  assert.match(workspace,/if\(!running\)panel_.session.restoreAdFilterPreference\(true\); \/\/ no CEF launch/);
+  assert.match(workspace,/requestedAdFilter\(\)\?0:[\s\S]*?\+adFilterManualOffSnoozeMs/);
+  const service=main.split('void serviceBrowserAdFilterAssistant()')[1].split('void serviceBrowserMediaIntent()')[0];
+  assert.doesNotMatch(service,/audioSessionActive\(|browserHost_->visible\(|openYouTube|openShortcut/);
+  assert.match(service,/!nativeMixerHost_->browserAdFilterOfferVisible\(\)[\s\S]*?browserAdNextCheck_=now\+10000u/);
+  assert.match(service,/browserAdOfferPresentations_<2&&[\s\S]*?mayOfferAdFilter\(\)&&nativeMixerHost_->offerBrowserAdFilter\(\)/);
+  assert.match(native,/if\(!assistantHostShowing\(\)\|\|!assistantContextReady\(\)\|\|!smartIoToast.canOfferBrowserAdFilter\(\)\)return false;/);
+  assert.match(read('src/native_mixer/NativeSmartIoToast.h'),/Mau saya bantu blokir iklan yang mengganggu di Browser\?/);
+});
