@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeTitaniumEqEditor.h"
 #include "NativeTitaniumEqAssets.h"
+#include "NativeTitaniumFxControls.h"
+#include "../engine/builtin_fx/ChannelEqFactoryPresets.h"
 #include <complex>
 
 namespace armix::builtin_fx {
@@ -31,7 +33,7 @@ NativeTitaniumEqEditor::NativeTitaniumEqEditor(ChannelEqProcessor& fx):AudioProc
     for(auto* b:{&preset,&save,&slope}){armix::native_mixer::panelLcd(*b);addAndMakeVisible(*b);}
     addAndMakeVisible(close);addChildComponent(presetName);
     presetName.setTextToShowWhenEmpty("Preset name",juce::Colour(0xff95b3be));
-    presetName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0f2532));
+    presetName.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff101516));
     presetName.setColour(juce::TextEditor::textColourId,juce::Colour(0xffecf8fb));
     presetName.setInputRestrictions(64);presetName.onReturnKey=[this]{completeSave(true);};
     presetName.onEscapeKey=[this]{completeSave(false);};
@@ -50,7 +52,7 @@ NativeTitaniumEqEditor::NativeTitaniumEqEditor(ChannelEqProcessor& fx):AudioProc
 NativeTitaniumEqEditor::~NativeTitaniumEqEditor(){stopTimer();setLookAndFeel(nullptr);}
 void NativeTitaniumEqEditor::bindHost(Host h){host=std::move(h);sync(true);}
 void NativeTitaniumEqEditor::resized(){
-    for(size_t i=0;i<knobs.size();++i)knobs[i].setBounds(695,82+97*int(i),53,53);
+    for(size_t i=0;i<knobs.size();++i)knobs[i].setBounds(692,78+97*int(i),61,61);
     for(size_t i=0;i<selects.size();++i){
         const int x=9+97*int(i);
         selects[i].setBounds(x,363,69,29);powers[i].setBounds(x+69,363,24,29);
@@ -175,13 +177,25 @@ void NativeTitaniumEqEditor::mouseDrag(const juce::MouseEvent& e){
 }
 void NativeTitaniumEqEditor::showPresets(){
     if(!host.list||!host.recall||!state||!state->canEdit)return;
+    using namespace peq_presets;
     auto entries=host.list();auto menu=armix::native_mixer::makeMixerSvgMenu();
-    if(entries.empty())menu.addItem(1,"No saved presets",false);
-    for(size_t i=0;i<entries.size();++i)menu.addItem(int(i+1),entries[i].name);
+    constexpr std::array<const char*,4> names{"Vocal & Singing","Podcast & Radio","Music","Utility"};
+    std::array<juce::PopupMenu,4> groups;
+    for(std::size_t i=0;i<factory.size();++i){
+        const auto& p=factory[i];
+        groups[static_cast<std::size_t>(p.group)].addItem(int(i+1),p.name);
+    }
+    for(std::size_t i=0;i<groups.size();++i)menu.addSubMenu(names[i],groups[i]);
+    auto user=armix::native_mixer::makeMixerSvgMenu();
+    for(std::size_t i=0;i<entries.size();++i)user.addItem(int(factory.size()+i+1),entries[i].name);
+    menu.addSeparator();
+    menu.addSubMenu("My Presets",user,!entries.empty());
     auto safe=juce::Component::SafePointer<NativeTitaniumEqEditor>(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset),[safe,entries=std::move(entries)](int n){
-        if(safe&&safe->isShowing()&&n>0&&size_t(n)<=entries.size()&&safe->host.recall)
-            (void)safe->host.recall(entries[size_t(n-1)].id);
+        if(!safe||!safe->isShowing()||n<=0||!safe->host.recall)return;
+        const auto i=std::size_t(n-1);
+        if(i<factory.size())(void)safe->host.recall(juce::String::fromUTF8(factory[i].id.data()));
+        else if(i-factory.size()<entries.size())(void)safe->host.recall(entries[i-factory.size()].id);
     });
 }
 void NativeTitaniumEqEditor::beginSave(){
@@ -195,16 +209,15 @@ void NativeTitaniumEqEditor::completeSave(bool yes){
     presetName.setVisible(false);preset.setVisible(true);save.setVisible(true);preset.grabKeyboardFocus();
 }
 void NativeTitaniumEqEditor::paint(juce::Graphics& g){
-    g.fillAll(juce::Colour(0xff223038));
-    g.setColour(juce::Colour(0xff112330));g.fillRect(0,36,650,318);
+    g.fillAll(juce::Colour(0xff202427));
+    g.setColour(juce::Colour(0xff080c0e));g.fillRect(0,36,650,318);
     if(metal.isValid()){
         juce::Graphics::ScopedSaveState layer(g);g.reduceClipRegion(650,36,145,318);g.setOpacity(.23f);
         g.drawImage(metal,juce::Rectangle<float>{650,36,145,318},juce::RectanglePlacement::stretchToFit);
     }
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff33424d),0,0,juce::Colour(0xff101b22),0,36,false));
-    g.fillRect(0,0,795,36);
+    armix::ui::titanium_fx::paintCaption(g,getWidth());
     paintText(g,"ArSonMix / PARAMETRIC EQ",{17,0,280,36},12,juce::Colour(0xffdfedf5),juce::Justification::centredLeft);
-    g.setColour(juce::Colour(0xff1d2b34));g.fillRect(0,396,795,27);
+    g.setColour(juce::Colour(0xff1b2022));g.fillRect(0,396,795,27);
     paintText(g,state?"NATIVE EQ  /  ACCEPTED READBACK":"NO CURRENT FX INSTANCE",{12,397,640,22},10,
         juce::Colour(0xff9eb9c2),juce::Justification::centredLeft);
     paintGraph(g);paintReadout(g);g.setColour(juce::Colour(0xff536872));g.drawRect(getLocalBounds());
@@ -222,15 +235,17 @@ void NativeTitaniumEqEditor::paintOverChildren(juce::Graphics& g){
 }
 void NativeTitaniumEqEditor::paintGraph(juce::Graphics& g){
     const std::array<float,10> marks{20,50,100,200,500,1000,2000,5000,10000,20000};
-    for(float hz:marks){const auto x=toX(hz);g.setColour(juce::Colour(0xff253e4e));g.drawVerticalLine(int(x),float(plot.getY()),float(plot.getBottom()));
+    for(float hz:marks){const auto x=toX(hz);g.setColour(juce::Colour(0xff283234));g.drawVerticalLine(int(x),float(plot.getY()),float(plot.getBottom()));
         paintText(g,hz<1000?juce::String(int(hz)):juce::String(int(hz/1000))+"k",{int(x)-14,323,28,22},10);}
-    for(int db=-18;db<=18;db+=6){const auto y=toY(db);g.setColour(juce::Colour(0xff253e4e));g.drawHorizontalLine(int(y),float(plot.getX()),float(plot.getRight()));
-        paintText(g,(db>0?"+":"")+juce::String(db),{3,int(y)-6,26,13},10,juce::Colour(0xffa0bdca),juce::Justification::centredLeft);}
+    for(int db=-18;db<=18;db+=6){const auto y=toY(db);g.setColour(juce::Colour(0xff283234));g.drawHorizontalLine(int(y),float(plot.getX()),float(plot.getRight()));
+        paintText(g,(db>0?"+":"")+juce::String(db),{3,int(y)-6,26,13},10,juce::Colour(0xffb5c2bf),juce::Justification::centredLeft);}
     if(!state)return;
-    g.setColour(juce::Colour(0xff90e8ee));g.strokePath(curve,juce::PathStrokeType(1.75f));
+    const auto lamp=juce::Colour(0xff66f2bd);
+    g.setColour(lamp.withAlpha(.17f));g.strokePath(curve,juce::PathStrokeType(6.f));
+    g.setColour(lamp.interpolatedWith(juce::Colours::white,.27f));g.strokePath(curve,juce::PathStrokeType(2.f));
     for(size_t i=0;i<8;++i){const auto& b=state->bands[i];const auto x=toX(b.frequencyHz),y=toY(cut(i)?0:b.gainDb);
         const auto tone=juce::Colour(bandInk[i]);g.setColour(tone.withAlpha(.19f));if(i==selected)g.fillEllipse(x-12,y-12,24,24);
-        g.setColour(b.enabled?tone:juce::Colour(0xff162c39));g.fillEllipse(x-5,y-5,10,10);
+        g.setColour(b.enabled?tone:juce::Colour(0xff172020));g.fillEllipse(x-5,y-5,10,10);
         g.setColour(tone);g.drawEllipse(x-5,y-5,10,10,1.5f);}
 }
 void NativeTitaniumEqEditor::paintReadout(juce::Graphics& g){
@@ -238,7 +253,7 @@ void NativeTitaniumEqEditor::paintReadout(juce::Graphics& g){
     for(int i=0;i<3;++i){
         if(i>0&&cut(selected))continue;
         const int y=63+97*i;paintText(g,i==0?"FREQ":i==1?"GAIN":"Q",{662,y,126,22},10);
-        g.setColour(juce::Colour(0xff15232e));g.fillRoundedRectangle(668,float(y+76),109,17,3);
+        g.setColour(juce::Colour(0xff090d0f));g.fillRoundedRectangle(668,float(y+76),109,17,3);
         juce::String read="--";
         if(state){const auto& b=state->bands[selected];
             read=i==0?juce::String(b.frequencyHz,0)+" Hz":i==1?(cut(selected)?"--":juce::String(b.gainDb,1)+" dB"):juce::String(b.q,2);}
@@ -246,15 +261,10 @@ void NativeTitaniumEqEditor::paintReadout(juce::Graphics& g){
     }
 }
 void NativeTitaniumEqEditor::KnobLook::drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s){
-    auto b=juce::Rectangle<float>{float(x),float(y),float(w),float(h)}.withSizeKeepingCentre(49,49);
-    auto c=b.getCentre();auto ink=s.findColour(juce::Slider::rotarySliderFillColourId);
-    auto arc=[&](float angle,float thickness,juce::Colour col){
-        juce::Path p;p.addCentredArc(c.x,c.y,23,23,0,start,angle,true);g.setColour(col);g.strokePath(p,juce::PathStrokeType(thickness));};
-    arc(end,1.f,juce::Colour(0xff526a75));if(pos>0){const auto a=start+pos*(end-start);arc(a,3.7f,ink.withAlpha(.18f));arc(a,1.5f,ink);}
-    if(cap.isValid())g.drawImage(cap,b.withSizeKeepingCentre(39,39));
-    const auto a=start+pos*(end-start);
-    auto at=[&](float r){return c+juce::Point<float>{std::sin(a)*r,-std::cos(a)*r};};
-    g.setColour(ink);g.drawLine({at(8.f),at(16.f)},1.3f);
+    const auto ink=s.findColour(juce::Slider::rotarySliderFillColourId);
+    using namespace armix::ui::titanium_fx;
+    const auto lamp=s.isEnabled()?KnobLamp::bright:KnobLamp::inactive;
+    paintKnob(g,x,y,w,h,pos,start,end,ink,cap,lamp,59.f,1.f,1.f,false,0.f);
 }
 juce::AudioProcessorEditor* ChannelEqProcessor::createEditor(){return new NativeTitaniumEqEditor(*this);}
 }
