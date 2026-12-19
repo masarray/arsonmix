@@ -578,6 +578,7 @@ public:
         setTitle(label);
         setClickingTogglesState(false);
         setWantsKeyboardFocus(true);
+        if(isStripToggle())setMouseClickGrabsKeyboardFocus(false);
     }
     void mouseDown(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDown(e);}
     void mouseDrag(const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu())juce::Button::mouseDrag(e);}
@@ -614,12 +615,25 @@ protected:
                 g.fillRoundedRectangle(lens,3.f);
             }
             if(hasKeyboardFocus(false)){
-                g.setColour(juce::Colour(0x8787d1d9));
-                g.drawRoundedRectangle(lens,3.f,1.f);
+                if(isStripToggle()){
+                    // Keyboard-only pilot mark. Preserve the original metal
+                    // cap and its independent red/yellow/blue latch lights.
+                    const juce::Rectangle<float> mark(lens.getCentreX()-4.f,lens.getY()+1.f,8.f,2.f);
+                    g.setColour(juce::Colour(0xff06424f));
+                    g.fillRoundedRectangle(mark.expanded(1.f,.5f),1.5f);
+                    g.setColour(juce::Colour(0xffaefdff));
+                    g.fillRoundedRectangle(mark,1.f);
+                }else{
+                    g.setColour(juce::Colour(0x8787d1d9));
+                    g.drawRoundedRectangle(lens,3.f,1.f);
+                }
             }
         }
     }
 private:
+    bool isStripToggle()const noexcept{
+        return type==KeyKind::mute||type==KeyKind::solo||type==KeyKind::pfl;
+    }
     const HardwareArtwork& artwork; // cache outlives all controls
     const KeyKind type;
     KeyFace accepted;

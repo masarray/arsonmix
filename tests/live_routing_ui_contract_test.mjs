@@ -444,3 +444,35 @@ test('native SVG track menu sends only confirmed current ChannelId and receives 
   assert.match(ack,/publishPhysicalPatchAck\("arMixNativeTrackDeleteAck"/);
   assert.match(bank,/trackDeleteRequest\.isNotEmpty\(\)&&a.getProperty\("requestId",\{\}\).toString\(\)==trackDeleteRequest/);
 });
+
+test("Open prepares the saved graph before automatically parking the live additional output",()=>{
+
+  const plan=readFileSync(new URL("../src/NativeMixerSessionRecovery.h",import.meta.url),"utf8");
+  const open=main.split("    void openMixerFile(")[1].split("    void chooseMixerFile(")[0];
+  const restore=engine.split("juce::String restoreNativeMixerSession(")[1].split("juce::String startBlankWorkspaceWithVerifiedMain")[0];
+  assert.doesNotMatch(plan,/Stop STREAM before opening/);
+  assert.match(plan,/c.secondaryArmed && !c.channelIdInstalled && !c.m4Installed/);
+  assert.doesNotMatch(open,/\|\|live.secondaryArmed\(\)/);
+  assert.match(restore,/NativeMixerSessionFxRestore::prepare[\s\S]*?if\(error.isNotEmpty\(\)\)return[\s\S]*?matchesSessionDevice\(inspected.pins\)[\s\S]*?\(\*pauseSecondaryAtCommit\)\(\)[\s\S]*?dryRoutingLab_\.restoreNativeMixerSession/);
+  assert.match(open,/captureSecondaryResumeIntent\(\)[\s\S]*?disarmSecondaryOutput\(\)[\s\S]*?showCompletion\?nullptr:&pauseSecondary/);
+  assert.match(open,/sameRequest[\s\S]*?ownsSecondaryResumeWorkspace[\s\S]*?secondarySourceMatches[\s\S]*?retokenReattachedSecondaryIntent[\s\S]*?pendingVendorStream_/);
+  assert.doesNotMatch(open,/disconnectSecondaryOutput\(|\.openShared\(|\.start\(/);
+});
+
+test("ordinary Open captures the latest selection while background checkpoint work drains",()=>{
+  const queue=main.split("struct QueuedMixerOpen")[1].split("// Same physical Open")[0];
+  assert.match(queue,/workspace!=workspaceGeneration_[\s\S]*?due[\s\S]*?if\(mixerOpenCommitBusy\(\)\)return;[\s\S]*?std::exchange\(queuedMixerOpen_,\{\}\)[\s\S]*?openMixerFile\(next->file\)/);
+  assert.match(queue,/!archived&&mixerOpenCommitBusy\(\)[\s\S]*?queuedMixerOpen_=QueuedMixerOpen\{file,workspaceGeneration_,[\s\S]*?emitMixerSessionAck\("OPEN",\{\},file,true\)/);
+  const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
+  assert.doesNotMatch(chooser,/!save&&mixerSessionWorker_\.busy\(\)/);
+  assert.match(chooser,/if\(!save\)return safe->openMixerFile/);
+});
+
+test("Mute Solo and PFL keep a keyboard pilot mark without a persistent focus border",()=>{
+  const key=readFileSync(new URL("../src/native_mixer/MixerHardwareArtwork.h",import.meta.url),"utf8").split("class HardwareKey final")[1];
+  assert.match(key,/setWantsKeyboardFocus\(true\);[\s\S]*?if\(isStripToggle\(\)\)setMouseClickGrabsKeyboardFocus\(false\)/);
+  const focus=key.split('if(hasKeyboardFocus(false))')[1].split('}else{')[0];
+  assert.match(focus,/if\(isStripToggle\(\)\)[\s\S]*?fillRoundedRectangle\(mark,1.f\)/);
+  assert.doesNotMatch(focus,/drawRoundedRectangle|drawRect/);
+  assert.match(key,/return type==KeyKind::mute\|\|type==KeyKind::solo\|\|type==KeyKind::pfl/);
+});
