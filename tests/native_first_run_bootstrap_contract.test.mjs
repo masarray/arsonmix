@@ -245,10 +245,10 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.doesNotMatch(dismiss,/dismissed=true|setVisible|syncVisibility|stopTimer|clearStatus/);
   assert.match(toast,/drawCurrentRobot\(g\);\s*if\(bubbleDismissed\)return;/);
   assert.match(toast,/close.setVisible\(!bubbleDismissed\)[\s\S]*?grip.setSurfaces\(artworkBounds\(\).toFloat\(\),\{\}\)/);
-  assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;dismissedHint.clear\(\)/);
+  assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;(?:idleInfoAutoClosed=false;)?dismissedHint.clear\(\)/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
-  assert.match(toast,/elapsed>=life\)\{clearStatus/);
+  assert.match(toast,/elapsed>=life\)\{\s*if\(phase!=Stage::standby\)\{clearStatus\(\);return;\}/);
   assert.match(toast,/return dx\*dx\+dy\*dy<=144.f/);
   assert.doesNotMatch(toast,/dispatchAudioIo|dispatchFile|onApply|beginManualAudioSetup/);
 });
@@ -630,6 +630,7 @@ test('MAIN setup runs without a question or narration dependency; taste and gain
 });
 
 test('healthy informational status auto-closes only the bubble; choices remain visible',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
   assert.match(toast,/return phase==Stage::standby&&!bubbleDismissed&&!hasActions\(\)&&!choiceSelected&&\s*!playbackDevice.isEmpty\(\)&&isHealthyPlaybackStatus\(\)/);
   assert.match(toast,/if\(life\)return;[^\n]*\n\s*started=[^\n]*\n\s*life=5000u;/);
   assert.match(toast,/if\(idleInfoCanExpire\(\)\)\{\s*closeChatBubble\(\);[^\n]*\n\s*idleInfoAutoClosed=true;/);
@@ -637,6 +638,7 @@ test('healthy informational status auto-closes only the bubble; choices remain v
 });
 
 test('robot painter waits for next motion cue without delaying bubble expiry',()=>{
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const frame=toast.split('void scheduleNextFrame(')[1].split('bool needsNarrationEntranceRepaint(')[0];
   assert.match(frame,/remaining=life\?life-elapsed:pose.nextFrame/);
   assert.match(frame,/\?16u:pose.nextFrame/);
