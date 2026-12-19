@@ -26,6 +26,12 @@ struct NativeSmartIoToastRenderProbe {
     static void paint(NativeSmartIoToast& toast,juce::Graphics& graphics,juce::uint32 age){
         toast.paintFrame(graphics,age);
     }
+    static bool textFitsBubble(NativeSmartIoToast& toast){
+        return toast.narrationBounds.contains(toast.narrationTextBounds)&&
+            toast.narrationLayout.getHeight()>0.f&&
+            toast.narrationLayout.getHeight()<=float(toast.narrationTextBounds.getHeight())&&
+            toast.narrationLayout.getWidth()<=float(toast.narrationTextBounds.getWidth())+0.5f;
+    }
     static bool containsControl(NativeSmartIoToast& toast,juce::Component& control){
         return toast.narrationBounds.contains(toast.getLocalArea(&control,control.getLocalBounds()));
     }
@@ -4873,6 +4879,23 @@ int runBankProbe(int argc,char** argv){
             inspectNarration(NativeSmartIoToast::Stage::vocalReady,"Mic ready. Try speaking.");
             inspectNarration(NativeSmartIoToast::Stage::speech,"TWS disconnected. Waiting for output.");
             inspectNarration(NativeSmartIoToast::Stage::sessionRestored,"Latest autosaved settings restored");
+            {
+                NativeSmartIoToast narrow;
+                narrow.setPositionFile(preferences.getChildFile("narrow").getChildFile("position.txt"));
+                narrow.placeIn({10,60,220,120},220);
+                narrow.setOverlayAvailable(true);
+                auto* en=dynamic_cast<juce::Button*>(narrow.findChildWithID("mixer.smartIo.languageEn"));
+                check(en!=nullptr,"narrow toast language control");
+                en->onClick();
+                const auto announcement=juce::String::fromUTF8(
+                    "Suara tidak bisa keluar lewat perangkat tadi. Saya jaga setelan mixer kamu dan cari sambungan lain yang cocok. "
+                    "Kalau sambungannya pulih, kita bisa lanjut dengar dari perangkat terakhir.");
+                narrow.present(NativeSmartIoToast::Stage::speech,
+                    "A-very-long-unbroken-driver-name-Realtek-PS22-48kHz-USB-TWS",announcement);
+                check(NativeSmartIoToastRenderProbe::textFitsBubble(narrow)&&
+                      narrow.getDescription().contains(announcement),
+                      "long speech fits short narrow bubble and keeps full accessible text");
+            }
             sample.clearStatus();
             check(grip!=nullptr,"visible Smart I/O drag grip");
             const auto position=sample.getPosition();

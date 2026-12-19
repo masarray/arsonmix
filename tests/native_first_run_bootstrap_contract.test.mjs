@@ -375,7 +375,7 @@ test('assistant applies vocal setup only from a verified explicit action and spe
   assert.match(eligibility,/first->displayOrdinal|c.displayOrdinal==1/);
   assert.match(eligibility,/!first->effects.empty\(\)/);
   assert.match(eligibility,/requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);
-  assert.match(host,/smartIoToast.onPrepareVocal=[\s\S]*?if\(!later\)beginGuidedVocalFromCurrentInput\(\)/);
+  assert.match(host,/smartIoToast.onPrepareVocal=[\s\S]*?if\(!later\)showAssistantGoalMenu\(\)/);
   assert.match(apply,/secondaryArmed\(\)[\s\S]*?captureRequested\(\)/);
   assert.match(apply,/applyRackFile[\s\S]*?nativeTopologyMatches\(ep,rev\+1\)[\s\S]*?Stage::vocalReady/);
   assert.doesNotMatch(apply,/setMonitorEnabled|setMaster|setOutputMute|assignNewlyOpenedInput/);
@@ -408,7 +408,7 @@ test('native Player ribbon uses the canonical transport without opening its wind
   assert.match(main,/action=="playerPrevious"\)[\s\S]*?playerPendingIndex_>=0[\s\S]*?playerSelected_=index-1[\s\S]*?playSelectedMusic\(\)/);
 });
 
-test('Legacy rack presets retain their two recipes but the default Assistant invites guided setup',()=>{
+test('Legacy rack presets stay mic-local; the Assistant opens its purpose menu',()=>{
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const apply=main.split('void prepareAssistantVocal(')[1].split('void chooseFxRackFile(')[0];
@@ -419,7 +419,7 @@ test('Legacy rack presets retain their two recipes but the default Assistant inv
   assert.match(apply,/profile!="singing"&&profile!="broadcast"/);
   assert.match(apply,/if\(broadcast&&juce::String\(id\)==VocalReverbProcessor::alosisIdentity\)continue/);
   assert.match(apply,/thresholdDb=broadcast\?-21.f:-18.f[\s\S]*?makeupDb=broadcast\?1.5f:0.f/);
-  assert.match(apply,/choice.settings.ceilingDb=-2.f/);
+  assert.doesNotMatch(apply,/LimiterProcessor|EnhancerProcessor/);
 });
 
 test('the first Assistant prompt picks a persistent language without gating or changing audio',()=>{
@@ -656,7 +656,7 @@ test('a clean robot click opens a goal menu; drag and device recovery retain pri
   assert.match(host,/onGoalShortcut=\[this\]\{showAssistantGoalMenu\(\);\}/);
   const intent=host.split('void showAssistantGoalMenu()')[1].split('enum class GuidePhase')[0];
   assert.match(intent,/smartIoStartup\|\|smartIoRecoveryEpisode/);
-  assert.match(intent,/Karaoke[\s\S]*?Dengerin musik[\s\S]*?Jadi host/);
+  assert.match(intent,/Karaoke[\s\S]*?Setel musik[\s\S]*?Siaran radio/);
   assert.match(intent,/if\(outputHeld\)[\s\S]*?if\(!assistantMainReady_&&!assistantSecondaryReady_\)[\s\S]*?offerStartupAudioSetup\(\)/);
   const music=intent.split('if(goal==AssistantGoal::music)')[1].split('if(beginGuidedVocalFromCurrentInput')[0];
   assert.doesNotMatch(music,/applyAssistantInput|onResumeAudio|beginGuidedVocal|onBrowser\(4\)/);
@@ -672,4 +672,22 @@ test('chosen goal claims a fresh device recommendation and stages voice FX throu
   assert.match(host,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\)/);
   assert.match(host,/if\(guidedVocal_->goal\)return;[^\n]*one success notice/);
   assert.match(host,/Mic sudah siap di mixer\. Siarannya belum dimulai/);
+});
+
+test('Assistant keeps main effects out of MIC and advertises filters outside Mixer bank',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const toast=read('src/native_mixer/NativeSmartIoToast.h');
+  const mode=host.split('static bool assistantGoalUsesEffect(')[1].split('void advanceGuidedVocal')[0];
+  const guide=main.split('void applyGuidedVocal(')[1].split('void prepareAssistantVocal(')[0];
+  const legacy=main.split('constexpr std::array<const char*,3> fxIds{')[1].split('};')[0];
+  const ad=host.split('bool offerBrowserAdFilter(){')[1].split('bool browserAdFilterOfferVisible')[0];
+  assert.doesNotMatch(mode,/enhancer|limiter/);
+  assert.match(guide,/if\(step==GuidedVocalFx::enhancer\|\|step==GuidedVocalFx::limiter\)return finish\(false\)/);
+  assert.doesNotMatch(legacy,/Enhancer|Limiter/);
+  assert.match(main,/MusicFxAction::loudness\)\s*return row->id==p.main\?row:nullptr/);
+  assert.doesNotMatch(host,/^\s*refreshAssistantInputOffer\(\);/m);
+  assert.match(ad,/assistantOptionalSlot\(assistantHostShowing\(\)/);
+  assert.doesNotMatch(ad,/nativeActive|assistantContextReady/);
+  assert.match(toast,/reduceClipRegion\(narrationTextBounds\)/);
+  assert.match(toast,/byChar[\s\S]*?\.trimEnd\(\)\+"\.\.\."/);
 });
