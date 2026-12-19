@@ -21,6 +21,16 @@ struct KeyControlDetentMotion {
         const auto easing=std::exp(-16.f*t)*(std::cos(18.f*t)+(16.f/18.f)*std::sin(18.f*t));
         return juce::jlimit(-6.18f,6.18f,to+(from-to)*easing);
     }
+    struct GripPose {float x,y,angle,scaleX,scaleY;};
+    GripPose grip(double ms) const noexcept {
+        if(ms<=0.||ms>=durationMs||from==to)return {0,0,0,1,1};
+        const auto t=float(ms)*.001f;
+        // Separate elastic grip, like the approved WebView marker. The
+        // kick carries the direction even while the reading stays at ACK.
+        const auto stretch=.28f*std::exp(-6.f*t)*std::sin(26.f*t);
+        const auto lean=(to>from?1.f:-1.f)*std::exp(-7.f*t)*std::sin(22.f*t);
+        return {lean*4.3f,-stretch*13.f,lean*.118f,1.f+stretch*.65f,1.f+stretch};
+    }
     float pulse(double ms) const noexcept {
         if(ms<0.||ms>=durationMs)return 0.f;
         return std::exp(-0.014f*float(ms));
@@ -98,10 +108,11 @@ public:
         power.setBounds(618,7,power.extent,power.extent);close.setBounds(647,7,close.extent,close.extent);
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff14171a));g.drawImageAt(face(),0,0);
+        g.fillAll(juce::Colour(0xff14171a));g.drawImageAt(chassis(),0,0);
         const bool lit=live&&gate==Bypass::none;
         const auto impulse=lit&&detentActive?detent.pulse(detentElapsed()):0.f;
         drawDrum(g,wheel.preview.value_or(releasePreview.value_or(currentDrum())),lit,impulse);
+        drawGrip(g,detent.grip(lit&&detentActive?detentElapsed():0.));
         g.setFont(juce::Font(juce::FontOptions(23.f,juce::Font::bold)));
         if(lit)drawLamp(g,format(key),{289,217,38,27},1.f,impulse);
         else{
@@ -168,6 +179,8 @@ private:
     };
     static constexpr int stateTimer=1, motionTimer=2;
     inline static const juce::Rectangle<int> drumArea{90,80,500,116};
+    inline static const juce::Rectangle<int> gripArea{295,44,90,75};
+    inline static const juce::Rectangle<int> gripInk{309,56,62,49};
     inline static const juce::Rectangle<int> readoutArea{286,214,44,33};
     double detentElapsed()const noexcept{return juce::Time::getMillisecondCounterHiRes()-detentStart;}
     float currentDrum()const noexcept{return detentActive?detent.position(detentElapsed()):float(key);}
@@ -183,7 +196,7 @@ private:
     void timerCallback(int timer)override{
         if(timer==stateTimer){refreshHostState();return;}
         if(detentElapsed()>=KeyControlDetentMotion::durationMs)stopDetent();
-        repaint(drumArea);repaint(readoutArea);
+        repaint(drumArea);repaint(gripArea);repaint(readoutArea);
     }
     static void drawLamp(juce::Graphics& g,const juce::String& caption,
                          juce::Rectangle<int> ink,float strength,float impulse){
@@ -209,6 +222,41 @@ private:
         static const auto img=juce::ImageFileFormat::loadFrom(NativeKeyControlArtworkBinary::key_v61_face_png,NativeKeyControlArtworkBinary::key_v61_face_pngSize);
         return img;
     }
+    // Build the two layers once from the approved PNG. The horizontally
+    // brushed background and drum are reconstructed behind the old grip.
+    static const juce::Image& chassis(){
+        static const auto layer=[]{
+            auto img=face().createCopy();
+            if(!img.isValid())return img;
+            juce::Graphics g(img);
+            constexpr int x=295,y=53,w=90,h=63;
+            g.drawImage(face(),x,y,w,h,x-w,y,w,h);
+            return img;
+        }();
+        return layer;
+    }
+    static const juce::Image& gripLayer(){
+        static const auto layer=[]{
+            juce::Image img(juce::Image::ARGB,gripInk.getWidth(),gripInk.getHeight(),true);
+            juce::Graphics g(img);
+            juce::Path clip;
+            clip.addRoundedRectangle(img.getBounds().toFloat(),13.f);
+            g.reduceClipRegion(clip);
+            g.drawImageAt(face(),-gripInk.getX(),-gripInk.getY());
+            return img;
+        }();
+        return layer;
+    }
+    static void drawGrip(juce::Graphics& g,const KeyControlDetentMotion::GripPose& pose){
+        constexpr float x=340.f,y=87.f; // optical anchor near bottom of grip
+        juce::Graphics::ScopedSaveState scoped(g);
+        g.addTransform(juce::AffineTransform::scale(pose.scaleX,pose.scaleY,x,y)
+            .followedBy(juce::AffineTransform::rotation(pose.angle,x,y))
+            .translated(pose.x,pose.y));
+        g.setColour(juce::Colour(0x72000000));
+        g.fillRoundedRectangle(gripInk.toFloat().translated(0.f,3.f).reduced(1.f),13.f);
+        g.drawImageAt(gripLayer(),gripInk.getX(),gripInk.getY());
+    }
     static void setup(Button& b,const char* title,const char* id,std::function<void()> invoke){
         b.setComponentID(id);b.setButtonText(title);b.setTitle(title);b.setWantsKeyboardFocus(true);
         b.onClick=std::move(invoke);
@@ -216,8 +264,6 @@ private:
     void drawDrum(juce::Graphics& g,float value,bool lit,float impulse){
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(92,82,496,112);
-        // The grip is baked from the approved artwork; preserve its occlusion.
-        g.excludeClipRegion({308,82,64,27});
         constexpr float c=340.f,r=242.5f,stepAngle=.30f;
         const float half=r*std::sin(stepAngle*.5f);
         if(lit){
