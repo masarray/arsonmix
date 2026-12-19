@@ -257,10 +257,7 @@ private:
             if(!soundPadShowing())showMixerWorkflow(Workflow::mixer);
             dispatchAudioIo("nativeAuxSoundPad");
         };
-        quickYouTube.onClick=[this]{
-            if(!onBrowser)return;
-            showMixerWorkflow(Workflow::mixer);onBrowser(1);
-        };
+        quickYouTube.onClick=[this]{openYouTubeChannelShortcut();};
         for(auto* b:captionButtons())addChildComponent(*b);
         minimise.setTitle("Minimise"); maximise.setTitle("Maximise / restore"); close.setTitle("Close");
         minimise.onClick=[this]{if(onWindow)onWindow(WindowCommand::minimise);};
@@ -600,7 +597,7 @@ private:
             if(onBrowser){
                 menu.addSeparator();
                 menu.addItem(13,browserMenuLabel?browserMenuLabel():juce::String("Open Browser"));
-                menu.addItem(14,"YouTube");
+                menu.addItem(14,"YouTube",bool(onBrowserShortcut));
                 if(browserCanClose&&browserCanClose())menu.addItem(15,"Close Browser (stop audio)");
             }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
@@ -623,12 +620,8 @@ private:
                         return;
                     }
                     if(result>=13){
-                        if(safe->onBrowser){
-                            // An explicit YouTube request must reveal its dock,
-                            // not start navigation behind Record/DLMS.
-                            if(result==14)safe->showMixerWorkflow(Workflow::mixer);
-                            safe->onBrowser(result-13);
-                        }
+                        if(result==14)safe->openYouTubeChannelShortcut();
+                        else if(safe->onBrowser)safe->onBrowser(result-13);
                         return;
                     }
                     if(result>=9){
@@ -1302,7 +1295,7 @@ public:
                 for(auto it=caps.rbegin();it!=caps.rend();++it)(*it)->setBounds(centredChrome(bar.removeFromRight(getWidth()<=1000?30:34),32));
             }
             if(nativeSelected){
-                quickYouTube.setVisible(bool(onBrowser));
+                quickYouTube.setVisible(bool(onBrowserShortcut));
                 for(auto* b:{&quickYouTube,&quickSoundPad,&quickPlayer})
                     if(b->isVisible())b->setBounds(centredChrome(bar.removeFromRight(28),24).reduced(2,0));
                 // Recovery only: the playing mixer has no click-to-stop control.
@@ -2512,7 +2505,14 @@ private:
     }
     BrowserServiceButton browserSuno{"Suno",officialSunoShortcutIcon()};
     static constexpr std::array<const char*,5> browserShortcuts{
-        "https://www.youtube.com/","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/","https://suno.com/"};
+        "https://www.youtube.com/@sonkupik","https://open.spotify.com/","https://soundcloud.com/","https://music.apple.com/","https://suno.com/"};
+    void openYouTubeChannelShortcut(){
+        if(!onBrowserShortcut)return;
+        // Reveal the dock and explicitly navigate even if another YouTube
+        // page is retained. Browser toggle and browser restore stay as-is.
+        showMixerWorkflow(Workflow::mixer);
+        onBrowserShortcut(browserShortcuts.front());
+    }
     juce::Label browserTransportReadout;
     prism::OpticalKey browserPlayPause{"Play / Pause",NativeMixerArtworkBinary::player_optical_play_svg,
         NativeMixerArtworkBinary::player_optical_play_svgSize,19,true};
