@@ -4531,14 +4531,13 @@ int main(){
         "Maono VC Out 1","Maono VC Out 2","Maono VC Out 3","Maono VC Out 4",
         "Maono Loopback 1","Maono Loopback 2"};
     auto legacyMaono=maonoSaved;legacyMaono.resumeMain.reset();
-    assert(MixerDeviceBindingPolicy::eligibleColdLegacyAsioMainRecovery(legacyMaono));
     assert(MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono MIC In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono MIC In 2"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Line In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Loopback Mic In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono VC Mic In 1"));
     auto stoppedAtLaunch=maonoSaved;stoppedAtLaunch.resumeMain=false;
-    assert(!MixerDeviceBindingPolicy::eligibleColdLegacyAsioMainRecovery(stoppedAtLaunch));
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(stoppedAtLaunch,liveMaono,8));
     auto separateMon=legacyMaono;separateMon.outputs.monitorEnabled=true;
     assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(separateMon));
     auto alteredIdentity=legacyMaono;alteredIdentity.binding.capture="Different capture device";
@@ -4568,6 +4567,25 @@ int main(){
         sparseHardware,{4,0,1,-1,-1,false}));
     assert(!MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(
         sparseHardware,{4,2,3,-1,-1,false}));
+    // Field topology: two legacy generic MAIN pins, now eight enabled
+    // vendor pins; independent non-overlapping EXT must not veto MAIN.
+    auto coldField=maonoSaved;
+    coldField.externalOutputs.push_back({{1},2,3,"Maono VC Out 1","Maono VC Out 2","Maono ASIO",false});
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        coldField,liveMaono,8,BindingMode::verifiedAsioRestart).valid());
+    auto coldStop=coldField;coldStop.resumeMain=false;
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldStop,liveMaono,8));
+    auto coldConflict=coldField;coldConflict.externalOutputs.front().left=0;
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldConflict,liveMaono,8));
+    auto coldUnnamed=coldField;coldUnnamed.binding.outputNames.clear();
+    assert(MixerDeviceBindingPolicy::projectColdAsioMain(coldUnnamed,liveMaono,8));
+    assert(MixerDeviceBindingPolicy::projectColdAsioMain(coldField,liveMaono,8));
+    const auto coldFieldOut=MixerDeviceBindingPolicy::proposedOutputs(
+        coldField,liveMaono,8,BindingMode::verifiedAsioRestart);
+    assert(coldFieldOut.valid() && coldFieldOut.mainL==0 && coldFieldOut.mainR==1);
+    assert(MixerDeviceBindingPolicy::apply(coldField,liveMaono,coldFieldOut,2,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(coldField.externalOutputs.size()==1 && coldField.externalOutputs.front().left==2);
     auto resumedMaono=maonoSaved;
     assert(MixerDeviceBindingPolicy::apply(resumedMaono,liveMaono,recoveredHp,2,
         BindingMode::verifiedAsioRestart).isEmpty());

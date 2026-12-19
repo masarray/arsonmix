@@ -13028,28 +13028,26 @@ private:
                 bindingMode=mode;
         }
 #if defined(_WIN32)
-        // A legacy HEAD without a MAIN intent has the same startup resume
-        // default as Recovery::plan. Project that default only for the
-        // already pinned driver and a uniquely verified hardware pair. This
-        // also admits playback-only legacy sessions with an intact pair:
-        // a missing mic must not keep their otherwise valid MAIN disarmed.
+        // Cold saved ASIO session: recover MAIN on the already pinned driver
+        // before preparing FX. Revalidate the resulting graph via the same
+        // verified restart path; no reopen, disk rewrite, or forced unmute.
         if(startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact&&
            checkpoint.source==Recovery::Source::head&&!startupAudioSetupMissingProfile_&&
-           !operatorOutputMuted_&&engine_.hasPristineStartupMixer()){
+           !operatorOutputMuted_&&engine_.hasPristineStartupMixer()&&doc.binding.backend=="ASIO"){
             using Policy=armix::session::MixerDeviceBindingPolicy;
-            if(Policy::eligibleColdLegacyAsioMainRecovery(doc)&&engine_.matchesPinnedAsioDriver(doc.binding.playback)){
-                LiveAudioEngine::MixerBindingInspection current;
-                const auto mode=MixerBindingMode::verifiedAsioRestart;
-                if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()){
-                    auto draft=doc;
-                    draft.resumeMain=true; // in-memory projection, never a disk write
+            LiveAudioEngine::MixerBindingInspection current;
+            const auto mode=MixerBindingMode::verifiedAsioRestart;
+            if(engine_.matchesPinnedAsioDriver(doc.binding.playback)&&
+               engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()){
+                auto draft=doc;
+                if(Policy::projectColdAsioMain(draft,current.live,current.pins.outputCount)){
                     const auto recovered=Policy::proposedOutputs(draft,current.live,current.pins.outputCount,mode);
-                    if(Policy::sameVerifiedPhysicalAsioMain(current.live,recovered)&&
-                       Policy::apply(draft,current.live,recovered,current.callbackInputs,mode).isEmpty()){
-                        doc.resumeMain=true;
+                    auto verified=draft;
+                    if(Policy::apply(verified,current.live,recovered,current.callbackInputs,mode).isEmpty()){
+                        doc=std::move(draft);
                         bindingMode=mode;
                         diagnostics_.record("STARTUP_ASIO_MAIN_REBIND_ADMITTED",
-                            "Legacy session on pinned driver; verified hardware MAIN pair");
+                            "Pinned driver, verified hardware MAIN pair");
                     }
                 }
             }
