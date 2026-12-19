@@ -557,3 +557,14 @@ test('explicit vocal setup follows the prepared FX with a single verified mic pa
   assert.ok(rack.includes('assistantInputSuggestion(p,snapshot)!=strip->id'));
   assert.ok(rack.includes('armix::device::isPhysicalAsioMicOne(label)'));
 });
+
+test('Karaoke applies the portable source layout and factory-only levels without opening UI or device',()=>{
+  const mode=native.split('void finishAssistantGoal')[1].split('enum class GuidePhase')[0];
+  assert.match(mode,/goal==AssistantGoal::karaoke[\s\S]*?scheduleKaraokeStarter\(\)/);
+  const service=native.split('void serviceKaraokeStarter(){')[1].split('void finishAssistantGoal')[0];
+  assert.match(service,/job.epoch!=p.epoch\|\|job.workspace!=p.workspace/);
+  assert.match(service,/assistantKaraokeMediaTarget\(p,state,2,browser\)/);
+  assert.match(service,/assistantKaraokeMediaTarget\(p,state,3,pads\)/);
+  assert.match(service,/physicalChoiceMatches\(state,row->id,false,browser\)[\s\S]*?SET_INPUT_GAIN",-10[\s\S]*?SET_FADER",0/);
+  assert.doesNotMatch(service,/openAudioIo|openNativeSoundPad|triggerSoundPad|setOutputMuted/);
+});
