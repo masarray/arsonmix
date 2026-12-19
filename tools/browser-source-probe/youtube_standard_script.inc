@@ -60,7 +60,10 @@ R"ARSONYT(
         try {
             const url = new URL(address);
             return url.origin === 'https://www.youtube.com' &&
-                (/^\/youtubei\/v1\/player\/?$/.test(url.pathname) || url.pathname === '/get_watch');
+                (/^\/youtubei\/v1\/(?:player|get_watch)\/?$/.test(url.pathname) ||
+                 url.pathname === '/get_watch' ||
+                 (url.pathname === '/playlist' && !!url.searchParams.get('list')) ||
+                 (url.pathname === '/watch' && !!url.searchParams.get('v')));
         } catch (_) { return false; }
     }
     const stringify = JSON.stringify;
