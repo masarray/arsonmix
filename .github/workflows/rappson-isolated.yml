@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -45,7 +45,7 @@ jobs:
           cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
           cmake --build build-rappson --target rappson_render --parallel 2
           python3 tools/rappson/qualify_vocals.py build-rappson/rappson_render rappson-vocal-qa
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rappson-vocal-qualification
           path: rappson-vocal-qa/
@@ -57,11 +57,11 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -119,7 +119,7 @@ jobs:
           @('RappSon experimental FIELD candidate. Full automated qualification is separate; do not use in a live show or distribute as a release.', 'Close ArSonMix and other VST hosts. Back up the existing RappSon.vst3 bundle and Show. Copy the complete RappSon.vst3 directory to your VST3 scan location; rescan. Test in a separate Show at safe monitor levels. Keep the prior binary for rollback.', 'Verify the binary SHA256 against buildinfo.json. Profile changes require host audio reinitialization; transport stop alone may not reprepare. Report requested/active profile, host build, audio device/driver, sample rate and buffer.', 'For formal FAT, use the fully qualified artifact and M5D_FIELD_FAT.md from the corresponding source.') | Set-Content (Join-Path $root 'FIELD-README.txt')
           Write-Host "FIELD_BINARY_SHA256=$hash"
       - name: Publish FIELD build immediately
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rappson-vst3-windows-x64-field
           path: rappson-field/
@@ -153,7 +153,7 @@ jobs:
           Copy-Item 'rappson-assets/OFL.txt' 'rappson-candidate/OFL.txt'
           $hash = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
           @{sourceCommit=(git rev-parse HEAD).Trim(); binarySha256=$hash; status='UNQUALIFIED_DIAGNOSTIC_ONLY'} | ConvertTo-Json | Set-Content 'rappson-candidate/buildinfo.json'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rappson-unqualified-diagnostic-candidate
           path: rappson-candidate/
@@ -179,7 +179,7 @@ jobs:
           Get-FileHash $bin -Algorithm SHA256 | Format-List
       - name: Upload test diagnostics on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rappson-native-failed-diagnostics
           path: |
@@ -189,7 +189,7 @@ jobs:
             rappson-host-stderr.txt
             rappson-host-receipt.json
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rappson-native-preview-and-visual
           path: |
@@ -219,7 +219,7 @@ jobs:
           Get-Content $stderr
           if ($p.ExitCode -ne 0) { throw "PLUGINVAL_FAILED $($p.ExitCode)" }
           if (!(Select-String -Path $stdout -Pattern '\bSUCCESS\b|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-pluginval-log
@@ -227,7 +227,7 @@ jobs:
             pluginval-stdout.txt
             pluginval-stderr.txt
           if-no-files-found: ignore
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         with:
           repository: steinbergmedia/vst3sdk
@@ -271,7 +271,7 @@ jobs:
           $meta = Get-Content 'rappson-candidate/buildinfo.json' -Raw | ConvertFrom-Json
           if ($meta.binarySha256 -ne $hash -or $meta.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'CANDIDATE_PROVENANCE_CHANGED' }
           @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;hostProgramName='Default';hostProgramCount=1;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-steinberg-sdk-validation
@@ -286,7 +286,7 @@ jobs:
           $info.status = 'AUTOMATED_HOST_PLUGINVAL_SDK_QUALIFIED'
           $info | ConvertTo-Json | Set-Content $file
       - if: ${{ !cancelled() && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' && steps.licences.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rappson-vst3-windows-x64-qualified
           path: |
