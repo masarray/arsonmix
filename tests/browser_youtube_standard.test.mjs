@@ -181,3 +181,23 @@ test('assistant waits for the runtime receipt and does not restart playback', ()
     assert.match(flow,/now>=browserAdDeadline_/);
     assert.doesNotMatch(flow,/Reload|reload|audioSessionActive|\.pause\(|setAdFilter\(/);
 });
+
+test('filters get_watch and Mix responses without touching media or unrelated URLs', async () => {
+    const {evalJS, Response, XMLHttpRequest} = make();
+    const raw=JSON.stringify([{playerResponse:evalJS(player)},{adSlots:[42]}]);
+    for (const route of ['/youtubei/v1/get_watch?prettyPrint=false','/get_watch',
+        '/playlist?list=RD123','/watch?v=123&list=RD123&start_radio=1']) {
+        const url='https://www.youtube.com'+route;
+        const res=new Response(url,raw);
+        for(const received of [await res.text(),new XMLHttpRequest(url,raw).responseText]){
+            const [watch,unrelated]=JSON.parse(received);
+            assert.equal(watch.playerResponse.adSlots,undefined);
+            assert.equal(watch.playerResponse.streamingData.adaptiveFormats[0].url,'https://media.example/video');
+            assert.deepEqual(unrelated.adSlots,[42]);
+        }
+        assert.equal(res.calls,1);
+        assert.equal(await new Response(url,'<!doctype html><p>Watch</p>').text(),'<!doctype html><p>Watch</p>');
+    }
+    for(const route of ['/watch','/playlist','/youtubei/v1/get_watch_more','/youtubei/v1/next'])
+        assert.equal(await new Response('https://www.youtube.com'+route,raw).text(),raw);
+});
