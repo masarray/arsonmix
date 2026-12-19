@@ -957,10 +957,15 @@ public:
     // The JUCE ASIO device may restart itself after a control panel change.
     // Reauthorize only the previously approved driver class and session.
     bool sameRetainedAsioDriver() {
+        return acceptedMixerBinding_&&matchesPinnedAsioDriver(acceptedMixerBinding_->playback);
+    }
+    // Cold restore has no retained render graph. It must still prove the
+    // selected, pre/post-open pinned ASIO driver, never a name-only route.
+    bool matchesPinnedAsioDriver(const juce::String& playback) {
         if(driverReadbackBlocked_)return false;
         auto* device=deviceManager_.getCurrentAudioDevice();
-        if(!device || !acceptedMixerBinding_ || !asioPinnedRegistration_.valid() ||
-           device->getTypeName()!="ASIO" || device->getName()!=acceptedMixerBinding_->playback)return false;
+        if(!device || !asioPinnedRegistration_.valid() ||
+           device->getTypeName()!="ASIO" || device->getName()!=playback)return false;
         const auto registered=armix::device::AsioRegistryIdentityProbe::resolve(
             std::wstring(device->getName().toWideCharPointer()));
         return registered.registration.ok() &&
