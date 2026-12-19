@@ -24,6 +24,12 @@ int main(int argc,char** argv){
     const KeyControlDetentMotion end{5.9f,6.f};
     check(end.position(175.)<=6.18f&&end.position(1000.)==6.f,"bounded boundary after a rapid retarget");
     juce::ScopedJuceInitialiser_GUI gui;
+    const auto& cap=armix::builtin_fx::detail::keyControlGripLayer();
+    check(cap.getPixelAt(0,0).getAlpha()==0,"only geometry outside the metal silhouette is transparent");
+    for(int y=9;y<40;++y)for(int x=12;x<50;++x)
+        check(cap.getPixelAt(x,y).getAlpha()==255,"metal grip must fully occlude the moving drum");
+    check(cap.getPixelAt(16,4).getBrightness()>cap.getPixelAt(16,38).getBrightness()+.28f,
+          "a defined chrome highlight contrasts with the lower metal shading");
     KeyControlProcessor p;p.prepareToPlay(48000.,128);p.sealForRealtime();
     check(p.isReady(),"actual processor prepared");
     auto editor=armix::ui::createHostedAudioEditor(p);
