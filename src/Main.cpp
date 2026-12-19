@@ -14564,6 +14564,27 @@ private:
                     return fx;
                 };
             }
+            if(step==GuidedVocalFx::enhancer){
+                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
+                    auto fx=prepareNativeBuiltInFx<EnhancerProcessor>(rate,frames,nullptr,0);
+                    auto* processor=dynamic_cast<EnhancerProcessor*>(fx.get());
+                    enhancer::StateCodec::Bytes bytes{};
+                    const enhancer::Parameters gentle{.22f,.12f,.23f,.30f,.0f,-2.f,true};
+                    if(!processor||!enhancer::StateCodec::encode(gentle,bytes)||
+                       !processor->restoreUnpublishedState(bytes.data(),static_cast<int>(bytes.size())))return {};
+                    return fx;
+                };
+            }
+            if(step==GuidedVocalFx::limiter){
+                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
+                    auto fx=prepareNativeBuiltInFx<LimiterProcessor>(rate,frames,nullptr,0);
+                    auto* processor=dynamic_cast<LimiterProcessor*>(fx.get());
+                    LimiterProcessor::Selection choice;
+                    choice.settings.gainDb=0.f;choice.settings.ceilingDb=-2.f;choice.preset=-1;
+                    if(!processor||!processor->applyUnpublishedState(choice,{}))return {};
+                    return fx;
+                };
+            }
             if(step==GuidedVocalFx::delay)preset="Smart Live";
             if(step==GuidedVocalFx::reverb){
                 // Reverb-Sis owns the shipped Live Ballad program. Stage it

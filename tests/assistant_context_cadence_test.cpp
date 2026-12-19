@@ -5,6 +5,9 @@
 using armix::device::AssistantContextCadence;
 int main(){
     using namespace armix::native_mixer;
+    assert(isGuidedVocalEffect(GuidedVocalFx::enhancer,"armix.builtin.enhancer.v1"));
+    assert(isGuidedVocalEffect(GuidedVocalFx::limiter,"armix.builtin.limiter.v1"));
+    assert(!isGuidedVocalEffect(GuidedVocalFx::enhancer,"armix.builtin.limiter.v1"));
     GuidedMicSignal mic;
     for(unsigned i=1;i<12;++i)assert(!mic.observe(i*100,i,-60.f)); // no signal
     for(unsigned i=12;i<22;++i)assert(!mic.observe(i*100,i,-30.f)); // steady floor

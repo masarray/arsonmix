@@ -844,7 +844,7 @@ private:
             soundPadOffer?(soundPadHasStarterEffects?
                 local("I have four sound effects for you. Want to try them?","Saya sudah siapkan empat efek suara. Mau mencobanya?"):
                 local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):guidedVocalQuestion.isNotEmpty()?guidedVocalQuestion:
-            vocalOffer?local("Want to set up your mic and learn each vocal effect?","Mau saya pandu siapkan mic dan efek vokalnya satu per satu?"):
+            vocalOffer?local("Want help setting up your mic, compressor and limiter?","Mau saya bantu siapkan mic, kompresor, dan limiter?"):
             browserAdOffer?local("Want me to block distracting ads in the Browser?","Mau saya bantu blokir iklan yang mengganggu di Browser?"):"";
         relayoutPlacement();
         resized();repaint();

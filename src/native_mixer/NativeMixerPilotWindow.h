@@ -1615,6 +1615,8 @@ private:
             case GuidedVocalFx::eq:return "Parametric EQ";
             case GuidedVocalFx::reverb:return "Reverb-Sis";
             case GuidedVocalFx::delay:return "Vocal Delay";
+            case GuidedVocalFx::enhancer:return "Enhancer";
+            case GuidedVocalFx::limiter:return "Limiter";
             case GuidedVocalFx::done:return "";
         }
         return "";
@@ -1626,6 +1628,8 @@ private:
             case GuidedVocalFx::eq:return smartIoToast.local("Add EQ to shape your vocal tone?","Mau tambahkan EQ untuk membentuk warna suara?");
             case GuidedVocalFx::reverb:return smartIoToast.local("Try Reverb-Sis with Live Ballad?","Mau coba nuansa ruang lewat Reverb-Sis preset Live Ballad?");
             case GuidedVocalFx::delay:return smartIoToast.local("Add Vocal Delay for an echo at the ends of phrases?","Mau tambahkan Vocal Delay untuk gema di ujung kalimat?");
+            case GuidedVocalFx::enhancer:return smartIoToast.local("Add a gentle Enhancer to bring your voice forward?","Mau saya pasang Enhancer ringan supaya vokal lebih jelas?");
+            case GuidedVocalFx::limiter:return smartIoToast.local("Add a limiter to tame sudden peaks?","Mau saya pasang Limiter untuk menahan puncak suara?");
             case GuidedVocalFx::done:return {};
         }
         return {};
