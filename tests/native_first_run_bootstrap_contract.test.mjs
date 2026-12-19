@@ -573,6 +573,7 @@ test('cold saved vendor ASIO reuses verified MAIN recovery without an Apply clic
 
 
 test('failed startup MAIN restore permits only verified Browser playback and keeps recovery pending',()=>{
+  const engine=readFileSync(new URL('../src/LiveAudioEngine.h',import.meta.url),'utf8');
   const proof=engine.split('bool verifiedColdAsioMediaStarter()')[1].split('// CONTROL only, after accepted explicit Audio Setup')[0];
   assert.match(proof,/hasPristineStartupMixer\(\)[\s\S]*?allOutputsDisarmed\(\)[\s\S]*?matchesPinnedAsioDriver[\s\S]*?inspectNativeMixerSessionBinding[\s\S]*?acceptedMainCallbackPair[\s\S]*?sameVerifiedPhysicalAsioMain/);
   assert.doesNotMatch(proof,/setMonitorEnabled|setOutputMuted|openSelectedAudioDevice/);
