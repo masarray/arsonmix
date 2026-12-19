@@ -1219,7 +1219,10 @@ private:
         const auto pose=smartIoRobotPose(age,motionStarted,phase==Stage::recovery&&needsManualHelp);
         const auto remaining=life?life-elapsed:pose.nextFrame;
         const auto frame=age<settleEnds||(!narrationBounds.isEmpty()&&!narrationEntranceSettled&&elapsed<speechEntranceMs+16u)?16u:pose.nextFrame;
-        startTimer(int(juce::jmax(1u,juce::jmin(120u,juce::jmin(remaining,frame)))));
+        // The pose already schedules its next changing pixel. Do not redraw a
+        // static face every 120 ms; active motion still wakes at 16 ms.
+        // Keep a bounded wake even if an animation has no forthcoming cue.
+        startTimer(int(juce::jlimit(1u,1500u,juce::jmin(remaining,frame))));
     }
     bool needsNarrationEntranceRepaint(juce::uint32 elapsed) noexcept {
         if(narrationBounds.isEmpty()||narrationEntranceSettled)return false;

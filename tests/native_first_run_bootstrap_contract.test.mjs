@@ -635,3 +635,12 @@ test('healthy informational status auto-closes only the bubble; choices remain v
   assert.match(toast,/if\(idleInfoCanExpire\(\)\)\{\s*closeChatBubble\(\);[^\n]*\n\s*idleInfoAutoClosed=true;/);
   assert.match(toast,/const bool newStatus=idleInfoAutoClosed&&!isHealthyPlaybackStatus\(\)/);
 });
+
+test('robot painter waits for next motion cue without delaying bubble expiry',()=>{
+  const frame=toast.split('void scheduleNextFrame(')[1].split('bool needsNarrationEntranceRepaint(')[0];
+  assert.match(frame,/remaining=life\?life-elapsed:pose.nextFrame/);
+  assert.match(frame,/\?16u:pose.nextFrame/);
+  assert.match(frame,/jlimit\(1u,1500u,juce::jmin\(remaining,frame\)\)/);
+  assert.doesNotMatch(frame,/jmin\(120u/);
+  assert.match(toast,/repaint\(robotRepaintBounds\(\)\)/);
+});
