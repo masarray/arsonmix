@@ -10,7 +10,24 @@
 #include <optional>
 
 namespace armix::builtin_fx {
-class KeyControlNativeEditor final : public juce::AudioProcessorEditor, private juce::Timer {
+// Closed-form damped detent response. Time is supplied by the UI only; the
+// render position can never become an audio parameter or a new edit request.
+struct KeyControlDetentMotion {
+    float from=0.f, to=0.f;
+    static constexpr double durationMs=310.;
+    float position(double ms) const noexcept {
+        if(ms>=durationMs)return to;
+        const auto t=float(juce::jmax(0.,ms))*.001f;
+        const auto easing=std::exp(-16.f*t)*(std::cos(18.f*t)+(16.f/18.f)*std::sin(18.f*t));
+        return juce::jlimit(-6.18f,6.18f,to+(from-to)*easing);
+    }
+    float pulse(double ms) const noexcept {
+        if(ms<0.||ms>=durationMs)return 0.f;
+        return std::exp(-0.014f*float(ms));
+    }
+};
+
+class KeyControlNativeEditor final : public juce::AudioProcessorEditor, private juce::MultiTimer {
     using Bypass=armix::ui::BuiltInFxBypass;
 public:
     struct Host {
@@ -35,7 +52,11 @@ public:
         setSize(680,266);refreshHostState();
     }
     void bindHost(Host value){host=std::move(value);refreshHostState();}
-    void setHostVisible(bool visible){if(visible){refreshHostState();startTimerHz(30);}else{stopTimer();wheel.cancel();}}
+    void setHostVisible(bool visible){
+        hostVisible=visible;
+        if(visible){refreshHostState();startTimer(stateTimer,33);}
+        else{stopTimer(stateTimer);stopDetent();releasePreview.reset();wheel.cancel();}
+    }
     void refreshHostState(){
         const bool retainedNow=retained();
         const bool editable=retainedNow&&host.canEdit&&host.canEdit()&&!processor.faulted()&&processor.isReady();
@@ -43,6 +64,14 @@ public:
         const auto bypass=retainedNow&&host.bypass?host.bypass():Bypass::none;
         const bool waiting=retainedNow&&!processor.stateSnapshotQuiescent();
         if(waiting||!editable)wheel.cancel();
+        if(!retainedNow||bypass!=Bypass::none){stopDetent();releasePreview.reset();}
+        if(accepted!=key&&live&&editable&&hostVisible&&bypass==Bypass::none){
+            const auto beginning=releasePreview.value_or(currentDrum());
+            moveDrum(beginning,accepted);
+        }else if(!waiting&&releasePreview){
+            if(hostVisible&&editable&&bypass==Bypass::none)moveDrum(*releasePreview,accepted);
+            else releasePreview.reset();
+        }
         wheel.setEnabled(editable&&!waiting);down.setEnabled(editable&&!waiting&&accepted>-6);
         up.setEnabled(editable&&!waiting&&accepted<6);reset.setEnabled(editable&&!waiting);
         power.present(armix::ui::captionPowerFromReadback(retainedNow,bypass),
@@ -70,10 +99,15 @@ public:
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff14171a));g.drawImageAt(face(),0,0);
-        drawDrum(g,wheel.preview.value_or(float(key)));
-        g.setColour(juce::Colour(live?0xfff5bd72:0xffb0aaa1));
+        const bool lit=live&&gate==Bypass::none;
+        const auto impulse=lit&&detentActive?detent.pulse(detentElapsed()):0.f;
+        drawDrum(g,wheel.preview.value_or(releasePreview.value_or(currentDrum())),lit,impulse);
         g.setFont(juce::Font(juce::FontOptions(23.f,juce::Font::bold)));
-        g.drawText(live?format(key):juce::String::fromUTF8("—"),289,217,38,27,juce::Justification::centred);
+        if(lit)drawLamp(g,format(key),{289,217,38,27},1.f,impulse);
+        else{
+            g.setColour(juce::Colour(0xffb0aaa1));
+            g.drawText(live?format(key):juce::String::fromUTF8("—"),289,217,38,27,juce::Justification::centred);
+        }
     }
     void paintOverChildren(juce::Graphics& g)override{armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),37,gate);}
 private:
@@ -100,12 +134,16 @@ private:
             return false;
         }
         void mouseDown(const juce::MouseEvent& e)override{
-            if(e.mods.isLeftButtonDown()&&isEnabled()){grabKeyboardFocus();anchor=owner.key;preview=float(anchor);armed=true;}
+            if(e.mods.isLeftButtonDown()&&isEnabled()){
+                grabKeyboardFocus();anchor=owner.key;start=owner.currentDrum();
+                owner.stopDetent();preview=start;armed=true;
+            }
         }
         void mouseDrag(const juce::MouseEvent& e)override{
             if(!armed)return;
-            preview=juce::jlimit(-6.f,6.f,float(anchor)-float(e.getDistanceFromDragStartX())/72.8f);
-            owner.repaint(90,80,500,116);
+            const auto linear=juce::jlimit(-6.f,6.f,start-float(e.getDistanceFromDragStartX())/72.8f);
+            preview=linear-.105f*std::sin(juce::MathConstants<float>::twoPi*linear);
+            owner.repaint(drumArea);
         }
         void mouseUp(const juce::MouseEvent& e)override{
             if(!armed)return;
@@ -113,6 +151,7 @@ private:
             const int value=e.getDistanceFromDragStart()<4&&e.y>=24?
                 juce::jlimit(-6,6,anchor+int(std::lround(std::asin(juce::jlimit(-.999f,.999f,(e.position.x-250.f)/242.5f))/.30f))):
                 int(std::lround(*preview));
+            owner.releasePreview=preview;
             cancel();owner.send(value);
         }
         void mouseDoubleClick(const juce::MouseEvent&)override{cancel();owner.send(0);}
@@ -120,17 +159,48 @@ private:
             const float value=std::abs(d.deltaY)>=std::abs(d.deltaX)?d.deltaY:d.deltaX;
             if(!d.isInertial&&value!=0)owner.step(value>0?-1:1);
         }
-        void cancel(){if(!armed)return;armed=false;preview.reset();owner.repaint(90,80,500,116);}
+        void cancel(){if(!armed)return;armed=false;preview.reset();owner.repaint(drumArea);}
         KeyControlNativeEditor& owner;
         std::optional<float> preview;
         int anchor=0;
+        float start=0.f;
         bool armed=false;
     };
-    void timerCallback()override{refreshHostState();}
+    static constexpr int stateTimer=1, motionTimer=2;
+    inline static const juce::Rectangle<int> drumArea{90,80,500,116};
+    inline static const juce::Rectangle<int> readoutArea{286,214,44,33};
+    double detentElapsed()const noexcept{return juce::Time::getMillisecondCounterHiRes()-detentStart;}
+    float currentDrum()const noexcept{return detentActive?detent.position(detentElapsed()):float(key);}
+    void stopDetent(){stopTimer(motionTimer);detentActive=false;}
+    void moveDrum(float from,int to){
+        releasePreview.reset();
+        // No perpetual animation; the native rack's normal readback timer
+        // retains its cadence. Only the drum and LCD are damaged per frame.
+        if(std::abs(from-float(to))<.006f){stopDetent();repaint(drumArea);return;}
+        detent={from,float(to)};detentStart=juce::Time::getMillisecondCounterHiRes();
+        detentActive=true;startTimer(motionTimer,16);
+    }
+    void timerCallback(int timer)override{
+        if(timer==stateTimer){refreshHostState();return;}
+        if(detentElapsed()>=KeyControlDetentMotion::durationMs)stopDetent();
+        repaint(drumArea);repaint(readoutArea);
+    }
+    static void drawLamp(juce::Graphics& g,const juce::String& caption,
+                         juce::Rectangle<int> ink,float strength,float impulse){
+        g.setColour(juce::Colour(0xffff8e23).withAlpha(strength*(.13f+.14f*impulse)));
+        for(const auto offset:{juce::Point<int>{-2,0},juce::Point<int>{2,0},juce::Point<int>{0,-2},juce::Point<int>{0,2}})
+            g.drawText(caption,ink.translated(offset.x,offset.y),juce::Justification::centred);
+        g.setColour(juce::Colour(0xffffb04b).withAlpha(strength*.38f));
+        g.drawText(caption,ink.translated(0,1),juce::Justification::centred);
+        g.setColour(juce::Colour(0xffffd394).withAlpha(strength));
+        g.drawText(caption,ink,juce::Justification::centred);
+    }
     void step(int delta){send(juce::jlimit(-6,6,key+delta));}
     void send(int requested){
         if(!host.submit||!host.canEdit||!host.canEdit()||!retained()||
-           !processor.stateSnapshotQuiescent()||requested==processor.acceptedKey())return;
+           !processor.stateSnapshotQuiescent()||requested==processor.acceptedKey()){
+            refreshHostState();return;
+        }
         (void)host.submit(requested,processor.acceptedRevision());refreshHostState();
     }
     bool retained()const{return host.retained&&host.retained();}
@@ -143,15 +213,22 @@ private:
         b.setComponentID(id);b.setButtonText(title);b.setTitle(title);b.setWantsKeyboardFocus(true);
         b.onClick=std::move(invoke);
     }
-    void drawDrum(juce::Graphics& g,float value){
+    void drawDrum(juce::Graphics& g,float value,bool lit,float impulse){
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(92,82,496,112);
         // The grip is baked from the approved artwork; preserve its occlusion.
         g.excludeClipRegion({308,82,64,27});
         constexpr float c=340.f,r=242.5f,stepAngle=.30f;
         const float half=r*std::sin(stepAngle*.5f);
-        juce::ColourGradient light(juce::Colour(0x00e9a54a),c-half-3,0,juce::Colour(0x00e9a54a),c+half+3,0,false);
-        light.addColour(.5,juce::Colour(0x26e9a54a));g.setGradientFill(light);g.fillRect(c-half-3,82.f,2*half+6,112.f);
+        if(lit){
+            const auto amber=juce::Colour(0xffffa33c);
+            const auto clear=amber.withAlpha(0.f);
+            juce::ColourGradient light(clear,c-half-3,0,clear,c+half+3,0,false);
+            light.addColour(.18,amber.withAlpha(.065f));
+            light.addColour(.50,amber.withAlpha(.20f+.13f*impulse));
+            light.addColour(.82,amber.withAlpha(.065f));
+            g.setGradientFill(light);g.fillRect(c-half-3,82.f,2*half+6,112.f);
+        }
         for(int i=-7;i<=6;++i){
             const float theta=(float(i)+.5f-value)*stepAngle;
             if(std::abs(theta)>=1.55f)continue;
@@ -163,17 +240,31 @@ private:
             const float delta=float(i)-value,theta=delta*stepAngle;
             if(std::abs(theta)>=1.55f)continue;
             const float x=c+r*std::sin(theta),z=std::cos(theta),hot=std::exp(-5.29f*delta*delta);
-            g.setColour(juce::Colour(0xffb1b9bf).interpolatedWith(juce::Colour(0xffffcb82),hot).withAlpha(std::pow(z,.85f)));
+            const auto opacity=std::pow(z,.85f);
+            const juce::Rectangle<int> ink{int(std::lround(x))-28,124,56,35};
             auto font=juce::Font(juce::FontOptions(26.f*(.76f+.24f*z),juce::Font::bold));
             font.setHorizontalScale(z);g.setFont(font);
-            g.drawText(format(i),int(std::lround(x))-28,124,56,35,juce::Justification::centred);
+            const auto caption=format(i);
+            g.setColour(juce::Colour(0xffb9c1c8).withAlpha(opacity));
+            g.drawText(caption,ink,juce::Justification::centred);
+            if(lit&&hot>.025f)drawLamp(g,caption,ink,hot*opacity,impulse);
+            g.setColour((lit&&hot>.5f?juce::Colour(0xffffc170):juce::Colour(0xff6e777d)).withAlpha(opacity));
+            g.fillRoundedRectangle(x-z,116.f,z*2.f,3.f,.7f);
+            g.fillRoundedRectangle(x-z,168.f,z*2.f,3.f,.7f);
         }
         juce::ColourGradient shade(juce::Colours::black,92,0,juce::Colours::black,588,0,false);
         shade.addColour(.07,juce::Colour(0xbb000000));shade.addColour(.25,juce::Colours::transparentBlack);
         shade.addColour(.75,juce::Colours::transparentBlack);shade.addColour(.93,juce::Colour(0xbb000000));
         g.setGradientFill(shade);g.fillRect(92,82,496,112);
-        g.setColour(juce::Colour(0x9ae7a251));
-        for(float side:{-1.f,1.f})g.drawVerticalLine(int(std::lround(c+side*half)),84,192);
+        for(float side:{-1.f,1.f}){
+            const auto x=c+side*half;
+            if(lit){
+                g.setColour(juce::Colour(0xffff9f3e).withAlpha(.14f+.22f*impulse));
+                g.fillRect(x-2.f,84.f,4.f,108.f);
+            }
+            g.setColour(lit?juce::Colour(0xd9ffc475):juce::Colour(0x647a756f));
+            g.drawVerticalLine(int(std::lround(x)),84,192);
+        }
     }
     KeyControlProcessor& processor;
     Host host;
@@ -184,7 +275,10 @@ private:
     Bypass gate=Bypass::none;
     juce::ComponentDragger dragger;
     int key=0;
-    bool live=false,pending=false,moving=false;
+    bool live=false,pending=false,moving=false,hostVisible=false,detentActive=false;
+    KeyControlDetentMotion detent;
+    double detentStart=0.;
+    std::optional<float> releasePreview;
 };
 inline juce::AudioProcessorEditor* KeyControlProcessor::createEditor(){return new KeyControlNativeEditor(*this);}
 }
