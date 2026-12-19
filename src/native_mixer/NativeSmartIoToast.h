@@ -304,6 +304,7 @@ public:
     bool browserAdFilterOfferVisible() const noexcept {
         return isShowing()&&phase==Stage::standby&&browserAdOffer&&!dismissed&&!bubbleDismissed;
     }
+    bool browserAdFilterOfferDismissed() const noexcept {return browserAdOffer&&bubbleDismissed;}
     bool canOfferBrowserAdFilter() const noexcept {return canOfferContextHelp()&&!vocalOffer;}
     bool canNarrateAudioWarning() const noexcept {
         return canNarratePassive()||(isShowing()&&!dismissed&&!languagePending&&
@@ -889,7 +890,7 @@ private:
                 local("I have four sound effects for you. Want to try them?","Saya sudah siapkan empat efek suara. Mau mencobanya?"):
                 local("Want me to open SoundPad?","Mau saya bukakan SoundPad?")):guidedVocalQuestion.isNotEmpty()?guidedVocalQuestion:
             vocalOffer?local("Want help setting up your mic, compressor and limiter?","Mau saya bantu siapkan mic, kompresor, dan limiter?"):
-            browserAdOffer?local("Want me to block distracting ads in the Browser?","Mau saya bantu blokir iklan yang mengganggu di Browser?"):"";
+            browserAdOffer?local("Want me to block distracting ads in the Browser?","Mau saya bantu kurangi iklan yang mengganggu saat kamu nonton atau putar musik?"):"";
         relayoutPlacement();
         resized();repaint();
         if(hint.isNotEmpty()&&hint!=previous)beginBubbleEntrance();

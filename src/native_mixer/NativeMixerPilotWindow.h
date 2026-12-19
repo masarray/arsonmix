@@ -1080,6 +1080,7 @@ public:
         return true;
     }
     bool browserAdFilterOfferVisible() const noexcept {return smartIoToast.browserAdFilterOfferVisible();}
+    bool browserAdFilterOfferDismissed() const noexcept {return smartIoToast.browserAdFilterOfferDismissed();}
     void clearBrowserAdFilterOffer(){smartIoToast.setBrowserAdFilterOffer(false);}
     enum class BrowserAdFeedback { nextOpen, active, unconfirmed };
     bool browserAdFilterSpeech(BrowserAdFeedback result){
