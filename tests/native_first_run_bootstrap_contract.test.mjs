@@ -239,7 +239,13 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
   assert.match(host,/menu.addItem\(22,"Show Audio Asistant"\)/);
   assert.match(host,/result==22\)\{\s*safe->smartIoToast.showAssistant\(\);/);
-  assert.match(toast,/close.onClick=\[this\]\{dismissed=true;pendingRestoreDetail.clear\(\);clearStatus\(\);syncVisibility\(\);\}/);
+  assert.match(toast,/close.onClick=\[this\]\{closeChatBubble\(\);\}/);
+  const dismiss=toast.split('void closeChatBubble()')[1].split('void resized()')[0];
+  assert.match(dismiss,/bubbleDismissed=true;/);
+  assert.doesNotMatch(dismiss,/dismissed=true|setVisible|syncVisibility|stopTimer|clearStatus/);
+  assert.match(toast,/drawCurrentRobot\(g\);\s*if\(bubbleDismissed\)return;/);
+  assert.match(toast,/close.setVisible\(!bubbleDismissed\)[\s\S]*?grip.setSurfaces\(artworkBounds\(\).toFloat\(\),\{\}\)/);
+  assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;dismissedHint.clear\(\)/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
   assert.match(toast,/elapsed>=life\)\{clearStatus/);
