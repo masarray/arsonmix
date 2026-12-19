@@ -53,6 +53,15 @@ struct NativeSmartIoToastRenderProbe {
             image.getPixelAt(box.getCentreX(),box.getBottom()-4).getAlpha()==255&&
             image.getPixelAt(0,0).getAlpha()==0;
     }
+    static bool bubbleFrameIsOpaque(NativeSmartIoToast& toast,const juce::Image& image,juce::uint32 age){
+        const auto box=toast.narrationBounds;
+        const auto pose=smartIoBubblePose(age);
+        const float x=float(box.getX()),y=toast.bubbleTailY();
+        const auto interior=juce::Point<float>{float(box.getCentreX()),float(box.getBottom()-13)}
+            .transformedBy(juce::AffineTransform::scale(pose.scaleX,pose.scaleY,x,y).translated(pose.dx,pose.dy));
+        const auto at=interior.roundToInt();
+        return image.getBounds().contains(at)&&image.getPixelAt(at.x,at.y).getAlpha()==255;
+    }
     static bool interfaceHasRoom(NativeSmartIoToast& toast) {
         return toast.artworkBounds().getWidth()>=110;
     }
@@ -4837,12 +4846,15 @@ int runBankProbe(int argc,char** argv){
                     NativeSmartIoToastRenderProbe::paint(sample,paint,age);
                     check(raster.getPixelAt(12,7).getAlpha()==0&&!grip->hitTest(12,7),
                           "narration clears the old card and passes clicks outside visible art");
+                    check(NativeSmartIoToastRenderProbe::bubbleFrameIsOpaque(sample,raster,age),
+                          "bubble body is fully opaque at every sampled entrance frame");
                     int glass=0;
                     for(int x=140;x<sample.getWidth()-30;++x)
                         for(int y=4;y<48;++y)if(raster.getPixelAt(x,y).getAlpha()>100)++glass;
                     return glass;
                 };
                 const auto launch=inspectFrame(0);
+                (void)inspectFrame(26u);
                 const auto apex=inspectFrame(smartIoBubbleApexMs);
                 check(launch>50&&apex>launch,"bubble is visible immediately and expands at the cartoon pop apex");
                 check(NativeSmartIoToastRenderProbe::lateTickNeedsRepaint(sample)&&
