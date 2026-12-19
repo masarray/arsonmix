@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -33,7 +33,7 @@ jobs:
           cmake --build build-keycontrol --target ARMixNativeKeyControlEditorTest --parallel 2
       - name: Verify warm active pixels, mechanical motion and accepted pitch readback
         run: xvfb-run -a ctest --test-dir build-keycontrol -R '^NativeKeyControlEditor$' --output-on-failure --no-tests=error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ always() }}
         with:
           name: KeyControl-native-canvas-${{ github.event.pull_request.head.sha }}

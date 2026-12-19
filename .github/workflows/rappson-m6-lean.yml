@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Independent transition, portamento, output-pitch and seam ablation
@@ -29,7 +29,7 @@ jobs:
           /tmp/high-register | tee expressive-qa/high-register.log
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/expressive_test.cpp -o /tmp/expressive-san
           /tmp/expressive-san | tee expressive-qa/sanitized.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m6bc-expressive-evidence
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Causal phrase intent ablation (offline candidate only)
@@ -50,7 +50,7 @@ jobs:
           /tmp/intent | tee intent-qa/intent.log
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/musical_intent_test.cpp -o /tmp/intent-san
           /tmp/intent-san | tee intent-qa/sanitized.log
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m6b-phrase-intent-evidence
@@ -60,14 +60,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Paired sustained-vowel continuity and audition renders
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/rappson-intent-render
           python3 tools/rappson/qualify_musical_intent.py /tmp/rappson-intent-render intent-real
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m6b-real-vocal-ablation
@@ -77,14 +77,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Three-way real-vocal transition and seam ablation
         run: |
           c++ -std=c++20 -O3 -Wall -Wextra -Werror tools/rappson/musical_intent_render.cpp -o /tmp/rappson-intent-render
           python3 tools/rappson/qualify_expressive.py /tmp/rappson-intent-render expressive-real
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m6bc-real-vocal-evidence
@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Candidate versus compatibility and M6B CPU/memory qualification
@@ -104,7 +104,7 @@ jobs:
           c++ -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror tools/rappson/focused_benchmark.cpp -o /tmp/expressive-perf
           /tmp/expressive-perf --expressive | tee expressive-perf/paired.csv
           python3 tools/rappson/expressive_performance_summary.py expressive-perf/paired.csv expressive-perf/summary.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m6bc-expressive-performance
@@ -114,10 +114,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 9d13be1a4d32f756d7b555b763d69ffdc898302c
           path: frozen-v056
@@ -146,7 +146,7 @@ jobs:
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/focused_benchmark.cpp -o /tmp/rappson-focused-sanitized
           /tmp/rappson-focused-sanitized --diagnostic > focus-qa/sanitized.csv
           python3 tools/rappson/focused_summary.py focus-qa/sanitized.csv focus-qa/sanitized-summary.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-m6a-lean-paired-evidence
