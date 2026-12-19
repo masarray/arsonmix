@@ -237,8 +237,9 @@ private:
         titanium.addColour(.23,juce::Colour(0xff3d454d));titanium.addColour(.73,juce::Colour(0xff323a43));
         g.setGradientFill(titanium);g.fillRoundedRectangle(face,5.f);
         const juce::Point<float> light{face.getCentreX()-64.f,face.getY()};
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0x21d1dce7),light,
-            juce::Colours::transparentBlack,light.translated(plate.getWidth()*.46f,0.f),true));
+        const auto sheen=juce::Colour(0xffd1dce7);
+        g.setGradientFill(juce::ColourGradient(sheen.withAlpha(.13f),light,
+            sheen.withAlpha(0.f),light.translated(plate.getWidth()*.46f,0.f),true));
         g.fillRoundedRectangle(face,5.f);
         g.setColour(juce::Colour(0x42d9e2ea));g.drawHorizontalLine(253,plate.getX()+9.f,plate.getRight()-9.f);
         const auto shadow=juce::Colour(0xff11171d);

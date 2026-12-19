@@ -2,6 +2,7 @@
 #include "../src/NativeTitaniumCompressorEditor.h"
 #include "../src/NativeOwnedFloatingWindow.h"
 #include "../src/NativeCompressorPresets.h"
+#include "../src/NativeTitaniumFxControls.h"
 #include <numbers>
 #include <set>
 #include <iostream>
@@ -12,6 +13,24 @@ static bool expect(bool passed,const char* text){
 int main(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     using namespace armix::builtin_fx;
+    using armix::ui::titanium_fx::KnobLamp;
+    // A dark contact-shadow fixture overlaps the track. The selected lamp
+    // must survive that overlap without whitening its warm signal colour.
+    juce::Image cap(juce::Image::ARGB,54,54,true);
+    { juce::Graphics g(cap); g.fillAll(juce::Colours::black.withAlpha(.4f)); }
+    const auto lampPixel=[&](KnobLamp lamp){
+        juce::Image image(juce::Image::ARGB,64,64,true);
+        juce::Graphics g(image);
+        g.fillAll(juce::Colour(0xff202b30));
+        constexpr auto pi=juce::MathConstants<float>::pi;
+        armix::ui::titanium_fx::paintKnob(g,4,4,56,56,.9f,1.25f*pi,2.75f*pi,
+                                          juce::Colour(0xffe0b761),cap,lamp);
+        return image.getPixelAt(32,7);
+    };
+    const auto previous=lampPixel(KnobLamp::titanium);
+    const auto forward=lampPixel(KnobLamp::titaniumForward);
+    if(!expect(forward.getRed()>previous.getRed()+12&&forward.getRed()>forward.getBlue()+70,
+               "Compressor lamp must stay bright and amber above photographed shadow"))return 1;
     std::set<std::string> factoryNames;
     for(const auto& entry:compressor_presets::factory){
         ChannelCompressor processor;

@@ -8097,7 +8097,7 @@ private:
                     if(micOne&&engine_.seedStartupMonoInputs(true)==1)
                         diagnostics_.record("SMART_STARTER_INPUTS","Verified ASIO Mic 1 → pristine CH1 mono");
                     firstRunPlaybackReady_=true;
-                    firstRunPlaybackToast_=FirstPlaybackToast{name,engine_.dryRoutingLabEpoch()};
+                    firstPlaybackToast_=FirstPlaybackToast{name,engine_.dryRoutingLabEpoch()};
                     requestAutomaticMain(false);
                     diagnostics_.record("FIRST_RUN_PHYSICAL_PLAYBACK","Verified ASIO stereo MAIN; profile unmodified");
                     return {};
