@@ -41,7 +41,7 @@ struct SonKuNativeViewState {
     juce::var settings, context;
     juce::String channel, applied, inFlight;
     double azimuth=0;
-    bool valid=false, powered=false, bypassed=false, rackOff=false, busy=true;
+    bool valid=false, powered=false, bypassed=false, rackOff=false, busy=true, offline=false;
 };
 
 class SonKuNativeStage final : public juce::Component {
@@ -885,8 +885,10 @@ private:
             const bool applied=state_.applied==pending_;
             pending_.clear();presetPendingId_=0;
             if(!applied)queued_.clear();
-            status_.setText(applied?"DSP APPLIED":"REJECTED - READBACK",juce::dontSendNotification);
-        }else if(pending_.isEmpty())status_.setText(state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED",juce::dontSendNotification);
+            status_.setText(applied?(state_.offline?"SETTINGS SAVED":"DSP APPLIED"):"REJECTED - READBACK",juce::dontSendNotification);
+        }else if(pending_.isEmpty())status_.setText(state_.offline?
+            (state_.busy?"OFFLINE - BUSY":"OFFLINE"):
+            (state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED"),juce::dontSendNotification);
         forceProjection_=false;
         if(controlChanged||finished||(!preset_.isPopupActive()&&presetWasOpen_))updateControls();
         presetWasOpen_=preset_.isPopupActive();

@@ -149,3 +149,17 @@ test('native Mixer recovery notice never runs a caption or window move',()=>{
   assert.match(recovery,/^\s*nativeRecoveryEpisodeShown_=recoveryEpisode;[\s\S]*?nativeMixerHost_->notice\("[^"]+",true\);\s*\}\s*\}\s*$/);
   assert.doesNotMatch(recovery,/openAudioIo\(|callAsync\(|placeFloatingEditor\(|\}\);/);
 });
+
+
+test('8D SonKu opens its native editor against a detached workspace without audio device admission',()=>{
+  const host=read('src/Main.cpp');
+  const dispatch=host.split('void openLogicalVendorEditor(')[1].split('const auto requestedInstance=')[0];
+  assert.match(dispatch,/logicalFxTarget\(request,channel,slot\)[\s\S]*?SonKuSpatialProcessor::catalogIdentity[\s\S]*?presentLogicalSonKu\(request,channel,slot\)/);
+  const detached=host.split('juce::String presentLogicalSonKu(')[1].split('void openNativeSonKuPilot(')[0];
+  assert.match(detached,/prepareLogicalFx\(workspace,\{channel\},slot,state->insert,state->owner\)/);
+  assert.match(detached,/state->generation==workspaceGeneration_[\s\S]*?matchesStoredFxOwner\(state->workspace,state->insert\)/);
+  assert.match(detached,/view.valid=true;view.offline=true/);
+  assert.match(detached,/consumeRealtimeEdits\(\)[\s\S]*?logicalMixer_.saveFx[\s\S]*?state->applied=requestId/);
+  assert.doesNotMatch(detached,/leaseNativeVst3Editor|requestAutomaticMain|setMonitorEnabled|setOutputMuted|processBlock/);
+  assert.match(read('src/SonKuNativeFaceplate.h'),/state_.offline\?"SETTINGS SAVED":"DSP APPLIED"/);
+});
