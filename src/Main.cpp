@@ -9227,6 +9227,15 @@ private:
         return std::nullopt;
     }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
+    struct StartupBrowserFallback {std::uint64_t epoch,workspace;};
+    std::optional<StartupBrowserFallback> startupBrowserFallback_;
+    bool startupBrowserFallbackCurrent() const noexcept {
+        return startupBrowserFallback_&&mixerSessionRecoveryPending_&&
+            mixerSessionStatus_=="NEEDS_REMAP"&&
+            startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch()&&
+            startupBrowserFallback_->workspace==workspaceGeneration_&&
+            browserManualDetachWorkspace_!=workspaceGeneration_;
+    }
     void serviceAutomaticMain() {
         // A returned DSP exception already mutes its own FX path. It is
         // not a device fault, a new hardware binding or an operator STOP.
@@ -9234,7 +9243,10 @@ private:
         // still authorize every physical output.
         if(vendorSafeRecoveryActive()){autoMainEpoch_=0;return;}
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never arm stale retained PCM
-        if(mixerSessionRecoveryPending_)return; // saved session has not been restored
+        // Keep the saved session locked. Only the same-epoch Browser route
+        // on a separately verified, input-free starter may use MAIN.
+        const bool startupMedia=startupBrowserFallbackCurrent()&&engine_.browserInputChannel().value;
+        if(mixerSessionRecoveryPending_&&!startupMedia)return;
         if(operatorOutputMuted_){autoMainEpoch_=0;return;} // explicit emergency stop
         // A verified device transaction may schedule first sound/rebind.
         // A previously authorized epoch may also recover a temporary mute;
@@ -9283,7 +9295,9 @@ private:
         engine_.setMonitorEnabled(true);
         mainAuthorizedEpoch_=engine_.dryRoutingLabEpoch();
         autoMainEpoch_=0;
-        diagnostics_.record("MAIN_AUTO_ENABLED",requireInput?"Verified device, input and MAIN output":
+        diagnostics_.record("MAIN_AUTO_ENABLED",startupMedia?
+            "Temporary Browser playback on verified MAIN; saved session preserved":
+            requireInput?"Verified device, input and MAIN output":
             "Verified device and authorized MAIN output; capture not required");
     }
 
@@ -9395,9 +9409,9 @@ private:
         if(now<browserMediaNextTick_)return;
         browserMediaNextTick_=now+500;
         if(!mixerSessionStartupInspected_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-           mixerSessionWorker_.busy()||mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||
-           automaticDriverLifecycleBlocked()||directCallbackStalled_||pendingRetainedFxCapture_||
-           retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
+           mixerSessionWorker_.busy()||(mixerSessionRecoveryPending_&&!startupBrowserFallbackCurrent())||
+           vendorSafeRecoveryActive()||automaticDriverLifecycleBlocked()||directCallbackStalled_||
+           pendingRetainedFxCapture_||retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         const auto priorBrowserChannel=engine_.browserInputChannel();
 #endif
@@ -9409,7 +9423,8 @@ private:
                     result.pcmRevision,workspaceGeneration_,now+10'000};
 #endif
             browserMediaPending_=false;
-            if(std::exchange(browserMediaPlaybackRequested_,false))requestAutomaticMain(false);
+            if(std::exchange(browserMediaPlaybackRequested_,false)||startupBrowserFallbackCurrent())
+                requestAutomaticMain(false);
             emitApprovedNativeSnapshot();
             return;
         }
@@ -13081,13 +13096,30 @@ private:
         });
         const bool showStartupCheckpoint=allowDeferredStartup&&
             (checkpoint.source==Recovery::Source::head||checkpoint.source==Recovery::Source::previous);
+        const bool mayKeepBrowserPlayable=startupOnSavedDevice&&allowDeferredStartup&&
+            checkpoint.source==Recovery::Source::head&&!operatorOutputMuted_&&
+            !startupAudioSetupMissingProfile_&&!doc.masterMute&&doc.resumeMain.value_or(true);
         const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,showStartupCheckpoint,
-                           savedMainRequested,legacyAggregate,editionFxHeld](juce::String error) -> juce::String {
+                           savedMainRequested,legacyAggregate,editionFxHeld,mayKeepBrowserPlayable](juce::String error) -> juce::String {
+            startupBrowserFallback_.reset();
             if(error.isNotEmpty()) {
                 mixerSessionStatus_=error.contains("NEEDS_REMAP")
                     ?"NEEDS_REMAP":"RESTORE_REJECTED";
                 mixerSessionError_=error;
                 diagnostics_.record("DYNAMIC_MIXER_RESTORE_REJECTED",error);
+#if defined(_WIN32)
+                // Physical MAIN can be good even when the saved Show needs
+                // remap. Leave recoveryPending set (no checkpoint writes).
+                if(mayKeepBrowserPlayable&&!operatorOutputMuted_&&
+                   error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
+                   engine_.verifiedColdAsioMediaStarter()){
+                    startupBrowserFallback_=StartupBrowserFallback{engine_.dryRoutingLabEpoch(),workspaceGeneration_};
+                    diagnostics_.record("STARTUP_BROWSER_FALLBACK_READY",
+                        "Verified hardware stereo; saved mixer not restored or changed");
+                }
+#else
+                juce::ignoreUnused(mayKeepBrowserPlayable);
+#endif
                 return error;
             }
             // Explicit Apply can restore the saved graph before the startup
@@ -24466,7 +24498,7 @@ private:
         // delivery nor a new fault resets it, including a WebView reload.
         const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
         const bool firstOutputAlreadySelected=firstRunPlaybackReady_&&engine_.directRouteAuthorized();
-        const bool setupNeeded=(!firstOutputAlreadySelected||savedMixerNeedsDevice)&&
+        const bool setupNeeded=!startupBrowserFallbackCurrent()&&(!firstOutputAlreadySelected||savedMixerNeedsDevice)&&
             (startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
