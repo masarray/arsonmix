@@ -458,3 +458,21 @@ test("Open prepares the saved graph before automatically parking the live additi
   assert.match(open,/sameRequest[\s\S]*?ownsSecondaryResumeWorkspace[\s\S]*?secondarySourceMatches[\s\S]*?retokenReattachedSecondaryIntent[\s\S]*?pendingVendorStream_/);
   assert.doesNotMatch(open,/disconnectSecondaryOutput\(|\.openShared\(|\.start\(/);
 });
+
+test("ordinary Open captures the latest selection while background checkpoint work drains",()=>{
+  const queue=main.split("struct QueuedMixerOpen")[1].split("// Same physical Open")[0];
+  assert.match(queue,/workspace!=workspaceGeneration_[\s\S]*?due[\s\S]*?if\(mixerOpenCommitBusy\(\)\)return;[\s\S]*?std::exchange\(queuedMixerOpen_,\{\}\)[\s\S]*?openMixerFile\(next->file\)/);
+  assert.match(queue,/!archived&&mixerOpenCommitBusy\(\)[\s\S]*?queuedMixerOpen_=QueuedMixerOpen\{file,workspaceGeneration_,[\s\S]*?emitMixerSessionAck\("OPEN",\{\},file,true\)/);
+  const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
+  assert.doesNotMatch(chooser,/!save&&mixerSessionWorker_\.busy\(\)/);
+  assert.match(chooser,/if\(!save\)return safe->openMixerFile/);
+});
+
+test("Mute Solo and PFL keep a keyboard pilot mark without a persistent focus border",()=>{
+  const key=readFileSync(new URL("../src/native_mixer/MixerHardwareArtwork.h",import.meta.url),"utf8").split("class HardwareKey final")[1];
+  assert.match(key,/setWantsKeyboardFocus\(true\);[\s\S]*?if\(isStripToggle\(\)\)setMouseClickGrabsKeyboardFocus\(false\)/);
+  const focus=key.split('if(hasKeyboardFocus(false))')[1].split('}else{')[0];
+  assert.match(focus,/if\(isStripToggle\(\)\)[\s\S]*?fillRoundedRectangle\(mark,1.f\)/);
+  assert.doesNotMatch(focus,/drawRoundedRectangle|drawRect/);
+  assert.match(key,/return type==KeyKind::mute\|\|type==KeyKind::solo\|\|type==KeyKind::pfl/);
+});

@@ -1543,6 +1543,10 @@ public:
         nativeMixerHost_->setMenuWordmark (juce::ImageFileFormat::loadFrom (
             BinaryData::aurorawordmarkchromium_png, static_cast<size_t> (BinaryData::aurorawordmarkchromium_pngSize)));
         nativeMixerHost_->onAudioIoPresented=[this]{startupAudioSetupPresented_=true;};
+        nativeMixerHost_->canSubmitVocalSetup=[this]{
+            return !sessionLifecycleShuttingDown_&&!queuedMixerOpen_&&!mixerSessionWorker_.busy()&&
+                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending();
+        };
         nativeMixerHost_->onBodyWorkspace=[this](auto panel){
             using Panel=armix::native_mixer::NativeMixerHostSurface::BodyWorkspace;
             using Placement=armix::editor::Placement;
@@ -13039,7 +13043,7 @@ private:
         if(nativeMixerHost_&&nativeMixerHost_->nativeActive()) {
             const auto message=pending?
                 (file==juce::File{}?juce::String("Preparing mixer file…"):
-                    juce::String("Saving ")+file.getFileName()+"…"):
+                    juce::String(operation=="OPEN"?"Opening ":"Saving ")+file.getFileName()+"…"):
                 error.isNotEmpty()?operation+": "+error:
                 operation=="SAVE"&&file!=juce::File{}?juce::String("Saved ")+file.getFileName():
                     "Session "+operation+" complete";
@@ -13854,12 +13858,43 @@ private:
         return {};
     }
 
+    struct QueuedMixerOpen {
+        juce::File file;
+        std::uint64_t workspace,due;
+    };
+    std::optional<QueuedMixerOpen> queuedMixerOpen_;
+    bool mixerOpenCommitBusy() {
+        return mixerSessionWorker_.busy()||pendingRetainedFxCapture_||nativeShowBusy_||
+            studioBackupBusy_||catalog_.busy()||deviceApply_.busy()||engine_.isGraphSwitchPending();
+    }
+    void serviceQueuedMixerOpen() {
+        if(!queuedMixerOpen_)return;
+        if(sessionLifecycleShuttingDown_){queuedMixerOpen_.reset();return;}
+        if(queuedMixerOpen_->workspace!=workspaceGeneration_||
+           static_cast<std::uint64_t>(monotonicMilliseconds())>=queuedMixerOpen_->due){
+            queuedMixerOpen_.reset();
+            emitMixerSessionAck("OPEN","Mixer changed or did not settle. The previous mixer was kept.");
+            return;
+        }
+        if(mixerOpenCommitBusy())return;
+        const auto next=std::exchange(queuedMixerOpen_,{});
+        openMixerFile(next->file);
+    }
     void openMixerFile(const juce::File& file,bool archived=false,
                        juce::String archiveToken={},std::uint64_t archiveRevision=0) {
         if(archived && (!canCreateOfflineSession() ||
             logicalMixer_.workspace().workspaceToken()!=archiveToken ||
             logicalMixer_.workspace().revision()!=archiveRevision))
             return emitMixerSessionAck("ARCHIVE","Offline session changed; select the archive again");
+        if(!archived&&mixerOpenCommitBusy()){
+            // One newest operator selection wins. Do not make the user click
+            // again merely because an automatic snapshot owns this tick.
+            queuedMixerOpen_=QueuedMixerOpen{file,workspaceGeneration_,
+                static_cast<std::uint64_t>(monotonicMilliseconds())+12000u};
+            emitMixerSessionAck("OPEN",{},file,true);
+            return;
+        }
+        if(!archived)queuedMixerOpen_.reset();
         if(pendingRetainedFxCapture_)return emitMixerSessionAck("OPEN","Offline mixer workspace is preparing");
         flushDlmsProfile();
         autoMainEpoch_=0;
@@ -13868,7 +13903,7 @@ private:
         if(!mixerSessionWorker_.load(file,[safe,chosenEpoch,file,archived,archiveToken,archiveRevision](juce::String error,
                 armix::session::MixerSessionDocument doc,
                 std::vector<armix::shows::BinaryState> states) {
-            if(safe==nullptr)return;
+            if(!safe||safe->sessionLifecycleShuttingDown_)return;
             auto& engine=safe->engine_;
             using Recovery=armix::session::NativeMixerSessionRecovery;
             const auto liveState=engine.status();
@@ -15605,7 +15640,7 @@ private:
         if(mixerFileDialogOpen_||fxRackFileChooser_)
             return emitMixerSessionAck(operation,"Finish the open file dialog first");
         if(portableMixerSaveTarget_)return; // the original operation owns the one terminal notice
-        if((!save&&mixerSessionWorker_.busy())||nativeShowBusy_||studioBackupBusy_)
+        if((archived&&mixerSessionWorker_.busy())||nativeShowBusy_||studioBackupBusy_)
             return emitMixerSessionAck(operation,"Mixer file operation already in progress");
         auto start=archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
         if(start==juce::File{}) {
@@ -24814,7 +24849,12 @@ private:
         // Save the verified machine profile before submitting a new mixer
         // checkpoint, so the same local device can be reopened next launch.
         persistApprovedAudioSettings(false);
-        const bool checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
+        serviceQueuedMixerOpen();
+        bool assistantApplying=false;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight();
+#endif
+        const bool checkpointReady=!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
             (!mixerSessionRecoveryPending_||startupFallbackCheckpointReady())&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&

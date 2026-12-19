@@ -705,7 +705,7 @@ test('verified first-run playback has durable exact hardware for mixer reopen wi
   assert.match(save,/audioDeviceInChans",inputs\.toString\(2\)[\s\S]*?audioDeviceOutChans",outputs\.toString\(2\)/);
   assert.match(save,/profile\.replaceWithText\(text\)[\s\S]*?return; \/\/ keep dirty[\s\S]*?startupAudioSetupMissingProfile_=false/);
   assert.doesNotMatch(save,/setAudioDeviceSetup|requestAutomaticMain|setMonitorEnabled|openFirstRunPlayback/);
-  assert.match(main,/persistApprovedAudioSettings\(false\);\s*const bool checkpointReady=/);
+  assert.match(main,/persistApprovedAudioSettings\(false\);\s*serviceQueuedMixerOpen\(\);[\s\S]*?const bool checkpointReady=/);
   assert.match(main,/persistApprovedAudioSettings\(true\);[\s\S]*?saveMixerSession\(resumeMain,\{\},true\)/);
   const engine=read('src/LiveAudioEngine.h');
   assert.match(engine,/if\(firstRunVendorAsio\)[\s\S]*?setAudioDeviceSetup\(setup,true\)[\s\S]*?getActiveOutputChannels\(\)!=setup\.outputChannels/);
@@ -744,11 +744,20 @@ test('starter sequence is verified MAIN, safe ASIO mic, intent, racks, ads, then
   assert.match(start,/starterMicAttempt_!=std::pair\{p.epoch,p.workspace\}/);
   assert.match(mic,/assistantMicRouteMatches[\s\S]*?if\(!goal\)\{showAssistantGoalMenu\(true\);return;\}/);
   assert.match(toast,/if\(!isShowing\(\)\|\|dismissed[\s\S]*?\(phase==Stage::inputPreparing&&!micReady\)/);
-  assert.match(host,/starterMixerPending\(\)[\s\S]*?assistantMicSetup\|\|guidedVocal_\|\|karaokeStarter_/);
+  assert.match(host,/starterWorkInFlight\(\)[\s\S]*?assistantMicSetup[\s\S]*?guidedVocal_->goal[\s\S]*?karaokeStarter_[\s\S]*?starterMixerPending\(\)/);
   const fx=main.split('void serviceAssistantMusicFx(')[1].split('void applyGuidedVocal')[0];
   assert.match(fx,/starterMixerPending\(\)[\s\S]*?if\(canEnhance\)[\s\S]*?eligible\(limit\)[\s\S]*?starterMainFxPassDone_=main!=nullptr/);
   const ads=main.split('bool browserAdTurnSettled()')[1].split('void serviceBrowserMediaIntent')[0];
   assert.match(ads,/browserAdDeadline_\|\|browserAdReceipt_\|\|browserAdOfferShowing_/);
   assert.match(ads,/!starterMainFxPassDone_\|\|nativeMixerHost_->starterMixerPending\(\)[\s\S]*?offerBrowserAdFilter\(\)/);
   assert.match(main,/const bool available=starterMainFxPassDone_&&!nativeMixerHost_->starterMixerPending\(\)[\s\S]*?browserAdTurnSettled\(\)&&[\s\S]*?!starterSoundPadResolved_/);
+});
+
+test('a running autosave neither aborts initial vocal setup nor starts a competing checkpoint',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const start=host.split('void beginGuidedVocal(')[1].split('void submitGuidedVocal')[0];
+  const drive=host.split('void serviceGuidedVocal(){')[1].split('std::uint64_t assistantFocusSerial')[0];
+  assert.match(start,/guidedVocal_->started=[\s\S]*?canSubmitVocalSetup\(\)[\s\S]*?submitGuidedVocal\("name"/);
+  assert.match(drive,/!canSubmitVocalSetup\(\)\)return;[\s\S]*?token.isEmpty\(\)[\s\S]*?submitGuidedVocal\("name"/);
+  assert.match(main,/serviceQueuedMixerOpen\(\);[\s\S]*?assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight\(\);[\s\S]*?const bool checkpointReady=!queuedMixerOpen_&&!assistantApplying/);
 });

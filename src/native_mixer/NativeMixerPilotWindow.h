@@ -1081,11 +1081,17 @@ public:
         if(vocalSetupCanSpeak())showSmartIoToast(NativeSmartIoToast::Stage::advice,"SoundPad",
             smartIoToast.local(en,id));
     }
+    std::function<bool()> canSubmitVocalSetup;
+    bool starterWorkInFlight()const noexcept{
+        return assistantMicSetup||(guidedVocal_&&guidedVocal_->goal)||karaokeStarter_;
+    }
     bool starterMixerPending(){
-        return assistantMicSetup||guidedVocal_||karaokeStarter_||assistantGoalWaiting()||
+        return starterWorkInFlight()||guidedVocal_||assistantGoalWaiting()||
             (!assistantGoalChosen_&&starterMixerNeedsGoal());
     }
     void serviceStarterMixer(bool verifiedMain){
+        // The file worker can finish without a graph notification.
+        if(guidedVocal_&&guidedVocal_->goal)serviceGuidedVocal();
         if(!verifiedMain||!nativeActive()||outputHeld||assistantDriverStalled_||
            audioPanel.isVisible()||assistantMicSetup||guidedVocal_||karaokeStarter_||
            assistantGoalWaiting()||assistantGoalChosen_||starterGoalPresented_||
@@ -1926,7 +1932,9 @@ private:
         smartIoToast.setVocalOffer(false);
         smartIoToast.setQuietMicOffer(false);
         smartIoToast.setStarterSoundPadOffer(false);
-        submitGuidedVocal("name",GuidePhase::naming);
+        guidedVocal_->started=juce::Time::getMillisecondCounter();
+        if(!goal||!canSubmitVocalSetup||canSubmitVocalSetup())
+            submitGuidedVocal("name",GuidePhase::naming);
     }
     void submitGuidedVocal(const char* operation,GuidePhase pending){
         const auto* row=liveGuidedVocalTarget();
@@ -1976,7 +1984,15 @@ private:
             if(phase==GuidePhase::signal)
                 stopGuidedVocal("I haven't heard your mic. Check its mute switch and try again.",
                                 "Suara mic belum masuk. Cek tombol mute di mic, lalu coba lagi, ya.");
+            else if(guidedVocal_->goal&&p.epoch==guidedVocal_->scope.epoch&&p.workspace==guidedVocal_->scope.workspace)
+                stopGuidedVocal("I couldn't finish the vocal setup. Existing effects are safe.",
+                                "Efek vokalnya belum selesai saya siapkan. FX yang sudah ada tetap aman.");
             else stopGuidedVocal(nullptr,nullptr);
+            return;
+        }
+        if(guidedVocal_->goal&&canSubmitVocalSetup&&!canSubmitVocalSetup())return;
+        if(phase==GuidePhase::naming&&guidedVocal_->goal&&guidedVocal_->token.isEmpty()){
+            submitGuidedVocal("name",GuidePhase::naming);
             return;
         }
         if(phase!=GuidePhase::chooseEffect&&phase!=GuidePhase::chooseNoisePreset)return;
