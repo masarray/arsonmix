@@ -166,7 +166,9 @@ test('assistant checks filter without opening a browser and requires an explicit
     assert.match(offer,/if\(!accepted\)\{[\s\S]*?adFilterSnoozeUntil_[\s\S]*?return AdFilterAnswer::declined;[\s\S]*?setAdFilter\(true\)/);
     assert.match(offer,/if\(!running\)panel_\.session\.restoreAdFilterPreference\(true\)/);
     assert.doesNotMatch(offer,/\.start\(|\.open\(|\.reload\(/);
-    assert.match(panel,/adFilterChoiceMade_=requested\|\|\(adChoice\.isBool\(\)&&bool\(adChoice\)\)/);
+    assert.doesNotMatch(panel,/adFilterChoiceMade_/);
+    assert.match(panel,/restoreAdFilterPreference\(blockAds.isBool\(\)&&bool\(blockAds\)\)/);
+    assert.match(panel,/if\(requestedAdFilter\(\)\|\|[\s\S]*?adFilterSnoozeUntil_/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(true\)/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(false\)/);
 });

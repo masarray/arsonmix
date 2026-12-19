@@ -126,7 +126,7 @@ test("Inline popups hide the whole Browser presentation without manipulating med
  assert.doesNotMatch(transition,/workspace_\.(toggle|hide|close|save|open)/);
 });
 
-test("Browser startup patches IN but only a playback gesture can request MAIN",()=>{
+test("Browser startup requests MAIN only on playback or a verified startup fallback",()=>{
  const fs=require("node:fs"),path=require("node:path");
  const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
  const app=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
@@ -134,7 +134,9 @@ test("Browser startup patches IN but only a playback gesture can request MAIN",(
  assert.match(app,/onAudioPrepare=\[this\]\{queueBrowserMedia\(false\);\}/);
  assert.match(app,/onAudioRequested=\[this\]\{queueBrowserMedia\(true\);\}/);
  assert.match(service,/if\(operatorOutputMuted_\)browserMediaPlaybackRequested_=false;/);
- assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\)requestAutomaticMain\(false\);/);
+ assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)\s*requestAutomaticMain\(false\);/);
+ assert.match(app,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;/);
+ assert.match(app,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&\s*engine_.verifiedColdAsioMediaStarter\(\)/);
  assert.match(service,/if\(!mixerSessionStartupInspected_/);
  assert.match(engine,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
  assert.match(read("web/approved-native-bridge.js"),/label:"Browser Audio",mode:"BROWSER"/);
