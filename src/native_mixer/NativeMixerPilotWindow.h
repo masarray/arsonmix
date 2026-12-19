@@ -1068,11 +1068,13 @@ public:
     }
     std::function<void(bool)> onBrowserAdFilterChoice;
     bool offerBrowserAdFilter(){
-        if(!assistantContextReady()||!smartIoToast.canOfferBrowserAdFilter())return false;
+        if(!assistantHostShowing()||!assistantContextReady()||!smartIoToast.canOfferBrowserAdFilter())return false;
+        if(!smartIoToast.isShowing())return false;
         assistantPacing_.spoke(assistantNow());
         smartIoToast.setBrowserAdFilterOffer(true);
         return true;
     }
+    bool browserAdFilterOfferVisible() const noexcept {return smartIoToast.browserAdFilterOfferVisible();}
     void clearBrowserAdFilterOffer(){smartIoToast.setBrowserAdFilterOffer(false);}
     enum class BrowserAdFeedback { nextOpen, active, unconfirmed };
     bool browserAdFilterSpeech(BrowserAdFeedback result){

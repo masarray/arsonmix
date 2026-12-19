@@ -1610,7 +1610,9 @@ public:
         nativeMixerHost_->onBrowserAdFilterChoice=[this](bool accepted){
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+            nativeMixerHost_->clearBrowserAdFilterOffer();
             browserAdOfferShowing_=false;
+            browserAdOfferShown_=true; // an actual answer ends this session's offer
             using Answer=armix::browser::WebViewBrowserHost::AdFilterAnswer;
             const auto result=browserHost_->respondToAdFilterOffer(accepted);
             if(result==Answer::waiting)browserAdDeadline_=now+15000;
@@ -2991,7 +2993,7 @@ private:
     juce::String lastNativeSonKuEpoch_,lastNativeSonKuRevision_;
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
     std::unique_ptr<armix::ui::SonKuNativeWindow> sonkuNativeWindow_;
-    juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_;
+    juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_,sonkuOfflineWorkspace_;
     int sonkuNativeSlot_=-1;
     juce::var sonkuPassiveSnapshot_;
     double sonkuPassiveSnapshotAt_=0;
@@ -5371,6 +5373,15 @@ private:
             emitLogicalEditorResult(request,error.isEmpty(),error);
             return;
         }
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        if(const auto* row=logicalMixer_.workspace().document().roster.find({channel});
+           row&&slot<row->insertCatalogIds.size()&&
+           row->insertCatalogIds[slot]==armix::builtin_fx::SonKuSpatialProcessor::catalogIdentity) {
+            const auto error=presentLogicalSonKu(request,channel,slot);
+            emitLogicalEditorResult(request,error.isEmpty(),error);
+            return;
+        }
+#endif
         const auto requestedInstance=request.getProperty("instanceId",{}).toString();
         if(logicalVendorEditor_) {
             auto& existing=*logicalVendorEditor_;
@@ -9227,6 +9238,15 @@ private:
         return std::nullopt;
     }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
+    struct StartupBrowserFallback {std::uint64_t epoch,workspace;};
+    std::optional<StartupBrowserFallback> startupBrowserFallback_;
+    bool startupBrowserFallbackCurrent() const noexcept {
+        return startupBrowserFallback_&&mixerSessionRecoveryPending_&&
+            mixerSessionStatus_=="NEEDS_REMAP"&&
+            startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch()&&
+            startupBrowserFallback_->workspace==workspaceGeneration_&&
+            browserManualDetachWorkspace_!=workspaceGeneration_;
+    }
     void serviceAutomaticMain() {
         // A returned DSP exception already mutes its own FX path. It is
         // not a device fault, a new hardware binding or an operator STOP.
@@ -9234,7 +9254,10 @@ private:
         // still authorize every physical output.
         if(vendorSafeRecoveryActive()){autoMainEpoch_=0;return;}
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never arm stale retained PCM
-        if(mixerSessionRecoveryPending_)return; // saved session has not been restored
+        // Keep the saved session locked. Only the same-epoch Browser route
+        // on a separately verified, input-free starter may use MAIN.
+        const bool startupMedia=startupBrowserFallbackCurrent()&&engine_.browserInputChannel().value;
+        if(mixerSessionRecoveryPending_&&!startupMedia)return;
         if(operatorOutputMuted_){autoMainEpoch_=0;return;} // explicit emergency stop
         // A verified device transaction may schedule first sound/rebind.
         // A previously authorized epoch may also recover a temporary mute;
@@ -9283,7 +9306,9 @@ private:
         engine_.setMonitorEnabled(true);
         mainAuthorizedEpoch_=engine_.dryRoutingLabEpoch();
         autoMainEpoch_=0;
-        diagnostics_.record("MAIN_AUTO_ENABLED",requireInput?"Verified device, input and MAIN output":
+        diagnostics_.record("MAIN_AUTO_ENABLED",startupMedia?
+            "Temporary Browser playback on verified MAIN; saved session preserved":
+            requireInput?"Verified device, input and MAIN output":
             "Verified device and authorized MAIN output; capture not required");
     }
 
@@ -9319,6 +9344,7 @@ private:
     }
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
+    unsigned browserAdOfferPresentations_=0;
     std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0;
     using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
     std::optional<BrowserAdFeedback> browserAdReceipt_;
@@ -9353,12 +9379,24 @@ private:
                nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
             return;
         }
-        if(browserAdOfferShowing_&&(now>=browserAdOfferExpires_||!browserHost_->mayOfferAdFilter())){
-            nativeMixerHost_->clearBrowserAdFilterOffer();
-            browserAdOfferShowing_=false;
+        if(browserAdOfferShowing_){
+            if(!browserHost_->mayOfferAdFilter()||now>=browserAdOfferExpires_){
+                nativeMixerHost_->clearBrowserAdFilterOffer();
+                browserAdOfferShowing_=false;
+                browserAdOfferShown_=true; // expired or changed in the menu
+            }else if(!nativeMixerHost_->browserAdFilterOfferVisible()){
+                // A higher-priority bubble replaced the tip. Try at most
+                // once more, through the same foreground/quiet-slot gate.
+                nativeMixerHost_->clearBrowserAdFilterOffer();
+                browserAdOfferShowing_=false;
+                browserAdNextCheck_=now+10000u;
+            }
+            return;
         }
-        if(!browserAdOfferShown_&&browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
-            browserAdOfferShowing_=browserAdOfferShown_=true;
+        if(!browserAdOfferShown_&&browserAdOfferPresentations_<2&&
+           browserHost_->mayOfferAdFilter()&&nativeMixerHost_->offerBrowserAdFilter()){
+            ++browserAdOfferPresentations_;
+            browserAdOfferShowing_=true;
             browserAdOfferExpires_=now+25000;
         }
     }
@@ -9395,9 +9433,9 @@ private:
         if(now<browserMediaNextTick_)return;
         browserMediaNextTick_=now+500;
         if(!mixerSessionStartupInspected_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-           mixerSessionWorker_.busy()||mixerSessionRecoveryPending_||vendorSafeRecoveryActive()||
-           automaticDriverLifecycleBlocked()||directCallbackStalled_||pendingRetainedFxCapture_||
-           retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
+           mixerSessionWorker_.busy()||(mixerSessionRecoveryPending_&&!startupBrowserFallbackCurrent())||
+           vendorSafeRecoveryActive()||automaticDriverLifecycleBlocked()||directCallbackStalled_||
+           pendingRetainedFxCapture_||retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         const auto priorBrowserChannel=engine_.browserInputChannel();
 #endif
@@ -9409,7 +9447,8 @@ private:
                     result.pcmRevision,workspaceGeneration_,now+10'000};
 #endif
             browserMediaPending_=false;
-            if(std::exchange(browserMediaPlaybackRequested_,false))requestAutomaticMain(false);
+            if(std::exchange(browserMediaPlaybackRequested_,false)||startupBrowserFallbackCurrent())
+                requestAutomaticMain(false);
             emitApprovedNativeSnapshot();
             return;
         }
@@ -12148,6 +12187,103 @@ private:
         ctx->setProperty("slot",slot);state.context=juce::var(ctx.release());
         return state;
     }
+    juce::String presentLogicalSonKu(const juce::var& request,std::uint64_t channel,std::size_t slot) {
+        using Processor=armix::builtin_fx::SonKuSpatialProcessor;
+        struct Detached {
+            std::unique_ptr<juce::AudioProcessor> owner;
+            armix::session::StoredInsert insert;
+            juce::String workspace,applied,pending;
+            juce::var accepted;
+            std::uint64_t generation=0,sequence=0;
+        };
+        const auto& workspace=logicalMixer_.workspace();
+        const auto token=request.getProperty("instanceId",{}).toString();
+        if(sonkuNativeWindow_&&sonkuOfflineWorkspace_==workspace.workspaceToken()&&
+           sonkuNativeInstance_==token&&sonkuNativeSlot_==static_cast<int>(slot)&&
+           sonkuNativeChannel_==juce::String(std::to_string(channel))&&sonkuNativeWindow_->present())return {};
+        auto state=std::make_shared<Detached>();
+        auto failure=prepareLogicalFx(workspace,{channel},slot,state->insert,state->owner);
+        if(failure.isNotEmpty())return failure;
+        const auto* fx=dynamic_cast<Processor*>(state->owner.get());
+        if(!fx||state->insert.catalogId!=Processor::catalogIdentity)
+            return "Saved 8D SonKu slot changed";
+        state->workspace=workspace.workspaceToken();
+        state->generation=workspaceGeneration_;
+        state->accepted=armix::builtin_fx::sonku_bridge::acceptedSettings(fx->acceptedSettings());
+        const auto current=[this,state]{
+            return state->generation==workspaceGeneration_&&
+                (mixerSessionRecoveryPending_||!engine_.hasBoundMixerRoute()||retainedOfflineFxActive_)&&
+                (!engine_.hasRetainedNativeSession()||retainedOfflineFxActive_)&&
+                logicalMixer_.workspace().matchesStoredFxOwner(state->workspace,state->insert);
+        };
+        const auto read=[this,state,current]{
+            armix::ui::SonKuNativeViewState view;
+            if(!current())return view;
+            const auto& w=logicalMixer_.workspace();
+            const auto& slot=state->insert;
+            const auto* row=w.document().roster.find(slot.channel);
+            if(!row)return view;
+            view.settings=state->accepted;
+            view.azimuth=static_cast<double>(state->accepted.getProperty("startAzimuthDegrees",0.));
+            view.channel=juce::String(row->name)+" - FX "+juce::String(static_cast<int>(slot.slot)+1);
+            view.valid=true;view.offline=true;
+            view.rackOff=w.rackFxBypassed(slot.channel);
+            view.bypassed=w.slotFxBypassed(slot.channel,slot.slot,w.storedFx(slot.channel,slot.slot));
+            view.powered=!view.rackOff&&!view.bypassed;
+            view.busy=state->pending.isNotEmpty()||logicalMixer_.readOnly()||
+                mixerSessionWorker_.busy()||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_;
+            view.inFlight=state->pending;view.applied=state->applied;
+            return view;
+        };
+        const auto submit=[this,state,read](const juce::String& requestId,const juce::var& settings,
+                                           const juce::var& expected,bool hold){
+            const auto view=read();
+            armix::sonku::Settings next{};
+            if(!view.valid||view.busy||!armix::ui::sonkuSettingsEqual(view.settings,expected)||
+               !approvedNativeSnapshot().getProperty("logicalMixer",{}).isObject()||
+               !armix::builtin_fx::sonku_bridge::decodeSettings(settings,next))return false;
+            auto* processor=static_cast<Processor*>(state->owner.get());
+            const auto sequence=++state->sequence;
+            if(!processor->queueSettings(next,sequence,hold))return false;
+            processor->consumeRealtimeEdits(); // detached owner, no PCM callback
+            Processor::Completion ack{};
+            if(!processor->pollCompletion(ack)||ack.requestId!=sequence||!ack.applied)return false;
+            juce::MemoryBlock bytes;processor->getStateInformation(bytes);
+            if(bytes.getSize()==0)return false;
+            const auto accepted=armix::builtin_fx::sonku_bridge::acceptedSettings(processor->acceptedSettings());
+            auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            state->pending=requestId;
+            const auto originalToken=sonkuNativeInstance_;
+            if(logicalMixer_.saveFx(state->insert,std::move(bytes),[safe,state,requestId,accepted,originalToken](juce::String error) {
+                state->pending.clear();
+                if(!safe)return;
+                if(error.isNotEmpty()){safe->emitNotice("8D SonKu settings not saved: "+error,true);return;}
+                const auto& w=safe->logicalMixer_.workspace();
+                if(w.workspaceToken()!=state->workspace||safe->workspaceGeneration_!=state->generation)return;
+                const auto ch=state->insert.channel;
+                const auto i=state->insert.slot;
+                if(const auto* saved=w.storedFx(ch,i)){
+                    state->insert=*saved;state->accepted=accepted;state->applied=requestId;
+                    if(safe->sonkuOfflineWorkspace_==state->workspace&&safe->sonkuNativeInstance_==originalToken)
+                        safe->sonkuNativeInstance_=w.fxToken(ch,i);
+                }
+            }))return true;
+            state->pending.clear();return false;
+        };
+        try {
+            auto window=std::make_unique<armix::ui::SonKuNativeWindow>(*this,read,submit,[this,state,read](bool bypass){
+                const auto view=read();
+                if(view.valid&&!view.busy&&!view.rackOff&&
+                   approvedNativeSnapshot().getProperty("logicalMixer",{}).isObject())
+                    (void)submitLogicalSlotPower(state->insert,bypass);
+            });
+            if(!window->ready()||!window->present())return "8D SonKu editor could not be displayed";
+            sonkuNativeWindow_=std::move(window);
+            sonkuNativeChannel_=juce::String(std::to_string(channel));sonkuNativeSlot_=static_cast<int>(slot);
+            sonkuNativeInstance_=token;sonkuNativeEpoch_.clear();sonkuOfflineWorkspace_=state->workspace;
+            return {};
+        } catch(...) {return "8D SonKu editor could not be opened";}
+    }
     void openNativeSonKuPilot(const juce::var& args,bool rackReceipt=false) {
         const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
         const auto channel=req.rawChannel.toString(),instance=req.rawInstance.toString(),epoch=req.rawEpoch.toString();
@@ -12177,7 +12313,8 @@ private:
             if(!ok)sonkuNativeWindow_.reset();
             return receipt(ok,ok?"":"WINDOW_PRESENTATION_FAILED");
         }
-        sonkuNativeWindow_.reset();sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
+        sonkuNativeWindow_.reset();sonkuOfflineWorkspace_.clear();
+        sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
         const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         const auto read=[safe,channel,instance,epoch,slot=req.slot]{
             return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,false):armix::ui::SonKuNativeViewState{};
@@ -13081,13 +13218,30 @@ private:
         });
         const bool showStartupCheckpoint=allowDeferredStartup&&
             (checkpoint.source==Recovery::Source::head||checkpoint.source==Recovery::Source::previous);
+        const bool mayKeepBrowserPlayable=startupOnSavedDevice&&allowDeferredStartup&&
+            checkpoint.source==Recovery::Source::head&&!operatorOutputMuted_&&
+            !startupAudioSetupMissingProfile_&&!doc.masterMute&&doc.resumeMain.value_or(true);
         const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,showStartupCheckpoint,
-                           savedMainRequested,legacyAggregate,editionFxHeld](juce::String error) -> juce::String {
+                           savedMainRequested,legacyAggregate,editionFxHeld,mayKeepBrowserPlayable](juce::String error) -> juce::String {
+            startupBrowserFallback_.reset();
             if(error.isNotEmpty()) {
                 mixerSessionStatus_=error.contains("NEEDS_REMAP")
                     ?"NEEDS_REMAP":"RESTORE_REJECTED";
                 mixerSessionError_=error;
                 diagnostics_.record("DYNAMIC_MIXER_RESTORE_REJECTED",error);
+#if defined(_WIN32)
+                // Physical MAIN can be good even when the saved Show needs
+                // remap. Leave recoveryPending set (no checkpoint writes).
+                if(mayKeepBrowserPlayable&&!operatorOutputMuted_&&
+                   error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
+                   engine_.verifiedColdAsioMediaStarter()){
+                    startupBrowserFallback_=StartupBrowserFallback{engine_.dryRoutingLabEpoch(),workspaceGeneration_};
+                    diagnostics_.record("STARTUP_BROWSER_FALLBACK_READY",
+                        "Verified hardware stereo; saved mixer not restored or changed");
+                }
+#else
+                juce::ignoreUnused(mayKeepBrowserPlayable);
+#endif
                 return error;
             }
             // Explicit Apply can restore the saved graph before the startup
@@ -24466,7 +24620,7 @@ private:
         // delivery nor a new fault resets it, including a WebView reload.
         const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
         const bool firstOutputAlreadySelected=firstRunPlaybackReady_&&engine_.directRouteAuthorized();
-        const bool setupNeeded=(!firstOutputAlreadySelected||savedMixerNeedsDevice)&&
+        const bool setupNeeded=!startupBrowserFallbackCurrent()&&(!firstOutputAlreadySelected||savedMixerNeedsDevice)&&
             (startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
@@ -24662,7 +24816,7 @@ private:
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
             const auto snapshot=approvedNativeSnapshot(state);
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
-            if(sonkuNativeWindow_&&sonkuNativeWindow_->isShowing()){
+            if(sonkuNativeWindow_&&sonkuOfflineWorkspace_.isEmpty()&&sonkuNativeWindow_->isShowing()){
                 sonkuPassiveSnapshot_=snapshot;
                 sonkuPassiveSnapshotAt_=juce::Time::getMillisecondCounterHiRes();
             }else{sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;}

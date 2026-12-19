@@ -17,6 +17,10 @@ int main(int argc,char** argv){
           "detent starts from previous rendered position and rolls");
     check(detent.position(175.)>1.f&&detent.position(310.)==1.f&&detent.pulse(310.)==0.f,
           "bounded mechanical rebound ends at the accepted note, with no glow timer tail");
+    const KeyControlDetentMotion down{0.f,-1.f};
+    const auto kick=detent.grip(48.),reverse=down.grip(48.),idle=detent.grip(310.);
+    check(kick.x>2.f&&reverse.x<-2.f&&kick.scaleY>1.12f&&kick.y<-1.5f&&
+          idle.angle==0.f&&idle.scaleY==1.f,"grip leans by direction, stretches and settles");
     const KeyControlDetentMotion end{5.9f,6.f};
     check(end.position(175.)<=6.18f&&end.position(1000.)==6.f,"bounded boundary after a rapid retarget");
     juce::ScopedJuceInitialiser_GUI gui;
@@ -34,6 +38,7 @@ int main(int argc,char** argv){
         check(p.pollCompletion(ack)&&ack.applied&&ack.requestId==sequence,"one real realtime receipt");
     };
     auto snap=[&]{return native->createComponentSnapshot(native->getLocalBounds(),true,1.f);};
+    native->setHostVisible(true);
     const auto face=snap();check(face.getWidth()==680&&face.getHeight()==266,"authoritative V6.1 face geometry");
     const auto saveRaster=[](const juce::Image& snapshot,const juce::File& file){
         check(!file.exists()||file.deleteFile(),"remove stale raster");
@@ -49,6 +54,14 @@ int main(int argc,char** argv){
     check(!p.queueMidiKey(-2,fence,1),"MIDI never steals GUI mailbox ownership");
     settle();native->refreshHostState();
     check(p.acceptedKey()==1&&wheel.getDescription()=="+1 semitones"&&up.isEnabled(),"native displays accepted callback state");
+    juce::Thread::sleep(48);
+    const auto movingGrip=snap();
+    int movedGripPixels=0;
+    for(int y=50;y<75;++y)for(int x=297;x<383;++x)
+        movedGripPixels+=movingGrip.getPixelAt(x,y)!=face.getPixelAt(x,y);
+    check(movedGripPixels>120,"actual rendered grip above the drum moves after accepted pitch ACK");
+    if(argc==2)saveRaster(movingGrip,rasterBase.getSiblingFile("key-control-native-detent.png"));
+    native->setHostVisible(false);
     check(wheel.keyPressed(juce::KeyPress(juce::KeyPress::endKey)),"wheel keyboard");
     editor.reset();settle();check(p.acceptedKey()==6,"close leaves host receipt valid");
     editor=armix::ui::createHostedAudioEditor(p);
