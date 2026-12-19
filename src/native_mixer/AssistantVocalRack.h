@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativePhysicalPatch.h"
+#include "../../engine/device/NamedDevicePins.h"
 
 namespace armix::native_mixer {
 // Shared strip admission. Source ownership is checked separately for an
@@ -37,6 +38,30 @@ inline const ChannelView* assistantUnpatchedVocalTarget(const MixerProjection& p
             ?strip:nullptr;
     }
     return nullptr;
+}
+// Karaoke/Radio is consent to route, but not to guess which source is
+// a mic. Only patch an empty CH 01 to the verified ASIO Mic 1 jack. Do not
+// borrow an assigned pin, replace a source or disturb Browser on CH 02.
+inline std::optional<std::pair<int,juce::String>> assistantAutomaticVocalPin(
+        const MixerProjection& p,const juce::var& snapshot) {
+    const auto* strip=assistantUnpatchedVocalTarget(p,snapshot);
+    if(!strip||assistantInputSuggestion(p,snapshot)!=strip->id||
+       std::any_of(p.edges.begin(),p.edges.end(),[strip](const auto& e){
+           return e.to==strip->id&&e.enabled&&e.gain>0.;
+       }))return {};
+    const auto device=snapshot.getProperty("device",{});
+    const auto name=device.getProperty("captureDevice",{}).toString();
+    if(device.getProperty("backend",{})!=juce::var("ASIO")||name.isEmpty()||
+       name.startsWithIgnoreCase("ASIO4ALL")||
+       name!=device.getProperty("playbackDevice",{}).toString())return {};
+    const auto pins=verifiedPhysicalPins(snapshot,false);
+    std::optional<std::pair<int,juce::String>> mic;
+    for(const auto& [pin,label]:pins){
+        if(!armix::device::isPhysicalAsioMicOne(label))continue;
+        if(mic)return {}; // ambiguous labels, no automatic change
+        mic.emplace(pin,label);
+    }
+    return mic;
 }
 inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx=false){
     const auto* first=assistantVocalStrip(p,snapshot,allowExistingFx);

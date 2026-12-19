@@ -544,3 +544,16 @@ test('an explicit vocal mode installs after verified routing without waiting for
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   assert.match(toast,/phase==Stage::speech\|\|phase==Stage::routeReady\|\|phase==Stage::vocalReady\)\{[\s\S]*?closeChatBubble\(\);[\s\S]*?phase=Stage::standby;/);
 });
+
+
+test('explicit vocal setup follows the prepared FX with a single verified mic patch',()=>{
+  const done=native.split('if(guidedVocal_->step==GuidedVocalFx::done){').at(-1).split('if(row->effects.size()')[0];
+  assert.ok(done.includes('currentAssistantInput(true)'));
+  assert.ok(done.indexOf('stopGuidedVocal(nullptr,nullptr)')<done.indexOf('applyAssistantInput(input,goal,true)'));
+  const ack=native.split('void serviceAssistantMicSetup(){')[1].split('void requestAssistantVocal')[0];
+  assert.ok(ack.indexOf('assistantMicRouteMatches(snapshot,setup.id,setup.pin)')<ack.indexOf('Input mic sudah saya arahkan'));
+  assert.ok(ack.includes('assistantVocalTarget(p,snapshot,assistantMicRackReady_)'));
+  const rack=read('src/native_mixer/AssistantVocalRack.h');
+  assert.ok(rack.includes('assistantInputSuggestion(p,snapshot)!=strip->id'));
+  assert.ok(rack.includes('armix::device::isPhysicalAsioMicOne(label)'));
+});
