@@ -19,7 +19,7 @@ namespace armix::native_mixer {
 // never advances Preparing to Ready and never touches the audio engine.
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int minimumWidth=168,preferredWidth=410,preferredHeight=108,recoveryHeight=152;
+    static constexpr int minimumWidth=168,preferredWidth=410,preferredHeight=148,recoveryHeight=184;
     enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, goal };
     static bool useIndonesian(juce::String language,juce::String region){
         language=language.trim().toLowerCase().replaceCharacter('_','-');
@@ -449,10 +449,10 @@ public:
         switch(mixerAudioStatus){
             case MixerAudioStatus::working:return local("Your mixer is running smoothly.","Mixer aktif dan bekerja dengan baik.");
             case MixerAudioStatus::running:return local("Your mixer is running.","Mixer sudah jalan.");
-            case MixerAudioStatus::checking:return local("I’m checking the audio connection.","Saya lagi cek sambungan audio.");
+            case MixerAudioStatus::checking:return local("I'm checking the audio connection.","Saya lagi cek sambungan audio.");
             case MixerAudioStatus::paused:return local("Your mixer is ready. Sound is paused.","Mixer siap. Suaranya lagi dijeda.");
             case MixerAudioStatus::muted:return local("Your mixer is ready. Sound is muted.","Mixer siap. Suaranya lagi dibisukan.");
-            case MixerAudioStatus::backup:return local("You’re on a backup audio device.","Suara dialihkan ke perangkat cadangan.");
+            case MixerAudioStatus::backup:return local("You're on a backup audio device.","Suara dialihkan ke perangkat cadangan.");
             case MixerAudioStatus::connected:return local("Your device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
         }
         return {};
@@ -480,7 +480,7 @@ public:
         if(stage!=Stage::recovery){useDevice.setVisible(false);manual.setVisible(false);}
         relayoutPlacement();
         device=endpoint.substring(0,96);
-        hint=detail.substring(0,180);
+        hint=detail.substring(0,512);
         resized();
         setTitle(caption());
         setDescription(device + " - " + hint);
@@ -600,7 +600,7 @@ private:
         }
         // The cartoon entrance moves the bubble without fading it into the mixer.
         drawNarrationSkin(g);
-        narrationLayout.draw(g,narrationTextBounds.toFloat());
+        if(g.reduceClipRegion(narrationTextBounds))narrationLayout.draw(g,narrationTextBounds.toFloat());
     }
     juce::Rectangle<int> narrationBounds,narrationTextBounds;
     bool narrationEntranceSettled=true,narrationMotionEnabled=true;
@@ -646,6 +646,7 @@ private:
                 (phase!=Stage::standby&&device!="Audio Asistant"?device:juce::String{}));
         juce::AttributedString copy;
         copy.setJustification(juce::Justification::topLeft);
+        copy.setWordWrap(juce::AttributedString::WordWrap::byWord);
         const auto heading=armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true);
         const auto normal=armix::ui::EmbeddedInterLookAndFeel::cssSize(getWidth()<250?12.f:13.f);
         const auto ink=juce::Colour(0xffeffaff);
@@ -672,9 +673,28 @@ private:
         narrationTextBounds=narrationBounds.reduced(12,textInset).withTrimmedRight(23);
         if(choiceSelected)narrationTextBounds=narrationTextBounds.withHeight(43);
         else if(actionsHeight>0)narrationTextBounds=narrationTextBounds.withTrimmedBottom(actionsHeight);
-        if(choiceSelected||narrationLayout.getHeight()>float(narrationTextBounds.getHeight()))
-            narrationLayout.createLayout(copy,float(textWidth),
-                float(juce::jmax(1,narrationTextBounds.getHeight())));
+        if(choiceSelected)narrationLayout.createLayout(copy,float(textWidth));
+        const float height=float(juce::jmax(0,narrationTextBounds.getHeight()));
+        if(narrationLayout.getHeight()>height||narrationLayout.getWidth()>float(textWidth)+0.5f){
+            // In a short/narrow work area, keep the message before its heading or long device name.
+            const auto body=question.isNotEmpty()?question:(idleDevice?standbyMixerCopy():copy.getText());
+            const auto fit=[&](const juce::String& value){
+                juce::AttributedString plain;
+                plain.setWordWrap(juce::AttributedString::WordWrap::byChar);
+                plain.append(value,normal,ink);
+                narrationLayout.createLayout(plain,float(textWidth));
+                return narrationLayout.getHeight()<=height;
+            };
+            if(!fit(body)){
+                int lo=0,hi=body.length();
+                while(lo<hi){
+                    const int mid=(lo+hi+1)/2;
+                    if(fit(body.substring(0,mid).trimEnd()+"..."))lo=mid;
+                    else hi=mid-1;
+                }
+                if(lo==0||!fit(body.substring(0,lo).trimEnd()+"..."))fit({});
+            }
+        }
         grip.setSurfaces(art.toFloat(),narrationBounds.toFloat());
     }
     void drawNarrationSkin(juce::Graphics& g) const {

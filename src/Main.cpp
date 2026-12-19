@@ -14885,6 +14885,7 @@ private:
         const auto step=static_cast<GuidedVocalFx>(int(rawStep));
         const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
         if(operation=="insert"){
+            if(step==GuidedVocalFx::enhancer||step==GuidedVocalFx::limiter)return finish(false); // MAIN only
             if(mic->effects.size()>=8||!p.allows(*mic,"LOAD_INSERT")||
                std::any_of(mic->effects.begin(),mic->effects.end(),[&](const auto& effect){
                     return isGuidedVocalEffect(step,effect.catalog.toStdString());
@@ -14906,44 +14907,9 @@ private:
                     return fx;
                 };
             }
-            if(step==GuidedVocalFx::enhancer){
-                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
-                    auto fx=prepareNativeBuiltInFx<EnhancerProcessor>(rate,frames,nullptr,0);
-                    auto* processor=dynamic_cast<EnhancerProcessor*>(fx.get());
-                    enhancer::StateCodec::Bytes bytes{};
-                    const enhancer::Parameters gentle{.22f,.12f,.23f,.30f,.0f,-2.f,true};
-                    if(!processor||!enhancer::StateCodec::encode(gentle,bytes)||
-                       !processor->restoreUnpublishedState(bytes.data(),static_cast<int>(bytes.size())))return {};
-                    return fx;
-                };
-            }
-            if(step==GuidedVocalFx::limiter){
-                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
-                    auto fx=prepareNativeBuiltInFx<LimiterProcessor>(rate,frames,nullptr,0);
-                    auto* processor=dynamic_cast<LimiterProcessor*>(fx.get());
-                    LimiterProcessor::Selection choice;
-                    choice.settings.gainDb=0.f;choice.settings.ceilingDb=-2.f;choice.preset=-1;
-                    if(!processor||!processor->applyUnpublishedState(choice,{}))return {};
-                    return fx;
-                };
-            }
             if(step==GuidedVocalFx::delay)preset="Smart Live";
-            if(step==GuidedVocalFx::reverb){
-                // Reverb-Sis owns the shipped Live Ballad program. Stage it
-                // before publication, not by changing a live processor twice.
-                prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
-                    auto fx=prepareNativeBuiltInFx<VocalReverbProcessor>(rate,frames,nullptr,0);
-                    auto* reverb=dynamic_cast<VocalReverbProcessor*>(fx.get());
-                    constexpr int program=18;
-                    static_assert(std::string_view(vocalReverbPresetNames[program])=="Live Ballad");
-                    if(!reverb||!reverb->queueSettings(reverb->factoryPreset(program)))return {};
-                    reverb->consumeRealtimeEdits(); // unpublished CONTROL owner only
-                    VocalReverbSettings accepted;
-                    if(!reverb->acceptedSettings(accepted)||accepted.preset!=program)return {};
-                    return fx;
-                };
-                preset="Live Ballad";
-            }
+            // Alosis is prepared by its own catalog factory. Leave its program 0 untouched.
+            if(step==GuidedVocalFx::reverb)preset="Default";
             const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,channel);
             if(!result.accepted)return finish(false);
             const auto after=approvedNativeSnapshot();
@@ -15045,17 +15011,16 @@ private:
         const auto channel=armix::mixer::ChannelId{target->id};
         const auto ep=p->epoch,rev=p->revision,roster=p->roster,workspace=p->workspace;
         const auto color=target->color;
-        if(broadcast)speak(Toast::Stage::vocalPreparing,"I’m setting up a clear broadcast voice.","Saya siapkan suara siaran yang jelas.");
-        else speak(Toast::Stage::vocalPreparing,"I’m setting up vocal compression and Alosis reverb.","Saya siapkan compressor vokal dan reverb Alosis.");
+        if(broadcast)speak(Toast::Stage::vocalPreparing,"I'm setting up a clear broadcast voice.","Saya siapkan suara siaran yang jelas.");
+        else speak(Toast::Stage::vocalPreparing,"I'm setting up vocal compression and Alosis reverb.","Saya siapkan compressor vokal dan reverb Alosis.");
         armix::storage::FxRackFile rack;
         auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
         try{
             // Only factory-owned built-ins. Stage each accepted blob before
             // asking the existing channel-local, revision-bound rack publisher.
-            constexpr std::array<const char*,5> fxIds{
+            constexpr std::array<const char*,3> fxIds{
                 AntiNoizProcessor::catalogIdentity,ChannelCompressorProcessor::catalogIdentity,
-                VocalReverbProcessor::alosisIdentity,EnhancerProcessor::catalogIdentity,
-                LimiterProcessor::catalogIdentity};
+                VocalReverbProcessor::alosisIdentity};
             for(const auto* id:fxIds){
                 if(broadcast&&juce::String(id)==VocalReverbProcessor::alosisIdentity)continue;
                 const auto* factory=findNativeBuiltInFx(id);
@@ -15072,21 +15037,6 @@ private:
                     v.kneeDb=8.f;v.makeupDb=broadcast?1.5f:0.f;
                     if(!compressor->applyUnpublishedSettings(v))
                         return speak(Toast::Stage::advice,"The compressor could not start.","Compressor belum bisa dijalankan.");
-                }
-                if(auto* enhancerFx=dynamic_cast<EnhancerProcessor*>(fx.get())){
-                    enhancer::StateCodec::Bytes bytes{};
-                    const enhancer::Parameters gentle=broadcast?
-                        enhancer::Parameters{.22f,.12f,.23f,.30f,.0f,-2.f,true}:
-                        enhancer::Parameters{.35f,.20f,.40f,.38f,.0f,-2.f,true};
-                    if(!enhancer::StateCodec::encode(gentle,bytes)||
-                       !enhancerFx->restoreUnpublishedState(bytes.data(),static_cast<int>(bytes.size())))
-                        return speak(Toast::Stage::advice,"The Enhancer could not start.","Enhancer belum bisa dijalankan.");
-                }
-                if(auto* limiter=dynamic_cast<LimiterProcessor*>(fx.get())){
-                    LimiterProcessor::Selection choice;
-                    choice.settings.gainDb=0.f;choice.settings.ceilingDb=-2.f;choice.preset=-1;
-                    if(!limiter->applyUnpublishedState(choice,{}))
-                        return speak(Toast::Stage::advice,"The peak limiter could not start.","Limiter belum bisa dijalankan.");
                 }
                 armix::storage::FxState state;
                 state.name=factory->name;state.catalogId=id;

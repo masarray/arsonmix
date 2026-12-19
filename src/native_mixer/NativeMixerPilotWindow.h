@@ -438,7 +438,7 @@ private:
             showLibrary.observe(s);ioReadback.accept(s);audioPanel.observeDeviceSnapshot(s);
             serviceAssistantMicSetup();
             serviceGuidedVocal();
-            refreshAssistantInputOffer();
+            // The selected purpose owns mic setup; do not open a second wizard.
         };
         const auto tabs=workflowTabs();
         for(std::size_t i=0;i<tabs.size();++i)tabs[i]->onClick=[this,i]{
@@ -501,7 +501,7 @@ private:
         smartIoToast.onPrepareVocal=[this](bool later){
             guideIntroDeferred_=true;
             smartIoToast.setVocalOffer(false);
-            if(!later)beginGuidedVocalFromCurrentInput();
+            if(!later)showAssistantGoalMenu();
         };
         smartIoToast.onGuidedVocalChoice=[this](bool accept){
             if(auto answer=std::exchange(musicQuestionAnswer_,{})){
@@ -1032,7 +1032,7 @@ public:
         }
         setSmartIoPlaybackDevice(name);
         showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,
-            smartIoToast.local("Your device is connected. Let’s get the sound ready.","Perangkat tersambung. Yuk, siapkan suaranya."));
+            smartIoToast.local("Your device is connected. Let's get the sound ready.","Perangkat tersambung. Yuk, siapkan suaranya."));
     }
     void showStartupSessionRestored(bool previous,bool held){
         if(!nativeSelected)return;
@@ -1082,7 +1082,9 @@ public:
     }
     std::function<void(bool)> onBrowserAdFilterChoice;
     bool offerBrowserAdFilter(){
-        if(!assistantHostShowing()||!assistantContextReady()||!smartIoToast.canOfferBrowserAdFilter())return false;
+        // Filter preference belongs to the app, even when the Mixer bank is not visible.
+        if(!assistantOptionalSlot(assistantHostShowing()&&!guidedVocal_&&!assistantMicSetup&&
+                                  !audioPanel.isVisible()&&smartIoToast.canOfferBrowserAdFilter()))return false;
         if(!smartIoToast.isShowing())return false;
         assistantPacing_.spoke(assistantNow());
         smartIoToast.setBrowserAdFilterOffer(true);
@@ -1099,7 +1101,7 @@ public:
             result==BrowserAdFeedback::active?
                 smartIoToast.local("All set! The Browser ad filter is on.","Siap! Filter iklan Browser sudah aktif."):
             result==BrowserAdFeedback::nextOpen?
-                smartIoToast.local("All set! I’ll turn on the filter when you open the Browser.",
+                smartIoToast.local("All set! I'll turn on the filter when you open the Browser.",
                                    "Siap! Filternya akan aktif saat kamu buka Browser."):
                 smartIoToast.local("I couldn't confirm the ad filter. Try again in the Browser menu.",
                                    "Filter iklan belum bisa saya pastikan aktif. Coba lagi lewat menu Browser."));
@@ -1182,7 +1184,7 @@ public:
             static_cast<std::uint64_t>(*sequence),raw))return;
         guidedVocal_->phase=GuidePhase::chooseEffect;
         guidedVocal_->started=juce::Time::getMillisecondCounter();
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",smartIoToast.local(
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(
             "Great! That mic signal reached the mixer.","Yey! Suara mic sudah masuk ke mixer."));
     }
     void guidedVocalResult(const juce::String& token,bool success,const juce::String& instance={},const juce::String& preset={}){
@@ -1197,7 +1199,7 @@ public:
         guidedVocal_->started=juce::Time::getMillisecondCounter();
         if(was==GuidePhase::naming){
             guidedVocal_->phase=GuidePhase::signal;
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",smartIoToast.local(
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(
                 "Try saying a few words so I can check your mic.","Coba ngomong sebentar, ya. Saya cek mic kamu."));
             return;
         }
@@ -1212,12 +1214,12 @@ public:
             if(preset.isNotEmpty())message+=smartIoToast.local(" Preset: "," Preset: ")+preset+".";
             if(fx==GuidedVocalFx::eq)message+=smartIoToast.local(" I left it flat so you can shape your tone.",
                                                                " Kurvanya saya biarkan datar supaya kamu bisa bentuk sendiri.");
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",message);
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",message);
             return;
         }
         if(was==GuidePhase::settingNoise){
             advanceGuidedVocal();
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",smartIoToast.local(
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(
                 "Anti Noiz is set to ","Anti Noiz sudah saya set ke ")+preset+".");
         }
     }
@@ -1227,7 +1229,7 @@ public:
             ++assistantFocusSerial;
             native.routingBank().setAssistantSpotlight(0,false);
         }
-        if(vocalSetupCanSpeak())showSmartIoToast(stage,"MIC · CH 01",detail);
+        if(vocalSetupCanSpeak())showSmartIoToast(stage,"MIC / CH 01",detail);
     }
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
@@ -1638,8 +1640,8 @@ private:
         const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
         if(smartIoToast.showGoalChoices({
             Choice{int(AssistantGoal::karaoke),smartIoToast.local("Karaoke","Karaoke"),false,{}},
-            Choice{int(AssistantGoal::music),smartIoToast.local("Listen to music","Dengerin musik"),false,{}},
-            Choice{int(AssistantGoal::host),smartIoToast.local("Host a show","Jadi host"),false,{}}
+            Choice{int(AssistantGoal::music),smartIoToast.local("Listen to music","Setel musik"),false,{}},
+            Choice{int(AssistantGoal::host),smartIoToast.local("Radio / hosting","Siaran radio"),false,{}}
         },[safe](int id){
             if(safe&&id>=int(AssistantGoal::karaoke)&&id<=int(AssistantGoal::host))
                 safe->startAssistantGoal(static_cast<AssistantGoal>(id));
@@ -1716,7 +1718,7 @@ private:
             case GuidedVocalFx::noise:return "Anti Noiz";
             case GuidedVocalFx::compressor:return "Compressor";
             case GuidedVocalFx::eq:return "Parametric EQ";
-            case GuidedVocalFx::reverb:return "Reverb-Sis";
+            case GuidedVocalFx::reverb:return "Alosis";
             case GuidedVocalFx::delay:return "Vocal Delay";
             case GuidedVocalFx::enhancer:return "Enhancer";
             case GuidedVocalFx::limiter:return "Limiter";
@@ -1729,7 +1731,7 @@ private:
             case GuidedVocalFx::noise:return smartIoToast.local("Add Anti Noiz to tame background noise?","Mau pasang Anti Noiz untuk mengurangi suara latar?");
             case GuidedVocalFx::compressor:return smartIoToast.local("Add a compressor to even out your voice?","Mau pasang kompresor supaya volume vokal lebih rata?");
             case GuidedVocalFx::eq:return smartIoToast.local("Add EQ to shape your vocal tone?","Mau saya rapikan warna suaranya supaya vokal lebih jelas?");
-            case GuidedVocalFx::reverb:return smartIoToast.local("Try Reverb-Sis with Live Ballad?","Mau saya beri sedikit suasana ruang supaya vokal nggak terdengar kering?");
+            case GuidedVocalFx::reverb:return smartIoToast.local("Try Alosis with its default preset?","Mau saya beri sedikit suasana ruang supaya vokal nggak terdengar kering?");
             case GuidedVocalFx::delay:return smartIoToast.local("Add Vocal Delay for an echo at the ends of phrases?","Mau saya tambahkan gema tipis di akhir frasa?");
             case GuidedVocalFx::enhancer:return smartIoToast.local("Add a gentle Enhancer to bring your voice forward?","Mau saya pasang Enhancer ringan supaya vokal lebih jelas?");
             case GuidedVocalFx::limiter:return smartIoToast.local("Add a limiter to tame sudden peaks?","Mau saya pasang Limiter untuk menahan puncak suara?");
@@ -1738,7 +1740,7 @@ private:
         return {};
     }
     static bool assistantGoalUsesEffect(AssistantGoal goal,GuidedVocalFx fx)noexcept{
-        return fx==GuidedVocalFx::compressor||fx==GuidedVocalFx::limiter||
+        return fx==GuidedVocalFx::compressor||
             (goal==AssistantGoal::karaoke&&fx==GuidedVocalFx::reverb);
     }
     void advanceGuidedVocal(){
@@ -1751,7 +1753,7 @@ private:
         guidedVocal_.reset();
         smartIoToast.setGuidedVocalQuestion({});
         if(en&&id&&vocalSetupCanSpeak()&&smartIoToast.isShowing())
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC · CH 01",smartIoToast.local(en,id));
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(en,id));
     }
     bool beginGuidedVocalFromCurrentInput(std::optional<AssistantGoal> goal={}){
         const auto& bank=native.routingBank();
@@ -1845,7 +1847,8 @@ private:
         // Skip matching effects, including equivalent reverb/delay. Never
         // re-order, reconfigure, unbypass or replace existing inserts.
         while(guidedVocal_->step!=GuidedVocalFx::done&&
-              ((goal&&!assistantGoalUsesEffect(*goal,guidedVocal_->step))||
+              (guidedVocal_->step==GuidedVocalFx::enhancer||guidedVocal_->step==GuidedVocalFx::limiter||
+               (goal&&!assistantGoalUsesEffect(*goal,guidedVocal_->step))||
                std::any_of(row->effects.begin(),row->effects.end(),[&](const auto& effect){
                   return isGuidedVocalEffect(guidedVocal_->step,effect.catalog.toStdString());
               })))advanceGuidedVocal();
