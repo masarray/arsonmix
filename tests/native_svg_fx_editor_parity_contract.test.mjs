@@ -82,3 +82,15 @@ test("Windows Alosis size probe writes PNG through the JUCE format instance",()=
   assert.match(probe,/juce::PNGImageFormat\{\}\.writeImageToStream\(raster,stream\)/);
   assert.doesNotMatch(probe,/juce::PNGImageFormat::writeImageToStream/);
 });
+
+test('Auto Ducker keeps an editable trigger draft until the authoritative routing transaction succeeds',()=>{
+  const editor=read('engine/builtin_fx/AutoDuckerNativeEditor.h');
+  const picker=editor.split('void openSourcePicker()')[1].split('static void box(')[0];
+  const apply=picker.split('void applySourceDraft()')[1];
+  assert.doesNotMatch(editor,/juce::PopupMenu/);
+  assert.match(picker,/sourceDraft_\.assign\(state\.sources\.begin\(\),state\.sources\.begin\(\)\+state\.count\)/);
+  assert.match(apply,/!access_\(\)\|\|!fx_\.stateSnapshotQuiescent\(\)[\s\S]*?Your selections are kept\.[\s\S]*?return;/);
+  assert.match(apply,/const auto error=setSources_\(next\);\s*if\(error\.isNotEmpty\(\)\)\{[\s\S]*?return;\s*\}[\s\S]*?closeSourcePicker\(\);/);
+  assert.match(editor,/now-lastMeterMs_<700u/);
+  assert.match(editor,/No trigger selected/);
+});
