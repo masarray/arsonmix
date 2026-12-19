@@ -303,7 +303,7 @@ test('Assistant uses the same Apply with starter capture consent, without openin
   assert.doesNotMatch(use,/presentAudioIoRecovery|openAudioIo/);
   const input=host.split('std::uint64_t assistantInputTarget()')[1].split('void showStartupAudioChoices')[0];
   assert.match(input,/assistantInputSuggestion/);
-  assert.match(input,/approved!=currentAssistantInput\(\)[\s\S]*?assignNewlyOpenedInput\(approved->id,approved->workspace,approved->pin,approved->label\)/);
+  assert.match(input,/approved!=currentAssistantInput\(rackReady\)[\s\S]*?assignNewlyOpenedInput\(approved->id,approved->workspace,approved->pin,approved->label\)/);
   assert.match(input,/verifiedPhysicalPins[\s\S]*?current.epoch,current.workspace,pin,label/);
   assert.doesNotMatch(input,/PopupMenu|showMenuAsync/);
   assert.match(host,/onDeferInput=\[this\][\s\S]*?deferredAssistantInput=offeredAssistantInput/);
@@ -440,7 +440,7 @@ test('Assistant chains a still-exact mic route into naming and signal verificati
   const route=host.split('void chooseAssistantInput()')[1].split('void showStartupAudioChoices')[0];
   assert.match(route,/assistantMicSetup=approved[\s\S]*?Stage::inputPreparing[\s\S]*?assignNewlyOpenedInput/);
   const service=host.split('void serviceAssistantMicSetup()')[1].split('void requestAssistantVocal')[0];
-  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?beginGuidedVocal\(approved,std::exchange\(assistantMicGoal_,\{\}\)\)/);
+  assert.match(service,/p.epoch!=setup.epoch\|\|p.workspace!=setup.workspace[\s\S]*?assistantVocalTarget[\s\S]*?assistantMicRouteMatches[\s\S]*?assistantMicSetup.reset\(\)[\s\S]*?std::exchange\(assistantMicGoal_,\{\}\)[\s\S]*?beginGuidedVocal\(approved,goal\)/);
   assert.doesNotMatch(service,/requestAssistantVocal\(/);
   assert.match(host,/observeGuidedMicSignal[\s\S]*?channelMeterGraphRevision[\s\S]*?enabledInputs[\s\S]*?captureCallbackPeaks[\s\S]*?meter.observe[\s\S]*?Suara mic sudah masuk ke mixer/);
   assert.match(vocal,/assistantMicRouteMatches[\s\S]*?portId[\s\S]*?requestedSwitchTicket[\s\S]*?appliedSwitchTicket/);

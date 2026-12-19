@@ -377,15 +377,8 @@ struct MixerDeviceBindingPolicy final {
             }));
     }
     // Many vendor drivers prefix their positively named physical mic.
-    static bool isPhysicalAsioMicOne(juce::String label) {
-        label=label.trim().toLowerCase();
-        if(label.contains("loopback")||label.contains("virtual")||label.contains("cable")||
-           label.contains("monitor")||label.contains("stream")||label.contains(" vc "))return false;
-        for(const auto* bare:{"mic 1","microphone 1","mic in 1","microphone input 1"}){
-            const juce::String descriptor(bare);
-            if(label==descriptor||label.endsWith(" "+descriptor))return true;
-        }
-        return false;
+    static bool isPhysicalAsioMicOne(const juce::String& label) {
+        return armix::device::isPhysicalAsioMicOne(label);
     }
     // CONTROL-only independent ASIO EXTERNAL restore admission. Each saved
     // ChannelId is judged against its original driver and currently enabled

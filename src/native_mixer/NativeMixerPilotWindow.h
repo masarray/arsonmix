@@ -1715,6 +1715,7 @@ private:
     };
     std::optional<GuidedVocalSession> guidedVocal_;
     bool guideIntroDeferred_=false,guideIntroShown_=false;
+    bool assistantMicRackReady_=false;
     juce::uint32 guideIntroStart_=0;
     const ChannelView* liveGuidedVocalTarget(){
         if(!guidedVocal_||!nativeActive()||audioPanel.isVisible())return nullptr;
@@ -1870,9 +1871,24 @@ private:
                   return isGuidedVocalEffect(guidedVocal_->step,effect.catalog.toStdString());
               })))advanceGuidedVocal();
         if(guidedVocal_->step==GuidedVocalFx::done){
-            if(goal&&guidedVocal_->scope.pin==-1)
+            if(goal&&guidedVocal_->scope.pin==-1){
+                const auto input=currentAssistantInput(true);
+                if(input){
+                    // Close the FX phase first. Dispatch outside snapshot
+                    // delivery and revalidate the exact pin/epoch/workspace.
+                    stopGuidedVocal(nullptr,nullptr);
+                    const auto safe=juce::Component::SafePointer<NativeMixerHostSurface>(this);
+                    juce::MessageManager::callAsync([safe,input,goal]{
+                        if(!safe||safe->guidedVocal_||safe->assistantMicSetup)return;
+                        if(!safe->applyAssistantInput(input,goal,true)&&safe->vocalSetupCanSpeak())
+                            safe->stopGuidedVocal("Vocal effects are ready. The mic route could not be confirmed.",
+                                                  "Efek vokalnya siap. Sambungan mic belum bisa saya pastikan.");
+                    });
+                    return;
+                }
                 return stopGuidedVocal("Vocal effects are ready on CH 1. The mic is not connected yet.",
                                        "Efek vokal siap di CH 01. Mic belum tersambung.");
+            }
             if(goal==AssistantGoal::host)
                 return stopGuidedVocal("Your vocal effects are ready. Try your mic before going live.",
                                        "Efek vokalnya siap. Coba mic dulu sebelum mulai siaran.");
@@ -1913,6 +1929,7 @@ private:
            juce::Time::getMillisecondCounter()-assistantMicStart>6000u){
             assistantMicSetup.reset();
             assistantMicGoal_.reset();
+            assistantMicRackReady_=false;
             if(smartIoToast.inputRoutingInProgress())
                 vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
                     "I could not confirm this mic setup. I left the FX rack unchanged.",
@@ -1921,11 +1938,18 @@ private:
         }
         if(!nativeActive()||audioPanel.isVisible()||!bank.routingReady()||!vocalSetupCanSpeak())return;
         const auto& snapshot=bank.routingSnapshot();
-        const auto* target=assistantVocalTarget(p,snapshot);
+        const auto* target=assistantVocalTarget(p,snapshot,assistantMicRackReady_);
         if(!target||target->id!=setup.id||!assistantMicRouteMatches(snapshot,setup.id,setup.pin))return;
         const auto approved=setup;
         assistantMicSetup.reset(); // once, before any async or reentrant readback
-        beginGuidedVocal(approved,std::exchange(assistantMicGoal_,{}));
+        const auto goal=std::exchange(assistantMicGoal_,{});
+        if(std::exchange(assistantMicRackReady_,false)){
+            vocalSetupSpeech(NativeSmartIoToast::Stage::vocalReady,smartIoToast.local(
+                "Mic input is routed to CH 1. Sing a line to check the signal.",
+                "Input mic sudah saya arahkan ke CH 01. Coba satu baris, ya."));
+            return;
+        }
+        beginGuidedVocal(approved,goal);
     }
     void requestAssistantVocal(bool broadcast,const std::optional<AssistantInputOffer>& approved={}){
         auto& bank=native.routingBank();
@@ -1947,24 +1971,28 @@ private:
         request->setProperty("workspaceGeneration",decimalText(p.workspace));
         dispatchFile(juce::var(request.release()));
     }
-    std::optional<AssistantInputOffer> currentAssistantInput(){
+    std::optional<AssistantInputOffer> currentAssistantInput(bool automaticVocal=false){
         auto& bank=native.routingBank();
         const auto id=assistantInputTarget();
         if(!id)return {};
         const auto& current=bank.routingProjection();
         const auto pins=verifiedPhysicalPins(bank.routingSnapshot(),false);
         if(pins.empty())return {};
-        // Stable first enabled hardware pin; identify it verbatim, not as a
-        // microphone unless the actual endpoint does. Acceptance is explicit.
-        const auto& [pin,label]=*pins.begin();
+        // Manual selection may offer a generic pin. Autonomous selection
+        // requires positive microphone identification on the current ASIO device.
+        const auto selected=automaticVocal?assistantAutomaticVocalPin(current,bank.routingSnapshot()):
+            std::optional<std::pair<int,juce::String>>{*pins.begin()};
+        if(!selected)return {};
+        const auto& [pin,label]=*selected;
         return AssistantInputOffer{id,current.epoch,current.workspace,pin,label,
             bank.routingSnapshot().getProperty("device",{}).getProperty("captureDevice",{}).toString()};
     }
     void chooseAssistantInput(){
         if(!applyAssistantInput(offeredAssistantInput,{}))refreshAssistantInputOffer();
     }
-    bool applyAssistantInput(std::optional<AssistantInputOffer> approved,std::optional<AssistantGoal> goal){
-        if(!approved||!smartIoToast.isShowing()||approved!=currentAssistantInput())return false;
+    bool applyAssistantInput(std::optional<AssistantInputOffer> approved,std::optional<AssistantGoal> goal,bool rackReady=false){
+        if(!approved||assistantMicSetup||!smartIoToast.isShowing()||!vocalSetupCanSpeak()||
+           approved!=currentAssistantInput(rackReady))return false;
         // Latch the handled offer before dispatch: readback may arrive on
         // this stack. Never reroute silently to a different device or strip.
         deferredAssistantInput=approved;
@@ -1973,6 +2001,7 @@ private:
         auto& bank=native.routingBank();
         assistantMicSetup=approved;
         assistantMicGoal_=goal;
+        assistantMicRackReady_=rackReady;
         assistantMicStart=juce::Time::getMillisecondCounter();
         highlightAssistant(approved->id,false);
         showSmartIoToast(NativeSmartIoToast::Stage::inputPreparing,"CH 1",smartIoToast.local(
@@ -1980,6 +2009,7 @@ private:
         if(!bank.assignNewlyOpenedInput(approved->id,approved->workspace,approved->pin,approved->label)){
             assistantMicSetup.reset();
             assistantMicGoal_.reset();
+            assistantMicRackReady_=false;
             deferredAssistantInput.reset();
             vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
                 "I could not connect the input. Your routing is unchanged.","Input belum tersambung. Rute sebelumnya tetap utuh."));

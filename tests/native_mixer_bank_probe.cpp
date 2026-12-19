@@ -4670,6 +4670,32 @@ int runBankProbe(int argc,char** argv){
         check(assistantInputSuggestion(current,state)==1,"exact empty graph offers a qualified input");
         check(assistantUnpatchedVocalTarget(current,state)==&current.channels[0],
               "explicit setup can prepare CH 01 before any microphone is routed");
+        check(!assistantAutomaticVocalPin(current,state),"a generic pin is never an autonomous mic");
+        state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"JSON({
+          "epoch":"7","backend":"ASIO","captureDevice":"Maono ASIO","playbackDevice":"Maono ASIO",
+          "enabledInputs":[0,1,2,3,4,5,6,7],"inputEndpoints":[
+          {"port":0,"label":"Maono MIC In 1","active":true},{"port":1,"label":"Maono MIC In 2","active":true},
+          {"port":2,"label":"Maono VC In 1","active":true},{"port":3,"label":"Maono VC In 2","active":true},
+          {"port":4,"label":"Maono VC In 3","active":true},{"port":5,"label":"Maono VC In 4","active":true},
+          {"port":6,"label":"Maono Loopback 1","active":true},{"port":7,"label":"Maono Loopback 2","active":true}]
+        })JSON"));
+        auto& sibling=*(*rows.getArray())[1].getDynamicObject();
+        sibling.setProperty("source",juce::JSON::parse(R"({"sourceFormat":"BROWSER","sourceId":"3"})"));
+        current.channels[0].effects.push_back({"Compressor","lease",false,"armix.builtin.channel-compressor.v1"});
+        const auto mic=assistantAutomaticVocalPin(current,state);
+        check(mic&&mic->first==0&&mic->second=="Maono MIC In 1",
+              "live Browser and a prepared vocal rack must not block verified Mic 1");
+        source(R"({"sourceFormat":"NONE","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
+        check(!assistantAutomaticVocalPin(current,state),"pending patch must not be replaced");
+        source(R"({"sourceFormat":"MONO","portId":"in:0","requestedSwitchTicket":"8","appliedSwitchTicket":"8"})");
+        check(assistantVocalTarget(current,state,true)&&assistantMicRouteMatches(state,1,0)&&
+              !assistantAutomaticVocalPin(current,state),"accepted mic ACK works with prepared rack and never resubmits");
+        current.channels[0].effects.clear();
+        state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"({
+            "epoch":"7","enabledInputs":[0],"inputEndpoints":[{"port":0,"label":"Input 1","active":true}]
+        })"));
+        sibling.removeProperty("source");
+
         source(R"({"sourceFormat":"NONE","requestedSwitchTicket":"8","appliedSwitchTicket":"7"})");
         check(!assistantUnpatchedVocalTarget(current,state),"unpatched setup must not touch a pending route");
         source(R"({"sourceFormat":"BROWSER"})");
