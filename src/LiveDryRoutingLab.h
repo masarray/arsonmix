@@ -1934,6 +1934,12 @@ public:
         return false;
     }
 #endif
+    // CONTROL only: the accepted ChannelId bank may survive hardware loss
+    // while the live editor/PCM admission correctly goes unavailable.
+    bool retainsFxControlReceipt(const FxGraph::InstanceLease& owner) const noexcept {
+        return owner&&((nativeAccepted_.fxOwners&&nativeAccepted_.fxOwners->retainsEditor(owner))||
+                       retainsFxEditor(epoch(),owner));
+    }
     bool retainsFxEditor(std::uint64_t ep,const FxGraph::InstanceLease& owner) const noexcept {
         if(!owner||ep!=epoch()||!ready())return false;
         if(channelIdPhysicalPcmActive())return nativeAccepted_.fxOwners&&

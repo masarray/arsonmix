@@ -2,6 +2,7 @@
 // Real JUCE processor lifecycle, ACK, Show state and PCM output verification.
 // No hardware device required: reproduces the stop/restart sequence directly.
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
+#include "../src/NativeFxReceipt.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -71,6 +72,37 @@ static void testFactoryInsertAndSavedLegacyOverride() {
     ChannelCompressor oldDsp;
     check(oldDsp.prepare(48000.));
     compareBlock(restored,oldDsp,128);
+}
+static void testParkedCallbackDoesNotStrandThresholdEdit() {
+    using armix::ui::nativeFxReceiptReady;
+    ChannelCompressorProcessor p;
+    p.prepareToPlay(48000.,128);
+    p.sealForRealtime();
+    auto settings=p.acceptedSettings();
+    settings.thresholdDb=-35.f;
+    check(p.queueSettings(settings,81));
+    ChannelCompressorProcessor::Completion ack{};
+    const auto poll=[&]{return p.pollCompletion(ack);};
+    bool ownerRetained=true;
+    const auto retained=[&]{return ownerRetained;};
+    check(!nativeFxReceiptReady(poll,2999u,retained));
+    check(!nativeFxReceiptReady(poll,3000u,retained));
+    check(!nativeFxReceiptReady(poll,20000u,retained));
+    check(!p.stateSnapshotQuiescent());
+    juce::AudioBuffer<float> pcm(2,128);
+    pcm.clear();
+    juce::MidiBuffer midi;
+    p.processBlock(pcm,midi);
+    check(nativeFxReceiptReady(poll,20001u,retained));
+    check(ack.requestId==81&&ack.applied);
+    check(p.stateSnapshotQuiescent()&&p.acceptedSettings().thresholdDb==-35.f);
+    settings.thresholdDb=-25.f;
+    check(p.queueSettings(settings,82));
+    p.processBlock(pcm,midi);
+    check(nativeFxReceiptReady(poll,1u,retained));
+    check(ack.requestId==82&&ack.applied&&p.acceptedSettings().thresholdDb==-25.f);
+    ownerRetained=false;
+    check(nativeFxReceiptReady(poll,3000u,retained)); // replaced lease cannot block a new one
 }
 static void testUnpolledAckNeverRevertsAppliedDSP() {
     for(double startRate:{44100.,48000.,96000.}) {
@@ -180,6 +212,7 @@ static void testColdShowRestoreAndRestart() {
 }
 int main() {
     testFactoryInsertAndSavedLegacyOverride();
+    testParkedCallbackDoesNotStrandThresholdEdit();
     testUnpolledAckNeverRevertsAppliedDSP();
     testColdShowRestoreAndRestart();
     std::puts("PASS: native Compressor JUCE restart / ACK / Show / PCM parity");
