@@ -114,3 +114,13 @@ test('GEQ31 Bass & Air recalls the same 31 bands and unity output in JUCE and We
   assert.match(web,/\["BASS_AIR","Bass & Air"\]/);
   assert.match(web,/return \{bands:\[\.\.\.bassAirBands\],levelDb:0\}/);
 });
+
+test('native Ducker face keeps the cap static and lights only accepted meter data',()=>{
+  const editor=read('engine/builtin_fx/AutoDuckerNativeEditor.h');
+  assert.match(editor,/g\.drawImage\(cap,capArea,juce::RectanglePlacement::centred\)/);
+  assert.match(editor,/fx_illumination::stroke\(g,acceptedArc,[\s\S]*?pigment,2\.35f\)/);
+  assert.match(editor,/const bool lamp=available&&bypass_==[\s\S]*?lamp\?\(db\+72\.f\)\/72\.f:0\.f/);
+  assert.match(editor,/const bool reducing=state_\.count>0&&meterFresh_&&gr>=\.1f/);
+  assert.match(editor,/if\(!lit\)return;[\s\S]*?ColourGradient ramp/);
+  assert.doesNotMatch(editor,/DropShadow|glowAnimation|createGraphicsContext/);
+});

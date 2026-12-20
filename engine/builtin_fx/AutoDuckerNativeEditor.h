@@ -22,6 +22,17 @@ public:
                                                 NativeMixerArtworkBinary::autoduckerbrushedv6_pngSize)),
           knobLook_(juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)) {
         setLookAndFeel(&knobLook_);
+        for(auto* key:{&editSources_,&advanced_,&applySources_,&cancelSources_}){
+            key->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff263742));
+            key->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff1a5c57));
+            key->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe1f0f2));
+            key->setColour(juce::TextButton::textColourOnId,juce::Colour(0xffbaffed));
+        }
+        applySources_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff15544b));
+        preset_.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff111d24));
+        preset_.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff62808a));
+        preset_.setColour(juce::ComboBox::textColourId,juce::Colour(0xffeef9fa));
+        preset_.setColour(juce::ComboBox::arrowColourId,juce::Colour(0xff8cfbe0));
         for(auto* child:std::array<juce::Component*,5>{&preset_,&power_,&close_,&editSources_,&advanced_})addAndMakeVisible(child);
         sourceViewport_.setViewedComponent(&sourceRows_,false);
         sourceViewport_.setScrollBarsShown(true,false);
@@ -32,7 +43,7 @@ public:
             const auto& field=fields_[i];
             knob.setTitle(juce::String::fromUTF8(field.name));
             // Approved Figma: threshold amber, remaining value arcs seafoam.
-            knob.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(i==0?0xffffc76b:0xff69e0ca));
+            knob.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(i==0?0xffffae36:0xff25f8ca));
             knob.setRange(field.minimum,field.maximum,field.step);
             knob.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             knob.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
@@ -117,19 +128,23 @@ public:
         }
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xff405461));
+        g.fillAll(juce::Colour(0xff26333d));
         g.drawImageWithin(metal_,0,0,getWidth(),getHeight(),juce::RectanglePlacement::fillDestination);
-        box(g,{0,0,720,39},0xff26343d);
-        box(g,{11,49,366,134},0xff0d1a21);
-        box(g,{385,49,324,134},0xff0d1a21);
+        g.setColour(juce::Colour(0x42101a23));
+        g.fillAll();
+        box(g,{0,0,720,39},0xff131d26);
+        g.setColour(juce::Colour(0xff4e6978));
+        g.drawHorizontalLine(38,1.f,719.f);
+        lcd(g,{11,49,366,134});
+        lcd(g,{385,49,324,134});
         if(!pickerOpen_){
-            box(g,{11,193,698,133},0x525e7480);
-            if(advancedOpen_)box(g,{11,370,698,109},0x525e7480);
+            box(g,{11,193,698,133},0x47212f37);
+            if(advancedOpen_)box(g,{11,370,698,109},0x47212f37);
         }
         g.setColour(juce::Colour(0xff778a94));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
         label(g,"ARSONMIX",{11,0,68,39},10);
-        label(g,"Auto Ducker",{81,0,98,39},15);
-        label(g,name_,{183,0,315,39},12);
+        label(g,"Auto Ducker",{84,0,116,39},16,juce::Justification::centredLeft,0xfff3fbff,true);
+        label(g,name_,{210,0,284,39},12,juce::Justification::centredLeft,0xff84c6c4);
         label(g,juce::String::fromUTF8("TRIGGERS · ")+juce::String(static_cast<int>(state_.count)),{21,60,250,26},10);
         for(std::size_t i=0;i<std::min<std::size_t>(state_.count,3);++i) {
             const int y=94+static_cast<int>(i)*16;
@@ -144,7 +159,8 @@ public:
                     db=juce::Decibels::gainToDecibels(std::sqrt(meter_.power[j]),-72.f);
                     break;
                 }
-            rail(g,{113,y+5,168,8},(db+72.f)/72.f,0xff6acdba);
+            const bool lamp=available&&bypass_==armix::ui::BuiltInFxBypass::none;
+            rail(g,{113,y+5,164,8},lamp?(db+72.f)/72.f:0.f,false);
             label(g,available?juce::String(db,0)+" dB":(meterFresh_?"No signal path":""),
                   {284,y,85,17},10,juce::Justification::centredRight);
         }
@@ -154,14 +170,17 @@ public:
         label(g,status_.isEmpty()?note:status_,{21,143,347,30},10);
         if(pickerOpen_){
             const int bottom=getHeight();
-            box(g,{11.f,193.f,698.f,static_cast<float>(bottom-204)},0xff0d1a21);
+            lcd(g,{11.f,193.f,698.f,static_cast<float>(bottom-204)});
             label(g,"SELECT TRIGGER SOURCES",{21,195,370,21},11);
             label(g,juce::String(static_cast<int>(sourceDraft_.size()))+" selected",{21,bottom-37,160,25},11);
         }
         label(g,"GAIN REDUCTION",{396,57,140,21},10);
         const float gr=meterFresh_?-juce::Decibels::gainToDecibels(meter_.gain,-36.f):0.f;
-        label(g,meterFresh_?juce::String(std::max(0.f,gr),1)+" dB":juce::String::fromUTF8("— dB"),{400,80,135,37},24);
-        rail(g,{397,124,300,11},gr/36.f,0xffd3b370);
+        const bool reducing=state_.count>0&&meterFresh_&&gr>=.1f&&
+            bypass_==armix::ui::BuiltInFxBypass::none;
+        label(g,meterFresh_?juce::String(std::max(0.f,gr),1)+" dB":juce::String::fromUTF8("— dB"),
+              {397,79,296,39},28,juce::Justification::centredLeft,reducing?0xffffc25b:0xffd8eaf0,true);
+        rail(g,{397,124,300,11},reducing?gr/36.f:0.f,true);
         static constexpr std::array<const char*,5> phases{"Ready","Attack","Ducking","Hold","Release"};
         const auto phase=state_.count==0?"No trigger selected":!meterFresh_?"Waiting for audio":
             phases[static_cast<std::size_t>(juce::jlimit(0,4,meter_.phase))];
@@ -169,9 +188,10 @@ public:
         for(std::size_t i=0;!pickerOpen_&&i<(advancedOpen_?fields_.size():5u);++i) {
             const int x=11+static_cast<int>(i<5?i:i-5)*138;
             label(g,juce::String::fromUTF8(fields_[i].name).toUpperCase(),{x,i<5?199:371,138,23},10,juce::Justification::centred);
-            box(g,{static_cast<float>(x+38),i<5?292.f:459.f,72,22},0xff101d23);
+            lcd(g,{static_cast<float>(x+38),i<5?292.f:459.f,72,22});
             label(g,juce::String(knobs_[i].getValue(),fields_[i].step<1?1:0),
-                  {x+38,i<5?292:459,72,22},11,juce::Justification::centred);
+                  {x+38,i<5?292:459,72,22},12,juce::Justification::centred,
+                  i==0?0xffffd696:0xffa7ffea,true);
         }
     }
 private:
@@ -192,25 +212,40 @@ private:
         explicit KnobLook(juce::Image image):cap(std::move(image)) {}
         bool lamps=true;
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float progress,float,float,juce::Slider& knob) override {
-            const auto area=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).reduced(3);
-            g.setColour(juce::Colour(0xff152530));g.fillEllipse(area);
-            g.drawImage(cap,area,juce::RectanglePlacement::centred);
+            const auto pigment=knob.findColour(juce::Slider::rotarySliderFillColourId);
+            paintKnob(g,{float(x),float(y),float(w),float(h)},progress,lamps&&knob.isEnabled(),pigment,cap);
+        }
+        static void paintKnob(juce::Graphics& g,juce::Rectangle<float> bounds,float progress,
+                              bool lit,juce::Colour pigment,const juce::Image& cap){
+            const auto area=bounds.reduced(3);
+            g.setColour(juce::Colour(0xff111c24));g.fillEllipse(area);
             const auto centre=area.getCentre();
             const float start=juce::degreesToRadians(-135.f), end=juce::degreesToRadians(135.f);
             const float angle=start+progress*(end-start);
-            const float radius=area.getWidth()*.5f-1.f;
+            const float radius=area.getWidth()*.5f-2.f;
             juce::Path track;
             track.addCentredArc(centre.x,centre.y,radius,radius,0.f,start,end,true);
-            g.setColour(juce::Colour(0xff253740));
-            g.strokePath(track,juce::PathStrokeType(1.2f));
-            if(lamps&&knob.isEnabled()&&progress>0.f){
+            g.setColour(juce::Colour(0xff30424d));
+            g.strokePath(track,juce::PathStrokeType(2.1f));
+            if(lit&&progress>0.f){
                 juce::Path acceptedArc;
                 acceptedArc.addCentredArc(centre.x,centre.y,radius,radius,0.f,start,angle,true);
                 armix::ui::fx_illumination::stroke(g,acceptedArc,
-                    knob.findColour(juce::Slider::rotarySliderFillColourId),1.55f);
+                    pigment,2.35f);
             }
-            g.setColour(juce::Colour(lamps?0xfff4e7cd:0xffa0a6a6));
-            g.drawLine({centre.getPointOnCircumference(22,angle),centre.getPointOnCircumference(14,angle)},1.6f);
+            // The hardware cap and its contact shadow are static; only the lit indicator turns.
+            const auto capArea=area.reduced(7.f);
+            g.setColour(juce::Colour(0xaa05080b));
+            g.fillEllipse(capArea.expanded(.8f).translated(0.f,1.5f));
+            g.drawImage(cap,capArea,juce::RectanglePlacement::centred);
+            juce::Path pointer;
+            pointer.startNewSubPath(centre.getPointOnCircumference(20.f,angle));
+            pointer.lineTo(centre.getPointOnCircumference(14.f,angle));
+            if(lit)armix::ui::fx_illumination::stroke(g,pointer,pigment,1.55f);
+            else{
+                g.setColour(juce::Colour(0xff79848a));
+                g.strokePath(pointer,juce::PathStrokeType(1.45f));
+            }
         }
     };
     static AutoDuckerSettings factory(int selection) {
@@ -307,6 +342,9 @@ private:
         sourceButtons_.clear();
         for(const auto& option:options){
             auto button=std::make_unique<juce::ToggleButton>(option.name);
+            button->setColour(juce::ToggleButton::textColourId,juce::Colour(0xffe6f3f6));
+            button->setColour(juce::ToggleButton::tickColourId,juce::Colour(0xff51ffe0));
+            button->setColour(juce::ToggleButton::tickDisabledColourId,juce::Colour(0xff57707d));
             const auto id=option.id;
             button->setToggleState(std::binary_search(sourceDraft_.begin(),sourceDraft_.end(),id),
                                    juce::dontSendNotification);
@@ -360,16 +398,35 @@ private:
         g.setColour(juce::Colour(color));g.fillRoundedRectangle(area,4);
         g.setColour(juce::Colour(0xff586d76));g.drawRoundedRectangle(area,4,1);
     }
-    static void label(juce::Graphics& g,const juce::String& value,juce::Rectangle<int> area,float height,
-                      juce::Justification align=juce::Justification::centredLeft) {
-        g.setColour(juce::Colour(0xffd1e0e4));g.setFont(juce::FontOptions(height));g.drawFittedText(value,area,align,1);
+    static void lcd(juce::Graphics& g,juce::Rectangle<float> area){
+        box(g,area,0xff080e13);
+        g.setColour(juce::Colour(0xff141f27));
+        g.drawRoundedRectangle(area.reduced(1.4f),3.1f,1.f);
     }
-    static void rail(juce::Graphics& g,juce::Rectangle<int> area,float value,juce::uint32 color) {
-        const auto width=juce::jlimit(0.f,1.f,value)*static_cast<float>(area.getWidth());
-        for(int offset=0;offset<area.getWidth()-3;offset+=8) {
-            g.setColour(juce::Colour(static_cast<float>(offset)<width?color:0xff263a44));
-            g.fillRect(area.getX()+offset,area.getY(),6,area.getHeight());
-        }
+    static void label(juce::Graphics& g,const juce::String& value,juce::Rectangle<int> area,float height,
+                      juce::Justification align=juce::Justification::centredLeft,
+                      juce::uint32 colour=0xffd1e0e4,bool bold=false) {
+        g.setColour(juce::Colour(colour));
+        g.setFont(juce::FontOptions(height,bold?juce::Font::bold:juce::Font::plain));
+        g.drawFittedText(value,area,align,1);
+    }
+    static void rail(juce::Graphics& g,juce::Rectangle<int> area,float value,bool reduction) {
+        constexpr int step=8,cell=6;
+        const auto cells=area.getWidth()/step;
+        const auto lit=juce::jlimit(0,cells,static_cast<int>(std::ceil(juce::jlimit(0.f,1.f,value)*cells)));
+        g.setColour(juce::Colour(0xff172832));
+        for(int i=0;i<cells;++i)
+            g.fillRect(area.getX()+i*step,area.getY(),cell,area.getHeight());
+        if(!lit)return;
+        // Fixed absolute ramp, clipped to quantised LEDs. Only the signal lights the rail.
+        juce::ColourGradient ramp(
+            juce::Colour(reduction?0xffed821b:0xff00a5a4),float(area.getX()),0.f,
+            juce::Colour(reduction?0xffffe076:0xff7dffde),float(area.getRight()),0.f,false);
+        g.setGradientFill(ramp);
+        for(int i=0;i<lit;++i)
+            g.fillRect(area.getX()+i*step,area.getY(),cell,area.getHeight());
+        g.setColour(juce::Colour(reduction?0xfffff4bd:0xffdcfff5));
+        g.fillRect(area.getX()+(lit-1)*step,area.getY(),cell,2);
     }
     AutoDuckerProcessor& fx_;
     juce::Image metal_;
