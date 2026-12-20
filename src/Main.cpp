@@ -9468,6 +9468,7 @@ private:
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
     bool browserAdOfferShown_=false,browserAdOfferShowing_=false;
     unsigned browserAdOfferPresentations_=0;
+    bool browserAdActivationAnnounced_=false; // one positive receipt per app session
     std::uint64_t browserAdDeadline_=0,browserAdReceiptExpires_=0,browserAdOfferExpires_=0,browserAdNextCheck_=0,browserAdEligibleSince_=0;
     using BrowserAdFeedback=armix::native_mixer::NativeMixerHostSurface::BrowserAdFeedback;
     std::optional<BrowserAdFeedback> browserAdReceipt_;
@@ -9504,8 +9505,12 @@ private:
             if(now>=browserAdReceiptExpires_||
                (*browserAdReceipt_!=BrowserAdFeedback::unconfirmed&&!browserHost_->requestedAdFilter())||
                (*browserAdReceipt_==BrowserAdFeedback::active&&state!=Filter::on)||
-               (*browserAdReceipt_==BrowserAdFeedback::unconfirmed&&state==Filter::on)||
-               nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_))browserAdReceipt_.reset();
+               (*browserAdReceipt_==BrowserAdFeedback::unconfirmed&&state==Filter::on)){
+                browserAdReceipt_.reset();
+            }else if(nativeMixerHost_->browserAdFilterSpeech(*browserAdReceipt_)){
+                if(*browserAdReceipt_==BrowserAdFeedback::active)browserAdActivationAnnounced_=true;
+                browserAdReceipt_.reset();
+            }
             return;
         }
         const bool canOffer=browserHost_->mayOfferAdFilter();
@@ -9522,8 +9527,16 @@ private:
             }
             return;
         }
-        if(browserAdOfferShown_||browserAdOfferPresentations_>=2||!canOffer||
-           !starterMainFxPassDone_||nativeMixerHost_->starterMixerPending())return;
+        // Report the runtime receipt even when default-on needed no user answer.
+        // The toast still yields to device recovery and other conversations.
+        if(!browserAdActivationAnnounced_&&browserHost_->requestedAdFilter()&&
+           browserHost_->adFilterStatus()==Filter::on){
+            if(nativeMixerHost_->browserAdFilterSpeech(BrowserAdFeedback::active))
+                browserAdActivationAnnounced_=true;
+            return;
+        }
+        // An unrelated starter FX pass must not permanently hide this offer.
+        if(browserAdOfferShown_||browserAdOfferPresentations_>=2||!canOffer)return;
         if(!browserAdEligibleSince_)browserAdEligibleSince_=now;
         if(now-browserAdEligibleSince_<2000u)return; // ignore transient OFF at Browser startup
         if(nativeMixerHost_->offerBrowserAdFilter()){

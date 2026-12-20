@@ -737,7 +737,7 @@ test('verified authored fallback checkpoints archive the original session before
   assert.match(store,/sameVerifiedPhysicalAsioMain[\s\S]*?writeFile\(file,old,oldStates\)[\s\S]*?readFile\(file,checked,checkedStates\)[\s\S]*?return commit\(doc,states\)/);
 });
 
-test('starter sequence is verified MAIN, safe ASIO mic, intent, racks, ads, then pads',()=>{
+test('starter keeps verified MAIN, mic and racks; Browser help yields to active setup, then pads',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const start=host.split('void serviceStarterMixer(bool verifiedMain)')[1].split('onBrowserAdFilterChoice')[0];
@@ -752,7 +752,12 @@ test('starter sequence is verified MAIN, safe ASIO mic, intent, racks, ads, then
   assert.match(fx,/starterMixerPending\(\)[\s\S]*?if\(canEnhance\)[\s\S]*?eligible\(limit\)[\s\S]*?starterMainFxPassDone_=main!=nullptr/);
   const ads=main.split('bool browserAdTurnSettled()')[1].split('void serviceBrowserMediaIntent')[0];
   assert.match(ads,/browserAdDeadline_\|\|browserAdReceipt_\|\|browserAdOfferShowing_/);
-  assert.match(ads,/!starterMainFxPassDone_\|\|nativeMixerHost_->starterMixerPending\(\)[\s\S]*?offerBrowserAdFilter\(\)/);
+  assert.doesNotMatch(ads,/!starterMainFxPassDone_|nativeMixerHost_->starterMixerPending\(/);
+  assert.match(ads,/\!canOffer\)return;[\s\S]*?offerBrowserAdFilter\(\)/);
+  const offer=host.split('bool offerBrowserAdFilter(){')[1].split('bool browserAdFilterOfferVisible')[0];
+  assert.match(offer,/assistantOptionalSlot\([\s\S]*?!guidedVocal_&&!starterWorkInFlight\(\)/);
+  const speech=host.split('bool browserAdFilterSpeech(')[1].split('bool offerMusicFx')[0];
+  assert.match(speech,/guidedVocal_\|\|starterWorkInFlight\(\)\|\|audioPanel.isVisible\(\)/);
   assert.match(main,/const bool available=starterMainFxPassDone_&&!nativeMixerHost_->starterMixerPending\(\)[\s\S]*?browserAdTurnSettled\(\)&&[\s\S]*?!starterSoundPadResolved_/);
 });
 

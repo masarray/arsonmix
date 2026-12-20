@@ -1131,7 +1131,7 @@ public:
     std::function<void(bool)> onBrowserAdFilterChoice;
     bool offerBrowserAdFilter(){
         // Filter preference belongs to the app, even when the Mixer bank is not visible.
-        if(!assistantOptionalSlot(assistantHostShowing()&&!guidedVocal_&&!assistantMicSetup&&
+        if(!assistantOptionalSlot(assistantHostShowing()&&!guidedVocal_&&!starterWorkInFlight()&&
                                   !audioPanel.isVisible()&&smartIoToast.canOfferBrowserAdFilter()))return false;
         if(!smartIoToast.isShowing())return false;
         assistantPacing_.spoke(assistantNow());
@@ -1144,10 +1144,12 @@ public:
     enum class BrowserAdFeedback { nextOpen, active, unconfirmed };
     bool browserAdFilterSpeech(BrowserAdFeedback result){
         if(!assistantHostShowing()||!juce::Process::isForegroundProcess()||
-           audioPanel.isVisible()||!smartIoToast.canOfferBrowserAdFilter())return false;
+           guidedVocal_||starterWorkInFlight()||audioPanel.isVisible()||
+           !smartIoToast.canOfferBrowserAdFilter())return false;
         return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
             result==BrowserAdFeedback::active?
-                smartIoToast.local("All set! The Browser ad filter is on.","Siap! Filter iklan Browser sudah aktif."):
+                smartIoToast.local("The Browser ad filter is on. Its activity is shown at the bottom of the Browser.",
+                                   "Filter iklan sudah aktif. Lihat aktivitasnya di bagian bawah Browser."):
             result==BrowserAdFeedback::nextOpen?
                 smartIoToast.local("All set! I'll turn on the filter when you open the Browser.",
                                    "Siap! Filternya akan aktif saat kamu buka Browser."):

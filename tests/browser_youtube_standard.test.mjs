@@ -173,10 +173,10 @@ test('production broker registers static code for new documents without opening 
     assert.match(broker,/Never cancel navigations, media, subframes, styles, or fetch\/XHR/);
 });
 
-test('broker arms persisted opt-in at document start with a bounded YouTube navigation wait', () => {
+test('broker arms the persisted filter preference at document start with a bounded YouTube navigation wait', () => {
     const panel = read('src/browser/NativeBrowserWorkspace.h');
-    assert.match(panel, /bool adFilterRequested_\{\}/);
-    assert.match(panel, /restoreAdFilterPreference\(blockAds.isBool\(\)&&bool\(blockAds\)\)/);
+    assert.match(panel, /bool adFilterRequested_\{true\}/);
+    assert.match(panel, /restoreAdFilterPreference\(!blockAds.isBool\(\)\|\|bool\(blockAds\)\)/);
     assert.match(panel, /setProperty\("blockAds",panel_\.session\.adFilterPreference\(\)\)/);
     assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
     assert.match(panel, /m&&m->push\(event\)\)\{\s*adFilterRequested_=event.a!=0/);
@@ -199,7 +199,7 @@ test('assistant checks filter without opening a browser and requires an explicit
     assert.match(offer,/if\(!running\)panel_\.session\.restoreAdFilterPreference\(true\)/);
     assert.doesNotMatch(offer,/\.start\(|\.open\(|\.reload\(/);
     assert.doesNotMatch(panel,/adFilterChoiceMade_/);
-    assert.match(panel,/restoreAdFilterPreference\(blockAds.isBool\(\)&&bool\(blockAds\)\)/);
+    assert.match(panel,/restoreAdFilterPreference\(!blockAds.isBool\(\)\|\|bool\(blockAds\)\)/);
     assert.match(panel,/if\(adFilterSnoozeUntil_>juce::Time::getCurrentTime\(\).toMilliseconds\(\)\)return false/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(true\)/);
     assert.match(toast,/browserAdOffer\)\{if\(onBrowserAdFilter\)onBrowserAdFilter\(false\)/);
@@ -286,4 +286,22 @@ test('broker rearms after a detached DevTools session and retries only known fai
     assert.match(retry, /if\(pageFilterRequest_\)return;/);
     assert.match(retry, /if\(!pageFilterRequest_\)retryPageFilter\(\)/);
     assert.match(broker, /if\(pageFilterRetryAt_&&GetTickCount64\(\)>=pageFilterRetryAt_\)/);
+});
+
+test('status bar reports actual network cancellations and not a synthetic YouTube result', () => {
+    const panel=read('src/browser/NativeBrowserWorkspace.h');
+    const mailbox=read('engine/browser/BrowserViewportMailboxWin.h');
+    assert.match(broker,/!armix_ad_filter_match[\s\S]*?return RV_CONTINUE;\s*networkBlocks_\.fetch_add\(1,std::memory_order_relaxed\);\s*return RV_CANCEL;/);
+    assert.match(broker,/blocked\)<<Mail::adNetworkCountShift/);
+    assert.match(mailbox,/adNetworkCountMask&mediaTokenMask\)==0/);
+    assert.match(panel,/if\(flags&Mail::adNetworkReceiptProtocol\)[\s\S]*?if\(count>0\)text\+=/);
+    assert.match(panel,/shields\.isNotEmpty\(\)\?shields\+" \| "/);
+});
+
+test('assistant offers with MAIN FX unset, and announces confirmed default-on once', () => {
+    const flow=read('src/Main.cpp').split('void serviceBrowserAdFilterAssistant(){')[1].split('void serviceBrowserMediaIntent(){')[0];
+    assert.doesNotMatch(flow,/starterMainFxPassDone_|starterMixerPending\(/);
+    assert.match(flow,/if\(!browserAdActivationAnnounced_&&browserHost_->requestedAdFilter\(\)&&\s*browserHost_->adFilterStatus\(\)==Filter::on\)/);
+    assert.match(flow,/if\(nativeMixerHost_->browserAdFilterSpeech\(BrowserAdFeedback::active\)\)\s*browserAdActivationAnnounced_=true;/);
+    assert.match(flow,/if\(dismissed\)browserAdOfferShown_=true/);
 });

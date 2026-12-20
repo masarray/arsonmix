@@ -1,11 +1,17 @@
 # Browser ad filter
 
-Open **Browser → … → Block ads**. Off by default until explicitly enabled;
-your choice is retained when BrowserRuntime restarts. The menu is hidden with
+Open **Browser → … → Block ads**. On by default; a saved Off or On choice
+is retained when BrowserRuntime restarts. The menu is hidden with
 an older runtime. A full checkmark requires both the network filter and the
 YouTube page-script registration receipt; network-only mode is labeled separately. The toggle does not reload, seek, or stop playback. A video
 or ad already loaded is not rewound or skipped. Turn the filter off if a site
 misbehaves.
+
+The Browser status bar distinguishes requested/active filter state from actual
+network cancellations. The count is cumulative for the current runtime session,
+and advances only when a matched request is cancelled. It does not measure
+YouTube in-player ads or prove script execution. An older broker shows filter
+state without a cancellation count.
 
 This is not the full Brave Shields product. The CEF broker uses Brave's
 adblock-rust with pinned EasyList network rules. Only positively matched
