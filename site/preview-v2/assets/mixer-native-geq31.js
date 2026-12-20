@@ -34,7 +34,10 @@ function wheelZeroSnap(current,target,capture,owner){
         (current>0&&target<0)?0:target;
 }
 const format=v=>(v>0?"+":"")+v.toFixed(1)+" dB";
+// Keep in canonical 20 Hz to 20 kHz band order; mirrors the native editor.
+const bassAirBands=Object.freeze([-12,-7,-2.5,0,2,3,2,1,-0.5,-2,-3,-3,-2.5,-4,-2.5,-1.5,0,0,0,0,-0.5,-1.5,-1.5,1,0,-2,1.5,3,3,2.5,0]);
 const factory=(which)=>{
+ if(which==="BASS_AIR")return {bands:[...bassAirBands],levelDb:0};
  const bands=hz.map(f=>{
   if(which==="VOICE")return f<100?-2.5:f<270?-1.5:f>=1800&&f<5600?2:0;
   if(which==="WARM")return f<=160?2:f>=5000?-1:0;
@@ -45,7 +48,7 @@ const factory=(which)=>{
 };
 const matchFactory=s=>{
  if(!valid(s))return "CUSTOM";
- for(const value of ["FLAT","VOICE","WARM","SPEECH"])if(same(s,factory(value)))return value;
+ for(const value of ["FLAT","VOICE","WARM","SPEECH","BASS_AIR"])if(same(s,factory(value)))return value;
  return "CUSTOM";
 };
 let active=null,accepted=fresh(),draft=fresh(),pending=null,queued=new Map();
@@ -62,7 +65,7 @@ const channel=el("span","mx-geq31-channel");
 const preset=el("select","mx-geq31-preset");
 preset.setAttribute("aria-label","Graphic EQ 31 preset");
 for(const [value,name] of [["FLAT","Flat"],["VOICE","Vocal Presence"],
- ["WARM","Warm"],["SPEECH","Speech Clarity"],["CUSTOM","Custom"]]){
+ ["WARM","Warm"],["SPEECH","Speech Clarity"],["BASS_AIR","Bass & Air"],["CUSTOM","Custom"]]){
  const opt=el("option","",name);opt.value=value;
  if(value==="CUSTOM")opt.disabled=true;preset.append(opt);
 }

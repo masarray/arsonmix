@@ -991,7 +991,18 @@ private:
         }
         if(changed)repaint();
     }
-    static float presetGain(int choice,float hz) noexcept {
+    static constexpr int bassAirPresetId=6;
+    // Transcribed from the approved fader positions; not from the live spectrum.
+    static constexpr auto bassAirBands=std::array{
+        -12.0f, -7.0f, -2.5f, 0.0f, 2.0f, 3.0f, 2.0f, 1.0f,
+        -0.5f, -2.0f, -3.0f, -3.0f, -2.5f, -4.0f, -2.5f, -1.5f,
+        0.0f, 0.0f, 0.0f, 0.0f, -0.5f, -1.5f, -1.5f, 1.0f,
+        0.0f, -2.0f, 1.5f, 3.0f, 3.0f, 2.5f, 0.0f
+    };
+    static_assert(bassAirBands.size()==GraphicEq31Core::bandCount);
+    static float presetGain(int choice,std::size_t band) noexcept {
+        if(choice==bassAirPresetId)return bassAirBands[band];
+        const auto hz=graphicEq31Hz[band];
         if(choice==3) // Voice presence, subtract mud without hype.
             return hz<100.f?-2.5f:hz<270.f?-1.5f:
                    hz>=1800.f&&hz<5600.f?2.f:0.f;
@@ -1004,13 +1015,13 @@ private:
     }
     int matchingFactoryPreset() const {
         if(std::abs(processor_.acceptedLevelDb())>.06f)return 1;
-        for(int preset=2;preset<=5;++preset) {
+        for(int preset=2;preset<=bassAirPresetId;++preset) {
             bool match=true;
             for(std::size_t i=0;i<GraphicEq31Core::bandCount;++i) {
                 const auto* value=processor_.parameters().getRawParameterValue(
                     "band"+juce::String(static_cast<int>(i)));
                 if(!value||std::abs(value->load(std::memory_order_relaxed)-
-                           presetGain(preset,graphicEq31Hz[i]))>.06f) {
+                           presetGain(preset,i))>.06f) {
                     match=false;break;
                 }
             }
@@ -1090,6 +1101,7 @@ private:
         preset_.addItem("Vocal Presence",3);
         preset_.addItem("Warm",4);
         preset_.addItem("Speech Clarity",5);
+        preset_.addItem("Bass & Air",bassAirPresetId);
         if(!userPresets_.empty())preset_.addSeparator();
         for(std::size_t i=0;i<userPresets_.size();++i)
             preset_.addItem(userPresets_[i].name,static_cast<int>(100+i));
@@ -1113,7 +1125,7 @@ private:
             savedUserLevelDb_=processor_.acceptedLevelDb();
             return;
         }
-        if(choice>=2&&choice<=5) {
+        if(choice>=2&&choice<=bassAirPresetId) {
             selectedUserId_.clear();
             applyFactoryPreset(choice);
         }
@@ -1143,10 +1155,10 @@ private:
         refreshPresetList();
     }
     void applyFactoryPreset(int choice) {
-        if(choice<2||choice>5)return;
+        if(choice<2||choice>bassAirPresetId)return;
         std::array<float,GraphicEq31Core::bandCount> gains{};
         for(std::size_t i=0;i<gains.size();++i)
-            gains[i]=presetGain(choice,graphicEq31Hz[i]);
+            gains[i]=presetGain(choice,i);
         // Factory recall and user recall must be equally atomic at the
         // callback boundary, including the post-EQ Output Level.
         (void)processor_.setBandsFromPreset(gains,0.f);

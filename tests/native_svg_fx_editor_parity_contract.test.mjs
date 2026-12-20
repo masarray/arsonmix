@@ -94,3 +94,23 @@ test('Auto Ducker keeps an editable trigger draft until the authoritative routin
   assert.match(editor,/now-lastMeterMs_<700u/);
   assert.match(editor,/No trigger selected/);
 });
+
+test('GEQ31 Bass & Air recalls the same 31 bands and unity output in JUCE and WebView',()=>{
+  const native=read('engine/builtin_fx/GraphicEq31Processor.h');
+  const web=read('site/preview-v2/assets/mixer-native-geq31.js');
+  const numbers=str=>str.trim().split(/\s*,\s*/).map(v=>Number(v.replace(/f$/,'')));
+  const nativeBands=numbers(native.match(/bassAirBands=std::array\{([^}]+)\}/)[1]);
+  const webBands=numbers(web.match(/bassAirBands=Object\.freeze\(\[([^\]]+)\]/)[1]);
+  assert.equal(nativeBands.length,31);
+  assert.deepEqual(nativeBands,webBands);
+  assert.ok(nativeBands.every(g=>Number.isFinite(g)&&Math.abs(g)<=12&&g*2===Math.round(g*2)));
+  assert.equal(nativeBands[0],-12); // 20 Hz
+  assert.equal(nativeBands[5],3);   // 63 Hz
+  assert.equal(nativeBands[13],-4); // 400 Hz
+  assert.equal(nativeBands[27],3);  // 10 kHz
+  assert.match(native,/preset_\.addItem\("Bass & Air",bassAirPresetId\)/);
+  assert.match(native,/preset<=bassAirPresetId[\s\S]*?presetGain\(preset,i\)/);
+  assert.match(native,/gains\[i\]=presetGain\(choice,i\)[\s\S]*?setBandsFromPreset\(gains,0\.f\)/);
+  assert.match(web,/\["BASS_AIR","Bass & Air"\]/);
+  assert.match(web,/return \{bands:\[\.\.\.bassAirBands\],levelDb:0\}/);
+});
