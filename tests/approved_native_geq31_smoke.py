@@ -8,13 +8,14 @@ import tempfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 ID="armix.builtin.graphic-eq31.v1"
 CHANNEL="9007199254740993"
 INSTANCE="geq31-native-A"
 BANDS=[0.0]*31
+BASS_AIR=[-12,-7,-2.5,0,2,3,2,1,-0.5,-2,-3,-3,-2.5,-4,-2.5,-1.5,0,0,0,0,-0.5,-1.5,-1.5,1,0,-2,1.5,3,3,2.5,0]
 
 def main():
     spec=importlib.util.spec_from_file_location(
@@ -61,16 +62,16 @@ def main():
             assert panel.locator(".mx-geq31-close").count()==1
             power=panel.locator(".mx-geq31-power")
             # Browser preview is explicitly NO AUDIO but its local FX toggle
-            # must still show green ON / red OFF rather than inert grey.
+            # must still show the shared green ON / silver OFF caption inks.
             # Native playback/safety is never inferred from this demo face.
             assert power.is_enabled(),width
             assert power.get_attribute("data-fx-state")=="on",width
             assert power.get_attribute("aria-pressed")=="true"
-            assert power.evaluate("e=>getComputedStyle(e).color")=="rgb(56, 245, 104)"
+            expect(power).to_have_css("color","rgb(160, 232, 196)")
             power.click()
             assert power.get_attribute("data-fx-state")=="off",width
             assert power.get_attribute("aria-pressed")=="false"
-            assert power.evaluate("e=>getComputedStyle(e).color")=="rgb(155, 168, 174)"
+            expect(power).to_have_css("color","rgb(192, 204, 208)")
             assert panel.locator(".mx-geq31-bypass-overlay.is-on").count()==1
             power.click()
             assert power.get_attribute("data-fx-state")=="on",width
@@ -455,12 +456,15 @@ def main():
             "e=>e.style.getPropertyValue('--lit-px')")=="0px"
         assert left.get_attribute("aria-valuenow") is None
         assert right.get_attribute("aria-valuenow") is None
-        panel.locator(".mx-geq31-flat").click()
-        # Drain preset edit ACK before the subsequent band-intent contract.
-        action0=page.evaluate("()=>window.__actions.filter(a=>a.action==='nativeGeqSet').at(-1)")
-        if action0:
-            dispatch("arMixBuiltinGeqAck",{"requestId":action0["requestId"],"status":"APPLIED"})
-            report(list(BANDS),applied=action0["requestId"])
+        preset=panel.locator(".mx-geq31-preset")
+        preset.select_option("BASS_AIR")
+        action0=last_action("nativeGeqSet")
+        assert action0["edit"]=={"kind":"curve","settings":{"bands":BASS_AIR,"levelDb":0}}
+        assert "APPLYING" in panel.locator(".mx-geq31-message").inner_text()
+        dispatch("arMixBuiltinGeqAck",{"requestId":action0["requestId"],"status":"APPLIED"})
+        report(BASS_AIR,applied=action0["requestId"])
+        assert "NATIVE DSP ACCEPTED" in panel.locator(".mx-geq31-message").inner_text()
+        assert preset.input_value()=="BASS_AIR"
         first=panel.locator(".mx-geq31-range").first
         first.evaluate("""e=>{
            e.value='5.5';e.dispatchEvent(new Event('input',{bubbles:true}));
@@ -478,7 +482,7 @@ def main():
         assert "APPLYING" in panel.locator(".mx-geq31-message").inner_text()
         dispatch("arMixBuiltinGeqAck",{
             "requestId":action["requestId"],"status":"APPLIED"})
-        bands=list(BANDS);bands[0]=5.5
+        bands=list(BASS_AIR);bands[0]=5.5
         report(bands,applied=action["requestId"])
         assert "NATIVE DSP ACCEPTED" in panel.locator(".mx-geq31-message").inner_text()
         assert first.input_value()=="5.5"
