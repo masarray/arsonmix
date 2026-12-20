@@ -1,1 +1,1 @@
-{"schema":1,"resources":"resources.json","lists":[{"file":"list.txt","permission_mask":0}]}
+{"schema":2,"resources":{"file":"resources.json","sha256":"06374a53ae5450def52461ddcfbad0b87b8c49c03d7629db2f7933da8a6cd3a9"},"lists":[{"file":"list.txt","sha256":"89e4a2d94c9714d9994c4e22bdf7ff76ba882f336a90a4c2b0aa519932b7c937","permission_mask":0}]}

@@ -23,8 +23,12 @@ jobs:
         working-directory: tools/browser-source-probe/ad_filter
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify strict pinned asset admission
+        run: python3 -m unittest -v test_verify_document_profile.py
       - name: Compile and test document profile
         env:
           ARMIX_BRAVE_DOCUMENT_PROFILE: fixtures/document/profile.json
           ARMIX_BRAVE_DOCUMENT_FIXTURE: '1'
-        run: cargo +stable test --locked
+        run: |
+          export ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256="$(cat fixtures/document/profile.sha256)"
+          cargo +stable test --locked
