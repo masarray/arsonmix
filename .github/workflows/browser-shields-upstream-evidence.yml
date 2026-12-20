@@ -12,15 +12,56 @@ concurrency:
   group: shields-upstream-evidence-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  sdk:
+    name: Stage pinned BrowserRuntime SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download and verify official SDK
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+      - name: Extract and fingerprint SDK
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir stage
+          timeout 120s tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - name: Transfer verified SDK to Windows
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-cef-sdk-transport
+          path: stage/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
   official-input:
+    needs: sdk
     name: Build and smoke-test official profile (no distribution)
     runs-on: windows-2022
-    timeout-minutes: 34
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Load components through the pinned official Brave client
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -70,27 +111,32 @@ jobs:
           $manifestHash = (Get-FileHash $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
           Add-Content -LiteralPath $env:GITHUB_ENV "ARMIX_BRAVE_DOCUMENT_PROFILE=$manifest"
           Add-Content -LiteralPath $env:GITHUB_ENV "ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256=$manifestHash"
-      - name: Stage checksum-pinned CEF and link BrowserRuntime
-        shell: pwsh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-cef-sdk-transport
+          path: ${{ runner.temp }}/native-cef-sdk
+      - name: Compile and test the official Rust profile
+        timeout-minutes: 5
         env:
           RUSTFLAGS: '-C target-feature=+crt-static'
-          CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
-          CEF_SHA: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $cefDir = Join-Path $env:RUNNER_TEMP 'shields-cef'
-          New-Item -ItemType Directory $cefDir | Out-Null
-          $archive = Join-Path $cefDir 'cef.tar.xz'
-          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 150 --output $archive "https://cef-builds.spotifycdn.com/$($env:CEF_SDK).tar.xz"
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $env:CEF_SHA) { throw 'CEF SDK digest mismatch' }
-          tar.exe -xf $archive -C $cefDir
-          $cef = Join-Path $cefDir $env:CEF_SDK
           Push-Location tools/browser-source-probe/ad_filter
           try {
             cargo test --locked --release --target x86_64-pc-windows-msvc
             cargo build --locked --release --target x86_64-pc-windows-msvc
           } finally { Pop-Location }
+      - name: Link BrowserRuntime against verified SDK and official profile
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $transport = Join-Path $env:RUNNER_TEMP 'native-cef-sdk'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
           $lib = (Join-Path $PWD 'tools/browser-source-probe/ad_filter/target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
           cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$lib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
