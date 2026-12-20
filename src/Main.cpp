@@ -15068,10 +15068,17 @@ private:
         const auto pin=request.getProperty("pin",{});
         if(!pin.isInt())return finish(false);
         const auto mode=request.getProperty("mode",{}).toString();
-        const bool unpatched=int(pin)==-1&&(mode=="karaoke"||mode=="host");
+        const bool explicitGoal=mode=="karaoke"||mode=="host";
+        const auto rightPin=request.getProperty("rightPin",-1);
+        if(!rightPin.isInt()||int(rightPin)<-1)return finish(false);
+        const bool stereo=int(rightPin)>=0;
+        const bool unpatched=int(pin)==-1&&explicitGoal;
+        const auto operation=request.getProperty("operation",{}).toString();
+        if(stereo&&(!explicitGoal||int(pin)<0||operation!="insert"))return finish(false);
         const auto* mic=projection?(unpatched?assistantUnpatchedVocalTarget(*projection,snap):
             assistantVocalTarget(*projection,snap,true)):nullptr;
         const auto sameSource=[&](const MixerProjection& after,const juce::var& state,std::uint64_t id){
+            if(stereo)return assistantRoutedVocalPins(state,id)==std::pair{int(pin),int(rightPin)};
             if(!unpatched)return assistantMicRouteMatches(state,id,int(pin));
             const auto* target=assistantUnpatchedVocalTarget(after,state);
             return target&&target->id==id;
@@ -15089,7 +15096,6 @@ private:
 
         const auto& p=*projection;
         const armix::mixer::ChannelId channel{mic->id};
-        const auto operation=request.getProperty("operation",{}).toString();
         if(operation=="name"){
             if(mic->name!="MIC"||mic->icon!="inst:mic"){
                 armix::storage::NativeTrackExport::Contents identity;
@@ -15103,12 +15109,12 @@ private:
             return finish(row&&proof->epoch==p.epoch&&proof->workspace==p.workspace&&
                 row->name=="MIC"&&row->icon=="inst:mic"&&sameSource(*proof,after,mic->id));
         }
-        if(mic->name!="MIC"||mic->icon!="inst:mic")return finish(false);
+        if(!stereo&&(mic->name!="MIC"||mic->icon!="inst:mic"))return finish(false);
         const auto rawStep=request.getProperty("step",{});
         if(!rawStep.isInt()||int(rawStep)<0||int(rawStep)>=int(guidedVocalCatalog.size()))return finish(false);
         const auto step=static_cast<GuidedVocalFx>(int(rawStep));
         const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
-        if(unpatched&&(operation!="insert"||(step!=GuidedVocalFx::compressor&&
+        if((unpatched||stereo)&&(operation!="insert"||(step!=GuidedVocalFx::compressor&&
             !(mode=="karaoke"&&step==GuidedVocalFx::reverb))))return finish(false);
         if(operation=="insert"){
             if(step==GuidedVocalFx::enhancer||step==GuidedVocalFx::limiter)return finish(false); // MAIN only

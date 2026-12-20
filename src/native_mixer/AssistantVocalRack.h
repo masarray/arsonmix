@@ -63,31 +63,37 @@ inline std::optional<std::pair<int,juce::String>> assistantAutomaticVocalPin(
     }
     return mic;
 }
-inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx=false){
-    const auto* first=assistantVocalStrip(p,snapshot,allowExistingFx);
-    if(!first)return nullptr;
-    // Internal, stale and remapped sources are not treated as the microphone.
+// Read the accepted physical source, not the strip meter or a guessed device label.
+inline std::optional<std::pair<int,int>> assistantRoutedVocalPins(const juce::var& snapshot,std::uint64_t id){
     const auto rows=snapshot.getProperty("graph",{}).getProperty("channels",{});
-    if(!rows.isArray())return nullptr;
+    if(!id||!rows.isArray())return {};
     const auto pins=verifiedPhysicalPins(snapshot,false);
-    const auto validPin=[&](const juce::var& raw){
-        const auto id=raw.toString();
-        if(!id.startsWith("in:"))return false;
-        const auto digits=id.substring(3);
-        return digits.isNotEmpty()&&digits.length()<=2&&digits.containsOnly("0123456789")&&
-            pins.count(digits.getIntValue())!=0;
+    const auto pin=[&](const juce::var& raw)->int{
+        const auto port=raw.toString();
+        if(!port.startsWith("in:"))return -1;
+        const auto digits=port.substring(3);
+        if(digits.isEmpty()||digits.length()>2||!digits.containsOnly("0123456789"))return -1;
+        const auto index=digits.getIntValue();
+        return pins.count(index)!=0&&port=="in:"+juce::String(index)?index:-1;
     };
     for(const auto& row:*rows.getArray()){
-        if(decimalId(row.getProperty("id",{})).value_or(0)!=first->id)continue;
+        if(decimalId(row.getProperty("id",{})).value_or(0)!=id)continue;
         const auto source=row.getProperty("source",{});
-        const auto format=source.getProperty("sourceFormat",{});
         if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
-           source.getProperty("requestedSwitchTicket",{})!=source.getProperty("appliedSwitchTicket",{})||
-           !validPin(source.getProperty("portId",{})))return nullptr;
-        if(format==juce::var("MONO")||(format==juce::var("STEREO")&&
-                                      validPin(source.getProperty("portIdRight",{}))))return first;
+           source.getProperty("requestedSwitchTicket",{})!=source.getProperty("appliedSwitchTicket",{}))return {};
+        const int left=pin(source.getProperty("portId",{}));
+        if(left<0)return {};
+        const auto format=source.getProperty("sourceFormat",{});
+        if(format==juce::var("MONO"))return std::pair{left,-1};
+        const int right=pin(source.getProperty("portIdRight",{}));
+        if(format==juce::var("STEREO")&&right>=0&&right!=left)return std::pair{left,right};
+        return {};
     }
-    return nullptr;
+    return {};
+}
+inline const ChannelView* assistantVocalTarget(const MixerProjection& p,const juce::var& snapshot,bool allowExistingFx=false){
+    const auto* first=assistantVocalStrip(p,snapshot,allowExistingFx);
+    return first&&assistantRoutedVocalPins(snapshot,first->id)?first:nullptr;
 }
 // The greenfield flow may continue without a second click only after
 // readback proves the exact mono route the Assistant itself submitted.

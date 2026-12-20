@@ -761,3 +761,14 @@ test('a running autosave neither aborts initial vocal setup nor starts a competi
   assert.match(drive,/!canSubmitVocalSetup\(\)\)return;[\s\S]*?token.isEmpty\(\)[\s\S]*?submitGuidedVocal\("name"/);
   assert.match(main,/serviceQueuedMixerOpen\(\);[\s\S]*?assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight\(\);[\s\S]*?const bool checkpointReady=!queuedMixerOpen_&&!assistantApplying/);
 });
+
+test('explicit vocal goals retain an accepted CH 01 stereo pair instead of claiming the mic is missing',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const start=host.split('bool beginGuidedVocalFromCurrentInput(')[1].split('void submitGuidedVocal(')[0];
+  const handler=main.split('void applyGuidedVocal(')[1].split('void prepareAssistantVocal(')[0];
+  assert.match(start,/if\(goal\)\s*if\(const auto pins=assistantRoutedVocalPins[\s\S]*?pins->second>=0/);
+  assert.match(start,/if\(goal&&scope.rightPin>=0\)[\s\S]*?GuidePhase::chooseEffect[\s\S]*?return;[\s\S]*?submitGuidedVocal\("name"/);
+  assert.match(handler,/if\(stereo&&\(!explicitGoal\|\|int\(pin\)<0\|\|operation!="insert"\)\)return finish\(false\)/);
+  assert.match(handler,/if\(stereo\)return assistantRoutedVocalPins\(state,id\)==std::pair\{int\(pin\),int\(rightPin\)\}/);
+  assert.doesNotMatch(host,/Saya belum menemukan mic yang bisa dipakai/);
+});

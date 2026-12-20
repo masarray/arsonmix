@@ -1648,6 +1648,7 @@ private:
         std::uint64_t id,epoch,workspace;
         int pin;
         juce::String label,capture;
+        int rightPin=-1; // only for explicit goals on an existing stereo route
         juce::String displayLabel()const{
             return capture.isEmpty()||label.containsIgnoreCase(capture)?label:capture+" / "+label;
         }
@@ -1828,8 +1829,8 @@ private:
         }
         if(const auto input=currentAssistantInput();input&&applyAssistantInput(input,goal))return;
         showSmartIoToast(NativeSmartIoToast::Stage::speech,"Audio Asistant",smartIoToast.local(
-            "I couldn't find an available mic. Check that it's plugged in, then tap me again.",
-            "Saya belum menemukan mic yang bisa dipakai. Cek sambungannya, lalu klik saya lagi."));
+            "I left your inputs as they are. I couldn't verify a vocal route on CH 01.",
+            "Input saya biarkan seperti semula. Jalur vokal di CH 01 belum bisa saya pastikan."));
     }
     enum class GuidePhase { naming, signal, chooseEffect, installing, chooseNoisePreset, settingNoise };
     struct GuidedVocalSession {
@@ -1852,8 +1853,12 @@ private:
         const auto& snap=bank.routingSnapshot();
         const auto& key=guidedVocal_->scope;
         if(!bank.routingReady()||p.epoch!=key.epoch||p.workspace!=key.workspace)return nullptr;
-        const auto* c=key.pin==-1&&guidedVocal_->goal?assistantUnpatchedVocalTarget(p,snap):
-            assistantMicRouteMatches(snap,key.id,key.pin)?assistantVocalTarget(p,snap,true):nullptr;
+        const bool unpatched=key.pin==-1&&guidedVocal_->goal.has_value();
+        const bool sameRoute=key.rightPin>=0
+            ?assistantRoutedVocalPins(snap,key.id)==std::pair{key.pin,key.rightPin}
+            :assistantMicRouteMatches(snap,key.id,key.pin);
+        const auto* c=unpatched?assistantUnpatchedVocalTarget(p,snap):
+            sameRoute?assistantVocalTarget(p,snap,true):nullptr;
         if(!c||c->id!=key.id||
            std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.to==c->id&&e.enabled&&e.gain>0.;}))return nullptr;
         return c;
@@ -1895,10 +1900,11 @@ private:
         guidedVocal_->started=juce::Time::getMillisecondCounter();
     }
     void stopGuidedVocal(const char* en,const char* id){
+        const bool stereo=guidedVocal_&&guidedVocal_->scope.rightPin>=0;
         guidedVocal_.reset();
         smartIoToast.setGuidedVocalQuestion({});
         if(en&&id&&vocalSetupCanSpeak())
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,"MIC / CH 01",smartIoToast.local(en,id));
+            showSmartIoToast(NativeSmartIoToast::Stage::speech,stereo?"CH 01":"MIC / CH 01",smartIoToast.local(en,id));
     }
     bool beginGuidedVocalFromCurrentInput(std::optional<AssistantGoal> goal={}){
         const auto& bank=native.routingBank();
@@ -1906,6 +1912,11 @@ private:
         const auto& snap=bank.routingSnapshot();
         const auto* row=assistantVocalTarget(p,snap,true);
         if(!row||!bank.routingReady()||audioPanel.isVisible())return false;
+        if(goal)
+            if(const auto pins=assistantRoutedVocalPins(snap,row->id);pins&&pins->second>=0){
+                beginGuidedVocal({row->id,p.epoch,p.workspace,pins->first,{},{},pins->second},goal);
+                return guidedVocal_.has_value();
+            }
         for(const auto& [pin,name]:verifiedPhysicalPins(snap,false))
             if(assistantMicRouteMatches(snap,row->id,pin)){
                 beginGuidedVocal({row->id,p.epoch,p.workspace,pin,name,{}},goal);
@@ -1926,6 +1937,14 @@ private:
         smartIoToast.setQuietMicOffer(false);
         smartIoToast.setStarterSoundPadOffer(false);
         guidedVocal_->started=juce::Time::getMillisecondCounter();
+        if(goal&&scope.rightPin>=0){
+            // Keep the existing stereo route and identity; it may be a mic or line.
+            guidedVocal_->phase=GuidePhase::chooseEffect;
+            showSmartIoToast(NativeSmartIoToast::Stage::vocalPreparing,"CH 01",smartIoToast.local(
+                "CH 01 already has a stereo input. I'll keep it and check its effects.",
+                "CH 01 sudah pakai input stereo. Saya pertahankan jalurnya dan cek efeknya."));
+            return;
+        }
         if(!goal||!canSubmitVocalSetup||canSubmitVocalSetup())
             submitGuidedVocal("name",GuidePhase::naming);
     }
@@ -1941,6 +1960,7 @@ private:
         rq->setProperty("requestId",token);rq->setProperty("step",static_cast<int>(guide.step));
         if(guide.goal)rq->setProperty("mode",*guide.goal==AssistantGoal::karaoke?"karaoke":"host");
         rq->setProperty("instanceId",guide.antiInstance);rq->setProperty("pin",guide.scope.pin);
+        rq->setProperty("rightPin",guide.scope.rightPin);
         rq->setProperty("channelId",decimalText(row->id));rq->setProperty("deviceEpoch",decimalText(p.epoch));
         rq->setProperty("graphRevision",decimalText(p.revision));rq->setProperty("rosterRevision",decimalText(p.roster));
         rq->setProperty("workspaceGeneration",decimalText(p.workspace));
@@ -2027,6 +2047,9 @@ private:
                 return stopGuidedVocal("Vocal effects are ready on CH 1. The mic is not connected yet.",
                                        "Efek vokal siap di CH 01. Mic belum tersambung.");
             }
+            if(goal&&guidedVocal_->scope.rightPin>=0)
+                return stopGuidedVocal("CH 01 effects are ready. I kept your stereo input.",
+                                       "Efek CH 01 siap. Input stereo tetap seperti semula.");
             if(goal==AssistantGoal::host)
                 return stopGuidedVocal("Your vocal effects are ready. Try your mic before going live.",
                                        "Efek vokalnya siap. Coba mic dulu sebelum mulai siaran.");
