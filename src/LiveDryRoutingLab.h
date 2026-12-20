@@ -5027,7 +5027,11 @@ public:
         if(keepVerifiedMain&&(!replaceActive||!matchesNativeMixerOutputs(document.outputs)||
            document.outputs.monitorEnabled||document.outputs.secondaryMain()||
            !externalOutputVerified_.empty()||!document.externalOutputs.empty()||
-           !document.logicalInputs.empty()||!document.logicalOutputs.empty()))
+           !document.logicalInputs.references().empty()||!document.logicalOutputs.references().empty()||
+           std::any_of(document.logicalInputs.ports().begin(),document.logicalInputs.ports().end(),
+                       [](const auto& port){return port.binding.has_value();})||
+           std::any_of(document.logicalOutputs.ports().begin(),document.logicalOutputs.ports().end(),
+                       [](const auto& port){return port.binding.has_value();})))
             return "New Project cannot keep the current output mapping; previous mixer retained";
         if((!outputsDisarmed&&!keepVerifiedMain) || (!replaceActive && channelIdPhysicalPcmActive()) || !bank)
             return "Restore requires a muted device";

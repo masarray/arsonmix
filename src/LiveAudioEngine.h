@@ -741,6 +741,12 @@ public:
     }
     bool secondaryArmed() const noexcept{return secondaryOutput_.armed();}
     std::uint64_t secondaryPlaybackTicket() const noexcept {return secondaryOutput_.captureProducerTicket();}
+    bool canKeepNewProjectSecondary() const noexcept {
+        // A standalone MON that copies MAIN stays on the same clock and
+        // output pair. Project-owned programme IDs and shared EXT do not.
+        return !secondaryOutput_.armed()||(!secondaryOutput_.shared()&&
+            !hasSecondaryProgrammeSource()&&secondaryPlaybackTicket()!=0);
+    }
     bool secondaryPlaybackObserved(std::uint64_t ticket) const noexcept {
         // The secondary clock can consume injected zero blocks as well as
         // routed PCM. A running clock alone cannot acknowledge startup.
@@ -3092,8 +3098,14 @@ public:
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
             bool keepVerifiedMain=false,juce::StringArray* heldBuiltIns=nullptr,
-            const std::function<bool()>* pauseSecondaryAtCommit=nullptr) {
-        if((replaceActive?secondaryOutput_.armed()&&!pauseSecondaryAtCommit:!allOutputsDisarmed())||
+            const std::function<bool()>* pauseSecondaryAtCommit=nullptr,
+            std::optional<std::uint64_t> keepNewProjectSecondary={}) {
+        const auto secondaryLeaseMatches=[this,keepNewProjectSecondary]{
+            return keepNewProjectSecondary&&canKeepNewProjectSecondary()&&
+                secondaryPlaybackTicket()==*keepNewProjectSecondary;
+        };
+        if((keepNewProjectSecondary&&(!keepVerifiedMain||!secondaryLeaseMatches()))||
+           (replaceActive?secondaryOutput_.armed()&&!pauseSecondaryAtCommit&&!keepNewProjectSecondary:!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
@@ -3174,7 +3186,10 @@ public:
         // never interrupt the old program; only manual Open can pause this sink.
         if(ep!=dryRoutingLab_.epoch()||!dryRoutingLab_.matchesSessionDevice(inspected.pins))
             return "NEEDS_REMAP: device changed during mixer preparation";
-        if(secondaryOutput_.armed()&&(!pauseSecondaryAtCommit||!(*pauseSecondaryAtCommit)()||secondaryOutput_.armed()))
+        if(keepNewProjectSecondary&&!secondaryLeaseMatches())
+            return "MON changed during New Project; previous mixer retained";
+        if(secondaryOutput_.armed()&&!keepNewProjectSecondary&&
+           (!pauseSecondaryAtCommit||!(*pauseSecondaryAtCommit)()||secondaryOutput_.armed()))
             return "Additional output changed during Open; previous mixer retained";
         const auto gain=document.masterGain;
         const auto mute=document.masterMute;
@@ -3208,10 +3223,11 @@ public:
         return {};
     }
 
-    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document) {
+    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document,
+                                                     std::uint64_t secondaryTicket) {
         if(!document.logicalOnly)return "New Project must be empty";
         return restoreNativeMixerSession(std::move(document),{},true,nullptr,
-            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true);
+            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true,nullptr,nullptr,secondaryTicket);
     }
 
     // Cold-start restore ONLY: the installed native SOURCE NONE starter has

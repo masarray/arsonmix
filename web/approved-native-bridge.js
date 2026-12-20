@@ -6328,19 +6328,32 @@
     const newSessionButtons=[["New Project · empty mixer","EMPTY"],["New from I/O defaults","DEFAULT"],["Reset I/O to defaults","RESET_IO"]].map(([label,mode])=>{
       const button=item("button","tool",label);
       button.dataset.armixMenuPage=mode==="RESET_IO"?"settings":"session";
-      button.ariaDescription=mode==="EMPTY"?"Start fresh · previous mixer archived, output muted":"Offline only · previous checkpoint archived in Studio/SessionArchive";
+      button.ariaDescription=mode==="RESET_IO"?"Offline only · previous checkpoint archived":
+        "Start fresh · previous mixer archived · verified audio device stays ready";
       button.addEventListener("click",async()=>{
         const current=controller?.state()?.current;
-        if(mode==="EMPTY"&&!logicalView&&current?.admitted){
+        const defaults=hardware?.raw?.ioDefaults;
+        const defaultsRevision=defaults?.revision;
+        if(mode!=="EMPTY"&&(typeof defaultsRevision!=="string"||!/^\d+$/.test(defaultsRevision)||
+          defaults?.readOnly!==false||!(Number(defaults.inputs)>0||Number(defaults.outputs)>0))){
+          nativeToast("Save an I/O layout as defaults first");return;
+        }
+        if(mode!=="RESET_IO"&&!logicalView&&current?.admitted){
           if(current.raw?.liveNewSessionAvailable!==true){
             nativeToast("Finish current operations before New Project");return;
           }
-          if(!await confirmArson("New Project","Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready.","New Project"))return;
+          if(!await confirmArson("New Project",mode==="DEFAULT"?
+            "Start with your saved I/O port names and formats? Your current project is archived and the audio device stays ready.":
+            "Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready.","New Project"))return;
           const fresh=controller?.state()?.current;
-          if(logicalView||fresh?.identity!==current.identity||fresh?.raw?.workspaceGeneration!==current.raw?.workspaceGeneration||fresh?.raw?.liveNewSessionAvailable!==true){nativeToast("Mixer changed · review New Project again");return;}
+          if(logicalView||fresh?.identity!==current.identity||fresh?.raw?.workspaceGeneration!==current.raw?.workspaceGeneration||
+             fresh?.raw?.liveNewSessionAvailable!==true||(mode==="DEFAULT"&&fresh.raw.ioDefaults?.revision!==defaultsRevision)){
+            nativeToast("Mixer changed · review New Project again");return;
+          }
           retirePendingRackEditor();
           inlineFxClip?.closeRackEditors();
-          backend.emitEvent("arMixAction",{action:"nativeMixerNewLive",confirmed:true,
+          backend.emitEvent("arMixAction",{action:"nativeMixerNewLive",confirmed:true,mode,
+            ...(mode==="DEFAULT"?{defaultsRevision}:{}),
             deviceEpoch:current.device.epoch,graphRevision:current.graph.revision,
             rosterRevision:current.graph.rosterRevision});
           status("Archiving current mixer · preparing New Project");
@@ -6357,7 +6370,11 @@
           "Replace only logical I/O port definitions? Mixer, FX and shortcuts are retained; a backup is archived.":
           "Create a new offline mixer? The current saved session is archived. No audio output will be armed."))return;
         if(!logicalView||pendingLogical||logicalView.workspaceToken!==token||logicalView.graph.revision!==revision){nativeToast("Mixer changed · review operation again");return;}
+        if(mode!=="EMPTY"&&hardware?.raw?.ioDefaults?.revision!==defaultsRevision){
+          nativeToast("I/O defaults changed · review operation again");return;
+        }
         backend.emitEvent("arMixAction",{action:"nativeMixerNewOffline",mode,confirmed:true,
+          ...(mode!=="EMPTY"?{defaultsRevision}:{}),
           workspaceToken:logicalView.workspaceToken,baseRevision:logicalView.graph.revision});
       });
       return button;

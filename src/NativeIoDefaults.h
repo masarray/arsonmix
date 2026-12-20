@@ -14,6 +14,17 @@ struct IoPortLayout final {
     O outputs;
     bool empty() const noexcept{return inputs.empty()&&outputs.empty();}
     bool definitionsOnly() const noexcept{return inputs.references().empty()&&outputs.references().empty();}
+    // A template seeds names/formats only, never hardware assignments.
+    // The live project keeps its already-verified MAIN independently.
+    bool seedNewProject(MixerSessionDocument& doc) const {
+        if(!definitionsOnly()||empty()||!doc.logicalOnly||
+           !doc.logicalInputs.empty()||!doc.logicalOutputs.empty())return false;
+        for(const auto& port:inputs.ports())
+            if(!doc.logicalInputs.add(port.id,port.name,port.format))return false;
+        for(const auto& port:outputs.ports())
+            if(!doc.logicalOutputs.add(port.id,port.name))return false;
+        return true;
+    }
     static IoPortLayout capture(const I& in,const O& out){
         IoPortLayout result;
         for(const auto& p:in.ports()){

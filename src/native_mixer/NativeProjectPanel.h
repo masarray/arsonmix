@@ -26,7 +26,9 @@ public:
         const auto action=pending->action;
         title=action==ProjectAction::resetIo?"Reset I/O":action==ProjectAction::archive?"Open session archive":"New Project";
         message=pending->live?
-            "Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready.":
+            (action==ProjectAction::defaults?
+                "Start fresh with your saved I/O port definitions? Your current project is archived. The verified audio device stays ready.":
+                "Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready."):
             action==ProjectAction::resetIo?
             "Replace only logical I/O port definitions? Mixer, FX and shortcuts are retained; a backup is archived.":
             action==ProjectAction::archive?

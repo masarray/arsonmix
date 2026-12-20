@@ -7872,6 +7872,11 @@ test("RTR live New Project keeps audio active and requires verified archive befo
  assert.match(reset,/liveNewSessionLeaseMatches\(args\)/);
  assert.ok(reset.indexOf("mixerSessionWorker_.save(")<swap);
  assert.match(reset,/Codec::encode\(current\)!=expected/);
+ assert.match(reset,/matchesProjectDefaults\(args\)[\s\S]*?layout\(\)\.seedNewProject\(doc\)/);
+ assert.match(preflight,/!engine_\.canKeepNewProjectSecondary\(\)\|\|engine_\.secondaryPlaybackTicket\(\)!=secondaryTicket/);
+ const engine=read("src/LiveAudioEngine.h");
+ assert.match(engine,/canKeepNewProjectSecondary\(\) const noexcept \{[\s\S]*?!secondaryOutput_\.shared\(\)&&\s*!hasSecondaryProgrammeSource\(\)&&secondaryPlaybackTicket\(\)!=0/);
+ assert.match(engine,/keepNewProjectSecondary&&!secondaryLeaseMatches\(\)[\s\S]*?MON changed during New Project/);
  assert.doesNotMatch(reset,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput/);
  assert.match(read("src/LiveAudioEngine.h"),/monitoring&&!keepVerifiedMain\)setOutputMuted\(true\)/);
  assert.match(read("src/LiveDryRoutingLab.h"),/matchesNativeMixerOutputs\(document.outputs\)[\s\S]*?commitSilentWorkspace/);
