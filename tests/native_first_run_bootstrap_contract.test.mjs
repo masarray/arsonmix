@@ -245,10 +245,10 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.doesNotMatch(dismiss,/dismissed=true|setVisible|syncVisibility|stopTimer|clearStatus/);
   assert.match(toast,/drawCurrentRobot\(g\);\s*if\(bubbleDismissed\)return;/);
   assert.match(toast,/close.setVisible\(!bubbleDismissed\)[\s\S]*?grip.setSurfaces\(artworkBounds\(\).toFloat\(\),\{\}\)/);
-  assert.match(toast,/void present\(Stage[\s\S]*?bubbleDismissed=false;(?:idleInfoAutoClosed=false;)?dismissedHint.clear\(\)/);
+  assert.match(toast,/void activateSpeech\([\s\S]*?bubbleDismissed=false;dismissedHint.clear\(\)/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);
-  assert.match(toast,/elapsed>=life\)\{[\s\S]*?phase==Stage::speech[\s\S]*?closeChatBubble\(\);[\s\S]*?phase=Stage::standby;[\s\S]*?else if\(phase!=Stage::standby\)\{clearStatus\(\);return;\}/);
+  assert.match(toast,/elapsed>=life\)\{\s*if\(isNarration\(phase\)\|\|idleInfoCanExpire\(\)\)closeChatBubble\(\);[\s\S]*?phase=Stage::standby;[\s\S]*?speechQueue.pop\(now\)/);
   assert.match(toast,/return dx\*dx\+dy\*dy<=144.f/);
   assert.doesNotMatch(toast,/dispatchAudioIo|dispatchFile|onApply|beginManualAudioSetup/);
 });
@@ -263,7 +263,7 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   assert.match(present,/!assistantHostShowing\(\)[\s\S]*?!smartIoToast.isShowing\(\)\)return false;[\s\S]*?smartIoRecoveryEpisode=episode;/);
   assert.match(present,/if\(primaryOpenedUnbound\)\{[\s\S]*?offerDeviceSwitch\(\);\s*\}else requestRecoveryStandbyOutputs\(\);/);
   assert.doesNotMatch(present,/nativeActive\(|showAssistant\(|openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
-  const use=host.split('void useSmartIoRecoveryOutput(')[1].split('void showSmartIoToast')[0];
+  const use=host.split('void useSmartIoRecoveryOutput(')[1].split('bool showSmartIoToast')[0];
   assert.match(use,/const auto select=\[safe,episode,outputs,token,scope\][\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
   assert.match(use,/outputs\[i\]\.toString\(\)==recommended\)\{select\(i\+1\);return;\}/);
   assert.match(use,/smartIoToast.showChoices\([\s\S]*?,select\)/);
@@ -505,14 +505,14 @@ test('every visible Assistant receipt and offer uses one opaque animated speech 
   assert.match(toast,/ensureOwnedPopupVisible/);
   assert.match(toast,/scene.getWidth\(\)\*\.815f/);
   assert.match(renderer,/grip.setSurfaces\(art.toFloat\(\),narrationBounds.toFloat\(\)\)/);
-  assert.match(toast,/if\(hint.isNotEmpty\(\)&&hint!=previous\)beginBubbleEntrance\(\)/);
+  assert.match(toast,/if\(animate&&hint.isNotEmpty\(\)&&hint!=previous\)beginBubbleEntrance\(\)/);
   assert.doesNotMatch(renderer,/shortRecovery|drawFittedText/);
 });
 
 test('Assistant offers grouped device modes and temporary output inside its own bubble',()=>{
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const io=read('src/native_mixer/NativeAudioIoPanel.h');
-  const picker=host.split('void chooseStartupAudioDevice(bool automatic=false){')[1].split('void showSmartIoToast(')[0];
+  const picker=host.split('void chooseStartupAudioDevice(bool automatic=false){')[1].split('bool showSmartIoToast(')[0];
   assert.match(picker,/alternate.backend!=option.backend\|\|alternate.playback!=option.playback/);
   assert.match(picker,/modes.push_back\(\{int\(j\+1\),mode\(alternate\)/);
   assert.equal((picker.match(/smartIoToast.showChoices\(/g)||[]).length,2);
@@ -632,16 +632,16 @@ test('MAIN setup runs without a question or narration dependency; taste and gain
 
 test('healthy informational status auto-closes only the bubble; choices remain visible',()=>{
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
-  assert.match(toast,/return phase==Stage::standby&&!bubbleDismissed&&!hasActions\(\)&&!choiceSelected&&\s*!playbackDevice.isEmpty\(\)&&isHealthyPlaybackStatus\(\)/);
+  assert.match(toast,/return phase==Stage::standby&&!bubbleDismissed&&!hasActions\(\)&&!choiceSelected&&\s*!paintedPlaybackDevice.isEmpty\(\)&&\(paintedAudioStatus==MixerAudioStatus::working/);
   assert.match(toast,/if\(life\)return;[^\n]*\n\s*started=[^\n]*\n\s*life=5000u;/);
-  assert.match(toast,/if\(idleInfoCanExpire\(\)\)\{\s*closeChatBubble\(\);[^\n]*\n\s*idleInfoAutoClosed=true;/);
-  assert.match(toast,/const bool newStatus=idleInfoAutoClosed&&!isHealthyPlaybackStatus\(\)/);
+  assert.match(toast,/if\(isNarration\(phase\)\|\|idleInfoCanExpire\(\)\)closeChatBubble\(\);/);
+  assert.match(toast,/if\(\(life&&!hasActions\(\)\)\|\|\(bubbleDismissed&&!deviceChanged\)\)return;/);
 });
 
 test('robot painter waits for next motion cue without delaying bubble expiry',()=>{
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const frame=toast.split('void scheduleNextFrame(')[1].split('bool needsNarrationEntranceRepaint(')[0];
-  assert.match(frame,/remaining=life\?life-elapsed:pose.nextFrame/);
+  assert.match(frame,/remaining=life\?\(elapsed>=life\?1u:life-elapsed\):pose.nextFrame/);
   assert.match(frame,/\?16u:pose.nextFrame/);
   assert.match(frame,/jlimit\(1u,1500u,juce::jmin\(remaining,frame\)\)/);
   assert.doesNotMatch(frame,/jmin\(120u/);
