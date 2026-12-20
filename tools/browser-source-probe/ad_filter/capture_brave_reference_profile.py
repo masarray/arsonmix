@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from prepare_brave_catalog import CATALOG_REV, MAX_CATALOG, prepare
-from verify_document_profile import MIB
+from verify_document_profile import MAX_LIST_BYTES, MAX_RESOURCE_BYTES, MAX_TOTAL_LIST_BYTES
 from stage_packaged_brave_profile import RESOURCE_ID
 
 CATALOG_BLOB = "0e48eab2231d71acd317debedff2e0b1285dad16"
@@ -32,7 +32,7 @@ def capture(profile, catalog, output):
         cid = item["upstream_component"]
         if not re.fullmatch(r"[a-p]{32}", cid):
             raise ValueError("invalid component id")
-        filename, limit = ("resources.json", 8 * MIB) if cid == RESOURCE_ID else ("list.txt", 4 * MIB)
+        filename, limit = ("resources.json", MAX_RESOURCE_BYTES) if cid == RESOURCE_ID else ("list.txt", MAX_LIST_BYTES)
         folder = profile / cid
         if not folder.is_dir() or folder.is_symlink():
             raise FileNotFoundError(f"waiting for component {cid}")
@@ -46,6 +46,11 @@ def capture(profile, catalog, output):
         item_path = versions[0] / filename
         if item_path.is_symlink():
             raise ValueError("symbolic link in component payload")
+        size = item_path.stat().st_size
+        if size == 0:
+            raise FileNotFoundError(f"waiting for nonempty payload {cid}")
+        if size > limit:
+            raise ValueError(f"component {cid}: {size} bytes exceeds {limit}")
         with item_path.open("rb") as file:
             data = file.read(limit + 1)
         if not 0 < len(data) <= limit:
@@ -61,7 +66,7 @@ def capture(profile, catalog, output):
             entries.append({**receipt, "permission_mask": item["upstream_permission_mask"],
                             "upstream_component": cid,
                             "upstream_first_party": item["upstream_first_party"]})
-    if total > 16 * MIB:
+    if total > MAX_TOTAL_LIST_BYTES:
         raise ValueError("combined lists exceed compiler limit")
     output.mkdir()
     for name, data, version in inputs:

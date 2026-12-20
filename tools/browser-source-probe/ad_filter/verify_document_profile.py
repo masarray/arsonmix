@@ -8,6 +8,10 @@ import re
 import sys
 
 MIB = 1024 * 1024
+# The default upstream list exceeded the old 4 MiB fixture-era budget.
+MAX_LIST_BYTES = 12 * MIB
+MAX_TOTAL_LIST_BYTES = 24 * MIB
+MAX_RESOURCE_BYTES = 8 * MIB
 
 
 def read_pinned(path: Path, digest: str, limit: int) -> bytes:
@@ -43,16 +47,16 @@ def verify(manifest: Path, expected: str) -> dict:
             raise ValueError("symbolic-link profile input")
         return read_pinned(path, entry.get("sha256"), limit)
 
-    resources = part(profile.get("resources"), 8 * MIB).decode("utf-8")
+    resources = part(profile.get("resources"), MAX_RESOURCE_BYTES).decode("utf-8")
     lists = profile.get("lists")
     if not isinstance(lists, list) or not 1 <= len(lists) <= 32:
         raise ValueError("invalid component count")
     result = []
     total = 0
     for entry in lists:
-        raw = part(entry, 4 * MIB)
+        raw = part(entry, MAX_LIST_BYTES)
         total += len(raw)
-        if total > 16 * MIB:
+        if total > MAX_TOTAL_LIST_BYTES:
             raise ValueError("combined lists exceed size limit")
         mask = entry.get("permission_mask")
         if type(mask) is not int or not 0 <= mask <= 255:

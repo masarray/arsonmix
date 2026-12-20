@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from prepare_brave_catalog import CATALOG_REV, MAX_CATALOG, prepare
-from verify_document_profile import MIB, read_pinned
+from verify_document_profile import MAX_LIST_BYTES, MAX_RESOURCE_BYTES, MAX_TOTAL_LIST_BYTES, read_pinned
 
 RESOURCE_ID = "mfddibmblmbccpadfndgakiopmmhebop"
 
@@ -58,16 +58,16 @@ def render(catalog: Path, lock: Path, lock_pin: str, packages: Path):
         payloads[name] = data
         return {"file": name, "sha256": digest(data)}
 
-    resources = stage(RESOURCE_ID, "resources.json", 8 * MIB)
+    resources = stage(RESOURCE_ID, "resources.json", MAX_RESOURCE_BYTES)
     lists = []
     total = 0
     for item in components:
         mask = item["upstream_permission_mask"]
         if type(mask) is not int:
             raise ValueError("cannot infer an undeclared component permission mask")
-        result = stage(item["upstream_component"], "list.txt", 4 * MIB)
+        result = stage(item["upstream_component"], "list.txt", MAX_LIST_BYTES)
         total += len(payloads[result["file"]])
-        if total > 16 * MIB:
+        if total > MAX_TOTAL_LIST_BYTES:
             raise ValueError("component lists exceed compiler limit")
         lists.append({**result, "permission_mask": mask,
                       "upstream_component": item["upstream_component"],
