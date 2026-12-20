@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // First-party page compatibility: omit only ad descriptors, not media or transport.
 // Technique reference: Brave's default filter catalog includes uAssets; compare
-// uAssets filters/quick-fixes.txt at 4d6a3276a74cf860acd7b741ae864d9ec0c69f43.
+// uAssets filters/filters.txt (desktop Shorts rule) and filters/quick-fixes.txt at 4d6a3276a74cf860acd7b741ae864d9ec0c69f43.
 // Independently implemented here; no upstream scriptlets or remote code executed.
 R"ARSONYT(
 (() => {
@@ -43,6 +43,20 @@ R"ARSONYT(
         return changed;
     }
     function shape(value) { prune(value); return value; }
+    function pruneShorts(value) {
+        if (!enabled || !isObject(value)) return false;
+        const sequence = isObject(value.reelWatchSequenceResponse) ? value.reelWatchSequenceResponse : value;
+        const entries = sequence.entries;
+        if (!Array.isArray(entries) || entries.length > 128) return false;
+        const kept = entries.filter(entry =>
+            entry?.command?.reelWatchEndpoint?.adClientParams?.isAd !== true);
+        if (kept.length === entries.length) return false;
+        return Reflect.set(sequence, 'entries', kept);
+    }
+    function shapeShorts(value) {
+        try { pruneShorts(value); } catch (_) { /* Frozen or unknown body stays usable. */ }
+        return value;
+    }
 
     // Initial watch pages may assign a JavaScript object directly, without JSON.parse.
     // Do not replace any property already owned by the site or another filter.
@@ -62,24 +76,27 @@ R"ARSONYT(
         return enabled && typeof reviver !== 'function' ? shape(value) : value;
     };
 
-    function playerEndpoint(address) {
+    function responseKind(address) {
         try {
             const url = new URL(address);
-            return url.origin === 'https://www.youtube.com' &&
-                (/^\/youtubei\/v1\/(?:player|get_watch|resolve_url)\/?$/.test(url.pathname) ||
+            if (url.origin !== 'https://www.youtube.com') return '';
+            if (/^\/youtubei\/v1\/reel\/reel_watch_sequence\/?$/.test(url.pathname)) return 'shorts';
+            return (/^\/youtubei\/v1\/(?:player|get_watch|resolve_url)\/?$/.test(url.pathname) ||
                  url.pathname === '/get_watch' || url.pathname === '/resolve_url' ||
                  (url.pathname === '/playlist' && !!url.searchParams.get('list')) ||
-                 (url.pathname === '/watch' && !!url.searchParams.get('v')));
-        } catch (_) { return false; }
+                 (url.pathname === '/watch' && !!url.searchParams.get('v'))) ? 'player' : '';
+        } catch (_) { return ''; }
     }
     const stringify = JSON.stringify;
-    function filterText(text) {
+    function filterText(text, kind) {
         // Bounded, fail open and keep the original text byte-for-byte on no match.
         if (!enabled || typeof text !== 'string' || text.length > 1048576 ||
-            !keys.some(k => text.includes('"' + k + '"'))) return text;
+            !(kind === 'shorts' ? text.includes('"isAd"') :
+                keys.some(k => text.includes('"' + k + '"')))) return text;
         try {
             const value = Reflect.apply(origParse, JSON, [text]);
-            if (prune(value)) return Reflect.apply(stringify, JSON, [value]);
+            if (kind === 'shorts' ? pruneShorts(value) : prune(value))
+                return Reflect.apply(stringify, JSON, [value]);
         } catch (_) { /* Non-JSON body or unsupported payload. */ }
         return text;
     }
@@ -90,7 +107,10 @@ R"ARSONYT(
             if (typeof original !== 'function') continue;
             Response.prototype[method] = function () {
                 const result = Reflect.apply(original, this, arguments);
-                return enabled && playerEndpoint(this.url) ? result.then(filter) : result;
+                const kind = enabled && responseKind(this.url);
+                if (!kind) return result;
+                return result.then(method === 'text' ? text => filter(text, kind) :
+                    kind === 'shorts' ? shapeShorts : shape);
             };
         }
     }
@@ -102,9 +122,11 @@ R"ARSONYT(
             if (!desc?.configurable || typeof desc.get !== 'function') continue;
             Object.defineProperty(proto, property, {...desc, get() {
                 const value = Reflect.apply(desc.get, this, []);
-                if (!enabled || this.readyState !== 4 || !playerEndpoint(this.responseURL)) return value;
-                if (typeof value === 'string') return filterText(value);
-                return property === 'response' && this.responseType === 'json' ? shape(value) : value;
+                const kind = enabled && this.readyState === 4 && responseKind(this.responseURL);
+                if (!kind) return value;
+                if (typeof value === 'string') return filterText(value, kind);
+                return property === 'response' && this.responseType === 'json' ?
+                    (kind === 'shorts' ? shapeShorts(value) : shape(value)) : value;
             }});
         }
     }
