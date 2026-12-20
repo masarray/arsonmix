@@ -74,6 +74,9 @@ add_custom_command(TARGET browser_workspace POST_BUILD
 
 add_executable(browser_workspace_smoke browser_workspace_smoke_win.cpp)
 target_compile_features(browser_workspace_smoke PRIVATE cxx_std_20)
+if(ARMIX_BROWSER_DOCUMENT_FILTER)
+  target_compile_definitions(browser_workspace_smoke PRIVATE ARMIX_BROWSER_DOCUMENT_FILTER=1)
+endif()
 target_link_libraries(browser_workspace_smoke PRIVATE ole32)
 
 add_executable(resume_tone_detector_test resume_tone_detector_test.cpp)

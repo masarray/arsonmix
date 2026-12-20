@@ -132,6 +132,36 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+    wchar_t documentSmokeUrl[256]{};
+    const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);
+    if(documentSmokeLength){
+        std::wstring_view target(documentSmokeUrl);
+        if(documentSmokeLength>=256||!target.starts_with(L"http://127.0.0.1:"))return finish(30);
+        const auto navigate=[&](std::string_view suffix){
+            Mail::Event nav{};nav.op=Mail::Op::navigate;
+            if(target.size()+suffix.size()>=sizeof(nav.text))return false;
+            std::size_t index=0;
+            for(const auto ch:target){if(ch>127)return false;nav.text[index++]=static_cast<char>(ch);}
+            for(const auto ch:suffix)nav.text[index++]=ch;
+            return m.push(nav);
+        };
+        const auto filter=[&](bool enabled){
+            Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=enabled?1:0;return m.push(event);
+        };
+        faultStage="document-loaded-filter-off";
+        if(!navigate("")||!wait([&]{return color(640,480,0xc02b73);}))return finish(31);
+        faultStage="same-document-filter-on";
+        if(!filter(true)||!wait([&]{return color(640,480,0x20406a);}))return finish(32);
+        faultStage="new-document-filter-on";
+        if(!navigate("?second")||!wait([&]{return color(640,480,0x1f8060);}))return finish(33);
+        faultStage="same-document-filter-off-again";
+        if(!filter(false)||!wait([&]{return color(640,480,0xd88318);}))return finish(34);
+        const auto status=finish(0);
+        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\\n";
+        return status;
+    }
+#endif
     if(resumeFixture){
         // Optional exact-runtime diagnostic. The interval leaves at least
         // two seconds of real silence between the two user-initiated bursts.
