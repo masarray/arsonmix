@@ -39,6 +39,23 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertIsNone(output["platforms"]["linux"])
         self.assertIsNone(output["platforms"]["macos"])
 
+    def test_app_downloads_count_packages_not_people_or_sidecars(self):
+        r = release()
+        tag = r["tag_name"]
+        r["assets"][1]["download_count"] = 1234
+        r["assets"].append(dict(r["assets"][1]))  # duplicate receipt
+        for suffix, count in [("Windows-x64-Portable.zip", 11),
+                              ("Windows-x64-BrowserRuntime.zip", 90)]:
+            r["assets"].append({**asset(tag, f"ArSonMix-{tag}-{suffix}"),
+                                "download_count": count})
+        r["assets"][0]["download_count"] = 900
+        hidden = {**r, "draft": True}
+        self.assertEqual(mod.catalog([r, hidden])["appDownloads"], 1245)
+        html = (ROOT / "site/index.html").read_text(encoding="utf-8")
+        rendered = mod.hydrate_landing(html, mod.catalog([r]))
+        self.assertIn('<strong data-download-count>1,245</strong>', rendered)
+        self.assertIn('id="download-stat" hidden', mod.hydrate_landing(html, mod.catalog([])))
+
     def test_latest_per_platform_and_no_silent_fallback_from_newer_other_os(self):
         old = release("v0.5.0-alpha.2", "2026-11-08T01:00:00Z",
                       [("Linux-x86_64.AppImage", "LINUX_PROVENANCE.json"),
