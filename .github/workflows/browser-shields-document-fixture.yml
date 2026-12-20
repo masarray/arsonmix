@@ -30,7 +30,7 @@ jobs:
       - name: Test renderer style lifecycle
         run: node --test ../test_document_filter_style.mjs
       - name: Verify strict pinned asset admission
-        run: python3 -m unittest -v test_verify_document_profile.py
+        run: python3 -m unittest -v test_verify_document_profile.py test_stage_packaged_brave_profile.py
       - name: Compile and test document profile
         env:
           ARMIX_BRAVE_DOCUMENT_PROFILE: fixtures/document/profile.json
