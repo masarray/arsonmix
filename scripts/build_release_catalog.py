@@ -64,6 +64,33 @@ def release_sort_key(release):
             int(sequence) if sequence else 0, release.get("published_at") or "")
 
 
+# Count only release packages of the app itself, not runtime add-ons or metadata.
+DOWNLOAD_SUFFIXES = (*SUFFIXES["windows"], *SUFFIXES["linux"],
+                     *SUFFIXES["macos"], "Windows-x64-Portable.zip")
+
+
+def app_downloads(releases):
+    counted = {}
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft") is not False:
+            continue
+        tag, assets = release.get("tag_name"), release.get("assets")
+        if not isinstance(tag, str) or not TAG.fullmatch(tag) or not isinstance(assets, list):
+            continue
+        names = {f"ArSonMix-{tag}-{suffix}" for suffix in DOWNLOAD_SUFFIXES}
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name, count = asset.get("name"), asset.get("download_count")
+            if (isinstance(name, str) and name in names and
+                    signed_asset(asset, name, tag, binary=True) and
+                    type(count) is int and 0 <= count <= 2**53 - 1):
+                key = (tag, name)
+                counted[key] = max(counted.get(key, 0), count)
+    total = sum(counted.values())
+    return total if 0 < total <= 2**53 - 1 else None
+
+
 def catalog(releases):
     if not isinstance(releases, list):
         raise ValueError("Release API response must be an array")
@@ -102,7 +129,7 @@ def catalog(releases):
                     "publishedAt": release["published_at"],
                 }
                 break
-    return {"schemaVersion": 1, "platforms": selected}
+    return {"schemaVersion": 1, "platforms": selected, "appDownloads": app_downloads(releases)}
 
 
 
@@ -196,6 +223,11 @@ def hydrate_landing(html_source, verified):
         if rendered.count(old) != 1:
             raise ValueError("Landing release summary marker changed")
         rendered = rendered.replace(old, old.split(">")[0] + ">" + escape(msg), 1)
+    count = verified.get("appDownloads")
+    marker = 'id="download-stat" hidden><strong data-download-count></strong>'
+    if type(count) is int and 0 < count <= 2**53 - 1 and rendered.count(marker) == 1:
+        rendered = rendered.replace(
+            marker, f'id="download-stat"><strong data-download-count>{count:,}</strong>', 1)
     return rendered
 
 
@@ -214,8 +246,17 @@ def download_releases():
                "User-Agent": "ArSonMix-Pages-Release-Catalog/1"}
     if os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-    with urllib.request.urlopen(urllib.request.Request(API, headers=headers), timeout=20) as response:
-        return json.load(response)
+    releases = []
+    for page in range(1, 11):
+        with urllib.request.urlopen(
+                urllib.request.Request(f"{API}&page={page}", headers=headers), timeout=20) as response:
+            rows = json.load(response)
+        if not isinstance(rows, list):
+            raise ValueError("Release API response must be an array")
+        releases.extend(rows)
+        if len(rows) < 100:
+            return releases
+    raise ValueError("Release catalog exceeds the bounded page limit; incomplete totals are not published")
 
 
 def main():

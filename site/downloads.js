@@ -5,6 +5,7 @@
   const tr = (en, id) => idLang ? id : en;
   const cards = [...document.querySelectorAll("[data-platform]")];
   const summary = document.getElementById("release-summary");
+  const stats = document.getElementById("download-stat");
   // All top-level Download links are normal #download anchors.
   // Only the three OS-specific cards may point to verified release files.
   if (!summary || cards.length !== 3) return;
@@ -87,6 +88,31 @@
       && Number.isSafeInteger(asset.size) && asset.size >= minSize
       && typeof asset.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(asset.digest)
       && validUrl(asset.browser_download_url, name, tag);
+  }
+  const downloadSuffixes = [...Object.values(suffixes).flat(), "Windows-x64-Portable.zip"];
+  function appDownloads(releases) {
+    // A full API page may be truncated; keep the complete published snapshot.
+    if (releases.length >= 40) return null;
+    const counted = new Map();
+    for (const release of releases) {
+      if (release?.draft !== false || !versionParts(release.tag_name)
+          || !Array.isArray(release.assets)) continue;
+      const tag = release.tag_name;
+      const names = new Set(downloadSuffixes.map(suffix => "ArSonMix-" + tag + "-" + suffix));
+      for (const asset of release.assets) {
+        if (!names.has(asset?.name) || !signedAsset(asset, asset.name, tag, 2097152)
+            || !Number.isSafeInteger(asset.download_count) || asset.download_count < 0) continue;
+        counted.set(asset.name, Math.max(counted.get(asset.name) ?? 0, asset.download_count));
+      }
+    }
+    return [...counted.values()].reduce((sum, count) => sum + count, 0);
+  }
+  function showDownloadCount(count) {
+    if (!stats || !Number.isSafeInteger(count) || count <= 0) return;
+    const value = stats.querySelector("[data-download-count]");
+    if (!value) return;
+    value.textContent = new Intl.NumberFormat(idLang ? "id-ID" : "en-US").format(count);
+    stats.hidden = false;
   }
   function liveCatalog(releases) {
     if (!Array.isArray(releases)) throw Error("Invalid GitHub Releases response");
@@ -188,6 +214,7 @@
       for (const key of keys)
         if (isPreferred(data.platforms[key], selected[key], key))
           selected[key] = data.platforms[key];
+      showDownloadCount(data.appDownloads);
       hasStatic = true;
     } catch { /* Recover from public GitHub Releases if Pages is stale/offline. */ }
     render(selected, "static");
@@ -198,7 +225,9 @@
         cache: "no-store", headers: { Accept: "application/vnd.github+json" }
       });
       if (!response.ok) throw Error("Live release query unavailable");
-      const latest = liveCatalog(await response.json());
+      const releases = await response.json();
+      const latest = liveCatalog(releases);
+      showDownloadCount(appDownloads(releases));
       for (const key of keys)
         if (isPreferred(latest[key], selected[key], key)) selected[key] = latest[key];
       render(selected, "live");

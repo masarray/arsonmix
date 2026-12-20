@@ -154,6 +154,7 @@ COPY = json.loads(r'''{
   "Native ASIO driver preferred": "Driver ASIO native disarankan",
   "Minimum: basic mixing and karaoke. More channels, effects and streaming may need more CPU and RAM.": "Minimum: mixing dasar dan karaoke. Lebih banyak channel, efek, serta streaming mungkin membutuhkan CPU dan RAM lebih besar.",
   "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver. WASAPI works with compatible Windows sound devices; ASIO is commonly used with audio interfaces.": "Sample rate dan buffer size dapat diatur melalui Audio Setup sesuai perangkat dan driver audio. WASAPI mendukung perangkat audio Windows yang kompatibel; ASIO umum digunakan pada audio interface.",
+  "app downloads on GitHub": "unduhan aplikasi di GitHub",
   "Official downloads from ArSonMix": "Unduhan resmi ArSonMix",
   "Compatibility and advanced downloads": "Kompatibilitas dan unduhan lanjutan",
   "Use a compatible audio device and driver. Native Windows Beta.7 uses the bundled BrowserRuntime, not Microsoft Edge WebView2. Older WebView releases have separate requirements. Windows Setup includes the official": "Gunakan perangkat dan driver audio yang kompatibel. Native Windows Beta.7 menggunakan BrowserRuntime bawaan, bukan Microsoft Edge WebView2. Versi WebView lama memiliki persyaratan tersendiri. Windows Setup menyertakan paket resmi",
@@ -293,6 +294,8 @@ def publish_home_locale(destination):
     # Local navigation remains in /id/. Shared media, scripts and preview
     # remain at the root. Prefix all occurrences in srcset too.
     localized = re.sub(r'(?<![\w./])\./(?=(?:media/|fonts/|preview/|favicon|apple-touch-icon|site\.webmanifest|[\w.-]+\.(?:css|js|png|txt)))', '../', localized)
+    localized = re.sub(r'(<strong data-download-count>)([0-9,]+)(</strong>)',
+                       lambda m: m[1] + m[2].replace(",", ".") + m[3], localized)
     localized = localized.replace('<link rel="canonical" href="'+base+'">','<link rel="canonical" href="'+base+'id/">',1)
     localized = localized.replace('<meta property="og:url" content="'+base+'">','<meta property="og:url" content="'+base+'id/">',1)
     def metadata(m):
