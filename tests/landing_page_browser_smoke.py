@@ -562,7 +562,7 @@ def main():
                         "size": 65000000, "sha256": "a" * 64, "prerelease": True,
                         "publishedAt": "2026-11-08T00:00:00Z"}
 
-            valid = {"schemaVersion": 1, "platforms": {
+            valid = {"schemaVersion": 1, "appDownloads": 17137, "platforms": {
                 "windows": entry("Windows-x64-Setup.exe"),
                 "linux": entry("Linux-x86_64.AppImage"),
                 "macos": entry("macOS-universal.dmg")}}
@@ -575,6 +575,10 @@ def main():
             page.wait_for_function(
                 "document.querySelectorAll('.os-card.is-available').length === 3")
             browser_check(page)
+            counter = page.locator("#download-stat")
+            assert counter.is_visible()
+            assert counter.locator("strong").inner_text() == "17,137"
+            assert counter.evaluate("el => getComputedStyle(el).backgroundImage !== 'none'")
             windows = page.locator("[data-platform=windows] [data-release-link]")
             assert windows.get_attribute("href") == OFFICIAL + "ArSonMix-v0.9.0-Windows-x64-Setup.exe"
             assert windows.get_attribute("target") is None, "Downloads must not open GitHub tabs"
@@ -593,6 +597,13 @@ def main():
                 assert localized.locator("html").get_attribute("lang") == "id"
                 localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === 3")
                 assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
+                counter = localized.locator("#download-stat")
+                assert counter.is_visible()
+                assert counter.locator("strong").inner_text() == "17.137"
+                assert "unduhan aplikasi di GitHub" in counter.inner_text()
+                bounds = counter.bounding_box()
+                assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= viewport["width"]
+                assert counter.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
                 assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 check_download_anchor(localized)
                 localized.screenshot(path="landing-id-"+str(viewport["width"])+".png",full_page=True,animations="disabled")
