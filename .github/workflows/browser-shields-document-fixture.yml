@@ -1,0 +1,30 @@
+name: Browser Shields document fixture
+on:
+  pull_request:
+    paths:
+      - 'tools/browser-source-probe/ad_filter/**'
+      - '.github/workflows/browser-shields-document-fixture.yml'
+  push:
+    branches: ['feature/brave-shields-upstream-profile']
+    paths:
+      - 'tools/browser-source-probe/ad_filter/**'
+      - '.github/workflows/browser-shields-document-fixture.yml'
+permissions:
+  contents: read
+concurrency:
+  group: browser-shields-document-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+jobs:
+  document-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: tools/browser-source-probe/ad_filter
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Compile and test document profile
+        env:
+          ARMIX_BRAVE_DOCUMENT_PROFILE: fixtures/document/profile.json
+          ARMIX_BRAVE_DOCUMENT_FIXTURE: '1'
+        run: cargo +stable test --locked

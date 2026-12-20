@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod document;
 use adblock::{request::Request, Engine};
 use std::{panic::{catch_unwind, AssertUnwindSafe}, slice, str, sync::{Once, OnceLock, atomic::{AtomicI32, Ordering}}, thread};
 
@@ -9,6 +10,7 @@ static FAILED: AtomicI32 = AtomicI32::new(0);
 
 #[no_mangle]
 pub extern "C" fn armix_ad_filter_begin() {
+    document::begin();
     START.call_once(|| {
         if DATA.is_empty() || thread::Builder::new().name("browser-ad-filter".into()).spawn(|| {
             let ready = catch_unwind(|| {

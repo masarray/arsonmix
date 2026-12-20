@@ -49,6 +49,7 @@ name = "armix-browser-ad-filter"
 version = "0.1.0"
 dependencies = [
  "adblock",
+ "serde_json",
 ]
 
 [[package]]

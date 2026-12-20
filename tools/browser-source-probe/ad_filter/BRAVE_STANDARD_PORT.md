@@ -20,3 +20,9 @@ Status: source audit and one regular-Watch compatibility fix; not equivalent to 
 - Use the same public watch URLs, Windows/network region and comparable signed-out fresh profiles; compare ArSonMix Block ads OFF, ON and Brave Standard. Include regular monetized videos allowing mid-rolls. Repeat cold navigation and in-page playback. Record **pre-roll** and **mid-roll** separately and whether main video and mixer PCM continue.
 - Missing ads in OFF are an inconclusive control, not a pass. A source fixture, script registration or successful CEF build cannot establish live coverage.
 - The late initial-object patch handles one positive Watch shape. It does not remove an already playing ad and does not identify the mechanism behind the reported mid-rolls. Do not claim '100% ad-free' from it.
+
+## Document-profile development lane
+
+The native library can compile a local, reviewed set of preprocessed component lists and an upstream-format resource registry into a separate document engine using `ARMIX_BRAVE_DOCUMENT_PROFILE`. Use only independently pinned, reviewed inputs; the schema refers to sibling files and requires a permission mask per component. The CI fixture is synthetic, not a shippable component; the default runtime build does not set this variable. The upstream resources and production manifest are not bundled by this change.
+
+The C ABI returns bounded document data for an explicitly enabled, valid web URL, without evaluating it. It loads off the audio and browser UI threads; the existing network engine and playback path do not consume the document engine. The CEF renderer still needs an authenticated browser-owned origin/navigation handoff and a vetted and tested application path. First-party network policy, per-site state, and actual origin/renderer qualification are not supplied by this lane. Do not label this a Brave-compatible binary.
