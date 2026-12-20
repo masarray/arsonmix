@@ -57,7 +57,16 @@ def verify(manifest: Path, expected: str) -> dict:
         mask = entry.get("permission_mask")
         if type(mask) is not int or not 0 <= mask <= 255:
             raise ValueError("component permission mask missing or invalid")
-        result.append({"text": raw.decode("utf-8"), "permission_mask": mask})
+        compiled = {"text": raw.decode("utf-8"), "permission_mask": mask}
+        if "upstream_first_party" in entry:
+            first_party = entry["upstream_first_party"]
+            if first_party is not None and type(first_party) is not bool:
+                raise ValueError("invalid upstream first-party policy")
+            compiled["upstream_first_party"] = first_party is True
+        result.append(compiled)
+    if any("upstream_first_party" in entry for entry in result) and not all(
+            "upstream_first_party" in entry for entry in result):
+        raise ValueError("mixed classified and unclassified components")
     return {"files": files, "resources": resources, "lists": result}
 
 

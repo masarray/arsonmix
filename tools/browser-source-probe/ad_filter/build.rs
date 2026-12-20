@@ -46,7 +46,7 @@ fn compile_document_profile(out: &Path) {
         println!("cargo:rerun-if-env-changed={name}");
     }
     println!("cargo:rerun-if-changed=verify_document_profile.py");
-    let (rules, resources) = if let Some(manifest) = env::var_os("ARMIX_BRAVE_DOCUMENT_PROFILE") {
+    let (rules, resources, default_dat, additional_dat) = if let Some(manifest) = env::var_os("ARMIX_BRAVE_DOCUMENT_PROFILE") {
         let manifest = PathBuf::from(manifest);
         println!("cargo:rerun-if-changed={}", manifest.display());
         let verified = read_verified_profile(&manifest);
@@ -54,17 +54,33 @@ fn compile_document_profile(out: &Path) {
         let parsed: Vec<Resource> = serde_json::from_slice(&resources).expect("upstream resources schema");
         assert!(!parsed.is_empty() && parsed.len() <= 8192, "invalid upstream resource count");
         let mut set = FilterSet::new(false);
+        let mut default_rules = FilterSet::new(false);
+        let mut additional_rules = FilterSet::new(false);
+        let mut classified = false;
         for list in verified["lists"].as_array().expect("verified lists") {
             let mask = list["permission_mask"].as_u64().and_then(|n| u8::try_from(n).ok())
                 .expect("verified permission mask");
-            set.add_filter_list(list["text"].as_str().expect("verified rules").to_owned(), ParseOptions {
-                rule_types: RuleTypes::All, permissions: PermissionMask::from_bits(mask), ..Default::default()
-            });
+            let rules = list["text"].as_str().expect("verified rules");
+            let permissions = PermissionMask::from_bits(mask);
+            set.add_filter_list(rules.to_owned(), ParseOptions { permissions, ..Default::default() });
+            if let Some(default_engine) = list["upstream_first_party"].as_bool() {
+                classified = true;
+                let destination = if default_engine { &mut default_rules } else { &mut additional_rules };
+                destination.add_filter_list(rules.to_owned(), ParseOptions {
+                    permissions, rule_types: RuleTypes::NetworkOnly, ..Default::default()
+                });
+            }
         }
-        (Engine::new_with_filter_set(set).serialize(), resources)
+        let (default_dat, additional_dat) = if classified {
+            (Engine::new_with_filter_set(default_rules).serialize(),
+             Engine::new_with_filter_set(additional_rules).serialize())
+        } else { (Vec::new(), Vec::new()) };
+        (Engine::new_with_filter_set(set).serialize(), resources, default_dat, additional_dat)
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
+    fs::write(out.join("standard-default.dat"), default_dat).unwrap();
+    fs::write(out.join("standard-additional.dat"), additional_dat).unwrap();
     fs::write(out.join("document.dat"), rules).unwrap();
     fs::write(out.join("document-resources.json"), resources).unwrap();
 }

@@ -42,6 +42,8 @@ extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::si
 #endif
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 extern "C" int armix_ad_filter_document_ready();
+extern "C" int armix_ad_filter_standard_ready();
+extern "C" int armix_ad_filter_standard_match(const char*,std::size_t,const char*,std::size_t,int);
 extern "C" std::size_t armix_ad_filter_document(int,const char*,std::size_t,char*,std::size_t);
 #endif
 
@@ -151,8 +153,14 @@ public:
         if(!kind||request->GetMethod()!="GET")return RV_CONTINUE;
         const auto url=request->GetURL().ToString();
         const auto source=frame->GetURL().ToString();
-        if(!armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind))
-            return RV_CONTINUE;
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+        const auto standard=armix_ad_filter_standard_match(url.data(),url.size(),source.data(),source.size(),kind);
+        const bool blocked=standard>=0?standard==1:
+            armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
+#else
+        const bool blocked=armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
+#endif
+        if(!blocked)return RV_CONTINUE;
         networkBlocks_.fetch_add(1,std::memory_order_relaxed);
         return RV_CANCEL;
     }
@@ -428,7 +436,10 @@ private:
             }
         }
 #endif
-        const auto state=filterWanted_?armix_ad_filter_state():0;
+        auto state=filterWanted_?armix_ad_filter_state():0;
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+        if(filterWanted_&&armix_ad_filter_standard_ready())state=1;
+#endif
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);

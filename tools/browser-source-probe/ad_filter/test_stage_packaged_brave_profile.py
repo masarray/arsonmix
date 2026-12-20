@@ -46,6 +46,7 @@ class StageTest(unittest.TestCase):
         manifest.write_text(json.dumps(profile), encoding="utf-8")
         result = verify(manifest, digest(manifest.read_bytes()))
         self.assertEqual(result["lists"][0]["text"], "example.org##.ad\n")
+        self.assertIs(result["lists"][0]["upstream_first_party"], True)
 
     def test_refuses_incomplete_lock(self):
         del self.approved["components"][RESOURCE_ID]

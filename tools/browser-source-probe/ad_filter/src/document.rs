@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use adblock::{resources::Resource, Engine};
+use adblock::{request::Request, resources::Resource, Engine};
 use std::{panic::{catch_unwind, AssertUnwindSafe}, slice, str, sync::OnceLock, thread};
 
 const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/document.dat"));
 const RESOURCES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/document-resources.json"));
+const DEFAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/standard-default.dat"));
+const ADDITIONAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/standard-additional.dat"));
+static STANDARD: OnceLock<(Engine, Engine)> = OnceLock::new();
 const MAX_PAYLOAD: usize = 256 * 1024;
 static ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
 static START: std::sync::Once = std::sync::Once::new();
@@ -16,6 +19,15 @@ pub(crate) fn begin() {
             let loaded = catch_unwind(AssertUnwindSafe(|| {
                 engine.deserialize(DATA).ok()?;
                 let resources: Vec<Resource> = serde_json::from_slice(RESOURCES).ok()?;
+                if !DEFAULT.is_empty() && !ADDITIONAL.is_empty() {
+                    let mut default = Engine::default();
+                    let mut additional = Engine::default();
+                    default.deserialize(DEFAULT).ok()?;
+                    additional.deserialize(ADDITIONAL).ok()?;
+                    default.use_resources(resources.clone());
+                    additional.use_resources(resources.clone());
+                    let _ = STANDARD.set((default, additional));
+                }
                 engine.use_resources(resources);
                 Some(())
             })).ok().flatten().is_some();
@@ -29,6 +41,47 @@ pub(crate) fn begin() {
 #[no_mangle]
 pub extern "C" fn armix_ad_filter_document_ready() -> i32 {
     i32::from(matches!(ENGINE.get(), Some(Some(_))))
+}
+
+// Brave Standard (default first-party-blocking feature disabled) keeps
+// exceptions from the default engine even when ignoring its first-party hits.
+fn standard_block(default: &Engine, additional: &Engine, request: &Request) -> bool {
+    let primary = default.check_network_request_subset(request, false, true);
+    if request.is_third_party && primary.important {
+        return primary.redirect.is_none();
+    }
+    let primary_match = request.is_third_party && primary.filter.is_some();
+    let secondary = additional.check_network_request_subset(request, primary_match, true);
+    if secondary.redirect.is_some() || (request.is_third_party && primary.redirect.is_some()) {
+        return false; // the current adapter does not implement replacements
+    }
+    secondary.important || ((primary_match || secondary.filter.is_some())
+        && primary.exception.is_none() && secondary.exception.is_none())
+}
+
+#[no_mangle]
+pub extern "C" fn armix_ad_filter_standard_ready() -> i32 {
+    i32::from(STANDARD.get().is_some())
+}
+
+/// 1 cancel, 0 allow, -1 no Standard snapshot. Pointers readable for stated lengths.
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_standard_match(
+    url: *const u8, n: usize, source: *const u8, m: usize, kind: i32,
+) -> i32 {
+    let Some((default, additional)) = STANDARD.get() else { return -1; };
+    let resource = match kind { 1 => "script", 2 => "image", _ => return 0 };
+    if url.is_null() || source.is_null() || !(1..=4096).contains(&n) || !(1..=4096).contains(&m) {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Ok(url), Ok(source)) = (str::from_utf8(slice::from_raw_parts(url, n)),
+                                    str::from_utf8(slice::from_raw_parts(source, m))) else { return 0; };
+        let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
+        if !web(url) || !web(source) { return 0; }
+        i32::from(Request::new(url, source, resource, "GET").is_ok_and(|req|
+            req.source_hostname_hashes.is_some() && standard_block(default, additional, &req)))
+    })).unwrap_or(0)
 }
 
 fn select(engine: &Engine, url: &str) -> Option<Vec<u8>> {
@@ -80,6 +133,26 @@ pub unsafe extern "C" fn armix_ad_filter_document(
 mod tests {
     use super::*;
     use adblock::{lists::ParseOptions, resources::{MimeType, PermissionMask, ResourceType}, FilterSet};
+
+    #[test]
+    fn standard_network_drops_default_first_party_hits_not_exceptions() {
+        let default = Engine::new_with_list_text(
+            "||cdn.example.org/banner.js\n@@||cdn.example.org/allow.js\n||cdn.example.org/force.js$important\n");
+        let additional = Engine::new_with_list_text(
+            "||cdn.example.org/extra.js\n||cdn.example.org/allow.js\n@@||cdn.example.org/banner.js$domain=friend.net\n@@||cdn.example.org/force.js");
+        let block = |path: &str, source: &str| {
+            let request = Request::new(&format!("https://cdn.example.org/{path}"), source, "script", "GET").unwrap();
+            standard_block(&default, &additional, &request)
+        };
+        assert!(!block("banner.js", "https://example.org/"));
+        assert!(block("banner.js", "https://outside.net/"));
+        assert!(!block("banner.js", "https://friend.net/"));
+        assert!(block("extra.js", "https://example.org/"));
+        assert!(!block("allow.js", "https://example.org/"));
+        assert!(!block("allow.js", "https://outside.net/"));
+        assert!(!block("force.js", "https://example.org/"));
+        assert!(block("force.js", "https://outside.net/"));
+    }
 
     #[test]
     fn upstream_filters_remain_host_scoped_and_require_list_permissions() {
