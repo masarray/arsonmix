@@ -72,7 +72,7 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
         k.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
         k.setRange(c.low,c.high,c.step);
         if(c.log)k.setSkewFactorFromMidPoint(std::sqrt(c.low*c.high));
-        k.setWantsKeyboardFocus(true);k.setScrollWheelEnabled(false);
+        k.setWantsKeyboardFocus(true);k.setScrollWheelEnabled(true);
         k.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(i==1?0xffe0b761:0xff80d6ca));
         k.onValueChange=[this,i]{markEdit(i,float(knobs[i].getValue()));};
         addAndMakeVisible(k);

@@ -4267,6 +4267,9 @@ public:
             const armix::mixer::LiveChannelFxGraph::InstanceLease& owner) const noexcept {
         return dryRoutingLab_.retainsFxEditor(epoch,owner);
     }
+    bool retainsFxControlReceipt(const armix::mixer::LiveChannelFxGraph::InstanceLease& owner) const noexcept {
+        return dryRoutingLab_.retainsFxControlReceipt(owner);
+    }
     using RetainedFxPowerState=LiveDryRoutingLab::RetainedFxPowerState;
     // Same verified control authority as FX Rack, but the native editor
     // resolves the CURRENT graph revision for its retained exact instance.
