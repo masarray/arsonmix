@@ -4894,9 +4894,13 @@ int runBankProbe(int argc,char** argv){
             check(preferences.createDirectory().wasOk(),"create isolated assistant preferences");
             const auto positionFile=preferences.getChildFile("position.txt");
             NativeSmartIoToast sample;
+            // JUCE's visible flag alone is not enough for the speech timer.
+            // Host this specimen in the real visible window, like the robot.
+            shell.addChildComponent(sample);
             sample.setPositionFile(positionFile);
             const juce::Rectangle<int> area{10,60,520,620};
             sample.placeIn(area,280);sample.setOverlayAvailable(true);
+            check(sample.isShowing(),"bubble fixture must have a visible JUCE peer for its speech timer");
             auto* idLanguage=dynamic_cast<juce::Button*>(sample.findChildWithID("mixer.smartIo.languageId"));
             auto* enLanguage=dynamic_cast<juce::Button*>(sample.findChildWithID("mixer.smartIo.languageEn"));
             check(idLanguage&&enLanguage&&idLanguage->isVisible()&&enLanguage->isVisible(),
@@ -4976,7 +4980,9 @@ int runBankProbe(int argc,char** argv){
                     sample.offerRestoredSession(message);
                     check(sample.caption()=="Previous mixer restored"&&sample.getDescription().contains(message),
                           "real session restore keeps its status and accessible detail");
-                }else sample.present(stage,"CH 1",message);
+                }else check(sample.present(stage,"CH 1",message),"accept the speech specimen");
+                check(sample.getDescription().contains(message)&&!sample.isChatBubbleDismissed(),
+                      "paint the requested speech specimen, not the preceding FIFO entry");
                 check(sample.getBounds()==stable,"narration does not move or resize the robot popup");
                 NativeSmartIoToastRenderProbe::forceNarrationMotion(sample);
                 const auto inspectFrame=[&](juce::uint32 age){
@@ -5028,6 +5034,7 @@ int runBankProbe(int argc,char** argv){
                       "long speech fits short narrow bubble and keeps full accessible text");
             }
             sample.clearStatus();
+            sample.showAssistant();
             check(grip!=nullptr,"visible Smart I/O drag grip");
             const auto position=sample.getPosition();
             const auto when=juce::Time::getCurrentTime();
