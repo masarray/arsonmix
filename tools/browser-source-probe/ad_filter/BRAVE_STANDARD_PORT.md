@@ -1,0 +1,22 @@
+# Brave Standard port boundary
+
+Status: source audit and one regular-Watch compatibility fix; not equivalent to Brave Shields and not a live YouTube result.
+
+| Layer | Brave upstream | ArSonMix BrowserRuntime |
+| --- | --- | --- |
+| Matching | Brave's [Rust engine](https://github.com/brave/adblock-rust) supports network rules, cosmetic filtering and scriptlets | Uses adblock-rust 0.13.7; build.rs explicitly serializes NetworkOnly; broker admits third-party script/image GET only |
+| Rules and updates | [Default lists](https://github.com/brave/adblock-lists/blob/master/README.md) combine EasyList, EasyPrivacy, uBlock Origin and Brave additions; [catalog and resources](https://github.com/brave/adblock-resources) carry per-list first-party policy, resources and independently delivered components | Bundles one pinned EasyList snapshot; no list components/updates or generic scriptlet resources |
+| Renderer | [Brave renderer integration](https://github.com/brave/brave-core/blob/master/components/cosmetic_filters/renderer/cosmetic_filters_js_handler.cc) receives page-specific filter data and renderer resources | Static top-level Watch compatibility script through CEF DevTools registration; registered is not proof the current document executed it |
+
+## Migration
+
+1. Retain standalone CEF and the existing mixer PCM ingress. Do not copy Chromium/Brave browser code wholesale or replace CEF with an unsupported in-process browser embedding. Pull upstream manifests and independently pinned rule/resource snapshots with their notices, verify provenance and compatibility, keep last-known-good snapshots, and precompile off the audio/GUI paths. Treat filter inputs as data: the component update path must not introduce arbitrary downloaded JavaScript.
+2. Add an explicit BrowserRuntime-owned renderer adapter for the verified Standard subset. Isolate Standard from any aggressive behavior; honor per-site exceptions and first-party rules only when admitted by the selected list policy. Apply approved scriptlets before page scripts with opt-out and renderer restart/navigation correctness. Start with bounded, origin/recipe-scoped scriptlets rather than enabling arbitrary upstream scriptlets wholesale. Do not infer access by host substring or cancel streams based on a player URL.
+3. Add a **per-document diagnostic receipt** for request policy, script present, supported Watch envelope observed, and ad descriptors removed. Report counts/booleans only on demand; do not include URLs, keys, cookies, payloads or account data in the diagnostic. Registration, receipt, match, and observed playback are four distinct signals. This deliberately belongs in the broker/renderer, not the mixer callback.
+4. Qualify a BrowserRuntime build separately when possible; do not rebuild an unchanged mixer for each rule change. No DRM/access-control, media URL/manifest, identity, header spoofing, or forced seek/skip hooks. Ordinary site audio and PCM continuity take priority over hiding an ad if scope is ambiguous.
+
+## Acceptance for ordinary YouTube Watch
+
+- Use the same public watch URLs, Windows/network region and comparable signed-out fresh profiles; compare ArSonMix Block ads OFF, ON and Brave Standard. Include regular monetized videos allowing mid-rolls. Repeat cold navigation and in-page playback. Record **pre-roll** and **mid-roll** separately and whether main video and mixer PCM continue.
+- Missing ads in OFF are an inconclusive control, not a pass. A source fixture, script registration or successful CEF build cannot establish live coverage.
+- The late initial-object patch handles one positive Watch shape. It does not remove an already playing ad and does not identify the mechanism behind the reported mid-rolls. Do not claim '100% ad-free' from it.

@@ -18,7 +18,10 @@ www.youtube.com watch/playlist site (not embeds or TV). It removes known ad
 descriptors only from recognized, playable player data, including JSON, text
 and completed XHR responses from the exact player endpoints, including the
 watch prefetch envelope returned by YouTube's link resolution endpoint. It never changes
-media URLs, manifests, playback authorization or transport. An unrecognized
+media URLs, manifests, playback authorization or transport. If script registration
+finishes after the initial watch object exists, it can clean an existing plain
+player-data property without invoking a getter or redefining that property.
+This does not alter an ad already admitted to active playback. An unrecognized
 or oversized response is passed through. In-stream ads can still appear.
 
 Filter decisions are outside the mixer and never run in the audio callback.
