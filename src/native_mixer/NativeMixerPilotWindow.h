@@ -828,12 +828,11 @@ public:
            smartIoStartup||smartIoSwitch||smartIoSwitchAwaitingConsent||
            smartIoRequest.isNotEmpty()||(!restored&&smartIoToast.recoveryShowing()))return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
             restored?smartIoToast.local("Output is back. Routing restored.",
                                       "Output kembali. Rute pulih."):
                      smartIoToast.local("Your audio device disconnected. I'll check whether it returns.",
                                        "Perangkat audio terlepas. Saya cek apakah bisa tersambung lagi."));
-        return smartIoToast.deviceSpeechVisible();
     }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
@@ -860,9 +859,8 @@ public:
     bool narrateAutomaticStandby(const juce::String& device){
         if(!assistantHostShowing()||!smartIoToast.isShowing()||audioPanel.isVisible()||
            smartIoStartup||smartIoSwitch||!smartIoRequest.isEmpty())return false;
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,device,
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,device,
             smartIoToast.local("Temporary output connected: ","Output sementara tersambung: ")+device);
-        return true;
     }
     void deviceInventory(const juce::var& v){
         audioPanel.acceptInventory(v);
@@ -1122,7 +1120,7 @@ public:
     bool browserAdFilterSpeech(BrowserAdFeedback result){
         if(!assistantHostShowing()||!juce::Process::isForegroundProcess()||
            audioPanel.isVisible()||!smartIoToast.canOfferBrowserAdFilter())return false;
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
             result==BrowserAdFeedback::active?
                 smartIoToast.local("All set! The Browser ad filter is on.","Siap! Filter iklan Browser sudah aktif."):
             result==BrowserAdFeedback::nextOpen?
@@ -1130,7 +1128,6 @@ public:
                                    "Siap! Filternya akan aktif saat kamu buka Browser."):
                 smartIoToast.local("I couldn't confirm the ad filter. Try again in the Browser menu.",
                                    "Filter iklan belum bisa saya pastikan aktif. Coba lagi lewat menu Browser."));
-        return true;
     }
     bool offerMusicFx(const char* en,const char* id,bool review,std::function<void(bool)> answer){
         if(musicQuestionAnswer_||!assistantContextReady())return false;
@@ -1149,27 +1146,24 @@ public:
     }
     bool musicFxSpeech(const char* en,const char* id){
         if(!assistantHostShowing()||audioPanel.isVisible()||!smartIoToast.canNarratePassive())return false;
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
-        return true;
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
     }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         if(!smartIoToast.canNarratePassive())return false;
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Browser",
             smartIoToast.local("I routed Browser audio to ","Saya arahkan audio Browser ke ")+channel+".");
-        return true;
     }
     bool mixerHealthSpeech(armix::device::MixerAssistantNoticePolicy::Notice notice){
         using Notice=armix::device::MixerAssistantNoticePolicy::Notice;
         if(!nativeActive()||audioPanel.isVisible()||
            (!smartIoToast.canNarrateAudioWarning()&&!musicQuestionVisible()))return false;
         if(notice==Notice::none)return false;
-        showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",
             notice==Notice::renderLate
                 ?smartIoToast.local("Audio processing is repeatedly running late.","Proses audio beberapa kali terlambat.")
                 :smartIoToast.local("Output level is close to its limit.","Level output hampir mencapai batas."));
-        return true;
     }
     bool vocalSetupCanSpeak() const {return !smartIoToast.hasPriorityDevicePrompt();}
     void observeGuidedMicSignal(const juce::var& audioState){
@@ -2092,10 +2086,9 @@ private:
             assistantMicSetup.reset();
             assistantMicGoal_.reset();
             assistantMicRackReady_=false;
-            if(smartIoToast.inputRoutingInProgress())
-                vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
-                    "I could not confirm this mic setup. I left the FX rack unchanged.",
-                    "Setup mic belum bisa saya pastikan. Rack FX tidak saya ubah."));
+            vocalSetupSpeech(NativeSmartIoToast::Stage::advice,smartIoToast.local(
+                "I could not confirm this mic setup. I left the FX rack unchanged.",
+                "Setup mic belum bisa saya pastikan. Rack FX tidak saya ubah."));
             return;
         }
         if(!nativeActive()||audioPanel.isVisible()||!bank.routingReady()||!vocalSetupCanSpeak())return;
@@ -2351,15 +2344,16 @@ private:
             !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()&&
             juce::Component::getNumCurrentlyModalComponents()==0);
     }
-    void showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
-        if(!nativeSelected)return;
+    bool showSmartIoToast(NativeSmartIoToast::Stage stage,const juce::String& endpoint,const juce::String& detail){
+        if(!nativeSelected)return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        if(smartIoToast.isShowing())assistantPacing_.spoke(assistantNow());
         // A newer useful event replaces optional chatter rather than
         // replaying the old pitch after a device warning or action receipt.
         smartIoToast.setBrowserAdFilterOffer(false);
         clearMusicQuestion();
-        smartIoToast.present(stage,endpoint,detail);
+        const bool accepted=smartIoToast.present(stage,endpoint,detail);
+        if(accepted&&smartIoToast.isShowing())assistantPacing_.spoke(assistantNow());
+        return accepted;
     }
     std::function<void(juce::var)> dispatchFile;
     void dispatchAudioIo(const char* name){

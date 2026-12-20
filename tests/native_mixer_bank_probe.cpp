@@ -74,10 +74,13 @@ struct NativeSmartIoToastRenderProbe {
     static void forceNarrationMotion(NativeSmartIoToast& toast){
         toast.narrationMotionEnabled=true;toast.narrationEntranceSettled=false;
     }
-    static bool expiredSpeechLeavesRobot(NativeSmartIoToast& toast){
-        const auto bounds=toast.getBounds();
+    static void expireMessage(NativeSmartIoToast& toast){
         toast.started=juce::Time::getMillisecondCounter()-toast.life;
         toast.timerCallback();
+    }
+    static bool expiredSpeechLeavesRobot(NativeSmartIoToast& toast){
+        const auto bounds=toast.getBounds();
+        expireMessage(toast);
         const auto art=toast.artworkBounds();
         const auto image=toast.createComponentSnapshot(toast.getLocalBounds(),false);
         if(!toast.isShowing()||!toast.isChatBubbleDismissed()||toast.getBounds()!=bounds||
@@ -4849,15 +4852,40 @@ int runBankProbe(int argc,char** argv){
               "accepted working status and identity stay on the idle assistant");
         check(NativeSmartIoToastRenderProbe::settledBubbleIsOpaque(*pet),
               "settled idle bubble stays opaque while the transparent peer corners pass through");
-        check(shell.narrateAudioDevice("Saved interface",false)&&pet->deviceSpeechVisible()&&
-              pet->getDescription().contains("Your audio device disconnected")&&
-              pet->getDescription().contains("whether it returns")&&submitted==0,
-              "under actual host visibility, an output loss displays a speech bubble without audio commands");
-        check(shell.narrateAudioDevice("Saved interface",true)&&pet->deviceSpeechVisible()&&
-              pet->getDescription().contains("Routing restored")&&submitted==0,
-              "a verified return replaces loss speech without issuing a route");
+        const auto idleCopy=pet->getDescription();
+        for(int i=0;i<16;++i)
+            shell.setSmartIoPlaybackStatus(i%2?NativeSmartIoToast::MixerAudioStatus::working:
+                                              NativeSmartIoToast::MixerAudioStatus::checking);
+        check(pet->getDescription()==idleCopy,"telemetry jitter cannot change copy during the reading window");
+        check(shell.narrateAudioDevice("Saved interface",false)&&
+              shell.narrateAudioDevice("Saved interface",true)&&pet->getDescription()==idleCopy&&submitted==0,
+              "output events queue behind the already visible bubble without audio commands");
+        NativeSmartIoToastRenderProbe::expireMessage(*pet);
+        check(pet->deviceSpeechVisible()&&pet->getDescription().contains("Your audio device disconnected"),
+              "first expiration promotes only the loss message");
+        check(shell.narrateAudioDevice("Saved interface",false)&&
+              pet->getDescription().contains("Your audio device disconnected"),
+              "an exact repeated event does not jump the queue or replay the entrance");
+        NativeSmartIoToastRenderProbe::expireMessage(*pet);
+        check(pet->deviceSpeechVisible()&&pet->getDescription().contains("Routing restored")&&submitted==0,
+              "second expiration promotes the verified return");
         check(NativeSmartIoToastRenderProbe::expiredSpeechLeavesRobot(*pet)&&submitted==0,
               "completed speech expires only its bubble, leaving painted interactive artwork");
+        shell.setSmartIoPlaybackStatus(NativeSmartIoToast::MixerAudioStatus::checking);
+        check(pet->isChatBubbleDismissed()&&pet->isShowing(),
+              "a heartbeat change does not reopen finished narration");
+        pet->showAssistant();
+        pet->clearStatus();
+        check(pet->present(NativeSmartIoToast::Stage::speech,"Mixer","First receipt.")&&
+              pet->present(NativeSmartIoToast::Stage::speech,"Mixer","Queued receipt."),
+              "prepare two narration receipts before recovery");
+        pet->offerRecovery("Speakers","Choose a working output.");
+        check(pet->recoveryShowing()&&pet->getDescription().contains("Choose a working output."),
+              "an actionable recovery bypasses ordinary narration");
+        pet->clearStatus();
+        NativeSmartIoToastRenderProbe::expireMessage(*pet);
+        check(!pet->getDescription().contains("Queued receipt."),
+              "recovery cancels stale queued narration from the previous route");
         pet->showAssistant();
         pet->clearStatus();
         {

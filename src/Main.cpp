@@ -10911,7 +10911,7 @@ private:
            secondaryContinuity_->revision==beforeControlRevision&&secondaryRetry_.pending())
             stream=secondaryContinuity_->intent;
         if(engine_.secondaryArmed()&&(!stream||!engine_.secondarySourceMatches(*stream))) {
-            result.error="Disconnect additional output before editing this non-ASIO route";
+            result.error="Additional output changed; the current mixer is unchanged. Reconnect that output and try again.";
             return result;
         }
         auto generation=secondaryRetry_.generation();

@@ -1914,7 +1914,7 @@ test('Assistant describes loss and verified ASIO or same-ID WASAPI return',()=>{
  assert.doesNotMatch(wasapiReceipt,/inspectWasapiBinding|resolveDirectWasapiEndpoints|openSelectedAudioDevice/);
  assert.doesNotMatch(receipt,/driverBufferPeak|std::abs/);
  assert.match(main,/SmartIoOutputPolicy::suggestRecoveryRender\(classified\.endpoints,recent,lost\)/);
- const choose=native.split('void useSmartIoRecoveryOutput(){')[1].split('void showSmartIoToast')[0];
+ const choose=native.split('void useSmartIoRecoveryOutput(){')[1].split('bool showSmartIoToast')[0];
  assert.match(choose,/if\(outputs\[i\]\.toString\(\)==recommended\)\{select\(i\+1\);return;\}/);
  assert.match(choose,/setProperty\("inventoryId",token\)/);
  assert.match(choose,/setProperty\("expectedScope",scope\)/);
@@ -1940,8 +1940,8 @@ test('passive Assistant uses existing render receipts, not new PCM work or actio
  assert.match(priority,/canNarratePassive\(\)\|\|/);
  assert.match(priority,/isShowing\(\)&&!dismissed&&!languagePending/);
  assert.match(priority,/phase==Stage::standby&&browserAdOffer&&!inputOffer&&!quietMicOffer&&!soundPadOffer&&!vocalOffer/);
- const present=native.split('void showSmartIoToast(')[1].split('dispatchFile;')[0];
- assert.match(present,/setBrowserAdFilterOffer\(false\);\s*clearMusicQuestion\(\);\s*smartIoToast\.present/);
+ const present=native.split('bool showSmartIoToast(')[1].split('dispatchFile;')[0];
+ assert.match(present,/setBrowserAdFilterOffer\(false\);\s*clearMusicQuestion\(\);\s*const bool accepted=smartIoToast\.present/);
  assert.match(copy,/Stage::speech/);
  assert.doesNotMatch(copy,/dispatch|openAudioIo|showAssistant/);
 });

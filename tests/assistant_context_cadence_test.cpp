@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/device/AssistantContextCadence.h"
 #include "../src/native_mixer/AssistantVocalGuide.h"
+#include "../src/native_mixer/AssistantSpeechQueue.h"
 #include <cassert>
 using armix::device::AssistantContextCadence;
 int main(){
@@ -8,6 +9,17 @@ int main(){
     assert(isGuidedVocalEffect(GuidedVocalFx::enhancer,"armix.builtin.enhancer.v1"));
     assert(isGuidedVocalEffect(GuidedVocalFx::limiter,"armix.builtin.limiter.v1"));
     assert(!isGuidedVocalEffect(GuidedVocalFx::enhancer,"armix.builtin.limiter.v1"));
+    AssistantSpeechQueue<int> speech;
+    assert(speech.empty()&&!speech.pop(100));
+    assert(speech.push(1,100)&&speech.push(2,200)&&speech.push(1,300));
+    assert(speech.push(3,400)&&speech.push(4,500)&&!speech.push(5,600));
+    for(int i=1;i<=4;++i)assert(speech.pop(1000)==i); // FIFO, no duplicate
+    assert(speech.empty()&&speech.push(1,1000));
+    assert(!speech.pop(31'000)); // no stale advice after a long-lived prompt
+    assert(speech.push(2,0xfffffff0u)&&speech.pop(10)==2); // wrapping JUCE millisecond clock
+    assert(speech.push(3,100));speech.clear();
+    assert(!speech.pop(120)); // recovery/new goal invalidates old narration
+    assert(speech.readTime(35)==5000&&speech.readTime(140)>5000&&speech.readTime(400)==10000);
     GuidedMicSignal mic;
     for(unsigned i=1;i<12;++i)assert(!mic.observe(i*100,i,-60.f)); // no signal
     for(unsigned i=12;i<22;++i)assert(!mic.observe(i*100,i,-30.f)); // steady floor
