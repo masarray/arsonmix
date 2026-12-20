@@ -14,10 +14,12 @@ downloads, frames, audio/video, fetch/XHR requests and styles are not cancelled.
 Brave's separate resource and component updater is not bundled.
 
 The shipped static YouTube compatibility script is limited to the top-level
-www.youtube.com watch/playlist site (not embeds or TV). It removes known ad
+www.youtube.com watch/playlist/Shorts site (not embeds or TV). It removes known ad
 descriptors only from recognized, playable player data, including JSON, text
 and completed XHR responses from the exact player endpoints, including the
-watch prefetch envelope returned by YouTube's link resolution endpoint. It never changes
+watch prefetch envelope returned by YouTube's link resolution endpoint. The exact
+Shorts sequence endpoint also drops entries explicitly marked as ad slots,
+retaining the order of the other entries and the continuation. It never changes
 media URLs, manifests, playback authorization or transport. An unrecognized
 or oversized response is passed through. In-stream ads can still appear.
 

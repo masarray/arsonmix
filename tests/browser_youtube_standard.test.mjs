@@ -242,3 +242,39 @@ test('Block ads checkmark requires the page registration receipt in addition to 
     assert.match(header,/filter==Filter::networkOnly\?"Block ads \(network only\)":"Block ads",\s*filter!=Filter::unavailable,filter==Filter::on/);
     assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(adFilter\(\)==AdFilter::off\);\}/);
 });
+
+test('Shorts sequence omits explicit ad entries without changing order, continuation or media', async () => {
+    const {evalJS, Response, XMLHttpRequest} = make('https://www.youtube.com/shorts/123');
+    const route = 'https://www.youtube.com/youtubei/v1/reel/reel_watch_sequence?prettyPrint=false';
+    const entry = (id, isAd) => ({command:{reelWatchEndpoint:{videoId:id,adClientParams:isAd===undefined ? {} : {isAd}}}});
+    const sponsored = entry('sponsored', true);
+    const a = entry('a', false);
+    const b = entry('b');
+    const untouched = {adClientParams:{isAd:true}};
+    const makeSequence = () => ({entries:[a,sponsored,untouched,b],continuation:'cursor',
+        videoDetails:{videoId:'123'},streamingData:{serverAbrStreamingUrl:'https://media.example/content'}});
+    for (const wrap of [x => x, x => ({reelWatchSequenceResponse:x})]) {
+        const original = makeSequence();
+        const raw = JSON.stringify(wrap(original));
+        const expected = JSON.parse(JSON.stringify({...original,entries:[a,untouched,b]}));
+        for (const value of [
+            await new Response(route,wrap(makeSequence())).json(),
+            JSON.parse(await new Response(route,raw).text()),
+            new XMLHttpRequest(route,wrap(makeSequence()),'json').response,
+            JSON.parse(new XMLHttpRequest(route,raw).responseText),
+        ]) {
+            assert.deepEqual(value.reelWatchSequenceResponse ?? value,expected);
+        }
+        for (const outside of [
+            'https://www.youtube.com/youtubei/v1/reel/reel_item_watch',
+            'https://www.youtube.com/youtubei/v1/player',
+            'https://www.youtube.com.evil.test/youtubei/v1/reel/reel_watch_sequence',
+        ]) assert.equal(await new Response(outside,raw).text(),raw);
+    }
+    const oversized = {...makeSequence(), entries:Array(129).fill(sponsored)};
+    const rawOver = JSON.stringify(oversized);
+    assert.equal(await new Response(route,rawOver).text(),rawOver);
+    const raw = JSON.stringify(makeSequence());
+    evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    assert.equal(await new Response(route,raw).text(),raw);
+});
