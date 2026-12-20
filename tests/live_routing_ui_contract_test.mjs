@@ -476,3 +476,15 @@ test("Mute Solo and PFL keep a keyboard pilot mark without a persistent focus bo
   assert.doesNotMatch(focus,/drawRoundedRectangle|drawRect/);
   assert.match(key,/return type==KeyKind::mute\|\|type==KeyKind::solo\|\|type==KeyKind::pfl/);
 });
+
+test('a healthy same-epoch WASAPI source does not make MON block ordinary mixer edits',()=>{
+  const capture=engine.split('std::optional<SecondaryResumeIntent> captureSecondaryResumeIntent()')[1].split('bool ownsSecondaryResumeWorkspace')[0];
+  const resume=engine.split('bool secondarySourceMatches(')[1].split('juce::String restoreSecondaryOutput(')[0];
+  assert.match(capture,/acceptedWasapiBinding_->epoch!=epoch/);
+  assert.match(capture,/wasapiId=acceptedWasapiBinding_->endpoints.renderId/);
+  assert.match(resume,/driverReadbackBlocked_[\s\S]*?getCurrentAudioDevice\(\)/);
+  assert.match(resume,/if\(backend=="ASIO"\)return intent.sourceBackend==backend/);
+  assert.match(resume,/acceptedWasapiBinding_->epoch==dryRoutingLab_.epoch/);
+  assert.match(resume,/sameWasapiMonitorSource\(intent.sourceBackend.toRawUTF8\(\),backend.toRawUTF8\(\),\s*intent.sourceEpoch,dryRoutingLab_.epoch\(\),intent.sourceWasapiRenderId/);
+  assert.doesNotMatch(resume,/open\(|setAudioDeviceSetup|scanForDevices/);
+});

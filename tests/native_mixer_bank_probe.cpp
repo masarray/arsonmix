@@ -2997,7 +2997,16 @@ int runBankProbe(int argc,char** argv){
         view.revision=51;view.roster=0;view.workspace=9;
         const auto usable=juce::JSON::parse(R"({"liveNewSessionAvailable":true,"offlineNewSessionAvailable":true,"offlineResetIoAvailable":true,"ioDefaults":{"revision":"5","readOnly":false,"inputs":2,"outputs":0}})");
         auto live=ProjectIntent::read(ProjectAction::empty,view,usable);
-        check(live&&!ProjectIntent::read(ProjectAction::defaults,view,usable),"live New Project does not expose offline authority");
+        const auto liveDefaults=ProjectIntent::read(ProjectAction::defaults,view,usable);
+        check(live&&liveDefaults&&liveDefaults->live&&!ProjectIntent::read(ProjectAction::resetIo,view,usable),
+              "live project accepts Empty and saved Defaults; Reset I/O remains offline");
+        check(!ProjectIntent::read(ProjectAction::defaults,view,juce::JSON::parse(R"({"liveNewSessionAvailable":true})")),
+              "live Defaults requires an actual saved layout");
+        const auto defaultRequest=liveDefaults->confirmedRequest();
+        check(defaultRequest.getProperty("action",{})==juce::var("nativeMixerNewLive")&&
+              defaultRequest.getProperty("mode",{})==juce::var("DEFAULT")&&
+              defaultRequest.getProperty("defaultsRevision",{})==juce::var("5"),
+              "live Defaults uses the live commit with an exact defaults revision");
         check(!ProjectIntent::read(ProjectAction::empty,view,juce::JSON::parse(R"({"liveNewSessionAvailable":"true"})")),"no bool coercion at project boundary");
         auto submit=juce::var{};int cancelled=0,confirmed=0;
         panel.onChoice=[&](auto choice){if(choice){++confirmed;submit=choice->confirmedRequest();}else ++cancelled;};

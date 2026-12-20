@@ -6581,14 +6581,22 @@ private:
             !pendingRetainedFxCapture_ && !retainedOfflineFxActive_ &&
             !logicalVendorEditor_ && !logicalMixer_.readOnly() &&
             !mixerSessionWorker_.busy() && !deviceApply_.busy() && !nativeShowBusy_ &&
-            !liveNewSessionPreparing_ && !portableMixerSaveTarget_ && !engine_.secondaryArmed() &&
+            !liveNewSessionPreparing_ && !portableMixerSaveTarget_ && engine_.canKeepNewProjectSecondary() &&
             !studioBackupBusy_ && !catalog_.busy() && !mixerFileDialogOpen_ && !namedIoFileChooser_ && !fxRackFileChooser_;
+    }
+    bool matchesProjectDefaults(const juce::var& args) const {
+        std::uint64_t revision=0;
+        return !ioDefaults_.readOnly()&&!ioDefaults_.layout().empty()&&
+            armix::session::parseDecimal(args.getProperty("defaultsRevision",{}),revision,true)&&
+            revision==ioDefaults_.revision();
     }
     bool liveNewSessionLeaseMatches(const juce::var& args) const {
         // Exact current CONTROL identity, no full WebView snapshot or
         // device enumeration on the worker polling timer.
         using armix::session::parseDecimal;
         std::uint64_t epoch=0,graph=0,roster=0;
+        const auto mode=args.getProperty("mode","EMPTY").toString();
+        if(mode!="EMPTY"&&(mode!="DEFAULT"||!matchesProjectDefaults(args)))return false;
         return parseDecimal(args.getProperty("deviceEpoch",{}),epoch)&&
             parseDecimal(args.getProperty("graphRevision",{}),graph)&&
             parseDecimal(args.getProperty("rosterRevision",{}),roster,true)&&
@@ -6604,12 +6612,13 @@ private:
     // archive and one to prove nothing changed before committing its successor.
     // A busy worker is polled on CONTROL; no audio or driver wait is introduced.
     void awaitLiveNewSessionFx(const juce::var& args,std::uint64_t workspace,
-        std::uint64_t deadline,std::function<void()> ready) {
+        std::uint64_t secondaryTicket,std::uint64_t deadline,std::function<void()> ready) {
         if(sessionLifecycleShuttingDown_)return;
         if(!liveNewSessionPreparing_||workspaceGeneration_!=workspace||automaticDriverLifecycleBlocked()||
            nativeShowBusy_||studioBackupBusy_||catalog_.busy()||portableMixerSaveTarget_||
            deviceApply_.busy()||mixerSessionWorker_.busy()||engine_.isGraphSwitchPending()||
-           engine_.secondaryArmed()||!liveNewSessionLeaseMatches(args))
+           !engine_.canKeepNewProjectSecondary()||engine_.secondaryPlaybackTicket()!=secondaryTicket||
+           !liveNewSessionLeaseMatches(args))
             return rejectLiveNewSession("Mixer changed; previous project retained");
         if(monotonicMilliseconds()>=deadline)
             return rejectLiveNewSession("FX state capture timed out; previous project retained");
@@ -6620,8 +6629,8 @@ private:
             const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
             if(preparation=="RUNTIME_VST3_STATE_PENDING"){
                 auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
-                juce::Timer::callAfterDelay(20,[safe,args,workspace,deadline,ready=std::move(ready)]()mutable{
-                    if(safe)safe->awaitLiveNewSessionFx(args,workspace,deadline,std::move(ready));
+                juce::Timer::callAfterDelay(20,[safe,args,workspace,secondaryTicket,deadline,ready=std::move(ready)]()mutable{
+                    if(safe)safe->awaitLiveNewSessionFx(args,workspace,secondaryTicket,deadline,std::move(ready));
                 });
                 return;
             }
@@ -6641,12 +6650,13 @@ private:
         // Any edit that changes the archived project invalidates only the swap.
         liveNewSessionPreparing_=true;
         const auto workspace=workspaceGeneration_;
-        awaitLiveNewSessionFx(args,workspace,monotonicMilliseconds()+4000,[this,args,workspace]{
-            archiveLiveNewSession(args,workspace);
-        });
+        const auto secondaryTicket=engine_.secondaryPlaybackTicket();
+        awaitLiveNewSessionFx(args,workspace,secondaryTicket,monotonicMilliseconds()+4000,
+            [this,args,workspace,secondaryTicket]{archiveLiveNewSession(args,workspace,secondaryTicket);});
     }
 
-    void archiveLiveNewSession(const juce::var& args,std::uint64_t workspace) {
+    void archiveLiveNewSession(const juce::var& args,std::uint64_t workspace,
+                               std::uint64_t secondaryTicket) {
         // Capture and write on the existing CONTROL/IO ownership path.
         // Pending vendor state or a failed archive cannot mute the old project.
         armix::session::MixerSessionDocument previous;
@@ -6667,11 +6677,11 @@ private:
         const auto oldId=previous.id;
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(previous),std::move(states),
-            [safe,args,workspace,expected,oldId,archivedMs](juce::String failure){
+            [safe,args,workspace,secondaryTicket,expected,oldId,archivedMs](juce::String failure){
                 if(safe==nullptr||safe->sessionLifecycleShuttingDown_)return;
                 if(failure.isNotEmpty())return safe->rejectLiveNewSession(failure+" · previous mixer retained");
-                safe->awaitLiveNewSessionFx(args,workspace,safe->monotonicMilliseconds()+4000,
-                    [safe,args,expected,oldId,archivedMs]{
+                safe->awaitLiveNewSessionFx(args,workspace,secondaryTicket,safe->monotonicMilliseconds()+4000,
+                    [safe,args,secondaryTicket,expected,oldId,archivedMs]{
                         if(!safe)return;
                         auto& self=*safe;
                         if(!self.liveNewSessionLeaseMatches(args))
@@ -6691,8 +6701,11 @@ private:
                             return self.rejectLiveNewSession("Mixer or plugin state changed during archive; retry New Project");
                         armix::session::NativeLogicalMixerWorkspace fresh;
                         auto doc=fresh.document();
+                        if(args.getProperty("mode","EMPTY")==juce::var("DEFAULT")&&
+                           (!self.matchesProjectDefaults(args)||!self.ioDefaults_.layout().seedNewProject(doc)))
+                            return self.rejectLiveNewSession("Saved I/O defaults changed; previous project retained");
                         const auto newId=doc.id;
-                        error=self.engine_.startBlankWorkspaceWithVerifiedMain(std::move(doc));
+                        error=self.engine_.startBlankWorkspaceWithVerifiedMain(std::move(doc),secondaryTicket);
                         if(error.isNotEmpty())return self.rejectLiveNewSession(error);
                         // The prior Player queue belonged to the old project.
                         // Retire it only now: the verified blank graph is active.
@@ -6734,8 +6747,8 @@ private:
            !armix::session::parseDecimal(args.getProperty("baseRevision",{}),revision,true)||
            (mode!="EMPTY"&&mode!="DEFAULT"&&!reset)||!canCreateOfflineSession())
             return emitMixerSessionAck(operation,"Disconnect audio and finish current mixer operations first");
-        if(mode!="EMPTY"&&(ioDefaults_.readOnly()||ioDefaults_.layout().empty()))
-            return emitMixerSessionAck(operation,"No valid saved I/O defaults");
+        if(mode!="EMPTY"&&!matchesProjectDefaults(args))
+            return emitMixerSessionAck(operation,"Save or review the current I/O defaults and try again");
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         auto complete=[safe,reset,operation](juce::String error){
             if(safe==nullptr || safe->sessionLifecycleShuttingDown_)return;
@@ -10898,7 +10911,7 @@ private:
            secondaryContinuity_->revision==beforeControlRevision&&secondaryRetry_.pending())
             stream=secondaryContinuity_->intent;
         if(engine_.secondaryArmed()&&(!stream||!engine_.secondarySourceMatches(*stream))) {
-            result.error="Disconnect additional output before editing this non-ASIO route";
+            result.error="Additional output changed; the current mixer is unchanged. Reconnect that output and try again.";
             return result;
         }
         auto generation=secondaryRetry_.generation();
@@ -17465,8 +17478,9 @@ private:
         // Merely opening Audio I/O, or applying an identical/rejected
         // device configuration, must not stop an admitted SFX voice.
         // Actual device lifecycle callbacks invalidate its PCM generation.
-        if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
-           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall")
+        // New Project retires pad voices when the successor is accepted, not
+        // when a request merely arrives or is rejected before archival.
+        if(action=="nativeMixerFileOpen"||action=="nativeMixerOpenArchive"||action=="routingDryShowRecall")
             engine_.soundPadStopAll();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         if(action=="nativeLimiterSnapshot"||action=="nativeLimiterCommand"||action=="nativeLimiterClose")return handleLimiterWeb(action,args);

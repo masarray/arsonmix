@@ -99,6 +99,16 @@ static void verifyStandbyPlaybackPolicy(){
     assert(l[10]==0.f&&r[10]==0.f);
 }
 int main() {
+    using armix::device::sameWasapiMonitorSource;
+    static_assert(sameWasapiMonitorSource("Windows Audio","Windows Audio",3,3,L"ABC",L"ABC"));
+    static_assert(sameWasapiMonitorSource("Windows Audio (Low Latency Mode)","Windows Audio (Low Latency Mode)",3,3,L"ABC",L"ABC"));
+    static_assert(sameWasapiMonitorSource("Windows Audio (Exclusive Mode)","Windows Audio (Exclusive Mode)",3,3,L"ABC",L"ABC"));
+    static_assert(!sameWasapiMonitorSource("Windows Audio","Windows Audio (Exclusive Mode)",3,3,L"ABC",L"ABC"));
+    static_assert(!sameWasapiMonitorSource("Windows Audio","Windows Audio",3,4,L"ABC",L"ABC"));
+    static_assert(!sameWasapiMonitorSource("Windows Audio","Windows Audio",3,3,L"ABC",L"DEF"));
+    static_assert(!sameWasapiMonitorSource("Windows Audio","Windows Audio",3,3,L"",L""));
+    static_assert(!sameWasapiMonitorSource("DirectSound","DirectSound",3,3,L"ABC",L"ABC"));
+
     verifySingleClockHandoff();
     verifyStandbyPlaybackPolicy();
     using namespace armix::device;

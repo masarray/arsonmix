@@ -20,6 +20,16 @@ struct DirectWasapiRecoveryMode final {
     }
 };
 
+// Graph-only MON continuation may use a verified WASAPI source on the same
+// device epoch. It is not permission to re-open an endpoint after hotplug.
+constexpr bool sameWasapiMonitorSource(std::string_view capturedBackend,
+        std::string_view activeBackend,std::uint64_t capturedEpoch,std::uint64_t activeEpoch,
+        std::wstring_view capturedEndpoint,std::wstring_view activeEndpoint) noexcept {
+    return DirectWasapiRecoveryMode::same(capturedBackend,activeBackend)&&
+        capturedEpoch!=0&&capturedEpoch==activeEpoch&&!capturedEndpoint.empty()&&
+        capturedEndpoint==activeEndpoint;
+}
+
 // UI/display power is deliberately NOT audio power. These notifications must
 // never change the operator's mixer graph, MAIN intent or driver selection.
 enum class NativePowerEvent : std::uint8_t {

@@ -1011,7 +1011,11 @@ test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
 test('SoundPad transport survives no-op or rejected Audio I/O requests',()=>{
  const dispatch=main.split('void onAction (const juce::var& args)')[1].split('#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)')[0];
  assert.doesNotMatch(dispatch,/action=="audioSetup"|action=="audioDeviceApply"|action=="audioDriverPanel"/);
- assert.match(dispatch,/action=="nativeMixerNewLive"[\s\S]*engine_\.soundPadStopAll\(\)/);
+ assert.doesNotMatch(dispatch,/action=="nativeMixerNewLive"|action=="nativeMixerNewOffline"/);
+ const swap=main.split("void archiveLiveNewSession(")[1].split("void createOfflineSession(")[0];
+ assert.ok(swap.indexOf("startBlankWorkspaceWithVerifiedMain(")<swap.indexOf("soundPad_.recallBank("));
+ assert.ok(swap.indexOf("if(error.isNotEmpty())return self.rejectLiveNewSession(error);",swap.indexOf("startBlankWorkspaceWithVerifiedMain("))<
+   swap.indexOf("soundPad_.recallBank("));
  const pad=read('src/NativeSoundPadController.h');
  assert.match(pad,/if\(routed!=routed_\)\{routed_=routed;changed\(\);\}/);
  assert.match(pad,/if\(fader_\.channel&&fader\.channel!=fader_\.channel\)engine_\.soundPadStopAll\(\)/);

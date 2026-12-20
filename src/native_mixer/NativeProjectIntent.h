@@ -15,12 +15,6 @@ struct ProjectIntent {
     bool operator==(const ProjectIntent&) const=default;
 
     static std::optional<ProjectIntent> read(ProjectAction action,const MixerProjection& view,const juce::var& snapshot){
-        if(action==ProjectAction::empty&&view.admitted&&
-            snapshot.getProperty("liveNewSessionAvailable",{})==juce::var(true))
-            return ProjectIntent{action,true,view.epoch,view.revision,view.roster,view.workspace,0,{}};
-        if(!view.logicalOnly||view.logicalToken.isEmpty()||
-            snapshot.getProperty("offlineNewSessionAvailable",{})!=juce::var(true))return {};
-        if(action==ProjectAction::resetIo&&snapshot.getProperty("offlineResetIoAvailable",{})!=juce::var(true))return {};
         std::uint64_t defaultsRevision=0;
         if(action==ProjectAction::defaults||action==ProjectAction::resetIo){
             const auto defaults=snapshot.getProperty("ioDefaults",{});
@@ -29,6 +23,12 @@ struct ProjectIntent {
                 (int(defaults.getProperty("inputs",0))<=0&&int(defaults.getProperty("outputs",0))<=0))return {};
             defaultsRevision=*rev;
         }
+        if((action==ProjectAction::empty||action==ProjectAction::defaults)&&view.admitted&&
+            snapshot.getProperty("liveNewSessionAvailable",{})==juce::var(true))
+            return ProjectIntent{action,true,view.epoch,view.revision,view.roster,view.workspace,defaultsRevision,{}};
+        if(!view.logicalOnly||view.logicalToken.isEmpty()||
+            snapshot.getProperty("offlineNewSessionAvailable",{})!=juce::var(true))return {};
+        if(action==ProjectAction::resetIo&&snapshot.getProperty("offlineResetIoAvailable",{})!=juce::var(true))return {};
         return ProjectIntent{action,false,0,view.revision,view.roster,view.workspace,defaultsRevision,view.logicalToken};
     }
     juce::var confirmedRequest()const{
@@ -36,6 +36,7 @@ struct ProjectIntent {
         q->setProperty("confirmed",true);
         if(live){
             q->setProperty("action","nativeMixerNewLive");
+            q->setProperty("mode",action==ProjectAction::defaults?"DEFAULT":"EMPTY");
             q->setProperty("deviceEpoch",decimalText(epoch));
             q->setProperty("graphRevision",decimalText(revision));
             q->setProperty("rosterRevision",decimalText(roster));
@@ -48,6 +49,8 @@ struct ProjectIntent {
                 q->setProperty("mode",action==ProjectAction::empty?"EMPTY":action==ProjectAction::defaults?"DEFAULT":"RESET_IO");
             }
         }
+        if(action==ProjectAction::defaults||action==ProjectAction::resetIo)
+            q->setProperty("defaultsRevision",decimalText(defaultsRevision));
         return juce::var(q.release());
     }
 };

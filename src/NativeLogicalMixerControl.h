@@ -93,18 +93,8 @@ public:
         doc.masterMute=true;
         doc.resumeMain=false;
         if(!archiveBank.isVoid())doc.soundPadBank=archiveBank;
-        if(defaults){
-            if(!defaults->definitionsOnly() || defaults->empty()){
-                completion("No valid saved I/O defaults");return true;
-            }
-            for(const auto& p:defaults->inputs.ports())
-                if(!doc.logicalInputs.add(p.id,p.name,p.format)){
-                    completion("Invalid default input");return true;
-                }
-            for(const auto& p:defaults->outputs.ports())
-                if(!doc.logicalOutputs.add(p.id,p.name)){
-                    completion("Invalid default output");return true;
-                }
+        if(defaults&&!defaults->seedNewProject(doc)){
+            completion("No valid saved I/O defaults");return true;
         }
         if(!candidate->load(std::move(doc))){
             completion("Cannot prepare new mixer workspace");return true;

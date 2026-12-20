@@ -631,22 +631,37 @@ public:
         std::wstring endpointId;
         std::uint64_t workspace=0,source=0;
         bool shareExt=false;
+        juce::String sourceBackend;
+        std::uint64_t sourceEpoch=0;
+        std::wstring sourceWasapiRenderId;
     };
     std::optional<SecondaryResumeIntent> captureSecondaryResumeIntent() {
         if(!secondaryOutput_.armed()||secondaryOutput_.endpointId().empty()||
            !secondaryProgrammeSourceValid())return {};
-        juce::String driver;
+        juce::String driver,backend;
+        std::wstring wasapiId;
+        const auto epoch=dryRoutingLab_.epoch();
         if(driverReadbackBlocked_){
             if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO"||
                !directFence_.permitted()||!asioPinnedRegistration_.valid())return {};
             driver=acceptedMixerBinding_->playback;
+            backend=acceptedMixerBinding_->backend;
         }else{
             auto* d=deviceManager_.getCurrentAudioDevice();
-            if(!d)return {};
+            if(!d||!d->isOpen())return {};
             driver=d->getName();
+            backend=deviceManager_.getCurrentAudioDeviceType();
+            if(armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8())){
+                if(!directFence_.permitted()||!acceptedWasapiBinding_||
+                   acceptedWasapiBinding_->epoch!=epoch||
+                   acceptedWasapiBinding_->backend!=backend||
+                   acceptedWasapiBinding_->endpoints.renderId.empty())return {};
+                wasapiId=acceptedWasapiBinding_->endpoints.renderId;
+            }
         }
         return SecondaryResumeIntent{secondaryOutput_.name(),driver,secondaryOutput_.endpointId(),
-            dryRoutingLab_.programmeWorkspace(),secondaryProgrammeSource_.load(std::memory_order_acquire),secondaryOutput_.shared()};
+            dryRoutingLab_.programmeWorkspace(),secondaryProgrammeSource_.load(std::memory_order_acquire),
+            secondaryOutput_.shared(),backend,epoch,std::move(wasapiId)};
     }
     bool ownsSecondaryResumeWorkspace(const SecondaryResumeIntent& intent) const noexcept {
         return intent.workspace==dryRoutingLab_.programmeWorkspace()&&
@@ -657,7 +672,7 @@ public:
     // accepted ASIO identity is checked again by reattachRetainedAsioMixer().
     bool retainedSecondaryIntentMatches(const SecondaryResumeIntent& intent,
                                         std::uint64_t capturedEpoch) const noexcept {
-        return secondaryOutput_.faulted() && !secondaryOutput_.armed() &&
+        return intent.sourceBackend=="ASIO"&&secondaryOutput_.faulted() && !secondaryOutput_.armed() &&
             hasRetainedNativeSession() && acceptedMixerBinding_ &&
             acceptedMixerBinding_->backend=="ASIO" &&
             acceptedMixerBinding_->playback==intent.driver &&
@@ -706,8 +721,19 @@ public:
     bool secondarySourceMatches(const SecondaryResumeIntent& intent) {
         if(driverReadbackBlocked_)return false; // cached identity cannot authorize ARM
         auto* d=deviceManager_.getCurrentAudioDevice();
-        return d&&d->isOpen()&&d->getName()==intent.driver&&
-            deviceManager_.getCurrentAudioDeviceType()=="ASIO"&&!intent.endpointId.empty();
+        if(!d||!d->isOpen()||d->getName()!=intent.driver||intent.endpointId.empty())return false;
+        const auto backend=deviceManager_.getCurrentAudioDeviceType();
+        if(backend=="ASIO")return intent.sourceBackend==backend; // existing ASIO recovery owns reattachment
+        // This is the accepted, already-open primary; never scan/open the
+        // primary or use a name match alone to resume WASAPI monitoring.
+        return directFence_.permitted()&&acceptedWasapiBinding_&&
+            acceptedWasapiBinding_->backend==backend&&
+            acceptedWasapiBinding_->epoch==dryRoutingLab_.epoch()&&
+            d->getCurrentSampleRate()==acceptedWasapiBinding_->rate&&
+            d->getCurrentBufferSizeSamples()==acceptedWasapiBinding_->frames&&
+            armix::device::sameWasapiMonitorSource(intent.sourceBackend.toRawUTF8(),backend.toRawUTF8(),
+                intent.sourceEpoch,dryRoutingLab_.epoch(),intent.sourceWasapiRenderId,
+                acceptedWasapiBinding_->endpoints.renderId);
     }
     juce::String restoreSecondaryOutput(const SecondaryResumeIntent& intent) {
         if(!secondaryResumeReady()||!secondarySourceMatches(intent))
@@ -741,6 +767,12 @@ public:
     }
     bool secondaryArmed() const noexcept{return secondaryOutput_.armed();}
     std::uint64_t secondaryPlaybackTicket() const noexcept {return secondaryOutput_.captureProducerTicket();}
+    bool canKeepNewProjectSecondary() const noexcept {
+        // A standalone MON that copies MAIN stays on the same clock and
+        // output pair. Project-owned programme IDs and shared EXT do not.
+        return !secondaryOutput_.armed()||(!secondaryOutput_.shared()&&
+            !hasSecondaryProgrammeSource()&&secondaryPlaybackTicket()!=0);
+    }
     bool secondaryPlaybackObserved(std::uint64_t ticket) const noexcept {
         // The secondary clock can consume injected zero blocks as well as
         // routed PCM. A running clock alone cannot acknowledge startup.
@@ -3092,8 +3124,14 @@ public:
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
             const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
             bool keepVerifiedMain=false,juce::StringArray* heldBuiltIns=nullptr,
-            const std::function<bool()>* pauseSecondaryAtCommit=nullptr) {
-        if((replaceActive?secondaryOutput_.armed()&&!pauseSecondaryAtCommit:!allOutputsDisarmed())||
+            const std::function<bool()>* pauseSecondaryAtCommit=nullptr,
+            std::optional<std::uint64_t> keepNewProjectSecondary={}) {
+        const auto secondaryLeaseMatches=[this,keepNewProjectSecondary]{
+            return keepNewProjectSecondary&&canKeepNewProjectSecondary()&&
+                secondaryPlaybackTicket()==*keepNewProjectSecondary;
+        };
+        if((keepNewProjectSecondary&&(!keepVerifiedMain||!secondaryLeaseMatches()))||
+           (replaceActive?secondaryOutput_.armed()&&!pauseSecondaryAtCommit&&!keepNewProjectSecondary:!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
@@ -3174,7 +3212,10 @@ public:
         // never interrupt the old program; only manual Open can pause this sink.
         if(ep!=dryRoutingLab_.epoch()||!dryRoutingLab_.matchesSessionDevice(inspected.pins))
             return "NEEDS_REMAP: device changed during mixer preparation";
-        if(secondaryOutput_.armed()&&(!pauseSecondaryAtCommit||!(*pauseSecondaryAtCommit)()||secondaryOutput_.armed()))
+        if(keepNewProjectSecondary&&!secondaryLeaseMatches())
+            return "MON changed during New Project; previous mixer retained";
+        if(secondaryOutput_.armed()&&!keepNewProjectSecondary&&
+           (!pauseSecondaryAtCommit||!(*pauseSecondaryAtCommit)()||secondaryOutput_.armed()))
             return "Additional output changed during Open; previous mixer retained";
         const auto gain=document.masterGain;
         const auto mute=document.masterMute;
@@ -3208,10 +3249,11 @@ public:
         return {};
     }
 
-    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document) {
+    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document,
+                                                     std::uint64_t secondaryTicket) {
         if(!document.logicalOnly)return "New Project must be empty";
         return restoreNativeMixerSession(std::move(document),{},true,nullptr,
-            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true);
+            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true,nullptr,nullptr,secondaryTicket);
     }
 
     // Cold-start restore ONLY: the installed native SOURCE NONE starter has

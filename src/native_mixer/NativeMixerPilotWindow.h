@@ -629,7 +629,8 @@ private:
                         if(auto intent=safe->native.readProjectIntent(action))safe->project.open(std::move(*intent));
                         else safe->notice(action==ProjectAction::empty?"New Project is not ready. Finish current operations and try again.":
                                           action==ProjectAction::archive?"Open the archive from an idle offline mixer.":
-                                          "This operation requires an eligible offline mixer and saved I/O defaults.",true);
+                                          action==ProjectAction::defaults?"Save an I/O layout as defaults first, or wait for the current mixer operation to finish.":
+                                          "Reset I/O requires an eligible offline mixer and saved defaults.",true);
                         return;
                     }
                     if(result==8){safe->native.showFxManager();return;}
