@@ -73,7 +73,7 @@ NativeTitaniumCompressorEditor::NativeTitaniumCompressorEditor(ChannelCompressor
         k.setRange(c.low,c.high,c.step);
         if(c.log)k.setSkewFactorFromMidPoint(std::sqrt(c.low*c.high));
         k.setWantsKeyboardFocus(true);k.setScrollWheelEnabled(true);
-        k.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(i==1?0xffe0b761:0xff80d6ca));
+        k.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(i==1?0xffffb140:0xff36f7ca));
         k.onValueChange=[this,i]{markEdit(i,float(knobs[i].getValue()));};
         addAndMakeVisible(k);
     }
@@ -311,7 +311,7 @@ void NativeTitaniumCompressorEditor::paint(juce::Graphics& g){
     if(!state)label(g,"No active instance",{516,0,150,36},10);
     g.setColour(juce::Colour(0xff6b7f89));g.drawRect(136,42,411,327);
     g.setColour(juce::Colour(0xff3d4f59));g.fillRect(137,43,409,325);
-    g.setColour(juce::Colour(0xff111e25));g.fillRect(146,51,391,309);
+    g.setColour(juce::Colour(0xff080f14));g.fillRect(146,51,391,309);
     if(g.clipRegionIntersects({146,51,280,309}))paintGraph(g);
     if(g.clipRegionIntersects(meterBounds))paintMeters(g);
     if(g.clipRegionIntersects({0,36,136,h-36})||g.clipRegionIntersects({548,36,w-548,h-36}))paintScale(g);
@@ -369,8 +369,7 @@ void NativeTitaniumCompressorEditor::paintGraph(juce::Graphics& g){
     g.drawDashedLine({x(-60),y(-60),x(0),y(0)},dash,2,1.f);
     label(g,"GAIN REDUCTION",{294,87,110,13},9,juce::Colour(0xffe0aa67));
     if(!settings)return;
-    g.setColour(juce::Colour(0x2480f1df));g.strokePath(curve,juce::PathStrokeType(4.f));
-    g.setColour(juce::Colour(0xff80f1df));g.strokePath(curve,juce::PathStrokeType(1.65f));
+    armix::ui::fx_illumination::stroke(g,curve,juce::Colour(0xff36eac3),1.7f);
     auto handle=[&](juce::Point<float> p,juce::Colour colour,GraphControl control,float radius){
         const bool hot=graphHover==control||graphDrag==control;
         const auto r=radius+(hot?1.f:0.f);
@@ -417,11 +416,11 @@ void NativeTitaniumCompressorEditor::paintScale(juce::Graphics& g){
             label(g,c.label,caption,10,juce::Colour(i==1?0xffdfbb7b:0xffc9dce2));
         const auto box=readoutBounds(c);
         if(!g.clipRegionIntersects(box))continue;
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff102029),0,float(box.getY()),
-            juce::Colour(0xff172b33),0,float(box.getBottom()),false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff060e14),0,float(box.getY()),
+            juce::Colour(0xff101d25),0,float(box.getBottom()),false));
         g.fillRoundedRectangle(box.toFloat(),4.f);
         g.setColour(juce::Colour(0xff304852));g.drawRoundedRectangle(box.toFloat().reduced(.5f),3.5f,1.f);
-        g.setColour(juce::Colour(0xffe8f6fa));g.setFont(numeral);
+        g.setColour(juce::Colour(i==1?0xffffd48d:0xffd9fff4));g.setFont(numeral);
         g.drawFittedText(shown?valueText(i,shown->*c.member):"--",box,juce::Justification::centred,1,.85f);
     }
 }

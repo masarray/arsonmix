@@ -2,6 +2,7 @@
 #pragma once
 #include "ArSonFloatingCloseButton.h"
 #include "FxCaptionPowerControl.h"
+#include "NativeFxIllumination.h"
 #include <cmath>
 
 namespace armix::ui::titanium_fx {
@@ -84,13 +85,21 @@ inline void paintKnob(juce::Graphics& g,int x,int y,int w,int h,float f,float fr
     const bool on=lamp!=KnobLamp::inactive;
     if(f>0&&on){
         juce::Path arc;arc.addCentredArc(c.x,c.y,r,r,0,from,from+f*(to-from),true);
-        g.setColour(ink.withAlpha(wideHalo?.18f:.11f));g.strokePath(arc,juce::PathStrokeType(wideHalo?6.5f:5.5f));
-        g.setColour(ink.withAlpha(wideHalo?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(wideHalo?4.3f:3.8f));
-        g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(wideHalo?1.8f:1.5f));
+        if(forward)fx_illumination::stroke(g,arc,ink,2.25f);
+        else{
+            g.setColour(ink.withAlpha(wideHalo?.18f:.11f));g.strokePath(arc,juce::PathStrokeType(wideHalo?6.5f:5.5f));
+            g.setColour(ink.withAlpha(wideHalo?.35f:.20f));g.strokePath(arc,juce::PathStrokeType(wideHalo?4.3f:3.8f));
+            g.setColour(bright?ink.interpolatedWith(juce::Colours::white,.32f):ink);g.strokePath(arc,juce::PathStrokeType(wideHalo?1.8f:1.5f));
+        }
     }
     if(!capUnderArc&&!forward)drawCap();
     const auto a=from+f*(to-from);auto off=[&](float r2){return c+juce::Point<float>{std::sin(a)*r2,-std::cos(a)*r2};};
     const juce::Line<float> pointer{off(9.f*scale),off(17.f*scale)};
+    if(forward&&pointerHalo>0.f){
+        juce::Path ray;ray.startNewSubPath(pointer.getStart());ray.lineTo(pointer.getEnd());
+        fx_illumination::stroke(g,ray,ink,1.65f);
+        return;
+    }
     if(on&&pointerHalo>0.f){
         g.setColour(ink.withAlpha((bright?.36f:.21f)*pointerHalo));
         g.drawLine(pointer,(bright?5.2f:3.6f)*(.6f+.4f*pointerHalo));

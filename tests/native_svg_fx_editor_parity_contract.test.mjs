@@ -124,3 +124,14 @@ test('native Ducker face keeps the cap static and lights only accepted meter dat
   assert.match(editor,/if\(!lit\)return;[\s\S]*?ColourGradient ramp/);
   assert.doesNotMatch(editor,/DropShadow|glowAnimation|createGraphicsContext/);
 });
+
+test('Titanium Compressor reuses the native emitter above a fixed cap without replacing PEQ artwork',()=>{
+  const ti=read('src/NativeTitaniumFxControls.h');
+  const comp=read('src/NativeTitaniumCompressorEditor.cpp');
+  const eq=read('src/NativeTitaniumEqEditor.cpp');
+  assert.match(ti,/if\(capUnderArc\|\|forward\)drawCap\(\)[\s\S]*?if\(forward\)fx_illumination::stroke\(g,arc,ink,2\.25f\)/);
+  assert.match(ti,/if\(forward&&pointerHalo>0\.f\)[\s\S]*?fx_illumination::stroke\(g,ray,ink,1\.65f\)/);
+  assert.match(comp,/0xffffb140:0xff36f7ca/);
+  assert.match(comp,/fx_illumination::stroke\(g,curve,juce::Colour\(0xff36eac3\),1\.7f\)/);
+  assert.match(eq,/s\.isEnabled\(\)\?KnobLamp::bright:KnobLamp::inactive/);
+});
