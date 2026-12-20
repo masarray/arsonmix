@@ -294,8 +294,8 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
 test("native modal siblings keep precedence across Record, DLMS, and explicit YouTube navigation",()=>{
  const shell=read('src/native_mixer/NativeMixerPilotWindow.h');
  assert.match(shell,/std::array<juce::Component\*,4>\{&audioPanel,&project,&groupConfirm,&showLibrary\}\)\s*overlay->setAlwaysOnTop\(true\);/);
- assert.match(shell,/if\(result==14\)safe->showMixerWorkflow\(Workflow::mixer\);\s*safe->onBrowser\(result-13\);/);
- assert.match(shell,/quickYouTube\.onClick=\[this\]\{\s*if\(!onBrowser\)return;\s*showMixerWorkflow\(Workflow::mixer\);\s*onBrowser\(1\);/);
+ assert.match(shell,/if\(result==14\)safe->openYouTubeChannelShortcut\(\);\s*else if\(safe->onBrowser\)safe->onBrowser\(result-13\);/);
+ assert.match(shell,/quickYouTube\.onClick=\[this\]\{openYouTubeChannelShortcut\(\);\}/);
  const dock=read('src/browser/WebViewBrowserHost.h');
  assert.match(dock,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
  assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor&&!tuning\)workspace_\.place\(area,g\)/);
@@ -344,7 +344,7 @@ test("native DLMS tab uses the canonical workspace and top shortcuts remain real
  assert.match(shell,/selectWorkflow\(Workflow::dlms\);onBodyWorkspace\(BodyWorkspace::dlms\);/);
  assert.match(shell,/quickSoundPad\.setToggleState\(true,juce::dontSendNotification\)/);
  assert.match(shell,/quickSoundPad\.setToggleState\(false,juce::dontSendNotification\)/);
- assert.match(shell,/showMixerWorkflow\(Workflow::mixer\);onBrowser\(1\);/);
+ assert.match(shell,/void openYouTubeChannelShortcut\(\)[\s\S]*?showMixerWorkflow\(Workflow::mixer\);\s*onBrowserShortcut\(browserShortcuts\.front\(\)\);/);
  assert.match(shell,/attachOwnedFloatingWindow\(window,\*owner\)/);
 });
 

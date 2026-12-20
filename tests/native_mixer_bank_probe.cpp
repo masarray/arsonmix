@@ -2031,8 +2031,10 @@ int runBankProbe(int argc,char** argv){
         using Workspace=NativeMixerHostSurface::BodyWorkspace;
         auto workspace=Workspace::mixer;
         int browserCommand=-1;
+        juce::String shortcutUrl;
         host.onBodyWorkspace=[&](Workspace next){workspace=next;};
         host.onBrowser=[&](int command){browserCommand=command;};
+        host.onBrowserShortcut=[&](const char* url){shortcutUrl=juce::String::fromUTF8(url);};
         host.setSize(host.getWidth()+1,host.getHeight()); // layout with the browser available
         juce::Button* dlms=nullptr;
         juce::Button* youtube=nullptr;
@@ -2044,8 +2046,9 @@ int runBankProbe(int argc,char** argv){
         dlms->onClick();
         check(dlms->getToggleState()&&workspace==Workspace::dlms,"DLMS selects the shared body workspace");
         youtube->onClick();
-        check(!dlms->getToggleState()&&workspace==Workspace::mixer&&browserCommand==1&&requests.size()==1,
-              "YouTube returns to the Mixer ribbon and opens the browser without changing audio I/O");
+        check(!dlms->getToggleState()&&workspace==Workspace::mixer&&
+              shortcutUrl=="https://www.youtube.com/@sonkupik"&&browserCommand==-1&&requests.size()==1,
+              "YouTube opens the SonKuPik channel in the Mixer ribbon without transport or audio I/O commands");
         std::cout<<"PASS: native strip IN/OUT/EXT hit targets and MAIN MON settings with read-only inventory\n";
         return 0;
     }
