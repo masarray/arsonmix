@@ -26,6 +26,11 @@ pub(crate) fn begin() {
     });
 }
 
+#[no_mangle]
+pub extern "C" fn armix_ad_filter_document_ready() -> i32 {
+    i32::from(matches!(ENGINE.get(), Some(Some(_))))
+}
+
 fn select(engine: &Engine, url: &str) -> Option<Vec<u8>> {
     let (scheme, rest) = url.split_once("://")?;
     if !(scheme == "https" || scheme == "http") || rest.is_empty()

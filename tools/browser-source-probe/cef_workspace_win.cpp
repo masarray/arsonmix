@@ -25,6 +25,11 @@
 #include "include/cef_parser.h"
 #include "include/cef_request_context.h"
 #include "include/cef_request_handler.h"
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+#include "include/cef_render_process_handler.h"
+#include "include/cef_process_message.h"
+#include "include/cef_v8.h"
+#endif
 #include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
 #include "../../engine/browser/BrowserMediaToggleScript.h"
@@ -32,7 +37,12 @@
 #if defined(ARMIX_BROWSER_AD_FILTER)
 extern "C" void armix_ad_filter_begin();
 extern "C" int armix_ad_filter_state();
+
 extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::size_t,int);
+#endif
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+extern "C" int armix_ad_filter_document_ready();
+extern "C" std::size_t armix_ad_filter_document(int,const char*,std::size_t,char*,std::size_t);
 #endif
 
 namespace {
@@ -64,6 +74,9 @@ static_assert(!holdYouTubeNavigation("https://www.youtube.com/",true,true,5,400)
 static_assert(!holdYouTubeNavigation("https://www.youtube.com/",false,false,5,400));
 static_assert(!holdYouTubeNavigation("https://www.youtube.com.evil.example/",true,false,5,400));
 #endif
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+#include "document_filter_renderer.inc"
+#endif
 class WorkspaceClient;
 class Tick final:public CefTask {
 public: explicit Tick(CefRefPtr<WorkspaceClient> c);
@@ -83,6 +96,42 @@ public:
         readGeometry(Mail::load(ui_.geometry));
     }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,
+                                  CefProcessId source,CefRefPtr<CefProcessMessage> message)override{
+        if(source!=PID_RENDERER||message->GetName()!=documentRequest)return false;
+        if(!browser_||!browser_->IsSame(browser)||!frame||!frame->IsMain()||
+           !filterWanted_||!armix_ad_filter_document_ready())return true;
+        auto args=message->GetArgumentList();
+        if(args->GetSize()!=2||args->GetType(0)!=VTYPE_STRING||args->GetType(1)!=VTYPE_STRING)return true;
+        const auto nonce=args->GetString(0).ToString(),url=args->GetString(1).ToString();
+        if(nonce.empty()||nonce.size()>20||!std::all_of(nonce.begin(),nonce.end(),
+             [](char c){return c>='0'&&c<='9';})||url.size()>4096||!webUrl(url)||
+           frame->GetURL().ToString()!=url)return true;
+        // Separate from audio. No upstream executable payload crosses this IPC.
+        std::vector<char> out(256*1024);
+        const auto n=armix_ad_filter_document(1,url.data(),url.size(),out.data(),out.size());
+        if(!n)return true;
+        const auto data=CefParseJSON(out.data(),n,JSON_PARSER_RFC);
+        if(!data||data->GetType()!=VTYPE_DICTIONARY)return true;
+        const auto dictionary=data->GetDictionary();
+        if(dictionary->GetType("hide_selectors")!=VTYPE_LIST)return true;
+        const auto selectors=dictionary->GetList("hide_selectors");
+        const auto reply=CefProcessMessage::Create(documentReply);
+        const auto replyArgs=reply->GetArgumentList();
+        replyArgs->SetString(0,nonce);
+        replyArgs->SetString(1,url);
+        const auto bounded=CefListValue::Create();
+        for(std::size_t i=0, count=0;i<std::min<std::size_t>(selectors->GetSize(),512)&&count<128;++i){
+            if(selectors->GetType(i)!=VTYPE_STRING)continue;
+            const auto item=selectors->GetString(i);
+            if(!item.empty()&&item.length()<=1024)bounded->SetString(count++,item);
+        }
+        replyArgs->SetList(2,bounded);
+        frame->SendProcessMessage(PID_RENDERER,reply);
+        return true;
+    }
+#endif
     CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
@@ -367,7 +416,18 @@ private:
         if(type==RT_IMAGE)return 2;
         return 0;
     }
-    void syncAdFilter()noexcept{
+    void syncAdFilter(){
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+        const bool documents=filterWanted_&&armix_ad_filter_document_ready()!=0;
+        if(documents!=documentFilterActive_){
+            documentFilterActive_=documents;
+            if(auto frame=browser_?browser_->GetMainFrame():nullptr;frame){
+                auto message=CefProcessMessage::Create(documentRefresh);
+                message->GetArgumentList()->SetBool(0,documents);
+                frame->SendProcessMessage(PID_RENDERER,message);
+            }
+        }
+#endif
         const auto state=filterWanted_?armix_ad_filter_state():0;
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
@@ -388,6 +448,9 @@ private:
     int pageFilterRequest_{};
     bool pageFilterAdding_{};
     CefString pageFilterId_;
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+    bool documentFilterActive_{};
+#endif
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
     std::atomic<std::uint64_t> networkBlocks_{}; // broker lifetime; increment on actual cancellation only
@@ -609,7 +672,12 @@ private:
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,cef_version_info_t*){
     if(!sandbox)return 2;
-    CefMainArgs args(instance);const int child=CefExecuteProcess(args,nullptr,sandbox);
+    CefMainArgs args(instance);
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+    const int child=CefExecuteProcess(args,new DocumentFilterRenderApp,sandbox);
+#else
+    const int child=CefExecuteProcess(args,nullptr,sandbox);
+#endif
     if(child>=0)return child;
     auto cmd=CefCommandLine::CreateCommandLine();cmd->InitFromString(GetCommandLineW());
     armix::browser::BrowserViewportMapping viewport;armix::browser::BrowserPcmMapping pcm;

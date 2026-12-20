@@ -3,11 +3,15 @@ on:
   pull_request:
     paths:
       - 'tools/browser-source-probe/ad_filter/**'
+      - 'tools/browser-source-probe/document_filter_*.inc'
+      - 'tools/browser-source-probe/test_document_filter_style.mjs'
       - '.github/workflows/browser-shields-document-fixture.yml'
   push:
     branches: ['feature/brave-shields-upstream-profile']
     paths:
       - 'tools/browser-source-probe/ad_filter/**'
+      - 'tools/browser-source-probe/document_filter_*.inc'
+      - 'tools/browser-source-probe/test_document_filter_style.mjs'
       - '.github/workflows/browser-shields-document-fixture.yml'
 permissions:
   contents: read
@@ -23,6 +27,8 @@ jobs:
         working-directory: tools/browser-source-probe/ad_filter
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Test renderer style lifecycle
+        run: node --test ../test_document_filter_style.mjs
       - name: Verify strict pinned asset admission
         run: python3 -m unittest -v test_verify_document_profile.py
       - name: Compile and test document profile
