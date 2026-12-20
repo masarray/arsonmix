@@ -297,3 +297,11 @@ test('status bar reports actual network cancellations and not a synthetic YouTub
     assert.match(panel,/if\(flags&Mail::adNetworkReceiptProtocol\)[\s\S]*?if\(count>0\)text\+=/);
     assert.match(panel,/shields\.isNotEmpty\(\)\?shields\+" \| "/);
 });
+
+test('assistant offers with MAIN FX unset, and announces confirmed default-on once', () => {
+    const flow=read('src/Main.cpp').split('void serviceBrowserAdFilterAssistant(){')[1].split('void serviceBrowserMediaIntent(){')[0];
+    assert.doesNotMatch(flow,/starterMainFxPassDone_|starterMixerPending\(/);
+    assert.match(flow,/if\(!browserAdActivationAnnounced_&&browserHost_->requestedAdFilter\(\)&&\s*browserHost_->adFilterStatus\(\)==Filter::on\)/);
+    assert.match(flow,/if\(nativeMixerHost_->browserAdFilterSpeech\(BrowserAdFeedback::active\)\)\s*browserAdActivationAnnounced_=true;/);
+    assert.match(flow,/if\(dismissed\)browserAdOfferShown_=true/);
+});
