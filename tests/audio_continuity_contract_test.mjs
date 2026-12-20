@@ -1798,7 +1798,9 @@ test('explicit live Save falls back to a read-only portable copy without muting 
   const portable=main.split('juce::String savePortableLiveSnapshot(')[1]
       .split('juce::String saveMixerSession(')[0];
   assert.match(portable,/captureLiveMixerControls\(doc\)/);
-  assert.match(portable,/getNonexistentChildFile[\s\S]*? - live snapshot[\s\S]*?exportLiveSnapshot/);
+  assert.doesNotMatch(portable,/getNonexistentChildFile| - live snapshot/);
+  assert.match(portable,/exportLiveSnapshot\(requestedFile,std::move\(doc\),\*receipt\)/);
+  assert.match(portable,/lastMixerFile_=requestedFile[\s\S]*?emitMixerSessionAck\("SAVE",\{\},requestedFile\)/);
   assert.match(portable,/controls saved, FX not included/);
   assert.doesNotMatch(portable,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput|stopAudio|tryBegin/);
   const store=read('src/NativeMixerSessionStore.h');

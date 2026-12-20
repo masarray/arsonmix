@@ -6,6 +6,19 @@
 using armix::device::AssistantContextCadence;
 int main(){
     using namespace armix::native_mixer;
+    using Source=GuidedVocalSource;
+    using Fx=GuidedVocalFx;
+    static_assert(guidedGoalVocalEffect(true,Source::mono,Fx::noise));
+    static_assert(!guidedGoalVocalEffect(true,Source::stereo,Fx::noise));
+    static_assert(!guidedGoalVocalEffect(true,Source::unpatched,Fx::noise));
+    static_assert(guidedGoalVocalEffect(true,Source::unpatched,Fx::compressor));
+    static_assert(guidedGoalVocalEffect(true,Source::unpatched,Fx::reverb));
+    static_assert(guidedGoalVocalEffect(true,Source::mono,Fx::delay));
+    static_assert(guidedGoalVocalEffect(true,Source::stereo,Fx::delay));
+    static_assert(!guidedGoalVocalEffect(true,Source::unpatched,Fx::delay));
+    static_assert(!guidedGoalVocalEffect(false,Source::mono,Fx::delay));
+    static_assert(!guidedGoalVocalEffect(true,Source::mono,Fx::enhancer));
+    static_assert(!guidedGoalVocalEffect(true,Source::mono,Fx::limiter));
     assert(isGuidedVocalEffect(GuidedVocalFx::enhancer,"armix.builtin.enhancer.v1"));
     assert(isGuidedVocalEffect(GuidedVocalFx::limiter,"armix.builtin.limiter.v1"));
     assert(!isGuidedVocalEffect(GuidedVocalFx::enhancer,"armix.builtin.limiter.v1"));

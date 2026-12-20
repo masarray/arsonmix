@@ -5001,6 +5001,9 @@ int runBankProbe(int argc,char** argv){
                       "a delayed timer still invalidates the fully legible bubble exactly once");
                 check(inspectFrame(smartIoBubblePopMs)>120,"opaque speech glass and text are painted beside the robot");
                 check(sample.getBounds()==stable,"bubble keeps its position after entering");
+                // Each raster specimen checks its own bubble, not one that
+                // the production FIFO is still reading from the previous specimen.
+                NativeSmartIoToastRenderProbe::expireMessage(sample);
             };
             inspectNarration(NativeSmartIoToast::Stage::inputPreparing,"Routing your mic.");
             inspectNarration(NativeSmartIoToast::Stage::vocalPreparing,"Preparing your vocal FX.");

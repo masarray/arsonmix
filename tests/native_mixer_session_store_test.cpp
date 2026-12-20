@@ -3669,15 +3669,21 @@ static void checkLiveControlsCheckpoint() {
     assert(states.size()==1&&states[0].bytes==blob.bytes);
     assert(loaded.roster.find({1})->faderLinear==.32f);
 
-    // Save during playback exports a separate file. Exact matching checkpoint
-    // FX remains usable and an unknown instance cannot inherit someone
-    // else's blob even if the vendor and slot match.
+    // Save during playback uses the requested name and atomically replaces
+    // a selected file only if the capture can preserve its current rack.
     NativeMixerSessionStore::LivePortableResult portable;
-    const auto exactFile=studio.getChildFile("verified-live.smix");
+    const auto exactFile=studio.getChildFile("Mixer custom name.SMiX");
     assert(store.exportLiveSnapshot(exactFile,live,portable).isEmpty());
     assert(portable.usedVerifiedFx&&portable.omittedFx==0);
     assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
     assert(loaded.masterGain==.21f&&loaded.inserts.front().bypass&&states[0].bytes==blob.bytes);
+    auto updatedLive=live;
+    updatedLive.masterGain=.25f;
+    assert(store.exportLiveSnapshot(exactFile,updatedLive,portable).isEmpty());
+    assert(portable.usedVerifiedFx&&portable.omittedFx==0);
+    assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.25f&&states[0].bytes==blob.bytes);
+    assert(!studio.getChildFile("Mixer custom name - live snapshot.smix").exists());
     const auto exactHash=juce::SHA256(exactFile);
     auto unknown=live;
     unknown.inserts[0].instanceId="g5c-777";

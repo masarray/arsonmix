@@ -19,6 +19,16 @@ constexpr bool isGuidedVocalEffect(GuidedVocalFx step,std::string_view catalog) 
         (step==GuidedVocalFx::reverb&&catalog=="armix.builtin.vocal-reverb.v1")||
         (step==GuidedVocalFx::delay&&catalog=="armix.builtin.vocal-throw.v1");
 }
+// Karaoke extends the starter without copying physical pins, user settings,
+// or routing the example's private player decks. An empty strip can be
+// prepared before the mic arrives; time-based delay needs a confirmed source.
+enum class GuidedVocalSource { unpatched, mono, stereo };
+constexpr bool guidedGoalVocalEffect(bool karaoke,GuidedVocalSource source,GuidedVocalFx fx) noexcept {
+    return fx==GuidedVocalFx::compressor||
+        (karaoke&&(fx==GuidedVocalFx::reverb||
+            (fx==GuidedVocalFx::delay&&source!=GuidedVocalSource::unpatched)||
+            (fx==GuidedVocalFx::noise&&source==GuidedVocalSource::mono)));
+}
 // CONTROL only: prove changing signal on the accepted mic strip, not speech
 // recognition. The caller rejects stale route, meters and other incoming WIRE.
 class GuidedMicSignal final {
