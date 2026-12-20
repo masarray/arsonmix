@@ -303,6 +303,30 @@ public:
 #endif
         return AdFilter::unsupported;
     }
+    juce::String shieldsStatus(){
+        using Filter=AdFilter;
+        const auto state=adFilter();
+        switch(state){
+            case Filter::unsupported: return running()?"Anti-iklan tidak tersedia":juce::String{};
+            case Filter::off: return "Anti-iklan mati";
+            case Filter::starting: return "Anti-iklan mulai";
+            case Filter::unavailable: return "Anti-iklan gagal aktif";
+            case Filter::on:
+            case Filter::networkOnly: break;
+        }
+        const bool networkOnly=state==Filter::networkOnly;
+        auto text=juce::String(networkOnly?"Anti-iklan: jaringan saja":"Anti-iklan aktif");
+#if defined(_WIN32)
+        if(auto* m=ui_.get()){
+            const auto flags=Mail::load(m->ready);
+            if(flags&Mail::adNetworkReceiptProtocol){
+                const auto count=int((flags&Mail::adNetworkCountMask)>>Mail::adNetworkCountShift);
+                if(count>0)text+=" · "+juce::String(count)+(count==Mail::adNetworkCountMax?"+":"")+" diblokir (jaringan)";
+            }
+        }
+#endif
+        return text;
+    }
     void restoreAdFilterPreference(bool requested) noexcept {adFilterRequested_=requested;}
     bool adFilterPreference()const noexcept{return adFilterRequested_;}
     bool toggleAdFilter(){return setAdFilter(adFilter()==AdFilter::off);}
@@ -365,7 +389,7 @@ private:
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
-    bool adFilterRequested_{}; // explicit opt-in, retained across broker recovery
+    bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
     armix::browser::BrowserViewportMapping ui_;
@@ -1120,7 +1144,9 @@ private:
     void send(Action a){if(a==Action::back||a==Action::forward||a==Action::reload)ensureStarted();session.send(a);updateStatus();}
     void updateStatus(){
         const auto media=session.mediaCommandStatus();
-        const auto next=(media.isNotEmpty()?media:session.status)+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
+        const auto shields=session.shieldsStatus();
+        const auto next=(shields.isNotEmpty()?shields+" | ":juce::String{})+
+            (media.isNotEmpty()?media:session.status)+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
         const int percent=session.zoomPercent();
         if(percent!=lastZoom_){
@@ -1227,7 +1253,7 @@ public:
             const auto blockAds=p.getProperty("blockAds",{});
             // blockAds is the actual preference. Ignore the old permanent
             // adFilterChoiceMade latch: it also meant a manual OFF.
-            panel_.session.restoreAdFilterPreference(blockAds.isBool()&&bool(blockAds));
+            panel_.session.restoreAdFilterPreference(!blockAds.isBool()||bool(blockAds));
             const auto snooze=p.getProperty("adFilterSnoozeUntil",{});
             if(snooze.isInt64()||snooze.isInt())
                 adFilterSnoozeUntil_=juce::jlimit<juce::int64>(0,

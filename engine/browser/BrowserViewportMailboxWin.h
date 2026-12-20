@@ -21,6 +21,13 @@ struct BrowserViewportMailbox final {
     static constexpr LONG64 adPageScriptRegistered=1LL<<12; // in reserved ready flag space, no mailbox layout change
     static constexpr int mediaTokenShift=16;
     static constexpr LONG64 mediaTokenMask=0x7fffffffLL<<mediaTokenShift;
+    // Network cancellation receipts are optional and use unused ready bits.
+    // Old hosts ignore them; old brokers never advertise the capability.
+    static constexpr LONG64 adNetworkReceiptProtocol=1LL<<13;
+    static constexpr int adNetworkCountShift=47;
+    static constexpr LONG64 adNetworkCountMax=0xffff;
+    static constexpr LONG64 adNetworkCountMask=adNetworkCountMax<<adNetworkCountShift;
+    static_assert((adNetworkCountMask&mediaTokenMask)==0);
     enum class MediaState : int { idle,pending,playing,paused,unavailable,blocked };
     static constexpr LONG64 mediaStateBits(MediaState state) noexcept {
         return static_cast<LONG64>(state)<<8;

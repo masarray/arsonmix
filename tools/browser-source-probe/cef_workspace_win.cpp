@@ -102,8 +102,10 @@ public:
         if(!kind||request->GetMethod()!="GET")return RV_CONTINUE;
         const auto url=request->GetURL().ToString();
         const auto source=frame->GetURL().ToString();
-        return armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)
-            ?RV_CANCEL:RV_CONTINUE;
+        if(!armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind))
+            return RV_CONTINUE;
+        networkBlocks_.fetch_add(1,std::memory_order_relaxed);
+        return RV_CANCEL;
     }
 #endif
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
@@ -370,7 +372,10 @@ private:
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);
-        const auto flags=baseReady|Mail::adFilterProtocol|
+        const auto blocked=std::min(networkBlocks_.load(std::memory_order_relaxed),
+                                    static_cast<std::uint64_t>(Mail::adNetworkCountMax));
+        const auto flags=baseReady|Mail::adFilterProtocol|Mail::adNetworkReceiptProtocol|
+            (static_cast<LONG64>(blocked)<<Mail::adNetworkCountShift)|
             (filterWanted_&&!pageFilterId_.empty()?Mail::adPageScriptRegistered:0)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
@@ -385,6 +390,7 @@ private:
     CefString pageFilterId_;
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
+    std::atomic<std::uint64_t> networkBlocks_{}; // broker lifetime; increment on actual cancellation only
 #endif
     void captureStopped()noexcept{
         if(awaitPrearmedCapture_)capture_.store(Capture::lost);
