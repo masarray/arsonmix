@@ -341,13 +341,13 @@ public:
         std::size_t omittedFx=0;
     };
 
-    // IO worker only. This is a separate, explicitly labelled recovery copy,
-    // never the selected full Save target and never a new durable HEAD.
+    // IO worker only. Export to the exact user-selected file; never advance
+    // durable HEAD. A controls-only fallback must not replace an existing file.
     juce::String exportLiveSnapshot(const juce::File& file,MixerSessionDocument draft,
                                     LivePortableResult& result) const {
         result={};
-        if(file.exists()||draft.logicalOnly||!armix::shows::detail::uuid(draft.id))
-            return "Cannot create a separate live snapshot";
+        if(file.isDirectory()||draft.logicalOnly||!armix::shows::detail::uuid(draft.id))
+            return "Cannot save mixer file";
         std::vector<armix::shows::BinaryState> states;
         const auto count=draft.inserts.size();
         if(count){
@@ -364,6 +364,8 @@ public:
                 draft=std::move(candidate);
                 result.usedVerifiedFx=true;
             }else{
+                if(file.exists())
+                    return "Previous mixer preserved: current FX settings are unavailable. Save to a new file for controls only.";
                 // Do not reindex a half-matched rack (MIDI/shortcuts are
                 // slot-sensitive). An empty rack in the recovery copy can
                 // open normally; the running rack is untouched.

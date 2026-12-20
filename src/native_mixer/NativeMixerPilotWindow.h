@@ -1033,6 +1033,31 @@ public:
         smartIoToast.offerRestoredSession(previous?"Backup checkpoint restored · MAIN paused":
             held?"Autosave restored · MAIN paused":"Latest autosaved settings restored");
     }
+    void describeOpenedMixer(const juce::var& accepted,bool fxHeld){
+        const auto state=MixerProjection::read(accepted);
+        if(!state||!nativeSelected)return;
+        const auto count=[&](unsigned ordinal){
+            const auto row=std::find_if(state->channels.begin(),state->channels.end(),[&](const auto& c){
+                return c.known&&(ordinal==0?c.id==state->main:c.role=="INPUT"&&c.displayOrdinal==ordinal);
+            });
+            return row==state->channels.end()?0:static_cast<int>(row->effects.size());
+        };
+        const auto vocal=count(1),music=count(2),master=count(0);
+        auto copy=smartIoToast.local("I opened your mixer settings.","Setelan mixer sudah saya buka.");
+        if(vocal||music||master){
+            juce::StringArray parts;
+            if(vocal)parts.add("CH 01: "+juce::String(vocal));
+            if(music)parts.add("CH 02: "+juce::String(music));
+            if(master)parts.add("MAIN: "+juce::String(master));
+            copy+=smartIoToast.local(" Effects in "," Efek di ")+parts.joinIntoString(", ")+".";
+        }
+        if(state->logicalOnly)
+            copy+=smartIoToast.local(" Audio isn't connected yet."," Audio belum tersambung.");
+        else if(fxHeld)
+            copy+=smartIoToast.local(" Some effects couldn't be loaded."," Sebagian efek belum bisa dimuat.");
+        showSmartIoToast(NativeSmartIoToast::Stage::speech,
+            smartIoToast.local("Mixer settings","Setelan mixer"),copy);
+    }
     void offerStarterSoundPad(bool available,bool hasStarterEffects=false){
         // A still-live SoundPad suggestion must not reappear on the next
         // CONTROL tick while the operator is in a mic walkthrough.
@@ -1233,7 +1258,7 @@ public:
         }
         if(was==GuidePhase::installing){
             const auto fx=guidedVocal_->step;
-            if(fx==GuidedVocalFx::noise){
+            if(fx==GuidedVocalFx::noise&&!guidedVocal_->goal){
                 guidedVocal_->antiInstance=instance;
                 guidedVocal_->phase=GuidePhase::chooseNoisePreset;
             }else advanceGuidedVocal();
@@ -1884,9 +1909,10 @@ private:
         }
         return {};
     }
-    static bool assistantGoalUsesEffect(AssistantGoal goal,GuidedVocalFx fx)noexcept{
-        return fx==GuidedVocalFx::compressor||
-            (goal==AssistantGoal::karaoke&&fx==GuidedVocalFx::reverb);
+    static bool assistantGoalUsesEffect(AssistantGoal goal,const AssistantInputOffer& scope,GuidedVocalFx fx)noexcept{
+        const auto source=scope.pin<0?GuidedVocalSource::unpatched:
+            scope.rightPin>=0?GuidedVocalSource::stereo:GuidedVocalSource::mono;
+        return guidedGoalVocalEffect(goal==AssistantGoal::karaoke,source,fx);
     }
     void advanceGuidedVocal(){
         if(!guidedVocal_)return;
@@ -1927,7 +1953,8 @@ private:
         guidedVocal_.emplace();
         guidedVocal_->scope=scope;
         guidedVocal_->goal=goal;
-        if(goal)guidedVocal_->step=GuidedVocalFx::compressor;
+        if(goal&&(*goal!=AssistantGoal::karaoke||scope.pin<0||scope.rightPin>=0))
+            guidedVocal_->step=GuidedVocalFx::compressor;
         smartIoToast.setVocalOffer(false);
         smartIoToast.setQuietMicOffer(false);
         smartIoToast.setStarterSoundPadOffer(false);
@@ -2019,7 +2046,8 @@ private:
         // re-order, reconfigure, unbypass or replace existing inserts.
         while(guidedVocal_->step!=GuidedVocalFx::done&&
               (guidedVocal_->step==GuidedVocalFx::enhancer||guidedVocal_->step==GuidedVocalFx::limiter||
-               (goal&&!assistantGoalUsesEffect(*goal,guidedVocal_->step))||
+               (goal&&(!assistantGoalUsesEffect(*goal,guidedVocal_->scope,guidedVocal_->step)||
+                   (guidedVocal_->step==GuidedVocalFx::noise&&!row->effects.empty())))||
                std::any_of(row->effects.begin(),row->effects.end(),[&](const auto& effect){
                   return isGuidedVocalEffect(guidedVocal_->step,effect.catalog.toStdString());
               })))advanceGuidedVocal();
@@ -2048,9 +2076,19 @@ private:
             if(goal==AssistantGoal::host)
                 return stopGuidedVocal("Your vocal effects are ready. Try your mic before going live.",
                                        "Efek vokalnya siap. Coba mic dulu sebelum mulai siaran.");
-            if(goal==AssistantGoal::karaoke)
-                return stopGuidedVocal("Your vocal effects are ready. Play a song and try a line.",
-                                       "Efek vokalnya siap. Putar lagu dan coba nyanyi satu baris, ya.");
+            if(goal==AssistantGoal::karaoke){
+                const auto enabled=[row](GuidedVocalFx kind){
+                    return std::any_of(row->effects.begin(),row->effects.end(),[kind](const auto& e){
+                        return !e.bypassed.value_or(true)&&isGuidedVocalEffect(kind,e.catalog.toStdString());
+                    });
+                };
+                if(p.globalFxBypassed==false&&enabled(GuidedVocalFx::compressor)&&
+                   enabled(GuidedVocalFx::reverb)&&enabled(GuidedVocalFx::delay))
+                    return stopGuidedVocal("Compressor, reverb and delay are on CH 01. Try singing a line.",
+                                           "Kompresor, reverb, dan delay aktif di CH 01. Coba nyanyi satu baris, ya.");
+                return stopGuidedVocal("I checked the vocal rack and kept your existing effects.",
+                                       "Rack vokal sudah saya cek. Efek yang sudah ada tetap seperti semula.");
+            }
             stopGuidedVocal("That's the vocal walkthrough. Try a line and listen to the difference.",
                             "Panduan vokalnya selesai. Coba nyanyi satu baris dan dengarkan bedanya.");
             return;
@@ -2100,9 +2138,15 @@ private:
         const auto goal=std::exchange(assistantMicGoal_,{});
         if(std::exchange(assistantMicRackReady_,false)){
             if(!goal){showAssistantGoalMenu(true);return;}
+            if(*goal==AssistantGoal::karaoke){
+                // A deferred route may finish the same recipe: existing
+                // inserts are retained and delay is now safe to admit.
+                beginGuidedVocal(approved,goal);
+                return;
+            }
             vocalSetupSpeech(NativeSmartIoToast::Stage::vocalReady,smartIoToast.local(
-                "Mic input is routed to CH 1. Sing a line to check the signal.",
-                "Input mic sudah saya arahkan ke CH 01. Coba satu baris, ya."));
+                "Mic input is routed to CH 1. Try speaking to check the signal.",
+                "Input mic sudah saya arahkan ke CH 01. Coba ngomong sebentar, ya."));
             return;
         }
         beginGuidedVocal(approved,goal);

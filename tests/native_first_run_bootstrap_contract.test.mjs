@@ -669,7 +669,10 @@ test('chosen goal claims a fresh device recommendation and stages voice FX throu
   assert.match(host,/freshAssistantScan&&assistantGoalWaiting\(\)&&!assistantGoalAutoAttempted_/);
   assert.match(host,/if\(automatic&&\(!recommended[\s\S]*?AssistantGoal::music&&recommended->endpoints.capture.isNotEmpty\(\)/);
   assert.match(host,/expectedPlaybackTopology[\s\S]*?if\(automatic\)\{[\s\S]*?apply\(int\(found-choices.begin\(\)\)\+1\)/);
-  assert.match(host,/AssistantGoal::karaoke&&fx==GuidedVocalFx::reverb/);
+  const recipe=read('src/native_mixer/AssistantVocalGuide.h');
+  assert.match(host,/guidedGoalVocalEffect\(goal==AssistantGoal::karaoke,source,fx\)/);
+  assert.match(main,/!guidedGoalVocalEffect\(mode=="karaoke",source,step\)/);
+  assert.match(recipe,/fx==GuidedVocalFx::delay&&source!=GuidedVocalSource::unpatched/);
   assert.match(host,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\)/);
   assert.match(host,/if\(guidedVocal_->goal\)return;[^\n]*one success notice/);
   assert.match(host,/Efek vokalnya siap\. Coba mic dulu sebelum mulai siaran/);

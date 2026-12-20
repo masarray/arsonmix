@@ -13658,29 +13658,26 @@ private:
         for(auto& insert:doc.inserts)
             if(resolveStoredFxIdentity(insert,true).isNotEmpty())
                 insert.stateUnavailable=true; // only a matching full rack can be reused
-        struct Receipt {juce::File file;Store::LivePortableResult result;};
-        auto receipt=std::make_shared<Receipt>();
+        auto receipt=std::make_shared<Store::LivePortableResult>();
         const auto studio=settingsDirectory();
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         if(!mixerSessionWorker_.rackArchive(
             [requestedFile,studio,receipt,doc=std::move(doc)]() mutable -> juce::String {
-                auto parent=requestedFile.getParentDirectory();
-                receipt->file=parent.getNonexistentChildFile(
-                    requestedFile.getFileNameWithoutExtension()+" - live snapshot",".smix");
                 if(!armix::midi::MappingStore::portableSnapshot(studio,doc.id,doc.midiMappings))
                     return "Cannot export durable MIDI mappings";
-                return Store(studio).exportLiveSnapshot(receipt->file,std::move(doc),receipt->result);
+                return Store(studio).exportLiveSnapshot(requestedFile,std::move(doc),*receipt);
             },[safe,receipt,requestedFile](juce::String failure){
                 if(!safe)return;
                 if(failure.isNotEmpty()){safe->finishMixerFileSave(requestedFile,failure);return;}
-                const auto detail=receipt->result.omittedFx?
+                const auto detail=receipt->omittedFx?
                     juce::String(" · controls saved, FX not included"):
-                    receipt->result.usedVerifiedFx?" · last verified FX settings":" · current controls";
+                    receipt->usedVerifiedFx?" · last verified FX settings":" · current controls";
+                safe->lastMixerFile_=requestedFile; // subsequent Save suggests the same confirmed name
                 safe->portableMixerSaveTarget_.reset();
                 safe->portableQuitAfterSave_=false; // a fallback is not permission to close
-                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_SAVED",receipt->file.getFileName()+detail);
-                safe->emitMixerSessionAck("SAVE",{},receipt->file);
-                safe->emitNotice("Saved "+receipt->file.getFileName()+detail);
+                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_SAVED",requestedFile.getFileName()+detail);
+                safe->emitMixerSessionAck("SAVE",{},requestedFile);
+                safe->emitNotice("Saved "+requestedFile.getFileName()+detail);
             }))return "Mixer snapshot worker unavailable";
         return {};
     }
@@ -13982,7 +13979,13 @@ private:
                         }
                     }
                     safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN",openError);
-                    if(openError.isEmpty())safe->emitApprovedNativeSnapshot();
+                    if(openError.isEmpty()){
+                        safe->emitApprovedNativeSnapshot();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                        if(!archived&&safe->nativeMixerHost_)
+                            safe->nativeMixerHost_->describeOpenedMixer(safe->approvedNativeSnapshot(),false);
+#endif
+                    }
                 },archived,archived?safe->soundPad_.captureBank():juce::var{}))safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN","Mixer session IO worker unavailable");
                 return;
             }
@@ -14167,6 +14170,10 @@ private:
                 diagnostics_.record("STARTUP_FX_EXPLICIT_RECOVERY_ACCEPTED",
                     "Manual FX graph restored; pending 15s stability verification");
                 emitApprovedNativeSnapshot();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(!showCompletion&&nativeMixerHost_)
+                    nativeMixerHost_->describeOpenedMixer(approvedNativeSnapshot(),!held.isEmpty());
+#endif
             }
         }
         // A controlled rejection is not an abnormal process crash.
@@ -15127,8 +15134,10 @@ private:
         if(!rawStep.isInt()||int(rawStep)<0||int(rawStep)>=int(guidedVocalCatalog.size()))return finish(false);
         const auto step=static_cast<GuidedVocalFx>(int(rawStep));
         const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
-        if((unpatched||stereo)&&(operation!="insert"||(step!=GuidedVocalFx::compressor&&
-            !(mode=="karaoke"&&step==GuidedVocalFx::reverb))))return finish(false);
+        const auto source=unpatched?GuidedVocalSource::unpatched:
+            stereo?GuidedVocalSource::stereo:GuidedVocalSource::mono;
+        if(explicitGoal&&(operation!="insert"||!guidedGoalVocalEffect(mode=="karaoke",source,step)||
+           (step==GuidedVocalFx::noise&&!mic->effects.empty())))return finish(false);
         if(operation=="insert"){
             if(step==GuidedVocalFx::enhancer||step==GuidedVocalFx::limiter)return finish(false); // MAIN only
             if(mic->effects.size()>=8||!p.allows(*mic,"LOAD_INSERT")||
