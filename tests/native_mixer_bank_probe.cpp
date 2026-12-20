@@ -4720,6 +4720,18 @@ int runBankProbe(int argc,char** argv){
         source(R"({"sourceFormat":"MONO","portId":"in:0","requestedSwitchTicket":"8","appliedSwitchTicket":"8"})");
         check(assistantVocalTarget(current,state,true)&&assistantMicRouteMatches(state,1,0)&&
               !assistantAutomaticVocalPin(current,state),"accepted mic ACK works with prepared rack and never resubmits");
+        source(R"({"sourceFormat":"STEREO","portId":"in:0","portIdRight":"in:1","requestedSwitchTicket":"8","appliedSwitchTicket":"8"})");
+        check(assistantVocalTarget(current,state,true)&&assistantRoutedVocalPins(state,1)==std::pair{0,1}&&
+              !assistantMicRouteMatches(state,1,0)&&!assistantAutomaticVocalPin(current,state),
+              "Karaoke retains an existing exact CH 01 stereo route and never requests a mono repatch");
+        source(R"({"sourceFormat":"STEREO","portId":"in:1","portIdRight":"in:0"})");
+        check(assistantRoutedVocalPins(state,1)!=std::pair{0,1},"reversed pin order invalidates the original scope");
+        source(R"({"sourceFormat":"STEREO","portId":"in:0","portIdRight":"in:1","requestedSwitchTicket":"9","appliedSwitchTicket":"8"})");
+        check(!assistantRoutedVocalPins(state,1),"pending stereo route is not accepted evidence");
+        source(R"({"sourceFormat":"STEREO","portId":"in:0","portIdRight":"in:1","bindingState":"NEEDS_REMAP"})");
+        check(!assistantRoutedVocalPins(state,1),"stereo route requiring remap is not accepted evidence");
+        source(R"({"sourceFormat":"STEREO","portId":"in:0","portIdRight":"in:0"})");
+        check(!assistantRoutedVocalPins(state,1),"duplicate stereo pins cannot stand in for an active pair");
         current.channels[0].effects.clear();
         state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"({
             "epoch":"7","enabledInputs":[0],"inputEndpoints":[{"port":0,"label":"Input 1","active":true}]
