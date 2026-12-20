@@ -23,6 +23,10 @@ public:
           knobLook_(juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)) {
         setLookAndFeel(&knobLook_);
         for(auto* child:std::array<juce::Component*,5>{&preset_,&power_,&close_,&editSources_,&advanced_})addAndMakeVisible(child);
+        sourceViewport_.setViewedComponent(&sourceRows_,false);
+        sourceViewport_.setScrollBarsShown(true,false);
+        for(auto* child:std::array<juce::Component*,3>{&sourceViewport_,&applySources_,&cancelSources_})
+            addChildComponent(child);
         for(std::size_t i=0;i<knobs_.size();++i) {
             auto& knob=knobs_[i];
             const auto& field=fields_[i];
@@ -60,15 +64,16 @@ public:
             if(auto* parent=findParentComponentOfClass<juce::DocumentWindow>())parent->closeButtonPressed();
         };
         editSources_.onClick=[this]{
+            if(pickerOpen_){closeSourcePicker();return;}
             if(!access_||!access_()||!sources_||!setSources_)return;
-            auto list=sources_();
-            const auto state=fx_.acceptedSettings();
-            showSources(std::move(list),{state.sources.begin(),state.sources.begin()+state.count});
+            openSourcePicker();
         };
+        applySources_.onClick=[this]{applySourceDraft();};
+        cancelSources_.onClick=[this]{setStatus("");closeSourcePicker();};
         advanced_.onClick=[this]{
             advancedOpen_=!advancedOpen_;
             advanced_.setToggleState(advancedOpen_,juce::dontSendNotification);
-            setSize(720,advancedOpen_?490:377);
+            resizePanels();
         };
         setSize(720,377);
         refresh();
@@ -88,6 +93,10 @@ public:
         if(visible){refresh();startTimerHz(20);}
         else stopTimer();
     }
+    bool keyPressed(const juce::KeyPress& key) override {
+        if(pickerOpen_&&key==juce::KeyPress::escapeKey){setStatus("");closeSourcePicker();return true;}
+        return false;
+    }
     void paintOverChildren(juce::Graphics& g) override {
         armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),39,bypass_);
     }
@@ -96,10 +105,15 @@ public:
         power_.setBounds(657,7,24,24);close_.setBounds(685,7,24,24);
         editSources_.setBounds(290,61,76,25);
         advanced_.setBounds(11,335,698,30);
+        const int bottom=getHeight();
+        sourceViewport_.setBounds(21,219,678,bottom-267);
+        applySources_.setBounds(586,bottom-37,113,25);
+        cancelSources_.setBounds(486,bottom-37,92,25);
+        advanced_.setVisible(!pickerOpen_);
         for(std::size_t i=0;i<knobs_.size();++i) {
             const int x=i<5?51+static_cast<int>(i)*138:51+static_cast<int>(i-5)*138;
             knobs_[i].setBounds(x,i<5?224:396,64,64);
-            knobs_[i].setVisible(i<5||advancedOpen_);
+            knobs_[i].setVisible(!pickerOpen_&&(i<5||advancedOpen_));
         }
     }
     void paint(juce::Graphics& g) override {
@@ -108,8 +122,10 @@ public:
         box(g,{0,0,720,39},0xff26343d);
         box(g,{11,49,366,134},0xff0d1a21);
         box(g,{385,49,324,134},0xff0d1a21);
-        box(g,{11,193,698,133},0x525e7480);
-        if(advancedOpen_)box(g,{11,370,698,109},0x525e7480);
+        if(!pickerOpen_){
+            box(g,{11,193,698,133},0x525e7480);
+            if(advancedOpen_)box(g,{11,370,698,109},0x525e7480);
+        }
         g.setColour(juce::Colour(0xff778a94));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
         label(g,"ARSONMIX",{11,0,68,39},10);
         label(g,"Auto Ducker",{81,0,98,39},15);
@@ -120,18 +136,37 @@ public:
             const auto id=state_.sources[i];
             const auto found=std::find_if(sourceLabels_.begin(),sourceLabels_.end(),[id](const auto& source){return source.id==id;});
             label(g,found==sourceLabels_.end()?"Channel "+juce::String(std::to_string(id)):found->name,{33,y,78,17},10);
-            float power=0.f;
-            for(std::size_t j=0;j<meter_.ids.size();++j)
-                if(meter_.ids[j]==id&&meter_.available[j])power=juce::Decibels::gainToDecibels(std::sqrt(meter_.power[j]),-72.f)+72.f;
-            rail(g,{113,y+5,168,8},power/72.f,0xff6acdba);
+            float db=-72.f;
+            bool available=false;
+            if(meterFresh_)for(std::size_t j=0;j<meter_.ids.size();++j)
+                if(meter_.ids[j]==id&&meter_.available[j]){
+                    available=true;
+                    db=juce::Decibels::gainToDecibels(std::sqrt(meter_.power[j]),-72.f);
+                    break;
+                }
+            rail(g,{113,y+5,168,8},(db+72.f)/72.f,0xff6acdba);
+            label(g,available?juce::String(db,0)+" dB":(meterFresh_?"No signal path":""),
+                  {284,y,85,17},10,juce::Justification::centredRight);
         }
-        label(g,status_.isEmpty()?"Any selected source above threshold triggers one reduction.":status_,{21,143,347,30},10);
+        const auto note=state_.count==0?"No trigger selected. Choose the mic or another channel.":
+            state_.count>3?"Showing 3 of "+juce::String(static_cast<int>(state_.count))+" triggers. Edit sources to see all.":
+            juce::String("Any selected source above threshold triggers ducking.");
+        label(g,status_.isEmpty()?note:status_,{21,143,347,30},10);
+        if(pickerOpen_){
+            const int bottom=getHeight();
+            box(g,{11.f,193.f,698.f,static_cast<float>(bottom-204)},0xff0d1a21);
+            label(g,"SELECT TRIGGER SOURCES",{21,195,370,21},11);
+            label(g,juce::String(static_cast<int>(sourceDraft_.size()))+" selected",{21,bottom-37,160,25},11);
+        }
         label(g,"GAIN REDUCTION",{396,57,140,21},10);
-        const float gr=-juce::Decibels::gainToDecibels(meter_.gain,-36.f);
-        label(g,meter_.serial?juce::String(std::max(0.f,gr),1)+" dB":juce::String::fromUTF8("— dB"),{400,80,135,37},24);
+        const float gr=meterFresh_?-juce::Decibels::gainToDecibels(meter_.gain,-36.f):0.f;
+        label(g,meterFresh_?juce::String(std::max(0.f,gr),1)+" dB":juce::String::fromUTF8("— dB"),{400,80,135,37},24);
         rail(g,{397,124,300,11},gr/36.f,0xffd3b370);
-        label(g,juce::String::fromUTF8("STEREO LINK · POST FADER"),{397,153,300,21},10);
-        for(std::size_t i=0;i<(advancedOpen_?fields_.size():5u);++i) {
+        static constexpr std::array<const char*,5> phases{"Ready","Attack","Ducking","Hold","Release"};
+        const auto phase=state_.count==0?"No trigger selected":!meterFresh_?"Waiting for audio":
+            phases[static_cast<std::size_t>(juce::jlimit(0,4,meter_.phase))];
+        label(g,juce::String::fromUTF8("POST FADER · ")+phase,{397,153,300,21},10);
+        for(std::size_t i=0;!pickerOpen_&&i<(advancedOpen_?fields_.size():5u);++i) {
             const int x=11+static_cast<int>(i<5?i:i-5)*138;
             label(g,juce::String::fromUTF8(fields_[i].name).toUpperCase(),{x,i<5?199:371,138,23},10,juce::Justification::centred);
             box(g,{static_cast<float>(x+38),i<5?292.f:459.f,72,22},0xff101d23);
@@ -210,15 +245,18 @@ private:
             const auto state=fx_.acceptedSettings();
             if(state.sources!=state_.sources||state.count!=state_.count)repaint(11,49,366,134);
             state_=state;
-            const auto serial=meter_.serial;
-            (void)fx_.readMeter(meter_);
-            if(serial!=meter_.serial)repaint(11,49,698,134);
-            if(fx_.stateSnapshotQuiescent()&&pending_) {
+             if(fx_.stateSnapshotQuiescent()&&pending_) {
                 setStatus(matches(state_.dynamics,*pending_)?"":"Edit rejected");
                 pending_.reset();edits_.complete();
             }
             flushEdits();
         }
+        const auto serial=meter_.serial;
+        const auto now=juce::Time::getMillisecondCounter();
+        (void)fx_.readMeter(meter_);
+        if(serial!=meter_.serial)lastMeterMs_=now;
+        const bool fresh=meter_.serial!=0&&now-lastMeterMs_<700u;
+        if(fresh!=meterFresh_||serial!=meter_.serial){meterFresh_=fresh;repaint(11,49,698,134);}
         const bool ready=live&&(fx_.stateSnapshotQuiescent()||edits_.active());
         for(std::size_t i=0;i<knobs_.size();++i){
             auto& knob=knobs_[i];
@@ -233,7 +271,8 @@ private:
         for(int i=2;i<=4;++i)if(matches(state_.dynamics,factory(i)))choice=i;
         if(!edits_.active())preset_.setSelectedId(choice,juce::dontSendNotification);
         preset_.setEnabled(ready);
-        editSources_.setEnabled(ready&&bool(sources_)&&bool(setSources_));
+        editSources_.setEnabled(pickerOpen_||(live&&bool(sources_)&&bool(setSources_)));
+        applySources_.setEnabled(pickerOpen_&&ready&&sourceDraftChanged());
         const auto p=readPower_?readPower_():Power{};
         const auto previousGate=bypass_;
         bypass_=armix::ui::builtInFxBypass(p.valid,p.slot,p.rack,p.global);
@@ -249,34 +288,73 @@ private:
             return std::abs(lhs.*field.member-rhs.*field.member)<.001f;
         });
     }
-    void showSources(std::vector<Source> list,std::vector<std::uint64_t> selection) {
-        juce::PopupMenu menu;
-        menu.addItem(1,"Apply sources");
-        menu.addSeparator();
-        for(std::size_t i=0;i<list.size();++i) {
-            const bool selected=std::find(selection.begin(),selection.end(),list[i].id)!=selection.end();
-            menu.addItem(static_cast<int>(i)+2,list[i].name,selected||selection.size()<state_.sources.size(),selected);
+    void resizePanels() {
+        setSize(720,advancedOpen_?490:377);
+        resized();repaint();
+    }
+    bool sourceDraftChanged() const {
+        return sourceDraft_.size()!=state_.count||
+            !std::equal(sourceDraft_.begin(),sourceDraft_.end(),state_.sources.begin());
+    }
+    void openSourcePicker() {
+        sourceLabels_=sources_();
+        const auto state=fx_.acceptedSettings();
+        sourceDraft_.assign(state.sources.begin(),state.sources.begin()+state.count);
+        auto options=sourceLabels_;
+        for(const auto id:sourceDraft_)
+            if(std::none_of(options.begin(),options.end(),[id](const auto& s){return s.id==id;}))
+                options.push_back({id,"Unavailable channel "+juce::String(std::to_string(id))});
+        sourceButtons_.clear();
+        for(const auto& option:options){
+            auto button=std::make_unique<juce::ToggleButton>(option.name);
+            const auto id=option.id;
+            button->setToggleState(std::binary_search(sourceDraft_.begin(),sourceDraft_.end(),id),
+                                   juce::dontSendNotification);
+            button->setBounds(0,static_cast<int>(sourceButtons_.size())*25,649,25);
+            button->onClick=[this,id,view=button.get()]{
+                const auto at=std::lower_bound(sourceDraft_.begin(),sourceDraft_.end(),id);
+                if(at!=sourceDraft_.end()&&*at==id)sourceDraft_.erase(at);
+                else if(sourceDraft_.size()<state_.sources.size())sourceDraft_.insert(at,id);
+                else {view->setToggleState(false,juce::dontSendNotification);setStatus("Up to 32 triggers.");}
+                refresh();repaint();
+            };
+            sourceRows_.addAndMakeVisible(*button);
+            sourceButtons_.push_back(std::move(button));
         }
-        juce::Component::SafePointer<AutoDuckerNativeEditor> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(editSources_),
-            [safe,list=std::move(list),selection=std::move(selection)](int result) mutable {
-                if(!safe||!safe->isShowing()||!safe->access_||!safe->access_()||!result)return;
-                if(result==1) {
-                    auto next=safe->fx_.acceptedSettings();
-                    std::sort(selection.begin(),selection.end());
-                    next.sources={};next.count=static_cast<std::uint32_t>(selection.size());
-                    std::copy(selection.begin(),selection.end(),next.sources.begin());
-                    safe->setStatus(safe->setSources_(next));
-                    safe->sourceLabels_=std::move(list);
-                    safe->repaint(11,49,366,134);
-                    safe->refresh();
-                    return;
-                }
-                const auto id=list[static_cast<std::size_t>(result-2)].id;
-                const auto it=std::find(selection.begin(),selection.end(),id);
-                if(it!=selection.end())selection.erase(it);else selection.push_back(id);
-                safe->showSources(std::move(list),std::move(selection));
-            });
+        sourceRows_.setSize(649,static_cast<int>(sourceButtons_.size())*25);
+        sourceViewport_.setViewPosition(0,0);
+        pickerOpen_=true;
+        sourceViewport_.setVisible(true);applySources_.setVisible(true);cancelSources_.setVisible(true);
+        setStatus(options.empty()?"No other channels are available.":"");
+        resizePanels();refresh();
+        if(!sourceButtons_.empty())sourceButtons_.front()->grabKeyboardFocus();
+    }
+    void closeSourcePicker() {
+        pickerOpen_=false;
+        sourceViewport_.setVisible(false);applySources_.setVisible(false);cancelSources_.setVisible(false);
+        sourceButtons_.clear();sourceDraft_.clear();
+        resizePanels();refresh();
+        if(editSources_.isEnabled())editSources_.grabKeyboardFocus();
+    }
+    void applySourceDraft() {
+        if(!pickerOpen_||!sourceDraftChanged()||!setSources_)return;
+        if(!access_||!access_()||!fx_.stateSnapshotQuiescent()){
+            setStatus("Mixer is finishing an edit. Your selections are kept.");
+            return;
+        }
+        auto next=fx_.acceptedSettings();
+        next.sources={};next.count=static_cast<std::uint32_t>(sourceDraft_.size());
+        std::copy(sourceDraft_.begin(),sourceDraft_.end(),next.sources.begin());
+        const auto error=setSources_(next);
+        if(error.isNotEmpty()){
+            if(error=="AUTO_DUCKER_ROUTING_CYCLE")setStatus("That channel feeds back into this route. Choose another.");
+            else if(error=="AUTO_DUCKER_SOURCE_UNAVAILABLE")setStatus("A source is no longer available. Uncheck it and retry.");
+            else if(error=="AUTO_DUCKER_REQUIRES_STABLE_LIVE_GRAPH")setStatus("Routing is changing. Your selections are kept.");
+            else setStatus(error);
+            return;
+        }
+        setStatus("");
+        closeSourcePicker();
     }
     static void box(juce::Graphics& g,juce::Rectangle<float> area,juce::uint32 color){
         g.setColour(juce::Colour(color));g.fillRoundedRectangle(area,4);
@@ -308,8 +386,16 @@ private:
     std::function<std::vector<Source>()> sources_;
     std::function<juce::String(Settings)> setSources_;
     std::vector<Source> sourceLabels_;
+    juce::Component sourceRows_;
+    juce::Viewport sourceViewport_;
+    std::vector<std::unique_ptr<juce::ToggleButton>> sourceButtons_;
+    std::vector<std::uint64_t> sourceDraft_;
+    juce::TextButton applySources_{"Apply"},cancelSources_{"Cancel"};
+    bool pickerOpen_=false;
     Settings state_{};
     AutoDuckerProcessor::Meter meter_{};
+    std::uint32_t lastMeterMs_=0;
+    bool meterFresh_=false;
     std::optional<AutoDuckerSettings> pending_;
     armix::ui::FxParameterGesture<fields_.size()> edits_;
     juce::String name_,status_;
