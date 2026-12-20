@@ -274,3 +274,16 @@ test('Block ads checkmark requires the page registration receipt in addition to 
     assert.match(header,/filter==Filter::networkOnly\?"Block ads \(network only\)":"Block ads",\s*filter!=Filter::unavailable,filter==Filter::on/);
     assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(adFilter\(\)==AdFilter::off\);\}/);
 });
+
+test('broker rearms after a detached DevTools session and retries only known failures', () => {
+    const detach = broker.split('void OnDevToolsAgentDetached(')[1].split('void OnDevToolsMethodResult')[0];
+    assert.match(detach, /pageFilterRequest_=0;\s*pageFilterId_\.clear\(\)/);
+    assert.match(detach, /pageFilterRetryAt_=filterWanted_\?/);
+    const reply = broker.split('void OnDevToolsMethodResult(')[1].split('if\(!mediaRequest_')[0];
+    assert.match(reply, /if\(filterWanted_!=adding\)[\s\S]*?configurePageFilter\(\)/);
+    const retry = broker.split('void retryPageFilter()')[1].split('static int filterKind')[0];
+    assert.match(retry, /pageFilterAttempts_<3\?/);
+    assert.match(retry, /if\(pageFilterRequest_\)return;/);
+    assert.match(retry, /if\(!pageFilterRequest_\)retryPageFilter\(\)/);
+    assert.match(broker, /if\(pageFilterRetryAt_&&GetTickCount64\(\)>=pageFilterRetryAt_\)/);
+});

@@ -118,6 +118,17 @@ public:
         mediaRequest_=0;
         audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
     }
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    void OnDevToolsAgentDetached(CefRefPtr<CefBrowser>)override{
+        // CEF drops pending results on detach. A registration ID belongs to
+        // that session and must not leave the next session reporting Ready.
+        pageFilterRequest_=0;
+        pageFilterId_.clear();
+        pageFilterAttempts_=0;
+        pageFilterRetryAt_=filterWanted_?GetTickCount64()+100:0;
+        if(browser_)syncAdFilter();
+    }
+#endif
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool success,const void* result,std::size_t size)override{
     #if defined(ARMIX_BROWSER_AD_FILTER)
         if(pageFilterRequest_&&id==pageFilterRequest_){
@@ -129,9 +140,15 @@ public:
                 if(dict)pageFilterId_=dict->GetString("identifier");
             }
             if(!adding&&success)pageFilterId_.clear();
-            // A toggle arriving during an asynchronous command gets the last word.
-            if(filterWanted_!=adding&&(!adding||!pageFilterId_.empty()))
+            // Reconcile the latest intent, not the intent captured by the old request.
+            if(filterWanted_!=adding){
+                pageFilterAttempts_=0;
                 configurePageFilter();
+            }else if(filterWanted_!=!pageFilterId_.empty()){
+                retryPageFilter();
+            }else{
+                pageFilterAttempts_=0;
+            }
             return;
         }
 #endif
@@ -247,6 +264,10 @@ public:
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
 #if defined(ARMIX_BROWSER_AD_FILTER)
+        if(pageFilterRetryAt_&&GetTickCount64()>=pageFilterRetryAt_){
+            pageFilterRetryAt_=0;
+            configurePageFilter();
+        }
         syncAdFilter();
         flushFilterNavigation(); // coalesce the launcher default and user URL
 #endif
@@ -272,6 +293,8 @@ private:
 #if defined(ARMIX_BROWSER_AD_FILTER)
     void setFilterWanted(bool enabled){
         if(enabled&&!filterWanted_)pageFilterDeadline_=GetTickCount64()+400;
+        pageFilterAttempts_=0;
+        pageFilterRetryAt_=0;
         filterWanted_=enabled;
         if(filterWanted_)armix_ad_filter_begin();
         configurePageFilter();
@@ -288,11 +311,16 @@ private:
             frame->LoadURL(url);
         }
     }
+    void retryPageFilter()noexcept{
+        // Only known failed submissions/replies are retried. Do not blindly
+        // reissue an in-flight add: it may succeed and leak registrations.
+        pageFilterRetryAt_=pageFilterAttempts_<3?GetTickCount64()+100*pageFilterAttempts_:0;
+    }
     void configurePageFilter(){
         if(!browser_)return;
         auto host=browser_->GetHost();
         if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
-        if(!mediaObservation_)return;
+        if(!mediaObservation_){++pageFilterAttempts_;retryPageFilter();return;}
         // Turn off the active document immediately; the listener removal only
         // covers subsequent documents. No browser reload or transport action.
         if(!filterWanted_){
@@ -304,6 +332,7 @@ private:
         if(pageFilterRequest_)return;
         const bool registered=!pageFilterId_.empty();
         if(filterWanted_==registered){
+            pageFilterAttempts_=0;
             if(filterWanted_){
                 if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
                     frame->ExecuteJavaScript(
@@ -312,6 +341,7 @@ private:
             }
             return;
         }
+        ++pageFilterAttempts_;
         auto params=CefDictionaryValue::Create();
         pageFilterAdding_=filterWanted_;
         if(pageFilterAdding_){
@@ -327,6 +357,7 @@ private:
             params->SetString("identifier",pageFilterId_);
             pageFilterRequest_=host->ExecuteDevToolsMethod(0,"Page.removeScriptToEvaluateOnNewDocument",params);
         }
+        if(!pageFilterRequest_)retryPageFilter();
     }
     static int filterKind(cef_resource_type_t type)noexcept{
         // Never cancel navigations, media, subframes, styles, or fetch/XHR.
@@ -340,13 +371,15 @@ private:
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);
         const auto flags=baseReady|Mail::adFilterProtocol|
-            (pageFilterId_.empty()?0:Mail::adPageScriptRegistered)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
+            (filterWanted_&&!pageFilterId_.empty()?Mail::adPageScriptRegistered:0)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
     }
     ULONGLONG pageFilterDeadline_{};
     std::string deferredFilterUrl_;
     bool filterStartupArmed_{};
+    ULONGLONG pageFilterRetryAt_{};
+    unsigned pageFilterAttempts_{};
     int pageFilterRequest_{};
     bool pageFilterAdding_{};
     CefString pageFilterId_;
