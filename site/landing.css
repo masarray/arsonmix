@@ -207,7 +207,28 @@ a{color:inherit;text-decoration:none}button,input{font:inherit}img,svg{display:b
 .os-grid#download{scroll-margin-top:max(0px,calc(50vh - 224px));scroll-margin-top:max(0px,calc(50svh - 224px))}
 @media(max-width:850px){.os-grid#download{scroll-margin-top:max(0px,calc(50vh - 250px));scroll-margin-top:max(0px,calc(50svh - 250px))}}
 
-/* A secondary proof point; never compete with the platform download buttons. */
-.download-intro .download-stat{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 7px;margin:12px 0 2px;font-size:12px;line-height:1.5;color:#a6becb}
+/* Download total as a small hardware counter: brushed fascia, recessed glass, static text. */
+.download-intro .download-stat{
+  position:relative;display:inline-flex;vertical-align:top;align-items:center;gap:clamp(8px,2.5vw,14px);
+  width:fit-content;max-width:100%;box-sizing:border-box;margin:12px 0 7px;padding:7px 13px 7px 8px;
+  border:1px solid #445d63;border-radius:8px;color:#d4e2e4;font-size:12px;line-height:1.35;
+  background:repeating-linear-gradient(0deg,#fff0 0 2px,#ffffff06 2px 3px),
+    linear-gradient(168deg,#314349 0%,#1b2a30 43%,#121e23 81%,#27373c 100%);
+  box-shadow:inset 0 1px #b8e2eb38,inset 0 -1px #0009,0 4px 9px #0006;
+}
 .download-intro .download-stat[hidden]{display:none}
-.download-stat strong{font-size:17px;font-variant-numeric:tabular-nums;font-weight:680;color:var(--mint)}
+.download-stat strong{
+  flex:0 1 auto;min-width:0;box-sizing:border-box;overflow-wrap:anywhere;
+  padding:8px 10px 9px;border:1px solid #0a1719;border-radius:4px;
+  color:#b4ffdc;font:700 clamp(22px,5.7vw,32px)/1 ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
+  font-variant-numeric:tabular-nums;letter-spacing:.015em;
+  background:linear-gradient(173deg,#98ffda18 0%,#8eeed80b 38%,#0000 43%),
+    repeating-linear-gradient(0deg,#0000 0 3px,#020b0838 3px 4px),#061410;
+  box-shadow:inset 0 2px 5px #000b,0 1px #98bdbe42;
+  text-shadow:0 0 8px #42fcb87d;
+}
+.download-stat>span{flex:1 1 7rem;min-width:0;max-width:9rem;font-weight:600}
+.download-stat:not([hidden]) + .release-summary{display:flex;width:fit-content;margin-top:4px}
+@media(forced-colors:active){
+  .download-intro .download-stat,.download-stat strong{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;text-shadow:none}
+}
