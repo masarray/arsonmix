@@ -106,6 +106,7 @@
 #include "NativeHotkeyCommandPlan.h"
 #include "NativeFxParameterHotkey.h"
 #include "NativeFxControlRequest.h"
+#include "NativeFxReceipt.h"
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
 #include "NativeLimiterWebControl.h"
 #endif
@@ -11719,10 +11720,10 @@ private:
             pendingNativeEq_.owner->processor.get());
         if(!processor){pendingNativeEq_={};return;}
         armix::builtin_fx::ChannelEqProcessor::Completion completion{};
-        if(!processor->pollCompletion(completion)){
-            if(juce::Time::getMillisecondCounter()-pendingNativeEq_.started<3000u)
-                return;
-        }
+        if(!armix::ui::nativeFxReceiptReady(
+            [&]{return processor->pollCompletion(completion);},
+            juce::Time::getMillisecondCounter()-pendingNativeEq_.started,
+            [&]{return engine_.retainsFxControlReceipt(pendingNativeEq_.owner);}))return;
         const auto request=pendingNativeEq_.request;
         bool applied=completion.applied && completion.requestId &&
             request=="eq-"+juce::String(std::to_string(completion.requestId));
@@ -11794,11 +11795,12 @@ private:
             pendingNativeGeq_.owner->processor.get());
         if(!processor){pendingNativeGeq_={};return;}
         armix::builtin_fx::GraphicEq31Processor::Completion completion{};
-        const bool completed=processor->pollCompletion(completion);
-        if(!completed&&juce::Time::getMillisecondCounter()-
-                       pendingNativeGeq_.started<3000u)return;
+        if(!armix::ui::nativeFxReceiptReady(
+            [&]{return processor->pollCompletion(completion);},
+            juce::Time::getMillisecondCounter()-pendingNativeGeq_.started,
+            [&]{return engine_.retainsFxControlReceipt(pendingNativeGeq_.owner);}))return;
         const auto request=pendingNativeGeq_.request;
-        bool applied=completed&&completion.applied&&completion.requestId>0&&
+        bool applied=completion.applied&&completion.requestId>0&&
             request=="geq-"+juce::String(std::to_string(completion.requestId));
         const auto snapshot=approvedNativeSnapshot();
         const auto device=snapshot.getProperty("device",{});
@@ -12138,9 +12140,10 @@ private:
             pendingNativeComp_.owner->processor.get());
         if(!processor){pendingNativeComp_={};return;}
         armix::builtin_fx::ChannelCompressorProcessor::Completion completion{};
-        if(!processor->pollCompletion(completion) &&
-           juce::Time::getMillisecondCounter()-pendingNativeComp_.started<3000u)
-            return;
+        if(!armix::ui::nativeFxReceiptReady(
+            [&]{return processor->pollCompletion(completion);},
+            juce::Time::getMillisecondCounter()-pendingNativeComp_.started,
+            [&]{return engine_.retainsFxControlReceipt(pendingNativeComp_.owner);}))return;
         const auto request=pendingNativeComp_.request;
         bool applied=completion.applied&&completion.requestId!=0 &&
             request=="comp-"+juce::String(std::to_string(completion.requestId));
@@ -12631,11 +12634,12 @@ private:
             pendingNativeSonKu_.owner->processor.get());
         if(!processor){pendingNativeSonKu_={};return;}
         armix::builtin_fx::SonKuSpatialProcessor::Completion result{};
-        const bool complete=processor->pollCompletion(result);
-        if(!complete && juce::Time::getMillisecondCounter()-
-               pendingNativeSonKu_.started<3000u)return;
+        if(!armix::ui::nativeFxReceiptReady(
+            [&]{return processor->pollCompletion(result);},
+            juce::Time::getMillisecondCounter()-pendingNativeSonKu_.started,
+            [&]{return engine_.retainsFxControlReceipt(pendingNativeSonKu_.owner);}))return;
         const auto request=pendingNativeSonKu_.request;
-        bool applied=complete&&result.applied&&result.requestId!=0 &&
+        bool applied=result.applied&&result.requestId!=0 &&
             request=="sonku-"+juce::String(std::to_string(result.requestId));
         const auto snap=approvedNativeSnapshot();
         const auto device=snap.getProperty("device",{});
@@ -12826,9 +12830,10 @@ private:
             pendingNativeHarmony_.owner->processor.get());
         if(!processor){pendingNativeHarmony_={};return;}
         armix::builtin_fx::ChannelHarmonyProcessor::Completion completion{};
-        if(!processor->pollCompletion(completion) &&
-           juce::Time::getMillisecondCounter()-pendingNativeHarmony_.started<3000u)
-            return;
+        if(!armix::ui::nativeFxReceiptReady(
+            [&]{return processor->pollCompletion(completion);},
+            juce::Time::getMillisecondCounter()-pendingNativeHarmony_.started,
+            [&]{return engine_.retainsFxControlReceipt(pendingNativeHarmony_.owner);}))return;
         const auto request=pendingNativeHarmony_.request;
         bool applied=completion.applied&&completion.requestId &&
             request=="harm-"+juce::String(std::to_string(completion.requestId));
