@@ -460,7 +460,7 @@ test('Browser Assistant narrates only a newly assigned canonical rendered input'
     .split('bool canNarratePassive() const noexcept {')[1].split('\n    }')[0];
   // Passive narration must not cover a pending SoundPad, ad filter or vocal response.
   assert.match(passive,
-    /return isVisible\(\)&&!dismissed&&!languagePending&&\(\(phase==Stage::standby&&!quietMicOffer&&!soundPadOffer&&!browserAdOffer&&guidedVocalQuestion\.isEmpty\(\)\)\|\|phase==Stage::advice\)/);
+    /return isVisible\(\)&&!dismissed&&!languagePending&&\s*\(\(phase==Stage::standby&&!hasActions\(\)\)\|\|isNarration\(phase\)\)/);
 });
 
 test('Browser has an immediate startup face and only presents copied READY frames',()=>{
@@ -542,7 +542,7 @@ test('an explicit vocal mode installs after verified routing without waiting for
   assert.match(main,/unpatched\?assistantUnpatchedVocalTarget\(\*projection,snap\)/);
   assert.match(native,/Efek vokal siap di CH 01\. Mic belum tersambung\./);
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
-  assert.match(toast,/phase==Stage::speech\|\|phase==Stage::routeReady\|\|phase==Stage::vocalReady\)\{[\s\S]*?closeChatBubble\(\);[\s\S]*?phase=Stage::standby;/);
+  assert.match(toast,/if\(isNarration\(phase\)\|\|idleInfoCanExpire\(\)\)closeChatBubble\(\);[\s\S]*?phase=Stage::standby;/);
 });
 
 
