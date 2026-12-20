@@ -10,7 +10,7 @@ const broker = read('tools/browser-source-probe/cef_workspace_win.cpp');
 const player = '({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"123"},' +
     '"streamingData":{"adaptiveFormats":[{"url":"https://media.example/video"}]},' +
     '"adPlacements":[1],"adSlots":[2],"playerAds":[3]})';
-function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false} = {}) {
+function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false, beforeInstall = ''} = {}) {
     let style, listener;
     const window = {};
     window.top = subframe ? {} : window;
@@ -41,6 +41,7 @@ function make(url = 'https://www.youtube.com/watch?v=123', {subframe = false} = 
     };
     const context = vm.createContext({window, location: new URL(url), document, URL, Response, XMLHttpRequest});
     const evalJS = (s) => vm.runInContext(s, context);
+    if (beforeInstall) evalJS(beforeInstall);
     evalJS(src);
     return {evalJS, runReady: () => listener?.(), style: () => style, Response, XMLHttpRequest};
 }
@@ -61,6 +62,37 @@ test('removes only ad descriptors from playable video or playlist data', () => {
     assert.equal(restricted.adSlots[0], 2);
     const revived = evalJS('JSON.parse(JSON.stringify(' + player + '), (k,v) => v)');
     assert.equal(revived.adSlots[0], 2);
+});
+
+test('late installation prunes a prepublished playable watch object without redefining it', () => {
+    const {evalJS} = make(undefined, {beforeInstall: `
+        window.original = ${player};
+        Object.defineProperty(window, 'ytInitialPlayerResponse', {
+            value: window.original, configurable: false, writable: false
+        });`});
+    assert.equal(evalJS('window.ytInitialPlayerResponse === window.original'), true);
+    const d = evalJS("Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse')");
+    assert.equal(d.writable, false);
+    assert.equal(d.configurable, false);
+    assert.deepEqual(Object.keys(d.value), ['playabilityStatus','videoDetails','streamingData']);
+    assert.equal(d.value.streamingData.adaptiveFormats[0].url,'https://media.example/video');
+});
+
+test('late filter ignores accessors, preserves opt-out, and checks a new published value when reenabled', () => {
+    const getter = make(undefined, {beforeInstall: `
+        window.reads = 0;
+        Object.defineProperty(window, 'ytInitialPlayerResponse', {
+            get() { ++window.reads; return ${player}; }
+        });`});
+    getter.runReady();
+    assert.equal(getter.evalJS('window.reads'),0);
+    const plain = make(undefined,{beforeInstall:'window.ytInitialPlayerResponse = '+ player});
+    plain.evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](false)");
+    plain.evalJS('window.ytInitialPlayerResponse = '+player);
+    plain.runReady();
+    assert.equal(plain.evalJS('window.ytInitialPlayerResponse.adSlots[0]'),2);
+    plain.evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')](true)");
+    assert.equal(plain.evalJS('window.ytInitialPlayerResponse.adSlots'),undefined);
 });
 
 test('media/CDN, unrelated sites, embeds, subframes and other origins are untouched', async () => {

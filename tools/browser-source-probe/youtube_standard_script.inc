@@ -44,11 +44,19 @@ R"ARSONYT(
     }
     function shape(value) { prune(value); return value; }
 
-    // Initial watch pages may assign a JavaScript object directly, without JSON.parse.
-    // Do not replace any property already owned by the site or another filter.
-    if (!Reflect.apply(has, window, ['ytInitialPlayerResponse'])) {
+    // If the browser finishes arming after the initial object was published,
+    // inspect an own data property's value without running page getters.
+    // Never redefine a site-owned property or restart an already loaded player.
+    const initialName = 'ytInitialPlayerResponse';
+    function filterPublishedInitial() {
+        if (!enabled) return;
+        const descriptor = Object.getOwnPropertyDescriptor(window, initialName);
+        if (descriptor && Reflect.apply(has, descriptor, ['value'])) shape(descriptor.value);
+    }
+    // Initial watch pages may assign a JavaScript object without JSON.parse.
+    if (!Reflect.apply(has, window, [initialName])) {
         let initial;
-        Object.defineProperty(window, 'ytInitialPlayerResponse', {
+        Object.defineProperty(window, initialName, {
             configurable: true, enumerable: true,
             get() { return initial; },
             set(response) { initial = shape(response); }
@@ -113,6 +121,7 @@ R"ARSONYT(
     function syncPage(on) {
         enabled = on;
         if (!enabled) { style?.remove(); style = undefined; return; }
+        filterPublishedInitial();
         if (style || !document.head) return;
         style = document.createElement('style');
         // Only dedicated ad containers, never the video, player overlay or controls.
@@ -121,6 +130,7 @@ R"ARSONYT(
         document.head.append(style);
     }
     Object.defineProperty(window, key, {value: syncPage});
+    filterPublishedInitial();
     if (document.readyState === 'loading')
         document.addEventListener('DOMContentLoaded', () => syncPage(enabled), {once:true});
     else
