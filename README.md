@@ -25,7 +25,7 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 
 
 
-**Windows Native Beta.8** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.8).
+**Windows Native Beta.9** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.9).
 
 ## Learn with ArSonMix Academy
 
@@ -110,7 +110,7 @@ Sample rate and buffer size are configurable in Audio Setup according to the aud
 <details>
 <summary>Compatibility and release information</summary>
 
-Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.8 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
+Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.9 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
 
 </details>
 

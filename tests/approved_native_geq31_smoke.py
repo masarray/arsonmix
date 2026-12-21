@@ -62,16 +62,16 @@ def main():
             assert panel.locator(".mx-geq31-close").count()==1
             power=panel.locator(".mx-geq31-power")
             # Browser preview is explicitly NO AUDIO but its local FX toggle
-            # must still show the shared green ON / silver OFF caption inks.
+            # must still show the shared green ON / orange OFF caption inks.
             # Native playback/safety is never inferred from this demo face.
             assert power.is_enabled(),width
             assert power.get_attribute("data-fx-state")=="on",width
             assert power.get_attribute("aria-pressed")=="true"
-            expect(power).to_have_css("color","rgb(160, 232, 196)")
+            expect(power).to_have_css("color","rgb(82, 255, 120)")
             power.click()
             assert power.get_attribute("data-fx-state")=="off",width
             assert power.get_attribute("aria-pressed")=="false"
-            expect(power).to_have_css("color","rgb(192, 204, 208)")
+            expect(power).to_have_css("color","rgb(255, 165, 60)")
             assert panel.locator(".mx-geq31-bypass-overlay.is-on").count()==1
             power.click()
             assert power.get_attribute("data-fx-state")=="on",width

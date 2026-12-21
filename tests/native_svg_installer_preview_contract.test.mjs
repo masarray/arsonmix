@@ -55,3 +55,13 @@ test('versioned Native startup requires the admitted Multiband catalogue and pic
   assert.match(p,/if \(\$NativeSvgField -and \$r.nativeOwnedPlayerOpenCloseReopen -ne \$true\)/);
   assert.match(p,/\$r.audioDeviceOpened -ne \$false/);
 });
+
+test('Beta.9 offline RC checks the actual Beta.8 installer and explicit rollback', () => {
+  const w = read('.github/workflows/native-mixer-hardware.yml');
+  const s = read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  assert.match(w, /github\.head_ref == 'qualification\/native-windows-beta9'/);
+  assert.match(w, /\[native-windows-beta\$\{beta\}-rc\]/);
+  assert.match(s, /if\(\$nativeBeta9\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.8'\s+sha='73bf4fafe67c4d51a89259c2a6efad0b3c483ff2'\s+installerSha='729309276486884e54ac3481b3b49bf2f6718c3246fc8eb5aec91f1bfcf493f5'/);
+  assert.match(s, /if\(\$nativeBeta9 -and \$tag -ceq 'v0\.5\.0-beta\.8'\)\{\s*& gh attestation verify[^\n]+native-beta8-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
+  assert.match(s, /manualRollbackMethod=if\(\$nativeBeta9\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'\}/);
+});

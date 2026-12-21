@@ -31,6 +31,7 @@ $candidateTag=if($M9Beta){'v0.5.0-beta.1'}else{'v0.5.0-alpha.34'}
 $candidateRef="releases/alpha/$candidateTag"
 $candidateLabel=$candidateTag
 $nativeBeta8=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta8'
+$nativeBeta9=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta9'
 if($WebViewBeta){
     if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cnotin @('v0.5.0-beta.2','v0.5.0-beta.3')){
         throw 'WebView Beta migration requires the exact official profile'
@@ -51,7 +52,7 @@ if($NativeSvgPreview) {
        $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
        ($env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -and
         -not ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:GITHUB_BASE_REF -ceq 'main' -and
-              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta[78]$' -and
+              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta[789]$' -and
               $env:ARMIX_NATIVE_RC_VERSION -ceq ('0.5.0-beta.' + $env:GITHUB_HEAD_REF[-1]))) -or
        [string]::IsNullOrWhiteSpace($NativeEvidenceDir)) {
         throw 'Native migration requires private, exact-source PR qualification'
@@ -92,7 +93,13 @@ if($NativeSvgPreview){
         sha='b12142f5a624602f5425817a5aa738a211a340bc'
         installerSha='5a3e080ad170a88a7c3cf96a1fd713f6e872fc595d53a89ad007650e3667be66'
     })
-    if($nativeBeta8){
+    if($nativeBeta9){
+        $matrix=@(@{
+            tag='v0.5.0-beta.8'
+            sha='73bf4fafe67c4d51a89259c2a6efad0b3c483ff2'
+            installerSha='729309276486884e54ac3481b3b49bf2f6718c3246fc8eb5aec91f1bfcf493f5'
+        })
+    }elseif($nativeBeta8){
         $matrix=@(@{
             tag='v0.5.0-beta.7'
             sha='6bd288539a928b919f3eeb5cbf06ee0865490bca'
@@ -202,7 +209,9 @@ try {
         Assert-True (@(Get-Content -LiteralPath $sums | Where-Object {$_ -ceq $line}).Count -eq 1) "Published release SHA256SUMS mismatch"
         Fetch-Verified $installerAsset $installer
         if($bridge){
-            if($nativeBeta8 -and $tag -ceq 'v0.5.0-beta.7'){
+            if($nativeBeta9 -and $tag -ceq 'v0.5.0-beta.8'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta8-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta8 -and $tag -ceq 'v0.5.0-beta.7'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta7-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }else{
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/alpha-preview-publish.yml' --source-ref "refs/heads/releases/alpha/$tag" --source-digest $item.sha --signer-digest $item.sha --deny-self-hosted-runners
@@ -213,7 +222,7 @@ try {
     }
     if($NativeSvgPreview){
         $baseline=$downloaded[0]
-        $previous=if($nativeBeta8){'Beta.7'}else{'Beta.6'}
+        $previous=if($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
         Run-Silent $baseline.installer "$previous baseline"
         Verify-Installed $baseline.sha "$previous baseline"
         Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline"
@@ -246,7 +255,7 @@ try {
             installedNativeGui='READY_NO_AUDIO'
             preservedUserFiles=$true
             manualRollback=$true
-            manualRollbackMethod=if($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
+            manualRollbackMethod=if($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
             automaticRollback='NOT_TESTED'
             hardwareFat='PENDING'
             publicRelease=$false
