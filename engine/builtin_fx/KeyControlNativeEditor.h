@@ -291,6 +291,9 @@ private:
             .translated(pose.x,pose.y));
         g.setColour(juce::Colour(0x72000000));
         g.fillRoundedRectangle(gripInk.toFloat().translated(0.f,3.f).reduced(1.f),13.f);
+        // JUCE images use the current brush opacity. The translucent contact
+        // shadow must never be inherited by the solid metal cap above it.
+        g.setOpacity(1.f);
         g.drawImageAt(detail::keyControlGripLayer(),gripInk.getX(),gripInk.getY());
     }
     static void setup(Button& b,const char* title,const char* id,std::function<void()> invoke){

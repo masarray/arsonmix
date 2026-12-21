@@ -46,6 +46,18 @@ int main(int argc,char** argv){
     auto snap=[&]{return native->createComponentSnapshot(native->getLocalBounds(),true,1.f);};
     native->setHostVisible(true);
     const auto face=snap();check(face.getWidth()==680&&face.getHeight()==266,"authoritative V6.1 face geometry");
+    // Measure the editor's actual composed pixels, not just the source alpha.
+    // These points sit over the illuminated drum; any inherited shadow opacity
+    // leaks the drum into their RGB even though the output PNG is fully opaque.
+    for(const auto pos:{juce::Point<int>{24,30},juce::Point<int>{34,37},juce::Point<int>{42,31}}){
+        const auto expected=cap.getPixelAt(pos.x,pos.y);
+        const auto rendered=face.getPixelAt(309+pos.x,56+pos.y);
+        check(expected.getAlpha()==255&&
+              std::abs(int(rendered.getRed())-int(expected.getRed()))<=2&&
+              std::abs(int(rendered.getGreen())-int(expected.getGreen()))<=2&&
+              std::abs(int(rendered.getBlue())-int(expected.getBlue()))<=2,
+              "actual composed KeyControl grip must fully cover the drum");
+    }
     const auto saveRaster=[](const juce::Image& snapshot,const juce::File& file){
         check(!file.exists()||file.deleteFile(),"remove stale raster");
         juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(snapshot,out),"save native raster");
