@@ -22,6 +22,15 @@ struct LimiterNativeEditorTestPeer {
             e.reset.getBounds()==juce::Rectangle<int>{129,230,53,24}&&e.automatic.getBounds()==juce::Rectangle<int>{361,230,102,24}&&
             e.advanced.getBounds()==juce::Rectangle<int>{14,432,154,28};
     }
+    static bool hasCentredRotorAndDotoReadouts(LimiterNativeEditor& e){
+        if(e.rotorCapOffset!=0.f||e.rotorCapScale<1.18f||
+           !e.lcdFont(13.f).getTypefaceName().containsIgnoreCase("Doto"))return false;
+        for(auto& dial:e.dials){
+            auto* value=dynamic_cast<juce::Label*>(dial.findChildWithID("limiter.lcd.value"));
+            if(!value||!value->getFont().getTypefaceName().containsIgnoreCase("Doto"))return false;
+        }
+        return true;
+    }
     static bool loudnessPalette(){
         using namespace armix::lms;
         const auto target=LimiterProcessor::targets[0].lufs;
@@ -64,6 +73,8 @@ int main(int argc,char** argv){
     auto editor=armix::ui::createHostedAudioEditor(p);
     auto* native=dynamic_cast<LimiterNativeEditor*>(editor.get());check(native,"actual browser-free Limiter factory");
     check(LimiterNativeEditorTestPeer::loudnessPalette(),"profile colors distinguish loudness window and peak ceiling");
+    check(LimiterNativeEditorTestPeer::hasCentredRotorAndDotoReadouts(*native),
+          "larger rotor is coaxial with the arc and all editable readouts use the embedded Doto face");
     check(LimiterNativeEditorTestPeer::hasApprovedFigmaGeometry(*native),"native controls and panels match approved Figma frame at 704x467");
     int power=0;
     bool admitted=true;

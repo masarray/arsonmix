@@ -271,6 +271,30 @@ private:
         return getLocalBounds().removeFromTop(top).withSizeKeepingCentre(getWidth(),armix::ui::FloatingCloseButton::extent).translated(0,2);
     }
     static juce::Font face(float size){return armix::ui::EmbeddedInterLookAndFeel::font(size,true,true);}
+    static juce::Font lcdFont(float size){
+        using namespace NativeLimiterArtworkBinary;
+        static const auto doto=juce::Typeface::createSystemTypefaceFor(limiter_doto_ttf,limiter_doto_ttfSize);
+        return doto?juce::Font(juce::FontOptions(doto).withHeight(size)):face(size);
+    }
+    static void luminousNumber(juce::Graphics& g,const juce::String& value,juce::Rectangle<int> area,
+                               float size,juce::Colour ink,bool glow=true,
+                               juce::Justification align=juce::Justification::centred){
+        if(area.isEmpty()||value.isEmpty())return;
+        const auto r=area.toFloat();
+        juce::GlyphArrangement glyphs;
+        glyphs.addFittedText(lcdFont(size),value,r.getX(),r.getY(),r.getWidth(),r.getHeight(),align,1,.72f);
+        juce::Path dots;
+        glyphs.createPath(dots);
+        if(dots.isEmpty())return;
+        const auto alignInk=juce::AffineTransform::translation(0.f,r.getCentreY()-dots.getBounds().getCentreY());
+        // One extra bounded outline pass, not a blur, added timer or DSP work.
+        if(glow){
+            g.setColour(ink.withMultipliedAlpha(.24f));
+            g.strokePath(dots,juce::PathStrokeType(1.f,juce::PathStrokeType::curved),alignInk);
+        }
+        g.setColour(ink);g.fillPath(dots,alignInk);
+    }
+    static constexpr float rotorCapScale=1.22f,rotorCapOffset=0.f;
     static void captionLabel(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> bounds,
                              float size,juce::uint32 colour,juce::Justification align){
         if(bounds.isEmpty()||text.isEmpty())return;
@@ -311,7 +335,23 @@ private:
             setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffd7efea));}
         juce::Label* createSliderTextBox(juce::Slider& d)override{
             auto* l=juce::LookAndFeel_V4::createSliderTextBox(d);
-            l->setFont(face(12.f));return l;
+            if(d.getComponentID().startsWith("limiter.")&&d.getSliderStyle()==juce::Slider::RotaryHorizontalVerticalDrag){
+                l->setComponentID("limiter.lcd.value");
+                l->setFont(lcdFont(13.f));
+            }else l->setFont(face(12.f));
+            return l;
+        }
+        void drawLabel(juce::Graphics& g,juce::Label& l)override{
+            if(l.getComponentID()!="limiter.lcd.value"||l.isBeingEdited()){
+                juce::LookAndFeel_V4::drawLabel(g,l);return;
+            }
+            const auto bounds=l.getLocalBounds();
+            const auto glass=bounds.toFloat().reduced(.5f);
+            g.setColour(l.findColour(juce::Label::backgroundColourId));g.fillRoundedRectangle(glass,2.f);
+            g.setColour(l.findColour(juce::Label::outlineColourId));g.drawRoundedRectangle(glass,2.f,1.f);
+            const auto ink=l.findColour(juce::Label::textColourId);
+            luminousNumber(g,l.getText(),bounds.reduced(2,1),l.getFont().getHeight(),
+                l.isEnabled()?ink:ink.withMultipliedAlpha(.52f),l.isEnabled(),l.getJustificationType());
         }
         static bool isCaptionButton(const juce::String& id){
             return id=="limiter.preset"||id=="limiter.save-as"||id=="limiter.more"||
@@ -365,7 +405,6 @@ private:
             else label(g,b.getButtonText(),bounds,10.5f,ink);
         }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float n,float a,float z,juce::Slider& s)override{
-            y+=6; // Move the rotor only; the label, hitbox and LCD stay aligned.
             const auto id=s.getComponentID();
             const auto colour=juce::Colour(id=="limiter.threshold"?0xffffb46d:id=="limiter.ceiling"?0xffff8aa0:
                 id=="limiter.release"?0xff70dba9:0xff71e0f6);
@@ -378,7 +417,8 @@ private:
                 juce::Colours::transparentBlack,foot.translated(diameter*.32f,0.f),true));
             g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.61f,diameter*.23f}.withCentre(foot));
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
-                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,56.f/54.f,.48f,true,4.3f);
+                id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,
+                rotorCapScale,.48f,true,rotorCapOffset); // cap, arc and pointer share one optical axis
         }
     } look;
     struct Dial final:juce::Slider{
@@ -435,7 +475,7 @@ private:
                        juce::uint32 ink=0xffa6e1d8){
         g.setColour(juce::Colour(0xff101f27));g.fillRoundedRectangle(b.toFloat(),4.f);
         label(g,title,b.withTrimmedTop(4).withHeight(14),9.f,0xffa5bcc4);
-        label(g,reading(v,ok),b.withTrimmedTop(20).withHeight(19),14.f,ink);
+        luminousNumber(g,reading(v,ok),b.withTrimmedTop(20).withHeight(19),17.f,juce::Colour(ink),ok);
     }
     void setTargetControl(juce::Slider& d,double mn,double mx,const char* title){
         d.setTitle(title);d.setName(title);d.setLookAndFeel(&look);
@@ -677,9 +717,9 @@ private:
             const int y=ledY+tick*height/3;
             for(unsigned i=0;i<c.size();++i){
                 const bool reduction=i==2;
-                label(g,juce::String(-(reduction?12:20)*tick),
-                      {c[i]+laneWidth/2+2,y-4,14,10},8.f,reduction?0xffe8b373:0xffa7bcc5,
-                      juce::Justification::centredLeft);
+                luminousNumber(g,juce::String(-(reduction?12:20)*tick),
+                      {c[i]+laneWidth/2+2,y-4,15,10},8.5f,juce::Colour(reduction?0xffe8b373:0xffa7bcc5),
+                      false,juce::Justification::centredLeft);
             }
         }
     }
@@ -723,7 +763,8 @@ private:
             g.drawImageAt(reduction?reductionGrille:levelGrille,x+2,top);
             const auto number=reduction?juce::String(state.tenth<=0?0.f:-float(state.tenth)/10.f,1):
                 state.tenth<=-840?juce::String::fromUTF8("\xe2\x88\x92\xe2\x88\x9e"):juce::String(float(state.tenth)/10.f,1);
-            label(g,number,{x+laneWidth/2-numberWidth/2,b.getBottom()-21,numberWidth,16},9.5f,reduction?0xffffcb75:0xffd2e5eb);
+            luminousNumber(g,number,{x+laneWidth/2-numberWidth/2,b.getBottom()-21,numberWidth,16},11.f,
+                           juce::Colour(reduction?0xffffcb75:0xffd2e5eb),reduction?state.tenth>0:state.tenth>-840);
         }
     }
 };
