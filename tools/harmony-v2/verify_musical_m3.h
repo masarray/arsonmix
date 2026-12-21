@@ -29,7 +29,46 @@ inline bool verifyFreshHarmonyTransition(){
         b->process(p.data()+i,q.data()+i,std::min(73,int(dry.size())-i));
     return l==p&&r==q;
 }
+inline bool verifyOneInconclusiveFrameKeepsBacking(){
+    // Roughly 20 ms of weak, noisy vowel between stable voiced sections.
+    // This deliberately exercises one missing pitch observation, not
+    // silence detection and not a forced F0 or an injected target.
+    constexpr int rate=48000, onset=18816, duration=960, count=32000;
+    auto h=std::make_unique<HarmonyLiveRenderer>();
+    Controls c;c.mode=Mode::harmony;c.mix=1.f;c.voices=3;
+    if(!h->prepare(rate)||!h->setControls(c)||h->latencySamples()!=0)return false;
+    LivePitch witness;witness.prepare(rate);witness.setExpressive(true);
+    double phase=0.;std::uint32_t seed=123u;
+    int heldSpans=0;
+    for(int i=0;i<count;i+=32){
+        std::array<float,32> l{},r{};
+        for(int k=0;k<32;++k){
+            phase+=6.283185307179586*(262.+2.3*std::sin((i+k)*.0007))/rate;
+            seed=seed*1664525u+1013904223u;
+            float voiced=float(.15*std::sin(phase)+.05*std::sin(phase*2)+.025*std::sin(phase*3));
+            if(i+k>=onset&&i+k<onset+duration)
+                voiced=.02f*voiced+.015f*(float(seed>>8)/16777216.f-.5f);
+            l[k]=r[k]=voiced;witness.push(voiced);
+        }
+        h->process(l.data(),r.data(),32);
+        if(i>=onset&&i<onset+duration+4000&&witness.hz()>0.f&&witness.confidence()==0.f){
+            ++heldSpans;
+            if(h->musicalAnchor()!=60)return false;
+            for(const auto ratio:h->voiceRatios())if(ratio<.5f||ratio>2.f)return false;
+        }
+    }
+    if(heldSpans<2)return false;
+    std::array<float,4096> l{},r{};
+    for(int i=0;i<8;++i){l.fill(0.f);r.fill(0.f);h->process(l.data(),r.data(),int(l.size()));}
+    return h->trackedHz()==0.f&&h->musicalAnchor()==-1
+        &&h->voiceRatios()==std::array<float,3>{}
+        &&std::all_of(l.begin(),l.end(),[](float x){return std::abs(x)<1.e-6f;});
+}
 inline bool verifyMusicalM3(){
+    if(!verifyOneInconclusiveFrameKeepsBacking()){
+        std::fputs("Harmony V2 backing continuity after a single weak frame\n",stderr);
+        return false;
+    }
     if(!verifyFreshHarmonyTransition()){
         std::fputs("Harmony V2 fresh note transition regression\n",stderr);
         return false;

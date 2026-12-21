@@ -72,14 +72,20 @@ public:
                 }
                 if(fresh||hz!=usedHz_){
                     usedHz_=hz;
-                    if(guideKey_<0)target_=gesture_.plan(hz,prepared_,rate_,guideRoot_,guideQuality_,guideSeventh_);
-                    else {
-                        // A detected key is for planning only, not a persisted parameter.
-                        PreparedControls context=prepared_;
-                        context.values.key=guideKey_;context.values.scale=guideScale_;
-                        target_=gesture_.plan(hz,context,rate_,guideRoot_,guideQuality_,guideSeventh_);
+                    // LivePitch itself retains the previous positive F0 for
+                    // one inconclusive frame. Keep the already accepted parts
+                    // during that gap, without accepting a new note or chord.
+                    // Actual wet admission still requires local source evidence.
+                    if(hz<=0.f)target_={};
+                    else if(detector_.confidence()>=.69f){
+                        if(guideKey_<0)target_=gesture_.plan(hz,prepared_,rate_,guideRoot_,guideQuality_,guideSeventh_);
+                        else {
+                            // A detected key is for planning only, not a persisted parameter.
+                            PreparedControls context=prepared_;
+                            context.values.key=guideKey_;context.values.scale=guideScale_;
+                            target_=gesture_.plan(hz,context,rate_,guideRoot_,guideQuality_,guideSeventh_);
+                        }
                     }
-                    if(detector_.confidence()<.69f)target_={};
                 }
                 voicing_.sourcePeriod=target_.sourcePeriod;
                 if(target_.sourcePeriod>0.f&&hz>0.f){

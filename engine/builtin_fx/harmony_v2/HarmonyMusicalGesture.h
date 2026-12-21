@@ -21,8 +21,9 @@ public:
     void observe(float hz,float confidence,float seconds=.0145f) noexcept {
         if(!std::isfinite(hz)||hz<65.f||hz>900.f||!std::isfinite(confidence)||confidence<.69f){
             clearPending();
-            backing_.reset();
-            if(++misses_>=2||hz<=0.f)reset();
+            // One missed frame must not introduce a discontinuity in an
+            // otherwise sustained vibrato. A second miss (or no F0) ends it.
+            if(++misses_>=2||!(hz>0.f))reset();
             return;
         }
         misses_=0;
