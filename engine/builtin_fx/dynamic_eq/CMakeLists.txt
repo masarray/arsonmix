@@ -13,6 +13,8 @@ add_test(NAME dynamic_eq_core COMMAND dynamic_eq_core_test)
 # Uses the repository's approved JUCE checkout, never downloads a dependency.
 set(JUCE_ROOT "" CACHE PATH "Existing JUCE checkout")
 if(JUCE_ROOT)
+  # JUCE's native Linux peer needs C as well as C++; keep DSP-only mode independent.
+  enable_language(C)
   add_subdirectory("${JUCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/juce" EXCLUDE_FROM_ALL)
   file(GLOB SVG_ASSETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.svg" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.png")
   juce_add_binary_data(dynamic_eq_artwork HEADER_NAME DynamicEqArtworkData.h NAMESPACE DynamicEqArtworkData SOURCES ${SVG_ASSETS})
