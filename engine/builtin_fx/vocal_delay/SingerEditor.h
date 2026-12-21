@@ -150,7 +150,9 @@ public:
     }
     void paint(juce::Graphics& g) override{
         hardware::chassis(g,getWidth(),getHeight());
-        hardware::inset(g,{174,15,424,39},5);
+        // The preset rail ends before the isolated window-control pair.
+        const bool hostedCaption=captionClose_.isVisible();
+        hardware::inset(g,{174,15,hostedCaption?346.f:424.f,39},5);
         g.setColour(hardware::col(0xdde2e3));g.setFont(hardware::font(20.f));g.drawText("Vocal Delay",23,15,148,24,juce::Justification::centredLeft);
         g.setColour(hardware::col(0xa1afb1));g.setFont(hardware::font(10.f));g.drawText("ARSONMIX   /   LIVE SERIES",24,40,150,13,juce::Justification::centredLeft);
         g.setColour(hardware::col(0x101416));g.drawLine(17,65,603,65,1.2f);
@@ -181,19 +183,36 @@ public:
         }
         const auto p=processor_.singerDisplay();
         const auto tempo=tempoNotice_.isNotEmpty()?tempoNotice_:tempoLabel(p);
-        g.setColour(juce::Colour(0xff829ca4));g.drawText(tempo,254,266,145,18,juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff5fd7c3));g.drawText(statusLabel(),401,266,195,18,juce::Justification::centredRight);
+        g.setFont(hardware::font(11.f));
+        g.setColour(juce::Colour(0xff9bbeb6));
+        g.drawText(tempo,hostedCaption?326:254,266,hostedCaption?129:145,18,juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xff5fd7c3));
+        g.drawText(statusLabel(),hostedCaption?461:401,266,hostedCaption?135:195,18,juce::Justification::centredRight);
     }
     void paintOverChildren(juce::Graphics& g) override{
         armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),67,visualBypass(hostBypass()));
     }
     void resized() override{
-        preset_.setBounds(180,19,expertMode_?136:228,31);save_.setBounds(expertMode_?322:414,19,36,31);mode_.setBounds(366,19,83,31);
         const bool integrated=captionClose_.isVisible();
-        expert_.setBounds(integrated?452:466,19,integrated?54:67,31);
-        power_.setBounds(integrated?509:536,19,51,31);
-        captionPower_.setBounds(getWidth()-(integrated?57:31),22,24,24);
-        captionClose_.setBounds(getWidth()-31,22,24,24);
+        if(integrated){
+            preset_.setBounds(181,19,expertMode_?135:226,31);
+            save_.setBounds(expertMode_?322:413,19,36,31);
+            mode_.setBounds(364,19,85,31);
+            expert_.setBounds(455,19,56,31);
+            // Wet/TAIL is an audio control, not window chrome or rack bypass.
+            power_.setBounds(254,265,63,22);
+            constexpr int extent=armix::ui::FxCaptionPowerControl::extent,gap=6,inset=18;
+            const int closeX=getWidth()-inset-extent;
+            captionPower_.setBounds(closeX-gap-extent,22,extent,extent);
+            captionClose_.setBounds(closeX,22,extent,extent);
+        }else{
+            preset_.setBounds(180,19,expertMode_?136:228,31);
+            save_.setBounds(expertMode_?322:414,19,36,31);
+            mode_.setBounds(366,19,83,31);
+            expert_.setBounds(466,19,67,31);
+            power_.setBounds(536,19,51,31);
+            captionPower_.setBounds(getWidth()-31,22,24,24);
+        }
         mode_.setVisible(expertMode_);focus_.setBounds(expertMode_?366:250,235,110,25);algorithm_.setVisible(expertMode_);algorithm_.setBounds(250,235,110,25);expert_.setButtonText(expertMode_?"Singer":"Expert");
         auto ds=dials();
         for(std::size_t i=0;i<ds.size();++i){

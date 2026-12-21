@@ -172,16 +172,54 @@ int main(){
         auto* insertPower=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.insertPower"));CHECK(insertPower);
         auto* close=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.close"));CHECK(close&&!close->isVisible());
         int closes=0;singer->bindHostClose([&]{++closes;});
-        CHECK(close->isVisible()&&close->getBounds().getX()-insertPower->getBounds().getRight()==2);
+        CHECK(close->isVisible()&&close->getBounds().getX()-insertPower->getBounds().getRight()==6);
+        CHECK(editor->getWidth()-close->getBounds().getRight()==18);
         close->onClick();CHECK(closes==1);
         CHECK(!insertPower->isEnabled()&&!insertPower->getToggleState()&&!hit->isEnabled());
         insertPower->onClick();CHECK(powerRequests==0);
         bypass=HostBypass::none;singer->refresh();
         CHECK(insertPower->isEnabled()&&insertPower->getToggleState()&&hit->isEnabled());
+        auto* freshTime=dynamic_cast<juce::Slider*>(editor->findChildWithID("vd.time"));
+        auto* freshPreset=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("vd.preset"));
+        auto* freshDivision=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("vd.division"));
+        CHECK(freshTime&&freshTime->isVisible()&&freshTime->getValue()==1000.0);
+        CHECK(freshPreset&&freshPreset->getText()=="Stage Ping Pong");
+        CHECK(freshDivision&&freshDivision->getText()=="1/2");
+        auto* wet=editor->findChildWithID("vd.power");CHECK(wet&&wet->getY()>=265&&editor->getLocalBounds().contains(wet->getBounds()));
+        const auto verifyCaptionBounds=[&]{
+            for(auto* caption:{insertPower,close}){
+                const auto bounds=caption->getBounds();
+                CHECK(bounds.getWidth()==24&&bounds.getHeight()==24&&editor->getLocalBounds().contains(bounds));
+                for(int i=0;i<editor->getNumChildComponents();++i){
+                    const auto* child=editor->getChildComponent(i);
+                    if(child!=caption&&child->isVisible())CHECK(!bounds.intersects(child->getBounds()));
+                    if(child->isVisible()&&child!=insertPower&&child!=close&&child->getY()<60){
+                        // 174..520 is the milled preset rail; the title and caption get their own clear zones.
+                        CHECK(child->getX()>=180&&child->getRight()<=514);
+                        CHECK(insertPower->getX()-child->getRight()>=30);
+                    }
+                }
+            }
+        };
+        verifyCaptionBounds();
+        auto* expert=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.expert"));CHECK(expert);
+        const auto captureHosted=[&](const char* name,float scale){
+            const auto im=editor->createComponentSnapshot(editor->getLocalBounds(),true,scale);
+            CHECK(im.isValid()&&im.getWidth()==juce::roundToInt(620.f*scale)&&im.getHeight()==juce::roundToInt(300.f*scale));
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(name);
+            if(file.existsAsFile())CHECK(file.deleteFile());
+            auto stream=file.createOutputStream();CHECK(stream&&juce::PNGImageFormat().writeImageToStream(im,*stream));
+        };
+        captureHosted("vocal-delay-hosted-active-100.png",1.f);
+        captureHosted("vocal-delay-hosted-active-150.png",1.5f);
+        expert->onClick();verifyCaptionBounds();
+        captureHosted("vocal-delay-hosted-expert-150.png",1.5f);
+        expert->onClick();
         insertPower->onClick();
         CHECK(powerRequests==1&&bypass==HostBypass::none&&insertPower->getToggleState()&&hit->isEnabled());
         acceptPower=true;insertPower->onClick();
         CHECK(powerRequests==2&&bypass==HostBypass::slot&&!insertPower->getToggleState()&&!hit->isEnabled());
+        captureHosted("vocal-delay-hosted-bypassed-150.png",1.5f);
         insertPower->onClick();
         CHECK(powerRequests==3&&bypass==HostBypass::none&&insertPower->getToggleState()&&hit->isEnabled());
         CHECK(!live.musicFollowing()); // deterministic manual startup, not a fabricated music lock

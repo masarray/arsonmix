@@ -12,7 +12,11 @@ test('only caption background can start host drag for the four unhandled native 
   assert.match(window,/mouseUp\(const juce::MouseEvent& event\) override \{\s*nativeCaptionDrag_\.end\(\)/);
   const eq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
   assert.match(eq,/rect\(9,9,942,36\)\.contains\(p\)&&!headerCommandAt\(p\)/);
-  assert.match(eq,/const int command=headerCommandAt\(p\);[\s\S]*?command==8\)togglePower\(\)/);
+  // JUCE child hit targets consume button clicks before parent caption drag.
+  assert.match(eq,/addAndMakeVisible\(power_\);power_\.setComponentID\("dynamic-eq\.power"\)/);
+  assert.match(eq,/addAndMakeVisible\(close_\);[^;]+;close_\.setComponentID\("dynamic-eq\.close"\)/);
+  assert.match(eq,/power_\.onClick=\[this\]\{[\s\S]*?togglePower\(\);\s*\};/);
+  assert.doesNotMatch(eq,/command==\d+\)togglePower\(\)/);
 });
 test('popup Power writes the same durable logical rack intent, not a detached processor setting',()=>{
   const writer=main.split('bool submitLogicalSlotPower(')[1].split('void bindLogicalEditorRackPower')[0];
@@ -59,7 +63,10 @@ test('8D SonKu and default native FX captions use the same accepted Power face',
   assert.match(control,/state_==FxCaptionPower::active,juce::dontSendNotification/);
   assert.doesNotMatch(control,/setClickingTogglesState\(true\)/);
   const dynamicEq=read(stem+'dynamic_eq/DynamicEqEditor.h');
-  assert.match(dynamicEq,/paintSonKuCaptionPower\(g,rect\(629,15,23,24\),\s*[^;]*powerAvailable\(\),hoverAlpha\(b\)>0\.f,pressAlpha\(b\)>0\.f,false\)/);
+  assert.match(dynamicEq,/FxCaptionPowerControl power_\{"Dynamic EQ power"\}/);
+  assert.match(dynamicEq,/power_\.setBounds\(rect\(892,15,24,24\)[^;]+;\s*close_\.setBounds\(rect\(922,15,24,24\)/);
+  assert.match(dynamicEq,/power_\.present\(hostPower_==2\?Power::inheritedBypass:!available\?Power::unavailable:\s*bypassed\(\)\?Power::bypassed:Power::active,available\)/);
+  assert.doesNotMatch(dynamicEq,/paintSonKuCaptionPower\(g,rect\(629,15,/);
 
   const overlay=read('src/NativeBuiltInFxBypassOverlay.h');
   assert.match(overlay,/builtInFxBypassAmber=0xffffa53cu/);
