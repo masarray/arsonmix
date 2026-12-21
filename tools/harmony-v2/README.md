@@ -236,7 +236,7 @@ python scripts/harmony_v2_phrase_ab.py --archive vocadito.zip \
   --beta ./harmony-beta --candidate ./harmony-candidate --out ./phrase-evidence
 ```
 
-The audit writes numerical reports, not audio, by default. Per-clip
+The audit writes numerical reports, not audio, by default. With both executables built from the current `verify_phrase_ab.cpp` harness, add `--audition-clips 4,12,22,34` to export blind RMS-matched A/B WAVs at one and three voices, with lead and backing-only. Keep `audition/REVEAL.json` closed until after listening; the archive remains a separately downloaded CC BY 4.0 input. Per-clip
 outliers still warrant listening, even when aggregate note agreement is
 within the paired baseline tolerance.
 

@@ -4,8 +4,10 @@
 #include <vector>
 #include <cstdio>
 #include "verify_musical_m3.h"
+#include "verify_live_chord.h"
 namespace arsonmix::harmony_v2 {
 inline bool verifySemanticM1(){
+    if(!verifyLiveChordPCM()){std::fputs("Harmony V2 chord guide PCM regression\n",stderr);return false;}
     constexpr double pi=3.14159265358979323846;
     constexpr double rate=48000.,source=146.8324;
     const auto tone=[&](bool pure=false){std::vector<float> x(96000);for(std::size_t i=0;i<x.size();++i)x[i]=float(.23*std::sin(2*pi*source*i/rate)+(pure?0.:.12*std::sin(4*pi*source*i/rate)+.05*std::sin(6*pi*source*i/rate)));return x;};

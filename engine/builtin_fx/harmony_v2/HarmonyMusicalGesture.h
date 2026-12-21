@@ -2,6 +2,7 @@
 #pragma once
 #include "HarmonyVoiceCore.h"
 #include "HarmonyBackingExpression.h"
+#include "HarmonyChordPlan.h"
 namespace arsonmix::harmony_v2 {
 // Slew the absolute backing frequency, not the ratio: when lead F0
 // jumps, ratio slew alone can overshoot the intended harmony note.
@@ -73,18 +74,33 @@ public:
         // steady/glide for one detector frame. Bound wet-only intonation.
         return std::clamp((note_-float(anchor_))*.86f,-.82f,.82f);
     }
-    void clearRegisters() noexcept {registers_.fill(-1000.f);octaves_.fill(99);}
-    Voicing plan(float hz,const PreparedControls& settings,double rate) noexcept {
+    void clearRegisters() noexcept {
+        registers_.fill(-1000.f);octaves_.fill(99);baseMidi_.fill(-1);planAnchor_=-1;
+    }
+    Voicing plan(float hz,const PreparedControls& settings,double rate,int chordRoot=-1,int chordQuality=-1) noexcept {
         if(anchor_<0||hz<65.f||hz>900.f||!std::isfinite(hz))return {};
         Voicing out;out.sourcePeriod=float(rate/hz);
-        const auto notes=planVoices(anchor_,settings.values.key,settings.values.scale);
-        if(!notes)return out;
-        const float input=69.f+12.f*std::log2(hz/440.f);
         const auto count=std::min<std::size_t>(settings.values.voices,3);
+        const bool guided=chordRoot>=0&&chordRoot<12&&(chordQuality==0||chordQuality==1);
+        if(!guided){chordRoot=-1;chordQuality=-1;}
+        if(planAnchor_!=anchor_||planKey_!=settings.values.key||planScale_!=settings.values.scale||
+           planRoot_!=chordRoot||planQuality_!=chordQuality||planCount_!=count){
+            const auto next=guided?
+              planChordVoices(anchor_,settings.values.key,settings.values.scale,
+                              chordRoot,chordQuality,baseMidi_,unsigned(count)):
+              planVoices(anchor_,settings.values.key,settings.values.scale);
+            planNotes_=next.value_or(VoicePlan{});
+            planAnchor_=anchor_;planKey_=settings.values.key;planScale_=settings.values.scale;
+            planRoot_=chordRoot;planQuality_=chordQuality;planCount_=count;
+        }
+        const float input=69.f+12.f*std::log2(hz/440.f);
         for(std::size_t i=0;i<3;++i){
-            if(i>=count||!notes->targetMidi[i]){registers_[i]=-1000.f;octaves_[i]=99;continue;}
-            const float desired=float(*notes->targetMidi[i])+settings.values.pitchSemitones+backing_.contour(expression(),i);
+            if(i>=count||!planNotes_.targetMidi[i]){registers_[i]=-1000.f;octaves_[i]=99;baseMidi_[i]=-1;continue;}
+            const float written=float(*planNotes_.targetMidi[i])+settings.values.pitchSemitones;
+            const float desired=written+backing_.contour(expression(),i);
+            const float writtenInterval=written-float(anchor_);
             float chosen=0.f,best=10000.f;int chosenOctave=99;
+            bool bestFlip=true;
             for(int octave=-2;octave<=2;++octave){
                 const float target=desired+12.f*octave,interval=target-input;
                 // A previous register may stay at the legal ratio boundary
@@ -95,9 +111,22 @@ public:
                 // Preserve role identity and minimize movement between legal
                 // octave-equivalent registers; prefer nominal on first use.
                 const float cost=registers_[i]>-999.f?std::abs(target-registers_[i])+.05f*std::abs(float(octave)):std::abs(float(octave));
-                if(cost<best){best=cost;chosen=target;chosenOctave=octave;}
+                // Keep an upper backing part above (and a lower part below)
+                // the lead where the written, transposed part calls for it.
+                // Use the note centre, not the instantaneous vibrato, so
+                // crossing a near-unison crest cannot switch registers.
+                const float foldedInterval=writtenInterval+12.f*float(octave);
+                const bool flip=(writtenInterval>.05f&&foldedInterval<-.05f)||
+                                (writtenInterval<-.05f&&foldedInterval>.05f);
+                // Lexicographic preference; an out-of-range same-side
+                // part still uses a legal fold rather than falling silent.
+                if(chosenOctave==99||(!flip&&bestFlip)||(flip==bestFlip&&cost<best)){
+                    best=cost;bestFlip=flip;chosen=target;chosenOctave=octave;
+                }
             }
-            if(best<10000.f){registers_[i]=chosen;octaves_[i]=chosenOctave;out.ratios[i]=std::clamp(std::exp2((chosen-input)/12.f),.5f,2.f);}
+            if(best<10000.f){registers_[i]=chosen;octaves_[i]=chosenOctave;
+                baseMidi_[i]=*planNotes_.targetMidi[i]+12*chosenOctave;
+                out.ratios[i]=std::clamp(std::exp2((chosen-input)/12.f),.5f,2.f);}
         }
         return out;
     }
@@ -109,6 +138,10 @@ private:
     Motion motion_=Motion::unvoiced;
     HarmonyBackingExpression backing_{};
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};
-    std::array<int,3> octaves_{99,99,99};
+    std::array<int,3> octaves_{99,99,99},baseMidi_{-1,-1,-1};
+    VoicePlan planNotes_{};
+    int planAnchor_=-1,planKey_=-1,planRoot_=-1,planQuality_=-1;
+    Scale planScale_=Scale::major;
+    std::size_t planCount_=0;
 };
 }

@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/harmony-v2-native-raster.yml'
       - 'tools/harmony-v2/native-raster/CMakeLists.txt'
+      - 'tools/harmony-v2/verify_native.cpp'
 permissions:
   contents: read
 concurrency:
@@ -34,7 +35,7 @@ jobs:
         run: |
           cmake -G Ninja -S tools/harmony-v2/native-raster -B build-harmony-v2-raster \
             -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$PWD/third_party/JUCE"
-          cmake --build build-harmony-v2-raster --parallel 2 --target ARMixHarmonyV2NativeTests
+          cmake --build build-harmony-v2-raster --parallel 2 --target ARMixHarmonyV2NativeTests ARMixHarmonyV2MusicBankTests
       - name: Verify real raster under JUCE with X11
         env:
           HARMONY_V2_VISUAL_ARTIFACT_DIR: ${{ github.workspace }}/build-harmony-v2-raster/harmony-v2-evidence
@@ -45,7 +46,7 @@ jobs:
             trap "kill $wm 2>/dev/null || true" EXIT
             for i in {1..50}; do
               if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
-                ctest --test-dir build-harmony-v2-raster -R "^HarmonyV2NativeAdapterAndEditor$" --output-on-failure
+                ctest --test-dir build-harmony-v2-raster -R "^(HarmonyV2NativeAdapterAndEditor|HarmonyV2MusicSourceBank)$" --output-on-failure
                 exit
               fi
               sleep 0.1

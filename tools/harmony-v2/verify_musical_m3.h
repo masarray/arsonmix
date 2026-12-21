@@ -81,6 +81,45 @@ inline bool verifyMusicalM3(){
     auto core=std::make_unique<HarmonyVoiceCore>();if(!core->prepare(48000.))return false;
     PreparedControls p;Controls c;c.mode=Mode::harmony;c.key=0;c.scale=Scale::major;c.mix=1.f;c.widener=0;
     if(!core->prepareControls(c,p))return false;
+    // Nearest register alone can put both upper parts under the lead
+    // after C4 -> G4, and the lower part above the reverse leap.
+    HarmonyMusicalGesture roles;
+    auto settled=[&](int note,const PreparedControls& cfg){
+        Voicing v{};
+        for(int i=0;i<12;++i){
+            roles.observe(hz(float(note)),.98f,.0145f);
+            v=roles.plan(hz(float(note)),cfg,48000.);
+        }
+        return v;
+    };
+    roles.reset();(void)settled(60,p);
+    const auto cToG=settled(67,p);
+    roles.reset();(void)settled(67,p);
+    const auto gToC=settled(60,p);
+    const auto exactPart=[](float ratio,int semitones){
+        return ratio>0.f&&std::abs(12.f*std::log2(ratio)-float(semitones))<.01f;
+    };
+    if(!exactPart(cToG.ratios[0],4)||!exactPart(cToG.ratios[1],7)||!exactPart(cToG.ratios[2],-3)||
+       !exactPart(gToC.ratios[0],4)||!exactPart(gToC.ratios[1],7)||!exactPart(gToC.ratios[2],-3))return false;
+    for(const auto scale:{Scale::major,Scale::naturalMinor})for(int key=0;key<12;++key)
+        for(const float shift:{-12.f,-6.f,0.f,6.f,12.f}){
+            auto transposed=c;transposed.key=key;transposed.scale=scale;transposed.pitchSemitones=shift;
+            PreparedControls cfg{};if(!core->prepareControls(transposed,cfg))return false;
+            const int tonic=48+key;
+            roles.reset();
+            for(const int n:{tonic,tonic+7,tonic-5,tonic+12,tonic}){
+                const auto v=settled(n,cfg);
+                const auto nominal=planVoices(n,key,scale);
+                if(!nominal||roles.anchor()!=n)return false;
+                for(std::size_t role=0;role<3;++role){
+                    if(!nominal->targetMidi[role]||v.ratios[role]<.5f||v.ratios[role]>2.f)return false;
+                    const float intended=float(*nominal->targetMidi[role]-n)+shift;
+                    const float rendered=12.f*std::log2(v.ratios[role]);
+                    if(std::abs(std::remainder(rendered-intended,12.f))>.16f)return false;
+                    if((intended>.05f&&rendered<-.05f)||(intended<-.05f&&rendered>.05f))return false;
+                }
+            }
+        }
     g.observe(hz(60.f),.99f);auto neutral=g.plan(hz(60.f),p,48000.);
     g.observe(hz(60.4f),.99f);auto vibrato=g.plan(hz(60.4f),p,48000.);
     for(std::size_t role=0;role<3;++role){
