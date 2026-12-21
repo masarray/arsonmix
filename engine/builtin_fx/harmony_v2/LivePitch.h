@@ -148,6 +148,42 @@ private:
         if(seen_>=256&&(candidate==0.f||fastAttempts_>=3)){fastWait_=0;fastAttempts_=0;fastPending_=0;return false;}
         fastWait_=std::max(3,int(rate_*.003f));return true;
     }
+    float latestPeriodScore(float period,unsigned window) const noexcept {
+        const auto lag=static_cast<unsigned>(period);
+        const float fraction=period-static_cast<float>(lag);
+        float ab=0.f,energy=0.f;
+        for(unsigned i=0;i<window;++i){
+            const unsigned last=position_-1u-i;
+            const float a=ring_[last&255u], b0=ring_[(last-lag)&255u];
+            const float b=b0+fraction*(ring_[(last-lag-1u)&255u]-b0);
+            ab+=a*b;energy+=a*a+b*b;
+        }
+        return energy>.00025f?2.f*ab/energy:0.f;
+    }
+
+    bool newestConfirmsChange(float& candidate,float score) const noexcept {
+        // Only resolve nearby, well-supported note transitions. Octave
+        // ambiguity and large leaps still need the existing second frame.
+        if(!expressive_||score<.89f||candidate<.75f*hz_||candidate>1.333f*hz_)
+            return false;
+        const auto window=std::clamp(static_cast<unsigned>(rate_/candidate),16u,40u);
+        const float lag=rate_/candidate;
+        const float center=std::round(lag);
+        const float a=latestPeriodScore(center-1.f,window);
+        const float b=latestPeriodScore(center,window);
+        const float c=latestPeriodScore(center+1.f,window);
+        if(b<a||b<c||a+c>=2.f*b) return false;
+        const float correction=.5f*(a-c)/(a-2.f*b+c);
+        const float refined=center+correction;
+        const float peak=b-.25f*(a-c)*correction;
+        if(std::abs(refined-lag)>.035f*lag||peak<.93f||
+           peak-latestPeriodScore(rate_/hz_,window)<.23f) return false;
+        const float hz=rate_/refined;
+        if(hz<65.f||hz>900.f) return false;
+        candidate=hz;
+        return true;
+    }
+
     void updatePitch() noexcept
     {
         const auto best = *std::max_element(scores_.begin()+minLag_, scores_.begin()+maxLag_+1);
@@ -183,7 +219,7 @@ private:
         if (hz_ == 0.f || std::abs(candidate-hz_) < .07f*hz_) {
             hz_ = hz_ == 0.f ? candidate : hz_ + (expressive_?.7f:.4f)*(candidate-hz_);
             pending_ = 0.f;
-        } else if (std::abs(candidate-pending_) < .04f*candidate) {
+        } else if (std::abs(candidate-pending_) < .04f*candidate || newestConfirmsChange(candidate,candidateScore)) {
             hz_ = candidate;
             pending_ = 0.f;
         } else {

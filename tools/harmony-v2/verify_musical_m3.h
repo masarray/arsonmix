@@ -5,7 +5,35 @@
 #include <cstdio>
 #include <memory>
 namespace arsonmix::harmony_v2 {
+inline bool verifyFreshHarmonyTransition(){
+    constexpr double rate=48000.,turn=6.2831853071795864769;
+    constexpr int change=19200,readback=20992;
+    std::vector<float> dry(24000);
+    double phase=0.;
+    for(std::size_t i=0;i<dry.size();++i){
+        phase+=turn*(i<change?330.:294.)/rate;
+        dry[i]=float(.125*(std::sin(phase)+.25*std::sin(2.*phase+.3)+.16*std::sin(3.*phase-.5)));
+    }
+    auto a=std::make_unique<HarmonyLiveRenderer>();
+    auto b=std::make_unique<HarmonyLiveRenderer>();
+    Controls c;c.mode=Mode::harmony;c.voices=3;c.mix=.5f;
+    if(!a->prepare(rate)||!b->prepare(rate)||!a->setControls(c)||!b->setControls(c)
+       ||a->latencySamples()!=0||b->latencySamples()!=0) return false;
+    auto l=dry,r=dry,p=dry,q=dry;
+    a->process(l.data(),r.data(),readback);
+    // The old detector still held about 329 Hz here. The recent period
+    // must corroborate the roughly 294 Hz step before accepting it.
+    if(std::abs(a->trackedHz()-294.f)>1.f||a->musicalAnchor()!=62) return false;
+    a->process(l.data()+readback,r.data()+readback,int(dry.size())-readback);
+    for(int i=0;i<int(dry.size());i+=73)
+        b->process(p.data()+i,q.data()+i,std::min(73,int(dry.size())-i));
+    return l==p&&r==q;
+}
 inline bool verifyMusicalM3(){
+    if(!verifyFreshHarmonyTransition()){
+        std::fputs("Harmony V2 fresh note transition regression\n",stderr);
+        return false;
+    }
     constexpr double pi=3.14159265358979323846;
     const auto hz=[](float note){return 440.f*std::exp2((note-69.f)/12.f);};
     HarmonyMusicalGesture g;g.observe(hz(60.f),.95f);
