@@ -20,17 +20,19 @@ inline constexpr std::array<Rect,6> lcds{{
 inline constexpr std::array<Rect,6> labels{{
     {16,211,116,16},{708,211,116,16},{26,378,116,16},
     {146,378,116,16},{578,378,116,16},{698,378,116,16}}};
-inline constexpr Rect preset{50,12,154,30},compare{212,12,46,30},brand{274,12,150,30},
-    mode{444,12,106,30},keyCaption{562,12,32,30},key{598,12,50,30},scaleCaption{658,12,43,30},
-    scale{705,12,119,30},bypass{16,12,26,30};
+inline constexpr int captionHeight=48;
+inline constexpr Rect preset{22,12,145,30},compare{175,12,44,30},brand{232,12,145,30},
+    mode{390,12,105,30},keyCaption{506,12,26,30},key{536,12,45,30},scaleCaption{588,12,38,30},
+    scale{630,12,126,30},bypass{766,15,24,24},close{796,15,24,24};
 inline constexpr std::array<Rect,3> voiceButtons{{{388,226,20,20},{530,226,20,20},{672,226,20,20}}};
 constexpr bool contains(Rect a,Rect b){return b.x>=a.x&&b.y>=a.y&&b.x+b.w<=a.x+a.w&&b.bottom()<=a.bottom();}
 constexpr bool within(Rect r){return r.w>0&&r.h>0&&contains({0,0,width,height},r);}
 constexpr bool intersects(Rect a,Rect b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.bottom()&&b.y<a.bottom();}
-inline constexpr std::array<Rect,17> hitTargets{{dials[0],dials[1],dials[2],dials[3],dials[4],dials[5],dials[6],dials[7],
-    preset,compare,key,scale,bypass,voiceButtons[0],voiceButtons[1],voiceButtons[2],mode}};
+inline constexpr std::array<Rect,18> hitTargets{{dials[0],dials[1],dials[2],dials[3],dials[4],dials[5],dials[6],dials[7],
+    preset,compare,key,scale,bypass,voiceButtons[0],voiceButtons[1],voiceButtons[2],mode,close}};
 constexpr bool valid(){
-    for(auto r:{preset,compare,mode,key,scale,bypass,brand,keyCaption,scaleCaption})if(!contains(headerInterior,r))return false;
+    if(bypass.y!=close.y||bypass.w!=close.w||close.x-bypass.x-bypass.w!=6)return false;
+    for(auto r:{preset,compare,mode,key,scale,bypass,brand,keyCaption,scaleCaption,close})if(!contains(headerInterior,r))return false;
     for(auto r:voiceButtons)if(!contains(voices,r))return false;
     if(!contains(filterReadouts,hpValue)||!contains(filterReadouts,lpValue)||intersects(hpValue,dials[6])||intersects(lpValue,dials[7]))return false;
     if(!contains(content,piano)||!contains(content,voices)||piano.bottom()>=voices.y

@@ -12,6 +12,7 @@ struct HarmonyV2EditorVisualProbe {
         e.visual_=s;e.advancePresentation(fresh);
     }
     static const auto& notes(const HarmonyV2Editor& e){return e.piano_;}
+    static int leadLight(const HarmonyV2Editor& e){return e.lights_[0].brightness;}
     static bool stationaryChassis(const juce::Image& idle,const juce::Image& active){
         const auto in=[](int x,int y,layout::Rect r){
             return x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.bottom();
@@ -49,7 +50,7 @@ struct HarmonyV2EditorVisualProbe {
             if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
         }
-        const std::array<const juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
+        const std::array<const juce::Component*,18> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_,&e.close_}};
         for(std::size_t i=0;i<controls.size();++i){
             auto expected=HarmonyV2Editor::rect(layout::hitTargets[i]);
             if(controls[i]==&e.bypass_){
@@ -61,7 +62,7 @@ struct HarmonyV2EditorVisualProbe {
         return true;
     }
     static bool hitRouting(HarmonyV2Editor& e){
-        const std::array<juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
+        const std::array<juce::Component*,18> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_,&e.close_}};
         // JUCE getComponentAt() rejects an invisible root, even for offscreen
         // snapshots. Exercise both lifecycle states without creating a desktop peer.
         e.setVisible(false);
@@ -84,17 +85,44 @@ struct HarmonyV2EditorVisualProbe {
         }
         return true;
     }
+    static int captionInk(const juce::Image& image,bool green){
+        int total=0;
+        for(int y=0;y<image.getHeight();++y)for(int x=0;x<image.getWidth();++x){
+            const auto p=image.getPixelAt(x,y);
+            if(green ? p.getGreen()>p.getRed()+32&&p.getGreen()>p.getBlue()+32
+                     : p.getRed()>165&&p.getRed()>p.getGreen()+24&&p.getGreen()>p.getBlue()+24)++total;
+        }
+        return total;
+    }
+    static bool closeRaster(HarmonyV2Editor& e){
+        const auto warmth=[&](bool hover,bool pressed){
+            juce::Image image(juce::Image::ARGB,24,24,true);
+            juce::Graphics g(image);
+            e.close_.paintButton(g,hover,pressed);
+            int total=0;
+            for(int y=0;y<24;++y)for(int x=0;x<24;++x){
+                const auto p=image.getPixelAt(x,y);
+                total+=std::max(0,int(p.getRed())-int(p.getGreen()))*int(p.getAlpha())/255;
+            }
+            return total;
+        };
+        return warmth(true,false)>warmth(false,false)+150
+            &&warmth(true,true)>warmth(true,false)+150;
+    }
     static bool powerRouting(HarmonyV2Editor& e){
         HarmonyV2Editor::HostPower state{true,false,false,false};int writes=0;
         e.bindHostPower([&](bool bypass){++writes;state.slot=bypass;return true;},[&]{return state;});
         const bool initiallyOn=e.bypass_.isEnabled()&&e.bypass_.getToggleState();
-        e.bypass_.onClick();const bool off=state.slot&&!e.bypass_.getToggleState()&&writes==1;
+        const int green=captionInk(e.bypass_.createComponentSnapshot(e.bypass_.getLocalBounds()),true);
+        e.bypass_.onClick();
+        const int orange=captionInk(e.bypass_.createComponentSnapshot(e.bypass_.getLocalBounds()),false);
+        const bool off=state.slot&&!e.bypass_.getToggleState()&&writes==1;
         e.bypass_.onClick();const bool on=!state.slot&&e.bypass_.getToggleState()&&writes==2;
         state.rack=true;e.refresh();const bool rackBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
         state.rack=false;state.global=true;e.refresh();const bool globalBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
         const bool unchanged=writes==2;
         e.bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
-        return initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged;
+        return initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged&&green>3&&orange>3&&closeRaster(e);
     }
     static bool extendedRouting(HarmonyV2Editor& e){
         const auto baseline=e.fx_.values();
@@ -328,6 +356,12 @@ int main(){
             CHECK(HarmonyV2EditorVisualProbe::atomicPianoTile(*h));
             CHECK(diffRect(snapshot,active,layout::voices)>8);
             CHECK(saveSnapshot(active,"02-voiced"));
+            CHECK(HarmonyV2EditorVisualProbe::leadLight(*h)==12);
+            CHECK(diffRect(snapshot,active,{153,96,533,28})>100); // accepted-voice wave behind keybed
+            auto briefGap=visual;briefGap.pitchHz=0.f;briefGap.stems=0;
+            HarmonyV2EditorVisualProbe::step(*h,briefGap,true);
+            CHECK(HarmonyV2EditorVisualProbe::leadLight(*h)==12); // no dropout strobe on a single frame
+            HarmonyV2EditorVisualProbe::step(*h,visual,true);
             HarmonyV2EditorVisualProbe::step(*h,visual,true);
             const auto held=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffPiano(active,held)==0); // no autonomous drawing for a held note

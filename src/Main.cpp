@@ -466,7 +466,8 @@ public:
         const bool delayOwnsCaption=delayEditor&&delayEditor->usesMixerCaption();
         if(delayOwnsCaption)delayEditor->bindHostClose([this]{closeButtonPressed();});
         const bool editorHasClose=delayOwnsCaption||dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
-            dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
+            dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr||
+            dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor)!=nullptr
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             ||dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)!=nullptr
             ||dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor)!=nullptr
@@ -713,6 +714,7 @@ private:
     int unhandledCaptionHeight()const noexcept {
         auto* editor=ownedEditor_.get();
         if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor);delay&&delay->usesMixerCaption())return 61;
+        if(dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor))return arsonmix::harmony_v2::layout::captionHeight;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor))return 38;
         if(dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor))return 39;
