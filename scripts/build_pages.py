@@ -5,6 +5,7 @@ from pages_public_origin import normalize_public_url, render_landing_metadata, s
 from public_fx_pages import build_fx_pages
 from public_academy import build_academy
 from public_locale import publish_home_locale
+from public_video_pages import build_video_pages
 from compile_approved_css import optimize_assets
 from approved_fx_rack_power import apply_authoritative_fx_power
 from approved_fx_rack_interaction import apply_fx_rack_interaction
@@ -42,6 +43,7 @@ landing.write_text(render_landing_metadata(landing.read_text(encoding='utf-8'),p
 # ONE approved interactive /preview/ GUI. Full venue scenes only on detail.
 build_fx_pages(dst, public_url)
 build_academy(dst, public_url)
+build_video_pages(dst, public_url)
 publish_home_locale(dst)
 # One logo source, one deterministic build for all web/PWA/favicon resources.
 subprocess.run([sys.executable,str(ROOT/'scripts/generate_brand_icons.py'),

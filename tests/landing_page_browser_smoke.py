@@ -634,6 +634,20 @@ def main():
                 assert localized.locator(".detail-preview img").evaluate("e=>e.decode().then(()=>e.naturalWidth>0)")
                 assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 localized.close()
+            for width, language in ((390, "id/"), (1366, "")):
+                tutorial = browser.new_page(viewport={"width": width, "height": 844})
+                tutorial.route("https://i.ytimg.com/**", lambda route: route.abort())
+                tutorial.route("https://www.youtube-nocookie.com/**", lambda route: route.abort())
+                tutorial.goto(site + language + "tutorials/")
+                assert tutorial.locator(".tutorial-card").count() == 5
+                assert tutorial.locator("iframe").count() == 0
+                assert tutorial.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                tutorial.locator("#android .tutorial-card a").click()
+                tutorial.wait_for_url("**/tutorials/android/")
+                assert tutorial.locator("iframe").get_attribute("src").endswith("/zYfYlYO4DBg")
+                assert tutorial.locator(".tutorial-watch").is_visible()
+                assert tutorial.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                tutorial.close()
             browser.close()
     finally:
         server.shutdown()

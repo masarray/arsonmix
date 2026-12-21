@@ -1,0 +1,27 @@
+/* Independent public tutorial surface; no player or JavaScript on the library. */
+.tutorials{margin:0;background:#0e1216;color:#eaf1f3;font:400 16px/1.58 system-ui,sans-serif}
+.tutorials *{box-sizing:border-box}.tutorials a{color:inherit;text-decoration:none}.tutorials a:focus-visible{outline:2px solid #8defc2;outline-offset:4px}
+.tutorial-shell{width:min(1120px,calc(100% - 38px));margin-inline:auto}.tutorial-header{border-bottom:1px solid #2d3e45;background:#131a20}
+.tutorial-header .tutorial-shell,.tutorial-footer .tutorial-shell{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px 20px;min-height:66px;padding-block:8px}
+.tutorial-header nav,.tutorial-footer .tutorial-shell{display:flex;align-items:center;flex-wrap:wrap;gap:9px 18px;font-size:13px}
+.tutorial-brand{display:inline-flex;align-items:center;gap:8px;font-size:19px;font-weight:750}.tutorial-cta{display:inline-block;padding:8px 13px;background:#a6ebd1;border-radius:6px;color:#102720!important;font-size:13px;font-weight:750}
+.tutorial-skip{position:absolute;top:-100px;left:12px;background:#fff;color:#000!important;padding:8px;z-index:2}.tutorial-skip:focus{top:12px}
+.tutorial-hero{padding:clamp(32px,7vw,76px) 0 30px;border-bottom:1px solid #30444b;background:radial-gradient(ellipse at 12% 25%,#71d7ab17,transparent 58%)}
+.tutorial-kicker{color:#9adeca;font:700 .77rem/1.4 system-ui,sans-serif;letter-spacing:.09em;margin:0 0 8px}
+.tutorial-hero h1{max-width:23ch;font-size:clamp(29px,5.4vw,60px);margin:0;line-height:1.07;letter-spacing:-.04em}
+.tutorial-hero>p:not(.tutorial-kicker),.tutorial-section>p,.tutorial-mobile>div>p:not(.tutorial-kicker){max-width:66ch;color:#bccbd1}
+.tutorial-back{display:inline-block;color:#a6ebd1!important;margin-bottom:12px}.tutorial-jump{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.tutorial-jump>a{padding:7px 11px;border:1px solid #425b61;border-radius:5px;font-size:13px;font-weight:650}
+.tutorial-section{padding-block:36px;scroll-margin:16px}.tutorial-section h2,.tutorial-start h2{margin:0;font-size:clamp(23px,3vw,32px);line-height:1.2}.tutorial-section>p{margin:9px 0 18px}
+.tutorial-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,226px),1fr));gap:16px}
+.tutorial-card{min-width:0;border:1px solid #35484e;border-radius:9px;overflow:hidden;background:#172126}.tutorial-card:hover{border-color:#87ddbb}
+.tutorial-card>a{display:flex;height:100%;flex-direction:column}.tutorial-image{aspect-ratio:16/9;position:relative;overflow:hidden;background:linear-gradient(150deg,#33484d,#142327)}
+.tutorial-image img{object-fit:cover;width:100%;height:100%;display:block}.tutorial-play,.tutorial-duration{position:absolute;background:#0e1519ed;color:#eefff5;font-size:12px;font-weight:700;border:1px solid #94b0ad60}
+.tutorial-play{top:50%;left:50%;transform:translate(-50%,-50%);border-radius:50%;width:39px;height:39px;display:grid;place-items:center;padding-left:2px}
+.tutorial-duration{bottom:8px;right:8px;border-radius:4px;padding:1px 5px}.tutorial-card-copy{display:flex;flex:1;flex-direction:column;padding:13px}
+.tutorial-card h3{font-size:16px;margin:0;line-height:1.23}.tutorial-card p{color:#bdcbd0;font-size:13px;margin:7px 0 10px;line-height:1.45}.tutorial-card strong{color:#a6ebd1;font-size:13px;margin-top:auto}
+.tutorial-mobile{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(240px,.65fr);gap:clamp(15px,4vw,36px);border-top:1px solid #30444b}
+.tutorial-watch{margin:25px 0;max-width:880px}.tutorial-watch iframe{display:block;width:100%;height:auto;aspect-ratio:16/9;border:1px solid #43565e;border-radius:9px;background:#080c0f}
+.tutorial-watch figcaption{font-size:13px;color:#bdcbd0;margin-top:8px}.tutorial-watch figcaption a{color:#a6ebd1}
+.tutorial-start{max-width:74ch;padding:0 0 35px}.tutorial-start p,.tutorial-start li{color:#bdcbd0}.tutorial-footer{border-top:1px solid #30444b;color:#bdcbd0}
+@media(max-width:580px){.tutorial-mobile{grid-template-columns:1fr}.tutorial-header .tutorial-shell{gap:8px}.tutorial-header nav{gap:8px}.tutorial-shell{width:calc(100% - 28px)}}
