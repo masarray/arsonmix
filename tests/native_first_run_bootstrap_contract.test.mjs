@@ -165,7 +165,8 @@ test('Smart I/O toast is driven by exact output and UI Apply receipts, not a fak
   assert.match(ack,/requestId[\s\S]*?smartIoRequest/);
   assert.match(ack,/acceptedByPanel/);
   assert.match(ack,/ACCEPTED_LIVE[\s\S]*?driverReadbackStale[\s\S]*?authorized/);
-  assert.match(ack,/mixerBound[\s\S]*?outputMuted[\s\S]*?Stage::routeReady/);
+  assert.match(ack,/mixerBound[\s\S]*?outputMuted[\s\S]*?if\(live\)\{[\s\S]*?setSmartIoPlaybackDevice\(output,MixerAudioStatus::running\)/);
+  assert.doesNotMatch(ack,/Stage::routeReady|Stage::deviceReady|Audio belum jalan/);
   const timer=toast.split('void timerCallback() override {')[1].split('void visibilityChanged()')[0];
   assert.doesNotMatch(timer,/phase\s*=\s*Stage::(?!standby)|present\(/);
   assert.match(toast,/setInterceptsMouseClicks\(false,true\)/);
@@ -635,7 +636,9 @@ test('healthy informational status auto-closes only the bubble; choices remain v
   assert.match(toast,/return phase==Stage::standby&&!bubbleDismissed&&!hasActions\(\)&&!choiceSelected&&\s*!paintedPlaybackDevice.isEmpty\(\)&&\(paintedAudioStatus==MixerAudioStatus::working/);
   assert.match(toast,/if\(life\)return;[^\n]*\n\s*started=[^\n]*\n\s*life=5000u;/);
   assert.match(toast,/if\(isNarration\(phase\)\|\|idleInfoCanExpire\(\)\)closeChatBubble\(\);/);
-  assert.match(toast,/if\(\(life&&!hasActions\(\)\)\|\|\(bubbleDismissed&&!deviceChanged\)\)return;/);
+  const playbackStatus=toast.split('void setPlaybackDeviceName(')[1].split('void setPlaybackAudioStatus(')[0];
+  assert.match(playbackStatus,/if\(bubbleDismissed&&!deviceChanged\)return;\s*refreshIdle\(false\)/);
+  assert.doesNotMatch(playbackStatus,/if\(\(life&&!hasActions/);
 });
 
 test('robot painter waits for next motion cue without delaying bubble expiry',()=>{
