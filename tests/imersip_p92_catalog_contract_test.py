@@ -134,9 +134,9 @@ class ImerSipP92Contract(unittest.TestCase):
         self.assertIn('place(knobs_[5],908,510,98,94)',ui)
         self.assertIn('place(labels_[5],884,484,139,22)',ui)
         self.assertIn('label.setComponentID(',ui)
-        self.assertIn("g.fillRect(0,461,1100,219)",source(
+        self.assertIn("g.drawImageAt(controlDeck(),0,461)",source(
             "engine/builtin_fx/ImerSipP92VisualSkin.h"))
-        self.assertIn("juce::Colour(0xff151a20)",source(
+        self.assertIn("static const auto deck=[]",source(
             "engine/builtin_fx/ImerSipP92VisualSkin.h"))
         self.assertNotIn("draw(g,panel_",source(
             "engine/builtin_fx/ImerSipP92VisualSkin.h"))
@@ -171,8 +171,8 @@ class ImerSipP92Contract(unittest.TestCase):
         self.assertIn("residentVenueCount() const noexcept",skin)
         self.assertNotIn("RectanglePlacement::fillDestination",skin)
         self.assertIn("const int x=252+317*col",ui)
-        self.assertIn('button.getComponentID()=="imersip.power"',skin)
-        self.assertIn("powerRing.addCentredArc",skin)
+        self.assertNotIn('button.getComponentID()=="imersip.power"',skin)
+        self.assertNotIn("powerRing.addCentredArc",skin)
         self.assertNotIn("BinaryData::button_normal_png",skin)
 
         for old_path in (

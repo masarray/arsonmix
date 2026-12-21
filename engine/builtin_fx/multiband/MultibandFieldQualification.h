@@ -81,6 +81,7 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
                 juce::FileOutputStream jpegStream(review);juce::JPEGImageFormat jpeg;jpeg.setQuality(.78f);
                 require(jpegStream.openedOk()&&jpeg.writeImageToStream(image.rescaled(832,448),jpegStream),"write native review image");
             }
+            return image;
         };
         std::array<float,128> l{},r{};std::uint64_t sample=0;
         auto block=[&](bool bypass){
@@ -95,7 +96,23 @@ inline int run(const juce::File& output,const juce::String& source,std::unique_p
         click("multiband.band.2");click("multiband.display.2");require(p.requested()==neutral,"navigation audio-neutral");
         slider("multiband.slider.0",.37);slider("multiband.threshold",.60);
         require(p.requested().band[2].compressor.ratio>1.&&std::abs(p.requested().band[2].compressor.threshold+32.)<.001,"canonical mapping");
-        settle();screenshot("selected");
+        settle();const auto selected=screenshot("selected");
+        // Check the actual JUCE paint, not the colour constants. Crop to the rose
+        // response; exclude the band tabs, transfer plot, and power button.
+        auto roseCore=[](const juce::Image& image){
+            int pixels=0;
+            for(int y=113;y<219;++y)for(int x=400;x<526;++x){
+                const auto c=image.getPixelAt(x,y);
+                if(c.getRed()>190&&int(c.getRed())-int(c.getGreen())>83
+                   &&int(c.getBlue())-int(c.getGreen())>28)++pixels;
+            }
+            return pixels;
+        };
+        click("multiband.bandBypass.2");settle();
+        const auto bypassedBand=screenshot("band-bypass");
+        require(roseCore(selected)>28&&roseCore(selected)>roseCore(bypassedBand)+24,
+                "selected native response is visibly brighter than band bypass");
+        click("multiband.bandBypass.2");settle();
         const auto edited=p.requested();click("multiband.link");slider("multiband.slider.0",.45);settle();
         require(p.accepted().band[0].compressor.ratio>1.,"relative link");
         click("multiband.undo");settle();require(p.accepted()==edited,"group undo");

@@ -100,36 +100,61 @@ inline const juce::Image& plate(){
     }();
     return cached;
 }
+// Local Figma rail and cap use the same circle. Bake the metal once;
+// control repaints add only the value arc and moving needle.
 struct Dials {
-    std::unique_ptr<juce::Drawable> rail=svg(art::keydeck_rail_svg,art::keydeck_rail_svgSize);
-    std::unique_ptr<juce::Drawable> spindle=svg(art::keydeck_spindle_svg,art::keydeck_spindle_svgSize);
-    std::array<std::unique_ptr<juce::Drawable>,4> markers{{
-        svg(art::keydeck_color50_svg,art::keydeck_color50_svgSize),svg(art::keydeck_space_svg,art::keydeck_space_svgSize),
-        svg(art::keydeck_wet_svg,art::keydeck_wet_svgSize),svg(art::keydeck_gain_svg,art::keydeck_gain_svgSize)
-    }};
-    juce::Image cap=juce::ImageFileFormat::loadFrom(art::keydeck_cap_png,art::keydeck_cap_pngSize);
-    void draw(juce::Graphics& g,int id,Rect r,float v)const{
-        const float cx=r.getCentreX(),cy=r.getCentreY();
-        authored(g,spindle.get(),{cx-39,cy-39,78,78});
-        g.drawImage(cap,{cx-36.5f,cy-36.5f,73,73},juce::RectanglePlacement::stretchToFit);
-        authored(g,rail.get(),r);
-        constexpr std::array<float,4> defaults{{.5f,.6f,.45f,2.f/3.f}};
-        if(std::abs(v-defaults[unsigned(id)])<.0001f&&markers[unsigned(id)]){
-            authored(g,markers[unsigned(id)].get(),r);return;
+    static Rect circle(juce::Point<float> center,float diameter) {
+        return {center.x-diameter*.5f,center.y-diameter*.5f,diameter,diameter};
+    }
+    const juce::Image base=[]{
+        juce::Image layer(juce::Image::ARGB,100,100,true);
+        juce::Graphics g(layer);
+        const juce::Point<float> center{50.f,50.f};
+        const auto spindle=circle(center,78.f);
+        g.setColour(ink(0x53080d0b));g.fillEllipse(spindle.expanded(.7f).translated(0.f,1.6f));
+        juce::ColourGradient steel(ink(0xff596961),50.f,11.f,ink(0xffd3dfd3),50.f,89.f,false);
+        steel.addColour(.40,ink(0xff84928b));steel.addColour(.71,ink(0xffb2c0b5));
+        g.setGradientFill(steel);g.fillEllipse(spindle);
+        const auto face=circle(center,64.f);
+        g.setColour(ink(0x7d0c1310));g.fillEllipse(face.expanded(1.f).translated(0.f,.7f));
+        {
+            juce::Graphics::ScopedSaveState clipped(g);
+            juce::Path mask;mask.addEllipse(face);
+            g.reduceClipRegion(mask);
+            g.setGradientFill(juce::ColourGradient(ink(0xffaab2ad),50.f,18.f,ink(0xff343f3a),50.f,82.f,false));
+            g.fillEllipse(face);
+            const auto cap=juce::ImageFileFormat::loadFrom(art::keydeck_cap_png,art::keydeck_cap_pngSize);
+            if(cap.isValid()){
+                g.setColour(juce::Colours::white); // no inheritance from the shadow
+                g.drawImage(cap,face.expanded(6.5f),juce::RectanglePlacement::fillDestination);
+            }
         }
+        g.setColour(ink(0x75d3dbd6));g.drawEllipse(face.reduced(.4f),.65f);
+        const auto rail=svg(art::keydeck_rail_svg,art::keydeck_rail_svgSize);
+        authored(g,rail.get(),{0.f,0.f,100.f,100.f});
+        return layer;
+    }();
+    void draw(juce::Graphics& g,int id,Rect r,float v)const{
+        const auto center=r.getCentre();
+        g.setColour(juce::Colours::white);
+        g.drawImage(base,circle(center,100.f),juce::RectanglePlacement::stretchToFit);
         constexpr float start=-juce::MathConstants<float>::pi*.75f;
-        const float angle=start*(1-2*v);
+        const float angle=start*(1-2*juce::jlimit(0.f,1.f,v));
         const bool amber=id==2;
         if(v>0.f){
-            juce::Path p;p.addCentredArc(cx,cy,43,43,0,start,angle,true);
-            g.setColour(ink(amber?0x38e7ac63:0x387ee7b5));
-            g.strokePath(p,juce::PathStrokeType(7.15f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            g.setColour(ink(amber?0xfff4cc8e:0xffa9e9cd));
-            g.strokePath(p,juce::PathStrokeType(3.25f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            juce::Path p;p.addCentredArc(center.x,center.y,43.f,43.f,0.f,start,angle,true);
+            const auto stroke=[&](Ink color,float width){
+                g.setColour(ink(color));
+                g.strokePath(p,juce::PathStrokeType(width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            };
+            stroke(amber?0x42ff9e18:0x420bff9a,8.2f);
+            stroke(amber?0xbaefa329:0xba28f5a6,4.8f);
+            stroke(amber?0xffffbd53:0xff62f6b2,3.15f);
+            stroke(amber?0xffffe6a3:0xffb9ffdf,1.05f);
         }
-        const Rect dot(cx+27.f*std::sin(angle)-2.65f,cy-27.f*std::cos(angle)-2.65f,5.3f,5.3f);
-        g.setColour(ink(amber?0xffffe3b7:0xffe0ffea));g.fillEllipse(dot);
-        g.setColour(ink(0xff35574d));g.drawEllipse(dot,.65f);
+        const auto pointer=center.getPointOnCircumference(27.f,angle);
+        g.setColour(ink(amber?0xffffe3b7:0xffe0ffea));g.fillEllipse(circle(pointer,5.3f));
+        g.setColour(ink(0xff35574d));g.drawEllipse(circle(pointer,5.3f),.65f);
     }
 };
 }
