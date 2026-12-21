@@ -416,6 +416,7 @@ private:
             g.setGradientFill(juce::ColourGradient(juce::Colour(0x38020507),foot,
                 juce::Colours::transparentBlack,foot.translated(diameter*.32f,0.f),true));
             g.fillEllipse(juce::Rectangle<float>{0.f,0.f,diameter*.61f,diameter*.23f}.withCentre(foot));
+            g.setOpacity(1.f); // the shadow fill must not tint the photographed cap
             armix::ui::titanium_fx::paintKnob(g,x,y,w,h,n,a,z,colour,art().cap,
                 id=="limiter.release"&&!manualRelease?Lamp::inactive:Lamp::bright,diameter,
                 rotorCapScale,.48f,true,rotorCapOffset); // cap, arc and pointer share one optical axis

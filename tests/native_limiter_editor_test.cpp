@@ -31,6 +31,21 @@ struct LimiterNativeEditorTestPeer {
         }
         return true;
     }
+    static bool rotorCapIsOpaqueOnActualRender(LimiterNativeEditor& e){
+        const auto centrePixel=[&](juce::Colour underlay) {
+            juce::Image raster(juce::Image::RGB,80,80,true);
+            juce::Graphics g(raster);g.fillAll(underlay);
+            e.look.drawRotarySlider(g,0,0,80,80,.25f,
+                float(juce::MathConstants<double>::pi*1.25),float(juce::MathConstants<double>::pi*2.75),e.dials[0]);
+            return raster.getPixelAt(40,40);
+        };
+        const auto onRed=centrePixel(juce::Colours::red);
+        const auto onGreen=centrePixel(juce::Colours::green);
+        // Original cap raster stores alpha 254 at its centre; tolerate rounding of that one alpha step.
+        return std::abs(int(onRed.getRed())-int(onGreen.getRed()))<=2&&
+            std::abs(int(onRed.getGreen())-int(onGreen.getGreen()))<=2&&
+            std::abs(int(onRed.getBlue())-int(onGreen.getBlue()))<=2&&onRed.getRed()<100;
+    }
     static bool loudnessPalette(){
         using namespace armix::lms;
         const auto target=LimiterProcessor::targets[0].lufs;
@@ -75,6 +90,8 @@ int main(int argc,char** argv){
     check(LimiterNativeEditorTestPeer::loudnessPalette(),"profile colors distinguish loudness window and peak ceiling");
     check(LimiterNativeEditorTestPeer::hasCentredRotorAndDotoReadouts(*native),
           "larger rotor is coaxial with the arc and all editable readouts use the embedded Doto face");
+    check(LimiterNativeEditorTestPeer::rotorCapIsOpaqueOnActualRender(*native),
+          "the actual JUCE rotation paint does not let the underlay bleed through the cap centre");
     check(LimiterNativeEditorTestPeer::hasApprovedFigmaGeometry(*native),"native controls and panels match approved Figma frame at 704x467");
     int power=0;
     bool admitted=true;
