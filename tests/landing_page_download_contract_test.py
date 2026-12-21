@@ -166,7 +166,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("macOS and Linux have earlier alpha previews", html)
             self.assertIn('href="./tutorials/"', html)
             self.assertIn('href="./tutorials/android/"', html)
-            self.assertIn("No public Android release APK is listed yet", html)
+            self.assertIn("No public Android release yet. Follow the guide to try the test version.", html)
             self.assertIn("Run the Windows installer, then open ArSonMix", html)
             self.assertIn("Browser Runtime included in Setup", html)
             self.assertIn('href="#getting-started"', html)
