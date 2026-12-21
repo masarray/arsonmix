@@ -228,6 +228,8 @@ private:
             {
                 juce::Graphics::ScopedSaveState saved(g);
                 juce::Path face;face.addEllipse(cap);g.reduceClipRegion(face);
+                // Keep the metal cap at full opacity after painting its contact shadow.
+                g.setOpacity(1.f);
                 g.drawImage(art().knob,cap.expanded(cap.getWidth()*.13f),juce::RectanglePlacement::stretchToFit);
             }
             const auto angle=start+(end-start)*pos;
