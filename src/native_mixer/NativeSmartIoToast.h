@@ -21,7 +21,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=410,preferredHeight=148,recoveryHeight=184;
-    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, goal };
+    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, outputEvent, goal };
     static bool useIndonesian(juce::String language,juce::String region){
         language=language.trim().toLowerCase().replaceCharacter('_','-');
         region=region.trim().toUpperCase();
@@ -494,6 +494,21 @@ public:
         if(isNarration(stage)){
             if(phase==stage&&device==message.endpoint&&hint==message.detail&&!bubbleDismissed)return true;
             const auto now=juce::Time::getMillisecondCounter();
+            if(stage==Stage::outputEvent){
+                speechQueue.discardIf([](const Speech& old){return old.stage==Stage::outputEvent;});
+                if(phase==stage&&!bubbleDismissed){
+                    // Replace an obsolete hot-plug message without a second entrance.
+                    device=message.endpoint;
+                    hint=message.detail;
+                    setDescription(device+" - "+hint);
+                    started=now-speechEntranceMs;
+                    life=speechEntranceMs+AssistantSpeechQueue<Speech>::readTime(hint.length());
+                    narrationEntranceSettled=true;setBubbleControlAlpha(1.f);
+                    resized();repaint();
+                    scheduleNextFrame(speechEntranceMs);
+                    return true;
+                }
+            }
             // Real device/apply prompts own the interaction, not the FIFO.
             // A verified result may finish a non-interactive preparation.
             if(!speechQueue.empty()||languagePending||phase==Stage::goal||
@@ -522,7 +537,7 @@ private:
         bool operator==(const Speech&)const=default;
     };
     static bool isNarration(Stage stage)noexcept{
-        return stage==Stage::speech||stage==Stage::advice||stage==Stage::sessionRestored||
+        return stage==Stage::speech||stage==Stage::outputEvent||stage==Stage::advice||stage==Stage::sessionRestored||
                stage==Stage::deviceReady||stage==Stage::routeReady||stage==Stage::vocalReady;
     }
     void activateSpeech(const Speech& message){
@@ -621,6 +636,7 @@ public:
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
+            case Stage::outputEvent:return local("Audio device","Perangkat audio");
             case Stage::speech:case Stage::goal:return local("Audio Assistant","Asisten Audio");
             case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
             case Stage::detected:return local("Interface detected","Perangkat terdeteksi");

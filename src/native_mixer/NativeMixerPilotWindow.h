@@ -829,7 +829,7 @@ public:
            smartIoStartup||smartIoSwitch||smartIoSwitchAwaitingConsent||
            smartIoRequest.isNotEmpty()||(!restored&&smartIoToast.recoveryShowing()))return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        return showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
+        return showSmartIoToast(NativeSmartIoToast::Stage::outputEvent,name,
             restored?smartIoToast.local("Output is back. Routing restored.",
                                       "Output kembali. Rute pulih."):
                      smartIoToast.local("Your audio device disconnected. I'll check whether it returns.",
@@ -860,7 +860,7 @@ public:
     bool narrateAutomaticStandby(const juce::String& device){
         if(!assistantHostShowing()||!smartIoToast.isShowing()||audioPanel.isVisible()||
            smartIoStartup||smartIoSwitch||!smartIoRequest.isEmpty())return false;
-        return showSmartIoToast(NativeSmartIoToast::Stage::speech,device,
+        return showSmartIoToast(NativeSmartIoToast::Stage::outputEvent,device,
             smartIoToast.local("Temporary output connected: ","Output sementara tersambung: ")+device);
     }
     void deviceInventory(const juce::var& v){

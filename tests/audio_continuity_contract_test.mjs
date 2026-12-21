@@ -2033,3 +2033,15 @@ test('Assistant reports current output status instead of replaying an Apply snap
  assert.match(status,/if\(bubbleDismissed&&!deviceChanged\)return;/);
  assert.match(status,/refreshIdle\(false\)/);
 });
+
+test('Assistant supersedes only obsolete hot-plug narration, not other queued messages',()=>{
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const bubble=read('src/native_mixer/NativeSmartIoToast.h');
+ for(const name of ['narrateAudioDevice','narrateAutomaticStandby']){
+  assert.match(host.split('bool '+name+'(')[1].split('\n    }')[0],/Stage::outputEvent/);
+ }
+ assert.match(bubble,/speechQueue\.discardIf\(\[\]\(const Speech& old\)\{return old\.stage==Stage::outputEvent;\}\)/);
+ const replace=bubble.split('if(phase==stage&&!bubbleDismissed){')[1].split('return true;')[0];
+ assert.match(replace,/hint=message\.detail/);
+ assert.doesNotMatch(replace,/activateSpeech|prepareBubbleEntrance/);
+});
