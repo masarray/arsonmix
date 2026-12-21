@@ -7725,12 +7725,16 @@ private:
         ack->setProperty("error",result.error?result.error:"NATIVE_CHANNEL_DELETE_UNKNOWN");
         ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
         publishPhysicalPatchAck("arMixNativeTrackDeleteAck",juce::var(ack.release()));
-        if(result.accepted&&orbit_.active()&&nativeOrbitChannelId_==rawId.toString())stopOrbit();
+        const auto ids=args.getProperty("channelIds",{});
+        const auto wasRemoved=[&](const juce::String& channel){
+            return rawId.toString()==channel||(ids.isArray()&&ids.getArray()->contains(juce::var(channel)));
+        };
+        if(result.accepted&&orbit_.active()&&wasRemoved(nativeOrbitChannelId_))stopOrbit();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(result.accepted&&activeRuntimeOrbit_&&activeRuntimeOrbit_->channel==rawId.toString())stopRuntimeOrbit();
+        if(result.accepted&&activeRuntimeOrbit_&&wasRemoved(activeRuntimeOrbit_->channel))stopRuntimeOrbit();
 #endif
         if(result.accepted)diagnostics_.record(input?"NATIVE_DAW_TRACK_DELETE":"NATIVE_DAW_BUS_DELETE",
-            "Removed one ChannelId with source, wires and FX leases");
+            "Removed "+juce::String(ids.isArray()?ids.getArray()->size():1)+" channel(s) with sources, wires and FX leases");
         else emitNotice(juce::String(input?"Delete Audio Track rejected: ":"Delete BUS/AUX rejected: ")+
             juce::String(result.error?result.error:"native error"),true);
     }
@@ -20379,12 +20383,30 @@ private:
             const auto caps=graph.getProperty("capabilities",{})
                 .getProperty("supportedOps",{});
             const auto channels=graph.getProperty("channels",{});
-            bool input=false;
-            if(const auto* rows=channels.getArray())
-                for(const auto& row:*rows)
-                    if(row.getProperty("id","").toString()==rawId.toString() &&
-                       row.getProperty("role","").toString()=="INPUT")
-                        input=true;
+            const auto rawIds=args.getProperty("channelIds",{});
+            std::vector<armix::mixer::ChannelId> targets;
+            if(const auto* rows=channels.getArray()){
+                std::unordered_set<std::uint64_t> remaining;
+                remaining.reserve(rows->size());
+                for(const auto& row:*rows){
+                    std::uint64_t channel=0;
+                    if(row.getProperty("role","").toString()=="INPUT"&&
+                       armix::console::approvedNativeId(row.getProperty("id",{}),channel))
+                        remaining.insert(channel);
+                }
+                const auto add=[&](const juce::var& raw){
+                    std::uint64_t channel=0;
+                    if(!armix::console::approvedNativeId(raw,channel)||!remaining.erase(channel))return false;
+                    targets.push_back({channel});return true;
+                };
+                if(rawIds.isVoid())(void)add(rawId);
+                else if(const auto* ids=rawIds.getArray();
+                        ids&&ids->size()>1&&std::size_t(ids->size())<=remaining.size()&&(*ids)[0]==rawId){
+                    targets.reserve(ids->size());
+                    for(const auto& raw:*ids)
+                        if(!add(raw)){targets.clear();break;}
+                }
+            }
             const bool supported=caps.isArray()&&
                 caps.getArray()->contains(juce::String("DELETE_CHANNEL"));
             const bool valid=request.startsWith("track-delete-")&&
@@ -20393,7 +20415,7 @@ private:
                 armix::console::approvedNativeId(rawEp,ep)&&
                 armix::console::approvedNativeId(rawRev,rev)&&
                 armix::console::approvedNativeId(rawRoster,roster)&&
-                input&&supported&&
+                !targets.empty()&&supported&&
                 device.getProperty("epoch","").toString()==rawEp.toString()&&
                 graph.getProperty("revision","").toString()==rawRev.toString()&&
                 graph.getProperty("rosterRevision","").toString()==rawRoster.toString()&&
@@ -20406,11 +20428,13 @@ private:
                     acceptedControlRequests_.remove(0);
                 const armix::mixer::ChannelId target{id};
                 const bool silentRemoval=engine_.nativeStripDormant(ep,rev,target);
-                if(pendingRetirementControl_&&!silentRemoval)result.error="NATIVE_RETIREMENT_TRANSACTION_PENDING";
+                if(pendingRetirementControl_&&(targets.size()>1||!silentRemoval))
+                    result.error="NATIVE_RETIREMENT_TRANSACTION_PENDING";
                 else result=withNativeTopologyContinuity(ep,rev,false,[&]{
                     if(silentRemoval)return engine_.removeNativeInputChannel(ep,rev,roster,target,true);
                     return engine_.removeNativeInputChannelLive(ep,rev,roster,target,armix::mixer::RetirementCommitMode::begin);
-                },true,[&](const auto& gate){
+                },targets.size()==1,[&](const auto& gate){
+                    if(targets.size()>1)return engine_.removeNativeInputChannelsGated(ep,rev,roster,targets,gate);
                     return engine_.removeNativeInputChannelGated(ep,rev,roster,target,gate);
                 });
             }

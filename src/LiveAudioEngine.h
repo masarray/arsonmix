@@ -4548,6 +4548,23 @@ public:
                     true,beforePublish,0,valid);
             },lateSecondaryGate);
     }
+    LiveDryRoutingLab::NativeBusResult removeNativeInputChannelsGated(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            std::span<const armix::mixer::ChannelId> ids,const std::function<bool()>& lateSecondaryGate) {
+        LiveDryRoutingLab::NativeBusResult fail;
+        fail.error="NATIVE_TRACK_DEVICE_UNAVAILABLE";
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        const auto valid=[&]{
+            return device&&deviceManager_.getCurrentAudioDevice()==device&&device->isOpen()&&
+                dormantAdditionReady(ep,rev);
+        };
+        if(ids.size()<2||!lateSecondaryGate||!valid())return fail;
+        return editNativeInputTopology(ep,"NATIVE_TRACK_DEVICE_UNAVAILABLE",
+            "NATIVE_TRACK_DELETE_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
+                return dryRoutingLab_.removeNativeInputChannels(ep,rev,roster,ids,
+                    true,beforePublish,0,valid);
+            },lateSecondaryGate);
+    }
     bool nativeInputPatchAdmitted(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId id,int l,int r,
             bool stereo,bool player=false) const noexcept {

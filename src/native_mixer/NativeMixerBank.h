@@ -746,7 +746,7 @@ public:
         return wireLevelAt(point)||wireOutAt(point.toFloat());
     }
     std::function<void(std::uint64_t)> onIdentity;
-    std::function<void(std::uint64_t,bool)> onGroupPick;
+    std::function<void(std::uint64_t,juce::ModifierKeys)> onGroupPick;
     void paintGroupMember(bool value){
         if(groupMember==value)return;
         groupMember=value;repaint(row(Row::footer));
@@ -767,10 +767,10 @@ public:
         if(e.mods.isPopupMenu()&&onVisualSelect)onVisualSelect(channel.id);
         const bool identity=row(Row::identity).contains(e.getPosition())||row(Row::footer).contains(e.getPosition());
         if(e.mods.isLeftButtonDown()&&identity&&onGroupPick){
-            const bool add=e.mods.isCtrlDown()||e.mods.isShiftDown()||e.mods.isCommandDown();
-            onGroupPick(channel.id,add);
-            if(add)return; // Picking members never changes the WIRE source.
+            const bool extend=e.mods.isCommandDown()||e.mods.isShiftDown();
             if(isShowing())grabKeyboardFocus();
+            onGroupPick(channel.id,e.mods);
+            if(extend)return; // Picking members never changes the WIRE source.
         }
         if(e.mods.isPopupMenu()&&identity){
             if(onControlMenu)onControlMenu(channel.id,"EDIT_IDENTITY",e.getScreenPosition());return;
@@ -932,7 +932,7 @@ public:
     }
     bool keyPressed(const juce::KeyPress& key)override{
         if(key.getKeyCode()==juce::KeyPress::deleteKey&&!key.getModifiers().isAnyModifierKeyDown()&&
-           hasKeyboardFocus(true)&&chosen&&channel.role=="INPUT"&&!pressedFx&&drag==Drag::none&&onDeleteTrack)
+           hasKeyboardFocus(false)&&channel.role=="INPUT"&&!pressedFx&&drag==Drag::none&&onDeleteTrack)
             return onDeleteTrack(channel.id);
         if(key.getKeyCode()!=juce::KeyPress::escapeKey||!pressedFx)return false;
         cancelFxPointer();return true;
@@ -1380,7 +1380,7 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();groupMembers.clear();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();groupMembers.clear();groupAnchor=0;freshReceipt=freshScalarReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=freshScalarReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||activeWire->context.logicalToken!=p->logicalToken||
@@ -1390,7 +1390,7 @@ public:
         if(fold.wire&&!sameWireAppearance(projection.edges,p->edges))wireProjectionDirty=true;
         if(projection.main!=p->main||projection.channels.size()!=p->channels.size()||projection.roster!=p->roster)layoutDirty=true;
         else for(std::size_t i=0;i<p->channels.size();++i)if(projection.channels[i].id!=p->channels[i].id||projection.channels[i].color!=p->channels[i].color){layoutDirty=true;break;}
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.logicalToken!=p->logicalToken)groupMembers.clear();
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.logicalToken!=p->logicalToken){groupMembers.clear();groupAnchor=0;}
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
@@ -1402,7 +1402,7 @@ public:
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
         if(busProposal&&!wireMatches(busProposal->context))dismissWireBusChoice();
-        if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers)groupMembers.clear();
+        if(completed&&!pending->groupMembers.empty()&&pending->groupMembers==groupMembers){groupMembers.clear();groupAnchor=0;}
         if(activeFx&&!fxSourceFresh())cancelFxDrag();
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&e.enabled&&e.to!=projection.main;})){selectedEdge=0;wireProjectionDirty=true;}
         if(sof){
@@ -1896,12 +1896,29 @@ public:
     }
     std::function<void(bool,bool,bool)> onRoutingState;
     std::function<void(std::size_t,bool)> onGroupSelectionState;
-    void pickGroupMember(std::uint64_t id,bool add){
-        if(!add)groupMembers.clear();
-        if(MixerIntentGate::canGroupMember(projection,id)){
-            const auto member=std::find(groupMembers.begin(),groupMembers.end(),id);
-            if(member==groupMembers.end())groupMembers.push_back(id);
-            else if(add)groupMembers.erase(member);
+    void pickGroupMember(std::uint64_t id,juce::ModifierKeys mods){
+        const bool toggle=mods.isCommandDown();
+        const auto eligible=[&](const ChannelView& row){
+            return row.known&&includedInBank(row)&&
+                   (row.role=="INPUT"||row.role=="GROUP"||row.role=="FX_RETURN");
+        };
+        const auto* anchor=projection.find(groupAnchor);
+        const auto* target=projection.find(id);
+        if(mods.isShiftDown()&&anchor&&target&&eligible(*anchor)&&eligible(*target)){
+            auto* first=std::min(anchor,target);
+            auto* last=std::max(anchor,target);
+            if(!toggle)groupMembers.clear();
+            for(auto* row=first;row<=last;++row)
+                if(eligible(*row)&&(!toggle||std::find(groupMembers.begin(),groupMembers.end(),row->id)==groupMembers.end()))
+                    groupMembers.push_back(row->id);
+        }else{
+            if(!toggle)groupMembers.clear();
+            if(target&&eligible(*target)){
+                const auto member=std::find(groupMembers.begin(),groupMembers.end(),id);
+                if(member==groupMembers.end())groupMembers.push_back(id);
+                else groupMembers.erase(member);
+                groupAnchor=id;
+            }else if(!toggle)groupAnchor=0;
         }
         syncGroupSelection();
     }
@@ -2160,7 +2177,6 @@ private:
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
     juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam,trackDeleteRequest;
-    bool trackDeleteDialogOpen=false;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
 public: // Shared ribbon hardware face for the host workflow lane.
@@ -2852,49 +2868,61 @@ private:
         request->setProperty("workspaceGeneration",decimalText(projection.workspace));
         onIntent(juce::var(request.release()));
     }
-    bool canDeleteAudioTrack(std::uint64_t id) const{
-        const auto* c=projection.find(id);
-        return c&&wireReady()&&!trackDeleteDialogOpen&&trackDeleteRequest.isEmpty()&&
-               projection.allows(*c,"DELETE_CHANNEL");
+    std::vector<std::uint64_t> audioDeleteSelection(std::uint64_t id,bool keyboard)const{
+        const auto* clicked=projection.find(id);
+        if(!clicked||!clicked->known||clicked->role!="INPUT")return {};
+        if(std::find(groupMembers.begin(),groupMembers.end(),id)==groupMembers.end())
+            return keyboard?std::vector<std::uint64_t>{}:std::vector<std::uint64_t>{id};
+        std::vector<std::uint64_t> targets{id};
+        for(const auto member:groupMembers)
+            if(const auto* c=projection.find(member);member!=id&&c&&c->known&&c->role=="INPUT")
+                targets.push_back(member);
+        return targets;
     }
-    bool confirmDeleteAudioTrack(std::uint64_t id,const MenuContext& scope){
-        if(trackDeleteDialogOpen)return true;
-        if(!wireMatches(scope)||!canDeleteAudioTrack(id))return false;
-        const auto* c=projection.find(id);
-        const juce::Component::SafePointer<NativeMixerBank> safe(this);
-        trackDeleteDialogOpen=true;
-        juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,"Delete audio track?",
-            "Remove "+c->name+" and its routing and effects from this mixer? Audio files are not deleted.",
-            "Delete Track","Cancel",this,juce::ModalCallbackFunction::create([safe,scope,id](int result){
-            if(!safe)return;
-            safe->trackDeleteDialogOpen=false;
-            if(result!=1)return;
-            if(!safe->wireMatches(scope)||!safe->canDeleteAudioTrack(id)){
-                safe->setHostStatus("The mixer changed. Select the track and try again.");
-                return;
-            }
-            if(safe->projection.logicalOnly){
-                safe->send(id,"DELETE_CHANNEL",{},0);
-                return;
-            }
-            const auto requestId="track-delete-"+juce::Uuid().toDashedString();
-            auto q=std::make_unique<juce::DynamicObject>();
-            q->setProperty("action","routingNativeTrackDelete");
-            q->setProperty("requestId",requestId);
-            q->setProperty("channelId",decimalText(id));
-            q->setProperty("deviceEpoch",decimalText(scope.epoch));
-            q->setProperty("graphRevision",decimalText(scope.revision));
-            q->setProperty("rosterRevision",decimalText(scope.roster));
-            safe->trackDeleteRequest=requestId;
-            safe->setHostStatus("Deleting track...");
-            juce::Timer::callAfterDelay(8000,[safe,requestId]{
-                if(!safe||safe->trackDeleteRequest!=requestId)return;
-                safe->trackDeleteRequest.clear();
-                safe->setHostStatus("Delete track not confirmed. Check the mixer before retrying.");
+    bool canDeleteAudioTracks(const std::vector<std::uint64_t>& ids) const{
+        return !ids.empty()&&wireReady()&&trackDeleteRequest.isEmpty()&&
+            std::all_of(ids.begin(),ids.end(),[&](auto id){
+                const auto* c=projection.find(id);
+                return c&&projection.allows(*c,"DELETE_CHANNEL");
             });
-            auto dispatch=safe->onIntent;
-            dispatch(juce::var(q.release()));
-        }));
+    }
+    bool deleteAudioTracks(const std::vector<std::uint64_t>& ids,const MenuContext& scope){
+        if(ids.empty())return false;
+        if(!wireMatches(scope)||!canDeleteAudioTracks(ids)){
+            setHostStatus("Tracks were not deleted. Try again when the mixer is ready.");
+            return true;
+        }
+        const auto id=ids.front();
+        juce::var batch;
+        if(ids.size()>1){
+            juce::Array<juce::var> encoded;
+            encoded.ensureStorageAllocated(int(ids.size()));
+            for(const auto target:ids)encoded.add(decimalText(target));
+            batch=juce::var(encoded);
+        }
+        if(projection.logicalOnly){
+            send(id,"DELETE_CHANNEL",batch,0);
+            return true;
+        }
+        const auto requestId="track-delete-"+juce::Uuid().toDashedString();
+        auto q=std::make_unique<juce::DynamicObject>();
+        q->setProperty("action","routingNativeTrackDelete");
+        q->setProperty("requestId",requestId);
+        q->setProperty("channelId",decimalText(id));
+        if(!batch.isVoid())q->setProperty("channelIds",batch);
+        q->setProperty("deviceEpoch",decimalText(scope.epoch));
+        q->setProperty("graphRevision",decimalText(scope.revision));
+        q->setProperty("rosterRevision",decimalText(scope.roster));
+        trackDeleteRequest=requestId;
+        setHostStatus("Deleting track selection...");
+        const juce::Component::SafePointer<NativeMixerBank> safe(this);
+        juce::Timer::callAfterDelay(8000,[safe,requestId]{
+            if(!safe||safe->trackDeleteRequest!=requestId)return;
+            safe->trackDeleteRequest.clear();
+            safe->setHostStatus("Deletion not confirmed. Check the mixer before retrying.");
+        });
+        auto dispatch=onIntent;
+        dispatch(juce::var(q.release()));
         return true;
     }
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
@@ -2938,14 +2966,17 @@ private:
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
             if(hotkey)menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
         }
-        if(channel->role=="INPUT"){
+        const auto deleteTargets=audioDeleteSelection(id,false);
+        if(!deleteTargets.empty()){
             menu.addSeparator();
-            menu.addItem(deleteTrackItem,juce::String::fromUTF8("Delete Audio Track…"),canDeleteAudioTrack(id));
+            const auto label=deleteTargets.size()==1?juce::String("Delete Audio Track"):
+                "Delete "+juce::String(int(deleteTargets.size()))+" Audio Tracks";
+            menu.addItem(deleteTrackItem,label,canDeleteAudioTracks(deleteTargets));
         }
         const auto context=menuContext();
         const bool offline=projection.logicalOnly;
         juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity,offline,sofTarget=sof](int n){
+        menu.showMenuAsync(pointerMenu(at),[safe,context,id,action,identity,offline,sofTarget=sof,deleteTargets](int n){
             if(n<=0||!safe||!safe->isShowing()||safe->projection.logicalOnly!=offline||
                safe->projection.workspace!=context.workspace||safe->projection.epoch!=context.epoch||
                safe->projection.roster!=context.roster||safe->projection.logicalToken!=context.logicalToken)return;
@@ -2956,7 +2987,7 @@ private:
                     safe->send(id,"WIRE_CONNECT_SILENT",decimalText(sofTarget),0);
                 return;
             }
-            if(n==deleteTrackItem){safe->confirmDeleteAudioTrack(id,context);return;}
+            if(n==deleteTrackItem){safe->deleteAudioTracks(deleteTargets,context);return;}
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
             if(identity&&(n==saveTrackItem||n==openTrackItem)){
                 if(safe->matchesFxContext(context))safe->startRackFile(id,n==saveTrackItem?"SAVE_TRACK":"OPEN_TRACK",0,{});
@@ -3598,7 +3629,9 @@ private:
                 if(!safe||!safe->isShowing()||!safe->mixerRibbonVisible||choice<1||
                    choice>int(filterLabels.size())||int(safe->channelFilter)==choice-1)return;
                 safe->cancelWireDraft();safe->queue.dropUnfinished();
-                safe->channelFilter=static_cast<ChannelFilter>(choice-1);
+                const auto next=static_cast<ChannelFilter>(choice-1);
+                if(next!=safe->channelFilter){safe->groupMembers.clear();safe->groupAnchor=0;}
+                safe->channelFilter=next;
                 safe->filter.setButtonText(filterLabels[std::size_t(choice-1)]);
                 safe->layoutDirty=true;safe->rebind();
             });
@@ -3622,6 +3655,7 @@ private:
             });
     }
     std::vector<std::uint64_t> groupMembers;
+    std::uint64_t groupAnchor=0;
     void syncGroupSelection(){
         for(auto& strip:strips)
             strip->paintGroupMember(std::find(groupMembers.begin(),groupMembers.end(),strip->identity())!=groupMembers.end());
@@ -3675,7 +3709,7 @@ private:
         while (strips.size() > size){cancelFxDrag();strips.pop_back();}
         while(strips.size()<size){
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
-            s->onGroupPick=[this](auto id,bool add){pickGroupMember(id,add);};
+            s->onGroupPick=[this](auto id,juce::ModifierKeys mods){pickGroupMember(id,mods);};
             s->onVisualSelect=[this](auto id){selectVisual(id);};
             s->onIdentity=[this](auto id){
                 if(!onIntent||!projection.find(id))return;
@@ -3703,7 +3737,7 @@ private:
             };
             s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup,auto at){showFxSlot(id,slot,instance,popup,at);};
             s->onControlMenu=[this](auto id,auto action,auto at){showControlMenu(id,action,at);};
-            s->onDeleteTrack=[this](auto id){return confirmDeleteAudioTrack(id,menuContext());};
+            s->onDeleteTrack=[this](auto id){return deleteAudioTracks(audioDeleteSelection(id,true),menuContext());};
             s->onFxDrag=[this](auto phase,auto id,auto slot,const auto& instance,auto point){fxDrag(phase,id,slot,instance,point);};
             s->onFxAdd=[this](auto id){showFxAdd(id);};
             s->onFxRack=[this](auto id,auto at){showFxRack(id,at);};

@@ -429,21 +429,25 @@ test("routing-only recompilation cannot instantiate a vendor DLL on lease loss",
   assert.match(topology,/nullptr,beforePublish,true\);/);
 });
 
-test('native SVG track menu sends only confirmed current ChannelId and receives native delete ACK',()=>{
+test('native SVG removes the exact selected audio tracks without a confirmation dialog',()=>{
   const bank=readFileSync(new URL("../src/native_mixer/NativeMixerBank.h",import.meta.url),"utf8");
   const menu=bank.split('void showControlMenu(')[1].split('void showFxActions(')[0];
-  const deleteFlow=bank.split('bool canDeleteAudioTrack(')[1].split('void showControlMenu(')[0];
-  assert.match(menu,/if\(channel->role=="INPUT"\)[\s\S]*?"Delete Audio Track…"/);
-  assert.match(menu,/n==deleteTrackItem\)\{safe->confirmDeleteAudioTrack\(id,context\);return;\}/);
+  const select=bank.split('void pickGroupMember(')[1].split('std::optional<GroupSelectionIntent>')[0];
+  const deleteFlow=bank.split('bool canDeleteAudioTracks(')[1].split('void showControlMenu(')[0];
+  assert.match(select,/isCommandDown[\s\S]*isShiftDown[\s\S]*groupMembers.push_back\(row->id\)/);
+  assert.match(menu,/"Delete Audio Track"[\s\S]*" Audio Tracks"/);
+  assert.match(menu,/n==deleteTrackItem\)\{safe->deleteAudioTracks\(deleteTargets,context\);return;\}/);
   assert.match(deleteFlow,/projection\.allows\(\*c,"DELETE_CHANNEL"\)/);
-  assert.match(deleteFlow,/showOkCancelBox[\s\S]*?if\(result!=1\)return;[\s\S]*?!safe->wireMatches\(scope\)\|\|!safe->canDeleteAudioTrack\(id\)/);
-  assert.match(deleteFlow,/projection\.logicalOnly[\s\S]*?safe->send\(id,"DELETE_CHANNEL",\{\},0\)/);
+  assert.doesNotMatch(deleteFlow,/showOkCancelBox|ModalCallback/);
+  assert.match(deleteFlow,/!wireMatches\(scope\)\|\|!canDeleteAudioTracks\(ids\)/);
+  assert.match(deleteFlow,/projection\.logicalOnly[\s\S]*send\(id,"DELETE_CHANNEL",batch,0\)/);
   const keys=bank.split('bool keyPressed(const juce::KeyPress& key)override{')[1].split('void focusLost')[0];
-  assert.match(keys,/deleteKey&&!key.getModifiers\(\).isAnyModifierKeyDown\(\)[\s\S]*?hasKeyboardFocus\(true\)&&chosen&&channel.role=="INPUT"[\s\S]*?onDeleteTrack\(channel.id\)/);
-  assert.match(bank,/s->onDeleteTrack=\[this\]\(auto id\)\{return confirmDeleteAudioTrack\(id,menuContext\(\)\);\}/);
+  assert.match(keys,/deleteKey&&!key.getModifiers\(\).isAnyModifierKeyDown\(\)[\s\S]*?hasKeyboardFocus\(false\)&&channel.role=="INPUT"[\s\S]*?onDeleteTrack\(channel.id\)/);
+  assert.match(bank,/deleteAudioTracks\(audioDeleteSelection\(id,true\),menuContext\(\)\)/);
   for(const key of ['channelId','deviceEpoch','graphRevision','rosterRevision'])
     assert.ok(deleteFlow.includes('setProperty("'+key+'",decimalText('));
-  assert.match(deleteFlow,/setProperty\("action","routingNativeTrackDelete"\)[\s\S]*?dispatch\(juce::var\(q.release\(\)\)\)/);
+  assert.match(deleteFlow,/setProperty\("action","routingNativeTrackDelete"\)[\s\S]*setProperty\("channelIds",batch\)[\s\S]*dispatch\(juce::var\(q.release\(\)\)\)/);
+  assert.match(main,/targets.size\(\)>1[\s\S]*removeNativeInputChannelsGated\(ep,rev,roster,targets,gate\)/);
   const ack=main.split('void finishNativeDeleteControl(')[1].split('if(result.accepted&&orbit_')[0];
   assert.match(ack,/publishPhysicalPatchAck\("arMixNativeTrackDeleteAck"/);
   assert.match(bank,/trackDeleteRequest\.isNotEmpty\(\)&&a.getProperty\("requestId",\{\}\).toString\(\)==trackDeleteRequest/);

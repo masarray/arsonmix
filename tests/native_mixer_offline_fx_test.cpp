@@ -146,6 +146,19 @@ int main(){
     gate.observe(retired,4);
     check(!gate.pending&&gate.status=="Accepted"&&retired.find(15)&&retired.find(16),
           "exact channel retirement preserves MAIN and MON");
+    auto bulk=saved;
+    auto second=input;second.id=14;bulk.channels.push_back(second);
+    const juce::var selected(juce::Array<juce::var>{juce::var("13"),juce::var("14")});
+    check(!gate.begin(bulk,13,"DELETE_CHANNEL",
+        juce::var(juce::Array<juce::var>{juce::var("13"),juce::var("15")}),4).isObject(),
+        "multi-delete never targets MAIN");
+    auto bulkRemoval=gate.begin(bulk,13,"DELETE_CHANNEL",selected,4);
+    check(bulkRemoval.getProperty("payload",{}).getProperty("channelIds",{})==selected&&
+          gate.acceptAck(ack(bulkRemoval)),"one offline request carries the entire selection");
+    auto partial=bulk;partial.revision=6;partial.channels.erase(partial.channels.begin());
+    gate.observe(partial,5);check(gate.pending.has_value(),"partial deletion does not settle");
+    partial.channels.pop_back();gate.observe(partial,6);
+    check(!gate.pending&&gate.status=="Accepted","all target IDs absent after exact ACK");
     check(!gate.begin(saved,16,"LOAD_INSERT","new",0).isObject(),"MONITOR is not an FX rack");
     check(!gate.begin(saved,13,"REMOVE_INSERT","old-slot",0,0).isObject(),"captured instance required before removal");
     check(!gate.begin(saved,13,"LOAD_INSERT","new",0,1).isObject(),"do not overwrite occupied slot");

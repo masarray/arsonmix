@@ -121,9 +121,13 @@ public:
     }
 
     Result removeInput(std::uint64_t expected,ChannelId id) {
+        return removeInputs(expected,std::span<const ChannelId>{&id,1});
+    }
+
+    Result removeInputs(std::uint64_t expected,std::span<const ChannelId> ids) {
         if(!initialized_)return {ChannelEditFault::invalidAction,revision(),{}};
         auto candidate=roster_;
-        auto result=candidate.removeInputAndDisconnect(expected,id);
+        auto result=candidate.removeInputsAndDisconnect(expected,ids);
         return commit(std::move(candidate),std::move(result));
     }
 

@@ -571,7 +571,14 @@ public:
             value.toString()==(c->stereo?"MONO":"STEREO");
         const bool internalSource=p.logicalOnly&&op=="SET_INTERNAL_SOURCE"&&value.isString()&&
             (value==juce::var("0")||value==juce::var("1")||value==juce::var("2"));
-        const bool logicalDelete=p.logicalOnly&&op=="DELETE_CHANNEL"&&value.isVoid()&&edge==0;
+        const auto* deleteIds=value.getArray();
+        const bool logicalDelete=p.logicalOnly&&op=="DELETE_CHANNEL"&&edge==0&&
+            (value.isVoid()||(deleteIds&&deleteIds->size()>1&&
+             std::size_t(deleteIds->size())<=p.channels.size()&&(*deleteIds)[0]==juce::var(decimalText(channel))&&
+             std::all_of(deleteIds->begin(),deleteIds->end(),[&](const auto& raw){
+                 const auto id=decimalId(raw);const auto* row=id?p.find(*id):nullptr;
+                 return row&&p.allows(*row,"DELETE_CHANNEL");
+             })));
         const bool valid=logicalDelete||internalSource||formatEdit||routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool())||connect||(op=="WIRE_REMOVE"&&send)||
             (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
             (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
@@ -592,7 +599,9 @@ public:
             request->setProperty("channelId",decimalText(channel));
             request->setProperty("operation",projectedOp(p,op));
             if(logicalDelete){
-                request->setProperty("payload",juce::var(new juce::DynamicObject()));
+                juce::var payload(new juce::DynamicObject());
+                if(deleteIds)payload.getDynamicObject()->setProperty("channelIds",value);
+                request->setProperty("payload",payload);
             }else if(internalSource){
                 juce::var payload(new juce::DynamicObject());
                 payload.getDynamicObject()->setProperty("mode",value==juce::var("0")?"NONE":"PLAYER");
@@ -778,7 +787,9 @@ public:
             if(q.op=="DELETE_CHANNEL"){
                 if(!sameWorkspace||now-q.started>15000){
                     pending.reset();status="Delete track context changed or timed out";
-                }else if(q.ack&&p.revision>=q.revision&&!p.find(q.channel)){
+                }else if(q.ack&&p.revision>=q.revision&&!p.find(q.channel)&&
+                    (!q.value.isArray()||std::none_of(q.value.getArray()->begin(),q.value.getArray()->end(),
+                        [&](const auto& raw){const auto id=decimalId(raw);return id&&p.find(*id);}))){
                     pending.reset();status="Accepted";
                 }
                 return;

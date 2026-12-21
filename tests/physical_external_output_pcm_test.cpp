@@ -2138,7 +2138,28 @@ static void verifyDiscardOnlySameGraphNoPhysicalOutput(){
     std::puts("DISCARD_ONLY_VIRTUAL_PCM_SINGLE_RENDER_AND_NO_HARDWARE_WRITES_PASS");
 }
 
+static void verifySelectedTracksCommitInOnePublication() {
+    Harness h;
+    // Add a second target with no device source. MUSIC is not selected.
+    const auto added=h.roster.edit(h.roster.revision(),std::array{add(1,ChannelRole::input,"Spare")});
+    assert(added.ok()&&added.createdIds.size()==1);
+    const auto spare=added.createdIds.front();
+    auto installed=h.publisher.commit(h.roster,h.request,1,h.epoch,h.epoch,true);
+    assert(installed.ok()&&installed.revision==2);
+    assert(h.render());
+    const auto oldMix=h.output[0][0];
+    const auto oldRoster=h.roster.revision();
+    assert(h.roster.removeInputsAndDisconnect(oldRoster,std::array{h.voice,spare}).ok());
+    assert(h.roster.revision()==oldRoster+1&&h.roster.find(h.music)&&h.roster.find(h.main));
+    std::erase_if(h.request.sources,[&](const auto& source){return source.id==h.voice;});
+    auto result=h.publisher.commit(h.roster,h.request,installed.revision,h.epoch,h.epoch,true);
+    assert(result.ok()&&result.revision==installed.revision+1);
+    assert(h.render());
+    assert(h.output[0][0]>0.f&&h.output[0][0]<oldMix);
+}
+
 int main() {
+    verifySelectedTracksCommitInOnePublication();
     verifyDiscardOnlySameGraphNoPhysicalOutput();
     verifyMonitorAndDlmsWithoutExtInEitherOrder();
     verifyMonitorAndExtShareOneEndpoint();

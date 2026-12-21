@@ -730,43 +730,36 @@ public:
     // incoming WIRE including primary OUTs rather than silently redirecting
     // other sources to MAIN. The removed channel's outgoing edges disappear
     // with its descriptor. Unrelated channel/edge IDs never change.
-    ChannelEditResult removeInputAndDisconnect(
-        std::uint64_t expectedRevision,ChannelId id) {
+    ChannelEditResult removeInputAndDisconnect(std::uint64_t expectedRevision,ChannelId id) {
+        return removeInputsAndDisconnect(expectedRevision,std::span<const ChannelId>{&id,1});
+    }
+
+    ChannelEditResult removeInputsAndDisconnect(std::uint64_t expectedRevision,
+                                                std::span<const ChannelId> ids) {
         ChannelEditResult result;result.revision=revision_;
         if(expectedRevision!=revision_){
             result.fault=ChannelEditFault::staleRevision;return result;
         }
-        if(!id.value||revision_==std::numeric_limits<std::uint64_t>::max()){
+        if(ids.empty()||ids.size()>channels_.size()||
+           revision_==std::numeric_limits<std::uint64_t>::max()){
             result.fault=ChannelEditFault::invalidAction;return result;
         }
+        std::unordered_set<std::uint64_t> removed;
+        removed.reserve(ids.size());
+        for(const auto id:ids){
+            if(!id.value||!removed.insert(id.value).second){
+                result.fault=ChannelEditFault::invalidAction;return result;
+            }
+            const auto* target=find(id);
+            if(!target){result.fault=ChannelEditFault::missingChannel;return result;}
+            if(target->role!=ChannelRole::input){result.fault=ChannelEditFault::invalidValue;return result;}
+        }
         auto candidate=channels_;
-        const auto target=std::find_if(candidate.begin(),candidate.end(),
-            [id](const auto& row){return row.id==id;});
-        if(target==candidate.end()){
-            result.fault=ChannelEditFault::missingChannel;return result;
-        }
-        if(target->role!=ChannelRole::input){
-            result.fault=ChannelEditFault::invalidValue;return result;
-        }
-        for(auto& row:candidate){
-            if(row.id==id)continue;
-            auto& sends=row.sends;
-            sends.erase(std::remove_if(sends.begin(),sends.end(),
-                [id](const auto& edge){return edge.destination==id;}),
-                sends.end());
-        }
-        candidate.erase(std::find_if(candidate.begin(),candidate.end(),
-            [id](const auto& row){return row.id==id;}));
-        if(!withinBudget(candidate)){
-            result.fault=ChannelEditFault::budgetExceeded;return result;
-        }
-        std::uint64_t stagedNextEdge=nextEdgeId_;
-        if(!assignMissingEdgeIds(candidate,stagedNextEdge)){
-            result.fault=ChannelEditFault::idExhausted;return result;
-        }
+        std::erase_if(candidate,[&](const auto& row){return removed.contains(row.id.value);});
+        for(auto& row:candidate)
+            std::erase_if(row.sends,[&](const auto& edge){return removed.contains(edge.destination.value);});
         auto stagedIndex=buildIndex(candidate);
         channels_.swap(candidate);
-        nextEdgeId_=stagedNextEdge;
         index_.swap(stagedIndex);
         result.revision=++revision_;return result;
     }
