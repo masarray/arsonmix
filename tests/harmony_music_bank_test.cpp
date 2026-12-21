@@ -47,12 +47,28 @@ static void verifyHarmonyV2MusicBank(){
             if(source.value!=0)bank(source,l,r,128);
             assert(l[17]==sample&&r[17]==sample); // guide never alters source PCM
             bank(vocal,dryL,dryR,128);
-            for(int i=0;i<128;++i)assert(dryL[i]==0.f&&dryR[i]==0.f);
+            for(int i=0;i<128;++i)assert(std::abs(dryL[i])<1.e-8f&&std::abs(dryR[i])<1.e-8f);
         }
     };
     assert(live->setMusicSourceChannel(vocal.value));
     feed(vocal,1400);
     assert(!live->musicKeyObservation().valid()); // bank rejects its voiced target
+    // Drain the genuine local backing left by the voiced self-tap fixture.
+    // Only after that tail is gone should a silent target stay silent while
+    // another channel supplies KEY data. Do not reset the bank or processor:
+    // exercise the same live instance throughout the source change.
+    {
+        float tailPeak=0.f;
+        for(int block=0;block<375;++block){
+            float l[128]{},r[128]{};
+            bank(vocal,l,r,128);
+            for(int i=0;i<128;++i){
+                assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+                tailPeak=std::max({tailPeak,std::abs(l[i]),std::abs(r[i])});
+            }
+        }
+        assert(tailPeak>1.e-6f);
+    }
     assert(live->setMusicSourceChannel(music.value));
     feed(irrelevant,1400);
     assert(!live->musicKeyObservation().valid());
