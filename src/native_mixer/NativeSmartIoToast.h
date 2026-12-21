@@ -449,7 +449,8 @@ public:
             // status bubble, however, must not report obsolete device health.
             if(bubbleDismissed&&!deviceChanged)return;
             refreshIdle(false);
-            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()&&!hasActions()&&speechQueue.empty()){
+            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()&&status!=MixerAudioStatus::connected&&
+               !hasActions()&&speechQueue.empty()){
                 dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();
             }
         }
@@ -593,8 +594,8 @@ public:
     void resized() override {
         grip.setBounds(getLocalBounds());
         rebuildNarration();
-        close.setVisible(!bubbleDismissed);
-        if(bubbleDismissed){
+        close.setVisible(!bubbleDismissed&&!narrationBounds.isEmpty());
+        if(bubbleDismissed||narrationBounds.isEmpty()){
             grip.setSurfaces(artworkBounds().toFloat(),{});
             audioActions.setVisible(false);
             languageId.setVisible(false);languageEn.setVisible(false);
@@ -702,6 +703,15 @@ private:
     }
     void rebuildNarration(){
         const auto art=artworkBounds();
+        // Merely enumerating an endpoint is not a useful conversation.
+        // This is presentation only: do not dismiss the robot or action prompts.
+        if(phase==Stage::standby&&paintedAudioStatus==MixerAudioStatus::connected&&
+           !paintedPlaybackDevice.isEmpty()&&!hasActions()&&!choiceSelected&&hint.isEmpty()){
+            narrationBounds={};
+            narrationTextBounds={};
+            grip.setSurfaces(art.toFloat(),{});
+            return;
+        }
         const int x=art.getRight()+7;
         constexpr int bubbleTop=3, textInset=8;
         const int availableHeight=juce::jmax(0,getHeight()-bubbleTop-8);

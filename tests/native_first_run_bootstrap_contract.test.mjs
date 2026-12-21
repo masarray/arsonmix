@@ -245,7 +245,7 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(dismiss,/bubbleDismissed=true;/);
   assert.doesNotMatch(dismiss,/dismissed=true|setVisible|syncVisibility|stopTimer|clearStatus/);
   assert.match(toast,/drawCurrentRobot\(g\);\s*if\(bubbleDismissed\)return;/);
-  assert.match(toast,/close.setVisible\(!bubbleDismissed\)[\s\S]*?grip.setSurfaces\(artworkBounds\(\).toFloat\(\),\{\}\)/);
+  assert.match(toast,/close.setVisible\(!bubbleDismissed&&!narrationBounds.isEmpty\(\)\)[\s\S]*?grip.setSurfaces\(artworkBounds\(\).toFloat\(\),\{\}\)/);
   assert.match(toast,/void activateSpeech\([\s\S]*?bubbleDismissed=false;dismissedHint.clear\(\)/);
   assert.match(toast,/overlayAvailable&&!dismissed/);
   assert.match(toast,/phase=Stage::standby/);

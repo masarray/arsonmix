@@ -2045,3 +2045,12 @@ test('Assistant supersedes only obsolete hot-plug narration, not other queued me
  assert.match(replace,/hint=message\.detail/);
  assert.doesNotMatch(replace,/activateSpeech|prepareBubbleEntrance/);
 });
+
+test('An idle connected-only status has no bubble, while contextual actions remain available',()=>{
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ const narration=toast.split('void rebuildNarration()')[1].split('void drawNarrationSkin')[0];
+ assert.match(narration,/phase==Stage::standby&&paintedAudioStatus==MixerAudioStatus::connected&&\s*!paintedPlaybackDevice.isEmpty\(\)&&!hasActions\(\)&&!choiceSelected&&hint.isEmpty\(\)/);
+ assert.match(narration,/narrationBounds=\{\};\s*narrationTextBounds=\{\};\s*grip.setSurfaces\(art.toFloat\(\),\{\}\);\s*return;/);
+ assert.match(toast,/close.setVisible\(!bubbleDismissed&&!narrationBounds.isEmpty\(\)\)/);
+ assert.match(toast,/bubbleDismissed&&deviceChanged&&next.isNotEmpty\(\)&&status!=MixerAudioStatus::connected/);
+});
