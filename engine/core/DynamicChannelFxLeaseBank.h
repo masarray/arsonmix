@@ -6,6 +6,8 @@
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
 #include "../builtin_fx/ChannelHarmonyProcessor.h"
+#include "../builtin_fx/harmony_v2/HarmonyV2Processor.h"
+#include "../../tools/rappson/NativeMusicSourceAnalyzer.h"
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../builtin_fx/RappSonProcessor.h"
 #endif
@@ -159,6 +161,8 @@ public:
                 if(auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
                         owner->processor.get()))
                     candidate.musicGuides_.push_back({b.id,harmony});
+                if(auto* harmony=dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(owner->processor.get());harmony&&harmony->hasLiveLead())
+                    candidate.harmonyV2Guides_.push_back({b.id,harmony});
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
                 if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(owner->processor.get()))
                     candidate.rappSonGuides_.push_back({b.id,rapp});
@@ -175,16 +179,24 @@ public:
         for(std::size_t i=1;i<candidate.rows_.size();++i)
             if(candidate.rows_[i-1].id==candidate.rows_[i].id)
                 return Fault::duplicateChannel;
+        double guideRate=0.;
+        const auto takeGuideRate=[&](const auto& guide){
+            const auto rate=guide.processor->getSampleRate();
+            if(rate<=0.)return false;
+            if(guideRate==0.)guideRate=rate;
+            return guideRate==rate;
+        };
+        for(const auto& guide:candidate.harmonyV2Guides_)
+            if(!takeGuideRate(guide))return Fault::invalidBusLayout;
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-        if(!candidate.rappSonGuides_.empty()){
-            const auto rate=candidate.rappSonGuides_.front().processor->getSampleRate();
-            for(const auto& guide:candidate.rappSonGuides_)
-                if(guide.processor->getSampleRate()!=rate)return Fault::invalidBusLayout;
-            candidate.rappSonSources_.resize(candidate.rows_.size());
-            for(auto& source:candidate.rappSonSources_)
-                if(!source.analyzer.prepare(rate))return Fault::invalidBusLayout;
-        }
+        for(const auto& guide:candidate.rappSonGuides_)
+            if(!takeGuideRate(guide))return Fault::invalidBusLayout;
 #endif
+        if(guideRate>0.){
+            candidate.musicSourceAnalyzers_=std::make_shared<MusicSourceAnalyzers>(candidate.rows_.size());
+            for(auto& source:*candidate.musicSourceAnalyzers_)
+                if(!source.prepare(guideRate))return Fault::invalidBusLayout;
+        }
         if(external.populated()) {
             const auto* row=candidate.find(external.id);
             // Identical to M4: no native rack may double-render the CH1 FX.
@@ -611,6 +623,13 @@ public:
         DynamicChannelFxLeaseBank candidate;
         candidate.epoch_=prior.epoch_;candidate.revision_=nextRevision;
         candidate.rows_=prior.rows_;candidate.musicGuides_=prior.musicGuides_;
+        candidate.harmonyV2Guides_=prior.harmonyV2Guides_;
+        // Same row order and audio render owner. Retain shared detector state;
+        // copying a mutable running detector from the message thread is unsafe.
+        candidate.musicSourceAnalyzers_=prior.musicSourceAnalyzers_;
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+        candidate.rappSonGuides_=prior.rappSonGuides_;
+#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
         candidate.antiValsGuides_=prior.antiValsGuides_;
 #endif
@@ -657,25 +676,39 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
-#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-        // Source analyzers are allocated only during graph preparation;
-        // no FFT, allocation, dynamic cast or refcount in this shared tap.
-        if(row&&!rappSonSources_.empty()){
-            auto& analyzer=rappSonSources_[static_cast<std::size_t>(row-rows_.data())].analyzer;
+        // Exactly one existing analyzer per real PCM source, reused by both FX.
+        // It only runs when a different retained target selected this ChannelId.
+        if(row&&musicSourceAnalyzers_){
+            auto& analyzer=(*musicSourceAnalyzers_)[static_cast<std::size_t>(row-rows_.data())];
             bool requested=false,anyFresh=false;
-            for(const auto& guide:rappSonGuides_)
-                if(guide.target!=id&&guide.processor->musicSourceChannel()==id.value){
+            const auto wants=[&](const auto& guide){
+                if(guide.target==id)return false;
+                if constexpr(requires {guide.processor->acceptsMusicGuide(id.value);})
+                    return guide.processor->acceptsMusicGuide(id.value);
+                else return guide.processor->musicSourceChannel()==id.value;
+            };
+            const auto probe=[&](const auto& guides){
+                for(const auto& guide:guides)if(wants(guide)){
                     requested=true;anyFresh|=guide.processor->freshMusicGuide(id.value);
                 }
+            };
+            probe(harmonyV2Guides_);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+            probe(rappSonGuides_);
+#endif
             if(requested){
                 analyzer.observe(left,right,frames,anyFresh);
                 const auto key=analyzer.key();const auto chord=analyzer.chord();
-                for(const auto& guide:rappSonGuides_)
-                    if(guide.target!=id&&guide.processor->musicSourceChannel()==id.value)
+                const auto publish=[&](const auto& guides){
+                    for(const auto& guide:guides)if(wants(guide))
                         guide.processor->observeMusicEstimate(id.value,key,chord);
+                };
+                publish(harmonyV2Guides_);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
+                publish(rappSonGuides_);
+#endif
             }else analyzer.idle();
         }
-#endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
         for(const auto& guide:antiValsGuides_)
             if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
@@ -712,11 +745,13 @@ private:
     }
     std::vector<Row> rows_{};
     std::vector<MusicGuideTarget> musicGuides_{}; // prepared OFF RT
+    struct HarmonyV2GuideTarget {ChannelId target{};arsonmix::harmony_v2::HarmonyV2Processor* processor=nullptr;};
+    std::vector<HarmonyV2GuideTarget> harmonyV2Guides_{};
+    using MusicSourceAnalyzers=std::vector<rappson::NativeMusicSourceAnalyzer>;
+    std::shared_ptr<MusicSourceAnalyzers> musicSourceAnalyzers_{};
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
     struct RappSonGuideTarget {ChannelId target{};armix::builtin_fx::RappSonProcessor* processor=nullptr;};
     std::vector<RappSonGuideTarget> rappSonGuides_{};
-    struct RappSonGuideSource {mutable rappson::NativeMusicSourceAnalyzer analyzer{};};
-    std::vector<RappSonGuideSource> rappSonSources_{};
 #endif
     ExternalLease external_{}; // PCM snapshot retirement occurs off RT
     std::uint64_t epoch_=0,revision_=0;

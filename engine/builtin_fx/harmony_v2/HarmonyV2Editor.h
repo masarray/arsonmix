@@ -20,6 +20,7 @@ namespace arsonmix::harmony_v2 {
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
     using Values=ParameterValues;
+    struct MusicSource {std::uint64_t id=0;juce::String name;};
     struct HostPower {bool valid=false,slot=false,rack=false,global=false;};
     struct UserPreset {juce::String id,name;};
     explicit HarmonyV2Editor(HarmonyV2Processor& p):AudioProcessorEditor(p),fx_(p) {
@@ -99,6 +100,13 @@ public:
         bypass_.onClick=[this]{if(!available()||!writePower_||!readPower_)return;
             const auto s=readPower_();if(s.valid&&!s.rack&&!s.global){(void)writePower_(!s.slot);refresh();}
         };
+        musicKey_.setComponentID("harmony-v2.music-key");
+        musicKey_.setTitle("Harmony music KEY source");
+        musicKey_.setLookAndFeel(&skin_);
+        musicKey_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
+        musicKey_.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff18404b));
+        musicKey_.onClick=[this]{showMusicSources();};
+        addChildComponent(musicKey_);
         close_.setComponentID("harmony-v2.close");
         close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         addAndMakeVisible(close_);
@@ -115,6 +123,7 @@ public:
         refreshPresets();setSize(layout::width,layout::height);refresh();startTimerHz(60);
     }
     ~HarmonyV2Editor() override {
+        musicKey_.setLookAndFeel(nullptr);
         stopTimer();
         for(std::size_t i=0;i<dials_.size();++i){
             if(dragging_[i])fx_.parameter(dialIndices_[i]).endChangeGesture();
@@ -130,6 +139,13 @@ public:
     void bindHostPower(std::function<bool(bool)> write,std::function<HostPower()> read){
         writePower_=std::move(write);readPower_=std::move(read);refresh();
     }
+    void bindMusicSources(std::function<std::vector<MusicSource>()> sources,
+                          std::function<bool(std::uint64_t)> select){
+        listMusicSources_=std::move(sources);selectMusicSource_=std::move(select);refresh();
+    }
+    void bindHostPower(std::function<bool(bool)> write,std::function<HostPower()> read){
+        writePower_=std::move(write);readPower_=std::move(read);refresh();
+    }
     void bindUserPresets(std::function<std::vector<UserPreset>()> list,
                         std::function<juce::String(const juce::String&)> save,
                         std::function<std::optional<Values>(const juce::String&)> recall) {
@@ -141,6 +157,7 @@ public:
         key_.setBounds(rect(layout::key));scale_.setBounds(rect(layout::scale));mode_.setBounds(rect(layout::mode));
         for(std::size_t i=0;i<dials_.size();++i)dials_[i].setBounds(rect(layout::dials[i]));
         for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
+        musicKey_.setBounds(338,66,165,24);
         bypass_.setBounds(rect(layout::bypass));close_.setBounds(rect(layout::close));
         for(std::size_t i=0;i<layout::lcds.size();++i)entry_[i].setBounds(rect(layout::lcds[i]));
         entry_[6].setBounds(rect(layout::hpValue));entry_[7].setBounds(rect(layout::lpValue));
@@ -462,7 +479,7 @@ private:
     void paintPiano(juce::Graphics& g){
         text(g,"LIVE PIANO",152,69,140,20,11.f,0xffb8d0dc,juce::Justification::centredLeft);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
-        text(g,shift?"SHIFT":"MANUAL KEY",544,69,144,20,10.f,0xff8da9b8,juce::Justification::centredRight);
+        if(!musicKey_.isVisible())text(g,shift?"SHIFT":"MANUAL KEY",544,69,144,20,10.f,0xff8da9b8,juce::Justification::centredRight);
         paintTesla(g); // decorative energy arcs from accepted voices, behind the physical keys
         g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle({154.f,126.f,532.f,68.f},3.f);
         constexpr float left=156.f,top=128.f,step=528.f/21.f;
@@ -593,11 +610,61 @@ private:
             }
         }),true);
     }
+    bool musicKeyAvailable() const {
+        return bool(listMusicSources_)&&bool(selectMusicSource_)&&fx_.hasLiveLead()&&
+            displayed_[modeIndex]==float(Mode::harmony);
+    }
+    void refreshMusicSource(bool ok){
+        const bool visible=musicKeyAvailable();
+        if(musicKey_.isVisible()!=visible){
+            musicKey_.setVisible(visible);
+            rebuildPianoTile();
+            repaint(pianoRegion_);
+        }
+        musicKey_.setEnabled(ok&&visible);
+        if(!visible)return;
+        const auto source=fx_.musicSourceChannel();
+        const auto estimate=source?fx_.musicKeyObservation():armix::harmony::MusicKeyEstimate{};
+        const int display=source==0?-2:estimate.valid()?estimate.key+12*estimate.scale:-1;
+        if(display!=musicDisplay_){
+            musicDisplay_=display;
+            if(display==-2)musicKey_.setButtonText("KEY: Manual");
+            else if(display==-1)musicKey_.setButtonText("KEY: Manual fallback");
+            else musicKey_.setButtonText(juce::String("KEY: ")+keys_[estimate.key]+(estimate.scale==0?" major":" minor"));
+        }
+        if(source!=musicTooltipSource_){
+            musicTooltipSource_=source;
+            musicKey_.setTooltip(source==0?"Choose a separate music channel or keep the manual key and scale.":
+                "Music guides key and chords when reliable. Manual settings are used while listening or if music stops.");
+        }
+    }
+    bool applyMusicSourceChoice(std::uint64_t id){
+        if(!musicKeyAvailable()||!available()||!selectMusicSource_(id))return false;
+        refresh();
+        return true;
+    }
+    void showMusicSources(){
+        if(!musicKeyAvailable()||!available())return;
+        const auto choices=listMusicSources_();
+        const auto current=fx_.musicSourceChannel();
+        juce::PopupMenu menu;
+        menu.addItem(1,"Manual key / scale",true,current==0);
+        if(!choices.empty())menu.addSeparator();
+        for(std::size_t i=0;i<choices.size();++i)
+            menu.addItem(int(i)+2,choices[i].name,true,choices[i].id==current);
+        auto safe=juce::Component::SafePointer<HarmonyV2Editor>(this);
+        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&musicKey_),
+            [safe,choices](int result){
+                if(!safe||result<1||result>int(choices.size())+1)return;
+                (void)safe->applyMusicSourceChoice(result==1?0:choices[std::size_t(result-2)].id);
+            });
+    }
     void refresh(){
         const bool ok=available();
         const auto v=fx_.values();
         const bool modeChanged=v[modeIndex]!=displayed_[modeIndex];
         const bool changed=v!=displayed_;displayed_=v;
+        refreshMusicSource(ok);
         for(std::size_t i=0;i<dials_.size();++i){
             const bool enabled=ok&&editableParameter(dialIndices_[i],static_cast<Mode>(int(v[modeIndex])));
             if(!enabled&&dragging_[i]){fx_.parameter(dialIndices_[i]).endChangeGesture();dragging_[i]=false;}
@@ -700,7 +767,11 @@ private:
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
     std::array<juce::TextButton,8> entry_{};
-    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_;
+    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_,musicKey_;
+    std::function<std::vector<MusicSource>()> listMusicSources_;
+    std::function<bool(std::uint64_t)> selectMusicSource_;
+    int musicDisplay_=-3;
+    std::uint64_t musicTooltipSource_=~std::uint64_t{0};
     armix::ui::FxCaptionPowerControl bypass_{"FX power"};
     armix::ui::FloatingCloseButton close_{"Close Harmony V2"};
     std::function<bool()> access_;std::function<bool(bool)> writePower_;std::function<HostPower()> readPower_;

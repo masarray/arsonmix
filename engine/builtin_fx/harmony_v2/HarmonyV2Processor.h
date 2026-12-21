@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "HarmonyLiveRenderer.h"
+#include "HarmonyMusicGuide.h"
 #include "HarmonyV2Parameters.h"
 #include "../../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -60,6 +61,39 @@ public:
     }
     bool isReady() const noexcept { return ready_; }
     bool hasLiveLead() const noexcept {return separateSum_;}
+    // Control only. The host must validate a different accepted ChannelId.
+    // Zero is Manual; live source identity is not a portable preset field.
+    bool setMusicSourceChannel(std::uint64_t channel) noexcept {
+        if(channel!=0&&!separateSum_)return false;
+        musicSource_.store(channel,std::memory_order_release);
+        return true;
+    }
+    std::uint64_t musicSourceChannel() const noexcept {
+        return musicSource_.load(std::memory_order_acquire);
+    }
+    armix::harmony::MusicKeyEstimate musicKeyObservation() const noexcept {
+        const auto before=guideObservationSequence_.load(std::memory_order_acquire);
+        if(before&1u)return {};
+        const auto source=guideObservedSource_.load(std::memory_order_relaxed);
+        const auto v=guideObservedKey_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if(before!=guideObservationSequence_.load(std::memory_order_relaxed)||
+           source==0||source!=musicSourceChannel()||(v&31u)==0)return {};
+        const auto code=int(v&31u)-1;
+        return {code%12,code/12,float(v>>5)/65535.f};
+    }
+    // Audio-thread only. Guide observations are read-only side evidence.
+    bool acceptsMusicGuide(std::uint64_t source) const noexcept {
+        return ready_&&canGuide()&&source!=0&&musicSourceChannel()==source;
+    }
+    bool freshMusicGuide(std::uint64_t source) const noexcept {
+        return acceptsMusicGuide(source)&&musicGuide_.fresh(source);
+    }
+    void observeMusicEstimate(std::uint64_t source,armix::harmony::MusicKeyEstimate key,
+                             armix::harmony::MusicChordEstimate chord) noexcept {
+        if(!acceptsMusicGuide(source))return;
+        musicGuide_.select(source);musicGuide_.observe(source,key,chord);
+    }
     // UI may read the latest complete frame only, never the renderer state.
     HarmonyMeter::Frame meterFrame() const noexcept { return meterFrame_.load(std::memory_order_relaxed); }
     struct VisualSnapshot {
@@ -129,6 +163,8 @@ public:
         publishVisual(0,{},0);
         bypassed_=false;
         ready_ = renderer_.prepare(rate,separateSum_);
+        musicGuide_.prepare(rate);
+        publishMusicObservation(0,{});
         if (ready_) {
             setRateAndBufferSizeDetails(rate,frames);
             controlsApplied_=false;
@@ -138,6 +174,7 @@ public:
     }
     void releaseResources() override {
         ready_ = false;
+        publishMusicObservation(0,{});
         publishVisual(0,{},0);
     }
 
@@ -147,6 +184,14 @@ public:
         if (!ready_ || buffer.getNumChannels() < 2)
             return;
         updateControls();
+        const auto source=canGuide()?musicSourceChannel():0;
+        musicGuide_.select(source);
+        const auto guide=musicGuide_.read();
+        renderer_.setMusicGuide(guide.key.valid()?guide.key.key:-1,
+            guide.key.valid()&&guide.key.scale==1?Scale::naturalMinor:Scale::major,
+            guide.chord.valid()?guide.chord.root:-1,guide.chord.valid()?guide.chord.quality:-1);
+        publishMusicObservation(source,guide.key);
+        musicGuide_.advance(buffer.getNumSamples());
         renderer_.process(buffer.getWritePointer(0),buffer.getWritePointer(1),buffer.getNumSamples());
         const auto count=buffer.getNumSamples();
         const auto peak=[&](int channel){
@@ -194,6 +239,18 @@ public:
 
 private:
     static constexpr auto specs_=parameterSpecs;
+    bool canGuide() const noexcept {return separateSum_&&!bypassed_&&last_[modeIndex]==float(Mode::harmony);}
+    void publishMusicObservation(std::uint64_t source,armix::harmony::MusicKeyEstimate e) noexcept {
+        const auto confidence=std::isfinite(e.confidence)?std::clamp(e.confidence,0.f,1.f):0.f;
+        const std::uint32_t packed=e.valid()?
+            (std::uint32_t(confidence*65535.f+.5f)<<5)|std::uint32_t(1+e.key+12*e.scale):0u;
+        if(source==guideObservedSource_.load(std::memory_order_relaxed)&&
+           packed==guideObservedKey_.load(std::memory_order_relaxed))return;
+        guideObservationSequence_.fetch_add(1,std::memory_order_acq_rel);
+        guideObservedSource_.store(source,std::memory_order_relaxed);
+        guideObservedKey_.store(packed,std::memory_order_relaxed);
+        guideObservationSequence_.fetch_add(1,std::memory_order_release);
+    }
     void publishVisual(HarmonyMeter::Frame frame,const std::array<float,3>& ratios,
                        std::uint32_t output,float pitchHz=0.f) noexcept {
         const float hz=std::isfinite(pitchHz)&&pitchHz>=65.f&&pitchHz<=900.f?pitchHz:0.f;
@@ -231,6 +288,10 @@ private:
     std::array<juce::AudioParameterFloat*,specs_.size()> parameters_{};
     std::array<float,specs_.size()> last_{};
     HarmonyLiveRenderer renderer_;
+    HarmonyMusicGuide musicGuide_;
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> musicSource_{0},guideObservedSource_{0};
+    std::atomic<std::uint32_t> guideObservedKey_{0},guideObservationSequence_{0};
     static_assert(std::atomic<HarmonyMeter::Frame>::is_always_lock_free);
     std::atomic<HarmonyMeter::Frame> meterFrame_{0};
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
