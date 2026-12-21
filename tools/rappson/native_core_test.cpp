@@ -7,6 +7,62 @@
 #include <numbers>
 using namespace rappson;
 static void req(bool v,const char* reason){if(!v){std::cerr<<"RAPPSON_NATIVE_FAIL "<<reason<<"\n";std::exit(1);}}
+// Phase-continuous vowel, glide up/down, register jump and a 16 ms
+// consonant-like level hole. Measure rendered PCM, not pitch command logs.
+static void renderedTransitionProbe(){
+    for(const double rate:{44100.,48000.,96000.}){
+        std::vector<float> source(std::size_t(rate*3.));
+        double phase=0;
+        for(std::size_t i=0;i<source.size();++i){
+            const double t=i/rate,local=std::fmod(t,1.);
+            const double contour=local<.22?0.:local<.36?3.*(local-.22)/.14:
+                local<.57?3.:local<.72?3.-3.*(local-.57)/.15:0.;
+            const double midi=(t<1.5?52.31:67.47)+contour+.26*std::sin(2.*std::numbers::pi*5.3*t);
+            phase+=2.*std::numbers::pi*440.*std::exp2((midi-69.)/12.)/rate;
+            const double envelope=.08+.92*std::clamp((std::abs(local-.55)-.008)*70.,0.,1.);
+            const double fade=std::clamp(std::min(t,3.-t)*200.,0.,1.);
+            source[i]=float(fade*envelope*(.15*std::sin(phase)+.065*std::sin(2.*phase)+
+                           .022*std::sin(3.*phase+.2)+.01*std::sin(4.*phase)));
+        }
+        for(const bool chromatic:{true,false}){
+            const auto render=[&](bool tune,bool smooth,std::size_t block){
+                using Engine=dsp::M7BFocusedEngine;
+                auto e=std::make_unique<Engine>();
+                req(e->prepare(rate,Engine::LatencyMode::balanced32,Engine::QualityMode::advanced),"rendered transition prepare");
+                e->setNaturalTransitionSmoothing(smooth);
+                auto p=smartDefaults();
+                p[index(Param::tune)]=tune?1.f:0.f;p[index(Param::formant)]=1.f;
+                p[index(Param::humanize)]=85.f;p[index(Param::retune)]=18.f;
+                const auto mask=chromatic?0xfffu:scaleMask(3,0);
+                for(unsigned k=0;k<12;++k)p[index(offset(Param::note0,k))]=float((mask>>k)&1u);
+                req(e->trySetParameters(p),"transition settings");
+                auto y=source;
+                for(std::size_t at=0;at<y.size();at+=block)
+                    e->processPrepared(y.data()+at,nullptr,int(std::min(block,y.size()-at)));
+                return y;
+            };
+            const auto dry=render(false,false,127),prior=render(true,false,127),current=render(true,true,127);
+            req(current!=dry&&current==render(true,true,513),"PCM correction active and block partition invariant");
+            const auto win=std::size_t(std::lround(rate*.006));
+            const auto measure=[&](const std::vector<float>& y){
+                double peak=0.,lowest=1.;
+                for(auto i=std::size_t(rate*.12);i+win<y.size();++i){
+                    req(std::isfinite(y[i]),"finite rendered transition");
+                    peak=std::max(peak,std::abs(double(y[i+1])-2.*y[i]+y[i-1]));
+                    if(i%win)continue;
+                    double used=0.,base=0.;
+                    for(std::size_t j=0;j<win;++j){used+=y[i+j]*y[i+j];base+=dry[i+j]*dry[i+j];}
+                    if(base>.01)lowest=std::min(lowest,std::sqrt(used/base));
+                }
+                return std::array<double,2>{peak,lowest};
+            };
+            const auto b=measure(prior),a=measure(current);
+            req(a[0]<=b[0]*1.10&&a[1]>=.70,"no new sharp impulse or deep dropout in fixture");
+            std::cout<<"RAPPSON_PCM_TRANSITION "<<int(rate)<<" "<<(chromatic?"chromatic":"EbMajor")
+                <<" peak_second_diff "<<b[0]<<" -> "<<a[0]<<" min_6ms_rms "<<b[1]<<" -> "<<a[1]<<"\n";
+        }
+    }
+}
 int main(){
     auto core=std::make_unique<NativeSmartCore>();
     auto reference=std::make_unique<dsp::M7BFocusedEngine>();
@@ -149,5 +205,6 @@ int main(){
         }
     }
     req(engagedNaturalRates>0,"fixture exercises real slew-limit reduction");
+    renderedTransitionProbe();
     std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0 borrowed_target=68 uncertainty_no_tune=1\n";
 }
