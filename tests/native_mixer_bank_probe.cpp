@@ -2070,10 +2070,14 @@ int runBankProbe(int argc,char** argv){
                   toast->getTitle()!="Audio interface connected"&&dispatched==0,
                   "cold shell shows idle Smart I/O Assist without inventing a connection receipt");
             host.showFirstPlaybackDevice("Verified Windows output");
-            check(toast->isVisible()&&toast->getTitle()=="Audio interface connected"&&
+            check(toast->isVisible()&&dismiss&&!dismiss->isVisible()&&
                   toast->getDescription().contains("Verified Windows output")&&
                   host.getLocalBounds().contains(toast->getBounds()),
-                  "confirmed startup output gets a bounded informational toast");
+                  "connection-only startup keeps the robot without a bubble");
+            host.showFirstPlaybackDevice("Verified Windows output",true);
+            check(dismiss->isVisible()&&toast->getDescription().contains("Your mixer is running"),
+                  "verified running status has a Close target");
+            const auto applyDescription=toast->getDescription();
             bool capturesSelf=true,capturesChild=true;
             toast->getInterceptsMouseClicks(capturesSelf,capturesChild);
             check(!capturesSelf&&capturesChild&&dismiss&&dismiss->isVisible()&&
@@ -2082,13 +2086,13 @@ int runBankProbe(int argc,char** argv){
                   !dismiss->hitTest(0,0)&&dismiss->hitTest(12,12),
                   "idle and informational toast share a draggable body and transparent corners");
             host.deviceApplyAck(juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_LIVE"})"));
-            check(toast->getTitle()=="Audio interface connected","unrelated apply receipt cannot update toast");
+            check(toast->getDescription()==applyDescription,"unrelated apply receipt cannot update toast");
             dismiss->onClick();
             check(toast->isVisible()&&!dismiss->isVisible()&&dispatched==0,
                   "closing a bubble keeps the robot and dispatches no audio command");
             host.showFirstPlaybackDevice("Another verified output");
-            check(toast->isVisible()&&dismiss->isVisible()&&dispatched==0,
-                  "new narration reopens the bubble without dispatching audio");
+            check(toast->isVisible()&&!dismiss->isVisible()&&dispatched==0,
+                  "a connection-only receipt does not reopen a dismissed bubble");
         }
         host.showNative(false);
         check(host.nativeSurface().isVisible()&&changes==0,"native-only host cannot enter an absent browser adapter");
@@ -4831,10 +4835,8 @@ int runBankProbe(int argc,char** argv){
         shell.showFirstPlaybackDevice("Verified ASIO interface");
         check(uncoveredMain(),"an Apply receipt cannot obscure MAIN in mixer-only mode");
         shell.showStartupSessionRestored(false,true);
-        check(pet->caption()=="Audio interface connected","startup restore waits behind live device receipt");
-        pet->clearStatus();
         check(pet->caption()=="Previous mixer restored"&&pet->getDescription().contains("MAIN paused")&&submitted==0,
-              "restore receipt is visible, with no audio command");
+              "restore receipt is visible without waiting for connection-only chatter or dispatching audio");
         pet->clearStatus();
         check(pet->caption()!="Previous mixer restored","startup restore toast is shown once");
         pet->clearStatus();
@@ -4845,7 +4847,7 @@ int runBankProbe(int argc,char** argv){
         shell.setSize(555,780);
         shell.setSmartIoPlaybackDevice("Saved interface");
         check(pet->caption()=="Audio device"&&pet->getDescription().contains("Saved interface")&&
-              pet->getDescription().contains("Audio isn't running yet"),
+              !petClose->isVisible()&&!pet->getDescription().contains("Your mixer is running"),
               "connected is not a verified live-audio claim");
         unsigned resumeRequests=0;
         shell.onResumeAudio=[&]{++resumeRequests;};
@@ -4864,23 +4866,23 @@ int runBankProbe(int argc,char** argv){
               "accepted working status and identity stay on the idle assistant");
         check(NativeSmartIoToastRenderProbe::settledBubbleIsOpaque(*pet),
               "settled idle bubble stays opaque while the transparent peer corners pass through");
+        shell.setSmartIoPlaybackStatus(NativeSmartIoToast::MixerAudioStatus::checking);
+        check(pet->getDescription().contains("I'm checking the audio connection")&&petClose->isShowing(),
+              "visible status follows the current check state");
+        shell.setSmartIoPlaybackStatus(NativeSmartIoToast::MixerAudioStatus::working);
         const auto idleCopy=pet->getDescription();
-        for(int i=0;i<16;++i)
-            shell.setSmartIoPlaybackStatus(i%2?NativeSmartIoToast::MixerAudioStatus::working:
-                                              NativeSmartIoToast::MixerAudioStatus::checking);
-        check(pet->getDescription()==idleCopy,"telemetry jitter cannot change copy during the reading window");
         check(shell.narrateAudioDevice("Saved interface",false)&&
               shell.narrateAudioDevice("Saved interface",true)&&pet->getDescription()==idleCopy&&submitted==0,
-              "output events queue behind the already visible bubble without audio commands");
-        NativeSmartIoToastRenderProbe::expireMessage(*pet);
-        check(pet->deviceSpeechVisible()&&pet->getDescription().contains("Your audio device disconnected"),
-              "first expiration promotes only the loss message");
-        check(shell.narrateAudioDevice("Saved interface",false)&&
-              pet->getDescription().contains("Your audio device disconnected"),
-              "an exact repeated event does not jump the queue or replay the entrance");
+              "hot-plug changes queue behind visible status without audio commands");
         NativeSmartIoToastRenderProbe::expireMessage(*pet);
         check(pet->deviceSpeechVisible()&&pet->getDescription().contains("Routing restored")&&submitted==0,
-              "second expiration promotes the verified return");
+              "verified return supersedes the obsolete queued loss message");
+        check(shell.narrateAudioDevice("Saved interface",false)&&
+              pet->getDescription().contains("Your audio device disconnected"),
+              "a new disconnect replaces a visible obsolete return message");
+        check(shell.narrateAudioDevice("Saved interface",false)&&
+              pet->getDescription().contains("Your audio device disconnected"),
+              "a repeated loss does not duplicate narration");
         check(NativeSmartIoToastRenderProbe::expiredSpeechLeavesRobot(*pet)&&submitted==0,
               "completed speech expires only its bubble, leaving painted interactive artwork");
         shell.setSmartIoPlaybackStatus(NativeSmartIoToast::MixerAudioStatus::checking);
@@ -5081,8 +5083,10 @@ int runBankProbe(int argc,char** argv){
         check(pet->isShowing()&&!petClose->isVisible()&&submitted==0,
               "closed bubble stays closed through resize while the robot remains visible");
         shell.showFirstPlaybackDevice("Test verified playback");
-        check(pet->isShowing()&&petClose->isVisible()&&submitted==0,
-              "a fresh message appears without replaying audio");
+        check(pet->isShowing()&&!petClose->isVisible()&&submitted==0,
+              "a connection-only status cannot reopen the closed bubble");
+        check(shell.narrateAudioDevice("Test verified playback",true)&&petClose->isVisible()&&submitted==0,
+              "a verified recovery can still appear without replaying audio");
         petClose->onClick();
         shell.setSize(555,780);
         check(pet->isShowing()&&!petClose->isVisible()&&submitted==0,
