@@ -119,3 +119,19 @@ test('ZBSH-02 keeps official identity and third-party SDK notices in the existin
   assert.match(read('SECURITY.md'), /Do not disclose the vulnerability/);
   assert.match(read('TRADEMARK.md'), /not an added condition on rights granted by AGPL/);
 });
+
+test('BrowserRuntime companion promotion keeps custody, source and independent app release', () => {
+  const promote = read('.github/workflows/browser-runtime-easylist-public.yml');
+  assert.match(promote, /github\.actor_id == '258017373'/);
+  assert.match(promote, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(promote, /\.merge_base_commit\.sha == \$sha/);
+  assert.match(promote, /\.expired == false and \.digest == \$hash/);
+  assert.match(promote, /hashlib\.file_digest/);
+  assert.match(promote, /"CEF-LICENSE\.txt", "AD-FILTER-NOTICES\.txt"/);
+  assert.match(promote, /"correspondingSource"/);
+  assert.match(promote, /"easyListSource"/);
+  assert.match(promote, /--prerelease --latest=false --draft/);
+  assert.ok(promote.indexOf('check_assets true') < promote.indexOf('--draft=false'));
+  assert.match(promote, /check_assets false/);
+  assert.doesNotMatch(promote, /gh release (?:delete|upload)|--clobber|--latest=true/);
+});

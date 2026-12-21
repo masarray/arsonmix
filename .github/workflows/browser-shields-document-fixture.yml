@@ -1,0 +1,40 @@
+name: Browser Shields document fixture
+on:
+  pull_request:
+    paths:
+      - 'tools/browser-source-probe/ad_filter/**'
+      - 'tools/browser-source-probe/document_filter_*.inc'
+      - 'tools/browser-source-probe/test_document_filter_style.mjs'
+      - '.github/workflows/browser-shields-document-fixture.yml'
+  push:
+    branches: ['feature/brave-shields-upstream-profile']
+    paths:
+      - 'tools/browser-source-probe/ad_filter/**'
+      - 'tools/browser-source-probe/document_filter_*.inc'
+      - 'tools/browser-source-probe/test_document_filter_style.mjs'
+      - '.github/workflows/browser-shields-document-fixture.yml'
+permissions:
+  contents: read
+concurrency:
+  group: browser-shields-document-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+jobs:
+  document-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: tools/browser-source-probe/ad_filter
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Test renderer style lifecycle
+        run: node --test ../test_document_filter_style.mjs
+      - name: Verify strict pinned asset admission
+        run: python3 -m unittest -v test_verify_document_profile.py test_stage_packaged_brave_profile.py
+      - name: Compile and test document profile
+        env:
+          ARMIX_BRAVE_DOCUMENT_PROFILE: fixtures/document/profile.json
+          ARMIX_BRAVE_DOCUMENT_FIXTURE: '1'
+        run: |
+          export ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256="$(cat fixtures/document/profile.sha256)"
+          cargo +stable test --locked
