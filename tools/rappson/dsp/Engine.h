@@ -61,6 +61,9 @@ public:
         if constexpr(!Creative){params_[index(Param::fxOn)]=0;params_[index(Param::play)]=0;}
         configure(params_,true);prepared_=latency_>0;
     }
+    // Opt-in for the built-in mixer only; compatibility and standalone
+    // engines retain the previous correction law.
+    void setNaturalTransitionSmoothing(bool enabled) noexcept {naturalTransitionSmoothing_=enabled;}
     unsigned latencySamples() const noexcept {return latency_;}
     std::size_t preparedStorageBytes() const noexcept {
         if constexpr(Creative)return sizeof(*this)+fx_.heapBytes();
@@ -232,7 +235,17 @@ private:
         }
         const float tau=get(Param::retune)*.001f+.001f+(advanced_?.025f:.12f)*sustain;
         const float a=1.f-std::exp(-static_cast<float>(controlPeriod_/rate_)/tau);
-        correction_+=a*(desired-correction_);
+        const float step=a*(desired-correction_);
+        if constexpr(TimedIntent){
+            const float natural=std::clamp((get(Param::humanize)-75.f)*.1f,0.f,1.f);
+            if(naturalTransitionSmoothing_&&advanced_&&enabled(Param::tune)&&natural>0.f){
+                // Limit the slope of the correction command, not the sung
+                // pitch. A 5 Hz vibrato of +/-30 cents is below this bound.
+                // No new lookahead or change to target note/scale selection.
+                const float limit=24.f*static_cast<float>(controlPeriod_/rate_);
+                correction_+=blend(step,std::clamp(step,-limit,limit),natural);
+            }else correction_+=step;
+        }else correction_+=step;
         telemetry_.targetNote=target;telemetry_.correctionCents=100.f*correction_;
         if(learning_){
             const auto pc=static_cast<unsigned>((static_cast<int>(std::lround(midi))%12+12)%12);
@@ -459,7 +472,7 @@ private:
     Snapshot params_{};Telemetry telemetry_{};
     std::array<float,12> histogram_{};
     std::array<float,capacity> mid_{},leftHistory_{},rightHistory_{};
-    bool advanced_=false;float formantRatio_=1.f;
+    bool advanced_=false,naturalTransitionSmoothing_=false;float formantRatio_=1.f;
     std::conditional_t<LazyFormant,LazyFormantEnvelope,FormantEnvelope> formant_;VocalContour contour_;TransientGuard transient_;
     struct NoArticulation{};
     [[no_unique_address]] std::conditional_t<Articulation,ArticulationGuard,NoArticulation> articulation_;
