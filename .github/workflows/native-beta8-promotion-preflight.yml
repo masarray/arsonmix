@@ -7,6 +7,7 @@ on:
       - 'scripts/verify_native_beta8_receipt.py'
       - 'scripts/stage_native_beta8_release.py'
       - 'docs/releases/v0.5.0-beta.8.md'
+      - 'tests/test_release_catalog.py'
   issue_comment:
     types: [created]
   workflow_dispatch:
