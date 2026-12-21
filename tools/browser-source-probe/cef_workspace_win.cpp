@@ -23,6 +23,7 @@
 #include "include/cef_sandbox_win.h"
 #include "include/cef_task.h"
 #include "include/cef_parser.h"
+#include "include/cef_load_handler.h"
 #include "include/cef_request_context.h"
 #include "include/cef_request_handler.h"
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
@@ -85,7 +86,7 @@ public: explicit Tick(CefRefPtr<WorkspaceClient> c);
     void Execute()override;
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
-class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver
+class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver,public CefLoadHandler
 #if defined(ARMIX_BROWSER_AD_FILTER)
     ,public CefRequestHandler,public CefResourceRequestHandler
 #endif
@@ -137,6 +138,15 @@ public:
     CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
+    CefRefPtr<CefLoadHandler> GetLoadHandler()override{return this;}
+    void OnLoadingStateChange(CefRefPtr<CefBrowser>,bool loading,bool,bool)override{
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        pageLoading_=loading;
+        if(loading)invalidateAdPageReceipt();
+#else
+        (void)loading;
+#endif
+    }
 #if defined(ARMIX_BROWSER_AD_FILTER)
     CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
@@ -179,6 +189,7 @@ public:
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
     void OnDevToolsAgentDetached(CefRefPtr<CefBrowser>)override{
+        invalidateAdPageReceipt();
         // CEF drops pending results on detach. A registration ID belongs to
         // that session and must not leave the next session reporting Ready.
         pageFilterRequest_=0;
@@ -190,6 +201,21 @@ public:
 #endif
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool success,const void* result,std::size_t size)override{
     #if defined(ARMIX_BROWSER_AD_FILTER)
+        if(pageReceiptRequest_&&id==pageReceiptRequest_){
+            pageReceiptRequest_=0;
+            const auto frame=browser_?browser_->GetMainFrame():nullptr;
+            if(!filterWanted_||pageLoading_||!frame||frame->GetURL().ToString()!=pageReceiptUrl_||
+               !success||!result||size>4096)return;
+            const auto json=CefParseJSON(result,size,JSON_PARSER_RFC);
+            const auto dict=json?json->GetDictionary():nullptr;
+            const auto remote=dict?dict->GetDictionary("result"):nullptr;
+            if(remote&&remote->GetType("value")==VTYPE_INT){
+                const auto value=remote->GetInt("value");
+                if(value==1||value==3)pageReceipt_=Mail::adPageExecuted|
+                    (value==3?Mail::adPageDescriptorsRemoved:0);
+            }
+            return;
+        }
         if(pageFilterRequest_&&id==pageFilterRequest_){
             const bool adding=pageFilterAdding_;
             pageFilterRequest_=0;
@@ -244,6 +270,9 @@ public:
         if(frame->IsMain()){
             auto next=url.ToString();
             if(next==url_)return;
+#if defined(ARMIX_BROWSER_AD_FILTER)
+            invalidateAdPageReceipt();
+#endif
             if(mediaRequest_){mediaRequest_=0;setMediaState(Mail::MediaState::unavailable);}
             // Never put a new document's address on cached pixels. An anchor
             // within the same painted document may not produce another draw.
@@ -327,6 +356,8 @@ public:
             pageFilterRetryAt_=0;
             configurePageFilter();
         }
+        if(pageReceiptRequest_&&GetTickCount64()-pageReceiptStarted_>=2000)
+            invalidateAdPageReceipt();
         syncAdFilter();
         flushFilterNavigation(); // coalesce the launcher default and user URL
 #endif
@@ -350,7 +381,45 @@ private:
 #endif
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
+    void invalidateAdPageReceipt()noexcept{
+        pageReceiptRequest_=0;pageReceipt_=0;
+        const auto prior=Mail::load(ui_.ready);
+        if(prior&Mail::adPageResultMask)Mail::store(ui_.ready,prior&~Mail::adPageResultMask);
+    }
+    void probeAdPage(CefRefPtr<CefBrowser> browser,const Mail::Event& event){
+        if(pageReceiptRequest_||!filterWanted_||pageLoading_)return;
+        const auto frame=browser->GetMainFrame();
+        if(!frame||!frame->IsValid())return;
+        const std::string expected(event.text,strnlen(event.text,Mail::textSize));
+        // Bind the explicit probe to this exact renderer address. No remote
+        // debugging endpoint and no arbitrary script or data enters IPC.
+        if(!expected.starts_with("https://www.youtube.com/")||frame->GetURL().ToString()!=expected)return;
+        invalidateAdPageReceipt();
+        const auto host=browser->GetHost();
+        if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
+        if(!mediaObservation_)return;
+        auto args=CefListValue::Create();args->SetSize(1);args->SetString(0,expected);
+        auto value=CefValue::Create();value->SetList(args);
+        const auto json=CefWriteJSON(value,JSON_WRITER_DEFAULT).ToString();
+        if(json.empty())return;
+        auto params=CefDictionaryValue::Create();
+        params->SetString("expression",std::string(R"ARMIX(
+            ((expected)=>{
+                if(window!==window.top || location.href!==expected ||
+                   location.origin!=='https://www.youtube.com')return 0;
+                const r=window[Symbol.for('arsonmix.youtube.standard.v1')]?.receipt?.();
+                if(r?.enabled!==true||!Number.isInteger(r.descriptors)||
+                   r.descriptors<0||r.descriptors>65535)return 0;
+                return r.descriptors>0?3:1;
+            })(...
+        )ARMIX")+json+")");
+        params->SetBool("returnByValue",true);
+        pageReceiptUrl_=expected;
+        pageReceiptStarted_=GetTickCount64();
+        pageReceiptRequest_=host->ExecuteDevToolsMethod(0,"Runtime.evaluate",params);
+    }
     void setFilterWanted(bool enabled){
+        invalidateAdPageReceipt();
         if(enabled&&!filterWanted_)pageFilterDeadline_=GetTickCount64()+400;
         pageFilterAttempts_=0;
         pageFilterRetryAt_=0;
@@ -446,6 +515,7 @@ private:
         const auto blocked=std::min(networkBlocks_.load(std::memory_order_relaxed),
                                     static_cast<std::uint64_t>(Mail::adNetworkCountMax));
         const auto flags=baseReady|Mail::adFilterProtocol|Mail::adNetworkReceiptProtocol|
+            Mail::adPageReceiptProtocol|pageReceipt_|
             (static_cast<LONG64>(blocked)<<Mail::adNetworkCountShift)|
             (filterWanted_&&!pageFilterId_.empty()?Mail::adPageScriptRegistered:0)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
@@ -456,7 +526,11 @@ private:
     bool filterStartupArmed_{};
     ULONGLONG pageFilterRetryAt_{};
     unsigned pageFilterAttempts_{};
-    int pageFilterRequest_{};
+    int pageFilterRequest_{},pageReceiptRequest_{};
+    ULONGLONG pageReceiptStarted_{};
+    LONG64 pageReceipt_{};
+    bool pageLoading_{};
+    std::string pageReceiptUrl_;
     bool pageFilterAdding_{};
     CefString pageFilterId_;
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
@@ -558,6 +632,11 @@ private:
             case O::reload:b->Reload();break;
             case O::pauseMedia:pausePageMedia(b);break;
             case O::toggleMedia:togglePageMedia(b,e);break;
+            case O::probeAdPage:
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                probeAdPage(b,e);
+#endif
+                break;
             case O::setAdFilter:
 #if defined(ARMIX_BROWSER_AD_FILTER)
                 setFilterWanted(e.a!=0);

@@ -66,10 +66,11 @@ int main(){
         };
         for(auto b:bar.navigation)fit(b);
         fit(bar.address);assert(bar.address.w>=100);
+        fit(bar.shields);
         fit(bar.more);
         fit(bar.close);
-        // Placement actions live in More at every width; address gets all available space.
-        assert(bar.address.w==w-223);
+        // Shield has one fixed toolbar hit target; placement actions still live in More.
+        assert(bar.shields.w==30&&bar.address.w==w-257);
         assert(right==w-6);
         // Device-pixel projection of logical geometry at common Windows scale factors.
         // This proves rounding and non-overlap, not actual monitor DPI transitions.
@@ -82,7 +83,7 @@ int main(){
                 edge=px(q.x+q.w);
             };
             for(auto q:bar.navigation)checkPixels(q);
-            checkPixels(bar.address);checkPixels(bar.more);checkPixels(bar.close);
+            checkPixels(bar.address);checkPixels(bar.shields);checkPixels(bar.more);checkPixels(bar.close);
         }
     }
     BrowserWorkspaceLayout s;

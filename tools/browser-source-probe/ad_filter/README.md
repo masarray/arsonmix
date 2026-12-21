@@ -7,6 +7,16 @@ YouTube page-script registration receipt; network-only mode is labeled separatel
 or ad already loaded is not rewound or skipped. Turn the filter off if a site
 misbehaves.
 
+The shield button in the native Browser header opens a panel with the observed
+host, filter state, and the network cancellations reported by BrowserRuntime.
+The toggle is global; it is not a site exception. When the current YouTube page
+and runtime advertise support, **Periksa halaman** requests a bounded,
+on-demand report: script not verified, script ran, or ad descriptors were
+filtered. This is page-side diagnostic evidence, not a count of blocked video
+ads or proof that a site will not show a warning. No offsite telemetry is sent.
+Cookie, fingerprinting, and full Brave filter-list settings are not supplied
+by this panel.
+
 The Browser status bar distinguishes requested/active filter state from actual
 network cancellations. The count is cumulative for the current runtime session,
 and advances only when a matched request is cancelled. It does not measure

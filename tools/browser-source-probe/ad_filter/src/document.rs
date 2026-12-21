@@ -181,13 +181,30 @@ mod tests {
 
     #[test]
     fn compiled_profile_is_loaded_and_returned_through_the_boundary() {
-        if DATA.is_empty() { return; }
+        let require_standard = std::env::var("ARMIX_BRAVE_EXPECT_STANDARD").as_deref() == Ok("1");
+        if DATA.is_empty() {
+            assert!(!require_standard, "official Standard profile was not compiled");
+            return;
+        }
         begin();
         for _ in 0..400 {
             if ENGINE.get().is_some() { break; }
             thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(matches!(ENGINE.get(), Some(Some(_))));
+        if require_standard {
+            // Do not confuse document CSS readiness or a fallback EasyList
+            // engine with having both classified Brave network engines.
+            assert_eq!(armix_ad_filter_standard_ready(), 1);
+            let source = b"https://www.youtube.com/";
+            let url = b"https://www.youtube.com/s/player/fixture/base.js";
+            let verdict = |kind| unsafe {
+                armix_ad_filter_standard_match(url.as_ptr(), url.len(),
+                    source.as_ptr(), source.len(), kind)
+            };
+            assert!((0..=1).contains(&verdict(1)), "Standard adapter did not own the request");
+            assert_eq!(verdict(3), 0, "Standard subset must not cancel media");
+        }
         // Only assert the synthetic expected domain for the CI fixture profile.
         if std::env::var("ARMIX_BRAVE_DOCUMENT_FIXTURE").as_deref() != Ok("1") { return; }
         let url = b"https://profile-fixture.example/";

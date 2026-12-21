@@ -41,7 +41,7 @@ inline constexpr int browserToolbarControlHeight=28; // approved WebView ribbon 
 inline constexpr int browserToolbarHeight=browserToolbarControlHeight+8;
 struct BrowserToolbarGeometry {
     std::array<Bounds,4> navigation{};
-    Bounds address{},more{},close{};
+    Bounds address{},shields{},more{},close{};
 };
 constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
     BrowserToolbarGeometry g{};
@@ -53,7 +53,7 @@ constexpr BrowserToolbarGeometry browserToolbarGeometry(int width) noexcept {
     const auto take=[&right](int w,int gap)constexpr{
         const Bounds b{right-w,y,w,h};right-=w+gap;return b;
     };
-    g.close=take(30,4);g.more=take(33,6);
+    g.close=take(30,4);g.more=take(33,4);g.shields=take(30,6);
     g.address={x,y,std::max(0,right-x),h};
     return g;
 }
