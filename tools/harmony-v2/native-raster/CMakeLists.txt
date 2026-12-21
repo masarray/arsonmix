@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArSonMixHarmonyV2Raster LANGUAGES CXX)
+project(ArSonMixHarmonyV2Raster LANGUAGES C CXX)
 enable_testing()
 
 set(JUCE_ROOT "" CACHE PATH "Existing pinned JUCE checkout")
