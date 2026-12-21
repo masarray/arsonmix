@@ -156,3 +156,18 @@ target_link_libraries(ARMixDetachedBuiltInFxTest PRIVATE NativeLegacyHarmonyAsse
   NativeLimiterAssets NativeEnhancerAssets NativeAntiNoizAssets NativeMixerArtwork ARMixDetachedFxArVerb
   juce::juce_audio_processors juce::juce_cryptography juce::juce_recommended_config_flags)
 add_test(NAME NativeDetachedBuiltInFxSmix COMMAND ARMixDetachedBuiltInFxTest)
+
+# Actual JUCE pointer -> accepted PCM edit and graph raster, in the same runner.
+juce_add_binary_data(ARMixTitaniumEqArtwork HEADER_NAME NativeTitaniumEqAssets.h
+  NAMESPACE NativeTitaniumEqAssets SOURCES
+  "${REPO}/assets/fx/titanium-eq/eq_knob.png"
+  "${REPO}/assets/fx/titanium-eq/eq_brushed.jpg"
+  "${REPO}/assets/fx/titanium-eq/eq_power.svg")
+add_executable(ARMixTitaniumEqProbe "${REPO}/tests/native_titanium_eq_probe.cpp"
+  "${REPO}/src/NativeTitaniumEqEditor.cpp")
+target_compile_features(ARMixTitaniumEqProbe PRIVATE cxx_std_20)
+target_compile_definitions(ARMixTitaniumEqProbe PRIVATE ARMIX_NATIVE_TITANIUM_EQ=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(ARMixTitaniumEqProbe PRIVATE ARMixTitaniumEqArtwork NativeMixerArtwork
+  juce::juce_gui_basics juce::juce_audio_processors)
+add_test(NAME TitaniumEqNativeFactoryAndAtomicBank
+  COMMAND ARMixTitaniumEqProbe "${CMAKE_CURRENT_BINARY_DIR}/peq-native.png")

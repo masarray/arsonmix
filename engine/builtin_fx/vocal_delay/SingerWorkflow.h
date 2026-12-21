@@ -50,6 +50,14 @@ inline Parameters presetSettings(std::size_t index,bool enabled=true) noexcept{
     const auto& v=singerPresets[index];p.timeMs=v.time;p.feedback=v.feedback;
     p.echo=v.echo;p.duck=v.duck;p.highPassHz=v.hp;p.lowPassHz=v.lp;p.mode=v.mode;p.style=v.style;p.duckAttackMs=v.attack;p.duckReleaseMs=v.release;p.adaptiveFocus=true;p.spillover=true;p.throwMode=v.throwMode;p.smartStage=index<stagePresetCount||p.throwMode!=ThrowMode::off;return p;
 }
+// Initial state of a new INSERT, not a migration or a tempo observation.
+inline Parameters freshInsertSettings() noexcept{
+    auto p=presetSettings(7); // Silky Ping Pong's filtered, adaptive stereo path
+    p.echo=.33f;
+    p.duck=.92f;
+    (void)setTempo(p,120.,5); // 1/2 = two beats; replace with a measured/manual BPM when known
+    return p;
+}
 inline bool sameParameters(const Parameters& a,const Parameters& b) noexcept{
     return a.timeMs==b.timeMs&&a.feedback==b.feedback&&a.echo==b.echo&&
        a.highPassHz==b.highPassHz&&a.lowPassHz==b.lowPassHz&&a.duck==b.duck&&

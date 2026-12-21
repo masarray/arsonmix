@@ -245,6 +245,13 @@ jobs:
             build-native-hardware/mixer-visual/native-wire-snap-free.png
             build-native-hardware/native-mixer-rack-detail.png
             build-native-hardware/native-floating-close-states.png
+            build-native-hardware/de-ezzer-native*.png
+            build-native-hardware/auto-ducker-native*.png
+            build-native-hardware/enhancer-native*.png
+            build-native-hardware/limiter-native*.png
+            build-native-hardware/key-control-native*.png
+            build-native-hardware/harmonice-native*.png
+            build-native-hardware/peq-native*.png
             build-native-hardware/native-mixer-catalog-picker.png
             build-native-hardware/native-plugin-manager.png
             build-native-hardware/native-mixer-routing-overview.png
@@ -408,6 +415,8 @@ jobs:
           path: |
             native-startup-evidence/
             native-fx-inventory.json
+            build/multiband-qualification/*.png
+            build/multiband-qualification/*-review.jpg
           if-no-files-found: warn
           retention-days: 14
       - name: Upload private-to-repository pilot FIELD evidence (no release)

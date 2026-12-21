@@ -53,8 +53,17 @@ int main(){
  // Scope: real assembled editor pixels and JUCE window client geometry.
  auto* close=find("optic.close");auto* power=find("optic.power");
  check(close&&power&&close->getBounds()==juce::Rectangle<int>(864,27,24,24),"close has a dedicated 24px header slot");
- check(close->getBounds().getCentreY()==power->getBounds().getCentreY()&&!close->getBounds().intersects(power->getBounds()),"close aligned with power, no overlap");
+ check(power->getBounds()==juce::Rectangle<int>(834,27,24,24)
+       &&close->getBounds().getCentreY()==power->getBounds().getCentreY()
+       &&close->getX()-power->getRight()==6,"adjacent shared FX buttons with a 6px gap");
+ check(editor->getComponentAt(power->getBounds().getCentre())==power
+       &&editor->getComponentAt(close->getBounds().getCentre())==close
+       &&editor->getComponentAt(861,39)==editor
+       &&editor->getComponentAt(814,39)==editor,"two real caption targets; no hitbox in the gap or stale button slot");
  const auto frame=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
+ // Sample bare metal where the obsolete 58x44 power backing used to be.
+ // Metal has the same color across this unobstructed part of the header.
+ for(int x:{803,811,819})check(frame.getPixelAt(x,39)==frame.getPixelAt(829,39),"no obsolete Power backing retained in native raster");
  for(int x=0;x<900;++x)check(frame.getPixelAt(x,0).getAlpha()==255&&frame.getPixelAt(x,589).getAlpha()==255,"opaque full-bleed chassis edge");
  for(int y=0;y<590;++y)check(frame.getPixelAt(0,y).getAlpha()==255&&frame.getPixelAt(899,y).getAlpha()==255,"opaque side edge");
  check(frame.getPixelAt(0,0).getRed()>100&&frame.getPixelAt(0,589).getRed()>40,"metal gradient reaches the corners");

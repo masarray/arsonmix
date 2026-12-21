@@ -2,33 +2,26 @@
 #pragma once
 #include "JuceVocalDelayProcessor.h"
 #include "VocalDelayHardwareSkin.h"
-#include "../../../src/FxCaptionPower.h"
+#include "../../../src/FxCaptionPowerControl.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
 #include <functional>
 #include <optional>
 #include <vector>
 namespace armix::builtin_fx::vocal_delay {
 class SingerEditor final:public juce::AudioProcessorEditor,private juce::Timer{
-    class CaptionPower final:public juce::Button {
-    public:
-        CaptionPower():juce::Button("FX Power"){setTitle("Bypass Vocal Delay insert");setClickingTogglesState(false);}
-        armix::ui::FxCaptionPower accepted=armix::ui::FxCaptionPower::unavailable;
-        void paintButton(juce::Graphics& g,bool hover,bool down) override{
-            armix::ui::paintFxCaptionPower(g,getLocalBounds().toFloat(),accepted,
-                isEnabled()&&hover,isEnabled()&&down,isEnabled()&&hasKeyboardFocus(false));
-        }
-    };
 public:
     explicit SingerEditor(JuceVocalDelayProcessor& p):AudioProcessorEditor(p),processor_(p){
         setSize(620,300);setResizable(false,false);
-        look_.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffc6e9e3));
-        look_.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff141d23));
-        look_.setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff34444d));
+        look_.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffb6ffdf));
+        look_.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colour(0xff081311));
+        look_.setColour(juce::Slider::textBoxOutlineColourId,juce::Colour(0xff273a36));
         setupCombo(preset_,"vd.preset");setupCombo(mode_,"vd.mode");setupCombo(division_,"vd.division");
         setupCombo(algorithm_,"vd.algorithm");
         for(const auto* n:{"Classic","Voiced","Dual","Multitap","Tape"})algorithm_.addItem(n,algorithm_.getNumItems()+1);
         algorithm_.onChange=[this]{const int id=algorithm_.getSelectedId();if(id>=1&&id<=5){auto p=processor_.singerDisplay();p.style=static_cast<EchoStyle>(id-1);offer(p);}};
         preset_.addItem("Custom",99);
         preset_.addSectionHeading("Ready to Sing");
+        if(usesMixerCaption())preset_.addItem("Stage Ping Pong",98);
         for(std::size_t i=0;i<singerPresets.size();++i){
             if(i==stagePresetCount)preset_.addSectionHeading("Classic Presets");
             if(i==concertPresetStart)preset_.addSectionHeading("Concert Throw");
@@ -49,6 +42,7 @@ public:
         configure(release_,"vd.release","DUCK RELEASE",40,1000,1," ms");
         setupButton(power_,"vd.power");setupButton(tap_,"vd.tap");tap_.setButtonText("TAP");
         captionPower_.setComponentID("vd.insertPower");addChildComponent(captionPower_);
+        captionClose_.setComponentID("vd.close");addChildComponent(captionClose_);
         captionPower_.onClick=[this]{
             const auto state=hostBypass();
             if(requestBypass_&&(state==HostBypass::none||state==HostBypass::slot)){
@@ -92,7 +86,13 @@ public:
         preset_.onChange=[this]{
             if(!hostAvailable())return;
             const int id=preset_.getSelectedId();
-            if(id>0&&id<=int(singerPresets.size())){
+            if(id==98&&usesMixerCaption()){
+                const auto p=freshInsertSettings();
+                if(processor_.offerSinger(p)){
+                    processor_.setMusicFollow(false);selectedUserId_.clear();taps_.reset();tempoNotice_.clear();
+                }
+                refresh();
+            }else if(id>0&&id<=int(singerPresets.size())){
                 recallFactory(std::size_t(id-1));
             }else if(id>=1000&&std::size_t(id-1000)<userPresets_.size()&&recallUserPreset_){
                 const auto entry=userPresets_[std::size_t(id-1000)];
@@ -113,7 +113,7 @@ public:
         duck_.onValueChange=[this]{auto p=processor_.singerDisplay();p.duck=float(duck_.getValue())*.01f;offer(p);};
         hp_.onValueChange=[this]{auto p=processor_.singerDisplay();const auto v=float(hp_.getValue());p.highPassHz=v<20?0.f:std::max(40.f,v);offer(p);};
         lp_.onValueChange=[this]{auto p=processor_.singerDisplay();const auto v=float(lp_.getValue());p.lowPassHz=v<500?0.f:std::max(1000.f,v);offer(p);};
-        admitted_=processor_.beginSingerEditor();stageView_=processor_.singerDisplay().smartStage;concertBank_=processor_.singerDisplay().throwMode!=ThrowMode::off;resized();refresh();startTimerHz(30);
+        admitted_=processor_.beginSingerEditor();stageView_=processor_.singerDisplay().smartStage&&!sameSound(processor_.singerDisplay(),freshInsertSettings());concertBank_=processor_.singerDisplay().throwMode!=ThrowMode::off;resized();refresh();startTimerHz(30);
     }
     ~SingerEditor() override{
         stopTimer();if(admitted_)processor_.endSingerEditor();
@@ -125,6 +125,12 @@ public:
     // Host owns the exact retained FxInstance/workspace guard. No captured
     // slot ordinal is trusted after MOVE. UI may not edit a retired owner.
     void bindHostAccess(std::function<bool()> guard){hostAccess_=std::move(guard);refresh();}
+    bool usesMixerCaption() const noexcept{return !processor_.bypassToSilence();}
+    void bindHostClose(std::function<void()> close){
+        captionClose_.onClick=std::move(close);
+        captionClose_.setVisible(bool(captionClose_.onClick));
+        resized();
+    }
     enum class HostBypass {none,slot,rack,global,unavailable};
     void bindHostPower(std::function<bool(bool)> request,std::function<HostBypass()> read){
         requestBypass_=std::move(request);readBypass_=std::move(read);
@@ -182,9 +188,12 @@ public:
         armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),67,visualBypass(hostBypass()));
     }
     void resized() override{
-        preset_.setBounds(180,19,expertMode_?136:228,31);save_.setBounds(expertMode_?322:414,19,36,31);mode_.setBounds(366,19,92,31);
-        expert_.setBounds(466,19,67,31);power_.setBounds(536,19,51,31);
-        captionPower_.setBounds(getWidth()-31,22,24,24);
+        preset_.setBounds(180,19,expertMode_?136:228,31);save_.setBounds(expertMode_?322:414,19,36,31);mode_.setBounds(366,19,83,31);
+        const bool integrated=captionClose_.isVisible();
+        expert_.setBounds(integrated?452:466,19,integrated?54:67,31);
+        power_.setBounds(integrated?509:536,19,51,31);
+        captionPower_.setBounds(getWidth()-(integrated?57:31),22,24,24);
+        captionClose_.setBounds(getWidth()-31,22,24,24);
         mode_.setVisible(expertMode_);focus_.setBounds(expertMode_?366:250,235,110,25);algorithm_.setVisible(expertMode_);algorithm_.setBounds(250,235,110,25);expert_.setButtonText(expertMode_?"Singer":"Expert");
         auto ds=dials();
         for(std::size_t i=0;i<ds.size();++i){
@@ -210,7 +219,7 @@ public:
         setDial(duck_,p.duck*100);setDial(hp_,p.highPassHz);setDial(lp_,p.lowPassHz);
         setDial(attack_,p.duckAttackMs);setDial(release_,p.duckReleaseMs);
         const auto style=styleIndex(p);
-        int presetId=style<0?99:style+1;
+        int presetId=usesMixerCaption()&&sameSound(p,freshInsertSettings())?98:(style<0?99:style+1);
         if(selectedUserId_.isNotEmpty()&&sameSound(p,selectedUserSound_)){
             for(std::size_t i=0;i<userPresets_.size();++i)if(userPresets_[i].id==selectedUserId_)presetId=int(i)+1000;
         }else selectedUserId_.clear();
@@ -238,9 +247,7 @@ public:
         algorithm_.setSelectedId(int(p.style)+1,juce::dontSendNotification);algorithm_.setEnabled(available);
         const auto host=hostBypass();
         const auto captionState=armix::ui::captionPowerFromReadback(host!=HostBypass::unavailable,visualBypass(host));
-        if(captionState!=captionPower_.accepted){captionPower_.accepted=captionState;captionPower_.repaint();}
-        captionPower_.setEnabled(bool(requestBypass_)&&(host==HostBypass::none||host==HostBypass::slot));
-        captionPower_.setToggleState(captionState==armix::ui::FxCaptionPower::active,juce::dontSendNotification);
+        captionPower_.present(captionState,bool(requestBypass_)&&(host==HostBypass::none||host==HostBypass::slot));
         power_.setButtonText(p.enabled?"WET ON":"WET OFF");
         power_.setTooltip("Internal echo power. TAIL may continue; mixer rack bypass is separate.");
         music_.setEnabled(available&&!processor_.isDetached()&&bool(listMusic_)&&bool(selectMusic_));
@@ -281,7 +288,7 @@ private:
             case Status::holding:return "TEMPO HOLD";
             case Status::range:return "DIVISION LIMIT";
             case Status::locked:return processor_.singerPending()?"AUTO APPLYING":"AUTO LOCK";
-            default:return p.bpmQuarter?"MANUAL / TAP":"FREE TIME";
+            default:return p.bpmQuarter?"MANUAL TEMPO":"FREE TIME";
         }
     }
     void chooseMusicSource(){
@@ -319,6 +326,7 @@ private:
         preset_.clear(juce::dontSendNotification);
         preset_.addItem("Custom",99);
         preset_.addSectionHeading("Ready to Sing");
+        if(usesMixerCaption())preset_.addItem("Stage Ping Pong",98);
         for(std::size_t i=0;i<singerPresets.size();++i){
             if(i==stagePresetCount)preset_.addSectionHeading("Classic Presets");
             if(i==concertPresetStart)preset_.addSectionHeading("Concert Throw");
@@ -382,7 +390,8 @@ private:
     juce::Slider time_,feedback_,echo_,duck_,hp_,lp_,attack_,release_,bpm_;juce::ComboBox preset_,mode_,division_,algorithm_;
     juce::TextButton power_,tap_,expert_,smart_,focus_,hit_,tail_,save_,music_,stageToggle_,concertToggle_;
     std::array<juce::TextButton,stagePresetCount> stageButtons_;
-    CaptionPower captionPower_;
+    armix::ui::FxCaptionPowerControl captionPower_{"Bypass Vocal Delay insert"};
+    armix::ui::FloatingCloseButton captionClose_{"Close Vocal Delay"};
     std::function<bool(bool)> requestBypass_;
     std::function<HostBypass()> readBypass_;
     std::function<std::vector<MusicSource>()> listMusic_;

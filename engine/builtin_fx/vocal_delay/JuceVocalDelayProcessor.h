@@ -19,7 +19,7 @@ public:
     static constexpr const char* wetReturnIdentity="armix.builtin.vocal-delay-return.v1";
     explicit JuceVocalDelayProcessor(bool wetOnly=false):AudioProcessor(BusesProperties()
       .withInput("Input",juce::AudioChannelSet::stereo(),true)
-      .withOutput("Output",juce::AudioChannelSet::stereo(),true)),wetOnly_(wetOnly),session_(wetOnly){setLatencySamples(0);initial_.continuous=presetSettings(0);}
+      .withOutput("Output",juce::AudioChannelSet::stereo(),true)),wetOnly_(wetOnly),session_(wetOnly){setLatencySamples(0);initial_.continuous=wetOnly_?presetSettings(0):freshInsertSettings();}
     const juce::String getName() const override{return wetOnly_?"Vocal Delay Return":"Vocal Delay";}
     bool bypassToSilence() const noexcept override{return wetOnly_;}
     bool acceptsMidi() const override{return false;}

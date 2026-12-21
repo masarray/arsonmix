@@ -121,6 +121,33 @@ static void stagePingPong(double rate){
     process(c,l.data(),l.data(),l.size());
     CHECK(near(l[d],.2f)&&near(l[2*d],.1f));
 }
+static void freshInsertTempo(double rate){
+    using P=StereoMode;
+    const auto initial=freshInsertSettings();
+    CHECK(valid(initial)&&initial.mode==P::pingPong&&initial.smartStage);
+    CHECK(initial.timeMs==1000.f&&initial.bpmQuarter==480&&initial.division==5);
+    for(const auto bpm:{120.,96.}){
+        auto p=initial;
+        CHECK(setTempo(p,bpm,p.division));
+        CHECK(p.timeMs==(bpm==120.?1000.f:1250.f));
+        const auto d=std::size_t(std::llround(rate*p.timeMs*.001));
+        ContinuousDelayCore c;CHECK(c.prepare(rate,p));
+        const auto span=std::size_t(rate*.025);
+        std::vector<float> l(3*d+span),r(l);
+        l[0]=r[0]=.8f;
+        process(c,l.data(),r.data(),l.size());
+        CHECK(l[0]==.8f&&r[0]==.8f);
+        auto peak=[span](const auto& signal,std::size_t start){
+            float maximum=0;
+            for(auto i=start;i<start+span;++i)maximum=std::max(maximum,std::abs(signal[i]));
+            return maximum;
+        };
+        CHECK(peak(l,d/2)==0.f&&peak(r,d/2)==0.f);
+        CHECK(peak(l,d)>.01f&&peak(r,d)<peak(l,d)*.01f);
+        CHECK(peak(r,2*d)>.002f&&peak(l,2*d)<peak(r,2*d)*.01f);
+        CHECK(peak(l,3*d)>.001f&&peak(r,3*d)<peak(l,3*d)*.01f);
+    }
+}
 static void stagePhrase(double rate){
     auto p=transparent();p.duck=.95f;p.adaptiveFocus=true;p.duckAttackMs=5;p.duckReleaseMs=110;
     ContinuousDelayCore prior,stage;CHECK(prior.prepare(rate,p));p.smartStage=true;CHECK(stage.prepare(rate,p));
@@ -210,6 +237,7 @@ int main(){
         continuousVsLegacy(rate);
     }
     impulse(8000,StereoMode::stereo,.5f,4000);
+    freshInsertTempo(48000.);freshInsertTempo(44100.);
     stageBank();stageHeadroomAndTransitions();fractionalAndWrap();blocksAndEdits();bypassAndReset();invalidAndDucking();
     ContinuousDelayCore c;CHECK(c.prepare(192000));CHECK(c.ringBytes()==(768000+2+1920*64+2)*2*sizeof(float));
     std::puts("PASS Vocal Delay V2 continuous PCM, legacy contrast, timing, stereo, no-heap, bypass, block invariance");

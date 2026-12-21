@@ -218,8 +218,10 @@ public:
   button(*this,ab_,"A / B",{574,22,48,34},[this]{closeLayers();auto old=current();apply(alternate_);alternate_=old;bActive_=!bActive_;refresh();},true);ab_.setComponentID("optic.ab");
   button(*this,undo_,"Undo",{626,22,48,34},[this]{closeLayers();if(count_){auto s=history_[size_t(--count_)];apply(s,false);refresh();}},true);undo_.setComponentID("optic.undo");
   button(*this,surprise_,"Surprise",{686,22,100,34},[this]{closeLayers();randomBase_=current();surprisePanel_.setVisible(true);surprisePanel_.toFront(false);nextSurprise();},true);surprise_.setComponentID("optic.surprise");
-  addAndMakeVisible(power_);power_.setBounds(822,27,24,24);power_.onClick=[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}};power_.setComponentID("optic.power");power_.setEnabled(false);
-  close_.setBounds(864,27,24,24);close_.setComponentID("optic.close");close_.setTitle("Close Voice Changer");close_.setDescription("Hide the editor without removing the effect");close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
+  constexpr int captionRight=888,captionTop=27,captionGap=6;
+  const juce::Rectangle<int> closeBounds{captionRight-close_.extent,captionTop,close_.extent,close_.extent};
+  addAndMakeVisible(power_);power_.setBounds(closeBounds.getX()-captionGap-power_.extent,captionTop,power_.extent,power_.extent);power_.onClick=[this]{if(setPower_&&(powerState_==0||powerState_==1)){setPower_(powerState_==0);timerCallback();}};power_.setComponentID("optic.power");power_.setEnabled(false);
+  close_.setBounds(closeBounds);close_.setComponentID("optic.close");close_.setTitle("Close Voice Changer");close_.setDescription("Hide the editor without removing the effect");close_.onClick=[this]{closeLayers();if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};addAndMakeVisible(close_);
   dial(*this,mix_,{464,513,54,54},3,0,100,.1,[this]{auto s=current();s.mix=float(mix_.getValue()*.01);apply(s);});mix_.setComponentID("optic.mix");mix_.setName("Mix");
   dial(*this,output_,{579,513,54,54},4,-24,6,.1,[this]{auto s=current();s.outputDb=float(output_.getValue());apply(s);});output_.setComponentID("optic.output");output_.setName("Output dB");output_.setSkewFactorFromMidPoint(0.0);
   const char* qs[]{"Human","Monster","Robot","Alien","Cartoon","Ghost"};
