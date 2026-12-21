@@ -49,6 +49,7 @@ public:
         chordAlpha_=static_cast<float>(1.-std::exp(-1./(fs*.045)));
         lowpassAlpha_=static_cast<float>(1.-std::exp(-2.*3.141592653589793*1500./rate));
         period_=std::max(128,static_cast<int>(std::round(fs*.10)));
+        chordPeriod_=std::max(64,static_cast<int>(std::round(fs*.05)));
         for(int i=0;i<bins;++i) {
             const double hz=130.81278265*std::pow(2.,static_cast<double>(i)/12.);
             const double step=2.*3.141592653589793*hz/fs;
@@ -80,7 +81,9 @@ public:
             if(++downCount_<decimation_)continue;
             downCount_=0;
             const float x=filtered_;
-            windowEnergy_+=static_cast<double>(x)*x;
+            const double energy=static_cast<double>(x)*x;
+            windowEnergy_+=energy;
+            chordWindowEnergy_+=energy;
             for(int k=0;k<bins;++k){
                 // Leaky complex resonator: a small constant workload on each
                 // decimated sample, not a large Goertzel burst at a callback.
@@ -112,8 +115,19 @@ public:
             peakNormalizations_=std::max(peakNormalizations_,normalized);
             if(++periodCount_>=period_){
                 periodCount_=0;
-                evaluate(static_cast<float>(std::sqrt(windowEnergy_/period_)));
+                evaluateKey(static_cast<float>(std::sqrt(windowEnergy_/period_)));
                 windowEnergy_=0.;
+            }
+            // A live chord may change well before the slower tonal center.
+            // Use the same rotors, but confirm on two separate 50 ms snapshots.
+            if(++chordPeriodCount_>=chordPeriod_){
+                chordPeriodCount_=0;
+                const auto chordEnergy=chordWindowEnergy_;
+                chordWindowEnergy_=0.;
+                constexpr double minimumRms=.002f;
+                if(std::isfinite(chordEnergy)&&chordEnergy>=minimumRms*minimumRms*chordPeriod_)
+                    beginChordScoring();
+                else rejectChordEvidence();
             }
             // Score order matches the historical major-then-minor, root 0..11
             // loop. The scoring input is a frozen chroma snapshot, so the
@@ -127,6 +141,7 @@ public:
     void resetChordEvidence() noexcept {
         chordC_.fill(0.f);chordS_.fill(0.f);chordHist_.fill(0.f);
         chord_={};chordCandidate_=-1;chordHold_=0;chordUncertain_=0;
+        chordPeriodCount_=0;chordWindowEnergy_=0.;
         chordIndex_=24;chordBest_=chordSecond_=-1.f;chordBestCode_=-1;
     }
     int peakChordScoresPerSample() const noexcept{return peakChordScores_;}
@@ -149,12 +164,9 @@ private:
         }
         return dot/std::sqrt(cc*pp+1.e-12f);
     }
-    void evaluate(float rms) noexcept {
+    void evaluateKey(float rms) noexcept {
         scoringActive_=false;
-        chordIndex_=24;
         if(!std::isfinite(rms)||rms<0.002f) {
-            // Chords expire much sooner than global key history.
-            rejectChordEvidence();
             if(++silentFrames_>=10) {
                 current_={};hist_.fill(0.f);
                 framesSeen_=0;candidate_=-1;candidateScale_=-1;candidateHold_=0;
@@ -163,7 +175,6 @@ private:
             return;
         }
         silentFrames_=0;
-        beginChordScoring();
         std::array<float,12> chroma{};
         float sum=0.f;
         for(int i=0;i<bins;++i){
@@ -286,6 +297,8 @@ private:
     MusicChordEstimate chord_{};
     std::array<float,bins> chordC_{},chordS_{};
     std::array<float,12> chordHist_{};
+    int chordPeriod_=0,chordPeriodCount_=0;
+    double chordWindowEnergy_=0.;
     float chordAlpha_=0.f,chordBest_=-1.f,chordSecond_=-1.f;
     int chordCandidate_=-1,chordHold_=0,chordUncertain_=0,chordIndex_=24;
     int chordBestCode_=-1,peakChordScores_=0;

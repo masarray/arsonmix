@@ -81,8 +81,40 @@ static void chordVoicesFromRealMusic(){
             "requested one-voice voicing still emitted additional roles");
     }
 }
+// Hold the tonic key across a fast I–V–vi–IV turn. The accompaniment
+// changes voicing/inversion but not tonal center, like a live keyboard part.
+static void fastProgressionDoesNotWaitForNewKey(){
+    for(const auto rate:{44100.,48000.,96000.}){
+        for(const int chunk:{64,257}){
+            MusicKeyDetector detector;
+            need(detector.prepare(rate),"fast progression prepare failed");
+            sendChord(detector,rate,{261.625565,329.627557,391.995436},3.5,chunk);
+            const auto key=detector.estimate();
+            need(key.key==0&&key.scale==0,"fast progression lost initial C major");
+            const auto step=[&](const std::vector<double>& notes,int root,int quality){
+                sendChord(detector,rate,notes,.165,chunk);
+                const auto chord=detector.chordEstimate();
+                if(chord.root!=root||chord.quality!=quality)
+                    std::cerr<<rate<<" Hz/"<<chunk<<": "<<chord.root<<"/"<<chord.quality
+                             <<" expected "<<root<<"/"<<quality<<" within 165ms\n";
+                need(chord.root==root&&chord.quality==quality,
+                     "backing chord missed a fast progression step");
+                need(detector.estimate().key==key.key&&detector.estimate().scale==key.scale,
+                     "chord transition incorrectly changed the global key");
+            };
+            step({246.941651,293.664768,391.995436},7,0); // G/B
+            step({261.625565,329.627557,440.0},9,1); // Am/C
+            step({261.625565,349.228231,440.0},5,0); // F/C
+            step({261.625565,329.627557,391.995436},0,0);
+            sendChord(detector,rate,{261.625565,391.995436},.235,chunk);
+            need(!detector.chordEstimate().valid(),"ambiguous fifth held an obsolete chord");
+            need(detector.peakChordScoresPerSample()==2,"chord scoring exceeded its bounded work");
+        }
+    }
+}
 int main(){
     chordVoicesFromRealMusic();
+    fastProgressionDoesNotWaitForNewKey();
     // Previously candidateHold_ stopped at 12 while a replacement key needed
     // confidence > 0.10: valid 0.045..0.10 candidates could NEVER take over.
     // Exercise the exact policy independently of spectral fixture sensitivity.
