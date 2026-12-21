@@ -224,7 +224,7 @@ def main():
                               const close=root.querySelector('.armix-builtin-fx-close');
                               const props=['width','height','minWidth','maxWidth','minHeight','maxHeight',
                                 'borderRadius','borderTopColor','borderTopWidth','backgroundImage',
-                                'boxShadow','color','fontSize','lineHeight','filter','opacity'];
+                                'boxShadow','color','fontSize','lineHeight','filter','opacity','cursor'];
                               const read=el=>Object.fromEntries(props.map(k=>[k,getComputedStyle(el)[k]]));
                               const p=power.getBoundingClientRect(),c=close.getBoundingClientRect();
                               if(power.parentElement!==close.parentElement||
@@ -247,13 +247,22 @@ def main():
                                 throw Error('FX caption face mismatch');
                               for(const state of ['on','off','rack-off','unknown']){
                                 power.dataset.fxState=state;power.disabled=['rack-off','unknown'].includes(state);
-                                result[state]={...read(power),fontFamily:getComputedStyle(power).fontFamily,
+                                result[state]={...read(power),disabled:power.disabled,fontFamily:getComputedStyle(power).fontFamily,
                                   fontWeight:getComputedStyle(power).fontWeight};
                               }
                               power.dataset.fxState=before;power.disabled=disabled;
                               return result;
                             }""")
-                            assert len({chrome[k]["color"] for k in ("on","off","rack-off","unknown")})==4,catalog
+                            # Both bypass lamps are orange by design. Authority is
+                            # distinguished by the real disabled control and cursor,
+                            # not by assigning the rack a second shade of orange.
+                            expected_ink={"on":"rgb(82, 255, 120)","off":"rgb(255, 165, 60)",
+                                          "rack-off":"rgb(255, 165, 60)","unknown":"rgb(132, 147, 152)"}
+                            assert {k:chrome[k]["color"] for k in expected_ink}==expected_ink,(catalog,chrome)
+                            for flag in expected_ink:
+                                locked=flag in ("rack-off","unknown")
+                                assert chrome[flag]["disabled"]==locked,(catalog,flag,chrome[flag])
+                                assert chrome[flag]["cursor"]==("not-allowed" if locked else "pointer"),(catalog,flag,chrome[flag])
                             if chrome_reference is None: chrome_reference=chrome
                             else: assert chrome==chrome_reference,(catalog,chrome,chrome_reference)
                             if "auto-ducker" in catalog:
