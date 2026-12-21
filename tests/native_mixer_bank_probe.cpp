@@ -2056,6 +2056,45 @@ int runBankProbe(int argc,char** argv){
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--compact-host"){
+        using Power=armix::ui::FxCaptionPower;
+        using Face=armix::ui::FxCaptionPowerFace;
+        const auto powerRaster=[](Power state,Face face){
+            juce::Image img(juce::Image::ARGB,24,24,true);
+            juce::Graphics g(img);
+            armix::ui::paintFxCaptionPower(g,img.getBounds().toFloat(),state,false,false,false,face);
+            return img;
+        };
+        const auto on=powerRaster(Power::active,Face::graphite),off=powerRaster(Power::bypassed,Face::graphite);
+        int green=0,orange=0;
+        for(int y=0;y<24;++y)for(int x=0;x<24;++x){
+            const auto a=on.getPixelAt(x,y),b=off.getPixelAt(x,y);
+            green+=a.getGreen()>190&&int(a.getGreen())-int(a.getRed())>45;
+            orange+=b.getRed()>195&&int(b.getRed())-int(b.getGreen())>42;
+        }
+        check(green>=6&&orange>=6,"shared FX caption renders vivid green ON and orange bypass");
+        for(const auto variant:{Face::geq31Figma,Face::limiterGreen,Face::alosisMachined}){
+            const auto legacyOn=powerRaster(Power::active,variant),legacyOff=powerRaster(Power::bypassed,variant);
+            for(int y=0;y<24;++y)for(int x=0;x<24;++x)
+                check(legacyOn.getPixelAt(x,y)==on.getPixelAt(x,y)&&legacyOff.getPixelAt(x,y)==off.getPixelAt(x,y),
+                      "FX legacy face variants render the identical caption");
+        }
+        armix::ui::FloatingCloseButton closeFixture;
+        closeFixture.setSize(24,24);
+        const auto closeRaster=[&](bool hover,bool pressed){
+            juce::Image img(juce::Image::ARGB,24,24,true);
+            juce::Graphics g(img);
+            closeFixture.paintButton(g,hover,pressed);
+            return img;
+        };
+        const auto idleClose=closeRaster(false,false),hoverClose=closeRaster(true,false),pressClose=closeRaster(true,true);
+        const auto quiet=idleClose.getPixelAt(12,6),hoverRed=hoverClose.getPixelAt(12,6),pressRed=pressClose.getPixelAt(12,6);
+        check(hoverRed.getRed()>quiet.getRed()&&pressRed.getRed()>hoverRed.getRed()+75&&
+              pressRed.getRed()>pressRed.getGreen()+75,"Close hover is dark red and a press is bright red");
+        closeFixture.useGeq31Lens();closeFixture.useMachinedLens();
+        const auto legacyClose=closeRaster(true,true);
+        for(int y=0;y<24;++y)for(int x=0;x<24;++x)
+            check(legacyClose.getPixelAt(x,y)==pressClose.getPixelAt(x,y),
+                  "legacy Close face variants render the same red press");
         int dispatched=0,stops=0;
         juce::var lastRequest;
         NativeMixerHostSurface host([&](juce::var q){++dispatched;lastRequest=std::move(q);});

@@ -277,9 +277,9 @@ body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){
  box-shadow:inset 0 1px #ecf8fb24,inset 0 -2px 3px #05080b8a,0 1px 2px #030508aa!important;
  transition:box-shadow .12s,background-color .12s,color .10s!important
 }
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="on"]{--fx-power-ink:#a0e8c4;--fx-power-light:#71e4ad36}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="off"]{--fx-power-ink:#c0ccd0}
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="rack-off"]{--fx-power-ink:#e9be83;--fx-power-light:#f3b96c27;cursor:not-allowed!important}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="on"]{--fx-power-ink:#52ff78;--fx-power-light:#52ff785c}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="off"]{--fx-power-ink:#ffa53c;--fx-power-light:#ffa53c3b}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="rack-off"]{--fx-power-ink:#ffa53c;--fx-power-light:#ffa53c3b;cursor:not-allowed!important}
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="unknown"],body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):disabled{cursor:not-allowed!important}
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):hover:not(:disabled){--fx-power-face:linear-gradient(155deg,#49555c 0%,#343f45 46%,#222c32 100%)}
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power):active:not(:disabled){
