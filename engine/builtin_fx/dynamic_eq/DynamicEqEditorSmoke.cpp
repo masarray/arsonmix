@@ -99,6 +99,34 @@ struct EditorQualification {
         click(218,393);click(565,392);if(!settle())return fail(__LINE__);
         if(!s.desired().bands[0].enabled||!s.desired().bands[0].dynamicsEnabled||e.bandPaths_[0].isEmpty()||e.rangePaths_[0].isEmpty())return fail(__LINE__);
         if(!capture(e,"band-active.png")||!capture(e,"band-active-125.png",1.25f))return fail(__LINE__);
+        // Observe the composed JUCE pixels, not the SVG or source alpha.
+        // Disable only the emission gate for identical response/PCM data.
+        const auto opticalGraph=[&](int gate){
+            juce::Image im(juce::Image::RGB,960,560,true);
+            juce::Graphics graphics(im);graphics.fillAll(juce::Colour(0xff172333));
+            const auto old=e.hostPower_;e.hostPower_=gate;e.drawGraph(graphics);e.hostPower_=old;
+            return im;
+        };
+        const auto lit=opticalGraph(0),unlit=opticalGraph(1);
+        const auto anchor=e.point(s.desired().bands[0]);
+        int warmHalo=0,maxWarming=0;
+        for(int x=-25;x<-12;++x)for(int y=-24;y<2;++y){
+            const auto r2=x*x+y*y;
+            if(r2<19*19||r2>25*25)continue;
+            const auto px=int(std::round(anchor.x))+x,py=int(std::round(anchor.y))+y;
+            const auto a=lit.getPixelAt(px,py),b=unlit.getPixelAt(px,py);
+            const int redAdded=int(a.getRed())-int(b.getRed());
+            const int blueAdded=int(a.getBlue())-int(b.getBlue());
+            // A warm halo superimposed on a blue graph need not become orange
+            // in absolute RGB. Verify it adds sustained red-relative light.
+            const int warming=redAdded-blueAdded;
+            warmHalo+=redAdded>=6&&warming>=8;
+            maxWarming=std::max(maxWarming,warming);
+        }
+        if(warmHalo<12){
+            std::fprintf(stderr,"Dynamic EQ warm optical halo: %d matching pixels, max red-relative lift %d\n",warmHalo,maxWarming);
+            return fail(__LINE__);
+        }
         // Analyzer OFF retains EQ/PCM and must discard the visual envelope.
         for(int i=0;i<3;++i)click(485,535);
         if(e.analyzerMode_!=3||!e.pre_.isEmpty()||!e.post_.isEmpty()||e.displaySpectrum_.count!=0)return fail(__LINE__);
