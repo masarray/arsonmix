@@ -4847,6 +4847,18 @@ int runBankProbe(int argc,char** argv){
         check(pet->caption()=="Audio device"&&pet->getDescription().contains("Saved interface")&&
               pet->getDescription().contains("Audio isn't running yet"),
               "connected is not a verified live-audio claim");
+        unsigned resumeRequests=0;
+        shell.onResumeAudio=[&]{++resumeRequests;};
+        shell.setRestoredOutputResumeAvailable(true);
+        auto* resumeButton=dynamic_cast<juce::TextButton*>(&pet->primaryAction());
+        check(resumeButton&&resumeButton->isVisible()&&
+              resumeButton->getButtonText()=="Resume audio"&&resumeRequests==0,
+              "a saved output hold presents one action without auto-starting output");
+        if(resumeButton&&resumeButton->onClick)resumeButton->onClick();
+        check(resumeRequests==1,"the assistant uses the same explicit Resume output command");
+        shell.setRestoredOutputResumeAvailable(false);
+        check(resumeButton&&!resumeButton->isVisible(),"stale Resume disappears when the route is no longer available");
+        shell.onResumeAudio={};
         shell.setSmartIoPlaybackStatus(NativeSmartIoToast::MixerAudioStatus::working);
         check(pet->getDescription().contains("Your mixer is running smoothly"),
               "accepted working status and identity stay on the idle assistant");

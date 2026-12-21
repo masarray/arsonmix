@@ -265,9 +265,8 @@ test('ASIO vendor panel preserves operator desire and only resumes the same veri
  assert.match(p,/ASIO_PANEL_BEGIN/);
  assert.doesNotMatch(p,/setOutputHoldReason|operatorOutputMuted_\s*=|setMonitorEnabled\(true\)/);
  const restore=main.split('juce::String restoreSavedMixerSession(')[1].split('juce::String saveMixerSession(')[0];
- assert.match(restore,/if\(operatorOutputMuted_\)retainedDoc\.resumeMain=false/);
- assert.match(restore,/else if\(engine_\.wantsMainContinuation\(\)\)retainedDoc\.resumeMain=true/);
- assert.match(restore,/else retainedDoc\.resumeMain\.reset\(\)/);
+ assert.match(restore,/retainedDoc\.resumeMain=checkpointMainIntent\(engine_\.wantsMainContinuation\(\)\)/);
+ assert.doesNotMatch(restore,/retainedDoc\.resumeMain=false/);
  assert.match(restore,/const bool holdMain=usedPrevious/);
 });
 test('nested device transaction permits explicit STOP but rejects ARM with native ACK',()=>{
@@ -2006,4 +2005,17 @@ test('Assistant idle mixer copy distinguishes live render from mere connection, 
  assert.match(toast,/Perangkat audio/);
  assert.match(toast,/Mixer aktif dan bekerja dengan baik/);
  assert.match(toast,/else if\(idleDevice\)/);
+});
+
+test('a restored output hold offers verified Resume, never an automatic unmute',()=>{
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const bubble=read('src/native_mixer/NativeSmartIoToast.h');
+ const ready=main.split('bool restoredOutputHoldReady() const')[1].split('std::optional<bool> checkpointMainIntent')[0];
+ assert.match(ready,/outputHoldReason_=="SAVED_MUTED"\|\|outputHoldReason_=="CHECKPOINT_RECOVERY"/);
+ assert.match(ready,/directRouteAuthorized\(\)&&engine_\.hasBoundMixerRoute\(\)/);
+ assert.doesNotMatch(ready,/requestAutomaticMain|setMonitorEnabled|setOutputHoldReason/);
+ assert.match(main,/setProperty\("canResumeRestoredOutput",ok&&restoredOutputHoldReady\(\)\)/);
+ assert.match(host,/if\(!live&&v\.getProperty\("canResumeRestoredOutput"/);
+ assert.match(bubble,/useDevice\.onClick=\[this\]\{if\(phase==Stage::standby&&outputResumeOffer\)\{if\(onResumeOutput\)onResumeOutput\(\);/);
+ assert.match(host,/smartIoToast\.onResumeOutput=\[this\]\{if\(onResumeAudio\)onResumeAudio\(\);\}/);
 });
