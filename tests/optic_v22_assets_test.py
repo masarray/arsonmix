@@ -28,7 +28,13 @@ assert not any(n.tag.endswith("filter") for n in chassis.iter()), "No external b
 assert b'M900 0H0V590H900V0Z' in svg, "Full-bleed base"
 root = D.parents[2]
 editor = (root / "engine/builtin_fx/optic/OpticV22Editor.h").read_text()
-assert "close_.setBounds(864,27,24,24)" in editor
+assert "close_.setBounds(closeBounds)" in editor
+assert "captionGap=6" in editor
+assert "captionGap-power_.extent" in editor
+art = (root / "engine/builtin_fx/optic/OpticV22Art.h").read_text()
+assert "put(g,power_key," not in art, "Shared Power owns its complete face"
+assert "litLenses[i]=images[lens].createCopy()" in art
+assert "if(on&&a.litLenses[i].isValid())" in art
 assert 'close_.setComponentID("optic.close")' in editor
 assert "put(g,shell,3,3)" not in (root / "engine/builtin_fx/optic/OpticV22Art.h").read_text()
 registry = (root / "src/NativeBuiltInFx.h").read_text()

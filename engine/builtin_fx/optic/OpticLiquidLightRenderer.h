@@ -32,10 +32,10 @@ inline void paintLiquidLight(juce::Graphics& g,const arsonmix::optic::visual::Mo
  }
  const auto stroke=[&](const juce::Path& p,float width){g.strokePath(p,juce::PathStrokeType(width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));};
  // Draw every halo behind all bright filaments; shared dynamic geometry.
- constexpr float widths[]{22.f,17.f,9.5f,4.8f},alphas[]{.018f,.044f,.12f,.32f};
+ constexpr float widths[]{22.f,17.f,9.5f,4.8f},alphas[]{.022f,.06f,.17f,.40f};
  for(int pass=0;pass<4;++pass){g.setGradientFill(liquidGradient(alphas[pass]*emission));for(const auto& p:paths)stroke(p,widths[pass]*(.55f+.45f*emission));}
  g.setGradientFill(liquidGradient(.92f*emission));
  for(int j=0;j<v::ribbons;++j){const float core=2.1f+.4f*float(2-std::abs(j-2));stroke(paths[std::size_t(j)],core*(.68f+.32f*emission));}
- g.setGradientFill(liquidGradient(.78f*emission,.55f));stroke(paths[2],1.2f);
+ g.setGradientFill(liquidGradient(.84f*emission,.49f));stroke(paths[2],1.2f);
 }
 } // namespace armix::builtin_fx::optic_v22

@@ -102,12 +102,24 @@ public:
   {"popup_lamp_space_png",14,14}
  }};
  std::array<Image,count> images{};
+ std::array<Image,3> litLenses{};
  Image base{Image::ARGB,900,590,true};
  bool valid=true;
  Art(){
   for(size_t i=0;i<images.size();++i){int n=0;const auto* b=OpticV22Assets::getNamedResource(specs[i].name,n);if(b&&n>0)images[i]=ImageFileFormat::loadFrom(b,size_t(n));
    valid=valid&&images[i].isValid()&&images[i].getWidth()==specs[i].w&&images[i].getHeight()==specs[i].h;}
   valid=valid&&inter()!=nullptr&&doto()!=nullptr;
+  // Cache the colored reflection in each approved lens. Its light is
+  // steady and tied to module enable, not audio activity.
+  if(images[lens].isValid())for(size_t i=0;i<litLenses.size();++i){
+   litLenses[i]=images[lens].createCopy();
+   Graphics lensGraphics(litLenses[i]);
+   const auto tint=rgb(accent[i]);
+   ColourGradient reflectionLight(tint.withAlpha(.15f),98.f,80.f,tint.withAlpha(0.f),156.f,80.f,true);
+   reflectionLight.addColour(.55,tint.withAlpha(.065f));
+   lensGraphics.setGradientFill(reflectionLight);
+   lensGraphics.fillEllipse(40.f,22.f,116.f,116.f);
+  }
   Graphics g(base);
   // Full-bleed Figma V2.4 SVG, one cached opaque chassis, no old layered
   // bitmap rim or external blur. The remaining approved assets are unchanged.
@@ -117,7 +129,8 @@ public:
   auto chrome=xml?Drawable::createFromSVG(*xml):nullptr;
   valid=valid&&chrome!=nullptr;
   if(chrome){const auto bounds=chrome->getDrawableBounds();valid=valid&&std::abs(bounds.getWidth()-900.f)<.01f&&std::abs(bounds.getHeight()-590.f)<.01f;chrome->draw(g,1.f);}
-  put(g,preset_glass,247,22);put(g,power_key,793,20);
+  // Caption controls draw their own shared faces; leave bare chassis here.
+  put(g,preset_glass,247,22);
   put(g,display_bevel,14,65);put(g,display_glass,26,74);put(g,reflection,29,77);put(g,lower_deck,21,504);
   for(int i=0;i<3;++i)put(g,selector,53+278*i,448);
   for(int i=0;i<2;++i)put(g,utility_key,571+52*i,21);
@@ -227,19 +240,26 @@ public:
   g.setColour(rgb(0x06080e));g.strokePath(track,PathStrokeType(10,PathStrokeType::curved,PathStrokeType::rounded));
   if(pos>0){
    Path arc;arc.addCentredArc(cx,cy,r,r,0,start,end,true);const float ex=cx+r*std::sin(end),ey=cy-r*std::cos(end);
-   g.setColour(rgb(accent[i]).withAlpha(on?.13f:.04f));g.strokePath(arc,PathStrokeType(18,PathStrokeType::curved,PathStrokeType::rounded));
-   ColourGradient gradient(rgb(arcStart[i]),19,178,rgb(0xf5fcff),ex,ey,false);gradient.addColour(.65,rgb(accent[i]));
-   if(on)g.setGradientFill(gradient);else g.setColour(rgb(accent[i]).withAlpha(.20f));
+   const auto tint=rgb(accent[i]);
+   if(on){
+    const bool interacting=slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(true);
+    g.setColour(tint.withAlpha(interacting?.13f:.085f));g.strokePath(arc,PathStrokeType(22,PathStrokeType::curved,PathStrokeType::rounded));
+    g.setColour(tint.withAlpha(interacting?.33f:.24f));g.strokePath(arc,PathStrokeType(13,PathStrokeType::curved,PathStrokeType::rounded));
+    ColourGradient gradient(rgb(arcStart[i]),19,178,rgb(0xf5fcff),ex,ey,false);
+    gradient.addColour(.48,tint);
+    g.setGradientFill(gradient);
+   }else g.setColour(tint.withAlpha(.20f));
    g.strokePath(arc,PathStrokeType(7,PathStrokeType::curved,PathStrokeType::rounded));
    g.setColour(rgb(0xf4fcff).withAlpha(on?1.f:.22f));g.fillEllipse(ex-3.2f,ey-3.2f,6.4f,6.4f);
   }
-  a.put(g,Art::lens,15,22);
+  if(on&&a.litLenses[i].isValid())g.drawImageAt(a.litLenses[i],15,22);
+  else a.put(g,Art::lens,15,22);
   const auto value=String(roundToInt(slider.getValue()));const auto ink=rgb(digits[i]).withAlpha(on?1.f:.48f);
-  g.setFont(font(value.length()==3?49.f:60.f,true));g.setColour(rgb(accent[i]).withAlpha(on?.23f:.06f));g.drawText(value,32,71,156,64,Justification::centred,false);
+  g.setFont(font(value.length()==3?49.f:60.f,true));g.setColour(rgb(accent[i]).withAlpha(on?.43f:.06f));g.drawText(value,32,71,156,64,Justification::centred,false);
   g.setColour(ink);g.drawText(value,32,70,156,64,Justification::centred,false);
   const int px=jlimit(130,184,roundToInt(110.f+GlyphArrangement::getStringWidth(g.getCurrentFont(),value)*.5f+7.f));
-  label(g,"%",{px,94,15,19},17,digits[i],Justification::centred,true);
-  label(g,"AMOUNT",{35,130,156,17},10,accent[i],Justification::centred);
+  label(g,"%",{px,94,15,19},17,on?digits[i]:0x788eac,Justification::centred,true);
+  label(g,on?"AMOUNT":"BYPASSED",{35,130,156,17},10,on?accent[i]:0x788eac,Justification::centred);
   if(slider.isMouseOverOrDragging()||slider.hasKeyboardFocus(true)){g.setColour(rgb(accent[i]).withAlpha(slider.isMouseButtonDown()?.28f:.12f));g.drawEllipse(23,22,180,180,1);}
  }
  void drawLinearSlider(Graphics& g,int x,int y,int w,int h,float pos,float,float,const Slider::SliderStyle,Slider& slider)override{
