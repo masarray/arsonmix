@@ -12,6 +12,7 @@ struct HarmonyV2EditorVisualProbe {
         e.visual_=s;e.advancePresentation(fresh);
     }
     static const auto& notes(const HarmonyV2Editor& e){return e.piano_;}
+    static int leadLight(const HarmonyV2Editor& e){return e.lights_[0].brightness;}
     static bool stationaryChassis(const juce::Image& idle,const juce::Image& active){
         const auto in=[](int x,int y,layout::Rect r){
             return x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.bottom();
@@ -49,7 +50,7 @@ struct HarmonyV2EditorVisualProbe {
             if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
         }
-        const std::array<const juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
+        const std::array<const juce::Component*,18> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_,&e.close_}};
         for(std::size_t i=0;i<controls.size();++i){
             auto expected=HarmonyV2Editor::rect(layout::hitTargets[i]);
             if(controls[i]==&e.bypass_){
@@ -61,7 +62,7 @@ struct HarmonyV2EditorVisualProbe {
         return true;
     }
     static bool hitRouting(HarmonyV2Editor& e){
-        const std::array<juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
+        const std::array<juce::Component*,18> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_,&e.close_}};
         // JUCE getComponentAt() rejects an invisible root, even for offscreen
         // snapshots. Exercise both lifecycle states without creating a desktop peer.
         e.setVisible(false);
@@ -328,6 +329,12 @@ int main(){
             CHECK(HarmonyV2EditorVisualProbe::atomicPianoTile(*h));
             CHECK(diffRect(snapshot,active,layout::voices)>8);
             CHECK(saveSnapshot(active,"02-voiced"));
+            CHECK(HarmonyV2EditorVisualProbe::leadLight(*h)==12);
+            CHECK(diffRect(snapshot,active,{153,96,533,28})>100); // accepted-voice wave behind keybed
+            auto briefGap=visual;briefGap.pitchHz=0.f;briefGap.stems=0;
+            HarmonyV2EditorVisualProbe::step(*h,briefGap,true);
+            CHECK(HarmonyV2EditorVisualProbe::leadLight(*h)==12); // no dropout strobe on a single frame
+            HarmonyV2EditorVisualProbe::step(*h,visual,true);
             HarmonyV2EditorVisualProbe::step(*h,visual,true);
             const auto held=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffPiano(active,held)==0); // no autonomous drawing for a held note
