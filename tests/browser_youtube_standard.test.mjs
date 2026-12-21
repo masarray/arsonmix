@@ -293,7 +293,7 @@ test('status bar reports actual network cancellations and not a synthetic YouTub
     const mailbox=read('engine/browser/BrowserViewportMailboxWin.h');
     const handler = broker.split('cef_return_value_t OnBeforeResourceLoad(')[1].split('void OnAfterCreated(')[0];
     assert.match(handler, /const auto standard=armix_ad_filter_standard_match\([^;]+\);/);
-    assert.match(handler, /const bool blocked=standard>=0\?standard==1:\s*armix_ad_filter_match\([^;]+\)!=0;/);
+    assert.match(handler, /const bool blocked=standard>=0\?standard==1:\s*!requireStandard_&&armix_ad_filter_match\([^;]+\)!=0;/);
     assert.match(handler, /#else\s*const bool blocked=armix_ad_filter_match\([^;]+\)!=0;\s*#endif/);
     assert.match(handler, /if\(!blocked\)return RV_CONTINUE;\s*networkBlocks_\.fetch_add\(1,std::memory_order_relaxed\);\s*return RV_CANCEL;/);
     assert.match(broker,/blocked\)<<Mail::adNetworkCountShift/);

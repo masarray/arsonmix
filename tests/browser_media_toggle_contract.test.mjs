@@ -72,3 +72,16 @@ test('Filter-enabled CEF resolves the popup enum on the lifespan handler',()=>{
     const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
     assert.match(broker,/OnBeforePopup\([\s\S]*?CefLifeSpanHandler::WindowOpenDisposition,bool gesture/);
 });
+
+test('official Standard smoke cannot pass with EasyList fallback',()=>{
+    const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
+    const smoke=read('tools/browser-source-probe/browser_workspace_smoke_win.cpp');
+    const lane=read('.github/workflows/browser-shields-upstream-evidence.yml');
+    assert.match(lane,/ARMIX_BRAVE_REQUIRE_RUNTIME_STANDARD: '1'/);
+    assert.match(smoke,/if\(needStandard\)cmd\+=L" --armix-qualify-brave-standard"/);
+    assert.match(smoke,/if\(needStandard&&!hasAdFilter\)/);
+    assert.match(smoke,/standard-runtime-toggle-live-pcm[\s\S]*?adFilterEnabled[\s\S]*?transferredFrames\(\)>framesBefore\+4800/);
+    assert.match(broker,/requireStandard_\(fixture&&requireStandard\)/);
+    assert.match(broker,/if\(filterWanted_&&requireStandard_&&!standard\)state=-1/);
+    assert.match(broker,/standard>=0\?standard==1:\s*!requireStandard_&&armix_ad_filter_match/);
+});
