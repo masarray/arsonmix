@@ -605,6 +605,30 @@ def main():
             assert page.locator("#release-summary").inner_text().startswith(
                 "Ready to download")
             page.close()
+            # Keep the approved reel design intact as downloads gain digits.
+            for lang, separator in (("en", ","), ("id", ".")):
+                for motion in ("reduce", "no-preference"):
+                    narrow = browser.new_page(viewport={"width": 320, "height": 700}, reduced_motion=motion, locale=lang)
+                    narrow.route(LIVE_PATTERN, lambda route: route.fulfill(json=[]))
+                    for total in (999999, 1000000, 9999999, 99999999):
+                        narrow.route(DOWNLOAD_PATTERN, lambda route: route.fulfill(json={**valid, "appDownloads": total}), times=1)
+                        narrow.goto(site + ("?lang=en" if lang == "en" else "id/"))
+                        narrow_counter = narrow.locator("#download-stat")
+                        narrow_counter.scroll_into_view_if_needed()
+                        formatted = f"{total:,}".replace(",", separator)
+                        narrow.wait_for_function("""expected => {
+                            const reel = document.querySelector('#download-stat .download-reels');
+                            return reel?.textContent === expected &&
+                                Array.from(reel.querySelectorAll('.download-reel-strip')).every(strip => strip.childElementCount === 1);
+                        }""", arg=formatted)
+                        assert narrow_counter.evaluate("""el => {
+                            const counter = el.getBoundingClientRect(), reels = el.querySelector('.download-reels');
+                            const display = reels.getBoundingClientRect();
+                            return counter.left >= 0 && counter.right <= innerWidth + 1 &&
+                                display.left >= counter.left - 1 && display.right <= counter.right + 1 &&
+                                reels.scrollWidth <= reels.clientWidth + 1;
+                        }"""), (lang, motion, total)
+                    narrow.close()
             for viewport in ({"width": 1366, "height": 768}, {"width": 390, "height": 844}):
                 localized = browser.new_page(viewport=viewport, locale="id-ID", timezone_id="Asia/Jakarta", reduced_motion="reduce")
                 localized.route(DOWNLOAD_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(valid)))
