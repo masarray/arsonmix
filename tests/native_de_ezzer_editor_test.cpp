@@ -53,6 +53,19 @@ int emitterPixels(juce::AudioProcessorEditor& editor,juce::Rectangle<int> area,b
 }
 
 void exercise(const char* capture) {
+    using armix::builtin_fx::de_ezzer::ReductionDisplay;
+    ReductionDisplay reduction;
+    check(reduction.update(true,true,9.f,100.)&&reduction.tenths()==90&&reduction.lane.lit==9,
+          "real De-Ezzer LCD displays the current reduction peak");
+    reduction.update(true,true,1.f,100.+armix::ui::meter::holdMs-1.);
+    check(reduction.tenths()==90&&reduction.lane.lit==1&&reduction.lane.peak==9,
+          "one full LED and the numeric peak stay held while instantaneous reduction falls");
+    reduction.update(true,true,0.f,100.+armix::ui::meter::holdMs+armix::ui::meter::releaseStepMs+1.);
+    check(reduction.tenths()==80&&reduction.lane.peak==8,
+          "held reduction releases one step on the canonical mixer meter timing");
+    reduction.update(false,false,0.f,1100.);
+    check(reduction.tenths()==0&&reduction.lane.markerRow(ReductionDisplay::cells)==-1,
+          "a bypassed/disconnected editor clears the number and held LED immediately");
     constexpr int frames=256;
     constexpr int lane=2;
     constexpr std::uint64_t channelId=3;

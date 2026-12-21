@@ -4,10 +4,30 @@
 #include "../../../src/FxCaptionPowerControl.h"
 #include "../../../src/FxParameterGesture.h"
 #include "../../../src/NativeFxIllumination.h"
+#include "../../../src/MixerLedMeterPolicy.h"
 #include "NativeMixerArtworkBinary.h"
 #include <functional>
 
 namespace armix::builtin_fx::de_ezzer {
+
+// Display-only adapter: map the positive 0–18 dB reduction scale onto
+// the mixer's shared 60 dB LED lane; keep its exact hold/release timing.
+struct ReductionDisplay {
+    static constexpr int cells=18;
+    armix::ui::meter::LaneState lane{};
+    bool update(bool enabled,bool fresh,float reduction,double now) noexcept {
+        if(!enabled){
+            const bool changed=lane.lit!=0||lane.peak!=0;
+            lane={};
+            return changed;
+        }
+        const float value=std::isfinite(reduction)?std::clamp(reduction,0.f,float(cells)):0.f;
+        return lane.observe(fresh,60.f*(value/float(cells)-1.f),now,cells);
+    }
+    int tenths() const noexcept {
+        return lane.peak>0?5*int(std::lround(.6f*(lane.peakDb+60.f))):0;
+    }
+};
 
 // Native control surface for Figma 148:5558. The retained host owns command
 // submission and ACK polling even if the window is hidden or destroyed.
@@ -131,10 +151,11 @@ public:
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff343a3c));
         g.drawImageWithin(metal_,0,0,getWidth(),getHeight(),juce::RectanglePlacement::fillDestination);
-        g.fillAll(juce::Colour(0xb91a2024));
+        g.fillAll(juce::Colour(0x791a2024));
         panel(g,{0,0,640,38},0xff454e52,0xff22292d);
         panel(g,{12,85,616,142},0x55394144,0x77151c1e);
-        panel(g,{12,263,616,174},0xff0d1a1f,0xff0c171b);
+        panel(g,{11,262,618,176},0xff060809,0xff414a4b);
+        panel(g,{13,264,614,172},0xff05090b,0xff080f12);
         panel(g,{12,443,616,57},0xff273237,0xff1b2428);
         panel(g,{0,507,640,23},0xff293236,0xff20282c);
         g.setColour(juce::Colour(0xff828b8c));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
@@ -145,9 +166,9 @@ public:
         for(int i=0;i<3;++i) {
             const int x=12+i*205;
             text(g,juce::String(names_[i]).toUpperCase(),{x,87,205,22},10,0xffedf0ed,juce::Justification::centred);
-            panel(g,{static_cast<float>(x+63),189,80,23},0xff0a1215,0xff182827);
+            panel(g,{static_cast<float>(x+62),189,82,24},0xff04080a,0xff111b1e);
             text(g,juce::String(raw[i],i==2?1:0)+(i==2?" dB":"%"),{x+63,189,80,23},
-                 13,0xfff1d19a,juce::Justification::centred);
+                 14,0xffffdc91,juce::Justification::centred);
         }
         text(g,"DETECTOR",{12,230,55,28},9);
         text(g,"SHAPE",{324,230,55,28},9);
@@ -162,7 +183,7 @@ public:
     }
     void resized() override {
         preset_.setBounds(60,45,568,26);
-        power_.setBounds(576,7,24,24);
+        power_.setBounds(576,7,armix::ui::FxCaptionPowerControl::extent,armix::ui::FxCaptionPowerControl::extent);
         close_.setBounds(604,7,24,24);
         for(int i=0;i<3;++i)knobs_[i].setBounds(74+i*205,109,80,80);
         auto_.setBounds(67,232,123,25);voice_.setBounds(193,232,123,25);
@@ -195,8 +216,14 @@ private:
         bool lamps=true;
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,juce::Slider& knob) override {
             const auto box=juce::Rectangle<float>(float(x),float(y),float(w),float(h)).reduced(7);
-            g.setColour(juce::Colour(0xff121a1e));g.fillEllipse(box.expanded(3));
-            g.drawImage(cap,box.expanded(5),juce::RectanglePlacement::centred);
+            // Static contact shadow first, then the fixed brushed cap and moving needle.
+            const auto shadow=box.expanded(6.f).translated(0.f,2.f);
+            const auto centre=shadow.getCentre();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xf4000000),centre.x,centre.y,
+                juce::Colour(0x00000000),centre.x+shadow.getWidth()*.5f,centre.y,true));
+            g.fillEllipse(shadow);
+            g.setColour(juce::Colour(0xff090e11));g.fillEllipse(box.expanded(2.f).translated(0.f,2.f));
+            g.drawImage(cap,box.expanded(4.f),juce::RectanglePlacement::centred);
             const auto angle=juce::degreesToRadians(-135.f+270.f*pos);
             const auto origin=box.getCentre();
             const auto edge=origin.getPointOnCircumference(box.getWidth()*.42f,angle);
@@ -273,7 +300,7 @@ private:
         const auto previousCue=cue_.available;
         const auto previousFrames=snapshot_.frames;
         const auto previousObservation=snapshot_.observation.valid;
-        const auto previousReduction=snapshot_.gainReductionDb;
+        const auto previousHeld=heldReductionTenth_;
         if(live) {
             if(isShowing())processor_.requestAnalysis();
             snapshot_=processor_.readback();
@@ -291,6 +318,11 @@ private:
         const auto p=readPower_?readPower_():Power{};
         const bool available=p.valid&&(bool(writePower_)||live);
         bypass_=armix::ui::builtInFxBypass(available,p.slot||(!writePower_&&!snapshot_.settings.enabled),p.rack,p.global);
+        const bool reductionChanged=reductionMeter_.update(
+            live&&bypass_==armix::ui::BuiltInFxBypass::none&&snapshot_.settings.enabled,
+            snapshot_.frames!=previousFrames,snapshot_.gainReductionDb,
+            juce::Time::getMillisecondCounterHiRes());
+        heldReductionTenth_=reductionMeter_.tenths();
         const bool editable=live&&(!pending_||edits_.active());
         power_.present(armix::ui::captionPowerFromReadback(available,bypass_),available&&!p.rack&&!p.global);
         cue_=readCue_&&isShowing()?readCue_():Cue{};
@@ -329,7 +361,7 @@ private:
         if(status!=status_){status_=status;repaint(355,507,272,22);}
         if(previousCue!=cue_.available)repaint(342,447,277,20);
         if(previousFrames!=snapshot_.frames||previousObservation!=snapshot_.observation.valid||
-           previousReduction!=snapshot_.gainReductionDb)repaint(analysisArea);
+           reductionChanged||previousHeld!=heldReductionTenth_)repaint(analysisArea);
         if(previousGate!=bypass_){
             knobLook_.lamps=bypass_==armix::ui::BuiltInFxBypass::none;
             for(auto& knob:knobs_)knob.repaint();
@@ -348,10 +380,12 @@ private:
         g.drawFittedText(value,box,align,1);
     }
     void drawAnalysis(juce::Graphics& g) const {
-        text(g,"GAIN REDUCTION",{24,271,240,20},11);
-        text(g,juce::String(std::max(0.f,snapshot_.gainReductionDb),1)+" dB",{24,290,240,34},26,0xffffe0a4);
-        for(int i=0;i<18;++i) {
-            g.setColour(juce::Colour(snapshot_.gainReductionDb>i?0xffd2ad6b:0xff354b47));
+        text(g,"GAIN REDUCTION",{24,271,160,20},11,0xffebf6f7);
+        text(g,"PEAK HOLD",{184,271,96,20},9,0xffe1bd78,juce::Justification::centredRight);
+        text(g,juce::String(heldReductionTenth_*.1,1)+" dB",{24,290,240,34},27,0xffffdc91);
+        const int marker=reductionMeter_.lane.markerRow(ReductionDisplay::cells);
+        for(int i=0;i<ReductionDisplay::cells;++i) {
+            g.setColour(juce::Colour(i==marker?0xffffe8b8:i<reductionMeter_.lane.lit?0xffefb955:0xff203037));
             g.fillRect(25+i*14,326,12,6);
         }
         text(g,"0",{24,334,18,15},10);
@@ -364,20 +398,34 @@ private:
         text(g,"4.6 kHz",{24,387,90,15},10);
         text(g,"8 kHz",{191,387,91,15},10,0xffc3d3d0,juce::Justification::centredRight);
         g.setColour(juce::Colour(0xff3b5151));g.drawVerticalLine(295,273,425);
-        text(g,"BAND LEVEL dBFS",{308,271,195,20},11);
-        text(g,"IN / WET",{549,271,67,20},10,0xffe5cb9c,juce::Justification::centredRight);
+        text(g,"BAND LEVEL  dBFS",{308,271,125,20},10,0xffebf6f7);
+        const auto legend=[&](int x,const char* words,juce::uint32 colour) {
+            g.setColour(juce::Colour(colour));g.fillRect(x,279,7,7);
+            text(g,words,{x+11,271,90,20},9,colour);
+        };
+        legend(449,"INPUT",0xff65e4ed);legend(529,"AFTER",0xffffcb73);
+        constexpr int chartTop=297,chartBottom=345,chartHeight=chartBottom-chartTop;
+        constexpr std::array<int,3> ticks{0,-36,-72};
+        for(const int tick:ticks){
+            const int y=chartTop+(-tick)*chartHeight/72;
+            g.setColour(juce::Colour(0xff22343b));g.drawHorizontalLine(y,340.f,614.f);
+            text(g,juce::String(tick),{309,y-6,25,12},9,0xffa4b9c0,juce::Justification::centredRight);
+        }
         constexpr std::array<const char*,5> labels{"3.2k","4.6k","6.3k","8.8k","12k"};
         const auto& o=snapshot_.observation;
         for(std::size_t i=0;i<labels.size();++i) {
-            const int x=337+static_cast<int>(i)*55;
-            g.setColour(juce::Colour(0xff627970));g.fillRect(x,345,50,1);
-            text(g,labels[i],{x,347,50,14},10,0xffc3d3d0,juce::Justification::centred);
+            const int x=341+static_cast<int>(i)*55;
+            text(g,labels[i],{x,348,50,14},10,0xffd1e1e5,juce::Justification::centred);
             if(o.valid) {
                 const auto bar=[&](float db,int offset,juce::uint32 colour) {
-                    const auto h=juce::jlimit(0.f,1.f,(db+72)/72)*52;
-                    g.setColour(juce::Colour(colour));g.fillRect(float(x+offset),345.f-h,11.f,h);
+                    const auto h=juce::jlimit(0.f,1.f,(db+72)/72)*float(chartHeight);
+                    if(h<=0.f)return;
+                    const auto ink=juce::Colour(colour);
+                    g.setGradientFill(juce::ColourGradient(ink,float(x),float(chartBottom)-h,
+                        ink.darker(.64f),float(x),float(chartBottom),false));
+                    g.fillRect(float(x+offset),float(chartBottom)-h,11.f,h);
                 };
-                bar(o.inputDb[i],12,0xff8cb7a9);bar(o.wetDb[i],27,0xffdfba78);
+                bar(o.inputDb[i],12,0xff65e4ed);bar(o.wetDb[i],27,0xffffcb73);
             }
         }
         const auto db=[&](float value){return o.valid?juce::String(value,1):juce::String::fromUTF8("—");};
@@ -400,7 +448,7 @@ private:
     static constexpr std::array<const char*,3> names_{"Amount","Sensitivity","Range"};
     std::array<juce::Slider,3> knobs_;
     juce::ComboBox preset_;
-    armix::ui::FxCaptionPowerControl power_{"de-Ezzer Power"};
+    armix::ui::FxCaptionPowerControl power_{"de-Ezzer Power",armix::ui::FxCaptionPowerFace::geq31Figma};
     juce::TextButton auto_{"Auto"},voice_{"Voice"},shelf_{"Shelf"},focused_{"Focused"};
     juce::TextButton mix_{"MIX"},ess_{"ESS"},sidechain_{"SC"},delta_{"DELTA"};
     armix::ui::FloatingCloseButton close_{"Close de-Ezzer"};
@@ -416,6 +464,8 @@ private:
     std::function<void(CueMode)> setCue_;
     Cue cue_{};
     Snapshot snapshot_{};
+    ReductionDisplay reductionMeter_{};
+    int heldReductionTenth_=0;
     std::array<float,32> history_{};
     std::size_t nextHistory_=0;
     std::uint64_t lastHistoryFrame_=0;
