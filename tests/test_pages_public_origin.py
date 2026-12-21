@@ -60,7 +60,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9",
                       "image": "http://www.google.com/schemas/sitemap-image/1.1"}
                 pages = root.findall("s:url", ns)
-                self.assertEqual(len(pages), 19 + len(academy_routes()))
+                self.assertEqual(len(pages), 19 + len(academy_routes()) + len(video_routes()))
                 self.assertTrue(all(base + route in sitemap_xml(base) for route in academy_routes()))
                 images = {
                     u.find("s:loc", ns).text: [i.text for i in u.findall(
