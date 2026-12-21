@@ -46,4 +46,10 @@ constexpr bool rejectsOversizedFile(){
 }
 static_assert(rejectsOversizedFile());
 
-int main() {}
+int main(int argc,char** argv) {
+    if(argc<2)return 1;
+    // Runtime parse of process input, not just constexpr evaluations.
+    const auto parsed=ShieldsSiteExceptions::parse(argv[1]);
+    return parsed.contains("www.youtube.com")&&parsed.contains("EXAMPLE.test.")&&
+           !parsed.contains("abc.example.test")&&!parsed.contains("other.test")?0:2;
+}

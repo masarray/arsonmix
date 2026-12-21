@@ -18,7 +18,18 @@ This is a local compatibility setting, not a full Brave port or a live settings 
 Standalone policy checks:
 
 ```sh
-c++ -std=c++20 -Wall -Wextra -pedantic -fsyntax-only tests/browser_shields_site_exceptions_test.cpp
+c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/browser_shields_site_exceptions_test.cpp -o /tmp/site-policy-test
+/tmp/site-policy-test 
+```
+
+A Windows broker qualification should additionally run a local dual-host fixture: test the same matchable script/image requested on an excepted and a non-excepted top-level page, with a cross-host subframe; check cosmetic CSS/receipt handling and continuous PCM during navigation. This is separate from live YouTube or Brave-catalog qualification.
+www.youtube.com\nExample.test\n'
+# Wrong selection should return exit code 2.
+/tmp/site-policy-test 
+```
+
+A Windows broker qualification should additionally run a local dual-host fixture: test the same matchable script/image requested on an excepted and a non-excepted top-level page, with a cross-host subframe; check cosmetic CSS/receipt handling and continuous PCM during navigation. This is separate from live YouTube or Brave-catalog qualification.
+www.youtube.com\nother.test\n'
 ```
 
 A Windows broker qualification should additionally run a local dual-host fixture: test the same matchable script/image requested on an excepted and a non-excepted top-level page, with a cross-host subframe; check cosmetic CSS/receipt handling and continuous PCM during navigation. This is separate from live YouTube or Brave-catalog qualification.
