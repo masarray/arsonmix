@@ -178,10 +178,38 @@ int main(){
         insertPower->onClick();CHECK(powerRequests==0);
         bypass=HostBypass::none;singer->refresh();
         CHECK(insertPower->isEnabled()&&insertPower->getToggleState()&&hit->isEnabled());
+        auto* freshTime=dynamic_cast<juce::Slider*>(editor->findChildWithID("vd.time"));
+        auto* freshPreset=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("vd.preset"));
+        auto* freshDivision=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("vd.division"));
+        CHECK(freshTime&&freshTime->isVisible()&&freshTime->getValue()==1000.0);
+        CHECK(freshPreset&&freshPreset->getText()=="Stage Ping Pong");
+        CHECK(freshDivision&&freshDivision->getText()=="1/2");
+        const auto verifyCaptionBounds=[&]{
+            for(auto* caption:{insertPower,close}){
+                const auto bounds=caption->getBounds();
+                CHECK(bounds.getWidth()==24&&bounds.getHeight()==24&&editor->getLocalBounds().contains(bounds));
+                for(int i=0;i<editor->getNumChildComponents();++i){
+                    const auto* child=editor->getChildComponent(i);
+                    if(child!=caption&&child->isVisible())CHECK(!bounds.intersects(child->getBounds()));
+                }
+            }
+        };
+        verifyCaptionBounds();
+        auto* expert=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.expert"));CHECK(expert);
+        expert->onClick();verifyCaptionBounds();expert->onClick();
+        const auto captureHosted=[&](const char* name){
+            const auto im=editor->createComponentSnapshot(editor->getLocalBounds(),true,2.f);
+            CHECK(im.isValid()&&im.getWidth()==1240&&im.getHeight()==600);
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(name);
+            if(file.existsAsFile())CHECK(file.deleteFile());
+            auto stream=file.createOutputStream();CHECK(stream&&juce::PNGImageFormat().writeImageToStream(im,*stream));
+        };
+        captureHosted("vocal-delay-hosted-active.png");
         insertPower->onClick();
         CHECK(powerRequests==1&&bypass==HostBypass::none&&insertPower->getToggleState()&&hit->isEnabled());
         acceptPower=true;insertPower->onClick();
         CHECK(powerRequests==2&&bypass==HostBypass::slot&&!insertPower->getToggleState()&&!hit->isEnabled());
+        captureHosted("vocal-delay-hosted-bypassed.png");
         insertPower->onClick();
         CHECK(powerRequests==3&&bypass==HostBypass::none&&insertPower->getToggleState()&&hit->isEnabled());
         CHECK(!live.musicFollowing()); // deterministic manual startup, not a fabricated music lock
