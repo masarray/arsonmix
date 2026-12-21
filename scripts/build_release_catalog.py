@@ -6,6 +6,7 @@ unverified / absent OS binaries.
 """
 import argparse
 import json
+from html import escape
 import os
 import re
 import sys
@@ -133,6 +134,15 @@ def catalog(releases):
 
 
 
+def replace_plain_text(html, opening, closing, text):
+    # Match a stable template slot, not the copy that translators and editors change.
+    slot = re.escape(opening) + r"[^<>]*" + re.escape(closing)
+    result, count = re.subn(slot, lambda _: opening + escape(text) + closing, html)
+    if count != 1:
+        raise ValueError("Landing template slot changed: " + opening)
+    return result
+
+
 def hydrate_landing(html_source, verified):
     """Render verified download cards into deployed HTML, not the editable seed.
 
@@ -140,7 +150,6 @@ def hydrate_landing(html_source, verified):
     snapshot keeps all three OS download links usable without JavaScript and
     prevents a published package from being described as "NOT PUBLISHED".
     """
-    from html import escape
 
     if not isinstance(verified, dict) or verified.get("schemaVersion") != 1:
         raise ValueError("Invalid verified catalog for landing")
@@ -204,25 +213,21 @@ def hydrate_landing(html_source, verified):
             ('data-release-link href="#download" aria-disabled="true"',
              'data-release-link href="' + escape(url, quote=True) +
              '" aria-label="Download verified ' + escape(name, quote=True) + '"'),
-            ('data-link-label>Checking package…</span>',
-             'data-link-label>' + escape(label) + '</span>'),
-            ('data-release-note>Checking the verified release catalog.</div>',
-             'data-release-note>' + escape(note) + '</div>'),
         ]
         for old, new in changes:
             if card.count(old) != 1:
                 raise ValueError("Landing template changed at " + platform + ": " + old)
             card = card.replace(old, new, 1)
+        card = replace_plain_text(card, '<span data-link-label>', '</span>', label)
+        card = replace_plain_text(card, '<div class="os-note" data-release-note>', '</div>', note)
         rendered = rendered[:left] + card + rendered[right:]
         available.append((platform, tag))
     if available:
-        old = 'id="release-summary" class="release-summary" role="status" aria-live="polite">Loading verified releases…'
+        opening = '<div id="release-summary" class="release-summary" role="status" aria-live="polite">'
         names = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
         msg = "Ready to download · " + " · ".join(
             names[platform] + " " + tag for platform, tag in available)
-        if rendered.count(old) != 1:
-            raise ValueError("Landing release summary marker changed")
-        rendered = rendered.replace(old, old.split(">")[0] + ">" + escape(msg), 1)
+        rendered = replace_plain_text(rendered, opening, '</div>', msg)
     count = verified.get("appDownloads")
     marker = 'id="download-stat" hidden><strong data-download-count></strong>'
     if type(count) is int and 0 < count <= 2**53 - 1 and rendered.count(marker) == 1:
