@@ -37,6 +37,9 @@ int wmain(int argc,wchar_t** argv){
     std::wstring cmd=L"\""+exe.wstring()+L"\" --armix-ui-map="+un+L" --armix-pcm-map="+pn+
         L" --armix-parent-pid="+std::to_wstring(GetCurrentProcessId())+
         (resumeFixture?L" --armix-workspace-fixture --armix-workspace-resume-fixture":L" --armix-workspace-fixture");
+    wchar_t strictProfile[2]{};
+    const bool needStandard=GetEnvironmentVariableW(L"ARMIX_BRAVE_REQUIRE_RUNTIME_STANDARD",strictProfile,2)==1&&strictProfile[0]==L'1';
+    if(needStandard)cmd+=L" --armix-qualify-brave-standard";
     const auto log=std::filesystem::absolute("browser-workspace-cef.log");
     const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
     cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
@@ -236,8 +239,9 @@ int wmain(int argc,wchar_t** argv){
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
     const bool hasAdFilter=(Mail::load(m.ready)&Mail::adFilterProtocol)!=0;
+    if(needStandard&&!hasAdFilter){faultStage="standard-runtime-no-filter-protocol";return finish(23);}
     if(hasAdFilter){
-        faultStage="ad-filter-toggle-live-pcm";
+        faultStage=needStandard?"standard-runtime-toggle-live-pcm":"ad-filter-toggle-live-pcm";
         const auto framesBefore=ingress.transferredFrames();
         if(Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adFilterPending))return finish(23);
         Mail::Event optIn{};optIn.op=Mail::Op::setAdFilter;optIn.a=1;

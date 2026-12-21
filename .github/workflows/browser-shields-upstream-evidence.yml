@@ -2,10 +2,12 @@
 name: Brave upstream Windows component evidence
 on:
   push:
-    branches: ['feature/brave-shields-upstream-profile']
+    branches: ['feature/brave-shields-upstream-profile', 'feature/brave-shields-runtime-proof']
     paths:
       - '.github/workflows/browser-shields-upstream-evidence.yml'
       - 'tools/browser-source-probe/ad_filter/capture_brave_reference_profile.py'
+      - 'tools/browser-source-probe/cef_workspace_win.cpp'
+      - 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'
 permissions:
   contents: read
 concurrency:
@@ -141,7 +143,9 @@ jobs:
           $lib = (Join-Path $PWD 'tools/browser-source-probe/ad_filter/target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
           cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$lib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
-      - name: Assert filter toggles with real BrowserRuntime PCM
+      - name: Require official Standard during live BrowserRuntime PCM
+        env:
+          ARMIX_BRAVE_REQUIRE_RUNTIME_STANDARD: '1'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
