@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "../../../src/FxCaptionPower.h"
+#include "../../../src/FxCaptionPowerControl.h"
 #include "DynamicEqEditorModel.h"
 #include "DynamicEqVisualMotion.h"
 #include "../../../src/MixerLedMeter.h"
@@ -21,6 +21,12 @@ public:
     explicit Editor(Session& s):model_(s){
         setOpaque(true);setWantsKeyboardFocus(true);
         loadArtwork();prepareDepth();buildBase();releaseBakedArtwork();meterPainter_.prepare(30);
+        addAndMakeVisible(power_);power_.setComponentID("dynamic-eq.power");
+        power_.onClick=[this]{
+            if(presetMenuOpen_||detectorMenuOpen_){presetMenuOpen_=false;detectorMenuOpen_=false;repaint();return;}
+            togglePower();
+        };
+        refreshHostPower();
         addAndMakeVisible(close_);close_.setTitle("Close Dynamic EQ");close_.setComponentID("dynamic-eq.close");
         close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
         setSize(960,560);
@@ -32,7 +38,9 @@ public:
     std::function<void(int)> requestMidiLearn; // supplied by host mapping service
     bool artworkReady() const noexcept {return artworkReady_;}
     void resized() override {
-        close_.setBounds(rect(922,15,24,24).transformedBy(juce::AffineTransform::scale(float(getWidth())/960.f,float(getHeight())/560.f)).toNearestInt());
+        const auto toPixels=juce::AffineTransform::scale(float(getWidth())/960.f,float(getHeight())/560.f);
+        power_.setBounds(rect(892,15,24,24).transformedBy(toPixels).toNearestInt());
+        close_.setBounds(rect(922,15,24,24).transformedBy(toPixels).toNearestInt());
     }
     void bindHostPower(std::function<bool(bool)> set,std::function<int()> read){
         setHostPower_=std::move(set);readHostPower_=std::move(read);refreshHostPower();repaint();
@@ -357,7 +365,7 @@ private:
         const int h=hoverTarget(p);
         if(h>=0&&h<100)return h;
         int k=300;
-        for(auto b:{rect(252,9,31,36),rect(283,9,32,36),rect(321,9,36,36),rect(358,9,43,36),rect(405,9,33,36),rect(441,9,123,36),rect(571,9,32,36),rect(626,9,62,36),rect(690,9,40,36),rect(745,9,40,36),rect(801,9,50,36),rect(874,9,28,36),rect(106,519,86,32),rect(400,519,166,32),rect(684,519,80,32),rect(783,519,111,32)}){
+        for(auto b:{rect(252,9,31,36),rect(283,9,32,36),rect(321,9,36,36),rect(358,9,43,36),rect(405,9,33,36),rect(441,9,123,36),rect(571,9,32,36),rect(690,9,40,36),rect(745,9,40,36),rect(801,9,50,36),rect(860,9,28,36),rect(106,519,86,32),rect(400,519,166,32),rect(684,519,80,32),rect(783,519,111,32)}){
             if(b.contains(p))return k;++k;
         }
         return -1;
@@ -513,11 +521,17 @@ private:
     }
     bool refreshHostPower(){
         const int next=readHostPower_?readHostPower_():0;const bool changed=hostPower_!=next;
-        hostPower_=next;return changed;
+        hostPower_=next;
+        using Power=armix::ui::FxCaptionPower;
+        const bool available=powerAvailable();
+        power_.present(hostPower_==2?Power::inheritedBypass:!available?Power::unavailable:
+            bypassed()?Power::bypassed:Power::active,available);
+        if(changed)power_.setTooltip(hostPower_==2?"FX rack bypass is active":hostPower_<0?"FX power unavailable":"Dynamic EQ power");
+        return changed;
     }
     void togglePower(){
         refreshHostPower();if(!powerAvailable())return;
-        if(!readHostPower_){model_.toggleFx();return;}
+        if(!readHostPower_){model_.toggleFx();refreshHostPower();repaint();return;}
         // Hosted power belongs to the retained slot gate. Recover a legacy
         // internal-disabled session when explicitly enabling.
         if(hostPower_==1){
@@ -683,19 +697,10 @@ private:
         const float peak=std::max(meterState_[0].peakDb,meterState_[1].peakDb);
         label(g,peak>-120.f?number(peak):juce::String::fromUTF8("-\xe2\x88\x9e"),rect(912,47,34,16),9.5f,ink());
     }
-    void drawPower(juce::Graphics& g){
-        const auto b=rect(626,14,62,26);const bool on=!bypassed()&&powerAvailable();
-        buttonSurface(g,b,on,powerAvailable());
-        using Power=armix::ui::FxCaptionPower;
-        armix::ui::paintSonKuCaptionPower(g,rect(629,15,23,24),
-            hostPower_==2?Power::inheritedBypass:!powerAvailable()?Power::unavailable:
-            on?Power::active:Power::bypassed,powerAvailable(),hoverAlpha(b)>0.f,pressAlpha(b)>0.f,false);
-        label(g,hostPower_==2?"RACK":hostPower_<0?"--":"FX",rect(651,16,32,22),10.5f,on?accent():muted());
-    }
     void drawHeader(juce::Graphics& g){
         for(auto b:{rect(252,14,31,26),rect(283,14,32,26),rect(321,14,36,26),rect(358,14,43,26),rect(405,14,33,26),rect(441,14,123,26),rect(571,14,32,26),rect(690,14,40,26),rect(745,14,40,26),rect(801,14,50,26)})
             commandFeedback(g,b);
-        commandFeedback(g,rect(874,14,28,26),bool(toggleFullscreen));
+        commandFeedback(g,rect(860,14,28,26),bool(toggleFullscreen));
         label(g,juce::String::fromUTF8("\xe2\x86\xb6"),rect(252,16,32,22),17.f);label(g,juce::String::fromUTF8("\xe2\x86\xb7"),rect(282,16,32,22),17.f);
         label(g,model_.abIndex()==0?"A/B":"B/A",rect(321,17,36,22),11.f);
         label(g,"Copy",rect(358,17,40,22),11.f);
@@ -703,11 +708,10 @@ private:
         const int current=currentPreset();
         label(g,current>0?presetNames_[std::size_t(current)]:"Custom",rect(441,16,110,24),12.f);
         {juce::Graphics::ScopedSaveState save(g);if(!presetMenuOpen_)g.addTransform(juce::AffineTransform::rotation(juce::MathConstants<float>::pi,561.f,27.f));art(g,Art::chevron,rect(557,24,8,6));}
-        drawPower(g);
         label(g,"Delta",rect(690,17,40,22),11.f,model_.monitor().delta?accent():muted());
         label(g,"Help",rect(745,17,40,22),11.f,muted());
         label(g,number(100.*zoom_,0)+"%",rect(801,17,50,22),11.f);
-        label(g,juce::String::fromUTF8("\xe2\x9b\xb6"),rect(874,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
+        label(g,juce::String::fromUTF8("\xe2\x9b\xb6"),rect(860,16,28,22),15.f,toggleFullscreen?ink():muted().withAlpha(.5f));
         label(g,analyzerMode_==0?"PRE / POST":analyzerMode_==1?"PRE":analyzerMode_==2?"POST":"ANALYZER OFF",rect(57,68,105,17),8.5f,muted(),juce::Justification::centredLeft);
     }
     double value(int i) const {
@@ -1006,7 +1010,7 @@ private:
         if(!model_.ready())return;id=std::clamp(id,0,3);model_.loadProgram(presetProgram(id));model_.select(id?0:-1);
     }
     int headerCommandAt(P p) const noexcept {
-        constexpr std::array<std::array<int,2>,12> areas{{{{252,31}},{{283,32}},{{321,36}},{{358,43}},{{405,33}},{{571,32}},{{441,123}},{{626,62}},{{690,40}},{{745,40}},{{801,50}},{{874,28}}}};
+        constexpr std::array<std::array<int,2>,11> areas{{{{252,31}},{{283,32}},{{321,36}},{{358,43}},{{405,33}},{{571,32}},{{441,123}},{{690,40}},{{745,40}},{{801,50}},{{860,28}}}};
         for(int i=0;i<int(areas.size());++i)
             if(rect(areas[i][0],9,areas[i][1],36).contains(p))return i+1;
         return 0;
@@ -1020,11 +1024,10 @@ private:
         else if(command==5)selectPreset(currentPreset()<0?3:(currentPreset()+3)%4);
         else if(command==6)selectPreset(currentPreset()<0?1:(currentPreset()+1)%4);
         else if(command==7){presetMenuOpen_=true;presetFocus_=std::max(0,currentPreset());}
-        else if(command==8)togglePower();
-        else if(command==9)model_.toggleDelta();
-        else if(command==10)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: reset default. Click numeric value: direct entry. Shift: fine. Alt-wheel band: dynamic range. Delete: remove band. Auto: one-shot threshold calibration.");
-        else if(command==11){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
-        else if(command==12){if(toggleFullscreen)toggleFullscreen();}
+        else if(command==8)model_.toggleDelta();
+        else if(command==9)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Dynamic EQ","Double-click graph: add band. Drag point: frequency/gain. Alt-click: bypass. Wheel: Q. Right-click: band menu. Double-click knob: reset default. Click numeric value: direct entry. Shift: fine. Alt-wheel band: dynamic range. Delete: remove band. Auto: one-shot threshold calibration.");
+        else if(command==10){juce::PopupMenu m;for(int i=0;i<4;++i)m.addItem(i+1,number((i+2)*25,0)+"%");menu(m,[](Editor& e,int id){e.zoom_=(id+1)*.25;const int w=juce::roundToInt(960*e.zoom_),h=juce::roundToInt(560*e.zoom_);if(e.requestSize)e.requestSize(w,h);else e.setSize(w,h);});}
+        else if(command==11){if(toggleFullscreen)toggleFullscreen();}
         else return false;
         repaint();return true;
     }
@@ -1061,6 +1064,7 @@ private:
     P auditionStart_{};float auditionHzX_=0.f;
     std::function<bool(bool)> setHostPower_;
     std::function<int()> readHostPower_;
+    armix::ui::FxCaptionPowerControl power_{"Dynamic EQ power"};
     armix::ui::FloatingCloseButton close_{"Close Dynamic EQ"};
     juce::ComponentDragger windowDrag_;
     MotionTimer motionTimer_{*this};

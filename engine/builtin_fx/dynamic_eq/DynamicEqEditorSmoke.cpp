@@ -196,18 +196,40 @@ struct EditorQualification {
         e.focusLost(juce::Component::focusChangedDirectly);
         if(!settle()||s.desired().monitor.solo!=-1)return fail(__LINE__);
         e.model_.remove();if(!settle())return fail(__LINE__);e.model_.select(0);
-        click(655,28);if(!settle()||s.desired().enabled||!e.bypassed()||!capture(e,"v42-global-bypass.png"))return fail(__LINE__);
+        const auto pressPower=[&]{
+            if(e.power_.isEnabled())e.power_.onClick();
+        };
+        if(e.power_.getComponentID()!="dynamic-eq.power"||
+            e.power_.getBounds()!=juce::Rectangle<int>(892,15,24,24)||
+            e.close_.getX()-e.power_.getRight()!=6||e.headerCommandAt({655.f,28.f})!=0||
+            e.getComponentAt(e.power_.getBounds().getCentre())!=&e.power_||
+            e.getComponentAt(e.close_.getBounds().getCentre())!=&e.close_||
+            e.headerCommandAt({874.f,28.f})!=11)return fail(__LINE__);
+        const auto saturatedPowerPixels=[&](bool green){
+            const auto img=e.power_.createComponentSnapshot(e.power_.getLocalBounds());
+            int total=0;
+            for(int y=0;y<img.getHeight();++y)for(int x=0;x<img.getWidth();++x){
+                const auto p=img.getPixelAt(x,y);
+                if(green?p.getGreen()>p.getRed()+32&&p.getGreen()>p.getBlue()+32:
+                   p.getRed()>165&&p.getRed()>p.getGreen()+24&&p.getGreen()>p.getBlue()+24)++total;
+            }
+            return total;
+        };
+        if(saturatedPowerPixels(true)<4)return fail(__LINE__);
+        pressPower();if(!settle()||s.desired().enabled||!e.bypassed()||saturatedPowerPixels(false)<4||!capture(e,"v42-global-bypass.png"))return fail(__LINE__);
         std::array<float,128> l{},r{};l.fill(.125f);r.fill(-.125f);s.processStereo(l.data(),r.data(),l.size());
         for(std::size_t i=0;i<l.size();++i)if(std::abs(l[i]-.125f)>1.e-6f||std::abs(r[i]+.125f)>1.e-6f)return fail(__LINE__);
-        click(655,28);if(!settle()||!s.desired().enabled||e.bypassed())return fail(__LINE__);
+        pressPower();if(!settle()||!s.desired().enabled||e.bypassed())return fail(__LINE__);
         int host=0,calls=0;
         e.bindHostPower([&](bool b){++calls;host=b?1:0;return true;},[&]{return host;});
-        click(655,28);if(!e.bypassed()||host!=1||!s.desired().enabled||calls!=1)return fail(__LINE__);
-        click(655,28);if(e.bypassed()||host!=0||calls!=2)return fail(__LINE__);
-        host=2;e.timerCallback();click(655,28);if(!e.bypassed()||calls!=2)return fail(__LINE__);
+        pressPower();if(!e.bypassed()||host!=1||!s.desired().enabled||calls!=1)return fail(__LINE__);
+        pressPower();if(e.bypassed()||host!=0||calls!=2)return fail(__LINE__);
+        host=2;e.timerCallback();pressPower();if(!e.bypassed()||calls!=2)return fail(__LINE__);
         e.bindHostPower({},{});if(e.bypassed())return fail(__LINE__);
         const auto before=e.model_.program();
-        click(500,28);if(!e.presetMenuOpen_||!capture(e,"v42-preset-open.png"))return fail(__LINE__);
+        click(500,28);if(!e.presetMenuOpen_||(!capture(e,"v42-preset-open.png")||!capture(e,"v42-preset-open-125.png",1.25f)))return fail(__LINE__);
+        pressPower();if(e.presetMenuOpen_||e.bypassed())return fail(__LINE__);
+        click(500,28);
         click(800,200);if(e.presetMenuOpen_||e.model_.selected()!=0)return fail(__LINE__);
         click(500,28);e.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));if(e.presetMenuOpen_)return fail(__LINE__);
         click(500,28);click(500,85);if(e.presetMenuOpen_||!settle()||e.currentPreset()!=1)return fail(__LINE__);
