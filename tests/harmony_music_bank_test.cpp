@@ -37,6 +37,12 @@ static void verifyHarmonyV2MusicBank(){
                 l[i]=r[i]=float(.09*(std::sin(6.28318530718*261.625565*sec)+
                     std::sin(6.28318530718*329.627557*sec)+std::sin(6.28318530718*391.995436*sec)));
             }
+            if(source==vocal){
+                // A voiced target is meaningful negative evidence: a broken
+                // self-tap would learn these chord tones.
+                bank(vocal,l,r,128);
+                continue;
+            }
             const float sample=l[17];
             if(source.value!=0)bank(source,l,r,128);
             assert(l[17]==sample&&r[17]==sample); // guide never alters source PCM
@@ -45,8 +51,8 @@ static void verifyHarmonyV2MusicBank(){
         }
     };
     assert(live->setMusicSourceChannel(vocal.value));
-    feed(irrelevant,1400);
-    assert(!live->musicKeyObservation().valid()); // bank rejects the target itself
+    feed(vocal,1400);
+    assert(!live->musicKeyObservation().valid()); // bank rejects its voiced target
     assert(live->setMusicSourceChannel(music.value));
     feed(irrelevant,1400);
     assert(!live->musicKeyObservation().valid());

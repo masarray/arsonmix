@@ -143,9 +143,6 @@ public:
                           std::function<bool(std::uint64_t)> select){
         listMusicSources_=std::move(sources);selectMusicSource_=std::move(select);refresh();
     }
-    void bindHostPower(std::function<bool(bool)> write,std::function<HostPower()> read){
-        writePower_=std::move(write);readPower_=std::move(read);refresh();
-    }
     void bindUserPresets(std::function<std::vector<UserPreset>()> list,
                         std::function<juce::String(const juce::String&)> save,
                         std::function<std::optional<Values>(const juce::String&)> recall) {

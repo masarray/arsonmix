@@ -358,7 +358,7 @@ def main():
                 assert power.get_attribute("data-fx-state")=="on"
                 assert power.get_attribute("aria-pressed")=="true"
                 assert not power.is_disabled()
-                assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(160, 232, 196)"
+                assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(82, 255, 120)"
                 page.locator('[data-guide-mode="1"]').click()
                 edit=last_action(page,"nativeHarmonySetSettings")
                 assert edit["settings"]["guideMode"]==1
@@ -552,14 +552,14 @@ def main():
                 page.wait_for_function(
                     "()=>document.querySelector('#mxHPower')?.dataset.fxState==='off'")
                 assert power.get_attribute("aria-pressed")=="false"
-                page.wait_for_function("()=>getComputedStyle(document.querySelector('#mxHPower')).color==='rgb(192, 204, 208)'")
+                page.wait_for_function("()=>getComputedStyle(document.querySelector('#mxHPower')).color==='rgb(255, 165, 60)'")
                 state["graph"]["channels"][0]["inserts"][0]["bypassed"]=False
                 state["graph"]["channels"][0]["fxRackBypassed"]=True
                 emit(page,"arMixConsoleSnapshot",state)
                 page.wait_for_function(
                     "()=>document.querySelector('#mxHPower')?.dataset.fxState==='rack-off'")
                 assert power.is_disabled()
-                page.wait_for_function("()=>getComputedStyle(document.querySelector('#mxHPower')).color==='rgb(233, 190, 131)'")
+                page.wait_for_function("()=>getComputedStyle(document.querySelector('#mxHPower')).color==='rgb(255, 165, 60)'")
                 state["graph"]["channels"][0]["fxRackBypassed"]=False
                 emit(page,"arMixConsoleSnapshot",state)
                 page.wait_for_function(
