@@ -83,8 +83,11 @@ public:
         const auto count=std::min<std::size_t>(settings.values.voices,3);
         for(std::size_t i=0;i<3;++i){
             if(i>=count||!notes->targetMidi[i]){registers_[i]=-1000.f;octaves_[i]=99;continue;}
-            const float desired=float(*notes->targetMidi[i])+settings.values.pitchSemitones+backing_.contour(expression(),i);
+            const float written=float(*notes->targetMidi[i])+settings.values.pitchSemitones;
+            const float desired=written+backing_.contour(expression(),i);
+            const float writtenInterval=written-float(anchor_);
             float chosen=0.f,best=10000.f;int chosenOctave=99;
+            bool bestFlip=true;
             for(int octave=-2;octave<=2;++octave){
                 const float target=desired+12.f*octave,interval=target-input;
                 // A previous register may stay at the legal ratio boundary
@@ -95,7 +98,18 @@ public:
                 // Preserve role identity and minimize movement between legal
                 // octave-equivalent registers; prefer nominal on first use.
                 const float cost=registers_[i]>-999.f?std::abs(target-registers_[i])+.05f*std::abs(float(octave)):std::abs(float(octave));
-                if(cost<best){best=cost;chosen=target;chosenOctave=octave;}
+                // Keep an upper backing part above (and a lower part below)
+                // the lead where the written, transposed part calls for it.
+                // Use the note centre, not the instantaneous vibrato, so
+                // crossing a near-unison crest cannot switch registers.
+                const float foldedInterval=writtenInterval+12.f*float(octave);
+                const bool flip=(writtenInterval>.05f&&foldedInterval<-.05f)||
+                                (writtenInterval<-.05f&&foldedInterval>.05f);
+                // Lexicographic preference; an out-of-range same-side
+                // part still uses a legal fold rather than falling silent.
+                if(chosenOctave==99||(!flip&&bestFlip)||(flip==bestFlip&&cost<best)){
+                    best=cost;bestFlip=flip;chosen=target;chosenOctave=octave;
+                }
             }
             if(best<10000.f){registers_[i]=chosen;octaves_[i]=chosenOctave;out.ratios[i]=std::clamp(std::exp2((chosen-input)/12.f),.5f,2.f);}
         }
