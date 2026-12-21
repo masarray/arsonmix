@@ -56,10 +56,6 @@ int main(){
  check(power->getBounds()==juce::Rectangle<int>(834,27,24,24)
        &&close->getBounds().getCentreY()==power->getBounds().getCentreY()
        &&close->getX()-power->getRight()==6,"adjacent shared FX buttons with a 6px gap");
- check(editor->getComponentAt(power->getBounds().getCentre())==power
-       &&editor->getComponentAt(close->getBounds().getCentre())==close
-       &&editor->getComponentAt(861,39)==editor
-       &&editor->getComponentAt(814,39)==editor,"two real caption targets; no hitbox in the gap or stale button slot");
  const auto frame=editor->createComponentSnapshot(editor->getLocalBounds(),true,1.f);
  // Sample bare metal where the obsolete 58x44 power backing used to be.
  // Metal has the same color across this unobstructed part of the header.
@@ -174,6 +170,12 @@ int main(){
   TestWindow w;w.setContentOwnsChrome(true);w.setUsingNativeTitleBar(false);w.setTitleBarHeight(0);w.setResizable(false,false);
   w.setContentNonOwned(editor,true);w.setVisible(true);
   check(w.getLocalBounds()==editor->getBounds()&&w.getWidth()==900&&w.getHeight()==590,"single chassis owns entire client rectangle");
+  // JUCE hit testing excludes hidden components. Check real targets only
+  // after the editor is visible inside its host window.
+  check(editor->getComponentAt(power->getBounds().getCentre())==power,"Power receives caption hit");
+  check(editor->getComponentAt(close->getBounds().getCentre())==close,"Close receives caption hit");
+  check(editor->getComponentAt(861,39)==editor,"caption gap is not clickable");
+  check(editor->getComponentAt(814,39)==editor,"obsolete Power slot is not clickable");
   click("optic.close");check(!w.isVisible(),"header close hides host");
   check(p.getActiveEditor()==editor,"close retains editor registration and processor");
   w.clearContentComponent();
