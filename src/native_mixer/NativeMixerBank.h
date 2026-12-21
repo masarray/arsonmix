@@ -112,6 +112,27 @@ private:
         if(hasKeyboardFocus(false))drawMixerControlFocus(g,getLocalBounds().toFloat().reduced(1.f));
     }
 };
+// A fixed header action stays reachable even when insert rows overflow.
+class RackAddKey final:public juce::Button {
+public:
+    RackAddKey():juce::Button("Add FX"){setWantsKeyboardFocus(true);setTitle("Add FX");}
+    void setFull(bool next){
+        if(full==next)return;
+        full=next;
+        setTitle(full?"FX Rack full: choose an FX to remove":"Add FX");
+        repaint();
+    }
+private:
+    bool full=false;
+    void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+        const auto face=getLocalBounds().toFloat().withSizeKeepingCentre(20.f,20.f);
+        if(isEnabled()&&(hover||pressed||hasKeyboardFocus(false)))drawMixerControlFocus(g,face);
+        g.setColour(juce::Colour(!isEnabled()?0xff6f8087:full?0xffefc07a:0xffdce9ec));
+        const auto c=face.getCentre();
+        g.drawLine(c.x-4.f,c.y,c.x+4.f,c.y,1.5f);
+        g.drawLine(c.x,c.y-4.f,c.x,c.y+4.f,1.5f);
+    }
+};
 class StripFormatKey final:public juce::TextButton {
 public:
     explicit StripFormatKey(const HardwareArtwork& art):juce::TextButton("M"),artwork(art){}
@@ -292,7 +313,7 @@ public:
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"),formatKey(a),phaseKey(a){
-        for(auto* c:std::array<juce::Component*,8>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&formatKey,&phaseKey})addAndMakeVisible(*c);
+        for(auto* c:std::array<juce::Component*,9>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess,&rackAdd,&formatKey,&phaseKey})addAndMakeVisible(*c);
         addChildComponent(mainLufs);
         for(auto* button:{&sofSend,&sofTap}){
             button->setLookAndFeel(&scrollLook);
@@ -361,6 +382,17 @@ public:
         rackAccess.onClick=[this]{
             const auto id=channel.id;auto callback=onFxRack;
             selectChannel(id);if(callback)callback(id,rackAccess.getScreenBounds().getCentre());
+        };
+        rackAdd.onClick=[this]{
+            const auto id=channel.id;
+            const bool full=channel.effects.size()>=8;
+            const auto anchor=rackAdd.getScreenBounds().getCentre();
+            auto manage=onFxRack;
+            auto add=onFxAdd;
+            if((full&&!rackAccess.isEnabled())||(!full&&!fxAddAvailable))return;
+            selectChannel(id);
+            if(full){if(manage)manage(id,anchor);}
+            else if(add)add(id,true);
         };
         setOpaque(true);
     }
@@ -483,6 +515,9 @@ public:
             fxPowerAvailable!=nextSlotPower||rackAccess.isEnabled()!=access||globalBypass!=p.globalFxBypassed;
         fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;fxPowerAvailable=nextSlotPower;
         globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
+        const bool full=c.effects.size()>=8;
+        rackAdd.setFull(full);
+        rackAdd.setEnabled(nextAdd||(full&&access));
         if(chromeChanged||rackChanged){
             rackAccess.setTitle("FX Rack for "+c.name+juce::String::fromUTF8(" \xC2\xB7 ")+juce::String(c.effects.size())+" of 8 slots");
             if(rackChanged)syncRackScroll();
@@ -509,7 +544,7 @@ public:
         if(chosen){g.setColour(accent().withAlpha(.9f));g.drawRect(getLocalBounds(),1);}
     }
     std::function<void(std::uint64_t,std::size_t,juce::String,bool,juce::Point<int>)> onFxSlot;
-    std::function<void(std::uint64_t)> onFxAdd;
+    std::function<void(std::uint64_t,bool fromHeader)> onFxAdd;
     std::function<void(std::uint64_t,juce::Point<int>)> onFxRack;
     std::function<void(std::uint64_t,juce::String,juce::Point<int>)> onControlMenu;
     std::function<bool(std::uint64_t)> onDeleteTrack;
@@ -592,7 +627,10 @@ public:
         rackPower.setVisible(fold.effects && processingView() == ProcessingView::effects && effects.getHeight() >= 30);
         rackPower.setBounds(effects.reduced(7, 4).removeFromTop(24).removeFromRight(24));
         rackAccess.setVisible(fold.effects&&processingView()==ProcessingView::effects&&effects.getHeight()>=30);
-        rackAccess.setBounds(effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29).removeFromRight(30));
+        auto actions=effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29);
+        rackAccess.setBounds(actions.removeFromRight(30));
+        rackAdd.setVisible(rackAccess.isVisible());
+        rackAdd.setBounds(actions.removeFromRight(24));
         auto sendPanel=effects.reduced(5,2);
         if(fold.effects)sendPanel.removeFromTop(32);
         sendPanel=sendPanel.removeFromTop(fold.effects?26:19);
@@ -640,6 +678,7 @@ public:
         static const auto gainHeading=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true);
         g.setFont(processingView()==ProcessingView::gain?gainHeading:rackHeading);
         auto processingTitle=fxHeader.withTrimmedLeft(3);
+        if(rackAdd.isVisible())processingTitle.setRight(rackAdd.getX()-2);
         if(processingView()==ProcessingView::gain&&channel.role=="INPUT"){
             const auto badge=processingTitle.removeFromLeft(15).toFloat().withSizeKeepingCentre(10,10);
             g.setColour(juce::Colour(0xff92aeb9));g.drawEllipse(badge,.65f);
@@ -826,7 +865,7 @@ public:
             }
             if(fxAddAvailable&&e.mods.isLeftButtonDown()&&slots.getHeight()>=fxRowHeight&&
                slots.removeFromTop(fxRowHeight).contains(point)&&onFxAdd){
-                const auto id=channel.id;selectChannel(id);onFxAdd(id);return;
+                const auto id=channel.id;selectChannel(id);onFxAdd(id,false);return;
             }
         }
         if(e.mods.isPopupMenu()&&e.eventComponent==this&&channel.role=="INPUT"){
@@ -997,7 +1036,7 @@ private:
     } visualMouse;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
     MainIntegratedLufsDisplay mainLufs;
-    RackPowerKey rackPower;RackAccessKey rackAccess;StripFormatKey formatKey;StripPhaseKey phaseKey;
+    RackPowerKey rackPower;RackAccessKey rackAccess;RackAddKey rackAdd;StripFormatKey formatKey;StripPhaseKey phaseKey;
     StripRouteKey routeIn{"IN"},routeOut{"OUT"},routeExt{"EXT"};
     juce::Rectangle<int> routeFieldBounds(int field)const{
         auto route=row(Row::route).reduced(4,3);
@@ -2757,7 +2796,7 @@ private:
         }
         send(managerTarget->channel,"LOAD_INSERT",std::move(key),managerTarget->slot);
     }
-    void showFxAdd(std::uint64_t id){
+    void showFxAdd(std::uint64_t id,bool fromHeader=false){
         const auto* c=projection.find(id);
         // Opening/searching the catalogue is read-only. Do not drop the
         // pointer down just because a scalar gesture or an ACK is pending.
@@ -2789,7 +2828,7 @@ private:
            viewport&&viewport->getViewedComponent()==this)clip=clip.getIntersection(viewport->getViewArea());
         juce::Rectangle<int> anchor;
         for(const auto& strip:strips)if(strip->identity()==id){
-            auto addRow=strip->fxSlotBounds(slot);
+            auto addRow=fromHeader?juce::Rectangle<int>{}:strip->fxSlotBounds(slot);
             if(addRow.isEmpty())addRow=strip->row(Row::effects).withHeight(27);
             anchor=getLocalArea(strip.get(),addRow).getIntersection(clip);break;
         }
@@ -3064,6 +3103,7 @@ private:
         if(!c||(!projection.admitted&&projection.logicalToken.isEmpty())||!c->known||c->role=="MONITOR")return;
         selectVisual(id);
         auto menu=makeContextSvgMenu(true);std::vector<FxMenuAction> actions;
+        if(c->effects.size()>=8)menu.addSectionHeader("FX Rack full (8/8). Remove one FX to add another.");
         for(std::size_t slot=0;slot<c->effects.size();++slot){
             auto submenu=buildFxSlotMenu(*c,slot,actions);
             menu.addSubMenu(juce::String(slot+1)+juce::String::fromUTF8(" \xC2\xB7 ")+c->effects[slot].name,submenu,c->effects[slot].instance.isNotEmpty());
@@ -3739,7 +3779,7 @@ private:
             s->onControlMenu=[this](auto id,auto action,auto at){showControlMenu(id,action,at);};
             s->onDeleteTrack=[this](auto id){return deleteAudioTracks(audioDeleteSelection(id,true),menuContext());};
             s->onFxDrag=[this](auto phase,auto id,auto slot,const auto& instance,auto point){fxDrag(phase,id,slot,instance,point);};
-            s->onFxAdd=[this](auto id){showFxAdd(id);};
+            s->onFxAdd=[this](auto id,bool fromHeader){showFxAdd(id,fromHeader);};
             s->onFxRack=[this](auto id,auto at){showFxRack(id,at);};
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
