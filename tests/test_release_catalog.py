@@ -69,6 +69,28 @@ class ReleaseCatalogContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Landing template slot changed"):
             mod.hydrate_landing(changed.replace(slot, slot * 2, 1), verified)
 
+    def test_windows_beta8_exact_setup_advances_only_after_publication(self):
+        beta7 = release("v0.5.0-beta.7", "2026-12-18T09:26:00Z")
+        beta8 = release("v0.5.0-beta.8", "2026-12-21T05:00:00Z")
+        beta8["target_commitish"] = "73bf4fafe67c4d51a89259c2a6efad0b3c483ff2"
+        beta8["assets"][1]["digest"] = (
+            "sha256:729309276486884e54ac3481b3b49bf2f6718c3246fc8eb5aec91f1bfcf493f5"
+        )
+        earlier = release("v0.5.0-alpha.5", suffixes=[
+            ("Linux-x86_64.AppImage", "LINUX_PROVENANCE.json"),
+            ("macOS-universal.dmg", "MACOS_PROVENANCE.json"),
+        ])
+        staged = mod.catalog([beta7, {**beta8, "draft": True}, earlier])
+        self.assertEqual(staged["platforms"]["windows"]["tag"], beta7["tag_name"])
+        public = mod.catalog([beta8, earlier, beta7])
+        self.assertEqual(public["platforms"]["windows"]["tag"], beta8["tag_name"])
+        for platform in ("linux", "macos"):
+            self.assertEqual(public["platforms"][platform], staged["platforms"][platform])
+        rendered = mod.hydrate_landing(
+            (ROOT / "site/index.html").read_text(encoding="utf-8"), public)
+        self.assertIn(beta8["assets"][1]["browser_download_url"], rendered)
+        self.assertNotIn(beta7["assets"][1]["browser_download_url"], rendered)
+
     def test_latest_per_platform_and_no_silent_fallback_from_newer_other_os(self):
         old = release("v0.5.0-alpha.2", "2026-11-08T01:00:00Z",
                       [("Linux-x86_64.AppImage", "LINUX_PROVENANCE.json"),
