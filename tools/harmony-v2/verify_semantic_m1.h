@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../engine/builtin_fx/harmony_v2/HarmonyLiveRenderer.h"
+#include "../../engine/builtin_fx/harmony_v2/HarmonyMusicGuide.h"
 #include <vector>
 #include <cstdio>
 #include "verify_musical_m3.h"
@@ -13,6 +14,41 @@ inline bool verifySemanticM1(){
     HarmonyLiveRenderer r;
     HarmonyVoiceCore core;
     if(!core.prepare(rate))return false;
+    // Read-only music input, guarded by accepted identity and a bounded timeout.
+    HarmonyMusicGuide guide;guide.prepare(rate);guide.select(41);
+    auto guideTrack=tone(); // overwrite with three stable C major pitch classes
+    for(std::size_t i=0;i<guideTrack.size();++i){
+        const auto t=double(i)/rate;
+        guideTrack[i]=float(.09*(std::sin(2*pi*261.625565*t)+
+            std::sin(2*pi*329.627557*t)+std::sin(2*pi*391.995436*t)));
+    }
+    const auto unchangedGuide=guideTrack;
+    guide.observe(99,guideTrack.data(),guideTrack.data(),int(guideTrack.size()));
+    if(guide.estimate().valid())return false;
+    for(int i=0;i<2;++i)guide.observe(41,guideTrack.data(),guideTrack.data(),int(guideTrack.size()));
+    const auto learned=guide.estimate();
+    if(!learned.valid()||learned.key!=0||learned.scale!=0||guideTrack!=unchangedGuide)return false;
+    Controls manual;manual.key=2;manual.scale=Scale::naturalMinor;manual.mode=Mode::harmony;manual.mix=0.f;
+    if(!r.prepare(rate)||r.latencySamples()!=0||!r.setControls(manual))return false;
+    r.setMusicKey(learned.key,Scale::major);
+    auto dry=tone(),dryR=dry;const auto mixZeroReference=dry;
+    r.process(dry.data(),dryR.data(),int(dry.size()));
+    if(dry!=mixZeroReference||dryR!=mixZeroReference)return false; // dry path stays sample-exact
+    constexpr float lead=329.62756f; // E4: D minor has a different fifth than C major
+    PreparedControls prepared{};if(!core.prepareControls(manual,prepared))return false;
+    HarmonyMusicalGesture manualVoice,guideVoice;
+    manualVoice.observe(lead,.97f);guideVoice.observe(lead,.97f);
+    const auto before=manualVoice.plan(lead,prepared,rate);
+    const auto after=guideVoice.plan(lead,prepared,rate,learned.key,Scale::major);
+    if(std::abs(before.ratios[1]-after.ratios[1])<.03f)return false;
+    guide.advance(72000);
+    if(guide.estimate().valid())return false;
+    guide.observe(41,guideTrack.data(),guideTrack.data(),128);
+    if(guide.estimate().valid())return false; // still Manual until new evidence arrives
+    guide.select(42);guide.observe(41,guideTrack.data(),guideTrack.data(),int(guideTrack.size()));
+    if(guide.estimate().valid())return false;
+    std::puts("Harmony V2 guide identity, Manual fallback, relative harmony and dry PCM PASS");
+
     for(float semitones:{-12.f,-7.f,0.f,7.f,12.f}){
         Controls c; c.mode=Mode::harmony;c.pitchSemitones=semitones;c.voices=3;
         PreparedControls p;if(!core.prepareControls(c,p))return false;

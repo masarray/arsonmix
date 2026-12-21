@@ -74,10 +74,12 @@ public:
         return std::clamp((note_-float(anchor_))*.86f,-.82f,.82f);
     }
     void clearRegisters() noexcept {registers_.fill(-1000.f);octaves_.fill(99);}
-    Voicing plan(float hz,const PreparedControls& settings,double rate) noexcept {
+    Voicing plan(float hz,const PreparedControls& settings,double rate,
+                 int guideKey=-1,Scale guideScale=Scale::major) noexcept {
         if(anchor_<0||hz<65.f||hz>900.f||!std::isfinite(hz))return {};
         Voicing out;out.sourcePeriod=float(rate/hz);
-        const auto notes=planVoices(anchor_,settings.values.key,settings.values.scale);
+        const auto notes=planVoices(anchor_,guideKey<0?settings.values.key:guideKey,
+                                    guideKey<0?settings.values.scale:guideScale);
         if(!notes)return out;
         const float input=69.f+12.f*std::log2(hz/440.f);
         const auto count=std::min<std::size_t>(settings.values.voices,3);

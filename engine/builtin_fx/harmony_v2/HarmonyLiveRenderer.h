@@ -8,6 +8,7 @@ public:
     bool prepare(double rate,bool separateSum=true) noexcept
     {
         phase_ = 0;
+        guideKey_=-1;guideScale_=Scale::major;
         usedHz_ = -1.f;
         voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;gestureSamples_=0;separateSum_=separateSum;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
@@ -26,6 +27,13 @@ public:
         if(before.key!=controls.key||before.scale!=controls.scale||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
         usedHz_ = -1.f;
         return true;
+    }
+    void setMusicKey(int key,Scale scale=Scale::major) noexcept {
+        if(key<0||key>=12){key=-1;scale=Scale::major;}
+        if(key==guideKey_&&scale==guideScale_)return;
+        guideKey_=key;guideScale_=scale;
+        // Preserve lead anchor, expression, and register continuity on guide changes.
+        usedHz_=-1.f;
     }
     int latencySamples() const noexcept { return core_.latencySamples(); }
     float trackedHz() const noexcept { return detector_.hz(); }
@@ -58,7 +66,7 @@ public:
                     gestureSamples_=0;
                 }
                 if(fresh||hz!=usedHz_){
-                    usedHz_=hz;target_=gesture_.plan(hz,prepared_,rate_);
+                    usedHz_=hz;target_=gesture_.plan(hz,prepared_,rate_,guideKey_,guideScale_);
                     if(detector_.confidence()<.69f)target_={};
                 }
                 voicing_.sourcePeriod=target_.sourcePeriod;
@@ -88,6 +96,8 @@ private:
     double rate_ = 0.;
     float usedHz_ = -1.f;
     int phase_ = 0;
+    int guideKey_=-1;
+    Scale guideScale_=Scale::major;
     bool ready_ = false;
 };
 }
