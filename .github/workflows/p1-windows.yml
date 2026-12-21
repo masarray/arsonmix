@@ -26,6 +26,10 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'tests/approved_native_gui_bundle_test.py'
       - 'engine/**'
+      # Native RappSon is compiled directly into the mixer from these headers.
+      - 'tools/rappson/Native*.h'
+      - 'tools/rappson/OpticalEditor.h'
+      - 'tools/rappson/dsp/**'
       # Only the native WebView bridge can trigger Windows; pure GUI/CSS uses Chromium + Pages.
       - 'web/bridge.js'
       - 'web/monitor.js'
@@ -81,6 +85,10 @@ on:
       - 'scripts/build_approved_native_gui.py'
       - 'tests/approved_native_gui_bundle_test.py'
       - 'engine/**'
+      # Native RappSon is compiled directly into the mixer from these headers.
+      - 'tools/rappson/Native*.h'
+      - 'tools/rappson/OpticalEditor.h'
+      - 'tools/rappson/dsp/**'
       - 'web/bridge.js'
       - 'web/monitor.js'
       - 'tests/*.cpp'

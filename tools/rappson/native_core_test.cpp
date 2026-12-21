@@ -7,6 +7,62 @@
 #include <numbers>
 using namespace rappson;
 static void req(bool v,const char* reason){if(!v){std::cerr<<"RAPPSON_NATIVE_FAIL "<<reason<<"\n";std::exit(1);}}
+// Phase-continuous vowel, glide up/down, register jump and a 16 ms
+// consonant-like level hole. Measure rendered PCM, not pitch command logs.
+static void renderedTransitionProbe(){
+    for(const double rate:{44100.,48000.,96000.}){
+        std::vector<float> source(std::size_t(rate*3.));
+        double phase=0;
+        for(std::size_t i=0;i<source.size();++i){
+            const double t=i/rate,local=std::fmod(t,1.);
+            const double contour=local<.22?0.:local<.36?3.*(local-.22)/.14:
+                local<.57?3.:local<.72?3.-3.*(local-.57)/.15:0.;
+            const double midi=(t<1.5?52.31:67.47)+contour+.26*std::sin(2.*std::numbers::pi*5.3*t);
+            phase+=2.*std::numbers::pi*440.*std::exp2((midi-69.)/12.)/rate;
+            const double envelope=.08+.92*std::clamp((std::abs(local-.55)-.008)*70.,0.,1.);
+            const double fade=std::clamp(std::min(t,3.-t)*200.,0.,1.);
+            source[i]=float(fade*envelope*(.15*std::sin(phase)+.065*std::sin(2.*phase)+
+                           .022*std::sin(3.*phase+.2)+.01*std::sin(4.*phase)));
+        }
+        for(const bool chromatic:{true,false}){
+            const auto render=[&](bool tune,bool smooth,std::size_t block){
+                using Engine=dsp::M7BFocusedEngine;
+                auto e=std::make_unique<Engine>();
+                req(e->prepare(rate,Engine::LatencyMode::balanced32,Engine::QualityMode::advanced),"rendered transition prepare");
+                e->setNaturalTransitionSmoothing(smooth);
+                auto p=smartDefaults();
+                p[index(Param::tune)]=tune?1.f:0.f;p[index(Param::formant)]=1.f;
+                p[index(Param::humanize)]=85.f;p[index(Param::retune)]=18.f;
+                const auto mask=chromatic?0xfffu:scaleMask(3,0);
+                for(unsigned k=0;k<12;++k)p[index(offset(Param::note0,k))]=float((mask>>k)&1u);
+                req(e->trySetParameters(p),"transition settings");
+                auto y=source;
+                for(std::size_t at=0;at<y.size();at+=block)
+                    e->processPrepared(y.data()+at,nullptr,int(std::min(block,y.size()-at)));
+                return y;
+            };
+            const auto dry=render(false,false,127),prior=render(true,false,127),current=render(true,true,127);
+            req(current!=dry&&current==render(true,true,513),"PCM correction active and block partition invariant");
+            const auto win=std::size_t(std::lround(rate*.006));
+            const auto measure=[&](const std::vector<float>& y){
+                double peak=0.,lowest=1.;
+                for(auto i=std::size_t(rate*.12);i+win<y.size();++i){
+                    req(std::isfinite(y[i]),"finite rendered transition");
+                    peak=std::max(peak,std::abs(double(y[i+1])-2.*y[i]+y[i-1]));
+                    if(i%win)continue;
+                    double used=0.,base=0.;
+                    for(std::size_t j=0;j<win;++j){used+=y[i+j]*y[i+j];base+=dry[i+j]*dry[i+j];}
+                    if(base>.01)lowest=std::min(lowest,std::sqrt(used/base));
+                }
+                return std::array<double,2>{peak,lowest};
+            };
+            const auto b=measure(prior),a=measure(current);
+            req(a[0]<=b[0]*1.10&&a[1]>=.70,"no new sharp impulse or deep dropout in fixture");
+            std::cout<<"RAPPSON_PCM_TRANSITION "<<int(rate)<<" "<<(chromatic?"chromatic":"EbMajor")
+                <<" peak_second_diff "<<b[0]<<" -> "<<a[0]<<" min_6ms_rms "<<b[1]<<" -> "<<a[1]<<"\n";
+        }
+    }
+}
 int main(){
     auto core=std::make_unique<NativeSmartCore>();
     auto reference=std::make_unique<dsp::M7BFocusedEngine>();
@@ -54,5 +110,101 @@ int main(){
     analyzer.observe(a.data(),b.data(),n,core->freshGuide(22)||other->freshGuide(22));
     core->observeEstimate(22,analyzer.key(),analyzer.chord());core->consume();req(!core->guideReadback().following,"no stale key on resume");
     core->port.write(Param::key,3);core->consume();req(core->musicSourceChannel()==0&&!core->guideReadback().following,"manual override");
-    std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0\n";
+    // C major followed by a borrowed E-major chord: admit G# without
+    // disallowing F or other in-scale melody/passing notes.
+    const armix::harmony::MusicKeyEstimate cMajor{0,0,.16f};
+    const armix::harmony::MusicChordEstimate borrowed{4,0,.19f,0};
+    const auto cScale=scaleMask(0,0);
+    const auto borrowedMask=musicCorrectionMask(cMajor,borrowed);
+    req(borrowedMask==(cScale|(1u<<8)),"borrowed chord augments scale");
+    req(musicCorrectionMask(cMajor,{4,0,.079f,0})==cScale,"weak chord leaves scale unchanged");
+    const auto guided=std::make_unique<NativeSmartCore>();
+    const auto uncertain=std::make_unique<NativeSmartCore>();
+    const auto dryTune=std::make_unique<dsp::M7BFocusedEngine>();
+    req(guided->prepare(rate)&&uncertain->prepare(rate)&&
+        dryTune->prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced),"guided comparison prepare");
+    guided->port.setSource(22);uncertain->port.setSource(22);
+    auto noTune=smartDefaults();noTune[index(Param::tune)]=0.f;
+    req(dryTune->trySetParameters(noTune),"no-tune baseline");
+    MeterFrame landed{};std::uint32_t rev=0;
+    for(int block=0;block<240;++block){
+        guided->observeEstimate(22,cMajor,borrowed);
+        uncertain->observeEstimate(22,{},{});
+        for(int i=0;i<n;++i){
+            const double t=(block*n+i)/rate;
+            a[i]=b[i]=c[i]=d[i]=.13f*float(std::sin(2.*std::numbers::pi*415.3*t));
+        }
+        auto e=a,f=b;
+        guided->render(e.data(),f.data(),n);
+        uncertain->render(a.data(),b.data(),n);
+        dryTune->processPrepared(c.data(),d.data(),n);
+        req(a==c&&b==d,"unresolved music must not apply manual tuning");
+        guided->meters.read(landed,rev);
+    }
+    req(landed.voiced&&landed.note==68,"audio target follows G# in borrowed chord");
+    req(guided->guideReadback().noteMask==borrowedMask,"readback shows active scale plus chord");
+    for(int i=0;i<90;++i){
+        guided->observeEstimate(22,{},{});a.fill(0);b.fill(0);guided->render(a.data(),b.data(),n);
+    }
+    req(guided->guideReadback().following,"short uncertain passage holds accepted key");
+    for(int i=0;i<180;++i){
+        guided->observeEstimate(22,{},{});a.fill(0);b.fill(0);guided->render(a.data(),b.data(),n);
+    }
+    req(!guided->guideReadback().following,"ambiguity cannot hold stale key indefinitely");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    req(guided->guideReadback().following,"automatic recovery after valid key");
+    guided->port.setSource(23);guided->consume();
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    req(!guided->guideReadback().following,"previous music source cannot leak into new source");
+    int engagedNaturalRates=0;
+    for(const double sr:{44100.,48000.,96000.}) {
+        for(const int mode:{0,1,2}) {
+            auto previous=std::make_unique<dsp::M7BFocusedEngine>();
+            auto smooth=std::make_unique<dsp::M7BFocusedEngine>();
+            const auto profile=dsp::Engine::LatencyMode::balanced32;
+            const auto quality=dsp::Engine::QualityMode::advanced;
+            req(previous->prepare(sr,profile,quality)&&smooth->prepare(sr,profile,quality),"paired natural prepare");
+            smooth->setNaturalTransitionSmoothing(true);
+            auto preset=smartDefaults();
+            preset[index(Param::humanize)]=mode==1?15.f:85.f;
+            preset[index(Param::retune)]=18.f;
+            if(mode==2)preset[index(Param::tune)]=0.f;
+            for(unsigned i=0;i<12;++i)preset[index(offset(Param::note0,i))]=float((cScale>>i)&1u);
+            req(previous->trySetParameters(preset)&&smooth->trySetParameters(preset),"paired natural settings");
+            req(previous->latencySamples()==smooth->latencySamples(),"unchanged natural latency");
+            double phase=0.;
+            float oldPeak=0,newPeak=0,prevOld=0,prevNew=0;
+            bool audible=false;
+            for(int sample=0;sample<int(sr*1.2);++sample){
+                const double t=sample/sr;
+                const double contour=t<.25?0.:t<.36?std::min(1.,(t-.25)/.11)*5.:
+                    t<.61?5.:t<.74?5.-(t-.61)/.13*5.:0.;
+                const double midi=60.28+contour+.20*std::sin(2.*std::numbers::pi*5.*t);
+                phase+=2.*std::numbers::pi*440.*std::exp2((midi-69.)/12.)/sr;
+                float x=.15f*float(std::sin(phase)+.22*std::sin(phase*2.));
+                auto y=x;
+                previous->processPrepared(&x,nullptr,1);smooth->processPrepared(&y,nullptr,1);
+                req(std::isfinite(y),"natural PCM finite");
+                if(mode!=0)req(x==y,"Hard and TUNE off unchanged");
+                audible|=std::abs(y)>.02f;
+                const auto old=previous->telemetry(),now=smooth->telemetry();
+                if(t>.18&&t<.84&&old.voiced&&now.voiced){
+                    oldPeak=std::max(oldPeak,std::abs(old.correctionCents-prevOld));
+                    newPeak=std::max(newPeak,std::abs(now.correctionCents-prevNew));
+                }
+                prevOld=old.correctionCents;prevNew=now.correctionCents;
+            }
+            req(audible,"no mute on transition");
+            if(mode==0){
+                std::cout<<"NATURAL_TUNE "<<int(sr)<<" peak_step "<<oldPeak<<" -> "<<newPeak<<" cents\n";
+                if(oldPeak>3.f&&newPeak<oldPeak*.80f)++engagedNaturalRates;
+                req(newPeak<=oldPeak+.02f&&newPeak<2.55f,"rapid bends bounded without worsening already-smooth transitions");
+                req(previous->telemetry().targetNote==smooth->telemetry().targetNote,"settled target unchanged");
+                req(std::abs(previous->telemetry().correctionCents-smooth->telemetry().correctionCents)<.25f,"settled note correction unchanged");
+            }
+        }
+    }
+    req(engagedNaturalRates>0,"fixture exercises real slew-limit reduction");
+    renderedTransitionProbe();
+    std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0 borrowed_target=68 uncertainty_no_tune=1\n";
 }
