@@ -6,6 +6,7 @@
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
 #include "../builtin_fx/ChannelHarmonyProcessor.h"
+#include "../builtin_fx/harmony_v2/HarmonyV2Processor.h"
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
 #include "../builtin_fx/RappSonProcessor.h"
 #endif
@@ -159,6 +160,8 @@ public:
                 if(auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
                         owner->processor.get()))
                     candidate.musicGuides_.push_back({b.id,harmony});
+                if(auto* harmony=dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(owner->processor.get()))
+                    candidate.harmonyV2Guides_.push_back({b.id,harmony});
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
                 if(auto* rapp=dynamic_cast<armix::builtin_fx::RappSonProcessor*>(owner->processor.get()))
                     candidate.rappSonGuides_.push_back({b.id,rapp});
@@ -611,6 +614,7 @@ public:
         DynamicChannelFxLeaseBank candidate;
         candidate.epoch_=prior.epoch_;candidate.revision_=nextRevision;
         candidate.rows_=prior.rows_;candidate.musicGuides_=prior.musicGuides_;
+        candidate.harmonyV2Guides_=prior.harmonyV2Guides_;
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
         candidate.antiValsGuides_=prior.antiValsGuides_;
 #endif
@@ -657,6 +661,9 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
+        for(const auto& guide:harmonyV2Guides_)
+            if(guide.target!=id&&guide.processor->musicSourceChannel()==id.value)
+                guide.processor->observeMusicTrack(id.value,left,right,frames);
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
         // Source analyzers are allocated only during graph preparation;
         // no FFT, allocation, dynamic cast or refcount in this shared tap.
@@ -712,6 +719,8 @@ private:
     }
     std::vector<Row> rows_{};
     std::vector<MusicGuideTarget> musicGuides_{}; // prepared OFF RT
+    struct HarmonyV2GuideTarget {ChannelId target{};arsonmix::harmony_v2::HarmonyV2Processor* processor=nullptr;};
+    std::vector<HarmonyV2GuideTarget> harmonyV2Guides_{};
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
     struct RappSonGuideTarget {ChannelId target{};armix::builtin_fx::RappSonProcessor* processor=nullptr;};
     std::vector<RappSonGuideTarget> rappSonGuides_{};
