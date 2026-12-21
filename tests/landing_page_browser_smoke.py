@@ -566,7 +566,13 @@ def main():
                 "windows": entry("Windows-x64-Setup.exe"),
                 "linux": entry("Linux-x86_64.AppImage"),
                 "macos": entry("macOS-universal.dmg")}}
-            page = browser.new_page(viewport={"width": 1366, "height": 768})
+            page = browser.new_page(viewport={"width": 1366, "height": 768}, reduced_motion="no-preference")
+            page.add_init_script("""window.downloadReelAnimations = 0;
+                const animate = Element.prototype.animate;
+                Element.prototype.animate = function(...args) {
+                    if (this.classList.contains("download-reel-strip")) window.downloadReelAnimations++;
+                    return animate.apply(this, args);
+                };""")
             page.route(DOWNLOAD_PATTERN, lambda route: route.fulfill(
                 status=200, content_type="application/json", body=json.dumps(valid)))
             page.route(LIVE_PATTERN, lambda route: route.fulfill(
@@ -576,8 +582,15 @@ def main():
                 "document.querySelectorAll('.os-card.is-available').length === 3")
             browser_check(page)
             counter = page.locator("#download-stat")
+            counter.scroll_into_view_if_needed()
+            page.wait_for_function("document.querySelectorAll('#download-stat .download-reel').length === 5")
+            page.wait_for_function("window.downloadReelAnimations > 0")
+            page.wait_for_function("""Array.from(document.querySelectorAll('#download-stat .download-reel-strip'))
+                .every(strip => strip.childElementCount === 1)""")
+            assert counter.locator(".download-reels").get_attribute("aria-hidden") == "true"
+            assert counter.locator(".download-reels").text_content() == "17,137"
             assert counter.is_visible()
-            assert counter.locator("strong").inner_text() == "17,137"
+            assert counter.locator("strong").evaluate("el => el.firstElementChild?.textContent ?? el.textContent") == "17,137"
             assert counter.evaluate("el => getComputedStyle(el).backgroundImage !== 'none'")
             windows = page.locator("[data-platform=windows] [data-release-link]")
             assert windows.get_attribute("href") == OFFICIAL + "ArSonMix-v0.9.0-Windows-x64-Setup.exe"
@@ -589,7 +602,7 @@ def main():
                 "Ready to download")
             page.close()
             for viewport in ({"width": 1366, "height": 768}, {"width": 390, "height": 844}):
-                localized = browser.new_page(viewport=viewport, locale="id-ID", timezone_id="Asia/Jakarta")
+                localized = browser.new_page(viewport=viewport, locale="id-ID", timezone_id="Asia/Jakarta", reduced_motion="reduce")
                 localized.route(DOWNLOAD_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(valid)))
                 localized.route(LIVE_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body="[]"))
                 localized.goto(site)
@@ -599,13 +612,17 @@ def main():
                 assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
                 counter = localized.locator("#download-stat")
                 assert counter.is_visible()
-                assert counter.locator("strong").inner_text() == "17.137"
+                assert counter.locator("strong").evaluate("el => el.firstElementChild?.textContent ?? el.textContent") == "17.137"
                 assert "unduhan aplikasi di GitHub" in counter.inner_text()
                 bounds = counter.bounding_box()
                 assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= viewport["width"]
                 assert counter.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
                 assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 check_download_anchor(localized)
+                counter.scroll_into_view_if_needed()
+                localized.wait_for_function("document.querySelectorAll('#download-stat .download-reel').length === 5")
+                assert counter.locator(".download-reel-face").count() == 5
+                assert counter.locator(".download-reels").text_content() == "17.137"
                 localized.screenshot(path="landing-id-"+str(viewport["width"])+".png",full_page=True,animations="disabled")
                 localized.locator(".locale-switch").click()
                 localized.wait_for_url("**/?lang=en")

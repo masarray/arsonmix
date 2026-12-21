@@ -107,12 +107,94 @@
     }
     return [...counted.values()].reduce((sum, count) => sum + count, 0);
   }
+  const countNode = stats?.querySelector("[data-download-count]");
+  const formatter = new Intl.NumberFormat(idLang ? "id-ID" : "en-US");
+  const canRoll = countNode && typeof countNode.animate === "function"
+    && typeof IntersectionObserver === "function" && typeof matchMedia === "function";
+  let desiredCount = "", shownCount = "", watched = false, played = false, rolling = false;
+  let meterVisibility;
+  function element(tag, className, content) {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (content !== undefined) node.textContent = content;
+    return node;
+  }
+  function paintDrums(text, animate, parked = false) {
+    const reading = element("span", "download-meter-reading", text);
+    const drums = element("span", "download-reels");
+    drums.setAttribute("aria-hidden", "true");
+    const rolls = [];
+    const digitCount = (text.match(/[0-9]/g) || []).length;
+    let rank = 0;
+    for (const char of text) {
+      if (!/[0-9]/.test(char)) {
+        drums.append(element("span", "download-reel-separator", char));
+        continue;
+      }
+      const reel = element("span", "download-reel");
+      const strip = element("span", "download-reel-strip");
+      const place = digitCount - ++rank - 1;
+      if (animate) {
+        // The units drum rolls fastest; higher places turn fewer times.
+        // Limit both the DOM and animation to a small, fixed number of faces.
+        const steps = Number(char) + (place === 0 ? 20 : place <= 2 ? 10 : 0);
+        for (let step = 0; step <= steps; ++step)
+          strip.append(element("span", "download-reel-face", String(step % 10)));
+        if (steps) rolls.push({strip, steps, char, duration: 570 + Math.min(240, Math.round(720 / (place + 3)))});
+      } else {
+        strip.append(element("span", "download-reel-face", parked ? "0" : char));
+      }
+      reel.append(strip);
+      drums.append(reel);
+    }
+    countNode.replaceChildren(reading, drums);
+    shownCount = text;
+    if (!rolls.length) return;
+    rolling = true;
+    const motions = rolls.map(({strip, steps, duration}) => strip.animate(
+      [{transform:"translateY(0)"}, {transform:"translateY(-" + steps + "em)"}],
+      {duration, easing:"cubic-bezier(.22,.65,.23,1)", fill:"forwards"}));
+    Promise.allSettled(motions.map(motion => motion.finished)).then(() => {
+      rolling = false;
+      // The last visible face is replaced by the same face, never a reset to 0.
+      // Coalesce any late catalog updates while the drums are moving.
+      paintDrums(desiredCount, false);
+    });
+  }
   function showDownloadCount(count) {
-    if (!stats || !Number.isSafeInteger(count) || count <= 0) return;
-    const value = stats.querySelector("[data-download-count]");
-    if (!value) return;
-    value.textContent = new Intl.NumberFormat(idLang ? "id-ID" : "en-US").format(count);
+    if (!countNode || !Number.isSafeInteger(count) || count <= 0) return;
+    const text = formatter.format(count);
+    if (text === desiredCount) return;
+    desiredCount = text;
+    if (!canRoll) {
+      if (countNode.textContent !== text) countNode.textContent = text;
+      stats.hidden = false;
+      return;
+    }
+    if (played) {
+      if (!rolling && shownCount !== text) paintDrums(text, false);
+      return;
+    }
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      played = true;
+      meterVisibility?.disconnect();
+      paintDrums(text, false);
+      stats.hidden = false;
+      return;
+    }
+    // Park every drum at zero before revealing/observing it. A catalog update
+    // before entry changes only the target, never flashes the final face.
+    paintDrums(text, false, true);
     stats.hidden = false;
+    if (watched) return;
+    watched = true;
+    meterVisibility = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      meterVisibility.disconnect();
+      played = true;
+      paintDrums(desiredCount, !matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }, {threshold: 0.35});
+    meterVisibility.observe(stats);
   }
   function liveCatalog(releases) {
     if (!Array.isArray(releases)) throw Error("Invalid GitHub Releases response");
@@ -236,5 +318,7 @@
         summary.textContent = tr("Downloads are temporarily unavailable. Please try again.", "Unduhan sementara tidak tersedia. Silakan coba kembali.");
     }
   }
+  const seededCount = countNode?.textContent.trim().replace(/[,.]/g, "");
+  if (seededCount && /^[0-9]+$/.test(seededCount)) showDownloadCount(Number(seededCount));
   load();
 })();
