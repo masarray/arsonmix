@@ -41,7 +41,7 @@ jobs:
     # A normal source push must not compile JUCE or package Windows.
     if: ${{ (github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-sof-send-mix') ||
-            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8')) ||
+            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8' || github.head_ref == 'qualification/native-windows-beta9')) ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-app-browser-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-fx-emitter-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/audio-assistant-guided-vocal-workflow') }}
@@ -85,7 +85,7 @@ jobs:
             printf '%s\n' native_rc=false requested=true "browser=$browser" installer=false menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 ]]; then
+          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta9 ]]; then
             beta="${GITHUB_HEAD_REF##*beta}"
             [[ "$subject" == *"[native-windows-beta${beta}-rc]"* ]]
             printf '%s\n' native_rc=true "native_rc_version=0.5.0-beta.${beta}" requested=true browser=true installer=true menu=false >> "$GITHUB_OUTPUT"
