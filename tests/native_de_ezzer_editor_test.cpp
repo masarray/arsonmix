@@ -229,6 +229,13 @@ void exerciseDucker(const char* capture) {
     };
     auto first=open();
     captureFace(*first,juce::File(capture),720,377);
+    const auto graphite=first->createComponentSnapshot(first->getLocalBounds());
+    const auto panel=graphite.getPixelAt(17,246),screen=graphite.getPixelAt(359,116);
+    check(std::abs(int(panel.getRed())-int(panel.getBlue()))<=8&&
+          std::abs(int(panel.getGreen())-int(panel.getBlue()))<=8,
+          "Ducker actually renders a neutral graphite control deck");
+    check(panel.getBrightness()>screen.getBrightness()+.045f&&screen.getBrightness()<.14f,
+          "the trigger screen reads as recessed against the graphite, not a blue outline");
     auto& depth=control<juce::Slider>(*first,juce::String::fromUTF8("Depth · dB"));
     const auto depthFace=depth.getBounds();
     const auto activeArc=emitterPixels(*first,depthFace,false);

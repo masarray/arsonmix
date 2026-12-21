@@ -18,21 +18,20 @@ public:
     using Settings=AutoDuckerProcessor::Settings;
     explicit AutoDuckerNativeEditor(AutoDuckerProcessor& fx)
         : AudioProcessorEditor(fx), fx_(fx),
-          metal_(juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::autoduckerbrushedv6_png,
-                                                NativeMixerArtworkBinary::autoduckerbrushedv6_pngSize)),
+          metal_(graphiteMetal()),
           knobLook_(juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)) {
         setLookAndFeel(&knobLook_);
         for(auto* key:{&editSources_,&advanced_,&applySources_,&cancelSources_}){
-            key->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff263742));
-            key->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff1a5c57));
-            key->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe1f0f2));
-            key->setColour(juce::TextButton::textColourOnId,juce::Colour(0xffbaffed));
+            key->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff343638));
+            key->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff34443c));
+            key->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe7e8e5));
+            key->setColour(juce::TextButton::textColourOnId,juce::Colour(0xffc6f1dc));
         }
-        applySources_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff15544b));
-        preset_.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff111d24));
-        preset_.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff62808a));
-        preset_.setColour(juce::ComboBox::textColourId,juce::Colour(0xffeef9fa));
-        preset_.setColour(juce::ComboBox::arrowColourId,juce::Colour(0xff8cfbe0));
+        applySources_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff35483e));
+        preset_.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff151718));
+        preset_.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff515354));
+        preset_.setColour(juce::ComboBox::textColourId,juce::Colour(0xfff1f2ee));
+        preset_.setColour(juce::ComboBox::arrowColourId,juce::Colour(0xffd0d2cb));
         for(auto* child:std::array<juce::Component*,5>{&preset_,&power_,&close_,&editSources_,&advanced_})addAndMakeVisible(child);
         sourceViewport_.setViewedComponent(&sourceRows_,false);
         sourceViewport_.setScrollBarsShown(true,false);
@@ -128,23 +127,23 @@ public:
         }
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xff26333d));
+        g.fillAll(juce::Colour(0xff303130));
         g.drawImageWithin(metal_,0,0,getWidth(),getHeight(),juce::RectanglePlacement::fillDestination);
-        g.setColour(juce::Colour(0x42101a23));
-        g.fillAll();
-        box(g,{0,0,720,39},0xff131d26);
-        g.setColour(juce::Colour(0xff4e6978));
-        g.drawHorizontalLine(38,1.f,719.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0x1aeeede5),0.f,0.f,
+            juce::Colour(0x43000000),0.f,float(getHeight()),false));
+        g.fillRect(getLocalBounds());
+        surface(g,{0,0,720,39},0xff363736,0xff202120);
+        g.setColour(juce::Colour(0x61000000));
+        g.fillRect(0,39,720,2);
         lcd(g,{11,49,366,134});
         lcd(g,{385,49,324,134});
         if(!pickerOpen_){
-            box(g,{11,193,698,133},0x47212f37);
-            if(advancedOpen_)box(g,{11,370,698,109},0x47212f37);
+            deck(g,{11,193,698,133});
+            if(advancedOpen_)deck(g,{11,370,698,109});
         }
-        g.setColour(juce::Colour(0xff778a94));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(.5f),6,1);
         label(g,"ARSONMIX",{11,0,68,39},10);
         label(g,"Auto Ducker",{84,0,116,39},16,juce::Justification::centredLeft,0xfff3fbff,true);
-        label(g,name_,{210,0,284,39},12,juce::Justification::centredLeft,0xff84c6c4);
+        label(g,name_,{210,0,284,39},12,juce::Justification::centredLeft,0xffaeb7b2);
         label(g,juce::String::fromUTF8("TRIGGERS · ")+juce::String(static_cast<int>(state_.count)),{21,60,250,26},10);
         for(std::size_t i=0;i<std::min<std::size_t>(state_.count,3);++i) {
             const int y=94+static_cast<int>(i)*16;
@@ -211,6 +210,19 @@ private:
         const juce::Image cap;
         explicit KnobLook(juce::Image image):cap(std::move(image)) {}
         bool lamps=true;
+        void drawButtonBackground(juce::Graphics& g,juce::Button& button,const juce::Colour& colour,
+                                  bool hover,bool pressed) override {
+            const auto r=button.getLocalBounds().toFloat().reduced(.75f);
+            const auto enabled=button.isEnabled();
+            const auto top=pressed?colour.darker(.12f):hover&&enabled?colour.brighter(.12f):colour;
+            g.setColour(juce::Colour(0x75000000));
+            g.fillRoundedRectangle(r.translated(0.f,1.f),4.f);
+            surface(g,r,top.getARGB(),colour.darker(.35f).getARGB());
+            if(enabled&&button.hasKeyboardFocus(false)){
+                g.setColour(juce::Colour(0xff9fe8cc));
+                g.drawRoundedRectangle(r.reduced(1.f),3.f,1.f);
+            }
+        }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float progress,float,float,juce::Slider& knob) override {
             const auto pigment=knob.findColour(juce::Slider::rotarySliderFillColourId);
             paintKnob(g,{float(x),float(y),float(w),float(h)},progress,lamps&&knob.isEnabled(),pigment,cap);
@@ -218,14 +230,14 @@ private:
         static void paintKnob(juce::Graphics& g,juce::Rectangle<float> bounds,float progress,
                               bool lit,juce::Colour pigment,const juce::Image& cap){
             const auto area=bounds.reduced(3);
-            g.setColour(juce::Colour(0xff111c24));g.fillEllipse(area);
+            g.setColour(juce::Colour(0xff111213));g.fillEllipse(area);
             const auto centre=area.getCentre();
             const float start=juce::degreesToRadians(-135.f), end=juce::degreesToRadians(135.f);
             const float angle=start+progress*(end-start);
             const float radius=area.getWidth()*.5f-2.f;
             juce::Path track;
             track.addCentredArc(centre.x,centre.y,radius,radius,0.f,start,end,true);
-            g.setColour(juce::Colour(0xff30424d));
+            g.setColour(juce::Colour(0xff343839));
             g.strokePath(track,juce::PathStrokeType(2.1f));
             if(lit&&progress>0.f){
                 juce::Path acceptedArc;
@@ -235,8 +247,12 @@ private:
             }
             // The hardware cap and its contact shadow are static; only the lit indicator turns.
             const auto capArea=area.reduced(7.f);
-            g.setColour(juce::Colour(0xaa05080b));
-            g.fillEllipse(capArea.expanded(.8f).translated(0.f,1.5f));
+            const auto shadow=capArea.expanded(2.5f).translated(0.f,2.f);
+            const auto shadowCentre=shadow.getCentre();
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xec000000),shadowCentre,
+                juce::Colour(0x00000000),{shadow.getRight(),shadowCentre.y},true));
+            g.fillEllipse(shadow);
+            g.setColour(juce::Colours::white); // solid cap must not inherit the shadow brush
             g.drawImage(cap,capArea,juce::RectanglePlacement::centred);
             juce::Path pointer;
             pointer.startNewSubPath(centre.getPointOnCircumference(20.f,angle));
@@ -344,7 +360,7 @@ private:
             auto button=std::make_unique<juce::ToggleButton>(option.name);
             button->setColour(juce::ToggleButton::textColourId,juce::Colour(0xffe6f3f6));
             button->setColour(juce::ToggleButton::tickColourId,juce::Colour(0xff51ffe0));
-            button->setColour(juce::ToggleButton::tickDisabledColourId,juce::Colour(0xff57707d));
+            button->setColour(juce::ToggleButton::tickDisabledColourId,juce::Colour(0xff626963));
             const auto id=option.id;
             button->setToggleState(std::binary_search(sourceDraft_.begin(),sourceDraft_.end(),id),
                                    juce::dontSendNotification);
@@ -394,18 +410,40 @@ private:
         setStatus("");
         closeSourcePicker();
     }
-    static void box(juce::Graphics& g,juce::Rectangle<float> area,juce::uint32 color){
-        g.setColour(juce::Colour(color));g.fillRoundedRectangle(area,4);
-        g.setColour(juce::Colour(0xff586d76));g.drawRoundedRectangle(area,4,1);
+    static const juce::Image& graphiteMetal(){
+        // The approved brushed texture is cached once, with its blue cast
+        // removed. Do not convert pixels or blur a shadow on each repaint.
+        static const auto texture=[]{
+            auto image=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::autoduckerbrushedv6_png,
+                NativeMixerArtworkBinary::autoduckerbrushedv6_pngSize).createCopy();
+            if(!image.isValid())return image;
+            for(int y=0;y<image.getHeight();++y)for(int x=0;x<image.getWidth();++x){
+                const auto c=image.getPixelAt(x,y);
+                const auto luminance=(54*int(c.getRed())+183*int(c.getGreen())+19*int(c.getBlue()))/256;
+                const auto shade=static_cast<juce::uint8>(juce::jlimit(0,255,26+(luminance*3)/5));
+                image.setPixelAt(x,y,juce::Colour(shade,shade,shade,c.getAlpha()));
+            }
+            return image;
+        }();
+        return texture;
+    }
+    static void surface(juce::Graphics& g,juce::Rectangle<float> area,juce::uint32 top,juce::uint32 bottom){
+        g.setGradientFill(juce::ColourGradient(juce::Colour(top),area.getTopLeft(),
+            juce::Colour(bottom),area.getBottomLeft(),false));
+        g.fillRoundedRectangle(area,4.f);
+    }
+    static void deck(juce::Graphics& g,juce::Rectangle<float> area){
+        surface(g,area.translated(0.f,1.f),0x12000000,0x65000000);
+        surface(g,area,0x15595a55,0x2b121412);
     }
     static void lcd(juce::Graphics& g,juce::Rectangle<float> area){
-        box(g,area,0xff080e13);
-        g.setColour(juce::Colour(0xff141f27));
-        g.drawRoundedRectangle(area.reduced(1.4f),3.1f,1.f);
+        // One recessed rim: shadow at the top, quiet reflection at the lip.
+        surface(g,area,0xff0b0d0d,0xff444744);
+        surface(g,area.reduced(1.f),0xff090c0c,0xff101413);
     }
     static void label(juce::Graphics& g,const juce::String& value,juce::Rectangle<int> area,float height,
                       juce::Justification align=juce::Justification::centredLeft,
-                      juce::uint32 colour=0xffd1e0e4,bool bold=false) {
+                      juce::uint32 colour=0xffd4dad6,bool bold=false) {
         g.setColour(juce::Colour(colour));
         g.setFont(juce::FontOptions(height,bold?juce::Font::bold:juce::Font::plain));
         g.drawFittedText(value,area,align,1);
@@ -414,7 +452,7 @@ private:
         constexpr int step=8,cell=6;
         const auto cells=area.getWidth()/step;
         const auto lit=juce::jlimit(0,cells,static_cast<int>(std::ceil(juce::jlimit(0.f,1.f,value)*cells)));
-        g.setColour(juce::Colour(0xff172832));
+        g.setColour(juce::Colour(0xff202626));
         for(int i=0;i<cells;++i)
             g.fillRect(area.getX()+i*step,area.getY(),cell,area.getHeight());
         if(!lit)return;
