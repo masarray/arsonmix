@@ -248,7 +248,25 @@ private:
     static_assert(std::size(resources_)==std::size_t(Art::count));
     static constexpr std::array<Param,7> params_{Param::frequency,Param::gain,Param::q,Param::range,Param::threshold,Param::attack,Param::release};
     static constexpr std::array<const char*,7> names_{"FREQ","GAIN","Q","RANGE","THR","ATT","REL"};
-    static constexpr std::array<std::uint32_t,6> colours_{0xffefb878,0xfff58bb0,0xff9aa8fa,0xff7ee7d9,0xffb993ef,0xff83ccf7};
+    static constexpr std::array<std::uint32_t,6> colours_{0xffffaa63,0xffff6fa3,0xff8496ff,0xff55efd6,0xffba86ff,0xff55c8ff};
+    // Paint the Figma optical falloff explicitly: JUCE SVG does not reproduce
+    // the source filter glow. Cache six small radial sprites, never blur a frame.
+    static const juce::Image& lensHalo(std::size_t i){
+        static const auto halos=[] {
+            std::array<juce::Image,colours_.size()> out;
+            for(std::size_t n=0;n<out.size();++n){
+                out[n]=juce::Image(juce::Image::ARGB,64,64,true);
+                juce::Graphics g(out[n]);
+                const auto hue=juce::Colour(colours_[n]);
+                juce::ColourGradient glow(hue.withAlpha(.62f),32.f,32.f,hue.withAlpha(0.f),64.f,32.f,true);
+                glow.addColour(.38,hue.withAlpha(.40f));
+                glow.addColour(.63,hue.withAlpha(.15f));
+                g.setGradientFill(glow);g.fillEllipse(0.f,0.f,64.f,64.f);
+            }
+            return out;
+        }();
+        return halos[i%halos.size()];
+    }
     static constexpr const char* shapeNames_[]={"Bell","Low Shelf","High Shelf","High Pass","Low Pass","Notch"};
     static R rect(float x,float y,float w,float h) noexcept {return {x,y,w,h};}
     static R plot() noexcept {return rect(49,63,828,420);}
@@ -513,6 +531,7 @@ private:
         auto nominal=s;
         for(auto& b:nominal.bands)b=nominalBand(b.settings,s.sampleRate);
         for(auto& p:bandPaths_)p.clear();
+        for(auto& p:bandFills_)p.clear();
         for(auto& p:rangePaths_)p.clear();
         if(!model_.ready()||!Core::validRate(s.sampleRate))return;
         constexpr int steps=240;
@@ -547,6 +566,12 @@ private:
                 if(i==0)bandPaths_[j].startNewSubPath(x,dbY(bd));else bandPaths_[j].lineTo(x,dbY(bd));
             }
         }
+        // Rebuild the closed area with its source response, not during paint.
+        for(std::size_t j=0;j<bandCount;++j)if(!bandPaths_[j].isEmpty()){
+            auto& fill=bandFills_[j];fill=bandPaths_[j];
+            const auto b=fill.getBounds();
+            fill.lineTo(b.getRight(),zeroY_);fill.lineTo(b.getX(),zeroY_);fill.closeSubPath();
+        }
     }
     void updateSpectrumPaths(){
         pre_.clear();post_.clear();
@@ -577,11 +602,24 @@ private:
         g.setColour((post?col(0xffb2cbdc):col(0xff7e97aa)).withAlpha(post?.55f:.33f));
         g.strokePath(p,juce::PathStrokeType(post?1.f:.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
-    static void filledCurve(juce::Graphics& g,const juce::Path& p,float baseline,juce::Colour colour,float opacity=1.f){
-        if(p.isEmpty())return;
-        auto fill=p;const auto b=p.getBounds();fill.lineTo(b.getRight(),baseline);fill.lineTo(b.getX(),baseline);fill.closeSubPath();
-        g.setColour(colour.withAlpha(.12f*opacity));g.fillPath(fill);
-        g.setColour(colour.withAlpha(.7f*opacity));g.strokePath(p,juce::PathStrokeType(1.f));
+    static constexpr float zeroY_=230.312f;
+    static void drawBandCurve(juce::Graphics& g,const juce::Path& p,const juce::Path& fill,
+                               juce::Colour colour,bool enabled,bool selected){
+        if(p.isEmpty()||fill.isEmpty())return;
+        if(enabled){
+            const float top=p.getBounds().getY(),bottom=p.getBounds().getBottom();
+            const float edge=(zeroY_-top>=bottom-zeroY_)?top:bottom;
+            if(std::abs(edge-zeroY_)>=1.f){
+                juce::ColourGradient tint(colour.withAlpha(selected?.38f:.25f),0.f,edge,
+                    colour.withAlpha(.035f),0.f,zeroY_,false);
+                g.setGradientFill(tint);g.fillPath(fill);
+            }
+            if(selected){
+                g.setColour(colour.withAlpha(.19f));g.strokePath(p,juce::PathStrokeType(6.f));
+            }
+        }
+        g.setColour(colour.withAlpha(!enabled?.17f:selected?.95f:.80f));
+        g.strokePath(p,juce::PathStrokeType(selected&&enabled?1.5f:1.f));
     }
     void drawGraph(juce::Graphics& g){
         juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(plot().toNearestInt());
@@ -589,16 +627,19 @@ private:
         if(analyzerMode_==0||analyzerMode_==2)spectrumCurve(g,post_,true);
         for(std::size_t i=0;i<bandCount;++i){
             const bool enabled=model_.band(i).enabled;
-            filledCurve(g,bandPaths_[i],230.312f,bandColour(i),enabled?1.f:.25f);
+            drawBandCurve(g,bandPaths_[i],bandFills_[i],bandColour(i),enabled,int(i)==model_.selected());
             if(enabled&&!rangePaths_[i].isEmpty()){
-                g.setColour(bandColour(i).withAlpha(.18f));g.fillPath(rangePaths_[i]);
-                g.setColour(bandColour(i).withAlpha(.4f));g.strokePath(rangePaths_[i],juce::PathStrokeType(.6f));
+                g.setColour(bandColour(i).withAlpha(.25f));g.fillPath(rangePaths_[i]);
+                g.setColour(bandColour(i).withAlpha(.64f));g.strokePath(rangePaths_[i],juce::PathStrokeType(.6f));
             }
         }
         g.setColour(col(0xffd7aa72).withAlpha(.80f));
         g.strokePath(staticCurve_,juce::PathStrokeType(1.2f));
-        g.setColour(col(0xffcceaf5).withAlpha(.14f));g.strokePath(combined_,juce::PathStrokeType(6.f));
-        g.setColour(col(0xffd8f4ff));g.strokePath(combined_,juce::PathStrokeType(2.1f));
+        // Keep the icy highlight distinct from the individual band colours.
+        // The two narrow solid passes recreate the approved blue skirt cheaply.
+        g.setColour(col(0xff48bdfa).withAlpha(.20f));g.strokePath(combined_,juce::PathStrokeType(7.f));
+        g.setColour(col(0xff7ad7ff).withAlpha(.56f));g.strokePath(combined_,juce::PathStrokeType(3.6f));
+        g.setColour(col(0xffd7f3ff));g.strokePath(combined_,juce::PathStrokeType(1.6f));
         for(std::size_t i=0;i<bandCount;++i){
             const auto b=model_.band(i);if(!b.present)continue;
             const auto p=point(b);
@@ -606,13 +647,18 @@ private:
             const auto box=rect(p.x-18,p.y-18,36,36);
             const bool selected=int(i)==model_.selected();
             const bool over=hitBand(hover_)==int(i)&&hoverTarget(hover_)==int(i);
+            if(b.enabled&&!bypassed()){
+                g.setOpacity(selected?.84f:.56f);
+                g.drawImage(lensHalo(i),rect(p.x-27,p.y-27,54,54),juce::RectanglePlacement::stretchToFit);
+                g.setOpacity(1.f);
+            }
             art(g,!b.enabled?Art::bandBypassed:model_.monitor().solo==int(i)?Art::bandSolo:i%6==3&&!selected?Art::bandIdle:a,box,b.enabled?1.f:.58f);
             const float hoverGlow=over?hoverMotion_.value:0.f;
             if((hoverGlow>0.f||(selected&&drag_==Drag::band))&&b.enabled){
                 g.setColour(bandColour(i).withAlpha(selected&&drag_==Drag::band?.42f:.24f*hoverGlow));g.drawEllipse(rect(p.x-14,p.y-14,28,28),1.2f);
             }
             if(selected){
-                g.setColour((b.enabled?accent():muted()).withAlpha(selectionMotion_.value*(b.enabled?1.f:.48f)));g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
+                g.setColour((b.enabled?bandColour(i).interpolatedWith(juce::Colours::white,.46f):muted()).withAlpha(selectionMotion_.value*(b.enabled?1.f:.48f)));g.drawEllipse(rect(p.x-11,p.y-11,22,22),1.2f);
                 if(b.enabled&&b.dynamicsEnabled&&gainShape(b.shape)){
                     const float y=dbY(b.gain+b.range);
                     g.setColour(bandColour(i).withAlpha(.8f));g.drawLine(p.x,p.y,p.x,y,1.3f);
@@ -703,7 +749,13 @@ private:
             juce::Path glow;glow.addCentredArc(x,y,r+1.5f,r+1.5f,0,start,end,true);
             g.setColour(accent().withAlpha(glowAlpha));g.strokePath(glow,juce::PathStrokeType(1.f));
         }
-        g.setColour(accent());g.strokePath(arc,juce::PathStrokeType(dragging?2.f:1.5f));
+        const auto emit=accent();
+        if(selectedBand().enabled&&!bypassed()){
+            g.setColour(emit.withAlpha(dragging?.32f:.19f));g.strokePath(arc,juce::PathStrokeType(4.2f));
+            g.setColour(emit.withAlpha(.48f));g.strokePath(arc,juce::PathStrokeType(2.6f));
+        }
+        g.setColour(emit.withAlpha(selectedBand().enabled?1.f:.33f));
+        g.strokePath(arc,juce::PathStrokeType(dragging?2.f:1.5f));
         {juce::Graphics::ScopedSaveState save(g);g.addTransform(juce::AffineTransform::rotation(angle,x,y));art(g,Art::rotaryPointer,b);}
         const float valueGlow=hoverAlpha(knobValueRect(i));if(valueGlow>0.f)art(g,Art::focusOutline,knobValueRect(i),.42f*valueGlow);
         label(g,names_[std::size_t(i)],rect(x-28,b.getBottom()+1,56,13),9.2f,muted());
@@ -994,7 +1046,7 @@ private:
     std::array<juce::Image,std::size_t(Art::count)> images_{};
     juce::Image base_,shellDepth_,advancedDepth_,keyDepth_,quickDepth_,presetDepth_,detectorDepth_;
     juce::Path combined_,staticCurve_,pre_,post_;
-    std::array<juce::Path,bandCount> bandPaths_{},rangePaths_{};
+    std::array<juce::Path,bandCount> bandPaths_{},bandFills_{},rangePaths_{};
     std::array<armix::ui::meter::LaneState,2> meterState_{};
     armix::ui::meter::PortraitLedPainter meterPainter_;
     bool artworkReady_=false;
