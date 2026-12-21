@@ -100,5 +100,54 @@ int main(){
     guided->port.setSource(23);guided->consume();
     guided->observeEstimate(22,cMajor,borrowed);guided->consume();
     req(!guided->guideReadback().following,"previous music source cannot leak into new source");
+    int engagedNaturalRates=0;
+    for(const double sr:{44100.,48000.,96000.}) {
+        for(const int mode:{0,1,2}) {
+            auto previous=std::make_unique<dsp::M7BFocusedEngine>();
+            auto smooth=std::make_unique<dsp::M7BFocusedEngine>();
+            const auto profile=dsp::Engine::LatencyMode::balanced32;
+            const auto quality=dsp::Engine::QualityMode::advanced;
+            req(previous->prepare(sr,profile,quality)&&smooth->prepare(sr,profile,quality),"paired natural prepare");
+            smooth->setNaturalTransitionSmoothing(true);
+            auto preset=smartDefaults();
+            preset[index(Param::humanize)]=mode==1?15.f:85.f;
+            preset[index(Param::retune)]=18.f;
+            if(mode==2)preset[index(Param::tune)]=0.f;
+            for(unsigned i=0;i<12;++i)preset[index(offset(Param::note0,i))]=float((cScale>>i)&1u);
+            req(previous->trySetParameters(preset)&&smooth->trySetParameters(preset),"paired natural settings");
+            req(previous->latencySamples()==smooth->latencySamples(),"unchanged natural latency");
+            double phase=0.;
+            float oldPeak=0,newPeak=0,prevOld=0,prevNew=0;
+            bool audible=false;
+            for(int sample=0;sample<int(sr*1.2);++sample){
+                const double t=sample/sr;
+                const double contour=t<.25?0.:t<.36?std::min(1.,(t-.25)/.11)*5.:
+                    t<.61?5.:t<.74?5.-(t-.61)/.13*5.:0.;
+                const double midi=60.28+contour+.20*std::sin(2.*std::numbers::pi*5.*t);
+                phase+=2.*std::numbers::pi*440.*std::exp2((midi-69.)/12.)/sr;
+                float x=.15f*float(std::sin(phase)+.22*std::sin(phase*2.));
+                auto y=x;
+                previous->processPrepared(&x,nullptr,1);smooth->processPrepared(&y,nullptr,1);
+                req(std::isfinite(y),"natural PCM finite");
+                if(mode!=0)req(x==y,"Hard and TUNE off unchanged");
+                audible|=std::abs(y)>.02f;
+                const auto old=previous->telemetry(),now=smooth->telemetry();
+                if(t>.18&&t<.84&&old.voiced&&now.voiced){
+                    oldPeak=std::max(oldPeak,std::abs(old.correctionCents-prevOld));
+                    newPeak=std::max(newPeak,std::abs(now.correctionCents-prevNew));
+                }
+                prevOld=old.correctionCents;prevNew=now.correctionCents;
+            }
+            req(audible,"no mute on transition");
+            if(mode==0){
+                std::cout<<"NATURAL_TUNE "<<int(sr)<<" peak_step "<<oldPeak<<" -> "<<newPeak<<" cents\n";
+                if(oldPeak>3.f&&newPeak<oldPeak*.80f)++engagedNaturalRates;
+                req(newPeak<=oldPeak+.02f&&newPeak<2.55f,"rapid bends bounded without worsening already-smooth transitions");
+                req(previous->telemetry().targetNote==smooth->telemetry().targetNote,"settled target unchanged");
+                req(std::abs(previous->telemetry().correctionCents-smooth->telemetry().correctionCents)<.25f,"settled note correction unchanged");
+            }
+        }
+    }
+    req(engagedNaturalRates>0,"fixture exercises real slew-limit reduction");
     std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0 borrowed_target=68 uncertainty_no_tune=1\n";
 }

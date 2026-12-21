@@ -106,6 +106,7 @@ public:
     bool prepare(double rate) {
         ready_=false;
         if(!engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced))return false;
+        engine_.setNaturalTransitionSmoothing(true);
         timeout_=static_cast<unsigned>(rate*.25);keyTimeout_=static_cast<unsigned>(rate*.65);cadence_.prepare(rate);seen_=0;source_=0;forget();
         accepted_.store(0);appliedRevision_=0;appliedKey_=-2;appliedMask_=0;appliedValid_=false;lastGuide_=0;guide_.store(0);key_={};chord_={};ready_=true;profile.applied(1);consume();meters.publish({});return true;
     }
