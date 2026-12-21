@@ -562,7 +562,8 @@ private:
     }
 public:
     bool deviceSpeechVisible() const noexcept {
-        return isShowing()&&!bubbleDismissed&&phase==Stage::speech&&!narrationBounds.isEmpty();
+        return isShowing()&&!bubbleDismissed&&(phase==Stage::speech||phase==Stage::outputEvent)&&
+            !narrationBounds.isEmpty();
     }
     void clearStatus(){
         resetChoices();
