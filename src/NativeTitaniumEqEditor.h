@@ -40,7 +40,7 @@ public:
     void resized()override;
     void mouseDown(const juce::MouseEvent&)override;
     void mouseDrag(const juce::MouseEvent&)override;
-    void mouseUp(const juce::MouseEvent&)override{movingBand=false;movingTitle=false;}
+    void mouseUp(const juce::MouseEvent&)override{bandDrag.reset();movingTitle=false;}
 private:
     static inline const juce::Rectangle<int> plot{33,56,585,262};
     static constexpr std::array<const char*,8> bandNames{"HPF","LS","P1","P2","P3","P4","HS","LPF"};
@@ -50,6 +50,7 @@ private:
         void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&)override;
     };
     struct Draft{size_t index;Band value;};
+    struct BandDrag{size_t index;juce::Point<float> start;Band initial;};
     static double minHz(){return 20.;}
     double maxHz()const;
     static bool cut(size_t i){return i==0||i==7;}
@@ -63,7 +64,7 @@ private:
     void setDraft(size_t,Band);
     void sync(bool);
     void timerCallback()override{sync(false);}
-    void refreshCurve();
+    bool refreshCurve();
     void showPresets();
     void beginSave();
     void completeSave(bool);
@@ -87,8 +88,10 @@ private:
     std::optional<Bands> plotted;
     double plottedRate=0;
     juce::Path curve;
+    std::array<juce::Path,ChannelEq::bandCount> bandCurves,bandFills;
+    std::optional<BandDrag> bandDrag;
     size_t selected=2;
-    bool movingBand=false,movingTitle=false;
+    bool movingTitle=false;
     juce::ComponentDragger dragger;
 };
 }
