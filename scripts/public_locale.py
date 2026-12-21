@@ -243,6 +243,26 @@ COPY = json.loads(r'''{
   "Inspect the tactile faders, level readouts and stereo meters.": "Periksa fader, bacaan level, dan meter stereo."
 }''')
 
+COPY.update({
+  "ArSonMix is a free, open-source digital mixer with a Windows beta and macOS and Linux previews. Mix karaoke, vocals and streams with visual WIRE routing, VST3 and built-in effects. ArSonPlay is the Android companion.": "ArSonMix adalah mixer digital gratis dan open source untuk Windows, dengan versi pratinjau macOS dan Linux. Atur karaoke, vokal dan streaming dengan WIRE, VST3 dan efek bawaan. ArSonPlay adalah mixer pendamping untuk Android.",
+  "ArSonMix on desktop and Android": "ArSonMix di komputer dan Android",
+  "Windows · Public beta": "Windows · Beta publik",
+  "macOS · Preview": "macOS · Pratinjau",
+  "Linux · Preview": "Linux · Pratinjau",
+  "Android · ArSonPlay": "Android · ArSonPlay",
+  "Video tutorials": "Video tutorial",
+  "ArSonMix for Windows is the latest desktop edition. macOS and Linux have earlier alpha previews; features and system requirements vary.": "ArSonMix untuk Windows adalah edisi desktop terbaru. macOS dan Linux tersedia sebagai versi alpha sebelumnya; fitur dan kebutuhan sistem bisa berbeda.",
+  "Windows: visual WIRE routing, ASIO/WASAPI, VST3 hosting and 23 built-in effects in Native Beta.7, including Harmony V2 and Multiband Dynamics.": "Di Windows, Native Beta.7 mendukung routing visual WIRE, ASIO/WASAPI, plugin VST3 dan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics.",
+  "Android 9+ · FIELD test build": "Android 9+ · Build uji FIELD",
+  "ArSonPlay: mix on your phone": "ArSonPlay: mixing langsung di HP",
+  "Use the phone mic or a supported USB sound card. ArSonPlay has a touch mixer, native EQ and compressor for supported audio sources, and a separate web player. It is not the desktop VST3 host.": "Gunakan mikrofon HP atau sound card USB yang kompatibel. ArSonPlay punya mixer layar sentuh, EQ dan kompresor untuk sumber audio yang didukung, serta pemutar web terpisah. ArSonPlay bukan host VST3 desktop.",
+  "Watch the Android walkthrough": "Tonton panduan Android",
+  "Get the Android test build": "Cara mendapatkan build uji Android",
+  "No public Android release APK is listed yet. Follow the official project’s FIELD instructions.": "APK rilis publik Android belum tersedia. Ikuti petunjuk FIELD di proyek resminya.",
+  "Linux x86-64 · Earlier alpha preview": "Linux x86-64 · Pratinjau alpha sebelumnya",
+  "Apple Silicon and Intel · Earlier alpha preview": "Apple Silicon dan Intel · Pratinjau alpha sebelumnya"
+})
+
 def translated(value, extra=None):
     raw = unescape(value)
     if extra and raw in extra:

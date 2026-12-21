@@ -244,3 +244,21 @@ a{color:inherit;text-decoration:none}button,input{font:inherit}img,svg{display:b
 .download-reel-strip,.download-reel-face{display:block}
 .download-reel-face{height:1em;line-height:1em;text-align:center}
 .download-reel-separator{display:block;align-self:end;line-height:1em;margin-inline:-.04em}
+
+/* Platform availability sits beside the hero, not buried in a feature list. */
+.platform-strip{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 12px;padding-block:6px 12px}
+.platform-strip a{padding:6px 10px;color:#d6e7eb;border:1px solid #3c555f;background:#142229;border-radius:5px;font-size:12px;font-weight:650;line-height:1.3}
+.platform-strip a:last-child{border-color:#3d8c76;color:#b5f5d5}
+.platform-strip a:is(:hover,:focus-visible){border-color:var(--mint);color:#fff}
+.mobile-preview{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:start;
+  margin-top:20px;padding:clamp(16px,3vw,25px);border:1px solid #365b5a;border-radius:var(--r-panel);
+  background:linear-gradient(145deg,#65d5af0e,transparent 75%),#142128;scroll-margin-top:90px}
+.mobile-preview-icon{display:grid;place-items:center;width:46px;aspect-ratio:1;border-radius:8px;
+  color:#8ce4bb;background:#0a1a1e;border:1px solid #4c7a70}
+.mobile-preview-icon svg{width:23px;height:23px}
+.mobile-preview h3{margin:3px 0 0;font-size:clamp(18px,3.3vw,23px)}
+.mobile-preview p{color:#c5d8df;max-width:68ch;margin:6px 0 13px;font-size:14px;line-height:1.55}
+.mobile-preview small{display:block;margin-top:10px;font-size:12px;color:#a7bac2}
+.mobile-preview-actions{display:flex;flex-wrap:wrap;gap:8px}
+.mobile-preview-actions .btn{white-space:normal;min-height:42px}
+@media(max-width:480px){.platform-strip{justify-content:flex-start;gap:6px}.mobile-preview{gap:10px}.mobile-preview-icon{width:32px}.mobile-preview-icon svg{width:17px;height:17px}}

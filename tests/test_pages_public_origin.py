@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from public_academy import academy_routes, load_articles, build_academy
+from public_video_pages import video_routes, ANDROID, DESKTOP
 from pages_public_origin import (DEFAULT_PUBLIC_URL, OG_IMAGE, OG_URL,
                                  normalize_public_url, render_landing_metadata,
                                  sitemap_xml, robots_txt)
@@ -467,6 +468,36 @@ class PagesPublicOriginTest(unittest.TestCase):
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
         self.assertIn('href="./learn/"',(DIST/"index.html").read_text("utf-8"))
+
+    def test_video_tutorial_library_and_android_watch(self):
+        for base in (DEFAULT_PUBLIC_URL, "https://mix.example.org/"):
+            for route in video_routes():
+                self.assertIn("<loc>" + base + route + "</loc>", sitemap_xml(base))
+        base = normalize_public_url(os.environ.get("ARSONMIX_PUBLIC_URL"))
+        for route in video_routes():
+            html = (DIST / route / "index.html").read_text("utf-8")
+            self.assertIn('href="' + base + route + '"', html)
+            self.assertEqual(html.count("<h1>"), 1)
+            self.assertIn('hreflang="id"', html)
+            self.assertIn('hreflang="en"', html)
+            self.assertNotIn("noindex", html)
+            if route.endswith("android/"):
+                self.assertIn("youtube-nocookie.com/embed/" + ANDROID[0], html)
+                self.assertIn("youtube.com/watch?v=" + ANDROID[0], html)
+                self.assertEqual(html.count("<iframe "), 1)
+                self.assertIn('"uploadDate": "2026-12-13"', html)
+                self.assertNotIn("autoplay", html)
+            else:
+                self.assertNotIn("<iframe ", html)
+                for video in DESKTOP:
+                    self.assertIn("youtube.com/watch?v=" + video[0], html)
+                self.assertIn('href="./android/"', html)
+        for prefix in ("", "id/"):
+            html = (DIST / prefix / "index.html").read_text("utf-8")
+            self.assertIn('href="./tutorials/"', html)
+            self.assertIn('href="./tutorials/android/"', html)
+            self.assertEqual(html.count('data-platform="'), 3)
+            self.assertIn('id="android-mixer"', html)
 
     def test_actual_distribution(self):
         base = normalize_public_url(os.environ.get("ARSONMIX_PUBLIC_URL"))
