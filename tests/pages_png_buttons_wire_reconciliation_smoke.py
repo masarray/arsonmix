@@ -53,8 +53,10 @@ def verify_bundle(dist):
     # byte identity against this build's generated public root, not unrelated
     # developer-local files or an older locked GUI reference.
     favicons={"favicon.ico","favicon-16x16.png","favicon-32x32.png"}
-    expected=canonical|{SPRITE,"mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png","arsonmix-approved-runtime.css"}|favicons
+    wordmark="aurora-wordmark-chromium.png"
+    expected=canonical|{wordmark,SPRITE,"mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png","arsonmix-approved-runtime.css"}|favicons
     assert published==expected,("asset set drift",published^expected)
+    assert (generated/"assets"/wordmark).read_bytes()==(ROOT/"assets/startup"/wordmark).read_bytes()
     for name in favicons:
         assert (generated/"assets"/name).read_bytes()==(dist/name).read_bytes(),name
     for name in canonical-set(SPECIAL):

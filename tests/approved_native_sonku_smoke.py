@@ -495,7 +495,7 @@ def exercise(browser,out,width,height):
             s.borderBottomColor,s.borderLeftColor],shadow:s.boxShadow};
         }""")
         if locator.get_attribute("id") in ("skPower","skClose"):
-            expected=("rgb(82, 99, 107)" if locator.get_attribute("id")=="skPower"
+            expected=("rgb(99, 113, 121)" if locator.get_attribute("id")=="skPower"
                       else "rgb(96, 125, 140)")
             assert all(c==expected for c in style["borders"]),style
         else:
