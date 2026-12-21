@@ -112,9 +112,38 @@ static void fastProgressionDoesNotWaitForNewKey(){
         }
     }
 }
+static void seventhEvidenceAndVoicing(){
+    using namespace arsonmix::harmony_v2;
+    for(const double rate:{44100.,48000.,96000.}){
+        for(const int chunk:{64,257}){
+            MusicKeyDetector detector;
+            need(detector.prepare(rate),"seventh detector prepare");
+            sendChord(detector,rate,{195.997718,246.941651,293.664768},.60,chunk);
+            need(detector.chordEstimate().seventh==0,"plain triad invented a seventh");
+            sendChord(detector,rate,{195.997718,246.941651,293.664768,349.228231},.02,chunk);
+            sendChord(detector,rate,{195.997718,246.941651,293.664768},.06,chunk);
+            need(detector.chordEstimate().seventh==0,"passing note mistaken for stable seventh");
+            sendChord(detector,rate,{195.997718,246.941651,293.664768,349.228231},.48,chunk);
+            const auto g=detector.chordEstimate();
+            need(g.root==7&&g.quality==0&&g.seventh==10,"G7 lost its F guide tone");
+            const auto p=planChordVoices(67,0,Scale::major,g.root,g.quality,{-1,-1,-1},3,g.seventh);
+            need(p&&p->targetMidi[0]==71&&p->targetMidi[1]==74&&p->targetMidi[2]==65,
+                 "G7 did not add F below the lead while retaining B and D above");
+            sendChord(detector,rate,{261.625565,329.627557,391.995436,493.883301},.48,chunk);
+            const auto c=detector.chordEstimate();
+            need(c.root==0&&c.quality==0&&c.seventh==11,"Cmaj7 lost its B guide tone");
+            sendChord(detector,rate,{220.,261.625565,329.627557,391.995436},.48,chunk);
+            const auto a=detector.chordEstimate();
+            need(a.root==9&&a.quality==1&&a.seventh==10,"Am7 lost its G guide tone");
+            sendChord(detector,rate,{220.,261.625565,329.627557},.4,chunk);
+            need(detector.chordEstimate().seventh==0,"Am held a stale seventh after the extension ended");
+        }
+    }
+}
 int main(){
     chordVoicesFromRealMusic();
     fastProgressionDoesNotWaitForNewKey();
+    seventhEvidenceAndVoicing();
     // Previously candidateHold_ stopped at 12 while a replacement key needed
     // confidence > 0.10: valid 0.045..0.10 candidates could NEVER take over.
     // Exercise the exact policy independently of spectral fixture sensitivity.

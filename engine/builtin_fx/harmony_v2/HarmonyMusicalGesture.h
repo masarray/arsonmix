@@ -77,21 +77,21 @@ public:
     void clearRegisters() noexcept {
         registers_.fill(-1000.f);octaves_.fill(99);baseMidi_.fill(-1);planAnchor_=-1;
     }
-    Voicing plan(float hz,const PreparedControls& settings,double rate,int chordRoot=-1,int chordQuality=-1) noexcept {
+    Voicing plan(float hz,const PreparedControls& settings,double rate,int chordRoot=-1,int chordQuality=-1,int seventh=0) noexcept {
         if(anchor_<0||hz<65.f||hz>900.f||!std::isfinite(hz))return {};
         Voicing out;out.sourcePeriod=float(rate/hz);
         const auto count=std::min<std::size_t>(settings.values.voices,3);
         const bool guided=chordRoot>=0&&chordRoot<12&&(chordQuality==0||chordQuality==1);
-        if(!guided){chordRoot=-1;chordQuality=-1;}
+        if(!guided){chordRoot=-1;chordQuality=-1;seventh=0;}
         if(planAnchor_!=anchor_||planKey_!=settings.values.key||planScale_!=settings.values.scale||
-           planRoot_!=chordRoot||planQuality_!=chordQuality||planCount_!=count){
+           planRoot_!=chordRoot||planQuality_!=chordQuality||planSeventh_!=seventh||planCount_!=count){
             const auto next=guided?
               planChordVoices(anchor_,settings.values.key,settings.values.scale,
-                              chordRoot,chordQuality,baseMidi_,unsigned(count)):
+                              chordRoot,chordQuality,baseMidi_,unsigned(count),seventh):
               planVoices(anchor_,settings.values.key,settings.values.scale);
             planNotes_=next.value_or(VoicePlan{});
             planAnchor_=anchor_;planKey_=settings.values.key;planScale_=settings.values.scale;
-            planRoot_=chordRoot;planQuality_=chordQuality;planCount_=count;
+            planRoot_=chordRoot;planQuality_=chordQuality;planSeventh_=seventh;planCount_=count;
         }
         const float input=69.f+12.f*std::log2(hz/440.f);
         for(std::size_t i=0;i<3;++i){
@@ -140,7 +140,7 @@ private:
     std::array<float,3> registers_{-1000.f,-1000.f,-1000.f};
     std::array<int,3> octaves_{99,99,99},baseMidi_{-1,-1,-1};
     VoicePlan planNotes_{};
-    int planAnchor_=-1,planKey_=-1,planRoot_=-1,planQuality_=-1;
+    int planAnchor_=-1,planKey_=-1,planRoot_=-1,planQuality_=-1,planSeventh_=0;
     Scale planScale_=Scale::major;
     std::size_t planCount_=0;
 };

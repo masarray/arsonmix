@@ -30,6 +30,18 @@ inline bool verifyLiveChordPCM(){
  if(h->musicalAnchor()!=60||!near(0,64)||!near(1,69)||peak(64)<1.||peak(69)<2.*peak(67))return false;
  h->setMusicGuide(-1,Scale::major,-1,-1);render();
  if(h->musicalAnchor()!=60||!near(0,64)||!near(1,67))return false;
+ // Guide seventh is audibly rendered; not just a detected label. With G4
+ // held over G7, F4 is a distinct lower backing voice, then resolves to a
+ // C-triad tone without changing the singer's anchor.
+ c.voices=3;
+ if(!h->prepare(sr)||!h->setControls(c))return false;
+ for(int i=0;i<n;++i){const auto a=2.*std::numbers::pi*391.9954359817*double(i)/sr;
+  lead[i]=float(.18*std::sin(a)+.09*std::sin(2*a)+.04*std::sin(3*a));}
+ h->setMusicGuide(0,Scale::major,7,0,10);render();
+ if(h->musicalAnchor()!=67||!near(0,71)||!near(1,74)||!near(2,65)||peak(65)<1.)return false;
+ h->setMusicGuide(0,Scale::major,0,0);render();
+ if(h->musicalAnchor()!=67||!near(2,64)||peak(64)<1.||peak(64)<2.*peak(65))return false;
+
  c.mix=0.f;if(!h->setControls(c))return false;
  for(int i=0;i<5;++i)render(); // allow the existing wet-gain smoother to approach zero
  double maxdiff=0;for(int i=0;i<n;++i)maxdiff=std::max(maxdiff,double(std::abs(l[i]-lead[i])+std::abs(r[i]-lead[i])));

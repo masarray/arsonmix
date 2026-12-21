@@ -189,7 +189,7 @@ public:
         const auto guide=musicGuide_.read();
         renderer_.setMusicGuide(guide.key.valid()?guide.key.key:-1,
             guide.key.valid()&&guide.key.scale==1?Scale::naturalMinor:Scale::major,
-            guide.chord.valid()?guide.chord.root:-1,guide.chord.valid()?guide.chord.quality:-1);
+            guide.chord.valid()?guide.chord.root:-1,guide.chord.valid()?guide.chord.quality:-1,guide.chord.seventh);
         publishMusicObservation(source,guide.key);
         musicGuide_.advance(buffer.getNumSamples());
         renderer_.process(buffer.getWritePointer(0),buffer.getWritePointer(1),buffer.getNumSamples());
