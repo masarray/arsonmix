@@ -9,7 +9,7 @@ namespace armix::browser {
 struct BrowserViewportMailbox final {
     static constexpr LONG64 signature=0x41524d4958565058LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
-    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia};
+    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage};
     // Extend the key event in place. Older hosts still send phase=0, and
     // new hosts only send Win32 phases after the broker advertises support.
     enum class KeyPhase:int {legacy,down,text,up};
@@ -27,7 +27,15 @@ struct BrowserViewportMailbox final {
     static constexpr int adNetworkCountShift=47;
     static constexpr LONG64 adNetworkCountMax=0xffff;
     static constexpr LONG64 adNetworkCountMask=adNetworkCountMax<<adNetworkCountShift;
+    // Bounded, on-demand receipt for the current document. Not an ad count.
+    static constexpr LONG64 adPageReceiptProtocol=1LL<<11;
+    static constexpr LONG64 adPageExecuted=1LL<<14,adPageDescriptorsRemoved=1LL<<15;
+    static constexpr LONG64 adPageResultMask=adPageExecuted|adPageDescriptorsRemoved;
     static_assert((adNetworkCountMask&mediaTokenMask)==0);
+    static_assert(((adPageReceiptProtocol|adPageResultMask)&
+        (nativeKeyProtocol|pauseMediaProtocol|adFilterProtocol|adFilterEnabled|
+         adFilterPending|adFilterFailed|mediaToggleProtocol|mediaStateMask|
+         adPageScriptRegistered|adNetworkReceiptProtocol|mediaTokenMask|adNetworkCountMask))==0);
     enum class MediaState : int { idle,pending,playing,paused,unavailable,blocked };
     static constexpr LONG64 mediaStateBits(MediaState state) noexcept {
         return static_cast<LONG64>(state)<<8;

@@ -13,6 +13,7 @@
 #include <commctrl.h>
 #endif
 #include "BrowserChromeMenu.h"
+#include "BrowserShieldsPanel.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../ArSonFloatingCloseButton.h"
 #include <optional>
@@ -303,6 +304,55 @@ public:
 #endif
         return AdFilter::unsupported;
     }
+    juce::String adBlockedNetworkCount()noexcept{
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running()){
+            const auto flags=Mail::load(m->ready);
+            if(flags&Mail::adNetworkReceiptProtocol){
+                const auto count=int((flags&Mail::adNetworkCountMask)>>Mail::adNetworkCountShift);
+                return juce::String(count)+(count==Mail::adNetworkCountMax?"+":"");
+            }
+        }
+#endif
+        return {};
+    }
+    enum class AdPageReceipt { unverified, running, descriptorsFiltered };
+    bool canProbeAdPage(const juce::String& url)noexcept{
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running()&&url==lastConfirmedUrl_&&
+           url.startsWith("https://www.youtube.com/")&&url.getNumBytesAsUTF8()<Mail::textSize){
+            const auto flags=Mail::load(m->ready);
+            return (flags&Mail::adPageReceiptProtocol)&&(flags&Mail::adPageScriptRegistered);
+        }
+#else
+        juce::ignoreUnused(url);
+#endif
+        return false;
+    }
+    bool probeAdPage(const juce::String& url){
+#if defined(_WIN32)
+        if(canProbeAdPage(url)){
+            Mail::Event event{};event.op=Mail::Op::probeAdPage;
+            std::memcpy(event.text,url.toRawUTF8(),url.getNumBytesAsUTF8());
+            if(auto* m=ui_.get();m&&m->push(event)){adProbeUrl_=url;return true;}
+        }
+#else
+        juce::ignoreUnused(url);
+#endif
+        return false;
+    }
+    AdPageReceipt adPageReceipt(const juce::String& url)noexcept{
+#if defined(_WIN32)
+        if(url==adProbeUrl_&&canProbeAdPage(url)){
+            const auto flags=Mail::load(ui_.get()->ready);
+            if(flags&Mail::adPageExecuted)return flags&Mail::adPageDescriptorsRemoved?
+                AdPageReceipt::descriptorsFiltered:AdPageReceipt::running;
+        }
+#else
+        juce::ignoreUnused(url);
+#endif
+        return AdPageReceipt::unverified;
+    }
     juce::String shieldsStatus(){
         using Filter=AdFilter;
         const auto state=adFilter();
@@ -389,6 +439,7 @@ private:
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
+    juce::String adProbeUrl_;
     bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
@@ -456,7 +507,7 @@ private:
     void detachAudio()noexcept{if(attached_&&ingress_)ingress_->requestDetach();attached_=false;}
     void releaseProcess()noexcept{
         stopTimer();detachAudio();
-        mediaPending_=false;
+        mediaPending_=false;adProbeUrl_.clear();
         if(process_)CloseHandle(process_);
         process_=nullptr;job_.close();ui_.close();pcm_.close();
         stopping_=false;restart_=false;automaticRestart_=false;terminationRequested_=false;
@@ -825,7 +876,7 @@ class BrowserChromeLook final:public BrowserChromeMenu{
     // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
     // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-    static constexpr std::array<const char*,8> glyphs{
+    static constexpr std::array<const char*,9> glyphs{
         R"SVG(<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>)SVG",
         R"SVG(<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>)SVG",
@@ -833,8 +884,9 @@ class BrowserChromeLook final:public BrowserChromeMenu{
         R"SVG(<path d="M5 12h14"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="M12 5v14"/>)SVG",
         R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG",
-        R"SVG(<path d="m18 6-12 12"/><path d="m6 6 12 12"/>)SVG"};
-    std::array<std::unique_ptr<juce::Drawable>,8> artwork_{};
+        R"SVG(<path d="m18 6-12 12"/><path d="m6 6 12 12"/>)SVG",
+        R"SVG(<path d="M12 22s7-3.5 7-10V5l-7-3-7 3v7c0 6.5 7 10 7 10z"/><path d="m9 12 2 2 4-4"/>)SVG"};
+    std::array<std::unique_ptr<juce::Drawable>,9> artwork_{};
 public:
     BrowserChromeLook(){
         for(std::size_t i=0;i<glyphs.size();++i){
@@ -914,6 +966,10 @@ public:
         const std::array<juce::TextButton*,7> glyphs{&back,&forward,&reload,&home,&zoomMinus,&zoomPlus,&more};
         for(std::size_t i=0;i<glyphs.size();++i)glyphs[i]->getProperties().set("armixBrowserIcon",int(i+1));
         closeButton.getProperties().set("armixBrowserIcon",8);
+        shield.getProperties().set("armixBrowserIcon",9);
+        shield.setTitle("Perlindungan Browser");
+        shield.setTooltip("Lihat status filter iklan Browser");
+        shield.onClick=[this]{showShields();};
         closeButton.setTitle("Hide Browser and mute its audio");
         closeButton.setTooltip("Hide Browser and mute its audio (keep page open)");
         closeButton.onClick=[this]{if(onQuietHide)onQuietHide();};
@@ -1002,14 +1058,14 @@ public:
         status.setFont(juce::FontOptions(10.f));status.setColour(juce::Label::textColourId,juce::Colour(0xffa6aaad));
         back.setTitle("Back");forward.setTitle("Forward");reload.setTitle("Reload");home.setTitle("8D-SonKu demo on YouTube");more.setTitle("Browser menu and bookmarks");
     }
-    ~BrowserPanel()override{for(auto* b:buttons())b->setLookAndFeel(nullptr);}
+    ~BrowserPanel()override{dismissShields();for(auto* b:buttons())b->setLookAndFeel(nullptr);}
     std::function<void(BrowserDock)> onDock;
     std::function<void()> onFloat,onPreferences,onFilterPreference,onHide,onQuietHide,onClose,onAudioStarted;
     void configure(armix::browser::BrowserEngineIngress& input,juce::File profile){session.configure(input,std::move(profile));}
-    void syncPresentation(){viewport.visibilityChanged();}
+    void syncPresentation(){if(!isShowing())dismissShields();viewport.visibilityChanged();}
     void ensureStarted(bool requestAudio=true){
         if(!session.running()&&!session.reopenPending()){
-            audioIntentSent_=false;
+            audioIntentSent_=false;lastObservedUrl_.clear();
             const bool started=session.start();
             viewport.refreshSession();updateStatus();
             if(!started)return;
@@ -1051,7 +1107,7 @@ public:
         viewport.refreshSession();updateStatus();
     }
     void closeRuntime(){
-        session.closeByUser();audioIntentSent_=false;setAddress(savedAddress());
+        dismissShields();session.closeByUser();audioIntentSent_=false;lastObservedUrl_.clear();setAddress(savedAddress());
         viewport.refreshSession();updateStatus();
     }
     void setPresentation(bool floating,BrowserDock side){
@@ -1072,7 +1128,7 @@ public:
         const auto rect=[](armix::browser::Bounds b){return juce::Rectangle<int>{b.x,b.y,b.w,b.h};};
         const std::array<juce::TextButton*,4> navigation{&back,&forward,&reload,&home};
         for(std::size_t i=0;i<navigation.size();++i)navigation[i]->setBounds(rect(nav.navigation[i]));
-        more.setBounds(rect(nav.more));closeButton.setBounds(rect(nav.close));address.setBounds(rect(nav.address));
+        shield.setBounds(rect(nav.shields));more.setBounds(rect(nav.more));closeButton.setBounds(rect(nav.close));address.setBounds(rect(nav.address));
         auto foot=r.removeFromBottom(mixerStatusBarHeight).reduced(2,1);
         zoomPlus.setBounds(foot.removeFromRight(26));foot.removeFromRight(4);
         zoomReset.setBounds(foot.removeFromRight(46));foot.removeFromRight(4);
@@ -1101,7 +1157,49 @@ public:
     BrowserRuntimeSession session;juce::StringArray bookmarks,recent;
 private:
     using Action=BrowserRuntimeSession::Action;
-    std::array<juce::TextButton*,9> buttons(){return {&back,&forward,&reload,&home,&more,&closeButton,&zoomMinus,&zoomReset,&zoomPlus};}
+    std::array<juce::TextButton*,10> buttons(){return {&back,&forward,&reload,&home,&shield,&more,&closeButton,&zoomMinus,&zoomReset,&zoomPlus};}
+    BrowserShieldsPanel::State shieldsReadback(){
+        using Filter=BrowserRuntimeSession::AdFilter;
+        const auto filter=session.adFilter();
+        BrowserShieldsPanel::State out;
+        out.host=lastObservedUrl_.isNotEmpty()&&session.running()
+            ?juce::URL(lastObservedUrl_).getDomain():juce::String{};
+        if(out.host.isEmpty())out.host="Belum ada situs aktif";
+        out.active=filter==Filter::on||filter==Filter::networkOnly;
+        out.canToggle=out.active||filter==Filter::off;
+        out.status=out.active?"Aktif untuk semua situs":filter==Filter::off?"Mati untuk semua situs":
+            filter==Filter::starting?"Sedang menyiapkan filter":filter==Filter::unavailable?
+                "Filter gagal aktif":"Filter belum tersedia";
+        out.button=out.active?"Matikan":"Aktifkan";
+        const auto count=session.adBlockedNetworkCount();
+        out.count=count.isNotEmpty()?count+" permintaan diblokir":juce::String("Hitungan belum tersedia");
+        out.detail=filter==Filter::on?"Filter jaringan aktif. Skrip halaman terdaftar; iklan video belum terverifikasi.":filter==Filter::networkOnly?
+            "Filter jaringan aktif. Filter halaman belum aktif.":juce::String("Filter ini tidak mengatur cookie, sidik browser, atau pemblokiran skrip umum.");
+        out.canInspect=out.active&&session.canProbeAdPage(lastObservedUrl_);
+        if(out.canInspect){
+            using Receipt=BrowserRuntimeSession::AdPageReceipt;
+            switch(session.adPageReceipt(lastObservedUrl_)){
+                case Receipt::unverified: out.detail="Skrip terdaftar; belum terverifikasi di halaman ini.";break;
+                case Receipt::running: out.detail="Skrip berjalan; belum mencatat data iklan yang disaring.";break;
+                case Receipt::descriptorsFiltered: out.detail="Data iklan disaring. Ini bukan hitung iklan video.";break;
+            }
+        }
+        return out;
+    }
+    void dismissShields(){if(auto* box=shieldsBox_.getComponent())box->dismiss();}
+    void showShields(){
+        if(shieldsBox_){dismissShields();return;}
+        const auto safe=juce::Component::SafePointer<BrowserPanel>(this);
+        auto panel=std::make_unique<BrowserShieldsPanel>(
+            [safe]{return safe? safe->shieldsReadback():BrowserShieldsPanel::State{};},
+            [safe]{
+                if(!safe||!safe->isShowing()||!safe->session.toggleAdFilter())return false;
+                if(safe->onFilterPreference)safe->onFilterPreference();
+                return true;
+            },
+            [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);});
+        shieldsBox_=&juce::CallOutBox::launchAsynchronously(std::move(panel),shield.getScreenBounds(),nullptr);
+    }
     void setAddress(juce::String url){
         // Hide only the redundant secure scheme. Copy current address still
         // returns the complete accepted URL; HTTP remains explicit.
@@ -1157,8 +1255,9 @@ private:
     }
     BrowserChromeLook look;
     BrowserGlassButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
-        more{"Menu"},closeButton{"Hide Browser"},
+        shield{"Perlindungan Browser"},more{"Menu"},closeButton{"Hide Browser"},
         zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
+    juce::Component::SafePointer<juce::CallOutBox> shieldsBox_;
     int lastZoom_=-1;
     juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl,lastDraft_,lastObservedUrl_;
     bool audioIntentSent_=false,toolbarFloating_=false;

@@ -403,3 +403,31 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  assert.doesNotMatch(request,/Reload|audio_|pausePageMedia|LoadURL/);
  assert.doesNotMatch(toggle,/Reload|audio_|pausePageMedia|LoadURL/);
 });
+
+test("Browser Shields shows observed site and acknowledged global runtime receipts",()=>{
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ const view=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(panel,/shield\.setBounds\(rect\(nav\.shields\)\)/);
+ assert.match(panel,/CallOutBox::launchAsynchronously\(std::move\(panel\),shield\.getScreenBounds\(\),nullptr\)/);
+ assert.match(panel,/lastObservedUrl_\.isNotEmpty\(\)&&session\.running\(\)[\s\S]{0,100}?juce::URL\(lastObservedUrl_\)\.getDomain\(\)/);
+ assert.match(panel,/adBlockedNetworkCount\(\)[\s\S]{0,300}?adNetworkReceiptProtocol[\s\S]{0,280}?adNetworkCountMask/);
+ assert.match(panel,/Aktif untuk semua situs/);
+ assert.match(panel,/Hitungan belum tersedia/);
+ assert.match(panel,/Skrip halaman terdaftar; iklan video belum terverifikasi/);
+ assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
+ assert.match(view,/canToggle=false, active=false, canInspect=false/);
+ assert.match(view,/inspectButton_\.setVisible\(s\.canInspect&&bool\(inspect_\)\)/);
+ assert.doesNotMatch(view,/Block scripts|Block fingerprinting|Forget me|Block third-party cookies/);
+});
+
+test("Shields page inspection is explicit, exact-URL, and independent of the network counter",()=>{
+ const panel=read("src/browser/NativeBrowserWorkspace.h");
+ const probe=panel.split("bool probeAdPage(")[1].split("AdPageReceipt adPageReceipt(")[0];
+ assert.match(panel,/flags&Mail::adPageReceiptProtocol/);
+ assert.match(panel,/url==lastConfirmedUrl_/);
+ assert.match(panel,/url==adProbeUrl_&&canProbeAdPage\(url\)/);
+ assert.match(probe,/Mail::Op::probeAdPage/);
+ assert.doesNotMatch(probe,/reload|pause|zoom/i);
+ assert.match(panel,/out\.canInspect=out\.active&&session\.canProbeAdPage\(lastObservedUrl_\)/);
+ assert.match(panel,/Data iklan disaring\. Ini bukan hitung iklan video\./);
+});

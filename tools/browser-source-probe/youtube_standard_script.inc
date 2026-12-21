@@ -13,36 +13,56 @@ R"ARSONYT(
 
     let enabled = true;
     const keys = ['adPlacements', 'adSlots', 'playerAds'];
+    // Current-document diagnostics, not telemetry. Counts only, with no URLs,
+    // video identifiers, player data, cookies, or background polling.
+    let recognized = 0, descriptors = 0, observedAddress = location.href;
+    function accountForAddress() {
+        if (location.href === observedAddress) return;
+        observedAddress = location.href;
+        recognized = descriptors = 0;
+    }
     const has = Object.prototype.hasOwnProperty;
     const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-    function clean(player) {
+    function clean(player, scoped) {
         if (!isObject(player) || player.playabilityStatus?.status !== 'OK' ||
             !isObject(player.videoDetails) || typeof player.videoDetails.videoId !== 'string' ||
-            !isObject(player.streamingData)) return;
+            !player.videoDetails.videoId.length) return false;
+        // Some Watch envelopes omit stream formats. Only the already scoped
+        // first-party response hook can admit that shape. Global parsing and
+        // the initial page object still require positive media evidence.
+        if (!isObject(player.streamingData) &&
+            (!scoped || Reflect.apply(has, player, ['streamingData']))) return false;
+        accountForAddress();
+        if (recognized < 65535) ++recognized;
         // Keep the real video, manifest, audio and playback authorization unchanged.
         let changed = false;
-        for (const k of keys) if (Reflect.apply(has, player, [k])) changed = Reflect.deleteProperty(player, k) || changed;
+        for (const k of keys) {
+            if (!Reflect.apply(has, player, [k]) || !Reflect.deleteProperty(player, k)) continue;
+            if (descriptors < 65535) ++descriptors;
+            changed = true;
+        }
         return changed;
     }
-    function prune(value) {
+    function prune(value, scoped) {
         if (!enabled) return false;
         let changed = false;
         try {
-            changed = !!clean(value);
+            changed = clean(value, scoped);
             if (isObject(value)) {
-                changed = !!clean(value.playerResponse) || changed;
+                changed = clean(value.playerResponse, scoped) || changed;
                 // YouTube prefetches a watch response while resolving a
                 // link or Mix entry. Match the documented envelope, not
                 // arbitrary nested keys, and leave navigation data intact.
-                changed = !!clean(value.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse) || changed;
+                changed = clean(value.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse, scoped) || changed;
             }
             if (Array.isArray(value) && value.length <= 32)
                 for (const item of value) if (isObject(item))
-                    changed = !!clean(item.playerResponse) || changed;
+                    changed = clean(item.playerResponse, scoped) || changed;
         } catch (_) { /* Original player response remains usable. */ }
         return changed;
     }
-    function shape(value) { prune(value); return value; }
+    function shape(value) { prune(value, false); return value; }
+    function shapeScoped(value) { prune(value, true); return value; }
 
     // If the browser finishes arming after the initial object was published,
     // inspect an own data property's value without running page getters.
@@ -87,13 +107,13 @@ R"ARSONYT(
             !keys.some(k => text.includes('"' + k + '"'))) return text;
         try {
             const value = Reflect.apply(origParse, JSON, [text]);
-            if (prune(value)) return Reflect.apply(stringify, JSON, [value]);
+            if (prune(value, true)) return Reflect.apply(stringify, JSON, [value]);
         } catch (_) { /* Non-JSON body or unsupported payload. */ }
         return text;
     }
 
     if (typeof Response === 'function') {
-        for (const [method, filter] of [['json', shape], ['text', filterText]]) {
+        for (const [method, filter] of [['json', shapeScoped], ['text', filterText]]) {
             const original = Response.prototype[method];
             if (typeof original !== 'function') continue;
             Response.prototype[method] = function () {
@@ -112,13 +132,14 @@ R"ARSONYT(
                 const value = Reflect.apply(desc.get, this, []);
                 if (!enabled || this.readyState !== 4 || !playerEndpoint(this.responseURL)) return value;
                 if (typeof value === 'string') return filterText(value);
-                return property === 'response' && this.responseType === 'json' ? shape(value) : value;
+                return property === 'response' && this.responseType === 'json' ? shapeScoped(value) : value;
             }});
         }
     }
 
     let style;
     function syncPage(on) {
+        if (enabled !== on) recognized = descriptors = 0;
         enabled = on;
         if (!enabled) { style?.remove(); style = undefined; return; }
         filterPublishedInitial();
@@ -129,6 +150,12 @@ R"ARSONYT(
             'ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,#player-ads{display:none!important}';
         document.head.append(style);
     }
+    Object.defineProperty(syncPage, 'receipt', {
+        value: () => {
+            accountForAddress();
+            return {enabled, recognized, descriptors};
+        }
+    });
     Object.defineProperty(window, key, {value: syncPage});
     filterPublishedInitial();
     if (document.readyState === 'loading')

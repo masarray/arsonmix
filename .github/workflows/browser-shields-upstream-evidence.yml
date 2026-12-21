@@ -119,6 +119,7 @@ jobs:
         timeout-minutes: 5
         env:
           RUSTFLAGS: '-C target-feature=+crt-static'
+          ARMIX_BRAVE_EXPECT_STANDARD: '1'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
