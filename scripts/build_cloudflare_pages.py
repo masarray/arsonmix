@@ -188,7 +188,9 @@ def stage_and_validate(out, env, branch, catalog_writer=write_catalog):
         run_stage(env, script, *args)
     required = ("index.html", "preview/index.html", "preview/build.json",
                 "release-catalog.json", "_headers", "sitemap.xml", "robots.txt",
-                "landing.css", "downloads.js", "learn/index.html",
+                "landing.css", "downloads.js", "learn/index.html", "tutorials.css",
+                "tutorials/index.html", "tutorials/android/index.html",
+                "id/tutorials/index.html", "id/tutorials/android/index.html",
                 "effects/index.html", "guide/fx-compressor/index.html",
                 "academy-practice.css", "academy-lab.js", "id/index.html",
                 "locale.js", "id/effects/index.html", "id/effects/compressor/index.html")

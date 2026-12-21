@@ -8,6 +8,7 @@ import re
 from html import unescape
 from public_fx_pages import FX_SLUGS, FX_PAGES, SCENES
 from public_academy import academy_routes, academy_images
+from public_video_pages import video_routes
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
@@ -97,6 +98,7 @@ def sitemap_xml(public_url):
         unique_pics = tuple(dict.fromkeys(pics))
         for prefix in ("", "id/"):
             resources.append((public_url + prefix + "effects/" + slug + "/", unique_pics))
+    resources.extend((public_url + route, ()) for route in video_routes())
     learning_images = academy_images()
     resources.extend((public_url + p, learning_images.get(p, ())) for p in academy_routes())
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',

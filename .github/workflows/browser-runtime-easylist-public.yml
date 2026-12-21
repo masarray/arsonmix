@@ -1,0 +1,167 @@
+name: Publish approved BrowserRuntime EasyList Windows companion
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+concurrency:
+  group: browser-runtime-easylist-20261221-public
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  SOURCE: 7ceea8525232c93244bf7afbd173a01c233efd3c
+  RUN_ID: '50698793833'
+  ARTIFACT_ID: '17395148087'
+  DIGEST: 4f28cef58c9250c3fbe2ff69b31945e1f002a464b8918c45b4ce9fdda6ad7efe
+  SDK: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+  TAG: browser-runtime-easylist-2026.12.21
+  ZIP: ArSonMix-BrowserRuntime-EasyList-Windows-x64-2026.12.21.zip
+  PREDICATE: https://github.com/masarray/arsonmix/vocab/browser-runtime-release-custody/v1
+
+jobs:
+  publish-companion:
+    if: >-
+      github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '258017373' && github.triggering_actor == 'masarray' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issue_comment' &&
+        github.event.issue.number == 450 &&
+        github.event.comment.user.id == 258017373 &&
+        github.event.comment.body == '/arsonmix-publish-browser-runtime 7ceea8525232c93244bf7afbd173a01c233efd3c 50698793833'))
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify canonical source and exact successful Windows FIELD artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE...$GITHUB_SHA" |
+            jq -e --arg sha "$SOURCE" '.behind_by == 0 and .merge_base_commit.sha == $sha' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg sha "$SOURCE" --arg repo "$GITHUB_REPOSITORY" '
+              .head_sha == $sha and .head_branch == "field/browser-runtime-easylist" and
+              .path == ".github/workflows/browser-runtime-easylist-field.yml" and
+              .event == "push" and .conclusion == "success" and
+              .repository.full_name == $repo and .head_repository.full_name == $repo' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.name == "Windows BrowserRuntime companion (not public release)" and
+              .conclusion == "success")] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" |
+            jq -e --arg id "$ARTIFACT_ID" --arg sha "$SOURCE" --arg hash "sha256:$DIGEST" '
+              [.artifacts[] | select((.id | tostring) == $id and
+               .name == ("ArSonMix-BrowserRuntime-EasyList-FIELD-" + $sha) and
+               .expired == false and .digest == $hash)] | length == 1' >/dev/null
+          mkdir -p release
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "release/$ZIP"
+          (cd release; printf '%s  %s\n' "$DIGEST" "$ZIP" > SHA256SUMS.txt; sha256sum --strict -c SHA256SUMS.txt)
+      - name: Verify runtime receipt, payload inventory and licenses
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, zipfile
+          from pathlib import Path
+          env = os.environ
+          path = Path("release") / env["ZIP"]
+          manifest_name = "CEF_RUNTIME_PROVENANCE.json"
+          required = {"ArSonBrowser.exe", "ArSonBrowser.dll", "libcef.dll", "icudtl.dat",
+                      "resources.pak", "CEF-LICENSE.txt", "AD-FILTER-NOTICES.txt"}
+          with zipfile.ZipFile(path) as archive:
+              members = [entry for entry in archive.infolist() if not entry.is_dir()]
+              names = [entry.filename for entry in members]
+              if (len(names) < len(required) + 2 or len(names) > 801 or
+                  len(set(n.casefold() for n in names)) != len(names) or
+                  any(not re.fullmatch(r"[A-Za-z0-9_+][A-Za-z0-9_.+-]*(?:/[A-Za-z0-9_+][A-Za-z0-9_.+-]*)*", n)
+                      for n in names)):
+                  raise SystemExit("Unexpected ZIP paths or duplicate inventory")
+              proof = json.loads(archive.read(manifest_name))
+              files, receipt = proof["files"], proof["workspaceReceipt"]
+              if (proof["sourceCommit"] != env["SOURCE"] or proof["sdkSha256"] != env["SDK"] or
+                  not all(receipt.get(k) is True for k in (
+                    "pass", "actualCefFrame", "pcmCaptured", "adFilterTogglePreservedPcm",
+                    "hiddenPcmContinued", "cleanExit")) or
+                  set(names) != {manifest_name, *files} or not required <= files.keys() or
+                  not any(n.startswith("locales/") and n.endswith(".pak") for n in files)):
+                  raise SystemExit("Missing precise source, workspace evidence or payloads")
+              for name, expected in files.items():
+                  with archive.open(name) as data:
+                      if hashlib.file_digest(data, "sha256").hexdigest() != expected:
+                          raise SystemExit(f"Payload mismatch: {name}")
+              notices = archive.read("AD-FILTER-NOTICES.txt").decode("utf-8-sig")
+              if "EasyList licensed CC BY-SA 3.0" not in notices or env["SOURCE"] not in notices:
+                  raise SystemExit("Missing EasyList attribution or corresponding source")
+          custody = {"schema": "arsonmix.browser-runtime-release-custody.v1",
+                     "sourceCommit": env["SOURCE"], "producerRun": int(env["RUN_ID"]),
+                     "artifactId": int(env["ARTIFACT_ID"]), "sha256": env["DIGEST"],
+                     "file": env["ZIP"], "payloadCount": len(files),
+                     "correspondingSource": f'https://github.com/masarray/arsonmix/tree/{env["SOURCE"]}',
+                     "buildRecipe": f'https://github.com/masarray/arsonmix/blob/{env["SOURCE"]}/.github/workflows/browser-runtime-easylist-field.yml',
+                     "easyListSource": "https://github.com/easylist/easylist/tree/fee5f101d836544c7c54dc07f963411083c63c91",
+                     "scope": "Windows x64 companion prerelease; no installer or updater change"}
+          Path("release/RELEASE_CUSTODY.json").write_text(json.dumps(custody, indent=2) + "\n")
+          print(f"Verified unchanged public candidate and {len(files)} payloads")
+          PY
+      - name: Attest promotion of the exact Windows artifact
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*
+          predicate-type: ${{ env.PREDICATE }}
+          predicate-path: release/RELEASE_CUSTODY.json
+      - name: Verify public asset bytes and publish without changing the app release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          remote_main="$(git ls-remote origin refs/heads/main)"
+          test "${remote_main%%$'\t'*}" = "$GITHUB_SHA"
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -se --arg tag "$TAG" '[flatten[]|select(.tag_name==$tag)]|length==0' >/dev/null
+          for file in release/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --predicate-type "$PREDICATE" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --signer-digest "$GITHUB_SHA" \
+              --deny-self-hosted-runners --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/browser-runtime-easylist-public.yml"
+          done
+          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          Pembaruan **BrowserRuntime Early Preview** untuk ArSonMix Portable yang memakai BrowserRuntime eksternal, Windows x64. Ini bukan installer mixer baru dan bukan pembaruan otomatis untuk Beta.7.
+
+          Filter EasyList menangani permintaan iklan dan elemen halaman yang cocok dengan aturannya. Pada uji pemilik produk, iklan video tidak terlihat; hasil bisa berbeda antarvideo atau sesi. Bukan Brave Shields penuh.
+
+          Tutup ArSonMix. Buat salinan folder portable, lalu simpan folder `BrowserRuntime` lama sebagai cadangan. Buat folder `BrowserRuntime` baru di samping EXE mixer dan ekstrak isi ZIP ke folder itu. Pastikan `BrowserRuntime/ArSonBrowser.exe` ada, lalu buka kembali mixer. Kalau perlu kembali, tutup mixer dan pulihkan folder cadangan.
+
+          ZIP ini sama persis dengan kandidat Windows yang diuji. Lihat `SHA256SUMS.txt` dan `RELEASE_CUSTODY.json` untuk checksum, kode sumber, resep build, dan sumber EasyList. Lisensi CEF dan pemberitahuan komponen ada di dalam ZIP.
+          EOF
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --title "ArSonMix BrowserRuntime · EasyList Windows x64" --notes-file "$RUNNER_TEMP/notes.md" \
+            --prerelease --latest=false --draft
+          check_assets() {
+            jq -e --arg tag "$TAG" --arg sha "$SOURCE" --argjson draft "$1" '
+              .tag_name == $tag and .target_commitish == $sha and
+              .prerelease and .draft == $draft and (.assets|length) == 3' "$2" >/dev/null
+            for file in release/*; do
+              hash="$(sha256sum "$file" | cut -d' ' -f1)"
+              jq -e --arg name "${file##*/}" --arg hash "sha256:$hash" '
+                [.assets[] | select(.name == $name and .state == "uploaded" and .digest == $hash)]|length==1' "$2" >/dev/null
+            done
+          }
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -se --arg tag "$TAG" '[flatten[]|select(.tag_name==$tag)]|if length==1 then .[0] else error("release identity") end' > "$RUNNER_TEMP/draft.json"
+          check_assets true "$RUNNER_TEMP/draft.json"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/public.json"
+          check_assets false "$RUNNER_TEMP/public.json"
+          test "$(git ls-remote --tags origin "refs/tags/$TAG" | cut -f1)" = "$SOURCE"
+          jq -r .html_url "$RUNNER_TEMP/public.json" >> "$GITHUB_STEP_SUMMARY"

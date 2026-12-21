@@ -159,8 +159,14 @@ class LandingReleaseContract(unittest.TestCase):
                 self.assertIn(feature, html)
             # Preserve the product/version distinctions and guided first run without
             # forcing verbose marketing copy or manual routing for beginners.
-            self.assertIn("Windows gets the newest features", html)
-            self.assertIn("Linux and macOS have earlier previews", html)
+            self.assertIn("Windows · Public beta", html)
+            self.assertIn("macOS · Preview", html)
+            self.assertIn("Linux · Preview", html)
+            self.assertIn("Android · ArSonPlay", html)
+            self.assertIn("macOS and Linux have earlier alpha previews", html)
+            self.assertIn('href="./tutorials/"', html)
+            self.assertIn('href="./tutorials/android/"', html)
+            self.assertIn("No public Android release APK is listed yet", html)
             self.assertIn("Run the Windows installer, then open ArSonMix", html)
             self.assertIn("Browser Runtime included in Setup", html)
             self.assertIn('href="#getting-started"', html)

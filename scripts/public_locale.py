@@ -154,6 +154,7 @@ COPY = json.loads(r'''{
   "Native ASIO driver preferred": "Driver ASIO native disarankan",
   "Minimum: basic mixing and karaoke. More channels, effects and streaming may need more CPU and RAM.": "Minimum: mixing dasar dan karaoke. Lebih banyak channel, efek, serta streaming mungkin membutuhkan CPU dan RAM lebih besar.",
   "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver. WASAPI works with compatible Windows sound devices; ASIO is commonly used with audio interfaces.": "Sample rate dan buffer size dapat diatur melalui Audio Setup sesuai perangkat dan driver audio. WASAPI mendukung perangkat audio Windows yang kompatibel; ASIO umum digunakan pada audio interface.",
+  "app downloads on GitHub": "unduhan aplikasi di GitHub",
   "Official downloads from ArSonMix": "Unduhan resmi ArSonMix",
   "Compatibility and advanced downloads": "Kompatibilitas dan unduhan lanjutan",
   "Use a compatible audio device and driver. Native Windows Beta.7 uses the bundled BrowserRuntime, not Microsoft Edge WebView2. Older WebView releases have separate requirements. Windows Setup includes the official": "Gunakan perangkat dan driver audio yang kompatibel. Native Windows Beta.7 menggunakan BrowserRuntime bawaan, bukan Microsoft Edge WebView2. Versi WebView lama memiliki persyaratan tersendiri. Windows Setup menyertakan paket resmi",
@@ -242,6 +243,26 @@ COPY = json.loads(r'''{
   "Inspect the tactile faders, level readouts and stereo meters.": "Periksa fader, bacaan level, dan meter stereo."
 }''')
 
+COPY.update({
+  "ArSonMix is a free, open-source digital mixer with a Windows beta and macOS and Linux previews. Mix karaoke, vocals and streams with visual WIRE routing, VST3 and built-in effects. ArSonPlay is the Android companion.": "ArSonMix adalah mixer digital gratis dan open source untuk Windows, dengan versi pratinjau macOS dan Linux. Atur karaoke, vokal dan streaming dengan WIRE, VST3 dan efek bawaan. ArSonPlay adalah mixer pendamping untuk Android.",
+  "ArSonMix on desktop and Android": "ArSonMix di komputer dan Android",
+  "Windows · Public beta": "Windows · Beta publik",
+  "macOS · Preview": "macOS · Pratinjau",
+  "Linux · Preview": "Linux · Pratinjau",
+  "Android · ArSonPlay": "Android · ArSonPlay",
+  "Video tutorials": "Video tutorial",
+  "ArSonMix for Windows is the latest desktop edition. macOS and Linux have earlier alpha previews; features and system requirements vary.": "ArSonMix untuk Windows adalah edisi desktop terbaru. macOS dan Linux tersedia sebagai versi alpha sebelumnya; fitur dan kebutuhan sistem bisa berbeda.",
+  "Windows: visual WIRE routing, ASIO/WASAPI, VST3 hosting and 23 built-in effects in Native Beta.7, including Harmony V2 and Multiband Dynamics.": "Di Windows, Native Beta.7 mendukung routing visual WIRE, ASIO/WASAPI, plugin VST3 dan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics.",
+  "Android 9+ · FIELD test build": "Android 9+ · Build uji FIELD",
+  "ArSonPlay: mix on your phone": "ArSonPlay: mixing langsung di HP",
+  "Use the phone mic or a supported USB sound card. ArSonPlay has a touch mixer, native EQ and compressor for supported audio sources, and a separate web player. It is not the desktop VST3 host.": "Gunakan mikrofon HP atau sound card USB yang kompatibel. ArSonPlay punya mixer layar sentuh, EQ dan kompresor untuk sumber audio yang didukung, serta pemutar web terpisah. ArSonPlay bukan host VST3 desktop.",
+  "Watch the Android walkthrough": "Tonton panduan Android",
+  "Android test build guide": "Cara mendapatkan build uji Android",
+  "No public Android release APK is listed yet. Follow the official project’s FIELD instructions.": "APK rilis publik Android belum tersedia. Ikuti petunjuk FIELD di proyek resminya.",
+  "Linux x86-64 · Earlier alpha preview": "Linux x86-64 · Pratinjau alpha sebelumnya",
+  "Apple Silicon and Intel · Earlier alpha preview": "Apple Silicon dan Intel · Pratinjau alpha sebelumnya"
+})
+
 def translated(value, extra=None):
     raw = unescape(value)
     if extra and raw in extra:
@@ -293,6 +314,8 @@ def publish_home_locale(destination):
     # Local navigation remains in /id/. Shared media, scripts and preview
     # remain at the root. Prefix all occurrences in srcset too.
     localized = re.sub(r'(?<![\w./])\./(?=(?:media/|fonts/|preview/|favicon|apple-touch-icon|site\.webmanifest|[\w.-]+\.(?:css|js|png|txt)))', '../', localized)
+    localized = re.sub(r'(<strong data-download-count>)([0-9,]+)(</strong>)',
+                       lambda m: m[1] + m[2].replace(",", ".") + m[3], localized)
     localized = localized.replace('<link rel="canonical" href="'+base+'">','<link rel="canonical" href="'+base+'id/">',1)
     localized = localized.replace('<meta property="og:url" content="'+base+'">','<meta property="og:url" content="'+base+'id/">',1)
     def metadata(m):

@@ -206,3 +206,59 @@ a{color:inherit;text-decoration:none}button,input{font:inherit}img,svg{display:b
 /* Download links land on the cards. Account for the existing sticky-header scroll padding. */
 .os-grid#download{scroll-margin-top:max(0px,calc(50vh - 224px));scroll-margin-top:max(0px,calc(50svh - 224px))}
 @media(max-width:850px){.os-grid#download{scroll-margin-top:max(0px,calc(50vh - 250px));scroll-margin-top:max(0px,calc(50svh - 250px))}}
+
+/* Download total as a small hardware counter: brushed fascia, recessed glass, static text. */
+.download-intro .download-stat{
+  position:relative;display:inline-flex;vertical-align:top;align-items:center;gap:clamp(8px,2.5vw,14px);
+  width:fit-content;max-width:100%;box-sizing:border-box;margin:12px 0 7px;padding:7px 13px 7px 8px;
+  border:1px solid #445d63;border-radius:8px;color:#d4e2e4;font-size:12px;line-height:1.35;
+  background:repeating-linear-gradient(0deg,#fff0 0 2px,#ffffff06 2px 3px),
+    linear-gradient(168deg,#314349 0%,#1b2a30 43%,#121e23 81%,#27373c 100%);
+  box-shadow:inset 0 1px #b8e2eb38,inset 0 -1px #0009,0 4px 9px #0006;
+}
+.download-intro .download-stat[hidden]{display:none}
+.download-stat strong{
+  flex:0 1 auto;min-width:0;box-sizing:border-box;overflow-wrap:anywhere;
+  padding:8px 10px 9px;border:1px solid #0a1719;border-radius:4px;
+  color:#b4ffdc;font:700 clamp(22px,5.7vw,32px)/1 ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
+  font-variant-numeric:tabular-nums;letter-spacing:.015em;
+  background:linear-gradient(173deg,#98ffda18 0%,#8eeed80b 38%,#0000 43%),
+    repeating-linear-gradient(0deg,#0000 0 3px,#020b0838 3px 4px),#061410;
+  box-shadow:inset 0 2px 5px #000b,0 1px #98bdbe42;
+  text-shadow:0 0 8px #42fcb87d;
+}
+.download-stat>span{flex:1 1 7rem;min-width:0;max-width:9rem;font-weight:600}
+.download-stat:not([hidden]) + .release-summary{display:flex;width:fit-content;margin-top:4px}
+@media(forced-colors:active){
+  .download-intro .download-stat,.download-stat strong{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;text-shadow:none}
+}
+
+/* Individual drums stay in the same windows before and after the roll. */
+.download-meter-reading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.download-reels{display:inline-flex;vertical-align:top;gap:.04em;white-space:nowrap}
+.download-reel{display:block;position:relative;overflow:hidden;width:1ch;height:1em;
+  border-radius:2px;background:linear-gradient(#c4ffdf1a,#bafadf04 45%,#0003 51%,#97f5c711);
+  box-shadow:inset 1px 0 #c9ffe211,inset -1px 0 #0006}
+.download-reel::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(#06141045 0%,transparent 18%,transparent 48%,#06141040 49% 51%,transparent 52% 82%,#06141045 100%)}
+.download-reel-strip,.download-reel-face{display:block}
+.download-reel-face{height:1em;line-height:1em;text-align:center}
+.download-reel-separator{display:block;align-self:end;line-height:1em;margin-inline:-.04em}
+
+/* Platform availability sits beside the hero, not buried in a feature list. */
+.platform-strip{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 12px;padding-block:6px 12px}
+.platform-strip a{padding:6px 10px;color:#d6e7eb;border:1px solid #3c555f;background:#142229;border-radius:5px;font-size:12px;font-weight:650;line-height:1.3}
+.platform-strip a:last-child{border-color:#3d8c76;color:#b5f5d5}
+.platform-strip a:is(:hover,:focus-visible){border-color:var(--mint);color:#fff}
+.mobile-preview{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:start;
+  margin-top:20px;padding:clamp(16px,3vw,25px);border:1px solid #365b5a;border-radius:var(--r-panel);
+  background:linear-gradient(145deg,#65d5af0e,transparent 75%),#142128;scroll-margin-top:90px}
+.mobile-preview-icon{display:grid;place-items:center;width:46px;aspect-ratio:1;border-radius:8px;
+  color:#8ce4bb;background:#0a1a1e;border:1px solid #4c7a70}
+.mobile-preview-icon svg{width:23px;height:23px}
+.mobile-preview h3{margin:3px 0 0;font-size:clamp(18px,3.3vw,23px)}
+.mobile-preview p{color:#c5d8df;max-width:68ch;margin:6px 0 13px;font-size:14px;line-height:1.55}
+.mobile-preview small{display:block;margin-top:10px;font-size:12px;color:#a7bac2}
+.mobile-preview-actions{display:flex;flex-wrap:wrap;gap:8px}
+.mobile-preview-actions .btn{white-space:normal;min-height:42px}
+@media(max-width:480px){.platform-strip{justify-content:flex-start;gap:6px}.mobile-preview{gap:10px}.mobile-preview-icon{width:32px}.mobile-preview-icon svg{width:17px;height:17px}}

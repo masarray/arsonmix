@@ -41,8 +41,9 @@ function card(platform) {
     querySelector(sel){if(!nodes[sel])throw Error('bad selector '+sel);return nodes[sel];},
     nodes};
 }
-async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en') {
+async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en', count=null) {
   const cards=['windows','linux','macos'].map(card),summary=node(),hero=node(),calls=[];
+  const stats={hidden:true, querySelector:()=>statValue}, statValue=node();
   if (seed) {
     const c = cards[0], value = seed;
     Object.assign(c.dataset, {
@@ -57,7 +58,7 @@ async function render(staticCatalog, releases, failLive=false, failStatic=false,
     calls.push(url);
     if(url==='./release-catalog.json'||url==='../release-catalog.json'){
       if(failStatic)throw Error('Static catalog unavailable');
-      return {ok:true,json:async()=>({schemaVersion:1,
+      return {ok:true,json:async()=>({schemaVersion:1, appDownloads:count,
         platforms:{windows:staticCatalog,linux:null,macos:null}})};
     }
     if(!url.startsWith('https://api.github.com/repos/masarray/arsonmix/releases?per_page=40'))
@@ -68,10 +69,10 @@ async function render(staticCatalog, releases, failLive=false, failStatic=false,
   runInNewContext(code,{document:{
     documentElement:{lang},
     querySelectorAll:()=>cards,
-    getElementById:id=>id==='release-summary' ? summary : id==='hero-download' ? hero : null
+    getElementById:id=>id==='release-summary' ? summary : id==='hero-download' ? hero : id==='download-stat' ? stats : null
   },navigator:{platform:'Win32'},fetch,URL});
   await new Promise(resolve=>setImmediate(resolve));
-  return {cards,summary,hero,calls};
+  return {cards,summary,hero,calls,stats,statValue};
 }
 test('current Windows installer ZIP replaces stale Pages version without redeploy',async()=>{
   const result=await render(local(4),[release(5,['Windows-x64-Setup.exe','Windows-x64-Setup.zip'])]);
@@ -205,4 +206,24 @@ test('past, future and invalid publish times never show a new-version badge', as
     assert.equal(cards[0].nodes['[data-release-new]'].hidden,true);
     assert.equal(cards[0].nodes['[data-release-new]'].textContent,'');
   }
+});
+
+test('live app downloads reuse the existing fetch and are localized',async()=>{
+  const pub=release(5,['Windows-x64-Setup.exe','Windows-x64-Portable.zip','Windows-x64-BrowserRuntime.zip']);
+  for (const a of pub.assets) a.download_count=9999;
+  pub.assets.find(a=>a.name.endsWith('Setup.exe')).download_count=1234;
+  pub.assets.find(a=>a.name.endsWith('Portable.zip')).download_count=11;
+  const result=await render(null,[pub,pub],false,false,null,'id',1000);
+  assert.equal(result.statValue.textContent,'1.245');
+  assert.equal(result.stats.hidden,false);
+  assert.equal(result.calls.length,2);
+});
+test('partial or unavailable live data preserve the complete published count',async()=>{
+  const history=Array.from({length:40},(_,i)=>release(i+1));
+  for(const input of [[history,false],[[],true]]) {
+    const result=await render(local(4),...input,false,null,'en',17200);
+    assert.equal(result.statValue.textContent,'17,200');
+  }
+  const unknown=await render(null,[],true,true);
+  assert.equal(unknown.stats.hidden,true);
 });
