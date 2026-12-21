@@ -126,7 +126,9 @@ def browser_check(page):
     assert requirements.locator("thead th").all_text_contents() == [
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
-    assert "Windows gets the newest features" in page.locator(".download-intro").inner_text()
+    editions = page.locator(".download-intro").inner_text()
+    assert "for Windows is the latest desktop edition" in editions
+    assert "macOS and Linux have earlier alpha previews" in editions
     assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
     assert "Audio setup" not in requirements.locator("tbody").inner_text()
     assert "kHz" not in requirements.locator("tbody").inner_text()
