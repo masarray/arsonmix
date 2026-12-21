@@ -180,22 +180,33 @@ public:
             if(candidate.rows_[i-1].id==candidate.rows_[i].id)
                 return Fault::duplicateChannel;
         double guideRate=0.;
-        const auto takeGuideRate=[&](const auto& guide){
-            const auto rate=guide.processor->getSampleRate();
-            if(rate<=0.)return false;
-            if(guideRate==0.)guideRate=rate;
-            return guideRate==rate;
-        };
-        for(const auto& guide:candidate.harmonyV2Guides_)
-            if(!takeGuideRate(guide))return Fault::invalidBusLayout;
+        bool hasRappSonGuide=false;
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-        for(const auto& guide:candidate.rappSonGuides_)
-            if(!takeGuideRate(guide))return Fault::invalidBusLayout;
+        hasRappSonGuide=!candidate.rappSonGuides_.empty();
+        if(hasRappSonGuide){
+            guideRate=candidate.rappSonGuides_.front().processor->getSampleRate();
+            for(const auto& guide:candidate.rappSonGuides_)
+                if(guide.processor->getSampleRate()!=guideRate)return Fault::invalidBusLayout;
+            if(!std::isfinite(guideRate)||guideRate<32000.||guideRate>192000.)return Fault::invalidBusLayout;
+        }
 #endif
+        // Harmony V2 guidance is optional: an unprepared attachment or
+        // incompatible rate must not invalidate an otherwise working graph.
+        std::erase_if(candidate.harmonyV2Guides_,[&](const auto& guide){
+            const auto rate=guide.processor->getSampleRate();
+            if(!std::isfinite(rate)||rate<32000.||rate>192000.)return true;
+            if(guideRate==0.)guideRate=rate;
+            return guideRate!=rate;
+        });
         if(guideRate>0.){
             candidate.musicSourceAnalyzers_=std::make_shared<MusicSourceAnalyzers>(candidate.rows_.size());
             for(auto& source:*candidate.musicSourceAnalyzers_)
-                if(!source.prepare(guideRate))return Fault::invalidBusLayout;
+                if(!source.prepare(guideRate)){
+                    if(hasRappSonGuide)return Fault::invalidBusLayout;
+                    candidate.musicSourceAnalyzers_.reset();
+                    candidate.harmonyV2Guides_.clear();
+                    break;
+                }
         }
         if(external.populated()) {
             const auto* row=candidate.find(external.id);
