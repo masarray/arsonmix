@@ -203,7 +203,7 @@ def main():
                   closeIcon:getComputedStyle(close,'::after').backgroundImage};}""")
             assert geometry['power']==geometry['close']==[24,24,'4px','1px'],geometry
             assert abs(geometry['gap']-4)<.5,geometry
-            assert geometry['before']=='none' and geometry['transform']=='none',geometry
+            assert geometry['before']=='block' and geometry['transform']=='none',geometry
             assert 'data:image/svg+xml' in geometry['mask'] and 'M8.5' in geometry['mask'],geometry
             assert geometry['maskSize']=='22px 22px' and geometry['font']=='0px',geometry
             assert 'data:image/svg+xml' in geometry['closeIcon'],geometry
