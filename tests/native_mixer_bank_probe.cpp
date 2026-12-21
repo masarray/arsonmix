@@ -5597,6 +5597,14 @@ int runBankProbe(int argc,char** argv){
         for(auto* child:strip.getChildren())if(child->getName()=="FX Rack access")access=dynamic_cast<juce::Button*>(child);
         check(access&&access->isVisible()&&access->isEnabled()&&access->getWantsKeyboardFocus(),"full rack keyboard menu target");
         click(*access);check(accessed==row.id,"count opens exact channel rack");
+        juce::Button* add=nullptr;
+        for(auto* child:strip.getChildren())if(child->getName()=="Add FX")add=dynamic_cast<juce::Button*>(child);
+        check(add&&add->isVisible()&&add->isEnabled()&&add->getWantsKeyboardFocus()&&
+              !add->getBounds().intersects(access->getBounds()),"full rack keeps separate keyboard Add action visible");
+        std::uint64_t addTarget=0;
+        strip.onFxAdd=[&](auto id,bool header){check(header,"Add header anchor");addTarget=id;};
+        accessed=0;click(*add);
+        check(accessed==row.id&&addTarget==0&&operation.isEmpty(),"full rack opens management without mutating inserts");
         auto area=strip.row(Row::effects).reduced(6,5).withTrimmedTop(27);
         const int capacity=(area.getHeight()+NativeMixerStrip::fxRowGap)/NativeMixerStrip::fxPitch;
         check(capacity>0&&capacity<8,"compact fixture overflows");
@@ -5644,13 +5652,15 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"rack detail capture");
         }
         strip.setLayout(solveLayout(610,{true,false,true,ProcessingView::effects},true),{true,false,true,ProcessingView::effects});
-        check(!access->isVisible()&&!scroll->isVisible(),"folded FX rack controls hidden");
+        check(!access->isVisible()&&!add->isVisible()&&!scroll->isVisible(),"folded FX rack controls hidden");
         row.effects.resize(1);
         strip.setLayout(layout,{true,true,true,ProcessingView::effects});strip.bind(rack,row,false,false,0);
         check(!scroll->isVisible(),"no scrollbar when all rows fit");
         for(int i=1;i<capacity;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
         strip.bind(rack,row,false,false,0);
         check(scroll->isVisible()&&scroll->getMaximumRangeLimit()==capacity+1,"Add FX row counts toward overflow");
+        accessed=0;click(*add);
+        check(add->isVisible()&&addTarget==row.id&&accessed==0,"Add opens picker even when the inline row is clipped");
         strip.setLayout(layout,{true,true,true,ProcessingView::gain});
         check(!scroll->isVisible(),"gain view has no FX scrollbar");
     }
