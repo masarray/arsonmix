@@ -61,17 +61,17 @@ public:
             g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
             layer(g,0,{0,0,715,288.5f});
             layer(g,1,{29,5,263,48});
-            layer(g,2,{547,19,110,30});
+            layer(g,2,{519,19,110,30});
             dragMask_.resize(std::size_t(getWidth())*std::size_t(getHeight()));
             juce::Image::BitmapData pixels(faceplate_,juce::Image::BitmapData::readOnly);
             for(int y=0;y<getHeight();++y)
                 for(int x=0;x<getWidth();++x)
                     dragMask_[std::size_t(y*getWidth()+x)]=pixels.getPixelColour(x,y).getAlpha();
         }
-        close_.setBounds(closeBox.withSizeKeepingCentre(24,24));close_.onClick=[this]{hide();};addAndMakeVisible(close_);
+        close_.setBounds(closeBox);close_.onClick=[this]{hide();};addAndMakeVisible(close_);
         trigger_.bind(*this,"THROW",triggerBox,[this]{accept({});});
         tap_.bind(*this,"TAP",{440,164,34,26},[this]{tap();});
-        bypass_.setBounds(powerBox.withSizeKeepingCentre(24,24));
+        bypass_.setBounds(powerBox);
         bypass_.onClick=[this]{if(state_&&power_&&!power_(!state_->bypass))warn("FX state changed");};
         addAndMakeVisible(bypass_);
         details_.bind(*this,"DETAILS",{570,245,65,27},[this]{detailsVisible_=!detailsVisible_;sync();});
@@ -197,7 +197,7 @@ public:
         // One contiguous hit area includes both engraved titles and the
         // blank chrome to either side of Close. Only actual buttons or
         // transparent pixels are excluded; letters are paint, not widgets.
-        return p.y<64&&!closeBox.contains(p)&&hitTest(p.x,p.y);
+        return p.y<64&&!closeBox.contains(p)&&!powerBox.contains(p)&&hitTest(p.x,p.y);
     }
     void paint(juce::Graphics& g) override {
         {
@@ -251,7 +251,7 @@ public:
 private:
     using R=juce::Rectangle<int>;
     bool isBypassed() const noexcept {return state_&&state_->bypass;}
-    static inline const R closeBox{664,21,27,27},powerBox{645,245,46,27},
+    static inline const R closeBox{665,22,24,24},powerBox{635,22,24,24},
                        triggerBox{63,88,114,114},mixBox{538,81,115,115},mixArea{527,74,136,147},
                        performanceArea{54,79,132,143},lcdArea{223,79,269,128};
     static constexpr juce::uint32 amber=0xffffbc72;
