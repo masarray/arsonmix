@@ -445,10 +445,10 @@ public:
         playbackDevice=next;
         mixerAudioStatus=status;
         if(phase==Stage::standby){
-            // Playback health is sampled repeatedly. Do not swap the copy
-            // under a reader, or resurrect a closed bubble on health jitter.
-            if((life&&!hasActions())||(bubbleDismissed&&!deviceChanged))return;
-            refreshIdle();
+            // Keep optional prompts and dismissed bubbles intact. An active
+            // status bubble, however, must not report obsolete device health.
+            if(bubbleDismissed&&!deviceChanged)return;
+            refreshIdle(false);
             if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()&&!hasActions()&&speechQueue.empty()){
                 dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();
             }
@@ -465,7 +465,7 @@ public:
             case MixerAudioStatus::paused:return local("Your mixer is ready. Sound is paused.","Mixer siap. Suaranya lagi dijeda.");
             case MixerAudioStatus::muted:return local("Your mixer is ready. Sound is muted.","Mixer siap. Suaranya lagi dibisukan.");
             case MixerAudioStatus::backup:return local("You're on a backup audio device.","Suara dialihkan ke perangkat cadangan.");
-            case MixerAudioStatus::connected:return local("Your device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
+            case MixerAudioStatus::connected:return local("Audio device connected.","Perangkat audio tersambung.");
         }
         return {};
     }

@@ -992,7 +992,6 @@ public:
             }else smartIoToast.clearStatus();
             return;
         }
-        const bool userSwitch=assistantRequest&&smartIoSwitch;
         if(assistantRequest){smartIoStartup=smartIoSwitch=false;smartIoRecoveryInventory=juce::var{};clearAudioIoRecovery();}
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
@@ -1001,14 +1000,13 @@ public:
             smartIoToast.clearStatus();
             return;
         }
-        const auto input=active.getProperty("captureDevice",{}).toString();
-        const auto detail=live
-            ? (userSwitch&&input.isNotEmpty()
-                ?smartIoToast.local("Your mixer is running. Mic: ","Mixer sudah jalan. Mic: ")+input
-                :smartIoToast.local("Your mixer is running. Try your sound.","Mixer sudah jalan. Coba tes suaranya."))
-            : smartIoToast.local("The device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
-        showSmartIoToast(live?NativeSmartIoToast::Stage::routeReady:NativeSmartIoToast::Stage::deviceReady,
-                         active.getProperty("playbackDevice",{}).toString(),detail);
+        // Apply readback is a snapshot, not a chat event. A connected route
+        // can be armed on a subsequent tick; never queue a verdict about silence.
+        if(live){
+            const auto output=active.getProperty("playbackDevice",{}).toString();
+            if(output.isNotEmpty())setSmartIoPlaybackDevice(output,MixerAudioStatus::running);
+        }
+        smartIoToast.clearStatus();
         if(assistantRequest&&assistantGoalWaiting()){
             const auto goal=std::exchange(assistantGoalWaiting_,{});
             if(live)finishAssistantGoal(*goal);
@@ -1022,16 +1020,8 @@ public:
         if(name.isEmpty()){offeredAssistantInput.reset();smartIoToast.setInputOffer();}
     }
     void showFirstPlaybackDevice(const juce::String& name,bool routed=false){
-        if(routed){
-            setSmartIoPlaybackDevice(name,MixerAudioStatus::running);
-            showSmartIoToast(NativeSmartIoToast::Stage::routeReady,name,
-                smartIoToast.local("I connected the mixer output. You can play audio now.",
-                                   "Output sudah saya sambungkan. Kamu bisa putar audio sekarang."));
-            return;
-        }
-        setSmartIoPlaybackDevice(name);
-        showSmartIoToast(NativeSmartIoToast::Stage::deviceReady,name,
-            smartIoToast.local("Your device is connected. Let's get the sound ready.","Perangkat tersambung. Yuk, siapkan suaranya."));
+        setSmartIoPlaybackDevice(name,routed?MixerAudioStatus::running:MixerAudioStatus::connected);
+        smartIoToast.clearStatus();
     }
     void showStartupSessionRestored(bool previous,bool held){
         if(!nativeSelected)return;

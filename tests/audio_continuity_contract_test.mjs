@@ -2019,3 +2019,17 @@ test('a restored output hold offers verified Resume, never an automatic unmute',
  assert.match(bubble,/useDevice\.onClick=\[this\]\{if\(phase==Stage::standby&&outputResumeOffer\)\{if\(onResumeOutput\)onResumeOutput\(\);/);
  assert.match(host,/smartIoToast\.onResumeOutput=\[this\]\{if\(onResumeAudio\)onResumeAudio\(\);\}/);
 });
+
+test('Assistant reports current output status instead of replaying an Apply snapshot',()=>{
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ const ack=host.split('void deviceApplyAck(const juce::var& v)')[1].split('using MixerAudioStatus=')[0];
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ const copy=toast.split('juce::String standbyMixerCopy() const')[1].split('void setOverlayAvailable')[0];
+ assert.doesNotMatch(ack,/Stage::deviceReady|Stage::routeReady|Audio belum jalan/);
+ assert.match(ack,/if\(live\)\{[\s\S]*setSmartIoPlaybackDevice\(output,MixerAudioStatus::running\)/);
+ assert.match(copy,/MixerAudioStatus::connected:return local\("Audio device connected\.","Perangkat audio tersambung\."\)/);
+ assert.match(copy,/MixerAudioStatus::paused/);
+ const status=toast.split('void setPlaybackDeviceName(')[1].split('void setPlaybackAudioStatus')[0];
+ assert.match(status,/if\(bubbleDismissed&&!deviceChanged\)return;/);
+ assert.match(status,/refreshIdle\(false\)/);
+});
