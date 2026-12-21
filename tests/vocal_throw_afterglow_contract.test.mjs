@@ -92,12 +92,46 @@ test('Afterglow owns a single full-opacity faceplate and the frame is a drag sur
   assert.match(ui,/indexOf\("Software Renderer"\);\s*if\(software>=0\)ownPeer->setCurrentRenderingEngine\(software\)/);
   assert.match(ui,/faceplate_\.getBounds\(\)\.contains\(x,y\)/);
   assert.match(ui,/!e.mods.isLeftButtonDown\(\)\|\|e.eventComponent!=this\|\|!captionSurface\(e.getPosition\(\)\)/);
-  assert.match(ui,/p.y<64&&!closeBox.contains\(p\)&&hitTest\(p.x,p.y\)/);
+  assert.match(ui,/p.y<64&&!closeBox.contains\(p\)&&!powerBox.contains\(p\)&&hitTest\(p.x,p.y\)/);
   const down=ui.split('    void mouseDown(')[1].split('    void mouseDrag(')[0];
-  assert.match(down,/getScreenPosition\(\).roundToInt\(\)/);
+  assert.match(down,/e\.getScreenPosition\(\)/);
+  assert.doesNotMatch(ui,/e\.source\.getScreenPosition\(\)/);
   assert.doesNotMatch(down,/set(?:Bounds|TopLeftPosition)|placeFloatingEditor|toFront/);
+  const drag=ui.split('    void mouseDrag(')[1].split('    void mouseUp(')[0];
+  assert.match(drag,/e\.getScreenPosition\(\)/);
+  assert.doesNotMatch(drag,/placeFloatingEditor|\bjlimit\b|\bjmax\b|toFront/);
   assert.match(ui,/captionDrag_.move\(\{pointer.x,pointer.y\}\)\)\s*setTopLeftPosition\(next->x,next->y\)/);
   assert.match(ui,/void mouseUp\(const juce::MouseEvent&\) override \{captionDrag_.end\(\);\}/);
+});
+
+test('Afterglow caption uses common adjacent Power and Close with readable series mark',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  const [,cx,cy,cw,ch,px,py,pw,ph]=ui.match(/closeBox\{(\d+),(\d+),(\d+),(\d+)\},powerBox\{(\d+),(\d+),(\d+),(\d+)\}/).map(Number);
+  assert.deepEqual([cy,cw,ch],[py,24,24]);
+  assert.deepEqual([pw,ph,cx-px-pw],[24,24,6]);
+  const [,engravingX,engravingW]=ui.match(/layer\(g,2,\{(\d+),19,(\d+),30\}\);/).map(Number);
+  assert.equal(px-engravingX-engravingW,6);
+  assert.match(ui,/FloatingCloseButton close_/);
+  assert.match(ui,/FxCaptionPowerControl bypass_/);
+});
+
+test('Afterglow bypass extinguishes lamps without overlaying the faceplate or controls',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  assert.doesNotMatch(ui,/paintOverChildren|paintBuiltInFxBypass/);
+  assert.match(ui,/isBypassed\(\)\?"OFF":sending\?"SENDING"/);
+  assert.match(ui,/const bool emitting=!isBypassed\(\)/);
+  assert.match(ui,/if\(mix>0&&emitting\)arc\.addCentredArc/);
+  assert.match(ui,/s\.bypass\?"BYPASSED"/);
+  assert.match(ui,/return s\.bypass\?LightState::idle/);
+  assert.match(ui,/trigger_\.setEnabled\(s\.canThrow&&!s\.bypass&&!s\.blocked\)/);
+  assert.match(ui,/range_\.setEnabled\(s\.canSet\)/);
+});
+
+test('Afterglow mix sends a changed drag once and reconciles on accepted readback',()=>{
+  const ui=read('src/VocalThrowAfterglowWindow.h');
+  assert.match(ui,/if\(dragging_\)mixChangedDuringDrag_=true;else sendMix\(\)/);
+  assert.match(ui,/if\(std::exchange\(mixChangedDuringDrag_,false\)\)sendMix\(\)/);
+  assert.match(ui,/preview_&&!dragging_&&std::abs\(\*preview_-s.settings.wet\)<\.0005f\)preview_\.reset\(\)/);
 });
 
 test('Afterglow HIT indicators follow audio-owner readback and keep echo tail distinct',()=>{

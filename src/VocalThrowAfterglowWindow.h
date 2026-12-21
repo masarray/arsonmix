@@ -9,6 +9,7 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace armix::ui {
@@ -60,17 +61,17 @@ public:
             g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
             layer(g,0,{0,0,715,288.5f});
             layer(g,1,{29,5,263,48});
-            layer(g,2,{547,19,110,30});
+            layer(g,2,{519,19,110,30});
             dragMask_.resize(std::size_t(getWidth())*std::size_t(getHeight()));
             juce::Image::BitmapData pixels(faceplate_,juce::Image::BitmapData::readOnly);
             for(int y=0;y<getHeight();++y)
                 for(int x=0;x<getWidth();++x)
                     dragMask_[std::size_t(y*getWidth()+x)]=pixels.getPixelColour(x,y).getAlpha();
         }
-        close_.setBounds(closeBox.withSizeKeepingCentre(24,24));close_.onClick=[this]{hide();};addAndMakeVisible(close_);
+        close_.setBounds(closeBox);close_.onClick=[this]{hide();};addAndMakeVisible(close_);
         trigger_.bind(*this,"THROW",triggerBox,[this]{accept({});});
         tap_.bind(*this,"TAP",{440,164,34,26},[this]{tap();});
-        bypass_.setBounds(powerBox.withSizeKeepingCentre(24,24));
+        bypass_.setBounds(powerBox);
         bypass_.onClick=[this]{if(state_&&power_&&!power_(!state_->bypass))warn("FX state changed");};
         addAndMakeVisible(bypass_);
         details_.bind(*this,"DETAILS",{570,245,65,27},[this]{detailsVisible_=!detailsVisible_;sync();});
@@ -119,9 +120,16 @@ public:
         range_.setName("Echo mix");
         range_.setBounds(mixBox);
         range_.setLookAndFeel(&dialLook_);
-        range_.onValueChange=[this]{preview_=float(range_.getValue())*.01f;repaint(mixArea);if(!dragging_)sendMix();};
-        range_.onDragStart=[this]{dragging_=true;};
-        range_.onDragEnd=[this]{dragging_=false;sendMix();};
+        range_.onValueChange=[this]{
+            preview_=float(range_.getValue())*.01f;
+            repaint(mixArea);
+            if(dragging_)mixChangedDuringDrag_=true;else sendMix();
+        };
+        range_.onDragStart=[this]{dragging_=true;mixChangedDuringDrag_=false;};
+        range_.onDragEnd=[this]{
+            dragging_=false;
+            if(std::exchange(mixChangedDuringDrag_,false))sendMix();
+        };
         addAndMakeVisible(range_);
     }
     ~VocalThrowAfterglowWindow() override {
@@ -158,17 +166,17 @@ public:
         if(!shown)hide();
         return shown;
     }
-    void hide() {stopTimer();light_=LightState::idle;dragging_=false;captionDrag_.end();preview_.reset();menu_=Menu::closed;setVisible(false);}
+    void hide() {stopTimer();light_=LightState::idle;dragging_=mixChangedDuringDrag_=false;captionDrag_.end();preview_.reset();menu_=Menu::closed;setVisible(false);}
     void mouseDown(const juce::MouseEvent& e) override {
         captionDrag_.end();
         if(!e.mods.isLeftButtonDown()||e.eventComponent!=this||!captionSurface(e.getPosition()))return;
-        const auto pointer=e.source.getScreenPosition().roundToInt();
+        const auto pointer=e.getScreenPosition();
         const auto window=getPosition();
         captionDrag_.begin({pointer.x,pointer.y},{window.x,window.y});
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if(!e.mods.isLeftButtonDown()){captionDrag_.end();return;}
-        const auto pointer=e.source.getScreenPosition().roundToInt();
+        const auto pointer=e.getScreenPosition();
         if(const auto next=captionDrag_.move({pointer.x,pointer.y}))
             setTopLeftPosition(next->x,next->y);
     }
@@ -189,7 +197,7 @@ public:
         // One contiguous hit area includes both engraved titles and the
         // blank chrome to either side of Close. Only actual buttons or
         // transparent pixels are excluded; letters are paint, not widgets.
-        return p.y<64&&!closeBox.contains(p)&&hitTest(p.x,p.y);
+        return p.y<64&&!closeBox.contains(p)&&!powerBox.contains(p)&&hitTest(p.x,p.y);
     }
     void paint(juce::Graphics& g) override {
         {
@@ -228,7 +236,7 @@ public:
             g.setColour(juce::Colour(0xffffe875).withAlpha(.70f+.30f*accent));
             if(art_[6].isValid())g.drawImage(art_[6],cap,juce::RectanglePlacement::stretchToFit,true);
         }
-        label(g,sending?"SENDING":tail?"ECHO TAIL":"READY",{55,204,130,18},9,
+        label(g,isBypassed()?"OFF":sending?"SENDING":tail?"ECHO TAIL":"READY",{55,204,130,18},9,
               lit?amber:0xffb7aca0);
         layer(g,9,{223,79,269,128});
         if(state_){
@@ -242,13 +250,8 @@ public:
     }
 private:
     using R=juce::Rectangle<int>;
-    void paintOverChildren(juce::Graphics& g) override {
-        if(!state_||!state_->bypass)return;
-        juce::Graphics::ScopedSaveState clip(g);
-        g.excludeClipRegion(bypass_.getBounds());
-        armix::ui::paintBuiltInFxBypass(g,getLocalBounds().reduced(22,14),50,armix::ui::BuiltInFxBypass::insert);
-    }
-    static inline const R closeBox{664,21,27,27},powerBox{645,245,46,27},
+    bool isBypassed() const noexcept {return state_&&state_->bypass;}
+    static inline const R closeBox{665,22,24,24},powerBox{635,22,24,24},
                        triggerBox{63,88,114,114},mixBox{538,81,115,115},mixArea{527,74,136,147},
                        performanceArea{54,79,132,143},lcdArea{223,79,269,128};
     static constexpr juce::uint32 amber=0xffffbc72;
@@ -269,8 +272,9 @@ private:
                 }
                 return;
             }
-            const bool on=getToggleState()||down;
-            const auto edge=juce::Colour(on?0xffd79d66:over?0xffa9958a:0xff847068);
+            const bool selected=getToggleState();
+            const bool on=!view_->isBypassed()&&(selected||down);
+            const auto edge=juce::Colour(on?0xffd79d66:selected?0xffb0a195:over?0xffa9958a:0xff847068);
             auto r=getLocalBounds().toFloat().reduced(1);
             if(down)r=r.translated(0,1);
             if(on){g.setColour(edge.withAlpha(.35f));g.drawRoundedRectangle(r.expanded(.7f),6.f,1.3f);}
@@ -279,7 +283,7 @@ private:
                 0,r.getY(),juce::Colour(on?0xff211916:0xff141a22),0,r.getBottom(),false));
             g.fillRoundedRectangle(r,5.f);
             g.setColour(edge.withMultipliedAlpha(isEnabled()?1.f:.5f));g.drawRoundedRectangle(r,5.f,1.f);
-            view_->label(g,getButtonText(),r.toNearestInt(),10,isEnabled()?0xfffae2cb:0xff978574);
+            view_->label(g,getButtonText(),r.toNearestInt(),10,isEnabled()||selected?0xfffae2cb:0xffaaa095);
             if(hasKeyboardFocus(false)){g.setColour(edge.brighter());g.drawRoundedRectangle(r.reduced(1.4f),4,1);}
         }
     private:
@@ -313,8 +317,9 @@ private:
         constexpr float centre=595.2f,cy=138.8f,radius=45.f;
         const float start=-2.35619449f,last=start+4.71238898f*mix;
         juce::Path arc;
-        if(mix>0)arc.addCentredArc(centre,cy,radius,radius,0,start,last,true);
-        for(const auto& [width,colour]:std::array<std::pair<float,juce::uint32>,4>{{
+        const bool emitting=!isBypassed();
+        if(mix>0&&emitting)arc.addCentredArc(centre,cy,radius,radius,0,start,last,true);
+        if(emitting)for(const auto& [width,colour]:std::array<std::pair<float,juce::uint32>,4>{{
             {7.4f,0x38fc7431},{5.6f,0x78f7833b},{3.25f,0xffff963c},{1.25f,0xffffe3aa}}}) {
             g.setColour(juce::Colour(colour));g.strokePath(arc,{width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded});
         }
@@ -325,17 +330,17 @@ private:
             g.drawLine(centre+t*std::sin(a),cy-t*std::cos(a),
                        centre+54.f*std::sin(a),cy-54.f*std::cos(a),i%4?.8f:1.15f);
         }
-        g.setColour(juce::Colour(0xffffdfac));
+        g.setColour(juce::Colour(emitting?0xffffdfac:0xffc5b9aa));
         g.drawLine(centre+20.f*std::sin(last),cy-20.f*std::cos(last),
                    centre+32.f*std::sin(last),cy-32.f*std::cos(last),2.2f);
-        label(g,juce::String(juce::roundToInt(mix*100.f))+"%",{543,196,104,25},17,0xffffdfac);
+        label(g,juce::String(juce::roundToInt(mix*100.f))+"%",{543,196,104,25},17,emitting?0xffffdfac:0xffd2c5b5);
     }
     void paintLcd(juce::Graphics& g,const Snapshot& s) {
         const bool hit=s.settings.mode==Settings::hitMode;
         label(g,detailsVisible_?(hit?"ECHO SETTINGS":"CAPTURE SETTINGS"):(hit?"HIT ECHO":"PHRASE TAIL"),{239,93,110,15},9,
               0xffb9a99c,juce::Justification::centredLeft);
         label(g,warning_.isNotEmpty()?warning_:s.bypass?"BYPASSED":s.sending?"SEND ON":s.tail?"ECHO TAIL":s.canThrow?"STANDBY":"OFFLINE",
-              {318,93,156,15},9,amber,juce::Justification::centredRight);
+              {318,93,156,15},9,s.bypass?0xffc5b9aa:amber,juce::Justification::centredRight);
         if(detailsVisible_){
             const auto& v=s.settings;
             const std::array<juce::String,6> vals{{
@@ -345,7 +350,7 @@ private:
                 juce::String(juce::roundToInt(v.decay*100.f))+" DEC",
                 juce::String(juce::roundToInt(v.ducking*100.f))+" DUK"}};
             for(int i=0;i<6;++i)if(!hit||(i!=1&&i!=2))label(g,vals[std::size_t(i)],
-                {254+(i%3)*80,109+(i/3)*24,42,20},9,amber);
+                {254+(i%3)*80,109+(i/3)*24,42,20},9,s.bypass?0xffc5b9aa:amber);
         }else for(int side=0;side<2;++side){
             const float age=lightAge();
             label(g,side?"R":"L",{239,112+20*side,14,15},9);
@@ -455,6 +460,7 @@ private:
             repaint(performanceArea);
             if(menu_==Menu::closed&&!detailsVisible_)repaint(lcdArea);
         }
+        if(preview_&&!dragging_&&std::abs(*preview_-s.settings.wet)<.0005f)preview_.reset();
         if(!preview_&&!dragging_)range_.setValue(double(s.settings.wet)*100.,juce::dontSendNotification);
         if(!changed&&!refreshControls)return;
         trigger_.setEnabled(s.canThrow&&!s.bypass&&!s.blocked);
@@ -628,6 +634,6 @@ private:
     juce::uint32 warningAt_=0,previewAt_=0,lastTap_=0;
     LightState light_=LightState::idle;
     double lightSince_=0.;
-    bool dragging_=false,detailsVisible_=false;
+    bool dragging_=false,mixChangedDuringDrag_=false,detailsVisible_=false;
 };
 } // namespace armix::ui

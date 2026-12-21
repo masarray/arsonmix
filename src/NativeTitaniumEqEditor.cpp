@@ -11,6 +11,21 @@ void paintText(juce::Graphics& g,const juce::String& text,juce::Rectangle<int> b
                juce::Colour ink=juce::Colour(0xffb4cbd5),juce::Justification align=juce::Justification::centred){
     g.setColour(ink);g.setFont(juce::FontOptions(float(px)));g.drawFittedText(text,b,align,1,.8f);
 }
+const juce::Image& lensHalo(size_t band, const std::array<juce::uint32,8>& colours){
+    // One shared set of small radial sprites on the UI thread, no per-frame blur.
+    static const auto cache=[&]{
+        std::array<juce::Image,8> images;
+        for(size_t i=0;i<images.size();++i){
+            auto& image=images[i];image=juce::Image(juce::Image::ARGB,48,48,true);
+            juce::Graphics g(image);const auto hue=juce::Colour(colours[i]);
+            juce::ColourGradient edge(hue.withAlpha(.57f),24.f,24.f,hue.withAlpha(0.f),48.f,24.f,true);
+            edge.addColour(.38,hue.withAlpha(.37f));edge.addColour(.68,hue.withAlpha(.10f));
+            g.setGradientFill(edge);g.fillEllipse(0.f,0.f,48.f,48.f);
+        }
+        return images;
+    }();
+    return cache[band];
+}
 }
 NativeTitaniumEqEditor::NativeTitaniumEqEditor(ChannelEqProcessor& fx):AudioProcessorEditor(fx){
     using namespace NativeTitaniumEqAssets;
@@ -93,9 +108,11 @@ bool NativeTitaniumEqEditor::anyDraft()const{
     return std::any_of(drafts.begin(),drafts.end(),[](const auto& x){return x.has_value();});
 }
 void NativeTitaniumEqEditor::sync(bool first){
-    if(!first&&!isShowing()&&host.read){movingBand=false;drafts={};submitted.reset();return;}
+    if(!first&&!isShowing()&&host.read){bandDrag.reset();drafts={};submitted.reset();return;}
+    const auto priorBypass=state?state->bypass:armix::ui::BuiltInFxBypass::none;
     state=host.read?host.read():std::optional<State>{};
-    if(!state){drafts={};submitted.reset();}
+    if(!state){bandDrag.reset();drafts={};submitted.reset();}
+    else if(!state->canEdit)bandDrag.reset();
     if(state&&!state->pending)submitted.reset();
     if(!first&&state&&state->canEdit&&!state->pending&&host.edit){
         for(size_t n=0;n<drafts.size();++n){
@@ -134,46 +151,75 @@ void NativeTitaniumEqEditor::sync(bool first){
         state && state->canPower && bool(host.power));
     preset.setEnabled(edit&&!state->pending&&!anyDraft()&&host.list&&host.recall);
     save.setEnabled(edit&&!state->pending&&!anyDraft()&&bool(host.save));
-    refreshCurve();repaint();
+    const bool changed=refreshCurve();
+    if(first||changed||priorBypass!=(state?state->bypass:armix::ui::BuiltInFxBypass::none))repaint();
 }
-void NativeTitaniumEqEditor::refreshCurve(){
-    if(!state){plotted.reset();curve.clear();return;}
+bool NativeTitaniumEqEditor::refreshCurve(){
+    if(!state){const bool changed=plotted.has_value();plotted.reset();curve.clear();return changed;}
     if(plotted&&plottedRate==state->rate&&std::equal(plotted->begin(),plotted->end(),
-             state->bands.begin(),[](auto& a,auto& b){return same(a,b);}))return;
+             state->bands.begin(),[](const auto& a,const auto& b){return same(a,b);}))return false;
     plotted=state->bands;plottedRate=state->rate;curve.clear();
-    std::array<ChannelEq::PreparedBandEdit,8> compiled{};
-    for(size_t n=0;n<compiled.size();++n)(void)ChannelEq::prepareBandEdit(n,state->bands[n],state->rate,compiled[n]);
-    for(int i=0;i<=246;++i){
-        const auto x=float(plot.getX())+(toX(maxHz())-float(plot.getX()))*float(i)/246.f;
+    std::array<ChannelEq::PreparedBandEdit,ChannelEq::bandCount> compiled{};
+    for(size_t n=0;n<compiled.size();++n){
+        bandCurves[n].clear();bandFills[n].clear();
+        (void)ChannelEq::prepareBandEdit(n,state->bands[n],state->rate,compiled[n]);
+    }
+    constexpr int steps=246;
+    const auto left=float(plot.getX()),right=toX(maxHz());
+    for(int i=0;i<=steps;++i){
+        const auto x=left+(right-left)*float(i)/float(steps);
         const auto f=std::min(maxHz(),fromX(x));
         const auto z=std::polar(1.,-juce::MathConstants<double>::twoPi*f/state->rate);
         const auto zz=z*z;double mag=1.;
-        for(const auto& b:compiled)for(size_t j=0;j<b.sections;++j){
-            const auto& c=b.coefficients[j];const auto divisor=std::abs(1.+c[3]*z+c[4]*zz);
-            if(divisor>1.e-12)mag*=std::abs(c[0]+c[1]*z+c[2]*zz)/divisor;
+        for(size_t n=0;n<compiled.size();++n){
+            const auto& b=compiled[n];if(b.sections==0||!state->bands[n].enabled)continue;
+            double bandMag=1.;
+            for(size_t j=0;j<b.sections;++j){
+                const auto& c=b.coefficients[j];const auto divisor=std::abs(1.+c[3]*z+c[4]*zz);
+                if(divisor>1.e-12)bandMag*=std::abs(c[0]+c[1]*z+c[2]*zz)/divisor;
+            }
+            mag*=bandMag;
+            const auto y=toY(20.*std::log10(std::max(1.e-12,bandMag)));
+            if(i==0)bandCurves[n].startNewSubPath(x,y);else bandCurves[n].lineTo(x,y);
         }
         const auto y=toY(20.*std::log10(std::max(1.e-12,mag)));
         if(i==0)curve.startNewSubPath(x,y);else curve.lineTo(x,y);
     }
+    for(size_t n=0;n<bandCurves.size();++n){
+        if(bandCurves[n].isEmpty())continue;
+        auto& fill=bandFills[n];fill=bandCurves[n];
+        fill.lineTo(right,toY(0));fill.lineTo(left,toY(0));fill.closeSubPath();
+    }
+    return true;
 }
 void NativeTitaniumEqEditor::mouseDown(const juce::MouseEvent& e){
-    movingTitle=e.y<36&&e.mods.isLeftButtonDown();movingBand=false;
+    movingTitle=e.y<36&&e.mods.isLeftButtonDown();bandDrag.reset();
     if(movingTitle&&getTopLevelComponent()!=this)dragger.startDraggingComponent(getTopLevelComponent(),e);
-    if(!state||!plot.contains(e.getPosition())||!e.mods.isLeftButtonDown())return;
-    float distance=1000;size_t closest=0;
+    if(!state||!plot.expanded(7).contains(e.getPosition())||!e.mods.isLeftButtonDown())return;
+    float distance=11.f;size_t closest=selected;
     for(size_t i=0;i<state->bands.size();++i){
-        const auto& band=state->bands[i];auto d=juce::Point<float>{toX(band.frequencyHz),toY(cut(i)?0:band.gainDb)}.getDistanceFrom(e.position);
-        if(d<distance){distance=d;closest=i;}
+        const auto& band=state->bands[i];const auto d=juce::Point<float>{toX(band.frequencyHz),toY(cut(i)?0:band.gainDb)}.getDistanceFrom(e.position);
+        if(d<distance||(d==distance&&i==selected)){distance=d;closest=i;}
     }
-    if(distance<11){select(closest);movingBand=state&&state->canEdit;}
+    if(distance>=11.f)return;
+    select(closest);
+    if(state&&state->canEdit)bandDrag=BandDrag{closest,e.position,editableBand(closest)};
 }
 void NativeTitaniumEqEditor::mouseDrag(const juce::MouseEvent& e){
     if(movingTitle&&getTopLevelComponent()!=this)dragger.dragComponent(getTopLevelComponent(),e,nullptr);
-    if(!movingBand||!state||!state->canEdit)return;
-    auto b=editableBand(selected);
-    b.frequencyHz=float(fromX(e.position.x));
-    if(!cut(selected))b.gainDb=std::clamp(18.f-36.f*(e.position.y-float(plot.getY()))/float(plot.getHeight()),-18.f,18.f);
-    setDraft(selected,b);
+    if(!bandDrag||!state||!state->canEdit)return;
+    const auto& d=*bandDrag;const auto offset=e.position-d.start;
+    const auto current=editableBand(d.index);
+    auto value=current;
+    // A click near the edge of a lens must not jump frequency/gain.
+    value.frequencyHz=std::clamp(float(double(d.initial.frequencyHz)*
+        std::pow(1000.,double(offset.x)/plot.getWidth())),20.f,float(maxHz()));
+    if(!cut(d.index))value.gainDb=std::clamp(d.initial.gainDb-36.f*offset.y/float(plot.getHeight()),-18.f,18.f);
+    if(same(current,value))return;
+    // Publish enable and position in the same existing (lease-checked) band edit.
+    // No separate Power action; rack/global bypass is independent.
+    value.enabled=true;
+    setDraft(d.index,value);
 }
 void NativeTitaniumEqEditor::showPresets(){
     if(!host.list||!host.recall||!state||!state->canEdit)return;
@@ -240,13 +286,55 @@ void NativeTitaniumEqEditor::paintGraph(juce::Graphics& g){
     for(int db=-18;db<=18;db+=6){const auto y=toY(db);g.setColour(juce::Colour(0xff283234));g.drawHorizontalLine(int(y),float(plot.getX()),float(plot.getRight()));
         paintText(g,(db>0?"+":"")+juce::String(db),{3,int(y)-6,26,13},10,juce::Colour(0xffb5c2bf),juce::Justification::centredLeft);}
     if(!state)return;
-    const auto lamp=juce::Colour(0xff66f2bd);
-    g.setColour(lamp.withAlpha(.17f));g.strokePath(curve,juce::PathStrokeType(6.f));
-    g.setColour(lamp.interpolatedWith(juce::Colours::white,.27f));g.strokePath(curve,juce::PathStrokeType(2.f));
-    for(size_t i=0;i<8;++i){const auto& b=state->bands[i];const auto x=toX(b.frequencyHz),y=toY(cut(i)?0:b.gainDb);
-        const auto tone=juce::Colour(bandInk[i]);g.setColour(tone.withAlpha(.19f));if(i==selected)g.fillEllipse(x-12,y-12,24,24);
-        g.setColour(b.enabled?tone:juce::Colour(0xff172020));g.fillEllipse(x-5,y-5,10,10);
-        g.setColour(tone);g.drawEllipse(x-5,y-5,10,10,1.5f);}
+    {
+        juce::Graphics::ScopedSaveState clipped(g);g.reduceClipRegion(plot);
+        const float zero=toY(0);
+        for(size_t i=0;i<bandCurves.size();++i){
+            const auto& shape=bandCurves[i];
+            if(shape.isEmpty())continue;
+            const auto bounds=shape.getBounds();
+            const auto tone=juce::Colour(bandInk[i]);
+            const bool focus=i==selected;
+            const float strength=focus?.39f:.25f;
+            if(bounds.getHeight()>=1.f){
+                // A bell can cross unity; keep both lobes saturated away from zero.
+                const float top=bounds.getY(),bottom=bounds.getBottom();
+                const float lo=std::min(top,zero),hi=std::max(bottom,zero);
+                juce::ColourGradient tint(tone.withAlpha(top<zero?strength:.025f),0.f,lo,
+                    tone.withAlpha(bottom>zero?strength:.025f),0.f,hi,false);
+                if(lo<zero&&zero<hi)tint.addColour((zero-lo)/(hi-lo),tone.withAlpha(.025f));
+                g.setGradientFill(tint);g.fillPath(bandFills[i]);
+                if(focus){g.setColour(tone.withAlpha(.20f));g.strokePath(shape,juce::PathStrokeType(5.f));}
+                g.setColour(tone.withAlpha(focus?.96f:.72f));g.strokePath(shape,juce::PathStrokeType(focus?1.65f:1.f));
+            }
+        }
+        // The composite is brighter than individual bands, never a fake spectrum.
+        g.setColour(juce::Colour(0x2848bdfa));g.strokePath(curve,juce::PathStrokeType(7.f));
+        g.setColour(juce::Colour(0x887ad7ff));g.strokePath(curve,juce::PathStrokeType(3.6f));
+        g.setColour(juce::Colour(0xffd7f3ff));g.strokePath(curve,juce::PathStrokeType(1.65f));
+    }
+    const auto lens=[&](size_t i){
+        const auto& b=state->bands[i];const auto x=toX(b.frequencyHz),y=toY(cut(i)?0:b.gainDb);
+        const auto tone=juce::Colour(bandInk[i]);const bool focus=i==selected;
+        if(b.enabled){
+            const float halo=focus?39.f:30.f;
+            g.setOpacity(focus?.90f:.68f);
+            g.drawImage(lensHalo(i,bandInk),{x-halo*.5f,y-halo*.5f,halo,halo},juce::RectanglePlacement::stretchToFit);
+            g.setOpacity(1.f);
+        }
+        g.setColour(juce::Colour(0xe0070c10));g.fillEllipse(x-7.f,y-6.f,14.f,14.f);
+        juce::ColourGradient glass(b.enabled?tone.interpolatedWith(juce::Colours::white,.60f):tone.withMultipliedBrightness(.29f),x,y-6.f,
+            b.enabled?tone.withMultipliedBrightness(.53f):juce::Colour(0xff0d171b),x,y+6.f,false);
+        if(b.enabled)glass.addColour(.49,tone);
+        g.setGradientFill(glass);g.fillEllipse(x-6.f,y-6.f,12.f,12.f);
+        g.setColour(tone.withAlpha(b.enabled?.95f:.55f));g.drawEllipse(x-6.f,y-6.f,12.f,12.f,1.f);
+        if(focus){
+            g.setColour(tone.interpolatedWith(juce::Colours::white,.4f).withAlpha(b.enabled?.88f:.50f));
+            g.drawEllipse(x-9.f,y-9.f,18.f,18.f,1.1f);
+        }
+    };
+    for(size_t i=0;i<state->bands.size();++i)if(i!=selected)lens(i);
+    lens(selected);
 }
 void NativeTitaniumEqEditor::paintReadout(juce::Graphics& g){
     const auto ink=juce::Colour(bandInk[selected]);paintText(g,bandNames[selected],{662,39,126,25},10,ink);

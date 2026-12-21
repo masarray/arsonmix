@@ -104,7 +104,9 @@ int main(){
         auto* ballad=dynamic_cast<juce::TextButton*>(editor->findChildWithID("vd.stage.2"));
         auto* stageToggle=dynamic_cast<juce::TextButton*>(editor->findChildWithID("vd.stageView"));
         auto* stagePower=dynamic_cast<juce::TextButton*>(editor->findChildWithID("vd.power"));
-        CHECK(liveButton&&ballad&&stageToggle&&stagePower&&liveButton->isVisible()&&!echo->isVisible());
+        CHECK(liveButton&&ballad&&stageToggle&&stagePower&&!liveButton->isVisible()&&echo->isVisible());
+        CHECK(sameParameters(hosted.singerDisplay(),freshInsertSettings()));
+        stageToggle->onClick();CHECK(liveButton->isVisible()&&!echo->isVisible());
         stagePower->onClick();CHECK(!hosted.singerDisplay().enabled);
         ballad->onClick();CHECK(sameParameters(hosted.singerDisplay(),presetSettings(2))&&!hosted.singerPending());
         liveButton->onClick();CHECK(sameParameters(hosted.singerDisplay(),presetSettings(0)));
@@ -168,6 +170,10 @@ int main(){
             return true;
         },[&]{return bypass;});
         auto* insertPower=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.insertPower"));CHECK(insertPower);
+        auto* close=dynamic_cast<juce::Button*>(editor->findChildWithID("vd.close"));CHECK(close&&!close->isVisible());
+        int closes=0;singer->bindHostClose([&]{++closes;});
+        CHECK(close->isVisible()&&close->getBounds().getX()-insertPower->getBounds().getRight()==2);
+        close->onClick();CHECK(closes==1);
         CHECK(!insertPower->isEnabled()&&!insertPower->getToggleState()&&!hit->isEnabled());
         insertPower->onClick();CHECK(powerRequests==0);
         bypass=HostBypass::none;singer->refresh();
@@ -178,7 +184,7 @@ int main(){
         CHECK(powerRequests==2&&bypass==HostBypass::slot&&!insertPower->getToggleState()&&!hit->isEnabled());
         insertPower->onClick();
         CHECK(powerRequests==3&&bypass==HostBypass::none&&insertPower->getToggleState()&&hit->isEnabled());
-        CHECK(live.musicFollowing());
+        CHECK(!live.musicFollowing()); // deterministic manual startup, not a fabricated music lock
         auto* division=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("vd.division"));CHECK(division);
         division->setSelectedId(2,juce::sendNotificationSync);CHECK(!live.musicFollowing());
         CHECK(live.singerDisplay().bpmQuarter==480&&live.singerDisplay().timeMs==250);
