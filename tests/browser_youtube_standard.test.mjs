@@ -305,3 +305,24 @@ test('assistant offers with MAIN FX unset, and announces confirmed default-on on
     assert.match(flow,/if\(nativeMixerHost_->browserAdFilterSpeech\(BrowserAdFeedback::active\)\)\s*browserAdActivationAnnounced_=true;/);
     assert.match(flow,/if\(dismissed\)browserAdOfferShown_=true/);
 });
+
+test('known first-party Watch envelopes admit missing stream formats, never using global scope', async () => {
+    const {evalJS, Response, XMLHttpRequest} = make();
+    const value = () => evalJS('(({streamingData, ...r}) => r)(' + player + ')');
+    const raw = JSON.stringify({playerResponse:value(),adSlots:['unrelated']});
+    const watch = 'https://www.youtube.com/youtubei/v1/get_watch';
+    assert.equal(evalJS('JSON.parse(' + JSON.stringify(raw) + ').playerResponse.adSlots')[0], 2);
+    const data = await new Response(watch,raw).text();
+    assert.deepEqual(JSON.parse(data).adSlots,['unrelated']);
+    assert.equal(JSON.parse(data).playerResponse.adSlots,undefined);
+    const wrapped=await new Response(watch,{playerResponse:value()}).json();
+    assert.equal(wrapped.playerResponse.adPlacements,undefined);
+    assert.equal(new XMLHttpRequest(watch,{playerResponse:value()},'json').response.playerResponse.playerAds,undefined);
+    assert.equal(await new Response('https://www.youtube.com/youtubei/v1/next',raw).text(),raw);
+    const noIdentity = JSON.stringify({...value(),videoDetails:{}});
+    const badStreamingData = JSON.stringify({...value(),streamingData:null});
+    for(const body of [noIdentity,badStreamingData])
+        assert.equal(await new Response(watch,body).text(),body);
+    const result=evalJS("window[Symbol.for('arsonmix.youtube.standard.v1')].receipt()");
+    assert.deepEqual(JSON.parse(JSON.stringify(result)),{enabled:true,recognized:3,descriptors:9});
+});

@@ -20,3 +20,7 @@ Status: source audit and one regular-Watch compatibility fix; not equivalent to 
 - Use the same public watch URLs, Windows/network region and comparable signed-out fresh profiles; compare ArSonMix Block ads OFF, ON and Brave Standard. Include regular monetized videos allowing mid-rolls. Repeat cold navigation and in-page playback. Record **pre-roll** and **mid-roll** separately and whether main video and mixer PCM continue.
 - Missing ads in OFF are an inconclusive control, not a pass. A source fixture, script registration or successful CEF build cannot establish live coverage.
 - The late initial-object patch handles one positive Watch shape. It does not remove an already playing ad and does not identify the mechanism behind the reported mid-rolls. Do not claim '100% ad-free' from it.
+
+## First-party Watch envelope and diagnostic scope
+
+Upstream uAssets scopes response pruning to first-party player and Watch endpoints. ArSonMix now admits playable, identified responses without inline stream formats only in the exact scoped response hook; unrelated or invalid data is unchanged. Each document exposes a local, on-demand receipt with recognized payload and removed descriptor counts. Neither counter proves removal of a played ad. There is no automatic collection or user data in the receipt. Live comparisons with the exact Windows runtime are still required.
