@@ -54,5 +54,51 @@ int main(){
     analyzer.observe(a.data(),b.data(),n,core->freshGuide(22)||other->freshGuide(22));
     core->observeEstimate(22,analyzer.key(),analyzer.chord());core->consume();req(!core->guideReadback().following,"no stale key on resume");
     core->port.write(Param::key,3);core->consume();req(core->musicSourceChannel()==0&&!core->guideReadback().following,"manual override");
-    std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0\n";
+    // C major followed by a borrowed E-major chord: admit G# without
+    // disallowing F or other in-scale melody/passing notes.
+    const armix::harmony::MusicKeyEstimate cMajor{0,0,.16f};
+    const armix::harmony::MusicChordEstimate borrowed{4,0,.19f,0};
+    const auto cScale=scaleMask(0,0);
+    const auto borrowedMask=musicCorrectionMask(cMajor,borrowed);
+    req(borrowedMask==(cScale|(1u<<8)),"borrowed chord augments scale");
+    req(musicCorrectionMask(cMajor,{4,0,.079f,0})==cScale,"weak chord leaves scale unchanged");
+    const auto guided=std::make_unique<NativeSmartCore>();
+    const auto uncertain=std::make_unique<NativeSmartCore>();
+    const auto dryTune=std::make_unique<dsp::M7BFocusedEngine>();
+    req(guided->prepare(rate)&&uncertain->prepare(rate)&&
+        dryTune->prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced),"guided comparison prepare");
+    guided->port.setSource(22);uncertain->port.setSource(22);
+    auto noTune=smartDefaults();noTune[index(Param::tune)]=0.f;
+    req(dryTune->trySetParameters(noTune),"no-tune baseline");
+    MeterFrame landed{};std::uint32_t rev=0;
+    for(int block=0;block<240;++block){
+        guided->observeEstimate(22,cMajor,borrowed);
+        uncertain->observeEstimate(22,{},{});
+        for(int i=0;i<n;++i){
+            const double t=(block*n+i)/rate;
+            a[i]=b[i]=c[i]=d[i]=.13f*float(std::sin(2.*std::numbers::pi*415.3*t));
+        }
+        auto e=a,f=b;
+        guided->render(e.data(),f.data(),n);
+        uncertain->render(a.data(),b.data(),n);
+        dryTune->processPrepared(c.data(),d.data(),n);
+        req(a==c&&b==d,"unresolved music must not apply manual tuning");
+        guided->meters.read(landed,rev);
+    }
+    req(landed.voiced&&landed.note==68,"audio target follows G# in borrowed chord");
+    req(guided->guideReadback().noteMask==borrowedMask,"readback shows active scale plus chord");
+    for(int i=0;i<90;++i){
+        guided->observeEstimate(22,{},{});a.fill(0);b.fill(0);guided->render(a.data(),b.data(),n);
+    }
+    req(guided->guideReadback().following,"short uncertain passage holds accepted key");
+    for(int i=0;i<180;++i){
+        guided->observeEstimate(22,{},{});a.fill(0);b.fill(0);guided->render(a.data(),b.data(),n);
+    }
+    req(!guided->guideReadback().following,"ambiguity cannot hold stale key indefinitely");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    req(guided->guideReadback().following,"automatic recovery after valid key");
+    guided->port.setSource(23);guided->consume();
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    req(!guided->guideReadback().following,"previous music source cannot leak into new source");
+    std::cout<<"RAPPSON_NATIVE_CORE PASS manual_pcm=63500 stereo_samples_each pdc=1536 guide=1 fallback=1 state=1 shared=2 stale_resume=0 borrowed_target=68 uncertainty_no_tune=1\n";
 }

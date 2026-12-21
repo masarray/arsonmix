@@ -960,9 +960,9 @@ private:
         if(source==shownSource_&&packet==shownGuide_)return;
         shownSource_=source;shownGuide_=packet;
         guideButton_->setButtonText(source==0?"Manual":namedSource_==source?sourceName_:"CH "+String(std::to_string(source)));
-        guideStatus_->setText(!source?"":g.following?"KEY  "+noteNames()[g.key]+(g.scale==0?" Major":" Minor"):"GUIDE: MANUAL FALLBACK",dontSendNotification);
+        guideStatus_->setText(!source?"":g.following?"KEY  "+noteNames()[g.key]+(g.scale==0?" Major":" Minor"):"GUIDE: LISTENING",dontSendNotification);
         chordStatus_->setText(source&&g.chord>=0?"CHORD  "+noteNames()[g.chord]+(g.quality==1?"m":""):"",dontSendNotification);
-        const bool follow=source&&g.following;const unsigned mask=follow?scaleMask(unsigned(g.key),unsigned(g.scale)):0;
+        const bool follow=source&&g.following;const unsigned mask=follow?g.noteMask:0;
         for(std::size_t i=0;i<piano.size();++i)if(auto* b=piano[i]){
             auto& properties=b->getProperties();
             if(follow){const bool enabled=(mask&(1u<<(i%12)))!=0;if(!properties.contains("guideScale")||bool(properties["guideScale"])!=enabled){properties.set("guideScale",enabled);b->repaint();}}
