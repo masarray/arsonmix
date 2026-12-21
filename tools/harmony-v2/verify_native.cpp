@@ -97,8 +97,12 @@ struct HarmonyV2EditorVisualProbe {
     static bool closeRaster(HarmonyV2Editor& e){
         const auto warmth=[&](bool hover,bool pressed){
             juce::Image image(juce::Image::ARGB,24,24,true);
-            juce::Graphics g(image);
-            e.close_.paintButton(g,hover,pressed);
+            // Release the Direct2D graphics context before reading the
+            // image; an active paint target has not committed its pixels.
+            {
+                juce::Graphics g(image);
+                e.close_.paintButton(g,hover,pressed);
+            }
             int total=0;
             for(int y=0;y<24;++y)for(int x=0;x<24;++x){
                 const auto p=image.getPixelAt(x,y);
@@ -106,8 +110,10 @@ struct HarmonyV2EditorVisualProbe {
             }
             return total;
         };
-        return warmth(true,false)>warmth(false,false)+150
-            &&warmth(true,true)>warmth(true,false)+150;
+        const auto idle=warmth(false,false), hover=warmth(true,false), down=warmth(true,true);
+        const bool valid=hover>idle+150&&down>hover+150;
+        if(!valid)std::cerr<<"Harmony Close raster: red ink idle="<<idle<<" hover="<<hover<<" down="<<down<<"\n";
+        return valid;
     }
     static bool musicSourceRouting(HarmonyV2Editor& e){
         int selections=0;
@@ -134,7 +140,11 @@ struct HarmonyV2EditorVisualProbe {
         state.rack=false;state.global=true;e.refresh();const bool globalBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
         const bool unchanged=writes==2;
         e.bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
-        return initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged&&green>3&&orange>3&&closeRaster(e);
+        const bool powerOK=initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged&&green>3&&orange>3;
+        if(!powerOK)std::cerr<<"Harmony Power: initial="<<initiallyOn<<" off="<<off<<" on="<<on
+            <<" rackBlocked="<<rackBlocked<<" globalBlocked="<<globalBlocked<<" writes="<<writes
+            <<" green="<<green<<" orange="<<orange<<"\n";
+        return powerOK&&closeRaster(e);
     }
     static bool extendedRouting(HarmonyV2Editor& e){
         const auto baseline=e.fx_.values();
