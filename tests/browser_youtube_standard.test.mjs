@@ -291,7 +291,11 @@ test('broker rearms after a detached DevTools session and retries only known fai
 test('status bar reports actual network cancellations and not a synthetic YouTube result', () => {
     const panel=read('src/browser/NativeBrowserWorkspace.h');
     const mailbox=read('engine/browser/BrowserViewportMailboxWin.h');
-    assert.match(broker,/!armix_ad_filter_match[\s\S]*?return RV_CONTINUE;\s*networkBlocks_\.fetch_add\(1,std::memory_order_relaxed\);\s*return RV_CANCEL;/);
+    const handler = broker.split('cef_return_value_t OnBeforeResourceLoad(')[1].split('void OnAfterCreated(')[0];
+    assert.match(handler, /const auto standard=armix_ad_filter_standard_match\([^;]+\);/);
+    assert.match(handler, /const bool blocked=standard>=0\?standard==1:\s*armix_ad_filter_match\([^;]+\)!=0;/);
+    assert.match(handler, /#else\s*const bool blocked=armix_ad_filter_match\([^;]+\)!=0;\s*#endif/);
+    assert.match(handler, /if\(!blocked\)return RV_CONTINUE;\s*networkBlocks_\.fetch_add\(1,std::memory_order_relaxed\);\s*return RV_CANCEL;/);
     assert.match(broker,/blocked\)<<Mail::adNetworkCountShift/);
     assert.match(mailbox,/adNetworkCountMask&mediaTokenMask\)==0/);
     assert.match(panel,/if\(flags&Mail::adNetworkReceiptProtocol\)[\s\S]*?if\(count>0\)text\+=/);
