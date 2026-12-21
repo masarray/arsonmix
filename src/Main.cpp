@@ -462,7 +462,10 @@ public:
         constexpr bool opticFaceplate=false;
 #endif
         // Editors with their own shared faceplate Close get no second caption.
-        const bool editorHasClose=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
+        auto* delayEditor=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor);
+        const bool delayOwnsCaption=delayEditor&&delayEditor->usesMixerCaption();
+        if(delayOwnsCaption)delayEditor->bindHostClose([this]{closeButtonPressed();});
+        const bool editorHasClose=delayOwnsCaption||dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
             dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             ||dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor)!=nullptr
@@ -709,6 +712,7 @@ public:
 private:
     int unhandledCaptionHeight()const noexcept {
         auto* editor=ownedEditor_.get();
+        if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor);delay&&delay->usesMixerCaption())return 61;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(dynamic_cast<armix::builtin_fx::de_ezzer::NativeEditor*>(editor))return 38;
         if(dynamic_cast<armix::builtin_fx::AutoDuckerNativeEditor*>(editor))return 39;

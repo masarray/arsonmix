@@ -55,7 +55,12 @@ public:
             const float sx=cx+std::sin(angle)*r,sy=cy-std::cos(angle)*r;
             const float ex=cx+std::sin(angle)*(r-4.f),ey=cy-std::cos(angle)*(r-4.f);
             g.setColour(col(0x101416));g.drawLine(sx,sy,ex,ey,3.4f);
-            g.setColour(col(s.isEnabled()&&p<=pos&&pos>0?0x8ce7d1:0x70777b));g.drawLine(sx,sy,ex,ey,1.6f);
+            const bool lit=s.isEnabled()&&p<=pos&&pos>0;
+            if(lit){
+                g.setColour(col(0x5afcca).withAlpha(.18f));g.drawLine(sx,sy,ex,ey,5.f);
+                g.setColour(col(0x55ffc8).withAlpha(.40f));g.drawLine(sx,sy,ex,ey,3.f);
+            }
+            g.setColour(col(lit?0x8dffe0:0x666f72));g.drawLine(sx,sy,ex,ey,1.8f);
         }
         g.setColour(juce::Colours::black.withAlpha(.55f));g.fillEllipse(cx-radius,cy-radius+3,2*radius,2*radius);
         const auto& im=knob();
@@ -65,7 +70,10 @@ public:
         juce::Path needle;needle.addRoundedRectangle(-1.7f,-radius*.69f,3.4f,radius*.31f,1.5f);
         needle.applyTransform(juce::AffineTransform::rotation(a).translated(cx,cy));
         g.setColour(col(0x081513));g.strokePath(needle,juce::PathStrokeType(2.f));
-        g.setColour(col(s.isEnabled()?0xb5ffdf:0x7b8588));g.fillPath(needle);
+        if(s.isEnabled()){
+            g.setColour(col(0x46ffbe).withAlpha(.26f));g.strokePath(needle,juce::PathStrokeType(3.f));
+        }
+        g.setColour(col(s.isEnabled()?0xc9ffeb:0x7b8588));g.fillPath(needle);
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& colour,bool over,bool down) override{
         const auto r=b.getLocalBounds().toFloat().reduced(1.f);
