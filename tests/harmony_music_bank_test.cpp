@@ -13,7 +13,54 @@
 using namespace armix::mixer;
 using armix::builtin_fx::ChannelHarmonyProcessor;
 
+static void verifyHarmonyV2MusicBank(){
+    using arsonmix::harmony_v2::HarmonyV2Processor;
+    constexpr ChannelId music{6101},vocal{6102},irrelevant{6103};
+    auto processor=std::make_unique<HarmonyV2Processor>();
+    processor->prepareToPlay(48000.,128);
+    auto* live=processor.get();
+    assert(live->isReady()&&live->getLatencySamples()==0);
+    assert(live->setMusicSourceChannel(music.value));
+    auto fx=std::make_shared<LiveChannelFxGraph::FxInstance>(
+        std::move(processor),HarmonyV2Processor::catalogIdentity,"Harmony V2",512);
+    std::array<DynamicChannelFxLeaseBank::Assignment,3> rows{};
+    rows[0].id=music;rows[1].id=vocal;rows[2].id=irrelevant;
+    for(auto& row:rows)row.format=ProcessingFormat::stereo;
+    rows[1].inserts.push_back(fx);
+    DynamicChannelFxLeaseBank bank;
+    assert(DynamicChannelFxLeaseBank::prepare(1,1,rows,bank)==DynamicChannelFxLeaseBank::Fault::none);
+    const auto feed=[&](ChannelId source,int blocks){
+        for(int block=0;block<blocks;++block){
+            float l[128]{},r[128]{},dryL[128]{},dryR[128]{};
+            for(int i=0;i<128;++i){
+                const double sec=(block*128+i)/48000.;
+                l[i]=r[i]=float(.09*(std::sin(6.28318530718*261.625565*sec)+
+                    std::sin(6.28318530718*329.627557*sec)+std::sin(6.28318530718*391.995436*sec)));
+            }
+            const float sample=l[17];
+            if(source.value!=0)bank(source,l,r,128);
+            assert(l[17]==sample&&r[17]==sample); // guide never alters source PCM
+            bank(vocal,dryL,dryR,128);
+            for(int i=0;i<128;++i)assert(dryL[i]==0.f&&dryR[i]==0.f);
+        }
+    };
+    feed(irrelevant,1400);
+    assert(!live->musicKeyObservation().valid());
+    feed(music,1400);
+    const auto key=live->musicKeyObservation();
+    assert(key.valid()&&key.key==0&&key.scale==0);
+    feed(ChannelId{},600);
+    assert(!live->musicKeyObservation().valid());
+    feed(music,1);
+    assert(!live->musicKeyObservation().valid());
+    feed(music,1400);
+    assert(live->musicKeyObservation().valid());
+    assert(live->setMusicSourceChannel(0)); // no stale lock on UI immediately
+    assert(!live->musicKeyObservation().valid()&&live->musicSourceChannel()==0);
+}
+
 int main(){
+    verifyHarmonyV2MusicBank();
     constexpr ChannelId music{6001},vocal{6002};
     auto processor=std::make_unique<ChannelHarmonyProcessor>();
     processor->prepareToPlay(48000.,128);
