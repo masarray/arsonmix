@@ -64,9 +64,17 @@ test('8D SonKu and default native FX captions use the same accepted Power face',
   const overlay=read('src/NativeBuiltInFxBypassOverlay.h');
   assert.match(overlay,/builtInFxBypassAmber=0xffffa53cu/);
   assert.match(overlay,/g\.setColour\(juce::Colour\(builtInFxBypassAmber\)\)/);
-  assert.match(painter,/const auto ink=juce::Colour\(bypassed\?builtInFxBypassAmber:active\?0xffadf8ffu:0xff7d8b90u\)/);
-  assert.match(painter,/\(active\|\|bypassed\)\?ink\.withAlpha\(/);
-  assert.match(painter,/if\(active\) \{\s*const auto cyan=juce::Colour\(figmaGreen\?0xff38f568u:0xff23dcffu\)/);
+  assert.match(painter,/fxCaptionOnGreen=0xff52ff78u/);
+  assert.match(painter,/fxCaptionOffOrange=builtInFxBypassAmber/);
+  assert.match(painter,/bypassed\?fxCaptionOffOrange:active\?fxCaptionOnGreen:0xff7d8b90u/);
+  assert.match(painter,/if\(active\|\|bypassed\)[\s\S]*?light\.withAlpha\(active\?\.36f:\.23f\)/);
+  const css=read('site/preview-v2/assets/mixer-contextual-buttons.css');
+  assert.match(css,/data-fx-state="on"\]\{--fx-power-ink:#52ff78/);
+  assert.match(css,/data-fx-state="off"\]\{--fx-power-ink:#ffa53c/);
+  assert.match(css,/data-fx-state="rack-off"\]\{--fx-power-ink:#ffa53c/);
+  assert.match(close,/pressed\?0xffef3e50u:hover\?0xff633840u:0xff3e5866u/);
+  assert.match(css,/:hover:not\(:disabled\)\{color:#fff!important;border-color:#b27078!important;background:linear-gradient\(#633840,#48292f\)/);
+  assert.match(css,/:active:not\(:disabled\)\{color:#fff!important;border-color:#ee8b93!important;background:linear-gradient\(#ef3e50,#c52d40\)/);
   for(const name of ['KeyControl','Enhancer','Limiter','LegacyHarmony','AntiNoiz']){
     const editor=read(stem+name+'NativeEditor.h');
     assert.match(editor,/FxCaptionPowerControl power\{/);
