@@ -21205,6 +21205,44 @@ private:
                                         return arsonmix::harmony_v2::HarmonyV2Editor::HostPower{
                                             s.valid,s.slotBypassed,s.rackBypassed,s.globalBypassed};
                                     });
+                                if(nativeTarget){
+                                    using Face=arsonmix::harmony_v2::HarmonyV2Editor;
+                                    using Processor=arsonmix::harmony_v2::HarmonyV2Processor;
+                                    const armix::mixer::ChannelId target{nativeChannel};
+                                    const auto scope=[this,held,target,slot,token,access]{
+                                        return access()&&engine_.retainedNativeFxPower(held,target,
+                                            static_cast<std::size_t>(slot),token).valid;
+                                    };
+                                    const auto musicSources=[this,target,scope]{
+                                        std::vector<Face::MusicSource> sources;
+                                        if(!scope())return sources;
+                                        const auto rows=approvedNativeSnapshot().getProperty("graph",{}).getProperty("channels",{});
+                                        if(const auto* items=rows.getArray())for(const auto& row:*items){
+                                            const auto role=row.getProperty("role",{}).toString();
+                                            std::uint64_t id=0;
+                                            // Read-only native tap; primary source is a separate music input.
+                                            // Avoid MAIN or an AUX that may contain the target's own harmony.
+                                            if(role!="INPUT"||!armix::console::approvedNativeId(row.getProperty("id",{}),id)||
+                                               id==target.value||id==0)continue;
+                                            const auto name=row.getProperty("name",{}).toString().trim().substring(0,100);
+                                            const auto ordinal=row.getProperty("displayOrdinal",0);
+                                            juce::String label=name.isNotEmpty()?name:"Channel "+juce::String(std::to_string(id));
+                                            if(int(ordinal)>0)label=juce::String(int(ordinal))+"  "+label;
+                                            sources.push_back({id,label});
+                                        }
+                                        return sources;
+                                    };
+                                    harmony->bindMusicSources(musicSources,[held,scope,musicSources](std::uint64_t id){
+                                        if(!scope())return false;
+                                        if(id!=0){
+                                            const auto sources=musicSources(); // revalidate stale popup choices
+                                            if(std::none_of(sources.begin(),sources.end(),[id](const auto& row){return row.id==id;}))
+                                                return false;
+                                        }
+                                        auto* proc=dynamic_cast<Processor*>(held->processor.get());
+                                        return proc&&proc->setMusicSourceChannel(id);
+                                    });
+                                }
                                 bindHarmonyV2UserPresets(*harmony,[held,access]{
                                     return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
                                 });

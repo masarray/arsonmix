@@ -7,11 +7,13 @@
 #include <vector>
 using namespace arsonmix::harmony_v2;
 int main(int argc,char** argv){
- if(argc!=7)return 2;
+ if(argc!=7 && argc!=8)return 2;
+ const int voices=argc==8?std::stoi(argv[7]):3;
+ if(voices!=1&&voices!=3)return 2;
  const double rate=std::stod(argv[2]);const int key=std::stoi(argv[3]);
  auto process=std::make_unique<HarmonyLiveRenderer>();
  if(!process->prepare(rate)||process->latencySamples()!=0)return 3;
- Controls c;c.mode=Mode::harmony;c.key=key;c.scale=std::stoi(argv[6])?Scale::naturalMinor:Scale::major;c.mix=.50f;c.voices=3;
+ Controls c;c.mode=Mode::harmony;c.key=key;c.scale=std::stoi(argv[6])?Scale::naturalMinor:Scale::major;c.mix=.50f;c.voices=unsigned(voices);
  if(!process->setControls(c)) return 3;
  std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
  if(!f||f.tellg()<=0||f.tellg()>8*1024*1024)return 4;

@@ -8,6 +8,8 @@ public:
     bool prepare(double rate,bool separateSum=true) noexcept
     {
         phase_ = 0;
+        guideKey_=guideRoot_=guideQuality_=-1;guideSeventh_=0;
+        guideScale_=Scale::major;
         usedHz_ = -1.f;
         voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;gestureSamples_=0;separateSum_=separateSum;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
@@ -26,6 +28,17 @@ public:
         if(before.key!=controls.key||before.scale!=controls.scale||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
         usedHz_ = -1.f;
         return true;
+    }
+    // Audio-owner only; the processor passes an accepted/still fresh source.
+    void setMusicGuide(int key,Scale scale,int chordRoot,int chordQuality,int seventh=0) noexcept {
+        if(key<0||key>=12||(scale!=Scale::major&&scale!=Scale::naturalMinor)){key=-1;scale=Scale::major;}
+        if(chordRoot<0||chordRoot>=12||(chordQuality!=0&&chordQuality!=1)){chordRoot=-1;chordQuality=-1;}
+        if(chordRoot<0||(seventh!=10&&seventh!=11))seventh=0;
+        if(key==guideKey_&&scale==guideScale_&&chordRoot==guideRoot_&&chordQuality==guideQuality_&&seventh==guideSeventh_)return;
+        guideKey_=key;guideScale_=scale;guideRoot_=chordRoot;guideQuality_=chordQuality;guideSeventh_=seventh;
+        // Replan even for the *same lead note*. Do not reset anchor, vibrato
+        // evidence, wet filter history or current role positions.
+        usedHz_=-1.f;
     }
     int latencySamples() const noexcept { return core_.latencySamples(); }
     float trackedHz() const noexcept { return detector_.hz(); }
@@ -58,8 +71,21 @@ public:
                     gestureSamples_=0;
                 }
                 if(fresh||hz!=usedHz_){
-                    usedHz_=hz;target_=gesture_.plan(hz,prepared_,rate_);
-                    if(detector_.confidence()<.69f)target_={};
+                    usedHz_=hz;
+                    // LivePitch itself retains the previous positive F0 for
+                    // one inconclusive frame. Keep the already accepted parts
+                    // during that gap, without accepting a new note or chord.
+                    // Actual wet admission still requires local source evidence.
+                    if(hz<=0.f)target_={};
+                    else if(detector_.confidence()>=.69f){
+                        if(guideKey_<0)target_=gesture_.plan(hz,prepared_,rate_,guideRoot_,guideQuality_,guideSeventh_);
+                        else {
+                            // A detected key is for planning only, not a persisted parameter.
+                            PreparedControls context=prepared_;
+                            context.values.key=guideKey_;context.values.scale=guideScale_;
+                            target_=gesture_.plan(hz,context,rate_,guideRoot_,guideQuality_,guideSeventh_);
+                        }
+                    }
                 }
                 voicing_.sourcePeriod=target_.sourcePeriod;
                 if(target_.sourcePeriod>0.f&&hz>0.f){
@@ -84,6 +110,8 @@ private:
     unsigned usedSequence_=0;
     int gestureSamples_=0;
     float ratioAlpha_=1.f;
+    int guideKey_=-1,guideRoot_=-1,guideQuality_=-1,guideSeventh_=0;
+    Scale guideScale_=Scale::major;
     bool separateSum_=true;
     double rate_ = 0.;
     float usedHz_ = -1.f;

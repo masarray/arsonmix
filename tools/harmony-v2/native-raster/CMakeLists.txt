@@ -22,3 +22,11 @@ target_compile_definitions(ARMixHarmonyV2NativeTests PRIVATE
 target_link_libraries(ARMixHarmonyV2NativeTests PRIVATE
   ARMixHarmonyV2RasterArtwork juce::juce_audio_processors juce::juce_recommended_config_flags)
 add_test(NAME HarmonyV2NativeAdapterAndEditor COMMAND ARMixHarmonyV2NativeTests)
+
+# Match the app test's actual retained factory -> channel FX -> music PCM seam.
+juce_add_console_app(ARMixHarmonyV2MusicBankTests PRODUCT_NAME "Harmony V2 Music Channel PCM")
+target_sources(ARMixHarmonyV2MusicBankTests PRIVATE ../../../tests/harmony_music_bank_test.cpp)
+target_compile_features(ARMixHarmonyV2MusicBankTests PRIVATE cxx_std_20)
+target_compile_definitions(ARMixHarmonyV2MusicBankTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(ARMixHarmonyV2MusicBankTests PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
+add_test(NAME HarmonyV2MusicSourceBank COMMAND ARMixHarmonyV2MusicBankTests)

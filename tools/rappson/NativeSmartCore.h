@@ -4,7 +4,7 @@
 #include "SessionProfile.h"
 #include "MeterMailbox.h"
 #include "dsp/Engine.h"
-#include "../../engine/builtin_fx/HarmonyMusicKey.h"
+#include "NativeMusicSourceAnalyzer.h"
 #include <atomic>
 #include <charconv>
 #include <limits>
@@ -82,21 +82,6 @@ private:
     Snapshot manual_=smartDefaults();std::uint64_t source_=0;
     std::array<std::atomic<float>,index(Param::count)> words_{};
     std::atomic<std::uint64_t> revision_{0},publishedSource_{0};
-};
-// One analyzer per accepted source, owned by the published native graph.
-class NativeMusicSourceAnalyzer final {
-public:
-    bool prepare(double rate)noexcept{active_=false;return detector_.prepare(rate);}
-    void idle()noexcept{if(active_){detector_.reset();active_=false;}}
-    void observe(const float* l,const float* r,int n,bool anyFresh)noexcept{
-        if(!active_||!anyFresh)detector_.reset();
-        active_=true;detector_.process(l,r,n);
-    }
-    armix::harmony::MusicKeyEstimate key()const noexcept{return detector_.estimate();}
-    armix::harmony::MusicChordEstimate chord()const noexcept{return detector_.chordEstimate();}
-private:
-    armix::harmony::MusicKeyDetector detector_{};
-    bool active_=false;
 };
 class NativeSmartCore final {
 public:
@@ -185,3 +170,4 @@ private:
     bool ready_=false,appliedValid_=false,received_=false;
 };
 }
+

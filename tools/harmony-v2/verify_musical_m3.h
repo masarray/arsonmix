@@ -5,7 +5,74 @@
 #include <cstdio>
 #include <memory>
 namespace arsonmix::harmony_v2 {
+inline bool verifyFreshHarmonyTransition(){
+    constexpr double rate=48000.,turn=6.2831853071795864769;
+    constexpr int change=19200,readback=20992;
+    std::vector<float> dry(24000);
+    double phase=0.;
+    for(std::size_t i=0;i<dry.size();++i){
+        phase+=turn*(i<change?330.:294.)/rate;
+        dry[i]=float(.125*(std::sin(phase)+.25*std::sin(2.*phase+.3)+.16*std::sin(3.*phase-.5)));
+    }
+    auto a=std::make_unique<HarmonyLiveRenderer>();
+    auto b=std::make_unique<HarmonyLiveRenderer>();
+    Controls c;c.mode=Mode::harmony;c.voices=3;c.mix=.5f;
+    if(!a->prepare(rate)||!b->prepare(rate)||!a->setControls(c)||!b->setControls(c)
+       ||a->latencySamples()!=0||b->latencySamples()!=0) return false;
+    auto l=dry,r=dry,p=dry,q=dry;
+    a->process(l.data(),r.data(),readback);
+    // The old detector still held about 329 Hz here. The recent period
+    // must corroborate the roughly 294 Hz step before accepting it.
+    if(std::abs(a->trackedHz()-294.f)>1.f||a->musicalAnchor()!=62) return false;
+    a->process(l.data()+readback,r.data()+readback,int(dry.size())-readback);
+    for(int i=0;i<int(dry.size());i+=73)
+        b->process(p.data()+i,q.data()+i,std::min(73,int(dry.size())-i));
+    return l==p&&r==q;
+}
+inline bool verifyOneInconclusiveFrameKeepsBacking(){
+    // Roughly 20 ms of weak, noisy vowel between stable voiced sections.
+    // This deliberately exercises one missing pitch observation, not
+    // silence detection and not a forced F0 or an injected target.
+    constexpr int rate=48000, onset=18816, duration=960, count=32000;
+    auto h=std::make_unique<HarmonyLiveRenderer>();
+    Controls c;c.mode=Mode::harmony;c.mix=1.f;c.voices=3;
+    if(!h->prepare(rate)||!h->setControls(c)||h->latencySamples()!=0)return false;
+    LivePitch witness;witness.prepare(rate);witness.setExpressive(true);
+    double phase=0.;std::uint32_t seed=123u;
+    int heldSpans=0;
+    for(int i=0;i<count;i+=32){
+        std::array<float,32> l{},r{};
+        for(int k=0;k<32;++k){
+            phase+=6.283185307179586*(262.+2.3*std::sin((i+k)*.0007))/rate;
+            seed=seed*1664525u+1013904223u;
+            float voiced=float(.15*std::sin(phase)+.05*std::sin(phase*2)+.025*std::sin(phase*3));
+            if(i+k>=onset&&i+k<onset+duration)
+                voiced=.02f*voiced+.015f*(float(seed>>8)/16777216.f-.5f);
+            l[k]=r[k]=voiced;witness.push(voiced);
+        }
+        h->process(l.data(),r.data(),32);
+        if(i>=onset&&i<onset+duration+4000&&witness.hz()>0.f&&witness.confidence()==0.f){
+            ++heldSpans;
+            if(h->musicalAnchor()!=60)return false;
+            for(const auto ratio:h->voiceRatios())if(ratio<.5f||ratio>2.f)return false;
+        }
+    }
+    if(heldSpans<2)return false;
+    std::array<float,4096> l{},r{};
+    for(int i=0;i<8;++i){l.fill(0.f);r.fill(0.f);h->process(l.data(),r.data(),int(l.size()));}
+    return h->trackedHz()==0.f&&h->musicalAnchor()==-1
+        &&h->voiceRatios()==std::array<float,3>{}
+        &&std::all_of(l.begin(),l.end(),[](float x){return std::abs(x)<1.e-6f;});
+}
 inline bool verifyMusicalM3(){
+    if(!verifyOneInconclusiveFrameKeepsBacking()){
+        std::fputs("Harmony V2 backing continuity after a single weak frame\n",stderr);
+        return false;
+    }
+    if(!verifyFreshHarmonyTransition()){
+        std::fputs("Harmony V2 fresh note transition regression\n",stderr);
+        return false;
+    }
     constexpr double pi=3.14159265358979323846;
     const auto hz=[](float note){return 440.f*std::exp2((note-69.f)/12.f);};
     HarmonyMusicalGesture g;g.observe(hz(60.f),.95f);
@@ -81,6 +148,45 @@ inline bool verifyMusicalM3(){
     auto core=std::make_unique<HarmonyVoiceCore>();if(!core->prepare(48000.))return false;
     PreparedControls p;Controls c;c.mode=Mode::harmony;c.key=0;c.scale=Scale::major;c.mix=1.f;c.widener=0;
     if(!core->prepareControls(c,p))return false;
+    // Nearest register alone can put both upper parts under the lead
+    // after C4 -> G4, and the lower part above the reverse leap.
+    HarmonyMusicalGesture roles;
+    auto settled=[&](int note,const PreparedControls& cfg){
+        Voicing v{};
+        for(int i=0;i<12;++i){
+            roles.observe(hz(float(note)),.98f,.0145f);
+            v=roles.plan(hz(float(note)),cfg,48000.);
+        }
+        return v;
+    };
+    roles.reset();(void)settled(60,p);
+    const auto cToG=settled(67,p);
+    roles.reset();(void)settled(67,p);
+    const auto gToC=settled(60,p);
+    const auto exactPart=[](float ratio,int semitones){
+        return ratio>0.f&&std::abs(12.f*std::log2(ratio)-float(semitones))<.01f;
+    };
+    if(!exactPart(cToG.ratios[0],4)||!exactPart(cToG.ratios[1],7)||!exactPart(cToG.ratios[2],-3)||
+       !exactPart(gToC.ratios[0],4)||!exactPart(gToC.ratios[1],7)||!exactPart(gToC.ratios[2],-3))return false;
+    for(const auto scale:{Scale::major,Scale::naturalMinor})for(int key=0;key<12;++key)
+        for(const float shift:{-12.f,-6.f,0.f,6.f,12.f}){
+            auto transposed=c;transposed.key=key;transposed.scale=scale;transposed.pitchSemitones=shift;
+            PreparedControls cfg{};if(!core->prepareControls(transposed,cfg))return false;
+            const int tonic=48+key;
+            roles.reset();
+            for(const int n:{tonic,tonic+7,tonic-5,tonic+12,tonic}){
+                const auto v=settled(n,cfg);
+                const auto nominal=planVoices(n,key,scale);
+                if(!nominal||roles.anchor()!=n)return false;
+                for(std::size_t role=0;role<3;++role){
+                    if(!nominal->targetMidi[role]||v.ratios[role]<.5f||v.ratios[role]>2.f)return false;
+                    const float intended=float(*nominal->targetMidi[role]-n)+shift;
+                    const float rendered=12.f*std::log2(v.ratios[role]);
+                    if(std::abs(std::remainder(rendered-intended,12.f))>.16f)return false;
+                    if((intended>.05f&&rendered<-.05f)||(intended<-.05f&&rendered>.05f))return false;
+                }
+            }
+        }
     g.observe(hz(60.f),.99f);auto neutral=g.plan(hz(60.f),p,48000.);
     g.observe(hz(60.4f),.99f);auto vibrato=g.plan(hz(60.4f),p,48000.);
     for(std::size_t role=0;role<3;++role){

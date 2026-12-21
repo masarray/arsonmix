@@ -13,7 +13,80 @@
 using namespace armix::mixer;
 using armix::builtin_fx::ChannelHarmonyProcessor;
 
+static void verifyHarmonyV2MusicBank(){
+    using arsonmix::harmony_v2::HarmonyV2Processor;
+    constexpr ChannelId music{6101},vocal{6102},irrelevant{6103};
+    auto processor=std::make_unique<HarmonyV2Processor>();
+    processor->prepareToPlay(48000.,128);
+    auto* live=processor.get();
+    assert(live->isReady()&&live->getLatencySamples()==0);
+    assert(live->setMusicSourceChannel(music.value));
+    auto fx=std::make_shared<LiveChannelFxGraph::FxInstance>(
+        std::move(processor),HarmonyV2Processor::catalogIdentity,"Harmony V2",512);
+    std::array<DynamicChannelFxLeaseBank::Assignment,3> rows{};
+    rows[0].id=music;rows[1].id=vocal;rows[2].id=irrelevant;
+    for(auto& row:rows)row.format=ProcessingFormat::stereo;
+    rows[1].inserts.push_back(fx);
+    DynamicChannelFxLeaseBank bank;
+    assert(DynamicChannelFxLeaseBank::prepare(1,1,rows,bank)==DynamicChannelFxLeaseBank::Fault::none);
+    const auto feed=[&](ChannelId source,int blocks){
+        for(int block=0;block<blocks;++block){
+            float l[128]{},r[128]{},dryL[128]{},dryR[128]{};
+            for(int i=0;i<128;++i){
+                const double sec=(block*128+i)/48000.;
+                l[i]=r[i]=float(.09*(std::sin(6.28318530718*261.625565*sec)+
+                    std::sin(6.28318530718*329.627557*sec)+std::sin(6.28318530718*391.995436*sec)));
+            }
+            if(source==vocal){
+                // A voiced target is meaningful negative evidence: a broken
+                // self-tap would learn these chord tones.
+                bank(vocal,l,r,128);
+                continue;
+            }
+            const float sample=l[17];
+            if(source.value!=0)bank(source,l,r,128);
+            assert(l[17]==sample&&r[17]==sample); // guide never alters source PCM
+            bank(vocal,dryL,dryR,128);
+            for(int i=0;i<128;++i)assert(std::abs(dryL[i])<1.e-8f&&std::abs(dryR[i])<1.e-8f);
+        }
+    };
+    assert(live->setMusicSourceChannel(vocal.value));
+    feed(vocal,1400);
+    assert(!live->musicKeyObservation().valid()); // bank rejects its voiced target
+    // Drain the genuine local backing left by the voiced self-tap fixture.
+    // Only after that tail is gone should a silent target stay silent while
+    // another channel supplies KEY data. Do not reset the bank or processor:
+    // exercise the same live instance throughout the source change.
+    {
+        float tailPeak=0.f;
+        for(int block=0;block<375;++block){
+            float l[128]{},r[128]{};
+            bank(vocal,l,r,128);
+            for(int i=0;i<128;++i){
+                assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+                tailPeak=std::max({tailPeak,std::abs(l[i]),std::abs(r[i])});
+            }
+        }
+        assert(tailPeak>1.e-6f);
+    }
+    assert(live->setMusicSourceChannel(music.value));
+    feed(irrelevant,1400);
+    assert(!live->musicKeyObservation().valid());
+    feed(music,1400);
+    const auto key=live->musicKeyObservation();
+    assert(key.valid()&&key.key==0&&key.scale==0);
+    feed(ChannelId{},600);
+    assert(!live->musicKeyObservation().valid());
+    feed(music,1);
+    assert(!live->musicKeyObservation().valid());
+    feed(music,1400);
+    assert(live->musicKeyObservation().valid());
+    assert(live->setMusicSourceChannel(0)); // no stale lock on UI immediately
+    assert(!live->musicKeyObservation().valid()&&live->musicSourceChannel()==0);
+}
+
 int main(){
+    verifyHarmonyV2MusicBank();
     constexpr ChannelId music{6001},vocal{6002};
     auto processor=std::make_unique<ChannelHarmonyProcessor>();
     processor->prepareToPlay(48000.,128);

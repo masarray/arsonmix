@@ -97,8 +97,12 @@ struct HarmonyV2EditorVisualProbe {
     static bool closeRaster(HarmonyV2Editor& e){
         const auto warmth=[&](bool hover,bool pressed){
             juce::Image image(juce::Image::ARGB,24,24,true);
-            juce::Graphics g(image);
-            e.close_.paintButton(g,hover,pressed);
+            // Release the Direct2D graphics context before reading the
+            // image; an active paint target has not committed its pixels.
+            {
+                juce::Graphics g(image);
+                e.close_.paintButton(g,hover,pressed);
+            }
             int total=0;
             for(int y=0;y<24;++y)for(int x=0;x<24;++x){
                 const auto p=image.getPixelAt(x,y);
@@ -106,8 +110,22 @@ struct HarmonyV2EditorVisualProbe {
             }
             return total;
         };
-        return warmth(true,false)>warmth(false,false)+150
-            &&warmth(true,true)>warmth(true,false)+150;
+        const auto idle=warmth(false,false), hover=warmth(true,false), down=warmth(true,true);
+        const bool valid=hover>idle+150&&down>hover+150;
+        if(!valid)std::cerr<<"Harmony Close raster: red ink idle="<<idle<<" hover="<<hover<<" down="<<down<<"\n";
+        return valid;
+    }
+    static bool musicSourceRouting(HarmonyV2Editor& e){
+        int selections=0;
+        e.bindMusicSources([]{return std::vector<HarmonyV2Editor::MusicSource>{{42,"Backing music"}};},
+            [&](std::uint64_t id){++selections;return (id==0||id==42)&&e.fx_.setMusicSourceChannel(id);});
+        const bool shown=e.musicKey_.isVisible()&&e.musicKey_.isEnabled()&&e.musicKey_.getButtonText()=="KEY: Manual";
+        const bool blocked=!e.applyMusicSourceChoice(41)&&e.fx_.musicSourceChannel()==0;
+        const bool selected=e.applyMusicSourceChoice(42)&&e.fx_.musicSourceChannel()==42&&
+            e.musicKey_.getButtonText()=="KEY: Manual fallback";
+        const bool reset=e.applyMusicSourceChoice(0)&&e.fx_.musicSourceChannel()==0;
+        e.bindMusicSources({},{});
+        return shown&&blocked&&selected&&reset&&selections==3&&!e.musicKey_.isVisible();
     }
     static bool powerRouting(HarmonyV2Editor& e){
         HarmonyV2Editor::HostPower state{true,false,false,false};int writes=0;
@@ -122,7 +140,11 @@ struct HarmonyV2EditorVisualProbe {
         state.rack=false;state.global=true;e.refresh();const bool globalBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
         const bool unchanged=writes==2;
         e.bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
-        return initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged&&green>3&&orange>3&&closeRaster(e);
+        const bool powerOK=initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged&&green>3&&orange>3;
+        if(!powerOK)std::cerr<<"Harmony Power: initial="<<initiallyOn<<" off="<<off<<" on="<<on
+            <<" rackBlocked="<<rackBlocked<<" globalBlocked="<<globalBlocked<<" writes="<<writes
+            <<" green="<<green<<" orange="<<orange<<"\n";
+        return powerOK&&closeRaster(e);
     }
     static bool extendedRouting(HarmonyV2Editor& e){
         const auto baseline=e.fx_.values();
@@ -318,7 +340,10 @@ int main(){
         CHECK(HarmonyV2EditorVisualProbe::hitRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::editRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::powerRouting(*h));
-        if(i==0)CHECK(HarmonyV2EditorVisualProbe::extendedRouting(*h));
+        if(i==0){
+            CHECK(HarmonyV2EditorVisualProbe::musicSourceRouting(*h));
+            CHECK(HarmonyV2EditorVisualProbe::extendedRouting(*h));
+        }
         else {
             const auto a=p->values();CHECK(!p->comparisonBActive());
             CHECK(p->toggleComparison()&&p->comparisonBActive()&&std::abs(p->values()[3]+3.5f)<.002f);
@@ -394,5 +419,14 @@ int main(){
         }
     }
     p->releaseResources();q->releaseResources();
+    // Fast chord fallback is independent of the slower key; no identity leaks.
+    HarmonyMusicGuide guide;guide.prepare(48000);guide.select(99);
+    guide.observe(98,{0,0,.4f},{0,0,.4f});CHECK(!guide.read().key.valid()&&!guide.read().chord.valid());
+    guide.observe(99,{0,0,.4f},{7,0,.4f});CHECK(guide.fresh(99)&&guide.read().chord.root==7);
+    guide.advance(13199);CHECK(guide.fresh(99)&&guide.read().chord.valid());
+    guide.advance(1);CHECK(!guide.fresh(99)&&!guide.read().chord.valid()&&guide.read().key.valid());
+    guide.advance(58800);CHECK(!guide.read().key.valid());
+    guide.observe(99,{0,0,.4f},{0,0,.4f});guide.select(100);
+    CHECK(!guide.fresh(99)&&!guide.read().key.valid()&&!guide.read().chord.valid());
     std::cout<<"Harmony V2 native adapter, state, ACK and editor smoke PASS\n";
 }

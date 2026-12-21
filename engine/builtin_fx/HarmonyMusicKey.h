@@ -29,6 +29,7 @@ struct MusicKeyEstimate final {
 struct MusicChordEstimate final {
     int root=-1,quality=-1; // 0 major, 1 minor; unknown is explicit
     float confidence=0.f;
+    int seventh=0; // semitones above root: 10, 11, or no qualified seventh
     bool valid() const noexcept{return root>=0&&root<12&&quality>=0&&quality<2;}
 };
 class MusicKeyDetector final {
@@ -49,6 +50,7 @@ public:
         chordAlpha_=static_cast<float>(1.-std::exp(-1./(fs*.045)));
         lowpassAlpha_=static_cast<float>(1.-std::exp(-2.*3.141592653589793*1500./rate));
         period_=std::max(128,static_cast<int>(std::round(fs*.10)));
+        chordPeriod_=std::max(64,static_cast<int>(std::round(fs*.05)));
         for(int i=0;i<bins;++i) {
             const double hz=130.81278265*std::pow(2.,static_cast<double>(i)/12.);
             const double step=2.*3.141592653589793*hz/fs;
@@ -80,7 +82,9 @@ public:
             if(++downCount_<decimation_)continue;
             downCount_=0;
             const float x=filtered_;
-            windowEnergy_+=static_cast<double>(x)*x;
+            const double energy=static_cast<double>(x)*x;
+            windowEnergy_+=energy;
+            chordWindowEnergy_+=energy;
             for(int k=0;k<bins;++k){
                 // Leaky complex resonator: a small constant workload on each
                 // decimated sample, not a large Goertzel burst at a callback.
@@ -112,8 +116,19 @@ public:
             peakNormalizations_=std::max(peakNormalizations_,normalized);
             if(++periodCount_>=period_){
                 periodCount_=0;
-                evaluate(static_cast<float>(std::sqrt(windowEnergy_/period_)));
+                evaluateKey(static_cast<float>(std::sqrt(windowEnergy_/period_)));
                 windowEnergy_=0.;
+            }
+            // A live chord may change well before the slower tonal center.
+            // Use the same rotors, but confirm on two separate 50 ms snapshots.
+            if(++chordPeriodCount_>=chordPeriod_){
+                chordPeriodCount_=0;
+                const auto chordEnergy=chordWindowEnergy_;
+                chordWindowEnergy_=0.;
+                constexpr double minimumRms=.002f;
+                if(std::isfinite(chordEnergy)&&chordEnergy>=minimumRms*minimumRms*chordPeriod_)
+                    beginChordScoring();
+                else rejectChordEvidence();
             }
             // Score order matches the historical major-then-minor, root 0..11
             // loop. The scoring input is a frozen chroma snapshot, so the
@@ -127,6 +142,8 @@ public:
     void resetChordEvidence() noexcept {
         chordC_.fill(0.f);chordS_.fill(0.f);chordHist_.fill(0.f);
         chord_={};chordCandidate_=-1;chordHold_=0;chordUncertain_=0;
+        chordPeriodCount_=0;chordWindowEnergy_=0.;
+        seventhCandidate_=seventhHold_=0;
         chordIndex_=24;chordBest_=chordSecond_=-1.f;chordBestCode_=-1;
     }
     int peakChordScoresPerSample() const noexcept{return peakChordScores_;}
@@ -149,12 +166,9 @@ private:
         }
         return dot/std::sqrt(cc*pp+1.e-12f);
     }
-    void evaluate(float rms) noexcept {
+    void evaluateKey(float rms) noexcept {
         scoringActive_=false;
-        chordIndex_=24;
         if(!std::isfinite(rms)||rms<0.002f) {
-            // Chords expire much sooner than global key history.
-            rejectChordEvidence();
             if(++silentFrames_>=10) {
                 current_={};hist_.fill(0.f);
                 framesSeen_=0;candidate_=-1;candidateScale_=-1;candidateHold_=0;
@@ -163,7 +177,6 @@ private:
             return;
         }
         silentFrames_=0;
-        beginChordScoring();
         std::array<float,12> chroma{};
         float sum=0.f;
         for(int i=0;i<bins;++i){
@@ -182,7 +195,7 @@ private:
         scoringRoot_=-1;scoringScale_=-1;scoringActive_=true;
     }
     void rejectChordEvidence() noexcept {
-        chordCandidate_=-1;chordHold_=0;
+        chordCandidate_=-1;chordHold_=0;seventhCandidate_=seventhHold_=0;
         if(chordUncertain_<3)++chordUncertain_;
         if(chordUncertain_>=3)chord_={};
     }
@@ -220,16 +233,28 @@ private:
         const float minimum=std::min({chordHist_[root],
             chordHist_[(root+(quality?3:4))%12],chordHist_[(root+7)%12]});
         // Reject single notes, open fifths and mixtures with no clear third.
-        // This is deliberately not a seventh/extended chord recognizer.
+        // First identify the triad; extensions must not overturn it.
         if(chordBest_<.68f||margin<.075f||minimum<.12f){
             rejectChordEvidence();return;
         }
+        const float minorSeventh=chordHist_[(root+10)%12],majorSeventh=chordHist_[(root+11)%12];
+        // Require distinctly present seventh and separate confirmation.
+        // A passing melody note or one noisy frame must not revoice the choir.
+        const int seventh=minorSeventh>=.12f&&minorSeventh-majorSeventh>=.065f?10:
+            majorSeventh>=.12f&&majorSeventh-minorSeventh>=.065f?11:0;
         if(chordCandidate_!=chordBestCode_){
             chordCandidate_=chordBestCode_;chordHold_=1;
-        }else if(chordHold_<2)++chordHold_;
+            seventhCandidate_=seventh;seventhHold_=1;
+        }else{
+            if(chordHold_<2)++chordHold_;
+            if(seventhCandidate_!=seventh){seventhCandidate_=seventh;seventhHold_=1;}
+            else if(seventhHold_<2)++seventhHold_;
+        }
         // Do not hold an obsolete chord forever during changing candidates.
         if(chordHold_>=2){
-            chord_={root,quality,margin};chordUncertain_=0;
+            const int common=chord_.root==root&&chord_.quality==quality?chord_.seventh:0;
+            chord_={root,quality,margin,seventhHold_>=2?seventhCandidate_:common};
+            chordUncertain_=0;
         }else{
             if(chordUncertain_<3)++chordUncertain_;
             if(chordUncertain_>=3)chord_={};
@@ -286,9 +311,12 @@ private:
     MusicChordEstimate chord_{};
     std::array<float,bins> chordC_{},chordS_{};
     std::array<float,12> chordHist_{};
+    int chordPeriod_=0,chordPeriodCount_=0;
+    double chordWindowEnergy_=0.;
     float chordAlpha_=0.f,chordBest_=-1.f,chordSecond_=-1.f;
     int chordCandidate_=-1,chordHold_=0,chordUncertain_=0,chordIndex_=24;
     int chordBestCode_=-1,peakChordScores_=0;
+    int seventhCandidate_=0,seventhHold_=0;
     StereoPhaseSafeFold stereoFold_{};
     std::array<float,bins> rotorC_{},rotorS_{},weight_{};
     std::array<float,bins> oscC_{},oscS_{},inC_{},inS_{};
