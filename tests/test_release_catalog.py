@@ -56,6 +56,19 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertIn('<strong data-download-count>1,245</strong>', rendered)
         self.assertIn('id="download-stat" hidden', mod.hydrate_landing(html, mod.catalog([])))
 
+    def test_storefront_placeholders_accept_copy_edits_but_reject_duplicate_slots(self):
+        html = (ROOT / "site/index.html").read_text(encoding="utf-8")
+        changed = (html.replace("Checking package…", "Please wait &amp; try later.")
+                   .replace("Checking download…", "Wait for your download.")
+                   .replace("Checking downloads…", "Please wait for downloads."))
+        verified = mod.catalog([release()])
+        rendered = mod.hydrate_landing(changed, verified)
+        self.assertIn("Ready to download · Windows v0.5.0-alpha.1", rendered)
+        self.assertIn("Download Windows installer", rendered)
+        slot = '<div class="os-note" data-release-note>Wait for your download.</div>'
+        with self.assertRaisesRegex(ValueError, "Landing template slot changed"):
+            mod.hydrate_landing(changed.replace(slot, slot * 2, 1), verified)
+
     def test_latest_per_platform_and_no_silent_fallback_from_newer_other_os(self):
         old = release("v0.5.0-alpha.2", "2026-11-08T01:00:00Z",
                       [("Linux-x86_64.AppImage", "LINUX_PROVENANCE.json"),
