@@ -512,6 +512,7 @@ public:
     std::function<void(std::uint64_t)> onFxAdd;
     std::function<void(std::uint64_t,juce::Point<int>)> onFxRack;
     std::function<void(std::uint64_t,juce::String,juce::Point<int>)> onControlMenu;
+    std::function<bool(std::uint64_t)> onDeleteTrack;
     std::function<void(FxDragPhase,std::uint64_t,std::size_t,const juce::String&,juce::Point<float>)> onFxDrag;
     juce::Rectangle<int> fxSlotBounds(std::size_t slot)const{
         if(!fold.effects||processingView()!=ProcessingView::effects||slot<std::size_t(fxFirst))return {};
@@ -769,6 +770,7 @@ public:
             const bool add=e.mods.isCtrlDown()||e.mods.isShiftDown()||e.mods.isCommandDown();
             onGroupPick(channel.id,add);
             if(add)return; // Picking members never changes the WIRE source.
+            if(isShowing())grabKeyboardFocus();
         }
         if(e.mods.isPopupMenu()&&identity){
             if(onControlMenu)onControlMenu(channel.id,"EDIT_IDENTITY",e.getScreenPosition());return;
@@ -826,6 +828,10 @@ public:
                slots.removeFromTop(fxRowHeight).contains(point)&&onFxAdd){
                 const auto id=channel.id;selectChannel(id);onFxAdd(id);return;
             }
+        }
+        if(e.mods.isPopupMenu()&&e.eventComponent==this&&channel.role=="INPUT"){
+            if(onControlMenu)onControlMenu(channel.id,"EDIT_IDENTITY",e.getScreenPosition());
+            return;
         }
         if(!e.mods.isLeftButtonDown())return;
         // Dragging receiver LVL must not re-arm OUT or hide selected cables.
@@ -925,6 +931,9 @@ public:
         submit(channel.id,scalarOp(type),double(draft),0,true);
     }
     bool keyPressed(const juce::KeyPress& key)override{
+        if(key.getKeyCode()==juce::KeyPress::deleteKey&&!key.getModifiers().isAnyModifierKeyDown()&&
+           hasKeyboardFocus(true)&&chosen&&channel.role=="INPUT"&&!pressedFx&&drag==Drag::none&&onDeleteTrack)
+            return onDeleteTrack(channel.id);
         if(key.getKeyCode()!=juce::KeyPress::escapeKey||!pressedFx)return false;
         cancelFxPointer();return true;
     }
@@ -1387,6 +1396,7 @@ public:
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
         if(projection.workspace!=p->workspace)sof=0;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;selectedEdge=0;layoutDirty=true;queue.clear();}
+        if(visualSelection&&!p->find(visualSelection))visualSelection=0;
         std::optional<MixerIntentGate::FxPickerEditorTarget> pickerEditor;
         gate.observe(*p,now(),&pickerEditor);rackGate.observe(*p,now(),&pickerEditor);pflGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
@@ -2150,6 +2160,7 @@ private:
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
     juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam,trackDeleteRequest;
+    bool trackDeleteDialogOpen=false;
     bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
 public: // Shared ribbon hardware face for the host workflow lane.
@@ -2843,19 +2854,29 @@ private:
     }
     bool canDeleteAudioTrack(std::uint64_t id) const{
         const auto* c=projection.find(id);
-        const auto ops=physicalSnapshot.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{});
-        const auto* supported=ops.getArray();
-        return c&&c->known&&c->role=="INPUT"&&routingReady()&&!projection.logicalOnly&&
-               onIntent&&trackDeleteRequest.isEmpty()&&supported&&supported->contains(juce::String("DELETE_CHANNEL"));
+        return c&&wireReady()&&!trackDeleteDialogOpen&&trackDeleteRequest.isEmpty()&&
+               projection.allows(*c,"DELETE_CHANNEL");
     }
-    void confirmDeleteAudioTrack(std::uint64_t id,const MenuContext& scope){
-        if(!matches(scope)||!canDeleteAudioTrack(id))return;
+    bool confirmDeleteAudioTrack(std::uint64_t id,const MenuContext& scope){
+        if(trackDeleteDialogOpen)return true;
+        if(!wireMatches(scope)||!canDeleteAudioTrack(id))return false;
         const auto* c=projection.find(id);
         const juce::Component::SafePointer<NativeMixerBank> safe(this);
+        trackDeleteDialogOpen=true;
         juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,"Delete audio track?",
             "Remove "+c->name+" and its routing and effects from this mixer? Audio files are not deleted.",
             "Delete Track","Cancel",this,juce::ModalCallbackFunction::create([safe,scope,id](int result){
-            if(result!=1||!safe||!safe->matches(scope)||!safe->canDeleteAudioTrack(id))return;
+            if(!safe)return;
+            safe->trackDeleteDialogOpen=false;
+            if(result!=1)return;
+            if(!safe->wireMatches(scope)||!safe->canDeleteAudioTrack(id)){
+                safe->setHostStatus("The mixer changed. Select the track and try again.");
+                return;
+            }
+            if(safe->projection.logicalOnly){
+                safe->send(id,"DELETE_CHANNEL",{},0);
+                return;
+            }
             const auto requestId="track-delete-"+juce::Uuid().toDashedString();
             auto q=std::make_unique<juce::DynamicObject>();
             q->setProperty("action","routingNativeTrackDelete");
@@ -2874,6 +2895,7 @@ private:
             auto dispatch=safe->onIntent;
             dispatch(juce::var(q.release()));
         }));
+        return true;
     }
     void showControlMenu(std::uint64_t id,juce::String action,juce::Point<int> at){
         const auto* channel=projection.find(id);
@@ -2902,10 +2924,6 @@ private:
                         (juce::StringRef(op)!=juce::StringRef("PASTE_SINGLE")||copiedFxReady));
                 }
             }
-            if(channel->role=="INPUT"&&projection.admitted){
-                menu.addSeparator();
-                menu.addItem(deleteTrackItem,juce::String::fromUTF8("Delete Audio Track…"),canDeleteAudioTrack(id));
-            }
         }
         else if(action=="SET_PFL"){
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"),!projection.logicalOnly&&projection.allows(*channel,action));
@@ -2919,6 +2937,10 @@ private:
         else{
             menu.addItem(1,juce::String::fromUTF8("MIDI Learn…"));
             if(hotkey)menu.addItem(2,juce::String::fromUTF8("Assign hotkey…"),canMap&&bool(editFxShortcut));
+        }
+        if(channel->role=="INPUT"){
+            menu.addSeparator();
+            menu.addItem(deleteTrackItem,juce::String::fromUTF8("Delete Audio Track…"),canDeleteAudioTrack(id));
         }
         const auto context=menuContext();
         const bool offline=projection.logicalOnly;
@@ -2934,7 +2956,7 @@ private:
                     safe->send(id,"WIRE_CONNECT_SILENT",decimalText(sofTarget),0);
                 return;
             }
-            if(identity&&n==deleteTrackItem){safe->confirmDeleteAudioTrack(id,context);return;}
+            if(n==deleteTrackItem){safe->confirmDeleteAudioTrack(id,context);return;}
             if(identity&&n==performanceItem){safe->openScopedPerformance(id);return;}
             if(identity&&(n==saveTrackItem||n==openTrackItem)){
                 if(safe->matchesFxContext(context))safe->startRackFile(id,n==saveTrackItem?"SAVE_TRACK":"OPEN_TRACK",0,{});
@@ -3681,6 +3703,7 @@ private:
             };
             s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup,auto at){showFxSlot(id,slot,instance,popup,at);};
             s->onControlMenu=[this](auto id,auto action,auto at){showControlMenu(id,action,at);};
+            s->onDeleteTrack=[this](auto id){return confirmDeleteAudioTrack(id,menuContext());};
             s->onFxDrag=[this](auto phase,auto id,auto slot,const auto& instance,auto point){fxDrag(phase,id,slot,instance,point);};
             s->onFxAdd=[this](auto id){showFxAdd(id);};
             s->onFxRack=[this](auto id,auto at){showFxRack(id,at);};

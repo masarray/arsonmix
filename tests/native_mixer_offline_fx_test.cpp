@@ -125,6 +125,27 @@ int main(){
     ChannelView monitor=main;monitor.id=16;monitor.role="MONITOR";
     saved.channels={input,main,monitor};
     MixerIntentGate gate;
+    check(!gate.begin(saved,13,"DELETE_CHANNEL",{},0).isObject(),"missing DELETE capability");
+    saved.ops.add("DELETE_CHANNEL");
+    auto locked=saved;locked.logicalToken.clear();
+    check(!gate.begin(locked,13,"DELETE_CHANNEL",{},0).isObject(),"no locked workspace deletion");
+    check(!gate.begin(saved,15,"DELETE_CHANNEL",{},0).isObject()&&
+          !gate.begin(saved,16,"DELETE_CHANNEL",{},0).isObject(),"MAIN and MON cannot be deleted");
+    auto removal=gate.begin(saved,13,"DELETE_CHANNEL",{},0);
+    check(removal.getProperty("operation",{})==juce::var("DELETE_CHANNEL")&&
+          removal.getProperty("workspaceToken",{})==juce::var(saved.logicalToken)&&
+          removal.getProperty("baseRevision",{})==juce::var("5")&&
+          removal.getProperty("channelId",{})==juce::var("13")&&
+          removal.getProperty("deviceEpoch",{}).isVoid(),"delete only exact logical track, not hardware");
+    check(!gate.begin(saved,13,"DELETE_CHANNEL",{},1).isObject(),"duplicate delete blocked while pending");
+    auto retired=saved;retired.revision=6;retired.channels.erase(retired.channels.begin());
+    gate.observe(retired,2);check(gate.pending.has_value(),"removal before ACK must not settle");
+    check(gate.acceptAck(ack(removal)),"exact logical ACK");
+    auto stale=saved;stale.revision=6;
+    gate.observe(stale,3);check(gate.pending.has_value(),"ACK without track removal is not sufficient");
+    gate.observe(retired,4);
+    check(!gate.pending&&gate.status=="Accepted"&&retired.find(15)&&retired.find(16),
+          "exact channel retirement preserves MAIN and MON");
     check(!gate.begin(saved,16,"LOAD_INSERT","new",0).isObject(),"MONITOR is not an FX rack");
     check(!gate.begin(saved,13,"REMOVE_INSERT","old-slot",0,0).isObject(),"captured instance required before removal");
     check(!gate.begin(saved,13,"LOAD_INSERT","new",0,1).isObject(),"do not overwrite occupied slot");
