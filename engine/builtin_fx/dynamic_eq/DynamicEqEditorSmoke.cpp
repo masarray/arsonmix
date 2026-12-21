@@ -109,15 +109,24 @@ struct EditorQualification {
         };
         const auto lit=opticalGraph(0),unlit=opticalGraph(1);
         const auto anchor=e.point(s.desired().bands[0]);
-        int warmHalo=0;
+        int warmHalo=0,maxWarming=0;
         for(int x=-25;x<-12;++x)for(int y=-24;y<2;++y){
             const auto r2=x*x+y*y;
             if(r2<19*19||r2>25*25)continue;
             const auto px=int(std::round(anchor.x))+x,py=int(std::round(anchor.y))+y;
             const auto a=lit.getPixelAt(px,py),b=unlit.getPixelAt(px,py);
-            warmHalo+=int(a.getRed())-int(b.getRed())>=6&&int(a.getRed())-int(a.getBlue())>=8;
+            const int redAdded=int(a.getRed())-int(b.getRed());
+            const int blueAdded=int(a.getBlue())-int(b.getBlue());
+            // A warm halo superimposed on a blue graph need not become orange
+            // in absolute RGB. Verify it adds sustained red-relative light.
+            const int warming=redAdded-blueAdded;
+            warmHalo+=redAdded>=6&&warming>=8;
+            maxWarming=std::max(maxWarming,warming);
         }
-        if(warmHalo<12)return fail(__LINE__);
+        if(warmHalo<12){
+            std::fprintf(stderr,"Dynamic EQ warm optical halo: %d matching pixels, max red-relative lift %d\n",warmHalo,maxWarming);
+            return fail(__LINE__);
+        }
         // Analyzer OFF retains EQ/PCM and must discard the visual envelope.
         for(int i=0;i<3;++i)click(485,535);
         if(e.analyzerMode_!=3||!e.pre_.isEmpty()||!e.post_.isEmpty()||e.displaySpectrum_.count!=0)return fail(__LINE__);
