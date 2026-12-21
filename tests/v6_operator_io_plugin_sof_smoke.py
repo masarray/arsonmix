@@ -317,13 +317,26 @@ def exercise(browser,out,width,height,tap,close_reference):
     favorite.click()
     assert manager.locator(".plugin-empty").is_visible()
     manager.locator("#pluginView").select_option("all")
+    # The native listing toggle must wait for catalog readback, not mutate the
+    # fixture UI optimistically. Verify each outgoing intent before publishing it.
+    listing_actions = "()=>window.__events.filter(e=>e.name==='arMixAction'&&e.payload.action==='setPluginListed').map(e=>e.payload)"
+    before = page.evaluate(listing_actions)
     hidden.click()
-    assert manager.locator(".plugin-empty").is_visible()
+    assert page.evaluate(listing_actions) == before + [{"action":"setPluginListed","id":"fixture-257","listed":False}]
+    expect(hidden).to_have_attribute("aria-pressed","false")
+    emit(page,"arMixCatalog",{**catalog,"items":[{**item,"hidden":True} if item["id"]=="fixture-257" else item
+                                                for item in catalog["items"]],"scanPaths":folders[:1],"scanning":False})
+    expect(manager.locator(".plugin-empty")).to_be_visible()
     manager.locator("#pluginView").select_option("hidden")
-    assert hidden.get_attribute("aria-pressed")=="true"
+    expect(hidden).to_have_attribute("aria-pressed","true")
+    before = page.evaluate(listing_actions)
     hidden.click()
-    assert manager.locator(".plugin-empty").is_visible()
+    assert page.evaluate(listing_actions) == before + [{"action":"setPluginListed","id":"fixture-257","listed":True}]
+    expect(hidden).to_have_attribute("aria-pressed","true")
+    emit(page,"arMixCatalog",{**catalog,"scanPaths":folders[:1],"scanning":False})
+    expect(manager.locator(".plugin-empty")).to_be_visible()
     manager.locator("#pluginView").select_option("all")
+    expect(hidden).to_have_attribute("aria-pressed","false")
     manager.locator("#pluginSearch").fill("")
     assert assert_column_alignment(manager)["columns"]==7
     print("PASS V6 controls, shared 16px Lucide masks, favorite/hide/filter round-trip",width,flush=True)
