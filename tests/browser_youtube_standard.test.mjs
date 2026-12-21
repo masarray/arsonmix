@@ -278,9 +278,9 @@ test('Block ads checkmark requires the page registration receipt in addition to 
 test('broker rearms after a detached DevTools session and retries only known failures', () => {
     const detach = broker.split('void OnDevToolsAgentDetached(')[1].split('void OnDevToolsMethodResult')[0];
     assert.match(detach, /pageFilterRequest_=0;\s*pageFilterId_\.clear\(\)/);
-    assert.match(detach, /pageFilterRetryAt_=filterWanted_\?/);
+    assert.match(detach, /pageFilterRetryAt_=wantYouTubePageScript\(\)\?/);
     const reply = broker.split('void OnDevToolsMethodResult(')[1].split('if\(!mediaRequest_')[0];
-    assert.match(reply, /if\(filterWanted_!=adding\)[\s\S]*?configurePageFilter\(\)/);
+    assert.match(reply, /if\(wantYouTubePageScript\(\)!=adding\)[\s\S]*?configurePageFilter\(\)/);
     const retry = broker.split('void retryPageFilter()')[1].split('static int filterKind')[0];
     assert.match(retry, /pageFilterAttempts_<3\?/);
     assert.match(retry, /if\(pageFilterRequest_\)return;/);
@@ -357,4 +357,15 @@ test('explicit page receipt reports only executed work for the expected address'
     assert.match(broker,/case O::probeAdPage:[\s\S]*probeAdPage\(b,e\)/);
     assert.match(broker,/if\(loading\)invalidateAdPageReceipt\(\)/);
     assert.match(broker,/pageLoading_\|\|!frame\|\|frame->GetURL\(\).ToString\(\)!=pageReceiptUrl_/);
+});
+
+test('site exception belongs to the top-level host, not the request or embedded frame', () => {
+    const handler = broker.split('cef_return_value_t OnBeforeResourceLoad(')[1].split('void OnAfterCreated(')[0];
+    assert.match(handler, /browser->GetMainFrame\(\);main&&isSiteExcepted\(main->GetURL\(\).ToString\(\)\)/);
+    assert.doesNotMatch(handler, /isSiteExcepted\(frame->GetURL/);
+    assert.match(broker, /isNavigation\|\|isDownload/);
+    assert.match(broker, /CefParseURL\(mainUrl,parts\)&&siteExceptions_\.contains\(CefString\(&parts\.host\)/);
+    assert.match(broker, /frame->GetURL\(\).ToString\(\)!=url\|\|isSiteExcepted\(url\)/);
+    assert.match(broker, /return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
+    assert.match(broker, /holdYouTubeNavigation\(url,wantYouTubePageScript\(\),/);
 });

@@ -5,6 +5,7 @@ on:
       - 'engine/browser/BrowserShieldsSiteExceptions.h'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
       - 'tests/browser_shields_site_exceptions_test.cpp'
+      - 'tests/browser_youtube_standard.test.mjs'
       - '.github/workflows/browser-shields-site-policy.yml'
 permissions:
   contents: read
@@ -26,3 +27,5 @@ jobs:
           result=0
           "$RUNNER_TEMP/site-policy-test" $'www.youtube.com\nother.test\n' || result=$?
           test "$result" -eq 2
+      - name: Verify broker policy and existing page-script path
+        run: node --test tests/browser_youtube_standard.test.mjs
