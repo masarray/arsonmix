@@ -18,72 +18,63 @@ constexpr FxCaptionPower captionPowerFromReadback(bool known, BuiltInFxBypass by
     return FxCaptionPower::unavailable;
 }
 
-// Conventional caption key. Its mask/hitbox stays fixed; hover and press
-// move light inside the graphite face, not the whole caption or layout.
+// The same optical state colours apply to every FX faceplate. Keep the
+// old face arguments source-compatible; they are not palette overrides.
+inline constexpr juce::uint32 fxCaptionOnGreen=0xff52ff78u;
+inline constexpr juce::uint32 fxCaptionOffOrange=builtInFxBypassAmber;
+struct SonKuCaptionInk { juce::Colour top,bottom,border,ink; };
+inline SonKuCaptionInk sonKuCaptionInk(FxCaptionPower state,bool enabled,bool hover,bool down) {
+    const bool active=state==FxCaptionPower::active;
+    const bool bypassed=state==FxCaptionPower::bypassed||state==FxCaptionPower::inheritedBypass;
+    const bool interactive=enabled&&(active||state==FxCaptionPower::bypassed);
+    hover=hover&&interactive;down=down&&interactive;
+    const auto ink=juce::Colour(bypassed?fxCaptionOffOrange:active?fxCaptionOnGreen:0xff7d8b90u);
+    return {juce::Colour(active?(down?0xff214f36u:hover?0xff32644cu:0xff264936u):
+                bypassed?(hover?0xff654028u:0xff503524u):0xff39444bu),
+            juce::Colour(active?0xff112c21u:bypassed?0xff392820u:0xff1b2429u),
+            active||bypassed?ink.withAlpha(active?.9f:hover?.74f:.58f):juce::Colour(0xff637179u),ink};
+}
+
 inline void paintFxCaptionPower(juce::Graphics& g,juce::Rectangle<float> bounds,
     FxCaptionPower state,bool hover,bool down,bool focus,
-    FxCaptionPowerFace face=FxCaptionPowerFace::graphite) {
+    FxCaptionPowerFace =FxCaptionPowerFace::graphite) {
     if(bounds.getWidth()<8.f||bounds.getHeight()<8.f)return;
     const bool active=state==FxCaptionPower::active;
     const bool bypassed=state==FxCaptionPower::bypassed||state==FxCaptionPower::inheritedBypass;
     const bool interactive=active||state==FxCaptionPower::bypassed;
     hover=hover&&interactive;down=down&&interactive;
-    const bool geqGreen=active&&face==FxCaptionPowerFace::geq31Figma;
-    const bool limiterGreen=active&&face==FxCaptionPowerFace::limiterGreen;
-    const bool alosis=face==FxCaptionPowerFace::alosisMachined;
-    const bool figmaGreen=active&&(face==FxCaptionPowerFace::geq31Figma||limiterGreen||alosis);
-    const auto r=bounds.reduced(alosis?.6f:1.f);
-    const float radius=std::min(face==FxCaptionPowerFace::geq31Figma?4.f:alosis?6.f:5.f,r.getHeight()*.24f);
+    const auto palette=sonKuCaptionInk(state,true,hover,down);
+    const auto r=bounds.reduced(1.f);
+    const float radius=std::min(4.f,r.getHeight()*.24f);
     g.setColour(juce::Colour(0x81060b0f));
     g.fillRoundedRectangle(r.translated(0,.85f),radius);
-    const auto head=juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
-        active?(geqGreen?(down?0xff214f36u:hover?0xff32644cu:0xff264936u):alosis?(down?0xff253e36u:hover?0xff33584au:0xff294640u):limiterGreen?(down?0xff245434u:hover?0xff2a6e44u:0xff235539u):
-            (down?0xff244f5du:hover?0xff326b7eu:0xff285969u)):0xff343e44u);
-    const auto foot=juce::Colour(bypassed?0xff392820u:active?(geqGreen?0xff112c21u:alosis?0xff121f20u:limiterGreen?0xff173b28u:0xff214653u):0xff1b2429u);
-    g.setGradientFill(juce::ColourGradient(head,r.getX(),r.getY(),
-        foot,r.getX(),r.getBottom(),false));
+    g.setGradientFill(juce::ColourGradient(palette.top,r.getTopLeft(),palette.bottom,r.getBottomLeft(),false));
     g.fillRoundedRectangle(r,radius);
-    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?(geqGreen?0xff52ff78u:alosis?0xffa7ffdbu:limiterGreen?0xff91ffadu:0xffadf8ffu):0xff7d8b90u);
-    g.setColour((active||bypassed)?ink.withAlpha(active?(alosis?.56f:.92f):hover?.74f:.58f):
-        juce::Colour(focus?0xbbb0d6d7u:0xff637179u));
+    g.setColour(focus&&!active&&!bypassed?juce::Colour(0xffafd5d9):palette.border);
     g.drawRoundedRectangle(r,radius,active||focus?1.15f:.75f);
     g.setColour(juce::Colour(down?0x3506080bu:0x23ffffffu));
     g.drawHorizontalLine(int(r.getY()+2.f),r.getX()+4.f,r.getRight()-4.f);
-    const float cx=r.getCentreX(),cy=r.getCentreY()+(down?.8f:0.f);
-    const float scale=alosis?1.10f:std::min(r.getWidth(),r.getHeight())/22.f;
+    const float cx=r.getCentreX(),cy=r.getCentreY()+(down?.7f:0.f);
+    const float scale=std::min(r.getWidth(),r.getHeight())/22.f;
     const float rr=6.f*scale;
-    if(active) {
-        const auto cyan=juce::Colour(figmaGreen?0xff38f568u:0xff23dcffu);
-        g.setGradientFill(juce::ColourGradient(cyan.withAlpha(down?.75f:hover?.65f:alosis?.22f:.54f),cx,cy,
-            cyan.withAlpha(0.f),cx+11.f*scale,cy,true));
-        g.fillEllipse(cx-11.f*scale,cy-11.f*scale,22.f*scale,22.f*scale);
+    if(active||bypassed) {
+        const auto light=palette.ink;
+        g.setGradientFill(juce::ColourGradient(light.withAlpha(active?.36f:.23f),cx,cy,
+            light.withAlpha(0.f),cx+10.f*scale,cy,true));
+        g.fillEllipse(cx-10.f*scale,cy-10.f*scale,20.f*scale,20.f*scale);
     }
     juce::Path symbol;
     constexpr float angle=.77f;
-    symbol.addCentredArc(cx,cy+.55f*scale,rr,rr,0.f,angle,
-        juce::MathConstants<float>::twoPi-angle,true);
+    symbol.addCentredArc(cx,cy+.55f*scale,rr,rr,0.f,angle,juce::MathConstants<float>::twoPi-angle,true);
     symbol.startNewSubPath(cx,cy-8.f*scale);
     symbol.lineTo(cx,cy-.4f*scale);
-    const auto stroke=[](float w){return juce::PathStrokeType(w,
+    const auto stroke=[](float width){return juce::PathStrokeType(width,
         juce::PathStrokeType::curved,juce::PathStrokeType::rounded);};
     g.setColour(juce::Colour(0xc0091014));
     g.strokePath(symbol,stroke(2.3f*scale),juce::AffineTransform::translation(0,.35f));
-    g.setColour(ink);
-    g.strokePath(symbol,stroke((geqGreen?1.75f:1.55f)*scale));
+    g.setColour(palette.ink);
+    g.strokePath(symbol,stroke(1.75f*scale));
 }
-// Kept for the flagship palette inspection and existing native test API.
-struct SonKuCaptionInk { juce::Colour top,bottom,border,ink; };
-inline SonKuCaptionInk sonKuCaptionInk(FxCaptionPower state,bool enabled,bool hover,bool down) {
-    hover=enabled&&hover;down=enabled&&down;
-    const bool bypassed=state==FxCaptionPower::bypassed||state==FxCaptionPower::inheritedBypass;
-    const bool active=state==FxCaptionPower::active;
-    const auto ink=juce::Colour(bypassed?builtInFxBypassAmber:active?0xffadf8ffu:0xff7d8b90u);
-    return {juce::Colour(bypassed?(hover?0xff593b27u:0xff503524u):
-                active?(down?0xff244f5du:hover?0xff326b7eu:0xff285969u):0xff343e44u),
-            juce::Colour(bypassed?0xff392820u:active?0xff214653u:0xff1b2429u),
-            ink.withAlpha(active?.92f:hover?.74f:.58f),ink};
-}
-
 // Keep existing editor call sites on the same renderer. Disabling a command
 // suppresses pointer feedback, not the last accepted ON/OFF indication.
 inline void paintSonKuCaptionPower(juce::Graphics& g,juce::Rectangle<float> r,

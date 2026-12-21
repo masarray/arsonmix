@@ -18,9 +18,9 @@ public:
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
 
-    // Use the same Close action and glyph on the wider machined Alosis header.
-    void useMachinedLens() noexcept { machinedLens_=true; }
-    void useGeq31Lens() noexcept { geq31Lens_=true; }
+    // Legacy faceplate calls remain source-compatible; Close is now one face.
+    void useMachinedLens() noexcept {}
+    void useGeq31Lens() noexcept {}
 
     void paintButton(juce::Graphics& g,bool over,bool down) override {
         const auto enabled=isEnabled();
@@ -28,13 +28,14 @@ public:
         const auto hit=getLocalBounds().toFloat();
         const auto extent=juce::jmin(iconExtent,juce::jmin(hit.getWidth(),hit.getHeight())-2.f);
         if(extent<8.f)return;
-        const auto face=machinedLens_?hit.reduced(.6f):hit.withSizeKeepingCentre(extent,extent);
-        const auto top=pressed?0xff9d3044u:hover?0xff5c303du:geq31Lens_?0xff506b7bu:machinedLens_?0xff44343du:0xff34313cu;
-        const auto bottom=pressed?0xff6b2033u:hover?0xff462631u:geq31Lens_?0xff213a48u:machinedLens_?0xff221820u:0xff292631u;
-        const auto border=pressed?0xffffb1bdu:hover?0xffd67d90u:geq31Lens_?0xff899ba4u:machinedLens_?0x8fffaaa7u:0xff686071u;
+        const auto face=hit.withSizeKeepingCentre(extent,extent);
+        // Palette matched to the approved WebView shared contextual buttons.
+        const auto top=pressed?0xffef3e50u:hover?0xff633840u:0xff3e5866u;
+        const auto bottom=pressed?0xffc52d40u:hover?0xff48292fu:0xff293e4bu;
+        const auto border=pressed?0xffee8b93u:hover?0xffb27078u:0xff788d98u;
         juce::Graphics::ScopedSaveState saved(g);
         if(!enabled)g.beginTransparencyLayer(.55f);
-        const float radius=geq31Lens_?4.f:machinedLens_?6.f:5.f;
+        constexpr float radius=4.f;
         if(pressed){
             g.setColour(juce::Colour(0xbaff3658u));
             g.drawRoundedRectangle(face.expanded(.55f),radius+.55f,1.5f);
@@ -54,8 +55,8 @@ public:
                 juce::Colour(0x00a2dce9u),c.x+face.getWidth()*.49f,c.y,true));
             g.fillRoundedRectangle(face.reduced(1.f),3.f);
         }
-        g.setColour(juce::Colour(machinedLens_&&!pressed?0xffffaaa7u:0xfff4f8fau));
-        const auto glyphExtent=machinedLens_?18.f:extent;
+        g.setColour(juce::Colour(0xfff4f8fau));
+        const auto glyphExtent=extent;
         if(glyphExtent>0.f)
             g.fillPath(icon_,juce::AffineTransform::scale(glyphExtent/24.f)
                        .translated(hit.getCentreX()-glyphExtent*.5f,hit.getCentreY()-glyphExtent*.5f));
@@ -64,8 +65,6 @@ public:
 private:
     // Parse once per UI instance, never on repaint.
     const juce::Path icon_=juce::Drawable::parseSVGPath(svgPath);
-    bool machinedLens_=false;
-    bool geq31Lens_=false;
 };
 } // namespace armix::ui
 
