@@ -2690,6 +2690,17 @@ public:
             const std::function<bool()>& beforePublish={},int liveFadeFrames=0,
             const std::function<bool()>& stillValid={},bool dormantRemoval=false,
             armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+        return removeNativeInputChannels(expectedEpoch,expectedPcmRevision,expectedRosterRevision,
+            std::span<const armix::mixer::ChannelId>{&id,1},outputsDisarmed,beforePublish,liveFadeFrames,
+            stillValid,dormantRemoval,retirementMode);
+    }
+
+    NativeBusResult removeNativeInputChannels(std::uint64_t expectedEpoch,
+            std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
+            std::span<const armix::mixer::ChannelId> ids,bool outputsDisarmed,
+            const std::function<bool()>& beforePublish,int liveFadeFrames=0,
+            const std::function<bool()>& stillValid={},bool dormantRemoval=false,
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2702,25 +2713,29 @@ public:
            expectedRosterRevision!=nativeAccepted_.graph.roster.revision()){
             reply.error="STALE_NATIVE_TRACK_DELETE";return reply;
         }
-        const auto* target=nativeAccepted_.graph.roster.find(id);
-        if(!target||target->role!=ChannelRole::input){
-            reply.error="NATIVE_INPUT_ID_UNAVAILABLE";return reply;
+        if(ids.empty()||(ids.size()>1&&(!outputsDisarmed||!beforePublish))){
+            reply.error="NATIVE_TRACK_DELETE_EDIT_REJECTED";return reply;
         }
+        const auto id=ids.front();
         try {
             auto roster=nativeAccepted_.graph.roster;
-            const auto edited=roster.removeInputAndDisconnect(expectedRosterRevision,id);
+            const auto edited=roster.removeInputsAndDisconnect(expectedRosterRevision,ids);
             if(!edited.ok()){
                 reply.error="NATIVE_TRACK_DELETE_EDIT_REJECTED";return reply;
             }
+            std::unordered_set<std::uint64_t> removed;
+            removed.reserve(ids.size());
+            for(const auto channel:ids)removed.insert(channel.value);
+            const auto wasRemoved=[&](ChannelId channel){return removed.contains(channel.value);};
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
-                [id](const auto& source){return source.id==id;}),
+                [&](const auto& source){return wasRemoved(source.id);}),
                 inputs.end());
             DynamicChannelFxLeaseBank bank;
-            if(DynamicChannelFxLeaseBank::reuseWithoutChannel(
-                   expectedEpoch,expectedPcmRevision+1,
-                   *nativeAccepted_.fxOwners,id,bank)!=
+            if(DynamicChannelFxLeaseBank::reuseRetainedChannels(
+                   expectedEpoch,expectedPcmRevision+1,*nativeAccepted_.fxOwners,
+                   [&](ChannelId channel){return !wasRemoved(channel);},bank)!=
                    DynamicChannelFxLeaseBank::Fault::none){
                 reply.error="NATIVE_TRACK_FX_RELEASE_REJECTED";return reply;
             }
@@ -2755,10 +2770,13 @@ public:
             nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=published.revision;
             reapplyExternalOutputsSameEpoch();
-            std::erase_if(waitingAsioInputs_,[id](const auto& pin){return pin.id==id;});
-            if(logicalInputs_.assignedPort(id.value)){
-                (void)logicalInputs_.assign(id.value,0);++logicalInputRevision_;
-            }
+            std::erase_if(waitingAsioInputs_,[&](const auto& pin){return wasRemoved(pin.id);});
+            bool logicalChanged=false;
+            for(const auto removed:ids)
+                if(logicalInputs_.assignedPort(removed.value)){
+                    (void)logicalInputs_.assign(removed.value,0);logicalChanged=true;
+                }
+            if(logicalChanged)++logicalInputRevision_;
             nativeStructureLive_=true;
             nativeMeterEpoch_.store(0,std::memory_order_release);
             reply.accepted=true;reply.error="";

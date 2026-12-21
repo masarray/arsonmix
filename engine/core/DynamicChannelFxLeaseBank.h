@@ -382,10 +382,19 @@ public:
             DynamicChannelFxLeaseBank& destination) {
         if(!removed.value||!epoch||epoch!=prior.epoch_||
            revision<=prior.revision_)return Fault::invalidEpoch;
+        return reuseRetainedChannels(epoch,revision,prior,
+            [removed](ChannelId id){return id!=removed;},destination);
+    }
+
+    template<class Retains>
+    static Fault reuseRetainedChannels(std::uint64_t epoch,std::uint64_t revision,
+            const DynamicChannelFxLeaseBank& prior,Retains retains,
+            DynamicChannelFxLeaseBank& destination) {
+        if(!epoch||epoch!=prior.epoch_||revision<=prior.revision_)return Fault::invalidEpoch;
         std::vector<Assignment> retained;
         retained.reserve(prior.rows_.size());
         for(const auto& row:prior.rows_){
-            if(row.id==removed)continue;
+            if(!retains(row.id))continue;
             Assignment item;
             item.id=row.id;item.format=row.format;
             item.rackBypassed=row.rackBypassed;
@@ -395,7 +404,7 @@ public:
             retained.push_back(std::move(item));
         }
         auto external=prior.external_;
-        if(external.id==removed)external={};
+        if(external.id.value&&!retains(external.id))external={};
         return prepare(epoch,revision,retained,destination,std::move(external));
     }
 

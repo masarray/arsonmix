@@ -38,7 +38,36 @@ static void verifyIndependentCaptureBinding() {
     valid(registry.resolve(15,changed).status==R::Resolution::needsRemap);
 }
 
+static void verifyBulkTrackRemoval() {
+    DeviceIndependentMixerSession session;
+    valid(session.initialized());
+    const auto main=session.mainId();
+    const auto startingCount=session.roster().size();
+    std::vector<ChannelEdit> add;
+    for(std::size_t i=0;i<300;++i){
+        ChannelEdit e;e.kind=ChannelEdit::Kind::add;e.role=ChannelRole::input;
+        e.position=i;e.text="Track "+std::to_string(i+1);e.connectMainOnCreate=true;
+        add.push_back(std::move(e));
+    }
+    const auto created=session.edit(session.revision(),add);
+    valid(created.accepted()&&created.createdIds.size()==300);
+    const auto survivor=created.createdIds[150];
+    const auto rev=session.revision();
+    auto removed=created.createdIds;
+    removed.erase(removed.begin()+150);
+    valid(!session.removeInputs(rev-1,removed).accepted());
+    valid(!session.removeInputs(rev,std::array{removed.front(),removed.front()}).accepted());
+    valid(!session.removeInputs(rev,std::array{removed.front(),main}).accepted());
+    valid(!session.removeInputs(rev,std::array{removed.front(),id(999999)}).accepted());
+    valid(session.revision()==rev&&session.roster().size()==startingCount+300);
+    valid(session.removeInputs(rev,removed).accepted());
+    valid(session.revision()==rev+1&&session.roster().size()==startingCount+1&&session.mainId()==main);
+    const auto* track=session.roster().find(survivor);
+    valid(track&&track->sends.size()==1&&track->sends[0].destination==main);
+}
+
 int main() {
+    verifyBulkTrackRemoval();
     verifyIndependentCaptureBinding();
     DeviceIndependentMixerSession logical;
     valid(logical.initialized());
@@ -304,5 +333,5 @@ int main() {
     DeviceIndependentMixerSession recovered;
     valid(recovered.restore(restored.roster()));
     valid(recovered.roster().find(returnId)->insertCatalogIds==wet->insertCatalogIds);
-    std::cout<<"Device-independent logical mixer: 9 scenarios PASS\n";
+    std::cout<<"Device-independent logical mixer: 10 scenarios PASS\n";
 }

@@ -580,7 +580,7 @@ test('physical source validation precedes secondary continuity and requested rec
 test('active track retirement attempts channel-local continuity before secondary disarm',()=>{
  const source=main.split('if(action=="routingNativeTrackDelete") {').at(-1).split('auto ack=')[0];
  assert.match(source,/removeNativeInputChannelLive\(ep,rev,roster,target,armix::mixer::RetirementCommitMode::begin\)/);
- assert.match(source,/\},true,\[&\]\(const auto& gate\)\{[\s\S]*?removeNativeInputChannelGated\(ep,rev,roster,target,gate\)/);
+ assert.match(source,/\},targets\.size\(\)==1,\[&\]\(const auto& gate\)\{[\s\S]*?removeNativeInputChannelGated\(ep,rev,roster,target,gate\)/);
  const attempt=engine.split('LiveDryRoutingLab::NativeBusResult removeNativeInputChannelLive(')[1].split('LiveDryRoutingLab::NativeBusResult removeNativeInputChannel(')[0];
  assert.match(attempt,/secondaryOutput_\.captureProducerTicket\(\)==ticket/);
  assert.doesNotMatch(attempt,/disarmSecondaryOutput|secondaryOutput_\.disarm|topologyPublicationMute_\.store/);

@@ -176,6 +176,7 @@ public:
             ack.error=reason;return ack;
         };
         armix::mixer::DeviceIndependentMixerSession::Result result;
+        std::vector<ChannelId> removedChannels;
         if(operation=="CREATE_CHANNEL") {
             edit.kind=ChannelEdit::Kind::add;
             edit.role=Role::input;
@@ -212,13 +213,28 @@ public:
                 result=editor_.createGroupForSelected(expected,std::span<const ChannelId>{selected},name);
             }
         } else if(operation=="REMOVE_BUS") {
+            removedChannels.push_back(id);
             result=editor_.removeBus(expected,id);
         } else if(operation=="DELETE_CHANNEL") {
-            if(!document_.logicalOnly &&
-               std::find(document_.legacyIds.inputs.begin(),document_.legacyIds.inputs.end(),id)
-                   !=document_.legacyIds.inputs.end())
-                return bad("LEGACY_INPUT_REQUIRED");
-            result=editor_.removeInput(expected,id);
+            const auto rawIds=payload.getProperty("channelIds",{});
+            if(rawIds.isVoid())removedChannels.push_back(id);
+            else {
+                const auto* ids=rawIds.getArray();
+                if(!ids||ids->size()<2||std::size_t(ids->size())>editor_.roster().size()||(*ids)[0]!=rawId)
+                    return bad("INVALID_LOGICAL_CHANNEL_SELECTION");
+                removedChannels.reserve(ids->size());
+                for(const auto& raw:*ids){
+                    std::uint64_t channel=0;
+                    if(!armix::session::parseDecimal(raw,channel)||!channel)
+                        return bad("INVALID_LOGICAL_CHANNEL_SELECTION");
+                    removedChannels.push_back({channel});
+                }
+            }
+            if(!document_.logicalOnly&&std::any_of(removedChannels.begin(),removedChannels.end(),[&](auto target){
+                return std::find(document_.legacyIds.inputs.begin(),document_.legacyIds.inputs.end(),target)
+                       !=document_.legacyIds.inputs.end();
+            }))return bad("LEGACY_INPUT_REQUIRED");
+            result=editor_.removeInputs(expected,removedChannels);
         } else if(operation=="RENAME_CHANNEL") {
             edit.kind=ChannelEdit::Kind::rename;
             edit.text=text.toStdString();
@@ -518,14 +534,17 @@ public:
         // Delete never keeps a dangling native insert/preset from the removed
         // ChannelId; no vendor destructors or PCM are touched here.
         if(operation=="DELETE_CHANNEL" || operation=="REMOVE_BUS") {
-            std::erase_if(document_.request.sources,
-                [&](const auto& source){return source.id==id;});
-            (void)document_.logicalInputs.assign(id.value,0);
-            (void)document_.logicalOutputs.clear(id.value);
-            std::erase_if(document_.externalOutputs,[&](const auto& patch){return patch.channel==id;});
-            std::erase_if(document_.wasapiExternalOutputs,[&](const auto& patch){return patch.channel==id;});
-            std::erase_if(document_.waitingAsioInputs,
-                [&](const auto& source){return source.id==id;});
+            const auto absent=[&](ChannelId target){
+                return std::find(removedChannels.begin(),removedChannels.end(),target)!=removedChannels.end();
+            };
+            std::erase_if(document_.request.sources,[&](const auto& source){return absent(source.id);});
+            for(const auto removed:removedChannels){
+                (void)document_.logicalInputs.assign(removed.value,0);
+                (void)document_.logicalOutputs.clear(removed.value);
+            }
+            std::erase_if(document_.externalOutputs,[&](const auto& patch){return absent(patch.channel);});
+            std::erase_if(document_.wasapiExternalOutputs,[&](const auto& patch){return absent(patch.channel);});
+            std::erase_if(document_.waitingAsioInputs,[&](const auto& source){return absent(source.id);});
             document_.inserts.erase(std::remove_if(
                 document_.inserts.begin(),document_.inserts.end(),
                 [&](const auto& fx){return !editor_.roster().find(fx.channel);}),
