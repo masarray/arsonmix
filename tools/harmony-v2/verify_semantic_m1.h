@@ -34,13 +34,24 @@ inline bool verifySemanticM1(){
     auto dry=tone(),dryR=dry;const auto mixZeroReference=dry;
     r.process(dry.data(),dryR.data(),int(dry.size()));
     if(dry!=mixZeroReference||dryR!=mixZeroReference)return false; // dry path stays sample-exact
-    constexpr float lead=329.62756f; // E4: D minor has a different fifth than C major
-    PreparedControls prepared{};if(!core.prepareControls(manual,prepared))return false;
-    HarmonyMusicalGesture manualVoice,guideVoice;
-    manualVoice.observe(lead,.97f);guideVoice.observe(lead,.97f);
-    const auto before=manualVoice.plan(lead,prepared,rate);
-    const auto after=guideVoice.plan(lead,prepared,rate,learned.key,Scale::major);
-    if(std::abs(before.ratios[1]-after.ratios[1])<.03f)return false;
+    // Exercise the real per-frame voicing twice with identical lead PCM.
+    // The manual/key-follow switch must change the backing target, not the dry samples.
+    manual.mix=.35f;if(!r.setControls(manual))return false;
+    auto eLead=mixZeroReference;
+    for(std::size_t i=0;i<eLead.size();++i){
+        const double phase=2*pi*329.62756*i/rate;
+        eLead[i]=float(.23*std::sin(phase)+.12*std::sin(2*phase)+.05*std::sin(3*phase));
+    }
+    dry=eLead;dryR=dry;r.process(dry.data(),dryR.data(),int(dry.size()));
+    const auto guidedRatios=r.voiceRatios();
+    r.setMusicKey(-1);
+    dry=eLead;dryR=dry;r.process(dry.data(),dryR.data(),int(dry.size()));
+    const auto manualRatios=r.voiceRatios();
+    bool changed=false;
+    for(std::size_t i=0;i<guidedRatios.size();++i)
+        changed|=guidedRatios[i]>0.f&&manualRatios[i]>0.f&&
+                 std::abs(guidedRatios[i]-manualRatios[i])>.03f;
+    if(!changed)return false;
     guide.advance(72000);
     if(guide.estimate().valid())return false;
     guide.observe(41,guideTrack.data(),guideTrack.data(),128);
