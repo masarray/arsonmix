@@ -7,6 +7,7 @@
 #include "HarmonyV3Layout.h"
 #include "HarmonyControlUX.h"
 #include "../../../src/FxCaptionPowerControl.h"
+#include "../../../src/ArSonFloatingCloseButton.h"
 #include <BinaryData.h>
 #include <functional>
 #include <memory>
@@ -21,6 +22,7 @@ public:
     using Values=ParameterValues;
     struct HostPower {bool valid=false,slot=false,rack=false,global=false;};
     struct UserPreset {juce::String id,name;};
+    struct MusicSource {std::uint64_t id=0;juce::String name;};
     explicit HarmonyV2Editor(HarmonyV2Processor& p):AudioProcessorEditor(p),fx_(p) {
         setOpaque(true);setResizable(false,false);
         skin_.largeKnob=loadImage("hv2_knob_pitch_png");
@@ -98,6 +100,16 @@ public:
         bypass_.onClick=[this]{if(!available()||!writePower_||!readPower_)return;
             const auto s=readPower_();if(s.valid&&!s.rack&&!s.global){(void)writePower_(!s.slot);refresh();}
         };
+        musicKey_.setComponentID("harmony-v2.music-key");
+        musicKey_.setTitle("Harmony music KEY source");
+        musicKey_.setLookAndFeel(&skin_);
+        musicKey_.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
+        musicKey_.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff18404b));
+        musicKey_.onClick=[this]{showMusicSources();};
+        addChildComponent(musicKey_);
+        close_.setComponentID("harmony-v2.close");
+        close_.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
+        addAndMakeVisible(close_);
         for(std::size_t i=0;i<voice_.size();++i){
             auto& b=voice_[i];b.setLookAndFeel(&skin_);b.setComponentID("harmony-v2.voice-"+juce::String(int(i+1)));
             b.setButtonText("");b.setTitle("Up to "+juce::String(int(i+1))+" backing voices");
@@ -120,9 +132,14 @@ public:
         for(juce::TextButton* b:{&ab_,static_cast<juce::TextButton*>(&bypass_)})b->setLookAndFeel(nullptr);
         for(auto& b:voice_)b.setLookAndFeel(nullptr);
         for(auto& b:entry_)b.setLookAndFeel(nullptr);
+        musicKey_.setLookAndFeel(nullptr);
     }
     bool artworkReady() const noexcept {return artworkReady_;}
     void bindHostAccess(std::function<bool()> access){access_=std::move(access);refresh();}
+    void bindMusicSources(std::function<std::vector<MusicSource>()> sources,
+                          std::function<bool(std::uint64_t)> select){
+        listMusicSources_=std::move(sources);selectMusicSource_=std::move(select);refresh();
+    }
     void bindHostPower(std::function<bool(bool)> write,std::function<HostPower()> read){
         writePower_=std::move(write);readPower_=std::move(read);refresh();
     }
@@ -137,7 +154,8 @@ public:
         key_.setBounds(rect(layout::key));scale_.setBounds(rect(layout::scale));mode_.setBounds(rect(layout::mode));
         for(std::size_t i=0;i<dials_.size();++i)dials_[i].setBounds(rect(layout::dials[i]));
         for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
-        bypass_.setBounds(rect(layout::bypass).withSizeKeepingCentre(24,24));
+        bypass_.setBounds(rect(layout::bypass));close_.setBounds(rect(layout::close));
+        musicKey_.setBounds(338,66,165,24);
         for(std::size_t i=0;i<layout::lcds.size();++i)entry_[i].setBounds(rect(layout::lcds[i]));
         entry_[6].setBounds(rect(layout::hpValue));entry_[7].setBounds(rect(layout::lpValue));
     }
@@ -179,7 +197,7 @@ public:
         if(!artworkReady_)text(g,"Artwork unavailable",200,253,440,20,12.f,0xffe6a65b);
     }
     void paintOverChildren(juce::Graphics& g) override {
-        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),48,bypassGate_);
+        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),layout::captionHeight,bypassGate_);
     }
 private:
     armix::ui::BuiltInFxBypass bypassGate_=armix::ui::BuiltInFxBypass::none;
@@ -344,6 +362,8 @@ private:
             panel(g,{0.f,0.f,float(layout::width),float(layout::height)},8.f,0xff33414a,0xff101820,0xff56636c);
             panel(g,rect(layout::headerInterior).toFloat(),6.f,0xff34444d,0xff202e37);
             panel(g,rect(layout::content).toFloat(),7.f,0xff26343d,0xff15212b);
+            paintHardwareOrnaments(g);
+            paintPianoBezel(g);
             panel(g,rect(layout::bottomInterior).toFloat(),7.f,0xff101920,0xff222d35);
             panel(g,rect(layout::filterReadouts).toFloat(),7.f,0xff0a1218,0xff16232b,0xff364c57);
             g.setColour(juce::Colour(0xff344f5e));g.fillRoundedRectangle({294.f,340.f,252.f,4.f},2.f);
@@ -387,18 +407,80 @@ private:
                 juce::Justification::centredLeft,juce::Font::bold);
         }
     }
-    void paintPiano(juce::Graphics& g){
+    static void paintHardwareOrnaments(juce::Graphics& g){
+        for(const float x:{20.f,716.f}){
+            const juce::Rectangle<float> face{x,62.f,104.f,186.f};
+            panel(g,face,5.f,0xff273741,0xff131f29,0xff435765);
+            for(const float y:{69.f,241.f})for(const float dx:{7.f,97.f}){
+                g.setColour(juce::Colour(0xff091018));g.fillEllipse(x+dx-3.f,y-2.f,6.f,6.f);
+                g.setColour(juce::Colour(0xff78939e));g.drawLine(x+dx-1.4f,y+1.7f,x+dx+1.5f,y-1.f,1.f);
+            }
+            for(int k=0;k<7;++k){
+                const auto left=x+31.f+6.f*float(k);
+                g.setColour(juce::Colour(0xff0c1820));g.fillRoundedRectangle(left,234.f,3.f,6.f,1.f);
+                g.setColour(juce::Colour(0xff405968));g.fillRect(left,239.f,3.f,1.f);
+            }
+        }
+    }
+    static void paintPianoBezel(juce::Graphics& g){
         const auto lens=rect(layout::piano).toFloat();
         juce::ColourGradient bezel(juce::Colour(0xff243743),0.f,lens.getY(),
             juce::Colour(0xff091017),0.f,lens.getBottom(),false);
         bezel.addColour(.12,juce::Colour(0xff111d27));
         g.setGradientFill(bezel);g.fillRoundedRectangle(lens,7.f);
         g.setColour(juce::Colour(0xff354955));g.drawRoundedRectangle(lens.reduced(.5f),7.f,1.f);
+        panel(g,{152.f,94.f,536.f,101.f},5.f,0xff091822,0xff040a10,0xff2c5365);
+        g.setColour(juce::Colour(0xff142934));
+        for(int i=0;i<21;++i){
+            const auto x=158.f+25.f*float(i);
+            g.drawVerticalLine(int(x),97.f,126.f);
+        }
+    }
+    struct PianoLight {
+        static constexpr int holdTicks=5;
+        int note=-1,hold=0,brightness=0; // quantized display only; 30 Hz
+        bool operator==(const PianoLight&) const noexcept = default;
+        void update(int next) noexcept {
+            if(next>=0){
+                if(note!=next){note=next;brightness=5;}
+                brightness=std::min(12,brightness+3);
+                hold=holdTicks;
+            }else if(hold>0)--hold;
+            else if(brightness>0){if(--brightness==0)note=-1;}
+        }
+    };
+    void paintTesla(juce::Graphics& g){
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(153,94,534,98);
+        for(std::size_t i=0;i<lights_.size();++i){
+            const float level=float(lights_[i].brightness)/12.f;
+            if(level<=0.f)continue;
+            const auto colour=juce::Colour(colours_[i]);
+            const float phase=float(waveTick_)*.20f+float(i)*1.17f;
+            const float left=164.f+37.f*float(i),right=676.f-36.f*float(i);
+            juce::Path wave;
+            for(int j=0;j<=32;++j){
+                const auto t=float(j)/32.f;
+                const auto arch=std::sin(juce::MathConstants<float>::pi*t);
+                const auto ripple=std::sin(t*24.f+phase)*2.5f+std::sin(t*49.f-phase)*1.1f;
+                const auto x=left+(right-left)*t;
+                const auto y=140.f-arch*(39.f-2.f*float(i)+ripple);
+                if(j==0)wave.startNewSubPath(x,y);else wave.lineTo(x,y);
+            }
+            g.setColour(colour.withAlpha(.12f*level));g.strokePath(wave,juce::PathStrokeType(8.f));
+            g.setColour(colour.withAlpha(.25f*level));g.strokePath(wave,juce::PathStrokeType(3.f));
+            g.setColour(colour.brighter(.64f).withAlpha(.91f*level));
+            g.strokePath(wave,juce::PathStrokeType(1.05f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        }
+    }
+    void paintPiano(juce::Graphics& g){
         text(g,"LIVE PIANO",152,69,140,20,11.f,0xffb8d0dc,juce::Justification::centredLeft);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
-        text(g,shift?"SHIFT":"MANUAL KEY",544,69,144,20,10.f,0xff8da9b8,juce::Justification::centredRight);
-        g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle({152.f,94.f,536.f,98.f},5.f);
-        constexpr float left=156.f,top=98.f,step=528.f/21.f;
+        if(!musicKey_.isVisible())
+            text(g,shift?"SHIFT":"MANUAL KEY",544,69,144,20,10.f,0xff8da9b8,juce::Justification::centredRight);
+        paintTesla(g); // decorative energy arcs from accepted voices, behind the physical keys
+        g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle({154.f,126.f,532.f,68.f},3.f);
+        constexpr float left=156.f,top=128.f,step=528.f/21.f;
         for(int layer=0;layer<2;++layer){
             int whiteIndex=0;
             for(int i=0;i<PianoNotes::keyCount;++i){
@@ -406,22 +488,28 @@ private:
                 const float x=left+step*float(whiteIndex);
                 if(white)++whiteIndex;
                 if((layer==0)!=white)continue;
-                const float w=white?step-1.5f:step*.62f,h=white?90.f:55.f;
+                const float w=white?step-1.5f:step*.62f,h=white?62.f:39.f;
                 const juce::Rectangle<float> key{white?x:x-w*.5f,top,w,h};
-                const auto roles=piano_.roles(piano_.first+i);
+                unsigned roles=0;
                 std::size_t voice=0;
-                if(roles)while((roles&(1u<<voice))==0u)++voice;
+                int brightness=0;
+                for(std::size_t j=0;j<lights_.size();++j)if(lights_[j].note==piano_.first+i&&lights_[j].brightness>0){
+                    roles|=1u<<j;
+                    if(lights_[j].brightness>brightness){voice=j;brightness=lights_[j].brightness;}
+                }
+                const float amount=float(brightness)/12.f;
                 const auto accent=juce::Colour(colours_[voice]);
                 if(!white){
                     g.setColour(juce::Colour(0xbb000000));
                     g.fillRoundedRectangle(key.expanded(1.f,0.f).translated(0.f,2.f),3.f);
                 }
-                const auto topColour=roles?accent.darker(1.f):juce::Colour(white?0xff8795a0:0xff101923);
-                const auto endColour=roles?accent.brighter(.38f):juce::Colour(white?0xff89969f:0xff080d11);
+                const auto topColour=juce::Colour(white?0xff8795a0:0xff101923).interpolatedWith(accent.darker(.75f),amount);
+                const auto endColour=juce::Colour(white?0xff89969f:0xff080d11).interpolatedWith(accent.brighter(.56f),amount);
                 juce::ColourGradient face(topColour,0.f,top,endColour,0.f,key.getBottom(),false);
-                if(roles)face.addColour(.62,accent);
-                else if(white){face.addColour(.18,juce::Colour(0xffccd4d7));face.addColour(.85,juce::Colour(0xffe5eaec));}
-                else face.addColour(.79,juce::Colour(0xff283742));
+                if(white){
+                    face.addColour(.18,juce::Colour(0xffccd4d7).interpolatedWith(accent,amount));
+                    face.addColour(.85,juce::Colour(0xffe5eaec).interpolatedWith(accent.brighter(.62f),amount));
+                }else face.addColour(.79,juce::Colour(0xff283742).interpolatedWith(accent,amount));
                 g.setGradientFill(face);g.fillRoundedRectangle(key,white?2.f:3.f);
                 g.setColour(roles?endColour:juce::Colour(white?0x70f3f9ff:0x7063737e));
                 g.fillRect(key.getX()+2.f,key.getBottom()-3.f,w-4.f,1.f);
@@ -432,7 +520,7 @@ private:
                 const float gap=(w-4.f)/4.f;
                 float marker=key.getCentreX()-.5f*gap*float(count);
                 for(std::size_t j=0;j<colours_.size();++j)if(roles&(1u<<j)){
-                    g.setColour(juce::Colour(colours_[j]));
+                    g.setColour(juce::Colour(colours_[j]).brighter(.45f).withAlpha(float(lights_[j].brightness)/12.f));
                     g.fillRect(marker,key.getBottom()-2.f,std::max(1.f,gap-1.f),2.f);marker+=gap;
                 }
             }
@@ -520,11 +608,59 @@ private:
             }
         }),true);
     }
+    bool musicKeyAvailable() const {
+        return bool(listMusicSources_)&&bool(selectMusicSource_)&&fx_.hasLiveLead()&&
+            displayed_[modeIndex]==float(Mode::harmony);
+    }
+    void refreshMusicSource(bool ok){
+        const bool visible=musicKeyAvailable();
+        if(musicKey_.isVisible()!=visible){
+            musicKey_.setVisible(visible);
+            rebuildPianoTile();
+            repaint(pianoRegion_);
+        }
+        musicKey_.setEnabled(ok&&visible);
+        if(!visible)return;
+        const auto source=fx_.musicSourceChannel();
+        const auto estimate=source?fx_.musicKeyObservation():armix::harmony::MusicKeyEstimate{};
+        juce::String label="KEY: Manual";
+        if(source!=0)
+            label=estimate.valid()?
+                juce::String("KEY: ")+keys_[estimate.key]+(estimate.scale==0?" major":" minor"):
+                juce::String("KEY: Manual fallback");
+        if(musicKey_.getButtonText()!=label)musicKey_.setButtonText(label);
+        const juce::String help=source==0?
+            "Choose a separate music channel or keep the manual key and scale.":
+            "Music guides key and scale when reliable. The manual settings are used while listening or when the source drops out.";
+        if(musicKey_.getTooltip()!=help)musicKey_.setTooltip(help);
+    }
+    bool applyMusicSourceChoice(std::uint64_t id){
+        if(!musicKeyAvailable()||!available()||!selectMusicSource_(id))return false;
+        refresh();
+        return true;
+    }
+    void showMusicSources(){
+        if(!musicKeyAvailable()||!available())return;
+        const auto choices=listMusicSources_();
+        const auto current=fx_.musicSourceChannel();
+        juce::PopupMenu menu;
+        menu.addItem(1,"Manual key / scale",true,current==0);
+        if(!choices.empty())menu.addSeparator();
+        for(std::size_t i=0;i<choices.size();++i)
+            menu.addItem(int(i)+2,choices[i].name,true,choices[i].id==current);
+        auto safe=juce::Component::SafePointer<HarmonyV2Editor>(this);
+        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&musicKey_),
+            [safe,choices](int result){
+                if(!safe||result<1||result>int(choices.size())+1)return;
+                (void)safe->applyMusicSourceChoice(result==1?0:choices[std::size_t(result-2)].id);
+            });
+    }
     void refresh(){
         const bool ok=available();
         const auto v=fx_.values();
         const bool modeChanged=v[modeIndex]!=displayed_[modeIndex];
         const bool changed=v!=displayed_;displayed_=v;
+        refreshMusicSource(ok);
         for(std::size_t i=0;i<dials_.size();++i){
             const bool enabled=ok&&editableParameter(dialIndices_[i],static_cast<Mode>(int(v[modeIndex])));
             if(!enabled&&dragging_[i]){fx_.parameter(dialIndices_[i]).endChangeGesture();dragging_[i]=false;}
@@ -595,8 +731,25 @@ private:
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
         piano_.update(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,
                       displayed_[9]<=0.f?0:shift?1:std::clamp(int(displayed_[2]),0,3));
-        if(modeChanged||piano_!=previous){rebuildPianoTile();repaint(pianoRegion_);}
-        if(piano_!=previous){repaint(rect(layout::voices));}
+        const auto previousLights=lights_;
+        bool animate=false;
+        if(!fresh||modeChanged){lights_={};waveTick_=0;lastWaveSequence_=0;}
+        if(fresh){
+            const int audible=displayed_[9]<=0.f?0:shift?1:std::clamp(int(displayed_[2]),0,3);
+            for(std::size_t i=0;i<lights_.size();++i){
+                if(int(i)>audible)lights_[i]={};
+                else lights_[i].update(piano_.midi[i]);
+            }
+            if(lastWaveSequence_!=visual_.sequence){
+                lastWaveSequence_=visual_.sequence;
+                animate=std::any_of(lights_.begin(),lights_.end(),[](const auto& light){return light.brightness>0;});
+                if(animate)waveTick_=(waveTick_+1)%4096u;
+            }
+        }
+        if(modeChanged||piano_.first!=previous.first||lights_!=previousLights||animate){
+            rebuildPianoTile();repaint(pianoRegion_);
+        }
+        if(piano_!=previous)repaint(rect(layout::voices));
     }
     static constexpr const char* keys_[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     inline static const juce::Rectangle<int> pianoRegion_{layout::piano.x,layout::piano.y,layout::piano.w,layout::piano.h};
@@ -610,13 +763,18 @@ private:
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
     std::array<juce::TextButton,8> entry_{};
-    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_;
+    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_,musicKey_;
+    std::function<std::vector<MusicSource>()> listMusicSources_;
+    std::function<bool(std::uint64_t)> selectMusicSource_;
     armix::ui::FxCaptionPowerControl bypass_{"FX power"};
+    armix::ui::FloatingCloseButton close_{"Close Harmony V2"};
     std::function<bool()> access_;std::function<bool(bool)> writePower_;std::function<HostPower()> readPower_;
     std::function<std::vector<UserPreset>()> listPresets_;std::function<juce::String(const juce::String&)> savePreset_;
     std::function<std::optional<Values>(const juce::String&)> recallPreset_;
     std::vector<UserPreset> user_;juce::String userSelected_;Values userSound_{},displayed_=defaultValues();
     PianoNotes piano_;HarmonyV2Processor::VisualSnapshot visual_{};
+    std::array<PianoLight,4> lights_{};
+    std::uint32_t waveTick_=0,lastWaveSequence_=0;
     double lastFrameMs_=0;
     int refreshDivider_=0,pianoDivider_=0;bool artworkReady_=false;
 };

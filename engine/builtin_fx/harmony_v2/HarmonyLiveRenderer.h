@@ -8,6 +8,7 @@ public:
     bool prepare(double rate,bool separateSum=true) noexcept
     {
         phase_ = 0;
+        guideKey_=-1;guideScale_=Scale::major;manualKey_=Controls{}.key;manualScale_=Controls{}.scale;
         usedHz_ = -1.f;
         voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;gestureSamples_=0;separateSum_=separateSum;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
@@ -20,12 +21,23 @@ public:
     bool setControls(Controls controls) noexcept
     {
         const auto before=prepared_.values;
+        const bool manualContextChanged=manualKey_!=controls.key||manualScale_!=controls.scale;
         if (!core_.prepareControls(controls,prepared_)) return false;
+        manualKey_=controls.key;manualScale_=controls.scale;
+        applyHarmonyContext();
         detector_.setExpressive(separateSum_&&controls.mode==Mode::harmony);
         if(before.mode!=controls.mode){gesture_.reset();usedSequence_=0;gestureSamples_=0;target_=voicing_={};targetMotionHz_.fill(0.f);}
-        if(before.key!=controls.key||before.scale!=controls.scale||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
+        if(manualContextChanged||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
         usedHz_ = -1.f;
         return true;
+    }
+    void setMusicKey(int key,Scale scale=Scale::major) noexcept {
+        if(key<0||key>=12){key=-1;scale=Scale::major;}
+        if(key==guideKey_&&scale==guideScale_)return;
+        guideKey_=key;guideScale_=scale;
+        applyHarmonyContext();
+        // Preserve lead anchor, expression, and register continuity on guide changes.
+        usedHz_=-1.f;
     }
     int latencySamples() const noexcept { return core_.latencySamples(); }
     float trackedHz() const noexcept { return detector_.hz(); }
@@ -75,6 +87,12 @@ public:
     }
 
 private:
+    // Key/scale are planner-only. Write the paired fields only on changes,
+    // so the original realtime planning path is identical in Manual.
+    void applyHarmonyContext() noexcept {
+        prepared_.values.key=guideKey_<0?manualKey_:guideKey_;
+        prepared_.values.scale=guideKey_<0?manualScale_:guideScale_;
+    }
     HarmonyVoiceCore core_;
     LivePitch detector_;
     PreparedControls prepared_{};
@@ -88,6 +106,8 @@ private:
     double rate_ = 0.;
     float usedHz_ = -1.f;
     int phase_ = 0;
+    int guideKey_=-1,manualKey_=Controls{}.key;
+    Scale guideScale_=Scale::major,manualScale_=Controls{}.scale;
     bool ready_ = false;
 };
 }
