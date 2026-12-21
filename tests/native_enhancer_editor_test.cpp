@@ -26,6 +26,15 @@ int main(int argc,char** argv){
     },[&]{return bypass;},[&]{++power;}});
     auto* amount=control<juce::Slider>(*view,"amount");
     auto* trim=control<juce::Slider>(*view,"trimDb");
+    auto* lcd=control<juce::Label>(*view,"amount.lcd");
+    check(lcd&&lcd->getFont().getTypefacePtr()&&lcd->getFont().getTypefacePtr()->getName().containsIgnoreCase("Doto"),
+          "actual embedded Doto dots are used for the native LCD");
+    armix::ui::meter::LaneState lane;
+    check(lane.observe(true,-12.f,100.,14)&&lane.peak==11,"shared meter starts on hot input");
+    lane.observe(true,-48.f,100.+armix::ui::meter::holdMs-1.,14);
+    check(lane.lit==3&&lane.peak==11&&lane.markerRow(14)==11,"whole peak LED remains while live input falls");
+    lane.observe(true,-48.f,100.+armix::ui::meter::holdMs+armix::ui::meter::releaseStepMs+1.,14);
+    check(lane.peak==10,"shared peak LED releases by one step");
     auto* smart=control<juce::TextButton>(*view,"smart");
     control<juce::TextButton>(*view,"enhancer.power")->onClick();check(power==1,"power routes to host only");
     juce::TextButton* preset=nullptr;
