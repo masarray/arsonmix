@@ -570,8 +570,9 @@ def main():
 
                 # OUT to the same INPUT is the existing exclusive native transaction.
                 page.locator('#tracks .strip[data-id="1"] select[data-field="output"]').select_option(label="CH04")
+                page.wait_for_function("()=>window.__nativeIntents.length===5")
                 route = page.evaluate("()=>window.__nativeIntents.at(-1)")
-                assert route["operation"] == "APPLY_WIRE_TRANSACTION"
+                assert route["operation"] == "APPLY_WIRE_TRANSACTION", route
                 assert route["payload"]["changes"][0]["to"] == RECEIVER
                 assert route["payload"]["changes"][0]["op"] == "ROUTE_ONLY"
                 state["graph"].update(revision="3", rosterRevision="3")

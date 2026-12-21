@@ -60,12 +60,13 @@ if($cmake -notmatch '(?m)^project\(ARMixConsole VERSION ([0-9]+\.[0-9]+\.[0-9]+)
 }
 $appVersion=$Matches[1]
 if($env:ARMIX_NATIVE_BETA7_RC -ceq 'true'){
-    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cne 'qualification/native-windows-beta7' -or
+    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta[78]$' -or
+     $env:ARMIX_NATIVE_RC_VERSION -cne ('0.5.0-beta.' + $env:GITHUB_HEAD_REF[-1]) -or
        $env:GITHUB_BASE_REF -cne 'main' -or
-       $manifest.PSObject.Properties['nativeRcAppVersion'].Value -cne '0.5.0-beta.7'){
-        throw 'Native Beta.7 RC Setup requires an exact versioned native app image'
+       $manifest.PSObject.Properties['nativeRcAppVersion'].Value -cne $env:ARMIX_NATIVE_RC_VERSION){
+        throw 'Native Windows RC Setup requires an exact versioned native app image'
     }
-    $appVersion='0.5.0-beta.7'
+    $appVersion=$env:ARMIX_NATIVE_RC_VERSION
 }
 if($PrivateM9Rc){
     if($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or

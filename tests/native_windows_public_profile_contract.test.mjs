@@ -74,7 +74,7 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
     const candidate = { ...env, GITHUB_EVENT_NAME: 'pull_request',
       GITHUB_HEAD_REF: 'qualification/native-windows-beta7', GITHUB_BASE_REF: 'main',
       GITHUB_WORKFLOW_REF: 'masarray/arsonmix/.github/workflows/native-mixer-hardware.yml@refs/pull/1100/merge',
-      ARMIX_NATIVE_BETA7_RC: 'true', EXPECTED_SOURCE_SHA: sha };
+      ARMIX_NATIVE_BETA7_RC: 'true', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.7', EXPECTED_SOURCE_SHA: sha };
     function configure(changes = {}, override = '') {
       writeFileSync(file, ['cmake_minimum_required(VERSION 3.22)',
         'set(WIN32 ON)', 'set(MSVC ON)', 'set(CMAKE_SIZEOF_VOID_P 8)',
@@ -86,9 +86,12 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
     }
     let result = configure();
     assert.equal(result.status, 0, result.stderr);
+    assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta8', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.8'}).status, 0);
     for (const [changes, override] of [
       [{GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF}, ''],
       [{GITHUB_HEAD_REF: 'feature/untrusted'}, ''],
+      [{GITHUB_HEAD_REF: 'qualification/native-windows-beta8'}, ''],
+      [{ARMIX_NATIVE_RC_VERSION: '0.5.0-beta.8'}, ''],
       [{EXPECTED_SOURCE_SHA: 'f'.repeat(40)}, ''],
       [{FIELD_PREVIEW: 'true'}, ''],
       [{}, 'set(ARMIX_RELEASE_TAG v0.5.0-beta.7)'],
@@ -97,8 +100,8 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
       [{}, 'set(ARMIX_NATIVE_OPTIC_CANDIDATE ON)']
     ]) assert.notEqual(configure(changes, override).status, 0);
     const w = readFileSync(path.join(root, '.github/workflows/native-mixer-hardware.yml'), 'utf8');
-    assert.match(w,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.base_ref == 'main' && github\.head_ref == 'qualification\/native-windows-beta7'/);
-    assert.match(w,/\[native-windows-beta7-rc\]/);
+    assert.match(w,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.base_ref == 'main' && \(github\.head_ref == 'qualification\/native-windows-beta7'/);
+    assert.match(w,/\[native-windows-beta\$\{beta\}-rc\]/);
     assert.match(w,/permissions:\s+contents: read/);
     assert.doesNotMatch(w,/gh release|contents: write|deploy-pages/);
   } finally { rmSync(dir, {recursive:true, force:true}); }

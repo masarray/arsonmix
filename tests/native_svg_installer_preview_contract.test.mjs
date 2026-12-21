@@ -34,7 +34,8 @@ test('private Native Setup boots after a signed public Beta.6 upgrade and verifi
   const script=read('scripts/test_two_genuine_inno_releases_windows.ps1');
   assert.match(workflow,/build_verify_windows_installer\.ps1[^\n]+NativeSvgInstallerPreview[\s\S]+test_two_genuine_inno_releases_windows\.ps1 -NativeSvgPreview[\s\S]+NATIVE_INSTALLER_MIGRATION\.json/);
   assert.match(script,/tag='v0\.5\.0-beta\.6'\s+sha='b12142f5a624602f5425817a5aa738a211a340bc'\s+installerSha='5a3e080ad170a88a7c3cf96a1fd713f6e872fc595d53a89ad007650e3667be66'/);
-  assert.match(script,/gh attestation verify[\s\S]+Run-Silent \$baseline\.installer 'Beta\.6 baseline'[\s\S]+Run-Silent \$CandidateInstaller 'Native in-place upgrade'[\s\S]+verify_native_mixer_primary_startup\.ps1[\s\S]+Run-Silent \$baseline\.installer 'Beta\.6 manual rollback'[\s\S]+Verify-InstalledBrowserRuntime \$baseline\.sha 'Beta\.6 manual rollback'/);
+  assert.match(script,/gh attestation verify[\s\S]+Run-Silent \$baseline\.installer "\$previous baseline"[\s\S]+Run-Silent \$CandidateInstaller 'Native in-place upgrade'[\s\S]+verify_native_mixer_primary_startup\.ps1[\s\S]+Run-Silent \$baseline\.installer "\$previous manual rollback"[\s\S]+Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback"/);
+  assert.match(script,/native-beta7-promotion-preflight\.yml[\s\S]*?--predicate-type [^\n]+native-release-custody/);
   assert.match(script,/automaticRollback='NOT_TESTED'\s+hardwareFat='PENDING'\s+publicRelease=\$false/);
 });
 
@@ -47,7 +48,7 @@ test('Native Beta.7 qualifier clears FIELD_PREVIEW for every later step, not jus
 
 test('versioned Native startup requires the admitted Multiband catalogue and picker proof',()=>{
   const p=read('scripts/verify_native_mixer_primary_startup.ps1');
-  assert.match(p,/\$env:GITHUB_HEAD_REF -cne 'qualification\/native-windows-beta7'[\s\S]+\$manifest.nativeRcAppVersion -cne '0\.5\.0-beta\.7'[\s\S]+\$manifest.nativeFxInventory.exeSha256 -cne \$manifest.exeSha256/);
+  assert.match(p,/\$env:GITHUB_HEAD_REF -cnotmatch [^\n]+native-windows-beta[\s\S]+\$manifest.nativeRcAppVersion -cne \$env:ARMIX_NATIVE_RC_VERSION[\s\S]+\$manifest.nativeFxInventory.exeSha256 -cne \$manifest.exeSha256/);
   assert.match(p,/'Harmony V2' -cnotin \$manifest.nativeFxInventory.nativeFx/);
   assert.match(p,/'Multiband Dynamics' -cnotin \$manifest.nativeFxInventory.nativeFx/);
   assert.match(p,/if \(\$NativeSvgField -and \$r.nativeMultibandPickerVerified -ne \$true\).*NATIVE_MULTIBAND_PICKER_RECEIPT_MISSING/);

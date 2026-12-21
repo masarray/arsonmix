@@ -351,7 +351,9 @@ def main(argv: list[str] | None = None) -> int:
             inventory = require_all_native_fx(cache, executable)
             if args.native_beta7_rc:
                 lines = cache.decode("utf-8-sig").splitlines()
-                if lines.count("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=0.5.0-beta.7") != 1:
+                version = os.environ.get("ARMIX_NATIVE_RC_VERSION", "")
+                if version not in {"0.5.0-beta.7", "0.5.0-beta.8"} or lines.count(
+                        f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}") != 1:
                     raise ValueError("NATIVE_RC_APP_VERSION_MISMATCH")
                 for check in (require_optic_field, require_dynamic_eq_field):
                     if check(cache, executable, required=False):
