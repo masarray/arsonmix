@@ -9332,6 +9332,13 @@ private:
         if(reason!=nullptr)mainAuthorizedEpoch_=0;
         outputHoldReason_=reason!=nullptr?reason:"NONE";
     }
+    bool restoredOutputHoldReady() const {
+        return operatorOutputMuted_&&
+            (outputHoldReason_=="SAVED_MUTED"||outputHoldReason_=="CHECKPOINT_RECOVERY")&&
+            engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
+            !directCallbackStalled_&&!engine_.isMonitorEnabled()&&
+            engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
+    }
     // A closed output gate is not a saved STOP. Preserve actual hold intent
     // separately from a pending first sound or a transient device handoff.
     std::optional<bool> checkpointMainIntent(bool continuing) const {
@@ -9793,6 +9800,7 @@ private:
             }
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
+            ack->setProperty("canResumeRestoredOutput",ok&&restoredOutputHoldReady());
             ack->setProperty("canReusePins",canReusePins);
             const juce::var result(ack.release());
             publishAudioDeviceApplyAck(result);
@@ -13260,9 +13268,7 @@ private:
                 // A retained in-memory graph is not a disk recovery decision.
                 // Its physical gate may be closed for an ASIO panel/reset.
                 // Preserve the current operator desire, not transient PCM mute.
-                if(operatorOutputMuted_)retainedDoc.resumeMain=false;
-                else if(engine_.wantsMainContinuation())retainedDoc.resumeMain=true;
-                else retainedDoc.resumeMain.reset();
+                retainedDoc.resumeMain=checkpointMainIntent(engine_.wantsMainContinuation());
                 return resolveMixerSessionCatalog(retainedDoc,true);
             });
         if(checkpoint.source==Recovery::Source::missing) {
@@ -25359,6 +25365,8 @@ private:
             // driver or use the draft Audio I/O selection for this label.
             using Copy=armix::native_mixer::NativeMixerHostSurface::MixerAudioStatus;
             const bool masterMuted=bool(state.getProperty("masterMute",false));
+            nativeMixerHost_->setRestoredOutputResumeAvailable(!masterMuted&&!callbackFault&&
+                !deviceApply_.busy()&&!pendingDeviceApply_&&restoredOutputHoldReady());
             if(deviceApply_.busy()||pendingDeviceApply_){
                 nativeMixerHost_->setSmartIoPlaybackStatus(Copy::checking);
             }

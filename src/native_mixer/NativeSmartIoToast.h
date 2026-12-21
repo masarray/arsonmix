@@ -64,7 +64,8 @@ public:
         languageId.onClick=[this]{chooseLanguage(true);};
         languageEn.onClick=[this]{chooseLanguage(false);};
         useDevice.setComponentID("mixer.smartIo.useDevice");manual.setComponentID("mixer.smartIo.manual");
-        useDevice.onClick=[this]{if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
+        useDevice.onClick=[this]{if(phase==Stage::standby&&outputResumeOffer){if(onResumeOutput)onResumeOutput();}
+            else if(phase==Stage::standby&&inputOffer){if(onConnectInput)onConnectInput();}
             else if(phase==Stage::standby&&quietMicOffer){if(onQuietMicGain)onQuietMicGain(true);}
             else if(phase==Stage::standby&&soundPadOffer){if(onStarterSoundPad)onStarterSoundPad(true);}
             else if(phase==Stage::standby&&guidedVocalQuestion.isNotEmpty()){if(onGuidedVocalChoice)onGuidedVocalChoice(true);}
@@ -280,7 +281,7 @@ public:
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
                   area.getY()+juce::roundToInt(juce::jmax(0,area.getHeight()-height)*relative.y),width,height);
     }
-    std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut,onGoalShortcut;
+    std::function<void()> onUseDevice,onManual,onConnectInput,onDeferInput,onDeviceShortcut,onGoalShortcut,onResumeOutput;
     std::function<void(bool)> onPrepareVocal,onStarterSoundPad,onQuietMicGain,onBrowserAdFilter,onGuidedVocalChoice;
     void offerDeviceSwitch(){
         offerRecovery({},local("Choose another input and output.","Pilih perangkat masuk dan keluar yang baru."));
@@ -349,6 +350,11 @@ public:
     bool canNarratePassive() const noexcept {
         return isVisible()&&!dismissed&&!languagePending&&
             ((phase==Stage::standby&&!hasActions())||isNarration(phase));
+    }
+    void setOutputResumeOffer(bool available){
+        if(outputResumeOffer==available)return;
+        outputResumeOffer=available;
+        if(phase==Stage::standby)refreshIdle();
     }
     void offerRestoredSession(const juce::String& detail){
         pendingRestoreDetail=detail;
@@ -902,7 +908,7 @@ private:
     juce::Component::SafePointer<juce::Component> fallbackParent;
 #endif
     void showRestoredSessionIfIdle(){
-        if(!isVisible()||dismissed||phase!=Stage::standby||pendingRestoreDetail.isEmpty())return;
+        if(!isVisible()||dismissed||phase!=Stage::standby||outputResumeOffer||pendingRestoreDetail.isEmpty())return;
         const auto detail=pendingRestoreDetail;
         pendingRestoreDetail.clear();
         present(Stage::sessionRestored,"Previous mixer",detail);
@@ -934,10 +940,13 @@ private:
         }
         setTitle(caption());relayoutPlacement();resized();repaint();
     }
-    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer||guidedVocalQuestion.isNotEmpty()));}
+    bool hasActions() const noexcept {return languagePending||phase==Stage::recovery||(phase==Stage::standby&&(outputResumeOffer||inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer||guidedVocalQuestion.isNotEmpty()));}
     void refreshInputAction(bool animate=true){
         const auto previous=hint;
-        if(inputOffer){
+        if(outputResumeOffer){
+            useDevice.setButtonText(local("Resume audio","Lanjutkan audio"));
+        }
+        else if(inputOffer){
             useDevice.setButtonText(local("OK","Oke"));
             manual.setButtonText(local("Not now","Nanti"));
         }
@@ -961,9 +970,12 @@ private:
             useDevice.setButtonText(local("OK","Oke"));
             manual.setButtonText(local("Not now","Nanti"));
         }
-        useDevice.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer||guidedVocalQuestion.isNotEmpty());
-        manual.setVisible(inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer||guidedVocalQuestion.isNotEmpty());
-        hint=inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
+        const bool contextual=inputOffer||quietMicOffer||soundPadOffer||vocalOffer||browserAdOffer||guidedVocalQuestion.isNotEmpty();
+        useDevice.setVisible(outputResumeOffer||contextual);
+        manual.setVisible(!outputResumeOffer&&contextual);
+        hint=outputResumeOffer?local("Your output is connected. Audio was paused in the saved mixer.",
+            "Perangkat sudah tersambung. Suara masih dijeda dari setelan sebelumnya."):
+            inputOffer?local("Connect ","Mau saya sambungkan ")+inputOfferName+
             local(" as your mic on CH 1?"," sebagai mic di CH 1?"):
             quietMicOffer?local("Your mic sounds quiet. Turn it up a little?","Mic kamu terdengar pelan. Mau saya naikkan sedikit?"):
             soundPadOffer?(soundPadHasStarterEffects?
@@ -1405,6 +1417,7 @@ private:
     RecoveryKey languageId{"Bahasa Indonesia",true},languageEn{"English",false};
     juce::File languageFile;
     bool languagePending=false,switchChoosing=false;
+    bool outputResumeOffer=false;
     bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,soundPadHasStarterEffects=false,vocalOffer=false,browserAdOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;

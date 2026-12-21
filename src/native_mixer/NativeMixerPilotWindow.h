@@ -569,6 +569,7 @@ private:
             dispatchFile(expected->confirmedRequest());
         };
         resumeAudio.onClick=[this]{if(outputHeld&&onResumeAudio)onResumeAudio();};
+        smartIoToast.onResumeOutput=[this]{if(onResumeAudio)onResumeAudio();};
         file.setTitle(juce::String::fromUTF8("ArSonMix — session and tools menu"));
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
@@ -995,6 +996,11 @@ public:
         if(assistantRequest){smartIoStartup=smartIoSwitch=false;smartIoRecoveryInventory=juce::var{};clearAudioIoRecovery();}
         const bool live=state=="ACCEPTED_LIVE"&&v.getProperty("mixerBound",{})==juce::var(true)&&
             v.getProperty("outputMuted",{})==juce::var(false);
+        if(!live&&v.getProperty("canResumeRestoredOutput",{})==juce::var(true)){
+            smartIoToast.setOutputResumeOffer(true);
+            smartIoToast.clearStatus();
+            return;
+        }
         const auto input=active.getProperty("captureDevice",{}).toString();
         const auto detail=live
             ? (userSwitch&&input.isNotEmpty()
@@ -1289,6 +1295,7 @@ public:
     void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
     std::function<void()> onResumeAudio;
+    void setRestoredOutputResumeAvailable(bool available){smartIoToast.setOutputResumeOffer(available);}
     void setOutputState(bool main,bool secondary,bool driverStalled=false,bool held=false,bool signal=false){
         const bool layoutChanged=held!=outputHeld;
         outputHeld=held;
