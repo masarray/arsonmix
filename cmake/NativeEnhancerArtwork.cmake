@@ -23,5 +23,6 @@ function(armix_enable_native_enhancer_editor REPO)
   configure_file("${PREFIX}/mixer-gain-knob-brushed-steel.png" "${OUT}/enhancer_knob.png" COPYONLY)
   juce_add_binary_data(NativeEnhancerAssets HEADER_NAME NativeEnhancerArtwork.h NAMESPACE NativeEnhancerArtworkBinary SOURCES
       "${OUT}/enhancer_wordmark.svg" "${OUT}/enhancer_knob.png"
-      "${SEED}/assets/kt88-cold.png" "${SEED}/assets/kt88-warm.png" "${PREFIX}/geq31-brushed-metal.jpg")
+      "${SEED}/assets/kt88-cold.png" "${SEED}/assets/kt88-warm.png" "${PREFIX}/geq31-brushed-metal.jpg"
+      "${REPO}/assets/fx/sonku-native/flagship-v2/Doto.ttf")
 endfunction()
