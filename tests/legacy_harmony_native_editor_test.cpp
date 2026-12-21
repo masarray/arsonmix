@@ -43,6 +43,20 @@ int main(int argc,char** argv){
     check(lamp.getGreen()>180&&beyondLamp.getGreen()<125,"authored status lens viewport not fitted to visible ink");
     const auto centerArc=bright.getPixelAt(302,240),insideArc=bright.getPixelAt(328,240);
     check(centerArc.getGreen()>180&&insideArc.getGreen()<170,"partial arc uses original 100px SVG viewport");
+    check(insideArc.getGreen()<180&&int(centerArc.getGreen())-int(centerArc.getRed())>25,
+          "saturated mint emitter contrasts with the unlit dial deck");
+    const auto keyLit=bright.getPixelAt(415,132),keyUnlit=bright.getPixelAt(524,132);
+    check(int(keyLit.getGreen())-int(keyLit.getRed())>28&&
+          int(keyLit.getGreen())-int(keyLit.getRed())>int(keyUnlit.getGreen())-int(keyUnlit.getRed())+22,
+          "active piano key has an independent mint emitter");
+    const auto voiceLip=bright.getPixelAt(850,92),voiceShadow=bright.getPixelAt(850,116);
+    check(int(voiceLip.getBrightness()*255.f)-int(voiceShadow.getBrightness()*255.f)>40,
+          "voicing button relief is visible in composited native output");
+    auto& powerKey=find<juce::Button>(*face,"harm.power");
+    auto* closeKey=lookup(*face,"harm.close");
+    check(closeKey&&closeKey->getRight()==1040&&closeKey->getX()-powerKey.getRight()==5&&
+          closeKey->getY()==powerKey.getY()&&closeKey->getWidth()==24&&powerKey.getWidth()==24,
+          "shared caption keys align right without overlap");
     const auto save=[&](const juce::Image& img,const char* suffix){
         if(argc!=2)return;
         const juce::File path(argv[1]);

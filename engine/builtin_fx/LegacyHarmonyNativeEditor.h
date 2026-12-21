@@ -34,7 +34,7 @@ public:
         for(const auto k:keydeck::sharps)notes[k].toFront(false);
         for(int i=0;i<4;++i){
             mount(voices[i],juce::String(i+2),"voices-"+juce::String(i+2),[this,i]{edit([i](S& s){s.voices=i+2;});},true);
-            voices[i].light=true;voices[i].setTitle(juce::String(i+2)+" harmony voices");
+            voices[i].light=true;voices[i].voicing=true;voices[i].setTitle(juce::String(i+2)+" harmony voices");
             auto& d=dials[i];d.setLookAndFeel(&dialLook);d.setSliderStyle(juce::Slider::RotaryVerticalDrag);
             d.setTextBoxStyle(juce::Slider::NoTextBox,true,0,0);d.getProperties().set("keydeckDial",i);
             d.setRange(i==3?-24.:0.,i==3?12.:100.,.1);d.setDoubleClickReturnValue(true,defaultDial[i]);
@@ -50,7 +50,7 @@ public:
         for(int i=0;i<2;++i){
             mount(mode[i],i?"DOUBLER":"HARMONY","mode-"+juce::String(i),[this,i]{edit([i](S& s){s.voiceMode=i;if(i)manual(s);});},true);
             mount(scale[i],i?"Minor":"Major","scale-"+juce::String(i),[this,i]{edit([i](S& s){s.scale=i;manual(s);});},true);
-            scale[i].light=true;
+            scale[i].light=true;scale[i].voicing=true;
         }
         mount(tune,"PITCH TUNE","tune",[this]{edit([](S& s){s.correction=!s.correction;});},true);
         tune.light=true;
@@ -62,6 +62,7 @@ public:
         power.onClick=[this]{if(canEdit()&&host.toggle&&gate()!=B::rack&&gate()!=B::global)host.toggle();};
         addAndMakeVisible(power);
         close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
+        close.setComponentID("harm.close");
         addAndMakeVisible(close);
         mount(confirm,"Save","preset-confirm",[this]{commitForm();},false);confirm.light=true;
         mount(cancel,"Cancel","preset-cancel",[this]{hideForm();},false);cancel.light=true;
@@ -172,7 +173,8 @@ public:
     }
     void resized()override{
         program.setBounds(336,7,358,27);save.setBounds(707,7,78,27);manage.setBounds(796,7,27,27);
-        power.setBounds(968,8,power.extent,power.extent);close.setBounds(997,8,close.extent,close.extent);
+        close.setBounds(getWidth()-16-close.extent,8,close.extent,close.extent);
+        power.setBounds(close.getX()-5-power.extent,8,power.extent,power.extent);
         for(int i=0;i<4;++i){
             constexpr std::array<int,4> voiceX{{835,880,925,970}};
             voices[i].setBounds(voiceX[unsigned(i)],90,39,27);
@@ -251,16 +253,28 @@ private:
     };
     struct Button final:juce::Button {
         Button():juce::Button(""){}
-        bool light=false,dropdown=false,piano=false,sharp=false,modeKey=false;
+        bool light=false,dropdown=false,piano=false,sharp=false,modeKey=false,voicing=false;
         void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
             using namespace keydeck;
             const bool on=getToggleState(),hot=isEnabled()&&(hover||hasKeyboardFocus(false));
-            const auto r=getLocalBounds().toFloat().reduced(.4f);
+            const auto r=voicing?getLocalBounds().toFloat().reduced(1.f,1.5f):getLocalBounds().toFloat().reduced(.4f);
             Ink c=light?0xff263932:0xffe6eee9;
             if(piano){
-                if(on)fill(g,r,4,{{0,0xff90cfb7},{.24f,0xffbef2d1},{.81f,0xff9ed7b8},{1,0xff62a690}});
+                if(on){
+                    fill(g,r,4,{{0,0xff4ec395},{.24f,0xff9affcf},{.76f,0xff71efb8},{1,0xff34a879}});
+                    auto glow=juce::ColourGradient(ink(0x8ae7fff1),r.getCentreX(),r.getY()+7.f,
+                        ink(0x00e7fff1),r.getCentreX(),r.getBottom(),true);
+                    g.setGradientFill(glow);g.fillRoundedRectangle(r.reduced(1.f),3.f);
+                }
                 else if(sharp){fill(g,r,4,{{0,0xff495b55},{.10f,0xff273c35},{.81f,0xff1b2b28},{1,0xff15241f}});c=0xffe6eee9;}
                 else fill(g,r,4,{{0,0xffbeccc3},{.13f,0xffe8eae1},{.78f,0xffd5dbd1},{1,0xffa2b4aa}});
+            }else if(voicing){
+                if(!pressed){
+                    solid(g,r.translated(0.f,1.1f),4,0x580a1510);
+                    solid(g,r.reduced(.5f).translated(0.f,1.55f),4,0x420a1510);
+                }
+                if(on)fill(g,r,4,{{0,0xffc3ecce},{.18f,0xffacd8bd},{1,0xff81aa93}});
+                else fill(g,r,4,{{0,0xffeaede6},{.16f,0xffd8ded4},{1,0xffb8c1b7}});
             }else if(modeKey)solid(g,r,4,on?0xff234c43:0xff223238);
             else if(light&&on)solid(g,r,4,0xff9cc6ae);
             else if(light&&!dropdown&&getHeight()>=27)solid(g,r,4,0xffccd0c8);

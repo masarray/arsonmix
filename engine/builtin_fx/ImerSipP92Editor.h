@@ -32,8 +32,8 @@ public:
     explicit ImerSipP92Editor(ImerSipP92Processor& processor)
         :juce::AudioProcessorEditor(processor),fx_(processor) {
         // Compact 85% presentation of the audited 1100x680 master canvas.
-        // The host sees an actual 935x578 editor rather than an oversized FX.
-        setSize(935,578);
+        // The host sees an actual 902x558 editor rather than an oversized FX.
+        setSize(juce::roundToInt(1100.f*compactScale),juce::roundToInt(680.f*compactScale));
         setResizable(false,false);
         preset_.setComponentID("imersip.preset");
         preset_.addItem("Custom",1);
@@ -156,7 +156,7 @@ public:
     // Called by mixer dispatch after accepted Rack/Global FX ACK on JUCE's
     // message thread. Timer polling remains a fallback for external changes.
     void synchronizeHostPower() { refreshHostPower(); }
-    static constexpr float compactScale=0.85f;
+    static constexpr float compactScale=0.82f;
     // Master canvas and all native hitboxes share exactly one conversion.
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff11181d));
@@ -174,10 +174,7 @@ public:
         // No second header: the native plugin window already owns its title.
         // Preserve the venue art's full 1100x461 scene viewport.
 
-        // Flat JUCE-painted panel: no bitmap, bevels, screws, or partitions.
         skin_.drawPanel(g);
-        g.setColour(juce::Colour(0xff33424b));
-        g.fillRect(0,461,1100,1);
         g.setColour(juce::Colour(0xffbacbd0));
         g.setFont(juce::FontOptions(13.8f));
         g.drawText("PRESET",24,485,208,19,juce::Justification::centredLeft);

@@ -21,9 +21,9 @@ public:
         setColour(juce::ComboBox::textColourId,juce::Colour(0xffdce8e9));
         setColour(juce::ComboBox::outlineColourId,juce::Colours::transparentBlack);
         setColour(juce::ComboBox::arrowColourId,juce::Colour(0xff55dad0));
-        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff17242a));
+        setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xff202224));
         setColour(juce::PopupMenu::textColourId,juce::Colour(0xffe0edee));
-        setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff225d65));
+        setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff214f4b));
         setColour(juce::TextButton::textColourOffId,juce::Colour(0xffeef3f3));
         setColour(juce::TextButton::textColourOnId,juce::Colour(0xffefffff));
     }
@@ -105,11 +105,9 @@ public:
                    juce::Justification::centred,false);
     }
     void drawPanel(juce::Graphics& g) const {
-        // Premium restraint: one exact flat matte charcoal surface,
-        // no image texture, gloss, neon edges, bolts, segment borders,
-        // or geometric noise. DPI-independent and low-cost to render.
-        g.setColour(juce::Colour(0xff151a20));
-        g.fillRect(0,461,1100,219);
+        juce::Graphics::ScopedSaveState state(g);
+        g.setOpacity(1.f);
+        g.drawImageAt(controlDeck(),0,461);
     }
     void drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,
                           float sliderPos,float minSliderPos,float maxSliderPos,
@@ -123,18 +121,28 @@ public:
         const float left=float(x+6),right=float(x+width-6);
         const float cy=float(y)+float(height)*.5f;
         const float thumb=std::clamp(sliderPos,left,right);
-        // Precise native vector rails avoid scaled PNG artefacts on HiDPI.
-        g.setColour(juce::Colour(0xff394a54));
-        g.fillRoundedRectangle(left,cy-2.f,right-left,4.f,2.f);
+        g.setColour(juce::Colour(0x555d6263));
+        g.fillRoundedRectangle(left-1.f,cy-3.f,right-left+2.f,8.f,4.f);
+        g.setColour(juce::Colour(0xff0a0d0e));
+        g.fillRoundedRectangle(left,cy-3.f,right-left,6.f,3.f);
         if(thumb>left){
-            g.setColour(juce::Colour(0xff4ac5bd));
-            g.fillRoundedRectangle(left,cy-2.f,thumb-left,4.f,2.f);
+            g.setColour(juce::Colour(0x302dffd4));
+            g.fillRoundedRectangle(left,cy-4.f,thumb-left,8.f,4.f);
+            g.setColour(juce::Colour(0xff41ece0));
+            g.fillRoundedRectangle(left,cy-1.5f,thumb-left,3.f,1.5f);
         }
-        g.setColour(juce::Colour(0xff0b2229));
+        g.setColour(juce::Colour(0xb5000000));
+        g.fillEllipse(thumb-8.f,cy-5.f,16.f,16.f);
+        g.setGradientFill(juce::ColourGradient(
+            juce::Colour(0xff98a6aa),thumb,cy-7.5f,
+            juce::Colour(0xff303438),thumb,cy+7.5f,false));
         g.fillEllipse(thumb-7.5f,cy-7.5f,15.f,15.f);
-        g.setColour(juce::Colour(0xff86dbd4));
-        g.drawEllipse(thumb-7.f,cy-7.f,14.f,14.f,1.5f);
-        g.setColour(juce::Colour(0xff9ddfd8));
+        g.setGradientFill(juce::ColourGradient(
+            juce::Colour(0xff1d2124),thumb,cy-6.f,
+            juce::Colour(0xff656b6c),thumb,cy+6.f,false));
+        g.fillEllipse(thumb-6.f,cy-6.f,12.f,12.f);
+        g.setColour(slider.hasKeyboardFocus(false)
+            ?juce::Colour(0xffb7ffef):juce::Colour(0xff62ebda));
         g.fillEllipse(thumb-2.f,cy-2.f,4.f,4.f);
     }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int width,int height,
@@ -145,23 +153,34 @@ public:
         const float cx=float(x)+float(width)*.5f;
         const float cy=float(y)+float(height)*.5f;
         const float radius=size*.405f;
-        g.setColour(juce::Colour(0x5500050b));
-        g.fillEllipse(cx-radius-2.f,cy-radius+2.f,2.f*radius+4.f,2.f*radius+4.f);
-        g.setColour(juce::Colour(0xff536775));
-        g.fillEllipse(cx-radius,cy-radius,2.f*radius,2.f*radius);
-        g.setColour(juce::Colour(0xff0e181f));
-        g.fillEllipse(cx-radius+2.f,cy-radius+2.f,2.f*radius-4.f,2.f*radius-4.f);
-        const float inner=radius*.76f;
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff344550),cx,cy-inner,
-            juce::Colour(0xff152129),cx,cy+inner,false));
-        g.fillEllipse(cx-inner,cy-inner,2.f*inner,2.f*inner);
         const float angle=start+std::clamp(proportion,0.f,1.f)*(end-start);
+        const float rail=std::min(radius+6.f,size*.48f);
+        juce::Path slot;
+        slot.addCentredArc(cx,cy,rail,rail,0.f,start,end,true);
+        g.setColour(juce::Colour(0xff0b0c0e));
+        g.strokePath(slot,juce::PathStrokeType(4.f));
         juce::Path arc;
-        arc.addCentredArc(cx,cy,radius+7.f,radius+7.f,0.f,start,angle,true);
-        g.setColour(juce::Colour(0xffbc8de4));
-        g.strokePath(arc,juce::PathStrokeType(2.f));
-        const float pointer=radius*.59f;
+        arc.addCentredArc(cx,cy,rail,rail,0.f,start,angle,true);
+        g.setColour(juce::Colour(0x53b97eff));
+        g.strokePath(arc,juce::PathStrokeType(6.f));
+        g.setColour(juce::Colour(0xffd7adff));
+        g.strokePath(arc,juce::PathStrokeType(2.6f));
+
+        // Stationary cap and contact shadow: only the value arc and index move.
+        g.setColour(juce::Colour(0xb5000000));
+        g.fillEllipse(cx-radius-1.f,cy-radius+2.f,2.f*radius+2.f,2.f*radius+3.f);
+        g.setGradientFill(juce::ColourGradient(
+            juce::Colour(0xff9da3a4),cx,cy-radius,
+            juce::Colour(0xff1a1b1e),cx,cy+radius,false));
+        g.fillEllipse(cx-radius,cy-radius,2.f*radius,2.f*radius);
+        const float inner=radius*.86f;
+        juce::ColourGradient satin(juce::Colour(0xff6f7778),cx-inner*.35f,cy-inner,
+            juce::Colour(0xff181a1d),cx+inner*.35f,cy+inner,false);
+        satin.addColour(.42,juce::Colour(0xff2f3336));
+        satin.addColour(.55,juce::Colour(0xff4d5255));
+        g.setGradientFill(satin);
+        g.fillEllipse(cx-inner,cy-inner,2.f*inner,2.f*inner);
+        const float pointer=radius*.74f;
         g.setColour(juce::Colour(0xfff0f7f8));
         g.drawLine(cx+std::sin(angle)*pointer*.49f,
                    cy-std::cos(angle)*pointer*.49f,
@@ -172,10 +191,11 @@ public:
                       int,int,int,int,juce::ComboBox&) override {
         const auto bounds=juce::Rectangle<float>(.5f,.5f,
               float(width)-1.f,float(height)-1.f);
-        g.setColour(juce::Colour(0xff1c2c33));
-        g.fillRoundedRectangle(bounds,5.f);
-        g.setColour(juce::Colour(0xff405c64));
-        g.drawRoundedRectangle(bounds,5.f,1.f);
+        g.setColour(juce::Colour(0x506d7577));
+        g.fillRoundedRectangle(bounds.translated(0.f,1.f),4.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff101214),0.f,0.f,
+            juce::Colour(0xff282b2d),0.f,float(height),false));
+        g.fillRoundedRectangle(bounds,4.f);
         juce::Path arrow;
         const float cx=float(width)-16.f,cy=float(height)*.52f;
         arrow.startNewSubPath(cx-4.f,cy-2.f);
@@ -186,36 +206,6 @@ public:
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& button,
                               const juce::Colour&,bool hover,bool down) override {
-        if(button.getComponentID()=="imersip.power") {
-            // Same simple IEC power-ring language as built-in Compressor/EQ.
-            // Body and glyph are native JUCE; no image, font glyph, LED,
-            // faux switch, label, or GUI-side invented bypass state.
-            const auto bounds=juce::Rectangle<float>(.5f,.5f,
-                float(button.getWidth()-1),float(button.getHeight()-1));
-            const bool enabled=button.isEnabled();
-            const bool on=enabled && button.getToggleState();
-            const auto colour=!enabled?juce::Colour(0xff6b7981):
-                on?juce::Colour(0xff73d9d0):juce::Colour(0xffa6b6bd);
-            g.setColour(down?juce::Colour(0xff263941):
-                       hover&&enabled?juce::Colour(0xff21323a):
-                                       juce::Colour(0xff1c262d));
-            g.fillRoundedRectangle(bounds,6.f);
-            g.setColour(juce::Colour(hover&&enabled?0xff4c6870:0xff34464e));
-            g.drawRoundedRectangle(bounds,6.f,1.f);
-            const float cx=float(button.getWidth())*.5f;
-            const float cy=float(button.getHeight())*.52f;
-            const float radius=std::min(float(button.getWidth()),
-                                        float(button.getHeight()))*.244f;
-            juce::Path powerRing;
-            powerRing.addCentredArc(cx,cy,radius,radius,0.f,
-                .63f,juce::MathConstants<float>::twoPi-.63f,true);
-            g.setColour(colour);
-            g.strokePath(powerRing,juce::PathStrokeType(
-                2.5f,juce::PathStrokeType::curved,
-                juce::PathStrokeType::rounded));
-            g.drawLine(cx,cy-radius-3.f,cx,cy-1.f,2.5f);
-            return;
-        }
         const auto r=juce::Rectangle<float>(.5f,.5f,
                    float(button.getWidth()-1),float(button.getHeight()-1));
         const auto background=!button.isEnabled()?juce::Colour(0xff18252b):
@@ -229,6 +219,37 @@ public:
         g.drawRoundedRectangle(r,5.f,1.f);
     }
 private:
+    static const juce::Image& controlDeck() {
+        // Shared static finish: no generated texture or blur in a live repaint.
+        static const auto deck=[] {
+            juce::Image image(juce::Image::RGB,1100,219,true);
+            juce::Graphics g(image);
+            juce::ColourGradient metal(juce::Colour(0xff202224),0.f,0.f,
+                juce::Colour(0xff191a1c),0.f,219.f,false);
+            metal.addColour(.15,juce::Colour(0xff3a3c3e));
+            metal.addColour(.38,juce::Colour(0xff2b2d2f));
+            metal.addColour(.90,juce::Colour(0xff242527));
+            g.setGradientFill(metal);
+            g.fillRect(0,0,1100,219);
+            for(int row=9;row<215;++row) {
+                const auto grain=static_cast<unsigned>(row*137+row*row*71);
+                g.setColour(((grain&8u)!=0u?juce::Colours::white:juce::Colours::black)
+                    .withAlpha(float(1u+(grain&3u))/255.f));
+                g.fillRect(0,row,1100,1);
+            }
+            // The stage glass sits behind this machined lip; no box outlines.
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff0b0c0e),0.f,0.f,
+                juce::Colour(0x00696d6e),0.f,8.f,false));
+            g.fillRect(0,0,1100,8);
+            g.setColour(juce::Colour(0x666a7071));
+            g.fillRect(0,8,1100,1);
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0x00101518),0.f,205.f,
+                juce::Colour(0x9b090a0c),0.f,219.f,false));
+            g.fillRect(0,205,1100,14);
+            return image;
+        }();
+        return deck;
+    }
     static bool allValid(std::initializer_list<const juce::Image*> images) noexcept {
         for(const auto* image:images)
             if(image->isNull() || image->getWidth()!=photoWidth ||
