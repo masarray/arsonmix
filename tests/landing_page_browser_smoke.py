@@ -593,7 +593,9 @@ def main():
             assert counter.locator(".download-reels").text_content() == "17,137"
             assert counter.is_visible()
             assert counter.locator("strong").evaluate("el => el.firstElementChild?.textContent ?? el.textContent") == "17,137"
-            assert counter.evaluate("el => getComputedStyle(el).backgroundImage !== 'none'")
+            assert counter.locator(":scope > span").inner_text() == "downloaded"
+            assert counter.locator("strong").evaluate("el => getComputedStyle(el).backgroundImage !== 'none'")
+            assert counter.locator(".download-reel").last.evaluate("el => getComputedStyle(el).color !== getComputedStyle(el.closest('strong')).color")
             windows = page.locator("[data-platform=windows] [data-release-link]")
             assert windows.get_attribute("href") == OFFICIAL + "ArSonMix-v0.9.0-Windows-x64-Setup.exe"
             assert windows.get_attribute("target") is None, "Downloads must not open GitHub tabs"
@@ -615,7 +617,7 @@ def main():
                 counter = localized.locator("#download-stat")
                 assert counter.is_visible()
                 assert counter.locator("strong").evaluate("el => el.firstElementChild?.textContent ?? el.textContent") == "17.137"
-                assert "unduhan aplikasi di GitHub" in counter.inner_text()
+                assert counter.locator(":scope > span").inner_text() == "kali diunduh"
                 bounds = counter.bounding_box()
                 assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= viewport["width"]
                 assert counter.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
