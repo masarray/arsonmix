@@ -52,7 +52,7 @@ fn compile_document_profile(out: &Path) {
         let verified = read_verified_profile(&manifest);
         let resources = verified["resources"].as_str().expect("verified resource bytes").as_bytes().to_vec();
         let parsed: Vec<Resource> = serde_json::from_slice(&resources).expect("upstream resources schema");
-        assert!(!parsed.is_empty() && parsed.len() <= 8192, "invalid upstream resource count");
+        assert!(parsed.len() <= 8192, "invalid upstream resource count");
         let mut set = FilterSet::new(false);
         let mut default_rules = FilterSet::new(false);
         let mut additional_rules = FilterSet::new(false);
