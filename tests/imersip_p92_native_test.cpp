@@ -351,7 +351,7 @@ static void editorReopenStress(int rate) {
     juce::MidiBuffer midi;
     for(int iteration=0;iteration<100;++iteration){
         std::unique_ptr<juce::AudioProcessorEditor> ui(fx->createEditor());
-        assert(ui && ui->getWidth()==935 && ui->getHeight()==578);
+        assert(ui && ui->getWidth()==902 && ui->getHeight()==558);
         auto* preset=dynamic_cast<juce::ComboBox*>(
             ui->findChildWithID("imersip.preset"));
         auto* room=ui->findChildWithID("imersip.room");
@@ -675,7 +675,7 @@ int main() {
     editorFx->prepareToPlay(48000.,128);
     std::unique_ptr<juce::AudioProcessorEditor> editor(editorFx->createEditor());
     assert(editor && editor->findChildWithID("imersip.preset"));
-    assert(editor->getWidth()==935 && editor->getHeight()==578);
+    assert(editor->getWidth()==902 && editor->getHeight()==558);
     auto* visualEditor=dynamic_cast<armix::builtin_fx::ImerSipP92Editor*>(editor.get());
     assert(visualEditor && visualEditor->residentVenueCount()==0);
     assert(visualEditor->areVisualAssetsReady());
@@ -701,7 +701,7 @@ int main() {
     assert(editor->findChildWithID("imersip.close")==nullptr);
     const auto powerBounds=controls[10]->getBounds();
     const auto gainBounds=controls[7]->getBounds();
-    assert(powerBounds.getY()>=juce::roundToInt(461.f*.85f));
+    assert(powerBounds.getY()>=juce::roundToInt(461.f*.82f));
     assert(powerBounds.getRight()>gainBounds.getRight());
     assert(powerBounds.getX()>gainBounds.getRight());
     assert(powerBounds.getY()<gainBounds.getY());
@@ -739,8 +739,8 @@ int main() {
             distanceProbe->setValue(metres,juce::dontSendNotification);
             const auto extreme=editor->createComponentSnapshot(
                 editor->getLocalBounds());
-            assert(extreme.isValid() && extreme.getWidth()==935 &&
-                   extreme.getHeight()==578);
+            assert(extreme.isValid() && extreme.getWidth()==902 &&
+                   extreme.getHeight()==558);
             for(auto* child:controls)
                 assert(editor->getLocalBounds().contains(child->getBounds()));
         }
@@ -748,9 +748,14 @@ int main() {
     stageProbe->setValue(priorStage,juce::dontSendNotification);
     distanceProbe->setValue(priorDistance,juce::dontSendNotification);
     auto visual=editor->createComponentSnapshot(editor->getLocalBounds());
-    assert(visual.isValid() && visual.getWidth()==935 &&
-           visual.getHeight()==578);
+    assert(visual.isValid() && visual.getWidth()==902 &&
+           visual.getHeight()==558);
     assert(visual.getPixelAt(480,120)!=visual.getPixelAt(480,484));
+    // Sample blank deck margins so a flat legacy fill cannot pass as relief.
+    const auto deckHighlight=visual.getPixelAt(8,406);
+    const auto deckFoot=visual.getPixelAt(8,550);
+    assert(deckHighlight.getRed()>deckFoot.getRed()+12);
+    assert(std::abs(int(deckHighlight.getBlue())-int(deckHighlight.getRed()))<=8);
     // Genuine native JUCE component snapshots, not an HTML or design mock.
     // Render all requested Windows framebuffer density ratios while retaining
     // the original 1100x680 logical hit-testing and parameter geometry.
@@ -764,8 +769,8 @@ int main() {
         auto frame=editor->createComponentSnapshot(
             editor->getLocalBounds(),true,scale);
         assert(frame.isValid() &&
-               frame.getWidth()==juce::roundToInt(935.f*scale) &&
-               frame.getHeight()==juce::roundToInt(578.f*scale));
+               frame.getWidth()==juce::roundToInt(902.f*scale) &&
+               frame.getHeight()==juce::roundToInt(558.f*scale));
         // A single pixel comparison can falsely fail when two dark metal
         // points happen to have the same RGBA. Validate a distributed sample
         // of the REAL native pixel buffer instead, and still reject blank art.
@@ -1005,8 +1010,8 @@ int main() {
     // response without faking a DSP power state in the editor.
     const auto savePowerFrame=[&](const char* mode) {
         auto frame=editor->createComponentSnapshot(editor->getLocalBounds());
-        assert(frame.isValid() && frame.getWidth()==935 &&
-               frame.getHeight()==578);
+        assert(frame.isValid() && frame.getWidth()==902 &&
+               frame.getHeight()==558);
         const auto file=juce::File::getCurrentWorkingDirectory()
             .getChildFile("ImerSip_P92_JUCE_POWER_"+juce::String(mode)+".png");
         juce::FileOutputStream output(file);
@@ -1166,9 +1171,9 @@ int main() {
     for(int sceneId=2;sceneId<=7;++sceneId) {
         selector->setSelectedId(sceneId,juce::sendNotificationSync);
         auto photo=editor->createComponentSnapshot(editor->getLocalBounds());
-        assert(photo.isValid() && photo.getWidth()==935 && photo.getHeight()==578);
+        assert(photo.isValid() && photo.getWidth()==902 && photo.getHeight()==558);
         std::uint64_t signature=14695981039346656037ull;
-        for(int y=100;y<385;y+=37)
+        for(int y=100;y<375;y+=37)
             for(int x=65;x<860;x+=53) {
                 const auto px=photo.getPixelAt(x,y).getARGB();
                 signature=(signature ^ static_cast<std::uint64_t>(px))
@@ -1182,7 +1187,7 @@ int main() {
             const auto first=photo.getPixelAt(edgeX,45);
             int matteCount=0;
             int varied=0;
-            for(int y=52;y<385;y+=19) {
+            for(int y=52;y<375;y+=19) {
                 const auto pixel=photo.getPixelAt(edgeX,y);
                 if(pixel==juce::Colour(0xff0e161c))++matteCount;
                 if(pixel!=first)++varied;
