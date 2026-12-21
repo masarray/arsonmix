@@ -26,6 +26,15 @@ public:
         removeFront();
         return result;
     }
+    template<class Predicate> void discardIf(Predicate discard) {
+        std::size_t kept=0;
+        for(std::size_t i=0;i<size_;++i) {
+            if(discard(entries_[i]->message)) continue;
+            if(kept!=i) entries_[kept]=std::move(entries_[i]);
+            ++kept;
+        }
+        while(size_>kept) entries_[--size_].reset();
+    }
     bool empty() const noexcept { return size_==0; }
     void clear() noexcept {
         while (size_) entries_[--size_].reset();

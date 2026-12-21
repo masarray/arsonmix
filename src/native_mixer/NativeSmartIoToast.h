@@ -21,7 +21,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=410,preferredHeight=148,recoveryHeight=184;
-    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, goal };
+    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, outputEvent, goal };
     static bool useIndonesian(juce::String language,juce::String region){
         language=language.trim().toLowerCase().replaceCharacter('_','-');
         region=region.trim().toUpperCase();
@@ -445,11 +445,12 @@ public:
         playbackDevice=next;
         mixerAudioStatus=status;
         if(phase==Stage::standby){
-            // Playback health is sampled repeatedly. Do not swap the copy
-            // under a reader, or resurrect a closed bubble on health jitter.
-            if((life&&!hasActions())||(bubbleDismissed&&!deviceChanged))return;
-            refreshIdle();
-            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()&&!hasActions()&&speechQueue.empty()){
+            // Keep optional prompts and dismissed bubbles intact. An active
+            // status bubble, however, must not report obsolete device health.
+            if(bubbleDismissed&&!deviceChanged)return;
+            refreshIdle(false);
+            if(bubbleDismissed&&deviceChanged&&next.isNotEmpty()&&status!=MixerAudioStatus::connected&&
+               !hasActions()&&speechQueue.empty()){
                 dismissedHint.clear();beginBubbleEntrance();updateIdleInfoLifetime();
             }
         }
@@ -465,7 +466,7 @@ public:
             case MixerAudioStatus::paused:return local("Your mixer is ready. Sound is paused.","Mixer siap. Suaranya lagi dijeda.");
             case MixerAudioStatus::muted:return local("Your mixer is ready. Sound is muted.","Mixer siap. Suaranya lagi dibisukan.");
             case MixerAudioStatus::backup:return local("You're on a backup audio device.","Suara dialihkan ke perangkat cadangan.");
-            case MixerAudioStatus::connected:return local("Your device is connected. Audio isn't running yet.","Perangkat tersambung. Audio belum jalan.");
+            case MixerAudioStatus::connected:return local("Audio device connected.","Perangkat audio tersambung.");
         }
         return {};
     }
@@ -494,6 +495,21 @@ public:
         if(isNarration(stage)){
             if(phase==stage&&device==message.endpoint&&hint==message.detail&&!bubbleDismissed)return true;
             const auto now=juce::Time::getMillisecondCounter();
+            if(stage==Stage::outputEvent){
+                speechQueue.discardIf([](const Speech& old){return old.stage==Stage::outputEvent;});
+                if(phase==stage&&!bubbleDismissed){
+                    // Replace an obsolete hot-plug message without a second entrance.
+                    device=message.endpoint;
+                    hint=message.detail;
+                    setDescription(device+" - "+hint);
+                    started=now-speechEntranceMs;
+                    life=speechEntranceMs+AssistantSpeechQueue<Speech>::readTime(hint.length());
+                    narrationEntranceSettled=true;setBubbleControlAlpha(1.f);
+                    resized();repaint();
+                    scheduleNextFrame(speechEntranceMs);
+                    return true;
+                }
+            }
             // Real device/apply prompts own the interaction, not the FIFO.
             // A verified result may finish a non-interactive preparation.
             if(!speechQueue.empty()||languagePending||phase==Stage::goal||
@@ -522,7 +538,7 @@ private:
         bool operator==(const Speech&)const=default;
     };
     static bool isNarration(Stage stage)noexcept{
-        return stage==Stage::speech||stage==Stage::advice||stage==Stage::sessionRestored||
+        return stage==Stage::speech||stage==Stage::outputEvent||stage==Stage::advice||stage==Stage::sessionRestored||
                stage==Stage::deviceReady||stage==Stage::routeReady||stage==Stage::vocalReady;
     }
     void activateSpeech(const Speech& message){
@@ -578,8 +594,8 @@ public:
     void resized() override {
         grip.setBounds(getLocalBounds());
         rebuildNarration();
-        close.setVisible(!bubbleDismissed);
-        if(bubbleDismissed){
+        close.setVisible(!bubbleDismissed&&!narrationBounds.isEmpty());
+        if(bubbleDismissed||narrationBounds.isEmpty()){
             grip.setSurfaces(artworkBounds().toFloat(),{});
             audioActions.setVisible(false);
             languageId.setVisible(false);languageEn.setVisible(false);
@@ -621,6 +637,7 @@ public:
             case Stage::vocalPreparing:return local("Setting up vocal FX","Menyiapkan FX vokal");
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
+            case Stage::outputEvent:return local("Audio device","Perangkat audio");
             case Stage::speech:case Stage::goal:return local("Audio Assistant","Asisten Audio");
             case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
             case Stage::detected:return local("Interface detected","Perangkat terdeteksi");
@@ -686,6 +703,15 @@ private:
     }
     void rebuildNarration(){
         const auto art=artworkBounds();
+        // Merely enumerating an endpoint is not a useful conversation.
+        // This is presentation only: do not dismiss the robot or action prompts.
+        if(phase==Stage::standby&&paintedAudioStatus==MixerAudioStatus::connected&&
+           !paintedPlaybackDevice.isEmpty()&&!hasActions()&&!choiceSelected&&hint.isEmpty()){
+            narrationBounds={};
+            narrationTextBounds={};
+            grip.setSurfaces(art.toFloat(),{});
+            return;
+        }
         const int x=art.getRight()+7;
         constexpr int bubbleTop=3, textInset=8;
         const int availableHeight=juce::jmax(0,getHeight()-bubbleTop-8);
