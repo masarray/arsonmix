@@ -171,3 +171,18 @@ target_link_libraries(ARMixTitaniumEqProbe PRIVATE ARMixTitaniumEqArtwork Native
   juce::juce_gui_basics juce::juce_audio_processors)
 add_test(NAME TitaniumEqNativeFactoryAndAtomicBank
   COMMAND ARMixTitaniumEqProbe "${CMAKE_CURRENT_BINARY_DIR}/peq-native.png")
+
+# Render the approved Throw assets via the actual native popup in both states.
+set(THROW_ART "${REPO}/assets/fx/vocal-throw-afterglow")
+juce_add_binary_data(NativeVocalThrowArtwork SOURCES
+  "${THROW_ART}/vt6-chassis.png" "${THROW_ART}/vt6-engraved-title.png"
+  "${THROW_ART}/vt6-series-label.png" "${THROW_ART}/vt6-throw-chrome.png"
+  "${THROW_ART}/vt6-throw-plunger.png" "${THROW_ART}/vt6-throw-lettering.png"
+  "${THROW_ART}/vt6-throw-lettering-lit.png" "${THROW_ART}/vt6-throw-ring-lit.png"
+  "${THROW_ART}/vt6-mix-rotor.png" "${THROW_ART}/vt6-lcd-glass.png")
+add_executable(ARMixNativeVocalThrowTest "${REPO}/tests/native_vocal_throw_raster_test.cpp")
+target_compile_features(ARMixNativeVocalThrowTest PRIVATE cxx_std_20)
+target_compile_definitions(ARMixNativeVocalThrowTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(ARMixNativeVocalThrowTest PRIVATE NativeVocalThrowArtwork juce::juce_audio_processors)
+add_test(NAME VocalThrowNativeActiveAndBypass
+  COMMAND ARMixNativeVocalThrowTest "${CMAKE_CURRENT_BINARY_DIR}")

@@ -252,6 +252,7 @@ jobs:
             build-native-hardware/key-control-native*.png
             build-native-hardware/harmonice-native*.png
             build-native-hardware/peq-native*.png
+            build-native-hardware/vocal-throw-native*.png
             build-native-hardware/native-mixer-catalog-picker.png
             build-native-hardware/native-plugin-manager.png
             build-native-hardware/native-mixer-routing-overview.png
