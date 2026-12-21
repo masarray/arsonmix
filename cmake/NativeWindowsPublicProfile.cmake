@@ -39,19 +39,24 @@ endfunction()
 # They share the shipping FX manifest but cannot supply a public release tag.
 function(armix_check_native_windows_rc_context source_sha)
   string(LENGTH "${source_sha}" sha_length)
+  set(expected_version "0.5.0-beta.7")
+  if("$ENV{GITHUB_HEAD_REF}" STREQUAL "qualification/native-windows-beta8")
+    set(expected_version "0.5.0-beta.8")
+  endif()
   if(ARMIX_RELEASE_TAG OR NOT WIN32 OR NOT MSVC OR
      NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR
      NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
      NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "pull_request" OR
      NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
-     NOT "$ENV{GITHUB_HEAD_REF}" STREQUAL "qualification/native-windows-beta7" OR
+     NOT "$ENV{GITHUB_HEAD_REF}" MATCHES "^qualification/native-windows-beta[78]$" OR
+     NOT "$ENV{ARMIX_NATIVE_RC_VERSION}" STREQUAL "${expected_version}" OR
      NOT "$ENV{GITHUB_BASE_REF}" STREQUAL "main" OR
      NOT "$ENV{GITHUB_WORKFLOW_REF}" MATCHES "^masarray/arsonmix/[.]github/workflows/native-mixer-hardware[.]yml@refs/pull/[0-9]+/merge$" OR
      NOT "$ENV{ARMIX_NATIVE_BETA7_RC}" STREQUAL "true" OR
      NOT sha_length EQUAL 40 OR NOT source_sha MATCHES "^[0-9a-f]+$" OR
      NOT "$ENV{EXPECTED_SOURCE_SHA}" STREQUAL "${source_sha}" OR
      NOT "$ENV{FIELD_PREVIEW}" STREQUAL "")
-    message(FATAL_ERROR "Native Beta.7 RC requires the exact read-only qualification PR")
+    message(FATAL_ERROR "Native Windows RC requires the exact read-only qualification PR")
   endif()
   armix_check_native_windows_product_flags()
 endfunction()

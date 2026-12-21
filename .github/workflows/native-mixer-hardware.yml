@@ -41,7 +41,7 @@ jobs:
     # A normal source push must not compile JUCE or package Windows.
     if: ${{ (github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-sof-send-mix') ||
-            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-windows-beta7') ||
+            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8')) ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-app-browser-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-fx-emitter-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/audio-assistant-guided-vocal-workflow') }}
@@ -53,6 +53,7 @@ jobs:
       menu: ${{ steps.cutover.outputs.menu }}
       installer: ${{ steps.cutover.outputs.installer }}
       native_rc: ${{ steps.cutover.outputs.native_rc }}
+      native_rc_version: ${{ steps.cutover.outputs.native_rc_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -84,9 +85,10 @@ jobs:
             printf '%s\n' native_rc=false requested=true "browser=$browser" installer=false menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 ]]; then
-            [[ "$subject" == *'[native-windows-beta7-rc]'* ]]
-            printf '%s\n' native_rc=true requested=true browser=true installer=true menu=false >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 ]]; then
+            beta="${GITHUB_HEAD_REF##*beta}"
+            [[ "$subject" == *"[native-windows-beta${beta}-rc]"* ]]
+            printf '%s\n' native_rc=true "native_rc_version=0.5.0-beta.${beta}" requested=true browser=true installer=true menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$GITHUB_HEAD_REF" == feature/audio-assistant-guided-vocal-workflow ]]; then
@@ -283,6 +285,7 @@ jobs:
       # Enables the opt-in audition only in this exact-branch FIELD job.
       FIELD_PREVIEW: ${{ needs.cutover-request.outputs.native_rc != 'true' && 'true' || 'false' }}
       ARMIX_NATIVE_BETA7_RC: ${{ needs.cutover-request.outputs.native_rc }}
+      ARMIX_NATIVE_RC_VERSION: ${{ needs.cutover-request.outputs.native_rc_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -366,8 +369,8 @@ jobs:
           $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
           $rcFlags=@()
           if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true') {
-            if ('ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=0.5.0-beta.7' -cnotin (Get-Content build/CMakeCache.txt)) { throw 'NATIVE_RC_VERSION_MISSING' }
-            $manifest | Add-Member -NotePropertyName nativeRcAppVersion -NotePropertyValue '0.5.0-beta.7'
+            if ("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=$env:ARMIX_NATIVE_RC_VERSION" -cnotin (Get-Content build/CMakeCache.txt)) { throw 'NATIVE_RC_VERSION_MISSING' }
+            $manifest | Add-Member -NotePropertyName nativeRcAppVersion -NotePropertyValue $env:ARMIX_NATIVE_RC_VERSION
             $rcFlags+= '--native-beta7-rc'
           }
           python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json @rcFlags
@@ -558,6 +561,7 @@ jobs:
     env:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       ARMIX_NATIVE_BETA7_RC: ${{ needs.cutover-request.outputs.native_rc }}
+      ARMIX_NATIVE_RC_VERSION: ${{ needs.cutover-request.outputs.native_rc_version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -600,7 +604,7 @@ jobs:
         run: |
           & ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -NativeSvgInstallerPreview
           if (-not $?) { exit 1 }
-      - name: Migrate signed public Beta.6 to this exact Native Setup and roll back
+      - name: Migrate the pinned previous public release and roll back
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
