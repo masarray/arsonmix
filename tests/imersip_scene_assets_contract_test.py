@@ -125,7 +125,11 @@ class ApprovedSceneAssets(unittest.TestCase):
         self.assertIn("int matteCount=0",native_test)
         self.assertIn("assert(matteCount<3",native_test)
         self.assertIn("skin_.drawScene(g,visualSceneId_)",editor)
-        self.assertIn("g.fillRect(0,461,1100,219)",skin)
+        # Only the lower 1100x219 logical deck may use material shading;
+        # the 1100x461 real venue stays native and unaltered.
+        self.assertIn("juce::Image image(juce::Image::RGB,1100,219,true)",skin)
+        self.assertIn("g.drawImageAt(controlDeck(),0,461)",skin)
+        self.assertIn("g.reduceClipRegion(0,0,1100,461)",skin)
         self.assertIn("drawRotarySlider(",skin)
         for forbidden in ("ARMIX_IMERSIP_PNG_SOURCES","assets/imersip/png",
                           "room_background_png","line_array_left_png",
