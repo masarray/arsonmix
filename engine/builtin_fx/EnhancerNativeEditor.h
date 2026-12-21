@@ -6,6 +6,8 @@
 #include "../../src/FxCaptionPowerControl.h"
 #include "../../src/NativeBuiltInFxBypassOverlay.h"
 #include "../../src/native_mixer/NativeSvgMenu.h"
+#include "../../src/MixerLedMeter.h"
+#include "../../src/native_mixer/NativeMixerMeterArtwork.h"
 #include <NativeEnhancerArtwork.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -28,6 +30,8 @@ public:
     };
     explicit EnhancerNativeEditor(EnhancerProcessor& p):AudioProcessorEditor(p),processor(p),accepted(p.accepted()){
         setOpaque(true);setResizable(true,false);setResizeLimits(590,292,1080,490);
+        meterPainter.prepare(meterRows);
+        close.useGeq31Lens();
         for(unsigned i=0;i<knobs.size();++i){
             auto& k=knobs[i];auto& v=values[i];
             k.setComponentID(ids[i]);k.setName(labels[i]);k.setTitle(labels[i]);
@@ -40,8 +44,8 @@ public:
             k.onDragEnd=[this,i]{dragging[i]=false;update();};
             k.onValueChange=[this,i]{edit(i,float(knobs[i].getValue()));};
             addAndMakeVisible(k);
-            v.setColour(juce::Label::textColourId,juce::Colour(0xffb2e9ff));
-            v.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),13.f,juce::Font::plain));v.setJustificationType(juce::Justification::centred);
+            v.setColour(juce::Label::textColourId,juce::Colour(0xffcff4ff));
+            v.setFont(lcdFont(15.f));v.setJustificationType(juce::Justification::centred);v.setComponentID(juce::String(ids[i])+".lcd");
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
         for(auto* k:{&prev,&next,&preset,&smart}){
@@ -70,7 +74,7 @@ public:
         return request(enhancer::presets[index].params);
     }
     void setHostVisible(bool up){
-        if(up){update();startTimerHz(24);}else{stopTimer();dragging.fill(false);knobEdit=false;draft.reset();}
+        if(up){update();startTimerHz(24);}else{stopTimer();meters={};dragging.fill(false);knobEdit=false;draft.reset();}
     }
     void paint(juce::Graphics& g)override{
         const auto b=getLocalBounds();
@@ -101,7 +105,7 @@ public:
                 const auto glow=glass.withSizeKeepingCentre(glass.getWidth(),glass.getHeight()*.58f)
                                      .withCentre({glass.getCentreX(),glass.getY()+glass.getHeight()*.69f});
                 // A bounded warm halo beneath the original KT88 artwork.
-                g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff78027).withAlpha(heater*.27f),
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0xffff8f33).withAlpha(heater*.36f),
                     glow.getCentre(),juce::Colours::transparentBlack,glow.getBottomRight(),true));
                 g.fillEllipse(glow);
                 g.setOpacity(heater);
@@ -157,7 +161,13 @@ public:
         knobs[5].setBounds(f.removeFromRight(42).withSizeKeepingCentre(35,35));
     }
 private:
-    static constexpr int header=51,footer=51;
+    static constexpr int header=51,footer=51,meterRows=14;
+    static juce::Font lcdFont(float height){
+        using namespace NativeEnhancerArtworkBinary;
+        static const auto face=juce::Typeface::createSystemTypefaceFor(Doto_ttf,Doto_ttfSize);
+        return face?juce::Font(juce::FontOptions(face).withHeight(height)):
+                    juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),height,juce::Font::bold));
+    }
     inline static constexpr std::array<const char*,6> ids{"amount","bass","body","detail","width","trimDb"};
     inline static constexpr std::array<const char*,6> labels{"ENHANCE","BASS","BODY","DETAIL","WIDTH","TRIM"};
     struct Art{
@@ -242,9 +252,9 @@ private:
             stroke(inactive,2.0f*unit,lampsOn?0xff30454e:0xff263033);
             // No blur, intermediate bitmap or timer: draw halo, blue emitter
             // and white-hot core as three clipped strokes on the same path.
-            stroke(active,6.0f*unit,0x640875cc);
-            stroke(active,3.25f*unit,0xff2ca8f7);
-            stroke(active,1.35f*unit,0xffbceeff);
+            stroke(active,7.0f*unit,0x971078e5);
+            stroke(active,3.75f*unit,0xff30c8ff);
+            stroke(active,1.70f*unit,0xffddf9ff);
             const auto tip=c.getPointOnCircumference(rad*.58f,angle);
             const auto inner=c.getPointOnCircumference(rad*.38f,angle);
             g.setColour(juce::Colour(0xff2c1a09));g.drawLine(juce::Line<float>(tip,inner),2);
@@ -256,14 +266,14 @@ private:
     std::array<juce::Label,6> values;
     juce::TextButton prev{juce::String::fromUTF8("\xe2\x80\xb9")},next{juce::String::fromUTF8("\xe2\x80\xba")},preset{"Factory preset"},
         smart{"SMART"};
-    armix::ui::FxCaptionPowerControl power{"Enhancer rack power"};
+    armix::ui::FxCaptionPowerControl power{"Enhancer rack power",armix::ui::FxCaptionPowerFace::geq31Figma};
     armix::ui::FloatingCloseButton close{"Close Enhancer"};
     Parameters accepted;std::optional<Parameters> flight,draft;
     armix::ui::BuiltInFxBypass state=armix::ui::BuiltInFxBypass::none;
     juce::String message;
     std::uint64_t draftBase=0,flightRevision=0;
-    std::array<float,2> peak{};
-    int silentTicks=0;
+    armix::ui::meter::PortraitLedPainter meterPainter;
+    std::array<armix::ui::meter::LaneState,2> meters{};
     float heater=0.f;
     juce::Rectangle<int> tubeBounds()const{return col(0,1).reduced(4,0).withTrimmedTop(44).withHeight(132);}
     bool syncing=false;
@@ -358,6 +368,7 @@ private:
         state=host.bypass?host.bypass():armix::ui::BuiltInFxBypass::none;
         const bool lamps=state==armix::ui::BuiltInFxBypass::none;
         if(previous!=state){
+            meters={};
             look.lampsOn=lamps;
             for(auto& k:knobs)k.repaint();
             for(auto& v:values)v.setVisible(lamps);
@@ -390,42 +401,53 @@ private:
         for(auto* b:{&prev,&next,&preset,&smart})b->setEnabled(available);
     }
     void paintMeters(juce::Graphics& g,juce::Rectangle<int> cell){
-        auto well=cell.withSizeKeepingCentre(std::min(88,cell.getWidth()),cell.getHeight()).toFloat();
-        g.setColour(juce::Colour(0xff0c1115));g.fillRoundedRectangle(well,3.f);
-        if(state!=armix::ui::BuiltInFxBypass::none)return;
-        constexpr int steps=14;
-        const auto face=well.withTrimmedBottom(32).withTrimmedTop(8).withTrimmedLeft(12);
-        const float dy=face.getHeight()/steps;
-        g.setColour(juce::Colour(0xffabbac0));g.setFont(juce::FontOptions(9.f));
+        using namespace armix::ui::meter;
+        namespace artMeter=armix::native_mixer::meter_art;
+        const auto well=cell.withSizeKeepingCentre(std::min(88,cell.getWidth()),cell.getHeight()).toFloat();
+        if(well.getWidth()<30.f||well.getHeight()<50.f)return;
+        constexpr float designWidth=76.f,designHeight=226.f;
+        constexpr int top=7,height=meterRows*pitch;
+        juce::Graphics::ScopedSaveState placement(g);
+        g.addTransform(juce::AffineTransform::scale(well.getWidth()/designWidth,well.getHeight()/designHeight)
+                                .translated(well.getX(),well.getY()));
+        artMeter::box(g,{0.f,0.f,designWidth,designHeight},31,artMeter::Trim::matteBlack);
+        g.setFont(lcdFont(11.f));
         for(int i=0;i<=5;++i){
-            const float y=face.getY()+float(i)*face.getHeight()/5.f;
-            g.drawText(i==0?juce::String("0"):juce::String(-12*i),
-                juce::Rectangle<int>{int(face.getX()+35),int(y)-5,31,10},juce::Justification::centredLeft);
+            const int y=top+int(std::lround(float(i*height)/5.f));
+            g.setColour(juce::Colour(0xff869da4));
+            g.drawHorizontalLine(y,34.f,39.f);
+            g.setColour(juce::Colour(0xffc6e6ec));
+            g.drawText(juce::String(-12*i),juce::Rectangle<int>{42,y-6,27,12},juce::Justification::centredLeft);
         }
-        for(unsigned side=0;side<2;++side){
-            const float db=peak[side]>0.f?20.f*std::log10(peak[side]):-60.f;
-            const float x=face.getX()+float(side)*12.f;
-            for(int j=0;j<steps;++j){
-                const float threshold=-60.f+float(j)*60.f/float(steps-1);
-                g.setColour(juce::Colour(peak[side]>0.f&&db>=threshold?(j==steps-1?0xfff34b35:j>=11?0xffffd35b:0xff3bc996):0xff203033));
-                g.fillRect(x,face.getBottom()-(j+1)*dy,7.f,std::max(1.f,dy-2.f));
-            }
-            g.setColour(juce::Colour(0xff91a8ad));
-            g.drawText(side?"R":"L",juce::Rectangle<int>{int(x)-2,int(face.getBottom()+5),12,12},juce::Justification::centred);
+        const bool lamps=state==armix::ui::BuiltInFxBypass::none;
+        for(std::size_t side=0;side<meters.size();++side){
+            const int x=5+int(side)*12;
+            artMeter::lane(g,x,top,height,artMeter::Trim::matteBlack);
+            meterPainter.paint(g,float(x),float(top),lamps?meters[side]:LaneState{});
+            g.setColour(juce::Colour(0xffa6cbd4));
+            g.drawText(side?"R":"L",juce::Rectangle<int>{x-2,top+height+2,14,12},juce::Justification::centred);
         }
-        const auto level=std::max(peak[0],peak[1]);
-        g.setColour(juce::Colour(0xffa4c8d5));
-        g.drawFittedText(level>0.f?juce::String(20.f*std::log10(level),1)+" dBFS":juce::String("-"),
-                         well.toNearestInt().removeFromBottom(15),juce::Justification::centred,1);
+        const auto held=std::max(meters[0].peakDb,meters[1].peakDb);
+        g.setColour(juce::Colour(0xffd0f0fa));
+        g.setFont(lcdFont(11.f));
+        g.drawFittedText(lamps&&held>-120.f?juce::String(held,1)+" dBFS":juce::String("-"),
+                         juce::Rectangle<int>{33,top+height+8,41,13},juce::Justification::centred,1);
     }
     void timerCallback()override{
-        const auto before=peak;
         enhancer::Insert::Observation o;
-        if(processor.pollObservation(o)&&o.epoch==processor.epoch()){
-            peak=o.bypassed?std::array<float,2>{}:std::array<float,2>{o.peakL,o.peakR};silentTicks=0;
-        }else if(++silentTicks>=5){peak={};silentTicks=5;}
+        const bool fresh=processor.pollObservation(o)&&o.epoch==processor.epoch();
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const auto db=[](float peak){return std::isfinite(peak)&&peak>0.f?20.f*std::log10(peak):-120.f;};
+        bool changed=false;
+        if(state!=armix::ui::BuiltInFxBypass::none||(fresh&&o.bypassed)){
+            changed=meters[0].peak||meters[1].peak||meters[0].lit||meters[1].lit;
+            meters={};
+        }else{
+            changed=meters[0].observe(fresh,fresh?db(o.peakL):-120.f,now,meterRows);
+            changed=meters[1].observe(fresh,fresh?db(o.peakR):-120.f,now,meterRows)||changed;
+        }
         if(!host.detached&&host.canEdit&&host.canEdit())processor.requestObservation();
-        if(peak!=before)repaint(col(6,7));
+        if(changed)repaint(col(6,7));
         update();drain();
     }
 };
