@@ -257,7 +257,7 @@ COPY.update({
   "ArSonPlay: mix on your phone": "ArSonPlay: mixing langsung di HP",
   "Use the phone mic or a supported USB sound card. ArSonPlay has a touch mixer, native EQ and compressor for supported audio sources, and a separate web player. It is not the desktop VST3 host.": "Gunakan mikrofon HP atau sound card USB yang kompatibel. ArSonPlay punya mixer layar sentuh, EQ dan kompresor untuk sumber audio yang didukung, serta pemutar web terpisah. ArSonPlay bukan host VST3 desktop.",
   "Watch the Android walkthrough": "Tonton panduan Android",
-  "Get the Android test build": "Cara mendapatkan build uji Android",
+  "Android test build guide": "Cara mendapatkan build uji Android",
   "No public Android release APK is listed yet. Follow the official project’s FIELD instructions.": "APK rilis publik Android belum tersedia. Ikuti petunjuk FIELD di proyek resminya.",
   "Linux x86-64 · Earlier alpha preview": "Linux x86-64 · Pratinjau alpha sebelumnya",
   "Apple Silicon and Intel · Earlier alpha preview": "Apple Silicon dan Intel · Pratinjau alpha sebelumnya"
