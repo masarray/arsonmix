@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/HarmonyMusicKey.h"
 #include "../engine/builtin_fx/HarmonyDsp.h"
+#include "../engine/builtin_fx/harmony_v2/HarmonyChordPlan.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -28,7 +29,60 @@ static void sendChord(MusicKeyDetector& detector,double sampleRate,
         detector.process(left.data()+pos,right.data()+pos,
                          std::min(partition,size-pos));
 }
+static void chordVoicesFromRealMusic(){
+    using namespace arsonmix::harmony_v2;
+    constexpr int heldC=60;
+    const auto isExactFallback=[](const auto& planned,const auto& old){
+        return planned&&old&&planned->anchorMidi==old->anchorMidi&&planned->targetMidi==old->targetMidi;
+    };
+    const auto plain=planVoices(heldC,0,Scale::major);
+    need(isExactFallback(planChordVoices(heldC,0,Scale::major,-1,-1),plain),
+        "unknown chord did not preserve the exact Manual-key plan");
+    std::array<std::optional<int>,3> reference{};
+    for(int chunk:{64,127,256}){
+        const double rate=48000.;
+        MusicKeyDetector detector;
+        need(detector.prepare(rate),"triad detector could not prepare");
+        sendChord(detector,rate,{261.625565,329.627557,391.995436},.5,chunk);
+        auto chord=detector.chordEstimate();
+        need(chord.root==0&&chord.quality==0,"triad detector did not acquire C major");
+        const auto first=planChordVoices(heldC,0,Scale::major,chord.root,chord.quality);
+        need(first&&first->anchorMidi==heldC&&first->targetMidi[0]&&first->targetMidi[1]&&first->targetMidi[2],
+            "C major did not keep the lead and three legal backing roles");
+        need(*first->targetMidi[0]==64&&*first->targetMidi[1]==67,
+            "C major upper roles are not the nearest E and G");
+        std::array<int,3> previous{-1,-1,-1};
+        for(std::size_t i=0;i<previous.size();++i)previous[i]=first->targetMidi[i].value_or(-1);
+
+        sendChord(detector,rate,{220.,261.625565,329.627557},.5,chunk);
+        chord=detector.chordEstimate();
+        need(chord.root==9&&chord.quality==1,"triad detector did not switch to A minor");
+        // Keep Manual C major and the lead C fixed, change only the actual chord.
+        const auto next=planChordVoices(heldC,0,Scale::major,chord.root,chord.quality,previous);
+        need(next&&next->anchorMidi==heldC&&next->targetMidi[0]==first->targetMidi[0]&&next->targetMidi[1]==69,
+            "held C did not retain the common E and move G to the nearest legal A");
+        for(const auto tone:next->targetMidi)
+            need(tone&&chordContains(*tone,9,1),"new chord emitted a non-triad backing note");
+        need(*next->targetMidi[1]-*next->targetMidi[0]>=2&&*next->targetMidi[2]<heldC,
+            "backing voices crossed, collided or lost their high/higher/low roles");
+        if(chunk==64)reference=next->targetMidi;
+        else need(reference==next->targetMidi,"chord plan changed with callback partition");
+
+        // No third: existing hysteresis must clear the old A minor, not retain it.
+        sendChord(detector,rate,{261.625565,391.995436},.6,chunk);
+        chord=detector.chordEstimate();
+        need(!chord.valid()&&isExactFallback(
+            planChordVoices(heldC,0,Scale::major,chord.root,chord.quality,previous),plain),
+            "ambiguous open fifth retained old chord or replaced the key fallback");
+        detector.reset();
+        need(!detector.chordEstimate().valid(),"guide-source reset retained chord");
+        const auto single=planChordVoices(heldC,0,Scale::major,0,0,previous,1);
+        need(single&&single->targetMidi[0]&&!single->targetMidi[1]&&!single->targetMidi[2],
+            "requested one-voice voicing still emitted additional roles");
+    }
+}
 int main(){
+    chordVoicesFromRealMusic();
     // Previously candidateHold_ stopped at 12 while a replacement key needed
     // confidence > 0.10: valid 0.045..0.10 candidates could NEVER take over.
     // Exercise the exact policy independently of spectral fixture sensitivity.
