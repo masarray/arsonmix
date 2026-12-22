@@ -27,8 +27,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $state = Get-MpComputerStatus
           if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
-          Update-MpSignature
+          $platform = Get-ChildItem -LiteralPath "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $platform) { $platform = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
+          if (-not (Test-Path -LiteralPath $platform)) { throw 'ANTIVIRUS_CLI_UNAVAILABLE' }
+          # Direct official MMPC service instead of the failed WMI/RPC cmdlet.
+          & $platform -SignatureUpdate -MMPC
+          $updateCode = $LASTEXITCODE
+          Write-Host "DEFENDER_UPDATE_RESULT $updateCode"
           $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          if (-not $state.AntivirusSignatureVersion -or -not $state.AntivirusSignatureLastUpdated) { throw 'ANTIVIRUS_SIGNATURE_UNKNOWN' }
+          if ($updateCode -ne 0 -and $state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)) { throw 'ANTIVIRUS_UPDATE_FAILED_AND_SIGNATURE_STALE' }
+          if ($updateCode -ne 0) { Write-Warning 'Update failed; testing only with independently verified signatures less than 24 hours old.' }
+          "MP_COMMAND=$platform" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $state | Select-Object AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AntivirusEnabled, RealTimeProtectionEnabled | Format-List
           if ($state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-3)) { throw 'ANTIVIRUS_SIGNATURE_STALE' }
       - name: Download fixed artifact, compare hashes, scan without execution
@@ -65,7 +76,8 @@ jobs:
             Write-Host "BROWSER_DLL_SHA256 $dllHash"
             Write-Host "BROWSER_DLL_AUTHENTICODE $((Get-AuthenticodeSignature -LiteralPath $dll).Status)"
             # Scan all extracted files, no exclusions, no policy changes.
-            Start-MpScan -ScanType CustomScan -ScanPath $payload
+            & $env:MP_COMMAND -Scan -ScanType 3 -File $payload
+            if ($LASTEXITCODE -ne 0) { throw "TARGETED_ANTIVIRUS_SCAN_FAILED_OR_DETECTED_$LASTEXITCODE" }
             $detections = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
             if ($detections.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
             if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant() -cne $dllHash) { throw 'BROWSER_DLL_CHANGED_OR_QUARANTINED' }
@@ -79,3 +91,41 @@ jobs:
             }
             if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
           }
+  provenance:
+    name: Independently verify exact original DLL hashes (no execution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify ZIP, pinned source, DLL bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for spec in '17521668714 32c23da3934a90b82290271aaaac39bb7898d88b0c114bde912d46f4b4d751df eff59d4f132331dfb78e7d3db94523893e695a4e' '17527546257 abf00eb1a660c87e018d82608f03078ea3456784c24b403960ba8687fcccd2e2 71953cc4d2200c9ca7eaaf1d4443397f2ceff016'; do
+            read -r id digest source <<< "$spec"
+            file="$RUNNER_TEMP/$id.zip"
+            curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$file" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
+            printf '%s  %s\n' "$digest" "$file" | sha256sum -c
+            python - "$file" "$id" "$source" <<'PY'
+          import hashlib, json, pathlib, struct, sys, zipfile
+          file, aid, source = sys.argv[1:]
+          with zipfile.ZipFile(file) as z:
+              manifests = [name for name in z.namelist() if pathlib.PurePosixPath(name).name == "CEF_RUNTIME_PROVENANCE.json"]
+              assert len(manifests) == 1
+              p = pathlib.PurePosixPath(manifests[0])
+              manifest = json.loads(z.read(str(p)))
+              assert manifest["sourceCommit"] == source
+              dll = str(p.parent / "ArSonBrowser.dll")
+              assert z.namelist().count(dll) == 1
+              data = z.read(dll)
+              digest = hashlib.sha256(data).hexdigest()
+              assert digest == manifest["files"]["ArSonBrowser.dll"]
+              assert data[:2] == b"MZ"
+              offset = struct.unpack_from("<I", data, 0x3c)[0]
+              assert data[offset:offset+4] == b"PE\x00\x00"
+              assert struct.unpack_from("<H", data, offset+4)[0] == 0x8664
+              print(f"ARTIFACT {aid} SOURCE {source} SDK {manifest['sdkSha256']} DLL_SHA256 {digest} DLL_BYTES {len(data)}")
+          PY
+            rm "$file"
+          done
+          echo 'PROVENANCE_VERIFIED_ONLY_NOT_MALWARE_SCAN'
