@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(ArSonMixAntiValsNativeProbe VERSION 0.1.0 LANGUAGES C CXX)
+# PowerShell paths may contain backslashes; normalize before adding sources.
+file(TO_CMAKE_PATH "${ANTIVALS_ROOT}" ANTIVALS_ROOT)
+file(TO_CMAKE_PATH "${ANTIVALS_UI_DIR}" ANTIVALS_UI_DIR)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/patch_juce_vst3_waveshell.py" --juce-root "${JUCE_ROOT}" RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
