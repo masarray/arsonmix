@@ -14,6 +14,7 @@
 #endif
 #include "BrowserChromeMenu.h"
 #include "BrowserShieldsPanel.h"
+#include "../../engine/browser/BrowserShieldsSiteExceptions.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../ArSonFloatingCloseButton.h"
 #include <optional>
@@ -288,6 +289,45 @@ public:
         juce::ignoreUnused(action,a,b,c,d,mods,value);
 #endif
         return false;
+    }
+    using SitePolicy=armix::browser::ShieldsSiteExceptions;
+    juce::String siteExceptionToken(const juce::String& paintedUrl){
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running()&&paintedUrl.isNotEmpty()&&paintedUrl==lastConfirmedUrl_&&
+           profile_!=juce::File{}&&(Mail::load(m->ready)&Mail::adSitePolicyProtocol))
+            return juce::String(juce::int64(generation_))+":"+paintedUrl;
+#else
+        juce::ignoreUnused(paintedUrl);
+#endif
+        return {};
+    }
+    bool loadSiteExceptions(SitePolicy& policy)const{
+        if(profile_==juce::File{})return false;
+        const auto file=profile_.getChildFile(SitePolicy::fileName);
+        if(!file.exists()){policy={};return true;}
+        juce::FileInputStream input(file);
+        if(!input.openedOk())return false;
+        std::array<char,SitePolicy::maxText+1> bytes{};
+        const auto n=input.read(bytes.data(),static_cast<int>(bytes.size()));
+        return input.getStatus().wasOk()&&n>=0&&input.isExhausted()&&
+            SitePolicy::parseChecked({bytes.data(),static_cast<std::size_t>(n)},policy);
+    }
+    bool storeSiteExceptions(const SitePolicy& policy)const{
+        if(profile_==juce::File{}||!profile_.isDirectory())return false;
+        const auto target=profile_.getChildFile(SitePolicy::fileName);
+        juce::TemporaryFile pending(target);
+        const auto text=policy.serialize();
+        {
+            juce::FileOutputStream stream(pending.getFile());
+            if(!stream.openedOk()||!stream.write(text.bytes.data(),text.size))return false;
+            stream.flush();
+            if(stream.getStatus().failed())return false;
+        }
+        if(!pending.getFile().replaceFileIn(target))return false;
+        SitePolicy confirmed;
+        if(!loadSiteExceptions(confirmed))return false;
+        const auto confirmation=confirmed.serialize();
+        return confirmation.view()==text.view();
     }
     enum class AdFilter { unsupported,off,starting,networkOnly,on,unavailable };
     AdFilter adFilter()noexcept{
@@ -1167,14 +1207,14 @@ private:
         if(out.host.isEmpty())out.host="Belum ada situs aktif";
         out.active=filter==Filter::on||filter==Filter::networkOnly;
         out.canToggle=out.active||filter==Filter::off;
-        out.status=out.active?"Aktif untuk semua situs":filter==Filter::off?"Mati untuk semua situs":
+        out.status=out.active?"Filter global aktif":filter==Filter::off?"Filter global mati":
             filter==Filter::starting?"Sedang menyiapkan filter":filter==Filter::unavailable?
                 "Filter gagal aktif":"Filter belum tersedia";
         out.button=out.active?"Matikan":"Aktifkan";
         const auto count=session.adBlockedNetworkCount();
         out.count=count.isNotEmpty()?count+" permintaan diblokir":juce::String("Hitungan belum tersedia");
-        out.detail=filter==Filter::on?"Filter jaringan aktif. Skrip halaman terdaftar; iklan video belum terverifikasi.":filter==Filter::networkOnly?
-            "Filter jaringan aktif. Filter halaman belum aktif.":juce::String("Filter ini tidak mengatur cookie, sidik browser, atau pemblokiran skrip umum.");
+        out.detail=filter==Filter::on?"Filter jaringan global aktif. Skrip halaman terdaftar; iklan video belum terverifikasi.":filter==Filter::networkOnly?
+            "Filter jaringan global aktif. Filter halaman belum aktif.":juce::String("Filter ini tidak mengatur cookie, sidik browser, atau pemblokiran skrip umum.");
         out.canInspect=out.active&&session.canProbeAdPage(lastObservedUrl_);
         if(out.canInspect){
             using Receipt=BrowserRuntimeSession::AdPageReceipt;
@@ -1184,11 +1224,50 @@ private:
                 case Receipt::descriptorsFiltered: out.detail="Data iklan disaring. Ini bukan hitung iklan video.";break;
             }
         }
+        using R=BrowserRuntimeSession::SitePolicy::EditResult;
+        const auto domain=juce::URL(lastObservedUrl_).getDomain().toStdString();
+        BrowserRuntimeSession::SitePolicy validator;
+        out.siteToken=session.siteExceptionToken(lastObservedUrl_);
+        out.canEditSite=sitePolicyReadable_&&out.siteToken.isNotEmpty()&&validator.setExcluded(domain,false)==R::unchanged;
+        if(out.canEditSite){
+            const auto excluded=savedSitePolicy_.contains(domain);
+            out.siteLabel=excluded?"Pengecualian tersimpan":"Situs ini";
+            out.siteButton=excluded?"Hapus pengecualian":"Kecualikan situs ini";
+            out.siteHint=siteMessage_.isNotEmpty()?siteMessage_:juce::String("Berlaku saat ArSonMiX dibuka ulang.");
+        }else if(out.siteToken.isNotEmpty()&&!sitePolicyReadable_){
+            out.siteHint="Aturan situs tidak terbaca. Tidak ada yang diubah.";
+        }
         return out;
+    }
+    void updateSiteException(const juce::String& token){
+        if(token.isEmpty()||token!=session.siteExceptionToken(lastObservedUrl_)){
+            siteMessage_="Halaman berubah. Coba lagi pada situs yang tampil.";return;
+        }
+        BrowserRuntimeSession::SitePolicy next;
+        if(!session.loadSiteExceptions(next)){
+            sitePolicyReadable_=false;return;
+        }
+        const auto host=juce::URL(lastObservedUrl_).getDomain().toStdString();
+        using R=BrowserRuntimeSession::SitePolicy::EditResult;
+        // Do not silently reverse a newer edit made outside this panel.
+        if(next.contains(host)!=savedSitePolicy_.contains(host)){
+            savedSitePolicy_=next;siteMessage_="Daftar berubah. Periksa pilihan dan klik lagi.";return;
+        }
+        const auto edit=next.setExcluded(host,!next.contains(host));
+        if(edit!=R::changed){
+            siteMessage_=edit==R::full?"Daftar penuh. Hapus satu pengecualian dulu.":"Situs ini tidak dapat diubah.";return;
+        }
+        if(!session.storeSiteExceptions(next)){
+            sitePolicyReadable_=session.loadSiteExceptions(savedSitePolicy_);
+            siteMessage_="Penyimpanan belum terverifikasi.";return;
+        }
+        savedSitePolicy_=next;siteMessage_="Tersimpan. Berlaku saat ArSonMiX dibuka ulang.";
     }
     void dismissShields(){if(auto* box=shieldsBox_.getComponent())box->dismiss();}
     void showShields(){
         if(shieldsBox_){dismissShields();return;}
+        siteMessage_.clear();
+        sitePolicyReadable_=session.loadSiteExceptions(savedSitePolicy_);
         const auto safe=juce::Component::SafePointer<BrowserPanel>(this);
         auto panel=std::make_unique<BrowserShieldsPanel>(
             [safe]{return safe? safe->shieldsReadback():BrowserShieldsPanel::State{};},
@@ -1197,7 +1276,8 @@ private:
                 if(safe->onFilterPreference)safe->onFilterPreference();
                 return true;
             },
-            [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);});
+            [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);},
+            [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);});
         shieldsBox_=&juce::CallOutBox::launchAsynchronously(std::move(panel),shield.getScreenBounds(),nullptr);
     }
     void setAddress(juce::String url){
@@ -1258,6 +1338,9 @@ private:
         shield{"Perlindungan Browser"},more{"Menu"},closeButton{"Hide Browser"},
         zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};
     juce::Component::SafePointer<juce::CallOutBox> shieldsBox_;
+    BrowserRuntimeSession::SitePolicy savedSitePolicy_;
+    juce::String siteMessage_;
+    bool sitePolicyReadable_=false;
     int lastZoom_=-1;
     juce::TextEditor address;juce::Label status;BrowserViewport viewport;juce::String currentUrl,lastDraft_,lastObservedUrl_;
     bool audioIntentSent_=false,toolbarFloating_=false;

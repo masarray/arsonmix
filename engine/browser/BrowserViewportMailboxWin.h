@@ -36,6 +36,10 @@ struct BrowserViewportMailbox final {
         (nativeKeyProtocol|pauseMediaProtocol|adFilterProtocol|adFilterEnabled|
          adFilterPending|adFilterFailed|mediaToggleProtocol|mediaStateMask|
          adPageScriptRegistered|adNetworkReceiptProtocol|mediaTokenMask|adNetworkCountMask))==0);
+    // Optional broker capability; never part of the network count or media token.
+    // No ABI layout change. Older hosts treat ready as a bitset/nonzero.
+    static constexpr LONG64 adSitePolicyProtocol = (-9223372036854775807LL - 1LL);
+    static_assert((adSitePolicyProtocol & (adNetworkCountMask|mediaTokenMask|adPageResultMask)) == 0);
     enum class MediaState : int { idle,pending,playing,paused,unavailable,blocked };
     static constexpr LONG64 mediaStateBits(MediaState state) noexcept {
         return static_cast<LONG64>(state)<<8;
