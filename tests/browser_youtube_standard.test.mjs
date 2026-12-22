@@ -162,16 +162,19 @@ test('site UI has one stylesheet, removable and no transport or polling', () => 
     assert.equal(evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'),2);
 });
 
-test('production broker registers static code for new documents without opening DevTools or reloading', () => {
+test('legacy broker registers bounded static code; Standard takes native scriptlet path', () => {
     const integration = broker.slice(broker.indexOf('void configurePageFilter'),broker.indexOf('static int filterKind'));
     assert.match(integration,/Page\.addScriptToEvaluateOnNewDocument/);
     assert.match(integration,/Page\.removeScriptToEvaluateOnNewDocument/);
     assert.match(integration,/SetBool\("runImmediately", true\)/);
     assert.match(integration,/youtube_standard_script\.inc/);
+    assert.match(integration,/Standard never installs the legacy YouTube-specific CDP shim/);
     assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
     assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
     const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
-    assert.doesNotMatch(types,/RT_MEDIA|RT_MAIN_FRAME|RT_SUB_FRAME/);
+    assert.doesNotMatch(types,/RT_MAIN_FRAME/);
+    assert.match(types,/RT_MEDIA\)return 3/);
+    assert.match(types,/RT_SUB_FRAME\)return 8/);
     assert.match(types,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)[\s\S]*RT_XHR[\s\S]*#endif/);
     assert.match(broker,/request->GetMethod\(\)!="GET"/);
 });
@@ -182,7 +185,7 @@ test('broker arms the persisted filter preference at document start with a bound
     assert.match(panel, /restoreAdFilterPreference\(!blockAds.isBool\(\)\|\|bool\(blockAds\)\)/);
     assert.match(panel, /setProperty\("blockAds",panel_\.session\.adFilterPreference\(\)\)/);
     assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
-    assert.match(panel, /m&&m->push\(event\)\)\{\s*adFilterRequested_=event.a!=0/);
+    assert.match(panel, /m&&m->push\(event\)\)\{\s*if\(adFilterRequested_!=\(event.a!=0\)&&earlyScriptletStatus\(\)!=EarlyScriptlet::unavailable\)earlyPolicyDirty_=true;\s*adFilterRequested_=event.a!=0/);
     assert.match(broker, /HasSwitch\("armix-block-ads"\)/);
     assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?startFilter\?std::string\("about:blank"\):initial/);
     assert.match(broker, /setFilterWanted\(true\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
@@ -366,9 +369,28 @@ test('site exception belongs to the top-level host, not the request or embedded 
     const handler = broker.split('cef_return_value_t OnBeforeResourceLoad(')[1].split('void OnAfterCreated(')[0];
     assert.match(handler, /browser->GetMainFrame\(\);main&&isSiteExcepted\(main->GetURL\(\).ToString\(\)\)/);
     assert.doesNotMatch(handler, /isSiteExcepted\(frame->GetURL/);
-    assert.match(broker, /isNavigation\|\|isDownload/);
+    assert.match(broker,/!filterActive_.*isDownload/);
+    assert.match(broker,/isNavigation&&kind!=8/); // subframe matches upstream; main navigation remains separate
+    assert.doesNotMatch(broker.split('static int filterKind(')[1].split('void syncAdFilter')[0],/RT_MAIN_FRAME/);
     assert.match(broker, /CefParseURL\(mainUrl,parts\)&&siteExceptions_\.contains\(CefString\(&parts\.host\)/);
     assert.match(broker, /frame->GetURL\(\).ToString\(\)!=url\|\|isSiteExcepted\(url\)/);
     assert.match(broker, /return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
     assert.match(broker, /holdYouTubeNavigation\(url,wantYouTubePageScript\(\),/);
+});
+
+
+test('reviewed Standard stubs retain original URL and normal browser CORS, never media',()=>{
+ const response=broker.split('class LocalStubResponse final')[1].split('class WorkspaceClient;')[0];
+ assert.match(response,/SetStatus\(200\)/);assert.match(response,/SetHeaderByName\("Cache-Control","no-store",true\)/);
+ assert.match(response,/SetHeaderByName\("X-Content-Type-Options","nosniff",true\)/);
+ assert.doesNotMatch(response,/Access-Control-Allow-Origin|SetURL|SetHeaderByName\("Location"/);
+ const filter=broker.split('class StandardResourceRequest final')[1].split('CefRefPtr<CefRequestHandler> GetRequestHandler')[0];
+ assert.match(filter,/armix_ad_filter_standard_decide/);assert.match(filter,/decision==1\)\{owner_->networkBlocks_\.fetch_add/);
+ assert.match(filter,/kind==1&&payload\.mime==1/);assert.match(filter,/kind==4&&payload\.mime==2/);
+ assert.match(filter,/kind==2&&payload\.mime==3/);assert.match(filter,/kind==2&&payload\.mime==4/);
+ assert.match(filter,/GetHeaderByName\("Range"\)/);assert.match(filter,/request->GetURL\(\)\.ToString\(\)!=url_/);
+ assert.match(filter,/initiator_\.data\(\),initiator_\.size\(\),method\.data\(\),method\.size\(\)/);
+ assert.match(filter,/networkReplacements_\.fetch_add/);assert.match(filter,/owner_->filterActive_\.load/);assert.match(filter,/owner_->isSiteExcepted/);
+ assert.doesNotMatch(filter,/SetURL|Reload|pausePageMedia|audio_|RT_MEDIA/);
+ assert.match(broker,/return new StandardResourceRequest\(this,origin\);/);
 });

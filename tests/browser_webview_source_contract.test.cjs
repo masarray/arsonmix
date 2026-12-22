@@ -134,7 +134,9 @@ test("Browser startup requests MAIN only on playback or a verified startup fallb
  assert.match(app,/onAudioPrepare=\[this\]\{queueBrowserMedia\(false\);\}/);
  assert.match(app,/onAudioRequested=\[this\]\{queueBrowserMedia\(true\);\}/);
  assert.match(service,/if\(operatorOutputMuted_\)browserMediaPlaybackRequested_=false;/);
- assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)\s*requestAutomaticMain\(false\);/);
+ assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\|\|vendorSafePlaybackCurrent\(\)\)\s*requestAutomaticMain\(false\);/);
+ assert.match(service,/const bool safeBefore=vendorSafePlaybackCurrent\(\);/);
+ assert.match(app,/vendorSafeAutoArmReceiptCurrent\(true,/);
  assert.match(app,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;/);
  assert.match(app,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&\s*engine_.verifiedColdAsioMediaStarter\(\)/);
  assert.match(service,/if\(!mixerSessionStartupInspected_/);
@@ -393,17 +395,20 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  assert.match(mailbox,/zoom,pauseMedia,setAdFilter/); // append without altering wire offsets
  assert.match(panel,/flags&Mail::adFilterProtocol/); // old brokers don't receive the event
  const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
- assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
+ assert.match(hook,/!filterActive_.*isDownload/);
+ assert.match(hook,/isNavigation&&kind!=8/);
+ assert.match(hook,/requestInitiator\.ToString\(\)/);
  const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
- assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_MEDIA","RT_SUB_FRAME","RT_OBJECT","RT_SUB_RESOURCE","RT_FAVICON","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
  const extra=types.split('#if defined(ARMIX_BROWSER_BRAVE_STANDARD)')[1].split('#endif')[0];
  assert.match(extra,/RT_XHR/);
  assert.match(extra,/RT_PING/);
  assert.match(hook,/request->GetMethod\(\)!="GET"/);
  assert.match(hook,/!request\|\|!frame/);
  const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
- assert.match(rust,/\(kind <= 2 \|\| req\.is_third_party\)/);
- assert.match(rust,/req\.source_hostname_hashes\.is_some\(\)/);
+ assert.match(rust,/youtube_initiator\(source\)/);
+ assert.match(rust,/req\.source_hostname_hashes\.is_none\(\)/);
+ assert.match(rust,/force_first_party\|\|request\.is_third_party/);
  const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
  assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
  const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
@@ -425,8 +430,11 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
  assert.match(view,/canToggle=false, active=false, canInspect=false/);
  assert.match(view,/inspectButton_\.setVisible\(helpExpanded_&&state_\.canInspect&&bool\(inspect_\)\)/);
- assert.match(view,/drawRow\(g,y,"Blokir phishing",true\)/);
- assert.match(view,/drawRow\(g,y,"Blokir semua skrip",true\)/);
+ assert.match(view,/paintText\(g,"Blokir domain phishing"/);
+ assert.match(view,/state_\.phishingAvailable/);
+ assert.match(view,/Daftar lokal global; bukan Safe Browsing\./);
+ assert.match(view,/"Matikan JavaScript \(mode ketat\)"/);
+ assert.match(view,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
  assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
  assert.match(view,/Belum tersedia/);
  assert.match(view,/toggleButton_\.onClick=flip;trackerButton_\.onClick=flip;defaultsButton_\.onClick=flip/);
@@ -493,4 +501,141 @@ test("Shields crest is drawn from acknowledged state and callout points to its t
  assert.match(chrome,/strokePath\(path,juce::PathStrokeType\(1\.15f\)\)/);
  assert.doesNotMatch(chrome,/shadow\.strokePath/);
  assert.doesNotMatch(read("src/browser/BrowserShieldsPanel.h"),/r\.expanded\(float\(i\)\)/);
+});
+
+
+test("Brave tracking cleanup is real engine-backed explicit typed navigation only",()=>{
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ assert.match(host,/address\.onReturnKey=\[this\]\{navigate\(address\.getText\(\),true\);\};/);
+ const nav=host.split('void navigate(juce::String raw,bool privacyClean=false)')[1].split('void reloadPage()')[0];
+ assert.match(nav,/session\.send\(Action::navigate,privacyClean\?1:0,0,0,0,0,raw\)/);
+ const op=broker.split('case O::navigate:')[1].split('case O::back:')[0];
+ assert.match(op,/if\(e\.a==1\)url=cleanExplicitNavigation\(std::move\(url\)\);/);
+ const clean=broker.split('std::string cleanExplicitNavigation(')[1].split('void flushFilterNavigation()')[0];
+ assert.match(clean,/!filterWanted_/); assert.match(clean,/!filterActive_\.load/); assert.match(clean,/isSiteExcepted\(url\)/); assert.match(clean,/armix_ad_filter_standard_clean_navigation\(1,url\.data\(\)/);
+ assert.doesNotMatch(clean,/networkBlocks_|Reload|pausePageMedia|LoadURL/);
+ assert.equal((broker.match(/cleanExplicitNavigation\(/g)||[]).length,2);
+ const rust=read("tools/browser-source-probe/ad_filter/src/privacy_url.rs");
+ assert.match(rust,/let rewritten=result\.rewritten_url\?/);assert.match(rust,/exact_reduction\(url,&rewritten\)/);
+});
+test("Brave dynamic cosmetic IPC uses exact origin/nonce and broker-owned exceptions",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const renderer=read("tools/browser-source-probe/document_filter_renderer.inc");
+ const style=read("tools/browser-source-probe/document_filter_style.inc");
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ assert.match(broker,/nonce==documentGenericNonce_&&url==documentGenericUrl_/);
+ assert.match(broker,/documentGenericExceptions_->Copy\(\)/);
+ assert.match(broker,/!dictionary->GetBool\("generichide"\)/);
+ assert.match(renderer,/documentGenericRequest/);
+ assert.match(style,/MutationObserver/);
+ assert.match(style,/seen\.size >= 4096/);
+ assert.match(style,/!waiting/);
+ assert.doesNotMatch(style,/setInterval\(/);
+ assert.match(rust,/hidden_class_id_selectors\(classes,ids,&exceptions\)/);
+});
+
+test("native per-origin JavaScript setting uses a bounded exact-page receipt and does not force reload",()=>{
+ const mail=read("engine/browser/BrowserViewportMailboxWin.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const smoke=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ assert.match(mail,/scriptPolicyAck\{\}/);
+ assert.match(mail,/offsetof\(BrowserViewportMailbox,frameBusy\)==offsetof\(BrowserViewportLegacyPrefix,frameBusy\)/);
+ const setting=broker.slice(broker.indexOf("case O::scriptPolicy:"),broker.indexOf("case O::setAdFilter:"));
+ assert.match(setting,/url==frame->GetURL\(\).ToString\(\)/);
+ assert.match(setting,/CEF_CONTENT_SETTING_TYPE_JAVASCRIPT/);
+ assert.match(setting,/GetContentSetting\(url,url,type\)/);
+ assert.match(setting,/SetContentSetting\(url,url,type,CEF_CONTENT_SETTING_VALUE_BLOCK\)/);
+ assert.match(setting,/SetContentSetting\(url,url,type,CEF_CONTENT_SETTING_VALUE_DEFAULT\)/);
+ assert.match(setting,/scriptPolicyReceipt\(token,result\)/);
+ assert.doesNotMatch(setting,/Reload\(|LoadURL\(|ExecuteJavaScript|audio_/);
+ assert.match(host,/scriptPolicyGeneration_!=generation_\|\|scriptPolicyUrl_!=url/);
+ assert.match(host,/\(ack>>8\)!=scriptPolicyToken_/);
+ assert.match(host,/url==safe->lastObservedUrl_/);
+ assert.match(panel,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
+ assert.match(smoke,/CEF_NATIVE_SITE_SCRIPT_POLICY_PASS/);
+});
+
+
+test("compact Shields master matches advanced track scale without consuming the header",()=>{
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(panel,/expandedHeight=527, collapsedHeight=283/);
+ assert.match(panel,/toggleButton_\.setBounds\(276,51,66,36\)/);
+ assert.match(panel,/r\.withSizeKeepingCentre\(56\.f,28\.f\)/);
+ assert.match(panel,/fillEllipse\(knob\.translated\(0,1\.5f\)\.expanded\(\.35f\)\)/);
+ assert.match(panel,/ColourGradient cap[\s\S]*?fillEllipse\(face\)/);
+ assert.match(panel,/counterY=96, hintY=164, contentTop=187/);
+ assert.doesNotMatch(panel,/setBounds\(128,56,98,54\)/);
+});
+
+test("explicit global cookie preference uses Chromium ACK and local two-origin qualification",()=>{
+ const mail=read("engine/browser/BrowserViewportMailboxWin.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const smoke=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ const fixture=read("tools/browser-source-probe/ad_filter/fixtures/document/cookie-policy-smoke.html");
+ assert.match(mail,/cookiePolicyAck\{\}/);
+ const setting=broker.slice(broker.indexOf("case O::cookiePolicy:"),broker.indexOf("case O::scriptPolicy:"));
+ assert.match(setting,/"profile\.cookie_controls_mode"/);
+ assert.match(setting,/HasPreference\(pref\)/);
+ assert.match(setting,/GetPreference\(pref\)/);
+ assert.match(setting,/CanSetPreference\(pref\)/);
+ assert.match(setting,/SetPreference\(pref,value,error\)/);
+ assert.match(setting,/cookiePolicyReceipt\(token,result\)/);
+ assert.doesNotMatch(setting,/Reload\(|LoadURL\(|ExecuteJavaScript|audio_|SetContentSetting|DeleteCookies/);
+ assert.match(host,/cookiePolicyGeneration_!=generation_/);
+ assert.match(host,/\(ack>>8\)!=cookiePolicyToken_/);
+ assert.match(panel,/cookieButton_\.setVisible\(globalExpanded_/);
+ assert.match(panel,/cookieButton_\.setToggleState\(s\.cookieBlocked,juce::dontSendNotification\)/);
+ assert.match(smoke,/CEF_COOKIE_POLICY_TWO_ORIGIN_PASS/);
+ assert.match(fixture,/location.hostname === 'localhost'/);
+ assert.match(fixture,/location.hostname === '127.0.0.1'/);
+ assert.match(fixture,/SameSite=None; Secure/);
+});
+
+test("local exact-domain phishing capability is independent, native and truthful",()=>{
+ const mail=read("engine/browser/BrowserViewportMailboxWin.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const source=read("tools/browser-source-probe/ad_filter/prepare_phishing_domains.py");
+ assert.match(mail,/phishingPolicyAck\{\}/);
+ assert.match(broker,/bool OnBeforeBrowse\([^]*?frame->IsMain\(\)[^]*?armix_phishing_domain_match/);
+ assert.match(broker,/pendingPhishingWarning_=true;return true;/);
+ assert.match(broker,/Phish|Domain ini tercantum/);
+ assert.match(host,/session\.togglePhishingPolicy\(enabled\)/);
+ assert.match(panel,/phishingButton_\.setVisible\(advancedExpanded_&&state_\.phishingAvailable/);
+ assert.match(source,/5c25727a3208bdb94cf389224e5665da8990d4703de6600d4b9b28f3d9103698/);
+ assert.match(panel,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
+});
+
+test("Shields explains strict script blocking on streaming sites without overwriting the choice",()=>{
+ const view=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(view,/Matikan JavaScript \(mode ketat\)/);
+ assert.match(view,/host\.endsWith\("\.youtube\.com"\)/);
+ assert.match(view,/Video offline\? Matikan, lalu refresh\./);
+ assert.match(view,/Biarkan OFF untuk pemutar media\./);
+});
+
+test("Standard uses upstream Rust-selected main-world scriptlets and explicit generation refresh",()=>{
+ const renderer=read("tools/browser-source-probe/document_filter_renderer.inc");
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(renderer,/main->IsSame\(context\)/);
+ assert.match(renderer,/armix_ad_filter_early_scriptlets\(url\.data\(\)/);
+ assert.match(renderer,/context->Eval\(std::string\(earlyBuffer_/);
+ assert.match(renderer,/earlyScriptletReceipt/);
+ assert.match(rust,/engine\.url_cosmetic_resources\(url\)\.injected_script/);
+ assert.match(rust,/VERIFIED_UPSTREAM_YOUTUBE_SCRIPTLET_BYTES/);
+ assert.match(broker,/return false;[\s\S]*?return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
+ assert.match(broker,/return; \/\/ Standard never installs the legacy YouTube-specific CDP shim/);
+ assert.match(broker,/extra->SetBool\("armix-early-scriptlets",startFilter\)/);
+ assert.match(host,/action==Action::reload&&earlyScriptletPending\(\)/);
+ assert.match(host,/stop\(\);restart_=true;automaticRestart_=false;pendingUrl_=url;/);
+ assert.match(panel,/Shields menunggu refresh/);
 });

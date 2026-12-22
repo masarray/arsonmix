@@ -428,6 +428,58 @@ struct MixerDeviceBindingPolicy final {
             return std::make_pair(0,1);
         return {};
     }
+    // Only the independently verified DEDICATED first-run owner may choose
+    // conventional analog outputs 1/2 when a multi-output interface labels
+    // its physical pins generically. Saved/restart mapping is unchanged.
+    static std::optional<std::pair<int,int>> initialDedicatedAsioMainPhysicalPair(
+            const juce::BigInteger& pins,const juce::StringArray& names) {
+        if(const auto pair=firstRunAsioMainPhysicalPair(pins,names))return pair;
+        if(names.size()<2||!pins[0]||!pins[1]||
+           uniquePin(names,names[0])!=0||uniquePin(names,names[1])!=1||
+           nonMainOutput(names[0])||nonMainOutput(names[1]))return {};
+        const auto l=names[0].trim().toLowerCase(),r=names[1].trim().toLowerCase();
+        if(!l.endsWith(" 1")||!r.endsWith(" 2"))return {};
+        const auto stem=l.dropLastCharacters(2);
+        if(stem!=r.dropLastCharacters(2))return {};
+        for(const auto* label:{"analog","out","output","line out","line output","analog out","analog output"})
+            if(stem==label||stem.endsWith(" "+juce::String(label))) {
+                // Explicit MAIN/HP labels may be ambiguous; never override
+                // the named-speaker policy or select monitor/loopback pins.
+                if(!stem.contains("main")&&!stem.contains("hp out")&&
+                   !stem.contains("headphone")&&!stem.contains("speaker"))
+                    return std::make_pair(0,1);
+            }
+        return {};
+    }
+    static bool isVirtualAsioOutputLabel(const juce::String& name) {
+        const auto label=name.toLowerCase();
+        return label.contains("vb-audio")||label.contains("virtual cable")||label.contains("virtual audio");
+    }
+    // A physical listening fallback must not silently redirect a live
+    // microphone, MON/EXT or intentional virtual programme route.
+    static bool mediaOnlyFallbackDocument(const MixerSessionDocument& doc) {
+        return !doc.masterMute&&!doc.outputs.secondaryMain()&&!doc.outputs.monitorEnabled&&
+            doc.externalOutputs.empty()&&doc.wasapiExternalOutputs.empty()&&
+            doc.logicalOutputs.empty()&&doc.logicalInputs.empty()&&doc.waitingAsioInputs.empty()&&
+            std::none_of(doc.request.sources.begin(),doc.request.sources.end(),[](const auto& source){
+                return source.kind==DynamicSourceKind::physical||
+                    (source.kind==DynamicSourceKind::playerDeck&&isEphemeralApplicationPcmSource(source.deckId));
+            });
+    }
+    static bool physicalMainLostToVirtualReset(const MixerSessionDocument& doc,
+            const HardwareBinding& live,int count) {
+        const auto& saved=doc.binding;
+        if(!isAsio4All(saved)||!isAsio4All(live)||saved.playback!=live.playback||
+           saved.capture!=live.capture||!mediaOnlyFallbackDocument(doc)||count!=2)return false;
+        const auto oldPins=mask(saved.outputMask),current=mask(live.outputMask);
+        const auto oldPair=uniqueNamedSpeakerPair(oldPins,saved.outputNames);
+        if(!oldPair||oldPair->first!=doc.outputs.mainL||oldPair->second!=doc.outputs.mainR||
+           current.countNumberOfSetBits()!=2)return false;
+        for(int pin=current.findNextSetBit(0);pin>=0;pin=current.findNextSetBit(pin+1))
+            if(pin>=live.outputNames.size()||uniquePin(live.outputNames,live.outputNames[pin])!=pin||
+               !isVirtualAsioOutputLabel(live.outputNames[pin]))return false;
+        return !proposedOutputs(doc,live,count,Mode::verifiedAsioRestart).valid();
+    }
     static bool isAsio4All(const HardwareBinding& binding) {
         return binding.backend=="ASIO" && binding.playback.startsWithIgnoreCase("ASIO4ALL");
     }
@@ -619,6 +671,18 @@ struct MixerDeviceBindingPolicy final {
     // An intact MAIN route can still be held by legacy capture-first startup.
     // Only promote a pair that really is the physical stereo sink; do not
     // treat callback ordinals as physical indexes on a sparse ASIO mask.
+    // Crash-safe source-none startup only. This does NOT classify an
+    // aggregate driver as dedicated or allow old FX/input restoration.
+    static bool sameVerifiedAggregateSafePlayback(const HardwareBinding& saved,const HardwareBinding& live,
+            const VerifiedNativeOutputs& oldOutputs,const VerifiedNativeOutputs& outputs) {
+        if(!isAsio4All(saved)||!isAsio4All(live)||!sameBinding(saved,live)||
+           saved.frames!=live.frames||saved.outputNames.isEmpty()||saved.outputNames!=live.outputNames||
+           !sameOutputs(oldOutputs,outputs)||!outputs.valid()||outputs.secondaryMain())return false;
+        const auto pins=mask(live.outputMask);
+        if(pins.countNumberOfSetBits()!=outputs.activeOutputChannels)return false;
+        const auto pair=firstRunAsioMainPhysicalPair(pins,live.outputNames);
+        return pair&&physicalAt(pins,outputs.mainL)==pair->first&&physicalAt(pins,outputs.mainR)==pair->second;
+    }
     static bool sameVerifiedPhysicalAsioMain(const HardwareBinding& live,
                                              const VerifiedNativeOutputs& outputs) {
         if(live.backend!="ASIO"||isAsio4All(live)||!outputs.valid())return false;

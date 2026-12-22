@@ -236,7 +236,7 @@ test('explicit device Apply restores the authored mixer; only driver rejection c
  const main=read('src/Main.cpp');
  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
  const owner=read('src/NativeDeviceApplyCoordinator.h');
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true,true\)/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
  assert.match(completion,/Apply::Outcome::deviceReadyUnbound/);
  assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
@@ -744,7 +744,7 @@ test('M2b custom AUDIO I/O has one device lease and vendor-only modal recovery',
  assert.doesNotMatch(setup,/showDeviceSetup|AudioDeviceSelectorComponent|\.closeAudioDevice\(/);
  assert.match(apply,/deviceApply_\.tryBegin\([\s\S]*?Purpose::explicitApply/);
  assert.match(apply,/deviceApply_\.execute\(engine_\.devices\(\),prepared/);
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true,true\)/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
  assert.match(completion,/Apply::Outcome::deviceReadyUnbound/);
  assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
@@ -844,4 +844,82 @@ test('EXT keeps the requested endpoint visible without making an absent endpoint
     assert.match(bank,/std::none_of\(wasapi.begin\(\),wasapi.end\(\),\[&\]\(const auto& option\)\{return option.id==selectedExt;\}\)/);
     assert.match(bank,/menu.addItem\(45004,selectedExtName[\s\S]*?false,extState=="active"\)/);
     assert.match(bank,/wasapiStart\+int\(i\),label[\s\S]*?current&&extState=="active"\)/);
+});
+
+// Only explicit user device Apply can assign an unambiguous active pair.
+test('Explicit Apply binds a sole enabled ASIO pair without a second MAIN action',()=>{
+ const owner=read('src/NativeDeviceApplyCoordinator.h');
+ assert.match(owner,/soleExplicitAsioMainPair\(r,candidate,actual,allowSoleAsioMainPair\)/);
+ assert.match(owner,/!explicitPairStillIdentified&&!plan\.returningAsioPins&&/);
+ assert.match(owner,/explicitPairStillIdentified=true;\s*phase\("SOLE_ACTIVE_ASIO_MAIN_PAIR"\)/);
+ assert.match(owner,/explicitPairStillIdentified\?BindingMode::verifiedMainPinApply/);
+ assert.match(main,/bindOpenWasapi,!preserveOutputIntent&&\(!previousMixerBound\|\|/);
+});
+
+test('Virtual ASIO notice uses the accepted MAIN pair, not the driver name or an invented speaker',()=>{
+ const engine=read('src/LiveAudioEngine.h');
+ const proof=engine.split('bool verifiedMainIsVirtualAsio() const')[1].split('// Cold restore')[0];
+ assert.match(proof,/nativeBusOutputObserved\(\)/);
+ assert.match(proof,/acceptedMainCallbackPair\(\)/);
+ assert.match(proof,/isVirtual\(pair\[0\]\)&&isVirtual\(pair\[1\]\)/);
+ assert.match(main,/assistantVirtualMainCheckedEpoch_=virtualEpoch/);
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(host,/virtual cable, not a speaker/);
+});
+
+test('ASIO virtual reset permits one verified physical fallback even while DIRECT clock is authorized',()=>{
+ const fallback=main.split('void tryRetainedAsioPhysicalFallback(')[1].split('bool mayOpenAutomaticStandby()')[0];
+ assert.match(fallback,/automaticPrimaryFallbackAttempt_==attempt/);
+ assert.match(fallback,/retainedAsioPhysicalMainLostToVirtual\(\)/);
+ assert.match(fallback,/std::find\(recent.begin\(\),recent.end\(\),e.id\)!=recent.end\(\)/);
+ assert.match(fallback,/nativeDeviceRequest\(devices,"Windows Audio",\{\},name/);
+ assert.match(fallback,/automaticPrimaryFallbackAttempt_=attempt[\s\S]*?temporaryAsioReturn_\.emplace[\s\S]*?onAction\(request\)/);
+ const eligibility=main.split('bool mayTryRetainedAsioPhysicalFallback() const')[1].split('void tryRetainedAsioPhysicalFallback(')[0];
+ assert.match(eligibility,/directRouteAuthorized\(\)&&engine_\.hasRetainedUnboundMixer\(\)/);
+ assert.match(eligibility,/!operatorOutputMuted_/);
+ const picker=main.split('void selectTemporaryStandbyOutput(')[1].split('void requestSecondaryInventory(')[0];
+ assert.match(picker,/!engine_\.directRouteAuthorized\(\)\|\|!engine_\.hasBoundMixerRoute\(\)/);
+});
+
+test('ASIO4ALL recovery exposes explicit vendor panel and preserves newer offline FX on return',()=>{
+ const ready=main.split('bool retainedOfflineAsioPanelReady() const')[1].split('void showAsioControlPanel(')[0];
+ assert.match(ready,/logicalMixer_\.loaded\(\)&&!logicalMixer_\.readOnly\(\)/);
+ assert.match(ready,/engine_\.retainedNativeEpoch\(\)==retainedOfflineOwnerEpoch_/);
+ const panel=main.split('void showAsioControlPanel(')[1].split('void chooseStudioBackup()')[0];
+ assert.match(panel,/!retainedOfflineAsioPanelReady\(\)/);
+ assert.match(panel,/args.getProperty\("deviceGeneration",\{\}\)!=active.getProperty\("deviceGeneration",\{\}\)/);
+ assert.match(panel,/device->showControlPanel\(\)/);
+ assert.match(panel,/startOfflineRuntimeRestore\(mode,false,[\s\S]*?pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
+ assert.doesNotMatch(panel,/WM_CLOSE|PostMessage/);
+ assert.match(main,/q->setProperty\("action","audioDriverPanel"\)[\s\S]*?openAsioPanel=\[safe,request\]/);
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(host,/smartIoToast.onUseDevice=\[this\]\{\s*if\(asioRecoveryPanelAccept\)/);
+ assert.match(host,/smartIoToast.onManual=\[this\]\{\s*if\(asioRecoveryPanelAccept\)/);
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ assert.match(toast,/Buka ASIO4ALL/);
+ assert.match(toast,/Pilih speaker/);
+});
+
+test('Windows first run never treats sole ASIO4ALL or an unproved duplex name as a physical default',()=>{
+ const ordering=read('engine/device/AsioPriorityDeviceManager.h');
+ assert.doesNotMatch(ordering,/types\.move|scanForDevices/);
+ const vendor=read('engine/device/WindowsVendorAsioFirstRun.h');
+ assert.match(vendor,/!explicitReturn&&AsioStartupPolicy::isAggregateName/);
+ assert.match(vendor,/DN_STARTED/);
+ assert.match(vendor,/asioServerInDevicePackage\(package.inf,path\)/);
+ const engine=read('src/LiveAudioEngine.h');
+ assert.match(engine,/if\(!savedSettings&&!firstRunPlayback\)return "Choose a verified speaker or audio interface"/);
+ assert.match(engine,/initialDedicatedAsioMainPhysicalPair\(setup.outputChannels,outs\)/);
+ assert.match(engine,/firstRunVendorAsioEpoch_==dryRoutingLab_\.epoch\(\)/);
+ const first=main.split('juce::String openFirstRunPlayback()')[1].split('struct LoopbackJob')[0];
+ assert.match(first,/WindowsVendorAsioFirstRun::suggest\(duplex\)/);
+ assert.match(first,/engine_\.start\(nullptr,false,false,&binding\)/);
+ const panel=main.split('void openExplicitAsio4AllPanelAfterFailure(')[1].split('void applyCustomAudioDevice(')[0];
+ assert.match(panel,/callAfterDelay\(checkVirtualAccepted\?350:2500/);
+ assert.match(panel,/explicitAsioPanelEpoch_==epoch/);
+ assert.match(panel,/automaticDriverLifecycleBlocked\(\)/);
+ assert.match(panel,/verifiedMainIsVirtualAsio\(\)/);
+ assert.match(panel,/safe->onAction\(juce::var\(request.release\(\)\)\)/);
+ assert.doesNotMatch(panel,/WM_CLOSE|PostMessage/);
+ assert.match(main,/!prepared.requested.assignMain&&prepared.requested.backend=="ASIO"/);
 });

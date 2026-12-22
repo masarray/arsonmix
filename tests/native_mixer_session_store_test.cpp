@@ -182,6 +182,24 @@ static void checkSessionControlPlans() {
     save.vendorEditorOpen=false;
     save.readOnly=true;
     assert(Recovery::planSave(save).action==Save::reject);
+    // A damaged earlier HEAD cannot block a portable copy of the separately
+    // verified clean live graph, and cannot give it checkpoint authority.
+    save.recoveryExportOfCurrentGraph=true;
+    assert(Recovery::planSave(save).action==Save::reject); // automatic HEAD save
+    save.automatic=false;
+    save.recoveryPending=true;
+    assert(Recovery::planSave(save).action==Save::captureInstalled);
+    save.directAuthorized=false;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.directAuthorized=true;save.channelIdInstalled=false;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.channelIdInstalled=true;save.retainedNative=true;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.retainedNative=false;save.retainedOfflinePending=true;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.retainedOfflinePending=false;save.recoveryPending=false;
+    save.recoveryExportOfCurrentGraph=false;
+    save.automatic=true;
     save.readOnly=false;
     save.channelIdInstalled=false;
     assert(Recovery::planSave(save).action==Save::unchanged);
@@ -923,6 +941,59 @@ static void verifyVirtualPlayerSessionSerialization() {
     assert(restoredPlayer.roster.find({17})->sends.front()
            .destination.value==15);
     // The reverse transition 2-IN -> 0-IN must also retain the same deck.
+    // Explicit WASAPI -> ASIO4ALL, two enabled virtual playback pins out of
+    // sixteen advertised. Retain virtual deck and WIRE, not old microphone.
+    auto fieldSwitch=virtualOnly;
+    fieldSwitch.binding.backend="Windows Audio";
+    fieldSwitch.binding.capture="Old capture";
+    fieldSwitch.binding.playback="TWS";
+    fieldSwitch.binding.inputMask="1";
+    fieldSwitch.binding.inputNames={"Old microphone"};
+    fieldSwitch.binding.outputNames={"TWS L","TWS R"};
+    fieldSwitch.request.physicalInputs=1;
+    fieldSwitch.request.sources.push_back({{1},0,-1,false});
+    auto selected=returned;
+    selected.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
+    for(int i=2;i<16;++i)selected.outputNames.add("Advertised inactive "+juce::String(i));
+    selected.rate=44100.;selected.frames=512;
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(fieldSwitch,selected,2,
+        BindingMode::verifiedDeviceApply).valid());
+    const auto explicitPair=MixerDeviceBindingPolicy::proposedOutputs(fieldSwitch,selected,2,
+        BindingMode::verifiedMainPinApply);
+    assert(explicitPair.valid()&&explicitPair.mainL==0&&explicitPair.mainR==1&&!explicitPair.monitorEnabled);
+    const auto originalWire=fieldSwitch.roster.find({17})->sends.front().destination.value;
+    const auto originalGain=fieldSwitch.masterGain;
+    const auto originalMute=fieldSwitch.masterMute;
+    const auto originalFx=fieldSwitch.inserts.size();
+    assert(MixerDeviceBindingPolicy::apply(fieldSwitch,selected,explicitPair,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(fieldSwitch.request.sources.size()==1&&
+        fieldSwitch.request.sources.front().kind==DynamicSourceKind::playerDeck);
+    assert(fieldSwitch.roster.find({17})->sends.front().destination.value==originalWire);
+    assert(fieldSwitch.masterGain==originalGain&&fieldSwitch.masterMute==originalMute&&
+        fieldSwitch.inserts.size()==originalFx);
+    assert(fieldSwitch.binding.outputNames==selected.outputNames);
+    // Physical ASIO4ALL MAIN disappears: the driver reports an open virtual
+    // pair but the original MAIN cannot bind. Only prior media-only physical
+    // sessions qualify; never replace deliberate cable or microphone routes.
+    auto beforeReset=virtualOnly;
+    beforeReset.masterMute=false;
+    beforeReset.binding.outputNames={"2nd output with SST 1","2nd output with SST 2"};
+    auto reset=beforeReset.binding;
+    reset.outputMask="3";
+    reset.inputMask="3";reset.inputNames={"VB-Audio Point 1","VB-Audio Point 2"};
+    reset.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
+    for(int i=2;i<16;++i)reset.outputNames.add("Advertised inactive "+juce::String(i));
+    assert(MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(beforeReset,reset,2));
+    auto userCable=beforeReset;userCable.binding.outputNames=reset.outputNames;
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(userCable,reset,2));
+    auto muted=beforeReset;muted.masterMute=true;
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(muted,reset,2));
+    auto mic=beforeReset;mic.request.sources.push_back({{1},0,-1,false});
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(mic,reset,2));
+    auto changedDriver=reset;changedDriver.playback="Unselected ASIO";
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(beforeReset,changedDriver,2));
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(beforeReset,beforeReset.binding,2));
     const auto absent=virtualOnly.binding;
     assert(MixerDeviceBindingPolicy::apply(restoredPlayer,absent,pair,0,
         BindingMode::verifiedAsioRestart).isEmpty());
@@ -3684,6 +3755,17 @@ static void checkLiveControlsCheckpoint() {
     assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
     assert(loaded.masterGain==.25f&&states[0].bytes==blob.bytes);
     assert(!studio.getChildFile("Mixer custom name - live snapshot.smix").exists());
+    // A clean recovery export keeps its own UUID, even if a slot identifier
+    // happens to collide with the previous checkpoint. Never borrow old FX.
+    auto cleanWorkspace=live;
+    cleanWorkspace.id="33333333-4444-4555-8666-777777777777";
+    const auto cleanFile=studio.getChildFile("Recovered mixer.smix");
+    assert(store.exportLiveSnapshot(cleanFile,cleanWorkspace,portable).isEmpty());
+    assert(!portable.usedVerifiedFx&&portable.omittedFx==1);
+    assert(NativeMixerSessionStore::readFile(cleanFile,loaded,states).isEmpty());
+    assert(loaded.id==cleanWorkspace.id&&loaded.inserts.empty()&&states.empty());
+    assert(head.loadFileAsString()==generation);
+    assert(store.load(loaded,states).isEmpty()&&loaded.id==doc.id&&states.size()==1&&states[0].bytes==blob.bytes);
     const auto exactHash=juce::SHA256(exactFile);
     auto unknown=live;
     unknown.inserts[0].instanceId="g5c-777";
@@ -4529,6 +4611,15 @@ int main(){
     assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(allMaonoPins,freshAmbiguous));
     juce::BigInteger onlyVirtual;onlyVirtual.setRange(0,4,true);
     assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(onlyVirtual,maono.outputNames));
+    // Dedicated package proof, not a manufacturer whitelist, can choose
+    // conventional physical analog 1/2 even with other exposed outputs.
+    const juce::StringArray analog{"Vendor Analog 1","Vendor Analog 2","Vendor Analog 3","Vendor Analog 4",
+        "Vendor Loopback 1","Vendor Loopback 2","Vendor Digital 1","Vendor Digital 2"};
+    const auto conventional=MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(allMaonoPins,analog);
+    assert(conventional&&conventional->first==0&&conventional->second==1);
+    assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(allMaonoPins,analog)); // restart unchanged
+    assert(!MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(allMaonoPins,freshAmbiguous));
+    assert(!MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(onlyVirtual,maono.outputNames));
     const auto hpPair=MixerDeviceBindingPolicy::proposedOutputs(
         asio,maono,8,BindingMode::verifiedDeviceApply);
     assert(hpPair.valid() && hpPair.mainL==5 && hpPair.mainR==4);
@@ -4622,6 +4713,21 @@ int main(){
     const auto intactLegacyPair=MixerDeviceBindingPolicy::proposedOutputs(
         intactLegacy,maono,8,BindingMode::verifiedAsioRestart);
     assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(maono,intactLegacyPair));
+    // ASIO4ALL exact previously selected stereo pair is eligible only for
+    // a new source-none graph after a vendor crash, never old FX restoration.
+    auto recoveredAggregate=liveMaono;
+    recoveredAggregate.capture=recoveredAggregate.playback="ASIO4ALL v2";
+    recoveredAggregate.inputMask="3";recoveredAggregate.outputMask="3";
+    recoveredAggregate.inputNames={"BEHRINGER USB Audio 1","BEHRINGER USB Audio 2"};
+    recoveredAggregate.outputNames={"BEHRINGER USB Audio 1","BEHRINGER USB Audio 2"};
+    const VerifiedNativeOutputs safeAggregatePair{2,0,1,-1,-1,false};
+    assert(MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(recoveredAggregate,recoveredAggregate,safeAggregatePair,safeAggregatePair));
+    assert(!MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(recoveredAggregate,safeAggregatePair));
+    auto changedAggregate=recoveredAggregate;changedAggregate.outputNames={"Different USB Audio 1","Different USB Audio 2"};
+    assert(!MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(recoveredAggregate,changedAggregate,safeAggregatePair,safeAggregatePair));
+    auto virtualAggregate=recoveredAggregate;virtualAggregate.outputNames={"VB-Audio Cable 1","VB-Audio Cable 2"};
+    assert(!MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(virtualAggregate,virtualAggregate,safeAggregatePair,safeAggregatePair));
+    assert(!MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(recoveredAggregate,recoveredAggregate,safeAggregatePair,{2,1,0,-1,-1,false}));
     auto sparseHardware=liveMaono;sparseHardware.outputMask="33";
     assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(
         sparseHardware,{4,0,1,-1,-1,false}));

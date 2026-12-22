@@ -125,16 +125,18 @@ test('dual-WASAPI opening is guarded by unique native endpoint IDs without GUI o
   assert.match(engine,/bridgeRenderEndpointIdHash/);
 });
 
-test('ASIO is the preferred first-run live backend only for one same-driver duplex route',()=>{
+test('First-run ASIO requires dedicated physical proof, not just one driver name; WASAPI remains the default',()=>{
   const policy=r('engine/device/AsioStartupPolicy.h');
   const manager=r('engine/device/AsioPriorityDeviceManager.h');
-  assert.match(policy,/captures\.size\(\) == 1 && renders\.size\(\) == 1/);
-  assert.match(policy,/captures\.front\(\) == renders\.front\(\)/);
-  assert.match(manager,/createAudioDeviceTypes/);
-  assert.match(manager,/driver->scanForDevices\(\)/);
-  assert.match(manager,/types\.move \(i, 0\)/);
+  const vendor=r('engine/device/WindowsVendorAsioFirstRun.h');
+  assert.match(policy,/verifiedDedicated&&captures\.size\(\)==1&&renders\.size\(\)==1/);
+  assert.match(policy,/captures\.front\(\)==renders\.front\(\)&&\s*!isAggregateName\(captures\.front\(\)\)/);
+  assert.match(manager,/using AsioPriorityDeviceManager = juce::AudioDeviceManager/);
+  assert.doesNotMatch(manager,/types\.move|scanForDevices/);
+  assert.match(vendor,/!explicitReturn&&AsioStartupPolicy::isAggregateName/);
+  assert.match(vendor,/asioServerInDevicePackage\(package.inf,path\)/);
+  assert.match(engine,/if\(!savedSettings&&!firstRunPlayback\)return "Choose a verified speaker or audio interface"/);
   assert.match(engine,/savedSettings, !savedRoute/);
-  assert.match(engine,/AUTO_ASIO_FAILED_WASAPI_DIRECT/);
   assert.match(engine,/Saved audio route identity changed/);
   assert.match(engine,/ASIO_DIRECT_ZERO_EXTRA_FIFO/);
   assert.match(engine,/driverLatencyProvenance/);
@@ -171,7 +173,7 @@ test('saved ASIO startup failure keeps the host callback registered for manual A
   assert.match(host,/else if \(action == "audioDeviceApply"\)\s*\{\s*applyCustomAudioDevice\(args\);/);
   assert.match(host,/\[this\] \{engine_\.beginManualAudioSetup\(\);\}/);
   const apply=host.slice(host.indexOf('void applyCustomAudioDevice('),host.indexOf('// A Windows native Explorer picker'));
-  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true,true\)/);
   const workerDone=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
   assert.match(workerDone,/Apply::Outcome::deviceReadyUnbound/);
   assert.doesNotMatch(workerDone,/rollbackVerified|openSelectedAudioDevice/);

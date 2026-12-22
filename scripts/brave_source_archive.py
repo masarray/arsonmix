@@ -8,8 +8,9 @@ import zipfile
 HEX = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"[a-p]{32}-(?:list[.]txt|resources[.]json)")
 LEGACY_SCOPE = "Brave classified Standard network script/image GET and static page CSS only"
-SCOPE = "Brave classified Standard network script/image GET, third-party stylesheet/font/XHR/ping GET and static page CSS only"
-ACCEPTED_SCOPES = frozenset((LEGACY_SCOPE, SCOPE))
+NETWORK_SCOPE = "Brave classified Standard network script/image GET, third-party stylesheet/font/XHR/ping GET and static page CSS only"
+SCOPE = "Brave classified Standard network, reviewed local script/CSS/image stubs, dynamic CSS and bounded reversible procedural hides, explicit typed-navigation removeparam"
+ACCEPTED_SCOPES = (LEGACY_SCOPE, NETWORK_SCOPE, SCOPE)
 METADATA = {"profile.json", "catalog.json", "SOURCE_RECEIPT.json"}
 MAX_TOTAL = 40 * 1024 * 1024
 
@@ -62,3 +63,4 @@ def verify_archive(path, expected):
                     or pins[name] != metadata["sha256"]):
                 raise ValueError("Brave source component mismatch: " + name)
         return {"profileSha256": expected, "sourceArchiveSha256": hashlib.sha256(path.read_bytes()).hexdigest(), "scope": receipt["scope"]}
+

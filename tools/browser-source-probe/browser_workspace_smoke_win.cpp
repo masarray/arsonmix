@@ -132,6 +132,33 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    wchar_t phishingSmoke[2]{};
+    if(GetEnvironmentVariableW(L"ARMIX_PHISHING_SMOKE",phishingSmoke,2)==1&&phishingSmoke[0]==L'1'){
+        const auto policy=[&](int token,int intent,Mail::PhishingPolicy expected){
+            Mail::Event e{};e.op=Mail::Op::phishingPolicy;e.a=token;e.b=intent;
+            return m.push(e)&&wait([&]{return Mail::load(m.phishingPolicyAck)==Mail::phishingPolicyReceipt(token,expected);});
+        };
+        const auto navigate=[&](const std::string& url){
+            Mail::Event e{};e.op=Mail::Op::navigate;if(url.size()>=sizeof(e.text))return false;
+            std::copy(url.begin(),url.end(),e.text);return m.push(e);
+        };
+        const std::string benign="data:text/html,<style>body%7Bbackground:%23223344%7D</style>";
+        const auto toFixture="https://arsonmix-phishing.invalid/";
+        const auto warningPixel=[&]{if(!m.tryFrame())return false;const bool ok=m.frameWidth==640&&m.frameHeight==480&&(m.pixels[5*640+5]&0xffffffu)==0x922d31;m.releaseFrame();return ok;};
+        faultStage="phishing-default-active";
+        if(!policy(1,0,Mail::PhishingPolicy::enabled))return finish(56);
+        faultStage="phishing-blocked-local-warning";
+        if(!navigate(toFixture)||!wait(warningPixel))return finish(57);
+        faultStage="phishing-disabled-readback";
+        if(!policy(2,2,Mail::PhishingPolicy::disabled))return finish(58);
+        faultStage="phishing-benign-allowed";
+        if(!navigate(benign)||!wait([&]{return color(640,480,0x223344);}))return finish(59);
+        faultStage="phishing-reenabled";
+        if(!policy(3,1,Mail::PhishingPolicy::enabled)||!navigate(toFixture)||!wait(warningPixel))return finish(60);
+        const auto result=finish(0);
+        if(!result)std::cout<<"CEF_PHISHING_LOCAL_DOMAIN_WARNING_AND_POLICY_PASS\\n";
+        return result;
+    }
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     wchar_t documentSmokeUrl[256]{};
     const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);
@@ -157,8 +184,60 @@ int wmain(int argc,wchar_t** argv){
         if(!navigate("?second")||!wait([&]{return color(640,480,0x1f8060);}))return finish(33);
         faultStage="same-document-filter-off-again";
         if(!filter(false)||!wait([&]{return color(640,480,0xd88318);}))return finish(34);
+        const auto scripts=[&](int token,int intent,std::string_view suffix,Mail::ScriptPolicy expected){
+            Mail::Event event{};event.op=Mail::Op::scriptPolicy;event.a=token;event.b=intent;
+            if(target.size()+suffix.size()>=sizeof(event.text))return false;
+            std::size_t index=0;
+            for(const auto ch:target){if(ch>127)return false;event.text[index++]=static_cast<char>(ch);}
+            for(const auto ch:suffix)event.text[index++]=ch;
+            return m.push(event)&&wait([&]{return Mail::load(m.scriptPolicyAck)==Mail::scriptPolicyReceipt(token,expected);});
+        };
+        const auto reload=[&]{Mail::Event e{};e.op=Mail::Op::reload;return m.push(e);};
+        faultStage="site-script-query";
+        if(!scripts(1,0,"?second",Mail::ScriptPolicy::allowed))return finish(35);
+        faultStage="stale-site-script-intent";
+        if(!scripts(2,1,"?stale",Mail::ScriptPolicy::rejected))return finish(36);
+        faultStage="site-script-block-reload";
+        if(!scripts(3,1,"?second",Mail::ScriptPolicy::blocked)||!reload()||
+           !wait([&]{return color(640,480,0xc02b73);}))return finish(37);
+        faultStage="site-script-restore-reload";
+        if(!scripts(4,2,"?second",Mail::ScriptPolicy::allowed)||!reload()||
+           !wait([&]{return color(640,480,0xd88318);}))return finish(38);
+        // Local fixture only: two different schemeful sites on the same HTTP
+        // loopback server. First-party Secure/SameSite=None cookie is seeded on
+        // localhost; 127.0.0.1 then embeds localhost and receives a boolean.
+        const auto cookie=[&](int token,int intent,Mail::CookiePolicy state){
+            Mail::Event e{};e.op=Mail::Op::cookiePolicy;e.a=token;e.b=intent;
+            return m.push(e)&&wait([&]{return Mail::load(m.cookiePolicyAck)==Mail::cookiePolicyReceipt(token,state);});
+        };
+        const auto localPath=target.find(L"/",std::wstring_view(L"http://127.0.0.1:").size());
+        if(localPath==std::wstring_view::npos)return finish(39);
+        const auto port=std::wstring(target.substr(std::wstring_view(L"http://127.0.0.1:").size(),
+                                  localPath-std::wstring_view(L"http://127.0.0.1:").size()));
+        if(port.empty()||port.find_first_not_of(L"0123456789")!=std::wstring::npos)return finish(39);
+        const auto navigateCookie=[&](bool first,std::wstring_view suffix){
+            const auto url=(first?L"http://localhost:":L"http://127.0.0.1:")+port+L"/cookie-policy-smoke.html"+std::wstring(suffix);
+            Mail::Event e{};e.op=Mail::Op::navigate;
+            if(url.size()>=sizeof(e.text))return false;
+            for(std::size_t n=0;n<url.size();++n)e.text[n]=static_cast<char>(url[n]);
+            return m.push(e);
+        };
+        faultStage="cookie-policy-initial-default";
+        if(!cookie(1,0,Mail::CookiePolicy::normal))return finish(40);
+        faultStage="cookie-first-party-baseline";
+        if(!navigateCookie(true,L"?seed")||!wait([&]{return color(640,480,0x34a853);}))return finish(41);
+        faultStage="cookie-third-party-default";
+        if(!navigateCookie(false,L"?parent")||!wait([&]{return color(640,480,0x43a047);}))return finish(42);
+        faultStage="cookie-third-party-block";
+        if(!cookie(2,1,Mail::CookiePolicy::blocked)||!navigateCookie(false,L"?parent-block")||
+           !wait([&]{return color(640,480,0xe65100);}))return finish(43);
+        faultStage="cookie-first-party-still-allowed";
+        if(!navigateCookie(true,L"?check")||!wait([&]{return color(640,480,0x34a853);}))return finish(44);
+        faultStage="cookie-policy-reset";
+        if(!cookie(3,2,Mail::CookiePolicy::normal)||!navigateCookie(false,L"?parent-reset")||
+           !wait([&]{return color(640,480,0x43a047);}))return finish(45);
         const auto status=finish(0);
-        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\\n";
+        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\nCEF_NATIVE_SITE_SCRIPT_POLICY_PASS\nCEF_COOKIE_POLICY_TWO_ORIGIN_PASS\n";
         return status;
     }
 #endif
@@ -248,12 +327,22 @@ int wmain(int argc,wchar_t** argv){
         if(Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adFilterPending))return finish(23);
         Mail::Event optIn{};optIn.op=Mail::Op::setAdFilter;optIn.a=1;
         browserHeard=false;
-        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adPageScriptRegistered))==
-            (Mail::adFilterEnabled|Mail::adPageScriptRegistered)&&
+        // The data: PCM fixture is not a web document and launches with the
+        // immutable early-scriptlet policy OFF. Standard's live toggle must
+        // enable network filtering without falsely reporting executed scriptlets.
+        // Legacy still registers its DevTools page script on live enable.
+        constexpr LONG64 filterStateMask=Mail::adFilterEnabled|Mail::adFilterPending|
+            Mail::adFilterFailed|Mail::adPageScriptRegistered;
+        constexpr LONG64 expectedOn=Mail::adFilterEnabled|
+            (standardRequired?0:Mail::adPageScriptRegistered);
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&filterStateMask)==expectedOn&&
             ingress.transferredFrames()>framesBefore+4800&&browserHeard&&graphOk;}))return finish(23);
+        faultStage="ad-filter-disable-live-pcm";
+        const auto framesOn=ingress.transferredFrames();
+        browserHeard=false;
         optIn.a=0;
-        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&
-            (Mail::adFilterEnabled|Mail::adFilterPending|Mail::adFilterFailed|Mail::adPageScriptRegistered))==0;}))return finish(23);
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&filterStateMask)==0&&
+            ingress.transferredFrames()>framesOn+4800&&browserHeard&&graphOk;}))return finish(23);
     }
     m.resize(800,500,1000);
     if(!wait([&]{return color(800,500,0x008040);}))return finish(8);

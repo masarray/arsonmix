@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   raster:
-    if: github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qualification/browser-shields-native-raster'
+    if: github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qualification/browser-shields-native-raster' || github.head_ref == 'fix/browser-shields-compact-header' || github.head_ref == 'fix/retained-asio-panel-recovery-20261222')
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
@@ -46,7 +46,7 @@ jobs:
           New-Item -ItemType Directory evidence | Out-Null
           & $exe[0].FullName "$PWD/evidence"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -c "import pathlib,struct,hashlib; p=pathlib.Path('evidence'); expected={'active':588,'off':588,'unavailable':588,'help':660,'collapsed':344,'global':382}; blobs=[(p/('shields-'+n+'.png')).read_bytes() for n in expected]; assert all(x[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',x[16:24])==(354,h) for x,h in zip(blobs,expected.values())); anchored=(p/'shields-anchored.png').read_bytes(); assert anchored[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',anchored[16:24])==(420,680); assert len({hashlib.sha256(x).digest() for x in [*blobs,anchored]})==7; print('SHIELDS_NATIVE_RASTER_PASS')"
+          python -c "import pathlib,struct,hashlib; p=pathlib.Path('evidence'); expected={'active':527,'off':527,'unavailable':527,'help':599,'collapsed':283,'global':321,'script-ready':527}; blobs=[(p/('shields-'+n+'.png')).read_bytes() for n in expected]; assert all(x[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',x[16:24])==(354,h) for x,h in zip(blobs,expected.values())); anchored=(p/'shields-anchored.png').read_bytes(); assert anchored[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',anchored[16:24])==(420,680); assert len({hashlib.sha256(x).digest() for x in [*blobs,anchored]})==8; print('SHIELDS_NATIVE_RASTER_PASS')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_browser_runtime_tree import SDK, REQUIRED, RECEIPT, RUNTIME_MANIFEST, digest, verify
-from brave_source_archive import LEGACY_SCOPE, SCOPE, verify_archive
+from brave_source_archive import LEGACY_SCOPE, NETWORK_SCOPE, SCOPE, verify_archive
 
 SOURCE = "a" * 40
 
@@ -90,7 +90,7 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
 
     def test_brave_receipt_scopes_are_exact_and_backward_compatible(self):
         self.stage()
-        for scope in (SCOPE, LEGACY_SCOPE):
+        for scope in (SCOPE, NETWORK_SCOPE, LEGACY_SCOPE):
             archive, profile_sha = self.make_brave_archive(scope=scope)
             self.assertEqual(verify_archive(archive, profile_sha)["scope"], scope)
         archive, profile_sha = self.make_brave_archive(scope="unreviewed scope")
@@ -161,3 +161,4 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

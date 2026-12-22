@@ -258,11 +258,13 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const branch=main.split('else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_')[1].split('// Observe only a live')[0];
-  assert.match(branch,/if\(nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode,\s*engine_\.directRouteAuthorized\(\)&&!engine_\.hasBoundMixerRoute\(\)&&!callbackFault\)\)\s*nativeSetupRecoveryEpisode_=recoveryEpisode;/);
+  assert.match(branch,/const bool openedUnbound=engine_\.directRouteAuthorized\(\)&&!engine_\.hasBoundMixerRoute\(\)&&!callbackFault;/);
+  assert.match(branch,/if\(openedUnbound&&retainedOfflineAsioPanelReady\(\)&&[\s\S]*?startsWithIgnoreCase\("ASIO4ALL"\)\)[\s\S]*?setProperty\("action","audioDriverPanel"\)[\s\S]*?setProperty\("deviceGeneration",active\.getProperty\("deviceGeneration",\{\}\)\)[\s\S]*?openAsioPanel=\[safe,request\]\{if\(safe!=nullptr\)safe->onAction\(request\);\};/);
+  assert.match(branch,/if\(nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode,openedUnbound,std::move\(openAsioPanel\)\)\)\s*nativeSetupRecoveryEpisode_=recoveryEpisode;/);
   assert.doesNotMatch(branch,/presentAudioIoRecovery|applyCustomAudioDevice/);
   const present=host.split('bool offerAudioIoRecovery(')[1].split('void clearAudioIoRecovery')[0];
   assert.match(present,/!assistantHostShowing\(\)[\s\S]*?!smartIoToast.isShowing\(\)\)return false;[\s\S]*?smartIoRecoveryEpisode=episode;/);
-  assert.match(present,/if\(primaryOpenedUnbound\)\{[\s\S]*?offerDeviceSwitch\(\);\s*\}else requestRecoveryStandbyOutputs\(\);/);
+  assert.match(present,/if\(primaryOpenedUnbound\)\{\s*if\(openAsioPanel\)\{\s*asioRecoveryPanelAccept=std::move\(openAsioPanel\);\s*smartIoToast\.offerAsioRecoveryPanel\(\);\s*\}else\s*\{\s*smartIoSwitchAwaitingConsent=true;\s*smartIoToast\.offerDeviceSwitch\(\);\s*\}\s*\}else requestRecoveryStandbyOutputs\(\);/);
   assert.doesNotMatch(present,/nativeActive\(|showAssistant\(|openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
   const use=host.split('void useSmartIoRecoveryOutput(')[1].split('bool showSmartIoToast')[0];
   assert.match(use,/const auto select=\[safe,episode,outputs,token,scope\][\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
@@ -563,7 +565,12 @@ test('fresh vendor ASIO preserves all pins and patches only uniquely identified 
   assert.match(open,/WindowsVendorAsioFirstRun::suggest\(duplex\)[\s\S]*?engine_\.start\(&trial,false,false,nullptr,true\)/);
   assert.match(open,/micOne&&engine_\.seedStartupMonoInputs\(true\)==1/);
   assert.doesNotMatch(open,/deviceSettingsDirty_|startupAudioSetupMissingProfile_\s*=/);
-  assert.match(engine,/setup\.outputChannels\.setRange\(0,outs\.size\(\),true\);[\s\S]*?firstRunAsioMainPhysicalPair\(setup\.outputChannels,outs\)/);
+  assert.match(engine,/setup\.outputChannels\.setRange\(0,outs\.size\(\),true\);[\s\S]*?initialDedicatedAsioMainPhysicalPair\(setup\.outputChannels,outs\)/);
+  const dedicated=session.split('initialDedicatedAsioMainPhysicalPair(')[1].split('static bool isVirtualAsioOutputLabel')[0];
+  assert.match(dedicated,/firstRunAsioMainPhysicalPair\(pins,names\)/);
+  assert.match(dedicated,/uniquePin\(names,names\[0\]\)!=0\|\|uniquePin\(names,names\[1\]\)!=1/);
+  assert.match(dedicated,/nonMainOutput\(names\[0\]\)\|\|nonMainOutput\(names\[1\]\)/);
+  assert.match(dedicated,/!stem\.contains\("main"\)&&!stem\.contains\("hp out"\)/);
   assert.match(engine,/active->getActiveOutputChannels\(\)!=setup\.outputChannels\)return fail\(\)/);
   assert.match(session,/firstRunAsioMainPhysicalPair\([\s\S]*?uniqueNamedSpeakerPair\(pins,names,true\)/);
   assert.match(layout,/mainPhysical\)request->setProperty\("mainOutputs"/);
@@ -590,8 +597,8 @@ test('failed startup MAIN restore permits only verified Browser playback and kee
   assert.match(startup,/NEEDS_REMAP: saved MAIN pair unavailable[\s\S]*?verifiedColdAsioMediaStarter\(\)[\s\S]*?StartupBrowserFallback\{engine_.dryRoutingLabEpoch\(\),workspaceGeneration_,\s*engine_.sessionCheckpointStamp\(\)\}/);
   assert.doesNotMatch(startup,/mixerSessionRecoveryPending_=false|acceptSessionIdentity\(\)|setMonitorEnabled/);
   assert.match(main,/startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch\(\)&&[\s\S]*?startupBrowserFallback_->workspace==workspaceGeneration_;[\s\S]*?startupFallbackWorkspaceCurrent\(\)&&browserManualDetachWorkspace_!=workspaceGeneration_/);
-  assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
-  assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)/);
+  assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia&&!vendorSafePlaybackCurrent\(\)\)return;/);
+  assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\|\|vendorSafePlaybackCurrent\(\)\)/);
 });
 
 

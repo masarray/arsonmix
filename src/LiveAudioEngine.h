@@ -200,6 +200,7 @@ public:
                         bool deferPhysicalOpen=false,
                         const armix::device::WasapiEndpointIdentityGuard::RenderSelection* firstRunPlayback=nullptr, bool firstRunVendorAsio=false)
     {
+        firstRunVendorAsioEpoch_=0;
         if(!retrySavedAsio)startupAsioRetryIdentity_.reset();
         else if(!startupAsioRetryIdentity_||!attached_||directRouteAuthorized()||
                 hasRetainedNativeSession()||dryRoutingLab_.ready()||
@@ -224,6 +225,11 @@ public:
         // Recovery launch attaches the one callback for later explicit
         // Audio I/O Apply, but does not initialise ANY physical device.
         if(deferPhysicalOpen)return "Previous automatic audio device open was interrupted; choose Audio I/O";
+#if defined(_WIN32)
+        // Windows first-run must arrive with a verified physical selection,
+        // never JUCE initialiseDefault (which may choose an ASIO aggregate).
+        if(!savedSettings&&!firstRunPlayback)return "Choose a verified speaker or audio interface";
+#endif
         // Non-persisted, playback-only onboarding; never open a generic
         // ASIO or OS default by accident and never choose a capture source.
         juce::XmlElement firstRunSetup("DEVICESETUP");
@@ -239,6 +245,9 @@ public:
         }
         const bool savedRoute = savedSettings != nullptr
             && savedSettings->hasTagName ("DEVICESETUP");
+        #if defined(_WIN32)
+        if(!savedRoute)return "Choose a verified speaker or audio interface";
+        #endif
         const auto expectedBackend = savedRoute
             ? savedSettings->getStringAttribute ("deviceType") : juce::String();
         // Saved ASIO device labels are never sufficient to trust a registered
@@ -298,26 +307,6 @@ public:
             }
         }
 
-#if defined(_WIN32)
-        if (error.isNotEmpty() && !savedRoute && deviceManager_.singleAsioPreferred())
-        {
-            // Only Windows offers ASIO and WASAPI. Never select this device
-            // on macOS/Linux where CoreAudio/ALSA/JACK must remain authoritative.
-            // This was only an automatic FIRST-RUN ASIO preference, not the
-            // user's chosen ASIO driver. Keep WASAPI supported if the sole
-            // discovered ASIO driver cannot open. Report the provenance.
-            const auto asioError = error;
-            deviceManager_.setCurrentAudioDeviceType ("Windows Audio", false);
-            if (deviceManager_.getCurrentAudioDevice() != nullptr &&
-                deviceManager_.getCurrentAudioDeviceType() == "Windows Audio")
-            {
-                startupFallbackReason_ = "AUTO_ASIO_FAILED_WASAPI_DIRECT";
-                error.clear();
-            }
-            else error = "Automatic ASIO open failed: " + asioError
-                       + " | Windows Audio fallback unavailable";
-        }
-#endif
         // On first installation only, an output-only endpoint is a valid
         // playback/Player host. Never replace a saved explicit ASIO route.
         // Physical output is still muted and DIRECT-fenced until verified.
@@ -381,7 +370,7 @@ public:
             setup.inputChannels.clear();setup.outputChannels.clear();
             setup.inputChannels.setRange(0,ins.size(),true);
             setup.outputChannels.setRange(0,outs.size(),true);
-            firstRunMain=armix::session::MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(setup.outputChannels,outs);
+            firstRunMain=armix::session::MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(setup.outputChannels,outs);
             if(!firstRunMain)return fail();
             setup.useDefaultInputChannels=false;setup.useDefaultOutputChannels=false;
             if(active->getActiveInputChannels()!=setup.inputChannels||
@@ -423,6 +412,7 @@ public:
         const auto sessionError=startUnpatchedProductionSession(firstRunMain);
         if(sessionError.isNotEmpty())
             return "Native production mixer cannot start: "+sessionError;
+        firstRunVendorAsioEpoch_=firstRunVendorAsio?dryRoutingLab_.epoch():0;
         return {};
     }
 
@@ -998,6 +988,25 @@ public:
     bool sameRetainedAsioDriver() {
         return acceptedMixerBinding_&&matchesPinnedAsioDriver(acceptedMixerBinding_->playback);
     }
+    // CONTROL-only: announce a virtual ASIO MAIN only from the installed,
+    // callback-observed pair and accepted named binding. The driver name
+    // alone does not distinguish speakers from its virtual WDM endpoints.
+    bool verifiedMainIsVirtualAsio() const {
+        if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO"||
+           !directFence_.permitted()||!dryRoutingLab_.channelIdPhysicalPcmActive()||
+           !dryRoutingLab_.nativeBusOutputObserved())return false;
+        const auto pair=dryRoutingLab_.acceptedMainCallbackPair();
+        const auto& binding=*acceptedMixerBinding_;
+        juce::BigInteger pins;pins.parseString(binding.outputMask,16);
+        const auto isVirtual=[&](int ordinal){
+            if(ordinal<0)return false;
+            int pin=pins.findNextSetBit(0);
+            while(ordinal>0&&pin>=0){pin=pins.findNextSetBit(pin+1);--ordinal;}
+            if(pin<0||pin>=binding.outputNames.size())return false;
+            return armix::session::MixerDeviceBindingPolicy::isVirtualAsioOutputLabel(binding.outputNames[pin]);
+        };
+        return isVirtual(pair[0])&&isVirtual(pair[1]);
+    }
     // Cold restore has no retained render graph. It must still prove the
     // selected, pre/post-open pinned ASIO driver, never a name-only route.
     bool matchesPinnedAsioDriver(const juce::String& playback) {
@@ -1067,6 +1076,25 @@ public:
         if(!setup||acceptedMixerBinding_->outputNames.size()<2)return {};
         return AsioReturnBinding{*setup,acceptedMixerBinding_->inputNames,
             acceptedMixerBinding_->outputNames,asioPinnedRegistration_};
+    }
+    // An open ASIO callback is not an accepted MAIN. Positively distinguish
+    // a previously physical MAIN that lost its named pins to a virtual reset.
+    // No driver mutation or retained processor reads here.
+    bool retainedAsioPhysicalMainLostToVirtual() {
+        using Binding=armix::session::MixerDeviceBindingPolicy;
+        if(!directFence_.permitted()||!hasRetainedUnboundMixer()||
+           !hasRetainedNativeSession()||!allOutputsDisarmed()||!retainedFxSafeForAutomaticCapture()||
+           !acceptedMixerBinding_||!Binding::isAsio4All(*acceptedMixerBinding_)||
+           masterMute_.load(std::memory_order_acquire)||
+           !extWasapiAccepted_.empty()||!extWasapiPending_.empty()||!extWasapiIntent_.empty()||
+           dlmsWasapiPending_||std::any_of(dlmsWasapiRoutes_.begin(),dlmsWasapiRoutes_.end(),
+                [](const auto& r){return bool(r.choice);}))return false;
+        armix::session::MixerSessionDocument doc;
+        if(!dryRoutingLab_.describeRetainedAsioSession(doc))return false;
+        doc.binding=*acceptedMixerBinding_;
+        MixerBindingInspection inspection;
+        return inspectNativeMixerSessionBinding(doc,inspection,Binding::Mode::verifiedAsioRestart).isEmpty()&&
+            Binding::physicalMainLostToVirtualReset(doc,inspection.live,inspection.pins.outputCount);
     }
     bool selectedRetainedAsioDriverForReopen() {
         return !deviceManager_.getCurrentAudioDevice()&&retainedAsioSetupForReopen().has_value();
@@ -5508,7 +5536,7 @@ public:
             : backend == "ASIO" ? "ASIO_DIRECT_ZERO_EXTRA_FIFO"
             : backend.startsWith ("Windows Audio") ? "WASAPI_DIRECT_ZERO_EXTRA_FIFO"
             : "OTHER_DIRECT");
-        o->setProperty ("asioFirstBootEligible", !blocked&&deviceManager_.singleAsioPreferred());
+        o->setProperty ("asioFirstBootEligible", !blocked&&firstRunVendorAsioEpoch_!=0&&firstRunVendorAsioEpoch_==dryRoutingLab_.epoch());
         o->setProperty ("startupFallbackReason", startupFallbackReason_);
         o->setProperty ("driverReportedInputLatencyFrames",
             capture ? juce::var (capture->getInputLatencyInSamples()) : juce::var());
@@ -6032,6 +6060,7 @@ private:
     juce::String asioRegistrationScope_ {"NONE"};
     std::atomic<std::uint64_t> directSuppressedFrames_ {0};
     juce::String startupFallbackReason_; // control-thread-only startup diagnostics
+    std::uint64_t firstRunVendorAsioEpoch_=0;
     armix::device::JuceIndependentClockDevice independent_;
     armix::device::LiveSecondaryOutputDevice secondaryOutput_;
     using ExtWasapiBank=armix::device::ExtWasapiOutputBank;

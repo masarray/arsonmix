@@ -2,6 +2,8 @@
 use adblock::{request::Request, resources::Resource, Engine};
 use std::{panic::{catch_unwind, AssertUnwindSafe}, slice, str, sync::OnceLock, thread};
 
+#[path = "privacy_url.rs"] mod privacy_url;
+
 const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/document.dat"));
 const RESOURCES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/document-resources.json"));
 const DEFAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/standard-default.dat"));
@@ -45,18 +47,42 @@ pub extern "C" fn armix_ad_filter_document_ready() -> i32 {
 
 // Brave Standard (default first-party-blocking feature disabled) keeps
 // exceptions from the default engine even when ignoring its first-party hits.
-fn standard_block(default: &Engine, additional: &Engine, request: &Request) -> bool {
-    let primary = default.check_network_request_subset(request, false, true);
-    if request.is_third_party && primary.important {
-        return primary.redirect.is_none();
-    }
-    let primary_match = request.is_third_party && primary.filter.is_some();
-    let secondary = additional.check_network_request_subset(request, primary_match, true);
-    if secondary.redirect.is_some() || (request.is_third_party && primary.redirect.is_some()) {
-        return false; // the current adapter does not implement replacements
-    }
-    secondary.important || ((primary_match || secondary.filter.is_some())
-        && primary.exception.is_none() && secondary.exception.is_none())
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ArmixStubPayload { data:*const u8,size:usize,mime:i32 }
+enum StandardDecision { Allow, Cancel, Replace(ArmixStubPayload) }
+fn approved_stub(kind:i32,redirect:&str)->Option<ArmixStubPayload>{
+    // Reviewed byte-exact Brave/uBlock f0ffc21 resources; no executable
+    // arbitrary redirect payloads or media substitutions.
+    let (mime,encoded)=match(kind,redirect){
+        (1,"data:application/javascript;base64,KGZ1bmN0aW9uKCkgewogICAgJ3VzZSBzdHJpY3QnOwp9KSgpOwo=")=>(1,"KGZ1bmN0aW9uKCkgewogICAgJ3VzZSBzdHJpY3QnOwp9KSgpOwo="),
+        (4,"data:text/css;base64,LyogKi8K")=>(2,"LyogKi8K"),
+        (2,"data:image/gif;base64,R0lGODlhAQABAIAAAP///////yH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==")=>(3,"R0lGODlhAQABAIAAAP///////yH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="),
+        (2,"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAC0lEQVQI12NgQAcAABIAAe+JVKQAAAAASUVORK5CYII=")=>(4,"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAC0lEQVQI12NgQAcAABIAAe+JVKQAAAAASUVORK5CYII="),
+        (2,"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAC0lEQVQI12NgwAUAABoAASRETuUAAAAASUVORK5CYII=")=>(4,"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAC0lEQVQI12NgwAUAABoAASRETuUAAAAASUVORK5CYII="),
+        (2,"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAGklEQVRYw+3BAQEAAACCIP+vbkhAAQAAAO8GECAAAZf3V9cAAAAASUVORK5CYII=")=>(4,"iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAGklEQVRYw+3BAQEAAACCIP+vbkhAAQAAAO8GECAAAZf3V9cAAAAASUVORK5CYII="),
+        _=>return None,
+    };
+    Some(ArmixStubPayload{data:encoded.as_ptr(),size:encoded.len(),mime})
+}
+fn blocked_decision(redirect:Option<&str>,kind:i32)->StandardDecision{
+    match redirect{None=>StandardDecision::Cancel,Some(url)=>approved_stub(kind,url).map_or(StandardDecision::Allow,StandardDecision::Replace)}
+}
+fn standard_decision(default:&Engine,additional:&Engine,request:&Request,kind:i32,force_first_party:bool)->StandardDecision{
+    let primary=default.check_network_request_subset(request,false,true);
+    // Upstream Brave AdBlockEngineWrapper plus force_aggressive for YouTube.
+    let primary_applies=force_first_party||request.is_third_party;
+    if primary_applies && primary.important {return blocked_decision(primary.redirect.as_deref(),kind);}
+    let primary_match=primary_applies && primary.filter.is_some();
+    let secondary=additional.check_network_request_subset(request,primary_match,true);
+    let blocked=secondary.important||((primary_match||secondary.filter.is_some())&&primary.exception.is_none()&&secondary.exception.is_none());
+    if !blocked{return StandardDecision::Allow;}
+    let primary_redirect=if primary_applies{primary.redirect.as_deref()}else{None};
+    blocked_decision(secondary.redirect.as_deref().or(primary_redirect),kind)
+}
+#[cfg(test)]
+fn standard_block(default:&Engine,additional:&Engine,request:&Request)->bool {
+    matches!(standard_decision(default,additional,request,0,false),StandardDecision::Cancel)
 }
 
 #[no_mangle]
@@ -73,18 +99,30 @@ pub extern "C" fn armix_ad_filter_standard_state() -> i32 {
     0
 }
 
-// Resource numbers 1/2 retain shipped ABI; 3 stays excluded (media).
-fn standard_subresource_match(default: &Engine, additional: &Engine, url: &str, source: &str, kind: i32) -> bool {
-    let resource = match kind {
-        1 => "script", 2 => "image", 4 => "stylesheet", 5 => "font",
-        6 => "xhr", 7 => "ping", _ => return false,
-    };
-    let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
-    if !web(url) || !web(source) { return false; }
-    Request::new(url, source, resource, "GET").is_ok_and(|req|
-        req.source_hostname_hashes.is_some() &&
-        (kind <= 2 || req.is_third_party) &&
-        standard_block(default, additional, &req))
+// Resource mapping follows the pinned Brave AdBlockEngine for HTTP(S) resources
+// that CEF exposes to this handler. Main-frame navigation remains separate.
+fn youtube_initiator(source:&str)->bool {
+    let Ok(origin)=Request::new(source,source,"document","GET") else{return false;};
+    let host=origin.hostname.trim_end_matches('.');
+    host=="youtube.com"||host.ends_with(".youtube.com")
+}
+fn standard_request_decision(default:&Engine,additional:&Engine,url:&str,source:&str,method:&str,kind:i32)->StandardDecision {
+    let resource=match kind{1=>"script",2=>"image",3=>"media",4=>"stylesheet",5=>"font",6=>"xhr",7=>"ping",8=>"sub_frame",9=>"object",10=>"other",_=>return StandardDecision::Allow};
+    let web=|u:&str|u.starts_with("https://")||u.starts_with("http://");
+    if !web(url)||!web(source)||method.is_empty()||method.len()>16||!method.bytes().all(|b|b.is_ascii_uppercase()){return StandardDecision::Allow;}
+    let Ok(req)=Request::new(url,source,resource,method) else{return StandardDecision::Allow;};
+    if req.source_hostname_hashes.is_none(){return StandardDecision::Allow;}
+    // Brave's actual network delegate explicitly forces aggressive blocking
+    // for requests initiated by youtube.com, even under Standard Shields.
+    let decision=standard_decision(default,additional,&req,kind,youtube_initiator(source));
+    // Do not substitute a local static GET resource for a non-idempotent request.
+    if method!="GET"&&matches!(decision,StandardDecision::Replace(_)){StandardDecision::Allow}else{decision}
+}
+fn standard_subresource_decision(default:&Engine,additional:&Engine,url:&str,source:&str,kind:i32)->StandardDecision {
+    standard_request_decision(default,additional,url,source,"GET",kind)
+}
+fn standard_subresource_match(default:&Engine,additional:&Engine,url:&str,source:&str,kind:i32)->bool {
+    matches!(standard_subresource_decision(default,additional,url,source,kind),StandardDecision::Cancel)
 }
 
 /// 1 cancel, 0 allow, -1 no Standard snapshot. Pointers readable for stated lengths.
@@ -100,6 +138,38 @@ pub unsafe extern "C" fn armix_ad_filter_standard_match(
         let (Ok(url), Ok(source)) = (str::from_utf8(slice::from_raw_parts(url, n)),
                                     str::from_utf8(slice::from_raw_parts(source, m))) else { return 0; };
         i32::from(standard_subresource_match(default, additional, url, source, kind))
+    })).unwrap_or(0)
+}
+
+/// Verdict 2 owns reviewed static bytes only; legacy broker still uses match().
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_standard_decide(url:*const u8,n:usize,source:*const u8,m:usize,kind:i32,out:*mut ArmixStubPayload)->i32 {
+    let Some((default,additional))=STANDARD.get() else{return -1;};
+    if url.is_null()||source.is_null()||!(1..=4096).contains(&n)||!(1..=4096).contains(&m){return 0;}
+    catch_unwind(AssertUnwindSafe(||{
+        let (Ok(url),Ok(source))=(str::from_utf8(slice::from_raw_parts(url,n)),str::from_utf8(slice::from_raw_parts(source,m))) else{return 0;};
+        match standard_subresource_decision(default,additional,url,source,kind){
+            StandardDecision::Allow=>0,StandardDecision::Cancel=>1,
+            StandardDecision::Replace(payload) if !out.is_null()=>{out.write(payload);2},
+            StandardDecision::Replace(_)=>0,
+        }
+    })).unwrap_or(0)
+}
+
+
+/// Real method and browser-provided initiating origin; no frame URL fallback.
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_standard_decide_request(url:*const u8,n:usize,source:*const u8,m:usize,method:*const u8,k:usize,kind:i32,out:*mut ArmixStubPayload)->i32{
+    let Some((default,additional))=STANDARD.get() else{return -1;};
+    if url.is_null()||source.is_null()||method.is_null()||!(1..=4096).contains(&n)||!(1..=4096).contains(&m)||!(1..=16).contains(&k){return 0;}
+    catch_unwind(AssertUnwindSafe(||{
+        let (Ok(url),Ok(source),Ok(method))=(str::from_utf8(slice::from_raw_parts(url,n)),str::from_utf8(slice::from_raw_parts(source,m)),str::from_utf8(slice::from_raw_parts(method,k))) else{return 0;};
+        match standard_request_decision(default,additional,url,source,method,kind){
+            StandardDecision::Allow=>0,
+            StandardDecision::Cancel=>1,
+            StandardDecision::Replace(payload) if !out.is_null()=>{out.write(payload);2},
+            StandardDecision::Replace(_)=>0,
+        }
     })).unwrap_or(0)
 }
 
@@ -127,6 +197,45 @@ fn select(engine: &Engine, url: &str) -> Option<Vec<u8>> {
     (payload.len() <= MAX_PAYLOAD).then_some(payload)
 }
 
+// Renderer process: immutable authenticated bundled profile, loaded once on the
+// first eligible main-world document. No browser IPC, no network or audio work.
+static EARLY_ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
+fn early_engine() -> Option<&'static Engine> {
+    EARLY_ENGINE.get_or_init(|| {
+        if DATA.is_empty() || RESOURCES.is_empty() {return None;}
+        catch_unwind(AssertUnwindSafe(|| {
+            let mut e=Engine::default();e.deserialize(DATA).ok()?;
+            let resources:Vec<Resource>=serde_json::from_slice(RESOURCES).ok()?;
+            if resources.len()>8192{return None;}
+            e.use_resources(resources);
+            Some(e)
+        })).ok().flatten()
+    }).as_ref()
+}
+fn early_scriptlets(engine:&Engine,url:&str)->Option<String>{
+    if url.len()>4096||url.bytes().any(|b|b<=32||b==127)||
+        !(url.starts_with("https://")||url.starts_with("http://"))||
+        !Request::new(url,url,"document","GET").is_ok_and(|r|!r.hostname.is_empty()){return None;}
+    // adblock-rust resolves the original list's permission masks, host
+    // exceptions and resource dependencies; no handwritten YouTube payload.
+    let js=engine.url_cosmetic_resources(url).injected_script;
+    (js.len()<=MAX_PAYLOAD).then_some(js)
+}
+/// Renderer-only; caller owns eligibility and immutable browser launch policy.
+/// Positive: exact UTF-8 script length. 0: no scriptlet. -1: unavailable/invalid.
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_early_scriptlets(url:*const u8,n:usize,out:*mut u8,cap:usize)->i32{
+    if url.is_null()||out.is_null()||!(1..=4096).contains(&n)||cap>MAX_PAYLOAD||cap==0{return -1;}
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(url)=str::from_utf8(slice::from_raw_parts(url,n)) else{return -1;};
+        let Some(engine)=early_engine() else{return -1;};
+        let Some(js)=early_scriptlets(engine,url) else{return -1;};
+        if js.len()>cap{return -1;}
+        slice::from_raw_parts_mut(out,cap)[..js.len()].copy_from_slice(js.as_bytes());
+        js.len() as i32
+    })).unwrap_or(-1)
+}
+
 /// Browser-control-only. No content is generated for a disabled profile.
 /// Returns byte count, or 0 if disabled, unavailable, invalid or insufficient capacity.
 /// The input and output buffers must be valid and disjoint for their stated lengths.
@@ -148,10 +257,48 @@ pub unsafe extern "C" fn armix_ad_filter_document(
     })).unwrap_or(0)
 }
 
+fn generic_select(engine:&Engine,json:&[u8])->Option<Vec<u8>>{
+    let data:serde_json::Value=serde_json::from_slice(json).ok()?;
+    fn read<'a>(data:&'a serde_json::Value,key:&str,limit:usize,size:usize)->Option<Vec<&'a str>>{
+        let items=data.get(key)?.as_array()?;
+        if items.len()>limit{return None;}
+        items.iter().map(|item|{let s=item.as_str()?;(!s.is_empty()&&s.len()<=size).then_some(s)}).collect()
+    }
+    let classes=read(&data,"classes",32,128)?;
+    let ids=read(&data,"ids",32,128)?;
+    if classes.iter().chain(ids.iter()).any(|s|s.chars().any(|c|c.is_control()||c.is_whitespace())){return None;}
+    let exceptions=read(&data,"exceptions",2048,1024)?.into_iter().map(str::to_owned).collect::<std::collections::HashSet<_>>();
+    let mut rules=engine.hidden_class_id_selectors(classes,ids,&exceptions);
+    rules.retain(|s|!s.is_empty()&&s.len()<=1024);rules.sort_unstable();rules.dedup();rules.truncate(128);
+    let payload=serde_json::to_vec(&rules).ok()?;
+    (payload.len()<=MAX_PAYLOAD).then_some(payload)
+}
+/// Browser UI thread only. Caller owns exact URL/nonce and generichide admission.
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_generic(enabled:i32,input:*const u8,len:usize,out:*mut u8,cap:usize)->usize{
+    if enabled!=1||input.is_null()||out.is_null()||!(1..=65536).contains(&len)||cap==0{return 0;}
+    let Some(Some(engine))=ENGINE.get()else{return 0;};
+    catch_unwind(AssertUnwindSafe(||{
+        let Some(payload)=generic_select(engine,slice::from_raw_parts(input,len))else{return 0;};
+        if payload.len()>cap{return 0;}
+        std::ptr::copy_nonoverlapping(payload.as_ptr(),out,payload.len());payload.len()
+    })).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use adblock::{lists::ParseOptions, resources::{MimeType, PermissionMask, ResourceType}, FilterSet};
+
+    #[test]
+    fn signed_standard_profile_has_upstream_youtube_scriptlets_when_required(){
+        if std::env::var("ARMIX_BRAVE_EXPECT_STANDARD").ok().as_deref()==Some("1"){
+            let engine=early_engine().expect("authenticated renderer profile");
+            let js=early_scriptlets(engine,"https://www.youtube.com/").expect("valid YouTube resources");
+            assert!(!js.is_empty(),"actual upstream YouTube scriptlet payload missing");
+            println!("VERIFIED_UPSTREAM_YOUTUBE_SCRIPTLET_BYTES {}",js.len());
+        }
+    }
 
     #[test]
     fn standard_network_drops_default_first_party_hits_not_exceptions() {
@@ -174,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn standard_extra_classes_are_third_party_get_only_and_preserve_exceptions() {
+    fn standard_resource_classes_preserve_default_exemption_and_additional_explicit_hits() {
         let mut default = Engine::new_with_list_text(
             "||ads.example.org/ads.css$stylesheet\n||ads.example.org/ad.woff2$font\n||ads.example.org/ad-data$xmlhttprequest\n||ads.example.org/beacon$ping\n@@||ads.example.org/allowed-data$xmlhttprequest\n||media.example.org/content.m4s$media\n||ads.example.org/redirect-data$xmlhttprequest,redirect=armix-noop.js\n");
         default.use_resources([Resource { name: "armix-noop.js".into(), aliases: vec![], kind: ResourceType::Mime(MimeType::ApplicationJavascript), content: "Lyogbm9vcCAqLw==".into(), dependencies: vec![], permission: PermissionMask::from_bits(0) }]);
@@ -193,15 +340,84 @@ mod tests {
         assert!(!matched("allowed-data", 6, source));
         assert!(!matched("redirect-data",6,source));
         assert!(!matched("unmatched",6,source));
-        assert!(!matched("explicit-1p", 6, "https://ads.example.org/watch"));
-        assert!(!matched("explicit-1p", 6, "https://sub.ads.example.org/watch"));
+        assert!(matched("explicit-1p", 6, "https://ads.example.org/watch"));
+        assert!(matched("explicit-1p", 6, "https://sub.ads.example.org/watch"));
         assert!(!matched("ad-data", 6, ""));
         assert!(!matched("ad-data", 6, "about:blank"));
-        assert!(!standard_subresource_match(&default, &additional,
+        assert!(standard_subresource_match(&default, &additional,
             "https://media.example.org/content.m4s", source, 3));
+        assert!(!standard_subresource_match(&default, &additional,"https://media.example.org/legitimate.m4s",source,3));
         assert!(!standard_subresource_match(&default, &additional,
             "https://media.example.org/content.m4s", source, 6));
         for kind in [0, 3, 8, -1, i32::MAX] { assert!(!matched("ad-data", kind, source)); }
+    }
+
+    #[test]
+    fn pinned_brave_youtube_aggressive_policy_uses_initiator_and_real_resource_method() {
+        let default = Engine::new_with_list_text("||youtube.com/first-party-ad$xmlhttprequest\n||youtube.com/first-party-ad.mp4$media\n||example.org/first-party-ad$xmlhttprequest\n@@||youtube.com/exception$xmlhttprequest\n||youtube.com/exception$xmlhttprequest\n");
+        let additional = Engine::new_with_list_text("||example.org/additional-ad$xmlhttprequest\n");
+        let blocked=|url,source,method,kind| matches!(standard_request_decision(&default,&additional,url,source,method,kind),StandardDecision::Cancel);
+        assert!(blocked("https://www.youtube.com/first-party-ad","https://www.youtube.com","POST",6));
+        assert!(blocked("https://m.youtube.com/first-party-ad.mp4","https://music.youtube.com","GET",3));
+        assert!(!blocked("https://www.youtube.com/music.mp4","https://www.youtube.com","GET",3));
+        assert!(!blocked("https://www.youtube.com/exception","https://www.youtube.com","GET",6));
+        assert!(!blocked("https://example.org/first-party-ad","https://www.example.org","GET",6));
+        assert!(blocked("https://example.org/additional-ad","https://www.example.org","GET",6));
+        assert!(!youtube_initiator("https://youtube.com.evil.example/"));
+        assert!(!youtube_initiator("https://evil.example/?youtube.com"));
+        assert!(!youtube_initiator("https://notyoutube.com"));
+        assert!(youtube_initiator("https://music.youtube.com"));
+        assert!(!blocked("https://www.youtube.com/first-party-ad","", "POST",6));
+    }
+
+    #[test]
+    fn reviewed_redirects_require_actual_block_permissions_and_matching_destination(){
+        let js="KGZ1bmN0aW9uKCkgewogICAgJ3VzZSBzdHJpY3QnOwp9KSgpOwo=";
+        let css="LyogKi8K";
+        let gif="R0lGODlhAQABAIAAAP///////yH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+        let png="iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAC0lEQVQI12NgQAcAABIAAe+JVKQAAAAASUVORK5CYII=";
+        let make=|name:&str,mime:MimeType,content:&str,permission:u8|Resource{name:name.into(),aliases:vec![],kind:ResourceType::Mime(mime),content:content.into(),dependencies:vec![],permission:PermissionMask::from_bits(permission)};
+        let resources=vec![make("noop.js",MimeType::ApplicationJavascript,js,0),make("noop.css",MimeType::TextCss,css,0),make("one.gif",MimeType::ImageGif,gif,0),make("two.png",MimeType::ImagePng,png,0),make("spoof.js",MimeType::ApplicationJavascript,"YWxlcnQoMSk7",0),make("denied.js",MimeType::ApplicationJavascript,js,1)];
+        let mut a=Engine::new_with_list_text("||ads.example.org/ok.js$script,redirect=noop.js\n||ads.example.org/ok.css$stylesheet,redirect=noop.css\n||ads.example.org/ok.gif$image,redirect=one.gif\n||ads.example.org/ok.png$image,redirect=two.png\n||ads.example.org/except.js$script,redirect=noop.js\n@@||ads.example.org/except.js$script\n||ads.example.org/overwrite.js$script,redirect=noop.js\n||ads.example.org/rule-only.js$script,redirect-rule=noop.js\n||ads.example.org/spoof.js$script,redirect=spoof.js\n||ads.example.org/wrong.js$script,redirect=noop.css\n||ads.example.org/denied.js$script,redirect=denied.js\n||ads.example.org/cancel.js$script\n||ads.example.org/primary-important.js$script,important\n||ads.example.org/primary-important.js$script,redirect-rule=noop.js\n");
+        let mut b=Engine::new_with_list_text("||ads.example.org/except.js$script,redirect=noop.js\n||ads.example.org/overwrite.js$script,redirect=spoof.js\n@@||ads.example.org/primary-important.js$script\n");
+        a.use_resources(resources.clone());b.use_resources(resources);
+        let match_site=|path:&str,kind,site:&str|standard_subresource_decision(&a,&b,&format!("https://ads.example.org/{path}"),site,kind);
+        let site="https://outside.net/watch";
+        for (path,kind,mime,expected) in [("ok.js",1,1,js),("ok.css",4,2,css),("ok.gif",2,3,gif),("ok.png",2,4,png),("primary-important.js",1,1,js)] {
+            let StandardDecision::Replace(p)=match_site(path,kind,site) else{panic!("missing replacement {path}")};
+            assert_eq!(p.mime,mime);assert_eq!(unsafe{slice::from_raw_parts(p.data,p.size)},expected.as_bytes());
+        }
+        for path in ["except.js","overwrite.js","rule-only.js","spoof.js","wrong.js"]{
+            assert!(matches!(match_site(path,1,site),StandardDecision::Allow),"{path} must pass");
+        }
+        assert!(!matches!(match_site("denied.js",1,site),StandardDecision::Replace(_)));
+        assert!(matches!(match_site("cancel.js",1,site),StandardDecision::Cancel));
+        assert!(matches!(match_site("ok.js",1,"https://ads.example.org/watch"),StandardDecision::Allow));
+        assert!(matches!(match_site("ok.js",3,site),StandardDecision::Allow));
+        assert!(matches!(match_site("ok.js",6,site),StandardDecision::Allow));
+        assert!(approved_stub(1,"https://untrusted.example/script.js").is_none());
+        assert!(approved_stub(1,"data:application/javascript;base64,YWxlcnQoMSk7").is_none());
+        assert!(approved_stub(1,"data:text/css;base64,LyogKi8K").is_none());
+    }
+
+    #[test]
+    fn generic_tokens_respect_complete_exceptions_and_bounded_input(){
+        let e=Engine::new_with_list_text("##.ad-unit\n###ad-banner\ntrusted.example#@#.ad-unit\ntrusted.example##.panel:has-text(Sponsored)\n@@||skip.example^$generichide\n");
+        let resources=e.url_cosmetic_resources("https://trusted.example/");
+        let data=serde_json::json!({"classes":["ad-unit"],"ids":["ad-banner"],"exceptions":resources.exceptions});
+        let got:Vec<String>=serde_json::from_slice(&generic_select(&e,&serde_json::to_vec(&data).unwrap()).unwrap()).unwrap();
+        assert_eq!(got,vec!["#ad-banner".to_owned()]);
+        let data=serde_json::json!({"classes":["ad-unit"],"ids":["ad-banner"],"exceptions":[]});
+        let got:Vec<String>=serde_json::from_slice(&generic_select(&e,&serde_json::to_vec(&data).unwrap()).unwrap()).unwrap();
+        assert_eq!(got,vec!["#ad-banner".to_owned(),".ad-unit".to_owned()]);
+        assert!(!resources.procedural_actions.is_empty());
+        assert!(e.url_cosmetic_resources("https://skip.example/").generichide);
+        let bad=serde_json::json!({"classes":vec!["ad-unit";33],"ids":[],"exceptions":[]});
+        assert!(generic_select(&e,&serde_json::to_vec(&bad).unwrap()).is_none());
+        let input=serde_json::to_vec(&data).unwrap();
+        let mut out=[52u8;128];
+        assert_eq!(unsafe{armix_ad_filter_generic(0,input.as_ptr(),input.len(),out.as_mut_ptr(),out.len())},0);
+        assert_eq!(out,[52u8;128]);
     }
 
     #[test]
@@ -222,6 +438,9 @@ mod tests {
         let trusted = get("https://trusted.example/watch");
         assert_eq!(trusted["hide_selectors"][0], ".sponsor");
         assert!(trusted["scriptlets"].as_str().unwrap().contains("TRUSTED_MARK"));
+        assert!(early_scriptlets(&engine,"https://trusted.example/watch").unwrap().contains("TRUSTED_MARK"));
+        assert!(early_scriptlets(&engine,"https://foreign.example/watch").unwrap().is_empty());
+        assert!(early_scriptlets(&engine,"file:///local.html").is_none());
         let foreign = get("https://foreign.example/watch");
         assert_eq!(foreign["hide_selectors"][0], ".own");
         assert!(foreign["scriptlets"].as_str().unwrap().is_empty());
@@ -277,3 +496,4 @@ mod tests {
         assert_eq!(output, [42; 128]);
     }
 }
+

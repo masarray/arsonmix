@@ -457,6 +457,12 @@ private:
         smartIoToast.setComponentID("mixer.smartIo.toast");
         smartIoToast.setAlwaysOnTop(true);
         smartIoToast.onUseDevice=[this]{
+            if(asioRecoveryPanelAccept){
+                auto open=std::exchange(asioRecoveryPanelAccept,{});
+                clearAudioIoRecovery();
+                open(); // only the explicit button opens the vendor modal
+                return;
+            }
             if(asioReturnAccept){
                 auto accept=std::move(asioReturnAccept);
                 asioReturnAccept={};
@@ -521,6 +527,14 @@ private:
             if(nativeActive()&&onBrowserAdFilterChoice)onBrowserAdFilterChoice(accepted);
         };
         smartIoToast.onManual=[this]{
+            if(asioRecoveryPanelAccept){
+                asioRecoveryPanelAccept={};
+                smartIoSwitchAwaitingConsent=false;
+                smartIoSwitch=true;smartIoRecoveryInventory=juce::var{};
+                smartIoToast.offerStartup("Audio Asistant",false,smartIoToast.local("Looking for speakers","Mencari speaker"));
+                requestAssistantStartupInventory(true);
+                return;
+            }
             if(asioReturnAccept){
                 clearReturningAsioOffer();
                 return;
@@ -769,7 +783,8 @@ public:
         smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
         requestAssistantStartupInventory(false);
     }
-    bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false){
+    bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false,
+                              std::function<void()> openAsioPanel={}){
         if(!episode||!assistantHostShowing()||audioPanel.isVisible()||smartIoStartup||
            (smartIoSwitch&&!smartIoRequest.isEmpty())||!dispatchFile)return false;
         if(smartIoRecoveryEpisode==episode)return true;
@@ -786,14 +801,20 @@ public:
         // A verified but unbound primary cannot accept a standby sink. Route
         // the next click through primary selection instead of a dead-end list.
         if(primaryOpenedUnbound){
-            smartIoSwitchAwaitingConsent=true;
-            smartIoToast.offerDeviceSwitch();
+            if(openAsioPanel){
+                asioRecoveryPanelAccept=std::move(openAsioPanel);
+                smartIoToast.offerAsioRecoveryPanel();
+            }else {
+                smartIoSwitchAwaitingConsent=true;
+                smartIoToast.offerDeviceSwitch();
+            }
         }else requestRecoveryStandbyOutputs();
         return true;
     }
     void clearAudioIoRecovery(){
         if(!smartIoRecoveryEpisode)return;
         smartIoRecoveryEpisode=0;
+        asioRecoveryPanelAccept={};
         smartIoSwitchAwaitingConsent=false;
         recoveryStandbyRequest.clear();
         recoveryStandbySelection.clear();
@@ -834,6 +855,15 @@ public:
                                       "Output kembali. Rute pulih."):
                      smartIoToast.local("Your audio device disconnected. I'll check whether it returns.",
                                        "Perangkat audio terlepas. Saya cek apakah bisa tersambung lagi."));
+    }
+    bool narrateVirtualAsioMain(const juce::String& name){
+        if(!assistantHostShowing()||audioPanel.isVisible()||smartIoStartup||smartIoSwitch||
+           smartIoSwitchAwaitingConsent||smartIoRequest.isNotEmpty()||
+           !smartIoToast.canNarrateAudioWarning())return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
+            smartIoToast.local("Audio is routed to a virtual cable, not a speaker. To listen directly, choose your Windows speakers in Audio Device.",
+                               "Audio diarahkan ke kabel virtual, bukan speaker. Agar bisa dengar langsung, pilih speaker Windows di Perangkat Audio."));
     }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
@@ -1170,6 +1200,13 @@ public:
     bool musicFxSpeech(const char* en,const char* id){
         if(!assistantHostShowing()||audioPanel.isVisible()||!smartIoToast.canNarratePassive())return false;
         return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
+    }
+    bool showVendorSafePlayback(bool held){
+        if(!nativeSelected)return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",smartIoToast.local(
+            held?"Your saved mixer is safe. I prepared a clean mixer; sound is still muted.":"Your saved mixer is safe. I prepared a clean mixer without the old plug-ins; you can play music.",
+            held?"Setelan lama aman. Saya siapkan mixer baru; suara masih dibisukan.":"Setelan lama aman. Saya siapkan mixer baru tanpa plugin lama. Kamu bisa putar musik."));
     }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
@@ -1674,7 +1711,7 @@ private:
         bool operator==(const AssistantInputOffer&)const=default;
     };
     std::optional<AssistantInputOffer> offeredAssistantInput,deferredAssistantInput;
-    std::function<void()> asioReturnAccept;
+    std::function<void()> asioReturnAccept,asioRecoveryPanelAccept;
     juce::String asioReturnRequest,asioReturnName,asioReturnApplying;
     std::optional<AssistantInputOffer> assistantMicSetup;
     std::optional<AssistantGoal> assistantMicGoal_,assistantGoalWaiting_;

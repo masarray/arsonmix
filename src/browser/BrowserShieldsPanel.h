@@ -6,17 +6,20 @@
 
 namespace armix::native_mixer {
 // Native modeless Shields panel: the BrowserRuntime receipt owns every
-// active state. General-script, phishing and fingerprinting controls are
-// explicitly unavailable, never cosmetic toggles that imply protection.
+// active state. The site JavaScript policy is independent of the ad filter.
+// Phishing uses independent, bounded local-domain reputation; fingerprinting needs native Blink integration.
 class BrowserShieldsPanel final : public juce::Component, private juce::Timer {
 public:
-    static constexpr int panelWidth=354, expandedHeight=588;
+    static constexpr int panelWidth=354, expandedHeight=527, collapsedHeight=283;
     struct State {
-        juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter;
-        bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false;
+        juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter, scriptUrl;
+        bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false, scriptAvailable=false, scriptBlocked=false, scriptPending=false,
+             cookieAvailable=false,cookieBlocked=false,cookiePending=false,cookieLocked=false,
+             phishingAvailable=false,phishingEnabled=false,phishingPending=false,earlyPending=false;
         bool operator==(const State&)const=default;
     };
 private:
+    static constexpr int counterY=96, hintY=164, contentTop=187;
     static constexpr juce::uint32 body=0xff292d2f,tile=0xff353a3c,line=0xff42494b,
         ink=0xffe1e6e7,muted=0xffa4afb1,dim=0xff7d898c,activeGreen=0xff29f960,off=0xff495254,lcd=0xff11191c,readback=0xffa3ebf5;
     // Lucide icons (ISC; source snapshot b13ca521ef61ef05e1ec08b9535d45e082168c6d).
@@ -42,17 +45,29 @@ private:
     static void drawIcon(juce::Graphics& g,const std::unique_ptr<juce::Drawable>& asset,juce::Rectangle<float> r,float alpha=1.f){
         if(asset)asset->drawWithin(g,r,juce::RectanglePlacement::centred,alpha);
     }
-    static void drawSwitch(juce::Graphics& g,juce::Rectangle<float> r,bool value,bool enabled,bool large=false){
+    static void drawSwitch(juce::Graphics& g,juce::Rectangle<float> r,bool value,bool enabled){
         const float rad=r.getHeight()*.5f;
-        const auto color=c(value?activeGreen:off);
-        g.setColour(enabled?color:color.withAlpha(.50f));
-        g.fillRoundedRectangle(r,rad);
-        const float gap=large?4.f:2.f,diameter=r.getHeight()-2.f*gap;
+        const auto alpha=enabled?1.f:.48f;
+        // Subtle moulded track, no blur/filter or raster dependency.
+        juce::ColourGradient track(c(value?0xff12bd4e:0xff536064).withAlpha(alpha),
+            r.getCentreX(),r.getY(),c(value?activeGreen:0xff849093).withAlpha(alpha),
+            r.getCentreX(),r.getBottom(),false);
+        g.setGradientFill(track);g.fillRoundedRectangle(r,rad);
+        const float gap=2.f,diameter=r.getHeight()-2.f*gap;
         const float x=value?r.getRight()-gap-diameter:r.getX()+gap;
         auto knob=juce::Rectangle<float>(x,r.getY()+gap,diameter,diameter);
-        g.setColour(juce::Colours::black.withAlpha(enabled?.23f:.10f));
-        g.fillEllipse(knob.translated(0,large?1.5f:1.f));
-        g.setColour(juce::Colours::white.withAlpha(enabled?1.f:.45f));g.fillEllipse(knob);
+        // Two fixed contact shadows sit BELOW the sculpted white cap.
+        g.setColour(juce::Colours::black.withAlpha(enabled?.15f:.07f));
+        g.fillEllipse(knob.translated(0,1.5f).expanded(.35f));
+        g.setColour(juce::Colours::black.withAlpha(enabled?.27f:.10f));
+        g.fillEllipse(knob.translated(0,1.f));
+        g.setColour(juce::Colours::white.withAlpha(enabled?.98f:.40f));
+        g.fillEllipse(knob);
+        auto face=knob.reduced(.8f);
+        juce::ColourGradient cap(c(0xffe4ebeb).withAlpha(enabled?1.f:.46f),
+            face.getX(),face.getY(),juce::Colours::white.withAlpha(enabled?1.f:.46f),
+            face.getRight(),face.getBottom(),false);
+        g.setGradientFill(cap);g.fillEllipse(face);
     }
     class Control final:public juce::Button {
     public:
@@ -67,7 +82,8 @@ private:
         void paintButton(juce::Graphics& g,bool over,bool down)override{
             auto r=getLocalBounds().toFloat();
             if(kind_==master||kind_==toggle){
-                drawSwitch(g,r.reduced(kind_==master?0.f:1.f),getToggleState(),isEnabled(),kind_==master);
+                // Same moulded style; the global switch is one visual size larger.
+                drawSwitch(g,kind_==master?r.withSizeKeepingCentre(56.f,28.f):r.reduced(1.f),getToggleState(),isEnabled());
                 return;
             }
             auto background=c(tile);
@@ -94,8 +110,10 @@ private:
 public:
     BrowserShieldsPanel(std::function<State()> read, std::function<bool()> toggle,
                         std::function<void()> inspect={},
-                        std::function<void(const juce::String&)> editSite={})
-        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)){
+                        std::function<void(const juce::String&)> editSite={},
+                        std::function<void(const juce::String&,bool)> editScript={},
+                        std::function<void(bool)> editCookie={},std::function<void(bool)> editPhishing={})
+        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)),editScript_(std::move(editScript)),editCookie_(std::move(editCookie)),editPhishing_(std::move(editPhishing)){
         setTitle("Perlindungan Browser");
         setDescription("Status filter global berdasarkan pengakuan engine, hitungan jaringan sesi dan aturan situs.");
         setOpaque(false);
@@ -110,7 +128,7 @@ public:
             if(!read_)return;
             auto s=read_();
             juce::SystemClipboard::copyTextToClipboard(s.host+"\n"+s.status+"\n"+s.count+"\n"+s.detail);
-            copyUntil_=juce::Time::getMillisecondCounter()+1600u;repaint(16,225,322,19);
+            copyUntil_=juce::Time::getMillisecondCounter()+1600u;repaint(16,hintY,322,19);
         };
         advancedButton_.setToggleState(true,juce::dontSendNotification);
         advancedButton_.onClick=[this]{
@@ -121,7 +139,10 @@ public:
         inspectButton_.onClick=[this]{if(inspect_&&read_&&read_().canInspect)inspect_();};
         siteButton_.onClick=[this]{if(editSite_&&shownSiteToken_.isNotEmpty())editSite_(shownSiteToken_);timerCallback();};
         for(auto* control:{&toggleButton_,&helpButton_,&copyButton_,&advancedButton_,&globalButton_})addAndMakeVisible(*control);
-        for(auto* control:{&trackerButton_,&siteButton_,&inspectButton_,&defaultsButton_})addChildComponent(control);
+        scriptButton_.onClick=[this]{if(editScript_&&state_.scriptAvailable)editScript_(state_.scriptUrl,!state_.scriptBlocked);timerCallback();};
+        cookieButton_.onClick=[this]{if(editCookie_&&state_.cookieAvailable)editCookie_(!state_.cookieBlocked);timerCallback();};
+        phishingButton_.onClick=[this]{if(editPhishing_&&state_.phishingAvailable)editPhishing_(!state_.phishingEnabled);timerCallback();};
+        for(auto* control:{&trackerButton_,&siteButton_,&scriptButton_,&inspectButton_,&defaultsButton_,&cookieButton_,&phishingButton_})addChildComponent(control);
         relayout();timerCallback();startTimerHz(4);
     }
     ~BrowserShieldsPanel() override {stopTimer();}
@@ -132,16 +153,16 @@ public:
         const auto box=getLocalBounds();
         g.setColour(c(body));g.fillRoundedRectangle(box.toFloat(),12.f);
         drawIcon(g,hostIcon_,{27,20,22,22});
-        paintText(g,state_.host,{54,16,277,28},21,ink,true,juce::Justification::centred);
-        const auto status=state_.active?juce::String::fromUTF8("Shields AKTIF \xc2\xb7 GLOBAL"):
+        paintText(g,state_.host,{54,16,277,28},19,ink,true,juce::Justification::centredLeft);
+        const auto status=state_.earlyPending?juce::String("Shields menunggu refresh"):state_.active?juce::String::fromUTF8("Shields AKTIF \xc2\xb7 GLOBAL"):
             state_.status.containsIgnoreCase("mati")?juce::String::fromUTF8("Shields NONAKTIF \xc2\xb7 GLOBAL"):state_.status;
-        paintText(g,status,{16,119,322,25},17,ink,true,juce::Justification::centred);
-        g.setColour(c(lcd));g.fillRoundedRectangle(16.f,157.f,188.f,64.f,7.f);
-        paintText(g,state_.counter.isNotEmpty()?state_.counter:juce::String::fromUTF8("\xe2\x80\x94"),{24,157,70,64},30,readback,false,juce::Justification::centred);
-        paintText(g,"Permintaan\njaringan diblokir",{94,157,105,64},12,ink,false,juce::Justification::centredLeft,2);
-        paintText(g,copyUntil_?"Ringkasan disalin.":"Jika situs bermasalah, coba nonaktifkan Shields.",
-             {16,225,322,19},11,muted,false,juce::Justification::centred);
-        int y=248;
+        paintText(g,status,{16,52,258,34},15,ink,true,juce::Justification::centredLeft);
+        g.setColour(c(lcd));g.fillRoundedRectangle(16.f,float(counterY),188.f,64.f,7.f);
+        paintText(g,state_.counter.isNotEmpty()?state_.counter:juce::String::fromUTF8("\xe2\x80\x94"),{24,counterY,70,64},30,readback,false,juce::Justification::centred);
+        paintText(g,"Permintaan\njaringan diblokir",{94,counterY,105,64},12,ink,false,juce::Justification::centredLeft,2);
+        paintText(g,copyUntil_?"Ringkasan disalin.":state_.earlyPending?"Klik refresh untuk menerapkan semua Shields.":"Jika situs bermasalah, coba nonaktifkan Shields.",
+             {16,hintY,322,19},11,muted,false,juce::Justification::centred);
+        int y=contentTop;
         if(helpExpanded_){
             g.setColour(c(tile));g.fillRoundedRectangle(16.f,float(y),322.f,66.f,7.f);
             paintText(g,state_.detail,{25,y+3,state_.canInspect?206:302,60},12,ink,false,juce::Justification::centredLeft,3);
@@ -152,8 +173,26 @@ public:
             paintText(g,state_.host.toUpperCase(),{16,y,322,26},11,muted);
             y+=26;
             drawRow(g,y,"Iklan & pelacak lintas situs");y+=38;
-            drawRow(g,y,"Blokir phishing",true);y+=38;
-            drawRow(g,y,"Blokir semua skrip",true);y+=38;
+            g.setColour(c(line));g.fillRect(16,y,322,1);
+            paintText(g,"Blokir domain phishing",{16,y+1,242,20},13,state_.phishingAvailable?ink:muted);
+            paintText(g,state_.phishingPending?"Memeriksa daftar...":state_.phishingAvailable?
+                "Daftar lokal global; bukan Safe Browsing.":"Daftar tidak tersedia atau kedaluwarsa.",{16,y+20,270,15},10,dim);
+            if(!state_.phishingAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
+            y+=38;
+            g.setColour(c(line));g.fillRect(16,y,322,1);
+            // Script blocking is an explicit restrictive policy, not ad protection.
+            // On known media sites, make the likely breakage/recovery obvious without changing user preferences.
+            const auto host=state_.host.toLowerCase();
+            const bool streaming=host=="youtube.com"||host.endsWith(".youtube.com")||host=="youtu.be"||
+                host=="spotify.com"||host.endsWith(".spotify.com")||host=="music.apple.com";
+            paintText(g,"Matikan JavaScript (mode ketat)",{16,y+1,242,20},13,state_.scriptAvailable?ink:muted);
+            const auto scriptHint=state_.scriptPending?juce::String("Memeriksa aturan situs..."):!state_.scriptAvailable?
+                juce::String("Belum tersedia"):streaming?(state_.scriptBlocked?
+                juce::String("Video offline? Matikan, lalu refresh."):juce::String("Biarkan OFF untuk pemutar media.")):
+                juce::String("ON dapat merusak fungsi halaman.");
+            paintText(g,scriptHint,{16,y+20,270,15},10,streaming&&state_.scriptBlocked?0xffffbe70:dim);
+            if(!state_.scriptAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
+            y+=38;
             drawRow(g,y,"Blokir fingerprinting",true);y+=38;
             drawRow(g,y,"Kecualikan situs ini",false,42);
             if(!state_.canEditSite)drawSwitch(g,{294,float(y+10),44,22},state_.siteExcluded,false);
@@ -163,18 +202,25 @@ public:
         }
         paintText(g,"PENGATURAN GLOBAL",{16,y,322,20},11,muted);
         y+=54;
-        if(globalExpanded_)drawRow(g,y,"Default Shields global",false,38);
+        if(globalExpanded_){
+            drawRow(g,y,"Default Shields global",false,38);y+=38;
+            g.setColour(c(line));g.fillRect(16,y,322,1);
+            paintText(g,"Blokir cookie pihak ketiga",{16,y+1,242,20},13,state_.cookieAvailable?ink:muted);
+            paintText(g,state_.cookiePending?"Memeriksa pengaturan...":state_.cookieLocked?"Diatur oleh kebijakan browser.":
+                state_.cookieAvailable?"Global; login atau video bisa terganggu.":"Belum tersedia",{16,y+20,270,15},10,dim);
+            if(!state_.cookieAvailable)drawSwitch(g,{294,float(y+8),44,22},state_.cookieBlocked,false);
+        }
     }
     void resized()override{
-        toggleButton_.setBounds(128,56,98,54);helpButton_.setBounds(208,157,62,64);copyButton_.setBounds(274,157,64,64);
-        int y=248;if(helpExpanded_){inspectButton_.setBounds(242,y+19,86,28);y+=72;}
+        toggleButton_.setBounds(276,51,66,36);helpButton_.setBounds(208,counterY,62,64);copyButton_.setBounds(274,counterY,64,64);
+        int y=contentTop;if(helpExpanded_){inspectButton_.setBounds(242,y+19,86,28);y+=72;}
         advancedButton_.setBounds(0,y,354,42);y+=42;
         if(advancedExpanded_){
-            y+=26;trackerButton_.setBounds(294,y+8,44,22);y+=38*4;
+            y+=26;trackerButton_.setBounds(294,y+8,44,22);phishingButton_.setBounds(294,y+8+38,44,22);scriptButton_.setBounds(294,y+8+38*2,44,22);y+=38*4;
             siteButton_.setBounds(294,y+10,44,22);y+=42+24;
         }
         y+=20;globalButton_.setBounds(0,y,354,34);y+=34;
-        if(globalExpanded_)defaultsButton_.setBounds(294,y+8,44,22);
+        if(globalExpanded_){defaultsButton_.setBounds(294,y+8,44,22);cookieButton_.setBounds(294,y+46,44,22);}
     }
 private:
     void drawRow(juce::Graphics& g,int y,const juce::String& label,bool unavailable=false,int h=38){
@@ -186,15 +232,18 @@ private:
         }
     }
     void relayout(){
-        const auto height=(advancedExpanded_?expandedHeight:344)+(helpExpanded_?72:0)+(globalExpanded_?38:0);
+        const auto height=(advancedExpanded_?expandedHeight:collapsedHeight)+(helpExpanded_?72:0)+(globalExpanded_?76:0);
         setSize(panelWidth,height);
         resized();refreshVisibility();repaint();
     }
     void refreshVisibility(){
         inspectButton_.setVisible(helpExpanded_&&state_.canInspect&&bool(inspect_));
         trackerButton_.setVisible(advancedExpanded_);
+        phishingButton_.setVisible(advancedExpanded_&&state_.phishingAvailable&&bool(editPhishing_));
+        scriptButton_.setVisible(advancedExpanded_&&state_.scriptAvailable&&bool(editScript_));
         siteButton_.setVisible(advancedExpanded_&&state_.canEditSite&&bool(editSite_));
         defaultsButton_.setVisible(globalExpanded_);
+        cookieButton_.setVisible(globalExpanded_&&state_.cookieAvailable&&bool(editCookie_));
     }
     void timerCallback()override{
         if(getParentComponent()!=nullptr&&!isShowing())return;
@@ -209,6 +258,9 @@ private:
             control->setToggleState(s.active,juce::dontSendNotification);
             control->setEnabled(s.canToggle&&!waiting);
         }
+        scriptButton_.setToggleState(s.scriptBlocked,juce::dontSendNotification);
+        cookieButton_.setToggleState(s.cookieBlocked,juce::dontSendNotification);
+        phishingButton_.setToggleState(s.phishingEnabled,juce::dontSendNotification);
         shownSiteToken_=s.canEditSite?s.siteToken:juce::String{};
         siteButton_.setToggleState(s.siteExcluded,juce::dontSendNotification);
         refreshVisibility();
@@ -216,14 +268,19 @@ private:
     }
     std::function<State()> read_;std::function<bool()> toggle_;std::function<void()> inspect_;
     std::function<void(const juce::String&)> editSite_;
+    std::function<void(const juce::String&,bool)> editScript_;
+    std::function<void(bool)> editCookie_,editPhishing_;
     State state_;
     std::unique_ptr<juce::Drawable> hostIcon_=icon(globeSvg);
     Control toggleButton_{Control::master,"Ubah filter iklan untuk semua situs"},
         helpButton_{Control::help,"Lihat detail perlindungan"},copyButton_{Control::copy,"Salin ringkasan Shields"},
         advancedButton_{Control::advanced,"Pengaturan lanjutan"},
         trackerButton_{Control::toggle,"Ubah filter iklan dan pelacak global"},
+        phishingButton_{Control::toggle,"Proteksi domain phishing global dari daftar lokal"},
+        scriptButton_{Control::toggle,"Matikan JavaScript situs ini; pemblokir iklan terpisah"},
         siteButton_{Control::toggle,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)"},
         globalButton_{Control::global,"Pengaturan default global"},
+        cookieButton_{Control::toggle,"Blokir cookie pihak ketiga global; login atau video dapat terganggu"},
         defaultsButton_{Control::toggle,"Default Shields global"},
         inspectButton_{Control::inspect,"Periksa filter pada halaman aktif"};
     juce::String shownSiteToken_;

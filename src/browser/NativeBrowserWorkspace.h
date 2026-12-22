@@ -137,6 +137,7 @@ public:
         auto command=exe.getFullPathName().quoted()+" --armix-pcm-map="+pcmName.quoted()+
             " --armix-ui-map="+uiName.quoted()+" --armix-parent-pid="+juce::String(GetCurrentProcessId())+" --force-dark-mode";
         if(profile_.getFullPathName().isNotEmpty())command+=" --armix-profile="+profile_.getFullPathName().quoted();
+        earlyLaunchRequested_=adFilterRequested_;earlyPolicyDirty_=false;
         if(adFilterRequested_)command+=" --armix-block-ads";
         std::wstring writable(command.toWideCharPointer());
         PROCESS_INFORMATION pi{};
@@ -274,6 +275,12 @@ public:
 #endif
     bool send(Action action,int a=0,int b=0,int c=0,int d=0,int mods=0,const juce::String& value={}){
 #if defined(_WIN32)
+        // Deliberate Refresh applies browser-generation policy changes; mixer remains running.
+        if(action==Action::reload&&earlyScriptletPending()){
+            const auto url=lastConfirmedUrl_;
+            stop();restart_=true;automaticRestart_=false;pendingUrl_=url;
+            status="Applying Shields and reloading Browser";return true;
+        }
         if(restart_&&!running()&&action==Action::navigate){
             if(value.getNumBytesAsUTF8()>=Mail::textSize){status="Address too long";return false;}
             pendingUrl_=value;return true;
@@ -291,6 +298,142 @@ public:
 #endif
         return false;
     }
+    enum class CookiePolicy { unavailable,checking,normal,blocked,lockedNormal,lockedBlocked };
+    CookiePolicy cookiePolicy(){
+#if defined(_WIN32)
+        auto* m=ui_.get();
+        if(!m||!running())return CookiePolicy::unavailable;
+        const auto ack=Mail::load(m->cookiePolicyAck);
+        if(!ack)return CookiePolicy::unavailable;
+        if(cookiePolicyGeneration_!=generation_){
+            if(!sendCookiePolicy(0))return CookiePolicy::unavailable;
+            return CookiePolicy::checking;
+        }
+        if((ack>>8)!=cookiePolicyToken_)
+            return juce::Time::getMillisecondCounter()-cookiePolicyRequestedAt_<2000u?
+                CookiePolicy::checking:CookiePolicy::unavailable;
+        switch(static_cast<Mail::CookiePolicy>(ack&255)){
+            case Mail::CookiePolicy::normal:return CookiePolicy::normal;
+            case Mail::CookiePolicy::blocked:return CookiePolicy::blocked;
+            case Mail::CookiePolicy::lockedNormal:return CookiePolicy::lockedNormal;
+            case Mail::CookiePolicy::lockedBlocked:return CookiePolicy::lockedBlocked;
+            default:return CookiePolicy::unavailable;
+        }
+#else
+        return CookiePolicy::unavailable;
+#endif
+    }
+    bool toggleCookiePolicy(bool block){
+#if defined(_WIN32)
+        if(cookiePolicy()!=(block?CookiePolicy::normal:CookiePolicy::blocked))return false;
+        return sendCookiePolicy(block?1:2);
+#else
+        juce::ignoreUnused(block);return false;
+#endif
+    }
+    void refreshCookiePolicy(){cookiePolicyGeneration_=0;}
+#if defined(_WIN32)
+    bool sendCookiePolicy(int intent){
+        auto* m=ui_.get();
+        if(!m||!running()||!Mail::load(m->cookiePolicyAck))return false;
+        const int token=cookiePolicyToken_==0x7fffffff?1:cookiePolicyToken_+1;
+        Mail::Event e{};e.op=Mail::Op::cookiePolicy;e.a=token;e.b=intent;
+        if(!m->push(e))return false;
+        cookiePolicyToken_=token;cookiePolicyGeneration_=generation_;
+        cookiePolicyRequestedAt_=juce::Time::getMillisecondCounter();return true;
+    }
+#endif
+    enum class PhishingPolicy { unavailable,checking,enabled,disabled };
+    PhishingPolicy phishingPolicy(){
+#if defined(_WIN32)
+        auto* m=ui_.get();
+        if(!m||!running())return PhishingPolicy::unavailable;
+        const auto ack=Mail::load(m->phishingPolicyAck);
+        if(!ack)return PhishingPolicy::unavailable;
+        if(phishingPolicyGeneration_!=generation_){
+            if(!sendPhishingPolicy(0))return PhishingPolicy::unavailable;
+            return PhishingPolicy::checking;
+        }
+        if((ack>>8)!=phishingPolicyToken_)return juce::Time::getMillisecondCounter()-phishingPolicyRequestedAt_<2000u?
+            PhishingPolicy::checking:PhishingPolicy::unavailable;
+        switch(static_cast<Mail::PhishingPolicy>(ack&255)){
+            case Mail::PhishingPolicy::enabled:return PhishingPolicy::enabled;
+            case Mail::PhishingPolicy::disabled:return PhishingPolicy::disabled;
+            default:return PhishingPolicy::unavailable;
+        }
+#else
+        return PhishingPolicy::unavailable;
+#endif
+    }
+    bool togglePhishingPolicy(bool enable){
+#if defined(_WIN32)
+        if(phishingPolicy()!=(enable?PhishingPolicy::disabled:PhishingPolicy::enabled))return false;
+        return sendPhishingPolicy(enable?1:2);
+#else
+        juce::ignoreUnused(enable);return false;
+#endif
+    }
+    void refreshPhishingPolicy(){phishingPolicyGeneration_=0;}
+#if defined(_WIN32)
+    bool sendPhishingPolicy(int intent){
+        auto* m=ui_.get();
+        if(!m||!running()||!Mail::load(m->phishingPolicyAck))return false;
+        const int token=phishingPolicyToken_==0x7fffffff?1:phishingPolicyToken_+1;
+        Mail::Event e{};e.op=Mail::Op::phishingPolicy;e.a=token;e.b=intent;
+        if(!m->push(e))return false;
+        phishingPolicyToken_=token;phishingPolicyGeneration_=generation_;
+        phishingPolicyRequestedAt_=juce::Time::getMillisecondCounter();return true;
+    }
+#endif
+    enum class ScriptPolicy { unavailable,checking,allowed,blocked };
+    ScriptPolicy scriptPolicy(const juce::String& url){
+#if defined(_WIN32)
+        auto* m=ui_.get();
+        if(!m||!running()||url.isEmpty()||url!=lastConfirmedUrl_||
+           !(url.startsWith("https://")||url.startsWith("http://"))||
+           url.getNumBytesAsUTF8()>=Mail::textSize)return ScriptPolicy::unavailable;
+        const auto ack=Mail::load(m->scriptPolicyAck);
+        if(!ack)return ScriptPolicy::unavailable;
+        if(scriptPolicyGeneration_!=generation_||scriptPolicyUrl_!=url){
+            if(!sendScriptPolicy(url,0))return ScriptPolicy::unavailable;
+            return ScriptPolicy::checking;
+        }
+        if((ack>>8)!=scriptPolicyToken_)
+            return juce::Time::getMillisecondCounter()-scriptPolicyRequestedAt_<2000u?
+                ScriptPolicy::checking:ScriptPolicy::unavailable;
+        switch(static_cast<Mail::ScriptPolicy>(ack&255)){
+            case Mail::ScriptPolicy::allowed:return ScriptPolicy::allowed;
+            case Mail::ScriptPolicy::blocked:return ScriptPolicy::blocked;
+            default:return ScriptPolicy::unavailable;
+        }
+#else
+        juce::ignoreUnused(url);
+        return ScriptPolicy::unavailable;
+#endif
+    }
+    bool toggleScriptPolicy(const juce::String& url,bool block){
+#if defined(_WIN32)
+        const auto actual=scriptPolicy(url);
+        if(actual!=(block?ScriptPolicy::allowed:ScriptPolicy::blocked))return false;
+        return sendScriptPolicy(url,block?1:2);
+#else
+        juce::ignoreUnused(url,block);return false;
+#endif
+    }
+    void refreshScriptPolicy(){scriptPolicyUrl_.clear();}
+#if defined(_WIN32)
+    bool sendScriptPolicy(const juce::String& url,int intent){
+        auto* m=ui_.get();
+        if(!m||!running()||!Mail::load(m->scriptPolicyAck)||url!=lastConfirmedUrl_||
+           url.isEmpty()||url.getNumBytesAsUTF8()>=Mail::textSize)return false;
+        const int token=scriptPolicyToken_==0x7fffffff?1:scriptPolicyToken_+1;
+        Mail::Event e{};e.op=Mail::Op::scriptPolicy;e.a=token;e.b=intent;
+        std::memcpy(e.text,url.toRawUTF8(),url.getNumBytesAsUTF8());
+        if(!m->push(e))return false;
+        scriptPolicyToken_=token;scriptPolicyUrl_=url;scriptPolicyGeneration_=generation_;
+        scriptPolicyRequestedAt_=juce::Time::getMillisecondCounter();return true;
+    }
+#endif
     using SitePolicy=armix::browser::ShieldsSiteExceptions;
     juce::String siteExceptionToken(const juce::String& paintedUrl){
 #if defined(_WIN32)
@@ -420,6 +563,21 @@ public:
     }
     void restoreAdFilterPreference(bool requested) noexcept {adFilterRequested_=requested;}
     bool adFilterPreference()const noexcept{return adFilterRequested_;}
+    enum class EarlyScriptlet { unavailable,launchOff,waiting,noRules,executed,failed };
+    EarlyScriptlet earlyScriptletStatus() noexcept{
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running())switch(static_cast<Mail::EarlyScriptlet>(Mail::load(m->earlyScriptletAck))){
+            case Mail::EarlyScriptlet::launchOff:return EarlyScriptlet::launchOff;
+            case Mail::EarlyScriptlet::waiting:return EarlyScriptlet::waiting;
+            case Mail::EarlyScriptlet::noRules:return EarlyScriptlet::noRules;
+            case Mail::EarlyScriptlet::executed:return EarlyScriptlet::executed;
+            case Mail::EarlyScriptlet::failed:return EarlyScriptlet::failed;
+            default:break;
+        }
+#endif
+        return EarlyScriptlet::unavailable;
+    }
+    bool earlyScriptletPending() noexcept{return earlyScriptletStatus()!=EarlyScriptlet::unavailable&&(earlyPolicyDirty_||earlyLaunchRequested_!=adFilterRequested_);}
     bool toggleAdFilter(){return setAdFilter(adFilter()==AdFilter::off);}
     bool setAdFilter(bool enabled){
 #if defined(_WIN32)
@@ -427,6 +585,7 @@ public:
         if(state!=AdFilter::unsupported&&state!=AdFilter::unavailable){
             Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=enabled?1:0;
             if(auto* m=ui_.get();m&&m->push(event)){
+                if(adFilterRequested_!=(event.a!=0)&&earlyScriptletStatus()!=EarlyScriptlet::unavailable)earlyPolicyDirty_=true;
                 adFilterRequested_=event.a!=0;
                 return true; // remember accepted user intent, not a filter-ready receipt
             }
@@ -480,8 +639,12 @@ private:
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
-    juce::String adProbeUrl_;
+    juce::String adProbeUrl_,scriptPolicyUrl_;
+    std::uint64_t scriptPolicyGeneration_{},cookiePolicyGeneration_{},phishingPolicyGeneration_{};
+    int scriptPolicyToken_{},cookiePolicyToken_{},phishingPolicyToken_{};
+    juce::uint32 scriptPolicyRequestedAt_{},cookiePolicyRequestedAt_{},phishingPolicyRequestedAt_{};
     bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
+    bool earlyLaunchRequested_{true},earlyPolicyDirty_{}; // immutable early policy for one browser generation
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
     armix::browser::BrowserViewportMapping ui_;
@@ -1028,7 +1191,7 @@ public:
         zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
         zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
         address.setTitle("Browser address or search");setAddress(savedAddress());
-        address.onReturnKey=[this]{navigate(address.getText());};
+        address.onReturnKey=[this]{navigate(address.getText(),true);};
         address.onTextChange=[this]{completeDraft();};
         // Uncommitted inline completions must not masquerade as the loaded page.
         address.onFocusLost=[this]{if(!address.hasKeyboardFocus(false))setAddress(savedAddress());};
@@ -1236,9 +1399,37 @@ private:
                 case Receipt::descriptorsFiltered: out.detail="Data iklan disaring. Ini bukan hitung iklan video.";break;
             }
         }
+        using Early=BrowserRuntimeSession::EarlyScriptlet;
+        out.earlyPending=session.earlyScriptletPending();
+        if(auto state=session.earlyScriptletStatus();state!=Early::unavailable){
+            out.canInspect=false; // Legacy YouTube shim diagnostics do not describe native scriptlets.
+            if(out.earlyPending)out.detail="Klik refresh untuk menerapkan semua aturan Shields pada Browser.";
+            else if(state==Early::executed)out.detail="Scriptlet profil asli aktif di halaman ini; iklan video belum terverifikasi.";
+            else if(state==Early::noRules)out.detail="Profil scriptlet aktif; tidak ada aturan yang cocok pada halaman ini.";
+            else if(state==Early::failed)out.detail="Scriptlet halaman gagal. Filter jaringan tetap bekerja jika aktif.";
+            else if(state==Early::waiting)out.detail="Menunggu scriptlet halaman; belum ada hasil.";
+            else out.detail="Scriptlet tidak aktif pada generasi Browser ini.";
+        }
         using R=BrowserRuntimeSession::SitePolicy::EditResult;
         const auto domain=juce::URL(lastObservedUrl_).getDomain().toStdString();
         BrowserRuntimeSession::SitePolicy validator;
+        const auto cookie=session.cookiePolicy();
+        using Cookie=BrowserRuntimeSession::CookiePolicy;
+        out.cookieAvailable=cookie==Cookie::normal||cookie==Cookie::blocked;
+        out.cookieBlocked=cookie==Cookie::blocked||cookie==Cookie::lockedBlocked;
+        out.cookieLocked=cookie==Cookie::lockedNormal||cookie==Cookie::lockedBlocked;
+        out.cookiePending=cookie==Cookie::checking;
+        const auto phishing=session.phishingPolicy();
+        using Phishing=BrowserRuntimeSession::PhishingPolicy;
+        out.phishingAvailable=phishing==Phishing::enabled||phishing==Phishing::disabled;
+        out.phishingEnabled=phishing==Phishing::enabled;
+        out.phishingPending=phishing==Phishing::checking;
+        const auto script=session.scriptPolicy(lastObservedUrl_);
+        using Script=BrowserRuntimeSession::ScriptPolicy;
+        out.scriptAvailable=script==Script::allowed||script==Script::blocked;
+        out.scriptBlocked=script==Script::blocked;
+        out.scriptPending=script==Script::checking;
+        out.scriptUrl=out.scriptAvailable?lastObservedUrl_:juce::String{};
         out.siteToken=session.siteExceptionToken(lastObservedUrl_);
         out.canEditSite=sitePolicyReadable_&&out.siteToken.isNotEmpty()&&validator.setExcluded(domain,false)==R::unchanged;
         if(out.canEditSite){
@@ -1279,7 +1470,7 @@ private:
     void dismissShields(){if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(nullptr);box->dismiss();}}
     void showShields(){
         if(shieldsBox_){dismissShields();return;}
-        siteMessage_.clear();
+        siteMessage_.clear();session.refreshScriptPolicy();session.refreshCookiePolicy();session.refreshPhishingPolicy();
         sitePolicyReadable_=session.loadSiteExceptions(savedSitePolicy_);
         const auto safe=juce::Component::SafePointer<BrowserPanel>(this);
         auto panel=std::make_unique<BrowserShieldsPanel>(
@@ -1290,7 +1481,10 @@ private:
                 return true;
             },
             [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);},
-            [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);});
+            [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);},
+            [safe](const juce::String& url,bool block){if(safe&&safe->isShowing()&&url==safe->lastObservedUrl_)safe->session.toggleScriptPolicy(url,block);},
+            [safe](bool block){if(safe&&safe->isShowing())safe->session.toggleCookiePolicy(block);},
+            [safe](bool enabled){if(safe&&safe->isShowing())safe->session.togglePhishingPolicy(enabled);});
         // The reference popover is tall when advanced controls are expanded.
         // A small or high-DPI display gets a local scroll viewport, not clipped toggles.
         if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForPoint(shield.getScreenBounds().getCentre());
@@ -1327,12 +1521,12 @@ private:
         address.setText(suggestion,false);
         address.setHighlightedRegion({raw.length(),suggestion.length()});
     }
-    void navigate(juce::String raw){
+    void navigate(juce::String raw,bool privacyClean=false){
         const auto resolved=armix::browser::resolveAddress(raw.toStdString());
         if(resolved.empty())return;
         if(resolved.size()>=2048){session.status="Address too long";updateStatus();return;}
         raw=juce::String::fromUTF8(resolved.c_str());
-        ensureStarted();if(session.send(Action::navigate,0,0,0,0,0,raw)){
+        ensureStarted();if(session.send(Action::navigate,privacyClean?1:0,0,0,0,0,raw)){
             currentUrl=raw;setAddress(raw);viewport.grabKeyboardFocus();
             if(onPreferences)onPreferences();
         }updateStatus();
@@ -1716,3 +1910,4 @@ private:
 #endif
 };
 }
+

@@ -47,10 +47,13 @@ int main(int argc,char** argv){
     if(!master||!tracker||!adv||!help||!probe||!exception||!global||!defaults)return 4;
     if(!master->getToggleState()||!tracker->getToggleState()||!master->isEnabled()||
        p.getHeight()!=Panel::expandedHeight||probe->isVisible()||defaults->isVisible())return 5;
-    if(!capture(p,out.getChildFile("shields-active.png")))return 6;
+    if(master->getBounds()!=juce::Rectangle<int>(276,51,66,36)||tracker->getWidth()!=44||
+       !capture(p,out.getChildFile("shields-active.png")))return 6;
     const auto activeRaster=p.createComponentSnapshot(p.getLocalBounds(),true,1.0f);
-    // Exact approved console green, sampled inside the solid track (away from thumb/glow).
-    if(activeRaster.getPixelAt(145,83)!=juce::Colour(0xff29f960))return 15;
+    // Graduated green track and bright white raised cap, sampled away from edges.
+    const auto track=activeRaster.getPixelAt(291,69),cap=activeRaster.getPixelAt(323,69);
+    if(track.getGreen()<190||track.getGreen()<track.getRed()+80||track.getGreen()<track.getBlue()+60||
+       cap.getRed()<220||cap.getGreen()<220||cap.getBlue()<220)return 15;
     // Calling each real button callback exercises the same production handler.
     // Async engine ACK is deliberately not fabricated.
     master->onClick();
@@ -62,10 +65,10 @@ int main(int argc,char** argv){
     probe->onClick();
     if(inspections!=1||!capture(p,out.getChildFile("shields-help.png")))return 10;
     help->onClick();adv->onClick();
-    if(tracker->isVisible()||exception->isVisible()||p.getHeight()!=344||
+    if(tracker->isVisible()||exception->isVisible()||p.getHeight()!=Panel::collapsedHeight||
        !capture(p,out.getChildFile("shields-collapsed.png")))return 11;
     global->onClick();
-    if(!defaults->isVisible()||p.getHeight()!=382||
+    if(!defaults->isVisible()||p.getHeight()!=Panel::collapsedHeight+38||
        !capture(p,out.getChildFile("shields-global.png")))return 12;
     s.active=false;s.status="Filter global mati";s.canInspect=false;
     Panel off(read,toggle,inspect,site);
@@ -77,6 +80,15 @@ int main(int argc,char** argv){
     auto* failSwitch=control(unavailable,"Ubah filter iklan untuk semua situs");
     if(!failSwitch||failSwitch->isEnabled()||failSwitch->getToggleState()||
        !capture(unavailable,out.getChildFile("shields-unavailable.png")))return 14;
+    // Explicit site-script control consumes actual runtime receipt; it must not optimistically flip.
+    s.scriptAvailable=true;s.scriptBlocked=false;s.scriptUrl="https://www.radio-singapore.com/beam-fm";
+    int scriptRequests=0;juce::String scriptTarget;bool requestedBlock=false;
+    Panel scriptReady(read,toggle,inspect,site,[&](const juce::String& url,bool block){++scriptRequests;scriptTarget=url;requestedBlock=block;});
+    auto* script=control(scriptReady,"Blokir JavaScript situs ini; dapat mengganggu video");
+    if(!script||!script->isVisible()||script->getToggleState()||!capture(scriptReady,out.getChildFile("shields-script-ready.png")))return 19;
+    script->onClick();
+    if(scriptRequests!=1||scriptTarget!=s.scriptUrl||!requestedBlock||script->getToggleState())return 20;
+    s.scriptAvailable=false;
     // Native CallOutBox in the production LookAndFeel: actual icon and
     // pointer geometry, no mock screenshot. Use a deterministic toolbar host.
     struct ToolbarHost final:juce::Component {

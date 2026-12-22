@@ -47,6 +47,18 @@ on:
       - 'scripts/release_trust_manifest.py'
       - 'scripts/verify_browser_runtime_tree.py'
       - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/browser_runtime_parts.py'
+      - 'scripts/test_browser_runtime_parts.py'
+      - 'scripts/assemble_browser_runtime_bridge.ps1'
+      - 'scripts/brave_source_archive.py'
+      - 'cmake/AntiValsNative.cmake'
+      - '.github/workflows/native-mixer-hardware.yml'
+      - 'tests/native_artifact_packaging_contract_test.mjs'
+      - 'tools/browser-source-probe/ad_filter/verify_brave_crx3.py'
+      - 'tools/browser-source-probe/ad_filter/test_verify_brave_crx3.py'
+      - 'tools/browser-source-probe/ad_filter/stage_verified_crx_snapshot.py'
+      - 'tools/browser-source-probe/ad_filter/test_stage_verified_crx_snapshot.py'
+      - 'tools/browser-source-probe/ad_filter/verify_document_profile.py'
       - 'scripts/stage_verified_browser_component.py'
       - 'scripts/tests/test_browser_runtime_installer_tree.py'
       - 'scripts/tests/test_prepare_split_browser_delivery.py'
@@ -98,6 +110,18 @@ on:
       - 'scripts/release_trust_manifest.py'
       - 'scripts/verify_browser_runtime_tree.py'
       - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/browser_runtime_parts.py'
+      - 'scripts/test_browser_runtime_parts.py'
+      - 'scripts/assemble_browser_runtime_bridge.ps1'
+      - 'scripts/brave_source_archive.py'
+      - 'cmake/AntiValsNative.cmake'
+      - '.github/workflows/native-mixer-hardware.yml'
+      - 'tests/native_artifact_packaging_contract_test.mjs'
+      - 'tools/browser-source-probe/ad_filter/verify_brave_crx3.py'
+      - 'tools/browser-source-probe/ad_filter/test_verify_brave_crx3.py'
+      - 'tools/browser-source-probe/ad_filter/stage_verified_crx_snapshot.py'
+      - 'tools/browser-source-probe/ad_filter/test_stage_verified_crx_snapshot.py'
+      - 'tools/browser-source-probe/ad_filter/verify_document_profile.py'
       - 'scripts/stage_verified_browser_component.py'
       - 'scripts/tests/test_browser_runtime_installer_tree.py'
       - 'scripts/tests/test_prepare_split_browser_delivery.py'
@@ -138,6 +162,7 @@ jobs:
           python -m unittest discover -s tests -p test_release_trust_manifest.py -v
           python scripts/tests/test_browser_runtime_installer_tree.py
           python scripts/tests/test_prepare_split_browser_delivery.py
+          ARSONMIX_TEST_POWERSHELL=1 python scripts/test_browser_runtime_parts.py
           cmake --version
           python tests/test_m9_beta_qualification.py -v
           python scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/current-approved-gui"
@@ -153,6 +178,78 @@ jobs:
           python tests/test_platform_portability.py
           bash -n scripts/package_native_linux.sh scripts/package_native_macos.sh
           ruby -e 'require "yaml"; ARGV.each { |p| YAML.load_file(p) }' .github/workflows/alpha-preview-publish.yml .github/workflows/release-control.yml .github/workflows/crossplatform-native-qualification.yml .github/workflows/pages-publish.yml
+
+      - name: Scope signed CRX3 regression to updater inputs
+        id: crx_scope
+        shell: bash
+        env:
+          CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          needed=true
+          if [[ "$CHANGE_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
+             git diff --quiet "$CHANGE_BASE" HEAD -- \
+               tools/browser-source-probe/ad_filter/verify_brave_crx3.py \
+               tools/browser-source-probe/ad_filter/test_verify_brave_crx3.py \
+               tools/browser-source-probe/ad_filter/stage_verified_crx_snapshot.py \
+               tools/browser-source-probe/ad_filter/test_stage_verified_crx_snapshot.py \
+               tools/browser-source-probe/ad_filter/verify_document_profile.py \
+               .github/workflows/release-contracts.yml; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+      - name: Verify authenticated candidate admission and staging (offline)
+        if: steps.crx_scope.outputs.needed == 'true'
+        working-directory: tools/browser-source-probe/ad_filter
+        run: |
+          python -m venv "$RUNNER_TEMP/crx3-qualification"
+          "$RUNNER_TEMP/crx3-qualification/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --no-deps cryptography==50.0.0 cffi==2.1.1 pycparser==3.0
+          "$RUNNER_TEMP/crx3-qualification/bin/python" -m pip check
+          "$RUNNER_TEMP/crx3-qualification/bin/python" -m unittest -v test_verify_brave_crx3.py test_stage_verified_crx_snapshot.py
+
+      - name: Scope exact AntiVals source pin qualification
+        id: antivals_scope
+        shell: bash
+        env:
+          CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          set -euo pipefail
+          needed=true
+          if [[ "$CHANGE_BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
+             git diff --quiet "$CHANGE_BASE" HEAD -- cmake/AntiValsNative.cmake \
+               .github/workflows/native-mixer-hardware.yml tests/native_artifact_packaging_contract_test.mjs; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          if [[ "$needed" == true ]]; then
+            pin="$(sed -nE 's/^set\(ARMIX_ANTIVALS_PIN "([0-9a-f]{40})"\)$/\1/p' cmake/AntiValsNative.cmake)"
+            [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+            echo "pin=$pin" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify AntiVals FIELD provenance uses the exact CMake source pin
+        if: steps.antivals_scope.outputs.needed == 'true'
+        run: node --test --test-name-pattern='native AntiVals build and exact source receipt share the CMake pin' tests/native_artifact_packaging_contract_test.mjs
+      - name: Checkout exact AntiVals source
+        if: steps.antivals_scope.outputs.needed == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: ${{ steps.antivals_scope.outputs.pin }}
+          path: .antivals-fast-source
+          persist-credentials: false
+      - name: Compile and verify exact AntiVals musical and PCM regressions
+        if: steps.antivals_scope.outputs.needed == 'true'
+        shell: bash
+        env:
+          EXPECTED_PIN: ${{ steps.antivals_scope.outputs.pin }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .antivals-fast-source rev-parse HEAD)" = "$EXPECTED_PIN"
+          g++ -std=c++20 -O2 -I.antivals-fast-source/core -I.antivals-fast-source \
+            .antivals-fast-source/tests/musical_intelligence_lab.cpp -o "$RUNNER_TEMP/antivals-musical"
+          "$RUNNER_TEMP/antivals-musical"
 
       - name: Scope historical M9 parity to changes in its release policy
         id: m9_archive_scope
