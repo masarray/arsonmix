@@ -1,0 +1,8 @@
+# AntiVals — opt-in production host and Doubler integration probe
+No production mixer code or accepted FX DSP is changed. The same JUCE revision (91ad83ae34a81e0833b1a2b0866f54846370ae53) and WaveShell patch as ArSonMix main are used. Build only this isolated host target against an exact AntiVals 8ms audition bundle, not an installer or full app. It verifies actual scan/instantiate, production stereo negotiation with aux disabled, editor create/reopen, real pitch correction, state recall, existing native Doubler settings with lead correction disabled, serial rack lease, per-strip latency, actual summed PDC, and no duplicate DSP processing. Not physical ASIO, full application UI, or native music-reference routing qualification.
+```powershell
+cmake -S tests/antivals_integration -B build-av-host -A x64 "-DJUCE_ROOT=C:/path/to/pinned/JUCE"
+cmake --build build-av-host --config Release --target ARMixAntiValsHostProbe --parallel 2
+& (Get-ChildItem build-av-host -Recurse -Filter ARMixAntiValsHostProbe.exe | Select-Object -First 1).FullName "C:/path/AntiVals-Audition.vst3"
+```
+Manual workflow: import the verified VST3 bundle through existing FX catalog, insert on vocal channel, add existing native Harmonice after it, select Doubler, turn Pitch Tune off. Do not copy AGPL source into AntiVals or bundle an unapproved plugin in the ArSonMix installer. Optional Music Reference auxiliary bus remains disabled by current host policy. The native graph and source-routing design are unchanged. No merge or release.
