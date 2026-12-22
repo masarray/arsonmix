@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 import zipfile
 
-from stage_verified_crx_snapshot import encode_candidate, fetch_explicit_crx, official_crx_url, publish_candidate
+from stage_verified_crx_snapshot import encode_candidate, fetch_explicit_crx, official_crx_url, publish_candidate, read_candidate
 import test_verify_brave_crx3 as crx_fixture
 from verify_brave_crx3 import assemble_verified_snapshot, sha256
 
@@ -88,6 +88,58 @@ class CandidateQualificationTests(unittest.TestCase):
                 self.assertEqual(report["crx3Sha256"][cid], sha256(raw))
             for name, raw in payloads.items():
                 self.assertEqual(zf.read(name), raw)
+
+    def test_cached_candidate_reverified_from_signed_bytes_not_mirrors(self):
+        crx_fixture.CrxAdmissionTests.setUpClass()
+        fixture = crx_fixture.CrxAdmissionTests()
+        specs = [fixture.list_spec, fixture.resource_spec]
+        crxs, floors = fixture.candidate(), fixture.floors()
+        catalog = b"test fixture catalog"
+        profile, payloads, receipt = assemble_verified_snapshot(specs, crxs, floors, floors)
+        data = encode_candidate(catalog, profile, payloads, receipt, crxs)
+        def admit(original_catalog, raw, bundled, accepted):
+            self.assertEqual(original_catalog, catalog)
+            return assemble_verified_snapshot(specs, raw, bundled, accepted)
+        with patch("stage_verified_crx_snapshot.pinned_specs", return_value=specs), \
+             patch("stage_verified_crx_snapshot.admit_brave_snapshot", side_effect=admit):
+            self.assertEqual(read_candidate(data, floors, floors), (catalog, profile, payloads, receipt))
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                members = {i.filename: zf.read(i) for i in zf.infolist()}
+            # Republish with valid ZIP CRCs: mirror tampering must still fail.
+            def repack(entries):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    for name, content in entries.items():
+                        zf.writestr(name, content)
+                return buf.getvalue()
+            for name in ["profile.json", "SOURCE_RECEIPT.json", *payloads]:
+                changed = dict(members)
+                changed[name] = changed[name][:-1] + bytes([changed[name][-1] ^ 1])
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    read_candidate(repack(changed), floors, floors)
+            for cid in crxs:
+                changed = dict(members)
+                name = f"crx3/{cid}.crx"
+                changed[name] = changed[name][:-1] + bytes([changed[name][-1] ^ 1])
+                with self.assertRaises(ValueError):
+                    read_candidate(repack(changed), floors, floors)
+            with self.assertRaises(ValueError):
+                read_candidate(repack({**members, "../unexpected": b"x"}), floors, floors)
+            with self.assertRaises(ValueError):
+                read_candidate(repack({k:v for k,v in members.items() if k!="profile.json"}), floors, floors)
+            with self.assertRaises(ValueError):
+                read_candidate(data + b"trailing", floors, floors)
+            # Corrupt the EOCD counts before ZIP parser allocation.
+            oversized_directory = bytearray(data)
+            oversized_directory[-14:-10] = (65535).to_bytes(2, 'little') * 2
+            with self.assertRaises(ValueError):
+                read_candidate(bytes(oversized_directory), floors, floors)
+            newer = {name: dict(row, version="999.0") for name,row in floors.items()}
+            with self.assertRaises(ValueError):
+                read_candidate(data, floors, newer)
+        # Real pinned catalog checker must reject test catalog if not patched.
+        with self.assertRaises(ValueError):
+            read_candidate(data, floors, floors)
 
     def test_publication_is_exclusive_and_atomic_call_order(self):
         # Publication order, failure cleanup and no replacement proven without
