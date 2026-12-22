@@ -641,7 +641,7 @@
         {
           "heading": "Native FX and FactoryFX",
           "paragraphs": [
-            "Native FX are internal mixer processors. FactoryFX are separate VST3 modules (ArSonEQ, ArSonComp, ArSonVerb in the reviewed manifest); availability depends on the installed package. Do not confuse FactoryFX with native Parametric EQ, Compressor or Reverb-Sis."
+            "Native FX are internal mixer processors. FactoryFX are separate VST3 modules (ArSonComp and ArSonVerb in the current reviewed manifest); availability depends on the installed package. Do not confuse FactoryFX with native Parametric EQ, Compressor or Reverb-Sis."
           ]
         },
         {
@@ -3355,7 +3355,7 @@
         {
           "heading": "Native FX dan FactoryFX",
           "paragraphs": [
-            "Native FX adalah processor internal mixer. FactoryFX adalah paket VST3 terpisah (ArSonEQ, ArSonComp, ArSonVerb pada manifest yang diaudit); ketersediaan mengikuti paket versi terpasang. Jangan menganggap FactoryFX sama dengan Parametric EQ, Compressor atau Reverb-Sis native."
+            "Native FX adalah processor internal mixer. FactoryFX adalah paket VST3 terpisah (ArSonComp dan ArSonVerb pada manifest terbaru); ketersediaan mengikuti paket versi terpasang. Jangan menganggap FactoryFX sama dengan Parametric EQ, Compressor atau Reverb-Sis native."
           ]
         },
         {
@@ -5585,14 +5585,14 @@
     },
     {
       "path": "guide/factory-arson-eq/",
-      "title": "How to use ArSonEQ",
+      "title": "Legacy ArSonEQ guide",
       "summary": "Parametric VST3 EQ with graph and contextual controls. · v0.1.0",
       "kind": "how-to",
       "sections": [
         {
           "heading": "Open the factory VST3",
           "paragraphs": [
-            "Choose ArSonEQ from the factory/VST3 catalog if bundled in the installed release; otherwise use the verified vendor package. It is not the native Parametric EQ."
+            "ArSonEQ is not included in current ArSonMix packages. This guide is retained for older installations. Use the built-in Parametric EQ, Graphic EQ 31 or Dynamic EQ for new sessions."
           ]
         },
         {
@@ -5660,14 +5660,14 @@
     },
     {
       "path": "id/guide/factory-arson-eq/",
-      "title": "Cara menggunakan ArSonEQ",
+      "title": "Panduan lama ArSonEQ",
       "summary": "EQ VST3 parametrik dengan grafik dan kontrol kontekstual. · v0.1.0",
       "kind": "how-to",
       "sections": [
         {
           "heading": "Buka VST3 factory",
           "paragraphs": [
-            "Pilih ArSonEQ dari katalog factory/VST3 jika tersedia dalam rilis terpasang; jika tidak, gunakan paket vendor terverifikasi. Ini bukan Parametric EQ native."
+            "ArSonEQ tidak disertakan lagi dalam paket ArSonMix terbaru. Panduan ini hanya untuk instalasi lama. Gunakan Parametric EQ, Graphic EQ 31, atau Dynamic EQ bawaan untuk sesi baru."
           ]
         },
         {

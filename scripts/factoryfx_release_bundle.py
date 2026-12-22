@@ -25,16 +25,20 @@ OWNED = {
     "arson-harmony": ("masarray/arson-harmony", "ArSonHarmony", "ArSonHarmony.vst3", "HARMONY"),
     "arson-color": ("masarray/arson-color", "ArSonColor", "ArSonColor.vst3", "COLOR"),
 }
+TWO_IDS = frozenset(("arson-comp", "arson-verb"))
+# Historical scopes retained for verifying older releases, not new approvals.
 THREE_IDS = frozenset(("arson-eq", "arson-comp", "arson-verb"))
 FOUR_IDS = frozenset(("arson-eq", "arson-comp", "arson-verb", "arsonkupik-enhancer"))
 
 
 def standard_ready(plugins):
     ids = {p["productId"] for p in plugins}
-    return ids == THREE_IDS or FOUR_IDS.issubset(ids)
+    return ids in (TWO_IDS, THREE_IDS) or FOUR_IDS.issubset(ids)
 
 
 def stage_mode(plugins):
+    if distribution_for(plugins) == "production-two":
+        return "standard-two"
     if distribution_for(plugins) == "production-three":
         return "standard-three"
     return "standard-four" if standard_ready(plugins) else "best-effort"
@@ -46,6 +50,8 @@ def distribution_for(plugins):
         return "production-six"
     if len(ids) == 4 and set(ids) == FOUR_IDS:
         return "production-four"
+    if len(ids) == 2 and set(ids) == TWO_IDS:
+        return "production-two"
     if len(ids) == 3 and set(ids) == THREE_IDS:
         return "production-three"
     return "engineering-partial"
@@ -203,7 +209,7 @@ def stage(plugins, output, notices, best_effort=False):
     are on the same filesystem so the final directory rename is atomic.
     """
     # Existing reviewed Windows workflow invokes --best-effort. Once the
-    # exact three-product or complete four-product lock is present, a supplier failure is a distribution
+    # exact two/three-product or complete four-product lock is present, a supplier failure is a distribution
     # failure, not permission to silently downgrade a Standard package.
     standard = standard_ready(plugins)
     output = Path(output)
@@ -389,7 +395,7 @@ def main():
     parser.add_argument("--lock", default="config/factoryfx-approved-releases.json")
     parser.add_argument("--notices", default="config/factoryfx-notices")
     parser.add_argument("--output", default="dist")
-    parser.add_argument("--require", choices=["none", "factory", "three", "four", "six"], default="none")
+    parser.add_argument("--require", choices=["none", "factory", "two", "three", "four", "six"], default="none")
     parser.add_argument("--best-effort", action="store_true",
                         help="Include each approved, retrievable plugin; never block core mixer")
     args = parser.parse_args()
@@ -398,6 +404,8 @@ def main():
         fail("--best-effort cannot bypass an explicit --require gate")
     if args.require == "factory" and not plugins:
         fail("Factory FX required but no approved release")
+    if args.require == "two" and distribution_for(plugins) != "production-two":
+        fail("Two-FX release requires exactly Comp and Verb — both approved")
     if args.require == "three" and distribution_for(plugins) != "production-three":
         fail("Three-FX release requires exactly EQ, Comp and Verb — all approved")
     if args.require == "four" and distribution_for(plugins) != "production-four":
@@ -415,7 +423,7 @@ def main():
         stage(plugins, Path(args.output), Path(args.notices), args.best_effort)
         # The normal Windows distribution verifier consumes a report even
         # when a strict CLI gate was selected explicitly.
-        if args.require in ("three", "four", "six"):
+        if args.require in ("two", "three", "four", "six"):
             report = {"schemaVersion": 1, "mode": stage_mode(plugins),
                       "included": [{"productId": p["productId"],
                                     "artifactSha256": p["artifactSha256"].lower()} for p in plugins],

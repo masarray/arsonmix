@@ -50,6 +50,9 @@ test('installer retires only allowlisted legacy paths and keeps recovery out of 
     'THIRD_PARTY_8D_SONKU_HRTF.md','README.md'];
   const expected = [
     ...docs.map(n => 'Type: files; Name: "{app}\\'+n+'"'),
+    'Type: files; Name: "{app}\\FactoryFX\\ArSonEQ\\ArSonEQ.vst3\\Contents\\x86_64-win\\ArSonEQ.vst3"',
+    'Type: files; Name: "{app}\\FactoryFX\\ArSonEQ\\ArSonEQ.vst3\\Contents\\Resources\\moduleinfo.json"',
+    'Type: files; Name: "{app}\\FactoryFX\\licenses\\arson-eq.txt"',
     ...legacy.map(n => 'Type: files; Name: "{autoprograms}\\'+n+'.lnk"')
   ];
   assert.deepEqual(section('InstallDelete').split(/\r?\n/).filter(l=>l.startsWith('Type:')),expected);
@@ -871,6 +874,7 @@ test('FactoryFX installation proves native discovery using the same verified ins
   assert.match(scan,/GetAttribute\('path'\)/);
   assert.match(scan,/\[Convert\]::ToInt32\(\$uid,16\) -eq \[int\]\$row\.hostUniqueId/);
   assert.match(scan,/GetAttribute\('version'\) -ceq \[string\]\$row\.pluginVersion/);
+  assert.match(scan,/production-two.*\$count -ne 2/);
   assert.match(scan,/production-three.*\$count -ne 3/);
   assert.match(scan,/production-four.*\$count -ne 4/);
   assert.match(build,/Assert-InstalledFactoryFx "fresh-install"\s+\$factoryFxScanCount=Test-InstalledFactoryFxScanner \$installedExe/);

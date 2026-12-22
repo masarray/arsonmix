@@ -2,20 +2,6 @@
   "schemaVersion": 1,
   "plugins": [
     {
-      "productId": "arson-eq",
-      "version": "0.1.0",
-      "releaseTag": "v0.1.0-m3.1-sc220-test",
-      "assetName": "ArSonEQ-v0.1.0-M3.1-Windows-x64-VST3.zip",
-      "artifactSha256": "08940083bdc40b64faedaacc647a91cdd95d707e8187084345824e9222978c06",
-      "sourceRepo": "masarray/arson-eq",
-      "sourceCommit": "1f9513d75faea306e06bafd7b68119d4b8bef276",
-      "vst3ClassId": "ABCDEF019182FAEB4172734E41724551",
-      "hostUniqueId": 2092322125,
-      "licenseReview": "approved",
-      "entitlementPolicy": "unrestricted",
-      "hostQualification": "passed"
-    },
-    {
       "productId": "arson-comp",
       "version": "0.2.0",
       "releaseTag": "v0.2.0-sc220-vst3-test",

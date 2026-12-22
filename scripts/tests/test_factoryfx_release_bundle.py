@@ -173,6 +173,40 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(selected[0][1], "Contents/x86_64-win/ArSonComp.vst3")
 
+    def test_current_lock_excludes_arson_eq_and_preserves_other_standard_modules(self):
+        locked = bundle.read_lock(ROOT / "config/factoryfx-approved-releases.json")
+        self.assertEqual([p["productId"] for p in locked], ["arson-comp", "arson-verb"])
+        self.assertTrue(bundle.standard_ready(locked))
+        self.assertEqual(bundle.distribution_for(locked), "production-two")
+        self.assertEqual(bundle.stage_mode(locked), "standard-two")
+        fixtures = {}
+        for p in locked:
+            pid = p["productId"]
+            _, display, filename, _ = bundle.OWNED[pid]
+            archive = self.root / (pid + ".zip")
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr(f"VST3/{filename}/Contents/x86_64-win/{filename}", pid.encode())
+            fixtures[pid] = archive
+            (self.notices / (pid + ".txt")).write_text("Reviewed fixture", encoding="utf-8")
+        with patch.object(bundle, "download_release",
+                          side_effect=lambda p, target: shutil.copyfile(fixtures[p["productId"]], target)):
+            bundle.stage(locked, self.output, self.notices, best_effort=True)
+        bundle.verify(bundle.read_best_effort_report(locked, self.output), self.output, self.notices)
+        self.assertFalse((self.output / "FactoryFX/ArSonEQ").exists())
+        self.assertFalse((self.output / "FactoryFX/licenses/arson-eq.txt").exists())
+        self.assertEqual(json.loads((self.output / "FactoryFX/factoryfx-manifest.json").read_text())["distribution"], "production-two")
+        # Neither a supplier failure nor a stale EQ file may silently ship.
+        stale = self.output / "FactoryFX/ArSonEQ/ArSonEQ.vst3"
+        stale.parent.mkdir()
+        stale.write_text("old fixture")
+        with self.assertRaises(ValueError):
+            bundle.verify(locked, self.output, self.notices)
+        clean = self.root / "no-partial"
+        with patch.object(bundle, "download_release", side_effect=OSError("unavailable")):
+            with self.assertRaises(OSError):
+                bundle.stage(locked, clean, self.notices, best_effort=True)
+        self.assertFalse((clean / "FactoryFX").exists())
+
     def test_four_product_production_gate_and_full_atomic_staging(self):
         archives, releases = {}, []
         for pid in ("arson-eq", "arson-comp", "arson-verb", "arsonkupik-enhancer"):

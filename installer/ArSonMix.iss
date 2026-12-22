@@ -69,6 +69,11 @@ Type: files; Name: "{app}\LICENSE-SIGNALSMITH-LINEAR.txt"
 Type: files; Name: "{app}\OFL-LICENSE-Inter.txt"
 Type: files; Name: "{app}\THIRD_PARTY_8D_SONKU_HRTF.md"
 Type: files; Name: "{app}\README.md"
+; Retire only the three installer-owned files from the pinned ArSonEQ bundle.
+; No directory recursion or deletion of user/external VST3s.
+Type: files; Name: "{app}\FactoryFX\ArSonEQ\ArSonEQ.vst3\Contents\x86_64-win\ArSonEQ.vst3"
+Type: files; Name: "{app}\FactoryFX\ArSonEQ\ArSonEQ.vst3\Contents\Resources\moduleinfo.json"
+Type: files; Name: "{app}\FactoryFX\licenses\arson-eq.txt"
 ; Retire the old flat Start Menu entries on clean install, update and repair.
 Type: files; Name: "{autoprograms}\Start ArSonMix with Recovery Profile.lnk"
 Type: files; Name: "{autoprograms}\Archive ArSonMix Mixer Session.lnk"

@@ -103,7 +103,8 @@ struct Registry final
             data.getProperty ("hostFormat", {}).toString() != "VST3")
             return fail ("incompatible manifest version/platform");
         const auto distribution = data.getProperty ("distribution", {}).toString();
-        if (distribution != "engineering-partial" && distribution != "production-three" &&
+        if (distribution != "engineering-partial" && distribution != "production-two" &&
+            distribution != "production-three" &&
             distribution != "production-four" &&
             distribution != "production-six")
             return fail ("unknown distribution type");
@@ -181,6 +182,14 @@ struct Registry final
                 continue;
             }
             result.candidates.push_back (std::move (candidate));
+        }
+        // Current production scope deliberately excludes ArSonEQ.
+        // Leave historic manifest support intact for old installations.
+        if (distribution == "production-two")
+        {
+            static const std::set<std::string> required { "arson-comp", "arson-verb" };
+            if (seen != required)
+                return fail ("production-two manifest requires Comp and Verb");
         }
         // Alpha.33 production scope is exactly EQ, Comp, Verb. A corrupt
         // module may be quarantined at runtime, but foreign/missing IDs never
