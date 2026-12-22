@@ -143,6 +143,27 @@ int main(){
     }
     req(landed.voiced&&landed.note==68,"audio target follows G# in borrowed chord");
     req(guided->guideReadback().noteMask==borrowedMask,"readback shows active scale plus chord");
+    // A weak chord estimate is missing evidence, not a confirmed change.
+    for(int block=0;block<30;++block){
+        const auto weak=block%2?armix::harmony::MusicChordEstimate{4,0,.079f,0}:armix::harmony::MusicChordEstimate{};
+        guided->observeEstimate(22,cMajor,weak);
+        for(int i=0;i<n;++i)a[i]=b[i]=.13f*float(std::sin(2.*std::numbers::pi*415.3*((240+block)*n+i)/rate));
+        guided->render(a.data(),b.data(),n);guided->meters.read(landed,rev);
+        req(guided->guideReadback().noteMask==borrowedMask,"borrowed chord survives intermittent uncertain estimate");
+        req(!landed.voiced||landed.note==68,"held vocal target remains G sharp");
+    }
+    for(int block=0;block<15;++block){guided->observeEstimate(22,cMajor,{});a.fill(0);b.fill(0);guided->render(a.data(),b.data(),n);}
+    guided->consume();req(guided->guideReadback().following&&guided->guideReadback().noteMask==cScale,"uncertain chord expires independently of valid key");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    guided->observeEstimate(22,cMajor,{5,0,.20f,0});guided->consume();
+    req(guided->guideReadback().chord==5&&guided->guideReadback().noteMask==cScale,"confident new chord replaces prior immediately");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    const armix::harmony::MusicKeyEstimate dMajor{2,0,.16f};
+    guided->observeEstimate(22,dMajor,{});guided->consume();
+    req(guided->guideReadback().chord<0&&guided->guideReadback().noteMask==scaleMask(2,0),"old chord cannot cross key change");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
+    req(guided->guideReadback().chord==4&&guided->guideReadback().noteMask==borrowedMask,"simultaneous new key plus chord admitted together");
+
     for(int i=0;i<90;++i){
         guided->observeEstimate(22,{},{});a.fill(0);b.fill(0);guided->render(a.data(),b.data(),n);
     }

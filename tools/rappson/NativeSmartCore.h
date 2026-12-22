@@ -107,7 +107,7 @@ public:
         ready_=false;
         if(!engine_.prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced))return false;
         engine_.setNaturalTransitionSmoothing(true);
-        timeout_=static_cast<unsigned>(rate*.25);keyTimeout_=static_cast<unsigned>(rate*.65);cadence_.prepare(rate);seen_=0;source_=0;forget();
+        timeout_=static_cast<unsigned>(rate*.25);keyTimeout_=static_cast<unsigned>(rate*.65);chordTimeout_=static_cast<unsigned>(rate*.10);cadence_.prepare(rate);seen_=0;source_=0;forget();
         accepted_.store(0);appliedRevision_=0;appliedKey_=-2;appliedMask_=0;appliedValid_=false;lastGuide_=0;guide_.store(0);key_={};chord_={};ready_=true;profile.applied(1);consume();meters.publish({});return true;
     }
     void release()noexcept {ready_=false;profile.inactive();meters.publish({});}
@@ -126,7 +126,8 @@ public:
         const bool follow=source_&&fresh&&keyAge_<keyTimeout_&&key_.valid();
         // -2 is listening/uncertain with correction suspended, not Manual.
         const int effectiveKey=follow?key_.key+12*key_.scale:source_?-2:-1;
-        const unsigned mask=follow?musicCorrectionMask(key_,chord_):0;
+        const auto trustedChord=chordAge_<chordTimeout_?chord_:armix::harmony::MusicChordEstimate{};
+        const unsigned mask=follow?musicCorrectionMask(key_,trustedChord):0;
         if(!appliedValid_||seen_!=appliedRevision_||effectiveKey!=appliedKey_||mask!=appliedMask_){
             auto effective=manual_;
             if(follow){
@@ -144,7 +145,7 @@ public:
             appliedKey_=effectiveKey;appliedMask_=mask;appliedRevision_=seen_;accepted_.store(seen_);
         }
         const NativeGuideReadback readback{follow?key_.key:-1,follow?key_.scale:-1,
-            fresh&&chord_.valid()?chord_.root:-1,fresh&&chord_.valid()?chord_.quality:-1,follow,mask};
+            fresh&&trustedChord.valid()?trustedChord.root:-1,fresh&&trustedChord.valid()?trustedChord.quality:-1,follow,mask};
         const auto packet=readback.encode();if(packet!=lastGuide_){lastGuide_=packet;guide_.store(packet);}
     }
     // AUDIO-only freshness: a source can reset if all subscribers lost continuity.
@@ -156,8 +157,14 @@ public:
         if(!ready_)return;
         consume();
         if(!source_||source!=source_)return;
-        if(key.valid()&&std::isfinite(key.confidence)&&key.confidence>=.045f){key_=key;keyAge_=0;}
-        chord_=chord.valid()&&std::isfinite(chord.confidence)?chord:armix::harmony::MusicChordEstimate{};
+        if(key.valid()&&std::isfinite(key.confidence)&&key.confidence>=.045f){
+            if(!key_.valid()||key.key!=key_.key||key.scale!=key_.scale){chord_={};chordAge_=chordTimeout_;}
+            key_=key;keyAge_=0;
+        }
+        // A chord below the mask admission threshold is missing evidence.
+        // Keep the previous accepted chord for two short detector periods;
+        // a confidently detected new chord still replaces it immediately.
+        if(chord.valid()&&std::isfinite(chord.confidence)&&chord.confidence>=.10f){chord_=chord;chordAge_=0;}
         age_=0;received_=true;
     }
     void render(float* l,float* r,int n,bool hostBypassed=false)noexcept {
@@ -167,6 +174,7 @@ public:
         // Saturating sample age avoids overflow during long unattended shows.
         if(received_)age_+=std::min(unsigned(n),timeout_-age_);
         keyAge_+=std::min(unsigned(n),keyTimeout_-keyAge_);
+        chordAge_+=std::min(unsigned(n),chordTimeout_-chordAge_);
         int at=0;
         while(at<n){
             const int count=cadence_.span(n-at);
@@ -179,7 +187,7 @@ public:
         }
     }
 private:
-    void forget()noexcept {key_={};chord_={};received_=false;age_=timeout_;keyAge_=keyTimeout_;}
+    void forget()noexcept {key_={};chord_={};received_=false;age_=timeout_;keyAge_=keyTimeout_;chordAge_=chordTimeout_;}
     dsp::M7BFocusedEngine engine_{};
     armix::harmony::MusicKeyEstimate key_{};
     armix::harmony::MusicChordEstimate chord_{};
@@ -189,7 +197,7 @@ private:
     std::atomic<unsigned> guide_{0};
     std::uint64_t seen_=0,source_=0,appliedRevision_=0;
     int appliedKey_=-1;
-    unsigned age_=0,timeout_=1,keyAge_=0,keyTimeout_=1,lastGuide_=0,appliedMask_=0;
+    unsigned age_=0,timeout_=1,keyAge_=0,keyTimeout_=1,chordAge_=0,chordTimeout_=1,lastGuide_=0,appliedMask_=0;
     bool ready_=false,appliedValid_=false,received_=false;
 };
 }
