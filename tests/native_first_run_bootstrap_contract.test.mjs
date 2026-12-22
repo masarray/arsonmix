@@ -565,7 +565,12 @@ test('fresh vendor ASIO preserves all pins and patches only uniquely identified 
   assert.match(open,/WindowsVendorAsioFirstRun::suggest\(duplex\)[\s\S]*?engine_\.start\(&trial,false,false,nullptr,true\)/);
   assert.match(open,/micOne&&engine_\.seedStartupMonoInputs\(true\)==1/);
   assert.doesNotMatch(open,/deviceSettingsDirty_|startupAudioSetupMissingProfile_\s*=/);
-  assert.match(engine,/setup\.outputChannels\.setRange\(0,outs\.size\(\),true\);[\s\S]*?firstRunAsioMainPhysicalPair\(setup\.outputChannels,outs\)/);
+  assert.match(engine,/setup\.outputChannels\.setRange\(0,outs\.size\(\),true\);[\s\S]*?initialDedicatedAsioMainPhysicalPair\(setup\.outputChannels,outs\)/);
+  const dedicated=session.split('initialDedicatedAsioMainPhysicalPair(')[1].split('static bool isVirtualAsioOutputLabel')[0];
+  assert.match(dedicated,/firstRunAsioMainPhysicalPair\(pins,names\)/);
+  assert.match(dedicated,/uniquePin\(names,names\[0\]\)!=0\|\|uniquePin\(names,names\[1\]\)!=1/);
+  assert.match(dedicated,/nonMainOutput\(names\[0\]\)\|\|nonMainOutput\(names\[1\]\)/);
+  assert.match(dedicated,/!stem\.contains\("main"\)&&!stem\.contains\("hp out"\)/);
   assert.match(engine,/active->getActiveOutputChannels\(\)!=setup\.outputChannels\)return fail\(\)/);
   assert.match(session,/firstRunAsioMainPhysicalPair\([\s\S]*?uniqueNamedSpeakerPair\(pins,names,true\)/);
   assert.match(layout,/mainPhysical\)request->setProperty\("mainOutputs"/);

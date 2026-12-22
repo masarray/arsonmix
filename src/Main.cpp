@@ -9840,6 +9840,44 @@ private:
         applyCustomAudioDevice(request,true);
     }
 
+    std::uint64_t explicitAsioPanelEpoch_{};
+    void openExplicitAsio4AllPanelAfterFailure(const juce::String& playback,bool checkVirtualAccepted=false) {
+#if defined(_WIN32)
+        if(!playback.startsWithIgnoreCase("ASIO4ALL")||!engine_.directRouteAuthorized()||
+           (!checkVirtualAccepted&&engine_.hasBoundMixerRoute())||automaticDriverLifecycleBlocked())return;
+        const auto epoch=engine_.dryRoutingLabEpoch();
+        if(explicitAsioPanelEpoch_==epoch)return;
+        const auto generation=engine_.status().getProperty("deviceGeneration",{});
+        // The explicit Apply lease must finish before opening the vendor's
+        // own dialog. One attempt for this epoch; no startup/idle modal.
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        juce::Timer::callAfterDelay(checkVirtualAccepted?350:2500,[safe,epoch,generation,playback,checkVirtualAccepted]{
+            if(safe==nullptr||safe->sessionLifecycleShuttingDown_||
+               safe->engine_.dryRoutingLabEpoch()!=epoch||safe->pendingDeviceApply_||
+               safe->deviceApply_.busy()||safe->mixerSessionWorker_.busy()||
+               safe->pendingRetainedFxCapture_||safe->logicalVendorEditor_||
+               safe->automaticDriverLifecycleBlocked()||safe->explicitAsioPanelEpoch_==epoch||
+               !safe->engine_.directRouteAuthorized()||!safe->retainedOfflineAsioPanelReady())return;
+            if(checkVirtualAccepted){
+                if(!safe->engine_.hasBoundMixerRoute()||!safe->engine_.verifiedMainIsVirtualAsio()||
+                   safe->engine_.secondaryArmed()||safe->engine_.hasVerifiedExternalOutputIntent())return;
+            }else if(safe->engine_.hasBoundMixerRoute())return;
+            const auto active=safe->currentDeviceSnapshot();
+            if(active.getProperty("backend",{}).toString()!="ASIO"||
+               active.getProperty("playbackDevice",{}).toString()!=playback||
+               active.getProperty("deviceGeneration",{})!=generation||
+               active.getProperty("hasControlPanel",false)!=juce::var(true))return;
+            auto request=std::make_unique<juce::DynamicObject>();
+            request->setProperty("action","audioDriverPanel");
+            request->setProperty("driver",playback);
+            request->setProperty("deviceGeneration",generation);
+            safe->explicitAsioPanelEpoch_=epoch;
+            safe->onAction(juce::var(request.release())); // same verified vendor action as explicit button
+        });
+#else
+        juce::ignoreUnused(playback,checkVirtualAccepted);
+#endif
+    }
     void applyCustomAudioDevice(const juce::var& args,bool resumed=false)
     {
         // JUCE device lifecycle runs on the message thread, including ASIO's
@@ -10065,10 +10103,18 @@ private:
                 previousMonitor&&!operatorOutputMuted_};
         };
         const auto start=monotonicMilliseconds();
+        // Owner-requested assistance after a failed explicit ASIO4ALL
+        // device choice. Never interrupt an accepted or explicit-pin route.
+        const bool openAsioPanelOnUnbound=!preserveOutputIntent&&!prepared.returningAsioPins&&
+            !prepared.requested.assignMain&&prepared.requested.backend=="ASIO"&&
+            prepared.requested.playback.startsWithIgnoreCase("ASIO4ALL");
+        const auto selectedPlayback=prepared.requested.playback;
+        const bool panelIfNewVirtualRoute=openAsioPanelOnUnbound&&!streamIntent&&
+            (!previousMixerBound||prepared.previousBackend!="ASIO"||prepared.before.outputDeviceName!=selectedPlayback);
         const bool journaled=!Apply::isMappingOnly(prepared);
         const bool priorDeviceQuarantine=startupDeviceQuarantined_;
         const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,preserveOutputIntent,
-                                journaled,priorDeviceQuarantine,starterRequested]
+                                journaled,priorDeviceQuarantine,starterRequested,openAsioPanelOnUnbound,selectedPlayback,panelIfNewVirtualRoute]
                 (const Apply::ApplyResult& result,bool readDevice=true) {
             if(journaled&&result.state!=Apply::Outcome::deferred)
                 finishExplicitDeviceTransaction(result.state==Apply::Outcome::accepted||
@@ -10086,6 +10132,7 @@ private:
                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
                 diagnostics_.record("CUSTOM_AUDIO_NEEDS_REMAP",result.error);
                 send(false,"NEEDS_REMAP",result.error,result.canReusePins);
+                if(openAsioPanelOnUnbound&&readDevice)openExplicitAsio4AllPanelAfterFailure(selectedPlayback);
                 break;
             case Apply::Outcome::deferred:
                 // The IO worker owns the original correlated terminal ACK.
@@ -10119,6 +10166,7 @@ private:
                 else autoMainEpoch_=0;
                 resumeStream(false);
                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
+                if(panelIfNewVirtualRoute)openExplicitAsio4AllPanelAfterFailure(selectedPlayback,true);
                 break;
             case Apply::Outcome::deviceReadyUnbound:
                 directRestore_.cancel();
@@ -10128,6 +10176,7 @@ private:
                 asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
                 diagnostics_.record("CUSTOM_AUDIO_MIXER_NOT_BOUND",result.error);
                 send(false,"DEVICE_READY_MIXER_PENDING",result.error,false,readDevice);
+                if(openAsioPanelOnUnbound&&readDevice)openExplicitAsio4AllPanelAfterFailure(selectedPlayback);
                 break;
             case Apply::Outcome::topologyChanged:
                 diagnostics_.record("CUSTOM_AUDIO_ASIO_TOPOLOGY_CHANGED",result.error);
@@ -10659,7 +10708,7 @@ private:
                 asioReturnFlight_=std::async(std::launch::async,[serial,topology,pnp,binding=std::move(binding)]{
                     const auto name=std::wstring(binding.setup.outputDeviceName.toWideCharPointer());
                     const bool present=stillRegistered(binding)&&
-                        armix::device::WindowsVendorAsioFirstRun::suggest({name})==name;
+                        armix::device::WindowsVendorAsioFirstRun::suggest({name},true)==name;
                     return AsioReturnProbe{serial,topology,pnp,present};
                 });
             }catch(const std::system_error&){
