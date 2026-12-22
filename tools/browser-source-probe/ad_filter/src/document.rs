@@ -486,6 +486,12 @@ mod tests {
         assert!(n > 0);
         let payload: serde_json::Value = serde_json::from_slice(&output[..n]).unwrap();
         assert_eq!(payload["hide_selectors"][0], ".test-sponsor");
+        if std::env::var("ARMIX_BLOCKED_LOG_FIXTURE").as_deref()==Ok("1") {
+            let source=b"http://127.0.0.1:18764/document-smoke.html?second";
+            let url=b"http://127.0.0.1:18764/shields-blocked-beacon.png?fixture=private";
+            assert_eq!(unsafe{armix_ad_filter_standard_match(url.as_ptr(),url.len(),source.as_ptr(),source.len(),2)},1,
+                "explicit first-party fixture request must really be cancelled");
+        }
     }
 
     #[test]
