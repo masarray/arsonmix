@@ -171,7 +171,7 @@ test('saved ASIO startup failure keeps the host callback registered for manual A
   assert.match(host,/else if \(action == "audioDeviceApply"\)\s*\{\s*applyCustomAudioDevice\(args\);/);
   assert.match(host,/\[this\] \{engine_\.beginManualAudioSetup\(\);\}/);
   const apply=host.slice(host.indexOf('void applyCustomAudioDevice('),host.indexOf('// A Windows native Explorer picker'));
-  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true,true\)/);
   const workerDone=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
   assert.match(workerDone,/Apply::Outcome::deviceReadyUnbound/);
   assert.doesNotMatch(workerDone,/rollbackVerified|openSelectedAudioDevice/);
