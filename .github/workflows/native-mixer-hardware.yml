@@ -560,7 +560,14 @@ jobs:
           }
           # Same exact broker build, isolated reserved .invalid fixture; no malicious site visited.
           $env:ARMIX_PHISHING_SMOKE='1'
+          $server = Start-Process -FilePath python -ArgumentList '-m http.server 18765 --bind 127.0.0.1 --directory tools/browser-source-probe/ad_filter/fixtures/document' -PassThru
           try {
+            $localReady = $false
+            for ($i=0; $i -lt 20 -and !$localReady; ++$i) {
+              try { $localReady = (Invoke-WebRequest -Uri 'http://127.0.0.1:18765/phishing-benign.html' -TimeoutSec 2).StatusCode -eq 200 }
+              catch { Start-Sleep -Milliseconds 250 }
+            }
+            if (!$localReady) { throw 'Local phishing smoke server unavailable' }
             $q = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru
             if (!$q.WaitForExit(100000)) { $q.Kill($true); throw 'Phishing local-domain smoke timeout' }
             if ($q.ExitCode -ne 0) {
@@ -570,7 +577,10 @@ jobs:
             $workspaceReceipt = Get-Content browser-workspace-receipt.json -Raw | ConvertFrom-Json
             $workspaceReceipt | Add-Member -NotePropertyName phishingLocalDomainPolicy -NotePropertyValue $true
             $workspaceReceipt | ConvertTo-Json -Depth 20 | Set-Content browser-workspace-receipt.json -Encoding utf8NoBOM
-          } finally { Remove-Item Env:ARMIX_PHISHING_SMOKE -ErrorAction SilentlyContinue }
+          } finally {
+            Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+            Remove-Item Env:ARMIX_PHISHING_SMOKE -ErrorAction SilentlyContinue
+          }
           New-Item -ItemType Directory -Force runtime-stage | Out-Null
           @{ sourceCommit = $env:EXPECTED_SOURCE_SHA; browserRuntimeDelivery = 'REQUIRED_PENDING_STAGE' } |
             ConvertTo-Json | Set-Content -LiteralPath runtime-stage/BUILD_PROVENANCE.json -Encoding utf8
