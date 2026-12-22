@@ -1989,8 +1989,11 @@ test('opt-in ASIO return verifies accepted pins before binding or rolls back ins
  assert.match(apply,/returningAsio\)\{[\s\S]*?stillRegistered\(original\.binding\)[\s\S]*?prepared\.candidate=original\.binding\.setup[\s\S]*?prepared\.returningAsioPins\.emplace/);
  assert.match(transaction,/if\(plan\.returningAsioPins\)\{[\s\S]*?changedPins=false;[\s\S]*?matchesRollback\(candidate,"ASIO",inputs,outputs,inspectRollback\(manager\)\)/);
  assert.match(apply,/if\(!prepared\.returningAsioPins&&Apply::retainDeviceForRemap/);
- assert.match(host,/onUseDevice=\[this\]\{\s*if\(asioReturnAccept\)[\s\S]*?accept\(\)/);
- assert.match(host,/onManual=\[this\]\{\s*if\(asioReturnAccept\)\{\s*clearReturningAsioOffer\(\);\s*return;/);
+ const use=host.split('smartIoToast.onUseDevice=[this]{')[1].split('smartIoToast.onManual=[this]{')[0];
+ assert.match(use,/^\s*if\(asioRecoveryPanelAccept\)\{\s*auto open=std::exchange\(asioRecoveryPanelAccept,\{\}\);\s*clearAudioIoRecovery\(\);\s*open\(\);[^\n]*\n\s*return;\s*\}\s*if\(asioReturnAccept\)\{/);
+ assert.match(use,/if\(asioReturnAccept\)\{\s*auto accept=std::move\(asioReturnAccept\);[\s\S]*?asioReturnApplying=id;[\s\S]*?accept\(\)/);
+ const manual=host.split('smartIoToast.onManual=[this]{')[1].split('smartIoToast.onResumeOutput=')[0];
+ assert.match(manual,/^\s*if\(asioRecoveryPanelAccept\)\{\s*asioRecoveryPanelAccept=\{\};[\s\S]*?requestAssistantStartupInventory\(true\);\s*return;\s*\}\s*if\(asioReturnAccept\)\{\s*clearReturningAsioOffer\(\);\s*return;/);
 });
 
 test('Assistant idle mixer copy distinguishes live render from mere connection, mute and standby',()=>{
