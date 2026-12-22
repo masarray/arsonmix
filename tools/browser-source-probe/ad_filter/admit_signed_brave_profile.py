@@ -15,7 +15,7 @@ from verify_document_profile import MAX_LIST_BYTES, MAX_RESOURCE_BYTES, read_pin
 
 BASELINE = Path(__file__).with_name('fixtures') / 'brave-production-baseline.json'
 INSTALLER_SHA = '6544386e14d53d54b4c029c4ce80d8c2f1eb74095df029fea5c8a1880ae6af21'
-SCOPE = 'Brave classified Standard network script/image GET and static page CSS only'
+SCOPE = 'Brave classified Standard network script/image GET, third-party stylesheet/font/XHR/ping GET and static page CSS only'
 
 
 def digest(data):
