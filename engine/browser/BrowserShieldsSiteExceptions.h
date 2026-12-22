@@ -7,23 +7,25 @@
 
 namespace armix::browser {
 
-// Explicit compatibility exceptions only. A site with no override inherits
-// the global setting. An exact host key never also disables its subdomains.
+// Exact-host three-state policy. No override inherits the global default.
+// A bare host is the legacy OFF representation; '+' means explicit ON.
 class ShieldsSiteExceptions {
 public:
-    static constexpr const char* fileName = "shields-site-exceptions.txt";
-    static constexpr std::size_t maxText = 4096;
+    static constexpr const char* fileName = "shields-site-policy-v2.txt";
+    static constexpr const char* legacyFileName = "shields-site-exceptions.txt";
+    static constexpr std::size_t maxText = 4160;
     static constexpr std::size_t maxHosts = 16;
     static constexpr std::size_t maxHost = 253;
 
     enum class EditResult { invalidHost, full, unchanged, changed };
+    enum class Override { inherit, off, on };
     struct Text {
         std::array<char, maxText> bytes{};
         std::size_t size{};
         [[nodiscard]] constexpr std::string_view view() const & noexcept { return {bytes.data(), size}; }
         std::string_view view() const && = delete;
     };
-    static_assert(maxHosts * (maxHost + 1) <= maxText);
+    static_assert(maxHosts * (maxHost + 2) <= maxText);
 
     // Editing callers distinguish a valid empty file from malformed input.
     // A failed parse never overwrites an existing policy.
@@ -37,7 +39,13 @@ public:
             while (!line.empty() && whitespace(line.front())) line.remove_prefix(1);
             while (!line.empty() && whitespace(line.back())) line.remove_suffix(1);
             if (line.empty() || line.front() == '#') continue;
-            const auto status = next.setExcluded(line, true);
+            const bool enabled = line.front() == '+';
+            if (enabled) line.remove_prefix(1);
+            // Reject contradictory duplicate entries, never use last-write wins.
+            const auto value = enabled ? Override::on : Override::off;
+            const auto prior = next.overrideFor(line);
+            if (prior != Override::inherit && prior != value) return false;
+            const auto status = next.setOverride(line, value);
             if (status == EditResult::invalidHost || status == EditResult::full) return false;
         }
         output = next;
@@ -51,26 +59,48 @@ public:
     }
 
     // One shared exact-host validation path for CEF and the settings editor.
-    [[nodiscard]] constexpr EditResult setExcluded(std::string_view host, bool excluded) noexcept {
+    [[nodiscard]] constexpr EditResult setOverride(std::string_view host, Override value) noexcept {
         if (!host.empty() && host.back() == '.') host.remove_suffix(1);
         if (!validHost(host)) return EditResult::invalidHost;
         const auto slot = find(host);
         if (slot != count_) {
-            if (excluded) return EditResult::unchanged;
-            for (std::size_t i = slot + 1; i < count_; ++i) hosts_[i - 1] = hosts_[i];
-            hosts_[--count_] = {};
+            if (values_[slot] == value) return EditResult::unchanged;
+            if (value != Override::inherit) { values_[slot] = value; return EditResult::changed; }
+            for (std::size_t i = slot + 1; i < count_; ++i) {
+                hosts_[i - 1] = hosts_[i]; values_[i - 1] = values_[i];
+            }
+            hosts_[--count_] = {}; values_[count_] = Override::inherit;
             return EditResult::changed;
         }
-        if (!excluded) return EditResult::unchanged;
+        if (value == Override::inherit) return EditResult::unchanged;
         if (count_ == maxHosts) return EditResult::full;
-        auto& entry = hosts_[count_++];
+        auto& entry = hosts_[count_];
+        values_[count_++] = value;
         for (std::size_t i = 0; i < host.size(); ++i) entry[i] = lower(host[i]);
         return EditResult::changed;
+    }
+    [[nodiscard]] constexpr EditResult setExcluded(std::string_view host, bool excluded) noexcept {
+        return setOverride(host, excluded ? Override::off : Override::inherit);
+    }
+    [[nodiscard]] constexpr Override overrideFor(std::string_view host) const noexcept {
+        if (!host.empty() && host.back() == '.') host.remove_suffix(1);
+        const auto slot = find(host);
+        return slot == count_ ? Override::inherit : values_[slot];
+    }
+    [[nodiscard]] constexpr bool enabled(std::string_view host, bool global) const noexcept {
+        const auto value = overrideFor(host);
+        return value == Override::inherit ? global : value == Override::on;
+    }
+    [[nodiscard]] constexpr bool anyEnabled(bool global) const noexcept {
+        if (global) return true;
+        for (std::size_t i=0;i<count_;++i) if (values_[i]==Override::on) return true;
+        return false;
     }
 
     [[nodiscard]] constexpr Text serialize() const noexcept {
         Text out;
         for (std::size_t i = 0; i < count_; ++i) {
+            if (values_[i] == Override::on) out.bytes[out.size++] = '+';
             for (const char ch : std::string_view(hosts_[i].data())) out.bytes[out.size++] = ch;
             out.bytes[out.size++] = '\n';
         }
@@ -81,9 +111,7 @@ public:
 
     // Callers pass a canonical URL host, not a URL, referrer, or request target.
     [[nodiscard]] constexpr bool contains(std::string_view host) const noexcept {
-        if (host.empty()) return false;
-        if (host.back() == '.') host.remove_suffix(1);
-        return find(host) != count_;
+        return overrideFor(host) == Override::off;
     }
 
 private:
@@ -118,6 +146,7 @@ private:
         return size > 0 && previous != '-';
     }
     std::array<std::array<char, maxHost + 1>, maxHosts> hosts_{};
+    std::array<Override, maxHosts> values_{};
     std::size_t count_{};
 };
 
