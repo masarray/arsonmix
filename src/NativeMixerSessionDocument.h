@@ -619,6 +619,18 @@ struct MixerDeviceBindingPolicy final {
     // An intact MAIN route can still be held by legacy capture-first startup.
     // Only promote a pair that really is the physical stereo sink; do not
     // treat callback ordinals as physical indexes on a sparse ASIO mask.
+    // Crash-safe source-none startup only. This does NOT classify an
+    // aggregate driver as dedicated or allow old FX/input restoration.
+    static bool sameVerifiedAggregateSafePlayback(const HardwareBinding& saved,const HardwareBinding& live,
+            const VerifiedNativeOutputs& oldOutputs,const VerifiedNativeOutputs& outputs) {
+        if(!isAsio4All(saved)||!isAsio4All(live)||!sameBinding(saved,live)||
+           saved.frames!=live.frames||saved.outputNames.isEmpty()||saved.outputNames!=live.outputNames||
+           !sameOutputs(oldOutputs,outputs)||!outputs.valid()||outputs.secondaryMain())return false;
+        const auto pins=mask(live.outputMask);
+        if(pins.countNumberOfSetBits()!=outputs.activeOutputChannels)return false;
+        const auto pair=firstRunAsioMainPhysicalPair(pins,live.outputNames);
+        return pair&&physicalAt(pins,outputs.mainL)==pair->first&&physicalAt(pins,outputs.mainR)==pair->second;
+    }
     static bool sameVerifiedPhysicalAsioMain(const HardwareBinding& live,
                                              const VerifiedNativeOutputs& outputs) {
         if(live.backend!="ASIO"||isAsio4All(live)||!outputs.valid())return false;

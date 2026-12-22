@@ -236,7 +236,7 @@ test('explicit device Apply restores the authored mixer; only driver rejection c
  const main=read('src/Main.cpp');
  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
  const owner=read('src/NativeDeviceApplyCoordinator.h');
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true,true\)/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
  assert.match(completion,/Apply::Outcome::deviceReadyUnbound/);
  assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);
@@ -744,7 +744,7 @@ test('M2b custom AUDIO I/O has one device lease and vendor-only modal recovery',
  assert.doesNotMatch(setup,/showDeviceSetup|AudioDeviceSelectorComponent|\.closeAudioDevice\(/);
  assert.match(apply,/deviceApply_\.tryBegin\([\s\S]*?Purpose::explicitApply/);
  assert.match(apply,/deviceApply_\.execute\(engine_\.devices\(\),prepared/);
- assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,\s*stageLive\?DeferredLiveApply\(finishLiveApply\):DeferredLiveApply\{\},\s*&liveApplyDeferred,true,true\)/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
  assert.match(completion,/Apply::Outcome::deviceReadyUnbound/);
  assert.doesNotMatch(completion,/rollbackVerified|openSelectedAudioDevice/);

@@ -4622,6 +4622,21 @@ int main(){
     const auto intactLegacyPair=MixerDeviceBindingPolicy::proposedOutputs(
         intactLegacy,maono,8,BindingMode::verifiedAsioRestart);
     assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(maono,intactLegacyPair));
+    // ASIO4ALL exact previously selected stereo pair is eligible only for
+    // a new source-none graph after a vendor crash, never old FX restoration.
+    auto recoveredAggregate=liveMaono;
+    recoveredAggregate.capture=recoveredAggregate.playback="ASIO4ALL v2";
+    recoveredAggregate.inputMask="3";recoveredAggregate.outputMask="3";
+    recoveredAggregate.inputNames={"BEHRINGER USB Audio 1","BEHRINGER USB Audio 2"};
+    recoveredAggregate.outputNames={"BEHRINGER USB Audio 1","BEHRINGER USB Audio 2"};
+    const VerifiedNativeOutputs safeAggregatePair{2,0,1,-1,-1,false};
+    assert(MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(recoveredAggregate,recoveredAggregate,safeAggregatePair,safeAggregatePair));
+    assert(!MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(recoveredAggregate,safeAggregatePair));
+    auto changedAggregate=recoveredAggregate;changedAggregate.outputNames={"Different USB Audio 1","Different USB Audio 2"};
+    assert(!MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(recoveredAggregate,changedAggregate,safeAggregatePair,safeAggregatePair));
+    auto virtualAggregate=recoveredAggregate;virtualAggregate.outputNames={"VB-Audio Cable 1","VB-Audio Cable 2"};
+    assert(!MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(virtualAggregate,virtualAggregate,safeAggregatePair,safeAggregatePair));
+    assert(!MixerDeviceBindingPolicy::sameVerifiedAggregateSafePlayback(recoveredAggregate,recoveredAggregate,safeAggregatePair,{2,1,0,-1,-1,false}));
     auto sparseHardware=liveMaono;sparseHardware.outputMask="33";
     assert(MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(
         sparseHardware,{4,0,1,-1,-1,false}));

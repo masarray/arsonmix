@@ -5,6 +5,7 @@
 #endif
 #include "../engine/device/MixerAssistantNoticePolicy.h"
 #include "../engine/device/AudioContinuityPolicy.h"
+#include "../engine/device/VendorSafePlaybackPolicy.h"
 #include "../engine/device/DirectRouteFence.h"
 #include "../engine/device/EndpointIdentityPolicy.h"
 #include "../engine/core/BusPatchEnvelope.h"
@@ -98,7 +99,28 @@ static void verifyStandbyPlaybackPolicy(){
     assert(l.front()>0.f&&l.front()<.001f&&l[42]==r[42]);
     assert(l[10]==0.f&&r[10]==0.f);
 }
+static void verifyVendorSafePlayback(){
+    using namespace armix::device;
+
+    VendorPlaybackEvidence e;e.journal=e.route=e.bound=e.disarmed=e.pristine=e.explicitApply=true;
+    assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::ready);
+    e.checkpoint=true;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::held);
+    e.verifiedCheckpoint=true;e.savedResume=true;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::ready);
+    e.savedMute=true;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::held);e.savedMute=false;
+    e.savedResume=false;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::held);e.savedResume=true;
+    e.operatorMute=true;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::held);e.operatorMute=false;
+    for(auto field:{&VendorPlaybackEvidence::journal,&VendorPlaybackEvidence::route,&VendorPlaybackEvidence::bound,&VendorPlaybackEvidence::disarmed,&VendorPlaybackEvidence::pristine}){
+        auto bad=e;bad.*field=false;assert(vendorSafePlaybackDecision(bad)==VendorPlaybackDecision::reject);
+    }
+    for(auto field:{&VendorPlaybackEvidence::retained,&VendorPlaybackEvidence::fxFault}){
+        auto bad=e;bad.*field=true;assert(vendorSafePlaybackDecision(bad)==VendorPlaybackDecision::reject);
+    }
+    e.explicitApply=false;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::reject);
+    e.automaticIdentity=true;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::ready);
+
+}
 int main() {
+    verifyVendorSafePlayback();
     using armix::device::sameWasapiMonitorSource;
     static_assert(sameWasapiMonitorSource("Windows Audio","Windows Audio",3,3,L"ABC",L"ABC"));
     static_assert(sameWasapiMonitorSource("Windows Audio (Low Latency Mode)","Windows Audio (Low Latency Mode)",3,3,L"ABC",L"ABC"));

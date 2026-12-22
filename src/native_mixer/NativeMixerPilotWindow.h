@@ -1171,6 +1171,13 @@ public:
         if(!assistantHostShowing()||audioPanel.isVisible()||!smartIoToast.canNarratePassive())return false;
         return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Musik",smartIoToast.local(en,id));
     }
+    bool showVendorSafePlayback(bool held){
+        if(!nativeSelected)return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",smartIoToast.local(
+            held?"Your saved mixer is safe. I prepared a clean mixer; sound is still muted.":"Your saved mixer is safe. I prepared a clean mixer without the old plug-ins; you can play music.",
+            held?"Setelan lama aman. Saya siapkan mixer baru; suara masih dibisukan.":"Setelan lama aman. Saya siapkan mixer baru tanpa plugin lama. Kamu bisa putar musik."));
+    }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
