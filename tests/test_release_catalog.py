@@ -113,6 +113,28 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertIn(beta9["assets"][1]["browser_download_url"], rendered)
         self.assertNotIn(beta8["assets"][1]["browser_download_url"], rendered)
 
+    def test_windows_beta10_numeric_order_and_exact_public_setup(self):
+        beta9 = release("v0.5.0-beta.9", "2026-12-23T01:00:00Z")
+        beta10 = release("v0.5.0-beta.10", "2026-12-22T23:00:00Z")
+        beta10["target_commitish"] = "a09af5e4a34ecaecb6b2c5d4e83d942b65e48799"
+        beta10["assets"][1]["digest"] = (
+            "sha256:3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6"
+        )
+        earlier = release("v0.5.0-alpha.5", suffixes=[
+            ("Linux-x86_64.AppImage", "LINUX_PROVENANCE.json"),
+            ("macOS-universal.dmg", "MACOS_PROVENANCE.json"),
+        ])
+        staged = mod.catalog([beta9, {**beta10, "draft": True}, earlier])
+        self.assertEqual(staged["platforms"]["windows"]["tag"], beta9["tag_name"])
+        public = mod.catalog([beta10, earlier, beta9])
+        self.assertEqual(public["platforms"]["windows"]["tag"], beta10["tag_name"])
+        for platform in ("linux", "macos"):
+            self.assertEqual(public["platforms"][platform], staged["platforms"][platform])
+        rendered = mod.hydrate_landing(
+            (ROOT / "site/index.html").read_text(encoding="utf-8"), public)
+        self.assertIn(beta10["assets"][1]["browser_download_url"], rendered)
+        self.assertNotIn(beta9["assets"][1]["browser_download_url"], rendered)
+
     def test_latest_per_platform_and_no_silent_fallback_from_newer_other_os(self):
         old = release("v0.5.0-alpha.2", "2026-11-08T01:00:00Z",
                       [("Linux-x86_64.AppImage", "LINUX_PROVENANCE.json"),
