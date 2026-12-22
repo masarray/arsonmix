@@ -564,3 +564,29 @@ test("compact Shields master matches advanced track scale without consuming the 
  assert.match(panel,/counterY=96, hintY=164, contentTop=187/);
  assert.doesNotMatch(panel,/setBounds\(128,56,98,54\)/);
 });
+
+test("explicit global cookie preference uses Chromium ACK and local two-origin qualification",()=>{
+ const mail=read("engine/browser/BrowserViewportMailboxWin.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const smoke=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ const fixture=read("tools/browser-source-probe/ad_filter/fixtures/document/cookie-policy-smoke.html");
+ assert.match(mail,/cookiePolicyAck\{\}/);
+ const setting=broker.slice(broker.indexOf("case O::cookiePolicy:"),broker.indexOf("case O::scriptPolicy:"));
+ assert.match(setting,/"profile\.cookie_controls_mode"/);
+ assert.match(setting,/HasPreference\(pref\)/);
+ assert.match(setting,/GetPreference\(pref\)/);
+ assert.match(setting,/CanSetPreference\(pref\)/);
+ assert.match(setting,/SetPreference\(pref,value,error\)/);
+ assert.match(setting,/cookiePolicyReceipt\(token,result\)/);
+ assert.doesNotMatch(setting,/Reload\(|LoadURL\(|ExecuteJavaScript|audio_|SetContentSetting|DeleteCookies/);
+ assert.match(host,/cookiePolicyGeneration_!=generation_/);
+ assert.match(host,/\(ack>>8\)!=cookiePolicyToken_/);
+ assert.match(panel,/cookieButton_\.setVisible\(globalExpanded_/);
+ assert.match(panel,/cookieButton_\.setToggleState\(s\.cookieBlocked,juce::dontSendNotification\)/);
+ assert.match(smoke,/CEF_COOKIE_POLICY_TWO_ORIGIN_PASS/);
+ assert.match(fixture,/location.hostname === 'localhost'/);
+ assert.match(fixture,/location.hostname === '127.0.0.1'/);
+ assert.match(fixture,/SameSite=None; Secure/);
+});

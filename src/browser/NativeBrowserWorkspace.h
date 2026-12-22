@@ -291,6 +291,51 @@ public:
 #endif
         return false;
     }
+    enum class CookiePolicy { unavailable,checking,normal,blocked,lockedNormal,lockedBlocked };
+    CookiePolicy cookiePolicy(){
+#if defined(_WIN32)
+        auto* m=ui_.get();
+        if(!m||!running())return CookiePolicy::unavailable;
+        const auto ack=Mail::load(m->cookiePolicyAck);
+        if(!ack)return CookiePolicy::unavailable;
+        if(cookiePolicyGeneration_!=generation_){
+            if(!sendCookiePolicy(0))return CookiePolicy::unavailable;
+            return CookiePolicy::checking;
+        }
+        if((ack>>8)!=cookiePolicyToken_)
+            return juce::Time::getMillisecondCounter()-cookiePolicyRequestedAt_<2000u?
+                CookiePolicy::checking:CookiePolicy::unavailable;
+        switch(static_cast<Mail::CookiePolicy>(ack&255)){
+            case Mail::CookiePolicy::normal:return CookiePolicy::normal;
+            case Mail::CookiePolicy::blocked:return CookiePolicy::blocked;
+            case Mail::CookiePolicy::lockedNormal:return CookiePolicy::lockedNormal;
+            case Mail::CookiePolicy::lockedBlocked:return CookiePolicy::lockedBlocked;
+            default:return CookiePolicy::unavailable;
+        }
+#else
+        return CookiePolicy::unavailable;
+#endif
+    }
+    bool toggleCookiePolicy(bool block){
+#if defined(_WIN32)
+        if(cookiePolicy()!=(block?CookiePolicy::normal:CookiePolicy::blocked))return false;
+        return sendCookiePolicy(block?1:2);
+#else
+        juce::ignoreUnused(block);return false;
+#endif
+    }
+    void refreshCookiePolicy(){cookiePolicyGeneration_=0;}
+#if defined(_WIN32)
+    bool sendCookiePolicy(int intent){
+        auto* m=ui_.get();
+        if(!m||!running()||!Mail::load(m->cookiePolicyAck))return false;
+        const int token=cookiePolicyToken_==0x7fffffff?1:cookiePolicyToken_+1;
+        Mail::Event e{};e.op=Mail::Op::cookiePolicy;e.a=token;e.b=intent;
+        if(!m->push(e))return false;
+        cookiePolicyToken_=token;cookiePolicyGeneration_=generation_;
+        cookiePolicyRequestedAt_=juce::Time::getMillisecondCounter();return true;
+    }
+#endif
     enum class ScriptPolicy { unavailable,checking,allowed,blocked };
     ScriptPolicy scriptPolicy(const juce::String& url){
 #if defined(_WIN32)
@@ -530,9 +575,9 @@ private:
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
     juce::String adProbeUrl_,scriptPolicyUrl_;
-    std::uint64_t scriptPolicyGeneration_{};
-    int scriptPolicyToken_{};
-    juce::uint32 scriptPolicyRequestedAt_{};
+    std::uint64_t scriptPolicyGeneration_{},cookiePolicyGeneration_{};
+    int scriptPolicyToken_{},cookiePolicyToken_{};
+    juce::uint32 scriptPolicyRequestedAt_{},cookiePolicyRequestedAt_{};
     bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
@@ -1291,6 +1336,12 @@ private:
         using R=BrowserRuntimeSession::SitePolicy::EditResult;
         const auto domain=juce::URL(lastObservedUrl_).getDomain().toStdString();
         BrowserRuntimeSession::SitePolicy validator;
+        const auto cookie=session.cookiePolicy();
+        using Cookie=BrowserRuntimeSession::CookiePolicy;
+        out.cookieAvailable=cookie==Cookie::normal||cookie==Cookie::blocked;
+        out.cookieBlocked=cookie==Cookie::blocked||cookie==Cookie::lockedBlocked;
+        out.cookieLocked=cookie==Cookie::lockedNormal||cookie==Cookie::lockedBlocked;
+        out.cookiePending=cookie==Cookie::checking;
         const auto script=session.scriptPolicy(lastObservedUrl_);
         using Script=BrowserRuntimeSession::ScriptPolicy;
         out.scriptAvailable=script==Script::allowed||script==Script::blocked;
@@ -1337,7 +1388,7 @@ private:
     void dismissShields(){if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(nullptr);box->dismiss();}}
     void showShields(){
         if(shieldsBox_){dismissShields();return;}
-        siteMessage_.clear();session.refreshScriptPolicy();
+        siteMessage_.clear();session.refreshScriptPolicy();session.refreshCookiePolicy();
         sitePolicyReadable_=session.loadSiteExceptions(savedSitePolicy_);
         const auto safe=juce::Component::SafePointer<BrowserPanel>(this);
         auto panel=std::make_unique<BrowserShieldsPanel>(
@@ -1349,7 +1400,8 @@ private:
             },
             [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);},
             [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);},
-            [safe](const juce::String& url,bool block){if(safe&&safe->isShowing()&&url==safe->lastObservedUrl_)safe->session.toggleScriptPolicy(url,block);});
+            [safe](const juce::String& url,bool block){if(safe&&safe->isShowing()&&url==safe->lastObservedUrl_)safe->session.toggleScriptPolicy(url,block);},
+            [safe](bool block){if(safe&&safe->isShowing())safe->session.toggleCookiePolicy(block);});
         // The reference popover is tall when advanced controls are expanded.
         // A small or high-DPI display gets a local scroll viewport, not clipped toggles.
         if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForPoint(shield.getScreenBounds().getCentre());

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local native cookie-policy fixture</title>
+<style>html,body { margin:0; height:100% } html { background:#101010 } iframe {display:none}</style>
+<script>
+'use strict';
+const cookieVisible = () => document.cookie.split(';').some(part => part.trim() === 'armix_local_policy_probe=ready');
+const setColor = color => document.documentElement.style.background = color;
+const mode = location.search;
+if (location.hostname === 'localhost' && (mode === '?seed' || mode === '?check')) {
+  if (mode === '?seed') document.cookie = 'armix_local_policy_probe=ready; SameSite=None; Secure; Path=/';
+  setColor(cookieVisible() ? '#34a853' : '#9f1111');
+} else if (location.hostname === 'localhost' && mode === '?iframe') {
+  parent.postMessage({kind:'armix-local-cookie-probe', visible:cookieVisible()}, 'http://127.0.0.1:' + location.port);
+} else if (location.hostname === '127.0.0.1' && mode.startsWith('?parent')) {
+  const site = 'http://localhost:' + location.port;
+  const frame = document.createElement('iframe');
+  addEventListener('message', event => {
+    if (event.origin === site && event.source === frame.contentWindow &&
+        event.data?.kind === 'armix-local-cookie-probe' && typeof event.data.visible === 'boolean') {
+      setColor(event.data.visible ? '#43a047' : '#e65100');
+    }
+  });
+  frame.src = site + '/cookie-policy-smoke.html?iframe';
+  addEventListener('DOMContentLoaded', () => document.body.appendChild(frame), {once:true});
+}
+</script>
