@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - artifact: 17551608884
-            digest: 6f7bf302fa3ecb8516ea209a74a3f968657545dce9cd949a2f00e0c8a95e9741
-            source: 06bbc2b87c9f301659eb0c81ae4c3e4d24b738e7
+          - artifact: 17553633990
+            digest: 5d713f72a3fedfaf09d87e5c6ac470e5175eec56f31747a662d9d6ad4bfb32f1
+            source: 5eecf7d4d8caaf38af9111e4cbf5eb322cfe21aa
     steps:
       - name: Verify scan engine and update signatures
         shell: pwsh
@@ -98,7 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for spec in '17551608884 6f7bf302fa3ecb8516ea209a74a3f968657545dce9cd949a2f00e0c8a95e9741 06bbc2b87c9f301659eb0c81ae4c3e4d24b738e7'; do
+          for spec in '17553633990 5d713f72a3fedfaf09d87e5c6ac470e5175eec56f31747a662d9d6ad4bfb32f1 5eecf7d4d8caaf38af9111e4cbf5eb322cfe21aa'; do
             read -r id digest source <<< "$spec"
             file="$RUNNER_TEMP/$id.zip"
             curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$file" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
