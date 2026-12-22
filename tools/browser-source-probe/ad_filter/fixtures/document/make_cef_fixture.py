@@ -20,7 +20,7 @@ def main(out: Path) -> None:
         "lists": [dict(write("list.txt",
                              (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n"),
                        permission_mask=0, upstream_first_party=True),
-                  dict(write("explicit-first-party.txt", b"||127.0.0.1/shields-blocked-beacon.png$image\n"),
+                  dict(write("explicit-first-party.txt", b"shields-blocked-beacon.png$image\n"),
                        permission_mask=0, upstream_first_party=False)],
     }
     profile = write("profile.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
