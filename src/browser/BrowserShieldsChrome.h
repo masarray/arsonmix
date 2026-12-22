@@ -18,9 +18,16 @@ struct BrowserShieldsChrome final:juce::LookAndFeel_V4 {
             cache=juce::Image(juce::Image::ARGB,box.getWidth(),box.getHeight(),true);
             juce::Graphics shadow(cache);
             juce::DropShadow(juce::Colours::black.withAlpha(.45f),8,{0,3}).drawForPath(shadow,path);
+            // Cached soft cyan under-glow: no per-refresh blur or GPU effects.
+            shadow.setColour(juce::Colour(0xff36dcff).withAlpha(.045f));
+            shadow.strokePath(path,juce::PathStrokeType(8.f));
+            shadow.setColour(juce::Colour(0xff36dcff).withAlpha(.09f));
+            shadow.strokePath(path,juce::PathStrokeType(4.f));
         }
         g.drawImageAt(cache,0,0);
         g.setColour(juce::Colour(0xff292d2f));g.fillPath(path);
+        g.setColour(juce::Colour(0xff36dcff).withAlpha(.65f));
+        g.strokePath(path,juce::PathStrokeType(1.15f));
     }
     int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 12;}
     float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 12.f;}

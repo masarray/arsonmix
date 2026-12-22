@@ -104,6 +104,16 @@ int main(int argc,char** argv){
     juce::FileOutputStream anchoredFile(out.getChildFile("shields-anchored.png"));
     juce::PNGImageFormat png;
     if(!anchoredImage.isValid()||!anchoredFile.openedOk()||!png.writeImageToStream(anchoredImage,anchoredFile))return 17;
+    // Check a vertical band at the real CallOutBox left edge, clear of the
+    // crest, text and counter. This proves the perimeter is actually rendered.
+    int cyanPixels=0;
+    const auto bounds=callout.getBounds().getIntersection(host.getLocalBounds());
+    for(int y=bounds.getY()+90;y<juce::jmin(bounds.getBottom()-25,bounds.getY()+320);++y)
+        for(int x=bounds.getX();x<juce::jmin(bounds.getRight(),bounds.getX()+23);++x){
+            const auto pixel=anchoredImage.getPixelAt(x,y);
+            if(pixel.getBlue()>110&&pixel.getGreen()>pixel.getRed()+32)++cyanPixels;
+        }
+    if(cyanPixels<75)return 18;
     callout.setLookAndFeel(nullptr);
     std::cout<<"SHIELDS_NATIVE_LAYOUT_RECEIPT_PASS states=7 acknowledged=1 siteToken=1 anchor=1\n";
     return 0;

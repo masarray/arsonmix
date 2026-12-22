@@ -481,4 +481,6 @@ test("Shields crest is drawn from acknowledged state and callout points to its t
  assert.match(workspace,/setArrowSize\(BrowserShieldsChrome::arrowSize\)/);
  assert.match(chrome,/#29F960/);
  assert.match(chrome,/arrowSize=10\.f/);
+ assert.match(chrome,/0xff36dcff\)\.withAlpha\(\.65f\)/);
+ assert.match(chrome,/strokePath\(path,juce::PathStrokeType\(1\.15f\)\)/);
 });
