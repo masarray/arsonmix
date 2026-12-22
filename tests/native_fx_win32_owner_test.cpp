@@ -63,6 +63,25 @@ int main(){
         assert(::GetWindow(popup,GW_OWNER)==mixer);
         assert((::GetWindowLongPtrW(popup,GWL_EXSTYLE)&WS_EX_TOPMOST)==0);
     }
+    // Child-drawn caption (AntiVals): a nonclient-down message would
+    // be swallowed by JUCE's deferred nonclient gesture. Check the real
+    // Win32 command, rather than starting a modal move on a CI desktop.
+    auto face=::CreateWindowExW(0,cls.lpszClassName,L"Embedded native face",
+                                WS_CHILD|WS_VISIBLE,0,0,420,300,popup,nullptr,instance,nullptr);
+    assert(face);
+    ::SetCapture(face);
+    assert(armix::ui::win32::postPopupCaptionMove(popup));
+    MSG move{};
+    assert(::PeekMessageW(&move,popup,WM_SYSCOMMAND,WM_SYSCOMMAND,PM_REMOVE));
+    assert(move.hwnd==popup&&move.wParam==(SC_MOVE|HTCAPTION));
+    assert(::GetCapture()!=face);
+    assert(!armix::ui::win32::postPopupCaptionMove(face));
+    assert(!armix::ui::win32::postPopupCaptionMove(nullptr));
+    ::ShowWindow(popup,SW_HIDE);
+    assert(!armix::ui::win32::postPopupCaptionMove(popup));
+    ::ShowWindow(popup,SW_SHOWNOACTIVATE);
+    ::DestroyWindow(face);
+    std::puts("PASS: child caption forwards actual system-move command to visible owning peer");
     // Raising the mixer must not cover either an owned tool or an FX.
     // SWP_NOACTIVATE makes this invariant independent of CI desktop focus.
     const auto higher=[](HWND first,HWND second){
