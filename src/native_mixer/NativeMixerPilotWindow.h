@@ -457,6 +457,12 @@ private:
         smartIoToast.setComponentID("mixer.smartIo.toast");
         smartIoToast.setAlwaysOnTop(true);
         smartIoToast.onUseDevice=[this]{
+            if(asioRecoveryPanelAccept){
+                auto open=std::exchange(asioRecoveryPanelAccept,{});
+                clearAudioIoRecovery();
+                open(); // only the explicit button opens the vendor modal
+                return;
+            }
             if(asioReturnAccept){
                 auto accept=std::move(asioReturnAccept);
                 asioReturnAccept={};
@@ -521,6 +527,14 @@ private:
             if(nativeActive()&&onBrowserAdFilterChoice)onBrowserAdFilterChoice(accepted);
         };
         smartIoToast.onManual=[this]{
+            if(asioRecoveryPanelAccept){
+                asioRecoveryPanelAccept={};
+                smartIoSwitchAwaitingConsent=false;
+                smartIoSwitch=true;smartIoRecoveryInventory=juce::var{};
+                smartIoToast.offerStartup("Audio Asistant",false,smartIoToast.local("Looking for speakers","Mencari speaker"));
+                requestAssistantStartupInventory(true);
+                return;
+            }
             if(asioReturnAccept){
                 clearReturningAsioOffer();
                 return;
@@ -769,7 +783,8 @@ public:
         smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
         requestAssistantStartupInventory(false);
     }
-    bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false){
+    bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false,
+                              std::function<void()> openAsioPanel={}){
         if(!episode||!assistantHostShowing()||audioPanel.isVisible()||smartIoStartup||
            (smartIoSwitch&&!smartIoRequest.isEmpty())||!dispatchFile)return false;
         if(smartIoRecoveryEpisode==episode)return true;
@@ -786,14 +801,20 @@ public:
         // A verified but unbound primary cannot accept a standby sink. Route
         // the next click through primary selection instead of a dead-end list.
         if(primaryOpenedUnbound){
-            smartIoSwitchAwaitingConsent=true;
-            smartIoToast.offerDeviceSwitch();
+            if(openAsioPanel){
+                asioRecoveryPanelAccept=std::move(openAsioPanel);
+                smartIoToast.offerAsioRecoveryPanel();
+            }else {
+                smartIoSwitchAwaitingConsent=true;
+                smartIoToast.offerDeviceSwitch();
+            }
         }else requestRecoveryStandbyOutputs();
         return true;
     }
     void clearAudioIoRecovery(){
         if(!smartIoRecoveryEpisode)return;
         smartIoRecoveryEpisode=0;
+        asioRecoveryPanelAccept={};
         smartIoSwitchAwaitingConsent=false;
         recoveryStandbyRequest.clear();
         recoveryStandbySelection.clear();
@@ -1690,7 +1711,7 @@ private:
         bool operator==(const AssistantInputOffer&)const=default;
     };
     std::optional<AssistantInputOffer> offeredAssistantInput,deferredAssistantInput;
-    std::function<void()> asioReturnAccept;
+    std::function<void()> asioReturnAccept,asioRecoveryPanelAccept;
     juce::String asioReturnRequest,asioReturnName,asioReturnApplying;
     std::optional<AssistantInputOffer> assistantMicSetup;
     std::optional<AssistantGoal> assistantMicGoal_,assistantGoalWaiting_;

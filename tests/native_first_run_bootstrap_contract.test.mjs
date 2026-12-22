@@ -258,11 +258,13 @@ test('runtime disconnect offers explicit robot actions without opening full Audi
   const host=read('src/native_mixer/NativeMixerPilotWindow.h');
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   const branch=main.split('else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_')[1].split('// Observe only a live')[0];
-  assert.match(branch,/if\(nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode,\s*engine_\.directRouteAuthorized\(\)&&!engine_\.hasBoundMixerRoute\(\)&&!callbackFault\)\)\s*nativeSetupRecoveryEpisode_=recoveryEpisode;/);
+  assert.match(branch,/const bool openedUnbound=engine_\.directRouteAuthorized\(\)&&!engine_\.hasBoundMixerRoute\(\)&&!callbackFault;/);
+  assert.match(branch,/if\(openedUnbound&&retainedOfflineAsioPanelReady\(\)&&[\s\S]*?startsWithIgnoreCase\("ASIO4ALL"\)\)[\s\S]*?setProperty\("action","audioDriverPanel"\)[\s\S]*?setProperty\("deviceGeneration",active\.getProperty\("deviceGeneration",\{\}\)\)[\s\S]*?openAsioPanel=\[safe,request\]\{if\(safe!=nullptr\)safe->onAction\(request\);\};/);
+  assert.match(branch,/if\(nativeMixerHost_->offerAudioIoRecovery\(recoveryEpisode,openedUnbound,std::move\(openAsioPanel\)\)\)\s*nativeSetupRecoveryEpisode_=recoveryEpisode;/);
   assert.doesNotMatch(branch,/presentAudioIoRecovery|applyCustomAudioDevice/);
   const present=host.split('bool offerAudioIoRecovery(')[1].split('void clearAudioIoRecovery')[0];
   assert.match(present,/!assistantHostShowing\(\)[\s\S]*?!smartIoToast.isShowing\(\)\)return false;[\s\S]*?smartIoRecoveryEpisode=episode;/);
-  assert.match(present,/if\(primaryOpenedUnbound\)\{[\s\S]*?offerDeviceSwitch\(\);\s*\}else requestRecoveryStandbyOutputs\(\);/);
+  assert.match(present,/if\(primaryOpenedUnbound\)\{\s*if\(openAsioPanel\)\{\s*asioRecoveryPanelAccept=std::move\(openAsioPanel\);\s*smartIoToast\.offerAsioRecoveryPanel\(\);\s*\}else\s*\{\s*smartIoSwitchAwaitingConsent=true;\s*smartIoToast\.offerDeviceSwitch\(\);\s*\}\s*\}else requestRecoveryStandbyOutputs\(\);/);
   assert.doesNotMatch(present,/nativeActive\(|showAssistant\(|openAudioIo|presentAudioIoRecovery|audioDeviceApply/);
   const use=host.split('void useSmartIoRecoveryOutput(')[1].split('bool showSmartIoToast')[0];
   assert.match(use,/const auto select=\[safe,episode,outputs,token,scope\][\s\S]*?standbyRecoverySelect[\s\S]*?dispatchFile/);
