@@ -47,6 +47,9 @@ on:
       - 'scripts/release_trust_manifest.py'
       - 'scripts/verify_browser_runtime_tree.py'
       - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/browser_runtime_parts.py'
+      - 'scripts/test_browser_runtime_parts.py'
+      - 'scripts/brave_source_archive.py'
       - 'scripts/stage_verified_browser_component.py'
       - 'scripts/tests/test_browser_runtime_installer_tree.py'
       - 'scripts/tests/test_prepare_split_browser_delivery.py'
@@ -98,6 +101,9 @@ on:
       - 'scripts/release_trust_manifest.py'
       - 'scripts/verify_browser_runtime_tree.py'
       - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/browser_runtime_parts.py'
+      - 'scripts/test_browser_runtime_parts.py'
+      - 'scripts/brave_source_archive.py'
       - 'scripts/stage_verified_browser_component.py'
       - 'scripts/tests/test_browser_runtime_installer_tree.py'
       - 'scripts/tests/test_prepare_split_browser_delivery.py'
@@ -138,6 +144,7 @@ jobs:
           python -m unittest discover -s tests -p test_release_trust_manifest.py -v
           python scripts/tests/test_browser_runtime_installer_tree.py
           python scripts/tests/test_prepare_split_browser_delivery.py
+          python scripts/test_browser_runtime_parts.py
           cmake --version
           python tests/test_m9_beta_qualification.py -v
           python scripts/build_approved_native_gui.py --out "$RUNNER_TEMP/current-approved-gui"

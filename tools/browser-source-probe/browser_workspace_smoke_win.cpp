@@ -157,8 +157,27 @@ int wmain(int argc,wchar_t** argv){
         if(!navigate("?second")||!wait([&]{return color(640,480,0x1f8060);}))return finish(33);
         faultStage="same-document-filter-off-again";
         if(!filter(false)||!wait([&]{return color(640,480,0xd88318);}))return finish(34);
+        const auto scripts=[&](int token,int intent,std::string_view suffix,Mail::ScriptPolicy expected){
+            Mail::Event event{};event.op=Mail::Op::scriptPolicy;event.a=token;event.b=intent;
+            if(target.size()+suffix.size()>=sizeof(event.text))return false;
+            std::size_t index=0;
+            for(const auto ch:target){if(ch>127)return false;event.text[index++]=static_cast<char>(ch);}
+            for(const auto ch:suffix)event.text[index++]=ch;
+            return m.push(event)&&wait([&]{return Mail::load(m.scriptPolicyAck)==Mail::scriptPolicyReceipt(token,expected);});
+        };
+        const auto reload=[&]{Mail::Event e{};e.op=Mail::Op::reload;return m.push(e);};
+        faultStage="site-script-query";
+        if(!scripts(1,0,"?second",Mail::ScriptPolicy::allowed))return finish(35);
+        faultStage="stale-site-script-intent";
+        if(!scripts(2,1,"?stale",Mail::ScriptPolicy::rejected))return finish(36);
+        faultStage="site-script-block-reload";
+        if(!scripts(3,1,"?second",Mail::ScriptPolicy::blocked)||!reload()||
+           !wait([&]{return color(640,480,0xc02b73);}))return finish(37);
+        faultStage="site-script-restore-reload";
+        if(!scripts(4,2,"?second",Mail::ScriptPolicy::allowed)||!reload()||
+           !wait([&]{return color(640,480,0xd88318);}))return finish(38);
         const auto status=finish(0);
-        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\\n";
+        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\nCEF_NATIVE_SITE_SCRIPT_POLICY_PASS\n";
         return status;
     }
 #endif

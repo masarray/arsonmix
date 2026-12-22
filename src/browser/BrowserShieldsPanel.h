@@ -6,14 +6,14 @@
 
 namespace armix::native_mixer {
 // Native modeless Shields panel: the BrowserRuntime receipt owns every
-// active state. General-script, phishing and fingerprinting controls are
-// explicitly unavailable, never cosmetic toggles that imply protection.
+// active state. The site JavaScript policy is independent of the ad filter.
+// Phishing and fingerprinting still require native browser integration.
 class BrowserShieldsPanel final : public juce::Component, private juce::Timer {
 public:
     static constexpr int panelWidth=354, expandedHeight=588;
     struct State {
-        juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter;
-        bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false;
+        juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter, scriptUrl;
+        bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false, scriptAvailable=false, scriptBlocked=false, scriptPending=false;
         bool operator==(const State&)const=default;
     };
 private:
@@ -94,8 +94,9 @@ private:
 public:
     BrowserShieldsPanel(std::function<State()> read, std::function<bool()> toggle,
                         std::function<void()> inspect={},
-                        std::function<void(const juce::String&)> editSite={})
-        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)){
+                        std::function<void(const juce::String&)> editSite={},
+                        std::function<void(const juce::String&,bool)> editScript={})
+        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)),editScript_(std::move(editScript)){
         setTitle("Perlindungan Browser");
         setDescription("Status filter global berdasarkan pengakuan engine, hitungan jaringan sesi dan aturan situs.");
         setOpaque(false);
@@ -121,7 +122,8 @@ public:
         inspectButton_.onClick=[this]{if(inspect_&&read_&&read_().canInspect)inspect_();};
         siteButton_.onClick=[this]{if(editSite_&&shownSiteToken_.isNotEmpty())editSite_(shownSiteToken_);timerCallback();};
         for(auto* control:{&toggleButton_,&helpButton_,&copyButton_,&advancedButton_,&globalButton_})addAndMakeVisible(*control);
-        for(auto* control:{&trackerButton_,&siteButton_,&inspectButton_,&defaultsButton_})addChildComponent(control);
+        scriptButton_.onClick=[this]{if(editScript_&&state_.scriptAvailable)editScript_(state_.scriptUrl,!state_.scriptBlocked);timerCallback();};
+        for(auto* control:{&trackerButton_,&siteButton_,&scriptButton_,&inspectButton_,&defaultsButton_})addChildComponent(control);
         relayout();timerCallback();startTimerHz(4);
     }
     ~BrowserShieldsPanel() override {stopTimer();}
@@ -153,7 +155,12 @@ public:
             y+=26;
             drawRow(g,y,"Iklan & pelacak lintas situs");y+=38;
             drawRow(g,y,"Blokir phishing",true);y+=38;
-            drawRow(g,y,"Blokir semua skrip",true);y+=38;
+            g.setColour(c(line));g.fillRect(16,y,322,1);
+            paintText(g,"Blokir skrip di situs ini",{16,y+1,242,20},13,state_.scriptAvailable?ink:muted);
+            paintText(g,state_.scriptPending?"Memeriksa aturan situs...":state_.scriptAvailable?
+                "Dapat mengganggu pemutar video.": "Belum tersedia",{16,y+20,270,15},10,dim);
+            if(!state_.scriptAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
+            y+=38;
             drawRow(g,y,"Blokir fingerprinting",true);y+=38;
             drawRow(g,y,"Kecualikan situs ini",false,42);
             if(!state_.canEditSite)drawSwitch(g,{294,float(y+10),44,22},state_.siteExcluded,false);
@@ -170,7 +177,7 @@ public:
         int y=248;if(helpExpanded_){inspectButton_.setBounds(242,y+19,86,28);y+=72;}
         advancedButton_.setBounds(0,y,354,42);y+=42;
         if(advancedExpanded_){
-            y+=26;trackerButton_.setBounds(294,y+8,44,22);y+=38*4;
+            y+=26;trackerButton_.setBounds(294,y+8,44,22);scriptButton_.setBounds(294,y+8+38*2,44,22);y+=38*4;
             siteButton_.setBounds(294,y+10,44,22);y+=42+24;
         }
         y+=20;globalButton_.setBounds(0,y,354,34);y+=34;
@@ -193,6 +200,7 @@ private:
     void refreshVisibility(){
         inspectButton_.setVisible(helpExpanded_&&state_.canInspect&&bool(inspect_));
         trackerButton_.setVisible(advancedExpanded_);
+        scriptButton_.setVisible(advancedExpanded_&&state_.scriptAvailable&&bool(editScript_));
         siteButton_.setVisible(advancedExpanded_&&state_.canEditSite&&bool(editSite_));
         defaultsButton_.setVisible(globalExpanded_);
     }
@@ -209,6 +217,7 @@ private:
             control->setToggleState(s.active,juce::dontSendNotification);
             control->setEnabled(s.canToggle&&!waiting);
         }
+        scriptButton_.setToggleState(s.scriptBlocked,juce::dontSendNotification);
         shownSiteToken_=s.canEditSite?s.siteToken:juce::String{};
         siteButton_.setToggleState(s.siteExcluded,juce::dontSendNotification);
         refreshVisibility();
@@ -216,12 +225,14 @@ private:
     }
     std::function<State()> read_;std::function<bool()> toggle_;std::function<void()> inspect_;
     std::function<void(const juce::String&)> editSite_;
+    std::function<void(const juce::String&,bool)> editScript_;
     State state_;
     std::unique_ptr<juce::Drawable> hostIcon_=icon(globeSvg);
     Control toggleButton_{Control::master,"Ubah filter iklan untuk semua situs"},
         helpButton_{Control::help,"Lihat detail perlindungan"},copyButton_{Control::copy,"Salin ringkasan Shields"},
         advancedButton_{Control::advanced,"Pengaturan lanjutan"},
         trackerButton_{Control::toggle,"Ubah filter iklan dan pelacak global"},
+        scriptButton_{Control::toggle,"Blokir JavaScript situs ini; dapat mengganggu video"},
         siteButton_{Control::toggle,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)"},
         globalButton_{Control::global,"Pengaturan default global"},
         defaultsButton_{Control::toggle,"Default Shields global"},
