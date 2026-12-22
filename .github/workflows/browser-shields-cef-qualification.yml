@@ -4,6 +4,8 @@ on:
     branches: ['feature/brave-shields-upstream-profile', 'feature/brave-shields-blocked-detail', 'feature/brave-shields-site-master']
     paths:
       - '.github/workflows/browser-shields-cef-qualification.yml'
+      - 'tests/browser_youtube_standard.test.mjs'
+      - 'tests/browser_webview_source_contract.test.cjs'
       - 'tools/browser-source-probe/document_filter_*.inc'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
       - 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'

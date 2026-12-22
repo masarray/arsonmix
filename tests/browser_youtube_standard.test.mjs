@@ -273,12 +273,14 @@ test('watch prefetch from resolve_url removes only ads inside the verified YouTu
     assert.equal(await new Response('https://www.youtube.com/youtubei/v1/resolve_url',raw).text(),raw);
 });
 
-test('Block ads checkmark requires the page registration receipt in addition to the network engine',()=>{
+test('Global ad setting distinguishes network-only receipt; site state requires exact broker receipt',()=>{
     const header=read('src/browser/NativeBrowserWorkspace.h');
     const status=header.split('AdFilter adFilter()noexcept{')[1].split('void restoreAdFilterPreference')[0];
     assert.match(status,/if\(flags&Mail::adFilterEnabled\)\s*return flags&Mail::adPageScriptRegistered\?AdFilter::on:AdFilter::networkOnly/);
-    assert.match(header,/filter==Filter::networkOnly\?"Block ads \(network only\)":"Block ads",\s*filter!=Filter::unavailable,filter==Filter::on/);
-    assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(adFilter\(\)==AdFilter::off\);\}/);
+    assert.match(header,/filter==Filter::unavailable\?"Global ad filter unavailable":"Block ads by default \(global\)",\s*filter!=Filter::unavailable,session\.adFilterPreference\(\)/);
+    assert.match(header,/out\.active=master==Master::inheritedOn\|\|master==Master::explicitOn/);
+    assert.match(header,/siteMasterGeneration_==generation_&&siteMasterUrl_==url&&\(ack>>8\)==siteMasterToken_/);
+    assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(!adFilterRequested_\);\}/);
 });
 
 test('broker rearms after a detached DevTools session and retries only known failures', () => {
