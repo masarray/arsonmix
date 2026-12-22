@@ -193,8 +193,14 @@ public:
     }
 
     // Render-clock consumer, sample-accurate bounded streaming polyphase FIR.
-    bool pull (float* const* render, int outputChannels, int frames,
-               std::uint64_t* observedSourceWrite = nullptr) noexcept
+    void pull (float* const* render, int outputChannels, int frames) noexcept
+    {
+        (void)pullWithReceipt(render, outputChannels, frames, nullptr);
+    }
+
+    // Browser-specific receipt uses the same render implementation.
+    bool pullWithReceipt (float* const* render, int outputChannels, int frames,
+                          std::uint64_t* observedSourceWrite) noexcept
     {
         if (frames <= 0 || render == nullptr || outputChannels < 1) return false;
         if (capacity_ == 0)

@@ -72,7 +72,7 @@ public:
                 }
             }
             std::uint64_t snapshot=0;
-            const bool starved=bridge_.pull(output,2,frames,&snapshot);
+            const bool starved=bridge_.pullWithReceipt(output,2,frames,&snapshot);
             if(state==state_.load(std::memory_order_acquire)){
                 if(starved){pendingGap_=true;starvationWrite_=snapshot;}
                 return;
