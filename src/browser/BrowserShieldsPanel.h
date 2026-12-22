@@ -139,11 +139,11 @@ public:
         g.setColour(c(body));g.fillRoundedRectangle(box.toFloat(),12.f);
         drawIcon(g,hostIcon_,{27,20,22,22});
         paintText(g,state_.host,{54,16,277,28},21,ink,true,juce::Justification::centred);
-        const auto status=state_.active?juce::String("Shields AKTIF · GLOBAL"):
-            state_.status.containsIgnoreCase("mati")?juce::String("Shields NONAKTIF · GLOBAL"):state_.status;
+        const auto status=state_.active?juce::String::fromUTF8("Shields AKTIF \xc2\xb7 GLOBAL"):
+            state_.status.containsIgnoreCase("mati")?juce::String::fromUTF8("Shields NONAKTIF \xc2\xb7 GLOBAL"):state_.status;
         paintText(g,status,{16,119,322,25},17,ink,true,juce::Justification::centred);
         g.setColour(c(lcd));g.fillRoundedRectangle(16.f,157.f,188.f,64.f,7.f);
-        paintText(g,state_.counter.isNotEmpty()?state_.counter:"—",{24,157,70,64},30,readback,false,juce::Justification::centred);
+        paintText(g,state_.counter.isNotEmpty()?state_.counter:juce::String::fromUTF8("\xe2\x80\x94"),{24,157,70,64},30,readback,false,juce::Justification::centred);
         paintText(g,"Permintaan\njaringan diblokir",{94,157,105,64},12,ink,false,juce::Justification::centredLeft,2);
         paintText(g,copyUntil_?"Ringkasan disalin.":"Jika situs bermasalah, coba nonaktifkan Shields.",
              {16,225,322,19},11,muted,false,juce::Justification::centred);
