@@ -407,6 +407,16 @@ public:
         resized();repaint();
     }
     void setDeviceSwitchCancel(){switchChoosing=true;manual.setButtonText(local("Cancel","Batal"));}
+    void offerAsioRecoveryPanel(){
+        offerRecovery("ASIO4ALL",local("The ASIO4ALL mixer route is not ready. Open its settings or choose Windows speakers.",
+            "Rute mixer ASIO4ALL belum siap. Buka pengaturan ASIO4ALL atau pilih speaker Windows."));
+        if(!recoveryShowing())return;
+        asioPanelPrompt=true;needsManualHelp=false;
+        useDevice.setButtonText(local("Open ASIO4ALL","Buka ASIO4ALL"));
+        manual.setButtonText(local("Choose speaker","Pilih speaker"));
+        useDevice.setVisible(true);manual.setVisible(true);
+        setTitle(caption());resized();repaint();
+    }
     void offerAsioReturn(const juce::String& device){
         offerRecovery(device,local("ASIO detected. Switch back?","Perangkat audio kamu sudah tersambung lagi. Mau saya pakai kembali?"));
         if(!recoveryShowing())return;
@@ -415,7 +425,7 @@ public:
     }
     void offerRecovery(const juce::String& suggested,const juce::String& reason={}){
         if(!isVisible()||dismissed)return;
-        startupPrompt=false;recommendedStartup=false;switchPrompt=false;switchChoosing=false;standbyConsent=false;
+        startupPrompt=false;recommendedStartup=false;switchPrompt=false;switchChoosing=false;standbyConsent=false;asioPanelPrompt=false;
         manual.setButtonText(local("Manual setup","Atur manual"));
         needsManualHelp=suggested.isEmpty()&&reason!="Looking for a replacement output";
         useDevice.setButtonText(local("Use this device","Pakai perangkat ini"));
@@ -647,6 +657,7 @@ public:
             case Stage::routeReady:return local("Audio is ready","Audio siap");
             case Stage::deviceReady:return local("Audio interface connected","Perangkat audio tersambung");
             case Stage::recovery:
+                if(asioPanelPrompt)return local("ASIO4ALL routing","Rute ASIO4ALL");
                 if(switchPrompt)return local("Change audio device?","Ganti perangkat audio?");
                 if(standbyConsent)return local("Use this output?","Pakai output ini?");
                 if(recommendedStartup)return local("Recommended output","Output disarankan");
@@ -957,7 +968,10 @@ private:
         syncLanguageControls();
         if(phase==Stage::standby)refreshIdle();
         else if(phase==Stage::recovery){
-            if(switchPrompt){
+            if(asioPanelPrompt){
+                useDevice.setButtonText(local("Open ASIO4ALL","Buka ASIO4ALL"));
+                manual.setButtonText(local("Choose speaker","Pilih speaker"));
+            }else if(switchPrompt){
                 useDevice.setButtonText(local("Yes","Ya"));
                 manual.setButtonText(local("No","Tidak"));
             }else{
@@ -1448,7 +1462,7 @@ private:
     bool startupPrompt=false,switchPrompt=false,inputOffer=false,quietMicOffer=false,soundPadOffer=false,soundPadHasStarterEffects=false,vocalOffer=false,browserAdOffer=false,needsManualHelp=false;
     RecoveryKey useDevice{"Use this device",true},manual{"Manual setup",false};
     Stage phase=Stage::standby;
-    bool standbyConsent=false;
+    bool standbyConsent=false,asioPanelPrompt=false;
     juce::String device{"Audio Asistant"},hint,playbackDevice,paintedPlaybackDevice,pendingRestoreDetail;
     juce::File positionFile;
     juce::Point<float> relative{1.f,1.f};

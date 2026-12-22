@@ -880,3 +880,22 @@ test('ASIO virtual reset permits one verified physical fallback even while DIREC
  const picker=main.split('void selectTemporaryStandbyOutput(')[1].split('void requestSecondaryInventory(')[0];
  assert.match(picker,/!engine_\.directRouteAuthorized\(\)\|\|!engine_\.hasBoundMixerRoute\(\)/);
 });
+
+test('ASIO4ALL recovery exposes explicit vendor panel and preserves newer offline FX on return',()=>{
+ const ready=main.split('bool retainedOfflineAsioPanelReady() const')[1].split('void showAsioControlPanel(')[0];
+ assert.match(ready,/logicalMixer_\.loaded\(\)&&!logicalMixer_\.readOnly\(\)/);
+ assert.match(ready,/engine_\.retainedNativeEpoch\(\)==retainedOfflineOwnerEpoch_/);
+ const panel=main.split('void showAsioControlPanel(')[1].split('void chooseStudioBackup()')[0];
+ assert.match(panel,/!retainedOfflineAsioPanelReady\(\)/);
+ assert.match(panel,/args.getProperty\("deviceGeneration",\{\}\)!=active.getProperty\("deviceGeneration",\{\}\)/);
+ assert.match(panel,/device->showControlPanel\(\)/);
+ assert.match(panel,/startOfflineRuntimeRestore\(mode,false,[\s\S]*?pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
+ assert.doesNotMatch(panel,/WM_CLOSE|PostMessage/);
+ assert.match(main,/q->setProperty\("action","audioDriverPanel"\)[\s\S]*?openAsioPanel=\[safe,request\]/);
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(host,/smartIoToast.onUseDevice=\[this\]\{\s*if\(asioRecoveryPanelAccept\)/);
+ assert.match(host,/smartIoToast.onManual=\[this\]\{\s*if\(asioRecoveryPanelAccept\)/);
+ const toast=read('src/native_mixer/NativeSmartIoToast.h');
+ assert.match(toast,/Buka ASIO4ALL/);
+ assert.match(toast,/Pilih speaker/);
+});

@@ -11420,6 +11420,12 @@ private:
         diagnostics_.record("SECONDARY_AUTO_RESTORED",intent.name);
         emitNotice("Additional output restored",false);
     }
+    bool retainedOfflineAsioPanelReady() const {
+        return !retainedOfflineFxActive_||
+            (logicalMixer_.loaded()&&!logicalMixer_.readOnly()&&
+             !retainedOfflineRecoveryReviewRequired_&&engine_.hasRetainedNativeSession()&&
+             engine_.retainedNativeEpoch()==retainedOfflineOwnerEpoch_&&engine_.allOutputsDisarmed());
+    }
     void showAsioControlPanel(const juce::var& args)
     {
         if(automaticDriverLifecycleBlocked())
@@ -11428,7 +11434,8 @@ private:
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
         if(nativeShowBusy_ || studioBackupBusy_ ||
-           mixerSessionWorker_.busy() || pendingRetainedFxCapture_ || retainedOfflineFxActive_ ||
+           mixerSessionWorker_.busy() || pendingRetainedFxCapture_ || logicalVendorEditor_ ||
+           !retainedOfflineAsioPanelReady() ||
            engine_.independentClockActive() || engine_.hasTemporaryDiagnosticDevice() ||
            engine_.isGraphSwitchPending() || !device || !device->isOpen() ||
            manager.getCurrentAudioDeviceType()!="ASIO" || !device->hasControlPanel() ||
@@ -11510,6 +11517,37 @@ private:
         bool recovered=false;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(sameDriver&&LiveAudioEngine::runtimeVst3IsolationRequired()){
+            // A durable detached workspace already owns newer FX state. It
+            // must use the same isolated restore transaction as Audio I/O Apply.
+            if(retainedOfflineFxActive_&&(!retainedOfflineAsioPanelReady()||!engine_.sameRetainedAsioDriver())){
+                finishPanel(false,!automaticDriverLifecycleBlocked());
+                return;
+            }
+            if(retainedOfflineFxActive_&&std::any_of(logicalMixer_.workspace().document().inserts.begin(),
+                   logicalMixer_.workspace().document().inserts.end(),[](const auto& fx){
+                       return armix::session::NativeMixerSessionFxRestore::usesExternalWorker(fx.catalogId);
+                   })){
+                const auto mode=MixerBindingMode::verifiedAsioRestart;
+                if(engine_.finishManualAudioSetup(mode,true)){
+                    const auto panelEpoch=engine_.dryRoutingLabEpoch();
+                    const auto error=startOfflineRuntimeRestore(mode,false,
+                        [this,finishPanel,panelEpoch](bool ok,const juce::String& failure){
+                            if(!pendingLiveApplyLease_)return;
+                            pendingLiveApplyLease_.reset();
+                            const bool ownsBinding=panelEpoch==engine_.dryRoutingLabEpoch()&&!automaticDriverLifecycleBlocked();
+                            if(!ok)diagnostics_.record("ASIO_PANEL_OFFLINE_RESTORE_FAILED",failure);
+                            finishPanel(ok&&ownsBinding,ownsBinding);
+                        });
+                    if(error.isEmpty()){
+                        pendingLiveApplyLease_.emplace(std::move(lease));
+                        emitApprovedNativeSnapshot();
+                        return;
+                    }
+                    diagnostics_.record("ASIO_PANEL_OFFLINE_RESTORE_FAILED",error);
+                }
+                finishPanel(false,!automaticDriverLifecycleBlocked());
+                return; // never synchronously instantiate old vendor state
+            }
             // Reuse the same Apply capture/restore lease for vendor panel
             // format changes; no synchronous vendor fallback.
             recovered=finishAudioSetupAndRecoverMixer(MixerBindingMode::exact,false,
@@ -25713,8 +25751,23 @@ private:
                         &&monotonicMilliseconds()>=assistantLossSpeechUntil_
 #endif
                 ){
-                    if(nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode,
-                        engine_.directRouteAuthorized()&&!engine_.hasBoundMixerRoute()&&!callbackFault))
+                    const bool openedUnbound=engine_.directRouteAuthorized()&&!engine_.hasBoundMixerRoute()&&!callbackFault;
+                    std::function<void()> openAsioPanel;
+                    if(openedUnbound&&retainedOfflineAsioPanelReady()&&
+                       state.getProperty("driver",{}).toString()=="ASIO"&&
+                       state.getProperty("outputDevice",{}).toString().startsWithIgnoreCase("ASIO4ALL")){
+                        const auto active=currentDeviceSnapshot();
+                        if(active.getProperty("hasControlPanel",false)==juce::var(true)){
+                            auto q=std::make_unique<juce::DynamicObject>();
+                            q->setProperty("action","audioDriverPanel");
+                            q->setProperty("driver",active.getProperty("playbackDevice",{}));
+                            q->setProperty("deviceGeneration",active.getProperty("deviceGeneration",{}));
+                            const juce::var request(q.release());
+                            auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                            openAsioPanel=[safe,request]{if(safe!=nullptr)safe->onAction(request);};
+                        }
+                    }
+                    if(nativeMixerHost_->offerAudioIoRecovery(recoveryEpisode,openedUnbound,std::move(openAsioPanel)))
                         nativeSetupRecoveryEpisode_=recoveryEpisode;
                 }
             }
