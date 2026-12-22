@@ -17,10 +17,10 @@ $Required = @('ArSonBrowser.dll','ArSonBrowser.exe','libcef.dll','icudtl.dat','r
 
 function Assert-PlainPath([string]$Path, [bool]$Directory) {
     $item = Get-Item -LiteralPath $Path -Force
-    if ($item.PSIsContainer -ne $Directory) { throw "Unexpected path type: $Path" }
+    if (($item -is [IO.DirectoryInfo]) -ne $Directory) { throw "Unexpected path type: $Path" }
     while ($null -ne $item) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link or junction is not allowed: $($item.FullName)" }
-        if ($item.PSIsContainer) { $item = $item.Parent } else { $item = $item.Directory }
+        if ($item -is [IO.DirectoryInfo]) { $item = $item.Parent } else { $item = $item.Directory }
     }
 }
 function Assert-MemberName([string]$Name) {
