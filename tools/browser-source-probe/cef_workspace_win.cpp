@@ -314,12 +314,14 @@ public:
 #endif
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
         browser_=b;
+        Mail::store(ui_.scriptPolicyAck,Mail::scriptPolicyReceipt(0,Mail::ScriptPolicy::available));
         if(awaitPrearmedCapture_)captureDeadline_=GetTickCount64()+8000;
         else publishReady();
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>)override{
+        Mail::store(ui_.scriptPolicyAck,0);
         mediaObservation_=nullptr;
         mediaRequest_=0;
         audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
@@ -832,6 +834,33 @@ private:
                 probeAdPage(b,e);
 #endif
                 break;
+            case O::scriptPolicy:{
+                // Read/modify/readback only the explicitly named current HTTP(S)
+                // top-level origin. Never change a default or trigger navigation.
+                using State=Mail::ScriptPolicy;
+                auto result=State::rejected;
+                const auto frame=b->GetMainFrame();
+                const auto token=e.a;
+                const auto url=std::string(e.text,strnlen(e.text,Mail::textSize));
+                CefURLParts parts;
+                if(token>0&&(e.b==0||e.b==1||e.b==2)&&frame&&
+                   url==frame->GetURL().ToString()&&webUrl(url)&&CefParseURL(url,parts)&&
+                   !CefString(&parts.host).empty()&&CefString(&parts.username).empty()&&CefString(&parts.password).empty()){
+                    if(auto context=h->GetRequestContext()){
+                        constexpr auto type=CEF_CONTENT_SETTING_TYPE_JAVASCRIPT;
+                        const auto prior=context->GetContentSetting(url,url,type);
+                        if(e.b==1&&prior==CEF_CONTENT_SETTING_VALUE_ALLOW)context->SetContentSetting(url,url,type,CEF_CONTENT_SETTING_VALUE_BLOCK);
+                        // Reset our per-site exception to the browser default;
+                        // do not override a browser/enterprise block with Allow.
+                        if(e.b==2&&prior==CEF_CONTENT_SETTING_VALUE_BLOCK)context->SetContentSetting(url,url,type,CEF_CONTENT_SETTING_VALUE_DEFAULT);
+                        const auto readback=context->GetContentSetting(url,url,type);
+                        if(readback==CEF_CONTENT_SETTING_VALUE_BLOCK)result=State::blocked;
+                        else if(readback==CEF_CONTENT_SETTING_VALUE_ALLOW)result=State::allowed;
+                    }
+                }
+                if(token>0)Mail::store(ui_.scriptPolicyAck,Mail::scriptPolicyReceipt(token,result));
+                break;
+            }
             case O::setAdFilter:
 #if defined(ARMIX_BROWSER_AD_FILTER)
                 setFilterWanted(e.a!=0);

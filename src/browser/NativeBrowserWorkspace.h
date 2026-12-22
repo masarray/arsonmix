@@ -291,6 +291,55 @@ public:
 #endif
         return false;
     }
+    enum class ScriptPolicy { unavailable,checking,allowed,blocked };
+    ScriptPolicy scriptPolicy(const juce::String& url){
+#if defined(_WIN32)
+        auto* m=ui_.get();
+        if(!m||!running()||url.isEmpty()||url!=lastConfirmedUrl_||
+           !(url.startsWith("https://")||url.startsWith("http://"))||
+           url.getNumBytesAsUTF8()>=Mail::textSize)return ScriptPolicy::unavailable;
+        const auto ack=Mail::load(m->scriptPolicyAck);
+        if(!ack)return ScriptPolicy::unavailable;
+        if(scriptPolicyGeneration_!=generation_||scriptPolicyUrl_!=url){
+            if(!sendScriptPolicy(url,0))return ScriptPolicy::unavailable;
+            return ScriptPolicy::checking;
+        }
+        if((ack>>8)!=scriptPolicyToken_)
+            return juce::Time::getMillisecondCounter()-scriptPolicyRequestedAt_<2000u?
+                ScriptPolicy::checking:ScriptPolicy::unavailable;
+        switch(static_cast<Mail::ScriptPolicy>(ack&255)){
+            case Mail::ScriptPolicy::allowed:return ScriptPolicy::allowed;
+            case Mail::ScriptPolicy::blocked:return ScriptPolicy::blocked;
+            default:return ScriptPolicy::unavailable;
+        }
+#else
+        juce::ignoreUnused(url);
+        return ScriptPolicy::unavailable;
+#endif
+    }
+    bool toggleScriptPolicy(const juce::String& url,bool block){
+#if defined(_WIN32)
+        const auto actual=scriptPolicy(url);
+        if(actual!=(block?ScriptPolicy::allowed:ScriptPolicy::blocked))return false;
+        return sendScriptPolicy(url,block?1:2);
+#else
+        juce::ignoreUnused(url,block);return false;
+#endif
+    }
+    void refreshScriptPolicy(){scriptPolicyUrl_.clear();}
+#if defined(_WIN32)
+    bool sendScriptPolicy(const juce::String& url,int intent){
+        auto* m=ui_.get();
+        if(!m||!running()||!Mail::load(m->scriptPolicyAck)||url!=lastConfirmedUrl_||
+           url.isEmpty()||url.getNumBytesAsUTF8()>=Mail::textSize)return false;
+        const int token=scriptPolicyToken_==0x7fffffff?1:scriptPolicyToken_+1;
+        Mail::Event e{};e.op=Mail::Op::scriptPolicy;e.a=token;e.b=intent;
+        std::memcpy(e.text,url.toRawUTF8(),url.getNumBytesAsUTF8());
+        if(!m->push(e))return false;
+        scriptPolicyToken_=token;scriptPolicyUrl_=url;scriptPolicyGeneration_=generation_;
+        scriptPolicyRequestedAt_=juce::Time::getMillisecondCounter();return true;
+    }
+#endif
     using SitePolicy=armix::browser::ShieldsSiteExceptions;
     juce::String siteExceptionToken(const juce::String& paintedUrl){
 #if defined(_WIN32)
@@ -480,7 +529,10 @@ private:
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
-    juce::String adProbeUrl_;
+    juce::String adProbeUrl_,scriptPolicyUrl_;
+    std::uint64_t scriptPolicyGeneration_{};
+    int scriptPolicyToken_{};
+    juce::uint32 scriptPolicyRequestedAt_{};
     bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
@@ -1239,6 +1291,12 @@ private:
         using R=BrowserRuntimeSession::SitePolicy::EditResult;
         const auto domain=juce::URL(lastObservedUrl_).getDomain().toStdString();
         BrowserRuntimeSession::SitePolicy validator;
+        const auto script=session.scriptPolicy(lastObservedUrl_);
+        using Script=BrowserRuntimeSession::ScriptPolicy;
+        out.scriptAvailable=script==Script::allowed||script==Script::blocked;
+        out.scriptBlocked=script==Script::blocked;
+        out.scriptPending=script==Script::checking;
+        out.scriptUrl=out.scriptAvailable?lastObservedUrl_:juce::String{};
         out.siteToken=session.siteExceptionToken(lastObservedUrl_);
         out.canEditSite=sitePolicyReadable_&&out.siteToken.isNotEmpty()&&validator.setExcluded(domain,false)==R::unchanged;
         if(out.canEditSite){
@@ -1279,7 +1337,7 @@ private:
     void dismissShields(){if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(nullptr);box->dismiss();}}
     void showShields(){
         if(shieldsBox_){dismissShields();return;}
-        siteMessage_.clear();
+        siteMessage_.clear();session.refreshScriptPolicy();
         sitePolicyReadable_=session.loadSiteExceptions(savedSitePolicy_);
         const auto safe=juce::Component::SafePointer<BrowserPanel>(this);
         auto panel=std::make_unique<BrowserShieldsPanel>(
@@ -1290,7 +1348,8 @@ private:
                 return true;
             },
             [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);},
-            [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);});
+            [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);},
+            [safe](const juce::String& url,bool block){if(safe&&safe->isShowing()&&url==safe->lastObservedUrl_)safe->session.toggleScriptPolicy(url,block);});
         // The reference popover is tall when advanced controls are expanded.
         // A small or high-DPI display gets a local scroll viewport, not clipped toggles.
         if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForPoint(shield.getScreenBounds().getCentre());

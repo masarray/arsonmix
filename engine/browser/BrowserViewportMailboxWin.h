@@ -3,13 +3,14 @@
 #if defined(_WIN32)
 #include "BrowserPcmMailboxWin.h"
 #include <new>
+#include <cstddef>
 namespace armix::browser {
 // Message-thread-only viewport transport. Separate from the realtime PCM
 // mailbox. Fixed-size shared ABI, no pointers, no cross-process window parent.
 struct BrowserViewportMailbox final {
     static constexpr LONG64 signature=0x41524d4958565058LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
-    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage};
+    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage,scriptPolicy};
     // Extend the key event in place. Older hosts still send phase=0, and
     // new hosts only send Win32 phases after the broker advertises support.
     enum class KeyPhase:int {legacy,down,text,up};
@@ -46,6 +47,13 @@ struct BrowserViewportMailbox final {
     }
     struct Event {Op op{};int a{},b{},c{},d{},modifiers{};char text[textSize]{};};
     alignas(64) volatile LONG64 magic{},geometry{},visible{},closing{},ready{},frameSerial{},read{},write{},startupStage{},heartbeat{},zoomPercent{};
+    // Occupies existing alignment padding (legacy frameBusy offset verified below).
+    // Broker-only receipt: low byte state, high bits opaque positive request token.
+    enum class ScriptPolicy : std::uint8_t { unsupported=0, available=1, allowed=2, blocked=3, rejected=4 };
+    static constexpr LONG64 scriptPolicyReceipt(int token,ScriptPolicy value) noexcept {
+        return (LONG64(token)<<8)|static_cast<LONG64>(value);
+    }
+    volatile LONG64 scriptPolicyAck{};
     alignas(64) volatile LONG frameBusy{};
     int frameWidth{},frameHeight{};
     char url[textSize]{};
@@ -76,6 +84,13 @@ struct BrowserViewportMailbox final {
         store(read,r+1);return true;
     }
 };
+// The old ABI's aligned prefix, compile-only; check on the actual compiler
+// rather than assuming how MSVC applies alignas to multiple declarators.
+struct BrowserViewportLegacyPrefix {
+    alignas(64) volatile LONG64 magic{},geometry{},visible{},closing{},ready{},frameSerial{},read{},write{},startupStage{},heartbeat{},zoomPercent{};
+    alignas(64) volatile LONG frameBusy{};
+};
+static_assert(offsetof(BrowserViewportMailbox,frameBusy)==offsetof(BrowserViewportLegacyPrefix,frameBusy));
 class BrowserViewportMapping final {
 public:
     BrowserViewportMapping()=default;

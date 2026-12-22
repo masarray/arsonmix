@@ -428,7 +428,8 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(view,/canToggle=false, active=false, canInspect=false/);
  assert.match(view,/inspectButton_\.setVisible\(helpExpanded_&&state_\.canInspect&&bool\(inspect_\)\)/);
  assert.match(view,/drawRow\(g,y,"Blokir phishing",true\)/);
- assert.match(view,/drawRow\(g,y,"Blokir semua skrip",true\)/);
+ assert.match(view,/"Blokir skrip di situs ini"/);
+ assert.match(view,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
  assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
  assert.match(view,/Belum tersedia/);
  assert.match(view,/toggleButton_\.onClick=flip;trackerButton_\.onClick=flip;defaultsButton_\.onClick=flip/);
@@ -527,4 +528,27 @@ test("Brave dynamic cosmetic IPC uses exact origin/nonce and broker-owned except
  assert.match(style,/!waiting/);
  assert.doesNotMatch(style,/setInterval\(/);
  assert.match(rust,/hidden_class_id_selectors\(classes,ids,&exceptions\)/);
+});
+
+test("native per-origin JavaScript setting uses a bounded exact-page receipt and does not force reload",()=>{
+ const mail=read("engine/browser/BrowserViewportMailboxWin.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const smoke=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ assert.match(mail,/scriptPolicyAck\{\}/);
+ assert.match(mail,/offsetof\(BrowserViewportMailbox,frameBusy\)==offsetof\(BrowserViewportLegacyPrefix,frameBusy\)/);
+ const setting=broker.slice(broker.indexOf("case O::scriptPolicy:"),broker.indexOf("case O::setAdFilter:"));
+ assert.match(setting,/url==frame->GetURL\(\).ToString\(\)/);
+ assert.match(setting,/CEF_CONTENT_SETTING_TYPE_JAVASCRIPT/);
+ assert.match(setting,/GetContentSetting\(url,url,type\)/);
+ assert.match(setting,/SetContentSetting\(url,url,type,CEF_CONTENT_SETTING_VALUE_BLOCK\)/);
+ assert.match(setting,/SetContentSetting\(url,url,type,CEF_CONTENT_SETTING_VALUE_DEFAULT\)/);
+ assert.match(setting,/scriptPolicyReceipt\(token,result\)/);
+ assert.doesNotMatch(setting,/Reload\(|LoadURL\(|ExecuteJavaScript|audio_/);
+ assert.match(host,/scriptPolicyGeneration_!=generation_\|\|scriptPolicyUrl_!=url/);
+ assert.match(host,/\(ack>>8\)!=scriptPolicyToken_/);
+ assert.match(host,/url==safe->lastObservedUrl_/);
+ assert.match(panel,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
+ assert.match(smoke,/CEF_NATIVE_SITE_SCRIPT_POLICY_PASS/);
 });
