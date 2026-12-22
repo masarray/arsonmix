@@ -236,6 +236,12 @@ int wmain(int argc,wchar_t** argv){
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
     const bool hasAdFilter=(Mail::load(m.ready)&Mail::adFilterProtocol)!=0;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+    constexpr bool standardRequired=true;
+    if(!hasAdFilter){faultStage="standard-runtime-no-filter-protocol";return finish(23);}
+#else
+    constexpr bool standardRequired=false;
+#endif
     if(hasAdFilter){
         faultStage="ad-filter-toggle-live-pcm";
         const auto framesBefore=ingress.transferredFrames();
@@ -345,6 +351,6 @@ int wmain(int argc,wchar_t** argv){
     if(!ingress.tryReap())return finish(19);
     render();if(!graphOk||!micOnly)return finish(19);
     const auto code=finish(0);if(code||!graphOk)return code?code:16;
-    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"keyboardTextExactlyOnce\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true,\"adFilterTogglePreservedPcm\":"<<(hasAdFilter?"true":"false")<<"}\n";
+    std::ofstream("browser-workspace-receipt.json")<<"{\"pass\":true,\"actualCefFrame\":true,\"pointerInput\":true,\"keyboardTextExactlyOnce\":true,\"pcmCaptured\":true,\"resize\":true,\"hideShowSameProcess\":true,\"cleanExit\":true,\"jobLimits\":true,\"heartbeatStall\":true,\"forcedTreeExit\":true,\"micContinued\":true,\"sameProfileRestart\":true,\"zoomReadbackReset\":true,\"hiddenPcmContinued\":true,\"closeMicContinued\":true,\"closeTreeAndWorkerReaped\":true,\"adFilterTogglePreservedPcm\":"<<(hasAdFilter?"true":"false")<<",\"adFilterBraveStandardProfile\":"<<(standardRequired?"true":"false")<<"}\n";
     std::cout<<"CEF_WORKSPACE_FRAME_INPUT_PCM_RESIZE_HIDE_SHOW_PASS\n";return 0;
 }

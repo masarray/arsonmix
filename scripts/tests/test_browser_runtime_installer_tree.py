@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import json
+import hashlib
+import zipfile
 from pathlib import Path
 import shutil
 import sys
@@ -8,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_browser_runtime_tree import SDK, REQUIRED, RECEIPT, RUNTIME_MANIFEST, digest, verify
+from brave_source_archive import SCOPE, verify_archive
 
 SOURCE = "a" * 40
 
@@ -42,6 +45,69 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
         self.write_build(browserRuntimeDelivery="VERIFIED",
                          browserRuntime={"sourceCommit": SOURCE, "sdkSha256": SDK, "manifestSha256": digest(manifest)})
         return files
+
+    def make_brave_archive(self, mutated=False):
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        profile = {"schema": 2, "lists": []}
+        entries, components = {}, {}
+        for i, letter in enumerate("abcdefgh"):
+            name = letter * 32 + ("-list.txt" if i < 7 else "-resources.json")
+            data = ("official fixture " + letter).encode()
+            entries[name] = data
+            row = {"file": name, "sha256": sha(data)}
+            components[name] = {"sha256": sha(data), "bytes": len(data), "version": "1.0.1"}
+            if i < 7:
+                profile["lists"].append(row)
+            else:
+                profile["resources"] = row
+        entries["profile.json"] = json.dumps(profile).encode()
+        entries["catalog.json"] = b"official fixture catalogue"
+        profile_sha = sha(entries["profile.json"])
+        receipt = {"schema": 1, "engine": "adblock-rust-0.13.7", "scope": SCOPE,
+                   "profileSha256": profile_sha, "catalogSha256": sha(entries["catalog.json"]),
+                   "components": components, "publicReleaseAuthorized": False}
+        entries["SOURCE_RECEIPT.json"] = json.dumps(receipt).encode()
+        if mutated:
+            entries["a" * 32 + "-list.txt"] = b"corrupted component"
+        archive = self.runtime / "AD-FILTER-SOURCES.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            for name, content in entries.items():
+                z.writestr(name, content)
+        return archive, profile_sha
+
+    def write_brave_runtime(self, files, archive, profile_sha):
+        notices = self.runtime / "AD-FILTER-NOTICES.txt"
+        notices.write_text("fixture notice")
+        files.update({archive.name: digest(archive), notices.name: digest(notices)})
+        self.write_runtime(files)
+        manifest = self.runtime / RUNTIME_MANIFEST
+        m = json.loads(manifest.read_text())
+        m["workspaceReceipt"].update(adFilterBraveStandardProfile=True, adFilterTogglePreservedPcm=True)
+        m["braveProfile"] = {"profileSha256": profile_sha, "sourceArchiveSha256": digest(archive), "scope": SCOPE}
+        manifest.write_text(json.dumps(m))
+        self.write_build(browserRuntimeDelivery="VERIFIED",
+                         browserRuntime={"sourceCommit": SOURCE, "sdkSha256": SDK, "manifestSha256": digest(manifest)})
+
+    def test_brave_profile_archive_exact_content_and_receipt(self):
+        files = self.stage()
+        archive, profile_sha = self.make_brave_archive()
+        self.write_brave_runtime(files, archive, profile_sha)
+        self.assertEqual(verify_archive(archive, profile_sha)["sourceArchiveSha256"], digest(archive))
+        self.assertEqual(verify(self.root, SOURCE), len(files))
+        with self.assertRaisesRegex(ValueError, "profile digest mismatch"):
+            verify_archive(archive, "f" * 64)
+        archive, profile_sha = self.make_brave_archive(mutated=True)
+        # Even recomputing outer file/manifest hashes cannot admit altered component bytes.
+        self.write_brave_runtime(files, archive, profile_sha)
+        with self.assertRaisesRegex(ValueError, "component mismatch"):
+            verify(self.root, SOURCE)
+
+    def test_source_archive_without_standard_receipt_is_rejected(self):
+        files = self.stage()
+        archive, _ = self.make_brave_archive()
+        self.write_runtime({**files, archive.name: digest(archive)})
+        with self.assertRaisesRegex(ValueError, "Brave Standard"):
+            verify(self.root, SOURCE)
 
     def test_legacy_missing_runtime_remains_valid(self):
         self.assertEqual(verify(self.root, SOURCE), 0)

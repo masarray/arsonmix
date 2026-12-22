@@ -6,6 +6,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from release_trust_manifest import HEX, SHA, json_file, safe_member_part
+from brave_source_archive import verify_archive
 
 SDK = "fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e"
 RUNTIME_MANIFEST = "CEF_RUNTIME_PROVENANCE.json"
@@ -83,6 +84,16 @@ def verify(root, expected, reference=None):
         actual.add(name)
     if actual != files.keys():
         raise ValueError("Browser runtime payload missing")
+    brave = manifest.get("braveProfile")
+    archive_name = "AD-FILTER-SOURCES.zip"
+    if brave is not None or archive_name in files or receipt.get("adFilterBraveStandardProfile"):
+        if (not isinstance(brave, dict) or archive_name not in files
+                or "AD-FILTER-NOTICES.txt" not in files
+                or receipt.get("adFilterBraveStandardProfile") is not True
+                or receipt.get("adFilterTogglePreservedPcm") is not True
+                or brave.get("sourceArchiveSha256") != files[archive_name]
+                or verify_archive(runtime / archive_name, brave.get("profileSha256")) != brave):
+            raise ValueError("Brave Standard packaged-source evidence mismatch")
     return len(actual)
 
 

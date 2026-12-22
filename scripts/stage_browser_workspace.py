@@ -6,6 +6,7 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
+from brave_source_archive import verify_archive
 
 
 def digest(p):
@@ -22,6 +23,8 @@ def main():
     p.add_argument("--sdk-sha", required=True)
     p.add_argument("--receipt", type=Path, required=True)
     p.add_argument("--ad-filter-notices", type=Path)
+    p.add_argument("--brave-source-archive", type=Path)
+    p.add_argument("--brave-profile-sha")
     a = p.parse_args()
     root = a.dist / "BrowserRuntime"
     if root.exists():
@@ -34,6 +37,13 @@ def main():
     receipt = json.loads(a.receipt.read_text(encoding="utf-8"))
     if not all(receipt.get(k) is True for k in ("pass", "actualCefFrame", "pointerInput", "pcmCaptured", "resize", "hideShowSameProcess", "cleanExit", "jobLimits", "heartbeatStall", "forcedTreeExit", "micContinued", "sameProfileRestart", "zoomReadbackReset", "hiddenPcmContinued", "closeMicContinued", "closeTreeAndWorkerReaped")):
         raise SystemExit("Missing real broker workspace proof")
+    brave = None
+    if a.brave_source_archive or a.brave_profile_sha or receipt.get("adFilterBraveStandardProfile"):
+        if (not a.brave_source_archive or not a.brave_profile_sha or not a.ad_filter_notices
+                or receipt.get("adFilterBraveStandardProfile") is not True
+                or receipt.get("adFilterTogglePreservedPcm") is not True):
+            raise SystemExit("Incomplete Brave Standard PCM/source receipt")
+        brave = verify_archive(a.brave_source_archive, a.brave_profile_sha)
     root.mkdir()
     inventory = {}
     for src in sorted(a.build.rglob("*")):
@@ -70,8 +80,17 @@ def main():
         dst = root / "AD-FILTER-NOTICES.txt"
         shutil.copyfile(a.ad_filter_notices, dst)
         inventory[dst.name] = digest(dst)
+    if brave:
+        dst = root / "AD-FILTER-SOURCES.zip"
+        shutil.copyfile(a.brave_source_archive, dst)
+        if digest(dst) != brave["sourceArchiveSha256"]:
+            raise SystemExit("Brave source archive changed during staging")
+        inventory[dst.name] = digest(dst)
     provenance = root / "CEF_RUNTIME_PROVENANCE.json"
-    provenance.write_text(json.dumps({"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "files": inventory, "workspaceReceipt": receipt}, indent=2) + "\n", encoding="utf-8")
+    proof = {"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "files": inventory, "workspaceReceipt": receipt}
+    if brave:
+        proof["braveProfile"] = brave
+    provenance.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
     manifest["browserRuntimeDelivery"] = "VERIFIED"
     manifest["browserRuntime"] = {"sourceCommit": a.source, "sdkSha256": a.sdk_sha, "manifestSha256": digest(provenance), "physicalFat": "PENDING"}
     (a.dist / "BUILD_PROVENANCE.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

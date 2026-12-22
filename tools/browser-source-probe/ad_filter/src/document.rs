@@ -64,6 +64,15 @@ pub extern "C" fn armix_ad_filter_standard_ready() -> i32 {
     i32::from(STANDARD.get().is_some())
 }
 
+// Runtime state reports actual classified engine readiness, never a fallback.
+#[no_mangle]
+pub extern "C" fn armix_ad_filter_standard_state() -> i32 {
+    if DATA.is_empty() || DEFAULT.is_empty() || ADDITIONAL.is_empty() { return -1; }
+    if STANDARD.get().is_some() { return 1; }
+    if ENGINE.get().is_some() { return -1; }
+    0
+}
+
 /// 1 cancel, 0 allow, -1 no Standard snapshot. Pointers readable for stated lengths.
 #[no_mangle]
 pub unsafe extern "C" fn armix_ad_filter_standard_match(
