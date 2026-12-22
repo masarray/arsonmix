@@ -45,15 +45,27 @@ private:
     }
     static void drawSwitch(juce::Graphics& g,juce::Rectangle<float> r,bool value,bool enabled){
         const float rad=r.getHeight()*.5f;
-        const auto color=c(value?activeGreen:off);
-        g.setColour(enabled?color:color.withAlpha(.50f));
-        g.fillRoundedRectangle(r,rad);
+        const auto alpha=enabled?1.f:.48f;
+        // Subtle moulded track, no blur/filter or raster dependency.
+        juce::ColourGradient track(c(value?0xff12bd4e:0xff536064).withAlpha(alpha),
+            r.getCentreX(),r.getY(),c(value?activeGreen:0xff849093).withAlpha(alpha),
+            r.getCentreX(),r.getBottom(),false);
+        g.setGradientFill(track);g.fillRoundedRectangle(r,rad);
         const float gap=2.f,diameter=r.getHeight()-2.f*gap;
         const float x=value?r.getRight()-gap-diameter:r.getX()+gap;
         auto knob=juce::Rectangle<float>(x,r.getY()+gap,diameter,diameter);
-        g.setColour(juce::Colours::black.withAlpha(enabled?.23f:.10f));
+        // Two fixed contact shadows sit BELOW the sculpted white cap.
+        g.setColour(juce::Colours::black.withAlpha(enabled?.15f:.07f));
+        g.fillEllipse(knob.translated(0,1.5f).expanded(.35f));
+        g.setColour(juce::Colours::black.withAlpha(enabled?.27f:.10f));
         g.fillEllipse(knob.translated(0,1.f));
-        g.setColour(juce::Colours::white.withAlpha(enabled?1.f:.45f));g.fillEllipse(knob);
+        g.setColour(juce::Colours::white.withAlpha(enabled?.98f:.40f));
+        g.fillEllipse(knob);
+        auto face=knob.reduced(.8f);
+        juce::ColourGradient cap(c(0xffe4ebeb).withAlpha(enabled?1.f:.46f),
+            face.getX(),face.getY(),juce::Colours::white.withAlpha(enabled?1.f:.46f),
+            face.getRight(),face.getBottom(),false);
+        g.setGradientFill(cap);g.fillEllipse(face);
     }
     class Control final:public juce::Button {
     public:
@@ -68,8 +80,8 @@ private:
         void paintButton(juce::Graphics& g,bool over,bool down)override{
             auto r=getLocalBounds().toFloat();
             if(kind_==master||kind_==toggle){
-                // The master has a generous hit area but the same visible track as other rows.
-                drawSwitch(g,kind_==master?r.withSizeKeepingCentre(42.f,20.f):r.reduced(1.f),getToggleState(),isEnabled());
+                // Same moulded style; the global switch is one visual size larger.
+                drawSwitch(g,kind_==master?r.withSizeKeepingCentre(56.f,28.f):r.reduced(1.f),getToggleState(),isEnabled());
                 return;
             }
             auto background=c(tile);
@@ -175,7 +187,7 @@ public:
         if(globalExpanded_)drawRow(g,y,"Default Shields global",false,38);
     }
     void resized()override{
-        toggleButton_.setBounds(288,52,54,34);helpButton_.setBounds(208,counterY,62,64);copyButton_.setBounds(274,counterY,64,64);
+        toggleButton_.setBounds(276,51,66,36);helpButton_.setBounds(208,counterY,62,64);copyButton_.setBounds(274,counterY,64,64);
         int y=contentTop;if(helpExpanded_){inspectButton_.setBounds(242,y+19,86,28);y+=72;}
         advancedButton_.setBounds(0,y,354,42);y+=42;
         if(advancedExpanded_){

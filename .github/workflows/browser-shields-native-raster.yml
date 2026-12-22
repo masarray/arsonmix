@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   raster:
-    if: github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qualification/browser-shields-native-raster' || github.head_ref == 'fix/browser-shields-compact-header')
+    if: github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'qualification/browser-shields-native-raster' || github.head_ref == 'fix/browser-shields-compact-header' || github.head_ref == 'fix/retained-asio-panel-recovery-20261222')
     runs-on: windows-2022
     timeout-minutes: 12
     steps:

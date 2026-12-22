@@ -47,11 +47,13 @@ int main(int argc,char** argv){
     if(!master||!tracker||!adv||!help||!probe||!exception||!global||!defaults)return 4;
     if(!master->getToggleState()||!tracker->getToggleState()||!master->isEnabled()||
        p.getHeight()!=Panel::expandedHeight||probe->isVisible()||defaults->isVisible())return 5;
-    if(master->getBounds()!=juce::Rectangle<int>(288,52,54,34)||tracker->getWidth()!=44||
+    if(master->getBounds()!=juce::Rectangle<int>(276,51,66,36)||tracker->getWidth()!=44||
        !capture(p,out.getChildFile("shields-active.png")))return 6;
     const auto activeRaster=p.createComponentSnapshot(p.getLocalBounds(),true,1.0f);
-    // Exact approved console green, sampled inside the solid track (away from thumb/glow).
-    if(activeRaster.getPixelAt(304,69)!=juce::Colour(0xff29f960))return 15;
+    // Graduated green track and bright white raised cap, sampled away from edges.
+    const auto track=activeRaster.getPixelAt(291,69),cap=activeRaster.getPixelAt(323,69);
+    if(track.getGreen()<190||track.getGreen()<track.getRed()+80||track.getGreen()<track.getBlue()+60||
+       cap.getRed()<220||cap.getGreen()<220||cap.getBlue()<220)return 15;
     // Calling each real button callback exercises the same production handler.
     // Async engine ACK is deliberately not fabricated.
     master->onClick();
