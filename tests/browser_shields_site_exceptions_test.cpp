@@ -46,6 +46,34 @@ constexpr bool rejectsOversizedFile(){
 }
 static_assert(rejectsOversizedFile());
 
+constexpr bool editorRoundTrip() {
+    using R = ShieldsSiteExceptions::EditResult;
+    auto policy = exceptions;
+    if (policy.setExcluded("WWW.EXAMPLE.COM.", false) != R::changed ||
+        policy.contains("www.example.com") || !policy.contains("mixed.test")) return false;
+    if (policy.setExcluded("www.example.com.external", true) != R::changed ||
+        policy.setExcluded("WWW.EXAMPLE.COM.EXTERNAL", true) != R::unchanged ||
+        policy.setExcluded("www.example.com:443", true) != R::invalidHost) return false;
+    if (ShieldsSiteExceptions::parseChecked("valid.test\n*.invalid.test", policy) ||
+        !policy.contains("www.example.com.external")) return false;
+    const auto serialized = policy.serialize();
+    if (serialized.view() != "mixed.test\nwww.youtube.com\nwww.example.com.external\n") return false;
+    ShieldsSiteExceptions restored;
+    return ShieldsSiteExceptions::parseChecked(serialized.view(), restored) &&
+           restored.contains("www.youtube.com") && !restored.contains("www.example.com") &&
+           ShieldsSiteExceptions::parseChecked("", restored) && restored.empty();
+}
+static_assert(editorRoundTrip());
+constexpr bool editorAtCapacity() {
+    using R = ShieldsSiteExceptions::EditResult;
+    auto full = ShieldsSiteExceptions::parse("a.test\nb.test\nc.test\nd.test\ne.test\nf.test\ng.test\nh.test\n"
+        "i.test\nj.test\nk.test\nl.test\nm.test\nn.test\no.test\np.test");
+    return full.setExcluded("q.test", true) == R::full && !full.contains("q.test") &&
+           full.setExcluded("a.test", false) == R::changed &&
+           full.setExcluded("q.test", true) == R::changed && full.contains("q.test");
+}
+static_assert(editorAtCapacity());
+
 int main(int argc,char** argv) {
     if(argc<2)return 1;
     // Runtime parse of process input, not just constexpr evaluations.
