@@ -1,0 +1,1502 @@
+{
+  "schema": 1,
+  "warning": "Representative native patch compatibility and upstream dependency evidence only, not a complete build recipe or Shields parity claim.",
+  "repositories": {
+    "brave": {
+      "repository": "brave/brave-core",
+      "revision": "84c4b9af378e546d7f8ed4b52e0f7a6d0f0e45c7"
+    },
+    "cef": {
+      "repository": "chromiumembedded/cef",
+      "revision": "69a489b1dd77e5af1f2523665120b4f882cd39d6"
+    },
+    "chromium_brave": {
+      "repository": "chromium/chromium",
+      "revision": "fb096c0011f9d50f0a264a9376420cdea9c421e3",
+      "version": "156.0.8078.80"
+    },
+    "chromium_cef": {
+      "repository": "chromium/chromium",
+      "revision": "1a2e4e6fe632976b81792a677a258fff32de7c05",
+      "version": "156.0.8078.129"
+    }
+  },
+  "patch_probes": [
+    {
+      "patch": "patches/third_party-blink-renderer-modules-webaudio-audio_buffer.cc.patch",
+      "target": "third_party/blink/renderer/modules/webaudio/audio_buffer.cc",
+      "old": "7a899b0d8cf249d1a01bbc08be8e83e23e6735d9",
+      "new": "f308677638f4c99de91e28a6a3fed3a6117707aa"
+    },
+    {
+      "patch": "patches/third_party-blink-renderer-core-html-canvas-html_canvas_element.cc.patch",
+      "target": "third_party/blink/renderer/core/html/canvas/html_canvas_element.cc",
+      "old": "2a5404e4cf7c111f20515886466bc45610d6a5b6",
+      "new": "7816a08d266a06da9ecabc0d1405f914245750c6"
+    },
+    {
+      "patch": "patches/third_party-blink-renderer-core-BUILD.gn.patch",
+      "target": "third_party/blink/renderer/core/BUILD.gn",
+      "old": "056bd22809479eac64251cfc67f37336c4438424",
+      "new": "5d512b71799ea2f622ede451a4277bed7327dacf"
+    },
+    {
+      "patch": "patches/components-content_settings-core-browser-content_settings_registry.cc.patch",
+      "target": "components/content_settings/core/browser/content_settings_registry.cc",
+      "old": "53b0e2ca5589c7a053b63f4978446caed4c9fbe6",
+      "new": "999936d0058ac3d22a5d8618189321d1a0113b4b"
+    },
+    {
+      "patch": "patches/components-content_settings-core-common-cookie_settings_base.cc.patch",
+      "target": "components/content_settings/core/common/cookie_settings_base.cc",
+      "old": "2c67a2ff7edb5395befa2dcb39d4d8c6839aa8ab",
+      "new": "a28ddc46a5edabf026efff1204baa1e7f297c10f"
+    },
+    {
+      "patch": "patches/content-browser-websockets-websocket_connector_impl.cc.patch",
+      "target": "content/browser/websockets/websocket_connector_impl.cc",
+      "old": "e756aaf3ee05579c495f971c3eeed547fc30944e",
+      "new": "2a8719984493017f51232f92b97a61975750ee2b"
+    },
+    {
+      "patch": "patches/content-browser-loader-reconnectable_url_loader_factory.cc.patch",
+      "target": "content/browser/loader/reconnectable_url_loader_factory.cc",
+      "old": "0622229224bf66a24e44a7f6300df0882cb03cde",
+      "new": "984d9b5e955878e0430ced06b4d11876faab56e3"
+    },
+    {
+      "patch": "patches/components-content_settings-renderer-content_settings_agent_impl.h.patch",
+      "target": "components/content_settings/renderer/content_settings_agent_impl.h",
+      "old": "3ced460d08410b479f0c3656088b8ada5c3125b1",
+      "new": "8de32f03b8cb59cda1b4f3f024190fbf94704208"
+    },
+    {
+      "patch": "patches/components-content_settings-core-common-content_settings.h.patch",
+      "target": "components/content_settings/core/common/content_settings.h",
+      "old": "882dc2e387774b15feb0386a853e61c15e94f89e",
+      "new": "a2341c32232875fc474e0799afccce43484474bf"
+    },
+    {
+      "patch": "patches/components-content_settings-core-browser-content_settings_pref.cc.patch",
+      "target": "components/content_settings/core/browser/content_settings_pref.cc",
+      "old": "e3aace9b7c369f348bbd7e7352d3cd7572e0db54",
+      "new": "83a9651126d70e1e9e6aab378e3784d7543221e3"
+    },
+    {
+      "patch": "patches/components-content_settings-core-common-content_settings_enums.mojom.patch",
+      "target": "components/content_settings/core/common/content_settings_enums.mojom",
+      "old": "a89fcd8ffa3c02cdc9ffe2fcbf9ecaa65956c9dc",
+      "new": "dedf4af5241a226f9ce2b9a24d2f07744aabb791"
+    }
+  ],
+  "sources": [
+    {
+      "repo": "brave",
+      "path": "browser/brave_shields/brave_shields_tab_helper.cc",
+      "category": "site-global-policy",
+      "git_blob_sha1": "c24aa3f09b8e43c4a1f85c34e7f7629032aa51f0",
+      "bytes": 20239,
+      "sha256": "12604880cbd8df4d70db66a37e60bfd691a65118a93dee5f7eba496fb952be04"
+    },
+    {
+      "repo": "brave",
+      "path": "browser/net/brave_ad_block_csp_network_delegate_helper.cc",
+      "category": "network-rules",
+      "git_blob_sha1": "2f15d3f20377be4064397f7ff52d0e969443b957",
+      "bytes": 4708,
+      "sha256": "4760aafe3160735a44433376a03fee08c5051fe13d52693f17a1712eb53b29aa"
+    },
+    {
+      "repo": "brave",
+      "path": "browser/net/brave_ad_block_tp_network_delegate_helper.cc",
+      "category": "network-rules",
+      "git_blob_sha1": "22b123bc93c898e2fc4ed0f87b83e8587cbdd43c",
+      "bytes": 19761,
+      "sha256": "b1639961e12dd30091ffef9bf4d3ffd50c720efe8b5ea396c173bc0d6ed97dad"
+    },
+    {
+      "repo": "brave",
+      "path": "browser/net/brave_proxying_url_loader_factory.cc",
+      "category": "network-rules",
+      "git_blob_sha1": "7511921f6e7c0da50f99cde08aff99befda7d5a5",
+      "bytes": 35947,
+      "sha256": "112727bf98f5da697ab6ba6f254d5b8fd7da797e54f6df623a93384685085ea3"
+    },
+    {
+      "repo": "brave",
+      "path": "chromium_src/components/content_settings/core/browser/content_settings_registry.cc",
+      "category": "site-global-policy",
+      "git_blob_sha1": "e5a756d5f0502ac9f3450f769c9c20137d189d6b",
+      "bytes": 21520,
+      "sha256": "e4a255d001c1b444141b61884556d198e3bbabcdd04ec1183f7859d7c6eca445"
+    },
+    {
+      "repo": "brave",
+      "path": "chromium_src/components/content_settings/core/common/cookie_settings_base.cc",
+      "category": "cookies-site-storage",
+      "git_blob_sha1": "3ce9d1a1e6ab804fcfb34fcc2e725df1fb39a886",
+      "bytes": 13415,
+      "sha256": "b8122f2b629eb7bba15ff7196bfd018c894f5ac13f8ceb0dc03f8ca8c81fc530"
+    },
+    {
+      "repo": "brave",
+      "path": "chromium_src/third_party/blink/renderer/core/frame/navigator_device_memory.cc",
+      "category": "fingerprinting",
+      "git_blob_sha1": "f44c64c8788b3c8781f3d05c9b145c81d4a53ccc",
+      "bytes": 3017,
+      "sha256": "1850daf7fcfe9f58bdf1c3d2860175a67406e09336331a25b4c6dce4ac7f09ce"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/content/browser/ad_block_engine_wrapper.cc",
+      "category": "network-rules",
+      "git_blob_sha1": "24469a3cf33540f310d9cf752925d00d56c3755d",
+      "bytes": 13669,
+      "sha256": "564201c5b2bed45c34c522373b78c508469bb4a3402d3b2398713c34e2531de0"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/content/browser/blocked_domain_1pes_lifetime.cc",
+      "category": "cookies-site-storage",
+      "git_blob_sha1": "f96ac7025740632c45ad916e9c06d615f8a1fba2",
+      "bytes": 2781,
+      "sha256": "ffcc6e59dda2320984030e8ec26b6d1b54fb2bc62be00f07495156c267d5bf59"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/content/browser/filter_list_service.cc",
+      "category": "component-updates",
+      "git_blob_sha1": "783bd25b03c986d279ea6ac1660a34ff5852103f",
+      "bytes": 5040,
+      "sha256": "8b884be33c394305998c03e2340883f98dbf2c142da7eb9cc62bd39a38544329"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/core/browser/ad_block_component_installer.cc",
+      "category": "component-updates",
+      "git_blob_sha1": "7f69e1d61bb5774f35463d9eb560b94d3874772b",
+      "bytes": 7122,
+      "sha256": "3e154385dd17d9c157cc6125c62a1442f257998af96899ed79a75eadcf53c270"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/core/browser/ad_block_component_service_manager.cc",
+      "category": "component-updates",
+      "git_blob_sha1": "4aa8691ae9412e36c58244e6a3a8889db881b459",
+      "bytes": 19559,
+      "sha256": "3dee9eeb11fea363e503a2f35edd6173bfe678bd0cb6ccfff79c090e8709961b"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/core/browser/brave_shields_settings_service.cc",
+      "category": "site-global-policy",
+      "git_blob_sha1": "2dd477d7cf4e9f5baeb3d039939214a946624503",
+      "bytes": 16226,
+      "sha256": "c2a55f115cc27733e4d7d032be29d45d6fc7eaf86979668881a27f9d631c695d"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/core/common/adblock/rs/src/lib.rs",
+      "category": "network-rules",
+      "git_blob_sha1": "078a6414174d8c4e448c6512ff5c7d7e5a1c6eb4",
+      "bytes": 8289,
+      "sha256": "1f2549773004402e8597c82d8bea8efddf23a3fc79bd183fd69e1e8ff1757594"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/core/common/brave_shields_settings_values.h",
+      "category": "site-global-policy",
+      "git_blob_sha1": "608e746cf27d37c725053bc43c9f98767c6f91c3",
+      "bytes": 4342,
+      "sha256": "6712b137085e08ad1a8c925aa5cb82be678b8b4632e414e51f3d7a8b4f68dd25"
+    },
+    {
+      "repo": "brave",
+      "path": "components/brave_shields/core/common/farbling_prng.h",
+      "category": "fingerprinting",
+      "git_blob_sha1": "579b9cba6d56d3c81288970224e31180b5a347da",
+      "bytes": 797,
+      "sha256": "76632780e9ee87f5c52c0a93e829c17c5381218fde4982b4e3cb86b4ca8a270b"
+    },
+    {
+      "repo": "brave",
+      "path": "components/content_settings/renderer/brave_content_settings_agent_impl.cc",
+      "category": "site-global-policy",
+      "git_blob_sha1": "5fedba28427a030afe141935b549ba2673d8a5ec",
+      "bytes": 18427,
+      "sha256": "42951c4bfea6593f9ba652fa7caddf89f360eb5314d18eb2ef85ecb704a9efae"
+    },
+    {
+      "repo": "brave",
+      "path": "components/cosmetic_filters/renderer/cosmetic_filters_js_handler.cc",
+      "category": "renderer-cosmetics",
+      "git_blob_sha1": "25e7f3f84764f34914bcb22e333a93eb74dc7729",
+      "bytes": 35099,
+      "sha256": "3795777919a43e62538ca684715bf7cede2e14483c852be3ceab2fdc0fae6a35"
+    },
+    {
+      "repo": "brave",
+      "path": "package.json",
+      "category": "chromium-pin",
+      "git_blob_sha1": "0f02f1841d02790bb725074d940119a14297c86b",
+      "bytes": 10213,
+      "sha256": "c0d340952ae6049768a9861c927682bdb9bf386a7c5e1ced03fb7ba1aaa9becc"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/components-content_settings-core-browser-content_settings_pref.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "4a17e4c0f09e727adb15705c178dde6a0dbc17f5",
+      "bytes": 728,
+      "sha256": "242a543467d22ca020aeda6ad479a4ccf04fab88086f18bb1b3b8c60e9f1b305"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/components-content_settings-core-browser-content_settings_registry.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "7ad0d2fd556073007658c74f61df3d9d83a22061",
+      "bytes": 1069,
+      "sha256": "7b1e231e99df8a8e4c4bd13710b45d4067e8b71b929f4f20b3a7e64d11f42cfb"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/components-content_settings-core-common-content_settings_enums.mojom.patch",
+      "category": "site-global-policy",
+      "git_blob_sha1": "b7a4acc9e99ebef4e6777cbb24f4ce11d5cbb6f9",
+      "bytes": 681,
+      "sha256": "ccb3de861f568ef562d7e6c22f942fdcd963da9b28dacf2fc014c38b233292ad"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/components-content_settings-core-common-content_settings.h.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "69b43dabd17bed477bbb7c330509048d81daa201",
+      "bytes": 560,
+      "sha256": "7bb936928c6de0ae7b2e3b3adc16fd0444e7426c35f068a6625538408a5fcfed"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/components-content_settings-core-common-cookie_settings_base.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "794d0bef3fa9c9e59d096d2e4675bcade4631f63",
+      "bytes": 980,
+      "sha256": "c3add9947492e72d100ef31b3d1c159d7e8992c66d680c33325acd5cf4b1ac46"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/components-content_settings-renderer-content_settings_agent_impl.h.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "211deaabf46539aa4811172517e9f5ef789a9212",
+      "bytes": 680,
+      "sha256": "3932d15ddb77e1559e7af798bc55624c4e3db624519a81b416c62b580d3e33a8"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/content-browser-loader-reconnectable_url_loader_factory.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "eaa6e7b8cbaad87277e332a671df63895f17c73e",
+      "bytes": 1340,
+      "sha256": "047acdeea94aa1a230ccde8b0a664e6f39866db0f4d578012b78b47731523795"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/content-browser-websockets-websocket_connector_impl.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "316e5baeca96c3911fb4b2141a6e5bae7dbf3215",
+      "bytes": 949,
+      "sha256": "997580c2a6697b037ae9ca337b6cc2b357ff21de6d19676d2f6f699dd63c18d9"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/third_party-blink-renderer-core-BUILD.gn.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "f90177c5cf36541ed1492c4edbbb8b43fab43c37",
+      "bytes": 1074,
+      "sha256": "72b71c077575188afeda3ab874292405fca5cefcf268ea7714780f73e51d74ef"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/third_party-blink-renderer-core-html-canvas-html_canvas_element.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "cd12c1eb3e758d050beea72578a873ad82b12144",
+      "bytes": 721,
+      "sha256": "6a03863f3fbafa45a45b5ae3a838a582cf6267cea85bb11425c2763e66a942bf"
+    },
+    {
+      "repo": "brave",
+      "path": "patches/third_party-blink-renderer-modules-webaudio-audio_buffer.cc.patch",
+      "category": "native-patch",
+      "git_blob_sha1": "2f269fe6eed5a5b31b1dc6c624cd9c43a536841b",
+      "bytes": 2227,
+      "sha256": "f29bd08ed96970cd059dc50abadcedfb8683545e6a9b86d3cb84f71ea13c7dc0"
+    },
+    {
+      "repo": "brave",
+      "path": "third_party/blink/renderer/core/farbling/brave_session_cache.cc",
+      "category": "fingerprinting",
+      "git_blob_sha1": "77c064a47e0ce3838f90c3c8918722646d4ffc3b",
+      "bytes": 18583,
+      "sha256": "a44f18a7e3149ab469418c0f31c464f2f49d422fb1ab4309f04206393e7a9281"
+    },
+    {
+      "repo": "brave",
+      "path": "third_party/blink/renderer/core/farbling/brave_session_cache.h",
+      "category": "fingerprinting",
+      "git_blob_sha1": "5fb366c0896741cdc04e6c0736fb0e687cf0ede0",
+      "bytes": 6450,
+      "sha256": "d7fbda880772a0e9366039eebf31cff21353432aedf59cb297c7ef971fa641a5"
+    },
+    {
+      "repo": "cef",
+      "path": "CHROMIUM_BUILD_COMPATIBILITY.txt",
+      "category": "chromium-pin",
+      "git_blob_sha1": "a15c20c83ed1807146fbf2bf014068469e8bfd00",
+      "bytes": 543,
+      "sha256": "a53992025cae5c5aab6a3b6a2e78b67e637f1c3c72516482ed97113266eeeab8"
+    },
+    {
+      "repo": "cef",
+      "path": "docs/master_build_quick_start.md",
+      "category": "build-prerequisites",
+      "git_blob_sha1": "439eff62318a0dd35b49e290b8206a708241aad3",
+      "bytes": 19770,
+      "sha256": "e71ec2f49247779fd15bbd8c6ae3cea6df4b372d7bf6561440851c9a8803f412"
+    },
+    {
+      "repo": "cef",
+      "path": "include/cef_request_context.h",
+      "category": "cef-public-boundary",
+      "git_blob_sha1": "77a1c024942d261f2b5039b66146fe55ebf08af1",
+      "bytes": 15702,
+      "sha256": "ddba140a147525f188ba2f0ed668908ae82a5dce9ffc4f5d468707d9f534e4e3"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patch.cfg",
+      "category": "cef-patch-configuration",
+      "git_blob_sha1": "f12e6684c516a5c47a11712254575ed626bc0f1a",
+      "bytes": 36735,
+      "sha256": "a6dfe3e124c3d5ba6738c394c25025566bce498188c6056918fbde620289c838"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/angle_commit_config.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "e21c90b8a023bbb7967b1bfb24796787405835b9",
+      "bytes": 2221,
+      "sha256": "4e7bf55ff1bc25383f766e99b0e1892b62c067bf0c74c303b3ad9253b49cd712"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/base_command_line_1872.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "27f1d3198f611988c34860853ff25e9367f1c979",
+      "bytes": 781,
+      "sha256": "2a76f0af904d0a186ff1de9f93e11a69692bff6b42b02fbaaac5d14841a106e4"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/base_logging_3951.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "80ef71058adf156de7bf6a0bd5551548040a975f",
+      "bytes": 2277,
+      "sha256": "9e1aec762a921fbd9332f7f8a6ae49099ab47698a06f693d23eeb58cd588dc40"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/base_rand_util_lazy_seed.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "dcef6158453af904f2785282f570f4dbcba420a5",
+      "bytes": 5077,
+      "sha256": "6cde62299f5a9892e2c7d748aafae4b1b2d1401d3ba2c7a0e02101d5c7144e49"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/base_test_4396276.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f85a5bce0cb3fc04125adc72978de345986f0ff0",
+      "bytes": 4921,
+      "sha256": "2d44819b14a4e6f17138ae74a3f49fafcf1f1fbb1441af73fb1fd7636acc8aa0"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/base_thread_pool_5548577.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "03758788e0614596e48e4efdd837e63005be17b6",
+      "bytes": 706,
+      "sha256": "9149fe0c7de5253d1ff7f195232ce53de56e67c1c7637ef886413be57b821a09"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/blink_ax_viewport_collapse.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "85241ca2a0878df636d657253df8f01d24532f10",
+      "bytes": 13073,
+      "sha256": "54915690074398df869830477811da9ae0712fbee46a6a0e51adf770910c1db2"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/blink_web_element_4200240.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "42636992b4d5dbef2954c755065925a55bcada2d",
+      "bytes": 1799,
+      "sha256": "4a5a577c297c6ca214533d244ac59b2bc00b6f7bed9a99749534fdceb343a39e"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/blink_window_size_3714.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "8bdb0c464c423843a4d43117452d2dc464d8bea7",
+      "bytes": 663,
+      "sha256": "3eed76d76b99d92197a6644bcfd92dc3c0a7e855843e811cdfec29789c6b78ca"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/browser_scheduler.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "006acc79ed07daf65e803ccdde69af90ec182929",
+      "bytes": 877,
+      "sha256": "42955d401240a7b707f6b2ccacdd0c3bcc403bf044f5e879540ba8599c43702b"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/browser_security_policy_1081397.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f31ae4d5e20e5e0522cf45d0a30541701ea01855",
+      "bytes": 6031,
+      "sha256": "594c80469605a64a806b4f7667c74091282829894bf3b505f874a85f4dabfc2f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_autofill_bubble_3796.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "2e7a50aafb38ae459330427cab9a709e333dfb9f",
+      "bytes": 4789,
+      "sha256": "118c4bdec0235dceda133679d5c03de905b196a1c33024e46af4f798a3f6ec27"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_browser.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "daa6e3742028308a003fb88ccf3eedf84266c447",
+      "bytes": 39334,
+      "sha256": "d69bb9e9c911884d94517c7f95fd5f7251d4091b061dca605544c0ce94000794"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_content_settings.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "4f6868d653dded8a7d1a54ee767e05acaf55316a",
+      "bytes": 576,
+      "sha256": "9c9ff5e3ca137fe6c2e140314b0160c82778703fb08989463309766c9f2f5c2f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_context_menus.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "7c02d56fe3820ff069ebc09f978cf8378bb31b3f",
+      "bytes": 19702,
+      "sha256": "bfea49ea93b16741a4abd2496e7af2e60805c773dcf476ca26868ebad82e9d10"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_devtools_osr.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "0d2faf8abbc2dd3d69f7e96cee0a7f4170d607d8",
+      "bytes": 1385,
+      "sha256": "48d0861b785c1cba11f10f76c77516496490fe4e8b58faf2bb7b540288e60815"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_dialogs_jsmodal.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f47e9029e2a2709130e45e68c64562f8799d06f1",
+      "bytes": 4648,
+      "sha256": "f469675ddeedf974e16358ebdbee9c2cfed52682cc7b96f15a96321743b79291"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_dialogs_misc.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f30ae0c30253d3bcca53cfb39a9fcf3395ee90d3",
+      "bytes": 1903,
+      "sha256": "0aa9f7c77ed1333dee6f381d722071dc7eb17408b15d456f75ebbda281a5d1f3"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_dialogs_native.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "64ce2bb2805cd6a32db326a1dd9078e28661fd91",
+      "bytes": 14070,
+      "sha256": "99d49c88830f7d121e011fed516d01eb863ffea823bed7d66123f81da62c08c3"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_dialogs_widget.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "235fbc81f9183dbdb5cf921416d59cfb7851ba77",
+      "bytes": 16333,
+      "sha256": "8d025c8be4fb9f04dd2d0e7ea19a369c2d4922b3ea5b48989130627fa137c5eb"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_download.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "20eb3eab11c4b922b1daec6542323b6b1b3e3e2e",
+      "bytes": 4404,
+      "sha256": "06e4cb7b6624253908729ec23ea83178bbc0c297f14c0a71c9b0879f2bfc6a2a"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_extensions_background.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "22ff868fc684e963726041f2fc1af7c8289313d7",
+      "bytes": 732,
+      "sha256": "344613ce107cf0862776848425cd1c96911b3c5603f1baa357726bf287dda226"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_extensions.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "eab225b803089f3c439318170e3a66910f5d64b5",
+      "bytes": 9593,
+      "sha256": "88f987d5efda7f7eb28092657f4e6a934466197a299922c4ee45a6864bb5e1d7"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_frame_mac.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "b8501abbc0f92cd8d0ab8c28ab982cfa84b4308b",
+      "bytes": 8000,
+      "sha256": "9fd0a3c22b13765347eebf8c384ff02cd52a9a43f95a8b342762dd86157f0a1c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_metrics_tpm_476896967.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "93ed1a5d936d04532a72c452bfb2b140fbe76a3f",
+      "bytes": 1211,
+      "sha256": "c826f656bc08cf450ecc7d75f223b933bde82f515640d1710d5ac140bd6a76c7"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_permission_prompt.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "9a645245230db2179bdb2ffee6eea9e32e6036eb",
+      "bytes": 2387,
+      "sha256": "8b50495c0985de109e405ab13514bc18f3fecf324bbd467c6f05dd2da378c0a0"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_policy.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "04aaa9340cb318c7308276f52ad7c723260bcc12",
+      "bytes": 19353,
+      "sha256": "e236b3428b8fbf2169b3a57107fc38ac0d421a916088892d046dfa5f3cddb718"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_printing_oop_osr.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "cbd2a8eee175e820b8395a28949756af66aaa830",
+      "bytes": 995,
+      "sha256": "aa02370e31d39256c62554539e721b851987625f6ef74a1d7df83103b72c9de8"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_profile_menu.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "5a976ad6f7e92527bef07e57d16aa7d9d4f02369",
+      "bytes": 4777,
+      "sha256": "13ed2b7a55b384f942d1dafabbad7a3dae398b718c603cdb94c182d1380e97f9"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_profiles.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ccb667b4b5c07e14b40695f642886405285df78c",
+      "bytes": 6443,
+      "sha256": "9430bf67eb869e3c7938514c2a4338342f1bd0e08182955e4add150838a7da43"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_safe_browsing.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ae89485579eefcbbb57b06d9856a4435217af8fb",
+      "bytes": 1045,
+      "sha256": "c2d9dbf7983b480e6947e0bf188aeb643bd613613767721be9626c2cc1826fea"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_startup.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "09d7ccda4f547b0b6e0a2e1b4c65c6407517778e",
+      "bytes": 2783,
+      "sha256": "587645694f9c2f683d98b44c114e6ebdd708668a88cf29efde6cb63d6c3369ea"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_task_manager.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "b8f9e43df669479367e32a84bde538a8cc48729f",
+      "bytes": 778,
+      "sha256": "ec76b0e2079f4a6261c92a60fcba9d7d0fb8f6107ce29b8a2e444855250403f3"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_views_dangling_rawptr.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "3e9aa6d0d50e15b54fd473a0907580ef65a34d31",
+      "bytes": 3470,
+      "sha256": "60789920a6fc3f9204ccb715531951dcd861848a77829b9457bdd0996fdbcf1f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_webui_license.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "2cdf5e9666d8354ae040a60847391a31e57152b7",
+      "bytes": 5425,
+      "sha256": "9c6c5821d18f34006058783e92559db2101c6de9902f052f00d467db5fdcf55d"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser_webui_version.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "9a71a3f4daabf1b0cce77581723ebe25188234bc",
+      "bytes": 17044,
+      "sha256": "fc26d519d37920d434fcc3b7ee6d412ce11e509bb7f53d5d6eb37ba48ca77ba3"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_browser.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "6475925e16efd9ec94ebdb53faf1844436b06f86",
+      "bytes": 1035,
+      "sha256": "16e4ea67681b334ba3010e4f2427b60332fffa607c47a4384bc14c79a13e5277"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_common_logging.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "b36a456ffbd33481579a0c5a180da1739ef5337b",
+      "bytes": 1646,
+      "sha256": "2c7de756e26465f41f1f92dbf0e29804a5c1975136b5519a2594f7f8ff7c73cf"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_plugins.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "a4e5825cdc09f8d2edb283a9118c908a4aeb30e4",
+      "bytes": 2693,
+      "sha256": "38e95c61b65d80c67124a79dd5bb1f80d0a3d86e4e4027ad22f4699fce92ceeb"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_renderer_print_preview.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ffc81e30aebc097d22e5c8a40010df329787c136",
+      "bytes": 3704,
+      "sha256": "cfc6ab78717c12c6c71fb05f3573fe85d765a504c321857d200fc09fd0ad7775"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_renderer.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "a0fbd8ed01ed186811fff7631c1c40973a328e21",
+      "bytes": 1026,
+      "sha256": "f1983ef45dd59c2b4e7bfd0ffb38abe106bcb5f039f03c216a0f9e5b2b759717"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_runtime_views.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "923f7b614e9b8aaf7b1aed5c4962bb816cfcd92b",
+      "bytes": 63291,
+      "sha256": "0350f587ab0a4807146fa7a69732f123296a8c59ed30fb5ad4b0ba9eab8f0d91"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/chrome_runtime.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "d6cfc401aa72bf02eba74681ba42740b59ea4759",
+      "bytes": 30608,
+      "sha256": "660b545610b26c6db5f104c5b64f971c46f504eac07bf52499175c86bbb2d894"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/color_provider_manager_3610.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "4574140e6a9f87d6cd550b12444b4e6caea96bc1",
+      "bytes": 3443,
+      "sha256": "a9d1dcb0761de24595b0d47d2a4c59eea14f90ea0c724c5db81b3bea826d9222"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/component_build.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ae6c2fa645fe9a054a1c983764f6285f5dff9d3c",
+      "bytes": 4631,
+      "sha256": "55caf2d83c7cd371ad5e91e260633f2b453918589ea4bd1ed254e384b9bf43bd"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/component_updater_4087.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "d3c7fcb4dd405330cc13e2fb17afc602ccf27836",
+      "bytes": 936,
+      "sha256": "873afda6e1dad5bae695a8974c9575dfdef0588909070427c8ce30ff31d30a5f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/components_gcm_disable.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "8869732ca6e4583b8a10684de591fbea7a4cfef2",
+      "bytes": 938,
+      "sha256": "9c2d4c3091b9d3cdd6e0b07634b9c3d388b517cc40775aec373cb4a5f987e65f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/config_3892.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "c6d42799e347eb3a304c3db1567cd523b5150dc3",
+      "bytes": 4096,
+      "sha256": "e8b4addbd2e25547666ca8bf54318b79786e2dd75a55827003b5dd6de4949b81"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/content_2015.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "de92bf72c6beccc500025e866e6dbbc237fc5d1b",
+      "bytes": 13838,
+      "sha256": "a12181527450d9594f1531b7a9235b75b6b42997808d4511ec6fcee2f649cac7"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/content_main_654986.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f8605aa4137aac208c2f8b9ed064cb62101a33a0",
+      "bytes": 8529,
+      "sha256": "d54726217676d4a56b0db1a58a00c4578bbb4446a62a272f25356e517384b374"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/content_throttle_registry.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "528e6ab490f2011c46164de0f34fce73b1dc703c",
+      "bytes": 2966,
+      "sha256": "114d78793b73fca0890ece00b3949891f12e7a060f2ca60bf39663a2ccea72f7"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/crashpad_1995.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "b4dd413114af389e722865b498264ae55a4f8aa2",
+      "bytes": 19066,
+      "sha256": "e9d99b1d8803809f22969535cfa63ffc4bdc18680bb44bf77799e9cc9c5d23fd"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/crashpad_tp_1995.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "9f11d67dbadbbd1099ab29280e0ad5b8adba4f27",
+      "bytes": 14052,
+      "sha256": "8a266ecfab180a2d187846901cdc16947b898df29df77adc5219d616ee7c8a17"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/dawn_dxil_redist.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "8adf259fdad3465a01c3ecde3505f758c30a52f8",
+      "bytes": 582,
+      "sha256": "b5780e7214d04568b8d60d01dd3e29b6310d8a4728ead3c0054ce25e07003899"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/embedder_product_override.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "4dd7235bebaef33db4f6920f0a95109acba0f028",
+      "bytes": 1382,
+      "sha256": "93dad9686dd9629777178cd9034b829660f311c3c838c54ad729d1c549c2d548"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/gn_config.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "d057d75fbdfbeca52cf82e61e7f71664eae064e0",
+      "bytes": 6831,
+      "sha256": "57ac1ccc5564579ef878c87092a0a2d00ea7ba89230f049eb66ee34b13853d7c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/gritsettings.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "e3b540f22dceeb1081b4504f6555163091f3a88b",
+      "bytes": 657,
+      "sha256": "5d943d574052685ad885d489859e1ce87e0ad582f9822feb4ecac2ad95adfff2"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/libxml_visibility.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "23a93fce06fe2f97a0b1df5293b882f42ed25a77",
+      "bytes": 451,
+      "sha256": "c381b34e76fcccbd9ba0530cf950fc4a6db6606ca28704ecec9d816a303ca327"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/light_mode_3534.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "6e61d81da887e5cfbf31ff6e87d227a7cbaa411d",
+      "bytes": 5080,
+      "sha256": "f3bd909eae5c359fcd0ac0ed34738005a1a63188f33978a0b34c0d055c08a154"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_assets_path_1936.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "a167e68bc016c030d8395f6532233f012db1b384",
+      "bytes": 2202,
+      "sha256": "c11a85e891c31571cc96a5f066f72041523f4cb77b78a25e7a5964a3cbf20562"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_atk_1123214.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "03e4b6fecd8417a8100cfc2958ca5095af9ecb50",
+      "bytes": 1133,
+      "sha256": "da0658901aa41ed9362e3c7d3c6485299008e29b73205052e9ad7f0239c5cb94"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_chrome_widevine_3149.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f48cff64b55977a19b0e014bcf6d6547a1811956",
+      "bytes": 2342,
+      "sha256": "8daedca440e8131338e888392639fef389d12993c4052e5298df27b4ebd47166"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_glib_deprecated_volatile.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "71592ee9ae5c1622ab9885680178738e97559366",
+      "bytes": 856,
+      "sha256": "93ecc2a96783f3b87bf217ac7520bb12b30b20036f2bf4ff4dba077e4abb1d44"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_gtk_theme_3610.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "2c3f81e0bf2dc8f8ad0f1d4c8bb38229406b59e1",
+      "bytes": 6468,
+      "sha256": "f7679572f742fb93a0676eb84d76c70ccffde86740a7bc2d484bd3db56654cd8"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_gwp_asan_3803.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "6d2cf0adfa2120267e397f535710bbd95841ca8e",
+      "bytes": 1671,
+      "sha256": "1f15f7a8c31630911b1d184b682710887832a67fa34c4659079e1962cdfae1de"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/linux_printing_context.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "dde363c443e0c8e89163871dd31fe75fa225c59c",
+      "bytes": 4779,
+      "sha256": "cc254102c0dbc49df0fc4774f9aefd2120a4034868a0f3652c147984fb9a1b58"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_chrome_locale_3623.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "7514a3639b0710b44154265ab4f120f860fd9c42",
+      "bytes": 7531,
+      "sha256": "def5d127bef7aca057932ef67d2f1e0bd1e7c6861187734c33a9b46cf4eefdce"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_event_observer_2539.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "38d1b11c2acc1dd48380df09cf3b881f10c4bc4f",
+      "bytes": 1256,
+      "sha256": "9dce8c644a2fc12391daba51fa4ec7ebb513ea4c3d42cb2b3dc9bd02d43fd5b5"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_fling_scheduler_2540.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "35d5e21ccc45e8cbd1aa7693038e378f10abd5a3",
+      "bytes": 702,
+      "sha256": "a2d225ab548593004301ffd33dd4c05b3040380077d1a8579e6332421c029995"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_keyboard_conversion_1467329.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "0186c5629cabc97833a6e120543278d60156ac59",
+      "bytes": 514,
+      "sha256": "75e11d3691056cfc8e1fbe47782331121748e43d63c65fe22bfc2b3b756c6cba"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_platform_style_bubble_893292.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ff7011d64a0306cd5615354c1d637d352831934f",
+      "bytes": 1683,
+      "sha256": "30c07ee814d06de86478441c76ef7cbd0c38f8ec60ea97ab0783e3ef46698abe"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_print_preview_modal.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "aca2091c9129047e27d68d7b23f9cf7130ff7fe3",
+      "bytes": 4981,
+      "sha256": "1db974e15c2a8606c5324da7369fce203255baf39ae1017702d14c777522ae73"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mac_render_widget_3680.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "21e20e622ae92747a863d821e54ad444de1a5d4f",
+      "bytes": 1284,
+      "sha256": "a0d8803a19b297cb14a0910430ab338b1bf5bba64d56cc2d633c63cbf65ab5a4"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/message_loop.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "399778e739028ad1d363e59b527fd499b24174a7",
+      "bytes": 3417,
+      "sha256": "81b353d2fd619d38ec2ebab10ae35ae86805c18d2b007e8481394d1895191f00"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/metrics_system_profile.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "99eaed1d8936ea5c9f63329c4e47174265a0d612",
+      "bytes": 1294,
+      "sha256": "16b54e5fdf100520574b706059a17f5afdf4db2cd22b776e224d5ea8ef3de9cf"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mime_handler_view_guest_1565_2727.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "2513c806e66605a5cc4337ac8592489ad4d602fc",
+      "bytes": 2569,
+      "sha256": "cabe6bb2776285a2c752434efc9e8a0847974b0cfeb404679eb66d8f7800557e"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/mojo_connect_result_3664.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "57dc69cc09b9364685b9402702e2b5983fdf34b4",
+      "bytes": 21792,
+      "sha256": "5d2a20d6f8171afd3216eadcb9d60fb0fd1e553771ece4a3727f4423cd76b03e"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/net_cookie_flags.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "6c1b09280a757b3f36a019d28f770c42df47e20c",
+      "bytes": 2618,
+      "sha256": "4fc8de265a02398d660a6afc708dfad610a76154a09436258709b7a49f41fb5c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/net_test_server_3798752.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "b666ec332510cb44a285d61b6149bb3e6555dc6b",
+      "bytes": 1209,
+      "sha256": "94e8d1d0033fc143f044b9a646466ee94ae72cf867e73a7c1067c97d64426783"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/net_url_request_3596.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "d3e9c8eb1c5710acd6f0d9a18e8803bcbe5a80c8",
+      "bytes": 1509,
+      "sha256": "2dd8fbf701ad6a1c7cea69b8df244aa35c8359b64dd3c45b67e6f4a63ba7a3a8"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/os_crypt_keychain_config.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "44b921635b7126f7ebf8edf9ecbe6572340acc14",
+      "bytes": 703,
+      "sha256": "96394d2ea82440935ca0002d6f3916005ef8b0f50638fad04a4247495f2da3e8"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/osr_fling_2745.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ab62908caaf687e4d4fbec1b9561f76fc630f60c",
+      "bytes": 3737,
+      "sha256": "6407fa3035acea685b84f1b03342203b9d1b8390ae7bbbb204f147034e701bf8"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/osr_win_remove_keyed_mutex_2575.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "cfe03a957caa1a222f337c6252c766a263c69762",
+      "bytes": 3074,
+      "sha256": "d70134f95e9dbb2c43a1d21e001a7f7ee44699b084cec54a1f65b05fa8f03ccd"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/printing_context_2196.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "bc359619a400220a3a10c1ac677c149f7b28f87d",
+      "bytes": 2044,
+      "sha256": "c6a117a406d345752d58168bd055446f05ffe33a5037fa1d43767dadd673d5a1"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/raw_ptr_3239.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "1f66b6e57b2564d093d227ef22252793fcb297f4",
+      "bytes": 956,
+      "sha256": "3744289c7706241cb219ea84582c5ff9744e6758ed917796fda6a8532ef77d63"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/renderer_host_1070713.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f6ae2e8b175f928d59e8f119a458ab49473b77fd",
+      "bytes": 624,
+      "sha256": "2f3af901a29596a39482fee1fbda1c90b3e9a65cedf51313af9b932c7cc1abac"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/renderer_host_aura.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ddee0146159b98ca3737cee7c51c7071e5684340",
+      "bytes": 3531,
+      "sha256": "d6ed23d323ad04284d507fabd89362df37dfbdf0f1293b6b094a8086f772f3f3"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/resource_bundle_2512.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "e69d3936bb31bf79c4521443bb5a03499b46c255",
+      "bytes": 2110,
+      "sha256": "73efd305eb9697c2719eb424f52bd3671ce4ce5f46196baaa0bfe8257deb2c3b"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/rfh_navigation_4829483.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "88b8d3766bf551a572aaf7bdf2cfd10f17c321ca",
+      "bytes": 1503,
+      "sha256": "9814c76bfcb576c935fd6f48ba8158d27acae16b4aae94d58a5f320675697f8d"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/runhooks.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "74f5d64dff74840bc3d656095e4565979f729c6a",
+      "bytes": 3081,
+      "sha256": "2547e93e3fd40f0c415bad17ee13cb9359c50fda3d6d233adb881b9129c87e9f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/screen_1443650.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ea3ca6e2f57750717a08d3efdd51362a8047a521",
+      "bytes": 2169,
+      "sha256": "6c324c9fa41b8981d5a6cf402376c92cbf8a37da950bfea0333d0a181498d338"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/services_network_2622.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "c00da832ed1d911d664e4a194f57ac94fce759fd",
+      "bytes": 8159,
+      "sha256": "66b5aff3145b7ea9ad2575a6fc444d30fad19bf06c883982ba8353f5b4d866a9"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/services_network_2718.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "63dbbd9cffffbd85dc5b63312bb840b281b028dc",
+      "bytes": 1150,
+      "sha256": "307a1d9da312d6e60f15157480199bb5377a90e80abe8acfe755e6cfff2b2a9b"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/set_resize_background_color.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "2762a1507846198fa61bb889b2d03810a94e6d51",
+      "bytes": 1446,
+      "sha256": "60a64e923c4b8cb3fd072698d3958bea88f80ba88b499640d30691d47b7b0d8b"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/signin_allowed_4276.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "1e4402f105c891685027e4d499226a2465f2c13b",
+      "bytes": 1931,
+      "sha256": "7416ddd23e8501bc163777d166890c94fa8d05e6a544293e9016c8be12a0566f"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/tarball_deps.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "5616459455e5c7cdb412bd1d768908d111629701",
+      "bytes": 1729,
+      "sha256": "119995874e51af525f2ff0a59e28d5569402c806497999bb68d9fda89cd88065"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/tarball_gclient.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ba16b9d48184b708380f9009790c7ce9e41ceec3",
+      "bytes": 1778,
+      "sha256": "5d01b0d44e1ada47b26c55829eaaa6285614f12facc6b50f7117288aa07f1520"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/trace_event.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "3c6e621cb87d806abf47bda5efdcde3bac685cd0",
+      "bytes": 664,
+      "sha256": "9d35ebd880265cacc852952fe40a5e60d2a8a8d321e48c1cb924a269444e6fe7"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/ui_base_x11_util.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "70132d25602f3cf4088004b7cac8b5b31513eb1d",
+      "bytes": 789,
+      "sha256": "9c9f88bd72cad180f2024b5f2b5534f86e769a75846a774675365f23a7f9c5b0"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/ui_dragdrop_355390.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "f30cfa498ebf007a03f1c1f68b1cb7f33588d275",
+      "bytes": 684,
+      "sha256": "cff421c80d9ed50eb6fd01cae0576db1f29fe2c23ecf65a15bd0ca2bddf2bd0c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/ui_menu_model_3577.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "5223f8c4f1da91015e8362fa9158af794b35b9c7",
+      "bytes": 949,
+      "sha256": "da36cb983272235bae10ef5918f79df6ef0d01725fb9246a847f5ea834fa424c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/ui_views_widget_type.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "1a689602625c05b6d41b048af81a4fb2dea3964e",
+      "bytes": 1458,
+      "sha256": "d2bec9c0662c591ec24b1e8ca38b0c7badec80aac8295d86e3ef0447235d8073"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/v8_build.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "9ff1a22e52e44bd78bfb40efc505d98614f1cfdd",
+      "bytes": 1200,
+      "sha256": "0892eee2891535de6043875348b03e57e30b25083f3ca70cb34824b144acbc5c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/views_1749_2102_3330.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "d5c116f0888294ba58ad87ae3178b963965a7b6d",
+      "bytes": 39647,
+      "sha256": "2933962e19e28ec467a13a36dff769e4afb0ded4ecf76e0605517295c1c2c6ce"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/views_textfield_5399416.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "b652f44f123e0ad4b7fec18a3ebac7d9221ef0f9",
+      "bytes": 562,
+      "sha256": "a0a38d7c59005792173264e0f53e2550bb35f2ff48e4182efb5f0339d67fda83"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/views_widget.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "7a721f3e6b597fcecbebcd9a35ef75fe2708c2cc",
+      "bytes": 33585,
+      "sha256": "7f970d4b0767523384f6126682a171ee26cd722df387995f74ac3bbce4036f8d"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/viz_capture_3826.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "0ff62364db05854f2ef30099b5b249e05f1d7105",
+      "bytes": 6988,
+      "sha256": "0c483dbf4db4fd58aa646fe9da0790579f9513d8b79735f89828ee22d07c84f9"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/viz_capture_native_handle_4313.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "2bc3e1624ed6612c24d983cedf289432f6987b47",
+      "bytes": 3826,
+      "sha256": "4972339464d6338436ac2d97d90e8fc612085a8fcd9461e718897887c5c1edf8"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/viz_osr_2575.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "ded18ef05c6948b8ec10dac74369dcff7a3d3ae7",
+      "bytes": 18676,
+      "sha256": "9bfe40b687fdd388fd7fdce108f81bd744ed493a79aa0639b70a43c0d0b4ffad"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/web_contents_1257_1565.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "552e17fd85b77de3361adfcbebebaeaa7671b650",
+      "bytes": 6834,
+      "sha256": "80a6a4f6bc3acc93f0142974fa90e6b832084ce72b3b56cbec770eb06a087460"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/webkit_move_pip.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "45438ef4e56e7790e378f9534ab724c019af71d4",
+      "bytes": 20802,
+      "sha256": "bd1b19d93bcdae6b485477e5c8d37eba9186651757275021e5f3ddca63916b7c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/webkit_plugin_info_2015.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "3cdde447494301e3572daf9aac858c89844aad51",
+      "bytes": 1906,
+      "sha256": "b8da1d8e1e5557cb37e74dadcbc84a3c28c2615c5821719302e9a7a22c030bf4"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/win_app_icon_3606.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "4e930ac0ab7818d81cda479e0776482af8c5320f",
+      "bytes": 4466,
+      "sha256": "de6e0a33d35ed5a676dc30bba5d22a95bf9fe8a45ee93ba9cf6e1704f00317e1"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/win_ax_platform_node.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "e3daad90e275a0403bf23d30f0bde7397c8e9845",
+      "bytes": 736,
+      "sha256": "451028cf4b3b7d6f120826c3b20815caa4ba605cd3e9c97e7aae2751e1f665d9"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/win_sandbox_3210.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "58c9856f11a321e332949a628b4a36872e7ce4cf",
+      "bytes": 1792,
+      "sha256": "c162747392f69608224f3e3ed9491a8604cf82386d401ed452ce90b392f35a33"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/win_shell_dialogs_3294.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "9c94e5c9662d4de13c7d29ae53591c34657a8f08",
+      "bytes": 1180,
+      "sha256": "72e2f2fa823e8da8625d5b416a14acd7e9c88aa2a3e0a00227c6db815769779c"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/win_taskbar_decorator_3645.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "315413c950f46cef5e9aba761541bc8fc963f5a2",
+      "bytes": 2277,
+      "sha256": "363401dc92900864bbf53ea0725be77f5d4955aef87951d7669ad6270c3e1344"
+    },
+    {
+      "repo": "cef",
+      "path": "patch/patches/win_taskbar_group_3641.patch",
+      "category": "cef-patch-inventory",
+      "git_blob_sha1": "cf95cfff7c14fb2ba41288eb5765d5281f6c5e16",
+      "bytes": 1449,
+      "sha256": "873d0c124cb3e927ba037107e83e14a36779d19abe67fe6c8f8edeabde5a1527"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "components/content_settings/core/browser/content_settings_pref.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "e3aace9b7c369f348bbd7e7352d3cd7572e0db54",
+      "bytes": 23492,
+      "sha256": "99b89928fae94517f0bafe9ea4b05c98653717f5ca40bac7609848ce0ce705c5"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "components/content_settings/core/browser/content_settings_registry.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "53b0e2ca5589c7a053b63f4978446caed4c9fbe6",
+      "bytes": 44875,
+      "sha256": "c85d26741658d617e5067f22a6cd6cf0c2e32e65c493e12b9fec556848d4d530"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "components/content_settings/core/common/content_settings_enums.mojom",
+      "category": "patch-preimage",
+      "git_blob_sha1": "a89fcd8ffa3c02cdc9ffe2fcbf9ecaa65956c9dc",
+      "bytes": 3272,
+      "sha256": "6c1b172bebcccfe57d5267a1beeae1d51bf3728a3b7aa462d7e873c13af94f7f"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "components/content_settings/core/common/content_settings.h",
+      "category": "patch-preimage",
+      "git_blob_sha1": "882dc2e387774b15feb0386a853e61c15e94f89e",
+      "bytes": 7969,
+      "sha256": "85c5ba50da1306cef08c34e49ebe7b9d38a6efce22d75f27875ab335e699adda"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "components/content_settings/core/common/cookie_settings_base.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "2c67a2ff7edb5395befa2dcb39d4d8c6839aa8ab",
+      "bytes": 26668,
+      "sha256": "a335fbb3619ff0e2be58b8dc6c2dcc4fdb91bc4d436604bccc4c3c7dd169c14e"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "components/content_settings/renderer/content_settings_agent_impl.h",
+      "category": "patch-preimage",
+      "git_blob_sha1": "3ced460d08410b479f0c3656088b8ada5c3125b1",
+      "bytes": 6511,
+      "sha256": "45bcf0025e8dbf0025e0aca6907b8e272cc8c901335695123ef6dcc24342f150"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "content/browser/loader/reconnectable_url_loader_factory.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "0622229224bf66a24e44a7f6300df0882cb03cde",
+      "bytes": 12117,
+      "sha256": "7f9e6d6a195e2c31b5f0cbb84a05c6683a0880b86c7c038e6250bfc2898546a4"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "content/browser/websockets/websocket_connector_impl.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "e756aaf3ee05579c495f971c3eeed547fc30944e",
+      "bytes": 10124,
+      "sha256": "9186e2bff0b0db6ba636eb6e9d15467933725e474c439fa87af17a62061b8252"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "third_party/blink/renderer/core/BUILD.gn",
+      "category": "patch-preimage",
+      "git_blob_sha1": "056bd22809479eac64251cfc67f37336c4438424",
+      "bytes": 75814,
+      "sha256": "110d4ee2c85265dd5104e709545418342ced1b6e6c848321ace57c24d723e467"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "third_party/blink/renderer/core/html/canvas/html_canvas_element.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "2a5404e4cf7c111f20515886466bc45610d6a5b6",
+      "bytes": 85431,
+      "sha256": "32d08cf9c9fb5ef2574507578d445bb940d1b2d14ae9b1e55a97c04e8fbd94f0"
+    },
+    {
+      "repo": "chromium_brave",
+      "path": "third_party/blink/renderer/modules/webaudio/audio_buffer.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "7a899b0d8cf249d1a01bbc08be8e83e23e6735d9",
+      "bytes": 12886,
+      "sha256": "0bcbb8f5b03f4a82130e11d25f2086e0a7ad69ef6e80536ed209029422179e25"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "components/content_settings/core/browser/content_settings_pref.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "e3aace9b7c369f348bbd7e7352d3cd7572e0db54",
+      "bytes": 23492,
+      "sha256": "99b89928fae94517f0bafe9ea4b05c98653717f5ca40bac7609848ce0ce705c5"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "components/content_settings/core/browser/content_settings_registry.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "53b0e2ca5589c7a053b63f4978446caed4c9fbe6",
+      "bytes": 44875,
+      "sha256": "c85d26741658d617e5067f22a6cd6cf0c2e32e65c493e12b9fec556848d4d530"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "components/content_settings/core/common/content_settings_enums.mojom",
+      "category": "patch-preimage",
+      "git_blob_sha1": "a89fcd8ffa3c02cdc9ffe2fcbf9ecaa65956c9dc",
+      "bytes": 3272,
+      "sha256": "6c1b172bebcccfe57d5267a1beeae1d51bf3728a3b7aa462d7e873c13af94f7f"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "components/content_settings/core/common/content_settings.h",
+      "category": "patch-preimage",
+      "git_blob_sha1": "882dc2e387774b15feb0386a853e61c15e94f89e",
+      "bytes": 7969,
+      "sha256": "85c5ba50da1306cef08c34e49ebe7b9d38a6efce22d75f27875ab335e699adda"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "components/content_settings/core/common/cookie_settings_base.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "2c67a2ff7edb5395befa2dcb39d4d8c6839aa8ab",
+      "bytes": 26668,
+      "sha256": "a335fbb3619ff0e2be58b8dc6c2dcc4fdb91bc4d436604bccc4c3c7dd169c14e"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "components/content_settings/renderer/content_settings_agent_impl.h",
+      "category": "patch-preimage",
+      "git_blob_sha1": "3ced460d08410b479f0c3656088b8ada5c3125b1",
+      "bytes": 6511,
+      "sha256": "45bcf0025e8dbf0025e0aca6907b8e272cc8c901335695123ef6dcc24342f150"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "content/browser/loader/reconnectable_url_loader_factory.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "0622229224bf66a24e44a7f6300df0882cb03cde",
+      "bytes": 12117,
+      "sha256": "7f9e6d6a195e2c31b5f0cbb84a05c6683a0880b86c7c038e6250bfc2898546a4"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "content/browser/websockets/websocket_connector_impl.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "e756aaf3ee05579c495f971c3eeed547fc30944e",
+      "bytes": 10124,
+      "sha256": "9186e2bff0b0db6ba636eb6e9d15467933725e474c439fa87af17a62061b8252"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "third_party/blink/renderer/core/BUILD.gn",
+      "category": "patch-preimage",
+      "git_blob_sha1": "056bd22809479eac64251cfc67f37336c4438424",
+      "bytes": 75814,
+      "sha256": "110d4ee2c85265dd5104e709545418342ced1b6e6c848321ace57c24d723e467"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "third_party/blink/renderer/core/html/canvas/html_canvas_element.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "2a5404e4cf7c111f20515886466bc45610d6a5b6",
+      "bytes": 85431,
+      "sha256": "32d08cf9c9fb5ef2574507578d445bb940d1b2d14ae9b1e55a97c04e8fbd94f0"
+    },
+    {
+      "repo": "chromium_cef",
+      "path": "third_party/blink/renderer/modules/webaudio/audio_buffer.cc",
+      "category": "patch-preimage",
+      "git_blob_sha1": "7a899b0d8cf249d1a01bbc08be8e83e23e6735d9",
+      "bytes": 12886,
+      "sha256": "0bcbb8f5b03f4a82130e11d25f2086e0a7ad69ef6e80536ed209029422179e25"
+    }
+  ]
+}
