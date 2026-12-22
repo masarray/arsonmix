@@ -1028,7 +1028,7 @@ public:
         zoomReset.setTitle("Reset page zoom to 100% (Ctrl+0)");
         zoomMinus.setEnabled(false);zoomReset.setEnabled(false);zoomPlus.setEnabled(false);
         address.setTitle("Browser address or search");setAddress(savedAddress());
-        address.onReturnKey=[this]{navigate(address.getText());};
+        address.onReturnKey=[this]{navigate(address.getText(),true);};
         address.onTextChange=[this]{completeDraft();};
         // Uncommitted inline completions must not masquerade as the loaded page.
         address.onFocusLost=[this]{if(!address.hasKeyboardFocus(false))setAddress(savedAddress());};
@@ -1327,12 +1327,12 @@ private:
         address.setText(suggestion,false);
         address.setHighlightedRegion({raw.length(),suggestion.length()});
     }
-    void navigate(juce::String raw){
+    void navigate(juce::String raw,bool privacyClean=false){
         const auto resolved=armix::browser::resolveAddress(raw.toStdString());
         if(resolved.empty())return;
         if(resolved.size()>=2048){session.status="Address too long";updateStatus();return;}
         raw=juce::String::fromUTF8(resolved.c_str());
-        ensureStarted();if(session.send(Action::navigate,0,0,0,0,0,raw)){
+        ensureStarted();if(session.send(Action::navigate,privacyClean?1:0,0,0,0,0,raw)){
             currentUrl=raw;setAddress(raw);viewport.grabKeyboardFocus();
             if(onPreferences)onPreferences();
         }updateStatus();
@@ -1716,3 +1716,4 @@ private:
 #endif
 };
 }
+

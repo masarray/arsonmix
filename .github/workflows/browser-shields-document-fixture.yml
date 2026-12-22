@@ -31,6 +31,17 @@ jobs:
         run: node --test ../test_document_filter_style.mjs
       - name: Verify strict pinned asset admission
         run: python3 -m unittest -v test_verify_document_profile.py test_stage_packaged_brave_profile.py
+      # One-time exact feature dependency resolution for the owner-authorized
+      # action. The resulting lock is reviewed and committed before merge.
+      - name: Resolve optional CSS parser lock
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/brave-standard-resource-dom'
+        run: cargo +stable metadata --format-version 1 > /dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/brave-standard-resource-dom'
+        with:
+          name: brave-css-parser-cargo-lock
+          path: tools/browser-source-probe/ad_filter/Cargo.lock
+          if-no-files-found: error
       - name: Compile and test document profile
         env:
           ARMIX_BRAVE_DOCUMENT_PROFILE: fixtures/document/profile.json
@@ -38,3 +49,4 @@ jobs:
         run: |
           export ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256="$(cat fixtures/document/profile.sha256)"
           cargo +stable test --locked
+
