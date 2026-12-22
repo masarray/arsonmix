@@ -1,0 +1,17 @@
+name: Browser runtime parts check
+on:
+  pull_request:
+    paths:
+      - 'scripts/*browser*runtime*.py'
+      - 'scripts/prepare_split_browser_delivery.py'
+      - 'scripts/release_trust_manifest.py'
+      - 'scripts/brave_source_archive.py'
+      - '.github/workflows/browser-runtime-parts-check.yml'
+permissions:
+  contents: read
+jobs:
+  round-trip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test_browser_runtime_parts.py
