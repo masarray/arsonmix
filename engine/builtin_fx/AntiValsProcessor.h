@@ -367,11 +367,11 @@ class AntiValsNativeEditor final:public juce::AudioProcessorEditor {
 public:
     explicit AntiValsNativeEditor(AntiValsProcessor& p):AudioProcessorEditor(p),processor_(p),window_(antivals::ui::makeNativeWindow(p)){
         addAndMakeVisible(holder_);
-        // Keep the canonical atlas/hit-test geometry; use a compact 80%
+        // Keep the canonical atlas/hit-test geometry; use a compact 75%
         // physical face and fit smaller displays without stretching.
         const auto area=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
         const auto available=area?area->userArea:juce::Rectangle<int>(0,0,1080,710);
-        const double scale=std::min({.8,double(std::max(1,available.getWidth()-24))/antivals::ui::width,
+        const double scale=std::min({.75,double(std::max(1,available.getWidth()-24))/antivals::ui::width,
                                     double(std::max(1,available.getHeight()-64))/antivals::ui::height});
         setSize(int(std::lround(antivals::ui::width*scale)),
                 int(std::lround(antivals::ui::height*scale)));

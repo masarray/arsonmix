@@ -111,7 +111,15 @@ void nativeChromeProbe(AntiValsProcessor& p){
     auto hwnd=HWND{};require(host.getPeer()!=nullptr,"caption owner peer");
     EnumChildWindows(static_cast<HWND>(host.getPeer()->getNativeHandle()),findAntiValsChild,reinterpret_cast<LPARAM>(&hwnd));
     require(hwnd!=nullptr,"real caption child HWND");
+    SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
     captureNativeCaption(hwnd,L"ui-host-caption-compact.png");
+    RECT view{};require(GetClientRect(hwnd,&view)!=FALSE,"hover client");
+    const auto hoverPos=MAKELPARAM(MulDiv(139,view.right,antivals::ui::width),MulDiv(293,view.bottom,antivals::ui::height));
+    const double speedBefore=p.config().get(ParameterId::Speed);
+    SendMessageW(hwnd,WM_MOUSEMOVE,0,hoverPos);
+    captureNativeCaption(hwnd,L"ui-host-hover-compact.png");
+    require(p.config().get(ParameterId::Speed)==speedBefore,"hover never changes knob");
+    SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
     clickLogical(hwnd,950,102);clickLogical(hwnd,940,137);
     for(wchar_t c:{L'-',L'2',L'5',wchar_t(13)})SendMessageW(hwnd,WM_CHAR,c,0);
     require(std::abs(p.config().get(ParameterId::Sustain)+25.)<.01,"Advanced Sustain remains editable");
@@ -175,7 +183,7 @@ int main(){
         for(int i=0;i<3;++i){
             std::unique_ptr<juce::AudioProcessorEditor> editor(restored->createEditorIfNeeded());
             require(bool(editor),"editor create");
-            require(editor->getWidth()<=int(antivals::ui::width*.8)&&editor->getHeight()<=int(antivals::ui::height*.8),"compact native face");editor->addToDesktop(0);editor->setVisible(true);
+            require(editor->getWidth()<=int(std::lround(antivals::ui::width*.75))&&editor->getHeight()<=int(std::lround(antivals::ui::height*.75)),"compact native face");editor->addToDesktop(0);editor->setVisible(true);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
             bool found=false;require(editor->getPeer()!=nullptr,"editor peer");
             EnumChildWindows(static_cast<HWND>(editor->getPeer()->getNativeHandle()),child,reinterpret_cast<LPARAM>(&found));
