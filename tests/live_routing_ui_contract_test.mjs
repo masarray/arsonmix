@@ -532,3 +532,25 @@ test("clean live workspace keeps edit authority after CH01 and FX, independently
  assert.match(automatic,/vendorSafeRecoveryActive\(\)&&!vendorSafePlaybackCurrent\(\)/);
  assert.match(main,/(!mixerSessionRecoveryPending_\|\|startupFallbackWorkspaceCurrent\(\)\|\|vendorSafeWorkspaceCurrent\(\))/);
 });
+
+test('vendor-safe portable Save As owns only the clean live workspace, not the quarantined HEAD',()=>{
+  const app=main;
+  const admit=app.split('bool admitVendorSafePlayback(bool explicitApply)')[1].split('bool startupFallbackWorkspaceCurrent()')[0];
+  assert.match(admit,/vendorSafeWorkspaceExportId_=juce::Uuid\(\)\.toDashedString\(\)\.toLowerCase\(\)/);
+  const portable=app.split('juce::String savePortableLiveSnapshot(')[1].split('juce::String saveMixerSession(')[0];
+  assert.match(portable,/safeExport=vendorSafeWorkspaceCurrent\(\)&&vendorSafeWorkspaceExportId_\.isNotEmpty\(\)/);
+  assert.match(portable,/doc\.id=safeExport\?vendorSafeWorkspaceExportId_/);
+  assert.match(portable,/if\(safeExport\)\{doc\.hotkeys\.clear\(\);doc\.midiMappings=juce::var\{\};\}/);
+  assert.match(portable,/exportLiveSnapshot\(requestedFile,std::move\(doc\),\*receipt\)/);
+  const full=app.split('juce::String saveMixerSession(')[1].split('struct QueuedMixerOpen')[0];
+  assert.match(full,/if\(automatic && vendorSafeRecoveryActive\(\)\)return/);
+  assert.match(full,/safeExport=!automatic&&save\.channelIdInstalled&&vendorSafeWorkspaceCurrent\(\)/);
+  assert.match(full,/save\.recoveryExportOfCurrentGraph=safeExport/);
+  assert.match(full,/doc\.id=safeExport\?vendorSafeWorkspaceExportId_/);
+  assert.match(full,/if\(safeExport\)\{doc\.hotkeys\.clear\(\);doc\.midiMappings=juce::var\{\};\}/);
+  assert.match(full,/if\(!automatic\)\s*\{\s*safe->finishMixerFileSave\(exportFile,failure\);\s*return;/);
+  assert.doesNotMatch(full,/acknowledgeExplicitRecovery\(\)/);
+  const policy=readFileSync(new URL('../src/NativeMixerSessionRecovery.h',import.meta.url),'utf8');
+  assert.match(policy,/isolatedExport=c\.recoveryExportOfCurrentGraph&&!c\.automatic&&\s*c\.channelIdInstalled&&c\.physicalOpen&&c\.directAuthorized&&!c\.retainedNative&&\s*!c\.retainedOfflinePending&&!c\.mainInterrupted/);
+  assert.match(policy,/if\(c\.readOnly&&!isolatedExport\)/);
+});

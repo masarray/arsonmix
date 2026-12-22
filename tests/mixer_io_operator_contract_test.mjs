@@ -845,3 +845,24 @@ test('EXT keeps the requested endpoint visible without making an absent endpoint
     assert.match(bank,/menu.addItem\(45004,selectedExtName[\s\S]*?false,extState=="active"\)/);
     assert.match(bank,/wasapiStart\+int\(i\),label[\s\S]*?current&&extState=="active"\)/);
 });
+
+// Only explicit user device Apply can assign an unambiguous active pair.
+test('Explicit Apply binds a sole enabled ASIO pair without a second MAIN action',()=>{
+ const owner=read('src/NativeDeviceApplyCoordinator.h');
+ assert.match(owner,/soleExplicitAsioMainPair\(r,candidate,actual,allowSoleAsioMainPair\)/);
+ assert.match(owner,/!explicitPairStillIdentified&&!plan\.returningAsioPins&&/);
+ assert.match(owner,/explicitPairStillIdentified=true;\s*phase\("SOLE_ACTIVE_ASIO_MAIN_PAIR"\)/);
+ assert.match(owner,/explicitPairStillIdentified\?BindingMode::verifiedMainPinApply/);
+ assert.match(main,/bindOpenWasapi,!preserveOutputIntent&&\(!previousMixerBound\|\|/);
+});
+
+test('Virtual ASIO notice uses the accepted MAIN pair, not the driver name or an invented speaker',()=>{
+ const engine=read('src/LiveAudioEngine.h');
+ const proof=engine.split('bool verifiedMainIsVirtualAsio() const')[1].split('// Cold restore')[0];
+ assert.match(proof,/nativeBusOutputObserved\(\)/);
+ assert.match(proof,/acceptedMainCallbackPair\(\)/);
+ assert.match(proof,/isVirtual\(pair\[0\]\)&&isVirtual\(pair\[1\]\)/);
+ assert.match(main,/assistantVirtualMainCheckedEpoch_=virtualEpoch/);
+ const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+ assert.match(host,/virtual cable, not a speaker/);
+});
