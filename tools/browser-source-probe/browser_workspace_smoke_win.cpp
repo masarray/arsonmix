@@ -132,6 +132,18 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    wchar_t earlyMode[2]{};
+    if(GetEnvironmentVariableW(L"ARMIX_EARLY_MODE",earlyMode,2)==1&&(earlyMode[0]==L'1'||earlyMode[0]==L'0')){
+        Mail::Event e{};e.op=Mail::Op::navigate;
+        const std::string url="http://127.0.0.1:18764/scriptlet-smoke.html";
+        std::copy(url.begin(),url.end(),e.text);
+        const bool on=earlyMode[0]==L'1';
+        faultStage=on?"first-inline-scriptlet-on":"first-inline-scriptlet-off";
+        if(!m.push(e)||!wait([&]{return color(640,480,on?0x1f8060:0xc02b73);}))return finish(61);
+        const auto status=finish(0);
+        if(!status)std::cout<<(on?"CEF_MAIN_WORLD_FIRST_INLINE_SCRIPTLET_ON_PASS\n":"CEF_MAIN_WORLD_FIRST_INLINE_SCRIPTLET_OFF_PASS\n");
+        return status;
+    }
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     wchar_t documentSmokeUrl[256]{};
     const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);

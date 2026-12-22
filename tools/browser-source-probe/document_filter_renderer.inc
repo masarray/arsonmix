@@ -35,8 +35,25 @@ private:
 class DocumentFilterRenderApp final:public CefApp,public CefRenderProcessHandler{
 public:
     CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler()override{return this;}
+    void OnBrowserCreated(CefRefPtr<CefBrowser>,CefRefPtr<CefDictionaryValue> extra)override{
+        // Read-only, browser-owned launch policy; fixture only, never page supplied.
+        earlyFixture_=extra&&extra->HasKey("armix-early-fixture")&&extra->GetBool("armix-early-fixture");
+    }
     void OnContextCreated(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefRefPtr<CefV8Context> context)override{
-        if(!frame||!frame->IsMain())return;context_=context;style_=nullptr;request(frame);
+        if(!frame||!frame->IsMain())return;
+        const auto main=frame->GetV8Context();
+        if(!main||!main->IsSame(context))return; // CEF frame returns Blink MainWorldScriptContext (pinned 69a489b)
+        const auto url=frame->GetURL().ToString();
+        if(earlyFixture_&&url=="http://127.0.0.1:18764/scriptlet-smoke.html"){
+            std::array<char,16384> script{};
+            const auto size=armix_early_fixture_scriptlet(url.data(),url.size(),script.data(),script.size());
+            if(size&&size<=script.size()&&context->Enter()){
+                CefRefPtr<CefV8Value> result;CefRefPtr<CefV8Exception> exception;
+                context->Eval(std::string(script.data(),size),url,0,result,exception);
+                context->Exit();
+            }
+        }
+        context_=context;style_=nullptr;request(frame);
     }
     void OnContextReleased(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefV8Context> context)override{
         if(context_&&context_->IsSame(context)){style_=nullptr;context_=nullptr;++nonce_;}
@@ -88,6 +105,7 @@ private:
         }
         context_->Exit();
     }
+    bool earlyFixture_{};
     CefRefPtr<CefV8Context> context_;CefRefPtr<CefV8Value> style_;std::uint64_t nonce_{};
     IMPLEMENT_REFCOUNTING(DocumentFilterRenderApp);
 };

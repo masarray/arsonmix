@@ -51,6 +51,7 @@ extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::si
 #endif
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 extern "C" int armix_ad_filter_document_ready();
+extern "C" std::size_t armix_early_fixture_scriptlet(const char*,std::size_t,char*,std::size_t);
 extern "C" int armix_ad_filter_standard_ready();
 extern "C" int armix_ad_filter_standard_state();
 extern "C" int armix_ad_filter_standard_match(const char*,std::size_t,const char*,std::size_t,int);
@@ -1022,12 +1023,15 @@ addEventListener('click',async()=>{
 #if defined(ARMIX_BROWSER_AD_FILTER)
         startFilter=filterOnLaunch_&&!fixture_;
 #endif
+        wchar_t mode[2]{};
+        auto extra=CefDictionaryValue::Create();
+        extra->SetBool("armix-early-fixture",fixture_&&GetEnvironmentVariableW(L"ARMIX_EARLY_MODE",mode,2)==1&&mode[0]==L'1');
         if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
 #if defined(ARMIX_BROWSER_AD_FILTER)
              ,siteExceptions_
 #endif
              ),
-            startFilter?std::string("about:blank"):initial,settings,nullptr,context))CefQuitMessageLoop();
+            startFilter?std::string("about:blank"):initial,settings,extra,context))CefQuitMessageLoop();
 #endif
     }
 private:

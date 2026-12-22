@@ -393,3 +393,24 @@ mod tests {
     }
 }
 
+
+// Qualification-only: select from the actual compiled Rust profile synchronously
+// on the new renderer's main world; no browser-process IPC or late CDP registration.
+#[no_mangle]
+pub unsafe extern "C" fn armix_early_fixture_scriptlet(url:*const u8,len:usize,out:*mut u8,cap:usize)->usize{
+    if url.is_null()||out.is_null()||len>200||cap<1||cap>16384{return 0;}
+    let Ok(url)=str::from_utf8(slice::from_raw_parts(url,len)) else{return 0;};
+    if url!="http://127.0.0.1:18764/scriptlet-smoke.html"{return 0;}
+    let result=catch_unwind(AssertUnwindSafe(||{
+        let mut e=Engine::default();e.deserialize(DATA).ok()?;
+        let resources:Vec<Resource>=serde_json::from_slice(RESOURCES).ok()?;
+        e.use_resources(resources);
+        let payload=select(&e,url)?;
+        let json:serde_json::Value=serde_json::from_slice(&payload).ok()?;
+        let js=json["scriptlets"].as_str()?.as_bytes();
+        if js.is_empty()||js.len()>cap{return None;}
+        slice::from_raw_parts_mut(out,cap)[..js.len()].copy_from_slice(js);
+        Some(js.len())
+    })).ok().flatten();
+    result.unwrap_or(0)
+}

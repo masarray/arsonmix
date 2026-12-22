@@ -18,8 +18,8 @@ def main(out: Path) -> None:
         "schema": 2,
         "resources": write("resources.json", (src / "resources.json").read_bytes()),
         "lists": [dict(write("list.txt",
-                             (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n"),
-                       permission_mask=0, upstream_first_party=True)],
+                             (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n127.0.0.1##+js(armix-early-fixture)\n"),
+                       permission_mask=1, upstream_first_party=True)],
     }
     profile = write("profile.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
     (out / "profile.sha256").write_text(profile["sha256"] + "\n", encoding="ascii")
