@@ -1,0 +1,56 @@
+name: Browser Shields native raster (isolated)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - 'src/browser/BrowserShieldsPanel.h'
+      - 'tests/browser_shields_native/**'
+      - '.github/workflows/browser-shields-native-raster.yml'
+permissions:
+  contents: read
+concurrency:
+  group: browser-shields-native-raster-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  raster:
+    if: github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'qualification/browser-shields-native-raster'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Build only native Shields editor fixture
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SHA) { throw 'SHIELDS_NATIVE_SOURCE_MISMATCH' }
+          cmake -S tests/browser_shields_native -B shields-build -G 'Visual Studio 17 2022' -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build shields-build --config Release --target ARBrowserShieldsNativeProbe --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Render actual JUCE component and verify acknowledgement and layout
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem shields-build -Recurse -Filter ARBrowserShieldsNativeProbe.exe)
+          if ($exe.Count -ne 1) { throw 'Native probe executable missing' }
+          New-Item -ItemType Directory evidence | Out-Null
+          & $exe[0].FullName "$PWD/evidence"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import pathlib,struct,hashlib; p=pathlib.Path('evidence'); expected={'active':588,'off':588,'unavailable':588,'help':660,'collapsed':344,'global':382}; blobs=[(p/('shields-'+n+'.png')).read_bytes() for n in expected]; assert all(x[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',x[16:24])==(354,h) for x,h in zip(blobs,expected.values())); assert len({hashlib.sha256(x).digest() for x in blobs})==6; print('SHIELDS_NATIVE_RASTER_PASS')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Browser-Shields-native-raster
+          path: evidence/*.png
+          if-no-files-found: error
+          retention-days: 14

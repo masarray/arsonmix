@@ -364,9 +364,11 @@ The GNU General Public License does not permit incorporating your program into p
 
 
 ======================================================================
-LUCIDE ICONS — Plugin Manager star / ban SVG geometry
+LUCIDE ICONS — Plugin Manager star / ban and Browser Shields SVG geometry
 ======================================================================
 Source: https://lucide.dev/icons/star and https://lucide.dev/icons/ban
+Browser Shields source (globe, circle-question-mark, share-2, chevrons):
+https://github.com/lucide-icons/lucide/tree/b13ca521ef61ef05e1ec08b9535d45e082168c6d/icons
 License: https://lucide.dev/license (ISC)
 Copyright (c) 2026 Lucide Icons and Contributors
 

@@ -416,8 +416,13 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(panel,/Skrip halaman terdaftar; iklan video belum terverifikasi/);
  assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
  assert.match(view,/canToggle=false, active=false, canInspect=false/);
- assert.match(view,/inspectButton_\.setVisible\(s\.canInspect&&bool\(inspect_\)\)/);
- assert.doesNotMatch(view,/Block scripts|Block fingerprinting|Forget me|Block third-party cookies/);
+ assert.match(view,/inspectButton_\.setVisible\(helpExpanded_&&state_\.canInspect&&bool\(inspect_\)\)/);
+ assert.match(view,/drawRow\(g,y,"Blokir phishing",true\)/);
+ assert.match(view,/drawRow\(g,y,"Blokir semua skrip",true\)/);
+ assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
+ assert.match(view,/Belum tersedia/);
+ assert.match(view,/toggleButton_\.onClick=flip;trackerButton_\.onClick=flip;defaultsButton_\.onClick=flip/);
+ assert.doesNotMatch(view,/setClickingTogglesState\(true\)/);
 });
 
 test("Shields page inspection is explicit, exact-URL, and independent of the network counter",()=>{

@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../../src/browser/BrowserShieldsPanel.h"
+#include <iostream>
+
+using Panel=armix::native_mixer::BrowserShieldsPanel;
+static juce::Button* control(Panel& p,const juce::String& title){
+    for(auto* c:p.getChildren())
+        if(auto* b=dynamic_cast<juce::Button*>(c);b&&b->getTitle()==title)return b;
+    return nullptr;
+}
+static bool capture(Panel& p,const juce::File& dest){
+    auto image=p.createComponentSnapshot(p.getLocalBounds(),true,1.0f);
+    if(!image.isValid()||image.getWidth()!=Panel::panelWidth||image.getHeight()!=p.getHeight())return false;
+    juce::FileOutputStream file(dest);
+    juce::PNGImageFormat png;
+    return file.openedOk()&&png.writeImageToStream(image,file);
+}
+int main(int argc,char** argv){
+    juce::ScopedJuceInitialiser_GUI gui;
+    if(argc!=2)return 2;
+    auto out=juce::File(juce::String::fromUTF8(argv[1]));
+    if(!out.createDirectory().wasOk())return 3;
+    Panel::State s;
+    s.host="www.radio-singapore.com";s.status="Filter global aktif";
+    s.count="17 permintaan diblokir";s.counter="17";
+    s.detail="Skrip halaman terdaftar; iklan video belum terverifikasi.";
+    s.siteToken="1:https://www.radio-singapore.com/";
+    s.siteLabel="Situs ini";s.siteButton="Kecualikan situs ini";
+    s.siteHint="Pengecualian berlaku saat ArSonMiX dibuka ulang.";
+    s.active=true;s.canToggle=true;s.canEditSite=true;s.canInspect=true;
+    int toggles=0,inspections=0,edits=0;
+    juce::String editToken;
+    const auto read=[&]{return s;};
+    const auto toggle=[&]{++toggles;return true;};
+    const auto inspect=[&]{++inspections;};
+    const auto site=[&](const juce::String& t){++edits;editToken=t;};
+    Panel p(read,toggle,inspect,site);
+    auto* master=control(p,"Ubah filter iklan untuk semua situs");
+    auto* tracker=control(p,"Ubah filter iklan dan pelacak global");
+    auto* adv=control(p,"Pengaturan lanjutan");
+    auto* help=control(p,"Lihat detail perlindungan");
+    auto* probe=control(p,"Periksa filter pada halaman aktif");
+    auto* exception=control(p,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)");
+    auto* global=control(p,"Pengaturan default global");
+    auto* defaults=control(p,"Default Shields global");
+    if(!master||!tracker||!adv||!help||!probe||!exception||!global||!defaults)return 4;
+    if(!master->getToggleState()||!tracker->getToggleState()||!master->isEnabled()||
+       p.getHeight()!=Panel::expandedHeight||probe->isVisible()||defaults->isVisible())return 5;
+    if(!capture(p,out.getChildFile("shields-active.png")))return 6;
+    // Calling each real button callback exercises the same production handler.
+    // Async engine ACK is deliberately not fabricated.
+    master->onClick();
+    if(toggles!=1||!master->getToggleState()||master->isEnabled())return 7;
+    exception->onClick();
+    if(edits!=1||editToken!=s.siteToken||exception->getToggleState())return 8;
+    help->onClick();
+    if(!probe->isVisible()||p.getHeight()!=Panel::expandedHeight+72)return 9;
+    probe->onClick();
+    if(inspections!=1||!capture(p,out.getChildFile("shields-help.png")))return 10;
+    help->onClick();adv->onClick();
+    if(tracker->isVisible()||exception->isVisible()||p.getHeight()!=344||
+       !capture(p,out.getChildFile("shields-collapsed.png")))return 11;
+    global->onClick();
+    if(!defaults->isVisible()||p.getHeight()!=382||
+       !capture(p,out.getChildFile("shields-global.png")))return 12;
+    s.active=false;s.status="Filter global mati";s.canInspect=false;
+    Panel off(read,toggle,inspect,site);
+    auto* offSwitch=control(off,"Ubah filter iklan untuk semua situs");
+    if(!offSwitch||offSwitch->getToggleState()||!offSwitch->isEnabled()||
+       !capture(off,out.getChildFile("shields-off.png")))return 13;
+    s.canToggle=false;s.status="Filter gagal aktif";s.canEditSite=false;s.siteHint="Aturan situs belum tersedia.";s.counter.clear();
+    Panel unavailable(read,toggle,inspect,site);
+    auto* failSwitch=control(unavailable,"Ubah filter iklan untuk semua situs");
+    if(!failSwitch||failSwitch->isEnabled()||failSwitch->getToggleState()||
+       !capture(unavailable,out.getChildFile("shields-unavailable.png")))return 14;
+    std::cout<<"SHIELDS_NATIVE_LAYOUT_RECEIPT_PASS states=6 acknowledged=1 siteToken=1\n";
+    return 0;
+}

@@ -935,6 +935,19 @@ public:
             if(auto xml=juce::parseXML(svg))artwork_[i]=juce::Drawable::createFromSVG(*xml);
         }
     }
+    void drawCallOutBoxBackground(juce::CallOutBox& box,juce::Graphics& g,const juce::Path& path,juce::Image& cache)override{
+        // Flat Brave-style popup with one cached ambient shadow, not a heavy
+        // JUCE outline. Its pointer and face use the same graphite material.
+        if(cache.isNull()){
+            cache=juce::Image(juce::Image::ARGB,box.getWidth(),box.getHeight(),true);
+            juce::Graphics shadow(cache);
+            juce::DropShadow(juce::Colours::black.withAlpha(.45f),8,{0,3}).drawForPath(shadow,path);
+        }
+        g.drawImageAt(cache,0,0);
+        g.setColour(juce::Colour(0xff24252b));g.fillPath(path);
+    }
+    int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 12;}
+    float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 12.f;}
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down)override{
         const auto a=face(b);if(a.getWidth()<5.f||a.getHeight()<5.f)return;
         const bool focus=opticalFocus(b);
@@ -1212,6 +1225,7 @@ private:
                 "Filter gagal aktif":"Filter belum tersedia";
         out.button=out.active?"Matikan":"Aktifkan";
         const auto count=session.adBlockedNetworkCount();
+        out.counter=count;
         out.count=count.isNotEmpty()?count+" permintaan diblokir":juce::String("Hitungan belum tersedia");
         out.detail=filter==Filter::on?"Filter jaringan global aktif. Skrip halaman terdaftar; iklan video belum terverifikasi.":filter==Filter::networkOnly?
             "Filter jaringan global aktif. Filter halaman belum aktif.":juce::String("Filter ini tidak mengatur cookie, sidik browser, atau pemblokiran skrip umum.");
@@ -1231,6 +1245,7 @@ private:
         out.canEditSite=sitePolicyReadable_&&out.siteToken.isNotEmpty()&&validator.setExcluded(domain,false)==R::unchanged;
         if(out.canEditSite){
             const auto excluded=savedSitePolicy_.contains(domain);
+            out.siteExcluded=excluded;
             out.siteLabel=excluded?"Pengecualian tersimpan":"Situs ini";
             out.siteButton=excluded?"Hapus pengecualian":"Kecualikan situs ini";
             out.siteHint=siteMessage_.isNotEmpty()?siteMessage_:juce::String("Berlaku saat ArSonMiX dibuka ulang.");
@@ -1263,7 +1278,7 @@ private:
         }
         savedSitePolicy_=next;siteMessage_="Tersimpan. Berlaku saat ArSonMiX dibuka ulang.";
     }
-    void dismissShields(){if(auto* box=shieldsBox_.getComponent())box->dismiss();}
+    void dismissShields(){if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(nullptr);box->dismiss();}}
     void showShields(){
         if(shieldsBox_){dismissShields();return;}
         siteMessage_.clear();
@@ -1278,7 +1293,22 @@ private:
             },
             [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);},
             [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);});
+        // The reference popover is tall when advanced controls are expanded.
+        // A small or high-DPI display gets a local scroll viewport, not clipped toggles.
+        if(const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForPoint(shield.getScreenBounds().getCentre());
+           display&&display->userArea.getHeight()<720){
+            auto scroller=std::make_unique<juce::Viewport>();
+            scroller->setScrollBarsShown(true,false);
+            scroller->setScrollBarThickness(7);
+            scroller->setViewedComponent(panel.release(),true);
+            scroller->setSize(BrowserShieldsPanel::panelWidth+7,
+                juce::jlimit(240,BrowserShieldsPanel::expandedHeight,display->userArea.getHeight()-72));
+            shieldsBox_=&juce::CallOutBox::launchAsynchronously(std::move(scroller),shield.getScreenBounds(),nullptr);
+            if(auto* box=shieldsBox_.getComponent())box->setLookAndFeel(&look);
+            return;
+        }
         shieldsBox_=&juce::CallOutBox::launchAsynchronously(std::move(panel),shield.getScreenBounds(),nullptr);
+        if(auto* box=shieldsBox_.getComponent())box->setLookAndFeel(&look);
     }
     void setAddress(juce::String url){
         // Hide only the redundant secure scheme. Copy current address still
