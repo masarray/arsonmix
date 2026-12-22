@@ -63,7 +63,60 @@ static void renderedTransitionProbe(){
         }
     }
 }
+// The native AntiVals subscriber uses this same chord/key authority.
+static void antiValsSharedGuideProbe(){
+    constexpr unsigned rate=48000;
+    MusicGuideLatch guide;guide.prepare(rate);
+    const armix::harmony::MusicKeyEstimate c{0,0,.13f};
+    const armix::harmony::MusicChordEstimate e{4,0,.14f};
+    req(guide.mask()==0,"AntiVals starts without music authority");
+    guide.observe(c,e);
+    const unsigned borrowed=scaleMask(0,0)|(1u<<8);
+    req(guide.mask()==borrowed,"AntiVals admits borrowed chord without discarding scale");
+    guide.advance(4000);guide.observe(c,{4,0,.075f});
+    req(guide.mask()==borrowed,"AntiVals short uncertain chord retains authority");
+    guide.advance(801);req(guide.mask()==scaleMask(0,0),"AntiVals stale borrowed chord expires");
+    guide.observe(c,e);guide.observe({2,0,.12f},{});
+    req(guide.mask()==scaleMask(2,0),"AntiVals changed key drops unrelated chord");
+    guide.advance(31201);req(guide.mask()==0,"AntiVals stale key suspends correction");
+    guide.observe(c,e);guide.reset();req(guide.mask()==0,"AntiVals source reset clears context");
+    // Real anti-phase backing PCM, not injected estimates. The same detector
+    // already used by RappSon is authoritative for AntiVals at A440.
+    for(const double fs:{44100.,48000.,96000.})for(const int root:{0,3}){
+        NativeMusicSourceAnalyzer analyzer;req(analyzer.prepare(fs),"AntiVals shared detector prepare");
+        guide.prepare(fs);
+        constexpr int chords[8][3]={{0,4,7},{5,9,0},{7,11,2},{2,5,9},
+          {4,7,11},{9,0,4},{11,2,5},{0,4,7}};
+        constexpr int n=127;
+        float l[n],r[n];
+        bool locked=false;
+        for(int at=0;at<int(fs*6);at+=n){
+            for(int i=0;i<n;++i){
+                const int period=int(std::lround(fs*.3)),pos=at+i;
+                double x=0;
+                for(int note:chords[(pos/period)%8])
+                    x+=.15*std::sin(2.*std::numbers::pi*440.*std::exp2((60.+root+note-69.)/12.)*(pos%period)/fs);
+                l[i]=float(x);r[i]=-l[i];
+            }
+            analyzer.observe(l,r,n,at!=0,true);
+            const auto key=analyzer.key();
+            guide.observe(key.valid()?key:analyzer.scaleEvidence(),analyzer.chord());guide.advance(n);
+            if(guide.mask()==scaleMask(unsigned(root),0))locked=true;
+        }
+        req(locked&&guide.mask()==scaleMask(unsigned(root),0),"AntiVals rapid progression retains correct scale");
+        std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);
+        for(int at=0;at<int(fs*3);at+=n){
+            analyzer.observe(l,r,n,true,true);
+            const auto key=analyzer.key();
+            guide.observe(key.valid()?key:analyzer.scaleEvidence(),analyzer.chord());guide.advance(n);
+        }
+        req(guide.mask()==0,"AntiVals source silence revokes old scale");
+        analyzer.idle();guide.reset();
+        req(!analyzer.scaleEvidence().valid()&&guide.mask()==0,"AntiVals source disarm resets scale history");
+    }
+}
 int main(){
+    antiValsSharedGuideProbe();
     auto core=std::make_unique<NativeSmartCore>();
     auto reference=std::make_unique<dsp::M7BFocusedEngine>();
     constexpr double rate=48000.;constexpr int n=127;

@@ -5,6 +5,7 @@
 #include "MeterMailbox.h"
 #include "dsp/Engine.h"
 #include "NativeMusicSourceAnalyzer.h"
+#include "NativeMusicGuideLatch.h"
 #include <atomic>
 #include <charconv>
 #include <limits>
@@ -24,20 +25,6 @@ struct NativeGuideReadback {
         return unsigned(key+1)|(unsigned(scale+1)<<4)|(unsigned(chord+1)<<6)|(unsigned(quality+1)<<10)|(following?1u<<12:0u)|((noteMask&0xfffu)<<13);
     }
 };
-// Preserve all scale tones (including passing notes). A confident borrowed
-// chord may admit its own notes; it never replaces the scale with a triad.
-inline unsigned musicCorrectionMask(armix::harmony::MusicKeyEstimate key,
-                                    armix::harmony::MusicChordEstimate chord) noexcept {
-    if(!key.valid())return 0;
-    auto mask=scaleMask(unsigned(key.key),unsigned(key.scale));
-    if(chord.valid()&&std::isfinite(chord.confidence)&&chord.confidence>=.10f){
-        const unsigned root=static_cast<unsigned>(chord.root);
-        const auto add=[&](unsigned offset){mask|=1u<<((root+offset)%12u);};
-        add(0);add(chord.quality==0?4:3);add(7);
-        if(chord.seventh==10||chord.seventh==11)add(static_cast<unsigned>(chord.seventh));
-    }
-    return mask;
-}
 class NativeSmartPort final:public ParameterPort {
 public:
     NativeSmartPort(){publish();}

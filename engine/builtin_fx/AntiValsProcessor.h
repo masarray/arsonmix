@@ -9,6 +9,7 @@
 #include <model/editor_vm.hpp>
 #include <plugin/native_window.hpp>
 #include "../core/RealtimeNativeFxControl.h"
+#include "../../tools/rappson/NativeMusicGuideLatch.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <atomic>
@@ -72,9 +73,11 @@ public:
         if((rate!=44100.&&rate!=48000.&&rate!=96000.)||frames<16||frames>8192)return;
         if(!core_.prepare(rate)||!music_.prepare(rate))return;
         rate_=rate;maxFrames_=frames;orb_.reset(rate);tone_.prepare(rate);
+        sharedMusic_.prepare(rate);guideTimeout_=std::uint64_t(rate*.25);
         telemetryFrames_=serial_=0;live_.store(0);orbPacket_.store(0);musicPacket_.store(0);audition_.store(0);
         hostBypassed_=false;fullyBypassed_=false;
-        seenGuide_=0;guideSeen_=guideRunning_=false;lastGuideSample_=0;initialized_=false;
+        seenGuide_=0;guideSeen_=guideRunning_=sharedGuide_=false;lastGuideSample_=0;initialized_=false;
+        guideEpoch_=0;musicEpochSeen_=music_.epoch();musicObservation_={};
         applySnapshot();syncMusicSource();
         setRateAndBufferSizeDetails(rate,frames);setLatencySamples(int(core_.latency()));ready_=true;
     }
@@ -97,11 +100,12 @@ public:
         if(!ready_||n<=0||n>maxFrames_||(ch!=1&&ch!=2))return;
         if(!fullyBypassed_)applySnapshot();
         syncMusicSource();
-        if(guideSeen_&&core_.latest().sample-lastGuideSample_>std::uint64_t(maxFrames_)*2u){
-            // A disappeared/stopped source loses authority; preserve audio
-            // and manual scale. Same callback owner, no graph mutation.
+        if(guideSeen_&&core_.latest().sample-lastGuideSample_>=guideTimeout_){
+            // No PCM tap for a quarter second: revoke music authority, not
+            // mixer audio. FollowMusic remains listening until reacquisition.
             resetMusic();guideSeen_=false;
         }
+        if(sharedGuide_&&guideSeen_)publishSharedMusic();
         const auto request=audition_.exchange(0,std::memory_order_acq_rel);
         const bool dry=hostBypassed_||core_.config().get(Id::Bypass)!=0;
         if(dry)tone_.cancel();else if(request)tone_.start(request-1,core_.config().get(Id::Reference));
@@ -113,6 +117,7 @@ public:
             l[i]=v.first+t;if(r)r[i]=v.second+t;
             orb_.push(x,y,v.first,v.second,r!=nullptr);
         }
+        if(sharedGuide_)sharedMusic_.advance(unsigned(n));
         telemetryFrames_+=unsigned(n);
         if(telemetryFrames_>=unsigned(rate_/20)){
             telemetryFrames_=0;const auto& o=core_.latest();int note=-1;
@@ -122,7 +127,7 @@ public:
             }
             ++serial_;
             orbPacket_.store(orb_.packet(serial_),std::memory_order_release);
-            musicPacket_.store(antivals::ui::packMusic({music_.latest().mask,serial_,guideSeen_,o.source==antivals::EffectiveSource::Music,true}),std::memory_order_release);
+            musicPacket_.store(antivals::ui::packMusic({musicObservation_.mask,serial_,guideSeen_,o.source==antivals::EffectiveSource::Music,true}),std::memory_order_release);
             live_.store(antivals::ui::packLive({{note,int(std::lround(o.commandCents)),serial_},
                 int(std::lround(1200*std::log2(std::max(.01,o.renderRatio)))),
                 int(std::lround(100*o.wetMix)),serial_,o.voiced?int(std::lround(o.effectiveSpeedMs)):-1}),std::memory_order_release);
@@ -218,18 +223,42 @@ public:
         revision_.fetch_add(1,std::memory_order_seq_cst);
     }
     std::uint64_t musicSourceChannel()const noexcept{return guideRequested_.load(std::memory_order_acquire);}
+    // Native mixer shares one key/chord detector per actual source with
+    // Harmony/RappSon. A separately tuned concert reference retains AntiVals'
+    // own calibrated analyzer, rather than silently interpreting it at A440.
+    bool acceptsMusicGuide(std::uint64_t source)const noexcept{
+        const auto mode=static_cast<antivals::SourceMode>(static_cast<int>(core_.config().get(Id::Source)));
+        return ready_&&source&&source==musicSourceChannel()&&core_.config().get(Id::Reference)==440.&&
+            (mode==antivals::SourceMode::Listen||mode==antivals::SourceMode::FollowMusic);
+    }
+    bool freshMusicGuide(std::uint64_t source)const noexcept{
+        return sharedGuide_&&seenGuide_==source&&guideSeen_&&
+            core_.latest().sample-lastGuideSample_<guideTimeout_;
+    }
+    void observeMusicEstimate(std::uint64_t source,armix::harmony::MusicKeyEstimate key,
+                              armix::harmony::MusicChordEstimate chord)noexcept{
+        syncMusicSource();
+        if(!sharedGuide_||source!=seenGuide_)return;
+        guideSeen_=true;lastGuideSample_=core_.latest().sample;
+        sharedMusic_.observe(key,chord);publishSharedMusic();
+    }
     // Native callback post-FX/pre-fader read-only tap. Same audio owner as
     // processBlock. Source before/after vocal both stamp the last processed
     // vocal sample, never invent a future timestamp or copy/mix PCM.
     void observeMusicTrack(std::uint64_t source,const float* l,const float* r,int n)noexcept{
         if(!ready_||!l||!r||n<=0||n>maxFrames_)return;
         syncMusicSource();
-        if(!seenGuide_||source!=seenGuide_)return;
+        if(!seenGuide_||source!=seenGuide_||sharedGuide_)return;
         guideSeen_=true;lastGuideSample_=core_.latest().sample;
         if(!guideRunning_)return;
         const auto ref=core_.config().get(Id::Reference);
-        for(int i=0;i<n;++i)if(music_.push(l[i],r[i],true,lastGuideSample_,ref))
-            core_.setMusic(music_.latest(),music_.epoch());
+        for(int i=0;i<n;++i)if(music_.push(l[i],r[i],true,lastGuideSample_,ref)){
+            if(musicEpochSeen_!=music_.epoch()){
+                musicEpochSeen_=music_.epoch();advanceGuideEpoch();
+            }
+            musicObservation_=music_.latest();musicObservation_.epoch=guideEpoch_;
+            core_.setMusic(musicObservation_,guideEpoch_);
+        }
     }
 private:
     void timerCallback()override{
@@ -239,14 +268,24 @@ private:
             if(c.get(p.id)!=config().get(p.id))performEdit(unsigned(p.id),antivals::ui::normalize(p.id,c.get(p.id)));
         finishGroup();
     }
-    void resetMusic()noexcept{music_.reset();core_.setMusic({},0);}
+    void publishSharedMusic()noexcept{
+        const auto mask=static_cast<std::uint16_t>(sharedMusic_.mask());
+        musicObservation_={guideEpoch_,lastGuideSample_,mask,mask ? .8 : 0.};
+        core_.setMusic(musicObservation_,guideEpoch_);
+    }
+    void advanceGuideEpoch()noexcept{if(++guideEpoch_==0)++guideEpoch_;}
+    void resetMusic()noexcept{
+        music_.reset();musicEpochSeen_=music_.epoch();sharedMusic_.reset();
+        musicObservation_={};core_.setMusic({},0);advanceGuideEpoch();
+    }
     void syncMusicSource()noexcept{
         const auto source=guideRequested_.load(std::memory_order_acquire);
         const auto mode=static_cast<antivals::SourceMode>(static_cast<int>(core_.config().get(Id::Source)));
         const bool run=source&&(mode==antivals::SourceMode::Listen||mode==antivals::SourceMode::FollowMusic);
-        if(source!=seenGuide_||run!=guideRunning_){
-            resetMusic();if(source!=seenGuide_)guideSeen_=false;
-            seenGuide_=source;guideRunning_=run;
+        const bool shared=run&&core_.config().get(Id::Reference)==440.;
+        if(source!=seenGuide_||run!=guideRunning_||shared!=sharedGuide_){
+            resetMusic();guideSeen_=false;
+            seenGuide_=source;guideRunning_=run;sharedGuide_=shared;
         }
     }
     void applySnapshot()noexcept{
@@ -264,11 +303,13 @@ private:
     antivals::EngineCore core_{};
     antivals::ReferenceTone tone_{};
     antivals::MusicReference music_{};
+    rappson::MusicGuideLatch sharedMusic_{};
+    antivals::MusicObservation musicObservation_{};
     antivals::host::InstanceLink link_{};
     std::function<void()> pickMusic_;
     std::atomic<std::uint64_t> guideRequested_{0};
-    std::uint64_t seenGuide_{},lastGuideSample_{};
-    bool guideSeen_{},guideRunning_{},linkDragging_{};
+    std::uint64_t seenGuide_{},lastGuideSample_{},guideTimeout_{},guideEpoch_{},musicEpochSeen_{};
+    bool guideSeen_{},guideRunning_{},sharedGuide_{},linkDragging_{};
     antivals::ui::OrbCapture orb_{};
     antivals::ui::Workflow workflow_{};
     std::atomic<std::uint64_t> live_{0},orbPacket_{0},musicPacket_{0};
@@ -279,7 +320,15 @@ private:
 class AntiValsNativeEditor final:public juce::AudioProcessorEditor {
 public:
     explicit AntiValsNativeEditor(AntiValsProcessor& p):AudioProcessorEditor(p),processor_(p),window_(antivals::ui::makeNativeWindow(p)){
-        addAndMakeVisible(holder_);setSize(antivals::ui::width,antivals::ui::height);
+        addAndMakeVisible(holder_);
+        // Keep the canonical atlas/hit-test geometry; use a compact 80%
+        // physical face and fit smaller displays without stretching.
+        const auto area=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        const auto available=area?area->userArea:juce::Rectangle<int>(0,0,1080,710);
+        const double scale=std::min({.8,double(std::max(1,available.getWidth()-24))/antivals::ui::width,
+                                    double(std::max(1,available.getHeight()-64))/antivals::ui::height});
+        setSize(int(std::lround(antivals::ui::width*scale)),
+                int(std::lround(antivals::ui::height*scale)));
     }
     ~AntiValsNativeEditor()override{processor_.bindMusicPicker({});closeWindow();}
     void resized()override{holder_.setBounds(getLocalBounds());}
