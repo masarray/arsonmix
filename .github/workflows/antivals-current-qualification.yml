@@ -1,0 +1,91 @@
+name: AntiVals breathing and adaptive paint native qualification
+on:
+  push:
+    branches: [qualification/antivals-current-native]
+permissions:
+  contents: read
+concurrency:
+  group: antivals-current-native
+  cancel-in-progress: false
+jobs:
+  current-native:
+    if: github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/qualification/antivals-current-native'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      CANDIDATE: 0f8cc593e9ae25f7dffce4e9ee3ac390d69b8a7a
+      ANTIVALS: b5faed34e1bc11ade4f04b5253a27d99b140515d
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact source candidate; qualification workflow only
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or
+              (git rev-parse 'HEAD^').Trim() -cne $env:CANDIDATE) { throw 'Wrong host source' }
+          $diff = @(git diff --name-only $env:CANDIDATE HEAD)
+          if ($diff.Count -ne 1 -or $diff[0] -cne '.github/workflows/antivals-current-qualification.yml') { throw 'Unexpected qualification files' }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: b5faed34e1bc11ade4f04b5253a27d99b140515d
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Prepare native atlas
+        shell: pwsh
+        run: |
+          if ((git -C av-source rev-parse HEAD).Trim() -cne $env:ANTIVALS) { throw 'Wrong AntiVals source' }
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build only isolated native and raster probes
+        shell: pwsh
+        run: |
+          cmake -S tests/antivals_native -B build-av -G 'Visual Studio 17 2022' -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-av --config Release --parallel 2 --target ARMixAntiValsNativeProbe ARMixAntiValsRasterProbe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise real native core, host ChannelId guide, PDC, editor and raster
+        shell: pwsh
+        run: |
+          $native = @(Get-ChildItem build-av -Recurse -Filter ARMixAntiValsNativeProbe.exe)
+          $raster = @(Get-ChildItem build-av -Recurse -Filter ARMixAntiValsRasterProbe.exe)
+          if ($native.Count -ne 1 -or $raster.Count -ne 1){throw 'Probe binary missing'}
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          Push-Location evidence
+          try {
+            & $native[0].FullName | Tee-Object -FilePath native.log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          if (@(Select-String evidence/native.log -Pattern 'M8_NATIVE PASS').Count -ne 3 -or
+              @(Select-String evidence/native.log -Pattern 'M9_CHAIN PASS').Count -ne 3) { throw 'Native check incomplete' }
+          if (@(Select-String evidence/native.log -Pattern 'ANTIVALS_SHARED_CAPTION_PASS').Count -ne 1) { throw 'Shared caption smoke missing' }
+          Push-Location evidence
+          try {
+            & $raster[0].FullName | Tee-Object -FilePath raster.log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          python -c "import pathlib,struct,hashlib; p=pathlib.Path('evidence'); names=['default','idle-later','active','black-detected','follow-waiting','follow-active','bypass','host-caption','host-idle-later','host-caption-bypass','host-hover']; blobs=[(p/('ui-'+n+'-compact.png')).read_bytes() for n in names]; assert all(x[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',x[16:24])==(810,533) for x in blobs); assert len({hashlib.sha256(x).digest() for x in blobs})==11; assert (p/'ui-follow-breath-compact.png').read_bytes()==(p/'ui-follow-active-compact.png').read_bytes(); assert (p/'ui-follow-lost-compact.png').read_bytes()==(p/'ui-follow-waiting-compact.png').read_bytes(); print('ANTIVALS_BREATHING_NATIVE_RASTER_PASS')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Host=$env:CANDIDATE AntiVals=$env:ANTIVALS; no public or physical evidence." | Set-Content evidence/source.txt
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: AntiVals-idle-breathing-native-evidence
+          path: |
+            evidence/*-compact.png
+            evidence/*.log
+            evidence/source.txt
+          if-no-files-found: error
+          retention-days: 14
