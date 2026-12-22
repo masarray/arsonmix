@@ -134,7 +134,9 @@ test("Browser startup requests MAIN only on playback or a verified startup fallb
  assert.match(app,/onAudioPrepare=\[this\]\{queueBrowserMedia\(false\);\}/);
  assert.match(app,/onAudioRequested=\[this\]\{queueBrowserMedia\(true\);\}/);
  assert.match(service,/if\(operatorOutputMuted_\)browserMediaPlaybackRequested_=false;/);
- assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)\s*requestAutomaticMain\(false\);/);
+ assert.match(service,/if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\|\|vendorSafePlaybackCurrent\(\)\)\s*requestAutomaticMain\(false\);/);
+ assert.match(service,/const bool safeBefore=vendorSafePlaybackCurrent\(\);/);
+ assert.match(app,/vendorSafeAutoArmReceiptCurrent\(true,/);
  assert.match(app,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;/);
  assert.match(app,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&\s*engine_.verifiedColdAsioMediaStarter\(\)/);
  assert.match(service,/if\(!mixerSessionStartupInspected_/);
