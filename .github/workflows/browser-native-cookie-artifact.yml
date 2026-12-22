@@ -38,7 +38,7 @@ jobs:
           $dir = $manifest[0].DirectoryName
           foreach ($file in $proof.files.PSObject.Properties) {
             $relative = $file.Name
-            if ([IO.Path]::IsPathRooted($relative) -or $relative.Split('/','\') -contains '..') { throw 'UNSAFE_MANIFEST_PATH' }
+            if ([IO.Path]::IsPathRooted($relative) -or ($relative -split '[\\/]') -contains '..') { throw 'UNSAFE_MANIFEST_PATH' }
             $actual = Join-Path $dir $relative
             if (-not (Test-Path -LiteralPath $actual -PathType Leaf) -or (Get-FileHash -LiteralPath $actual -Algorithm SHA256).Hash.ToLowerInvariant() -cne $file.Value) { throw "RUNTIME_MANIFEST_MISMATCH $relative" }
           }
