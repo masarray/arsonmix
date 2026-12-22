@@ -498,6 +498,7 @@ test('a healthy same-epoch WASAPI source does not make MON block ordinary mixer 
 });
 
 test('previous vendor crash cannot strand verified source-none mixer or restore old FX',()=>{
+  const app=main;
   const admit=app.split('bool admitVendorSafePlayback(bool explicitApply)')[1].split('bool startupFallbackWorkspaceCurrent()')[0];
   assert.match(admit,/engine_\.directRouteAuthorized\(\)/);
   assert.match(admit,/engine_\.allOutputsDisarmed\(\)/);
