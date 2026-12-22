@@ -327,12 +327,22 @@ int wmain(int argc,wchar_t** argv){
         if(Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adFilterPending))return finish(23);
         Mail::Event optIn{};optIn.op=Mail::Op::setAdFilter;optIn.a=1;
         browserHeard=false;
-        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&(Mail::adFilterEnabled|Mail::adPageScriptRegistered))==
-            (Mail::adFilterEnabled|Mail::adPageScriptRegistered)&&
+        // The data: PCM fixture is not a web document and launches with the
+        // immutable early-scriptlet policy OFF. Standard's live toggle must
+        // enable network filtering without falsely reporting executed scriptlets.
+        // Legacy still registers its DevTools page script on live enable.
+        constexpr LONG64 filterStateMask=Mail::adFilterEnabled|Mail::adFilterPending|
+            Mail::adFilterFailed|Mail::adPageScriptRegistered;
+        constexpr LONG64 expectedOn=Mail::adFilterEnabled|
+            (standardRequired?0:Mail::adPageScriptRegistered);
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&filterStateMask)==expectedOn&&
             ingress.transferredFrames()>framesBefore+4800&&browserHeard&&graphOk;}))return finish(23);
+        faultStage="ad-filter-disable-live-pcm";
+        const auto framesOn=ingress.transferredFrames();
+        browserHeard=false;
         optIn.a=0;
-        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&
-            (Mail::adFilterEnabled|Mail::adFilterPending|Mail::adFilterFailed|Mail::adPageScriptRegistered))==0;}))return finish(23);
+        if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&filterStateMask)==0&&
+            ingress.transferredFrames()>framesOn+4800&&browserHeard&&graphOk;}))return finish(23);
     }
     m.resize(800,500,1000);
     if(!wait([&]{return color(800,500,0x008040);}))return finish(8);
