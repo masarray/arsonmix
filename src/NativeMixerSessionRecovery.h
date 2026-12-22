@@ -109,7 +109,7 @@ public:
         SaveAction action;
         const char* error = nullptr;
     };
-    static constexpr SavePlan planSave(const SaveContext& c) noexcept {
+    static SavePlan planSave(const SaveContext& c) noexcept {
         if(c.workerBusy || c.showBusy || c.backupBusy ||
            c.catalogBusy || c.graphPending || c.deviceBusy)
             return {SaveAction::reject,
