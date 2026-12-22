@@ -73,23 +73,33 @@ pub extern "C" fn armix_ad_filter_standard_state() -> i32 {
     0
 }
 
+// Resource numbers 1/2 retain shipped ABI; 3 stays excluded (media).
+fn standard_subresource_match(default: &Engine, additional: &Engine, url: &str, source: &str, kind: i32) -> bool {
+    let resource = match kind {
+        1 => "script", 2 => "image", 4 => "stylesheet", 5 => "font",
+        6 => "xhr", 7 => "ping", _ => return false,
+    };
+    let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
+    if !web(url) || !web(source) { return false; }
+    Request::new(url, source, resource, "GET").is_ok_and(|req|
+        req.source_hostname_hashes.is_some() &&
+        (kind <= 2 || req.is_third_party) &&
+        standard_block(default, additional, &req))
+}
+
 /// 1 cancel, 0 allow, -1 no Standard snapshot. Pointers readable for stated lengths.
 #[no_mangle]
 pub unsafe extern "C" fn armix_ad_filter_standard_match(
     url: *const u8, n: usize, source: *const u8, m: usize, kind: i32,
 ) -> i32 {
     let Some((default, additional)) = STANDARD.get() else { return -1; };
-    let resource = match kind { 1 => "script", 2 => "image", _ => return 0 };
     if url.is_null() || source.is_null() || !(1..=4096).contains(&n) || !(1..=4096).contains(&m) {
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| {
         let (Ok(url), Ok(source)) = (str::from_utf8(slice::from_raw_parts(url, n)),
                                     str::from_utf8(slice::from_raw_parts(source, m))) else { return 0; };
-        let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
-        if !web(url) || !web(source) { return 0; }
-        i32::from(Request::new(url, source, resource, "GET").is_ok_and(|req|
-            req.source_hostname_hashes.is_some() && standard_block(default, additional, &req)))
+        i32::from(standard_subresource_match(default, additional, url, source, kind))
     })).unwrap_or(0)
 }
 
@@ -161,6 +171,37 @@ mod tests {
         assert!(!block("allow.js", "https://outside.net/"));
         assert!(!block("force.js", "https://example.org/"));
         assert!(block("force.js", "https://outside.net/"));
+    }
+
+    #[test]
+    fn standard_extra_classes_are_third_party_get_only_and_preserve_exceptions() {
+        let mut default = Engine::new_with_list_text(
+            "||ads.example.org/ads.css$stylesheet\n||ads.example.org/ad.woff2$font\n||ads.example.org/ad-data$xmlhttprequest\n||ads.example.org/beacon$ping\n@@||ads.example.org/allowed-data$xmlhttprequest\n||media.example.org/content.m4s$media\n||ads.example.org/redirect-data$xmlhttprequest,redirect=armix-noop.js\n");
+        default.use_resources([Resource { name: "armix-noop.js".into(), aliases: vec![], kind: ResourceType::Mime(MimeType::ApplicationJavascript), content: "Lyogbm9vcCAqLw==".into(), dependencies: vec![], permission: PermissionMask::from_bits(0) }]);
+        let additional = Engine::new_with_list_text(
+            "||ads.example.org/allowed-data$xmlhttprequest\n||ads.example.org/explicit-1p$xmlhttprequest\n");
+        let source = "https://music.example.net/watch";
+        let redirect_req=Request::new("https://ads.example.org/redirect-data",source,"xhr","GET").unwrap();
+        assert!(default.check_network_request(&redirect_req).redirect.is_some());
+        let matched = |path: &str, kind, site| standard_subresource_match(
+            &default, &additional, &format!("https://ads.example.org/{path}"), site, kind);
+        assert!(matched("ads.css", 4, source));
+        assert!(matched("ad.woff2", 5, source));
+        assert!(matched("ad-data", 6, source));
+        assert!(matched("beacon", 7, source));
+        assert!(!matched("ad-data", 1, source));
+        assert!(!matched("allowed-data", 6, source));
+        assert!(!matched("redirect-data",6,source));
+        assert!(!matched("unmatched",6,source));
+        assert!(!matched("explicit-1p", 6, "https://ads.example.org/watch"));
+        assert!(!matched("explicit-1p", 6, "https://sub.ads.example.org/watch"));
+        assert!(!matched("ad-data", 6, ""));
+        assert!(!matched("ad-data", 6, "about:blank"));
+        assert!(!standard_subresource_match(&default, &additional,
+            "https://media.example.org/content.m4s", source, 3));
+        assert!(!standard_subresource_match(&default, &additional,
+            "https://media.example.org/content.m4s", source, 6));
+        for kind in [0, 3, 8, -1, i32::MAX] { assert!(!matched("ad-data", kind, source)); }
     }
 
     #[test]

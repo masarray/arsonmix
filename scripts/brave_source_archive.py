@@ -7,7 +7,9 @@ import zipfile
 
 HEX = re.compile(r"[a-f0-9]{64}")
 COMPONENT = re.compile(r"[a-p]{32}-(?:list[.]txt|resources[.]json)")
-SCOPE = "Brave classified Standard network script/image GET and static page CSS only"
+LEGACY_SCOPE = "Brave classified Standard network script/image GET and static page CSS only"
+SCOPE = "Brave classified Standard network script/image GET, third-party stylesheet/font/XHR/ping GET and static page CSS only"
+ACCEPTED_SCOPES = frozenset((LEGACY_SCOPE, SCOPE))
 METADATA = {"profile.json", "catalog.json", "SOURCE_RECEIPT.json"}
 MAX_TOTAL = 40 * 1024 * 1024
 
@@ -42,7 +44,7 @@ def verify_archive(path, expected):
         receipt = json.loads(part("SOURCE_RECEIPT.json", 64 * 1024))
         if (receipt.get("schema") != 1 or receipt.get("profileSha256") != expected
                 or receipt.get("engine") != "adblock-rust-0.13.7"
-                or receipt.get("scope") != SCOPE or receipt.get("publicReleaseAuthorized") is not False
+                or receipt.get("scope") not in ACCEPTED_SCOPES or receipt.get("publicReleaseAuthorized") is not False
                 or sha(part("catalog.json", 512 * 1024)) != receipt.get("catalogSha256")):
             raise ValueError("Brave source receipt mismatch")
         components = receipt.get("components")
@@ -59,4 +61,4 @@ def verify_archive(path, expected):
             if (metadata.get("bytes") != len(content) or metadata.get("sha256") != sha(content)
                     or pins[name] != metadata["sha256"]):
                 raise ValueError("Brave source component mismatch: " + name)
-        return {"profileSha256": expected, "sourceArchiveSha256": hashlib.sha256(path.read_bytes()).hexdigest(), "scope": SCOPE}
+        return {"profileSha256": expected, "sourceArchiveSha256": hashlib.sha256(path.read_bytes()).hexdigest(), "scope": receipt["scope"]}

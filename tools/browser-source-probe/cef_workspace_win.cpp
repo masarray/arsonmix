@@ -543,9 +543,18 @@ private:
         if(!pageFilterRequest_)retryPageFilter();
     }
     static int filterKind(cef_resource_type_t type)noexcept{
-        // Never cancel navigations, media, subframes, styles, or fetch/XHR.
+        // Main/sub-frame navigation, media, workers and unknown classes stay untouched.
+        // Legacy EasyList brokers retain their original script/image scope.
         if(type==RT_SCRIPT)return 1;
         if(type==RT_IMAGE)return 2;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        // GET and non-null page context are required by OnBeforeResourceLoad.
+        // The Standard engine admits these extra types only as third-party.
+        if(type==RT_STYLESHEET)return 4;
+        if(type==RT_FONT_RESOURCE)return 5;
+        if(type==RT_XHR)return 6;
+        if(type==RT_PING)return 7;
+#endif
         return 0;
     }
     void syncAdFilter(){

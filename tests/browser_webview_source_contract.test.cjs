@@ -395,7 +395,15 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
  assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
  const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
- assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE"]);
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
+ const extra=types.split('#if defined(ARMIX_BROWSER_BRAVE_STANDARD)')[1].split('#endif')[0];
+ assert.match(extra,/RT_XHR/);
+ assert.match(extra,/RT_PING/);
+ assert.match(hook,/request->GetMethod\(\)!="GET"/);
+ assert.match(hook,/!request\|\|!frame/);
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ assert.match(rust,/\(kind <= 2 \|\| req\.is_third_party\)/);
+ assert.match(rust,/req\.source_hostname_hashes\.is_some\(\)/);
  const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
  assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
  const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
@@ -416,8 +424,13 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(panel,/Skrip halaman terdaftar; iklan video belum terverifikasi/);
  assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
  assert.match(view,/canToggle=false, active=false, canInspect=false/);
- assert.match(view,/inspectButton_\.setVisible\(s\.canInspect&&bool\(inspect_\)\)/);
- assert.doesNotMatch(view,/Block scripts|Block fingerprinting|Forget me|Block third-party cookies/);
+ assert.match(view,/inspectButton_\.setVisible\(helpExpanded_&&state_\.canInspect&&bool\(inspect_\)\)/);
+ assert.match(view,/drawRow\(g,y,"Blokir phishing",true\)/);
+ assert.match(view,/drawRow\(g,y,"Blokir semua skrip",true\)/);
+ assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
+ assert.match(view,/Belum tersedia/);
+ assert.match(view,/toggleButton_\.onClick=flip;trackerButton_\.onClick=flip;defaultsButton_\.onClick=flip/);
+ assert.doesNotMatch(view,/setClickingTogglesState\(true\)/);
 });
 
 test("Shields page inspection is explicit, exact-URL, and independent of the network counter",()=>{
@@ -464,4 +477,20 @@ test("production BrowserRuntime uses authenticated Brave Standard without fallba
  const source=read("tools/browser-source-probe/ad_filter/prepare_signed_brave_profile.ps1");
  assert.match(source,/Get-AuthenticodeSignature/);
  assert.match(source,/admit_signed_brave_profile[.]py/);
+});
+
+test("Shields crest is drawn from acknowledged state and callout points to its toolbar icon",()=>{
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ const chrome=read("src/browser/BrowserShieldsChrome.h");
+ assert.match(workspace,/shieldOn_=BrowserShieldsChrome::createIcon\(true\)/);
+ assert.match(workspace,/shieldOff_=BrowserShieldsChrome::createIcon\(false\)/);
+ assert.match(workspace,/shield\.setToggleState\(acknowledgedActive,juce::dontSendNotification\)/);
+ assert.match(workspace,/CallOutBox::launchAsynchronously\(std::move\(panel\),shield\.getScreenBounds\(\),nullptr\)/);
+ assert.match(workspace,/setArrowSize\(BrowserShieldsChrome::arrowSize\)/);
+ assert.match(chrome,/#29F960/);
+ assert.match(chrome,/arrowSize=10\.f/);
+ assert.match(chrome,/0xff36dcff\)\.withAlpha\(\.65f\)/);
+ assert.match(chrome,/strokePath\(path,juce::PathStrokeType\(1\.15f\)\)/);
+ assert.doesNotMatch(chrome,/shadow\.strokePath/);
+ assert.doesNotMatch(read("src/browser/BrowserShieldsPanel.h"),/r\.expanded\(float\(i\)\)/);
 });

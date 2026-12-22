@@ -30,9 +30,10 @@ are compiled at build time, with exact input bytes and receipt in
 AD-FILTER-SOURCES.zip; a missing or failed Standard engine is never reported as
 active via an EasyList fallback. Older released companions keep pinned EasyList.
 
-The adapter still limits cancellation to matching HTTP(S) script/image GET
-requests. Navigation, downloads, frames, audio/video, fetch/XHR and styles are
-not cancelled. Brave's live component updater, redirect responses, general
+The Standard adapter cancels matching HTTP(S) script/image GET requests and
+third-party stylesheet, font, XHR/fetch and ping GET requests only. Legacy
+EasyList scope is unchanged. Navigation, downloads, subframe navigation,
+audio/video and non-GET requests are not cancelled. Brave's live component updater, redirect responses, general
 scriptlets and native privacy protections are not bundled. No live YouTube
 in-player parity is established; public distribution requires source/license
 and release custody review.
