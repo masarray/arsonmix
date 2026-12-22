@@ -18,7 +18,7 @@ def main(out: Path) -> None:
         "schema": 2,
         "resources": write("resources.json", (src / "resources.json").read_bytes()),
         "lists": [dict(write("list.txt",
-                             (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n"),
+                             (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n127.0.0.2##.test-sponsor\n127.0.0.3##.test-sponsor\n"),
                        permission_mask=0, upstream_first_party=True),
                   dict(write("explicit-first-party.txt", b"shields-blocked-beacon.png$image\n"),
                        permission_mask=0, upstream_first_party=False)],

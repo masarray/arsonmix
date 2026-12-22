@@ -42,6 +42,13 @@ int wmain(int argc,wchar_t** argv){
         (resumeFixture?L" --armix-workspace-fixture --armix-workspace-resume-fixture":L" --armix-workspace-fixture");
     const auto log=std::filesystem::absolute("browser-workspace-cef.log");
     const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
+    const bool siteSmoke=GetEnvironmentVariableW(L"ARMIX_SITE_MASTER_SMOKE",nullptr,0)>0;
+    if(siteSmoke){
+        std::filesystem::create_directories(profile);
+        std::ofstream f(profile/"shields-site-policy-v2.txt");
+        f<<"+127.0.0.1\n127.0.0.2\n";
+        if(!f)return 62;
+    }
     cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
     BrowserProcessJob job;PROCESS_INFORMATION pi{};
     if(!job.launch(exe.c_str(),cmd.data(),exe.parent_path().c_str(),pi))return 4;
@@ -163,6 +170,51 @@ int wmain(int argc,wchar_t** argv){
         return result;
     }
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+    if(siteSmoke){
+        using S=Mail::SiteMaster;
+        int token=10;
+        const auto visit=[&](std::string_view host,S expected,std::uint32_t rgb){
+            const auto url="http://"+std::string(host)+":18764/document-smoke.html?second";
+            Mail::Event nav{};nav.op=Mail::Op::navigate;
+            std::copy(url.begin(),url.end(),nav.text);
+            if(!m.push(nav)||!wait([&]{
+                if(!m.tryFrame())return false;
+                const bool matches=std::string_view(m.url,strnlen(m.url,sizeof(m.url)))==url&&
+                    m.frameWidth==640&&m.frameHeight==480&&
+                    (m.pixels[240*640+320]&0xffffffu)==rgb;
+                m.releaseFrame();return matches;
+            }))return false;
+            Mail::Event req{};req.op=Mail::Op::siteMasterPolicy;
+            req.a=++token;std::copy(url.begin(),url.end(),req.text);
+            if(!m.push(req))return false;
+            // Receipt is current main frame-bound; stale previous pixels cannot pass.
+            if(!wait([&]{return Mail::load(m.siteMasterAck)==Mail::siteMasterReceipt(token,expected);}))return false;
+            return graphOk;
+        };
+        const auto filter=[&](bool on){
+            Mail::Event ev{};ev.op=Mail::Op::setAdFilter;ev.a=on?1:0;
+            return m.push(ev)&&wait([&]{return bool(Mail::load(m.ready)&Mail::adFilterEnabled)==on;});
+        };
+        const auto blocked=[&](std::string_view host){
+            BrowserBlockedRequests::Site snap{};bool incomplete=false;
+            return blockedLog.get()->read(host,snap,incomplete)&&snap.total>0&&!incomplete;
+        };
+        faultStage="site-master-global-off-explicit-on";
+        if(!visit("127.0.0.1",S::explicitOn,0x1f8060)||!wait([&]{return blocked("127.0.0.1");}))return finish(62);
+        faultStage="site-master-global-off-explicit-off";
+        if(!visit("127.0.0.2",S::explicitOff,0xd88318)||blocked("127.0.0.2"))return finish(63);
+        faultStage="site-master-global-off-inherited";
+        if(!visit("127.0.0.3",S::inheritedOff,0xd88318)||blocked("127.0.0.3"))return finish(64);
+        faultStage="site-master-global-on-explicit-off";
+        if(!filter(true)||!visit("127.0.0.2",S::explicitOff,0xd88318)||blocked("127.0.0.2"))return finish(65);
+        faultStage="site-master-global-on-inherited";
+        if(!visit("127.0.0.3",S::inheritedOn,0x1f8060)||!wait([&]{return blocked("127.0.0.3");}))return finish(66);
+        faultStage="site-master-global-off-explicit-on-retained";
+        if(!filter(false)||!visit("127.0.0.1",S::explicitOn,0x1f8060))return finish(67);
+        const auto result=finish(0);
+        if(!result)std::cout<<"CEF_SITE_MASTER_TRI_STATE_NETWORK_COSMETIC_PCM_PASS\n";
+        return result;
+    }
     wchar_t documentSmokeUrl[256]{};
     const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);
     if(documentSmokeLength){

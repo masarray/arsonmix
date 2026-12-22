@@ -438,11 +438,54 @@ public:
         scriptPolicyRequestedAt_=juce::Time::getMillisecondCounter();return true;
     }
 #endif
+    enum class SiteMaster { unavailable,checking,inheritedOff,inheritedOn,explicitOff,explicitOn,failed };
+    bool siteMasterSupported()const noexcept{
+#if defined(_WIN32)
+        return ui_.get()&&Mail::load(ui_.get()->siteMasterAck)!=0;
+#else
+        return false;
+#endif
+    }
+    SiteMaster siteMasterPolicy(const juce::String& url){
+#if defined(_WIN32)
+        auto* m=ui_.get();
+        if(!m||!running()||!siteMasterSupported()||url.isEmpty()||url!=lastConfirmedUrl_||
+           !(url.startsWith("https://")||url.startsWith("http://"))||url.getNumBytesAsUTF8()>=Mail::textSize)
+            return SiteMaster::unavailable;
+        const auto now=juce::Time::getMillisecondCounter();
+        const auto ack=Mail::load(m->siteMasterAck);
+        const bool fresh=siteMasterGeneration_==generation_&&siteMasterUrl_==url&&(ack>>8)==siteMasterToken_;
+        if(!fresh){
+            if(siteMasterGeneration_!=generation_||siteMasterUrl_!=url||now-siteMasterRequestedAt_>=2000u){
+                const int token=siteMasterToken_==0x7fffffff?1:siteMasterToken_+1;
+                Mail::Event e{};e.op=Mail::Op::siteMasterPolicy;e.a=token;
+                std::memcpy(e.text,url.toRawUTF8(),url.getNumBytesAsUTF8());
+                if(!m->push(e))return SiteMaster::unavailable;
+                siteMasterToken_=token;siteMasterGeneration_=generation_;siteMasterUrl_=url;siteMasterRequestedAt_=now;
+            }
+            return SiteMaster::checking;
+        }
+        switch(static_cast<Mail::SiteMaster>(ack&255)){
+            case Mail::SiteMaster::inheritedOff:return SiteMaster::inheritedOff;
+            case Mail::SiteMaster::inheritedOn:return SiteMaster::inheritedOn;
+            case Mail::SiteMaster::explicitOff:return SiteMaster::explicitOff;
+            case Mail::SiteMaster::explicitOn:return SiteMaster::explicitOn;
+            case Mail::SiteMaster::failed:return SiteMaster::failed;
+            case Mail::SiteMaster::pending:
+            case Mail::SiteMaster::rejected:
+                if(now-siteMasterRequestedAt_>=250u)siteMasterUrl_.clear();return SiteMaster::checking;
+            default:return SiteMaster::unavailable;
+        }
+#else
+        juce::ignoreUnused(url);return SiteMaster::unavailable;
+#endif
+    }
+    void markSiteMasterDirty() noexcept { earlyPolicyDirty_=true; }
     using SitePolicy=armix::browser::ShieldsSiteExceptions;
     juce::String siteExceptionToken(const juce::String& paintedUrl){
 #if defined(_WIN32)
         if(auto* m=ui_.get();m&&running()&&paintedUrl.isNotEmpty()&&paintedUrl==lastConfirmedUrl_&&
-           profile_!=juce::File{}&&(Mail::load(m->ready)&Mail::adSitePolicyProtocol))
+           profile_!=juce::File{}&&siteMasterSupported())
             return juce::String(juce::int64(generation_))+":"+paintedUrl;
 #else
         juce::ignoreUnused(paintedUrl);
@@ -451,7 +494,8 @@ public:
     }
     bool loadSiteExceptions(SitePolicy& policy)const{
         if(profile_==juce::File{})return false;
-        const auto file=profile_.getChildFile(SitePolicy::fileName);
+        auto file=profile_.getChildFile(SitePolicy::fileName);
+        if(!file.exists())file=profile_.getChildFile(SitePolicy::legacyFileName);
         if(!file.exists()){policy={};return true;}
         juce::FileInputStream input(file);
         if(!input.openedOk())return false;
@@ -611,15 +655,15 @@ public:
         return EarlyScriptlet::unavailable;
     }
     bool earlyScriptletPending() noexcept{return earlyScriptletStatus()!=EarlyScriptlet::unavailable&&(earlyPolicyDirty_||earlyLaunchRequested_!=adFilterRequested_);}
-    bool toggleAdFilter(){return setAdFilter(adFilter()==AdFilter::off);}
+    bool toggleAdFilter(){return setAdFilter(!adFilterRequested_);}
     bool setAdFilter(bool enabled){
 #if defined(_WIN32)
         const auto state=adFilter();
-        if(state!=AdFilter::unsupported&&state!=AdFilter::unavailable){
+        if(state!=AdFilter::unsupported){
             Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=enabled?1:0;
             if(auto* m=ui_.get();m&&m->push(event)){
                 if(adFilterRequested_!=(event.a!=0)&&earlyScriptletStatus()!=EarlyScriptlet::unavailable)earlyPolicyDirty_=true;
-                adFilterRequested_=event.a!=0;
+                adFilterRequested_=event.a!=0;siteMasterUrl_.clear();
                 return true; // remember accepted user intent, not a filter-ready receipt
             }
             status="Browser input busy; retry";
@@ -672,10 +716,10 @@ private:
     std::uint64_t generation_{};
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
-    juce::String adProbeUrl_,scriptPolicyUrl_;
-    std::uint64_t scriptPolicyGeneration_{},cookiePolicyGeneration_{},phishingPolicyGeneration_{};
-    int scriptPolicyToken_{},cookiePolicyToken_{},phishingPolicyToken_{};
-    juce::uint32 scriptPolicyRequestedAt_{},cookiePolicyRequestedAt_{},phishingPolicyRequestedAt_{};
+    juce::String adProbeUrl_,scriptPolicyUrl_,siteMasterUrl_;
+    std::uint64_t scriptPolicyGeneration_{},cookiePolicyGeneration_{},phishingPolicyGeneration_{},siteMasterGeneration_{};
+    int scriptPolicyToken_{},cookiePolicyToken_{},phishingPolicyToken_{},siteMasterToken_{};
+    juce::uint32 scriptPolicyRequestedAt_{},cookiePolicyRequestedAt_{},phishingPolicyRequestedAt_{},siteMasterRequestedAt_{};
     bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
     bool earlyLaunchRequested_{true},earlyPolicyDirty_{}; // immutable early policy for one browser generation
 #if defined(_WIN32)
@@ -1268,10 +1312,8 @@ public:
             using Filter=BrowserRuntimeSession::AdFilter;
             const auto filter=session.adFilter();
             if(filter!=Filter::unsupported)
-                m.addItem(10,filter==Filter::starting?"Cancel starting ad filter":
-                    filter==Filter::unavailable?"Ad filter unavailable":
-                    filter==Filter::networkOnly?"Block ads (network only)":"Block ads",
-                    filter!=Filter::unavailable,filter==Filter::on);
+                m.addItem(10,filter==Filter::unavailable?"Global ad filter unavailable":"Block ads by default (global)",
+                    filter!=Filter::unavailable,session.adFilterPreference());
             m.addSeparator();m.addItem(8,"Hide Browser (keep audio)");m.addItem(3,"Close Browser (stop audio)");
             m.addSeparator();m.addItem(4,saved.contains(url)?"Remove bookmark":"Save bookmark",url.isNotEmpty());
             m.addSeparator();m.addSectionHeader("Browser placement");
@@ -1416,11 +1458,14 @@ private:
         out.host=lastObservedUrl_.isNotEmpty()&&session.running()
             ?juce::URL(lastObservedUrl_).getDomain():juce::String{};
         if(out.host.isEmpty())out.host="Belum ada situs aktif";
-        out.active=filter==Filter::on||filter==Filter::networkOnly;
-        out.canToggle=out.active||filter==Filter::off;
-        out.status=out.active?"Filter global aktif":filter==Filter::off?"Filter global mati":
-            filter==Filter::starting?"Sedang menyiapkan filter":filter==Filter::unavailable?
-                "Filter gagal aktif":"Filter belum tersedia";
+        using Master=BrowserRuntimeSession::SiteMaster;
+        out.siteSupported=session.siteMasterSupported();
+        out.globalActive=session.adFilterPreference();out.canToggleGlobal=filter!=Filter::unsupported;
+        const auto master=session.siteMasterPolicy(lastObservedUrl_);
+        out.active=master==Master::inheritedOn||master==Master::explicitOn;
+        out.canToggle=master==Master::inheritedOn||master==Master::explicitOn||master==Master::explicitOff||master==Master::inheritedOff;
+        out.status=out.active?"Shields aktif untuk situs ini":out.canToggle?"Shields nonaktif untuk situs ini":
+            master==Master::checking?"Memeriksa perlindungan situs":master==Master::failed?"Filter gagal aktif":"Perlindungan situs belum tersedia";
         out.button=out.active?"Matikan":"Aktifkan";
         const auto count=session.adBlockedNetworkCount();
         out.counter=count;
@@ -1431,8 +1476,7 @@ private:
             out.counter=blocked.count;
             out.count=blocked.count+" permintaan situs diblokir (sesi)";
         }
-        out.detail=filter==Filter::on?"Filter jaringan global aktif. Skrip halaman terdaftar; iklan video belum terverifikasi.":filter==Filter::networkOnly?
-            "Filter jaringan global aktif. Filter halaman belum aktif.":juce::String("Filter ini tidak mengatur cookie, sidik browser, atau pemblokiran skrip umum.");
+        out.detail=out.active?"Filter iklan dan pelacak aktif untuk situs ini; hasil iklan video belum terverifikasi.":juce::String("Pengaturan cookie, phishing, pemblokiran skrip umum dan fingerprinting terpisah dari filter iklan.");
         out.canInspect=out.active&&session.canProbeAdPage(lastObservedUrl_);
         if(out.canInspect){
             using Receipt=BrowserRuntimeSession::AdPageReceipt;
@@ -1474,19 +1518,21 @@ private:
         out.scriptPending=script==Script::checking;
         out.scriptUrl=out.scriptAvailable?lastObservedUrl_:juce::String{};
         out.siteToken=session.siteExceptionToken(lastObservedUrl_);
-        out.canEditSite=sitePolicyReadable_&&out.siteToken.isNotEmpty()&&validator.setExcluded(domain,false)==R::unchanged;
+        out.canEditSite=out.canToggle&&sitePolicyReadable_&&out.siteToken.isNotEmpty()&&validator.setExcluded(domain,false)==R::unchanged;
+        out.canToggle=out.canEditSite;
         if(out.canEditSite){
-            const auto excluded=savedSitePolicy_.contains(domain);
-            out.siteExcluded=excluded;
-            out.siteLabel=excluded?"Pengecualian tersimpan":"Situs ini";
-            out.siteButton=excluded?"Hapus pengecualian":"Kecualikan situs ini";
-            out.siteHint=siteMessage_.isNotEmpty()?siteMessage_:juce::String("Berlaku saat ArSonMiX dibuka ulang.");
+            using Rule=BrowserRuntimeSession::SitePolicy::Override;
+            const auto value=savedSitePolicy_.overrideFor(domain);
+            out.siteInherited=value==Rule::inherit;
+            out.siteHint=siteMessage_.isNotEmpty()&&session.earlyScriptletPending()?siteMessage_:
+                out.siteInherited?juce::String("Ikuti pengaturan filter global."):
+                    value==Rule::on?juce::String("Pilihan ON khusus situs ini."):juce::String("Pilihan OFF khusus situs ini.");
         }else if(out.siteToken.isNotEmpty()&&!sitePolicyReadable_){
             out.siteHint="Aturan situs tidak terbaca. Tidak ada yang diubah.";
         }
         return out;
     }
-    void updateSiteException(const juce::String& token){
+    void updateSiteException(const juce::String& token,int intent){
         if(token.isEmpty()||token!=session.siteExceptionToken(lastObservedUrl_)){
             siteMessage_="Halaman berubah. Coba lagi pada situs yang tampil.";return;
         }
@@ -1497,10 +1543,12 @@ private:
         const auto host=juce::URL(lastObservedUrl_).getDomain().toStdString();
         using R=BrowserRuntimeSession::SitePolicy::EditResult;
         // Do not silently reverse a newer edit made outside this panel.
-        if(next.contains(host)!=savedSitePolicy_.contains(host)){
+        if(next.overrideFor(host)!=savedSitePolicy_.overrideFor(host)){
             savedSitePolicy_=next;siteMessage_="Daftar berubah. Periksa pilihan dan klik lagi.";return;
         }
-        const auto edit=next.setExcluded(host,!next.contains(host));
+        using Rule=BrowserRuntimeSession::SitePolicy::Override;
+        if(intent<0||intent>2)return;
+        const auto edit=next.setOverride(host,intent==0?Rule::inherit:intent==1?Rule::off:Rule::on);
         if(edit!=R::changed){
             siteMessage_=edit==R::full?"Daftar penuh. Hapus satu pengecualian dulu.":"Situs ini tidak dapat diubah.";return;
         }
@@ -1508,7 +1556,8 @@ private:
             sitePolicyReadable_=session.loadSiteExceptions(savedSitePolicy_);
             siteMessage_="Penyimpanan belum terverifikasi.";return;
         }
-        savedSitePolicy_=next;siteMessage_="Tersimpan. Berlaku saat ArSonMiX dibuka ulang.";
+        savedSitePolicy_=next;session.markSiteMasterDirty();siteMessage_="Tersimpan. Klik Refresh Browser untuk menerapkan.";
+        // The site master is immutable for this broker generation; never interrupt PCM implicitly.
     }
     void dismissShields(){if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(nullptr);box->dismiss();}}
     void showShields(){
@@ -1524,7 +1573,7 @@ private:
                 return true;
             },
             [safe]{if(safe&&safe->isShowing())safe->session.probeAdPage(safe->lastObservedUrl_);},
-            [safe](const juce::String& token){if(safe&&safe->isShowing())safe->updateSiteException(token);},
+            [safe](const juce::String& token,int intent){if(safe&&safe->isShowing())safe->updateSiteException(token,intent);},
             [safe](const juce::String& url,bool block){if(safe&&safe->isShowing()&&url==safe->lastObservedUrl_)safe->session.toggleScriptPolicy(url,block);},
             [safe](bool block){if(safe&&safe->isShowing())safe->session.toggleCookiePolicy(block);},
             [safe](bool enabled){if(safe&&safe->isShowing())safe->session.togglePhishingPolicy(enabled);});
@@ -1587,10 +1636,16 @@ private:
     void send(Action a){if(a==Action::back||a==Action::forward||a==Action::reload)ensureStarted();session.send(a);updateStatus();}
     void updateStatus(){
         const auto media=session.mediaCommandStatus();
-        const auto shields=session.shieldsStatus();
         const auto protection=session.adFilter();
-        const bool acknowledgedActive=protection==BrowserRuntimeSession::AdFilter::on||
-            protection==BrowserRuntimeSession::AdFilter::networkOnly;
+        using Master=BrowserRuntimeSession::SiteMaster;
+        const auto site=session.siteMasterPolicy(lastObservedUrl_);
+        const bool siteActive=site==Master::inheritedOn||site==Master::explicitOn;
+        const auto shields=session.siteMasterSupported()?
+            juce::String(siteActive?"Anti-iklan aktif di situs ini":site==Master::checking?"Memeriksa filter situs":
+                site==Master::failed?"Filter situs gagal":site==Master::unavailable?"Filter situs belum tersedia":"Anti-iklan mati di situs ini"):
+                session.shieldsStatus();
+        const bool acknowledgedActive=session.siteMasterSupported()?siteActive:
+            (protection==BrowserRuntimeSession::AdFilter::on||protection==BrowserRuntimeSession::AdFilter::networkOnly);
         if(shield.getToggleState()!=acknowledgedActive)shield.setToggleState(acknowledgedActive,juce::dontSendNotification);
         const auto next=(shields.isNotEmpty()?shields+" | ":juce::String{})+
             (media.isNotEmpty()?media:session.status)+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});

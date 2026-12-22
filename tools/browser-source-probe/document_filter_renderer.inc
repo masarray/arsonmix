@@ -38,12 +38,13 @@ class DocumentFilterRenderApp final:public CefApp,public CefRenderProcessHandler
 public:
     CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler()override{return this;}
     void OnBrowserCreated(CefRefPtr<CefBrowser>,CefRefPtr<CefDictionaryValue> extra)override{
-        earlyLaunch_=false;earlySuspended_=false;earlyExceptions_={};
+        earlyLaunch_=false;earlyDefault_=false;earlySuspended_=false;earlyExceptions_={};
         // Immutable per browser generation; set only by the browser creator and
         // never writable by page JavaScript. Policy edits use the existing reload/reopen path.
         if(extra&&extra->GetBool("armix-early-scriptlets")){
             const auto text=extra->GetString("armix-early-exceptions").ToString();
             earlyLaunch_=SiteExceptions::parseChecked(text,earlyExceptions_);
+            earlyDefault_=extra->GetBool("armix-early-default");
         }
     }
     void OnContextCreated(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefRefPtr<CefV8Context> context)override{
@@ -55,7 +56,7 @@ public:
         if(url.size()<=4096&&webUrl(url)){
             int outcome=int(Mail::EarlyScriptlet::launchOff);
             CefURLParts parts;
-            if(earlyLaunch_&&!earlySuspended_&&CefParseURL(url,parts)&&!earlyExceptions_.contains(CefString(&parts.host).ToString())){
+            if(earlyLaunch_&&CefParseURL(url,parts)&&earlyExceptions_.enabled(CefString(&parts.host).ToString(),earlyDefault_&&!earlySuspended_)){
                 if(earlyBuffer_.empty())earlyBuffer_.resize(256*1024);
                 const auto n=armix_ad_filter_early_scriptlets(url.data(),url.size(),earlyBuffer_.data(),earlyBuffer_.size());
                 if(n==0)outcome=int(Mail::EarlyScriptlet::noRules);
@@ -121,7 +122,7 @@ private:
         }
         context_->Exit();
     }
-    bool earlyLaunch_{},earlySuspended_{};SiteExceptions earlyExceptions_;std::vector<char> earlyBuffer_;
+    bool earlyLaunch_{},earlyDefault_{},earlySuspended_{};SiteExceptions earlyExceptions_;std::vector<char> earlyBuffer_;
     CefRefPtr<CefV8Context> context_;CefRefPtr<CefV8Value> style_;std::uint64_t nonce_{};
     IMPLEMENT_REFCOUNTING(DocumentFilterRenderApp);
 };

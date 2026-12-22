@@ -10,7 +10,7 @@ namespace armix::browser {
 struct BrowserViewportMailbox final {
     static constexpr LONG64 signature=0x41524d4958565058LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
-    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage,scriptPolicy,cookiePolicy,phishingPolicy};
+    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage,scriptPolicy,cookiePolicy,phishingPolicy,siteMasterPolicy};
     // Extend the key event in place. Older hosts still send phase=0, and
     // new hosts only send Win32 phases after the broker advertises support.
     enum class KeyPhase:int {legacy,down,text,up};
@@ -67,6 +67,11 @@ struct BrowserViewportMailbox final {
     // Browser-generation scriptlet outcome, independent of the legacy JS shim receipt.
     enum class EarlyScriptlet : LONG64 { unsupported=0,launchOff=1,waiting=2,noRules=3,executed=4,failed=5 };
     volatile LONG64 earlyScriptletAck{};
+    // Optional token-bound current-site ad protection receipt, occupies the final
+    // eight bytes of the legacy prefix padding. Never a claim about cookies or fingerprinting.
+    enum class SiteMaster : std::uint8_t { unsupported=0,available=1,inheritedOff=2,inheritedOn=3,explicitOff=4,explicitOn=5,pending=6,failed=7,rejected=8 };
+    static constexpr LONG64 siteMasterReceipt(int token,SiteMaster value) noexcept {return (LONG64(token)<<8)|static_cast<LONG64>(value);}
+    volatile LONG64 siteMasterAck{};
     alignas(64) volatile LONG frameBusy{};
     int frameWidth{},frameHeight{};
     char url[textSize]{};

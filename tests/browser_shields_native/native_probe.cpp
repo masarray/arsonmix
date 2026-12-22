@@ -28,20 +28,20 @@ int main(int argc,char** argv){
     s.siteToken="1:https://www.radio-singapore.com/";
     s.siteLabel="Situs ini";s.siteButton="Kecualikan situs ini";
     s.siteHint="Pengecualian berlaku saat ArSonMiX dibuka ulang.";
-    s.active=true;s.canToggle=true;s.canEditSite=true;s.canInspect=true;
-    int toggles=0,inspections=0,edits=0;
+    s.active=true;s.canToggle=true;s.canEditSite=true;s.canInspect=true;s.siteSupported=true;s.canToggleGlobal=true;s.globalActive=true;
+    int toggles=0,inspections=0,edits=0,intent=-1;
     juce::String editToken;
     const auto read=[&]{return s;};
     const auto toggle=[&]{++toggles;return true;};
     const auto inspect=[&]{++inspections;};
-    const auto site=[&](const juce::String& t){++edits;editToken=t;};
+    const auto site=[&](const juce::String& t,int i){++edits;editToken=t;intent=i;s.siteInherited=i==0;s.earlyPending=true;};
     Panel p(read,toggle,inspect,site);
-    auto* master=control(p,"Ubah filter iklan untuk semua situs");
-    auto* tracker=control(p,"Ubah filter iklan dan pelacak global");
+    auto* master=control(p,"Ubah perlindungan iklan situs ini");
+    auto* tracker=control(p,"Ubah filter iklan dan pelacak situs ini");
     auto* adv=control(p,"Pengaturan lanjutan");
     auto* help=control(p,"Lihat detail perlindungan");
     auto* probe=control(p,"Periksa filter pada halaman aktif");
-    auto* exception=control(p,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)");
+    auto* exception=control(p,"Gunakan default global untuk situs ini (berlaku setelah refresh)");
     auto* global=control(p,"Pengaturan default global");
     auto* defaults=control(p,"Default Shields global");
     if(!master||!tracker||!adv||!help||!probe||!exception||!global||!defaults)return 4;
@@ -57,9 +57,9 @@ int main(int argc,char** argv){
     // Calling each real button callback exercises the same production handler.
     // Async engine ACK is deliberately not fabricated.
     master->onClick();
-    if(toggles!=1||!master->getToggleState()||master->isEnabled())return 7;
+    if(edits!=1||intent!=1||toggles!=0||!master->getToggleState()||master->isEnabled())return 7;
     exception->onClick();
-    if(edits!=1||editToken!=s.siteToken||exception->getToggleState())return 8;
+    if(edits!=2||intent!=0||editToken!=s.siteToken||!exception->getToggleState())return 8;
     help->onClick();
     if(!probe->isVisible()||p.getHeight()!=Panel::expandedHeight+72)return 9;
     probe->onClick();
@@ -70,14 +70,14 @@ int main(int argc,char** argv){
     global->onClick();
     if(!defaults->isVisible()||p.getHeight()!=Panel::collapsedHeight+76||
        !capture(p,out.getChildFile("shields-global.png")))return 12;
-    s.active=false;s.status="Filter global mati";s.canInspect=false;
+    s.earlyPending=false;s.active=false;s.status="Filter global mati";s.canInspect=false;
     Panel off(read,toggle,inspect,site);
-    auto* offSwitch=control(off,"Ubah filter iklan untuk semua situs");
+    auto* offSwitch=control(off,"Ubah perlindungan iklan situs ini");
     if(!offSwitch||offSwitch->getToggleState()||!offSwitch->isEnabled()||
        !capture(off,out.getChildFile("shields-off.png")))return 13;
-    s.canToggle=false;s.status="Filter gagal aktif";s.canEditSite=false;s.siteHint="Aturan situs belum tersedia.";s.counter.clear();
+    s.canToggle=false;s.canToggleGlobal=false;s.status="Filter gagal aktif";s.canEditSite=false;s.siteHint="Aturan situs belum tersedia.";s.counter.clear();
     Panel unavailable(read,toggle,inspect,site);
-    auto* failSwitch=control(unavailable,"Ubah filter iklan untuk semua situs");
+    auto* failSwitch=control(unavailable,"Ubah perlindungan iklan situs ini");
     if(!failSwitch||failSwitch->isEnabled()||failSwitch->getToggleState()||
        !capture(unavailable,out.getChildFile("shields-unavailable.png")))return 14;
     // Explicit site-script control consumes actual runtime receipt; it must not optimistically flip.

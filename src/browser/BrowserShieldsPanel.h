@@ -15,7 +15,7 @@ public:
         juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter, scriptUrl;
         juce::StringArray blockedUrls;
         bool blockedAvailable=false,blockedIncomplete=false;
-        bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false, scriptAvailable=false, scriptBlocked=false, scriptPending=false,
+        bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteSupported=false,siteInherited=true,globalActive=false,canToggleGlobal=false, scriptAvailable=false, scriptBlocked=false, scriptPending=false,
              cookieAvailable=false,cookieBlocked=false,cookiePending=false,cookieLocked=false,
              phishingAvailable=false,phishingEnabled=false,phishingPending=false,earlyPending=false;
         bool operator==(const State&)const=default;
@@ -121,19 +121,24 @@ private:
 public:
     BrowserShieldsPanel(std::function<State()> read, std::function<bool()> toggle,
                         std::function<void()> inspect={},
-                        std::function<void(const juce::String&)> editSite={},
+                        std::function<void(const juce::String&,int)> editSite={},
                         std::function<void(const juce::String&,bool)> editScript={},
                         std::function<void(bool)> editCookie={},std::function<void(bool)> editPhishing={})
         :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)),editScript_(std::move(editScript)),editCookie_(std::move(editCookie)),editPhishing_(std::move(editPhishing)){
         setTitle("Perlindungan Browser");
-        setDescription("Status filter global berdasarkan pengakuan engine, hitungan jaringan sesi dan aturan situs.");
+        setDescription("Perlindungan iklan dan pelacak per situs; default global terpisah.");
         setOpaque(false);
         const auto flip=[this]{
-            if(!read_||!read_().canToggle)return;
+            if(!read_||!read_().canToggleGlobal)return;
             if(toggle_&&toggle_())holdUntil_=juce::Time::getMillisecondCounter()+500u;
             timerCallback();
         };
-        toggleButton_.onClick=flip;trackerButton_.onClick=flip;defaultsButton_.onClick=flip;
+        defaultsButton_.onClick=flip;
+        const auto siteFlip=[this]{
+            if(!state_.canToggle||!editSite_||shownSiteToken_.isEmpty())return;
+            editSite_(shownSiteToken_,state_.active?1:2);timerCallback();
+        };
+        toggleButton_.onClick=siteFlip;trackerButton_.onClick=siteFlip;
         helpButton_.onClick=[this]{helpExpanded_=!helpExpanded_;relayout();};
         blockedButton_.onClick=[this]{if(state_.blockedAvailable){showBlocked_=true;relayout();}};
         backButton_.onClick=[this]{showBlocked_=false;relayout();};
@@ -151,7 +156,7 @@ public:
         };
         globalButton_.onClick=[this]{globalExpanded_=!globalExpanded_;relayout();};
         inspectButton_.onClick=[this]{if(inspect_&&read_&&read_().canInspect)inspect_();};
-        siteButton_.onClick=[this]{if(editSite_&&shownSiteToken_.isNotEmpty())editSite_(shownSiteToken_);timerCallback();};
+        siteButton_.onClick=[this]{if(editSite_&&shownSiteToken_.isNotEmpty()&&!state_.siteInherited)editSite_(shownSiteToken_,0);timerCallback();};
         for(auto* control:{&toggleButton_,&helpButton_,&copyButton_,&advancedButton_,&globalButton_})addAndMakeVisible(*control);
         scriptButton_.onClick=[this]{if(editScript_&&state_.scriptAvailable)editScript_(state_.scriptUrl,!state_.scriptBlocked);timerCallback();};
         cookieButton_.onClick=[this]{if(editCookie_&&state_.cookieAvailable)editCookie_(!state_.cookieBlocked);timerCallback();};
@@ -169,8 +174,7 @@ public:
         if(showBlocked_){paintBlocked(g);return;}
         drawIcon(g,hostIcon_,{27,20,22,22});
         paintText(g,state_.host,{54,16,277,28},19,ink,true,juce::Justification::centredLeft);
-        const auto status=state_.earlyPending?juce::String("Shields menunggu refresh"):state_.active?juce::String::fromUTF8("Shields AKTIF \xc2\xb7 GLOBAL"):
-            state_.status.containsIgnoreCase("mati")?juce::String::fromUTF8("Shields NONAKTIF \xc2\xb7 GLOBAL"):state_.status;
+        const auto status=state_.earlyPending?juce::String("Shields menunggu refresh"):state_.status;
         paintText(g,status,{16,52,258,34},15,ink,true,juce::Justification::centredLeft);
         g.setColour(c(lcd));g.fillRoundedRectangle(16.f,float(counterY),188.f,64.f,7.f);
         paintText(g,state_.counter.isNotEmpty()?state_.counter:juce::String::fromUTF8("\xe2\x80\x94"),{24,counterY,70,64},30,readback,false,juce::Justification::centred);
@@ -187,7 +191,7 @@ public:
         if(advancedExpanded_){
             paintText(g,state_.host.toUpperCase(),{16,y,322,26},11,muted);
             y+=26;
-            drawRow(g,y,"Iklan & pelacak lintas situs");y+=38;
+            drawRow(g,y,"Blokir iklan & pelacak di situs ini");y+=38;
             g.setColour(c(line));g.fillRect(16,y,322,1);
             paintText(g,"Blokir domain phishing",{16,y+1,242,20},13,state_.phishingAvailable?ink:muted);
             paintText(g,state_.phishingPending?"Memeriksa daftar...":state_.phishingAvailable?
@@ -209,10 +213,10 @@ public:
             if(!state_.scriptAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
             y+=38;
             drawRow(g,y,"Blokir fingerprinting",true);y+=38;
-            drawRow(g,y,"Kecualikan situs ini",false,42);
-            if(!state_.canEditSite)drawSwitch(g,{294,float(y+10),44,22},state_.siteExcluded,false);
+            drawRow(g,y,"Gunakan default global",false,42);
+            if(!state_.canEditSite)drawSwitch(g,{294,float(y+10),44,22},state_.siteInherited,false);
             y+=42;
-            paintText(g,state_.siteHint.isNotEmpty()?state_.siteHint:"Pengecualian situs belum tersedia.",
+            paintText(g,state_.siteHint.isNotEmpty()?state_.siteHint:"Perlindungan per situs belum tersedia.",
                  {16,y,322,24},10,muted,false,juce::Justification::centredLeft,2);y+=24;
         }
         paintText(g,"PENGATURAN GLOBAL",{16,y,322,20},11,muted);
@@ -289,31 +293,34 @@ private:
         const auto layoutChanged=showBlocked_&&s.blockedUrls.size()!=state_.blockedUrls.size();
         state_=s;
         if(copyUntil_!=0&&static_cast<juce::int32>(copyUntil_-now)<=0){copyUntil_=0;changed=true;}
-        for(auto* control:{&toggleButton_,&trackerButton_,&defaultsButton_}){
+        for(auto* control:{&toggleButton_,&trackerButton_}){
             control->setToggleState(s.active,juce::dontSendNotification);
-            control->setEnabled(s.canToggle&&!waiting);
+            control->setEnabled(s.canToggle&&!s.earlyPending);
         }
+        defaultsButton_.setToggleState(s.globalActive,juce::dontSendNotification);
+        defaultsButton_.setEnabled(s.canToggleGlobal&&!waiting);
         scriptButton_.setToggleState(s.scriptBlocked,juce::dontSendNotification);
         cookieButton_.setToggleState(s.cookieBlocked,juce::dontSendNotification);
         phishingButton_.setToggleState(s.phishingEnabled,juce::dontSendNotification);
         shownSiteToken_=s.canEditSite?s.siteToken:juce::String{};
-        siteButton_.setToggleState(s.siteExcluded,juce::dontSendNotification);
+        siteButton_.setToggleState(s.siteInherited,juce::dontSendNotification);
+        siteButton_.setEnabled(s.canEditSite&&!s.siteInherited);
         refreshVisibility();
         if(layoutChanged)relayout();else if(changed)repaint();
     }
     std::function<State()> read_;std::function<bool()> toggle_;std::function<void()> inspect_;
-    std::function<void(const juce::String&)> editSite_;
+    std::function<void(const juce::String&,int)> editSite_;
     std::function<void(const juce::String&,bool)> editScript_;
     std::function<void(bool)> editCookie_,editPhishing_;
     State state_;
     std::unique_ptr<juce::Drawable> hostIcon_=icon(globeSvg);
-    Control toggleButton_{Control::master,"Ubah filter iklan untuk semua situs"},
+    Control toggleButton_{Control::master,"Ubah perlindungan iklan situs ini"},
         helpButton_{Control::help,"Lihat detail perlindungan"},copyButton_{Control::copy,"Salin ringkasan Shields"},
         advancedButton_{Control::advanced,"Pengaturan lanjutan"},
-        trackerButton_{Control::toggle,"Ubah filter iklan dan pelacak global"},
+        trackerButton_{Control::toggle,"Ubah filter iklan dan pelacak situs ini"},
         phishingButton_{Control::toggle,"Proteksi domain phishing global dari daftar lokal"},
         scriptButton_{Control::toggle,"Matikan JavaScript situs ini; pemblokir iklan terpisah"},
-        siteButton_{Control::toggle,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)"},
+        siteButton_{Control::toggle,"Gunakan default global untuk situs ini (berlaku setelah refresh)"},
         globalButton_{Control::global,"Pengaturan default global"},
         cookieButton_{Control::toggle,"Blokir cookie pihak ketiga global; login atau video dapat terganggu"},
         defaultsButton_{Control::toggle,"Default Shields global"},
