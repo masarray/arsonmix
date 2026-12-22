@@ -447,3 +447,21 @@ test("Shields saves an exact painted-site exception for next restart, not by int
  assert.match(broker,/SiteExceptions::fileName/);
  assert.match(broker,/adNetworkReceiptProtocol\|Mail::adSitePolicyProtocol/);
 });
+
+test("production BrowserRuntime uses authenticated Brave Standard without fallback claims",()=>{
+ const job=read(".github/workflows/native-mixer-hardware.yml").split("  windows-browser-companion:")[1].split("  # Joins already-tested")[0];
+ assert.match(job,/prepare_signed_brave_profile[.]ps1/);
+ assert.match(job,/ARMIX_BRAVE_EXPECT_STANDARD: '1'/);
+ assert.match(job,/-DARMIX_BROWSER_DOCUMENT_FILTER=ON -DARMIX_BROWSER_BRAVE_STANDARD=ON/);
+ assert.match(job,/--brave-source-archive \$env:ARMIX_BRAVE_PROFILE_ARCHIVE --brave-profile-sha/);
+ assert.doesNotMatch(job,/assemble_easylist[.]py|ARMIX_AD_FILTER_RULES/);
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s+const bool blocked=standard==1;\s+#else/);
+ assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s+const auto state=filterWanted_\?armix_ad_filter_standard_state\(\):0;/);
+ const smoke=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ assert.match(smoke,/standard-runtime-no-filter-protocol/);
+ assert.match(smoke,/adFilterBraveStandardProfile/);
+ const source=read("tools/browser-source-probe/ad_filter/prepare_signed_brave_profile.ps1");
+ assert.match(source,/Get-AuthenticodeSignature/);
+ assert.match(source,/admit_signed_brave_profile[.]py/);
+});

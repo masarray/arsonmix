@@ -49,6 +49,7 @@ extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::si
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 extern "C" int armix_ad_filter_document_ready();
 extern "C" int armix_ad_filter_standard_ready();
+extern "C" int armix_ad_filter_standard_state();
 extern "C" int armix_ad_filter_standard_match(const char*,std::size_t,const char*,std::size_t,int);
 extern "C" std::size_t armix_ad_filter_document(int,const char*,std::size_t,char*,std::size_t);
 #endif
@@ -197,8 +198,12 @@ public:
         const auto source=frame->GetURL().ToString();
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
         const auto standard=armix_ad_filter_standard_match(url.data(),url.size(),source.data(),source.size(),kind);
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        const bool blocked=standard==1;
+#else
         const bool blocked=standard>=0?standard==1:
             armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
+#endif
 #else
         const bool blocked=armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
 #endif
@@ -471,7 +476,14 @@ private:
         syncAdFilter();
     }
     bool waitingForPageFilter(std::string_view url)const noexcept{
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        // Reuse the existing 400 ms YouTube grace, never wait indefinitely
+        // or pause an already-playing stream. Failed profiles proceed normally.
+        const bool prepared=!pageFilterId_.empty()&&armix_ad_filter_standard_state()!=0;
+        return holdYouTubeNavigation(url,wantYouTubePageScript(),prepared,GetTickCount64(),pageFilterDeadline_);
+#else
         return holdYouTubeNavigation(url,wantYouTubePageScript(),!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
+#endif
     }
     void flushFilterNavigation(){
         if(deferredFilterUrl_.empty()||waitingForPageFilter(deferredFilterUrl_))return;
@@ -548,9 +560,13 @@ private:
             }
         }
 #endif
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        const auto state=filterWanted_?armix_ad_filter_standard_state():0;
+#else
         auto state=filterWanted_?armix_ad_filter_state():0;
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
         if(filterWanted_&&armix_ad_filter_standard_ready())state=1;
+#endif
 #endif
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
@@ -842,6 +858,9 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!log.empty()){CefString(&settings.log_file)=log;settings.log_severity=LOGSEVERITY_INFO;}
     const auto profile=cmd->GetSwitchValue("armix-profile");
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+    if(cmd->HasSwitch("armix-block-ads"))armix_ad_filter_begin();
+#endif
     Mail::store(viewport.get()->startupStage,2);
     if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
         cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")

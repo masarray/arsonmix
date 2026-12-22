@@ -43,6 +43,7 @@ jobs:
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-sof-send-mix') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8' || github.head_ref == 'qualification/native-windows-beta9')) ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-app-browser-field') ||
+            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/browser-brave-standard-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-fx-emitter-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/audio-assistant-guided-vocal-workflow') }}
     runs-on: ubuntu-latest
@@ -72,6 +73,11 @@ jobs:
             [[ "$subject" == *'[native-svg-cutover]'* ]]
             # Requested test portable only; do not rebuild CEF or create Setup.
             printf '%s\n' native_rc=false requested=true browser=false installer=false menu=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$GITHUB_HEAD_REF" == qualification/browser-brave-standard-field ]]; then
+            [[ "$subject" == *'[browser-runtime-field]'* ]]
+            printf '%s\n' native_rc=false requested=false browser=true installer=false menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$GITHUB_HEAD_REF" == qualification/native-app-browser-field ]]; then
@@ -480,7 +486,7 @@ jobs:
     name: Windows BrowserRuntime companion (not public release)
     needs: browser-companion-sdk
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 36
     env:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
@@ -499,7 +505,15 @@ jobs:
         with:
           name: native-cef-sdk-transport
           path: ${{ runner.temp }}/native-cef-sdk
+      - name: Acquire and preserve authenticated upstream Brave profile
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          & "$PWD/tools/browser-source-probe/ad_filter/prepare_signed_brave_profile.ps1" -WorkDirectory (Join-Path $env:RUNNER_TEMP 'armix-brave-production')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify SDK and build pinned ad-filter dependency
+        env:
+          ARMIX_BRAVE_EXPECT_STANDARD: '1'
         timeout-minutes: 16
         shell: pwsh
         run: |
@@ -508,16 +522,6 @@ jobs:
           python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $filter = Join-Path $PWD 'tools/browser-source-probe/ad_filter'
-          $lists = Join-Path $env:RUNNER_TEMP 'arsonmix-filter-list-source'
-          $revision = 'fee5f101d836544c7c54dc07f963411083c63c91'
-          git init $lists
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $lists fetch --no-tags --depth 1 https://github.com/easylist/easylist.git $revision
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((git -C $lists rev-parse FETCH_HEAD).Trim() -cne $revision) { throw 'FILTER_LIST_SOURCE_MISMATCH' }
-          $env:ARMIX_AD_FILTER_RULES = Join-Path $env:RUNNER_TEMP 'armix-easylist-network.txt'
-          python "$filter/assemble_easylist.py" $lists $env:ARMIX_AD_FILTER_RULES
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $notices = Join-Path $env:RUNNER_TEMP 'armix-ad-filter-notices.txt'
           $env:RUSTFLAGS = "-C target-feature=+crt-static" # match the pinned CEF SDK /MT
           Push-Location $filter
@@ -526,8 +530,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             cargo build --locked --release --target x86_64-pc-windows-msvc
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python third_party_notices.py $notices
+            python third_party_notices.py $notices --official-profile
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Add-Content -LiteralPath $notices -Encoding utf8 -Value "Exact filter data: AD-FILTER-SOURCES.zip; manifest SHA256 $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256"
           } finally { Pop-Location }
       - name: Compile BrowserRuntime and run Windows viewport smoke
         timeout-minutes: 12
@@ -537,7 +542,7 @@ jobs:
           $filter = Join-Path $PWD 'tools/browser-source-probe/ad_filter'
           $notices = Join-Path $env:RUNNER_TEMP 'armix-ad-filter-notices.txt'
           $rustLib = (Join-Path $filter 'target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
-          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib"
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON -DARMIX_BROWSER_BRAVE_STANDARD=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -552,7 +557,7 @@ jobs:
           New-Item -ItemType Directory -Force runtime-stage | Out-Null
           @{ sourceCommit = $env:EXPECTED_SOURCE_SHA; browserRuntimeDelivery = 'REQUIRED_PENDING_STAGE' } |
             ConvertTo-Json | Set-Content -LiteralPath runtime-stage/BUILD_PROVENANCE.json -Encoding utf8
-          python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json --ad-filter-notices $notices
+          python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json --ad-filter-notices $notices --brave-source-archive $env:ARMIX_BRAVE_PROFILE_ARCHIVE --brave-profile-sha $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

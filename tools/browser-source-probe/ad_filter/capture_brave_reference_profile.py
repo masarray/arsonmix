@@ -76,6 +76,7 @@ def capture(profile, catalog, output):
         "schema": 2, "resources": resources, "lists": entries,
         "provenance": {"catalog_revision": CATALOG_REV, "catalog_sha256": catalog_pin,
                        "acquisition": "official-brave-isolated-profile",
+                       "component_versions": {name: version for name, _, version in inputs},
                        "production_authorized": False},
     }
     (output / "profile.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

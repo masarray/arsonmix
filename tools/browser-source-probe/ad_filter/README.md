@@ -23,11 +23,19 @@ and advances only when a matched request is cancelled. It does not measure
 YouTube in-player ads or prove script execution. An older broker shows filter
 state without a cancellation count.
 
-This is not the full Brave Shields product. The CEF broker uses Brave's
-adblock-rust with pinned EasyList network rules. Only positively matched
-third-party HTTP(S) script and image GET requests are eligible; navigation,
-downloads, frames, audio/video, fetch/XHR requests and styles are not cancelled.
-Brave's separate resource and component updater is not bundled.
+This is not the full Brave Shields product. The new FIELD companion builds
+Brave's locked adblock-rust with the official Standard profile from an
+authenticated isolated Brave client. Its two classified engines and static CSS
+are compiled at build time, with exact input bytes and receipt in
+AD-FILTER-SOURCES.zip; a missing or failed Standard engine is never reported as
+active via an EasyList fallback. Older released companions keep pinned EasyList.
+
+The adapter still limits cancellation to matching HTTP(S) script/image GET
+requests. Navigation, downloads, frames, audio/video, fetch/XHR and styles are
+not cancelled. Brave's live component updater, redirect responses, general
+scriptlets and native privacy protections are not bundled. No live YouTube
+in-player parity is established; public distribution requires source/license
+and release custody review.
 
 The shipped static YouTube compatibility script is limited to the top-level
 www.youtube.com watch/playlist site (not embeds or TV). It removes known ad
