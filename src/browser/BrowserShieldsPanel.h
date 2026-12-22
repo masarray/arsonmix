@@ -7,14 +7,15 @@
 namespace armix::native_mixer {
 // Native modeless Shields panel: the BrowserRuntime receipt owns every
 // active state. The site JavaScript policy is independent of the ad filter.
-// Phishing and fingerprinting still require native browser integration.
+// Phishing uses independent, bounded local-domain reputation; fingerprinting needs native Blink integration.
 class BrowserShieldsPanel final : public juce::Component, private juce::Timer {
 public:
     static constexpr int panelWidth=354, expandedHeight=527, collapsedHeight=283;
     struct State {
         juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter, scriptUrl;
         bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false, scriptAvailable=false, scriptBlocked=false, scriptPending=false,
-             cookieAvailable=false,cookieBlocked=false,cookiePending=false,cookieLocked=false;
+             cookieAvailable=false,cookieBlocked=false,cookiePending=false,cookieLocked=false,
+             phishingAvailable=false,phishingEnabled=false,phishingPending=false;
         bool operator==(const State&)const=default;
     };
 private:
@@ -111,8 +112,8 @@ public:
                         std::function<void()> inspect={},
                         std::function<void(const juce::String&)> editSite={},
                         std::function<void(const juce::String&,bool)> editScript={},
-                        std::function<void(bool)> editCookie={})
-        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)),editScript_(std::move(editScript)),editCookie_(std::move(editCookie)){
+                        std::function<void(bool)> editCookie={},std::function<void(bool)> editPhishing={})
+        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)),editScript_(std::move(editScript)),editCookie_(std::move(editCookie)),editPhishing_(std::move(editPhishing)){
         setTitle("Perlindungan Browser");
         setDescription("Status filter global berdasarkan pengakuan engine, hitungan jaringan sesi dan aturan situs.");
         setOpaque(false);
@@ -140,7 +141,8 @@ public:
         for(auto* control:{&toggleButton_,&helpButton_,&copyButton_,&advancedButton_,&globalButton_})addAndMakeVisible(*control);
         scriptButton_.onClick=[this]{if(editScript_&&state_.scriptAvailable)editScript_(state_.scriptUrl,!state_.scriptBlocked);timerCallback();};
         cookieButton_.onClick=[this]{if(editCookie_&&state_.cookieAvailable)editCookie_(!state_.cookieBlocked);timerCallback();};
-        for(auto* control:{&trackerButton_,&siteButton_,&scriptButton_,&inspectButton_,&defaultsButton_,&cookieButton_})addChildComponent(control);
+        phishingButton_.onClick=[this]{if(editPhishing_&&state_.phishingAvailable)editPhishing_(!state_.phishingEnabled);timerCallback();};
+        for(auto* control:{&trackerButton_,&siteButton_,&scriptButton_,&inspectButton_,&defaultsButton_,&cookieButton_,&phishingButton_})addChildComponent(control);
         relayout();timerCallback();startTimerHz(4);
     }
     ~BrowserShieldsPanel() override {stopTimer();}
@@ -171,7 +173,12 @@ public:
             paintText(g,state_.host.toUpperCase(),{16,y,322,26},11,muted);
             y+=26;
             drawRow(g,y,"Iklan & pelacak lintas situs");y+=38;
-            drawRow(g,y,"Blokir phishing",true);y+=38;
+            g.setColour(c(line));g.fillRect(16,y,322,1);
+            paintText(g,"Blokir domain phishing",{16,y+1,242,20},13,state_.phishingAvailable?ink:muted);
+            paintText(g,state_.phishingPending?"Memeriksa daftar...":state_.phishingAvailable?
+                "Daftar lokal global; bukan Safe Browsing.":"Daftar tidak tersedia atau kedaluwarsa.",{16,y+20,270,15},10,dim);
+            if(!state_.phishingAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
+            y+=38;
             g.setColour(c(line));g.fillRect(16,y,322,1);
             paintText(g,"Blokir skrip di situs ini",{16,y+1,242,20},13,state_.scriptAvailable?ink:muted);
             paintText(g,state_.scriptPending?"Memeriksa aturan situs...":state_.scriptAvailable?
@@ -201,7 +208,7 @@ public:
         int y=contentTop;if(helpExpanded_){inspectButton_.setBounds(242,y+19,86,28);y+=72;}
         advancedButton_.setBounds(0,y,354,42);y+=42;
         if(advancedExpanded_){
-            y+=26;trackerButton_.setBounds(294,y+8,44,22);scriptButton_.setBounds(294,y+8+38*2,44,22);y+=38*4;
+            y+=26;trackerButton_.setBounds(294,y+8,44,22);phishingButton_.setBounds(294,y+8+38,44,22);scriptButton_.setBounds(294,y+8+38*2,44,22);y+=38*4;
             siteButton_.setBounds(294,y+10,44,22);y+=42+24;
         }
         y+=20;globalButton_.setBounds(0,y,354,34);y+=34;
@@ -224,6 +231,7 @@ private:
     void refreshVisibility(){
         inspectButton_.setVisible(helpExpanded_&&state_.canInspect&&bool(inspect_));
         trackerButton_.setVisible(advancedExpanded_);
+        phishingButton_.setVisible(advancedExpanded_&&state_.phishingAvailable&&bool(editPhishing_));
         scriptButton_.setVisible(advancedExpanded_&&state_.scriptAvailable&&bool(editScript_));
         siteButton_.setVisible(advancedExpanded_&&state_.canEditSite&&bool(editSite_));
         defaultsButton_.setVisible(globalExpanded_);
@@ -244,6 +252,7 @@ private:
         }
         scriptButton_.setToggleState(s.scriptBlocked,juce::dontSendNotification);
         cookieButton_.setToggleState(s.cookieBlocked,juce::dontSendNotification);
+        phishingButton_.setToggleState(s.phishingEnabled,juce::dontSendNotification);
         shownSiteToken_=s.canEditSite?s.siteToken:juce::String{};
         siteButton_.setToggleState(s.siteExcluded,juce::dontSendNotification);
         refreshVisibility();
@@ -252,13 +261,14 @@ private:
     std::function<State()> read_;std::function<bool()> toggle_;std::function<void()> inspect_;
     std::function<void(const juce::String&)> editSite_;
     std::function<void(const juce::String&,bool)> editScript_;
-    std::function<void(bool)> editCookie_;
+    std::function<void(bool)> editCookie_,editPhishing_;
     State state_;
     std::unique_ptr<juce::Drawable> hostIcon_=icon(globeSvg);
     Control toggleButton_{Control::master,"Ubah filter iklan untuk semua situs"},
         helpButton_{Control::help,"Lihat detail perlindungan"},copyButton_{Control::copy,"Salin ringkasan Shields"},
         advancedButton_{Control::advanced,"Pengaturan lanjutan"},
         trackerButton_{Control::toggle,"Ubah filter iklan dan pelacak global"},
+        phishingButton_{Control::toggle,"Proteksi domain phishing global dari daftar lokal"},
         scriptButton_{Control::toggle,"Blokir JavaScript situs ini; dapat mengganggu video"},
         siteButton_{Control::toggle,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)"},
         globalButton_{Control::global,"Pengaturan default global"},

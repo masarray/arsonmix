@@ -132,6 +132,33 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    wchar_t phishingSmoke[2]{};
+    if(GetEnvironmentVariableW(L"ARMIX_PHISHING_SMOKE",phishingSmoke,2)==1&&phishingSmoke[0]==L'1'){
+        const auto policy=[&](int token,int intent,Mail::PhishingPolicy expected){
+            Mail::Event e{};e.op=Mail::Op::phishingPolicy;e.a=token;e.b=intent;
+            return m.push(e)&&wait([&]{return Mail::load(m.phishingPolicyAck)==Mail::phishingPolicyReceipt(token,expected);});
+        };
+        const auto navigate=[&](const std::string& url){
+            Mail::Event e{};e.op=Mail::Op::navigate;if(url.size()>=sizeof(e.text))return false;
+            std::copy(url.begin(),url.end(),e.text);return m.push(e);
+        };
+        const std::string benign="data:text/html,<style>body%7Bbackground:%23223344%7D</style>";
+        const auto toFixture="https://arsonmix-phishing.invalid/";
+        const auto warningPixel=[&]{if(!m.tryFrame())return false;const bool ok=m.frameWidth==640&&m.frameHeight==480&&(m.pixels[5*640+5]&0xffffffu)==0x922d31;m.releaseFrame();return ok;};
+        faultStage="phishing-default-active";
+        if(!policy(1,0,Mail::PhishingPolicy::enabled))return finish(56);
+        faultStage="phishing-blocked-local-warning";
+        if(!navigate(toFixture)||!wait(warningPixel))return finish(57);
+        faultStage="phishing-disabled-readback";
+        if(!policy(2,2,Mail::PhishingPolicy::disabled))return finish(58);
+        faultStage="phishing-benign-allowed";
+        if(!navigate(benign)||!wait([&]{return color(640,480,0x223344);}))return finish(59);
+        faultStage="phishing-reenabled";
+        if(!policy(3,1,Mail::PhishingPolicy::enabled)||!navigate(toFixture)||!wait(warningPixel))return finish(60);
+        const auto result=finish(0);
+        if(!result)std::cout<<"CEF_PHISHING_LOCAL_DOMAIN_WARNING_AND_POLICY_PASS\\n";
+        return result;
+    }
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     wchar_t documentSmokeUrl[256]{};
     const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);

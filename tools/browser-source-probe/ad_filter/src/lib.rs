@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 mod document;
+mod phishing;
 use adblock::{request::Request, Engine};
 use std::{panic::{catch_unwind, AssertUnwindSafe}, slice, str, sync::{Once, OnceLock, atomic::{AtomicI32, Ordering}}, thread};
 

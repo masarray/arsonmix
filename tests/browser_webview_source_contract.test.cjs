@@ -427,7 +427,9 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
  assert.match(view,/canToggle=false, active=false, canInspect=false/);
  assert.match(view,/inspectButton_\.setVisible\(helpExpanded_&&state_\.canInspect&&bool\(inspect_\)\)/);
- assert.match(view,/drawRow\(g,y,"Blokir phishing",true\)/);
+ assert.match(view,/paintText\(g,"Blokir domain phishing"/);
+ assert.match(view,/state_\.phishingAvailable/);
+ assert.match(view,/Daftar lokal global; bukan Safe Browsing\./);
  assert.match(view,/"Blokir skrip di situs ini"/);
  assert.match(view,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
  assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
@@ -589,4 +591,20 @@ test("explicit global cookie preference uses Chromium ACK and local two-origin q
  assert.match(fixture,/location.hostname === 'localhost'/);
  assert.match(fixture,/location.hostname === '127.0.0.1'/);
  assert.match(fixture,/SameSite=None; Secure/);
+});
+
+test("local exact-domain phishing capability is independent, native and truthful",()=>{
+ const mail=read("engine/browser/BrowserViewportMailboxWin.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const source=read("tools/browser-source-probe/ad_filter/prepare_phishing_domains.py");
+ assert.match(mail,/phishingPolicyAck\{\}/);
+ assert.match(broker,/bool OnBeforeBrowse\([^]*?frame->IsMain\(\)[^]*?armix_phishing_domain_match/);
+ assert.match(broker,/pendingPhishingWarning_=true;return true;/);
+ assert.match(broker,/Phish|Domain ini tercantum/);
+ assert.match(host,/session\.togglePhishingPolicy\(enabled\)/);
+ assert.match(panel,/phishingButton_\.setVisible\(advancedExpanded_&&state_\.phishingAvailable/);
+ assert.match(source,/5c25727a3208bdb94cf389224e5665da8990d4703de6600d4b9b28f3d9103698/);
+ assert.match(panel,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
 });
