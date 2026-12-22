@@ -428,6 +428,35 @@ struct MixerDeviceBindingPolicy final {
             return std::make_pair(0,1);
         return {};
     }
+    static bool isVirtualAsioOutputLabel(const juce::String& name) {
+        const auto label=name.toLowerCase();
+        return label.contains("vb-audio")||label.contains("virtual cable")||label.contains("virtual audio");
+    }
+    // A physical listening fallback must not silently redirect a live
+    // microphone, MON/EXT or intentional virtual programme route.
+    static bool mediaOnlyFallbackDocument(const MixerSessionDocument& doc) {
+        return !doc.masterMute&&!doc.outputs.secondaryMain()&&!doc.outputs.monitorEnabled&&
+            doc.externalOutputs.empty()&&doc.wasapiExternalOutputs.empty()&&
+            doc.logicalOutputs.empty()&&doc.logicalInputs.empty()&&doc.waitingAsioInputs.empty()&&
+            std::none_of(doc.request.sources.begin(),doc.request.sources.end(),[](const auto& source){
+                return source.kind==DynamicSourceKind::physical||
+                    (source.kind==DynamicSourceKind::playerDeck&&isEphemeralApplicationPcmSource(source.deckId));
+            });
+    }
+    static bool physicalMainLostToVirtualReset(const MixerSessionDocument& doc,
+            const HardwareBinding& live,int count) {
+        const auto& saved=doc.binding;
+        if(!isAsio4All(saved)||!isAsio4All(live)||saved.playback!=live.playback||
+           saved.capture!=live.capture||!mediaOnlyFallbackDocument(doc)||count!=2)return false;
+        const auto oldPins=mask(saved.outputMask),current=mask(live.outputMask);
+        const auto oldPair=uniqueNamedSpeakerPair(oldPins,saved.outputNames);
+        if(!oldPair||oldPair->first!=doc.outputs.mainL||oldPair->second!=doc.outputs.mainR||
+           current.countNumberOfSetBits()!=2)return false;
+        for(int pin=current.findNextSetBit(0);pin>=0;pin=current.findNextSetBit(pin+1))
+            if(pin>=live.outputNames.size()||uniquePin(live.outputNames,live.outputNames[pin])!=pin||
+               !isVirtualAsioOutputLabel(live.outputNames[pin]))return false;
+        return !proposedOutputs(doc,live,count,Mode::verifiedAsioRestart).valid();
+    }
     static bool isAsio4All(const HardwareBinding& binding) {
         return binding.backend=="ASIO" && binding.playback.startsWithIgnoreCase("ASIO4ALL");
     }
