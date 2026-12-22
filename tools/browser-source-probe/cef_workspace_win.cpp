@@ -63,6 +63,7 @@ extern "C" std::size_t armix_ad_filter_standard_clean_navigation(int,const char*
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
 struct ArmixStubPayload{const unsigned char* data;std::size_t size;int mime;};
 extern "C" int armix_ad_filter_standard_decide(const char*,std::size_t,const char*,std::size_t,int,ArmixStubPayload*);
+extern "C" int armix_ad_filter_standard_decide_request(const char*,std::size_t,const char*,std::size_t,const char*,std::size_t,int,ArmixStubPayload*);
 #endif
 #endif
 
@@ -235,17 +236,17 @@ public:
     // thread; no global pending-response map, no callbacks to audio.
     class StandardResourceRequest final:public CefResourceRequestHandler {
     public:
-        explicit StandardResourceRequest(WorkspaceClient* owner):owner_(owner){}
+        explicit StandardResourceRequest(WorkspaceClient* owner,std::string initiator):owner_(owner),initiator_(std::move(initiator)){}
         ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
-            body_=nullptr;mime_=nullptr;counted_=false;url_.clear();source_.clear();
+            body_=nullptr;mime_=nullptr;counted_=false;url_.clear();
             if(!eligible(browser,frame,request))return RV_CONTINUE;
             const int kind=WorkspaceClient::filterKind(request->GetResourceType());
             if(!kind)return RV_CONTINUE;
-            const auto url=request->GetURL().ToString(),source=frame->GetURL().ToString();
+            const auto url=request->GetURL().ToString(),method=request->GetMethod().ToString();
             ArmixStubPayload payload{};
-            const auto decision=armix_ad_filter_standard_decide(url.data(),url.size(),source.data(),source.size(),kind,&payload);
+            const auto decision=armix_ad_filter_standard_decide_request(url.data(),url.size(),initiator_.data(),initiator_.size(),method.data(),method.size(),kind,&payload);
             if(decision==1){owner_->networkBlocks_.fetch_add(1,std::memory_order_relaxed);return RV_CANCEL;}
-            if(decision!=2||!payload.data||!payload.size||payload.size>112||!request->GetHeaderByName("Range").empty())return RV_CONTINUE;
+            if(decision!=2||method!="GET"||!payload.data||!payload.size||payload.size>112||!request->GetHeaderByName("Range").empty())return RV_CONTINUE;
             const char* mime=nullptr;
             if(kind==1&&payload.mime==1)mime="application/javascript";
             else if(kind==4&&payload.mime==2)mime="text/css";
@@ -254,23 +255,23 @@ public:
             if(!mime)return RV_CONTINUE;
             const auto bytes=CefBase64Decode(std::string(reinterpret_cast<const char*>(payload.data),payload.size));
             if(!bytes||!bytes->GetSize()||bytes->GetSize()>83)return RV_CONTINUE;
-            body_=bytes;mime_=mime;url_=url;source_=source;return RV_CONTINUE;
+            body_=bytes;mime_=mime;url_=url;return RV_CONTINUE;
         }
         CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request)override{
-            if(!body_||!mime_||!eligible(browser,frame,request)||!request->GetHeaderByName("Range").empty()||request->GetURL().ToString()!=url_||frame->GetURL().ToString()!=source_)return nullptr;
+            if(!body_||!mime_||!eligible(browser,frame,request)||request->GetMethod()!="GET"||!request->GetHeaderByName("Range").empty()||request->GetURL().ToString()!=url_)return nullptr;
             CefRefPtr<CefResourceHandler> response=new LocalStubResponse(body_,mime_);
             if(!counted_){counted_=true;owner_->networkReplacements_.fetch_add(1,std::memory_order_relaxed);}
             return response;
         }
     private:
-        bool eligible(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request)const{
-            if(!owner_->filterActive_.load(std::memory_order_acquire)||!browser||!request||!frame||request->GetMethod()!="GET")return false;
+        bool eligible(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request)const{
+            if(!owner_->filterActive_.load(std::memory_order_acquire)||!browser||!request||!webUrl(initiator_)||initiator_.size()>4096)return false;
             if(!owner_->siteExceptions_.empty()){
                 auto main=browser->GetMainFrame();if(!main||owner_->isSiteExcepted(main->GetURL().ToString()))return false;
             }return true;
         }
         CefRefPtr<WorkspaceClient> owner_;CefRefPtr<CefBinaryValue> body_;const char* mime_{};
-        std::string url_,source_;bool counted_{};
+        const std::string initiator_;std::string url_;bool counted_{};
         IMPLEMENT_REFCOUNTING(StandardResourceRequest);
     };
 #endif
@@ -291,12 +292,16 @@ public:
     }
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
         CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request,
-        bool isNavigation,bool isDownload,const CefString&,bool&)override{
-        if(!filterActive_.load(std::memory_order_acquire)||!request||isNavigation||isDownload||
-           !filterKind(request->GetResourceType()))return nullptr;
+        bool isNavigation,bool isDownload,const CefString& requestInitiator,bool&)override{
+        if(!filterActive_.load(std::memory_order_acquire)||!request||isDownload)return nullptr;
+        const auto kind=filterKind(request->GetResourceType());if(!kind)return nullptr;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
-        return new StandardResourceRequest(this);
+        const auto origin=requestInitiator.ToString();
+        // Chromium's initiating security origin, not a referrer or currently painted frame URL.
+        if((isNavigation&&kind!=8)||!webUrl(origin)||origin.size()>4096)return nullptr;
+        return new StandardResourceRequest(this,origin);
 #else
+        if(isNavigation)return nullptr;
         return this;
 #endif
     }
@@ -693,13 +698,16 @@ private:
         if(!pageFilterRequest_)retryPageFilter();
     }
     static int filterKind(cef_resource_type_t type)noexcept{
-        // Main/sub-frame navigation, media, workers and unknown classes stay untouched.
-        // Legacy EasyList brokers retain their original script/image scope.
+        // Main-frame navigation is a separate policy; legacy brokers keep script/image scope.
         if(type==RT_SCRIPT)return 1;
         if(type==RT_IMAGE)return 2;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
-        // GET and non-null page context are required by OnBeforeResourceLoad.
-        // The Standard engine admits these extra types only as third-party.
+        // Brave AdBlockEngine resource types, scoped to HTTP(S), with a verified request initiator.
+        if(type==RT_MEDIA)return 3;
+        if(type==RT_SUB_FRAME)return 8;
+        if(type==RT_OBJECT)return 9;
+        if(type==RT_SUB_RESOURCE)return 10;
+        if(type==RT_FAVICON)return 2;
         if(type==RT_STYLESHEET)return 4;
         if(type==RT_FONT_RESOURCE)return 5;
         if(type==RT_XHR)return 6;

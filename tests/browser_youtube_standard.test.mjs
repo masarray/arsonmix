@@ -171,7 +171,9 @@ test('production broker registers static code for new documents without opening 
     assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
     assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
     const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
-    assert.doesNotMatch(types,/RT_MEDIA|RT_MAIN_FRAME|RT_SUB_FRAME/);
+    assert.doesNotMatch(types,/RT_MAIN_FRAME/);
+    assert.match(types,/RT_MEDIA\)return 3/);
+    assert.match(types,/RT_SUB_FRAME\)return 8/);
     assert.match(types,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)[\s\S]*RT_XHR[\s\S]*#endif/);
     assert.match(broker,/request->GetMethod\(\)!="GET"/);
 });
@@ -384,8 +386,8 @@ test('reviewed Standard stubs retain original URL and normal browser CORS, never
  assert.match(filter,/kind==1&&payload\.mime==1/);assert.match(filter,/kind==4&&payload\.mime==2/);
  assert.match(filter,/kind==2&&payload\.mime==3/);assert.match(filter,/kind==2&&payload\.mime==4/);
  assert.match(filter,/GetHeaderByName\("Range"\)/);assert.match(filter,/request->GetURL\(\)\.ToString\(\)!=url_/);
- assert.match(filter,/frame->GetURL\(\)\.ToString\(\)!=source_/);
+ assert.match(filter,/initiator_\.data\(\),initiator_\.size\(\),method\.data\(\),method\.size\(\)/);
  assert.match(filter,/networkReplacements_\.fetch_add/);assert.match(filter,/owner_->filterActive_\.load/);assert.match(filter,/owner_->isSiteExcepted/);
  assert.doesNotMatch(filter,/SetURL|Reload|pausePageMedia|audio_|RT_MEDIA/);
- assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s*return new StandardResourceRequest\(this\);/);
+ assert.match(broker,/return new StandardResourceRequest\(this,origin\);/);
 });

@@ -395,17 +395,20 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  assert.match(mailbox,/zoom,pauseMedia,setAdFilter/); // append without altering wire offsets
  assert.match(panel,/flags&Mail::adFilterProtocol/); // old brokers don't receive the event
  const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
- assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
+ assert.match(hook,/!filterActive_.*isDownload/);
+ assert.match(hook,/isNavigation&&kind!=8/);
+ assert.match(hook,/requestInitiator\.ToString\(\)/);
  const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
- assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_MEDIA","RT_SUB_FRAME","RT_OBJECT","RT_SUB_RESOURCE","RT_FAVICON","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
  const extra=types.split('#if defined(ARMIX_BROWSER_BRAVE_STANDARD)')[1].split('#endif')[0];
  assert.match(extra,/RT_XHR/);
  assert.match(extra,/RT_PING/);
  assert.match(hook,/request->GetMethod\(\)!="GET"/);
  assert.match(hook,/!request\|\|!frame/);
  const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
- assert.match(rust,/\(kind <= 2 \|\| req\.is_third_party\)/);
- assert.match(rust,/req\.source_hostname_hashes\.is_some\(\)/);
+ assert.match(rust,/youtube_initiator\(source\)/);
+ assert.match(rust,/req\.source_hostname_hashes\.is_none\(\)/);
+ assert.match(rust,/force_first_party\|\|request\.is_third_party/);
  const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
  assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
  const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];

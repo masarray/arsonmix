@@ -21,7 +21,7 @@ def main():
     ]
     if "--official-profile" in sys.argv[2:]:
         notices = [
-            "ArSonMix Browser: classified Brave Standard network filtering (script/image GET) and static CSS.",
+            "ArSonMix Browser: classified Brave Standard network filtering, including Brave's YouTube first-party policy, and CSS.",
             "This is not Brave Browser or the full Brave Shields product.",
             "Brave adblock-rust source (MPL-2.0): https://crates.io/crates/adblock/0.13.7",
             "Brave upstream filter list and resource source: https://github.com/brave/adblock-lists and https://github.com/brave/adblock-resources",
