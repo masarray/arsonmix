@@ -101,6 +101,18 @@ static void verifyStandbyPlaybackPolicy(){
 }
 static void verifyVendorSafePlayback(){
     using namespace armix::device;
+    constexpr VendorWorkspaceEvidence clean{true,true,true,true,true,true,false};
+    static_assert(vendorSafeWorkspaceCanEdit(clean));
+    static_assert(vendorSafeAutoArmReceiptCurrent(vendorSafeWorkspaceCanEdit(clean),true,true));
+    static_assert(!vendorSafeAutoArmReceiptCurrent(vendorSafeWorkspaceCanEdit(clean),false,true));
+    static_assert(!vendorSafeAutoArmReceiptCurrent(vendorSafeWorkspaceCanEdit(clean),true,false));
+    static_assert(!vendorSafeWorkspaceCanEdit({true,true,false,true,true,true,false}));
+    static_assert(!vendorSafeWorkspaceCanEdit({true,true,true,false,true,true,false}));
+    static_assert(!vendorSafeWorkspaceCanEdit({true,true,true,true,false,true,false}));
+    static_assert(!vendorSafeWorkspaceCanEdit({true,true,true,true,true,true,true}));
+    static_assert(!vendorSafeWorkspaceCanEdit({true,false,true,true,true,true,false}));
+    static_assert(!vendorSafeAutoArmReceiptCurrent(false,true,true));
+
 
     VendorPlaybackEvidence e;e.journal=e.route=e.bound=e.disarmed=e.pristine=e.explicitApply=true;
     assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::ready);

@@ -6828,7 +6828,7 @@ private:
         // A silent starter may exist internally to verify the callback. Keep
         // the authored mixer visible until its FX and graph are admitted.
         const bool showCheckpoint=mixerSessionRecoveryPending_ &&
-            engine_.hasPristineStartupMixer()&&!vendorSafePlaybackCurrent();
+            engine_.hasPristineStartupMixer()&&!vendorSafeWorkspaceCurrent();
         if(!showCheckpoint) {
             (void) armix::console::publishVerifiedFirstSoundState (accepted, live);
             if (!armix::console::projectInstalledNativeChannelIdGraph (accepted, live))
@@ -9399,14 +9399,23 @@ private:
     VendorSafePlayback safePlaybackReceipt() const noexcept {
         return {engine_.dryRoutingLabEpoch(),workspaceGeneration_,engine_.sessionCheckpointStamp()};
     }
+    // The previous checkpoint remains quarantined. Edit authority belongs
+    // to the admitted clean live workspace, not the old saved document.
+    // This lease never grants a new physical output ARM.
+    bool vendorSafeWorkspaceCurrent() const {
+        return vendorSafePlayback_&&armix::device::vendorSafeWorkspaceCanEdit({
+            vendorSafeRecoveryActive(),mixerSessionRecoveryPending_,
+            vendorSafePlayback_->epoch==engine_.dryRoutingLabEpoch(),
+            vendorSafePlayback_->workspace==workspaceGeneration_,engine_.directRouteAuthorized(),
+            engine_.hasBoundMixerRoute(),engine_.hasRetainedUnboundMixer()});
+    }
     bool vendorSafePlaybackCurrent() const {
-        if(!vendorSafePlayback_||!mixerSessionRecoveryPending_||!vendorSafeRecoveryActive()||
-           !engine_.directRouteAuthorized()||!engine_.hasBoundMixerRoute()||engine_.hasRetainedUnboundMixer()||
-           engine_.hasRuntimeFxFault())return false;
+        if(!vendorSafeWorkspaceCurrent())return false;
         const auto now=safePlaybackReceipt();const auto& old=*vendorSafePlayback_;
-        return now.epoch==old.epoch&&now.workspace==old.workspace&&now.stamp.graph==old.stamp.graph&&
-            now.stamp.logicalIn==old.stamp.logicalIn&&now.stamp.logicalOut==old.stamp.logicalOut&&
-            now.stamp.dlmsDesign==old.stamp.dlmsDesign&&now.stamp.wasapiExternalIntent==old.stamp.wasapiExternalIntent;
+        return armix::device::vendorSafeAutoArmReceiptCurrent(true,
+            now.stamp.graph==old.stamp.graph&&now.stamp.logicalIn==old.stamp.logicalIn&&now.stamp.logicalOut==old.stamp.logicalOut&&
+            now.stamp.dlmsDesign==old.stamp.dlmsDesign&&now.stamp.wasapiExternalIntent==old.stamp.wasapiExternalIntent,
+            !engine_.hasRuntimeFxFault());
     }
     bool admitVendorSafePlayback(bool explicitApply) {
         using namespace armix::device;
@@ -9692,8 +9701,8 @@ private:
         if(now<browserMediaNextTick_)return;
         browserMediaNextTick_=now+500;
         if(!mixerSessionStartupInspected_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-           mixerSessionWorker_.busy()||(mixerSessionRecoveryPending_&&!startupBrowserFallbackCurrent()&&!vendorSafePlaybackCurrent())||
-           (vendorSafeRecoveryActive()&&!vendorSafePlaybackCurrent())||automaticDriverLifecycleBlocked()||directCallbackStalled_||
+           mixerSessionWorker_.busy()||(mixerSessionRecoveryPending_&&!startupBrowserFallbackCurrent()&&!vendorSafeWorkspaceCurrent())||
+           (vendorSafeRecoveryActive()&&!vendorSafeWorkspaceCurrent())||automaticDriverLifecycleBlocked()||directCallbackStalled_||
            pendingRetainedFxCapture_||retainedOfflineFxActive_||engine_.hasPendingDirectRestore())return;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         const auto priorBrowserChannel=engine_.browserInputChannel();
@@ -10013,9 +10022,9 @@ private:
         // for missing/stalled callbacks, offline edits or pending recovery.
         if(Apply::isUnchangedLiveSelection(prepared) &&
            (engine_.isMonitorEnabled() || engine_.secondaryArmed()) &&
-           !directCallbackStalled_ && (!mixerSessionRecoveryPending_||vendorSafePlaybackCurrent()) &&
+           !directCallbackStalled_ && (!mixerSessionRecoveryPending_||vendorSafeWorkspaceCurrent()) &&
            !retainedOfflineFxActive_ && !engine_.hasPendingDirectRestore() &&
-           (!vendorSafeRecoveryActive()||vendorSafePlaybackCurrent()) &&
+           (!vendorSafeRecoveryActive()||vendorSafeWorkspaceCurrent()) &&
            engine_.verifiedUnchangedLiveAsioBinding() &&
            Apply::verifyUnchangedLiveSelection(engine_.devices(),prepared)) {
             diagnostics_.record("CUSTOM_AUDIO_UNCHANGED_LIVE",typeName);
@@ -14904,8 +14913,8 @@ private:
         const auto rec=engine_.audioEditorRecorder().snapshot().phase;
         return !sessionLifecycleShuttingDown_&&!updaterProbeMode_&&!operatorOutputMuted_&&
             !deviceApply_.busy()&&!pendingDeviceApply_&&!nativeShowBusy_&&!studioBackupBusy_&&
-            (!mixerSessionRecoveryPending_||startupFallbackWorkspaceCurrent())&&!mixerSessionWorker_.busy()&&!engine_.isGraphSwitchPending()&&
-            !directCallbackStalled_&&!automaticDriverLifecycleBlocked()&&!vendorSafeRecoveryActive()&&
+            (!mixerSessionRecoveryPending_||startupFallbackWorkspaceCurrent()||vendorSafeWorkspaceCurrent())&&!mixerSessionWorker_.busy()&&!engine_.isGraphSwitchPending()&&
+            !directCallbackStalled_&&!automaticDriverLifecycleBlocked()&&(!vendorSafeRecoveryActive()||vendorSafeWorkspaceCurrent())&&
             engine_.directRouteAuthorized()&&engine_.isMonitorEnabled()&&engine_.verifiedMainPlaybackObserved()&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal&&!soundPadTake_.recorder&&
             !(audioEditorService_&&audioEditorService_->captureRequested())&&
@@ -25454,7 +25463,7 @@ private:
         // delivery nor a new fault resets it, including a WebView reload.
         const bool savedMixerNeedsDevice=mixerSessionRecoveryPending_&&mixerSessionStatus_=="NEEDS_REMAP";
         const bool firstOutputAlreadySelected=firstRunPlaybackReady_&&engine_.directRouteAuthorized();
-        const bool vendorChoiceNeeded=vendorSafeRecoveryActive()&&!vendorSafePlaybackCurrent()&&!engine_.hasRetainedNativeSession()&&!operatorOutputMuted_;
+        const bool vendorChoiceNeeded=vendorSafeRecoveryActive()&&!vendorSafeWorkspaceCurrent()&&!engine_.hasRetainedNativeSession()&&!operatorOutputMuted_;
         const bool setupNeeded=!startupBrowserFallbackCurrent()&&(!firstOutputAlreadySelected||savedMixerNeedsDevice||vendorChoiceNeeded)&&
             (startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_||vendorChoiceNeeded)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&

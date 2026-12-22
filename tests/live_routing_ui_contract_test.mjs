@@ -513,5 +513,22 @@ test('previous vendor crash cannot strand verified source-none mixer or restore 
   assert.ok(bind.indexOf('engine_.finishManualAudioSetup(bindingMode)')<bind.indexOf('admitVendorSafePlayback(true)'));
   assert.ok(bind.indexOf('admitVendorSafePlayback(true)')<bind.indexOf('restoreSavedMixerSession('));
   assert.match(bind,/explicitSafeRecovery&&bound&&admitVendorSafePlayback\(true\)/);
-  assert.match(app,/vendorChoiceNeeded=vendorSafeRecoveryActive\(\)&&!vendorSafePlaybackCurrent\(\)/);
+  assert.match(app,/vendorChoiceNeeded=vendorSafeRecoveryActive\(\)&&!vendorSafeWorkspaceCurrent\(\)/);
+});
+
+test("clean live workspace keeps edit authority after CH01 and FX, independently of MAIN arm",()=>{
+ const lease=main.split('bool vendorSafeWorkspaceCurrent() const')[1].split('bool vendorSafePlaybackCurrent() const')[0];
+ const arm=main.split('bool vendorSafePlaybackCurrent() const')[1].split('bool admitVendorSafePlayback(')[0];
+ assert.match(lease,/vendorSafeWorkspaceCanEdit/);
+ assert.doesNotMatch(lease,/stamp\.graph|hasRuntimeFxFault/);
+ assert.match(arm,/vendorSafeAutoArmReceiptCurrent/);
+ assert.match(arm,/now\.stamp\.graph==old\.stamp\.graph/);
+ assert.match(arm,/!engine_\.hasRuntimeFxFault\(\)/);
+ const browser=main.split('void serviceBrowserMediaIntent()')[1].split('void requestAutomaticMain(')[0];
+ assert.match(browser,/mixerSessionRecoveryPending_&&!startupBrowserFallbackCurrent\(\)&&!vendorSafeWorkspaceCurrent\(\)/);
+ assert.match(browser,/const bool safeBefore=vendorSafePlaybackCurrent\(\)/);
+ assert.doesNotMatch(browser,/setMonitorEnabled\(true\)/);
+ const automatic=main.split('void requestAutomaticMain(')[1].split('using MixerBindingMode=')[0];
+ assert.match(automatic,/vendorSafeRecoveryActive\(\)&&!vendorSafePlaybackCurrent\(\)/);
+ assert.match(main,/(!mixerSessionRecoveryPending_\|\|startupFallbackWorkspaceCurrent\(\)\|\|vendorSafeWorkspaceCurrent\(\))/);
 });
