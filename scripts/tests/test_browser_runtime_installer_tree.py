@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_browser_runtime_tree import SDK, REQUIRED, RECEIPT, RUNTIME_MANIFEST, digest, verify
-from brave_source_archive import SCOPE, verify_archive
+from brave_source_archive import LEGACY_SCOPE, SCOPE, verify_archive
 
 SOURCE = "a" * 40
 
@@ -46,7 +46,7 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
                          browserRuntime={"sourceCommit": SOURCE, "sdkSha256": SDK, "manifestSha256": digest(manifest)})
         return files
 
-    def make_brave_archive(self, mutated=False):
+    def make_brave_archive(self, mutated=False, scope=SCOPE):
         sha = lambda b: hashlib.sha256(b).hexdigest()
         profile = {"schema": 2, "lists": []}
         entries, components = {}, {}
@@ -63,7 +63,7 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
         entries["profile.json"] = json.dumps(profile).encode()
         entries["catalog.json"] = b"official fixture catalogue"
         profile_sha = sha(entries["profile.json"])
-        receipt = {"schema": 1, "engine": "adblock-rust-0.13.7", "scope": SCOPE,
+        receipt = {"schema": 1, "engine": "adblock-rust-0.13.7", "scope": scope,
                    "profileSha256": profile_sha, "catalogSha256": sha(entries["catalog.json"]),
                    "components": components, "publicReleaseAuthorized": False}
         entries["SOURCE_RECEIPT.json"] = json.dumps(receipt).encode()
@@ -87,6 +87,15 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
         manifest.write_text(json.dumps(m))
         self.write_build(browserRuntimeDelivery="VERIFIED",
                          browserRuntime={"sourceCommit": SOURCE, "sdkSha256": SDK, "manifestSha256": digest(manifest)})
+
+    def test_brave_receipt_scopes_are_exact_and_backward_compatible(self):
+        self.stage()
+        for scope in (SCOPE, LEGACY_SCOPE):
+            archive, profile_sha = self.make_brave_archive(scope=scope)
+            self.assertEqual(verify_archive(archive, profile_sha)["scope"], scope)
+        archive, profile_sha = self.make_brave_archive(scope="unreviewed scope")
+        with self.assertRaisesRegex(ValueError, "source receipt mismatch"):
+            verify_archive(archive, profile_sha)
 
     def test_brave_profile_archive_exact_content_and_receipt(self):
         files = self.stage()

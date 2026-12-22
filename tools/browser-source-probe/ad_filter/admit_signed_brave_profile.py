@@ -6,6 +6,7 @@ Not a public-release authorization. Capture's official pinned installer gate is 
 import argparse
 import hashlib
 import json
+import sys
 import zipfile
 from pathlib import Path
 from capture_brave_reference_profile import CATALOG_BLOB, VERSION
@@ -15,7 +16,9 @@ from verify_document_profile import MAX_LIST_BYTES, MAX_RESOURCE_BYTES, read_pin
 
 BASELINE = Path(__file__).with_name('fixtures') / 'brave-production-baseline.json'
 INSTALLER_SHA = '6544386e14d53d54b4c029c4ce80d8c2f1eb74095df029fea5c8a1880ae6af21'
-SCOPE = 'Brave classified Standard network script/image GET, third-party stylesheet/font/XHR/ping GET and static page CSS only'
+# Canonical packaging scope is shared by both admission and archive verification.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from brave_source_archive import SCOPE
 
 
 def digest(data):

@@ -6,7 +6,7 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
-from brave_source_archive import verify_archive
+from brave_source_archive import SCOPE, verify_archive
 
 
 def digest(p):
@@ -44,6 +44,8 @@ def main():
                 or receipt.get("adFilterTogglePreservedPcm") is not True):
             raise SystemExit("Incomplete Brave Standard PCM/source receipt")
         brave = verify_archive(a.brave_source_archive, a.brave_profile_sha)
+        if brave["scope"] != SCOPE:
+            raise SystemExit("Brave source receipt scope does not match current build")
     root.mkdir()
     inventory = {}
     for src in sorted(a.build.rglob("*")):
