@@ -79,6 +79,7 @@ jobs:
           $env:ARMIX_BRAVE_DOCUMENT_PROFILE = Join-Path $fixture 'profile.json'
           $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256 = (Get-Content (Join-Path $fixture 'profile.sha256') -Raw).Trim()
           $env:ARMIX_BRAVE_DOCUMENT_FIXTURE = '1'
+          $env:ARMIX_BRAVE_SCRIPTLET_FIXTURE = '1'
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
           Push-Location $filter
           try {

@@ -16,6 +16,7 @@ public:
     bool receipt(int id,bool success,const void* bytes,std::size_t size){
         if(!id_||id_!=id)return false;
         id_=0;
+        LOG(INFO) << "ARMIX_SCRIPTLET_FIXTURE response removing=" << removing_ << " success=" << success << " bytes=" << size;
         if(removing_){
             if(success){registered_.clear();registeredOrigin_.clear();}
             else failed_=true;
@@ -23,6 +24,7 @@ public:
             auto j=CefParseJSON(bytes,size,JSON_PARSER_RFC);auto d=j?j->GetDictionary():nullptr;
             if(d&&d->GetType("identifier")==VTYPE_STRING){registered_=d->GetString("identifier");registeredOrigin_=addingOrigin_;}
             if(registered_.empty())failed_=true;
+            LOG(INFO) << "ARMIX_SCRIPTLET_FIXTURE registered=" << !registered_.empty();
         }else failed_=true;
         return true;
     }
@@ -35,13 +37,14 @@ public:
             if(!id_)failed_=true;
         }
         if(url_.empty())return;
-        if(failed_||now>=until_||origin.empty()){navigate(b);return;}
+        if(failed_||now>=until_||origin.empty()){LOG(INFO)<<"ARMIX_SCRIPTLET_FIXTURE fallback failed="<<failed_<<" deadline="<<(now>=until_)<<" origin="<<!origin.empty();navigate(b);return;}
         if(!enabled_){if(!id_&&registered_.empty())navigate(b);return;}
         if(!registered_.empty()&&registeredOrigin_==origin&&!id_){navigate(b);return;}
         if(id_||!registered_.empty())return;
         if(armix_ad_filter_standard_state()==0)return;
         std::vector<char> out(256*1024);
         const auto n=armix_ad_filter_scriptlet_plan(1,url_.data(),url_.size(),out.data(),out.size());
+        LOG(INFO)<<"ARMIX_SCRIPTLET_FIXTURE plan bytes="<<n;
         if(!n){failed_=true;navigate(b);return;}
         auto data=CefParseJSON(out.data(),n,JSON_PARSER_RFC);auto d=data?data->GetDictionary():nullptr;
         if(!d||d->GetType("default")!=VTYPE_STRING||d->GetType("additional")!=VTYPE_STRING){failed_=true;navigate(b);return;}
@@ -56,6 +59,7 @@ public:
         auto p=CefDictionaryValue::Create();p->SetString("source",src);p->SetBool("runImmediately",false);
         removing_=false;addingOrigin_=origin;
         id_=host->ExecuteDevToolsMethod(0,"Page.addScriptToEvaluateOnNewDocument",p);
+        LOG(INFO)<<"ARMIX_SCRIPTLET_FIXTURE submit="<<(id_!=0);
         if(!id_){failed_=true;navigate(b);}
     }
 private:

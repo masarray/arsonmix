@@ -38,6 +38,9 @@
 #include "include/cef_render_process_handler.h"
 #include "include/cef_process_message.h"
 #include "include/cef_v8.h"
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+#include "include/base/cef_logging.h"
+#endif
 #endif
 #include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"

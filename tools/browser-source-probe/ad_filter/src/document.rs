@@ -403,6 +403,15 @@ mod tests {
         assert!(n > 0);
         let payload: serde_json::Value = serde_json::from_slice(&output[..n]).unwrap();
         assert_eq!(payload["hide_selectors"][0], ".test-sponsor");
+        if std::env::var("ARMIX_BRAVE_SCRIPTLET_FIXTURE").as_deref()==Ok("1"){
+            let (a,b)=STANDARD.get().expect("classified fixture engine");
+            let url="http://127.0.0.1:18764/scriptlet-smoke.html?on";
+            let plan:serde_json::Value=serde_json::from_slice(&scriptlet_plan(a,b,url).expect("loopback scriptlet plan")).unwrap();
+            assert!(plan["default"].as_str().unwrap().contains("__armixFixtureStart"),"profile did not select permissioned scriptlet");
+            let request=Request::new("http://127.0.0.1:18764/blocked-marker.js",url,"script","GET").unwrap();
+            assert!(matches!(standard_decision(a,b,&request,1),StandardDecision::Replace(_)),"profile lacks approved loopback redirect");
+        }
+
     }
 
     #[test]

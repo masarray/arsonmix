@@ -137,22 +137,38 @@ int wmain(int argc,wchar_t** argv){
     if(GetEnvironmentVariableW(L"ARMIX_SCRIPTLET_SMOKE_URL",scriptletSmokeUrl,256)){
         const auto sendUrl=[&](std::string_view url){Mail::Event e{};e.op=Mail::Op::navigate; if(url.size()>=sizeof(e.text))return false;std::copy(url.begin(),url.end(),e.text);return m.push(e);};
         const auto setFilter=[&](bool on){Mail::Event e{};e.op=Mail::Op::setAdFilter;e.a=on;return m.push(e);};
+        const auto readPixels=[&](std::array<std::uint32_t,4>& values){
+            if(!m.tryFrame())return false;
+            const bool size=m.frameWidth==640&&m.frameHeight==480;
+            if(size){
+                values={m.pixels[100*640+20]&0xffffffu,m.pixels[100*640+620]&0xffffffu,
+                        m.pixels[380*640+20]&0xffffffu,m.pixels[240*640+320]&0xffffffu};
+            }
+            m.releaseFrame();return size;
+        };
+        const auto receipt=[&](std::uint32_t mode){
+            std::array<std::uint32_t,4> v{};
+            const bool ok=wait([&]{return readPixels(v)&&v==std::array<std::uint32_t,4>{0x008040,0x008040,0x008040,mode};});
+            std::cout<<"ARMIX_SCRIPTLET_FIXTURE pixels early/redirect/child/late "<<std::hex<<v[0]<<" "<<v[1]<<" "<<v[2]<<" "<<v[3]<<std::dec<<" result="<<ok<<std::endl;
+            return ok;
+        };
+
         const std::string base="http://127.0.0.1:18764/scriptlet-smoke.html?";
         faultStage="scriptlet-profile-ready";
         if(!setFilter(true)||!wait([&]{return (Mail::load(m.ready)&Mail::adFilterEnabled)!=0;}))return finish(60);
         faultStage="scriptlet-first-inline-dynamic-redirect";
-        if(!sendUrl(base+"on")||!wait([&]{return color(640,480,0x028040);}))return finish(61);
+        if(!sendUrl(base+"on")||!receipt(0x028040))return finish(61);
         faultStage="scriptlet-same-origin";
-        if(!sendUrl(base+"again")||!wait([&]{return color(640,480,0x286c92);}))return finish(62);
+        if(!sendUrl(base+"again")||!receipt(0x286c92))return finish(62);
         faultStage="scriptlet-cross-origin-hyperlink-not-prearmed";
         Mail::Event click{};click.op=Mail::Op::mouseDown;click.a=20;click.b=18;click.d=1;
         if(!m.push(click))return finish(63);click.op=Mail::Op::mouseUp;
-        if(!m.push(click)||!wait([&]{return color(640,480,0x544d91);}))return finish(63);
+        if(!m.push(click)||!receipt(0x544d91))return finish(63);
         faultStage="scriptlet-explicit-new-origin";
         const std::string base2="http://127.0.0.1:18765/scriptlet-smoke.html?";
-        if(!sendUrl(base2+"second")||!wait([&]{return color(640,480,0x405870);}))return finish(64);
+        if(!sendUrl(base2+"second")||!receipt(0x405870))return finish(64);
         faultStage="scriptlet-disabled-next-document";
-        if(!setFilter(false)||!sendUrl(base2+"off")||!wait([&]{return color(640,480,0xd88318);}))return finish(65);
+        if(!setFilter(false)||!sendUrl(base2+"off")||!receipt(0xd88318))return finish(65);
         const auto status=finish(0);
         if(!status)std::cout<<"CEF_SCRIPTLET_DOCUMENT_START_DYNAMIC_REDIRECT_PASS\n";
         return status;

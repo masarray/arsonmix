@@ -1,5 +1,7 @@
 <!doctype html><meta charset=utf-8><title>Native Shields qualification</title>
-<style>html,body{height:100%;margin:0;background:#a10000} iframe{display:none} a{position:absolute;top:10px;left:10px;color:white}.generic-late{position:fixed;inset:80px;background:#ff00ff}</style>
+<style>html,body{height:100%;margin:0;background:#a10000} iframe{display:none} a{position:absolute;top:10px;left:10px;color:white}.generic-late{position:fixed;inset:80px;background:#ff00ff}
+.receipt{position:fixed;width:40px;height:36px;pointer-events:none;z-index:9;background:#ffa000} #early{left:0;top:82px}#redirect{right:0;top:82px}#child{left:0;top:362px}
+</style>
 <script>
 const mode=location.search.slice(1);
 const firstMarker=window.__armixFixtureStart||0;
@@ -7,18 +9,21 @@ const paint=color=>document.documentElement.style.background=document.body.style
 </script>
 <script src="/blocked-marker.js"></script><body>
 <a href="http://127.0.0.1:18765/scriptlet-smoke.html?cross">Other origin</a>
+<div class="receipt" id="early"></div><div class="receipt" id="redirect"></div><div class="receipt" id="child"></div>
 <script>
 if(mode==="child"){parent.postMessage({fixtureChild:firstMarker},location.origin);}
 else {
 const expected=mode==="on"||mode==="again"||mode==="second"?1:0;
-const off=mode==="off";let childOK=false;
+const off=mode==="off";
+const mark=(id,ok)=>document.getElementById(id).style.background=ok?"#008040":"#d01010";
+mark("early",firstMarker===expected);
+mark("redirect",Boolean(window.__unblockedFixtureMarker)===off);
 const resultColor={on:"#028040",again:"#286c92",cross:"#544d91",second:"#405870",off:"#d88318"}[mode];
-const complete=()=>{
-  if(!childOK||firstMarker!==expected||Boolean(window.__unblockedFixtureMarker)!==off||!resultColor)return;
+setTimeout(()=>{
   if(!off){const d=document.createElement("div");d.className="generic-late";document.body.appendChild(d);}
-  paint(resultColor);
-};
-addEventListener("message",e=>{if(e.origin===location.origin&&e.source===child.contentWindow&&e.data?.fixtureChild===0){childOK=true;setTimeout(complete,200);}});
+  if(resultColor)paint(resultColor);
+},200);
+addEventListener("message",e=>{if(e.origin===location.origin&&e.source===child.contentWindow&&typeof e.data?.fixtureChild==="number")mark("child",e.data.fixtureChild===0);});
 const child=document.createElement("iframe");child.src="/scriptlet-smoke.html?child";document.body.appendChild(child);
 }
 </script>
