@@ -18,7 +18,7 @@ public:
     };
 private:
     static constexpr juce::uint32 body=0xff24252b,tile=0xff303139,line=0xff383a43,
-        ink=0xfff0f0f3,muted=0xffa9abb5,dim=0xff737681,orange=0xffff5736,off=0xff51535c;
+        ink=0xfff0f0f3,muted=0xffa9abb5,dim=0xff737681,mint=0xff38ffad,off=0xff51535c;
     // Lucide icons (ISC; source snapshot b13ca521ef61ef05e1ec08b9535d45e082168c6d).
     static constexpr const char* globeSvg=R"SVG(<svg   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="#E9E9EE"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <circle cx="12" cy="12" r="10" />   <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />   <path d="M2 12h20" /> </svg> )SVG";
     static constexpr const char* circle_question_markSvg=R"SVG(<svg   xmlns="http://www.w3.org/2000/svg"   width="24"   height="24"   viewBox="0 0 24 24"   fill="none"   stroke="#E9E9EE"   stroke-width="2"   stroke-linecap="round"   stroke-linejoin="round" >   <circle cx="12" cy="12" r="10" />   <path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" />   <path d="M12 17h.01" /> </svg> )SVG";
@@ -44,7 +44,7 @@ private:
     }
     static void drawSwitch(juce::Graphics& g,juce::Rectangle<float> r,bool value,bool enabled,bool large=false){
         const float rad=r.getHeight()*.5f;
-        const auto color=c(value?orange:off);
+        const auto color=c(value?mint:off);
         if(large&&value&&enabled){
             for(int i=4;i>0;--i){
                 g.setColour(color.withAlpha(.045f*float(5-i)));
