@@ -110,7 +110,7 @@ class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public Ce
 #endif
 {
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false,bool requireStandard=false
 #if defined(ARMIX_BROWSER_AD_FILTER)
                     ,SiteExceptions exceptions={}
 #endif
@@ -120,7 +120,7 @@ public:
          siteExceptions_(std::move(exceptions)),
 #endif
          ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
-         awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
+         awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup),requireStandard_(requireStandard){
 
         readGeometry(Mail::load(ui_.geometry));
     }
@@ -198,7 +198,7 @@ public:
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
         const auto standard=armix_ad_filter_standard_match(url.data(),url.size(),source.data(),source.size(),kind);
         const bool blocked=standard>=0?standard==1:
-            armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
+            !requireStandard_&&armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
 #else
         const bool blocked=armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
 #endif
@@ -550,8 +550,12 @@ private:
 #endif
         auto state=filterWanted_?armix_ad_filter_state():0;
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
-        if(filterWanted_&&armix_ad_filter_standard_ready())state=1;
+        const bool standard=filterWanted_&&armix_ad_filter_standard_ready()!=0;
+        if(standard)state=1;
+#else
+        constexpr bool standard=false;
 #endif
+        if(filterWanted_&&requireStandard_&&!standard)state=-1;
         const auto active=filterWanted_&&state==1;
         if(filterActive_.load(std::memory_order_relaxed)!=active)
             filterActive_.store(active,std::memory_order_release);
@@ -724,7 +728,7 @@ private:
     ULONGLONG mediaStarted_{};
     std::string pendingInitialUrl_;
     const bool awaitPrearmedCapture_;
-    [[maybe_unused]] const bool filterAtStartup_;
+    [[maybe_unused]] const bool filterAtStartup_,requireStandard_;
     std::atomic<Capture> capture_{Capture::waiting};
     ULONGLONG captureDeadline_=0;
     LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
@@ -737,13 +741,13 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch,bool requireStandard
 #if defined(ARMIX_BROWSER_AD_FILTER)
                  ,SiteExceptions exceptions
 #endif
                  )
         :ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
-         filterOnLaunch_(filterOnLaunch)
+         filterOnLaunch_(filterOnLaunch),requireStandard_(fixture&&requireStandard)
 #if defined(ARMIX_BROWSER_AD_FILTER)
          ,siteExceptions_(std::move(exceptions))
 #endif
@@ -802,7 +806,7 @@ addEventListener('click',async()=>{
 #if defined(ARMIX_BROWSER_AD_FILTER)
         startFilter=filterOnLaunch_&&!fixture_;
 #endif
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter,requireStandard_
 #if defined(ARMIX_BROWSER_AD_FILTER)
              ,siteExceptions_
 #endif
@@ -812,7 +816,7 @@ addEventListener('click',async()=>{
     }
 private:
     Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;
-    [[maybe_unused]] bool filterOnLaunch_;
+    [[maybe_unused]] bool filterOnLaunch_,requireStandard_;
 #if defined(ARMIX_BROWSER_AD_FILTER)
     SiteExceptions siteExceptions_;
 #endif
@@ -844,7 +848,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     Mail::store(viewport.get()->startupStage,2);
     if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
-        cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")
+        cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads"),cmd->HasSwitch("armix-qualify-brave-standard")
 #if defined(ARMIX_BROWSER_AD_FILTER)
         ,readSiteExceptions(profile)
 #endif

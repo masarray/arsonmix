@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Brave signed current-snapshot reference (no distribution)
+on:
+  push:
+    branches: ['qualification/brave-live-reference']
+    paths:
+      - '.github/workflows/browser-shields-upstream-evidence.yml'
+      - 'tools/browser-source-probe/ad_filter/capture_brave_reference_profile.py'
+      - 'tools/browser-source-probe/cef_workspace_win.cpp'
+      - 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'
+permissions:
+  contents: read
+concurrency:
+  group: shields-upstream-evidence-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  sdk:
+    name: Stage pinned BrowserRuntime SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
+      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download and verify official SDK
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+      - name: Extract and fingerprint SDK
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir stage
+          timeout 120s tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - name: Transfer verified SDK to Windows
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-cef-sdk-transport
+          path: stage/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+
+  official-input:
+    needs: sdk
+    name: Build and smoke-test official profile (no distribution)
+    runs-on: windows-2022
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Load components through the pinned official Brave client
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Source checkout mismatch' }
+          $work = Join-Path $env:RUNNER_TEMP 'armix-brave-evidence'
+          New-Item -ItemType Directory $work | Out-Null
+          $installer = Join-Path $work 'BraveBrowserStandaloneSilentSetup.exe'
+          $catalog = Join-Path $work 'catalog.json'
+          $profile = Join-Path $work 'reference'
+          $output = Join-Path $work 'compiled-input'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time 180 --output $installer 'https://github.com/brave/brave-browser/releases/download/v1.101.67/BraveBrowserStandaloneSilentSetup.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Official release download failed' }
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ine '6544386e14d53d54b4c029c4ce80d8c2f1eb74095df029fea5c8a1880ae6af21') { throw 'Official release checksum mismatch' }
+          if ((Get-AuthenticodeSignature $installer).Status -ne 'Valid') { throw 'Official installer signature not valid' }
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 12 --max-time 30 --output $catalog 'https://raw.githubusercontent.com/brave/adblock-resources/70528df4d81c381d5b8073eabe52f3a9ef64489c/filter_lists/list_catalog.json'
+          if ($LASTEXITCODE -ne 0) { throw 'Official catalog download failed' }
+          $setup = Start-Process $installer -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Official installer exit $($setup.ExitCode)" }
+          $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) | Where-Object { $_ }
+          $browser = $roots | ForEach-Object { Join-Path $_ 'BraveSoftware/Brave-Browser/Application/brave.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$browser) { throw 'Brave binary not installed' }
+          if ((Get-Item -LiteralPath $browser).VersionInfo.ProductVersion -notmatch '(?:^|\.)101\.67(?:$|[^0-9])') { throw 'Installed Brave version mismatch' }
+          $p = Start-Process -FilePath $browser -ArgumentList ('--user-data-dir="' + $profile + '" --no-first-run --no-default-browser-check about:blank') -PassThru
+          try {
+            $ready = $false
+            $script = 'tools/browser-source-probe/ad_filter/capture_brave_reference_profile.py'
+            for ($i = 0; $i -lt 30; $i++) {
+              python $script $profile $catalog $output
+              if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+              if ($LASTEXITCODE -ne 75) { throw 'Official profile input rejected' }
+              Start-Sleep -Seconds 5
+            }
+            if (!$ready) { throw 'Brave did not install all expected filter components in 150 seconds' }
+          } finally {
+            Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          }
+          $lock = Get-Content -Raw tools/browser-source-probe/ad_filter/fixtures/brave-reference-windows.json | ConvertFrom-Json -AsHashtable
+          $files = @(Get-ChildItem -LiteralPath $output -File | Where-Object Name -ne 'profile.json')
+          if ($files.Count -ne $lock.Count) { throw 'Official component snapshot set mismatch' }
+          # This is a separate current-reference experiment in an isolated
+          # runner, not the frozen, reviewed profile qualification. Never
+          # distribute this binary or replace the existing release lock.
+          $manifest = Join-Path $output 'profile.json'
+          $receipt = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json -AsHashtable
+          if ($receipt.provenance.production_authorized -ne $false) { throw 'Reference input must remain non-production' }
+          foreach ($file in $files) {
+            if (!$lock.Contains($file.Name) -or !$receipt.provenance.component_versions.Contains($file.Name)) { throw "Unexpected component: $($file.Name)" }
+            $version = [version]$receipt.provenance.component_versions[$file.Name]
+            if ($version -lt [version]$lock[$file.Name].version) { throw "Unexpected component rollback: $($file.Name)" }
+            $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($version -eq [version]$lock[$file.Name].version -and $digest -ine $lock[$file.Name].sha256) { throw "Same-version component mismatch: $($file.Name)" }
+            Write-Host "SIGNED_CURRENT_REFERENCE_ONLY: $($file.Name) $version $digest $($file.Length)"
+          }
+          $manifestHash = (Get-FileHash $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -LiteralPath $env:GITHUB_ENV "ARMIX_BRAVE_DOCUMENT_PROFILE=$manifest"
+          Add-Content -LiteralPath $env:GITHUB_ENV "ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256=$manifestHash"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-cef-sdk-transport
+          path: ${{ runner.temp }}/native-cef-sdk
+      - name: Compile and test the official Rust profile
+        timeout-minutes: 5
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
+          ARMIX_BRAVE_EXPECT_STANDARD: '1'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Push-Location tools/browser-source-probe/ad_filter
+          try {
+            cargo test --locked --release --target x86_64-pc-windows-msvc
+            cargo build --locked --release --target x86_64-pc-windows-msvc
+          } finally { Pop-Location }
+      - name: Link BrowserRuntime against verified SDK and official profile
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $transport = Join-Path $env:RUNNER_TEMP 'native-cef-sdk'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
+          $lib = (Join-Path $PWD 'tools/browser-source-probe/ad_filter/target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$lib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
+      - name: Assert official Standard remains active with real BrowserRuntime PCM
+        env:
+          ARMIX_BRAVE_REQUIRE_RUNTIME_STANDARD: '1'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru -NoNewWindow
+          if (!$p.WaitForExit(140000)) { $p.Kill($true); throw 'BrowserRuntime smoke timeout' }
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+            if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+            throw "BrowserRuntime smoke failed: $($p.ExitCode)"
+          }
+          Write-Host 'SIGNED_CURRENT_REFERENCE_CEF_PCM_SMOKE_PASS_NO_DISTRIBUTION'
