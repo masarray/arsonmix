@@ -944,7 +944,7 @@ public:
             juce::DropShadow(juce::Colours::black.withAlpha(.45f),8,{0,3}).drawForPath(shadow,path);
         }
         g.drawImageAt(cache,0,0);
-        g.setColour(juce::Colour(0xff24252b));g.fillPath(path);
+        g.setColour(juce::Colour(0xff292d2f));g.fillPath(path);
     }
     int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 12;}
     float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 12.f;}

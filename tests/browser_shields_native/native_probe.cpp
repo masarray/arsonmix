@@ -48,8 +48,8 @@ int main(int argc,char** argv){
        p.getHeight()!=Panel::expandedHeight||probe->isVisible()||defaults->isVisible())return 5;
     if(!capture(p,out.getChildFile("shields-active.png")))return 6;
     const auto activeRaster=p.createComponentSnapshot(p.getLocalBounds(),true,1.0f);
-    // Exact approved active mint, sampled inside the solid track (away from thumb/glow).
-    if(activeRaster.getPixelAt(145,83)!=juce::Colour(0xff38ffad))return 15;
+    // Exact approved console green, sampled inside the solid track (away from thumb/glow).
+    if(activeRaster.getPixelAt(145,83)!=juce::Colour(0xff29f960))return 15;
     // Calling each real button callback exercises the same production handler.
     // Async engine ACK is deliberately not fabricated.
     master->onClick();
