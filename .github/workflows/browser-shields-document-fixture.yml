@@ -27,41 +27,10 @@ jobs:
         working-directory: tools/browser-source-probe/ad_filter
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
       - name: Test renderer style lifecycle
         run: node --test ../test_document_filter_style.mjs
       - name: Verify strict pinned asset admission
         run: python3 -m unittest -v test_verify_document_profile.py test_stage_packaged_brave_profile.py
-      - name: Scope signed CRX3 regression to updater inputs
-        id: crx_scope
-        shell: bash
-        env:
-          CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
-        run: |
-          set -euo pipefail
-          needed=true
-          if [[ "$CHANGE_BASE" =~ ^[0-9a-f]{40}$ ]] &&
-             git fetch --no-tags --depth=1 origin "$CHANGE_BASE" >/dev/null 2>&1 &&
-             git diff --quiet "$CHANGE_BASE" HEAD -- verify_brave_crx3.py \
-               test_verify_brave_crx3.py stage_verified_crx_snapshot.py \
-               test_stage_verified_crx_snapshot.py verify_document_profile.py \
-               ../../../.github/workflows/browser-shields-document-fixture.yml; then
-            needed=false
-          fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
-      - name: Set up isolated CRX3 qualification Python
-        if: steps.crx_scope.outputs.needed == 'true'
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.12'
-      - name: Verify authenticated candidate admission and staging (offline)
-        if: steps.crx_scope.outputs.needed == 'true'
-        run: |
-          python -m venv "$RUNNER_TEMP/crx3-qualification"
-          "$RUNNER_TEMP/crx3-qualification/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: --no-deps cryptography==50.0.0 cffi==2.1.1 pycparser==3.0
-          "$RUNNER_TEMP/crx3-qualification/bin/python" -m pip check
-          "$RUNNER_TEMP/crx3-qualification/bin/python" -m unittest -v test_verify_brave_crx3.py test_stage_verified_crx_snapshot.py
       - name: Compile and test document profile
         env:
           ARMIX_BRAVE_DOCUMENT_PROFILE: fixtures/document/profile.json

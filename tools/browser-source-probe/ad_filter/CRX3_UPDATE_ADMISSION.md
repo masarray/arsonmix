@@ -54,8 +54,8 @@ replace an active engine.
 Use a controlled engineering Python environment (3.10+, with the reviewed
 `cryptography` dependency; local qualification used 50.0.0). This Python
 package is **not** a BrowserRuntime, mixer or installer dependency. The ordinary
-production build workflow is untouched. The existing Browser Shields document
-fixture CI lane runs these two suites in an isolated Python 3.12 environment
+production build workflow is untouched. The existing Smart Release/Download Contracts (fast only)
+CI lane runs these two suites in an isolated Python 3.12 environment
 when their inputs or workflow change, with binary-only exact dependency pins
 (`cryptography==50.0.0`, `cffi==2.1.1`, `pycparser==3.0`). The tests do not contact
 component services or execute resources. For local qualification:
