@@ -435,19 +435,35 @@ test('native SVG removes the exact selected audio tracks without a confirmation 
   const select=bank.split('void pickGroupMember(')[1].split('std::optional<GroupSelectionIntent>')[0];
   const deleteFlow=bank.split('bool canDeleteAudioTracks(')[1].split('void showControlMenu(')[0];
   assert.match(select,/isCommandDown[\s\S]*isShiftDown[\s\S]*groupMembers.push_back\(row->id\)/);
-  assert.match(menu,/"Delete Audio Track"[\s\S]*" Audio Tracks"/);
+  assert.match(deleteFlow,/"Delete this Channel"[\s\S]*" selected Channels"/);
+  assert.match(menu,/appendChannelDelete\(menu,id\)/);
   assert.match(menu,/n==deleteTrackItem\)\{safe->deleteAudioTracks\(deleteTargets,context\);return;\}/);
-  assert.match(deleteFlow,/projection\.allows\(\*c,"DELETE_CHANNEL"\)/);
+  assert.match(deleteFlow,/projection\.allows\(\*c,"DELETE_CHANNEL"\)[\s\S]*projection\.allows\(\*c,"REMOVE_BUS"\)/);
   assert.doesNotMatch(deleteFlow,/showOkCancelBox|ModalCallback/);
   assert.match(deleteFlow,/!wireMatches\(scope\)\|\|!canDeleteAudioTracks\(ids\)/);
-  assert.match(deleteFlow,/projection\.logicalOnly[\s\S]*send\(id,"DELETE_CHANNEL",batch,0\)/);
+  assert.match(deleteFlow,/projection\.logicalOnly[\s\S]*send\(id,bus\?"REMOVE_BUS":"DELETE_CHANNEL",batch,0\)/);
   const keys=bank.split('bool keyPressed(const juce::KeyPress& key)override{')[1].split('void focusLost')[0];
-  assert.match(keys,/deleteKey&&!key.getModifiers\(\).isAnyModifierKeyDown\(\)[\s\S]*?hasKeyboardFocus\(false\)&&channel.role=="INPUT"[\s\S]*?onDeleteTrack\(channel.id\)/);
+  assert.match(keys,/deleteKey&&!key.getModifiers\(\).isAnyModifierKeyDown\(\)[\s\S]*?hasKeyboardFocus\(false\)&&isDeletableChannelRole\(channel.role\)[\s\S]*?onDeleteTrack\(channel.id\)/);
   assert.match(bank,/deleteAudioTracks\(audioDeleteSelection\(id,true\),menuContext\(\)\)/);
   for(const key of ['channelId','deviceEpoch','graphRevision','rosterRevision'])
     assert.ok(deleteFlow.includes('setProperty("'+key+'",decimalText('));
-  assert.match(deleteFlow,/setProperty\("action","routingNativeTrackDelete"\)[\s\S]*setProperty\("channelIds",batch\)[\s\S]*dispatch\(juce::var\(q.release\(\)\)\)/);
+  assert.match(deleteFlow,/setProperty\("action",bus\?"routingNativeBusDelete":"routingNativeTrackDelete"\)[\s\S]*setProperty\("channelIds",batch\)[\s\S]*dispatch\(juce::var\(q.release\(\)\)\)/);
   assert.match(main,/targets.size\(\)>1[\s\S]*removeNativeInputChannelsGated\(ep,rev,roster,targets,gate\)/);
+  const role=bank.split('inline bool isDeletableChannelRole(')[1].split('class NativeMixerStrip')[0];
+  assert.match(role,/role=="INPUT"\|\|role=="GROUP"\|\|role=="FX_RETURN"/);
+  assert.doesNotMatch(role,/MAIN|MONITOR/);
+  const child=bank.split('visualMouse.context=[this]')[1].split('addMouseListener')[0];
+  assert.match(child,/eventComponent==this\)return/);
+  assert.match(child,/action="EDIT_IDENTITY"/);
+  const strip=bank.split('void mouseDown(const juce::MouseEvent& e)override{')[1].split('if(!e.mods.isLeftButtonDown())return;')[0];
+  assert.match(strip,/isPopupMenu\(\)&&e.eventComponent==this\)\{[\s\S]*?"EDIT_IDENTITY"/);
+  const fx=bank.split('void showFxActions(')[1].split('void showFxShortcut(')[0];
+  const wire=bank.split('void showConnectMenu(')[1].split('bool hasSofWorkspace')[0];
+  for(const context of [fx,wire]){
+    assert.match(context,/appendChannelDelete\(menu,id\)/);
+    assert.match(context,/n==deleteTrackItem\)\{safe->deleteAudioTracks\(deleteTargets,context\);return;\}/);
+  }
+  assert.match(main,/if\(action=="routingNativeBusDelete"\)[\s\S]*?removeNativeBusLive/);
   const ack=main.split('void finishNativeDeleteControl(')[1].split('if(result.accepted&&orbit_')[0];
   assert.match(ack,/publishPhysicalPatchAck\("arMixNativeTrackDeleteAck"/);
   assert.match(bank,/trackDeleteRequest\.isNotEmpty\(\)&&a.getProperty\("requestId",\{\}\).toString\(\)==trackDeleteRequest/);

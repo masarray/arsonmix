@@ -159,6 +159,24 @@ int main(){
     gate.observe(partial,5);check(gate.pending.has_value(),"partial deletion does not settle");
     partial.channels.pop_back();gate.observe(partial,6);
     check(!gate.pending&&gate.status=="Accepted","all target IDs absent after exact ACK");
+    auto busMixer=saved;
+    auto group=input;group.id=17;group.role="GROUP";
+    auto aux=group;aux.id=18;aux.role="FX_RETURN";
+    busMixer.channels.push_back(group);busMixer.channels.push_back(aux);
+    busMixer.ops.add("REMOVE_BUS");
+    for(const auto id:{13,15,16})
+        check(!gate.begin(busMixer,id,"REMOVE_BUS",{},7).isObject(),"bus deletion excludes input, MAIN and MON");
+    for(const auto id:{17,18}){
+        auto busRemoval=gate.begin(busMixer,id,"REMOVE_BUS",{},7);
+        check(busRemoval.getProperty("operation",{})==juce::var("REMOVE_BUS")&&
+              busRemoval.getProperty("channelId",{})==juce::var(decimalText(id))&&
+              gate.acceptAck(ack(busRemoval)),"exact logical Group/AUX retirement");
+        auto after=busMixer;after.revision=6;
+        gate.observe(after,8);check(gate.pending.has_value(),"bus ACK alone cannot settle");
+        std::erase_if(after.channels,[&](const auto& row){return row.id==id;});
+        gate.observe(after,9);check(!gate.pending&&gate.status=="Accepted"&&after.find(13)&&after.find(15)&&after.find(16),
+            "deleted bus readback preserves unrelated strips");
+    }
     check(!gate.begin(saved,16,"LOAD_INSERT","new",0).isObject(),"MONITOR is not an FX rack");
     check(!gate.begin(saved,13,"REMOVE_INSERT","old-slot",0,0).isObject(),"captured instance required before removal");
     check(!gate.begin(saved,13,"LOAD_INSERT","new",0,1).isObject(),"do not overwrite occupied slot");

@@ -147,8 +147,9 @@ struct MixerProjection {
     }
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!c.known)return false;
-        if(op=="DELETE_CHANNEL")
-            return c.role=="INPUT"&&ops.contains(op)&&(logicalOnly?logicalToken.isNotEmpty():liveRosterVerified);
+        if(op=="DELETE_CHANNEL"||op=="REMOVE_BUS")
+            return (op=="DELETE_CHANNEL"?c.role=="INPUT":(c.role=="GROUP"||c.role=="FX_RETURN"))&&
+                ops.contains(op)&&(logicalOnly?logicalToken.isNotEmpty():liveRosterVerified);
         if(op=="SET_INPUT_POLARITY")
             return c.role=="INPUT"&&c.polarityInverted.has_value()&&ops.contains(op)&&
                 (logicalOnly?logicalToken.isNotEmpty():admitted);
@@ -371,7 +372,7 @@ public:
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
     }
     static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT"||op=="LOAD_INSERT";}
-    static bool structural(const juce::String& op){return topology(op)||rackEdit(op)||op=="SET_PROCESSING_FORMAT"||op=="DELETE_CHANNEL";}
+    static bool structural(const juce::String& op){return topology(op)||rackEdit(op)||op=="SET_PROCESSING_FORMAT"||op=="DELETE_CHANNEL"||op=="REMOVE_BUS";}
     static constexpr double monitorStartGain=0.12589254117941673; // -18 dB
     static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_CONNECT_PRE"||op=="WIRE_CONNECT_SILENT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
@@ -572,8 +573,8 @@ public:
         const bool internalSource=p.logicalOnly&&op=="SET_INTERNAL_SOURCE"&&value.isString()&&
             (value==juce::var("0")||value==juce::var("1")||value==juce::var("2"));
         const auto* deleteIds=value.getArray();
-        const bool logicalDelete=p.logicalOnly&&op=="DELETE_CHANNEL"&&edge==0&&
-            (value.isVoid()||(deleteIds&&deleteIds->size()>1&&
+        const bool logicalDelete=p.logicalOnly&&(op=="DELETE_CHANNEL"||op=="REMOVE_BUS")&&edge==0&&
+            (value.isVoid()||(op=="DELETE_CHANNEL"&&deleteIds&&deleteIds->size()>1&&
              std::size_t(deleteIds->size())<=p.channels.size()&&(*deleteIds)[0]==juce::var(decimalText(channel))&&
              std::all_of(deleteIds->begin(),deleteIds->end(),[&](const auto& raw){
                  const auto id=decimalId(raw);const auto* row=id?p.find(*id):nullptr;
@@ -784,7 +785,7 @@ public:
         auto& q=*pending;
         if(q.logicalToken.isNotEmpty()){
             const auto sameWorkspace=p.logicalOnly&&p.logicalToken==q.logicalToken&&p.workspace==q.workspace;
-            if(q.op=="DELETE_CHANNEL"){
+            if(q.op=="DELETE_CHANNEL"||q.op=="REMOVE_BUS"){
                 if(!sameWorkspace||now-q.started>15000){
                     pending.reset();status="Delete track context changed or timed out";
                 }else if(q.ack&&p.revision>=q.revision&&!p.find(q.channel)&&
