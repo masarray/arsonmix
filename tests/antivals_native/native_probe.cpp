@@ -3,11 +3,16 @@
 #include "../../engine/core/LiveChannelFxGraph.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../../engine/builtin_fx/harmony_v2/HarmonyV2Processor.h"
+#include "../../src/NativeFxFaceplateWindow.h"
 #include <cmath>
 #include <numbers>
 #include <tests/music_fixture.hpp>
 #include <iostream>
 #include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <vector>
+#include <gdiplus.h>
 using armix::builtin_fx::AntiValsProcessor;
 using antivals::ParameterId;
 void require(bool ok,const char* msg){if(!ok){std::cerr<<"FAIL "<<msg<<'\n';std::exit(1);}}
@@ -19,12 +24,129 @@ void setHard(AntiValsProcessor& p){
 BOOL CALLBACK child(HWND h,LPARAM flag){
     wchar_t c[128]{};if(GetClassNameW(h,c,128)&&std::wcsncmp(c,L"AntiValsEditor_",15)==0){*reinterpret_cast<bool*>(flag)=true;return FALSE;}return TRUE;
 }
+BOOL CALLBACK findAntiValsChild(HWND h,LPARAM addr){
+    wchar_t c[128]{};
+    if(GetClassNameW(h,c,128)&&std::wcsncmp(c,L"AntiValsEditor_",15)==0){
+        *reinterpret_cast<HWND*>(addr)=h;return FALSE;
+    }return TRUE;
+}
+void clickLogical(HWND hwnd,int x,int y){
+    RECT r{};require(GetClientRect(hwnd,&r)!=FALSE,"native caption client");
+    const auto pos=MAKELPARAM(MulDiv(x,r.right,antivals::ui::width),MulDiv(y,r.bottom,antivals::ui::height));
+    SendMessageW(hwnd,WM_MOUSEMOVE,0,pos);
+    SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,pos);
+    SendMessageW(hwnd,WM_LBUTTONUP,0,pos);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+}
+void captureNativeCaption(HWND hwnd,const wchar_t* path){
+    RECT r{};require(GetClientRect(hwnd,&r)!=FALSE&&r.right>0&&r.bottom>0,"caption raster geometry");
+    const int w=r.right,h=r.bottom;
+    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=w;
+    info.bmiHeader.biHeight=-h;info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+    info.bmiHeader.biCompression=BI_RGB;
+    void* bits=nullptr;const HDC dc=CreateCompatibleDC(nullptr);
+    const auto dib=dc?CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0):nullptr;
+    require(dc&&dib&&bits,"caption raster DIB");
+    const auto previous=SelectObject(dc,dib);require(previous!=nullptr,"caption raster DC");
+    std::memset(bits,0,std::size_t(w)*h*4);
+    SendMessageW(hwnd,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(dc),PRF_CLIENT);
+    bool saved=false,nonblank=false;
+    Gdiplus::GdiplusStartupInput input;ULONG_PTR token=0;
+    if(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok){
+        {
+            Gdiplus::Bitmap image(w,h,w*4,PixelFormat32bppRGB,static_cast<BYTE*>(bits));
+            // Sample actual rendered client, not a recreated sketch.
+            Gdiplus::Color a,b,c;
+            image.GetPixel(w/6,h/3,&a);image.GetPixel(w/2,h/2,&b);image.GetPixel(w/2,h*9/10,&c);
+            nonblank=(a.GetR()+a.GetG()+a.GetB()>0)&&(b.GetR()+b.GetG()+b.GetB()>0)&&
+                     (a.GetValue()!=b.GetValue()||a.GetValue()!=c.GetValue());
+            UINT count=0,nbytes=0;Gdiplus::GetImageEncodersSize(&count,&nbytes);
+            if(count&&nbytes){
+                std::vector<unsigned char> encoders(nbytes);
+                auto* entries=reinterpret_cast<Gdiplus::ImageCodecInfo*>(encoders.data());
+                if(Gdiplus::GetImageEncoders(count,nbytes,entries)==Gdiplus::Ok)
+                    for(UINT i=0;i<count;++i)if(std::wcscmp(entries[i].MimeType,L"image/png")==0){
+                        saved=image.Save(path,&entries[i].Clsid,nullptr)==Gdiplus::Ok;break;
+                    }
+            }
+        }
+        Gdiplus::GdiplusShutdown(token);
+    }
+    SelectObject(dc,previous);DeleteObject(dib);DeleteDC(dc);
+    require(saved&&nonblank,"actual WM_PRINTCLIENT caption raster");
+}
+void nativeChromeProbe(AntiValsProcessor& p){
+    using E=armix::builtin_fx::AntiValsNativeEditor;
+    // Real child HWND + existing host chrome and exact accepted power callbacks.
+    // No actual audio/device or full mixer launch required.
+    struct Window final:armix::ui::NativeFxFaceplateWindow{
+        Window():NativeFxFaceplateWindow("AntiVals caption test",juce::Colours::black,0,true){
+            setContentOwnsChrome(true);setUsingNativeTitleBar(false);setTitleBarHeight(0);setResizable(false,false);
+        }
+        int closed=0;
+        void closeButtonPressed()override{++closed;setVisible(false);}
+    };
+    std::unique_ptr<juce::AudioProcessorEditor> owned(p.createEditorIfNeeded());
+    auto* editor=dynamic_cast<E*>(owned.get());require(editor!=nullptr,"native caption editor");
+    Window host;
+    const juce::Component::SafePointer<Window> safe(&host);
+    editor->bindHostCaption([safe]{juce::MessageManager::callAsync([safe]{if(safe)safe->closeButtonPressed();});},[]{});
+    int rack=0,calls=0;bool allow=true;
+    editor->bindHostPower([&](bool off){++calls;if(!allow)return false;rack=off?1:0;return true;},[&]{return rack;});
+    require(p.hasHostCaption()&&p.hostCaptionPower()==0,"accepted caption enabled");
+    // Sprites come from actual shared JUCE renderers; distinguish all states
+    // and ensure repeated paints return the same cached bitmap.
+    const auto* idle=p.hostCaptionPixels(true,0,false,false);
+    const auto* hover=p.hostCaptionPixels(true,0,true,false);
+    const auto* down=p.hostCaptionPixels(true,0,true,true);
+    const auto* green=p.hostCaptionPixels(false,0,false,false);
+    const auto* orange=p.hostCaptionPixels(false,1,false,false);
+    constexpr auto size=armix::builtin_fx::antivals_caption::spriteExtent*armix::builtin_fx::antivals_caption::spriteExtent;
+    require(idle&&hover&&down&&green&&orange&&idle==p.hostCaptionPixels(true,0,false,false),"caption cache");
+    require(!std::equal(idle,idle+size,hover)&&!std::equal(hover,hover+size,down)&&
+            !std::equal(green,green+size,orange),"real shared caption state sprites");
+    host.setContentNonOwned(editor,true);host.setVisible(true);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+    require(host.getLocalBounds()==editor->getBounds(),"single faceplate owns full rectangle");
+    auto hwnd=HWND{};require(host.getPeer()!=nullptr,"caption owner peer");
+    EnumChildWindows(static_cast<HWND>(host.getPeer()->getNativeHandle()),findAntiValsChild,reinterpret_cast<LPARAM>(&hwnd));
+    require(hwnd!=nullptr,"real caption child HWND");
+    captureNativeCaption(hwnd,L"ui-host-caption-compact.png");
+    clickLogical(hwnd,950,102);clickLogical(hwnd,940,137);
+    for(wchar_t c:{L'-',L'2',L'5',wchar_t(13)})SendMessageW(hwnd,WM_CHAR,c,0);
+    require(std::abs(p.config().get(ParameterId::Sustain)+25.)<.01,"Advanced Sustain remains editable");
+    p.performEdit(unsigned(ParameterId::Sustain),.7);
+
+    clickLogical(hwnd,1001,30);require(rack==1&&calls==1&&p.hostCaptionPower()==1,"power accepted rack bypass");
+    SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
+    captureNativeCaption(hwnd,L"ui-host-caption-bypass-compact.png");
+    clickLogical(hwnd,1001,30);require(rack==0&&calls==2&&p.hostCaptionPower()==0,"power accepted rack enabled");
+    allow=false;clickLogical(hwnd,1001,30);require(rack==0&&calls==3&&p.hostCaptionPower()==0,"refused request keeps accepted lamp");
+    rack=2;juce::MessageManager::getInstance()->runDispatchLoopUntil(100);clickLogical(hwnd,1001,30);require(calls==3&&p.hostCaptionPower()==2,"inherited bypass cannot toggle");
+    rack=-1;juce::MessageManager::getInstance()->runDispatchLoopUntil(100);clickLogical(hwnd,1001,30);require(calls==3&&p.hostCaptionPower()==-1,"retired lease cannot toggle");
+    rack=0;allow=true;
+    // Legacy saved private bypass is real and must not show a misleading green.
+    p.performEdit(unsigned(ParameterId::Bypass),1);
+    require(p.hostCaptionPower()==1,"legacy bypass visual");
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+    clickLogical(hwnd,1001,30);
+    require(p.config().get(ParameterId::Bypass)==0&&p.hostCaptionPower()==0,"explicit enable clears legacy bypass");
+    clickLogical(hwnd,1038,30);
+    require(host.closed==1&&!host.isVisible()&&p.isReady(),"close hides only owning editor");
+    host.setVisible(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+    require(host.isVisible()&&p.isReady(),"close/reopen preserves ready processor");
+    host.setVisible(false);host.clearContentComponent();
+    p.editorBeingDeleted(editor);owned.reset();
+    require(!p.hasHostCaption(),"caption callback lifetime released");
+    std::cout<<"ANTIVALS_SHARED_CAPTION_PASS"<<'\n';
+}
 int main(){
     juce::ScopedJuceInitialiser_GUI gui;
     for(double rate:{44100.,48000.,96000.}){
         constexpr int frames=128;
         auto p=std::make_unique<AntiValsProcessor>();
         p->prepareToPlay(rate,frames);require(p->isReady(),"prepare");
+        if(rate==48000.){auto chrome=std::make_unique<AntiValsProcessor>();chrome->prepareToPlay(rate,frames);nativeChromeProbe(*chrome);}
         const auto delay=int(std::lround(rate*.008));require(p->getLatencySamples()==delay,"PDC");
         setHard(*p);
         auto oracle=std::make_unique<antivals::EngineCore>();require(oracle->prepare(rate),"core oracle");
@@ -143,3 +265,4 @@ int main(){
         std::cout<<"M8_NATIVE PASS rate="<<rate<<" delay="<<delay<<" corrected="<<f<<" editor_cycles=3 parity=exact state="<<captured.getSize()<<" impulse="<<first<<'\n';
     }
 }
+

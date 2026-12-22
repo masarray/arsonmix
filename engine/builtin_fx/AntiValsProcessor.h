@@ -10,6 +10,7 @@
 #include <plugin/native_window.hpp>
 #include "../core/RealtimeNativeFxControl.h"
 #include "../../tools/rappson/NativeMusicGuideLatch.h"
+#include "AntiValsCaptionArtwork.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <atomic>
@@ -171,6 +172,49 @@ public:
         for(const auto& p:antivals::parameterSchema)c.set(p.id,params_[i++]->get());
         return c;
     }
+    // Caption binding is owned by the editor (CONTROL), not by the
+    // processor's audio lease. The backend merely borrows it while attached.
+    // A retained lease captured by a host callback cannot form a cycle.
+    struct CaptionBinding {
+        std::function<void()> close,drag;
+        std::function<bool(bool)> setPower;
+        std::function<int()> readPower;
+    };
+    void bindCaption(CaptionBinding* caption) noexcept {caption_=caption;}
+    bool hasHostCaption() const noexcept override {return caption_&&bool(caption_->close);}
+    int hostCaptionPower() override {
+        if(!hasHostCaption())return -1;
+        const auto rack=caption_->readPower?caption_->readPower():0;
+        if(rack!=0)return rack;
+        // Preserve legacy .smix states with AntiVals's private bypass bit.
+        // Do not claim green while the old processor setting remains dry.
+        return config().get(Id::Bypass)!=0?1:0;
+    }
+    bool setHostCaptionBypass(bool bypass) override {
+        const auto state=hostCaptionPower();
+        if(state!=0&&state!=1)return false; // inherited/unknown not interactive
+        const auto rackSet=caption_->setPower; // callback can rebind the editor
+        if(rackSet){
+            if(!rackSet(bypass))return false;
+            if(bypass)return true; // accepted rack readback owns the lamp
+            // A saved internal bypass predates the unified rack button.
+            // Explicit Enable clears it only after host accepts the request.
+        }
+        const auto before=config();
+        const bool internalBypass=rackSet?false:bypass;
+        if((before.get(Id::Bypass)!=0)==internalBypass)return true;
+        auto after=before;after.set(Id::Bypass,internalBypass?1.:0.);
+        workflow_.commit(before,after);
+        const auto tag=unsigned(Id::Bypass);
+        beginEdit(tag);performEdit(tag,internalBypass?1.:0.);endEdit(tag);
+        if(!rackSet)publishLink(before); // no rack changes propagated across linked instances
+        return true;
+    }
+    void requestHostClose() override {if(hasHostCaption())caption_->close();}
+    void requestHostDrag() override {if(hasHostCaption()&&caption_->drag)caption_->drag();}
+    const std::uint32_t* hostCaptionPixels(bool close,int state,bool hover,bool down) override {
+        return hasHostCaption()?antivals_caption::pixels(close,state,hover,down):nullptr;
+    }
     // UI backend: identical gestures, presets, A/B, native GDI+ editor.
     // A full preset is one bounded publish; an overlapping callback retains
     // its previous accepted config and never waits for CONTROL.
@@ -308,6 +352,7 @@ private:
     antivals::MusicObservation musicObservation_{};
     antivals::host::InstanceLink link_{};
     std::function<void()> pickMusic_;
+    CaptionBinding* caption_{}; // message thread only; editor owns binding
     std::atomic<std::uint64_t> guideRequested_{0};
     std::uint64_t seenGuide_{},lastGuideSample_{},guideTimeout_{},guideEpoch_{},musicEpochSeen_{};
     bool guideSeen_{},guideRunning_{},sharedGuide_{},linkDragging_{};
@@ -331,7 +376,14 @@ public:
         setSize(int(std::lround(antivals::ui::width*scale)),
                 int(std::lround(antivals::ui::height*scale)));
     }
-    ~AntiValsNativeEditor()override{processor_.bindMusicPicker({});closeWindow();}
+    ~AntiValsNativeEditor()override{processor_.bindMusicPicker({});closeWindow();processor_.bindCaption(nullptr);}
+    void bindHostCaption(std::function<void()> close,std::function<void()> drag){
+        caption_.close=std::move(close);caption_.drag=std::move(drag);
+        processor_.bindCaption(&caption_);
+    }
+    void bindHostPower(std::function<bool(bool)> set,std::function<int()> read){
+        caption_.setPower=std::move(set);caption_.readPower=std::move(read);
+    }
     void resized()override{holder_.setBounds(getLocalBounds());}
     void parentHierarchyChanged()override{syncWindow();}
     void visibilityChanged()override{syncWindow();}
@@ -374,9 +426,11 @@ private:
         repaint();
     }
     AntiValsProcessor& processor_;
+    AntiValsProcessor::CaptionBinding caption_;
     ListSources listSources_;ChooseSource chooseSource_;
     std::unique_ptr<antivals::ui::NativeWindow> window_;
     juce::HWNDComponent holder_;
 };
 inline juce::AudioProcessorEditor* AntiValsProcessor::createEditor(){return new AntiValsNativeEditor(*this);}
 } // namespace armix::builtin_fx
+
