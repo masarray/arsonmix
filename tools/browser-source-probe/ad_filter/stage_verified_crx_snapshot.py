@@ -12,12 +12,15 @@ import os
 from pathlib import Path
 import re
 import ssl
+import stat
+import struct
 import tempfile
 import time
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 import zipfile
 
+from verify_document_profile import MAX_TOTAL_LIST_BYTES, MAX_RESOURCE_BYTES
 from verify_brave_crx3 import (
     CATALOG_MAX_BYTES, CATALOG_REV, CATALOG_SHA256, MAX_CRX_BYTES, MAX_TOTAL_CRX_BYTES,
     admit_brave_snapshot, pinned_specs, sha256, strict_json,
@@ -27,6 +30,7 @@ RECEIPT_MAX_BYTES = 64 * 1024
 PLAN_MAX_BYTES = 64 * 1024
 TRANSFER_TIMEOUT_SECONDS = 45
 CHUNK_BYTES = 64 * 1024
+MAX_CANDIDATE_BYTES = MAX_TOTAL_CRX_BYTES + MAX_TOTAL_LIST_BYTES + MAX_RESOURCE_BYTES + 2 * 1024 * 1024
 
 
 def read_bounded(path, limit):
@@ -134,7 +138,7 @@ def collect_crxs(catalog, package_directory=None, plan=None, opener=None):
     return crxs
 
 
-def encode_candidate(catalog, profile, payloads, receipt, crxs):
+def candidate_files(catalog, profile, payloads, receipt, crxs):
     # This is only called on admitted in-memory payloads. Retain the signed
     # inputs' digests and exact bytes; the archive deliberately cannot report
     # production authorization or activate any engine.
@@ -144,9 +148,13 @@ def encode_candidate(catalog, profile, payloads, receipt, crxs):
                       "acquisition": "offline-verified-pinned-developer-crx3",
                       "crx3Sha256": {cid: sha256(raw) for cid, raw in crxs.items()},
                       "publicReleaseAuthorized": False, "productionAuthorized": False}
-    files = {"catalog.json": catalog, "profile.json": manifest,
+    return {"catalog.json": catalog, "profile.json": manifest,
              "SOURCE_RECEIPT.json": (json.dumps(source_receipt, indent=2, sort_keys=True) + "\n").encode("utf-8"),
              **payloads, **{f"crx3/{cid}.crx": raw for cid, raw in crxs.items()}}
+
+
+def encode_candidate(catalog, profile, payloads, receipt, crxs):
+    files = candidate_files(catalog, profile, payloads, receipt, crxs)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, content in sorted(files.items()):
@@ -159,6 +167,70 @@ def encode_candidate(catalog, profile, payloads, receipt, crxs):
 def stage_candidate(catalog, crxs, bundled_floor, accepted_floor):
     profile, payloads, receipt = admit_brave_snapshot(catalog, crxs, bundled_floor, accepted_floor)
     return encode_candidate(catalog, profile, payloads, receipt, crxs)
+
+
+def read_candidate(data, bundled_floor, accepted_floor):
+    """Re-admit a persisted candidate from signed bytes; never extract/execute.
+
+    Both version floors are external trusted inputs, never read from the
+    candidate. Mirrors of the admitted profile/payload/receipt must agree
+    byte-for-byte with fresh admission; no alternate unsigned content is used.
+    This returns verified in-memory inputs only, not an active runtime pointer.
+    """
+    if not isinstance(data, bytes) or not 22 < len(data) <= MAX_CANDIDATE_BYTES:
+        raise ValueError("candidate outside archive budget")
+    # The canonical writer emits a small ordinary ZIP, no comment/ZIP64.
+    # Bound central-directory parsing before constructing ZipFile.
+    signature, disk, central_disk, disk_count, count, size, offset, comment = struct.unpack("<4s4H2IH", data[-22:])
+    if (signature != b"PK\x05\x06" or not data.startswith(b"PK\x03\x04") or
+        disk or central_disk or disk_count != count or not 1 <= count <= 19 or
+        not 0 < size <= 64 * 1024 or offset + size != len(data) - 22 or comment):
+        raise ValueError("invalid candidate ZIP directory")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            entries = {}
+            for info in zf.infolist():
+                name = info.filename
+                if (name != info.orig_filename or info.is_dir() or name.casefold() in entries or
+                    stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG) or
+                    info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or
+                    not 0 < info.file_size <= MAX_CRX_BYTES):
+                    raise ValueError("invalid candidate ZIP entry")
+                entries[name.casefold()] = info
+            if len(entries) != count:
+                raise ValueError("candidate ZIP entry count mismatch")
+            def read(name, limit):
+                info = entries.get(name.casefold())
+                if info is None or info.filename != name or info.file_size > limit:
+                    raise ValueError("missing, noncanonical or oversized candidate entry")
+                with zf.open(info) as stream:
+                    result = stream.read(limit + 1)
+                if not 0 < len(result) <= limit or len(result) != info.file_size:
+                    raise ValueError("candidate entry payload length mismatch")
+                return result
+            catalog = read("catalog.json", CATALOG_MAX_BYTES)
+            specs = pinned_specs(catalog)
+            expected_names = {"catalog.json", "profile.json", "SOURCE_RECEIPT.json"} | {
+                spec.profile_filename for spec in specs} | {f"crx3/{spec.component_id}.crx" for spec in specs}
+            if {info.filename for info in entries.values()} != expected_names:
+                raise ValueError("candidate member set differs from pinned catalog")
+            crxs = {}
+            total = 0
+            for spec in specs:
+                limit = min(MAX_CRX_BYTES, MAX_TOTAL_CRX_BYTES - total)
+                crx = read(f"crx3/{spec.component_id}.crx", limit)
+                crxs[spec.component_id] = crx
+                total += len(crx)
+            profile, payloads, receipt = admit_brave_snapshot(catalog, crxs, bundled_floor, accepted_floor)
+            expected = candidate_files(catalog, profile, payloads, receipt, crxs)
+            # Compare every prefabricated unsigned mirror to the regenerated
+            # trusted bytes. Signed inputs were just verified above.
+            for name in {"profile.json", "SOURCE_RECEIPT.json"} | payloads.keys():
+                if read(name, len(expected[name])) != expected[name]:
+                    raise ValueError("candidate mirror differs from signed content")
+    except (zipfile.BadZipFile, RuntimeError, OSError, EOFError) as error:
+        raise ValueError("malformed candidate archive") from error
+    return catalog, profile, payloads, receipt
 
 
 def publish_candidate(destination, data):
@@ -189,6 +261,7 @@ def main():
     cli.add_argument("accepted_receipt_sha256")
     cli.add_argument("output", type=Path, help="new candidate archive, never an active runtime path")
     source = cli.add_mutually_exclusive_group(required=True)
+    source.add_argument("--candidate-cache", type=Path, help="re-admit existing candidate archive using independently trusted floors")
     source.add_argument("--packages", type=Path, help="directory containing full signed <component-id>.crx files")
     source.add_argument("--explicit-url-plan", type=Path, help="exact mapping of pinned component IDs to explicit official HTTPS blob URLs")
     args = cli.parse_args()
@@ -200,9 +273,15 @@ def main():
         raise ValueError("incomplete trusted receipt")
     if args.output.exists() or args.output.is_symlink():
         raise ValueError("refuse to replace candidate archive")
-    plan = strict_json(read_bounded(args.explicit_url_plan, PLAN_MAX_BYTES)) if args.explicit_url_plan else None
-    crxs = collect_crxs(catalog, args.packages, plan)
-    candidate = stage_candidate(catalog, crxs, bundled_floor, accepted_floor)
+    if args.candidate_cache:
+        candidate = read_bounded(args.candidate_cache, MAX_CANDIDATE_BYTES)
+        cached_catalog, _, _, _ = read_candidate(candidate, bundled_floor, accepted_floor)
+        if cached_catalog != catalog:
+            raise ValueError("cached catalog differs from reviewed input")
+    else:
+        plan = strict_json(read_bounded(args.explicit_url_plan, PLAN_MAX_BYTES)) if args.explicit_url_plan else None
+        crxs = collect_crxs(catalog, args.packages, plan)
+        candidate = stage_candidate(catalog, crxs, bundled_floor, accepted_floor)
     publish_candidate(args.output, candidate)
     print("OFFLINE_CRX3_CANDIDATE_ONLY", sha256(candidate))
 

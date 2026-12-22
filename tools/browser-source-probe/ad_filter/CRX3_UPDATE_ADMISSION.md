@@ -88,6 +88,8 @@ network qualification only, substitute `--explicit-url-plan reviewed-plan.json`
 with a complete mapping from the eight pinned component IDs to explicit
 official HTTPS CRX blob URLs. No automatic discovery is implemented.
 
+For revalidation of an existing offline candidate, substitute `--candidate-cache ./previous-candidate.zip` with a **new** output archive path. The reader bounds central-directory count/size, archive and member sizes before decompression, checks exact pinned membership and re-verifies the original developer signatures against both independently trusted version floors. It recomputes the profile, copies of payloads and receipt from admitted signed bytes and rejects any altered unsigned mirror, including archives repacked with valid ZIP CRCs. Host code must still provide independently trusted installed floors; `SOURCE_RECEIPT.json` inside the candidate is not an installed receipt. This is the explicit future native cache-admission seam: the native worker must perform equivalent verification before compiling/publishing a cached candidate. The current Python tool never publishes an active pointer, executes a scriptlet, or changes the installed application.
+
 ## Native updater next
 
 Before enabling in an installed browser, implement/update the authenticated
