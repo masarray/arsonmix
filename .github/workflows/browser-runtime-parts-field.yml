@@ -10,10 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      ARTIFACT: 17534175894
-      EXPECTED_ZIP: 42cf481831d840390ee069ce872a3bd52472b9c0f86377f43a2d899ed079770f
-      SOURCE: b42c26ea2c23b0dadddf19aaac812124c0d4c0c4
-      DLL_SHA: 1c2879693790e0ed5c26aca38edfac0b53cf593149ce4d261bd9a8cd5ecadb47
+      ARTIFACT: 17536495411
+      EXPECTED_ZIP: 133dc2c1bb262e07a3f1d8cd859b65d217058ed8d552cc03345bb60d42fd6ffa
+      SOURCE: 14cf031dcd40ea7c53884f25cfb89426f255d901
+      DLL_SHA: 2e57c6e7894ab56d41ab236f0d1f62776ae24d112f53808c558fee99c6f205fe
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -70,7 +70,7 @@ jobs:
       - name: Small exact-source bridge artifact and receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ArSonMix-BrowserBridge-FIELD-b42c26ea
+          name: ArSonMix-BrowserBridge-FIELD-14cf031d
           path: |
             ${{ runner.temp }}/parts/ArSonMix-BrowserBridge-*-Windows-x64.zip
             ${{ runner.temp }}/parts/BROWSER_PARTS_RECEIPT.json
