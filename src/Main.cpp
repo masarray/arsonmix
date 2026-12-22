@@ -9702,7 +9702,7 @@ private:
         const auto result=engine_.prepareSmartMediaRoute(armix::browser::sourceId);
         if(result.accepted){
             if(safeBefore&&vendorSafePlayback_&&vendorSafePlayback_->epoch==engine_.dryRoutingLabEpoch()&&
-               vendorSafePlayback_->workspace==workspaceGeneration_&&engine_.directRouteAuthorized()&&!engine_.hasRuntimeFxFault())
+               vendorSafePlayback_->workspace==workspaceGeneration_&&engine_.directRouteAuthorized())
                 vendorSafePlayback_=safePlaybackReceipt();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(!priorBrowserChannel.value&&result.created.value&&result.pcmRevision)
