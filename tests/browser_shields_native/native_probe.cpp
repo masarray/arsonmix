@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../src/browser/BrowserShieldsPanel.h"
+#include "../../src/browser/BrowserShieldsChrome.h"
 #include <iostream>
 
 using Panel=armix::native_mixer::BrowserShieldsPanel;
@@ -76,6 +77,34 @@ int main(int argc,char** argv){
     auto* failSwitch=control(unavailable,"Ubah filter iklan untuk semua situs");
     if(!failSwitch||failSwitch->isEnabled()||failSwitch->getToggleState()||
        !capture(unavailable,out.getChildFile("shields-unavailable.png")))return 14;
-    std::cout<<"SHIELDS_NATIVE_LAYOUT_RECEIPT_PASS states=6 acknowledged=1 siteToken=1\n";
+    // Native CallOutBox in the production LookAndFeel: actual icon and
+    // pointer geometry, no mock screenshot. Use a deterministic toolbar host.
+    struct ToolbarHost final:juce::Component {
+        std::unique_ptr<juce::Drawable> crest=armix::native_mixer::BrowserShieldsChrome::createIcon(true);
+        void paint(juce::Graphics& g)override{
+            g.fillAll(juce::Colour(0xff161b1d));
+            g.setColour(juce::Colour(0xff2c3032));g.fillRect(0,0,420,36);
+            g.setColour(juce::Colour(0xff11191c));g.fillRoundedRectangle(10.f,5.f,332.f,26.f,4.f);
+            g.setColour(juce::Colour(0xff292d2f));g.fillRoundedRectangle(374.f,3.f,32.f,29.f,5.f);
+            if(crest)crest->drawWithin(g,{378,5,24,24},juce::RectanglePlacement::centred,1.f);
+        }
+    } host;
+    host.setSize(420,680);
+    s.active=true;s.canToggle=true;s.canEditSite=true;s.status="Filter global aktif";s.counter="17";
+    s.siteHint="Pengecualian berlaku saat ArSonMiX dibuka ulang.";
+    Panel anchored(read,toggle,inspect,site);
+    armix::native_mixer::BrowserShieldsChrome chrome;
+    const juce::Rectangle<int> anchor(374,3,32,29);
+    juce::CallOutBox callout(anchored,anchor,&host);
+    callout.setLookAndFeel(&chrome);callout.setArrowSize(chrome.arrowSize);
+    callout.updatePosition(anchor,host.getLocalBounds());
+    callout.setVisible(true);
+    if(!host.crest||!callout.getBounds().intersects(anchor.expanded(12)))return 16;
+    const auto anchoredImage=host.createComponentSnapshot(host.getLocalBounds(),true,1.0f);
+    juce::FileOutputStream anchoredFile(out.getChildFile("shields-anchored.png"));
+    juce::PNGImageFormat png;
+    if(!anchoredImage.isValid()||!anchoredFile.openedOk()||!png.writeImageToStream(anchoredImage,anchoredFile))return 17;
+    callout.setLookAndFeel(nullptr);
+    std::cout<<"SHIELDS_NATIVE_LAYOUT_RECEIPT_PASS states=7 acknowledged=1 siteToken=1 anchor=1\n";
     return 0;
 }

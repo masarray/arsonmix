@@ -14,6 +14,7 @@
 #endif
 #include "BrowserChromeMenu.h"
 #include "BrowserShieldsPanel.h"
+#include "BrowserShieldsChrome.h"
 #include "../../engine/browser/BrowserShieldsSiteExceptions.h"
 #include "../NativeOwnedFloatingWindow.h"
 #include "../ArSonFloatingCloseButton.h"
@@ -916,7 +917,7 @@ class BrowserChromeLook final:public BrowserChromeMenu{
     // WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
     // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-    static constexpr std::array<const char*,9> glyphs{
+    static constexpr std::array<const char*,8> glyphs{
         R"SVG(<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>)SVG",
         R"SVG(<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>)SVG",
@@ -924,9 +925,10 @@ class BrowserChromeLook final:public BrowserChromeMenu{
         R"SVG(<path d="M5 12h14"/>)SVG",
         R"SVG(<path d="M5 12h14"/><path d="M12 5v14"/>)SVG",
         R"SVG(<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>)SVG",
-        R"SVG(<path d="m18 6-12 12"/><path d="m6 6 12 12"/>)SVG",
-        R"SVG(<path d="M12 22s7-3.5 7-10V5l-7-3-7 3v7c0 6.5 7 10 7 10z"/><path d="m9 12 2 2 4-4"/>)SVG"};
-    std::array<std::unique_ptr<juce::Drawable>,9> artwork_{};
+        R"SVG(<path d="m18 6-12 12"/><path d="m6 6 12 12"/>)SVG"};
+    std::array<std::unique_ptr<juce::Drawable>,8> artwork_{};
+    std::unique_ptr<juce::Drawable> shieldOn_=BrowserShieldsChrome::createIcon(true),
+        shieldOff_=BrowserShieldsChrome::createIcon(false);
 public:
     BrowserChromeLook(){
         for(std::size_t i=0;i<glyphs.size();++i){
@@ -935,23 +937,10 @@ public:
             if(auto xml=juce::parseXML(svg))artwork_[i]=juce::Drawable::createFromSVG(*xml);
         }
     }
-    void drawCallOutBoxBackground(juce::CallOutBox& box,juce::Graphics& g,const juce::Path& path,juce::Image& cache)override{
-        // Flat Brave-style popup with one cached ambient shadow, not a heavy
-        // JUCE outline. Its pointer and face use the same graphite material.
-        if(cache.isNull()){
-            cache=juce::Image(juce::Image::ARGB,box.getWidth(),box.getHeight(),true);
-            juce::Graphics shadow(cache);
-            juce::DropShadow(juce::Colours::black.withAlpha(.45f),8,{0,3}).drawForPath(shadow,path);
-        }
-        g.drawImageAt(cache,0,0);
-        g.setColour(juce::Colour(0xff292d2f));g.fillPath(path);
-    }
-    int getCallOutBoxBorderSize(const juce::CallOutBox&)override{return 12;}
-    float getCallOutBoxCornerSize(const juce::CallOutBox&)override{return 12.f;}
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool hover,bool down)override{
         const auto a=face(b);if(a.getWidth()<5.f||a.getHeight()<5.f)return;
         const bool focus=opticalFocus(b);
-        const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down,focus);
+        const auto p=palette(b.isEnabled(),iconRole(b)!=9&&b.getToggleState(),hover,down,focus);
         constexpr float radius=5.f;
         // Planar ribbon glass: single shallow tonal gradient, no dome,
         // reflective cap, pill geometry or extraneous focus outline.
@@ -964,6 +953,15 @@ public:
         const bool focus=opticalFocus(b);
         const auto p=palette(b.isEnabled(),b.getToggleState(),hover,down,focus);
         const int role=iconRole(b);
+        if(role==9){
+            if(auto* icon=(b.getToggleState()?shieldOn_:shieldOff_).get()){
+                const auto centre=b.getLocalBounds().toFloat().getCentre();
+                const float size=b.getHeight()>=armix::browser::browserToolbarControlHeight?21.f:18.f;
+                icon->draw(g,b.isEnabled()?1.f:.57f,juce::AffineTransform::scale(size/24.f)
+                    .translated(centre.x-size*.5f,centre.y-size*.5f+(down?.8f:0.f)));
+            }
+            return;
+        }
         if(role>0&&role<=int(artwork_.size())){
             const auto& icons=artwork_;
             if(auto* icon=icons[std::size_t(role-1)].get()){
@@ -1304,11 +1302,11 @@ private:
             scroller->setSize(BrowserShieldsPanel::panelWidth+7,
                 juce::jlimit(240,BrowserShieldsPanel::expandedHeight,display->userArea.getHeight()-72));
             shieldsBox_=&juce::CallOutBox::launchAsynchronously(std::move(scroller),shield.getScreenBounds(),nullptr);
-            if(auto* box=shieldsBox_.getComponent())box->setLookAndFeel(&look);
+            if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(&shieldsLook_);box->setArrowSize(BrowserShieldsChrome::arrowSize);}
             return;
         }
         shieldsBox_=&juce::CallOutBox::launchAsynchronously(std::move(panel),shield.getScreenBounds(),nullptr);
-        if(auto* box=shieldsBox_.getComponent())box->setLookAndFeel(&look);
+        if(auto* box=shieldsBox_.getComponent()){box->setLookAndFeel(&shieldsLook_);box->setArrowSize(BrowserShieldsChrome::arrowSize);}
     }
     void setAddress(juce::String url){
         // Hide only the redundant secure scheme. Copy current address still
@@ -1353,6 +1351,10 @@ private:
     void updateStatus(){
         const auto media=session.mediaCommandStatus();
         const auto shields=session.shieldsStatus();
+        const auto protection=session.adFilter();
+        const bool acknowledgedActive=protection==BrowserRuntimeSession::AdFilter::on||
+            protection==BrowserRuntimeSession::AdFilter::networkOnly;
+        if(shield.getToggleState()!=acknowledgedActive)shield.setToggleState(acknowledgedActive,juce::dontSendNotification);
         const auto next=(shields.isNotEmpty()?shields+" | ":juce::String{})+
             (media.isNotEmpty()?media:session.status)+(currentUrl.isNotEmpty()?" | "+currentUrl:juce::String{});
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
@@ -1364,6 +1366,7 @@ private:
         }
     }
     BrowserChromeLook look;
+    BrowserShieldsChrome shieldsLook_;
     BrowserGlassButton back{"Back"},forward{"Forward"},reload{"Reload"},home{"Home"},
         shield{"Perlindungan Browser"},more{"Menu"},closeButton{"Hide Browser"},
         zoomMinus{"-"},zoomReset{"100%"},zoomPlus{"+"};

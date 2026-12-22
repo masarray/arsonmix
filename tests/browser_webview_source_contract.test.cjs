@@ -470,3 +470,15 @@ test("production BrowserRuntime uses authenticated Brave Standard without fallba
  assert.match(source,/Get-AuthenticodeSignature/);
  assert.match(source,/admit_signed_brave_profile[.]py/);
 });
+
+test("Shields crest is drawn from acknowledged state and callout points to its toolbar icon",()=>{
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ const chrome=read("src/browser/BrowserShieldsChrome.h");
+ assert.match(workspace,/shieldOn_=BrowserShieldsChrome::createIcon\(true\)/);
+ assert.match(workspace,/shieldOff_=BrowserShieldsChrome::createIcon\(false\)/);
+ assert.match(workspace,/shield\.setToggleState\(acknowledgedActive,juce::dontSendNotification\)/);
+ assert.match(workspace,/CallOutBox::launchAsynchronously\(std::move\(panel\),shield\.getScreenBounds\(\),nullptr\)/);
+ assert.match(workspace,/setArrowSize\(BrowserShieldsChrome::arrowSize\)/);
+ assert.match(chrome,/#29F960/);
+ assert.match(chrome,/arrowSize=10\.f/);
+});
