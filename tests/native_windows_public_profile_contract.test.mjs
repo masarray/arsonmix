@@ -88,9 +88,11 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
     assert.equal(result.status, 0, result.stderr);
     assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta8', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.8'}).status, 0);
     assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta9', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.9'}).status, 0);
+    assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta10', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.10'}).status, 0);
     for (const [changes, override] of [
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta9', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.8'}, ''],
-      [{GITHUB_HEAD_REF:'qualification/native-windows-beta10', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.10'}, ''],
+      [{GITHUB_HEAD_REF:'qualification/native-windows-beta10', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.9'}, ''],
+      [{GITHUB_HEAD_REF:'qualification/native-windows-beta11', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.11'}, ''],
       [{GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF}, ''],
       [{GITHUB_HEAD_REF: 'feature/untrusted'}, ''],
       [{GITHUB_HEAD_REF: 'qualification/native-windows-beta8'}, ''],
