@@ -281,11 +281,18 @@ class TrustTests(unittest.TestCase):
         for _, repository, commit in trust.M9_EXTERNAL[:2]:
             self.assertIn(f"repository: {repository}\n          ref: {commit}", preflight)
 
-    def test_m9_factory_source_pins_match_actual_packaging_lock(self):
+    def test_m9_historical_source_and_current_factory_lock_preserve_exact_pins(self):
         lock = Path(__file__).resolve().parents[1] / "config/factoryfx-approved-releases.json"
-        observed = {(p["sourceRepo"], p["sourceCommit"])
-                    for p in json.loads(lock.read_text())["plugins"]}
-        self.assertEqual(observed, {(repo, commit) for _, repo, commit in trust.M9_EXTERNAL[2:]})
+        current = json.loads(lock.read_text())["plugins"]
+        self.assertEqual({p["productId"] for p in current}, {"arson-comp", "arson-verb"})
+        observed = {(p["sourceRepo"], p["sourceCommit"]) for p in current}
+        historical = {(repo, commit) for _, repo, commit in trust.M9_EXTERNAL[2:]}
+        # Public M9 was shipped with ArSonEQ; its corresponding-source
+        # receipt is immutable. The 22 Dec owner decision affects new packages.
+        retired = ("masarray/arson-eq", "1f9513d75faea306e06bafd7b68119d4b8bef276")
+        self.assertIn(retired, historical)
+        self.assertNotIn(retired, observed)
+        self.assertEqual(observed, historical - {retired})
 
     def test_unapproved_beta_tags_and_other_platforms_remain_invalid(self):
         for platform, tag in (("linux", "v0.5.0-beta.1"),
