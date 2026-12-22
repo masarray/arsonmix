@@ -395,7 +395,15 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
  assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
  const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
- assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE"]);
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
+ const extra=types.split('#if defined(ARMIX_BROWSER_BRAVE_STANDARD)')[1].split('#endif')[0];
+ assert.match(extra,/RT_XHR/);
+ assert.match(extra,/RT_PING/);
+ assert.match(hook,/request->GetMethod\(\)!="GET"/);
+ assert.match(hook,/!request\|\|!frame/);
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ assert.match(rust,/\(kind <= 2 \|\| req\.is_third_party\)/);
+ assert.match(rust,/req\.source_hostname_hashes\.is_some\(\)/);
  const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
  assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
  const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
@@ -483,4 +491,6 @@ test("Shields crest is drawn from acknowledged state and callout points to its t
  assert.match(chrome,/arrowSize=10\.f/);
  assert.match(chrome,/0xff36dcff\)\.withAlpha\(\.65f\)/);
  assert.match(chrome,/strokePath\(path,juce::PathStrokeType\(1\.15f\)\)/);
+ assert.doesNotMatch(chrome,/shadow\.strokePath/);
+ assert.doesNotMatch(read("src/browser/BrowserShieldsPanel.h"),/r\.expanded\(float\(i\)\)/);
 });

@@ -45,12 +45,6 @@ private:
     static void drawSwitch(juce::Graphics& g,juce::Rectangle<float> r,bool value,bool enabled,bool large=false){
         const float rad=r.getHeight()*.5f;
         const auto color=c(value?activeGreen:off);
-        if(large&&value&&enabled){
-            for(int i=4;i>0;--i){
-                g.setColour(color.withAlpha(.045f*float(5-i)));
-                g.fillRoundedRectangle(r.expanded(float(i)),rad+float(i));
-            }
-        }
         g.setColour(enabled?color:color.withAlpha(.50f));
         g.fillRoundedRectangle(r,rad);
         const float gap=large?4.f:2.f,diameter=r.getHeight()-2.f*gap;
