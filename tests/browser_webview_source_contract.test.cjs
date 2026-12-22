@@ -430,7 +430,7 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(view,/paintText\(g,"Blokir domain phishing"/);
  assert.match(view,/state_\.phishingAvailable/);
  assert.match(view,/Daftar lokal global; bukan Safe Browsing\./);
- assert.match(view,/"Blokir skrip di situs ini"/);
+ assert.match(view,/"Matikan JavaScript \(mode ketat\)"/);
  assert.match(view,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
  assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
  assert.match(view,/Belum tersedia/);
@@ -607,4 +607,12 @@ test("local exact-domain phishing capability is independent, native and truthful
  assert.match(panel,/phishingButton_\.setVisible\(advancedExpanded_&&state_\.phishingAvailable/);
  assert.match(source,/5c25727a3208bdb94cf389224e5665da8990d4703de6600d4b9b28f3d9103698/);
  assert.match(panel,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
+});
+
+test("Shields explains strict script blocking on streaming sites without overwriting the choice",()=>{
+ const view=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(view,/Matikan JavaScript \(mode ketat\)/);
+ assert.match(view,/host\.endsWith\("\.youtube\.com"\)/);
+ assert.match(view,/Video offline\? Matikan, lalu refresh\./);
+ assert.match(view,/Biarkan OFF untuk pemutar media\./);
 });

@@ -180,9 +180,17 @@ public:
             if(!state_.phishingAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
             y+=38;
             g.setColour(c(line));g.fillRect(16,y,322,1);
-            paintText(g,"Blokir skrip di situs ini",{16,y+1,242,20},13,state_.scriptAvailable?ink:muted);
-            paintText(g,state_.scriptPending?"Memeriksa aturan situs...":state_.scriptAvailable?
-                "Dapat mengganggu pemutar video.": "Belum tersedia",{16,y+20,270,15},10,dim);
+            // Script blocking is an explicit restrictive policy, not ad protection.
+            // On known media sites, make the likely breakage/recovery obvious without changing user preferences.
+            const auto host=state_.host.toLowerCase();
+            const bool streaming=host=="youtube.com"||host.endsWith(".youtube.com")||host=="youtu.be"||
+                host=="spotify.com"||host.endsWith(".spotify.com")||host=="music.apple.com";
+            paintText(g,"Matikan JavaScript (mode ketat)",{16,y+1,242,20},13,state_.scriptAvailable?ink:muted);
+            const auto scriptHint=state_.scriptPending?juce::String("Memeriksa aturan situs..."):!state_.scriptAvailable?
+                juce::String("Belum tersedia"):streaming?(state_.scriptBlocked?
+                juce::String("Video offline? Matikan, lalu refresh."):juce::String("Biarkan OFF untuk pemutar media.")):
+                juce::String("ON dapat merusak fungsi halaman.");
+            paintText(g,scriptHint,{16,y+20,270,15},10,streaming&&state_.scriptBlocked?0xffffbe70:dim);
             if(!state_.scriptAvailable)drawSwitch(g,{294,float(y+8),44,22},false,false);
             y+=38;
             drawRow(g,y,"Blokir fingerprinting",true);y+=38;
@@ -269,7 +277,7 @@ private:
         advancedButton_{Control::advanced,"Pengaturan lanjutan"},
         trackerButton_{Control::toggle,"Ubah filter iklan dan pelacak global"},
         phishingButton_{Control::toggle,"Proteksi domain phishing global dari daftar lokal"},
-        scriptButton_{Control::toggle,"Blokir JavaScript situs ini; dapat mengganggu video"},
+        scriptButton_{Control::toggle,"Matikan JavaScript situs ini; pemblokir iklan terpisah"},
         siteButton_{Control::toggle,"Ubah pengecualian situs yang tampil (berlaku setelah buka ulang)"},
         globalButton_{Control::global,"Pengaturan default global"},
         cookieButton_{Control::toggle,"Blokir cookie pihak ketiga global; login atau video dapat terganggu"},
