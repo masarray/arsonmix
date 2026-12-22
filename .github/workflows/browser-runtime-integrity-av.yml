@@ -1,0 +1,81 @@
+name: BrowserRuntime exact artifact integrity and antivirus audit
+on:
+  push:
+    branches: [qualification/browser-runtime-integrity-av]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  scan:
+    name: Verify and scan BrowserRuntime ${{ matrix.artifact }}
+    runs-on: windows-11-arm
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - artifact: 17521668714
+            digest: 32c23da3934a90b82290271aaaac39bb7898d88b0c114bde912d46f4b4d751df
+            source: eff59d4f132331dfb78e7d3db94523893e695a4e
+          - artifact: 17527546257
+            digest: abf00eb1a660c87e018d82608f03078ea3456784c24b403960ba8687fcccd2e2
+            source: 71953cc4d2200c9ca7eaaf1d4443397f2ceff016
+    steps:
+      - name: Verify scan engine and update signatures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          Update-MpSignature
+          $state = Get-MpComputerStatus
+          $state | Select-Object AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AntivirusEnabled, RealTimeProtectionEnabled | Format-List
+          if ($state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-3)) { throw 'ANTIVIRUS_SIGNATURE_STALE' }
+      - name: Download fixed artifact, compare hashes, scan without execution
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED_DIGEST: ${{ matrix.digest }}
+          EXPECTED_SOURCE: ${{ matrix.source }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "browser-audit-$env:ARTIFACT"
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $zip = Join-Path $root 'runtime.zip'
+          $payload = Join-Path $root 'payload'
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT/zip"
+          $start = Get-Date
+          try {
+            curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $zip $url
+            if ($LASTEXITCODE -ne 0) { throw 'ARTIFACT_DOWNLOAD_FAILED' }
+            $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -cne $env:EXPECTED_DIGEST) { throw 'ARTIFACT_DIGEST_MISMATCH' }
+            Write-Host "ARTIFACT_SHA256 $hash"
+            # Do not execute any artifact code. Defender may quarantine on extraction.
+            Expand-Archive -LiteralPath $zip -DestinationPath $payload
+            $manifest = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Filter CEF_RUNTIME_PROVENANCE.json)
+            if ($manifest.Count -ne 1) { throw 'RUNTIME_MANIFEST_MISSING_OR_AMBIGUOUS' }
+            $proof = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
+            if ($proof.sourceCommit -cne $env:EXPECTED_SOURCE) { throw 'RUNTIME_SOURCE_MISMATCH' }
+            $dll = Join-Path $manifest[0].DirectoryName 'ArSonBrowser.dll'
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'BROWSER_DLL_MISSING_AFTER_EXTRACTION' }
+            $dllHash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($dllHash -cne $proof.files.'ArSonBrowser.dll') { throw 'DLL_MANIFEST_MISMATCH' }
+            Write-Host "BROWSER_DLL_SHA256 $dllHash"
+            Write-Host "BROWSER_DLL_AUTHENTICODE $((Get-AuthenticodeSignature -LiteralPath $dll).Status)"
+            # Scan all extracted files, no exclusions, no policy changes.
+            Start-MpScan -ScanType CustomScan -ScanPath $payload
+            $detections = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
+            if ($detections.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant() -cne $dllHash) { throw 'BROWSER_DLL_CHANGED_OR_QUARANTINED' }
+            $state = Get-MpComputerStatus
+            if (-not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+            Write-Host 'TARGETED_ARTIFACT_SCAN_NO_DETECTIONS_OBSERVED'
+          } finally {
+            $events = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
+            foreach ($event in $events) {
+              $event | Select-Object ThreatID,InitialDetectionTime,ActionSuccess,ThreatStatusID,Resources | Format-List
+            }
+            if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
+          }
