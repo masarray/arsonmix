@@ -61,7 +61,17 @@ test('Beta.9 offline RC checks the actual Beta.8 installer and explicit rollback
   const s = read('scripts/test_two_genuine_inno_releases_windows.ps1');
   assert.match(w, /github\.head_ref == 'qualification\/native-windows-beta9'/);
   assert.match(w, /\[native-windows-beta\$\{beta\}-rc\]/);
-  assert.match(s, /if\(\$nativeBeta9\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.8'\s+sha='73bf4fafe67c4d51a89259c2a6efad0b3c483ff2'\s+installerSha='729309276486884e54ac3481b3b49bf2f6718c3246fc8eb5aec91f1bfcf493f5'/);
-  assert.match(s, /if\(\$nativeBeta9 -and \$tag -ceq 'v0\.5\.0-beta\.8'\)\{\s*& gh attestation verify[^\n]+native-beta8-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
-  assert.match(s, /manualRollbackMethod=if\(\$nativeBeta9\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'\}/);
+  assert.match(s, /elseif\(\$nativeBeta9\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.8'\s+sha='73bf4fafe67c4d51a89259c2a6efad0b3c483ff2'\s+installerSha='729309276486884e54ac3481b3b49bf2f6718c3246fc8eb5aec91f1bfcf493f5'/);
+  assert.match(s, /elseif\(\$nativeBeta9 -and \$tag -ceq 'v0\.5\.0-beta\.8'\)\{\s*& gh attestation verify[^\n]+native-beta8-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
+  assert.match(s, /elseif\(\$nativeBeta9\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'\}/);
+});
+
+
+test('Beta.10 qualifies offline Setup and genuine Beta.9 upgrade and manual rollback', () => {
+  const w = read('.github/workflows/native-mixer-hardware.yml');
+  const s = read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  assert.match(w, /github\.head_ref == 'qualification\/native-windows-beta10'/);
+  assert.match(s, /if\(\$nativeBeta10\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.9'\s+sha='75619118d4d474f488513c0a32f212b9661bf278'\s+installerSha='724fd87562e18827b6bab02b7bfe50b7d4dd3f0ed4da47cb0e24c5951f6a977e'/);
+  assert.match(s, /if\(\$nativeBeta10 -and \$tag -ceq 'v0\.5\.0-beta\.9'\)\{\s*& gh attestation verify[^\n]+native-beta9-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
+  assert.match(s, /manualRollbackMethod=if\(\$nativeBeta10\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'\}/);
 });
