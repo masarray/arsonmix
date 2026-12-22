@@ -1013,8 +1013,7 @@ public:
             int pin=pins.findNextSetBit(0);
             while(ordinal>0&&pin>=0){pin=pins.findNextSetBit(pin+1);--ordinal;}
             if(pin<0||pin>=binding.outputNames.size())return false;
-            const auto label=binding.outputNames[pin].toLowerCase();
-            return label.contains("vb-audio")||label.contains("virtual cable")||label.contains("virtual audio");
+            return armix::session::MixerDeviceBindingPolicy::isVirtualAsioOutputLabel(binding.outputNames[pin]);
         };
         return isVirtual(pair[0])&&isVirtual(pair[1]);
     }
@@ -1087,6 +1086,25 @@ public:
         if(!setup||acceptedMixerBinding_->outputNames.size()<2)return {};
         return AsioReturnBinding{*setup,acceptedMixerBinding_->inputNames,
             acceptedMixerBinding_->outputNames,asioPinnedRegistration_};
+    }
+    // An open ASIO callback is not an accepted MAIN. Positively distinguish
+    // a previously physical MAIN that lost its named pins to a virtual reset.
+    // No driver mutation or retained processor reads here.
+    bool retainedAsioPhysicalMainLostToVirtual() {
+        using Binding=armix::session::MixerDeviceBindingPolicy;
+        if(!directFence_.permitted()||!hasRetainedUnboundMixer()||
+           !hasRetainedNativeSession()||!allOutputsDisarmed()||!retainedFxSafeForAutomaticCapture()||
+           !acceptedMixerBinding_||!Binding::isAsio4All(*acceptedMixerBinding_)||
+           masterMute_.load(std::memory_order_acquire)||
+           !extWasapiAccepted_.empty()||!extWasapiPending_.empty()||!extWasapiIntent_.empty()||
+           dlmsWasapiPending_||std::any_of(dlmsWasapiRoutes_.begin(),dlmsWasapiRoutes_.end(),
+                [](const auto& r){return bool(r.choice);}))return false;
+        armix::session::MixerSessionDocument doc;
+        if(!dryRoutingLab_.describeRetainedAsioSession(doc))return false;
+        doc.binding=*acceptedMixerBinding_;
+        MixerBindingInspection inspection;
+        return inspectNativeMixerSessionBinding(doc,inspection,Binding::Mode::verifiedAsioRestart).isEmpty()&&
+            Binding::physicalMainLostToVirtualReset(doc,inspection.live,inspection.pins.outputCount);
     }
     bool selectedRetainedAsioDriverForReopen() {
         return !deviceManager_.getCurrentAudioDevice()&&retainedAsioSetupForReopen().has_value();

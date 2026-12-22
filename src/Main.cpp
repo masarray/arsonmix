@@ -8027,7 +8027,7 @@ private:
         if(!readbackBlocked&&!pendingDeviceApply_&&!deviceApply_.busy()&&
            !engine_.independentClockActive()&&!engine_.hasTemporaryDiagnosticDevice()&&
            (!startupAudioSetupMissingProfile_||engine_.hasRetainedNativeSession())&&
-           !engine_.directRouteAuthorized()){
+           (!engine_.directRouteAuthorized()||engine_.hasRetainedUnboundMixer())){
             const auto windows=armix::native_mixer::NativeDeviceEndpoints::typeFor(juce::var(types),"Windows Audio");
             std::vector<std::wstring> offered;
             const auto outputs=windows.getProperty("outputs",{});
@@ -10472,7 +10472,7 @@ private:
             result->setProperty("playbackTopology",juce::String(std::to_string(secondaryInventoryRevision_)));
 #if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
             const auto standby=engine_.standbyOutputStatus();
-            if(engine_.discardPlaybackSupported()&&engine_.wantsMainContinuation()&&!operatorOutputMuted_&&
+            if((engine_.discardPlaybackSupported()||engine_.hasRetainedUnboundMixer())&&engine_.wantsMainContinuation()&&!operatorOutputMuted_&&
                !inventory.recommendedRecoveryId.empty()&&standby!="Connected"&&standby!="Muted"){
                 const auto exact=std::find_if(secondaryPublishedIds_.begin(),secondaryPublishedIds_.end(),
                     [&](const auto& option){return option.second==inventory.recommendedRecoveryId;});
@@ -10686,7 +10686,8 @@ private:
             token.startsWith("recover-out-")&&token==secondaryPublishedInventory_&&
             secondaryInventoryRevision_==playbackTopologyRevision()&&
             args.getProperty("expectedScope",{})==juce::var(standbyRecoveryScope())&&
-            !deviceApply_.busy()&&!pendingDeviceApply_&&!engine_.directRouteAuthorized()&&
+            !deviceApply_.busy()&&!pendingDeviceApply_&&
+            (!engine_.directRouteAuthorized()||!engine_.hasBoundMixerRoute())&&
             found!=secondaryPublishedIds_.end();
         const bool accepted=exact&&engine_.tryTemporaryStandbyEndpoint(
             {name.toString().toWideCharPointer(),found->second});
@@ -10822,6 +10823,57 @@ private:
     std::uint64_t automaticStandbyEligibleAt_{},automaticStandbyScanRevision_{};
     juce::String automaticStandbyScope_,automaticStandbyEndpoint_;
     bool automaticStandbySpoken_{};
+    juce::String automaticPrimaryFallbackAttempt_;
+    std::uint64_t automaticPrimaryFallbackCheckAt_{};
+    bool mayTryRetainedAsioPhysicalFallback() const {
+        return !pendingDeviceApply_&&!deviceApply_.busy()&&!operatorOutputMuted_&&
+            !vendorSafeRecoveryActive()&&!automaticDriverLifecycleBlocked()&&
+            !pendingRetainedFxCapture_&&!mixerSessionWorker_.busy()&&!logicalVendorEditor_&&
+            !nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending()&&
+            !pendingVendorStream_&&!secondaryContinuity_&&!pendingSecondaryStop_&&
+            engine_.directRouteAuthorized()&&engine_.hasRetainedUnboundMixer()&&
+            engine_.hasRetainedNativeSession()&&engine_.wantsMainContinuation()&&
+            !engine_.independentClockActive()&&!startupDeviceQuarantined_;
+    }
+    void tryRetainedAsioPhysicalFallback(const SecondaryInventory& inventory,
+            std::uint64_t topology) {
+        if(!mayTryRetainedAsioPhysicalFallback())return;
+        const auto attempt=juce::String(std::to_string(workspaceGeneration_))+"/"+
+            juce::String(std::to_string(engine_.retainedNativeEpoch()));
+        const auto now=monotonicMilliseconds();
+        if(automaticPrimaryFallbackAttempt_==attempt||now<automaticPrimaryFallbackCheckAt_)return;
+        automaticPrimaryFallbackCheckAt_=now+750;
+        // The newer editable offline graph owns its intent; never inspect
+        // only the old retained graph if newer edits changed the source.
+        if(retainedOfflineFxActive_&&(!logicalMixer_.loaded()||logicalMixer_.readOnly()||
+            retainedOfflineRecoveryReviewRequired_||
+            !armix::session::MixerDeviceBindingPolicy::mediaOnlyFallbackDocument(logicalMixer_.workspace().document())))return;
+        const auto& recent=smartIoRecentOutputs();
+        const auto found=std::find_if(inventory.endpoints.begin(),inventory.endpoints.end(),[&](const auto& e){
+            return e.id==inventory.recommendedRecoveryId&&
+                std::find(recent.begin(),recent.end(),e.id)!=recent.end();
+        });
+        if(found==inventory.endpoints.end())return; // unapproved default is not automatic speaker permission
+        const auto selected=*found; // immutable endpoint identity across inventory refresh
+        if(!engine_.retainedAsioPhysicalMainLostToVirtual())return;
+        auto original=engine_.captureAsioReturnBinding();
+        if(!original)return;
+        const auto devices=collectDeviceInventory(false,true);
+        if(playbackTopologyRevision()!=topology||!mayTryRetainedAsioPhysicalFallback())return;
+        const auto id="recover-auto-main-"+juce::Uuid().toDashedString();
+        const auto name=juce::String(selected.name.c_str());
+        auto request=armix::native_mixer::nativeDeviceRequest(devices,"Windows Audio",{},name,0.,0,id);
+        if(!request.isObject())return;
+        request.getDynamicObject()->setProperty("expectedPlaybackTopology",juce::String(std::to_string(topology)));
+        request.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",juce::String(selected.id.c_str()));
+        automaticPrimaryFallbackAttempt_=attempt; // one attempt, never a reopen loop
+        clearTemporaryAsioReturn();
+        temporaryAsioReturn_.emplace(TemporaryAsioReturn{std::move(*original),name,id,{},
+            selected.id,workspaceGeneration_,++asioReturnSerial_});
+        diagnostics_.record("SMART_IO_ASIO_VIRTUAL_RESET_FALLBACK",
+            "Previously accepted physical output; no capture; original ASIO retained");
+        onAction(request); // existing serialized, verified Apply; no second audio driver
+    }
     bool mayOpenAutomaticStandby()const {
         return !pendingDeviceApply_&&!deviceApply_.busy()&&!operatorOutputMuted_&&
             !vendorSafeRecoveryActive()&&!automaticDriverLifecycleBlocked()&&
@@ -10829,7 +10881,8 @@ private:
             engine_.discardPlaybackSupported()&&engine_.standbyOutputName().isEmpty();
     }
     void serviceAutomaticStandby(std::uint64_t topology,std::uint64_t now){
-        if(!mayOpenAutomaticStandby()){
+        const bool retainedFallback=mayTryRetainedAsioPhysicalFallback();
+        if(!mayOpenAutomaticStandby()&&!retainedFallback){
             automaticStandbyEligibleAt_=0;
             if(engine_.directRouteAuthorized()){automaticStandbyEndpoint_.clear();automaticStandbySpoken_=false;}
             return;
@@ -10850,6 +10903,10 @@ private:
         automaticStandbyScope_=scope;
         automaticStandbyScanRevision_=topology;
         const auto& inventory=*secondaryInventoryCache_;
+        if(retainedFallback){
+            if(inventory.error.isEmpty())tryRetainedAsioPhysicalFallback(inventory,topology);
+            return;
+        }
         const auto& recent=smartIoRecentOutputs();
         // Only a previously accepted physical endpoint (stable OS ID) may
         // auto-play. A new default remains a suggestion, not a surprise speaker.

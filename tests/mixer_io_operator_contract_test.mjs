@@ -866,3 +866,17 @@ test('Virtual ASIO notice uses the accepted MAIN pair, not the driver name or an
  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
  assert.match(host,/virtual cable, not a speaker/);
 });
+
+test('ASIO virtual reset permits one verified physical fallback even while DIRECT clock is authorized',()=>{
+ const fallback=main.split('void tryRetainedAsioPhysicalFallback(')[1].split('bool mayOpenAutomaticStandby()')[0];
+ assert.match(fallback,/automaticPrimaryFallbackAttempt_==attempt/);
+ assert.match(fallback,/retainedAsioPhysicalMainLostToVirtual\(\)/);
+ assert.match(fallback,/std::find\(recent.begin\(\),recent.end\(\),e.id\)!=recent.end\(\)/);
+ assert.match(fallback,/nativeDeviceRequest\(devices,"Windows Audio",\{\},name/);
+ assert.match(fallback,/automaticPrimaryFallbackAttempt_=attempt[\s\S]*?temporaryAsioReturn_\.emplace[\s\S]*?onAction\(request\)/);
+ const eligibility=main.split('bool mayTryRetainedAsioPhysicalFallback() const')[1].split('void tryRetainedAsioPhysicalFallback(')[0];
+ assert.match(eligibility,/directRouteAuthorized\(\)&&engine_\.hasRetainedUnboundMixer\(\)/);
+ assert.match(eligibility,/!operatorOutputMuted_/);
+ const picker=main.split('void selectTemporaryStandbyOutput(')[1].split('void requestSecondaryInventory(')[0];
+ assert.match(picker,/!engine_\.directRouteAuthorized\(\)\|\|!engine_\.hasBoundMixerRoute\(\)/);
+});

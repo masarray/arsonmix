@@ -973,6 +973,27 @@ static void verifyVirtualPlayerSessionSerialization() {
     assert(fieldSwitch.masterGain==originalGain&&fieldSwitch.masterMute==originalMute&&
         fieldSwitch.inserts.size()==originalFx);
     assert(fieldSwitch.binding.outputNames==selected.outputNames);
+    // Physical ASIO4ALL MAIN disappears: the driver reports an open virtual
+    // pair but the original MAIN cannot bind. Only prior media-only physical
+    // sessions qualify; never replace deliberate cable or microphone routes.
+    auto beforeReset=virtualOnly;
+    beforeReset.masterMute=false;
+    beforeReset.binding.outputNames={"2nd output with SST 1","2nd output with SST 2"};
+    auto reset=beforeReset.binding;
+    reset.outputMask="3";
+    reset.inputMask="3";reset.inputNames={"VB-Audio Point 1","VB-Audio Point 2"};
+    reset.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
+    for(int i=2;i<16;++i)reset.outputNames.add("Advertised inactive "+juce::String(i));
+    assert(MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(beforeReset,reset,2));
+    auto userCable=beforeReset;userCable.binding.outputNames=reset.outputNames;
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(userCable,reset,2));
+    auto muted=beforeReset;muted.masterMute=true;
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(muted,reset,2));
+    auto mic=beforeReset;mic.request.sources.push_back({{1},0,-1,false});
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(mic,reset,2));
+    auto changedDriver=reset;changedDriver.playback="Unselected ASIO";
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(beforeReset,changedDriver,2));
+    assert(!MixerDeviceBindingPolicy::physicalMainLostToVirtualReset(beforeReset,beforeReset.binding,2));
     const auto absent=virtualOnly.binding;
     assert(MixerDeviceBindingPolicy::apply(restoredPlayer,absent,pair,0,
         BindingMode::verifiedAsioRestart).isEmpty());
