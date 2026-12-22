@@ -67,6 +67,12 @@ public:
     }
     bool gliding()const noexcept{return glide_;}
     float glideAnchor()const noexcept{return anchor_;}
+    // Confirmed periodic excursion is expressive AC, not an independent tuning target.
+    bool stableOrnamentCentre(float& centre) const noexcept {
+        if(!initialized_||lastAt_>=periodicUntil_||pending_!=-1||note_<0||
+           std::abs(periodicCentre_-static_cast<float>(note_))>.50f)return false;
+        centre=periodicCentre_;return true;
+    }
     unsigned observations()const noexcept{return observations_;}
 private:
     void resetOrnament(float midi)noexcept{

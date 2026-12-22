@@ -64,6 +64,8 @@ public:
     // Opt-in for the built-in mixer only; compatibility and standalone
     // engines retain the previous correction law.
     void setNaturalTransitionSmoothing(bool enabled) noexcept {naturalTransitionSmoothing_=enabled;}
+    // Development A/B only: native host leaves this disabled pending rendered PCM qualification.
+    void setNaturalPeriodicCentreCorrection(bool enabled) noexcept {naturalPeriodicCentreCorrection_=enabled;}
     unsigned latencySamples() const noexcept {return latency_;}
     std::size_t preparedStorageBytes() const noexcept {
         if constexpr(Creative)return sizeof(*this)+fx_.heapBytes();
@@ -189,7 +191,16 @@ private:
         const float sustain=std::clamp((age-.08f)*5.f,0.f,1.f)*get(Param::humanize)*.01f;
         const float modulation=advanced_?contour_.update(midi,newNote,get(Param::humanize)*.01f,std::clamp((age-.06f)*8.f,0.f,1.f)):0.f;
         float desired=enabled(Param::tune)?(advanced_?(static_cast<float>(target)-midi)*(1.f-.20f*sustain)+modulation:(static_cast<float>(target)-midi)*(1.f-.82f*sustain)):0.f;
-        if constexpr(TimedIntent)if(advanced_&&enabled(Param::tune))desired=centredCorrection(static_cast<float>(target),midi,modulation);
+        if constexpr(TimedIntent)if(advanced_&&enabled(Param::tune)){
+            desired=centredCorrection(static_cast<float>(target),midi,modulation);
+            if(naturalTransitionSmoothing_&&naturalPeriodicCentreCorrection_&&get(Param::humanize)>75.f){
+                float centre=0.f;
+                if(timedIntent_.stableOrnamentCentre(centre)){
+                    const float natural=std::min(1.f,(get(Param::humanize)-75.f)*.1f);
+                    desired=blend(desired,static_cast<float>(target)-centre,natural);
+                }
+            }
+        }
         if constexpr(Transitions){
             float glideAmount=noteDecision_.glide();
             if constexpr(TimedIntent){
@@ -472,7 +483,7 @@ private:
     Snapshot params_{};Telemetry telemetry_{};
     std::array<float,12> histogram_{};
     std::array<float,capacity> mid_{},leftHistory_{},rightHistory_{};
-    bool advanced_=false,naturalTransitionSmoothing_=false;float formantRatio_=1.f;
+    bool advanced_=false,naturalTransitionSmoothing_=false,naturalPeriodicCentreCorrection_=false;float formantRatio_=1.f;
     std::conditional_t<LazyFormant,LazyFormantEnvelope,FormantEnvelope> formant_;VocalContour contour_;TransientGuard transient_;
     struct NoArticulation{};
     [[no_unique_address]] std::conditional_t<Articulation,ArticulationGuard,NoArticulation> articulation_;
