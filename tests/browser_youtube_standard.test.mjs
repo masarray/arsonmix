@@ -187,7 +187,7 @@ test('broker arms the persisted filter preference at document start with a bound
     assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
     assert.match(panel, /m&&m->push\(event\)\)\{\s*if\(adFilterRequested_!=\(event.a!=0\)&&earlyScriptletStatus\(\)!=EarlyScriptlet::unavailable\)earlyPolicyDirty_=true;\s*adFilterRequested_=event.a!=0/);
     assert.match(broker, /HasSwitch\("armix-block-ads"\)/);
-    assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?startFilter\?std::string\("about:blank"\):initial/);
+    assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?\|\|\(!fixture_&&siteExceptions_\.anyEnabled\(false\)\)[\s\S]*?\?std::string\("about:blank"\):initial/);
     assert.match(broker, /setFilterWanted\(filterAtStartup_\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
     assert.match(broker, /if\(siteExceptions_\.anyEnabled\(enabled\)&&!filterActive_\.load\(std::memory_order_acquire\)\)pageFilterDeadline_=GetTickCount64\(\)\+400/);
     assert.match(broker, /requested&&!registered&&now<deadline/);
