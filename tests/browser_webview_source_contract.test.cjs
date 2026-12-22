@@ -552,3 +552,13 @@ test("native per-origin JavaScript setting uses a bounded exact-page receipt and
  assert.match(panel,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
  assert.match(smoke,/CEF_NATIVE_SITE_SCRIPT_POLICY_PASS/);
 });
+
+
+test("compact Shields master matches advanced track scale without consuming the header",()=>{
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(panel,/expandedHeight=527, collapsedHeight=283/);
+ assert.match(panel,/toggleButton_\.setBounds\(288,52,54,34\)/);
+ assert.match(panel,/r\.withSizeKeepingCentre\(42\.f,20\.f\)/);
+ assert.match(panel,/counterY=96, hintY=164, contentTop=187/);
+ assert.doesNotMatch(panel,/setBounds\(128,56,98,54\)/);
+});
