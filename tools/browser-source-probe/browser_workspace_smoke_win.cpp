@@ -43,6 +43,9 @@ int wmain(int argc,wchar_t** argv){
     const auto log=std::filesystem::absolute("browser-workspace-cef.log");
     const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
     const bool siteSmoke=GetEnvironmentVariableW(L"ARMIX_SITE_MASTER_SMOKE",nullptr,0)>0;
+#if !defined(ARMIX_BROWSER_BRAVE_STANDARD)
+    if(siteSmoke){std::cerr<<"SITE_MASTER_REQUIRES_STANDARD_BROKER"<<std::endl;return 62;}
+#endif
     if(siteSmoke){
         cmd+=L" --host-resolver-rules=\"MAP on.armix.test 127.0.0.1, MAP off.armix.test 127.0.0.1, MAP inherited.armix.test 127.0.0.1\"";
         std::filesystem::create_directories(profile);
