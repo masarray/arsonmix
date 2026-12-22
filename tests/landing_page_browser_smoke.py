@@ -419,7 +419,7 @@ def main():
                 assert academy.locator(".flow-lab details").last.locator("p").is_visible()
                 academy.screenshot(path="academy-workflow-"+label+".png",full_page=True,animations="disabled")
                 academy.goto(site+"guide/")
-                assert academy.locator(".fx-manual-grid .visual-lesson").count() == 17
+                assert academy.locator(".fx-manual-grid .visual-lesson").count() == 16
                 assert academy.locator(".fx-jump a").count() == 6
                 assert academy.evaluate("document.querySelector('#mixer-guide').offsetTop < document.querySelector('#fx-library').offsetTop")
                 for shot in academy.locator(".fx-manual-grid img").all():
@@ -430,8 +430,11 @@ def main():
                 academy.locator('.guide-jump a[href="#fx-library"]').click()
                 assert academy.url.endswith("#fx-library")
                 assert academy.locator(".conceptual-art").count() == 0
-                assert academy.locator(".fx-manual-grid img").count() == 17
-                assert academy.locator(".factory-group .visual-lesson").count() == 3
+                assert academy.locator(".fx-manual-grid img").count() == 16
+                assert academy.locator(".factory-group .visual-lesson").count() == 2
+                assert academy.locator('.factory-group a[href$="guide/factory-arson-comp/"]').count() == 1
+                assert academy.locator('.factory-group a[href$="guide/factory-arson-verb/"]').count() == 1
+                assert academy.locator('.fx-manual-grid a[href$="guide/factory-arson-eq/"]').count() == 0
                 assert academy.locator(".fx-library-group").count() == 6
                 academy.locator('.fx-manual-grid a[href$="guide/fx-auto-ducker/"]').click()
                 assert academy.locator("#control-reference").is_visible()
@@ -657,7 +660,9 @@ def main():
                 localized.goto(site)
                 assert localized.locator("html").get_attribute("lang") == "en"
                 localized.goto(site+"id/effects/")
-                assert localized.locator(".fx-manual-grid .visual-lesson").count() == 17
+                assert localized.locator(".fx-manual-grid .visual-lesson").count() == 16
+                assert localized.locator('.fx-manual-grid a[href$="guide/factory-arson-eq/"]').count() == 0
+                assert localized.locator(".factory-group .visual-lesson").count() == 2
                 localized.goto(site+"id/effects/immersib/")
                 assert localized.locator(".detail-preview img").evaluate("e=>e.decode().then(()=>e.naturalWidth>0)")
                 assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
