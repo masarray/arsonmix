@@ -182,6 +182,24 @@ static void checkSessionControlPlans() {
     save.vendorEditorOpen=false;
     save.readOnly=true;
     assert(Recovery::planSave(save).action==Save::reject);
+    // A damaged earlier HEAD cannot block a portable copy of the separately
+    // verified clean live graph, and cannot give it checkpoint authority.
+    save.recoveryExportOfCurrentGraph=true;
+    assert(Recovery::planSave(save).action==Save::reject); // automatic HEAD save
+    save.automatic=false;
+    save.recoveryPending=true;
+    assert(Recovery::planSave(save).action==Save::captureInstalled);
+    save.directAuthorized=false;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.directAuthorized=true;save.channelIdInstalled=false;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.channelIdInstalled=true;save.retainedNative=true;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.retainedNative=false;save.retainedOfflinePending=true;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.retainedOfflinePending=false;save.recoveryPending=false;
+    save.recoveryExportOfCurrentGraph=false;
+    save.automatic=true;
     save.readOnly=false;
     save.channelIdInstalled=false;
     assert(Recovery::planSave(save).action==Save::unchanged);
@@ -3684,6 +3702,17 @@ static void checkLiveControlsCheckpoint() {
     assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
     assert(loaded.masterGain==.25f&&states[0].bytes==blob.bytes);
     assert(!studio.getChildFile("Mixer custom name - live snapshot.smix").exists());
+    // A clean recovery export keeps its own UUID, even if a slot identifier
+    // happens to collide with the previous checkpoint. Never borrow old FX.
+    auto cleanWorkspace=live;
+    cleanWorkspace.id="33333333-4444-4555-8666-777777777777";
+    const auto cleanFile=studio.getChildFile("Recovered mixer.smix");
+    assert(store.exportLiveSnapshot(cleanFile,cleanWorkspace,portable).isEmpty());
+    assert(!portable.usedVerifiedFx&&portable.omittedFx==1);
+    assert(NativeMixerSessionStore::readFile(cleanFile,loaded,states).isEmpty());
+    assert(loaded.id==cleanWorkspace.id&&loaded.inserts.empty()&&states.empty());
+    assert(head.loadFileAsString()==generation);
+    assert(store.load(loaded,states).isEmpty()&&loaded.id==doc.id&&states.size()==1&&states[0].bytes==blob.bytes);
     const auto exactHash=juce::SHA256(exactFile);
     auto unknown=live;
     unknown.inserts[0].instanceId="g5c-777";

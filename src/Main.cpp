@@ -9396,6 +9396,10 @@ private:
         armix::session::CheckpointStamp stamp;
     };
     std::optional<VendorSafePlayback> vendorSafePlayback_;
+    // A portable export of a clean recovery graph must not share the
+    // archived checkpoint's identity or import its hidden MIDI mappings.
+    // This UUID belongs only to the clean workspace; HEAD stays untouched.
+    juce::String vendorSafeWorkspaceExportId_;
     VendorSafePlayback safePlaybackReceipt() const noexcept {
         return {engine_.dryRoutingLabEpoch(),workspaceGeneration_,engine_.sessionCheckpointStamp()};
     }
@@ -9459,6 +9463,8 @@ private:
         mixerSessionRecoveryPending_=true; // preserve previous checkpoint and crash journal
         mixerSessionStatus_="STARTUP_FX_SAFE_PLAYBACK";
         mixerSessionError_.clear();
+        if(!vendorSafePlayback_||vendorSafePlayback_->workspace!=workspaceGeneration_||vendorSafeWorkspaceExportId_.isEmpty())
+            vendorSafeWorkspaceExportId_=juce::Uuid().toDashedString().toLowerCase();
         vendorSafePlayback_=safePlaybackReceipt();
         diagnostics_.record("STARTUP_FX_SAFE_PLAYBACK","Verified fresh source-none mixer; saved session and vendor journal preserved");
         emitNotice("Your previous mixer is saved. A clean mixer is ready without the old plug-ins.",false);
@@ -13788,11 +13794,17 @@ private:
             return "Mixer snapshot worker is busy";
         using Store=armix::session::NativeMixerSessionStore;
         armix::session::MixerSessionDocument doc;
+        const bool safeExport=vendorSafeWorkspaceCurrent()&&vendorSafeWorkspaceExportId_.isNotEmpty();
+        const auto epoch=engine_.dryRoutingLabEpoch(),workspace=workspaceGeneration_;
         const auto error=engine_.captureLiveMixerControls(doc);
         if(error.isNotEmpty())return error;
-        doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
+        if(safeExport&&(!vendorSafeWorkspaceCurrent()||epoch!=engine_.dryRoutingLabEpoch()||workspace!=workspaceGeneration_))
+            return "Mixer changed during recovery export";
+        doc.id=safeExport?vendorSafeWorkspaceExportId_:
+            mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
         doc.savedMs=juce::Time::currentTimeMillis();
-        if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
+        if(safeExport){doc.hotkeys.clear();doc.midiMappings=juce::var{};}
+        else if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
         doc.soundPadBank=soundPad_.captureBank();
         for(auto& insert:doc.inserts)
             if(resolveStoredFxIdentity(insert,true).isNotEmpty())
@@ -13851,9 +13863,15 @@ private:
         save.graphPending=engine_.isGraphSwitchPending();
         save.deviceBusy=deviceApply_.busy();
         save.vendorEditorOpen=logicalVendorEditor_.has_value();
-        save.readOnly=logicalMixer_.readOnly();
         save.channelIdInstalled=static_cast<bool>(
             live.getProperty("nativeChannelIdPcmActive",false));
+        // Export the admitted current clean graph even if the *previous*
+        // checkpoint is damaged. Do not allow this exception on HEAD saves.
+        const bool safeExport=!automatic&&save.channelIdInstalled&&vendorSafeWorkspaceCurrent()&&
+            vendorSafeWorkspaceExportId_.isNotEmpty();
+        const auto exportEpoch=engine_.dryRoutingLabEpoch(),exportWorkspace=workspaceGeneration_;
+        save.recoveryExportOfCurrentGraph=safeExport;
+        save.readOnly=logicalMixer_.readOnly();
         save.m4Installed=session.getProperty("authority","").toString()=="M4";
         save.secondaryArmed=engine_.secondaryArmed();
         save.retainedNative=engine_.hasRetainedNativeSession();
@@ -13955,10 +13973,14 @@ private:
         if(fallback&&(!startupFallbackCheckpointReady()||
            !armix::session::MixerDeviceBindingPolicy::sameVerifiedPhysicalAsioMain(doc.binding,doc.outputs)))
             return "Fallback checkpoint no longer matches verified hardware MAIN";
-        doc.id=!fallback&&mixerSessionId_.isNotEmpty()?mixerSessionId_:
-            juce::Uuid().toDashedString().toLowerCase();
+        if(safeExport&&(!vendorSafeWorkspaceCurrent()||exportEpoch!=engine_.dryRoutingLabEpoch()||
+           exportWorkspace!=workspaceGeneration_))return "Mixer changed during recovery export";
+        doc.id=safeExport?vendorSafeWorkspaceExportId_:
+            !fallback&&mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
         // Shortcut entries are additive .smix data, never callback state.
-        if(hotkeys_.activeSession()==doc.id)
+        // The old checkpoint's project mappings do not belong to this graph.
+        if(safeExport){doc.hotkeys.clear();doc.midiMappings=juce::var{};}
+        else if(hotkeys_.activeSession()==doc.id)
             doc.hotkeys=hotkeys_.sessionEntries();
         doc.soundPadBank=soundPad_.captureBank();
         // Use the verified installed vendor identity; never load using a
