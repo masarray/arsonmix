@@ -33,7 +33,7 @@ on:
       # Only the native WebView bridge can trigger Windows; pure GUI/CSS uses Chromium + Pages.
       - 'web/bridge.js'
       - 'web/monitor.js'
-      - 'tests/*.cpp'
+      - 'tests/**/*.cpp' # includes nested native probes, matching required merge gate
       - 'scripts/package_native_windows.ps1'
       - 'scripts/build_verify_windows_installer.ps1'
       - 'installer/**'
@@ -91,7 +91,7 @@ on:
       - 'tools/rappson/dsp/**'
       - 'web/bridge.js'
       - 'web/monitor.js'
-      - 'tests/*.cpp'
+      - 'tests/**/*.cpp' # includes nested native probes, matching required merge gate
       - 'scripts/package_native_windows.ps1'
       - 'scripts/build_verify_windows_installer.ps1'
       - 'installer/**'
