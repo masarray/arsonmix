@@ -85,6 +85,9 @@ public:
         bool catalogBusy = false;
         bool graphPending = false;
         bool readOnly = false;
+        // Explicit export of a verified clean recovery workspace, independent
+        // of the damaged/quarantined previous checkpoint.
+        bool recoveryExportOfCurrentGraph = false;
         bool deviceBusy = false;
         bool vendorEditorOpen = false;
         bool channelIdInstalled = false;
@@ -113,7 +116,12 @@ public:
                     "Mixer is busy. Try again after the current operation."};
         if(c.vendorEditorOpen)
             return {SaveAction::reject, "Close the vendor FX editor to save its settings first"};
-        if(c.readOnly)
+        const bool isolatedExport=c.recoveryExportOfCurrentGraph&&!c.automatic&&
+            c.channelIdInstalled&&c.physicalOpen&&c.directAuthorized&&!c.retainedNative&&
+            !c.retainedOfflinePending&&!c.mainInterrupted;
+        if(c.recoveryExportOfCurrentGraph&&!isolatedExport)
+            return {SaveAction::reject,"Verified recovery mixer changed before export"};
+        if(c.readOnly&&!isolatedExport)
             return {SaveAction::reject,
                     "Saved mixer recovery required before writing a new session"};
         if(c.retainedOfflinePending) {

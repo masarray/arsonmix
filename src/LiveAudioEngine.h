@@ -998,6 +998,26 @@ public:
     bool sameRetainedAsioDriver() {
         return acceptedMixerBinding_&&matchesPinnedAsioDriver(acceptedMixerBinding_->playback);
     }
+    // CONTROL-only: announce a virtual ASIO MAIN only from the installed,
+    // callback-observed pair and accepted named binding. The driver name
+    // alone does not distinguish speakers from its virtual WDM endpoints.
+    bool verifiedMainIsVirtualAsio() const {
+        if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO"||
+           !directFence_.permitted()||!dryRoutingLab_.channelIdPhysicalPcmActive()||
+           !dryRoutingLab_.nativeBusOutputObserved())return false;
+        const auto pair=dryRoutingLab_.acceptedMainCallbackPair();
+        const auto& binding=*acceptedMixerBinding_;
+        juce::BigInteger pins;pins.parseString(binding.outputMask,16);
+        const auto isVirtual=[&](int ordinal){
+            if(ordinal<0)return false;
+            int pin=pins.findNextSetBit(0);
+            while(ordinal>0&&pin>=0){pin=pins.findNextSetBit(pin+1);--ordinal;}
+            if(pin<0||pin>=binding.outputNames.size())return false;
+            const auto label=binding.outputNames[pin].toLowerCase();
+            return label.contains("vb-audio")||label.contains("virtual cable")||label.contains("virtual audio");
+        };
+        return isVirtual(pair[0])&&isVirtual(pair[1]);
+    }
     // Cold restore has no retained render graph. It must still prove the
     // selected, pre/post-open pinned ASIO driver, never a name-only route.
     bool matchesPinnedAsioDriver(const juce::String& playback) {

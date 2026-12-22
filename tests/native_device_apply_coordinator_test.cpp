@@ -330,6 +330,34 @@ int main() {
     observed.deviceRate=48000.;
     observed.deviceBuffer=256;
     assert(Coordinator::matchesApplied(request,candidate,observed));
+    // Field replay: sixteen advertised outputs, only two active.
+    auto chosen=request;chosen.capture=chosen.playback="ASIO4ALL v2";
+    chosen.assignMain=false;chosen.rate=44100.;chosen.block=512;
+    auto active=candidate;
+    active.inputDeviceName=active.outputDeviceName=chosen.playback;
+    active.inputChannels.setBit(1);
+    active.sampleRate=44100;active.bufferSize=512;
+    auto actual=observed;
+    actual.deviceName=chosen.playback;
+    actual.actual=active;actual.activeInputs=active.inputChannels;
+    actual.deviceRate=44100.;actual.deviceBuffer=512;
+    actual.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
+    for(int i=2;i<16;++i)actual.outputNames.add("Advertised inactive "+juce::String(i));
+    assert(Coordinator::soleExplicitAsioMainPair(chosen,active,actual,true));
+    assert(!Coordinator::soleExplicitAsioMainPair(chosen,active,actual,false));
+    auto ambiguous=actual;
+    ambiguous.activeOutputs.setBit(2);ambiguous.activeOutputs.setBit(3);
+    ambiguous.actual.outputChannels=ambiguous.activeOutputs;
+    auto full=active;full.outputChannels=ambiguous.activeOutputs;
+    assert(!Coordinator::soleExplicitAsioMainPair(chosen,full,ambiguous,true));
+    auto duplicate=actual;duplicate.outputNames.set(15,"VB-Audio Point 1");
+    assert(!Coordinator::soleExplicitAsioMainPair(chosen,active,duplicate,true));
+    auto reversed=actual;reversed.outputNames.set(0,"VB-Audio Point 2");reversed.outputNames.set(1,"VB-Audio Point 1");
+    assert(!Coordinator::soleExplicitAsioMainPair(chosen,active,reversed,true));
+    auto unrelated=actual;unrelated.outputNames.set(1,"Other device 2");
+    assert(!Coordinator::soleExplicitAsioMainPair(chosen,active,unrelated,true));
+    auto wrongDriver=actual;wrongDriver.deviceName="Unselected ASIO";
+    assert(!Coordinator::soleExplicitAsioMainPair(chosen,active,wrongDriver,true));
     // The same verified driver negotiated another period. Permit its real
     // format, never an inconsistent device/manager snapshot or another ASIO driver.
     observed.actual.bufferSize=observed.deviceBuffer=128;

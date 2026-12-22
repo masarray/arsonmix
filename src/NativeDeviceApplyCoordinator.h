@@ -240,6 +240,7 @@ public:
         juce::AudioDeviceManager::AudioDeviceSetup actual;
         juce::String backend, deviceName, deviceType;
         bool open=false;
+        juce::StringArray outputNames;
         juce::BigInteger activeInputs,activeOutputs;
         double deviceRate=0.;
         int deviceBuffer=0;
@@ -257,6 +258,7 @@ public:
             evidence.deviceType=device->getTypeName();
             evidence.activeInputs=device->getActiveInputChannels();
             evidence.activeOutputs=device->getActiveOutputChannels();
+            evidence.outputNames=device->getOutputChannelNames();
             evidence.deviceRate=device->getCurrentSampleRate();
             evidence.deviceBuffer=device->getCurrentBufferSizeSamples();
         }
@@ -291,6 +293,30 @@ public:
             live.activeOutputs.countNumberOfSetBits()>=2&&
             std::abs(live.deviceRate-a.sampleRate)<=1.&&
             live.deviceBuffer==a.bufferSize;
+    }
+
+    // Explicit Apply of the one enabled, uniquely named stereo pair
+    // authorizes MAIN even for a virtual endpoint. Inactive advertised pins
+    // are not routes. Automatic restart and Pins Apply do not use this.
+    static bool soleExplicitAsioMainPair(const Request& requested,
+            const juce::AudioDeviceManager::AudioDeviceSetup& candidate,
+            const AppliedReadback& live,bool allow) {
+        if(!allow||requested.backend!="ASIO"||requested.assignMain||
+           !matchesApplied(requested,candidate,live,false)||
+           live.activeOutputs.countNumberOfSetBits()!=2)return false;
+        const int left=live.activeOutputs.findNextSetBit(0);
+        const int right=live.activeOutputs.findNextSetBit(left+1);
+        if(left<0||right<=left||right>=live.outputNames.size())return false;
+        const auto& names=live.outputNames;
+        if(uniqueNamedPin(names,names[left])!=left||uniqueNamedPin(names,names[right])!=right)
+            return false;
+        const auto l=names[left].trim().toLowerCase(),r=names[right].trim().toLowerCase();
+        const auto paired=[&](const juce::String& a,const juce::String& b){
+            if(!l.endsWith(a)||!r.endsWith(b))return false;
+            const auto stem=l.dropLastCharacters(a.length());
+            return stem.isNotEmpty()&&stem==r.dropLastCharacters(b.length());
+        };
+        return paired(" 1"," 2")||paired(" l"," r")||paired(" left"," right");
     }
 
     struct RollbackReadback {
@@ -630,7 +656,7 @@ public:
     }
 
     ApplyResult execute(juce::AudioDeviceManager& manager,const ApplyPlan& plan,
-                        const ApplyHooks& hooks,bool bindOpenWasapi=false) {
+                        const ApplyHooks& hooks,bool bindOpenWasapi=false,bool allowSoleAsioMainPair=false) {
         if(activePurpose()!=Purpose::explicitApply)
             return {Outcome::rejected,"Audio device Apply requires the active transaction"};
         if(plan.error.isNotEmpty() || plan.requested.confirmRetainedPinMapping)
@@ -752,9 +778,16 @@ public:
             if(const auto identity=verifySuggestedRender(r);identity.isNotEmpty())error=identity;
             else if(!matchesApplied(r,candidate,actual,false))
                 error="Driver identity or physical pin readback mismatch; device setting was not accepted";
-            else if(!matchesApplied(r,candidate,actual))
-                phase("NEGOTIATED_FORMAT | "+juce::String(actual.deviceRate)+" Hz / "+
-                      juce::String(actual.deviceBuffer)+" samples");
+            else {
+                if(!matchesApplied(r,candidate,actual))
+                    phase("NEGOTIATED_FORMAT | "+juce::String(actual.deviceRate)+" Hz / "+
+                          juce::String(actual.deviceBuffer)+" samples");
+                if(!explicitPairStillIdentified&&!plan.returningAsioPins&&
+                   soleExplicitAsioMainPair(r,candidate,actual,allowSoleAsioMainPair)) {
+                    explicitPairStillIdentified=true;
+                    phase("SOLE_ACTIVE_ASIO_MAIN_PAIR");
+                }
+            }
         }
 
         return complete(std::move(error),changedPins,[&] {

@@ -835,6 +835,15 @@ public:
                      smartIoToast.local("Your audio device disconnected. I'll check whether it returns.",
                                        "Perangkat audio terlepas. Saya cek apakah bisa tersambung lagi."));
     }
+    bool narrateVirtualAsioMain(const juce::String& name){
+        if(!assistantHostShowing()||audioPanel.isVisible()||smartIoStartup||smartIoSwitch||
+           smartIoSwitchAwaitingConsent||smartIoRequest.isNotEmpty()||
+           !smartIoToast.canNarrateAudioWarning())return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,name,
+            smartIoToast.local("Audio is routed to a virtual cable, not a speaker. To listen directly, choose your Windows speakers in Audio Device.",
+                               "Audio diarahkan ke kabel virtual, bukan speaker. Agar bisa dengar langsung, pilih speaker Windows di Perangkat Audio."));
+    }
     bool playerRibbonVisible()const noexcept{return playerToggle.isShowing();}
     void setPlayerRibbonTransport(bool playing,bool hasTracks,bool hasPrevious){
         playerToggle.setButtonText(playing?"Pause":"Play");
