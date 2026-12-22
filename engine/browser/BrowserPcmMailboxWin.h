@@ -93,7 +93,12 @@ struct BrowserPcmMailbox final {
             const auto& p=packets[static_cast<unsigned>(r)%slots];
             if((state&1)&&p.generation==state&&p.frames>0&&p.frames<=packetFrames){
                 const float* pcm[]={p.left,p.right};
-                copied+=static_cast<unsigned>(source.push(pcm,static_cast<int>(p.frames)));
+                // Do not retire a packet unless its complete stereo payload
+                // fits. The next bounded worker pump retries; stale/inactive
+                // generations still retire below, so stop/restart cannot hang.
+                const auto result=source.admitPacket(pcm,static_cast<int>(p.frames));
+                if(result==BrowserPcmSource::PacketAdmission::Backpressure)break;
+                if(result==BrowserPcmSource::PacketAdmission::Accepted)copied+=p.frames;
             }
             InterlockedExchange64(&read,r+1);
         }
@@ -143,3 +148,4 @@ private:
 };
 } // namespace armix::browser
 #endif
+

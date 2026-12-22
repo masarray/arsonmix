@@ -115,6 +115,30 @@ public:
         for (auto& x : previous_) x = 0.f;
     }
 
+    // Single producer only: packet admission is lossless when complete
+    // packets may remain in an upstream bounded mailbox for a later pump.
+    int availableWriteFrames() const noexcept
+    {
+        const auto w = write_.load(std::memory_order_relaxed);
+        const auto r = read_.load(std::memory_order_acquire);
+        return capacity_ - static_cast<int>(std::min<std::uint64_t>(w - r, capacity_));
+    }
+
+    std::uint64_t publishedWriteFrames() const noexcept
+    {
+        return write_.load(std::memory_order_acquire);
+    }
+
+    // Consumer only, opt-in by Browser recovery; never reprime a healthy
+    // stream or change another device bridge's established latency.
+    bool increaseUnprimedTarget(std::uint64_t target) noexcept
+    {
+        if (primed_ || target <= targetFill_ ||
+            target + taps * 2 >= static_cast<std::uint64_t>(capacity_ / 2)) return false;
+        targetFill_ = target;
+        return true;
+    }
+
     // SPSC producer. Never overwrite unconsumed frames: overflow drops newest
     // producer frames and counts the exact number lost.
     int push (const float* const* capture, int sourceChannels, int frames) noexcept
@@ -171,14 +195,22 @@ public:
     // Render-clock consumer, sample-accurate bounded streaming polyphase FIR.
     void pull (float* const* render, int outputChannels, int frames) noexcept
     {
-        if (frames <= 0 || render == nullptr || outputChannels < 1) return;
+        (void)pullWithReceipt(render, outputChannels, frames, nullptr);
+    }
+
+    // Browser-specific receipt uses the same render implementation.
+    bool pullWithReceipt (float* const* render, int outputChannels, int frames,
+                          std::uint64_t* observedSourceWrite) noexcept
+    {
+        if (frames <= 0 || render == nullptr || outputChannels < 1) return false;
         if (capacity_ == 0)
         {
             for (int c = 0; c < outputChannels; ++c)
                 if (render[c]) std::fill_n (render[c], frames, 0.f);
-            return;
+            return false;
         }
         const auto w = write_.load (std::memory_order_acquire);
+        if (observedSourceWrite) *observedSourceWrite = w;
         auto r = read_.load (std::memory_order_relaxed);
         const auto fill = w - r;
         if (!primed_ && fill >= targetFill_ + taps)
@@ -268,6 +300,7 @@ public:
         // Publish priming/underflow counts for the completed interval before
         // CONTROL may use it as startup playback proof.
         outputCount_.fetch_add (static_cast<std::uint64_t> (frames), std::memory_order_release);
+        return missing != 0;
     }
 
     Status status() const noexcept
