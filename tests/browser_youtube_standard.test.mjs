@@ -301,7 +301,7 @@ test('status bar reports actual network cancellations and not a synthetic YouTub
     assert.match(handler, /const auto standard=armix_ad_filter_standard_match\([^;]+\);/);
     assert.match(handler, /const bool blocked=standard>=0\?standard==1:\s*armix_ad_filter_match\([^;]+\)!=0;/);
     assert.match(handler, /#else\s*const bool blocked=armix_ad_filter_match\([^;]+\)!=0;\s*#endif/);
-    assert.match(handler, /if\(!blocked\)return RV_CONTINUE;\s*networkBlocks_\.fetch_add\(1,std::memory_order_relaxed\);\s*return RV_CANCEL;/);
+    assert.match(handler, /if\(!blocked\)return RV_CONTINUE;\s*recordBlock\(browser,url\);\s*return RV_CANCEL;/);
     assert.match(broker,/blocked\)<<Mail::adNetworkCountShift/);
     assert.match(mailbox,/adNetworkCountMask&mediaTokenMask\)==0/);
     assert.match(panel,/if\(flags&Mail::adNetworkReceiptProtocol\)[\s\S]*?if\(count>0\)text\+=/);
@@ -385,7 +385,7 @@ test('reviewed Standard stubs retain original URL and normal browser CORS, never
  assert.match(response,/SetHeaderByName\("X-Content-Type-Options","nosniff",true\)/);
  assert.doesNotMatch(response,/Access-Control-Allow-Origin|SetURL|SetHeaderByName\("Location"/);
  const filter=broker.split('class StandardResourceRequest final')[1].split('CefRefPtr<CefRequestHandler> GetRequestHandler')[0];
- assert.match(filter,/armix_ad_filter_standard_decide/);assert.match(filter,/decision==1\)\{owner_->networkBlocks_\.fetch_add/);
+ assert.match(filter,/armix_ad_filter_standard_decide/);assert.match(filter,/decision==1\)\{owner_->recordBlock\(browser,url\);return RV_CANCEL;\}/);
  assert.match(filter,/kind==1&&payload\.mime==1/);assert.match(filter,/kind==4&&payload\.mime==2/);
  assert.match(filter,/kind==2&&payload\.mime==3/);assert.match(filter,/kind==2&&payload\.mime==4/);
  assert.match(filter,/GetHeaderByName\("Range"\)/);assert.match(filter,/request->GetURL\(\)\.ToString\(\)!=url_/);
@@ -393,4 +393,16 @@ test('reviewed Standard stubs retain original URL and normal browser CORS, never
  assert.match(filter,/networkReplacements_\.fetch_add/);assert.match(filter,/owner_->filterActive_\.load/);assert.match(filter,/owner_->isSiteExcepted/);
  assert.doesNotMatch(filter,/SetURL|Reload|pausePageMedia|audio_|RT_MEDIA/);
  assert.match(broker,/return new StandardResourceRequest\(this,origin\);/);
+});
+
+
+test('only cancellation receipts feed the local per-site URL list', () => {
+    const method=broker.split('void recordBlock(')[1].split('bool filterWanted_')[0];
+    assert.equal((method.match(/networkBlocks_\.fetch_add/g)||[]).length,1);
+    assert.match(method,/CefParseURL\(top->GetURL\(\),site\)/);
+    assert.match(method,/blockedLog_->record\(host,safe\)/);
+    assert.doesNotMatch(method,/request\.(query|fragment|username|password)/);
+    const panel=read('src/browser/NativeBrowserWorkspace.h');
+    assert.match(panel,/blockedRequestsForSite\(out.host,lastObservedUrl_\)/);
+    assert.match(panel,/paintedUrl!=lastConfirmedUrl_/);
 });

@@ -1,11 +1,14 @@
 name: Browser Shields CEF qualification
 on:
   push:
-    branches: ['feature/brave-shields-upstream-profile']
+    branches: ['feature/brave-shields-upstream-profile', 'feature/brave-shields-blocked-detail']
     paths:
       - '.github/workflows/browser-shields-cef-qualification.yml'
       - 'tools/browser-source-probe/document_filter_*.inc'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
+      - 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'
+      - 'engine/browser/BrowserBlockedRequests*.h'
+      - 'tools/browser-source-probe/ad_filter/fixtures/document/**'
 permissions:
   contents: read
 concurrency:
@@ -79,6 +82,7 @@ jobs:
           $env:ARMIX_BRAVE_DOCUMENT_PROFILE = Join-Path $fixture 'profile.json'
           $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256 = (Get-Content (Join-Path $fixture 'profile.sha256') -Raw).Trim()
           $env:ARMIX_BRAVE_DOCUMENT_FIXTURE = '1'
+          $env:ARMIX_BLOCKED_LOG_FIXTURE = '1'
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
           Push-Location $filter
           try {

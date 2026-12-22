@@ -68,7 +68,7 @@ int main(int argc,char** argv){
     if(tracker->isVisible()||exception->isVisible()||p.getHeight()!=Panel::collapsedHeight||
        !capture(p,out.getChildFile("shields-collapsed.png")))return 11;
     global->onClick();
-    if(!defaults->isVisible()||p.getHeight()!=Panel::collapsedHeight+38||
+    if(!defaults->isVisible()||p.getHeight()!=Panel::collapsedHeight+76||
        !capture(p,out.getChildFile("shields-global.png")))return 12;
     s.active=false;s.status="Filter global mati";s.canInspect=false;
     Panel off(read,toggle,inspect,site);
@@ -84,11 +84,23 @@ int main(int argc,char** argv){
     s.scriptAvailable=true;s.scriptBlocked=false;s.scriptUrl="https://www.radio-singapore.com/beam-fm";
     int scriptRequests=0;juce::String scriptTarget;bool requestedBlock=false;
     Panel scriptReady(read,toggle,inspect,site,[&](const juce::String& url,bool block){++scriptRequests;scriptTarget=url;requestedBlock=block;});
-    auto* script=control(scriptReady,"Blokir JavaScript situs ini; dapat mengganggu video");
+    auto* script=control(scriptReady,"Matikan JavaScript situs ini; pemblokir iklan terpisah");
     if(!script||!script->isVisible()||script->getToggleState()||!capture(scriptReady,out.getChildFile("shields-script-ready.png")))return 19;
     script->onClick();
     if(scriptRequests!=1||scriptTarget!=s.scriptUrl||!requestedBlock||script->getToggleState())return 20;
     s.scriptAvailable=false;
+    s.blockedAvailable=true;s.counter="3";
+    s.blockedUrls={"https://googleads.g.doubleclick.net/pagead/id","https://static.doubleclick.net/instream/ad_status.js","https://www.youtube.com/pagead/fixture"};
+    Panel details(read,toggle,inspect,site);
+    auto* list=control(details,"Lihat daftar permintaan situs yang diblokir");
+    auto* listBack=control(details,"Kembali ke Shields");
+    if(!list||!listBack||!list->isVisible()||listBack->isVisible())return 21;
+    list->onClick();
+    if(details.getHeight()!=204||!listBack->isVisible()||list->isVisible()||
+       !capture(details,out.getChildFile("shields-blocked-detail.png")))return 22;
+    listBack->onClick();
+    if(details.getHeight()!=Panel::expandedHeight||!list->isVisible()||listBack->isVisible())return 23;
+    s.blockedAvailable=false;s.blockedUrls.clear();
     // Native CallOutBox in the production LookAndFeel: actual icon and
     // pointer geometry, no mock screenshot. Use a deterministic toolbar host.
     struct ToolbarHost final:juce::Component {

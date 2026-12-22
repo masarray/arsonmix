@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'engine/browser/BrowserShieldsSiteExceptions.h'
+      - 'engine/browser/BrowserBlockedRequests*.h'
+      - 'tests/browser_blocked_requests_test.cpp'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
       - 'tests/browser_shields_site_exceptions_test.cpp'
       - 'tests/browser_youtube_standard.test.mjs'
@@ -27,5 +29,9 @@ jobs:
           result=0
           "$RUNNER_TEMP/site-policy-test" $'www.youtube.com\nother.test\n' || result=$?
           test "$result" -eq 2
+      - name: Verify bounded blocked-request diagnostics
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/browser_blocked_requests_test.cpp -o "$RUNNER_TEMP/blocked-requests-test"
+          "$RUNNER_TEMP/blocked-requests-test"
       - name: Verify broker policy and existing page-script path
         run: node --test tests/browser_youtube_standard.test.mjs
