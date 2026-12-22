@@ -396,9 +396,12 @@ class PagesPublicOriginTest(unittest.TestCase):
                             self.assertEqual('rel="next"' in html, position[-1]+1 < len(position[-2]))
                             self.assertEqual('rel="prev"' in html, position[-1] > 0)
                     if route in ("guide/", "id/guide/", "effects/", "id/effects/"):
-                        self.assertEqual(html.count('class="visual-lesson"'), 17)
+                        self.assertEqual(html.count('class="visual-lesson"'),
+                                         len(NATIVE_FX_GUIDES) + len(FACTORY_GUIDES))
                         self.assertIn('class="fx-jump"', html)
                         self.assertIn('id="fx-factory"', html)
+                        factory_cards = html.split('id="fx-factory"', 1)[1].split('</section>', 1)[0]
+                        self.assertNotIn('factory-arson-eq/', factory_cards)
                     if route in ("guide/", "id/guide/"):
                         self.assertLess(html.index('id="mixer-guide"'), html.index('id="fx-library"'))
                     if route in articles and articles[route].get("practice"):
