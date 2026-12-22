@@ -308,6 +308,13 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn("save.secondaryArmed=true;",unit)
         self.assertIn("save.workerBusy=true;",unit)
 
+    def test_antivals_embedded_native_caption_starts_system_move(self):
+        binding=HOST.split("antiVals->bindHostCaption(",1)[1].split("#else",1)[0]
+        self.assertIn("isPopupPrimaryButtonDown()",binding)
+        self.assertIn("postPopupCaptionMove(peer->getNativeHandle())",binding)
+        self.assertNotIn("WM_NCLBUTTONDOWN",binding)
+        self.assertIn("::PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION",WIN32)
+
     def test_borderless_single_surface_fx_and_os_window_drag(self):
         builder=(ROOT/"scripts/build_approved_native_gui.py").read_text(encoding="utf-8")
         script=(ROOT/"web/approved-floating-fx-bridge.js").read_text(encoding="utf-8")
