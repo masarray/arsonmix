@@ -170,7 +170,10 @@ test('production broker registers static code for new documents without opening 
     assert.match(integration,/youtube_standard_script\.inc/);
     assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
     assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
-    assert.match(broker,/Never cancel navigations, media, subframes, styles, or fetch\/XHR/);
+    const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
+    assert.doesNotMatch(types,/RT_MEDIA|RT_MAIN_FRAME|RT_SUB_FRAME/);
+    assert.match(types,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)[\s\S]*RT_XHR[\s\S]*#endif/);
+    assert.match(broker,/request->GetMethod\(\)!="GET"/);
 });
 
 test('broker arms the persisted filter preference at document start with a bounded YouTube navigation wait', () => {
