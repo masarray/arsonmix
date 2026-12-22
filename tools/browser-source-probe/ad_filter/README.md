@@ -25,7 +25,7 @@ state without a cancellation count.
 
 This is not the full Brave Shields product. The new FIELD companion builds
 Brave's locked adblock-rust with the official Standard profile from an
-authenticated isolated Brave client. Its two classified engines and static CSS
+authenticated isolated Brave client. Its two classified engines and cosmetic data
 are compiled at build time, with exact input bytes and receipt in
 AD-FILTER-SOURCES.zip; a missing or failed Standard engine is never reported as
 active via an EasyList fallback. Older released companions keep pinned EasyList.
@@ -33,8 +33,7 @@ active via an EasyList fallback. Older released companions keep pinned EasyList.
 The Standard adapter cancels matching HTTP(S) script/image GET requests and
 third-party stylesheet, font, XHR/fetch and ping GET requests only. Legacy
 EasyList scope is unchanged. Navigation, downloads, subframe navigation,
-audio/video and non-GET requests are not cancelled. Brave's live component updater, redirect responses, general
-scriptlets and native privacy protections are not bundled. No live YouTube
+audio/video and non-GET requests are not cancelled. Reviewed official no-op script/CSS and tiny image replacements are served locally at the same URL. Generic class/ID cosmetic queries come from the actual engine with document-specific exceptions, and a bounded reversible literal procedural subset is supported. An explicitly typed navigation can remove marketing parameters only when the additional engine actually authorizes the exact reduction. Media, authentication and unknown signed parameters are not rewritten. Brave's live updater, general scriptlets and native privacy/farbling protections are not bundled. No live YouTube
 in-player parity is established; public distribution requires source/license
 and release custody review.
 
@@ -53,3 +52,4 @@ Filter decisions are outside the mixer and never run in the audio callback.
 Source fixtures exercise scope, opt-out and preservation of the content media
 path. The Windows FIELD smoke checks real mixer PCM and acknowledges filter
 toggles on a controlled page; that does not prove live YouTube ad coverage.
+

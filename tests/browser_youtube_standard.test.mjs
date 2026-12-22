@@ -372,3 +372,20 @@ test('site exception belongs to the top-level host, not the request or embedded 
     assert.match(broker, /return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
     assert.match(broker, /holdYouTubeNavigation\(url,wantYouTubePageScript\(\),/);
 });
+
+
+test('reviewed Standard stubs retain original URL and normal browser CORS, never media',()=>{
+ const response=broker.split('class LocalStubResponse final')[1].split('class WorkspaceClient;')[0];
+ assert.match(response,/SetStatus\(200\)/);assert.match(response,/SetHeaderByName\("Cache-Control","no-store",true\)/);
+ assert.match(response,/SetHeaderByName\("X-Content-Type-Options","nosniff",true\)/);
+ assert.doesNotMatch(response,/Access-Control-Allow-Origin|SetURL|SetHeaderByName\("Location"/);
+ const filter=broker.split('class StandardResourceRequest final')[1].split('CefRefPtr<CefRequestHandler> GetRequestHandler')[0];
+ assert.match(filter,/armix_ad_filter_standard_decide/);assert.match(filter,/decision==1\)\{owner_->networkBlocks_\.fetch_add/);
+ assert.match(filter,/kind==1&&payload\.mime==1/);assert.match(filter,/kind==4&&payload\.mime==2/);
+ assert.match(filter,/kind==2&&payload\.mime==3/);assert.match(filter,/kind==2&&payload\.mime==4/);
+ assert.match(filter,/GetHeaderByName\("Range"\)/);assert.match(filter,/request->GetURL\(\)\.ToString\(\)!=url_/);
+ assert.match(filter,/frame->GetURL\(\)\.ToString\(\)!=source_/);
+ assert.match(filter,/networkReplacements_\.fetch_add/);assert.match(filter,/owner_->filterActive_\.load/);assert.match(filter,/owner_->isSiteExcepted/);
+ assert.doesNotMatch(filter,/SetURL|Reload|pausePageMedia|audio_|RT_MEDIA/);
+ assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s*return new StandardResourceRequest\(this\);/);
+});

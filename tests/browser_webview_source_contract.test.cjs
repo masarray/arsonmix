@@ -494,3 +494,35 @@ test("Shields crest is drawn from acknowledged state and callout points to its t
  assert.doesNotMatch(chrome,/shadow\.strokePath/);
  assert.doesNotMatch(read("src/browser/BrowserShieldsPanel.h"),/r\.expanded\(float\(i\)\)/);
 });
+
+
+test("Brave tracking cleanup is real engine-backed explicit typed navigation only",()=>{
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ assert.match(host,/address\.onReturnKey=\[this\]\{navigate\(address\.getText\(\),true\);\};/);
+ const nav=host.split('void navigate(juce::String raw,bool privacyClean=false)')[1].split('void reloadPage()')[0];
+ assert.match(nav,/session\.send\(Action::navigate,privacyClean\?1:0,0,0,0,0,raw\)/);
+ const op=broker.split('case O::navigate:')[1].split('case O::back:')[0];
+ assert.match(op,/if\(e\.a==1\)url=cleanExplicitNavigation\(std::move\(url\)\);/);
+ const clean=broker.split('std::string cleanExplicitNavigation(')[1].split('void flushFilterNavigation()')[0];
+ assert.match(clean,/!filterWanted_/); assert.match(clean,/!filterActive_\.load/); assert.match(clean,/isSiteExcepted\(url\)/); assert.match(clean,/armix_ad_filter_standard_clean_navigation\(1,url\.data\(\)/);
+ assert.doesNotMatch(clean,/networkBlocks_|Reload|pausePageMedia|LoadURL/);
+ assert.equal((broker.match(/cleanExplicitNavigation\(/g)||[]).length,2);
+ const rust=read("tools/browser-source-probe/ad_filter/src/privacy_url.rs");
+ assert.match(rust,/let rewritten=result\.rewritten_url\?/);assert.match(rust,/exact_reduction\(url,&rewritten\)/);
+});
+test("Brave dynamic cosmetic IPC uses exact origin/nonce and broker-owned exceptions",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const renderer=read("tools/browser-source-probe/document_filter_renderer.inc");
+ const style=read("tools/browser-source-probe/document_filter_style.inc");
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ assert.match(broker,/nonce==documentGenericNonce_&&url==documentGenericUrl_/);
+ assert.match(broker,/documentGenericExceptions_->Copy\(\)/);
+ assert.match(broker,/!dictionary->GetBool\("generichide"\)/);
+ assert.match(renderer,/documentGenericRequest/);
+ assert.match(style,/MutationObserver/);
+ assert.match(style,/seen\.size >= 4096/);
+ assert.match(style,/!waiting/);
+ assert.doesNotMatch(style,/setInterval\(/);
+ assert.match(rust,/hidden_class_id_selectors\(classes,ids,&exceptions\)/);
+});

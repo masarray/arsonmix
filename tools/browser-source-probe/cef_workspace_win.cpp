@@ -20,6 +20,9 @@
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_frame.h"
+#include "include/cef_resource_handler.h"
+#include "include/cef_response.h"
+#include "include/cef_values.h"
 #include "include/cef_audio_handler.h"
 #include "include/cef_render_handler.h"
 #include "include/cef_display_handler.h"
@@ -52,6 +55,12 @@ extern "C" int armix_ad_filter_standard_ready();
 extern "C" int armix_ad_filter_standard_state();
 extern "C" int armix_ad_filter_standard_match(const char*,std::size_t,const char*,std::size_t,int);
 extern "C" std::size_t armix_ad_filter_document(int,const char*,std::size_t,char*,std::size_t);
+extern "C" std::size_t armix_ad_filter_generic(int,const char*,std::size_t,char*,std::size_t);
+extern "C" std::size_t armix_ad_filter_standard_clean_navigation(int,const char*,std::size_t,char*,std::size_t);
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+struct ArmixStubPayload{const unsigned char* data;std::size_t size;int mime;};
+extern "C" int armix_ad_filter_standard_decide(const char*,std::size_t,const char*,std::size_t,int,ArmixStubPayload*);
+#endif
 #endif
 
 namespace {
@@ -99,6 +108,28 @@ static_assert(!holdYouTubeNavigation("https://www.youtube.com.evil.example/",tru
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 #include "document_filter_renderer.inc"
 #endif
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+class LocalStubResponse final:public CefResourceHandler {
+public:
+    LocalStubResponse(CefRefPtr<CefBinaryValue> bytes,const char* mime):bytes_(bytes),mime_(mime){}
+    bool Open(CefRefPtr<CefRequest>,bool& handle_request,CefRefPtr<CefCallback>)override{handle_request=true;return true;}
+    void GetResponseHeaders(CefRefPtr<CefResponse> response,int64_t& length,CefString&)override{
+        response->SetStatus(200);response->SetStatusText("OK");response->SetMimeType(mime_);
+        response->SetHeaderByName("Cache-Control","no-store",true);
+        response->SetHeaderByName("X-Content-Type-Options","nosniff",true);
+        length=static_cast<int64_t>(bytes_->GetSize());
+    }
+    bool Read(void* out,int requested,int& read,CefRefPtr<CefResourceReadCallback>)override{
+        read=0;if(!out||requested<=0||offset_>=bytes_->GetSize())return false;
+        read=static_cast<int>(bytes_->GetData(out,std::min<std::size_t>(requested,bytes_->GetSize()-offset_),offset_));
+        offset_+=static_cast<std::size_t>(read);return read>0;
+    }
+    void Cancel()override{} // CEF sequenced reads, immutable owned bytes.
+private:
+    const CefRefPtr<CefBinaryValue> bytes_;const char* const mime_;std::size_t offset_{};
+    IMPLEMENT_REFCOUNTING(LocalStubResponse);
+};
+#endif
 class WorkspaceClient;
 class Tick final:public CefTask {
 public: explicit Tick(CefRefPtr<WorkspaceClient> c);
@@ -127,40 +158,61 @@ public:
     }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
-    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,
-                                  CefProcessId source,CefRefPtr<CefProcessMessage> message)override{
-        if(source!=PID_RENDERER||message->GetName()!=documentRequest)return false;
-        if(!browser_||!browser_->IsSame(browser)||!frame||!frame->IsMain()||
-           !filterWanted_||!armix_ad_filter_document_ready())return true;
-        auto args=message->GetArgumentList();
-        if(args->GetSize()!=2||args->GetType(0)!=VTYPE_STRING||args->GetType(1)!=VTYPE_STRING)return true;
+    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefProcessId source,CefRefPtr<CefProcessMessage> message)override{
+        const auto name=message->GetName();
+        if(source!=PID_RENDERER||(name!=documentRequest&&name!=documentGenericRequest))return false;
+        if(!browser_||!browser_->IsSame(browser)||!frame||!frame->IsMain()||!filterWanted_||!armix_ad_filter_document_ready())return true;
+        auto args=message->GetArgumentList();const bool generic=name==documentGenericRequest;
+        if(args->GetSize()!=(generic?4u:2u)||args->GetType(0)!=VTYPE_STRING||args->GetType(1)!=VTYPE_STRING)return true;
         const auto nonce=args->GetString(0).ToString(),url=args->GetString(1).ToString();
-        if(nonce.empty()||nonce.size()>20||!std::all_of(nonce.begin(),nonce.end(),
-             [](char c){return c>='0'&&c<='9';})||url.size()>4096||!webUrl(url)||
-           frame->GetURL().ToString()!=url||isSiteExcepted(url))return true;
-        // Separate from audio. No upstream executable payload crosses this IPC.
-        std::vector<char> out(256*1024);
-        const auto n=armix_ad_filter_document(1,url.data(),url.size(),out.data(),out.size());
-        if(!n)return true;
-        const auto data=CefParseJSON(out.data(),n,JSON_PARSER_RFC);
-        if(!data||data->GetType()!=VTYPE_DICTIONARY)return true;
-        const auto dictionary=data->GetDictionary();
-        if(dictionary->GetType("hide_selectors")!=VTYPE_LIST)return true;
-        const auto selectors=dictionary->GetList("hide_selectors");
-        const auto reply=CefProcessMessage::Create(documentReply);
-        const auto replyArgs=reply->GetArgumentList();
-        replyArgs->SetString(0,nonce);
-        replyArgs->SetString(1,url);
-        const auto bounded=CefListValue::Create();
-        for(std::size_t i=0, count=0;i<std::min<std::size_t>(selectors->GetSize(),512)&&count<128;++i){
-            if(selectors->GetType(i)!=VTYPE_STRING)continue;
-            const auto item=selectors->GetString(i);
-            if(!item.empty()&&item.length()<=1024)bounded->SetString(count++,item);
+        if(nonce.empty()||nonce.size()>20||!std::all_of(nonce.begin(),nonce.end(),[](char c){return c>='0'&&c<='9';})||url.size()>4096||!webUrl(url)||frame->GetURL().ToString()!=url||isSiteExcepted(url))return true;
+        auto bounded=[](CefRefPtr<CefListValue> source,std::size_t limit,std::size_t length){
+            auto next=CefListValue::Create();if(source)for(std::size_t i=0,count=0;i<source->GetSize()&&count<limit&&i<4*limit;++i){
+                if(source->GetType(i)!=VTYPE_STRING)continue;const auto item=source->GetString(i);
+                if(!item.empty()&&item.ToString().size()<=length)next->SetString(count++,item);
+            }return next;
+        };
+        auto reply=CefProcessMessage::Create(generic?documentGenericReply:documentReply);auto replyArgs=reply->GetArgumentList();replyArgs->SetString(0,nonce);replyArgs->SetString(1,url);
+        if(generic){
+            auto selectors=CefListValue::Create();const auto now=GetTickCount64();
+            // Only complete broker-owned exceptions for the exact document.
+            if(nonce==documentGenericNonce_&&url==documentGenericUrl_&&documentGenericExceptions_&&now-documentGenericLast_>=100&&args->GetType(2)==VTYPE_LIST&&args->GetType(3)==VTYPE_LIST){
+                auto cls=args->GetList(2),ids=args->GetList(3);documentGenericLast_=now;
+                if(cls->GetSize()<=32&&ids->GetSize()<=32){
+                    auto a=bounded(cls,32,128),b=bounded(ids,32,128);
+                    if(a->GetSize()==cls->GetSize()&&b->GetSize()==ids->GetSize()){
+                        auto dict=CefDictionaryValue::Create();dict->SetList("classes",a);dict->SetList("ids",b);dict->SetList("exceptions",documentGenericExceptions_->Copy());
+                        auto value=CefValue::Create();value->SetDictionary(dict);const auto json=CefWriteJSON(value,JSON_WRITER_DEFAULT).ToString();
+                        if(json.size()<=65536){
+                            if(documentGenericBuffer_.empty())documentGenericBuffer_.resize(256*1024);
+                            const auto n=armix_ad_filter_generic(1,json.data(),json.size(),documentGenericBuffer_.data(),documentGenericBuffer_.size());
+                            if(n){auto decoded=CefParseJSON(documentGenericBuffer_.data(),n,JSON_PARSER_RFC);if(decoded&&decoded->GetType()==VTYPE_LIST)selectors=bounded(decoded->GetList(),128,1024);}
+                        }
+                    }
+                }
+            }
+            replyArgs->SetList(2,selectors);frame->SendProcessMessage(PID_RENDERER,reply);return true;
         }
-        replyArgs->SetList(2,bounded);
-        frame->SendProcessMessage(PID_RENDERER,reply);
-        return true;
+        clearDocumentGeneric();
+        std::vector<char> out(256*1024);const auto n=armix_ad_filter_document(1,url.data(),url.size(),out.data(),out.size());
+        if(!n)return true;
+        const auto data=CefParseJSON(out.data(),n,JSON_PARSER_RFC);if(!data||data->GetType()!=VTYPE_DICTIONARY)return true;
+        const auto dictionary=data->GetDictionary();if(dictionary->GetType("hide_selectors")!=VTYPE_LIST)return true;
+        bool enableGeneric=false;
+        if(dictionary->GetType("generichide")==VTYPE_BOOL&&!dictionary->GetBool("generichide")&&dictionary->GetType("exceptions")==VTYPE_LIST){
+            auto exceptions=dictionary->GetList("exceptions");
+            if(exceptions->GetSize()<=2048){
+                auto complete=bounded(exceptions,2048,1024);
+                if(complete->GetSize()==exceptions->GetSize()){
+                    documentGenericExceptions_=complete;documentGenericNonce_=nonce;documentGenericUrl_=url;enableGeneric=true;
+                }
+            }
+        }
+        replyArgs->SetList(2,bounded(dictionary->GetList("hide_selectors"),128,1024));replyArgs->SetBool(3,enableGeneric);
+        auto procedural=CefListValue::Create();if(dictionary->GetType("procedural_actions")==VTYPE_LIST)procedural=bounded(dictionary->GetList("procedural_actions"),32,4096);
+        replyArgs->SetList(4,procedural);frame->SendProcessMessage(PID_RENDERER,reply);return true;
     }
+
 #endif
     CefRefPtr<CefRenderHandler> GetRenderHandler()override{return this;}
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
@@ -175,13 +227,61 @@ public:
 #endif
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+    // Per-resource state, one official engine evaluation on the CEF IO
+    // thread; no global pending-response map, no callbacks to audio.
+    class StandardResourceRequest final:public CefResourceRequestHandler {
+    public:
+        explicit StandardResourceRequest(WorkspaceClient* owner):owner_(owner){}
+        ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
+            body_=nullptr;mime_=nullptr;counted_=false;url_.clear();source_.clear();
+            if(!eligible(browser,frame,request))return RV_CONTINUE;
+            const int kind=WorkspaceClient::filterKind(request->GetResourceType());
+            if(!kind)return RV_CONTINUE;
+            const auto url=request->GetURL().ToString(),source=frame->GetURL().ToString();
+            ArmixStubPayload payload{};
+            const auto decision=armix_ad_filter_standard_decide(url.data(),url.size(),source.data(),source.size(),kind,&payload);
+            if(decision==1){owner_->networkBlocks_.fetch_add(1,std::memory_order_relaxed);return RV_CANCEL;}
+            if(decision!=2||!payload.data||!payload.size||payload.size>112||!request->GetHeaderByName("Range").empty())return RV_CONTINUE;
+            const char* mime=nullptr;
+            if(kind==1&&payload.mime==1)mime="application/javascript";
+            else if(kind==4&&payload.mime==2)mime="text/css";
+            else if(kind==2&&payload.mime==3)mime="image/gif";
+            else if(kind==2&&payload.mime==4)mime="image/png";
+            if(!mime)return RV_CONTINUE;
+            const auto bytes=CefBase64Decode(std::string(reinterpret_cast<const char*>(payload.data),payload.size));
+            if(!bytes||!bytes->GetSize()||bytes->GetSize()>83)return RV_CONTINUE;
+            body_=bytes;mime_=mime;url_=url;source_=source;return RV_CONTINUE;
+        }
+        CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request)override{
+            if(!body_||!mime_||!eligible(browser,frame,request)||!request->GetHeaderByName("Range").empty()||request->GetURL().ToString()!=url_||frame->GetURL().ToString()!=source_)return nullptr;
+            CefRefPtr<CefResourceHandler> response=new LocalStubResponse(body_,mime_);
+            if(!counted_){counted_=true;owner_->networkReplacements_.fetch_add(1,std::memory_order_relaxed);}
+            return response;
+        }
+    private:
+        bool eligible(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request)const{
+            if(!owner_->filterActive_.load(std::memory_order_acquire)||!browser||!request||!frame||request->GetMethod()!="GET")return false;
+            if(!owner_->siteExceptions_.empty()){
+                auto main=browser->GetMainFrame();if(!main||owner_->isSiteExcepted(main->GetURL().ToString()))return false;
+            }return true;
+        }
+        CefRefPtr<WorkspaceClient> owner_;CefRefPtr<CefBinaryValue> body_;const char* mime_{};
+        std::string url_,source_;bool counted_{};
+        IMPLEMENT_REFCOUNTING(StandardResourceRequest);
+    };
+#endif
     CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
         CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request,
         bool isNavigation,bool isDownload,const CefString&,bool&)override{
         if(!filterActive_.load(std::memory_order_acquire)||!request||isNavigation||isDownload||
            !filterKind(request->GetResourceType()))return nullptr;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        return new StandardResourceRequest(this);
+#else
         return this;
+#endif
     }
     cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,
         CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
@@ -317,6 +417,10 @@ public:
             const bool fragmentOnly=!view_.empty()&&paintedUrl_==url_&&
                 withoutFragment(url_)==withoutFragment(next);
             url_=std::move(next);
+#if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+            clearDocumentGeneric();
+            if(documentFilterActive_){auto message=CefProcessMessage::Create(documentRefresh);message->GetArgumentList()->SetBool(0,webUrl(url_)&&!isSiteExcepted(url_));frame->SendProcessMessage(PID_RENDERER,message);}
+#endif
             if(fragmentOnly){paintedUrl_=url_;publishPending_=true;}
         }
     }
@@ -485,6 +589,17 @@ private:
         return holdYouTubeNavigation(url,wantYouTubePageScript(),!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
 #endif
     }
+    std::string cleanExplicitNavigation(std::string url) const {
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        if(!filterWanted_||!filterActive_.load(std::memory_order_acquire)||url.size()>4096||url.find('?')==std::string::npos||isSiteExcepted(url))return url;
+        CefURLParts parts;
+        if(!CefParseURL(url,parts)||!CefString(&parts.username).empty()||!CefString(&parts.password).empty())return url;
+        std::array<char,4096> clean{};
+        const auto n=armix_ad_filter_standard_clean_navigation(1,url.data(),url.size(),clean.data(),clean.size());
+        if(n&&n<=clean.size())return std::string(clean.data(),n);
+#endif
+        return url;
+    }
     void flushFilterNavigation(){
         if(deferredFilterUrl_.empty()||waitingForPageFilter(deferredFilterUrl_))return;
         if(auto frame=browser_->GetMainFrame()){
@@ -562,6 +677,7 @@ private:
         const bool documents=filterWanted_&&armix_ad_filter_document_ready()!=0;
         if(documents!=documentFilterActive_){
             documentFilterActive_=documents;
+            clearDocumentGeneric();
             if(auto frame=browser_?browser_->GetMainFrame():nullptr;frame){
                 auto message=CefProcessMessage::Create(documentRefresh);
                 message->GetArgumentList()->SetBool(0,documents);
@@ -603,11 +719,20 @@ private:
     CefString pageFilterId_;
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     bool documentFilterActive_{};
+    CefRefPtr<CefListValue> documentGenericExceptions_;
+    std::string documentGenericNonce_,documentGenericUrl_;
+    ULONGLONG documentGenericLast_{};
+    std::vector<char> documentGenericBuffer_;
+    void clearDocumentGeneric(){documentGenericExceptions_=nullptr;documentGenericNonce_.clear();documentGenericUrl_.clear();documentGenericLast_=0;}
+
 #endif
     const SiteExceptions siteExceptions_; // Immutable; shared between CEF UI and IO.
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
     std::atomic<std::uint64_t> networkBlocks_{}; // broker lifetime; increment on actual cancellation only
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+    std::atomic<std::uint64_t> networkReplacements_{};
+#endif
 #endif
     void captureStopped()noexcept{
         if(awaitPrearmedCapture_)capture_.store(Capture::lost);
@@ -691,6 +816,7 @@ private:
                 std::string url(e.text,strnlen(e.text,Mail::textSize));
                 if(!webUrl(url))break;
 #if defined(ARMIX_BROWSER_AD_FILTER)
+                if(e.a==1)url=cleanExplicitNavigation(std::move(url));
                 if(waitingForPageFilter(url)){deferredFilterUrl_=std::move(url);break;}
                 deferredFilterUrl_.clear();
 #endif
@@ -879,3 +1005,4 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
         ),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }
+
