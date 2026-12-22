@@ -22,6 +22,7 @@ on:
       - 'scripts/patch_juce_directsound_buffer_restore.py'
       - 'CMakeLists.txt'
       - 'tools/native_mixer_hardware/**'
+      - 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'
       - 'tests/native_mixer_hardware_probe.cpp'
       - 'tests/native_mixer_fader_probe.cpp'
       - 'tests/native_mixer_layout_test.cpp'
