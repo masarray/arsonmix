@@ -1,0 +1,78 @@
+name: BrowserRuntime split FIELD packaging (no build)
+on:
+  push:
+    branches: [qualification/browser-runtime-parts-field]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ARTIFACT: 17531055154
+      EXPECTED_ZIP: 853f2b03ecab1226096faf2d69b251ffc78cbaa2fed42c0e4abe9c61164d34b6
+      SOURCE: 9df53f73b9b3b6ab84f4ba9e7066433329f09c0f
+      DLL_SHA: a9ac76b86d425bcf362307e8a776a19a6dfc4bcf56323fba177e0df4f63d5e40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify exact original FIELD bytes from scanner receipt and reconstruct verified image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$RUNNER_TEMP/original.zip" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip"
+          printf '%s  %s\n' "$EXPECTED_ZIP" "$RUNNER_TEMP/original.zip" | sha256sum -c
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, stat, zipfile
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          image = temp / "image"
+          runtime = image / "BrowserRuntime"
+          runtime.mkdir(parents=True)
+          manifest_name = "CEF_RUNTIME_PROVENANCE.json"
+          with zipfile.ZipFile(temp / "original.zip") as z:
+              manifests = [n for n in z.namelist() if pathlib.PurePosixPath(n).name == manifest_name]
+              assert len(manifests) == 1
+              p = pathlib.PurePosixPath(manifests[0])
+              data = z.read(str(p))
+              manifest = json.loads(data)
+              assert manifest["sourceCommit"] == os.environ["SOURCE"]
+              assert manifest["files"]["ArSonBrowser.dll"] == os.environ["DLL_SHA"]
+              assert not p.is_absolute() and ".." not in p.parts
+              names = set(manifest["files"]) | {manifest_name}
+              assert len(names) <= 801
+              expected = {str(p.parent / name) for name in names}
+              actual = {i.filename for i in z.infolist() if not i.is_dir()}
+              assert actual == expected and len(actual) == sum(not i.is_dir() for i in z.infolist())
+              for name in names:
+                  r = pathlib.PurePosixPath(name)
+                  assert name == r.as_posix() and not r.is_absolute() and ".." not in r.parts and "\\" not in name
+                  item = z.getinfo(str(p.parent / name))
+                  assert stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
+                  output = runtime / r
+                  output.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(item) as inp, output.open("xb") as out:
+                      shutil.copyfileobj(inp, out, 1024 * 1024)
+          proof = {"sourceCommit":os.environ["SOURCE"],"browserRuntimeDelivery":"VERIFIED","browserRuntime":{"sourceCommit":os.environ["SOURCE"],"sdkSha256":manifest["sdkSha256"],"manifestSha256":hashlib.sha256(data).hexdigest()}}
+          (image / "BUILD_PROVENANCE.json").write_text(json.dumps(proof))
+          PY
+          python3 scripts/browser_runtime_parts.py package --image "$RUNNER_TEMP/image" --source "$SOURCE" --output "$RUNNER_TEMP/parts"
+          cat "$RUNNER_TEMP/parts/BROWSER_PARTS_RECEIPT.json"
+      - name: Artifact for immutable CEF (one download per SDK)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-CEF-immutable-Windows-x64
+          path: ${{ runner.temp }}/parts/ArSonMix-CEF-*-Windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Small exact-source bridge artifact and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonMix-BrowserBridge-FIELD-9df53f73
+          path: |
+            ${{ runner.temp }}/parts/ArSonMix-BrowserBridge-*-Windows-x64.zip
+            ${{ runner.temp }}/parts/BROWSER_PARTS_RECEIPT.json
+          compression-level: 0
+          if-no-files-found: error
