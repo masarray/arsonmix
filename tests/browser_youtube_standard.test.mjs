@@ -185,7 +185,7 @@ test('broker arms the persisted filter preference at document start with a bound
     assert.match(panel, /restoreAdFilterPreference\(!blockAds.isBool\(\)\|\|bool\(blockAds\)\)/);
     assert.match(panel, /setProperty\("blockAds",panel_\.session\.adFilterPreference\(\)\)/);
     assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
-    assert.match(panel, /m&&m->push\(event\)\)\{\s*adFilterRequested_=event.a!=0/);
+    assert.match(panel, /m&&m->push\(event\)\)\{\s*if\(adFilterRequested_!=\(event.a!=0\)&&earlyScriptletStatus\(\)!=EarlyScriptlet::unavailable\)earlyPolicyDirty_=true;\s*adFilterRequested_=event.a!=0/);
     assert.match(broker, /HasSwitch\("armix-block-ads"\)/);
     assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?startFilter\?std::string\("about:blank"\):initial/);
     assert.match(broker, /setFilterWanted\(true\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
