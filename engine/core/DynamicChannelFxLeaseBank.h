@@ -198,6 +198,15 @@ public:
             if(guideRate==0.)guideRate=rate;
             return guideRate!=rate;
         });
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        // AntiVals shares the same source analyzer (A440 only). Optional
+        // reference analysis must never invalidate the audio graph.
+        for(const auto& guide:candidate.antiValsGuides_){
+            const auto rate=guide.processor->getSampleRate();
+            if(guideRate==0.&&std::isfinite(rate)&&rate>=32000.&&rate<=192000.)
+                guideRate=rate;
+        }
+#endif
         if(guideRate>0.){
             candidate.musicSourceAnalyzers_=std::make_shared<MusicSourceAnalyzers>(candidate.rows_.size());
             for(auto& source:*candidate.musicSourceAnalyzers_)
@@ -687,42 +696,55 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
-        // Exactly one existing analyzer per real PCM source, reused by both FX.
+        // Exactly one existing analyzer per real PCM source, reused by the FX.
         // It only runs when a different retained target selected this ChannelId.
         if(row&&musicSourceAnalyzers_){
             auto& analyzer=(*musicSourceAnalyzers_)[static_cast<std::size_t>(row-rows_.data())];
-            bool requested=false,anyFresh=false;
+            bool requested=false,anyFresh=false,scaleRequested=false;
             const auto wants=[&](const auto& guide){
                 if(guide.target==id)return false;
                 if constexpr(requires {guide.processor->acceptsMusicGuide(id.value);})
                     return guide.processor->acceptsMusicGuide(id.value);
                 else return guide.processor->musicSourceChannel()==id.value;
             };
-            const auto probe=[&](const auto& guides){
+            const auto probe=[&](const auto& guides,bool usesScale=false){
                 for(const auto& guide:guides)if(wants(guide)){
-                    requested=true;anyFresh|=guide.processor->freshMusicGuide(id.value);
+                    requested=true;scaleRequested|=usesScale;
+                    anyFresh|=guide.processor->freshMusicGuide(id.value);
                 }
             };
             probe(harmonyV2Guides_);
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-            probe(rappSonGuides_);
+            probe(rappSonGuides_,true);
+#endif
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+            probe(antiValsGuides_,true);
 #endif
             if(requested){
-                analyzer.observe(left,right,frames,anyFresh);
+                analyzer.observe(left,right,frames,anyFresh,scaleRequested);
                 const auto key=analyzer.key();const auto chord=analyzer.chord();
                 const auto publish=[&](const auto& guides){
                     for(const auto& guide:guides)if(wants(guide))
                         guide.processor->observeMusicEstimate(id.value,key,chord);
                 };
                 publish(harmonyV2Guides_);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE) || defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+                const auto scale=analyzer.scaleEvidence();
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-                publish(rappSonGuides_);
+                for(const auto& guide:rappSonGuides_)if(wants(guide))
+                    guide.processor->observeMusicEstimate(id.value,key,chord,scale);
+#endif
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+                for(const auto& guide:antiValsGuides_)if(wants(guide))
+                    guide.processor->observeMusicEstimate(id.value,key,chord,scale);
 #endif
             }else analyzer.idle();
         }
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
         for(const auto& guide:antiValsGuides_)
-            if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
+            if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value&&
+               !guide.processor->acceptsMusicGuide(id.value))
                 guide.processor->observeMusicTrack(id.value,left,right,frames);
 #endif
     }

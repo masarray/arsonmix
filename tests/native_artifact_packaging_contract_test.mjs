@@ -284,3 +284,13 @@ test('ImmerSIB tonal audition is a private FIELD-only PE profile, not the approv
   assert.match(packaging,/verify_immersib_approved_pcm_sources\.py/);
   assert.match(packaging,/ex[eE]Sha256 = \(Get-FileHash/);
 });
+
+test('native AntiVals build and exact source receipt share the CMake pin',()=>{
+  const pin=read('cmake/AntiValsNative.cmake').match(/set\(ARMIX_ANTIVALS_PIN "([a-f0-9]{40})"\)/)?.[1];
+  assert.ok(pin);
+  const checkout=svgWorkflow.match(/repository: masarray\/antivals\s+ref: ([a-f0-9]{40})\s+path: av-source/);
+  const verify=svgWorkflow.match(/\$avHead -cne '([a-f0-9]{40})'/);
+  assert.equal(checkout?.[1],pin);
+  assert.equal(verify?.[1],pin);
+  assert.match(svgWorkflow,/antiValsSourceCommit -NotePropertyValue \$avHead/);
+});

@@ -175,7 +175,7 @@ private:
             // clock, but do not redo the logarithm or the note search.
             if(o.hz!=cachedHz_){cachedHz_=o.hz;cachedMidi_=69.f+12.f*std::log2(o.hz/440.f);}
             midi=cachedMidi_;
-            target=timedIntent_.update(o.at/rate_,midi,noteMask_,o.confidence,advanced_?get(Param::humanize)*.01f:0.f);
+            target=timedIntent_.update(o.at/rate_,midi,noteMask_,o.confidence,advanced_?get(Param::humanize)*.01f:0.f,naturalTransitionSmoothing_);
         }else{
             midi=69.f+12.f*std::log2(o.hz/440.f);
             const int proposed=nearestNote(midi,noteMask_);

@@ -63,7 +63,178 @@ static void renderedTransitionProbe(){
         }
     }
 }
+// The native AntiVals subscriber uses this same chord/key authority.
+static void antiValsSharedGuideProbe(){
+    constexpr unsigned rate=48000;
+    MusicGuideLatch guide;guide.prepare(rate);
+    const armix::harmony::MusicKeyEstimate c{0,0,.13f};
+    const armix::harmony::MusicChordEstimate e{4,0,.14f};
+    req(guide.mask()==0,"AntiVals starts without music authority");
+    guide.observe(c,e);
+    const unsigned borrowed=scaleMask(0,0)|(1u<<8);
+    req(guide.mask()==borrowed,"AntiVals admits borrowed chord without discarding scale");
+    guide.advance(4000);guide.observe(c,{4,0,.075f});
+    req(guide.mask()==borrowed,"AntiVals short uncertain chord retains authority");
+    guide.advance(801);req(guide.mask()==scaleMask(0,0),"AntiVals stale borrowed chord expires");
+    guide.observe(c,e);guide.observe({2,0,.12f},{});
+    req(guide.mask()==scaleMask(2,0),"AntiVals changed key drops unrelated chord");
+    guide.advance(31201);req(guide.mask()==0,"AntiVals stale key suspends correction");
+    guide.observe(c,e);guide.reset();req(guide.mask()==0,"AntiVals source reset clears context");
+    const armix::harmony::MusicKeyEstimate d{2,0,.12f};
+    guide.observe(c,{},c);guide.observe(d,{},c);
+    guide.advance(2000);guide.observe({}, {}, c);
+    req(guide.mask()==scaleMask(2,0),"stale scale history cannot undo a confirmed key change");
+    guide.advance(32000);guide.observe({}, {}, c);
+    req(guide.mask()==0,"stale conflicting scale remains ineligible");
+    guide.observe({}, {}, d);
+    req(guide.mask()==scaleMask(2,0)&&guide.scaleOnly(),"consistent scale reacquires without a false tonic");
+    // Real anti-phase backing PCM, not injected estimates. The same detector
+    // already used by RappSon is authoritative for AntiVals at A440.
+    for(const double fs:{44100.,48000.,96000.})for(const int root:{0,3}){
+        NativeMusicSourceAnalyzer analyzer;req(analyzer.prepare(fs),"AntiVals shared detector prepare");
+        guide.prepare(fs);
+        auto rapp=std::make_unique<NativeSmartCore>();
+        req(rapp->prepare(fs),"RappSon rapid progression prepare");rapp->port.setSource(5);
+        bool scaleOnly=false;
+        constexpr int chords[8][3]={{0,4,7},{5,9,0},{7,11,2},{2,5,9},
+          {4,7,11},{9,0,4},{11,2,5},{0,4,7}};
+        constexpr int n=127;
+        float l[n],r[n];
+        bool locked=false;
+        for(int at=0;at<int(fs*6);at+=n){
+            for(int i=0;i<n;++i){
+                const int period=int(std::lround(fs*.3)),pos=at+i;
+                double x=0;
+                for(int note:chords[(pos/period)%8])
+                    x+=.15*std::sin(2.*std::numbers::pi*440.*std::exp2((60.+root+note-69.)/12.)*(pos%period)/fs);
+                l[i]=float(x);r[i]=-l[i];
+            }
+            analyzer.observe(l,r,n,at!=0,true);
+            const auto key=analyzer.key();
+            guide.observe(key,analyzer.chord(),analyzer.scaleEvidence());guide.advance(n);
+            rapp->observeEstimate(5,key,analyzer.chord(),analyzer.scaleEvidence());rapp->consume();
+            const auto g=rapp->guideReadback();
+            if(g.following&&g.scaleOnly){
+                req(g.noteMask==scaleMask(unsigned(root),0),"RappSon scale-only mask equals qualified progression");
+                scaleOnly=true;
+            }
+            float a[n]{},b[n]{};rapp->render(a,b,n);
+            if(guide.mask()==scaleMask(unsigned(root),0))locked=true;
+        }
+        req(locked&&guide.mask()==scaleMask(unsigned(root),0),"AntiVals rapid progression retains correct scale");
+        req(scaleOnly&&rapp->guideReadback().following,"RappSon rapid key ambiguity retains scale without manual fallback");
+        std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);
+        for(int at=0;at<int(fs*3);at+=n){
+            analyzer.observe(l,r,n,true,true);
+            const auto key=analyzer.key();
+            guide.observe(key,analyzer.chord(),analyzer.scaleEvidence());guide.advance(n);
+            rapp->observeEstimate(5,key,analyzer.chord(),analyzer.scaleEvidence());
+            float a[n]{},b[n]{};rapp->render(a,b,n);
+        }
+        req(guide.mask()==0&&!rapp->guideReadback().following,"pitch guide source silence revokes old scale");
+        analyzer.idle();guide.reset();
+        req(!analyzer.scaleEvidence().valid()&&guide.mask()==0,"AntiVals source disarm resets scale history");
+    }
+}
+// A stable note is not an eternal note lock: after a verified melodic
+// move, ongoing vibrato at the destination must not resurrect the old target.
+static void vocalNoteLatchProbe(){
+    unsigned total=0;
+    for(double dt:{.003,.005,.008})for(int leap:{-5,-3,3,5})for(double glide:{.08,.18,.4}){
+        dsp::TimedNoteIntent intent;
+        for(double t=0;t<2.;t+=dt){
+            const double midi=69+leap*std::clamp((t-.5)/glide,0.,1.)+.65*std::sin(2*std::numbers::pi*5*t);
+            const int target=intent.update(t,float(midi),0xfff,.98f,1.f);
+            if(t>.2&&t<.45)req(target==69,"RappSon stable vibrato does not chatter");
+            if(t>1.3){req(target==69+leap,"RappSon moving vibrato reacquires actual note");++total;}
+        }
+    }
+    req(total>5500,"RappSon sustained-note transition coverage");
+}
+// Natural-only periodic latch: a biased vibrato crosses discrete note
+// thresholds without representing a new note. Genuine short ornament
+// landings must retain the original rapid response.
+static void expressiveOrnamentProbe(){
+    unsigned oldWrong=0,newWrong=0,frames=0;
+    for(double dt:{.003,.005,.008})for(double freq:{4.,5.,6.,7.})for(double depth:{.65,.85,1.}){
+        dsp::TimedNoteIntent a,b;
+        for(double t=0;t<2.5;t+=dt){
+            const float m=69.2f+float(depth*std::sin(2*std::numbers::pi*freq*t));
+            const int x=a.update(t,m,0xfff,.98f,.85f,false),y=b.update(t,m,0xfff,.98f,.85f,true);
+            if(t>1.){oldWrong+=x!=69;newWrong+=y!=69;++frames;}
+        }
+    }
+    req(oldWrong>1000&&newWrong==0&&frames>11000,"biased vibrato periodic center is stable");
+    unsigned plateaus=0,oldTicks=0,newTicks=0;
+    for(double dt:{.003,.005,.008})for(double duration:{.060,.080,.100})for(double ramp:{.010,.018})for(int sign:{-1,1}){
+        dsp::TimedNoteIntent a,b,hardA,hardB;
+        constexpr int seq[]{0,1,2,1,0};bool hit[5]{};
+        for(double t=0;t<1.6;t+=dt){
+            const double pos=t-.65;float m=69.f;int target=-1;unsigned at=0;bool plateau=false;
+            if(pos<0)m+=.65f*std::sin(2*std::numbers::pi*5*t);
+            else if(pos<(ramp+duration)*5){
+                at=std::min(4,int(pos/(ramp+duration)));
+                const double local=pos-at*(ramp+duration);
+                const float g=std::clamp(float(local/ramp),0.f,1.f);
+                const float prev=at?float(seq[at-1]*sign):.65f*std::sin(2*std::numbers::pi*5*.65);
+                m+=prev+(seq[at]*sign-prev)*g+.15f;target=69+sign*seq[at];plateau=local>=ramp;
+            }
+            const int x=a.update(t,m,0xfff,.98f,.85f,false),y=b.update(t,m,0xfff,.98f,.85f,true);
+            req(hardA.update(t,m,0xfff,.98f,0.f,false)==hardB.update(t,m,0xfff,.98f,0.f,true),"hard intent does not change");
+            if(plateau){oldTicks+=x==target;newTicks+=y==target;hit[at]|=y==target;}
+        }
+        for(int j=1;j<5;++j){req(hit[j],"short cengkok note is recognized");++plateaus;}
+    }
+    req(plateaus==144&&newTicks>=oldTicks,"cengkok plateau retention");
+    // Check rendered output F0, independently of engine target/command
+    // telemetry. Retain periodic modulation while removing center detune.
+    for(double rate:{44100.,48000.,96000.}){
+        auto e=std::make_unique<dsp::M7BFocusedEngine>();
+        req(e->prepare(rate,dsp::Engine::LatencyMode::balanced32,dsp::Engine::QualityMode::advanced),"vibrato render prepare");
+        e->setNaturalTransitionSmoothing(true);auto p=smartDefaults();
+        p[index(Param::humanize)]=85.f;p[index(Param::retune)]=18.f;p[index(Param::tune)]=1.f;
+        p[index(Param::formant)]=1.f;
+        for(unsigned i=0;i<12;++i)p[index(offset(Param::note0,i))]=1.f;
+        req(e->trySetParameters(p),"vibrato natural settings");
+        std::vector<float> y(size_t(rate*3.));double phase=0;
+        constexpr double note=52.,depth=.65;
+        for(size_t i=0;i<y.size();i++){
+            const double t=i/rate,m=note+.20+depth*std::sin(2*std::numbers::pi*5*t);
+            phase+=2*std::numbers::pi*440*std::exp2((m-69)/12)/rate;
+            y[i]=float(.16*std::sin(phase)+.07*std::sin(2*phase+.3)+.03*std::sin(3*phase+.5));
+        }
+        for(size_t at=0;at<y.size();at+=127)e->processPrepared(y.data()+at,nullptr,int(std::min(size_t(127),y.size()-at)));
+        const int step=std::max(1,int(rate/12000.)),lo=int(rate/step/1000.),hi=int(rate/step/70.);
+        std::vector<double> ac(hi+2);
+        double mean=0.,sine=0.,cosine=0.;
+        constexpr int count=40;
+        for(int n=0;n<count;n++){
+            const double t=1.6+n*.020,angle=2*std::numbers::pi*5*t;
+            const int center=int(rate*t)+int(e->latencySamples()),half=int(rate*.018);
+            for(int lag=lo-1;lag<=hi+1;lag++){
+                double xx=0.,yy=0.,xy=0.;
+                for(int j=center-half;j<center+half;j+=step){
+                    const double x=y[j],z=y[j-lag*step];xx+=x*x;yy+=z*z;xy+=x*z;
+                }
+                ac[lag]=xy/std::sqrt(xx*yy+1.e-20);
+            }
+            const double max=*std::max_element(ac.begin()+lo,ac.begin()+hi+1);
+            int best=-1;for(int lag=lo;lag<=hi;++lag)if(ac[lag]>=std::max(.70,max*.93)&&ac[lag]>=ac[lag-1]&&ac[lag]>=ac[lag+1]){best=lag;break;}
+            req(best>=lo,"independent vibrato F0 estimate");
+            const double den=ac[best-1]-2*ac[best]+ac[best+1];
+            const double period=best+(std::abs(den)>1.e-9?std::clamp(.5*(ac[best-1]-ac[best+1])/den,-.5,.5):0.);
+            const double cents=100*(69.+12*std::log2(rate/(step*period*440.))-note);
+            mean+=cents;cosine+=cents*std::cos(angle);sine+=cents*std::sin(angle);
+        }
+        const double center=mean/count,amplitude=2*std::hypot(cosine,sine)/count;
+        std::cout<<"RAPPSON_ORNAMENT_PCM "<<int(rate)<<" center_cents="<<center<<" vibrato_cents="<<amplitude<<"\n";
+        req(std::abs(center)<18&&amplitude>=depth*100*.50&&amplitude<depth*100*1.3,"natural rendered pitch center and vibrato retained");
+    }
+}
 int main(){
+    antiValsSharedGuideProbe();
+    vocalNoteLatchProbe();
+    expressiveOrnamentProbe();
     auto core=std::make_unique<NativeSmartCore>();
     auto reference=std::make_unique<dsp::M7BFocusedEngine>();
     constexpr double rate=48000.;constexpr int n=127;
@@ -143,6 +314,14 @@ int main(){
     }
     req(landed.voiced&&landed.note==68,"audio target follows G# in borrowed chord");
     req(guided->guideReadback().noteMask==borrowedMask,"readback shows active scale plus chord");
+    guided->observeEstimate(22,{},borrowed,armix::harmony::MusicKeyEstimate{0,0,.045f});guided->consume();
+    const auto onlyScale=guided->guideReadback();
+    req(onlyScale.following&&onlyScale.scaleOnly&&onlyScale.noteMask==borrowedMask&&
+        NativeGuideReadback::decode(onlyScale.encode()).scaleOnly,"RappSon scale-only evidence preserves borrowed note and honest readback");
+    guided->observeEstimate(22,{9,1,.16f},{});guided->consume();
+    req(guided->guideReadback().following&&!guided->guideReadback().scaleOnly&&
+        guided->guideReadback().noteMask==borrowedMask,"relative key does not invalidate shared pitch-class authority");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
     // A weak chord estimate is missing evidence, not a confirmed change.
     for(int block=0;block<30;++block){
         const auto weak=block%2?armix::harmony::MusicChordEstimate{4,0,.079f,0}:armix::harmony::MusicChordEstimate{};

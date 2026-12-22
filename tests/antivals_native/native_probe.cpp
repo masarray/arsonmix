@@ -52,7 +52,8 @@ int main(){
         require(!restored->restoreUnpublishedState(state.getData(),int(state.getSize())-1),"bad state rejected");
         for(int i=0;i<3;++i){
             std::unique_ptr<juce::AudioProcessorEditor> editor(restored->createEditorIfNeeded());
-            require(bool(editor),"editor create");editor->addToDesktop(0);editor->setVisible(true);
+            require(bool(editor),"editor create");
+            require(editor->getWidth()<=int(antivals::ui::width*.8)&&editor->getHeight()<=int(antivals::ui::height*.8),"compact native face");editor->addToDesktop(0);editor->setVisible(true);
             juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
             bool found=false;require(editor->getPeer()!=nullptr,"editor peer");
             EnumChildWindows(static_cast<HWND>(editor->getPeer()->getNativeHandle()),child,reinterpret_cast<LPARAM>(&found));
@@ -83,14 +84,15 @@ int main(){
         linkA->leaveLink();linkB->leaveLink();
         // Real native lease bank, source and target have independent IDs;
         // feed the reference with tonal content and verify route telemetry
-        // then remove the source tap, requiring automatic manual fallback.
+        // then lose the source tap, suspending correction until reacquired.
         auto guide=std::make_unique<AntiValsProcessor>();guide->prepareToPlay(rate,frames);
         guide->setMusicSourceChannel(42);setHard(*guide);guide->performEdit(unsigned(ParameterId::Source),2./3);
         auto* guideRaw=guide.get();
         auto guideLease=std::make_shared<Fx>(std::move(guide),AntiValsProcessor::catalogIdentity,"AntiVals",frames);
         using Bank=armix::mixer::DynamicChannelFxLeaseBank;
         Bank bank;Bank::Assignment assignment;assignment.id={41};assignment.format=armix::mixer::ProcessingFormat::mono;assignment.inserts={guideLease};
-        const std::array<Bank::Assignment,1> assignments{assignment};
+        Bank::Assignment backing;backing.id={42};backing.format=armix::mixer::ProcessingFormat::stereo;
+        const std::array<Bank::Assignment,2> assignments{assignment,backing};
         require(Bank::prepare(1,1,assignments,bank)==Bank::Fault::none,"native guide bank");
         require(bank.latencySamples({41})==delay&&bank.latencySamples({42})==0,"source latency isolation");
         std::array<float,frames> ml{},mr{};
@@ -105,12 +107,12 @@ int main(){
         }
         const auto music=antivals::ui::unpackMusic(guideRaw->telemetry().music);
         require(music.routed&&music.following&&music.mask==antivals::diatonicMask(0),"actual ChannelId key authority");
-        for(int b=0;b<int(rate*.2/frames);++b){
+        for(int b=0;b<int(rate*.45/frames);++b){
             for(int i=0;i<frames;++i)l[i]=r[i]=float(.25*std::sin(2*std::numbers::pi*233*(b*frames+i)/rate));
             bank({41},l.data(),r.data(),frames);
         }
         const auto lost=antivals::ui::unpackMusic(guideRaw->telemetry().music);
-        require(!lost.routed&&!lost.following&&lost.mask==0,"removed guide fallback");
+        require(!lost.routed&&!lost.following&&lost.mask==0,"removed guide suspends correction");
         // Actual two-insert lease chain: live Harmony is separate+sum and
         // may not add delay to AntiVals's 8ms corrected lead.
         using Harmony=arsonmix::harmony_v2::HarmonyV2Processor;

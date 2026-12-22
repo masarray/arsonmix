@@ -960,7 +960,15 @@ private:
         if(source==shownSource_&&packet==shownGuide_)return;
         shownSource_=source;shownGuide_=packet;
         guideButton_->setButtonText(source==0?"Manual":namedSource_==source?sourceName_:"CH "+String(std::to_string(source)));
-        guideStatus_->setText(!source?"":g.following?"KEY  "+noteNames()[g.key]+(g.scale==0?" Major":" Minor"):"GUIDE: LISTENING",dontSendNotification);
+        String status;
+        if(source){
+            if(!g.following)status="GUIDE: LISTENING";
+            else if(g.scaleOnly){
+                const int major=(g.key+(g.scale==1?3:0))%12;
+                status="SCALE  "+noteNames()[major]+" / "+noteNames()[(major+9)%12]+"m";
+            }else status="KEY  "+noteNames()[g.key]+(g.scale==0?" Major":" Minor");
+        }
+        guideStatus_->setText(status,dontSendNotification);
         chordStatus_->setText(source&&g.chord>=0?"CHORD  "+noteNames()[g.chord]+(g.quality==1?"m":""):"",dontSendNotification);
         const bool follow=source&&g.following;const unsigned mask=follow?g.noteMask:0;
         for(std::size_t i=0;i<piano.size();++i)if(auto* b=piano[i]){

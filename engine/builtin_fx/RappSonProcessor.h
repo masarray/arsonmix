@@ -64,7 +64,8 @@ public:
     void setMusicSourceChannel(std::uint64_t source){core_.port.setSource(source);}
     bool freshMusicGuide(std::uint64_t source)const noexcept{return core_.freshGuide(source);}
     void observeMusicEstimate(std::uint64_t source,armix::harmony::MusicKeyEstimate key,
-                              armix::harmony::MusicChordEstimate chord)noexcept{core_.observeEstimate(source,key,chord);}
+                              armix::harmony::MusicChordEstimate chord,
+                              armix::harmony::MusicKeyEstimate scaleEvidence={})noexcept{core_.observeEstimate(source,key,chord,scaleEvidence);}
     rappson::NativeSmartCore& core()noexcept{return core_;}
     rappson::PresetFiles& storage()noexcept{return storage_;}
 private:
