@@ -178,18 +178,27 @@ int wmain(int argc,wchar_t** argv){
             const auto url="http://"+std::string(host)+":18764/document-smoke.html?second";
             Mail::Event nav{};nav.op=Mail::Op::navigate;
             std::copy(url.begin(),url.end(),nav.text);
+            std::string observedUrl;
+            std::uint32_t observedPixel=0;
             if(!m.push(nav)||!wait([&]{
                 if(!m.tryFrame())return false;
-                const bool matches=std::string_view(m.url,strnlen(m.url,sizeof(m.url)))==url&&
-                    m.frameWidth==640&&m.frameHeight==480&&
-                    (m.pixels[240*640+320]&0xffffffu)==rgb;
+                observedUrl.assign(m.url,strnlen(m.url,sizeof(m.url)));
+                if(m.frameWidth==640&&m.frameHeight==480)observedPixel=m.pixels[240*640+320]&0xffffffu;
+                const bool matches=observedUrl==url&&m.frameWidth==640&&m.frameHeight==480&&observedPixel==rgb;
                 m.releaseFrame();return matches;
-            }))return false;
+            })){
+                std::cerr<<"SITE_MASTER_FRAME_MISMATCH host="<<host<<" url="<<observedUrl
+                    <<" center="<<std::hex<<observedPixel<<" expected="<<rgb<<std::dec<<std::endl;
+                return false;
+            }
             Mail::Event req{};req.op=Mail::Op::siteMasterPolicy;
             req.a=++token;std::copy(url.begin(),url.end(),req.text);
             if(!m.push(req))return false;
             // Receipt is current main frame-bound; stale previous pixels cannot pass.
-            if(!wait([&]{return Mail::load(m.siteMasterAck)==Mail::siteMasterReceipt(token,expected);}))return false;
+            if(!wait([&]{return Mail::load(m.siteMasterAck)==Mail::siteMasterReceipt(token,expected);})){
+                std::cerr<<"SITE_MASTER_ACK_MISMATCH host="<<host<<" actual="<<Mail::load(m.siteMasterAck)<<" expected="<<Mail::siteMasterReceipt(token,expected)<<std::endl;return false;
+            }
+            if(!graphOk)std::cerr<<"SITE_MASTER_GRAPH_FAILED host="<<host<<std::endl;
             return graphOk;
         };
         const auto filter=[&](bool on){
@@ -201,7 +210,8 @@ int wmain(int argc,wchar_t** argv){
             return blockedLog.get()->read(host,snap,incomplete)&&snap.total>0&&!incomplete;
         };
         faultStage="site-master-global-off-explicit-on";
-        if(!visit("on.armix.test",S::explicitOn,0x1f8060)||!wait([&]{return blocked("on.armix.test");}))return finish(62);
+        if(!visit("on.armix.test",S::explicitOn,0x1f8060))return finish(62);
+        if(!wait([&]{return blocked("on.armix.test");})){faultStage="site-master-global-off-explicit-on-network-receipt";return finish(62);}
         faultStage="site-master-global-off-explicit-off";
         if(!visit("off.armix.test",S::explicitOff,0xd88318)||blocked("off.armix.test"))return finish(63);
         faultStage="site-master-global-off-inherited";

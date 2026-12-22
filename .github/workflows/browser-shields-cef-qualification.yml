@@ -121,6 +121,7 @@ jobs:
             if (!$p.WaitForExit(140000)) { $p.Kill($true); throw 'CEF site master smoke timeout' }
             if ($p.ExitCode -ne 0) {
               if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+              if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
               throw "CEF site master smoke failed: $($p.ExitCode)"
             }
           } finally { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
