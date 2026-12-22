@@ -5,6 +5,7 @@
 #include "../../engine/browser/BrowserEngineIngress.h"
 #include "../../engine/core/DynamicPreparedMixerBlock.h"
 #include <array>
+#include <cstring>
 #include <objbase.h>
 #include <filesystem>
 #include <fstream>
@@ -132,6 +133,48 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+    // Qualification branch only: the official harmless Safe Browsing test page,
+    // using the exact shipped broker, without a user profile or user URLs.
+    wchar_t safeProbe[2]{};
+    if(GetEnvironmentVariableW(L"ARMIX_SAFE_BROWSING_PROBE",safeProbe,2)==1&&safeProbe[0]==L'1'){
+        const auto navigation=[&](const char* url){
+            Mail::Event e{};e.op=Mail::Op::navigate;
+            const auto n=std::strlen(url);if(n>=sizeof(e.text))return false;
+            std::memcpy(e.text,url,n+1);return m.push(e);
+        };
+        const auto capture=[&](const char* name){
+            if(!m.tryFrame())return false;
+            const int w=m.frameWidth,h=m.frameHeight;
+            if(w!=640||h!=480){m.releaseFrame();return false;}
+            BITMAPFILEHEADER file{};BITMAPINFOHEADER header{};
+            file.bfType=0x4d42; file.bfOffBits=sizeof(file)+sizeof(header);
+            file.bfSize=file.bfOffBits+w*h*4;
+            header.biSize=sizeof(header);header.biWidth=w;header.biHeight=-h;
+            header.biPlanes=1;header.biBitCount=32;header.biCompression=BI_RGB;
+            std::ofstream out(name,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(&file),sizeof(file));
+            out.write(reinterpret_cast<const char*>(&header),sizeof(header));
+            out.write(reinterpret_cast<const char*>(m.pixels),std::size_t(w)*h*4);
+            const std::string url(m.url);const auto serial=Mail::load(m.frameSerial);
+            m.releaseFrame();out.flush();
+            std::cout<<"SAFE_BROWSING_FRAME "<<name<<" serial="<<serial<<" url="<<url<<"\n";
+            return bool(out);
+        };
+        const auto tickFor=[&](DWORD ms){
+            const auto end=GetTickCount64()+ms;
+            while(GetTickCount64()<end&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){render();Sleep(10);}
+        };
+        faultStage="safebrowsing-public-demo-index";
+        if(!navigation("https://testsafebrowsing.appspot.com/"))return finish(51);
+        tickFor(12000);if(!capture("safe-browsing-index.bmp"))return finish(52);
+        faultStage="safebrowsing-official-phishing-demo";
+        if(!navigation("https://testsafebrowsing.appspot.com/s/phishing.html"))return finish(53);
+        tickFor(12000);if(!capture("safe-browsing-phishing-first.bmp"))return finish(54);
+        tickFor(18000);if(!capture("safe-browsing-phishing-final.bmp"))return finish(55);
+        const auto result=finish(0);
+        if(!result)std::cout<<"SAFE_BROWSING_PROBE_CAPTURED_NOT_VERDICT\n";
+        return result;
+    }
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     wchar_t documentSmokeUrl[256]{};
     const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);
