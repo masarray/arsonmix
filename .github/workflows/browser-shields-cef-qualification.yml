@@ -6,6 +6,9 @@ on:
       - '.github/workflows/browser-shields-cef-qualification.yml'
       - 'tools/browser-source-probe/document_filter_*.inc'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
+      - 'tools/browser-source-probe/scriptlet_*.inc'
+      - 'tools/browser-source-probe/ad_filter/src/document.rs'
+      - 'tools/browser-source-probe/ad_filter/fixtures/document/**'
 permissions:
   contents: read
 concurrency:

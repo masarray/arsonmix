@@ -30,7 +30,7 @@ def main(out: Path) -> None:
                              (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n"),
                        permission_mask=0, upstream_first_party=True),
                   dict(write("trusted.txt", b"127.0.0.1##+js(armix-fixture-start)\n"), permission_mask=1, upstream_first_party=True),
-                  dict(write("additional.txt", b"||127.0.0.1/blocked-marker.js$script,redirect=noop.js\n##.generic-late\n"),permission_mask=0,upstream_first_party=False)],
+                  dict(write("additional.txt", b"|http://127.0.0.1:18764/blocked-marker.js|$script,redirect=noop.js\n|http://127.0.0.1:18765/blocked-marker.js|$script,redirect=noop.js\n##.generic-late\n"),permission_mask=0,upstream_first_party=False)],
     }
     profile = write("profile.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
     (out / "profile.sha256").write_text(profile["sha256"] + "\n", encoding="ascii")

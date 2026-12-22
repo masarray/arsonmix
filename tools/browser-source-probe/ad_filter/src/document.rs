@@ -409,7 +409,7 @@ mod tests {
             let plan:serde_json::Value=serde_json::from_slice(&scriptlet_plan(a,b,url).expect("loopback scriptlet plan")).unwrap();
             assert!(plan["default"].as_str().unwrap().contains("__armixFixtureStart"),"profile did not select permissioned scriptlet");
             let request=Request::new("http://127.0.0.1:18764/blocked-marker.js",url,"script","GET").unwrap();
-            assert!(matches!(standard_decision(a,b,&request,1),StandardDecision::Replace(_)),"profile lacks approved loopback redirect");
+            assert!(matches!(standard_decision(a,b,&request,1),StandardDecision::Replace(_)),"profile lacks approved loopback redirect: {:?}",b.check_network_request(&request));
         }
 
     }
