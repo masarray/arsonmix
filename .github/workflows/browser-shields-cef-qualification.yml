@@ -1,7 +1,7 @@
 name: Browser Shields CEF qualification
 on:
   push:
-    branches: ['feature/brave-shields-upstream-profile']
+    branches: ['qualification/brave-scriptlet-document-start-20261222']
     paths:
       - '.github/workflows/browser-shields-cef-qualification.yml'
       - 'tools/browser-source-probe/document_filter_*.inc'
@@ -86,13 +86,14 @@ jobs:
             cargo build --locked --release --target x86_64-pc-windows-msvc
           } finally { Pop-Location }
           $rustLib = (Join-Path $filter 'target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
-          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON -DARMIX_BROWSER_BRAVE_STANDARD=ON -DARMIX_BROWSER_SCRIPTLET_FIXTURE=ON
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
       - name: Assert rendered pixels with filter Off, On, navigation and Off again
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $server = Start-Process -FilePath python -ArgumentList '-m http.server 18764 --bind 127.0.0.1 --directory tools/browser-source-probe/ad_filter/fixtures/document' -PassThru
+          $server2 = Start-Process -FilePath python -ArgumentList '-m http.server 18765 --bind 127.0.0.1 --directory tools/browser-source-probe/ad_filter/fixtures/document' -PassThru
           try {
             $env:ARMIX_DOCUMENT_SMOKE_URL = 'http://127.0.0.1:18764/document-smoke.html'
             $ok = $false
@@ -109,4 +110,12 @@ jobs:
               if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
               throw "CEF document smoke failed: $($p.ExitCode)"
             }
-          } finally { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
+            $env:ARMIX_SCRIPTLET_SMOKE_URL='http://127.0.0.1:18764/scriptlet-smoke.html'
+            $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $PWD -PassThru -NoNewWindow
+            if (!$p.WaitForExit(130000)) { $p.Kill($true); throw 'CEF scriptlet fixture timeout' }
+            if ($p.ExitCode -ne 0) {
+              if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+              if (Test-Path browser-workspace-cef.log) { Get-Content browser-workspace-cef.log -Tail 80 }
+              throw "CEF scriptlet document-start fixture failed: $($p.ExitCode)"
+            }
+          } finally { Stop-Process -Id $server.Id,$server2.Id -ErrorAction SilentlyContinue }

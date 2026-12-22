@@ -213,6 +213,27 @@ pub unsafe extern "C" fn armix_ad_filter_generic(enabled:i32,input:*const u8,len
     })).unwrap_or(0)
 }
 
+fn scriptlet_plan(default:&Engine,additional:&Engine,url:&str)->Option<Vec<u8>> {
+    if url.len()>4096 || url.bytes().any(|b|b<=32||b==127) ||
+       !(url.starts_with("https://")||url.starts_with("http://")) ||
+       !Request::new(url,url,"document","GET").is_ok_and(|r|!r.hostname.is_empty()) {return None;}
+    let a=default.url_cosmetic_resources(url).injected_script;
+    let b=additional.url_cosmetic_resources(url).injected_script;
+    if a.is_empty()&&b.is_empty(){return None;}
+    let payload=serde_json::to_vec(&serde_json::json!({"default":a,"additional":b})).ok()?;
+    (payload.len()<=MAX_PAYLOAD).then_some(payload)
+}
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_scriptlet_plan(enabled:i32,url:*const u8,len:usize,out:*mut u8,cap:usize)->usize {
+    if enabled!=1||url.is_null()||out.is_null()||!(1..=4096).contains(&len)||cap==0{return 0;}
+    let Some((default,additional))=STANDARD.get() else{return 0;};
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(url)=str::from_utf8(slice::from_raw_parts(url,len)) else{return 0;};
+        let Some(data)=scriptlet_plan(default,additional,url) else{return 0;};
+        if data.len()>cap{return 0;}
+        std::ptr::copy_nonoverlapping(data.as_ptr(),out,data.len());data.len()
+    })).unwrap_or(0)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,12 +14,23 @@ def main(out: Path) -> None:
         (out / name).write_bytes(data)
         return {"file": name, "sha256": hashlib.sha256(data).hexdigest()}
 
+    resources = json.loads((src / "resources.json").read_text())
+    resources += [
+        {"name":"armix-fixture-start.js","aliases":[],"kind":{"mime":"application/javascript"},
+         "content":"ZnVuY3Rpb24gYXJtaXhGaXh0dXJlU3RhcnQoKXt3aW5kb3cuX19hcm1peEZpeHR1cmVTdGFydD0od2luZG93Ll9fYXJtaXhGaXh0dXJlU3RhcnR8fDApKzE7fQ==",
+         "dependencies":[],"permission":1},
+        {"name":"noop.js","aliases":[],"kind":{"mime":"application/javascript"},
+         "content":"KGZ1bmN0aW9uKCkgewogICAgJ3VzZSBzdHJpY3QnOwp9KSgpOwo=",
+         "dependencies":[]}
+    ]
     manifest = {
         "schema": 2,
-        "resources": write("resources.json", (src / "resources.json").read_bytes()),
+        "resources": write("resources.json", json.dumps(resources,separators=(",",":")).encode("utf-8")),
         "lists": [dict(write("list.txt",
                              (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n"),
-                       permission_mask=0, upstream_first_party=True)],
+                       permission_mask=0, upstream_first_party=True),
+                  dict(write("trusted.txt", b"127.0.0.1##+js(armix-fixture-start)\n"), permission_mask=1, upstream_first_party=True),
+                  dict(write("additional.txt", b"||127.0.0.1/blocked-marker.js$script,redirect=noop.js\n##.generic-late\n"),permission_mask=0,upstream_first_party=False)],
     }
     profile = write("profile.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
     (out / "profile.sha256").write_text(profile["sha256"] + "\n", encoding="ascii")

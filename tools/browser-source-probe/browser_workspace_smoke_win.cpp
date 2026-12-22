@@ -133,6 +133,30 @@ int wmain(int argc,wchar_t** argv){
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
+    wchar_t scriptletSmokeUrl[256]{};
+    if(GetEnvironmentVariableW(L"ARMIX_SCRIPTLET_SMOKE_URL",scriptletSmokeUrl,256)){
+        const auto sendUrl=[&](std::string_view url){Mail::Event e{};e.op=Mail::Op::navigate; if(url.size()>=sizeof(e.text))return false;std::copy(url.begin(),url.end(),e.text);return m.push(e);};
+        const auto setFilter=[&](bool on){Mail::Event e{};e.op=Mail::Op::setAdFilter;e.a=on;return m.push(e);};
+        const std::string base="http://127.0.0.1:18764/scriptlet-smoke.html?";
+        faultStage="scriptlet-profile-ready";
+        if(!setFilter(true)||!wait([&]{return (Mail::load(m.ready)&Mail::adFilterEnabled)!=0;}))return finish(60);
+        faultStage="scriptlet-first-inline-dynamic-redirect";
+        if(!sendUrl(base+"on")||!wait([&]{return color(640,480,0x028040);}))return finish(61);
+        faultStage="scriptlet-same-origin";
+        if(!sendUrl(base+"again")||!wait([&]{return color(640,480,0x286c92);}))return finish(62);
+        faultStage="scriptlet-cross-origin-hyperlink-not-prearmed";
+        Mail::Event click{};click.op=Mail::Op::mouseDown;click.a=20;click.b=18;click.d=1;
+        if(!m.push(click))return finish(63);click.op=Mail::Op::mouseUp;
+        if(!m.push(click)||!wait([&]{return color(640,480,0x544d91);}))return finish(63);
+        faultStage="scriptlet-explicit-new-origin";
+        const std::string base2="http://127.0.0.1:18765/scriptlet-smoke.html?";
+        if(!sendUrl(base2+"second")||!wait([&]{return color(640,480,0x405870);}))return finish(64);
+        faultStage="scriptlet-disabled-next-document";
+        if(!setFilter(false)||!sendUrl(base2+"off")||!wait([&]{return color(640,480,0xd88318);}))return finish(65);
+        const auto status=finish(0);
+        if(!status)std::cout<<"CEF_SCRIPTLET_DOCUMENT_START_DYNAMIC_REDIRECT_PASS\n";
+        return status;
+    }
     wchar_t documentSmokeUrl[256]{};
     const auto documentSmokeLength=GetEnvironmentVariableW(L"ARMIX_DOCUMENT_SMOKE_URL",documentSmokeUrl,256);
     if(documentSmokeLength){

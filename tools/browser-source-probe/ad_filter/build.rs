@@ -67,7 +67,7 @@ fn compile_document_profile(out: &Path) {
                 classified = true;
                 let destination = if default_engine { &mut default_rules } else { &mut additional_rules };
                 destination.add_filter_list(rules.to_owned(), ParseOptions {
-                    permissions, rule_types: RuleTypes::NetworkOnly, ..Default::default()
+                    permissions, ..Default::default()
                 });
             }
         }

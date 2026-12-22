@@ -51,6 +51,9 @@ extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::si
 #endif
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 extern "C" int armix_ad_filter_document_ready();
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+extern "C" std::size_t armix_ad_filter_scriptlet_plan(int,const char*,std::size_t,char*,std::size_t);
+#endif
 extern "C" int armix_ad_filter_standard_ready();
 extern "C" int armix_ad_filter_standard_state();
 extern "C" int armix_ad_filter_standard_match(const char*,std::size_t,const char*,std::size_t,int);
@@ -107,6 +110,9 @@ static_assert(!holdYouTubeNavigation("https://www.youtube.com.evil.example/",tru
 #endif
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 #include "document_filter_renderer.inc"
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+#include "scriptlet_prearm_fixture.inc"
+#endif
 #endif
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
 class LocalStubResponse final:public CefResourceHandler {
@@ -327,6 +333,9 @@ public:
 #if defined(ARMIX_BROWSER_AD_FILTER)
     void OnDevToolsAgentDetached(CefRefPtr<CefBrowser>)override{
         invalidateAdPageReceipt();
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+        scriptletFixture_.detached();
+#endif
         // CEF drops pending results on detach. A registration ID belongs to
         // that session and must not leave the next session reporting Ready.
         pageFilterRequest_=0;
@@ -338,6 +347,9 @@ public:
 #endif
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser>,int id,bool success,const void* result,std::size_t size)override{
     #if defined(ARMIX_BROWSER_AD_FILTER)
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+        if(scriptletFixture_.receipt(id,success,result,size))return;
+#endif
         if(pageReceiptRequest_&&id==pageReceiptRequest_){
             pageReceiptRequest_=0;
             const auto frame=browser_?browser_->GetMainFrame():nullptr;
@@ -501,6 +513,10 @@ public:
             invalidateAdPageReceipt();
         syncAdFilter();
         flushFilterNavigation(); // coalesce the launcher default and user URL
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+        if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
+        if(mediaObservation_)scriptletFixture_.tick(browser_);
+#endif
 #endif
         if(mediaRequest_&&GetTickCount64()-mediaStarted_>=5000){
             mediaRequest_=0;setMediaState(Mail::MediaState::blocked);
@@ -575,6 +591,9 @@ private:
         pageFilterAttempts_=0;
         pageFilterRetryAt_=0;
         filterWanted_=enabled;
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+        scriptletFixture_.enabled(enabled);
+#endif
         if(filterWanted_)armix_ad_filter_begin();
         configurePageFilter();
         syncAdFilter();
@@ -706,6 +725,9 @@ private:
         if(Mail::load(ui_.ready)!=flags)Mail::store(ui_.ready,flags);
     }
     ULONGLONG pageFilterDeadline_{};
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+    ScriptletPrearmFixture scriptletFixture_;
+#endif
     std::string deferredFilterUrl_;
     bool filterStartupArmed_{};
     ULONGLONG pageFilterRetryAt_{};
@@ -815,6 +837,9 @@ private:
             case O::navigate: {
                 std::string url(e.text,strnlen(e.text,Mail::textSize));
                 if(!webUrl(url))break;
+#if defined(ARMIX_BROWSER_SCRIPTLET_FIXTURE)
+                if(ScriptletPrearmFixture::isFixture(url)){scriptletFixture_.request(std::move(url));break;}
+#endif
 #if defined(ARMIX_BROWSER_AD_FILTER)
                 if(e.a==1)url=cleanExplicitNavigation(std::move(url));
                 if(waitingForPageFilter(url)){deferredFilterUrl_=std::move(url);break;}
