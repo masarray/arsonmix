@@ -54,6 +54,7 @@ extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::si
 #endif
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
 extern "C" int armix_ad_filter_document_ready();
+extern "C" int armix_ad_filter_early_scriptlets(const char*,std::size_t,char*,std::size_t);
 extern "C" int armix_ad_filter_standard_ready();
 extern "C" int armix_ad_filter_standard_state();
 extern "C" int armix_ad_filter_standard_match(const char*,std::size_t,const char*,std::size_t,int);
@@ -63,6 +64,7 @@ extern "C" std::size_t armix_ad_filter_standard_clean_navigation(int,const char*
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
 struct ArmixStubPayload{const unsigned char* data;std::size_t size;int mime;};
 extern "C" int armix_ad_filter_standard_decide(const char*,std::size_t,const char*,std::size_t,int,ArmixStubPayload*);
+extern "C" int armix_ad_filter_standard_decide_request(const char*,std::size_t,const char*,std::size_t,const char*,std::size_t,int,ArmixStubPayload*);
 #endif
 #endif
 
@@ -163,6 +165,18 @@ public:
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefProcessId source,CefRefPtr<CefProcessMessage> message)override{
         const auto name=message->GetName();
+        if(source==PID_RENDERER&&name==earlyScriptletReceipt){
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+            if(!browser_||!browser_->IsSame(browser)||!frame||!frame->IsMain())return true;
+            auto args=message->GetArgumentList();
+            if(args->GetSize()!=2||args->GetType(0)!=VTYPE_STRING||args->GetType(1)!=VTYPE_INT)return true;
+            const auto url=args->GetString(0).ToString();const auto state=args->GetInt(1);
+            if(url.size()<=4096&&webUrl(url)&&frame->GetURL().ToString()==url&&state>=int(Mail::EarlyScriptlet::launchOff)&&state<=int(Mail::EarlyScriptlet::failed)){
+                earlyReceiptUrl_=url;Mail::store(ui_.earlyScriptletAck,state);
+            }
+#endif
+            return true;
+        }
         if(source!=PID_RENDERER||(name!=documentRequest&&name!=documentGenericRequest))return false;
         if(!browser_||!browser_->IsSame(browser)||!frame||!frame->IsMain()||!filterWanted_||!armix_ad_filter_document_ready())return true;
         auto args=message->GetArgumentList();const bool generic=name==documentGenericRequest;
@@ -235,17 +249,17 @@ public:
     // thread; no global pending-response map, no callbacks to audio.
     class StandardResourceRequest final:public CefResourceRequestHandler {
     public:
-        explicit StandardResourceRequest(WorkspaceClient* owner):owner_(owner){}
+        explicit StandardResourceRequest(WorkspaceClient* owner,std::string initiator):owner_(owner),initiator_(std::move(initiator)){}
         ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
-            body_=nullptr;mime_=nullptr;counted_=false;url_.clear();source_.clear();
+            body_=nullptr;mime_=nullptr;counted_=false;url_.clear();
             if(!eligible(browser,frame,request))return RV_CONTINUE;
             const int kind=WorkspaceClient::filterKind(request->GetResourceType());
             if(!kind)return RV_CONTINUE;
-            const auto url=request->GetURL().ToString(),source=frame->GetURL().ToString();
+            const auto url=request->GetURL().ToString(),method=request->GetMethod().ToString();
             ArmixStubPayload payload{};
-            const auto decision=armix_ad_filter_standard_decide(url.data(),url.size(),source.data(),source.size(),kind,&payload);
+            const auto decision=armix_ad_filter_standard_decide_request(url.data(),url.size(),initiator_.data(),initiator_.size(),method.data(),method.size(),kind,&payload);
             if(decision==1){owner_->networkBlocks_.fetch_add(1,std::memory_order_relaxed);return RV_CANCEL;}
-            if(decision!=2||!payload.data||!payload.size||payload.size>112||!request->GetHeaderByName("Range").empty())return RV_CONTINUE;
+            if(decision!=2||method!="GET"||!payload.data||!payload.size||payload.size>112||!request->GetHeaderByName("Range").empty())return RV_CONTINUE;
             const char* mime=nullptr;
             if(kind==1&&payload.mime==1)mime="application/javascript";
             else if(kind==4&&payload.mime==2)mime="text/css";
@@ -254,23 +268,23 @@ public:
             if(!mime)return RV_CONTINUE;
             const auto bytes=CefBase64Decode(std::string(reinterpret_cast<const char*>(payload.data),payload.size));
             if(!bytes||!bytes->GetSize()||bytes->GetSize()>83)return RV_CONTINUE;
-            body_=bytes;mime_=mime;url_=url;source_=source;return RV_CONTINUE;
+            body_=bytes;mime_=mime;url_=url;return RV_CONTINUE;
         }
         CefRefPtr<CefResourceHandler> GetResourceHandler(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request)override{
-            if(!body_||!mime_||!eligible(browser,frame,request)||!request->GetHeaderByName("Range").empty()||request->GetURL().ToString()!=url_||frame->GetURL().ToString()!=source_)return nullptr;
+            if(!body_||!mime_||!eligible(browser,frame,request)||request->GetMethod()!="GET"||!request->GetHeaderByName("Range").empty()||request->GetURL().ToString()!=url_)return nullptr;
             CefRefPtr<CefResourceHandler> response=new LocalStubResponse(body_,mime_);
             if(!counted_){counted_=true;owner_->networkReplacements_.fetch_add(1,std::memory_order_relaxed);}
             return response;
         }
     private:
-        bool eligible(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request)const{
-            if(!owner_->filterActive_.load(std::memory_order_acquire)||!browser||!request||!frame||request->GetMethod()!="GET")return false;
+        bool eligible(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request)const{
+            if(!owner_->filterActive_.load(std::memory_order_acquire)||!browser||!request||!webUrl(initiator_)||initiator_.size()>4096)return false;
             if(!owner_->siteExceptions_.empty()){
                 auto main=browser->GetMainFrame();if(!main||owner_->isSiteExcepted(main->GetURL().ToString()))return false;
             }return true;
         }
         CefRefPtr<WorkspaceClient> owner_;CefRefPtr<CefBinaryValue> body_;const char* mime_{};
-        std::string url_,source_;bool counted_{};
+        const std::string initiator_;std::string url_;bool counted_{};
         IMPLEMENT_REFCOUNTING(StandardResourceRequest);
     };
 #endif
@@ -291,12 +305,16 @@ public:
     }
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
         CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request,
-        bool isNavigation,bool isDownload,const CefString&,bool&)override{
-        if(!filterActive_.load(std::memory_order_acquire)||!request||isNavigation||isDownload||
-           !filterKind(request->GetResourceType()))return nullptr;
+        bool isNavigation,bool isDownload,const CefString& requestInitiator,bool&)override{
+        if(!filterActive_.load(std::memory_order_acquire)||!request||isDownload)return nullptr;
+        const auto kind=filterKind(request->GetResourceType());if(!kind)return nullptr;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
-        return new StandardResourceRequest(this);
+        const auto origin=requestInitiator.ToString();
+        // Chromium's initiating security origin, not a referrer or currently painted frame URL.
+        if((isNavigation&&kind!=8)||!webUrl(origin)||origin.size()>4096)return nullptr;
+        return new StandardResourceRequest(this,origin);
 #else
+        if(isNavigation)return nullptr;
         return this;
 #endif
     }
@@ -333,6 +351,9 @@ public:
         browser_=b;
         Mail::store(ui_.scriptPolicyAck,Mail::scriptPolicyReceipt(0,Mail::ScriptPolicy::available));
         Mail::store(ui_.cookiePolicyAck,Mail::cookiePolicyReceipt(0,Mail::CookiePolicy::available));
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        Mail::store(ui_.earlyScriptletAck,static_cast<LONG64>(filterAtStartup_?Mail::EarlyScriptlet::waiting:Mail::EarlyScriptlet::launchOff));
+#endif
 #if defined(ARMIX_BROWSER_AD_FILTER)
         syncPhishingPreference(0,0);
 #endif
@@ -342,7 +363,7 @@ public:
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>)override{
-        Mail::store(ui_.scriptPolicyAck,0);Mail::store(ui_.cookiePolicyAck,0);Mail::store(ui_.phishingPolicyAck,0);
+        Mail::store(ui_.scriptPolicyAck,0);Mail::store(ui_.cookiePolicyAck,0);Mail::store(ui_.phishingPolicyAck,0);Mail::store(ui_.earlyScriptletAck,0);
         mediaObservation_=nullptr;
         mediaRequest_=0;
         audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
@@ -430,6 +451,9 @@ public:
         if(frame->IsMain()){
             auto next=url.ToString();
             if(next==url_)return;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+            if(earlyReceiptUrl_!=next){earlyReceiptUrl_.clear();Mail::store(ui_.earlyScriptletAck,static_cast<LONG64>(filterAtStartup_?Mail::EarlyScriptlet::waiting:Mail::EarlyScriptlet::launchOff));}
+#endif
 #if defined(ARMIX_BROWSER_AD_FILTER)
             invalidateAdPageReceipt();
 #endif
@@ -563,9 +587,13 @@ private:
         return CefParseURL(mainUrl,parts)&&siteExceptions_.contains(CefString(&parts.host).ToString());
     }
     bool wantYouTubePageScript()const noexcept{
-        // The registered script intentionally runs in the top-level document
-        // of exactly this origin. Do not register it for an exempt origin.
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        // Standard consumes actual signed-profile scriptlets synchronously in the renderer.
+        // Do not combine them with the old hand-written YouTube page shim.
+        return false;
+#else
         return filterWanted_&&!siteExceptions_.contains("www.youtube.com");
+#endif
     }
     void invalidateAdPageReceipt()noexcept{
         pageReceiptRequest_=0;pageReceipt_=0;
@@ -610,6 +638,9 @@ private:
         pageFilterAttempts_=0;
         pageFilterRetryAt_=0;
         filterWanted_=enabled;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        if(!enabled&&browser_)if(auto frame=browser_->GetMainFrame())frame->SendProcessMessage(PID_RENDERER,CefProcessMessage::Create(earlyScriptletSuspend));
+#endif
         if(filterWanted_)armix_ad_filter_begin();
         configurePageFilter();
         syncAdFilter();
@@ -618,8 +649,8 @@ private:
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
         // Reuse the existing 400 ms YouTube grace, never wait indefinitely
         // or pause an already-playing stream. Failed profiles proceed normally.
-        const bool prepared=!pageFilterId_.empty()&&armix_ad_filter_standard_state()!=0;
-        return holdYouTubeNavigation(url,wantYouTubePageScript(),prepared,GetTickCount64(),pageFilterDeadline_);
+        const bool prepared=armix_ad_filter_standard_state()!=0;
+        return holdYouTubeNavigation(url,filterWanted_&&!siteExceptions_.contains("www.youtube.com"),prepared,GetTickCount64(),pageFilterDeadline_);
 #else
         return holdYouTubeNavigation(url,wantYouTubePageScript(),!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
 #endif
@@ -649,6 +680,9 @@ private:
         pageFilterRetryAt_=pageFilterAttempts_<3?GetTickCount64()+100*pageFilterAttempts_:0;
     }
     void configurePageFilter(){
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        return; // Standard never installs the legacy YouTube-specific CDP shim.
+#endif
         if(!browser_)return;
         auto host=browser_->GetHost();
         if(!mediaObservation_)mediaObservation_=host->AddDevToolsMessageObserver(this);
@@ -693,13 +727,16 @@ private:
         if(!pageFilterRequest_)retryPageFilter();
     }
     static int filterKind(cef_resource_type_t type)noexcept{
-        // Main/sub-frame navigation, media, workers and unknown classes stay untouched.
-        // Legacy EasyList brokers retain their original script/image scope.
+        // Main-frame navigation is a separate policy; legacy brokers keep script/image scope.
         if(type==RT_SCRIPT)return 1;
         if(type==RT_IMAGE)return 2;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
-        // GET and non-null page context are required by OnBeforeResourceLoad.
-        // The Standard engine admits these extra types only as third-party.
+        // Brave AdBlockEngine resource types, scoped to HTTP(S), with a verified request initiator.
+        if(type==RT_MEDIA)return 3;
+        if(type==RT_SUB_FRAME)return 8;
+        if(type==RT_OBJECT)return 9;
+        if(type==RT_SUB_RESOURCE)return 10;
+        if(type==RT_FAVICON)return 2;
         if(type==RT_STYLESHEET)return 4;
         if(type==RT_FONT_RESOURCE)return 5;
         if(type==RT_XHR)return 6;
@@ -733,8 +770,14 @@ private:
             filterActive_.store(active,std::memory_order_release);
         const auto blocked=std::min(networkBlocks_.load(std::memory_order_relaxed),
                                     static_cast<std::uint64_t>(Mail::adNetworkCountMax));
+        const auto pageFlags=
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+            (filterWanted_&&Mail::load(ui_.earlyScriptletAck)==static_cast<LONG64>(Mail::EarlyScriptlet::executed))?Mail::adPageScriptRegistered:0;
+#else
+            Mail::adPageReceiptProtocol|pageReceipt_;
+#endif
         const auto flags=baseReady|Mail::adFilterProtocol|Mail::adNetworkReceiptProtocol|Mail::adSitePolicyProtocol|
-            Mail::adPageReceiptProtocol|pageReceipt_|
+            pageFlags|
             (static_cast<LONG64>(blocked)<<Mail::adNetworkCountShift)|
             (filterWanted_&&!pageFilterId_.empty()?Mail::adPageScriptRegistered:0)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:
             !filterWanted_?0:state<0?Mail::adFilterFailed:Mail::adFilterPending);
@@ -750,6 +793,9 @@ private:
     LONG64 pageReceipt_{};
     bool pageLoading_{};
     std::string pageReceiptUrl_;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+    std::string earlyReceiptUrl_;
+#endif
     bool pageFilterAdding_{};
     CefString pageFilterId_;
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
@@ -1091,12 +1137,19 @@ addEventListener('click',async()=>{
 #if defined(ARMIX_BROWSER_AD_FILTER)
         startFilter=filterOnLaunch_&&!fixture_;
 #endif
+        CefRefPtr<CefDictionaryValue> extra;
+#if defined(ARMIX_BROWSER_BRAVE_STANDARD)
+        extra=CefDictionaryValue::Create();
+        const auto exclusions=siteExceptions_.serialize();
+        extra->SetString("armix-early-exceptions",std::string(exclusions.view()));
+        extra->SetBool("armix-early-scriptlets",startFilter);
+#endif
         if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
 #if defined(ARMIX_BROWSER_AD_FILTER)
              ,siteExceptions_,fixture_
 #endif
              ),
-            startFilter?std::string("about:blank"):initial,settings,nullptr,context))CefQuitMessageLoop();
+            startFilter?std::string("about:blank"):initial,settings,extra,context))CefQuitMessageLoop();
 #endif
     }
 private:

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// CSS and reversible procedural hides only; no executable upstream payload.
+// Trusted bundled Rust scriptlets in the verified main world, and reversible CSS/procedural hides.
 constexpr char documentRequest[]="armix.shields.document.request.v1";
 constexpr char documentReply[]="armix.shields.document.reply.v1";
 constexpr char documentRefresh[]="armix.shields.document.refresh.v1";
 constexpr char documentGenericRequest[]="armix.shields.document.generic.request.v1";
 constexpr char documentGenericReply[]="armix.shields.document.generic.reply.v1";
+constexpr char earlyScriptletReceipt[]="armix.shields.early-scriptlet.receipt.v1";
+constexpr char earlyScriptletSuspend[]="armix.shields.early-scriptlet.suspend.v1";
 constexpr char documentStyleFactory[]=
 #include "document_filter_style.inc"
 ;
@@ -35,15 +37,46 @@ private:
 class DocumentFilterRenderApp final:public CefApp,public CefRenderProcessHandler{
 public:
     CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler()override{return this;}
+    void OnBrowserCreated(CefRefPtr<CefBrowser>,CefRefPtr<CefDictionaryValue> extra)override{
+        earlyLaunch_=false;earlySuspended_=false;earlyExceptions_={};
+        // Immutable per browser generation; set only by the browser creator and
+        // never writable by page JavaScript. Policy edits use the existing reload/reopen path.
+        if(extra&&extra->GetBool("armix-early-scriptlets")){
+            const auto text=extra->GetString("armix-early-exceptions").ToString();
+            earlyLaunch_=SiteExceptions::parseChecked(text,earlyExceptions_);
+        }
+    }
     void OnContextCreated(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefRefPtr<CefV8Context> context)override{
-        if(!frame||!frame->IsMain())return;context_=context;style_=nullptr;request(frame);
+        if(!frame||!frame->IsMain()||!context)return;
+        const auto main=frame->GetV8Context();
+        // Exact pinned CEF returns Blink's MainWorldScriptContext here.
+        if(!main||!main->IsSame(context))return;
+        const auto url=frame->GetURL().ToString();
+        if(url.size()<=4096&&webUrl(url)){
+            int outcome=int(Mail::EarlyScriptlet::launchOff);
+            CefURLParts parts;
+            if(earlyLaunch_&&!earlySuspended_&&CefParseURL(url,parts)&&!earlyExceptions_.contains(CefString(&parts.host).ToString())){
+                if(earlyBuffer_.empty())earlyBuffer_.resize(256*1024);
+                const auto n=armix_ad_filter_early_scriptlets(url.data(),url.size(),earlyBuffer_.data(),earlyBuffer_.size());
+                if(n==0)outcome=int(Mail::EarlyScriptlet::noRules);
+                else if(n>0&&static_cast<std::size_t>(n)<=earlyBuffer_.size()&&context->Enter()){
+                    CefRefPtr<CefV8Value> result;CefRefPtr<CefV8Exception> exception;
+                    const auto ok=context->Eval(std::string(earlyBuffer_.data(),static_cast<std::size_t>(n)),url,0,result,exception);
+                    context->Exit();outcome=int(ok?Mail::EarlyScriptlet::executed:Mail::EarlyScriptlet::failed);
+                }else outcome=int(Mail::EarlyScriptlet::failed);
+            }
+            // Actual result only. No V8 native bridge exposed to scripts.
+            auto message=CefProcessMessage::Create(earlyScriptletReceipt);auto args=message->GetArgumentList();
+            args->SetString(0,url);args->SetInt(1,outcome);frame->SendProcessMessage(PID_BROWSER,message);
+        }
+        context_=context;style_=nullptr;request(frame);
     }
     void OnContextReleased(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefV8Context> context)override{
         if(context_&&context_->IsSame(context)){style_=nullptr;context_=nullptr;++nonce_;}
     }
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefProcessId source,CefRefPtr<CefProcessMessage> message)override{
         if(source!=PID_BROWSER||!frame||!frame->IsMain())return false;
-        const auto name=message->GetName();if(name!=documentRefresh&&name!=documentReply&&name!=documentGenericReply)return false;
+        const auto name=message->GetName();if(name==earlyScriptletSuspend){earlySuspended_=true;return true;}if(name!=documentRefresh&&name!=documentReply&&name!=documentGenericReply)return false;
         if(!context_||!context_->IsValid())return true;
         const auto current=frame->GetV8Context();if(!current||!context_->IsSame(current))return true;
         const auto args=message->GetArgumentList();
@@ -88,6 +121,7 @@ private:
         }
         context_->Exit();
     }
+    bool earlyLaunch_{},earlySuspended_{};SiteExceptions earlyExceptions_;std::vector<char> earlyBuffer_;
     CefRefPtr<CefV8Context> context_;CefRefPtr<CefV8Value> style_;std::uint64_t nonce_{};
     IMPLEMENT_REFCOUNTING(DocumentFilterRenderApp);
 };

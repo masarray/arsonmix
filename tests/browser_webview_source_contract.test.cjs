@@ -395,17 +395,20 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  assert.match(mailbox,/zoom,pauseMedia,setAdFilter/); // append without altering wire offsets
  assert.match(panel,/flags&Mail::adFilterProtocol/); // old brokers don't receive the event
  const hook=broker.split('GetResourceRequestHandler(')[1].split('void OnAfterCreated')[0];
- assert.match(hook,/!filterActive_.*isNavigation\|\|isDownload/);
+ assert.match(hook,/!filterActive_.*isDownload/);
+ assert.match(hook,/isNavigation&&kind!=8/);
+ assert.match(hook,/requestInitiator\.ToString\(\)/);
  const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];
- assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
+ assert.deepEqual(types.match(/RT_[A-Z_]+/g),["RT_SCRIPT","RT_IMAGE","RT_MEDIA","RT_SUB_FRAME","RT_OBJECT","RT_SUB_RESOURCE","RT_FAVICON","RT_STYLESHEET","RT_FONT_RESOURCE","RT_XHR","RT_PING"]);
  const extra=types.split('#if defined(ARMIX_BROWSER_BRAVE_STANDARD)')[1].split('#endif')[0];
  assert.match(extra,/RT_XHR/);
  assert.match(extra,/RT_PING/);
  assert.match(hook,/request->GetMethod\(\)!="GET"/);
  assert.match(hook,/!request\|\|!frame/);
  const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
- assert.match(rust,/\(kind <= 2 \|\| req\.is_third_party\)/);
- assert.match(rust,/req\.source_hostname_hashes\.is_some\(\)/);
+ assert.match(rust,/youtube_initiator\(source\)/);
+ assert.match(rust,/req\.source_hostname_hashes\.is_none\(\)/);
+ assert.match(rust,/force_first_party\|\|request\.is_third_party/);
  const toggle=broker.split('case O::setAdFilter:')[1].split('case O::mouseMove:')[0];
  assert.match(toggle,/setFilterWanted\(e.a!=0\)/);
  const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
@@ -615,4 +618,24 @@ test("Shields explains strict script blocking on streaming sites without overwri
  assert.match(view,/host\.endsWith\("\.youtube\.com"\)/);
  assert.match(view,/Video offline\? Matikan, lalu refresh\./);
  assert.match(view,/Biarkan OFF untuk pemutar media\./);
+});
+
+test("Standard uses upstream Rust-selected main-world scriptlets and explicit generation refresh",()=>{
+ const renderer=read("tools/browser-source-probe/document_filter_renderer.inc");
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(renderer,/main->IsSame\(context\)/);
+ assert.match(renderer,/armix_ad_filter_early_scriptlets\(url\.data\(\)/);
+ assert.match(renderer,/context->Eval\(std::string\(earlyBuffer_/);
+ assert.match(renderer,/earlyScriptletReceipt/);
+ assert.match(rust,/engine\.url_cosmetic_resources\(url\)\.injected_script/);
+ assert.match(rust,/VERIFIED_UPSTREAM_YOUTUBE_SCRIPTLET_BYTES/);
+ assert.match(broker,/return false;[\s\S]*?return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
+ assert.match(broker,/return; \/\/ Standard never installs the legacy YouTube-specific CDP shim/);
+ assert.match(broker,/extra->SetBool\("armix-early-scriptlets",startFilter\)/);
+ assert.match(host,/action==Action::reload&&earlyScriptletPending\(\)/);
+ assert.match(host,/stop\(\);restart_=true;automaticRestart_=false;pendingUrl_=url;/);
+ assert.match(panel,/Shields menunggu refresh/);
 });
