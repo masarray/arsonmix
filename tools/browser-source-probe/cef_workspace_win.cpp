@@ -315,13 +315,14 @@ public:
     void OnAfterCreated(CefRefPtr<CefBrowser> b)override{
         browser_=b;
         Mail::store(ui_.scriptPolicyAck,Mail::scriptPolicyReceipt(0,Mail::ScriptPolicy::available));
+        Mail::store(ui_.cookiePolicyAck,Mail::cookiePolicyReceipt(0,Mail::CookiePolicy::available));
         if(awaitPrearmedCapture_)captureDeadline_=GetTickCount64()+8000;
         else publishReady();
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>)override{
-        Mail::store(ui_.scriptPolicyAck,0);
+        Mail::store(ui_.scriptPolicyAck,0);Mail::store(ui_.cookiePolicyAck,0);
         mediaObservation_=nullptr;
         mediaRequest_=0;
         audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
@@ -834,6 +835,45 @@ private:
                 probeAdPage(b,e);
 #endif
                 break;
+            case O::cookiePolicy:{
+                // Chromium 156 CookieSettings observes this integer preference.
+                // Independent explicit profile setting; not site exceptions.
+                using State=Mail::CookiePolicy;
+                constexpr auto pref="profile.cookie_controls_mode";
+                constexpr int blockThirdParty=1,normalDefault=2,legacyOff=0;
+                auto result=State::rejected;
+                const int token=e.a;
+                if(token>0&&(e.b==0||e.b==1||e.b==2)){
+                    if(auto context=h->GetRequestContext();context&&context->HasPreference(pref)){
+                        const auto mode=[&]{
+                            const auto value=context->GetPreference(pref);
+                            return value&&value->GetType()==VTYPE_INT?value->GetInt():-1;
+                        };
+                        const auto prior=mode();
+                        const bool writable=context->CanSetPreference(pref);
+                        bool accepted=true;
+                        if(e.b!=0){
+                            accepted=writable&&((e.b==1&&(prior==normalDefault||prior==legacyOff))||
+                                                       (e.b==2&&prior==blockThirdParty));
+                            if(accepted){
+                                CefRefPtr<CefValue> value;
+                                if(e.b==1){value=CefValue::Create();value->SetInt(blockThirdParty);}
+                                // Null resets to the actual Chromium profile default.
+                                // Never change site cookie exceptions or clear data.
+                                CefString error;
+                                accepted=context->SetPreference(pref,value,error);
+                            }
+                        }
+                        const auto readback=mode();
+                        if(accepted&&readback==blockThirdParty)
+                            result=writable?State::blocked:State::lockedBlocked;
+                        else if(accepted&&(readback==normalDefault||readback==legacyOff))
+                            result=writable?State::normal:State::lockedNormal;
+                    }
+                }
+                if(token>0)Mail::store(ui_.cookiePolicyAck,Mail::cookiePolicyReceipt(token,result));
+                break;
+            }
             case O::scriptPolicy:{
                 // Read/modify/readback only the explicitly named current HTTP(S)
                 // top-level origin. Never change a default or trigger navigation.

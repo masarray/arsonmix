@@ -899,3 +899,27 @@ test('ASIO4ALL recovery exposes explicit vendor panel and preserves newer offlin
  assert.match(toast,/Buka ASIO4ALL/);
  assert.match(toast,/Pilih speaker/);
 });
+
+test('Windows first run never treats sole ASIO4ALL or an unproved duplex name as a physical default',()=>{
+ const ordering=read('engine/device/AsioPriorityDeviceManager.h');
+ assert.doesNotMatch(ordering,/types\.move|scanForDevices/);
+ const vendor=read('engine/device/WindowsVendorAsioFirstRun.h');
+ assert.match(vendor,/!explicitReturn&&AsioStartupPolicy::isAggregateName/);
+ assert.match(vendor,/DN_STARTED/);
+ assert.match(vendor,/asioServerInDevicePackage\(package.inf,path\)/);
+ const engine=read('src/LiveAudioEngine.h');
+ assert.match(engine,/if\(!savedSettings&&!firstRunPlayback\)return "Choose a verified speaker or audio interface"/);
+ assert.match(engine,/initialDedicatedAsioMainPhysicalPair\(setup.outputChannels,outs\)/);
+ assert.match(engine,/firstRunVendorAsioEpoch_==dryRoutingLab_\.epoch\(\)/);
+ const first=main.split('juce::String openFirstRunPlayback()')[1].split('struct LoopbackJob')[0];
+ assert.match(first,/WindowsVendorAsioFirstRun::suggest\(duplex\)/);
+ assert.match(first,/engine_\.start\(nullptr,false,false,&binding\)/);
+ const panel=main.split('void openExplicitAsio4AllPanelAfterFailure(')[1].split('void applyCustomAudioDevice(')[0];
+ assert.match(panel,/callAfterDelay\(checkVirtualAccepted\?350:2500/);
+ assert.match(panel,/explicitAsioPanelEpoch_==epoch/);
+ assert.match(panel,/automaticDriverLifecycleBlocked\(\)/);
+ assert.match(panel,/verifiedMainIsVirtualAsio\(\)/);
+ assert.match(panel,/safe->onAction\(juce::var\(request.release\(\)\)\)/);
+ assert.doesNotMatch(panel,/WM_CLOSE|PostMessage/);
+ assert.match(main,/!prepared.requested.assignMain&&prepared.requested.backend=="ASIO"/);
+});

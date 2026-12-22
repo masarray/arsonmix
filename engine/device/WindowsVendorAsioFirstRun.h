@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "AsioRegistryIdentityProbe.h"
+#include "AsioStartupPolicy.h"
+#include <algorithm>
 #include <string_view>
 #if defined(_WIN32)
 #include <cfgmgr32.h>
@@ -24,9 +26,12 @@ public:
     // A suggestion, not output permission. Read-only bounded CONTROL operation:
     // no COM activation, driver open, device restart, or writes. Packages using
     // an external ASIO DLL or unsupported bus remain selectable manually.
-    static std::wstring suggest(const std::vector<std::wstring>& duplex) {
+    static std::wstring suggest(const std::vector<std::wstring>& duplex,bool explicitReturn=false) {
 #if defined(_WIN32)
         if(duplex.empty()||duplex.size()>32)return {};
+        if(!explicitReturn&&std::none_of(duplex.begin(),duplex.end(),[](const auto& name){
+            return !AsioStartupPolicy::isAggregateName(std::wstring_view(name));
+        }))return {}; // no aggregate-only driver package scan on startup
         // GUID_DEVCLASS_MEDIA (audio adapters, not software audio endpoints).
         static constexpr GUID media{0x4d36e96c,0xe325,0x11ce,{0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
         struct DeviceList {
@@ -74,6 +79,7 @@ public:
         }
         std::wstring selected;
         for(const auto& name:duplex){
+            if(!explicitReturn&&AsioStartupPolicy::isAggregateName(std::wstring_view(name)))continue;
             const auto identity=AsioRegistryIdentityProbe::resolve(name).registration;
             if(!identity.ok())continue;
             const auto path=canonicalLocalFile(AsioRegistryIdentityProbe::inProcessServer(identity.identity));
@@ -91,7 +97,7 @@ public:
         }
         return selected;
 #else
-        (void)duplex;
+        (void)duplex;(void)explicitReturn;
         return {};
 #endif
     }

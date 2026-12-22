@@ -176,8 +176,41 @@ int wmain(int argc,wchar_t** argv){
         faultStage="site-script-restore-reload";
         if(!scripts(4,2,"?second",Mail::ScriptPolicy::allowed)||!reload()||
            !wait([&]{return color(640,480,0xd88318);}))return finish(38);
+        // Local fixture only: two different schemeful sites on the same HTTP
+        // loopback server. First-party Secure/SameSite=None cookie is seeded on
+        // localhost; 127.0.0.1 then embeds localhost and receives a boolean.
+        const auto cookie=[&](int token,int intent,Mail::CookiePolicy state){
+            Mail::Event e{};e.op=Mail::Op::cookiePolicy;e.a=token;e.b=intent;
+            return m.push(e)&&wait([&]{return Mail::load(m.cookiePolicyAck)==Mail::cookiePolicyReceipt(token,state);});
+        };
+        const auto localPath=target.find(L"/",std::wstring_view(L"http://127.0.0.1:").size());
+        if(localPath==std::wstring_view::npos)return finish(39);
+        const auto port=std::wstring(target.substr(std::wstring_view(L"http://127.0.0.1:").size(),
+                                  localPath-std::wstring_view(L"http://127.0.0.1:").size()));
+        if(port.empty()||port.find_first_not_of(L"0123456789")!=std::wstring::npos)return finish(39);
+        const auto navigateCookie=[&](bool first,std::wstring_view suffix){
+            const auto url=(first?L"http://localhost:":L"http://127.0.0.1:")+port+L"/cookie-policy-smoke.html"+std::wstring(suffix);
+            Mail::Event e{};e.op=Mail::Op::navigate;
+            if(url.size()>=sizeof(e.text))return false;
+            for(std::size_t n=0;n<url.size();++n)e.text[n]=static_cast<char>(url[n]);
+            return m.push(e);
+        };
+        faultStage="cookie-policy-initial-default";
+        if(!cookie(1,0,Mail::CookiePolicy::normal))return finish(40);
+        faultStage="cookie-first-party-baseline";
+        if(!navigateCookie(true,L"?seed")||!wait([&]{return color(640,480,0x34a853);}))return finish(41);
+        faultStage="cookie-third-party-default";
+        if(!navigateCookie(false,L"?parent")||!wait([&]{return color(640,480,0x43a047);}))return finish(42);
+        faultStage="cookie-third-party-block";
+        if(!cookie(2,1,Mail::CookiePolicy::blocked)||!navigateCookie(false,L"?parent-block")||
+           !wait([&]{return color(640,480,0xe65100);}))return finish(43);
+        faultStage="cookie-first-party-still-allowed";
+        if(!navigateCookie(true,L"?check")||!wait([&]{return color(640,480,0x34a853);}))return finish(44);
+        faultStage="cookie-policy-reset";
+        if(!cookie(3,2,Mail::CookiePolicy::normal)||!navigateCookie(false,L"?parent-reset")||
+           !wait([&]{return color(640,480,0x43a047);}))return finish(45);
         const auto status=finish(0);
-        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\nCEF_NATIVE_SITE_SCRIPT_POLICY_PASS\n";
+        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\nCEF_NATIVE_SITE_SCRIPT_POLICY_PASS\nCEF_COOKIE_POLICY_TWO_ORIGIN_PASS\n";
         return status;
     }
 #endif

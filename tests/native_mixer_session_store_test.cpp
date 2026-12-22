@@ -4611,6 +4611,15 @@ int main(){
     assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(allMaonoPins,freshAmbiguous));
     juce::BigInteger onlyVirtual;onlyVirtual.setRange(0,4,true);
     assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(onlyVirtual,maono.outputNames));
+    // Dedicated package proof, not a manufacturer whitelist, can choose
+    // conventional physical analog 1/2 even with other exposed outputs.
+    const juce::StringArray analog{"Vendor Analog 1","Vendor Analog 2","Vendor Analog 3","Vendor Analog 4",
+        "Vendor Loopback 1","Vendor Loopback 2","Vendor Digital 1","Vendor Digital 2"};
+    const auto conventional=MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(allMaonoPins,analog);
+    assert(conventional&&conventional->first==0&&conventional->second==1);
+    assert(!MixerDeviceBindingPolicy::firstRunAsioMainPhysicalPair(allMaonoPins,analog)); // restart unchanged
+    assert(!MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(allMaonoPins,freshAmbiguous));
+    assert(!MixerDeviceBindingPolicy::initialDedicatedAsioMainPhysicalPair(onlyVirtual,maono.outputNames));
     const auto hpPair=MixerDeviceBindingPolicy::proposedOutputs(
         asio,maono,8,BindingMode::verifiedDeviceApply);
     assert(hpPair.valid() && hpPair.mainL==5 && hpPair.mainR==4);

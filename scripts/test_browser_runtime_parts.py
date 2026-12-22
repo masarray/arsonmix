@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import hashlib
+import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -44,6 +46,34 @@ class RuntimeParts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assemble(base, patch, out, src2, r2["runtimeManifestSha256"])
             self.assertEqual((out / "ArSonBrowser.dll").read_bytes(), b"second")
+            if os.environ.get("ARSONMIX_TEST_POWERSHELL") == "1":
+                cef = root / src1 / "BrowserRuntime"
+                (cef / "debug.log").write_text("not part of runtime")
+                helper = Path(__file__).with_name("assemble_browser_runtime_bridge.ps1")
+                def run_ps(dest, manifest=r2["runtimeManifestSha256"]):
+                    return subprocess.run(["pwsh", "-NoProfile", "-File", str(helper),
+                                           "-TrustedCefDirectory", str(cef), "-BridgeZip", str(patch),
+                                           "-OutputDirectory", str(dest), "-ExpectedSource", src2,
+                                           "-ExpectedManifestSha256", manifest],
+                                          capture_output=True, text=True)
+                psout = root / "pwsh-output"
+                result = run_ps(psout)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((psout / "ArSonBrowser.dll").read_bytes(), b"second")
+                self.assertFalse((psout / "debug.log").exists())
+                self.assertNotEqual(run_ps(psout).returncode, 0)
+                broken = root / "pwsh-broken"
+                self.assertNotEqual(run_ps(broken, "f" * 64).returncode, 0)
+                self.assertFalse(broken.exists())
+                (cef / "libcef.dll").unlink()
+                (cef / "libcef.dll").symlink_to(psout / "libcef.dll")
+                self.assertNotEqual(run_ps(broken).returncode, 0)
+                self.assertFalse(broken.exists())
+                (cef / "libcef.dll").unlink()
+                (cef / "libcef.dll").write_bytes(b"tampered")
+                self.assertNotEqual(run_ps(broken).returncode, 0)
+                self.assertFalse(broken.exists())
+
             bad = root / "bad.zip"
             for failure in ("extra", "digest", "wrong-manifest", "overlap", "traversal"):
                 with zipfile.ZipFile(base) as original, zipfile.ZipFile(bad, "w") as altered:
