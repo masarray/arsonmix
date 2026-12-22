@@ -360,6 +360,30 @@ struct MixerProjection {
         return p;
     }
 };
+// Keep the working bank after a strip disappears. The replacement is the
+// first surviving visible strip at the removed position, or the previous one
+// when the surviving bank ends. This never changes the audio graph.
+template<class Included>
+std::uint64_t channelAfterRemoval(const MixerProjection& before,const MixerProjection& after,
+        std::uint64_t removed,std::size_t page,std::size_t capacity,Included included){
+    if(!removed||!capacity||!before.find(removed)||after.find(removed))return 0;
+    std::unordered_set<std::uint64_t> earlier;
+    for(const auto& row:before.channels){
+        if(row.id==removed)break;
+        earlier.insert(row.id);
+    }
+    std::size_t preceding=0;
+    std::vector<std::uint64_t> visible;
+    visible.reserve(after.channels.size());
+    for(const auto& row:after.channels)if(included(row)){
+        visible.push_back(row.id);
+        if(earlier.count(row.id))++preceding;
+    }
+    if(visible.empty())return 0;
+    const auto start=std::min(page,(visible.size()-1)/capacity)*capacity;
+    const auto end=start+std::min(capacity,visible.size()-start)-1;
+    return visible[std::clamp(preceding,start,end)];
+}
 // Single terminal command and one later producer readback. No fake ACK,
 // retries, session mutation, or stale context replay. Message-thread only.
 enum class MixerStripKind { audio,aux,fxReturn,group };

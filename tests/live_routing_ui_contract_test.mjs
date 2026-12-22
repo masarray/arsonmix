@@ -464,6 +464,10 @@ test('native SVG removes the exact selected audio tracks without a confirmation 
     assert.match(context,/n==deleteTrackItem\)\{safe->deleteAudioTracks\(deleteTargets,context\);return;\}/);
   }
   assert.match(main,/if\(action=="routingNativeBusDelete"\)[\s\S]*?removeNativeBusLive/);
+  const snapshot=bank.split('void acceptSnapshot(const juce::var& s)')[1].split('bool acceptAck(')[0];
+  assert.match(snapshot,/if\(workspaceChanged\)\{visualSelection=0;selection=0;page=0/);
+  assert.match(snapshot,/if\(removedVisual\)\{[\s\S]*?channelAfterRemoval\(projection,\*p,removedVisual,page,capacity\(\)/);
+  assert.match(snapshot,/if\(focusRemoved&&visualSelection\)[\s\S]*?grabKeyboardFocus\(\)/);
   const ack=main.split('void finishNativeDeleteControl(')[1].split('if(result.accepted&&orbit_')[0];
   assert.match(ack,/publishPhysicalPatchAck\("arMixNativeTrackDeleteAck"/);
   assert.match(bank,/trackDeleteRequest\.isNotEmpty\(\)&&a.getProperty\("requestId",\{\}\).toString\(\)==trackDeleteRequest/);

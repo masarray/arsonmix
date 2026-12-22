@@ -177,6 +177,20 @@ int main(){
         gate.observe(after,9);check(!gate.pending&&gate.status=="Accepted"&&after.find(13)&&after.find(15)&&after.find(16),
             "deleted bus readback preserves unrelated strips");
     }
+    // Delete while working on a later bank: choose the next survivor in that
+    // bank (or the last survivor when a final bank disappears).
+    auto large=saved;large.main=99;large.channels.clear();
+    for(std::uint64_t id=1;id<=20;++id){auto row=input;row.id=id;large.channels.push_back(row);}
+    auto successor=large;
+    const auto visible=[](const auto& row){return row.role=="INPUT";};
+    std::erase_if(successor.channels,[](const auto& row){return row.id==13;});
+    check(channelAfterRemoval(large,successor,13,2,5,visible)==14,"delete keeps later bank and next strip");
+    std::erase_if(successor.channels,[](const auto& row){return row.id>=16;});
+    check(channelAfterRemoval(large,successor,20,3,5,visible)==15,"empty last bank clamps to last surviving strip");
+    auto multiple=large;
+    std::erase_if(multiple.channels,[](const auto& row){return row.id==11||row.id==12||row.id==13;});
+    check(channelAfterRemoval(large,multiple,12,2,5,visible)==14,"bulk deletion continues at nearest survivor");
+    check(!channelAfterRemoval(large,multiple,5,0,5,visible),"accepted surviving selection stays unchanged");
     check(!gate.begin(saved,16,"LOAD_INSERT","new",0).isObject(),"MONITOR is not an FX rack");
     check(!gate.begin(saved,13,"REMOVE_INSERT","old-slot",0,0).isObject(),"captured instance required before removal");
     check(!gate.begin(saved,13,"LOAD_INSERT","new",0,1).isObject(),"do not overwrite occupied slot");

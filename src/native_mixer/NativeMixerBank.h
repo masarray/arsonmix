@@ -1438,13 +1438,35 @@ public:
         if(fold.wire&&!sameWireAppearance(projection.edges,p->edges))wireProjectionDirty=true;
         if(projection.main!=p->main||projection.channels.size()!=p->channels.size()||projection.roster!=p->roster)layoutDirty=true;
         else for(std::size_t i=0;i<p->channels.size();++i)if(projection.channels[i].id!=p->channels[i].id||projection.channels[i].color!=p->channels[i].color){layoutDirty=true;break;}
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.logicalToken!=p->logicalToken){groupMembers.clear();groupAnchor=0;}
+        const bool workspaceChanged=projection.epoch!=p->epoch||projection.workspace!=p->workspace||
+            projection.logicalToken!=p->logicalToken;
+        const auto removedVisual=visualSelection&&!p->find(visualSelection)?visualSelection:
+            (!visualSelection&&selection&&!p->find(selection)?selection:0);
+        const bool focusRemoved=!workspaceChanged&&removedVisual&&std::any_of(strips.begin(),strips.end(),[&](const auto& strip){
+            return strip->identity()==removedVisual&&strip->hasKeyboardFocus(false);
+        });
+        if(workspaceChanged){groupMembers.clear();groupAnchor=0;}
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
         if(projection.workspace!=p->workspace)sof=0;
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){visualSelection=0;selection=0;page=0;selectedEdge=0;layoutDirty=true;queue.clear();}
-        if(visualSelection&&!p->find(visualSelection))visualSelection=0;
+        if(workspaceChanged){visualSelection=0;selection=0;page=0;selectedEdge=0;layoutDirty=true;queue.clear();}
+        else{
+            // Deleting a strip does not make this a new mixer/session. Leave
+            // page alone; rebind clamps it only if the last bank disappears.
+            if(selection&&!p->find(selection)){selection=0;selectedEdge=0;wireProjectionDirty=true;}
+            if(removedVisual){
+                visualSelection=channelAfterRemoval(projection,*p,removedVisual,page,capacity(),
+                    [this](const auto& row){return includedInBank(row);});
+                if(groupMembers.empty()&&visualSelection&&focusRemoved){
+                    if(const auto* row=p->find(visualSelection);row&&isDeletableChannelRole(row->role)){
+                        groupMembers.push_back(visualSelection);groupAnchor=visualSelection;
+                    }
+                }
+                layoutDirty=true;
+            }
+            if(groupAnchor&&!p->find(groupAnchor))groupAnchor=0;
+        }
         std::optional<MixerIntentGate::FxPickerEditorTarget> pickerEditor;
         gate.observe(*p,now(),&pickerEditor);rackGate.observe(*p,now(),&pickerEditor);pflGate.observe(*p,now());fileGate.observe(*p);editor.observe(*p,now());globalFxIntent.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
@@ -1458,6 +1480,10 @@ public:
             if(!target||!canTargetSendMix(*target)){sof=0;queue.dropUnfinished();wireProjectionDirty=true;}
         }
         rebind();
+        if(focusRemoved&&visualSelection)
+            for(const auto& strip:strips)if(strip->identity()==visualSelection&&strip->isShowing()){
+                strip->grabKeyboardFocus();break;
+            }
         if(completed&&(pending->op=="WIRE_CONNECT"||pending->op=="WIRE_CONNECT_PRE")){
             auto to=decimalId(pending->value);
             if(to)if(const auto* e=projection.sendToMix(pending->channel,*to)){
