@@ -368,7 +368,9 @@ test('site exception belongs to the top-level host, not the request or embedded 
     const handler = broker.split('cef_return_value_t OnBeforeResourceLoad(')[1].split('void OnAfterCreated(')[0];
     assert.match(handler, /browser->GetMainFrame\(\);main&&isSiteExcepted\(main->GetURL\(\).ToString\(\)\)/);
     assert.doesNotMatch(handler, /isSiteExcepted\(frame->GetURL/);
-    assert.match(broker, /isNavigation\|\|isDownload/);
+    assert.match(broker,/!filterActive_.*isDownload/);
+    assert.match(broker,/isNavigation&&kind!=8/); // subframe matches upstream; main navigation remains separate
+    assert.doesNotMatch(broker.split('static int filterKind(')[1].split('void syncAdFilter')[0],/RT_MAIN_FRAME/);
     assert.match(broker, /CefParseURL\(mainUrl,parts\)&&siteExceptions_\.contains\(CefString\(&parts\.host\)/);
     assert.match(broker, /frame->GetURL\(\).ToString\(\)!=url\|\|isSiteExcepted\(url\)/);
     assert.match(broker, /return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
