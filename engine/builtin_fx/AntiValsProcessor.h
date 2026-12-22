@@ -236,11 +236,12 @@ public:
             core_.latest().sample-lastGuideSample_<guideTimeout_;
     }
     void observeMusicEstimate(std::uint64_t source,armix::harmony::MusicKeyEstimate key,
-                              armix::harmony::MusicChordEstimate chord)noexcept{
+                              armix::harmony::MusicChordEstimate chord,
+                              armix::harmony::MusicKeyEstimate scaleEvidence={})noexcept{
         syncMusicSource();
         if(!sharedGuide_||source!=seenGuide_)return;
         guideSeen_=true;lastGuideSample_=core_.latest().sample;
-        sharedMusic_.observe(key,chord);publishSharedMusic();
+        sharedMusic_.observe(key,chord,scaleEvidence);publishSharedMusic();
     }
     // Native callback post-FX/pre-fader read-only tap. Same audio owner as
     // processBlock. Source before/after vocal both stamp the last processed

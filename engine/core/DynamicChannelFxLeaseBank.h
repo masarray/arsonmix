@@ -715,7 +715,7 @@ public:
             };
             probe(harmonyV2Guides_);
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-            probe(rappSonGuides_);
+            probe(rappSonGuides_,true);
 #endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
             probe(antiValsGuides_,true);
@@ -728,13 +728,16 @@ public:
                         guide.processor->observeMusicEstimate(id.value,key,chord);
                 };
                 publish(harmonyV2Guides_);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE) || defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+                const auto scale=analyzer.scaleEvidence();
+#endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
-                publish(rappSonGuides_);
+                for(const auto& guide:rappSonGuides_)if(wants(guide))
+                    guide.processor->observeMusicEstimate(id.value,key,chord,scale);
 #endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
-                const auto scale=analyzer.scaleEvidence();
                 for(const auto& guide:antiValsGuides_)if(wants(guide))
-                    guide.processor->observeMusicEstimate(id.value,key.valid()?key:scale,chord);
+                    guide.processor->observeMusicEstimate(id.value,key,chord,scale);
 #endif
             }else analyzer.idle();
         }

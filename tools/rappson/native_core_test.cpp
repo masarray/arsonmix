@@ -80,11 +80,22 @@ static void antiValsSharedGuideProbe(){
     req(guide.mask()==scaleMask(2,0),"AntiVals changed key drops unrelated chord");
     guide.advance(31201);req(guide.mask()==0,"AntiVals stale key suspends correction");
     guide.observe(c,e);guide.reset();req(guide.mask()==0,"AntiVals source reset clears context");
+    const armix::harmony::MusicKeyEstimate d{2,0,.12f};
+    guide.observe(c,{},c);guide.observe(d,{},c);
+    guide.advance(2000);guide.observe({}, {}, c);
+    req(guide.mask()==scaleMask(2,0),"stale scale history cannot undo a confirmed key change");
+    guide.advance(32000);guide.observe({}, {}, c);
+    req(guide.mask()==0,"stale conflicting scale remains ineligible");
+    guide.observe({}, {}, d);
+    req(guide.mask()==scaleMask(2,0)&&guide.scaleOnly(),"consistent scale reacquires without a false tonic");
     // Real anti-phase backing PCM, not injected estimates. The same detector
     // already used by RappSon is authoritative for AntiVals at A440.
     for(const double fs:{44100.,48000.,96000.})for(const int root:{0,3}){
         NativeMusicSourceAnalyzer analyzer;req(analyzer.prepare(fs),"AntiVals shared detector prepare");
         guide.prepare(fs);
+        auto rapp=std::make_unique<NativeSmartCore>();
+        req(rapp->prepare(fs),"RappSon rapid progression prepare");rapp->port.setSource(5);
+        bool scaleOnly=false;
         constexpr int chords[8][3]={{0,4,7},{5,9,0},{7,11,2},{2,5,9},
           {4,7,11},{9,0,4},{11,2,5},{0,4,7}};
         constexpr int n=127;
@@ -100,23 +111,49 @@ static void antiValsSharedGuideProbe(){
             }
             analyzer.observe(l,r,n,at!=0,true);
             const auto key=analyzer.key();
-            guide.observe(key.valid()?key:analyzer.scaleEvidence(),analyzer.chord());guide.advance(n);
+            guide.observe(key,analyzer.chord(),analyzer.scaleEvidence());guide.advance(n);
+            rapp->observeEstimate(5,key,analyzer.chord(),analyzer.scaleEvidence());rapp->consume();
+            const auto g=rapp->guideReadback();
+            if(g.following&&g.scaleOnly){
+                req(g.noteMask==scaleMask(unsigned(root),0),"RappSon scale-only mask equals qualified progression");
+                scaleOnly=true;
+            }
+            float a[n]{},b[n]{};rapp->render(a,b,n);
             if(guide.mask()==scaleMask(unsigned(root),0))locked=true;
         }
         req(locked&&guide.mask()==scaleMask(unsigned(root),0),"AntiVals rapid progression retains correct scale");
+        req(scaleOnly&&rapp->guideReadback().following,"RappSon rapid key ambiguity retains scale without manual fallback");
         std::fill_n(l,n,0.f);std::fill_n(r,n,0.f);
         for(int at=0;at<int(fs*3);at+=n){
             analyzer.observe(l,r,n,true,true);
             const auto key=analyzer.key();
-            guide.observe(key.valid()?key:analyzer.scaleEvidence(),analyzer.chord());guide.advance(n);
+            guide.observe(key,analyzer.chord(),analyzer.scaleEvidence());guide.advance(n);
+            rapp->observeEstimate(5,key,analyzer.chord(),analyzer.scaleEvidence());
+            float a[n]{},b[n]{};rapp->render(a,b,n);
         }
-        req(guide.mask()==0,"AntiVals source silence revokes old scale");
+        req(guide.mask()==0&&!rapp->guideReadback().following,"pitch guide source silence revokes old scale");
         analyzer.idle();guide.reset();
         req(!analyzer.scaleEvidence().valid()&&guide.mask()==0,"AntiVals source disarm resets scale history");
     }
 }
+// A stable note is not an eternal note lock: after a verified melodic
+// move, ongoing vibrato at the destination must not resurrect the old target.
+static void vocalNoteLatchProbe(){
+    unsigned total=0;
+    for(double dt:{.003,.005,.008})for(int leap:{-5,-3,3,5})for(double glide:{.08,.18,.4}){
+        dsp::TimedNoteIntent intent;
+        for(double t=0;t<2.;t+=dt){
+            const double midi=69+leap*std::clamp((t-.5)/glide,0.,1.)+.65*std::sin(2*std::numbers::pi*5*t);
+            const int target=intent.update(t,float(midi),0xfff,.98f,1.f);
+            if(t>.2&&t<.45)req(target==69,"RappSon stable vibrato does not chatter");
+            if(t>1.3){req(target==69+leap,"RappSon moving vibrato reacquires actual note");++total;}
+        }
+    }
+    req(total>5500,"RappSon sustained-note transition coverage");
+}
 int main(){
     antiValsSharedGuideProbe();
+    vocalNoteLatchProbe();
     auto core=std::make_unique<NativeSmartCore>();
     auto reference=std::make_unique<dsp::M7BFocusedEngine>();
     constexpr double rate=48000.;constexpr int n=127;
@@ -196,6 +233,14 @@ int main(){
     }
     req(landed.voiced&&landed.note==68,"audio target follows G# in borrowed chord");
     req(guided->guideReadback().noteMask==borrowedMask,"readback shows active scale plus chord");
+    guided->observeEstimate(22,{},borrowed,armix::harmony::MusicKeyEstimate{0,0,.045f});guided->consume();
+    const auto onlyScale=guided->guideReadback();
+    req(onlyScale.following&&onlyScale.scaleOnly&&onlyScale.noteMask==borrowedMask&&
+        NativeGuideReadback::decode(onlyScale.encode()).scaleOnly,"RappSon scale-only evidence preserves borrowed note and honest readback");
+    guided->observeEstimate(22,{9,1,.16f},{});guided->consume();
+    req(guided->guideReadback().following&&!guided->guideReadback().scaleOnly&&
+        guided->guideReadback().noteMask==borrowedMask,"relative key does not invalidate shared pitch-class authority");
+    guided->observeEstimate(22,cMajor,borrowed);guided->consume();
     // A weak chord estimate is missing evidence, not a confirmed change.
     for(int block=0;block<30;++block){
         const auto weak=block%2?armix::harmony::MusicChordEstimate{4,0,.079f,0}:armix::harmony::MusicChordEstimate{};
