@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include "../../engine/browser/BrowserShieldsSiteExceptions.h"
+#include "../../engine/browser/BrowserBlockedRequestsWin.h"
 #endif
 #include "include/cef_app.h"
 #include "include/cef_client.h"
@@ -149,17 +150,20 @@ class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public Ce
 public:
     WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false
 #if defined(ARMIX_BROWSER_AD_FILTER)
-                    ,SiteExceptions exceptions={},bool phishingFixture=false
+                    ,SiteExceptions exceptions={},bool phishingFixture=false,armix::browser::BrowserBlockedRequestsMailbox* blockedLog=nullptr
 #endif
                     )
         :
 #if defined(ARMIX_BROWSER_AD_FILTER)
-         siteExceptions_(std::move(exceptions)),phishingFixture_(phishingFixture),
+         siteExceptions_(std::move(exceptions)),phishingFixture_(phishingFixture),blockedLog_(blockedLog),
 #endif
          ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
          awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
 
         readGeometry(Mail::load(ui_.geometry));
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        if(blockedLog_)blockedLog_->publishProducer();
+#endif
     }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler()override{return this;}
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
@@ -258,7 +262,7 @@ public:
             const auto url=request->GetURL().ToString(),method=request->GetMethod().ToString();
             ArmixStubPayload payload{};
             const auto decision=armix_ad_filter_standard_decide_request(url.data(),url.size(),initiator_.data(),initiator_.size(),method.data(),method.size(),kind,&payload);
-            if(decision==1){owner_->networkBlocks_.fetch_add(1,std::memory_order_relaxed);return RV_CANCEL;}
+            if(decision==1){owner_->recordBlock(browser,url);return RV_CANCEL;}
             if(decision!=2||method!="GET"||!payload.data||!payload.size||payload.size>112||!request->GetHeaderByName("Range").empty())return RV_CONTINUE;
             const char* mime=nullptr;
             if(kind==1&&payload.mime==1)mime="application/javascript";
@@ -343,7 +347,7 @@ public:
         const bool blocked=armix_ad_filter_match(url.data(),url.size(),source.data(),source.size(),kind)!=0;
 #endif
         if(!blocked)return RV_CONTINUE;
-        networkBlocks_.fetch_add(1,std::memory_order_relaxed);
+        recordBlock(browser,url);
         return RV_CANCEL;
     }
 #endif
@@ -831,6 +835,27 @@ private:
         }else phishingEnabled_=false;
         Mail::store(ui_.phishingPolicyAck,Mail::phishingPolicyReceipt(token,outcome));
     }
+    // Called only for actual network cancellations, on the CEF IO thread.
+    // Never expose query, fragment, credentials, or a previous site's entries.
+    void recordBlock(CefRefPtr<CefBrowser> browser,const std::string& url){
+        networkBlocks_.fetch_add(1,std::memory_order_relaxed);
+        if(!blockedLog_||!browser)return;
+        auto top=browser->GetMainFrame();if(!top)return;
+        CefURLParts site{},request{};
+        if(!CefParseURL(top->GetURL(),site)||!CefParseURL(url,request))return;
+        const auto host=CefString(&site.host).ToString();
+        const auto scheme=CefString(&request.scheme).ToString();
+        if(scheme!="http"&&scheme!="https")return;
+        auto safe=scheme+"://"+CefString(&request.host).ToString();
+        const auto port=CefString(&request.port).ToString();
+        if(!port.empty())safe+=":"+port;
+        const auto path=CefString(&request.path).ToString();
+        const auto limit=armix::browser::BrowserBlockedRequests::urlCapacity;
+        if(safe.size()+path.size()<limit)safe+=path;
+        else if(safe.size()+4<limit)safe+="/...";
+        blockedLog_->record(host,safe);
+    }
+    armix::browser::BrowserBlockedRequestsMailbox* blockedLog_{};
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
     std::atomic<std::uint64_t> networkBlocks_{}; // broker lifetime; increment on actual cancellation only
@@ -1069,13 +1094,13 @@ class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
     WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch
 #if defined(ARMIX_BROWSER_AD_FILTER)
-                 ,SiteExceptions exceptions
+                 ,SiteExceptions exceptions,armix::browser::BrowserBlockedRequestsMailbox* blockedLog
 #endif
                  )
         :ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
          filterOnLaunch_(filterOnLaunch)
 #if defined(ARMIX_BROWSER_AD_FILTER)
-         ,siteExceptions_(std::move(exceptions))
+         ,siteExceptions_(std::move(exceptions)),blockedLog_(blockedLog)
 #endif
          {}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
@@ -1146,7 +1171,7 @@ addEventListener('click',async()=>{
 #endif
         if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
 #if defined(ARMIX_BROWSER_AD_FILTER)
-             ,siteExceptions_,fixture_
+             ,siteExceptions_,fixture_,blockedLog_
 #endif
              ),
             startFilter?std::string("about:blank"):initial,settings,extra,context))CefQuitMessageLoop();
@@ -1157,6 +1182,7 @@ private:
     [[maybe_unused]] bool filterOnLaunch_;
 #if defined(ARMIX_BROWSER_AD_FILTER)
     SiteExceptions siteExceptions_;
+    armix::browser::BrowserBlockedRequestsMailbox* blockedLog_{};
 #endif
     IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
@@ -1175,6 +1201,10 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!viewport.open(cmd->GetSwitchValue("armix-ui-map").ToWString().c_str())||
        !pcm.open(cmd->GetSwitchValue("armix-pcm-map").ToWString().c_str()))return 3;
     Mail::store(viewport.get()->startupStage,1);
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    armix::browser::BrowserBlockedRequestsMapping blockedLog;
+    (void)blockedLog.open(cmd->GetSwitchValue("armix-ui-map").ToWString().c_str());
+#endif
     const auto pidText=cmd->GetSwitchValue("armix-parent-pid").ToWString();
     wchar_t* end=nullptr;const auto pid=wcstoul(pidText.c_str(),&end,10);
     if(!pid||!end||*end)return 3;
@@ -1191,7 +1221,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
         cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")
 #if defined(ARMIX_BROWSER_AD_FILTER)
-        ,readSiteExceptions(profile)
+        ,readSiteExceptions(profile),blockedLog.get()
 #endif
         ),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;

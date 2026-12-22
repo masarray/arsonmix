@@ -5,4 +5,4 @@ html,body { height:100%; margin:0; background:#20406a }
 .second,.second body { background:#1f8060 }
 .second .test-sponsor { background:#d88318 }
 </style><div class="test-sponsor" aria-hidden="true"></div>
-<script>if (location.search === '?second') document.documentElement.className = 'second';</script>
+<script>if (location.search === '?second') { document.documentElement.className = 'second'; window.blockedProbe = new Image(); window.blockedProbe.src = '/shields-blocked-beacon.png?fixture=private'; }</script>

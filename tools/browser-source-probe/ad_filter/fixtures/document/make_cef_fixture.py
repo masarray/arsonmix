@@ -18,7 +18,7 @@ def main(out: Path) -> None:
         "schema": 2,
         "resources": write("resources.json", (src / "resources.json").read_bytes()),
         "lists": [dict(write("list.txt",
-                             (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n"),
+                             (src / "list.txt").read_bytes() + b"127.0.0.1##.test-sponsor\n*/shields-blocked-beacon.png$image\n"),
                        permission_mask=0, upstream_first_party=True)],
     }
     profile = write("profile.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))

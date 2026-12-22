@@ -8,6 +8,7 @@
 #include "../../engine/browser/BrowserEngineIngress.h"
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserBlockedRequestsWin.h"
 #include "../../engine/browser/BrowserProcessJobWin.h"
 #include "../../engine/browser/BrowserRecoveryBudget.h"
 #include <commctrl.h>
@@ -130,6 +131,9 @@ public:
         if(!pcm_.create(pcmName.toWideCharPointer())||!ui_.create(uiName.toWideCharPointer())){
             status="Unable to create browser session";stop();return false;
         }
+        // Optional diagnostic mapping. Failure must not block browser or audio startup.
+        (void)blockedRequests_.create(uiName.toWideCharPointer());
+        blockedCache_={};blockedCacheHost_.clear();
         resize(desiredWidth_,desiredHeight_,desiredScale_,desiredVisible_);
         if(profile_.getFullPathName().isNotEmpty()&&profile_.createDirectory().failed()){
             status="Unable to open browser profile";stop();return false;
@@ -500,6 +504,35 @@ public:
 #endif
         return {};
     }
+    struct BlockedRequestsSnapshot {
+        bool available{},incomplete{};
+        juce::String count;
+        juce::StringArray urls;
+    };
+    BlockedRequestsSnapshot blockedRequestsForSite(const juce::String& host,const juce::String& paintedUrl){
+#if defined(_WIN32)
+        if(!running()||paintedUrl!=lastConfirmedUrl_||!armix::browser::BrowserBlockedRequests::validHost(host.toStdString()))return {};
+        auto* diagnostic=blockedRequests_.get();
+        if(!diagnostic||!diagnostic->available())return {};
+        if(blockedCacheHost_!=host){blockedCacheHost_=host;blockedCache_={};}
+        armix::browser::BrowserBlockedRequests::Site snapshot{};
+        bool incomplete=false;
+        if(diagnostic->read(host.toStdString(),snapshot,incomplete)){
+            BlockedRequestsSnapshot next;
+            next.available=true;next.incomplete=incomplete;
+            next.count=juce::String(static_cast<juce::int64>(std::min<std::uint64_t>(snapshot.total,0x7fffffffffffffffULL)));
+            const auto n=std::min<std::size_t>(snapshot.recent,snapshot.entries.size());
+            for(std::size_t i=0;i<n;++i){
+                const auto url=armix::browser::BrowserBlockedRequests::view(snapshot.entries[i].url);
+                if(!url.empty())next.urls.add(juce::String::fromUTF8(url.data(),static_cast<int>(url.size())));
+            }
+            blockedCache_=std::move(next);
+        }
+        return blockedCache_;
+#else
+        juce::ignoreUnused(host,paintedUrl);return {};
+#endif
+    }
     enum class AdPageReceipt { unverified, running, descriptorsFiltered };
     bool canProbeAdPage(const juce::String& url)noexcept{
 #if defined(_WIN32)
@@ -648,6 +681,9 @@ private:
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
     armix::browser::BrowserViewportMapping ui_;
+    armix::browser::BrowserBlockedRequestsMapping blockedRequests_;
+    BlockedRequestsSnapshot blockedCache_;
+    juce::String blockedCacheHost_;
     armix::browser::BrowserPcmMapping pcm_;
     HANDLE process_{};
     armix::browser::BrowserProcessJob job_;
@@ -713,7 +749,8 @@ private:
         stopTimer();detachAudio();
         mediaPending_=false;adProbeUrl_.clear();
         if(process_)CloseHandle(process_);
-        process_=nullptr;job_.close();ui_.close();pcm_.close();
+        process_=nullptr;job_.close();ui_.close();pcm_.close();blockedRequests_.close();
+        blockedCache_={};blockedCacheHost_.clear();
         stopping_=false;restart_=false;automaticRestart_=false;terminationRequested_=false;
     }
 #endif
@@ -1387,7 +1424,13 @@ private:
         out.button=out.active?"Matikan":"Aktifkan";
         const auto count=session.adBlockedNetworkCount();
         out.counter=count;
-        out.count=count.isNotEmpty()?count+" permintaan diblokir":juce::String("Hitungan belum tersedia");
+        out.count=count.isNotEmpty()?count+" permintaan diblokir (sesi Browser)":juce::String("Hitungan belum tersedia");
+        const auto blocked=session.blockedRequestsForSite(out.host,lastObservedUrl_);
+        if(blocked.available){
+            out.blockedAvailable=true;out.blockedIncomplete=blocked.incomplete;out.blockedUrls=blocked.urls;
+            out.counter=blocked.count;
+            out.count=blocked.count+" permintaan situs diblokir (sesi)";
+        }
         out.detail=filter==Filter::on?"Filter jaringan global aktif. Skrip halaman terdaftar; iklan video belum terverifikasi.":filter==Filter::networkOnly?
             "Filter jaringan global aktif. Filter halaman belum aktif.":juce::String("Filter ini tidak mengatur cookie, sidik browser, atau pemblokiran skrip umum.");
         out.canInspect=out.active&&session.canProbeAdPage(lastObservedUrl_);

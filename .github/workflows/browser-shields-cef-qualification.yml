@@ -1,11 +1,14 @@
 name: Browser Shields CEF qualification
 on:
   push:
-    branches: ['feature/brave-shields-upstream-profile']
+    branches: ['feature/brave-shields-upstream-profile', 'feature/brave-shields-blocked-detail']
     paths:
       - '.github/workflows/browser-shields-cef-qualification.yml'
       - 'tools/browser-source-probe/document_filter_*.inc'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
+      - 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'
+      - 'engine/browser/BrowserBlockedRequests*.h'
+      - 'tools/browser-source-probe/ad_filter/fixtures/document/**'
 permissions:
   contents: read
 concurrency:

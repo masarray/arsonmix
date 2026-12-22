@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserBlockedRequestsWin.h"
 #include "resume_endpoint_probe_win.h"
 #include "../../engine/browser/BrowserProcessJobWin.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
@@ -23,6 +24,8 @@ int wmain(int argc,wchar_t** argv){
     BrowserViewportMapping ui;BrowserPcmMapping pcm;
     if(!ui.create(un.c_str())||!pcm.create(pn.c_str()))return 3;
     auto& m=*ui.get();
+    BrowserBlockedRequestsMapping blockedLog;
+    if(!blockedLog.create(un.c_str()))return 61;
     // Pointer flood must not starve a critical ordered release.
     Mail::Event motion{};motion.op=Mail::Op::mouseMove;
     for(int i=0;i<Mail::capacity-16;++i)if(!m.push(motion))return 10;
@@ -182,6 +185,17 @@ int wmain(int argc,wchar_t** argv){
         if(!filter(true)||!wait([&]{return color(640,480,0x20406a);}))return finish(32);
         faultStage="new-document-filter-on";
         if(!navigate("?second")||!wait([&]{return color(640,480,0x1f8060);}))return finish(33);
+        faultStage="blocked-request-list-actual-network";
+        if(!wait([&]{
+            BrowserBlockedRequests::Site snapshot{};bool incomplete=false;
+            if(!blockedLog.get()->read("127.0.0.1",snapshot,incomplete)||!snapshot.total||incomplete)return false;
+            for(std::size_t i=0;i<std::min<std::size_t>(snapshot.recent,snapshot.entries.size());++i){
+                const auto url=BrowserBlockedRequests::view(snapshot.entries[i].url);
+                if(url.ends_with("/shields-blocked-beacon.png")&&url.find('?')==std::string_view::npos)return true;
+            }
+            return false;
+        }))return finish(61);
+        std::cout<<"CEF_SHIELDS_ACTUAL_BLOCKED_SITE_URL_PASS\n";
         faultStage="same-document-filter-off-again";
         if(!filter(false)||!wait([&]{return color(640,480,0xd88318);}))return finish(34);
         const auto scripts=[&](int token,int intent,std::string_view suffix,Mail::ScriptPolicy expected){
