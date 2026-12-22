@@ -137,6 +137,7 @@ public:
         auto command=exe.getFullPathName().quoted()+" --armix-pcm-map="+pcmName.quoted()+
             " --armix-ui-map="+uiName.quoted()+" --armix-parent-pid="+juce::String(GetCurrentProcessId())+" --force-dark-mode";
         if(profile_.getFullPathName().isNotEmpty())command+=" --armix-profile="+profile_.getFullPathName().quoted();
+        earlyLaunchRequested_=adFilterRequested_;earlyPolicyDirty_=false;
         if(adFilterRequested_)command+=" --armix-block-ads";
         std::wstring writable(command.toWideCharPointer());
         PROCESS_INFORMATION pi{};
@@ -274,6 +275,12 @@ public:
 #endif
     bool send(Action action,int a=0,int b=0,int c=0,int d=0,int mods=0,const juce::String& value={}){
 #if defined(_WIN32)
+        // Deliberate Refresh applies browser-generation policy changes; mixer remains running.
+        if(action==Action::reload&&earlyScriptletPending()){
+            const auto url=lastConfirmedUrl_;
+            stop();restart_=true;automaticRestart_=false;pendingUrl_=url;
+            status="Applying Shields and reloading Browser";return true;
+        }
         if(restart_&&!running()&&action==Action::navigate){
             if(value.getNumBytesAsUTF8()>=Mail::textSize){status="Address too long";return false;}
             pendingUrl_=value;return true;
@@ -556,6 +563,21 @@ public:
     }
     void restoreAdFilterPreference(bool requested) noexcept {adFilterRequested_=requested;}
     bool adFilterPreference()const noexcept{return adFilterRequested_;}
+    enum class EarlyScriptlet { unavailable,launchOff,waiting,noRules,executed,failed };
+    EarlyScriptlet earlyScriptletStatus() noexcept{
+#if defined(_WIN32)
+        if(auto* m=ui_.get();m&&running())switch(static_cast<Mail::EarlyScriptlet>(Mail::load(m->earlyScriptletAck))){
+            case Mail::EarlyScriptlet::launchOff:return EarlyScriptlet::launchOff;
+            case Mail::EarlyScriptlet::waiting:return EarlyScriptlet::waiting;
+            case Mail::EarlyScriptlet::noRules:return EarlyScriptlet::noRules;
+            case Mail::EarlyScriptlet::executed:return EarlyScriptlet::executed;
+            case Mail::EarlyScriptlet::failed:return EarlyScriptlet::failed;
+            default:break;
+        }
+#endif
+        return EarlyScriptlet::unavailable;
+    }
+    bool earlyScriptletPending() noexcept{return earlyScriptletStatus()!=EarlyScriptlet::unavailable&&(earlyPolicyDirty_||earlyLaunchRequested_!=adFilterRequested_);}
     bool toggleAdFilter(){return setAdFilter(adFilter()==AdFilter::off);}
     bool setAdFilter(bool enabled){
 #if defined(_WIN32)
@@ -563,6 +585,7 @@ public:
         if(state!=AdFilter::unsupported&&state!=AdFilter::unavailable){
             Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=enabled?1:0;
             if(auto* m=ui_.get();m&&m->push(event)){
+                if(adFilterRequested_!=(event.a!=0)&&earlyScriptletStatus()!=EarlyScriptlet::unavailable)earlyPolicyDirty_=true;
                 adFilterRequested_=event.a!=0;
                 return true; // remember accepted user intent, not a filter-ready receipt
             }
@@ -621,6 +644,7 @@ private:
     int scriptPolicyToken_{},cookiePolicyToken_{},phishingPolicyToken_{};
     juce::uint32 scriptPolicyRequestedAt_{},cookiePolicyRequestedAt_{},phishingPolicyRequestedAt_{};
     bool adFilterRequested_{true}; // default on, preserve explicit choice across broker recovery
+    bool earlyLaunchRequested_{true},earlyPolicyDirty_{}; // immutable early policy for one browser generation
 #if defined(_WIN32)
     using Mail=armix::browser::BrowserViewportMailbox;
     armix::browser::BrowserViewportMapping ui_;
@@ -1374,6 +1398,17 @@ private:
                 case Receipt::running: out.detail="Skrip berjalan; belum mencatat data iklan yang disaring.";break;
                 case Receipt::descriptorsFiltered: out.detail="Data iklan disaring. Ini bukan hitung iklan video.";break;
             }
+        }
+        using Early=BrowserRuntimeSession::EarlyScriptlet;
+        out.earlyPending=session.earlyScriptletPending();
+        if(auto state=session.earlyScriptletStatus();state!=Early::unavailable){
+            out.canInspect=false; // Legacy YouTube shim diagnostics do not describe native scriptlets.
+            if(out.earlyPending)out.detail="Klik refresh untuk menerapkan semua aturan Shields pada Browser.";
+            else if(state==Early::executed)out.detail="Scriptlet profil asli aktif di halaman ini; iklan video belum terverifikasi.";
+            else if(state==Early::noRules)out.detail="Profil scriptlet aktif; tidak ada aturan yang cocok pada halaman ini.";
+            else if(state==Early::failed)out.detail="Scriptlet halaman gagal. Filter jaringan tetap bekerja jika aktif.";
+            else if(state==Early::waiting)out.detail="Menunggu scriptlet halaman; belum ada hasil.";
+            else out.detail="Scriptlet tidak aktif pada generasi Browser ini.";
         }
         using R=BrowserRuntimeSession::SitePolicy::EditResult;
         const auto domain=juce::URL(lastObservedUrl_).getDomain().toStdString();

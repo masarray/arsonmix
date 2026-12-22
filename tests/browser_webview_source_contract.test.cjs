@@ -619,3 +619,23 @@ test("Shields explains strict script blocking on streaming sites without overwri
  assert.match(view,/Video offline\? Matikan, lalu refresh\./);
  assert.match(view,/Biarkan OFF untuk pemutar media\./);
 });
+
+test("Standard uses upstream Rust-selected main-world scriptlets and explicit generation refresh",()=>{
+ const renderer=read("tools/browser-source-probe/document_filter_renderer.inc");
+ const rust=read("tools/browser-source-probe/ad_filter/src/document.rs");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const host=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ assert.match(renderer,/main->IsSame\(context\)/);
+ assert.match(renderer,/armix_ad_filter_early_scriptlets\(url\.data\(\)/);
+ assert.match(renderer,/context->Eval\(std::string\(earlyBuffer_/);
+ assert.match(renderer,/earlyScriptletReceipt/);
+ assert.match(rust,/engine\.url_cosmetic_resources\(url\)\.injected_script/);
+ assert.match(rust,/VERIFIED_UPSTREAM_YOUTUBE_SCRIPTLET_BYTES/);
+ assert.match(broker,/return false;[\s\S]*?return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
+ assert.match(broker,/return; \/\/ Standard never installs the legacy YouTube-specific CDP shim/);
+ assert.match(broker,/extra->SetBool\("armix-early-scriptlets",startFilter\)/);
+ assert.match(host,/action==Action::reload&&earlyScriptletPending\(\)/);
+ assert.match(host,/stop\(\);restart_=true;automaticRestart_=false;pendingUrl_=url;/);
+ assert.match(panel,/Shields menunggu refresh/);
+});

@@ -64,6 +64,9 @@ struct BrowserViewportMailbox final {
     enum class PhishingPolicy : std::uint8_t { unsupported=0,available=1,enabled=2,disabled=3,rejected=4 };
     static constexpr LONG64 phishingPolicyReceipt(int token,PhishingPolicy value) noexcept {return (LONG64(token)<<8)|static_cast<LONG64>(value);}
     volatile LONG64 phishingPolicyAck{};
+    // Browser-generation scriptlet outcome, independent of the legacy JS shim receipt.
+    enum class EarlyScriptlet : LONG64 { unsupported=0,launchOff=1,waiting=2,noRules=3,executed=4,failed=5 };
+    volatile LONG64 earlyScriptletAck{};
     alignas(64) volatile LONG frameBusy{};
     int frameWidth{},frameHeight{};
     char url[textSize]{};

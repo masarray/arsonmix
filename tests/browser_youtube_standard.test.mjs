@@ -162,12 +162,13 @@ test('site UI has one stylesheet, removable and no transport or polling', () => 
     assert.equal(evalJS('JSON.parse(JSON.stringify(' + player + ')).adSlots[0]'),2);
 });
 
-test('production broker registers static code for new documents without opening DevTools or reloading', () => {
+test('legacy broker registers bounded static code; Standard takes native scriptlet path', () => {
     const integration = broker.slice(broker.indexOf('void configurePageFilter'),broker.indexOf('static int filterKind'));
     assert.match(integration,/Page\.addScriptToEvaluateOnNewDocument/);
     assert.match(integration,/Page\.removeScriptToEvaluateOnNewDocument/);
     assert.match(integration,/SetBool\("runImmediately", true\)/);
     assert.match(integration,/youtube_standard_script\.inc/);
+    assert.match(integration,/Standard never installs the legacy YouTube-specific CDP shim/);
     assert.doesNotMatch(integration,/Reload\(|LoadURL\(|ShowDevTools/);
     assert.match(broker,/if\(pageFilterRequest_&&id==pageFilterRequest_\)/);
     const types=broker.split('static int filterKind(')[1].split('void syncAdFilter')[0];

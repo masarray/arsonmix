@@ -197,6 +197,45 @@ fn select(engine: &Engine, url: &str) -> Option<Vec<u8>> {
     (payload.len() <= MAX_PAYLOAD).then_some(payload)
 }
 
+// Renderer process: immutable authenticated bundled profile, loaded once on the
+// first eligible main-world document. No browser IPC, no network or audio work.
+static EARLY_ENGINE: OnceLock<Option<Engine>> = OnceLock::new();
+fn early_engine() -> Option<&'static Engine> {
+    EARLY_ENGINE.get_or_init(|| {
+        if DATA.is_empty() || RESOURCES.is_empty() {return None;}
+        catch_unwind(AssertUnwindSafe(|| {
+            let mut e=Engine::default();e.deserialize(DATA).ok()?;
+            let resources:Vec<Resource>=serde_json::from_slice(RESOURCES).ok()?;
+            if resources.len()>8192{return None;}
+            e.use_resources(resources);
+            Some(e)
+        })).ok().flatten()
+    }).as_ref()
+}
+fn early_scriptlets(engine:&Engine,url:&str)->Option<String>{
+    if url.len()>4096||url.bytes().any(|b|b<=32||b==127)||
+        !(url.starts_with("https://")||url.starts_with("http://"))||
+        !Request::new(url,url,"document","GET").is_ok_and(|r|!r.hostname.is_empty()){return None;}
+    // adblock-rust resolves the original list's permission masks, host
+    // exceptions and resource dependencies; no handwritten YouTube payload.
+    let js=engine.url_cosmetic_resources(url).injected_script;
+    (js.len()<=MAX_PAYLOAD).then_some(js)
+}
+/// Renderer-only; caller owns eligibility and immutable browser launch policy.
+/// Positive: exact UTF-8 script length. 0: no scriptlet. -1: unavailable/invalid.
+#[no_mangle]
+pub unsafe extern "C" fn armix_ad_filter_early_scriptlets(url:*const u8,n:usize,out:*mut u8,cap:usize)->i32{
+    if url.is_null()||out.is_null()||!(1..=4096).contains(&n)||cap>MAX_PAYLOAD||cap==0{return -1;}
+    catch_unwind(AssertUnwindSafe(||{
+        let Ok(url)=str::from_utf8(slice::from_raw_parts(url,n)) else{return -1;};
+        let Some(engine)=early_engine() else{return -1;};
+        let Some(js)=early_scriptlets(engine,url) else{return -1;};
+        if js.len()>cap{return -1;}
+        slice::from_raw_parts_mut(out,cap)[..js.len()].copy_from_slice(js.as_bytes());
+        js.len() as i32
+    })).unwrap_or(-1)
+}
+
 /// Browser-control-only. No content is generated for a disabled profile.
 /// Returns byte count, or 0 if disabled, unavailable, invalid or insufficient capacity.
 /// The input and output buffers must be valid and disjoint for their stated lengths.
@@ -250,6 +289,16 @@ pub unsafe extern "C" fn armix_ad_filter_generic(enabled:i32,input:*const u8,len
 mod tests {
     use super::*;
     use adblock::{lists::ParseOptions, resources::{MimeType, PermissionMask, ResourceType}, FilterSet};
+
+    #[test]
+    fn signed_standard_profile_has_upstream_youtube_scriptlets_when_required(){
+        if std::env::var("ARMIX_BRAVE_EXPECT_STANDARD").ok().as_deref()==Some("1"){
+            let engine=early_engine().expect("authenticated renderer profile");
+            let js=early_scriptlets(engine,"https://www.youtube.com/").expect("valid YouTube resources");
+            assert!(!js.is_empty(),"actual upstream YouTube scriptlet payload missing");
+            println!("VERIFIED_UPSTREAM_YOUTUBE_SCRIPTLET_BYTES {}",js.len());
+        }
+    }
 
     #[test]
     fn standard_network_drops_default_first_party_hits_not_exceptions() {
@@ -389,6 +438,9 @@ mod tests {
         let trusted = get("https://trusted.example/watch");
         assert_eq!(trusted["hide_selectors"][0], ".sponsor");
         assert!(trusted["scriptlets"].as_str().unwrap().contains("TRUSTED_MARK"));
+        assert!(early_scriptlets(&engine,"https://trusted.example/watch").unwrap().contains("TRUSTED_MARK"));
+        assert!(early_scriptlets(&engine,"https://foreign.example/watch").unwrap().is_empty());
+        assert!(early_scriptlets(&engine,"file:///local.html").is_none());
         let foreign = get("https://foreign.example/watch");
         assert_eq!(foreign["hide_selectors"][0], ".own");
         assert!(foreign["scriptlets"].as_str().unwrap().is_empty());

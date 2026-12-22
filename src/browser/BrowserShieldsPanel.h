@@ -15,7 +15,7 @@ public:
         juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint, counter, scriptUrl;
         bool canToggle=false, active=false, canInspect=false, canEditSite=false, siteExcluded=false, scriptAvailable=false, scriptBlocked=false, scriptPending=false,
              cookieAvailable=false,cookieBlocked=false,cookiePending=false,cookieLocked=false,
-             phishingAvailable=false,phishingEnabled=false,phishingPending=false;
+             phishingAvailable=false,phishingEnabled=false,phishingPending=false,earlyPending=false;
         bool operator==(const State&)const=default;
     };
 private:
@@ -154,13 +154,13 @@ public:
         g.setColour(c(body));g.fillRoundedRectangle(box.toFloat(),12.f);
         drawIcon(g,hostIcon_,{27,20,22,22});
         paintText(g,state_.host,{54,16,277,28},19,ink,true,juce::Justification::centredLeft);
-        const auto status=state_.active?juce::String::fromUTF8("Shields AKTIF \xc2\xb7 GLOBAL"):
+        const auto status=state_.earlyPending?juce::String("Shields menunggu refresh"):state_.active?juce::String::fromUTF8("Shields AKTIF \xc2\xb7 GLOBAL"):
             state_.status.containsIgnoreCase("mati")?juce::String::fromUTF8("Shields NONAKTIF \xc2\xb7 GLOBAL"):state_.status;
         paintText(g,status,{16,52,258,34},15,ink,true,juce::Justification::centredLeft);
         g.setColour(c(lcd));g.fillRoundedRectangle(16.f,float(counterY),188.f,64.f,7.f);
         paintText(g,state_.counter.isNotEmpty()?state_.counter:juce::String::fromUTF8("\xe2\x80\x94"),{24,counterY,70,64},30,readback,false,juce::Justification::centred);
         paintText(g,"Permintaan\njaringan diblokir",{94,counterY,105,64},12,ink,false,juce::Justification::centredLeft,2);
-        paintText(g,copyUntil_?"Ringkasan disalin.":"Jika situs bermasalah, coba nonaktifkan Shields.",
+        paintText(g,copyUntil_?"Ringkasan disalin.":state_.earlyPending?"Klik refresh untuk menerapkan semua Shields.":"Jika situs bermasalah, coba nonaktifkan Shields.",
              {16,hintY,322,19},11,muted,false,juce::Justification::centred);
         int y=contentTop;
         if(helpExpanded_){
