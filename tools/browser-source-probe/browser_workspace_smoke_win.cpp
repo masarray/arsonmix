@@ -44,9 +44,10 @@ int wmain(int argc,wchar_t** argv){
     const auto profile=std::filesystem::temp_directory_path()/(std::wstring(L"ArSonMix.Workspace.")+tag);
     const bool siteSmoke=GetEnvironmentVariableW(L"ARMIX_SITE_MASTER_SMOKE",nullptr,0)>0;
     if(siteSmoke){
+        cmd+=L" --host-resolver-rules=\"MAP on.armix.test 127.0.0.1, MAP off.armix.test 127.0.0.1, MAP inherited.armix.test 127.0.0.1\"";
         std::filesystem::create_directories(profile);
         std::ofstream f(profile/"shields-site-policy-v2.txt");
-        f<<"+127.0.0.1\n127.0.0.2\n";
+        f<<"+on.armix.test\noff.armix.test\n";
         if(!f)return 62;
     }
     cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
@@ -200,17 +201,17 @@ int wmain(int argc,wchar_t** argv){
             return blockedLog.get()->read(host,snap,incomplete)&&snap.total>0&&!incomplete;
         };
         faultStage="site-master-global-off-explicit-on";
-        if(!visit("127.0.0.1",S::explicitOn,0x1f8060)||!wait([&]{return blocked("127.0.0.1");}))return finish(62);
+        if(!visit("on.armix.test",S::explicitOn,0x1f8060)||!wait([&]{return blocked("on.armix.test");}))return finish(62);
         faultStage="site-master-global-off-explicit-off";
-        if(!visit("127.0.0.2",S::explicitOff,0xd88318)||blocked("127.0.0.2"))return finish(63);
+        if(!visit("off.armix.test",S::explicitOff,0xd88318)||blocked("off.armix.test"))return finish(63);
         faultStage="site-master-global-off-inherited";
-        if(!visit("127.0.0.3",S::inheritedOff,0xd88318)||blocked("127.0.0.3"))return finish(64);
+        if(!visit("inherited.armix.test",S::inheritedOff,0xd88318)||blocked("inherited.armix.test"))return finish(64);
         faultStage="site-master-global-on-explicit-off";
-        if(!filter(true)||!visit("127.0.0.2",S::explicitOff,0xd88318)||blocked("127.0.0.2"))return finish(65);
+        if(!filter(true)||!visit("off.armix.test",S::explicitOff,0xd88318)||blocked("off.armix.test"))return finish(65);
         faultStage="site-master-global-on-inherited";
-        if(!visit("127.0.0.3",S::inheritedOn,0x1f8060)||!wait([&]{return blocked("127.0.0.3");}))return finish(66);
+        if(!visit("inherited.armix.test",S::inheritedOn,0x1f8060)||!wait([&]{return blocked("inherited.armix.test");}))return finish(66);
         faultStage="site-master-global-off-explicit-on-retained";
-        if(!filter(false)||!visit("127.0.0.1",S::explicitOn,0x1f8060))return finish(67);
+        if(!filter(false)||!visit("on.armix.test",S::explicitOn,0x1f8060))return finish(67);
         const auto result=finish(0);
         if(!result)std::cout<<"CEF_SITE_MASTER_TRI_STATE_NETWORK_COSMETIC_PCM_PASS\n";
         return result;

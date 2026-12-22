@@ -96,7 +96,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $server = Start-Process -FilePath python -ArgumentList '-m http.server 18764 --bind 0.0.0.0 --directory tools/browser-source-probe/ad_filter/fixtures/document' -PassThru
+          $server = Start-Process -FilePath python -ArgumentList '-m http.server 18764 --bind 127.0.0.1 --directory tools/browser-source-probe/ad_filter/fixtures/document' -PassThru
           try {
             $env:ARMIX_DOCUMENT_SMOKE_URL = 'http://127.0.0.1:18764/document-smoke.html'
             $ok = $false
