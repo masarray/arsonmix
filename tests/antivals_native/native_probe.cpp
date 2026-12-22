@@ -112,7 +112,12 @@ void nativeChromeProbe(AntiValsProcessor& p){
     EnumChildWindows(static_cast<HWND>(host.getPeer()->getNativeHandle()),findAntiValsChild,reinterpret_cast<LPARAM>(&hwnd));
     require(hwnd!=nullptr,"real caption child HWND");
     SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
+    // No audio callback in this interval: verify the real HWND continues
+    // its slow idle animation, independently of pitch/PCM activity.
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(650);
     captureNativeCaption(hwnd,L"ui-host-caption-compact.png");
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(900);
+    captureNativeCaption(hwnd,L"ui-host-idle-later-compact.png");
     RECT view{};require(GetClientRect(hwnd,&view)!=FALSE,"hover client");
     const auto hoverPos=MAKELPARAM(MulDiv(139,view.right,antivals::ui::width),MulDiv(293,view.bottom,antivals::ui::height));
     const double speedBefore=p.config().get(ParameterId::Speed);
