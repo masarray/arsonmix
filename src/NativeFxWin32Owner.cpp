@@ -180,6 +180,22 @@ bool isPopupPrimaryButtonDown() noexcept{
     const auto key=::GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
     return ::GetAsyncKeyState(key)<0;
 }
+bool postPopupCaptionMove(void* nativePopup) noexcept{
+    const auto hwnd=static_cast<HWND>(nativePopup);
+    if(!hwnd||!::IsWindow(hwnd)||!::IsWindowVisible(hwnd)||
+       ::GetAncestor(hwnd,GA_ROOT)!=hwnd||
+       ::GetWindowThreadProcessId(hwnd,nullptr)!=::GetCurrentThreadId())return false;
+    POINT cursor{};
+    if(!::GetCursorPos(&cursor))return false;
+    // JUCE 8 defers WM_NCLBUTTONDOWN/HTCAPTION until the top-level peer
+    // receives WM_NCMOUSEMOVE. An embedded native child covers the whole
+    // face, so that event never reaches the caption. Enter the OS move
+    // loop directly, asynchronously after the child's click handler returns.
+    if(auto capture=::GetCapture();capture&&::GetAncestor(capture,GA_ROOT)==hwnd)
+        ::ReleaseCapture();
+    return ::PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,
+                          MAKELPARAM(cursor.x,cursor.y))!=FALSE;
+}
 bool beginPopupDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor& anchor) noexcept{
     RECT r{};
     if(!nativePopup||!::GetWindowRect(static_cast<HWND>(nativePopup),&r))return false;

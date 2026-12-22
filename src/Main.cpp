@@ -474,14 +474,9 @@ public:
             antiVals->bindHostCaption(
                 [safe]{juce::MessageManager::callAsync([safe]{if(safe)safe->closeButtonPressed();});},
                 [safe]{
-                    if(!safe)return;
-                    auto* peer=safe->getPeer();
-                    const auto hwnd=peer?static_cast<HWND>(peer->getNativeHandle()):nullptr;
-                    POINT cursor{};
-                    if(hwnd&&::IsWindow(hwnd)&&::GetCursorPos(&cursor)){
-                        ::ReleaseCapture();
-                        ::PostMessageW(hwnd,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(cursor.x,cursor.y));
-                    }
+                    if(!safe||!armix::ui::win32::isPopupPrimaryButtonDown())return;
+                    if(auto* peer=safe->getPeer())
+                        (void)armix::ui::win32::postPopupCaptionMove(peer->getNativeHandle());
                 });
         }
 #else

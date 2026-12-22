@@ -26,6 +26,8 @@ struct PopupDragPoint { int x=0,y=0; };
 bool getPopupWindowPosition(void* nativePopup, PopupDragPoint&) noexcept;
 bool getPopupCursorPosition(PopupDragPoint&) noexcept;
 bool isPopupPrimaryButtonDown() noexcept;
+// Start a real system move from a caption drawn in another child HWND.
+bool postPopupCaptionMove(void* nativePopup) noexcept;
 struct PopupDragAnchor { double x=.5,y=.5; };
 bool beginPopupDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor&) noexcept;
 bool movePopupDuringDrag(void* nativePopup,PopupDragPoint cursor,PopupDragAnchor) noexcept;
