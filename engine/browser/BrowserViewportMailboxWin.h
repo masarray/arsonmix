@@ -10,7 +10,7 @@ namespace armix::browser {
 struct BrowserViewportMailbox final {
     static constexpr LONG64 signature=0x41524d4958565058LL;
     static constexpr int maxWidth=4096,maxHeight=2160,capacity=128,textSize=2048;
-    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage,scriptPolicy,cookiePolicy};
+    enum class Op:std::uint32_t {navigate,back,forward,reload,mouseMove,mouseDown,mouseUp,mouseLeave,wheel,key,focus,zoom,pauseMedia,setAdFilter,toggleMedia,probeAdPage,scriptPolicy,cookiePolicy,phishingPolicy};
     // Extend the key event in place. Older hosts still send phase=0, and
     // new hosts only send Win32 phases after the broker advertises support.
     enum class KeyPhase:int {legacy,down,text,up};
@@ -61,6 +61,9 @@ struct BrowserViewportMailbox final {
         return (LONG64(token)<<8)|static_cast<LONG64>(value);
     }
     volatile LONG64 cookiePolicyAck{};
+    enum class PhishingPolicy : std::uint8_t { unsupported=0,available=1,enabled=2,disabled=3,rejected=4 };
+    static constexpr LONG64 phishingPolicyReceipt(int token,PhishingPolicy value) noexcept {return (LONG64(token)<<8)|static_cast<LONG64>(value);}
+    volatile LONG64 phishingPolicyAck{};
     alignas(64) volatile LONG frameBusy{};
     int frameWidth{},frameHeight{};
     char url[textSize]{};

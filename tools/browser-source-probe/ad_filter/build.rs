@@ -20,6 +20,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("network.dat"), bytes).unwrap();
     compile_document_profile(&out);
+    compile_phishing_domains(&out);
 }
 
 // Compile the bytes returned by the verifier, never reopen source files after verification.
@@ -83,4 +84,20 @@ fn compile_document_profile(out: &Path) {
     fs::write(out.join("standard-additional.dat"), additional_dat).unwrap();
     fs::write(out.join("document.dat"), rules).unwrap();
     fs::write(out.join("document-resources.json"), resources).unwrap();
+}
+
+fn compile_phishing_domains(out: &Path) {
+    println!("cargo:rerun-if-env-changed=ARMIX_PHISHING_SOURCE");
+    println!("cargo:rerun-if-changed=prepare_phishing_domains.py");
+    if let Some(path) = env::var_os("ARMIX_PHISHING_SOURCE") {
+        let path = PathBuf::from(path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let python = if cfg!(windows) {"python"} else {"python3"};
+        let script = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("prepare_phishing_domains.py");
+        let ok=Command::new(python).arg(script).arg("--verify").arg(path).arg("--out").arg(out).status().expect("verify phishing dataset");
+        assert!(ok.success(), "pinned phishing dataset rejected");
+    } else {
+        fs::write(out.join("phishing-domains.dat"), []).unwrap();
+        fs::write(out.join("phishing-offsets.dat"), []).unwrap();
+    }
 }

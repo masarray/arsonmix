@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <utility>
+#include <cstring>
 #if defined(ARMIX_BROWSER_AD_FILTER)
 #include <filesystem>
 #include <fstream>
@@ -46,6 +47,8 @@
 #if defined(ARMIX_BROWSER_AD_FILTER)
 extern "C" void armix_ad_filter_begin();
 extern "C" int armix_ad_filter_state();
+extern "C" int armix_phishing_domains_ready();
+extern "C" int armix_phishing_domain_match(const char*,std::size_t);
 
 extern "C" int armix_ad_filter_match(const char*,std::size_t,const char*,std::size_t,int);
 #endif
@@ -144,12 +147,12 @@ class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public Ce
 public:
     WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false
 #if defined(ARMIX_BROWSER_AD_FILTER)
-                    ,SiteExceptions exceptions={}
+                    ,SiteExceptions exceptions={},bool phishingFixture=false
 #endif
                     )
         :
 #if defined(ARMIX_BROWSER_AD_FILTER)
-         siteExceptions_(std::move(exceptions)),
+         siteExceptions_(std::move(exceptions)),phishingFixture_(phishingFixture),
 #endif
          ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
          awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
@@ -272,6 +275,20 @@ public:
     };
 #endif
     CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
+    // Exact-domain protection is independent of ad blocking and its site exceptions.
+    // Called before each top-level navigation (including redirects) on CEF UI.
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,bool,bool)override{
+        if(!frame||!frame->IsMain()||!request)return false;
+        pendingPhishingWarning_=false;
+        if(!phishingEnabled_||!armix_phishing_domains_ready())return false;
+        CefURLParts parts;if(!CefParseURL(request->GetURL(),parts))return false;
+        const auto scheme=CefString(&parts.scheme).ToString();
+        if(scheme!="https"&&scheme!="http")return false;
+        const auto host=CefString(&parts.host).ToString();
+        // The reserved fixture hostname cannot resolve on the public Internet; it is admitted only in the existing fixture launch mode.
+        if(!(phishingFixture_&&host=="arsonmix-phishing.invalid")&&!armix_phishing_domain_match(host.data(),host.size()))return false;
+        pendingPhishingWarning_=true;return true;
+    }
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
         CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request,
         bool isNavigation,bool isDownload,const CefString&,bool&)override{
@@ -316,13 +333,16 @@ public:
         browser_=b;
         Mail::store(ui_.scriptPolicyAck,Mail::scriptPolicyReceipt(0,Mail::ScriptPolicy::available));
         Mail::store(ui_.cookiePolicyAck,Mail::cookiePolicyReceipt(0,Mail::CookiePolicy::available));
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        syncPhishingPreference(0,0);
+#endif
         if(awaitPrearmedCapture_)captureDeadline_=GetTickCount64()+8000;
         else publishReady();
         // Do not mutate the OSR host while CEF is still inside browser creation.
         CefPostDelayedTask(TID_UI,new Tick(this),16);
     }
     void OnBeforeClose(CefRefPtr<CefBrowser>)override{
-        Mail::store(ui_.scriptPolicyAck,0);Mail::store(ui_.cookiePolicyAck,0);
+        Mail::store(ui_.scriptPolicyAck,0);Mail::store(ui_.cookiePolicyAck,0);Mail::store(ui_.phishingPolicyAck,0);
         mediaObservation_=nullptr;
         mediaRequest_=0;
         audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
@@ -504,6 +524,18 @@ public:
             invalidateAdPageReceipt();
         syncAdFilter();
         flushFilterNavigation(); // coalesce the launcher default and user URL
+        if(GetTickCount64()>=phishingNextExpiryCheck_){
+            phishingNextExpiryCheck_=GetTickCount64()+60000;
+            if(!armix_phishing_domains_ready()&&Mail::load(ui_.phishingPolicyAck)){
+                phishingEnabled_=false;Mail::store(ui_.phishingPolicyAck,0);
+            }
+        }
+        if(pendingPhishingWarning_){
+            pendingPhishingWarning_=false;
+            // Fixed local page, under a data origin, never render untrusted URL/content or script.
+            constexpr auto warning=R"HTML(<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#922d31;color:#fff;font:20px system-ui;padding:12vh 8vw}p{max-width:50em;line-height:1.5}h1{font-size:32px}</style><h1>Situs diblokir</h1><p>Domain ini tercantum dalam daftar phishing atau penipuan. Jangan masukkan sandi atau data pribadi.</p><p>Kembali melalui tombol Back browser. Perlindungan ini memakai daftar domain lokal.</p>)HTML";
+            if(auto frame=browser_->GetMainFrame())frame->LoadURL("data:text/html;base64,"+CefBase64Encode(warning,std::strlen(warning)).ToString());
+        }
 #endif
         if(mediaRequest_&&GetTickCount64()-mediaStarted_>=5000){
             mediaRequest_=0;setMediaState(Mail::MediaState::blocked);
@@ -730,6 +762,29 @@ private:
 
 #endif
     const SiteExceptions siteExceptions_; // Immutable; shared between CEF UI and IO.
+    const bool phishingFixture_{};bool phishingEnabled_{},pendingPhishingWarning_{};ULONGLONG phishingNextExpiryCheck_{};
+    void syncPhishingPreference(int token,int intent){
+        using State=Mail::PhishingPolicy;
+        constexpr auto pref="armix.phishing_domain_enabled";
+        auto outcome=State::unsupported;
+        if(armix_phishing_domains_ready()){
+            auto context=browser_?browser_->GetHost()->GetRequestContext():nullptr;
+            if(context&&context->HasPreference(pref)){
+                auto value=context->GetPreference(pref);
+                if(value&&value->GetType()==VTYPE_BOOL){
+                    bool accepted=true;
+                    if(intent==1||intent==2){
+                        auto next=CefValue::Create();next->SetBool(intent==1);CefString error;
+                        accepted=context->CanSetPreference(pref)&&context->SetPreference(pref,next,error);
+                    }else if(intent!=0)accepted=false;
+                    const auto actual=context->GetPreference(pref);
+                    phishingEnabled_=actual&&actual->GetType()==VTYPE_BOOL&&actual->GetBool();
+                    outcome=accepted?(phishingEnabled_?State::enabled:State::disabled):State::rejected;
+                }
+            }
+        }else phishingEnabled_=false;
+        Mail::store(ui_.phishingPolicyAck,Mail::phishingPolicyReceipt(token,outcome));
+    }
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
     std::atomic<std::uint64_t> networkBlocks_{}; // broker lifetime; increment on actual cancellation only
@@ -811,6 +866,9 @@ private:
         setMediaState(mediaRequest_?Mail::MediaState::pending:Mail::MediaState::blocked);
     }
     void dispatch(const Mail::Event& e){
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        if(e.op==Mail::Op::navigate||e.op==Mail::Op::back||e.op==Mail::Op::forward||e.op==Mail::Op::reload)pendingPhishingWarning_=false;
+#endif
         auto b=browser_;if(!b)return;auto h=b->GetHost();
         using O=Mail::Op;
         CefMouseEvent mouse;mouse.x=e.a;mouse.y=e.b;mouse.modifiers=e.modifiers;
@@ -835,6 +893,12 @@ private:
                 probeAdPage(b,e);
 #endif
                 break;
+            case O::phishingPolicy:{
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                if(e.a>0)syncPhishingPreference(e.a,e.b);
+#endif
+                break;
+            }
             case O::cookiePolicy:{
                 // Chromium 156 CookieSettings observes this integer preference.
                 // Independent explicit profile setting; not site exceptions.
@@ -969,6 +1033,11 @@ public:
 #endif
          {}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    void OnRegisterCustomPreferences(cef_preferences_type_t type,CefRawPtr<CefPreferenceRegistrar> registrar)override{
+        if(type==CEF_PREFERENCES_TYPE_REQUEST_CONTEXT){auto value=CefValue::Create();value->SetBool(true);registrar->AddPreference("armix.phishing_domain_enabled",value);}
+    }
+#endif
 #if defined(ARMIX_CEF_PREARM_QUALIFICATION)
     void OnBeforeCommandLineProcessing(const CefString& type,CefRefPtr<CefCommandLine> command)override{
         if(type.empty())command->AppendSwitch("armix-prearm-audio-capture");
@@ -1024,7 +1093,7 @@ addEventListener('click',async()=>{
 #endif
         if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
 #if defined(ARMIX_BROWSER_AD_FILTER)
-             ,siteExceptions_
+             ,siteExceptions_,fixture_
 #endif
              ),
             startFilter?std::string("about:blank"):initial,settings,nullptr,context))CefQuitMessageLoop();
