@@ -1,0 +1,31 @@
+name: Browser Shields exact-site policy
+on:
+  pull_request:
+    paths:
+      - 'engine/browser/BrowserShieldsSiteExceptions.h'
+      - 'tools/browser-source-probe/cef_workspace_win.cpp'
+      - 'tests/browser_shields_site_exceptions_test.cpp'
+      - 'tests/browser_youtube_standard.test.mjs'
+      - '.github/workflows/browser-shields-site-policy.yml'
+permissions:
+  contents: read
+jobs:
+  site-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile and run exact-host policy fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/browser_shields_site_exceptions_test.cpp -o "$RUNNER_TEMP/site-policy-test"
+          "$RUNNER_TEMP/site-policy-test" $'www.youtube.com\nExample.test\n'
+          result=0
+          "$RUNNER_TEMP/site-policy-test" $'www.youtube.com\nother.test\n' || result=$?
+          test "$result" -eq 2
+      - name: Verify broker policy and existing page-script path
+        run: node --test tests/browser_youtube_standard.test.mjs

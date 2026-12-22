@@ -12,6 +12,11 @@
 #include <algorithm>
 #include <atomic>
 #include <utility>
+#if defined(ARMIX_BROWSER_AD_FILTER)
+#include <filesystem>
+#include <fstream>
+#include "../../engine/browser/BrowserShieldsSiteExceptions.h"
+#endif
 #include "include/cef_app.h"
 #include "include/cef_client.h"
 #include "include/cef_frame.h"
@@ -63,6 +68,19 @@ int nextZoom(int percent,int direction)noexcept{
 }
 bool webUrl(const std::string& url){return url.rfind("https://",0)==0||url.rfind("http://",0)==0;}
 #if defined(ARMIX_BROWSER_AD_FILTER)
+using SiteExceptions=armix::browser::ShieldsSiteExceptions;
+
+SiteExceptions readSiteExceptions(const CefString& profile){
+    if(profile.empty())return {};
+    std::ifstream file(std::filesystem::path(profile.ToWString())/"shields-site-exceptions.txt",std::ios::binary);
+    if(!file)return {};
+    // One bounded startup read. No preference file reads on CEF IO or audio threads.
+    std::array<char,SiteExceptions::maxText+1> bytes{};
+    file.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
+    if(file.bad())return {};
+    return SiteExceptions::parse({bytes.data(),static_cast<std::size_t>(file.gcount())});
+}
+
 constexpr bool holdYouTubeNavigation(std::string_view url,bool requested,bool registered,
                                      ULONGLONG now,ULONGLONG deadline)noexcept{
     return requested&&!registered&&now<deadline&&
@@ -92,8 +110,16 @@ class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public Ce
 #endif
 {
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false)
-        :ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                    ,SiteExceptions exceptions={}
+#endif
+                    )
+        :
+#if defined(ARMIX_BROWSER_AD_FILTER)
+         siteExceptions_(std::move(exceptions)),
+#endif
+         ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
          awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
 
         readGeometry(Mail::load(ui_.geometry));
@@ -110,7 +136,7 @@ public:
         const auto nonce=args->GetString(0).ToString(),url=args->GetString(1).ToString();
         if(nonce.empty()||nonce.size()>20||!std::all_of(nonce.begin(),nonce.end(),
              [](char c){return c>='0'&&c<='9';})||url.size()>4096||!webUrl(url)||
-           frame->GetURL().ToString()!=url)return true;
+           frame->GetURL().ToString()!=url||isSiteExcepted(url))return true;
         // Separate from audio. No upstream executable payload crosses this IPC.
         std::vector<char> out(256*1024);
         const auto n=armix_ad_filter_document(1,url.data(),url.size(),out.data(),out.size());
@@ -156,11 +182,17 @@ public:
            !filterKind(request->GetResourceType()))return nullptr;
         return this;
     }
-    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,
         CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
         if(!filterActive_.load(std::memory_order_acquire)||!request||!frame)return RV_CONTINUE;
         const int kind=filterKind(request->GetResourceType());
         if(!kind||request->GetMethod()!="GET")return RV_CONTINUE;
+        // Consider the top-level site, never a URL or referrer supplied by a
+        // subresource. If CEF gives no page context, use the global rule.
+        if(!siteExceptions_.empty()&&browser){
+            if(auto main=browser->GetMainFrame();main&&isSiteExcepted(main->GetURL().ToString()))
+                return RV_CONTINUE;
+        }
         const auto url=request->GetURL().ToString();
         const auto source=frame->GetURL().ToString();
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
@@ -195,7 +227,7 @@ public:
         pageFilterRequest_=0;
         pageFilterId_.clear();
         pageFilterAttempts_=0;
-        pageFilterRetryAt_=filterWanted_?GetTickCount64()+100:0;
+        pageFilterRetryAt_=wantYouTubePageScript()?GetTickCount64()+100:0;
         if(browser_)syncAdFilter();
     }
 #endif
@@ -204,7 +236,7 @@ public:
         if(pageReceiptRequest_&&id==pageReceiptRequest_){
             pageReceiptRequest_=0;
             const auto frame=browser_?browser_->GetMainFrame():nullptr;
-            if(!filterWanted_||pageLoading_||!frame||frame->GetURL().ToString()!=pageReceiptUrl_||
+            if(!wantYouTubePageScript()||pageLoading_||!frame||frame->GetURL().ToString()!=pageReceiptUrl_||
                !success||!result||size>4096)return;
             const auto json=CefParseJSON(result,size,JSON_PARSER_RFC);
             const auto dict=json?json->GetDictionary():nullptr;
@@ -226,10 +258,10 @@ public:
             }
             if(!adding&&success)pageFilterId_.clear();
             // Reconcile the latest intent, not the intent captured by the old request.
-            if(filterWanted_!=adding){
+            if(wantYouTubePageScript()!=adding){
                 pageFilterAttempts_=0;
                 configurePageFilter();
-            }else if(filterWanted_!=!pageFilterId_.empty()){
+            }else if(wantYouTubePageScript()!=!pageFilterId_.empty()){
                 retryPageFilter();
             }else{
                 pageFilterAttempts_=0;
@@ -381,13 +413,23 @@ private:
 #endif
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
+    bool isSiteExcepted(const std::string& mainUrl)const{
+        if(siteExceptions_.empty()||!webUrl(mainUrl))return false;
+        CefURLParts parts;
+        return CefParseURL(mainUrl,parts)&&siteExceptions_.contains(CefString(&parts.host).ToString());
+    }
+    bool wantYouTubePageScript()const noexcept{
+        // The registered script intentionally runs in the top-level document
+        // of exactly this origin. Do not register it for an exempt origin.
+        return filterWanted_&&!siteExceptions_.contains("www.youtube.com");
+    }
     void invalidateAdPageReceipt()noexcept{
         pageReceiptRequest_=0;pageReceipt_=0;
         const auto prior=Mail::load(ui_.ready);
         if(prior&Mail::adPageResultMask)Mail::store(ui_.ready,prior&~Mail::adPageResultMask);
     }
     void probeAdPage(CefRefPtr<CefBrowser> browser,const Mail::Event& event){
-        if(pageReceiptRequest_||!filterWanted_||pageLoading_)return;
+        if(pageReceiptRequest_||!wantYouTubePageScript()||pageLoading_)return;
         const auto frame=browser->GetMainFrame();
         if(!frame||!frame->IsValid())return;
         const std::string expected(event.text,strnlen(event.text,Mail::textSize));
@@ -429,7 +471,7 @@ private:
         syncAdFilter();
     }
     bool waitingForPageFilter(std::string_view url)const noexcept{
-        return holdYouTubeNavigation(url,filterWanted_,!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
+        return holdYouTubeNavigation(url,wantYouTubePageScript(),!pageFilterId_.empty(),GetTickCount64(),pageFilterDeadline_);
     }
     void flushFilterNavigation(){
         if(deferredFilterUrl_.empty()||waitingForPageFilter(deferredFilterUrl_))return;
@@ -451,7 +493,8 @@ private:
         if(!mediaObservation_){++pageFilterAttempts_;retryPageFilter();return;}
         // Turn off the active document immediately; the listener removal only
         // covers subsequent documents. No browser reload or transport action.
-        if(!filterWanted_){
+        const auto wanted=wantYouTubePageScript();
+        if(!wanted){
             if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
                 frame->ExecuteJavaScript(
                     "if(location.origin==='https://www.youtube.com')window[Symbol.for('arsonmix.youtube.standard.v1')]?.(false);",
@@ -459,9 +502,9 @@ private:
         }
         if(pageFilterRequest_)return;
         const bool registered=!pageFilterId_.empty();
-        if(filterWanted_==registered){
+        if(wanted==registered){
             pageFilterAttempts_=0;
-            if(filterWanted_){
+            if(wanted){
                 if(auto frame=browser_->GetMainFrame();frame&&webUrl(frame->GetURL().ToString()))
                     frame->ExecuteJavaScript(
                         "if(location.origin==='https://www.youtube.com')window[Symbol.for('arsonmix.youtube.standard.v1')]?.(true);",
@@ -471,7 +514,7 @@ private:
         }
         ++pageFilterAttempts_;
         auto params=CefDictionaryValue::Create();
-        pageFilterAdding_=filterWanted_;
+        pageFilterAdding_=wanted;
         if(pageFilterAdding_){
             static constexpr char source[]=
 #include "youtube_standard_script.inc"
@@ -536,6 +579,7 @@ private:
 #if defined(ARMIX_BROWSER_DOCUMENT_FILTER)
     bool documentFilterActive_{};
 #endif
+    const SiteExceptions siteExceptions_; // Immutable; shared between CEF UI and IO.
     bool filterWanted_{}; // CEF UI thread only; network IO observes the verdict gate.
     std::atomic<bool> filterActive_{};
     std::atomic<std::uint64_t> networkBlocks_{}; // broker lifetime; increment on actual cancellation only
@@ -693,9 +737,17 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch)
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch
+#if defined(ARMIX_BROWSER_AD_FILTER)
+                 ,SiteExceptions exceptions
+#endif
+                 )
         :ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
-         filterOnLaunch_(filterOnLaunch){}
+         filterOnLaunch_(filterOnLaunch)
+#if defined(ARMIX_BROWSER_AD_FILTER)
+         ,siteExceptions_(std::move(exceptions))
+#endif
+         {}
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler()override{return this;}
 #if defined(ARMIX_CEF_PREARM_QUALIFICATION)
     void OnBeforeCommandLineProcessing(const CefString& type,CefRefPtr<CefCommandLine> command)override{
@@ -750,13 +802,20 @@ addEventListener('click',async()=>{
 #if defined(ARMIX_BROWSER_AD_FILTER)
         startFilter=filterOnLaunch_&&!fixture_;
 #endif
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter),
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
+#if defined(ARMIX_BROWSER_AD_FILTER)
+             ,siteExceptions_
+#endif
+             ),
             startFilter?std::string("about:blank"):initial,settings,nullptr,context))CefQuitMessageLoop();
 #endif
     }
 private:
     Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;
     [[maybe_unused]] bool filterOnLaunch_;
+#if defined(ARMIX_BROWSER_AD_FILTER)
+    SiteExceptions siteExceptions_;
+#endif
     IMPLEMENT_REFCOUNTING(WorkspaceApp);
 };
 }
@@ -785,6 +844,10 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(!profile.empty()){CefString(&settings.root_cache_path)=profile;CefString(&settings.cache_path)=profile;}
     Mail::store(viewport.get()->startupStage,2);
     if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
-        cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")),sandbox)){CloseHandle(parent);return 5;}
+        cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")
+#if defined(ARMIX_BROWSER_AD_FILTER)
+        ,readSiteExceptions(profile)
+#endif
+        ),sandbox)){CloseHandle(parent);return 5;}
     CefRunMessageLoop();CefShutdown();CloseHandle(parent);return 0;
 }

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/browser/BrowserShieldsSiteExceptions.h"
+
+using armix::browser::ShieldsSiteExceptions;
+constexpr auto exceptions=ShieldsSiteExceptions::parse(
+    "# compatibility exception\r\n\twww.example.com  \r\n"
+    "MiXeD.test.\nwww.example.com\n\nwww.youtube.com\n");
+static_assert(!exceptions.empty());
+static_assert(exceptions.contains("www.example.com"));
+static_assert(exceptions.contains("WWW.EXAMPLE.COM."));
+static_assert(!exceptions.contains("example.com"));
+static_assert(!exceptions.contains("other.www.example.com"));
+static_assert(!exceptions.contains("www.example.com.external"));
+static_assert(!exceptions.contains("www.example.com.."));
+static_assert(!exceptions.contains("https://www.example.com"));
+static_assert(!exceptions.contains("www.example.com:443"));
+static_assert(exceptions.contains("mixed.test"));
+static_assert(exceptions.contains("www.youtube.com"));
+static_assert(!exceptions.contains("m.youtube.com"));
+static_assert(ShieldsSiteExceptions::parse("").empty());
+static_assert(ShieldsSiteExceptions::parse("# just a comment\r\n  ").empty());
+static_assert(ShieldsSiteExceptions::parse("example.com\n*.youtube.com").empty());
+static_assert(ShieldsSiteExceptions::parse("https://example.com").empty());
+static_assert(ShieldsSiteExceptions::parse("example.com/path").empty());
+static_assert(ShieldsSiteExceptions::parse("user@example.com").empty());
+static_assert(ShieldsSiteExceptions::parse("example.com:443").empty());
+static_assert(ShieldsSiteExceptions::parse("invalid..test").empty());
+static_assert(ShieldsSiteExceptions::parse("invalid.test..").empty());
+static_assert(ShieldsSiteExceptions::parse("-invalid.test").empty());
+static_assert(ShieldsSiteExceptions::parse("invalid-.test").empty());
+static_assert(ShieldsSiteExceptions::parse("invalid.test-").empty());
+static_assert(ShieldsSiteExceptions::parse(
+    "123456789012345678901234567890123456789012345678901234567890123.test").contains(
+    "123456789012345678901234567890123456789012345678901234567890123.test"));
+static_assert(ShieldsSiteExceptions::parse(
+    "1234567890123456789012345678901234567890123456789012345678901234"
+    "5678901234567890123456789012345678901234567890123456789012345678.test").empty());
+static_assert(!ShieldsSiteExceptions::parse("a.test\nb.test\nc.test\nd.test\ne.test\nf.test\ng.test\nh.test\n"
+    "i.test\nj.test\nk.test\nl.test\nm.test\nn.test\no.test\np.test").empty());
+static_assert(ShieldsSiteExceptions::parse("a.test\nb.test\nc.test\nd.test\ne.test\nf.test\ng.test\nh.test\n"
+    "i.test\nj.test\nk.test\nl.test\nm.test\nn.test\no.test\np.test\nq.test").empty());
+constexpr bool rejectsOversizedFile(){
+    std::array<char,ShieldsSiteExceptions::maxText+1> text{};
+    text.fill('#');
+    return ShieldsSiteExceptions::parse({text.data(),text.size()}).empty();
+}
+static_assert(rejectsOversizedFile());
+
+int main(int argc,char** argv) {
+    if(argc<2)return 1;
+    // Runtime parse of process input, not just constexpr evaluations.
+    const auto parsed=ShieldsSiteExceptions::parse(argv[1]);
+    return parsed.contains("www.youtube.com")&&parsed.contains("EXAMPLE.test.")&&
+           !parsed.contains("abc.example.test")&&!parsed.contains("other.test")?0:2;
+}
