@@ -145,6 +145,21 @@ int main()
     scan = armix::factory::Registry::discover (root);
     if (! check (! scan.ok(), "three production rejects foreign ID")) return 33;
 
+    // Current manifest must load exactly Comp + Verb, ignoring the old EQ file
+    // even if it remains in a portable directory from an older release.
+    rows->remove (0);
+    two.getDynamicObject()->setProperty ("distribution", "production-two");
+    const auto currentManifest = juce::JSON::toString (two);
+    manifest.replaceWithText (currentManifest);
+    scan = armix::factory::Registry::discover (root);
+    if (! check (scan.ok() && scan.candidates.size() == 2 &&
+                 scan.candidates[0].productId == "arson-comp" &&
+                 scan.candidates[1].productId == "arson-verb",
+                 "current production two excludes retired EQ")) return 34;
+    manifest.replaceWithText (currentManifest.replace ("arson-verb", "arson-eq"));
+    scan = armix::factory::Registry::discover (root, true);
+    if (! check (! scan.ok(), "current production two rejects retired EQ")) return 35;
+
     manifest.deleteFile();
     scan = armix::factory::Registry::discover (root);
     if (! check (! scan.ok() && scan.candidates.empty(), "missing manifest rejected"))

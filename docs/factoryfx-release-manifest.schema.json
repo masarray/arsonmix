@@ -24,6 +24,7 @@
     "distribution": {
       "enum": [
         "engineering-partial",
+        "production-two",
         "production-three",
         "production-four",
         "production-six"

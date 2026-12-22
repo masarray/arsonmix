@@ -228,6 +228,9 @@ function Test-InstalledFactoryFxScanner([string]$Application) {
             Remove-Item -LiteralPath $receiptDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    if($fxManifest.distribution -ceq 'production-two' -and $count -ne 2){
+        throw "Current FactoryFX installed scanner did not find both modules"
+    }
     if($fxManifest.distribution -ceq 'production-three' -and $count -ne 3){
         throw "Alpha.33 FactoryFX installed scanner did not find all three modules"
     }

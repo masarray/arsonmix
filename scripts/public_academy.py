@@ -41,7 +41,7 @@ FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
 NATIVE_FX_GUIDES = {"ChannelEqProcessor::catalogIdentity":"channel-eq","GraphicEq31Processor::catalogIdentity":"graphic-eq31","ChannelCompressorProcessor::catalogIdentity":"compressor","AutoDuckerProcessor::catalogIdentity":"auto-ducker","AntiNoizProcessor::catalogIdentity":"anti-noiz","ChannelHarmonyProcessor::catalogIdentity":"harmonice","VocalThrowProcessor::catalogIdentity":"vocal-delay","vocal_delay::JuceVocalDelayProcessor::catalogIdentity":"vocal-delay","vocal_delay::JuceVocalDelayProcessor::wetReturnIdentity":"vocal-delay-return","VocalReverbProcessor::catalogIdentity":"reverb-sis","VocalReverbProcessor::alosisIdentity":"reverb-sis","VocalReverbProcessor::wetReturnIdentity":"reverb-sis-return","SonKuSpatialProcessor::catalogIdentity":"8d-sonku","ImerSipP92Processor::catalogIdentity":"immersib","GuitarRigProcessor::catalogIdentity":"guitar-fx","DeEzzerProcessor::catalogIdentity":"de-ezzer"}
 FX_GUIDE_GROUPS = [["Tone & dynamics","Tone & dinamika",["channel-eq","graphic-eq31","compressor","auto-ducker"]],["Voice & restoration","Vokal & restorasi",["harmonice","anti-noiz","de-ezzer"]],["Space & timing","Ruang & timing",["reverb-sis","vocal-delay","8d-sonku","immersib"]],["Guitar","Gitar",["guitar-fx"]],["Shared FX returns","FX return bersama",["reverb-sis-return","vocal-delay-return"]]]
 FX_GUIDE_SLUGS = set(NATIVE_FX_GUIDES.values())
-FACTORY_GUIDES = ["arson-eq","arson-comp","arson-verb"]
+FACTORY_GUIDES = ["arson-comp","arson-verb"]
 
 # Curated sequences, not tracked completion.
 LEARNING_PATHS = [
@@ -459,7 +459,7 @@ def fx_row(route, target, a, slug, id_lang):
 
 def editor_library(route, articles, prefix):
     id_lang = bool(prefix)
-    body = '<div class="fx-library-note">'+("14 Native FX · 3 FactoryFX. Ketersediaan mengikuti versi dan routing." if id_lang else "14 native FX · 3 FactoryFX. Availability depends on version and routing support.")+'</div>'
+    body = '<div class="fx-library-note">'+("14 Native FX · 2 FactoryFX. Ketersediaan mengikuti versi dan routing." if id_lang else "14 native FX · 2 FactoryFX. Availability depends on version and routing support.")+'</div>'
     body += '<nav class="fx-jump" aria-label="'+("Kategori FX" if id_lang else "FX categories")+'">'+''.join(
         '<a href="#fx-group-'+str(i)+'">'+esc(indo if id_lang else en)+'</a>' for i,(en,indo,_) in enumerate(FX_GUIDE_GROUPS,1)) + '<a href="#fx-factory">FactoryFX</a></nav>'
     for i, (en, indo, slugs) in enumerate(FX_GUIDE_GROUPS,1):
