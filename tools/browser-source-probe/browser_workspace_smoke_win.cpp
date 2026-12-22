@@ -138,6 +138,10 @@ int wmain(int argc,wchar_t** argv){
     if(documentSmokeLength){
         std::wstring_view target(documentSmokeUrl);
         if(documentSmokeLength>=256||!target.starts_with(L"http://127.0.0.1:"))return finish(30);
+        // Audit-only: exact shipped runtime, isolate cookie semantics from independent cosmetic/script tests.
+        wchar_t cookieOnlyFlag[2]{};
+        const bool cookieOnly=GetEnvironmentVariableW(L"ARMIX_COOKIE_ONLY",cookieOnlyFlag,2)==1 && cookieOnlyFlag[0]==L'1';
+        if(!cookieOnly){
         const auto navigate=[&](std::string_view suffix){
             Mail::Event nav{};nav.op=Mail::Op::navigate;
             if(target.size()+suffix.size()>=sizeof(nav.text))return false;
@@ -176,6 +180,7 @@ int wmain(int argc,wchar_t** argv){
         faultStage="site-script-restore-reload";
         if(!scripts(4,2,"?second",Mail::ScriptPolicy::allowed)||!reload()||
            !wait([&]{return color(640,480,0xd88318);}))return finish(38);
+        }
         // Local fixture only: two different schemeful sites on the same HTTP
         // loopback server. First-party Secure/SameSite=None cookie is seeded on
         // localhost; 127.0.0.1 then embeds localhost and receives a boolean.
@@ -210,7 +215,7 @@ int wmain(int argc,wchar_t** argv){
         if(!cookie(3,2,Mail::CookiePolicy::normal)||!navigateCookie(false,L"?parent-reset")||
            !wait([&]{return color(640,480,0x43a047);}))return finish(45);
         const auto status=finish(0);
-        if(!status)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\nCEF_NATIVE_SITE_SCRIPT_POLICY_PASS\nCEF_COOKIE_POLICY_TWO_ORIGIN_PASS\n";
+        if(!status){if(!cookieOnly)std::cout<<"CEF_DOCUMENT_CSS_ON_NAVIGATE_OFF_PASS\nCEF_NATIVE_SITE_SCRIPT_POLICY_PASS\n";std::cout<<"CEF_COOKIE_POLICY_TWO_ORIGIN_PASS\n";}
         return status;
     }
 #endif
