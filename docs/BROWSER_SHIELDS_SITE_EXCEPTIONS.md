@@ -1,6 +1,8 @@
 # BrowserRuntime site compatibility exceptions
 
-Windows CEF BrowserRuntime inherits the mixer's global anti-ad setting by default. To leave a specific site's content unchanged while retaining the global setting everywhere else, a tester can add an exact top-level hostname to `shields-site-exceptions.txt` in the CEF profile directory (the same directory the mixer passes via `--armix-profile`). Close the mixer/runtime before editing, then restart. Do not put URLs, query strings, account information, wildcards, or passwords in this file.
+Windows CEF BrowserRuntime inherits the mixer's global anti-ad setting by default. In a matched mixer and BrowserRuntime build, open Shields on a loaded web page and choose **Kecualikan situs ini** (or **Hapus pengecualian**). The action saves a setting for the next ArSonMiX launch; it does not reload the page or stop playing audio and does not alter the global setting. An older broker will not show the action.
+
+For manual troubleshooting, to leave a specific site's content unchanged while retaining the global setting everywhere else, a tester can add an exact top-level hostname to `shields-site-exceptions.txt` in the CEF profile directory (the same directory the mixer passes via `--armix-profile`). Close the mixer/runtime before editing, then restart. Do not put URLs, query strings, account information, wildcards, or passwords in this file.
 
 Example, one hostname per line:
 

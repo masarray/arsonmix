@@ -72,7 +72,7 @@ using SiteExceptions=armix::browser::ShieldsSiteExceptions;
 
 SiteExceptions readSiteExceptions(const CefString& profile){
     if(profile.empty())return {};
-    std::ifstream file(std::filesystem::path(profile.ToWString())/"shields-site-exceptions.txt",std::ios::binary);
+    std::ifstream file(std::filesystem::path(profile.ToWString())/SiteExceptions::fileName,std::ios::binary);
     if(!file)return {};
     // One bounded startup read. No preference file reads on CEF IO or audio threads.
     std::array<char,SiteExceptions::maxText+1> bytes{};
@@ -557,7 +557,7 @@ private:
             filterActive_.store(active,std::memory_order_release);
         const auto blocked=std::min(networkBlocks_.load(std::memory_order_relaxed),
                                     static_cast<std::uint64_t>(Mail::adNetworkCountMax));
-        const auto flags=baseReady|Mail::adFilterProtocol|Mail::adNetworkReceiptProtocol|
+        const auto flags=baseReady|Mail::adFilterProtocol|Mail::adNetworkReceiptProtocol|Mail::adSitePolicyProtocol|
             Mail::adPageReceiptProtocol|pageReceipt_|
             (static_cast<LONG64>(blocked)<<Mail::adNetworkCountShift)|
             (filterWanted_&&!pageFilterId_.empty()?Mail::adPageScriptRegistered:0)|(Mail::load(ui_.ready)&(Mail::mediaStateMask|Mail::mediaTokenMask))|(active?Mail::adFilterEnabled:

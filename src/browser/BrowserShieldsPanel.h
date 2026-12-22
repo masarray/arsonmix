@@ -10,12 +10,13 @@ namespace armix::native_mixer {
 class BrowserShieldsPanel final : public juce::Component, private juce::Timer {
 public:
     struct State {
-        juce::String host, status, count, detail, button;
-        bool canToggle=false, active=false, canInspect=false;
+        juce::String host, status, count, detail, button, siteToken, siteLabel, siteButton, siteHint;
+        bool canToggle=false, active=false, canInspect=false, canEditSite=false;
     };
     BrowserShieldsPanel(std::function<State()> read, std::function<bool()> toggle,
-                        std::function<void()> inspect={})
-        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)){
+                        std::function<void()> inspect={},
+                        std::function<void(const juce::String&)> editSite={})
+        :read_(std::move(read)),toggle_(std::move(toggle)),inspect_(std::move(inspect)),editSite_(std::move(editSite)){
         setTitle("Perlindungan Browser");
         style(host_,16.f,0xffe7f1f4);style(state_,12.f,0xffa8b9c1);
         style(count_,17.f,0xfff0f6f8);style(scope_,11.f,0xffa8b9c1);
@@ -37,7 +38,12 @@ public:
         inspectButton_.setTitle("Periksa filter pada halaman aktif");
         inspectButton_.onClick=[this]{if(inspect_&&read_&&read_().canInspect)inspect_();};
         addChildComponent(inspectButton_);
-        setSize(320,198);timerCallback();startTimerHz(4);
+        style(siteLabel_,12.f,0xff86e5cb);style(siteHint_,11.f,0xffbfcdd3);
+        addAndMakeVisible(siteLabel_);addAndMakeVisible(siteHint_);
+        siteButton_.setTitle("Ubah pengecualian situs yang tampil");
+        siteButton_.onClick=[this]{if(editSite_&&shownSiteToken_.isNotEmpty())editSite_(shownSiteToken_);timerCallback();};
+        addChildComponent(siteButton_);
+        setSize(320,269);timerCallback();startTimerHz(4);
     }
     ~BrowserShieldsPanel() override {stopTimer();}
     void paint(juce::Graphics& g)override{
@@ -54,6 +60,8 @@ public:
         count_.setBounds(22,67,276,29);scope_.setBounds(22,94,276,19);
         section_.setBounds(12,123,182,22);detail_.setBounds(12,149,296,43);
         inspectButton_.setBounds(194,122,114,24);
+        siteLabel_.setBounds(12,198,155,26);siteButton_.setBounds(170,198,138,26);
+        siteHint_.setBounds(12,228,296,35);
     }
 private:
     static void style(juce::Label& l,float size,juce::uint32 ink){
@@ -73,10 +81,16 @@ private:
         if(!waiting)holdUntil_=0;
         toggleButton_.setEnabled(s.canToggle&&!waiting);
         inspectButton_.setVisible(s.canInspect&&bool(inspect_));
+        shownSiteToken_=s.canEditSite?s.siteToken:juce::String{};
+        update(siteLabel_,s.siteLabel);update(siteHint_,s.siteHint);
+        if(siteButton_.getButtonText()!=s.siteButton)siteButton_.setButtonText(s.siteButton);
+        siteButton_.setVisible(s.canEditSite&&bool(editSite_));
     }
     std::function<State()> read_;std::function<bool()> toggle_;std::function<void()> inspect_;
-    juce::Label host_,state_,count_,scope_,section_,detail_;
-    juce::TextButton toggleButton_,inspectButton_{"Periksa halaman"};
+    std::function<void(const juce::String&)> editSite_;
+    juce::Label host_,state_,count_,scope_,section_,detail_,siteLabel_,siteHint_;
+    juce::TextButton toggleButton_,inspectButton_{"Periksa halaman"},siteButton_;
+    juce::String shownSiteToken_;
     juce::uint32 holdUntil_=0;
 };
 }

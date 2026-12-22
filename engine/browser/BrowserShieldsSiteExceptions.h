@@ -11,6 +11,7 @@ namespace armix::browser {
 // the global setting. An exact host key never also disables its subdomains.
 class ShieldsSiteExceptions {
 public:
+    static constexpr const char* fileName = "shields-site-exceptions.txt";
     static constexpr std::size_t maxText = 4096;
     static constexpr std::size_t maxHosts = 16;
     static constexpr std::size_t maxHost = 253;

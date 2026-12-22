@@ -411,7 +411,7 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(panel,/CallOutBox::launchAsynchronously\(std::move\(panel\),shield\.getScreenBounds\(\),nullptr\)/);
  assert.match(panel,/lastObservedUrl_\.isNotEmpty\(\)&&session\.running\(\)[\s\S]{0,100}?juce::URL\(lastObservedUrl_\)\.getDomain\(\)/);
  assert.match(panel,/adBlockedNetworkCount\(\)[\s\S]{0,300}?adNetworkReceiptProtocol[\s\S]{0,280}?adNetworkCountMask/);
- assert.match(panel,/Aktif untuk semua situs/);
+ assert.match(panel,/Filter global aktif/);
  assert.match(panel,/Hitungan belum tersedia/);
  assert.match(panel,/Skrip halaman terdaftar; iklan video belum terverifikasi/);
  assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
@@ -430,4 +430,20 @@ test("Shields page inspection is explicit, exact-URL, and independent of the net
  assert.doesNotMatch(probe,/reload|pause|zoom/i);
  assert.match(panel,/out\.canInspect=out\.active&&session\.canProbeAdPage\(lastObservedUrl_\)/);
  assert.match(panel,/Data iklan disaring\. Ini bukan hitung iklan video\./);
+});
+
+test("Shields saves an exact painted-site exception for next restart, not by interrupting audio",()=>{
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const edit=workspace.split("void updateSiteException(")[1].split("void dismissShields()")[0];
+ assert.match(workspace,/paintedUrl==lastConfirmedUrl_[\s\S]{0,200}adSitePolicyProtocol/);
+ assert.match(edit,/token!=session\.siteExceptionToken\(lastObservedUrl_\)/);
+ assert.match(edit,/loadSiteExceptions\(next\)[\s\S]*?next\.contains\(host\)!=savedSitePolicy_\.contains\(host\)/);
+ assert.match(edit,/storeSiteExceptions\(next\)[\s\S]*?Tersimpan.*ArSonMiX dibuka ulang/);
+ assert.doesNotMatch(edit,/session\.(stop|start|send|setAdFilter|toggleAdFilter|closeByUser)\s*\(/);
+ assert.match(workspace,/juce::TemporaryFile pending\(target\)[\s\S]{0,650}replaceFileIn\(target\)[\s\S]{0,300}confirmation\.view\(\)==text\.view\(\)/);
+ assert.match(panel,/editSite_\(shownSiteToken_\)/);
+ assert.match(broker,/SiteExceptions::fileName/);
+ assert.match(broker,/adNetworkReceiptProtocol\|Mail::adSitePolicyProtocol/);
 });
