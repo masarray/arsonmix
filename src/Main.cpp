@@ -465,7 +465,28 @@ public:
         auto* delayEditor=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor);
         const bool delayOwnsCaption=delayEditor&&delayEditor->usesMixerCaption();
         if(delayOwnsCaption)delayEditor->bindHostClose([this]{closeButtonPressed();});
-        const bool editorHasClose=delayOwnsCaption||dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        auto* antiVals=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor);
+        const bool antiValsFaceplate=antiVals!=nullptr;
+        if(antiVals){
+            const juce::Component::SafePointer<PluginEditorWindow> safe(this);
+            antiVals->bindHostCaption(
+                [safe]{juce::MessageManager::callAsync([safe]{if(safe)safe->closeButtonPressed();});},
+                [safe]{
+                    if(!safe)return;
+                    auto* peer=safe->getPeer();
+                    const auto hwnd=peer?static_cast<HWND>(peer->getNativeHandle()):nullptr;
+                    POINT cursor{};
+                    if(hwnd&&::IsWindow(hwnd)&&::GetCursorPos(&cursor)){
+                        ::ReleaseCapture();
+                        ::PostMessageW(hwnd,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(cursor.x,cursor.y));
+                    }
+                });
+        }
+#else
+        constexpr bool antiValsFaceplate=false;
+#endif
+        const bool editorHasClose=antiValsFaceplate||delayOwnsCaption||dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor)!=nullptr||
             dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor)!=nullptr||
             dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor)!=nullptr
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -520,7 +541,7 @@ public:
         auto* vocalEditor=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor);
         const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
         auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
-        setContentOwnsChrome(opticFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
+        setContentOwnsChrome(opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
             float preferred=1.f;
@@ -4369,6 +4390,9 @@ private:
 #endif
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE)
         if(auto* fx=dynamic_cast<armix::builtin_fx::RappSonNativeEditor*>(&editor))fx->bindHostPower(set,optical);
+#endif
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        if(auto* fx=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(&editor))fx->bindHostPower(set,optical);
 #endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
         if(auto* fx=dynamic_cast<armix::builtin_fx::OpticV22Editor*>(&editor))fx->bindHostPower(set,optical);
@@ -21137,9 +21161,20 @@ private:
 #endif
 #endif
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
-                            if(nativeTarget)if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor))
-                                if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
+                            if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsNativeEditor*>(editor)){
+                                auto held=owner;
+                                const auto power=[this,held,nativeTarget,nativeChannel,lane,slot,token] {
+                                    return nativeTarget?engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token):
+                                        engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                };
+                                av->bindHostPower([this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                    const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},std::size_t(slot),token,bypass):
+                                        engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                    if(ok)emitApprovedNativeSnapshot();return ok;
+                                },[power]{const auto p=power();return !p.valid?-1:p.globalBypassed||p.rackBypassed?2:p.slotBypassed?1:0;});
+                                if(nativeTarget)if(auto* processor=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(held->processor.get()))
                                     bindAntiValsMusicSources(*av,processor);
+                            }
 #endif
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
                             if(auto* imer=dynamic_cast<

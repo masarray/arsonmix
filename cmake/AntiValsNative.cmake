@@ -1,5 +1,5 @@
 # Exact licensed source snapshot for native AntiVals; tagged release admission is separate.
-set(ARMIX_ANTIVALS_PIN "3274af9c2b6e38d48d864a7cd72029ea1f448878")
+set(ARMIX_ANTIVALS_PIN "b818f0375adfa835dff312df2372761201c7e6ca")
 function(armix_enable_native_antivals target)
   if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "AntiVals native audition currently Windows x64 only")
