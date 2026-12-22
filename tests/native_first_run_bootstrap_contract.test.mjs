@@ -590,8 +590,8 @@ test('failed startup MAIN restore permits only verified Browser playback and kee
   assert.match(startup,/NEEDS_REMAP: saved MAIN pair unavailable[\s\S]*?verifiedColdAsioMediaStarter\(\)[\s\S]*?StartupBrowserFallback\{engine_.dryRoutingLabEpoch\(\),workspaceGeneration_,\s*engine_.sessionCheckpointStamp\(\)\}/);
   assert.doesNotMatch(startup,/mixerSessionRecoveryPending_=false|acceptSessionIdentity\(\)|setMonitorEnabled/);
   assert.match(main,/startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch\(\)&&[\s\S]*?startupBrowserFallback_->workspace==workspaceGeneration_;[\s\S]*?startupFallbackWorkspaceCurrent\(\)&&browserManualDetachWorkspace_!=workspaceGeneration_/);
-  assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia\)return;/);
-  assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\)/);
+  assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia&&!vendorSafePlaybackCurrent\(\)\)return;/);
+  assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\|\|vendorSafePlaybackCurrent\(\)\)/);
 });
 
 

@@ -401,7 +401,7 @@ test('ZBSH09 vendor lifetime survives initial startup and protects automatic res
   assert.match(journal,/vendor-control\.pending/);
   assert.match(journal,/if\(active_\|\|recovery_\|\|ioFailure_\)return false/);
   assert.match(app,/if\(automatic && vendorSafeRecoveryActive\(\)\)return/);
-  assert.match(app,/if\(vendorSafeRecoveryActive\(\)\)\{autoMainEpoch_=0;return;\}/);
+  assert.match(app,/if\(vendorSafeRecoveryActive\(\)&&!vendorSafePlaybackCurrent\(\)\)\{autoMainEpoch_=0;return;\}/);
   assert.match(app,/acknowledgeExplicitRecovery\(\)/);
   const shutdown=app.slice(app.indexOf('    void shutdown() override'));
   assert.ok(shutdown.indexOf('window_.reset();')<shutdown.indexOf('finishCleanExit()'));
@@ -495,4 +495,23 @@ test('a healthy same-epoch WASAPI source does not make MON block ordinary mixer 
   assert.match(resume,/acceptedWasapiBinding_->epoch==dryRoutingLab_.epoch/);
   assert.match(resume,/sameWasapiMonitorSource\(intent.sourceBackend.toRawUTF8\(\),backend.toRawUTF8\(\),\s*intent.sourceEpoch,dryRoutingLab_.epoch\(\),intent.sourceWasapiRenderId/);
   assert.doesNotMatch(resume,/open\(|setAudioDeviceSetup|scanForDevices/);
+});
+
+test('previous vendor crash cannot strand verified source-none mixer or restore old FX',()=>{
+  const app=main;
+  const admit=app.split('bool admitVendorSafePlayback(bool explicitApply)')[1].split('bool startupFallbackWorkspaceCurrent()')[0];
+  assert.match(admit,/engine_\.directRouteAuthorized\(\)/);
+  assert.match(admit,/engine_\.allOutputsDisarmed\(\)/);
+  assert.match(admit,/engine_\.hasRetainedNativeSession\(\)/);
+  assert.match(admit,/engine_\.hasPristineStartupMixer\(\)/);
+  assert.match(admit,/doc\.masterMute/);
+  assert.match(admit,/setOutputHoldReason\("SAVED_MUTED"\)/);
+  assert.match(admit,/mixerSessionRecoveryPending_=true/);
+  assert.match(admit,/Binding::sameVerifiedAggregateSafePlayback/);
+  assert.doesNotMatch(admit,/acknowledgeExplicitRecovery|restoreSavedMixerSession|restoreNativeMixerSession|seedStartupMonoInputs|setMonitorEnabled\(true\)/);
+  const bind=app.split('bool finishAudioSetupAndRecoverMixer(')[1].split('std::uint64_t asioRecoveryEpoch_')[0];
+  assert.ok(bind.indexOf('engine_.finishManualAudioSetup(bindingMode)')<bind.indexOf('admitVendorSafePlayback(true)'));
+  assert.ok(bind.indexOf('admitVendorSafePlayback(true)')<bind.indexOf('restoreSavedMixerSession('));
+  assert.match(bind,/explicitSafeRecovery&&bound&&admitVendorSafePlayback\(true\)/);
+  assert.match(app,/vendorChoiceNeeded=vendorSafeRecoveryActive\(\)&&!vendorSafePlaybackCurrent\(\)/);
 });
