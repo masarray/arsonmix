@@ -142,7 +142,7 @@ int wmain(int argc,wchar_t** argv){
             Mail::Event e{};e.op=Mail::Op::navigate;if(url.size()>=sizeof(e.text))return false;
             std::copy(url.begin(),url.end(),e.text);return m.push(e);
         };
-        const std::string benign="data:text/html,<style>body%7Bbackground:%23223344%7D</style>";
+        const std::string benign="http://127.0.0.1:18765/phishing-benign.html";
         const auto toFixture="https://arsonmix-phishing.invalid/";
         const auto warningPixel=[&]{if(!m.tryFrame())return false;const bool ok=m.frameWidth==640&&m.frameHeight==480&&(m.pixels[5*640+5]&0xffffffu)==0x922d31;m.releaseFrame();return ok;};
         faultStage="phishing-default-active";
