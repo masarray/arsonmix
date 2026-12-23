@@ -80,9 +80,9 @@ int main(int argc,char** argv){
                     bool(props.getWithDefault("armixRibbonGlass",false)),"existing desktop glass pill paint contract");
             require(b->getHeight()==mixerRibbonControlHeight&&b->getY()==mixerRibbonControlY,"canonical mixer ribbon control geometry");
         }
-        require(NativePanelLook::desktopKind(*buttonId("arsonlink.mode.help"))==armix::ribbon_glass::DesktopKey::segment&&
-                NativePanelLook::desktopKind(*buttonId("arsonlink.mode.phone"))==armix::ribbon_glass::DesktopKey::segment,
-                "same mixer segmented mode tint");
+        require(NativePanelLook::desktopKind(*buttonId("arsonlink.mode.help"))==armix::ribbon_glass::DesktopKey::command&&
+                NativePanelLook::desktopKind(*buttonId("arsonlink.mode.phone"))==armix::ribbon_glass::DesktopKey::command,
+                "same independent mixer command pill, both modes visible");
     };
     auto auditTextInk=[&](const juce::Image& img,juce::TextEditor& field,juce::uint32 rgb){
         require(field.getJustificationType().testFlags(juce::Justification::verticallyCentred)&&

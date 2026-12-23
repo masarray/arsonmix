@@ -322,6 +322,11 @@ test('Remote is a dedicated opt-in workspace and suspends only CEF presentation'
   assert.match(host,/if\(tuning\|\|remote\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
   assert.match(native,/workflow==Workflow::remote\?remotePresent/);
   assert.match(native,/if\(remoteHelpToolbar\)\{\s*remoteHelpToolbar->setBounds\(ribbon\.getLocalBounds\(\)\.withTrimmedLeft\(10\)\.withTrimmedRight\(10\)\);\s*remoteHelpToolbar->setVisible\(showRemote\)/);
+  const remotePanel=read('src/native_mixer/NativeRemoteHelpPanel.h');
+  assert.match(remotePanel,/for\(auto\* b:\{&helpMode,&phoneMode,&stop\}\)\{[\s\S]*?armixGlassPill",true\)[\s\S]*?armixDesktopV6",true\)/);
+  assert.match(remotePanel,/getLocalBounds\(\)\.withY\(mixerRibbonControlY\)\.withHeight\(mixerRibbonControlHeight\)/);
+  assert.match(remotePanel,/panelCenteredSearch\(\*e\)/);
+  assert.doesNotMatch(remotePanel,/armixRibbonSegment/); // independent mode commands retain both glass faces
   assert.doesNotMatch(native,/removeFromRight\(180\)[^\n]*remoteHelpToolbar|remoteHelpToolbar->setBounds\(centredChrome/);
 });
 

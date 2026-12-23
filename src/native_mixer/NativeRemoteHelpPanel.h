@@ -109,7 +109,6 @@ public:
             b->getProperties().set("armixGlassPill",true);
             b->getProperties().set("armixDesktopV6",true);
         }
-        for(auto* b:{&helpMode,&phoneMode})b->getProperties().set("armixRibbonSegment",true);
         helpMode.setComponentID("arsonlink.mode.help");phoneMode.setComponentID("arsonlink.mode.phone");
         helpMode.setButtonText("Bantuan teman");phoneMode.setButtonText("Remote HP");
         helpMode.setToggleable(true);phoneMode.setToggleable(true);
