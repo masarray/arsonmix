@@ -1,0 +1,26 @@
+{
+  "origin": "https://arsonmix.discourse.group",
+  "categories": {
+    "help": {
+      "slug": "tanya-bantuan",
+      "id": 4
+    },
+    "presets": {
+      "slug": "berbagi-preset",
+      "id": 5
+    },
+    "tutorials": {
+      "slug": "belajar-bareng",
+      "id": 6
+    },
+    "feedback": {
+      "slug": "saran-laporan-bug",
+      "id": 7
+    }
+  },
+  "topicsEmbed": false,
+  "welcomeTopic": {
+    "slug": "selamat-datang-di-arsonmix",
+    "id": 5
+  }
+}
