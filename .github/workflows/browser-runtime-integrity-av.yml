@@ -1,4 +1,4 @@
-name: BrowserRuntime exact artifact integrity and antivirus audit
+name: Beta.11 incident - independent antivirus coverage audit
 on:
   push:
     branches: [qualification/browser-runtime-integrity-av]
@@ -15,10 +15,6 @@ jobs:
       matrix:
         include:
           - runner: windows-11-arm
-            artifact: 17608119368
-            digest: 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2
-            source: 0fb1153ba2e01e0d08ba94efa551faa36a7450fd
-          - runner: windows-2022
             artifact: 17608119368
             digest: 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2
             source: 0fb1153ba2e01e0d08ba94efa551faa36a7450fd
@@ -88,6 +84,15 @@ jobs:
             $setup = Join-Path $candidateDir 'ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe'
             if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a8781a865e940492ced6c5c413002c980892c1645583b1be5cdc906c2803aa5f') { throw 'PUBLIC_SETUP_HASH_MISMATCH' }
             Write-Host 'EXACT_PUBLIC_SETUP_SHA256_VERIFIED_NO_EXECUTION'
+            # Verify actual scanner coverage. Hosted image configuration may exclude
+            # paths; don't modify it, don't count an excluded path as scanned.
+            foreach ($target in @($payload,$dll,$setup)) {
+              $check = (& $env:MP_COMMAND -CheckExclusion -Path $target | Out-String)
+              $code = $LASTEXITCODE
+              Write-Host $check
+              if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+            }
+            Write-Host 'DEFENDER_SCAN_PATHS_NOT_EXCLUDED'
             # Scan all extracted files, no exclusions, no policy changes.
             & $env:MP_COMMAND -Scan -ScanType 3 -File $payload
             if ($LASTEXITCODE -ne 0) { throw "TARGETED_ANTIVIRUS_SCAN_FAILED_OR_DETECTED_$LASTEXITCODE" }
@@ -142,3 +147,53 @@ jobs:
             rm "$file"
           done
           echo 'PROVENANCE_VERIFIED_ONLY_NOT_MALWARE_SCAN'
+
+  independent-static:
+    name: ClamAV exact DLL and Setup static analysis (no execution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Install scanner and update official signed signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y clamav clamav-freshclam
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --verbose
+          clamscan --version
+          test -s /var/lib/clamav/main.cvd -o -s /var/lib/clamav/main.cld
+          test -s /var/lib/clamav/daily.cvd -o -s /var/lib/clamav/daily.cld
+      - name: Download retained exact artifacts, extract only named files, scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/beta11-static"
+          cd "$RUNNER_TEMP/beta11-static"
+          for spec in '17608119368 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2 runtime.zip' '17610767042 7329820f3c5e10f7c6e16ca70ca3e5f62cefa173aece5e12c768f4923d918883 setup.zip'; do
+            read -r id hash name <<< "$spec"
+            curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$name" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
+            printf '%s  %s\n' "$hash" "$name" | sha256sum -c
+          done
+          python - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          with zipfile.ZipFile("runtime.zip") as z:
+              names=[n for n in z.namelist() if pathlib.PurePosixPath(n).name=="CEF_RUNTIME_PROVENANCE.json"]
+              assert len(names)==1
+              m=json.loads(z.read(names[0]))
+              assert m["sourceCommit"]=="0fb1153ba2e01e0d08ba94efa551faa36a7450fd"
+              p=str(pathlib.PurePosixPath(names[0]).parent/"ArSonBrowser.dll")
+              b=z.read(p)
+              assert hashlib.sha256(b).hexdigest()==m["files"]["ArSonBrowser.dll"]=="78a2a5fda993e769dde6e4911307d83d2560864072081f0a2ca3df25faaf4558"
+              pathlib.Path("ArSonBrowser.dll").write_bytes(b)
+          with zipfile.ZipFile("setup.zip") as z:
+              b=z.read("ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe")
+              assert hashlib.sha256(b).hexdigest()=="a8781a865e940492ced6c5c413002c980892c1645583b1be5cdc906c2803aa5f"
+              pathlib.Path("Setup.exe").write_bytes(b)
+          PY
+          # Static byte scan, no execution, no file or engine exclusions.
+          # Raise max file/scan size above actual installer size.
+          clamscan --max-filesize=512M --max-scansize=1024M --alert-exceeds-max=yes ArSonBrowser.dll Setup.exe
+          echo 'INDEPENDENT_STATIC_SCAN_NO_DETECTIONS_OBSERVED_NOT_MICROSOFT_ADJUDICATION'
