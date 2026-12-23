@@ -1,0 +1,31 @@
+name: Temporarily hold Beta.10 distribution
+on:
+  push:
+    branches: [qualification/beta10-security-hold]
+    paths: ['.github/workflows/beta10-security-hold.yml']
+permissions:
+  contents: write
+jobs:
+  hold:
+    if: github.repository == 'masarray/arsonmix' && github.actor_id == '258017373' && github.ref == 'refs/heads/qualification/beta10-security-hold'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Reversibly hold the exact owner-approved release, retain tag and all assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="repos/$GITHUB_REPOSITORY/releases/493728457"
+          gh api "$url" > before.json
+          jq -e '.tag_name=="v0.5.0-beta.10" and .target_commitish=="a09af5e4a34ecaecb6b2c5d4e83d942b65e48799" and .prerelease==true and .immutable==false and ([.assets[]|select(.id==924557216 and .digest=="sha256:3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6")]|length==1)' before.json >/dev/null
+          if jq -e '.draft==false' before.json >/dev/null; then
+            gh api --method PATCH "$url" -F draft=true > after.json
+          else
+            cp before.json after.json
+          fi
+          jq -e '.draft==true and .id==493728457 and .tag_name=="v0.5.0-beta.10" and .target_commitish=="a09af5e4a34ecaecb6b2c5d4e83d942b65e48799"' after.json >/dev/null
+          diff <(jq -Sc '[.assets[]|{id,name,digest}]|sort_by(.id)' before.json) <(jq -Sc '[.assets[]|{id,name,digest}]|sort_by(.id)' after.json)
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v0.5.0-beta.10" | jq -e '.object.sha=="a09af5e4a34ecaecb6b2c5d4e83d942b65e48799"' >/dev/null
+          echo 'BETA10_DISTRIBUTION_HELD_ALL_ASSETS_AND_TAG_RETAINED'
