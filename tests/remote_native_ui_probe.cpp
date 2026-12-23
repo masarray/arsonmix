@@ -121,6 +121,13 @@ int main(int argc,char** argv){
     mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
     proof(out.getChildFile("arsonlink-support-credentials-760x620.png"));
     auto* join=buttonId("arsonlink.join");auto* paste=buttonId("arsonlink.pasteCredentials");require(join&&paste&&paste->isEnabled(),"helper form available during own unused invitation");
+    // An accidental self-connect is invalid input, not a reason to retire
+    // the owner's still-usable invitation.
+    juce::SystemClipboard::copyTextToClipboard("ID: "+ownId->getText()+"\nPassword: "+ownPassword->getText());
+    paste->onClick();require(join->isEnabled(),"own code pasted for input recovery check");
+    join->onClick();
+    coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+    require(copy->isEnabled()&&!ownId->getText().isEmpty(),"self-connect retains own working invitation");
     auto friendHost=armix::remote::LanSession::startShortSupport("127.0.0.1");
     require(bool(friendHost),"real friend host starts");
     armix::remote::LanInvite friendInvite;

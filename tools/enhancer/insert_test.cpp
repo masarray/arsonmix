@@ -33,7 +33,7 @@ int main(){
   l.fill(.2f);r.fill(-.2f);check(i.process(l.data(),r.data(),l.size()),"warm bypass");
   check(!i.save(roundtrip),"unread ack");
   Control::Ack ack{};check(i.poll(ack)&&ack.applied&&ack.revision==1&&!i.poll(ack),"once-only ACK");
-  check(i.pollObservation(o)&&o.bypassed&&o.peakL==0&&o.peakR==0,"bypass meter blackout");
+  check(i.pollObservation(o)&&o.bypassed&&o.peakL==0&&o.peakR==0&&o.bassPulse==0,"bypass meter and bass light blackout");
   check(i.save(roundtrip)&&i.accepted().amount==0&&i.revision()==1,"accepted capture");
   i.onBypass(false,false);i.requestObservation();l.fill(.2f);r.fill(.3f);check(i.process(l.data(),r.data(),l.size()),"wake");
   check(i.pollObservation(o)&&!o.bypassed&&o.peakL>0&&o.frames==192,"wake meter");
@@ -47,5 +47,16 @@ int main(){
  check(meter.process(l.data(),r.data(),l.size())&&meter.pollObservation(observation)&&observation.peakL==.85f&&observation.peakR==.75f,"interpoll peaks preserved");
  for(int j=0;j<160;++j)check(meter.process(l.data(),r.data(),l.size()),"meter expiry");
  meter.requestObservation();check(meter.process(l.data(),r.data(),l.size())&&meter.pollObservation(observation)&&observation.peakL==0&&observation.peakR==0,"expired peak cleared");
+ // Bass light follows actual bass, not high-frequency programme level.
+ auto pulse=[](double hz){
+  Insert x;check(x.prepare(48000.,2,31),"pulse prepare");
+  std::array<float,128> l{},r{};Insert::Observation o{};
+  for(int block=0;block<50;++block){
+   for(std::size_t j=0;j<l.size();++j)l[j]=r[j]=.35f*float(std::sin(6.283185307179586*hz*(block*128+j)/48000.));
+   x.requestObservation();check(x.process(l.data(),r.data(),l.size())&&x.pollObservation(o),"pulse real PCM");
+  }
+  return o.bassPulse;
+ };
+ check(pulse(75.)>.35f&&pulse(6000.)<.1f,"bass-selective light envelope");
  std::puts("PASS native insert seam: accepted state, malformed restore, warm bypass ACK, request-driven PCM telemetry");
 }

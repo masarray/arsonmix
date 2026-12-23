@@ -3,6 +3,7 @@
 #include "NativeAuxiliaryWindow.h"
 #include "NativePanelLook.h"
 #include "RemoteHelpFacePolicy.h"
+#include "../remote/LanTransport.h"
 #include "NativeMixerArtworkBinary.h"
 #include <array>
 #include <cstdint>
@@ -245,8 +246,14 @@ public:
         supportPassword.onFocusLost=[this]{commitPasswordEdit();};
         regeneratePassword.onClick=[this]{beginPasswordRotation();};
         request.onClick=[this]{
-            if(mayJoin()&&request.isEnabled()&&onJoinCredentials)
-                onJoinCredentials(targetId.getText().trim(),targetPassword.getText());
+            if(!mayJoin()||!request.isEnabled()||!onJoinCredentials)return;
+            const auto id=targetId.getText().trim(),password=targetPassword.getText();
+            const auto parsed=armix::remote::LanInvite::parseShortSupportCredentials(id.toStdString(),password.toStdString());
+            if(!parsed){pasteFeedback=-2;setLabel(rightNote,joinNote());return;}
+            if(!acceptedSupportId.isEmpty()&&juce::String(parsed->sessionId())==acceptedSupportId){
+                pasteFeedback=-3;setLabel(rightNote,joinNote());return;
+            }
+            onJoinCredentials(id,password);
         };
         copyLink.onClick=[this]{if(credentialsReady())send(Action::copyLink);};
         approve.onClick=[this]{send(phoneMode?Action::approveLimited:(face.approveFull?Action::approveFull:Action::approveLimited));};
@@ -502,7 +509,8 @@ private:
     void pasteSupportCredentials(){
         if(!mayJoin()||!pasteCredentials.isEnabled())return;
         juce::String id,password;
-        if(parseSupportClipboard(juce::SystemClipboard::getTextFromClipboard(),id,password)){
+        if(parseSupportClipboard(juce::SystemClipboard::getTextFromClipboard(),id,password)&&
+           armix::remote::LanInvite::parseShortSupportCredentials(id.toStdString(),password.toStdString())){
             targetId.setText(id,false);targetPassword.setText(password,false);
             pasteFeedback=1;syncJoinEnabled();
         }else pasteFeedback=-1;
@@ -512,6 +520,8 @@ private:
     juce::String joinNote()const{
         if(pasteFeedback==1)return L("ID and password pasted.","ID dan password ditempel.");
         if(pasteFeedback==-1)return L("Clipboard does not contain a valid ID and password.","Clipboard tidak berisi pasangan ID dan password.");
+        if(pasteFeedback==-2)return L("Check your friend\'s ID and password.","Periksa ID dan password teman.");
+        if(pasteFeedback==-3)return L("Enter a friend\'s ID, not your own.","Masukkan ID teman, bukan ID kamu sendiri.");
         if(phase==Phase::inviting&&side==Side::owner&&!phoneSession)return L("Unused invitation closes automatically when you connect.","Hubungkan langsung; undangan yang belum dipakai ditutup otomatis.");
         return L("Your friend grants access before control begins.","Teman memberi izin sebelum mixer dapat diatur.");
     }

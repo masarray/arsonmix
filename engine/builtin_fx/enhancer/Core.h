@@ -27,27 +27,28 @@ class Core final {
         }
     };
     struct Lane {
-        Biquad low, body, chest, presence, clarity, air, bassParticle, detailSource, detailParticle;
+        Biquad low, sub, body, chest, presence, clarity, air, bassParticle, detailSource, detailParticle;
         void prepare(double fs) noexcept {
-            low.band(fs,78,.64); body.band(fs,390,.85); chest.band(fs,205,.87);
+            low.band(fs,78,.64); sub.band(fs,46,.92); body.band(fs,390,.85); chest.band(fs,205,.87);
             presence.band(fs,1600,.85); clarity.band(fs,4300,.68); air.band(fs,9700,.70);
             bassParticle.band(fs,195,.85); detailSource.band(fs,1650,1.1);
             detailParticle.band(fs,4400,.85);
         }
-        void reset() noexcept {low.reset();body.reset();chest.reset();presence.reset();clarity.reset();air.reset();bassParticle.reset();detailSource.reset();detailParticle.reset();}
+        void reset() noexcept {low.reset();sub.reset();body.reset();chest.reset();presence.reset();clarity.reset();air.reset();bassParticle.reset();detailSource.reset();detailParticle.reset();}
     };
-    struct Taps{float lo,body,chest,pres,clarity,air,detailSource;};
+    struct Taps{float lo,sub,body,chest,pres,clarity,air,detailSource;};
     struct Gains {
         float amount=0,bass=0,body=0,detail=0,width=0,trim=1,smart=1;
     };
     std::array<Lane,2> lanes_{};
-    Biquad sideBand_{},sideAir_{};
+    Biquad sideBand_{},sideAir_{},sideWarm_{};
     Parameters target_{};
     Gains g_{}, to_{}, step_{};
     unsigned rampSamples_=1, remaining_=0;
     float peakRelease_=0,powerA_=0,controlA_=0,fastA_=0,phraseA_=0,hitAttack_=0,hitRelease_=0;
     float peak_=0,power_=0,lowPower_=0,highPower_=0,sidePower_=0;
     float headroomPeak_=0,headroomRelease_=0;
+    float fastPower_=0,clarityFast_=0,glare_=1,glareRelease_=0;
     float lowFast_=0,bodyPower_=0,chestPower_=0,presPower_=0,presFast_=0,detailPower_=0;
     float drive_=1,invDrive_=1,lowPermission_=1,detailPermission_=1,widthPermission_=1;
     float bassNorm_=1,bassInv_=1,detailNorm_=1,detailInv_=1,kick_=0,bodyPermission_=1,articulation_=0;
@@ -75,7 +76,7 @@ class Core final {
     }
     static Taps tap(Lane& s,float x) noexcept {
         const float pres=s.presence.tick(x);
-        return {s.low.tick(x),s.body.tick(x),s.chest.tick(x),pres,s.clarity.tick(x),s.air.tick(x),s.detailSource.tick(pres)};
+        return {s.low.tick(x),s.sub.tick(x),s.body.tick(x),s.chest.tick(x),pres,s.clarity.tick(x),s.air.tick(x),s.detailSource.tick(pres)};
     }
     void context(float l,float r,const Taps& a,const Taps& b) noexcept {
         const float p=std::max(std::abs(l),std::abs(r));
@@ -86,6 +87,8 @@ class Core final {
         headroomPeak_=std::max(std::min(p,1.f),headroomPeak_*headroomRelease_);
         const float e=.5f*(l*l+r*r);
         power_=follow(power_,e,powerA_);
+        fastPower_=follow(fastPower_,e,fastA_);
+        clarityFast_=follow(clarityFast_,.5f*(a.clarity*a.clarity+b.clarity*b.clarity),fastA_);
         const float lo=.5f*(a.lo*a.lo+b.lo*b.lo),pr=.5f*(a.pres*a.pres+b.pres*b.pres);
         lowPower_=follow(lowPower_,lo,powerA_);lowFast_=follow(lowFast_,lo,fastA_);
         bodyPower_=follow(bodyPower_,.5f*(a.body*a.body+b.body*b.body),phraseA_);
@@ -116,6 +119,11 @@ class Core final {
             detailNorm_=follow(detailNorm_,hn,controlA_);detailInv_=1.f/detailNorm_;
             lowPermission_=follow(lowPermission_,1.f-.40f*unit((lowPower_/den-.50f)*2.f),controlA_);
             detailPermission_=follow(detailPermission_,1.f-.65f*unit((highPower_/den-.23f)*2.7f),controlA_);
+            // Fast, stereo-linked wet-only presence restraint: preserve the dry
+            // consonants/cymbals and let upper air bloom independently. No gain
+            // modulation of dry PCM or broadband compressor.
+            const float glareTarget=1.f-.28f*unit((clarityFast_/(fastPower_+1e-9f)-.23f)*1.8f);
+            glare_=follow(glare_,glareTarget,glareTarget<glare_?hitAttack_:glareRelease_);
             widthPermission_=follow(widthPermission_,1.f-.85f*unit((sidePower_/den-.34f)*1.6f),controlA_);
             // Fast/slow bass onset (not an envelope applied to the dry signal).
             const float hit=unit((lowFast_/(lowPower_+1e-8f)-1.35f)*.6f);
@@ -138,9 +146,10 @@ class Core final {
         const float lp=1.f-g_.smart*(1.f-lowPermission_), hp=1.f-g_.smart*(1.f-detailPermission_);
         const float bp=1.f+g_.smart*(bodyPermission_-1.f);
         const float transient=kick_*g_.smart, motion=articulation_*g_.smart;
-        return g_.bass*(.61f*t.lo+lp*(.94f*lowTexture+.29f*transient*t.lo+.13f*transient*t.chest))
-             + g_.body*bp*(.29f*t.body+.38f*t.chest+.065f*t.pres)
-             + g_.detail*(.33f*t.pres+hp*(.78f*t.clarity+.90f*t.air+1.28f*highTexture*(1.f+.28f*motion)));
+        const float glare=1.f-g_.smart*(1.f-glare_);
+        return g_.bass*(.78f*t.lo+lp*(.34f*t.sub+1.23f*lowTexture+.46f*transient*t.lo+.12f*transient*t.chest))
+             + g_.body*bp*(.29f*t.body+.46f*t.chest+.075f*t.pres)
+             + g_.detail*(.24f*t.pres+hp*(glare*(.98f*t.clarity+1.42f*highTexture*(1.f+.28f*motion))+1.32f*t.air));
     }
     // Smart headroom acts only on enhancement, not dry PCM or explicit trim.
     // Stereo-linked soft knee plus an instantaneous residual budget.
@@ -149,7 +158,9 @@ class Core final {
         const float dryPeak=std::max(std::abs(l),std::abs(r));
         const float wetPeak=g_.amount*std::max(std::abs(wl),std::abs(wr));
         if(wetPeak==0.f)return 1.f;
-        const float k=unit((headroomPeak_-.60f)*2.5f);
+        // Preserve more enhancement on normally mastered material while the
+        // instantaneous residual budget still bounds every output sample.
+        const float k=unit((headroomPeak_-.76f)/.24f);
         const float knee=1.f-k*k*(3.f-2.f*k);
         const float budget=std::max(0.f,1.f-dryPeak);
         const float safe=wetPeak>budget?std::min(knee,budget/wetPeak):knee;
@@ -178,9 +189,9 @@ public:
     bool prepare(double fs,unsigned channels,Parameters p={}) noexcept {
         if(!std::isfinite(fs)||fs<44100||fs>192000||channels<1||channels>2||!p.valid())return false;
         for(auto& lane:lanes_)lane.prepare(fs);
-        sideBand_.band(fs,1700,.58);sideAir_.band(fs,7600,.63);
+        sideBand_.band(fs,2050,.58);sideAir_.band(fs,8500,.63);sideWarm_.band(fs,500,.68);
         rampSamples_=static_cast<unsigned>(std::ceil(fs*.022));peakRelease_=1.f-alpha(fs,.28);headroomRelease_=1.f-alpha(fs,.012);
-        powerA_=alpha(fs,.065);controlA_=alpha(fs/32.,.12);fastA_=alpha(fs,.004);phraseA_=alpha(fs,.16);hitAttack_=alpha(fs/32.,.005);hitRelease_=alpha(fs/32.,.027);
+        powerA_=alpha(fs,.065);controlA_=alpha(fs/32.,.12);fastA_=alpha(fs,.004);phraseA_=alpha(fs,.16);hitAttack_=alpha(fs/32.,.005);hitRelease_=alpha(fs/32.,.027);glareRelease_=alpha(fs/32.,.095);
         PreparedTargets t; (void)prepareTargets(p,t);
         channels_=channels; target_=p;to_=gains(p,t.trim_);ready_=true;reset();return true;
     }
@@ -193,15 +204,27 @@ public:
     bool setTargets(Parameters p) noexcept {
         PreparedTargets t;return prepareTargets(p,t)&&applyPrepared(t);
     }
+    // Audio-owner readback: existing low-band envelope (no extra PCM scan).
+    float bassPulse() const noexcept {return unit(3.5f*std::sqrt(std::max(lowFast_,0.f)));}
     Parameters targets() const noexcept {return target_;}
     void reset() noexcept {
         for(auto& lane:lanes_)lane.reset();
-        sideBand_.reset();sideAir_.reset();g_=to_;remaining_=0;
+        sideBand_.reset();sideAir_.reset();sideWarm_.reset();g_=to_;remaining_=0;
         peak_=power_=lowPower_=highPower_=sidePower_=headroomPeak_=0;
-        lowFast_=bodyPower_=chestPower_=presPower_=presFast_=detailPower_=0;
+        lowFast_=bodyPower_=chestPower_=presPower_=presFast_=detailPower_=fastPower_=clarityFast_=0;glare_=1;
         bassNorm_=bassInv_=detailNorm_=detailInv_=bodyPermission_=1;kick_=articulation_=0;
         drive_=invDrive_=lowPermission_=detailPermission_=widthPermission_=1;counter_=0;
     }
+    // One callable block kernel on every partition size: prevent optimized
+    // constant-size clones from changing floating-point rounding/state evolution.
+    // This is once per host block, never once per sample.
+#if defined(__GNUC__) && !defined(__clang__)
+    __attribute__((noipa))
+#elif defined(__clang__)
+    __attribute__((noinline))
+#elif defined(_MSC_VER)
+    __declspec(noinline)
+#endif
     bool process(float* left,float* right,std::size_t n) noexcept {
         if(!ready_||!left||(channels_==2&&(!right||left==right)))return false;
         for(std::size_t i=0;i<n;++i){
@@ -216,7 +239,7 @@ public:
             if(channels_==1){left[i]=finish(l,wl*residualPermission(l,l,wl,wl));continue;}
             const float wr=residual(lanes_[1],b);
             const float sd=.5f*(dl-dr);
-            const float side=(.46f*sideBand_.tick(sd)+.35f*sideAir_.tick(sd))*g_.width*(1.f-g_.smart*(1.f-widthPermission_));
+            const float side=(1.08f*sideBand_.tick(sd)+1.12f*sideAir_.tick(sd)+.12f*sideWarm_.tick(sd))*g_.width*(1.f-g_.smart*(1.f-widthPermission_));
             const float wetL=wl+side,wetR=wr-side;
             const float permission=residualPermission(l,r,wetL,wetR);
             left[i]=finish(l,wetL*permission);right[i]=finish(r,wetR*permission);
