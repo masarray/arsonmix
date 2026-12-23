@@ -184,7 +184,7 @@ public:
             return reply("UNKNOWN_OR_SCANNING_FX_CATALOG");
 
         auto candidate=std::make_shared<Workspace>(workspace_);
-        const auto result=candidate->apply(request);
+        const auto result=operation=="LINKED_SCALAR"?candidate->applyLinkedScalar(request):candidate->apply(request);
         if(!result.accepted)return reply(result.error);
         if(addFx) {
             std::uint64_t channel=0;

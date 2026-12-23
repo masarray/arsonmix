@@ -4353,7 +4353,32 @@ static void verifyAuditedFallbackCheckpoint(){
     assert(studio.deleteRecursively());
 }
 
+
+static void verifyLinkedLogicalScalar(){
+    NativeLogicalMixerWorkspace workspace;
+    auto command=[&](std::uint64_t id,double db){
+        auto request=juce::var(new juce::DynamicObject());
+        auto* p=request.getDynamicObject();
+        p->setProperty("operation","SET_FADER");p->setProperty("workspaceToken",workspace.workspaceToken());
+        p->setProperty("baseRevision",juce::String(std::to_string(workspace.revision())));
+        p->setProperty("channelId",juce::String(std::to_string(id)));p->setProperty("value",db);
+        return request;
+    };
+    const auto revision=workspace.revision();
+    auto first=command(1,-12.),second=command(2,-18.);
+    auto group=first.clone();group.getDynamicObject()->setProperty("operation","LINKED_SCALAR");
+    juce::Array<juce::var> changes;changes.add(first);changes.add(second);
+    group.getDynamicObject()->setProperty("changes",juce::var(changes));
+    auto bad=group.clone();
+    bad.getProperty("changes",{})[1].getDynamicObject()->setProperty("channelId","15");
+    assert(!workspace.applyLinkedScalar(bad).accepted&&workspace.revision()==revision);
+    assert(workspace.applyLinkedScalar(group).accepted&&workspace.revision()==revision+1);
+    assert(std::abs(workspace.document().roster.find({1})->faderLinear-std::pow(10.,-12./20.))<1.e-6);
+    assert(std::abs(workspace.document().roster.find({2})->faderLinear-std::pow(10.,-18./20.))<1.e-6);
+}
+
 int main(){
+    verifyLinkedLogicalScalar();
     verifyAuditedFallbackCheckpoint();
     checkAuxLimiterSessionRoundTrip();
     checkFxIdentityPreflight();

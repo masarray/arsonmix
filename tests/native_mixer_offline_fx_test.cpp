@@ -124,6 +124,26 @@ int main(){
     ChannelView main=input;main.id=15;main.role="MAIN";main.effects.clear();
     ChannelView monitor=main;monitor.id=16;monitor.role="MONITOR";
     saved.channels={input,main,monitor};
+    {
+        auto selected=saved;selected.ops.add("SET_FADER");
+        auto other=input;other.id=12;other.db=-15;selected.channels.push_back(other);
+        selected.channels.front().db=-10;
+        MixerIntentGate linked;
+        auto changes=planLinkedScalar(LinkedScalarOp::fader,{{13,0,-10.},{12,0,-15.}},13,-6.);
+        check(changes&&changes->size()==2,"two selected channel deltas");
+        auto command=linked.beginLinked(selected,"SET_FADER",*changes,0);
+        check(command.getProperty("operation",{})==juce::var("LINKED_SCALAR")&&
+            command.getProperty("changes",{}).getArray()->size()==2,"one batch for both selected strips");
+        check(linked.acceptAck(ack(command)),"linked logical ACK accepted");
+        selected.revision=6;selected.channels.front().db=-6;
+        linked.observe(selected,1);
+        check(linked.pending.has_value(),"anchor only readback never settles whole gesture");
+        selected.channels.back().db=-11;
+        linked.observe(selected,2);
+        check(!linked.pending,"both selected values read back");
+        auto forbidden=*changes;forbidden[1].channel=15;
+        check(!linked.beginLinked(selected,"SET_FADER",forbidden,3).isObject(),"MAIN excluded");
+    }
     MixerIntentGate gate;
     check(!gate.begin(saved,13,"DELETE_CHANNEL",{},0).isObject(),"missing DELETE capability");
     saved.ops.add("DELETE_CHANNEL");
