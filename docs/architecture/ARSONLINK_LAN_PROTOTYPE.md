@@ -47,3 +47,7 @@ limited to admitted implemented commands.
   version and artifact provenance, independently audit dependencies and
   package only reviewed binaries. No automatic download/dependency update,
   and no optional DLL distribution in the current CEF release.
+
+## Opt-in native owner source (development only)
+
+The native mixer now has an optional host coordinator under `ARMIX_ARSONLINK_LAN_DEV=ON` (OFF by default). This binds the retained owner panel and toolbar to the canonical `approvedNativeSnapshot`, `handleApprovedNativeControl`, and `deliverApprovedMixerAck` functions. It uses the existing control timer, stops locally before teardown, and never starts a listener until the owner clicks Invite. Only the six typed scalar controls admitted by the existing policy are supported. The helper is a native CLI developer tool (no mirror deck yet), using the copied private invitation, matching certificate suffix and one owner approval. Pass the exact reviewed OpenSSL 3 version via `ARMIX_ARSONLINK_OPENSSL_VERSION` to configure. No release packaging, Windows native raster, public-network relay, QR, complete local drag hooks or full mixer scope are claimed. The JUCE-core test uses actual native transformation and accepted readback in a fixture, not physical PCM. The existing default product build is unchanged.

@@ -45,6 +45,7 @@ public:
         return true;
     }
     std::uint64_t generation()const noexcept{return generation_;}
+    bool done()const noexcept{return !session_||session_->done();}
     LanPhase phase()const noexcept{return session_?session_->phase():LanPhase::ended;}
     bool invite(LanInvite& out)const{return session_&&session_->invite(out);}
     std::string helperLabel()const{return session_?session_->helperLabel():std::string{};}
@@ -53,7 +54,7 @@ public:
     // routing/FX, project and offline logical command coverage is completed.
     bool approve(){
         if(!session_||session_->phase()!=LanPhase::awaitingConsent||granted_)return false;
-        const auto p=read();if(!p)return false;
+        const auto p=read();if(!p||!p->admitted||!p->liveRosterVerified)return false;
         scope_.clear();
         for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")
             scope_.push_back(ChannelId{c.id});

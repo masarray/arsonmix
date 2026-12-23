@@ -750,6 +750,14 @@ public:
     }
     std::function<juce::String()> browserMenuLabel;
     std::function<bool()> browserCanClose;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    void setRemoteHelpToolbar(juce::Component* toolbar){
+        if(remoteHelpToolbar)removeChildComponent(remoteHelpToolbar);
+        remoteHelpToolbar=toolbar;
+        if(remoteHelpToolbar)addAndMakeVisible(*remoteHelpToolbar);
+        resized();
+    }
+#endif
     void setMixerPreferredZoom(int percent){mixerPreferredZoom=percent;}
     int browserRibbonBottom()const noexcept{return headerHeight+NativeMixerBank::workflowRibbonHeight;}
     void setBrowserMixerBody(juce::Rectangle<int> body){
@@ -1362,6 +1370,12 @@ public:
             }
             if(nativeSelected){
                 file.setBounds(centredChrome(bar.removeFromLeft(129),32));
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+                if(remoteHelpToolbar){
+                    remoteHelpToolbar->setBounds(centredChrome(bar.removeFromRight(180),32));
+                    remoteHelpToolbar->setVisible(true);
+                }
+#endif
                 const auto tabs=workflowTabs();
                 const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
                 compactWorkflows=!showWideWorkflows(available);
@@ -2720,6 +2734,9 @@ private:
     juce::Rectangle<int> statusBounds;
     Workflow currentWorkflow=Workflow::mixer;
     bool chromeDragArmed=false;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    juce::Component* remoteHelpToolbar=nullptr; // owner coordinator retains lifetime
+#endif
     bool initialized=false,nativeSelected=false,noticeError=false;
     juce::String outputState{"Checking audio routing"},noticeText{};
 };

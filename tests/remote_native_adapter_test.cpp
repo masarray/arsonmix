@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/remote/NativeRemoteHelpHost.h"
-#include "../src/ApprovedNativeControlIntent.h"
+#include "../integration/ApprovedNativeControlIntent.h"
 #include <atomic>
 #include <chrono>
 #include <thread>

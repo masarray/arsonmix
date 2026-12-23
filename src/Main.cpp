@@ -125,6 +125,9 @@
 #include "native_mixer/NativeChannelIdentityPanel.h"
 #include "native_mixer/NativePlayerPanel.h"
 #include "native_mixer/NativeMidiPanel.h"
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+#include "native_mixer/NativeRemoteHelpCoordinator.h"
+#endif
 #endif
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
 #include "SonKuNativeFaceplate.h"
@@ -1563,6 +1566,15 @@ public:
         nativeMixerHost_=std::make_unique<armix::native_mixer::NativeMixerHostSurface>(
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(!updaterProbeMode_){
+            remoteHelp_=std::make_unique<armix::native_mixer::NativeRemoteHelpCoordinator>(
+                *nativeMixerHost_,nativeMixerHost_->nativeSurface().artwork(),
+                [this]{return approvedNativeSnapshot();},
+                [this](const juce::var& request){handleApprovedNativeControl(request);});
+            nativeMixerHost_->setRemoteHelpToolbar(&remoteHelp_->toolbar());
+        }
+#endif
         nativeMixerHost_->setMixerPreferredZoom(mixerZoom_.preferredPercent());
         nativeMixerHost_->setMenuWordmark (juce::ImageFileFormat::loadFrom (
             BinaryData::aurorawordmarkchromium_png, static_cast<size_t> (BinaryData::aurorawordmarkchromium_pngSize)));
@@ -2176,6 +2188,10 @@ public:
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
 #endif
         sessionLifecycleShuttingDown_=true;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(nativeMixerHost_)nativeMixerHost_->setRemoteHelpToolbar(nullptr);
+        remoteHelp_.reset();
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
         nativeMixerPilot_.reset();
 #endif
@@ -2471,6 +2487,9 @@ private:
     bool nativeMixerPilotOffered_=false;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::unique_ptr<armix::native_mixer::NativeRemoteHelpCoordinator> remoteHelp_;
+#endif
     bool nativeGuiReady_=false, nativePrimaryStartupRecorded_=false;
     std::uint64_t nativeSetupRecoveryEpisode_=0;
     void nativeMixerPresentationChanged(){
@@ -7042,6 +7061,9 @@ private:
         return r;
     }
     void deliverApprovedMixerAck(juce::var ack) {
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_&&remoteHelp_->ack(ack))return;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
         if(deliverMixerPilotAck(ack))return;
 #endif
@@ -7301,6 +7323,9 @@ private:
     // ENGINE callback. This code executes on the JUCE message thread, not RT.
     void handleApprovedNativeControl(const juce::var& request)
     {
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_)remoteHelp_->localIntent(request);
+#endif
         // A duplicate delivery of the still-pending request must not race
         // its one terminal ACK (the browser treats the first ACK as final).
         if(pendingRetirementControl_&&request.getProperty("requestId",{})==
@@ -24783,6 +24808,9 @@ private:
         if(extSelected&&!operatorOutputMuted_&&!engine_.isMonitorEnabled())
             requestAutomaticMain(false); // accepted EXT can be the only intended output
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_)remoteHelp_->service(); // bounded single accepted intent, message thread only
+#endif
 #if defined(_WIN32)
         // Restore only after the real mixer has been presented and device
         // startup has returned. The updater probe never opens CEF or writes preferences.
