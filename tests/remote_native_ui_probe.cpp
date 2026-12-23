@@ -181,7 +181,7 @@ int main(int argc,char** argv){
     int rosterCommands=0;roster.onControl=[&](const RemoteRosterCommand& cmd){
         require(cmd.kind==RemoteRosterCommand::renameChannel&&cmd.channel==1&&cmd.name=="Vocal","typed actual rename target");return std::uint64_t(++rosterCommands);
     };
-    require(channelName&&rename,"actual rename UI");channelName->setText("Vocal",true);require(rename->isEnabled(),"admitted rename");rename->onClick();
+    require(channelName&&rename,"actual rename UI");channelName->setText("Vocal",false);if(channelName->onTextChange)channelName->onTextChange();require(rename->isEnabled(),"admitted rename");rename->onClick();
     require(rosterCommands==1,"one actual roster request");roster.ack(1,true,2);rv.revision=2;rv.rows[0].name="Vocal";roster.observe(rv);
     mixer.setRemoteHelpToolbar(nullptr);
     parent.clearContentComponent();

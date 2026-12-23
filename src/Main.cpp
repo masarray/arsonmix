@@ -7462,6 +7462,13 @@ private:
             if(acceptedControlRequests_.size()>512)
                 acceptedControlRequests_.remove(0);
         }
+        if(request.getProperty("operation",{}).toString()=="LINKED_SCALAR"){
+            juce::String failure;
+            const bool applied=!replay&&armix::console::executeApprovedLinkedScalar(
+                engine_,request,before,installedBus,failure);
+            finishApprovedNativeControl(request,before,id,replay,{},applied,failure);
+            return;
+        }
         const auto translated=armix::console::translateApprovedNativeControl(
             request,before,installedBus);
         bool applied=false;
