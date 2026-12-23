@@ -103,6 +103,9 @@ add_custom_command(TARGET browser_workspace POST_BUILD
 
 add_executable(browser_workspace_smoke browser_workspace_smoke_win.cpp)
 target_compile_features(browser_workspace_smoke PRIVATE cxx_std_20)
+if(ARMIX_BROWSER_NETWORK_PRIVACY)
+  target_compile_definitions(browser_workspace_smoke PRIVATE ARMIX_BROWSER_NETWORK_PRIVACY=1)
+endif()
 if(ARMIX_BROWSER_BRAVE_STANDARD)
   target_compile_definitions(browser_workspace_smoke PRIVATE ARMIX_BROWSER_BRAVE_STANDARD=1)
 endif()
