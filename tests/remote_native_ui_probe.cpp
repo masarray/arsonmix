@@ -154,6 +154,35 @@ int main(int argc,char** argv){
     }else require(false,"actual native parameter row available");
     pv.revision=3;pv.live=false;params.observe(pv);
     png(params,out.getChildFile("arsonlink-parameters-ended.png"));
+    NativeRemoteDevicePanel device(art);device.setSize(470,356);
+    RemoteDeviceView dv;dv.session=1;dv.revision=1;dv.workspace=0;dv.fence=1;dv.live=true;dv.canSelect=true;
+    dv.backend="Windows Audio";dv.capture="Mic";dv.playback="Speakers";dv.status="Perangkat aktif";
+    dv.backends.push_back({1,"Windows Audio",true,{{2,"Mic"}},{{3,"Speakers"},{4,"USB"}}});
+    device.observe(dv);png(device,out.getChildFile("arsonlink-device.png"));
+    std::vector<juce::ComboBox*> combos;juce::Button* applyDevice=nullptr;
+    for(int n=0;n<device.getNumChildComponents();++n){
+        if(auto* b=dynamic_cast<juce::ComboBox*>(device.getChildComponent(n)))combos.push_back(b);
+        if(auto* b=dynamic_cast<juce::Button*>(device.getChildComponent(n));b&&b->getButtonText()=="Apply")applyDevice=b;
+    }
+    int ioCommands=0;device.onApply=[&](auto b,auto in,auto out){require(b==1&&in==2&&out==4,"actual selected device tokens");return std::uint64_t(++ioCommands);};
+    require(combos.size()==3&&applyDevice,"actual device selection UI");combos[2]->setSelectedId(2,juce::sendNotificationSync);
+    require(applyDevice->isEnabled(),"admitted device Apply");applyDevice->onClick();require(ioCommands==1,"one actual device request");
+    device.ack(1,true,2);dv.revision=2;dv.playback="USB";device.observe(dv);
+    NativeRemoteRosterPanel roster(art);roster.setSize(580,480);
+    RemoteRosterView rv;rv.session=1;rv.revision=1;rv.fence=1;rv.live=true;rv.canCreate=true;rv.createRoles={"INPUT","GROUP","AUX","FX_RETURN"};
+    rv.rows.push_back({1,"MIC","INPUT",false,0.f,false,true,true,true,true,true});
+    rv.rows.push_back({2,"AUX","GROUP",true,0.f,false,true,true,false,false,false});
+    roster.observe(rv);png(roster,out.getChildFile("arsonlink-roster.png"));
+    juce::TextEditor* channelName=nullptr;juce::Button* rename=nullptr;
+    for(int n=0;n<roster.getNumChildComponents();++n){
+        if(auto* edit=dynamic_cast<juce::TextEditor*>(roster.getChildComponent(n)))channelName=edit;
+        if(auto* button=dynamic_cast<juce::Button*>(roster.getChildComponent(n));button&&button->getButtonText()=="Rename")rename=button;
+    }
+    int rosterCommands=0;roster.onControl=[&](const RemoteRosterCommand& cmd){
+        require(cmd.kind==RemoteRosterCommand::renameChannel&&cmd.channel==1&&cmd.name=="Vocal","typed actual rename target");return std::uint64_t(++rosterCommands);
+    };
+    require(channelName&&rename,"actual rename UI");channelName->setText("Vocal",true);require(rename->isEnabled(),"admitted rename");rename->onClick();
+    require(rosterCommands==1,"one actual roster request");roster.ack(1,true,2);rv.revision=2;rv.rows[0].name="Vocal";roster.observe(rv);
     mixer.setRemoteHelpToolbar(nullptr);
     parent.clearContentComponent();
     std::cout<<"ARSONLINK_NATIVE_UI_RASTER_LOCAL_FADER_PASS\n";

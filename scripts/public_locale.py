@@ -8,6 +8,7 @@ from html import escape, unescape
 import json
 import re
 import shutil
+from public_community import localize_community_home
 
 COPY = json.loads(r'''{
   "Watch the ArSonMix demo": "Tonton demo ArSonMix",
@@ -35,6 +36,10 @@ COPY = json.loads(r'''{
   "Help": "Bantuan",
   "Community": "Komunitas",
   "Join the community": "Gabung komunitas",
+  "Report a problem": "Laporkan masalah",
+  "Suggest a feature": "Usulkan fitur",
+  "Browse community feedback": "Lihat masukan komunitas",
+  "No account needed to download. Sign in to the forum to share feedback.": "Unduh tanpa akun. Masuk ke forum untuk berbagi masukan.",
   "Download": "Unduh",
   "Free and open-source digital mixer": "Mixer digital gratis dan open source",
   "Your live sound.": "Suara live Anda.",
@@ -127,7 +132,12 @@ COPY = json.loads(r'''{
   "Speak into the microphone or play a song. Raise the volume slowly, try an effect, and save your mix.": "Bicara ke mikrofon atau putar lagu. Naikkan volume perlahan, coba satu efek, lalu simpan setelan Anda.",
   "05 / DOWNLOAD": "05 / UNDUH",
   "Download ArSonMix.": "Unduh ArSonMix.",
-  "Security notice: Windows Beta.12 uses the standard BrowserRuntime and passed independent antivirus scans. Beta.10 and Beta.11 remain unavailable while their antivirus alerts are investigated. If you installed either older version, close ArSonMix, allow quarantine, and run a full or offline scan. Do not add an antivirus exclusion.": "Pemberitahuan keamanan: Beta.12 Windows menggunakan BrowserRuntime standar dan lulus pemindaian antivirus independen. Beta.10 dan Beta.11 masih ditahan sambil peringatan antivirus diperiksa. Jika pernah memasang salah satu versi lama tersebut, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus.",
+  "Windows Beta.12 uses the standard BrowserRuntime and passed independent antivirus scans.": "Beta.12 Windows menggunakan BrowserRuntime standar dan lulus pemindaian antivirus independen.",
+  "Notice for users of Beta.10 or Beta.11": "Pemberitahuan untuk pengguna Beta.10 atau Beta.11",
+  "Notice for users of Beta.10 or Beta.11:": "Pemberitahuan untuk pengguna Beta.10 atau Beta.11:",
+  "If you installed Beta.10 or Beta.11, stop using that version. Use the latest version and run a Windows Security scan.": "Jika pernah memasang Beta.10 atau Beta.11, jangan gunakan lagi versi tersebut. Gunakan versi terbaru dan jalankan pemindaian Windows Security.",
+  "Beta.10 and Beta.11 are no longer available. Close the older app, allow quarantine, and do not add antivirus exclusions.": "Beta.10 dan Beta.11 tidak lagi tersedia. Tutup aplikasi versi lama, biarkan Windows Security mengarantina file yang terdeteksi, dan jangan tambahkan pengecualian antivirus.",
+  "Microsoft’s Windows Security scan guide": "Panduan pemindaian Windows Security dari Microsoft",
   "Get ArSonMix for your computer. Free, open source and ready to download. Windows early access brings you the latest mixer and effects.": "Dapatkan ArSonMix untuk komputer Anda. Gratis, open source, dan siap diunduh. Windows early access menghadirkan mixer dan efek terbaru.",
   "Windows is the primary platform. Earlier Linux and macOS releases are listed alongside it.": "Windows merupakan platform utama. Rilis Linux dan macOS sebelumnya juga tersedia di daftar ini.",
   "Checking downloads…": "Mengecek unduhan…",
@@ -331,6 +341,7 @@ def publish_home_locale(destination):
         value["description"] = COPY.get(value["description"],value["description"])
         return m.group(1)+json.dumps(value,ensure_ascii=False).replace("<","\\u003c")+m.group(3)
     localized = re.sub(r'(<script type="application/ld\+json">)(.*?)(</script>)',metadata,localized,flags=re.S)
+    localized = localize_community_home(localized, root)
     (root/"id").mkdir(exist_ok=True)
     (root/"id/index.html").write_text(localized,encoding="utf-8")
     shutil.copyfile(Path(__file__).resolve().parents[1]/"site/locale.js",root/"locale.js")

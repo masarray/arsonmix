@@ -413,6 +413,7 @@ public:
     bool localGestureOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const noexcept{
         if(channel.id!=id)return false;
         if(operation=="SET_FADER"||operation=="SET_WIRE_GAIN")return fader.localGestureOwns(id,edge);
+        if(operation=="SET_INPUT_GAIN")return !edge&&drag==Drag::gain;
         return operation=="SET_PAN"&&!edge&&drag==Drag::pan;
     }
 #endif
@@ -1446,6 +1447,9 @@ public:
         return matches(gate)||matches(rackGate)||
             (activeFx&&(activeFx->source==id||(activeFx->target&&activeFx->target->channel==id)))||
             (activeWire&&(activeWire->source==id||activeWire->held==id));
+    }
+    bool remoteLocalOwnsRoster(std::uint64_t id)const{
+        return remoteLocalOwnsDetail(id)||(id&&(remoteLocalOwns(id,"SET_INPUT_GAIN",0)||remoteLocalOwns(id,"SET_INPUT_POLARITY",0)));
     }
     bool remoteLocalOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const{
         for(const auto& strip:strips)if(strip->localGestureOwns(id,operation,edge))return true;

@@ -67,8 +67,31 @@ test('verified first-run playback needs no setup click and only narrates a verif
   assert.match(firstOpen,/if\(firstRunPlaybackReady_\)\s*\{[\s\S]*?requestAutomaticMain\(false\)/);
   const narration=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
   assert.match(narration,/isMonitorEnabled\(\)[\s\S]*?verifiedMainPlaybackObserved\(\)[\s\S]*?showFirstPlaybackDevice\(label,true\)/);
-  assert.match(main,/if\(setupNeeded\)\{\s*startupAudioSetupPresented_=true;\s*nativeMixerHost_->offerStartupAudioSetup\(\)/);
+  assert.match(main,/if\(setupNeeded\)\{\s*startupAudioSetupPresented_=nativeMixerHost_->offerStartupAudioSetup\(\)/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
+});
+test('cold WASAPI media-only checkpoint uses verified selected stereo and unresolved remap still gets help',()=>{
+  const engine=read('src/LiveAudioEngine.h'),policy=read('src/NativeMixerSessionDocument.h');
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const startup=main.split('bool selectedOutputOnlyStartup=false;')[1].split('Cold saved ASIO session')[0];
+  assert.match(startup,/startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact/);
+  assert.match(startup,/checkpoint\.source==Recovery::Source::head&&!firstBinding&&engine_\.hasPristineStartupMixer\(\)/);
+  assert.match(startup,/current.callbackInputs==0&&verifiedColdMachineWasapiStereo\(\)[\s\S]*?projectColdWasapiMediaMain/);
+  const machine=main.split('bool verifiedColdMachineWasapiStereo()')[1].split('juce::String restoreSavedMixerSession')[0];
+  assert.match(machine,/verifiedWasapiSetup_[\s\S]*?verifiedColdWasapiMediaStarter\(\)[\s\S]*?matchesPinnedWasapiReadback/);
+  assert.match(main,/error\.startsWith\("NEEDS_REMAP: "\)&&startupEpoch==engine_\.dryRoutingLabEpoch\(\)&&\s*startupWorkspace==workspaceGeneration_&&verifiedColdMachineWasapiStereo\(\)/);
+  assert.match(main,/startupBrowserFallbackCurrent\(\)&&!startupBrowserFallback_->narrated&&\s*!operatorOutputMuted_&&!masterMuted&&engine_\.isMonitorEnabled\(\)&&outputSignal&&\s*nativeMixerHost_->startupMediaFallbackSpeech\(temporaryFx\)/);
+  assert.match(main,/requestAutomaticMain\(!savedMainRequested && !selectedOutputOnlyStartup/);
+  const verified=engine.split('bool verifiedColdWasapiMediaStarter()')[1].split('bool verifiedColdAsioMediaStarter()')[0];
+  assert.match(verified,/current->sameEndpoints\(accepted\)[\s\S]*?current->samePinLayout\(accepted\)[\s\S]*?!current->inputs\.isZero\(\)/);
+  assert.doesNotMatch(verified,/openSelected|startUnpatched|setMonitorEnabled/);
+  const project=policy.split('static bool projectColdWasapiMediaMain')[1].split('static bool physicalMainLostToVirtualReset')[0];
+  assert.match(project,/!selectedStereoVerified[\s\S]*?!mediaOnlyFallbackDocument\(doc,true\)/);
+  assert.match(project,/doc\.binding=live;\s*doc\.request\.physicalInputs=0;\s*doc\.outputs=\{2,0,1,-1,-1,false\};/);
+  assert.doesNotMatch(project,/doc\.resumeMain\s*=|doc\.masterMute\s*=|doc\.request\.sources\s*=/);
+  assert.match(main,/mainExpected=\(savedMixerNeedsDevice&&!startupBrowserFallbackCurrent\(\)\)\|\|/);
+  const offer=host.split('bool offerStartupAudioSetup()')[1].split('bool offerAudioIoRecovery')[0];
+  assert.match(offer,/if\(!smartIoToast\.recoveryShowing\(\)\)return false;\s*smartIoStartup=true;/);
 });
 test('Browser and Player share silent graph admission before native callback readback',()=>{
   const engine=read('src/LiveAudioEngine.h');
@@ -596,12 +619,30 @@ test('failed startup MAIN restore permits only verified Browser playback and kee
   assert.match(startup,/Recovery::Source::head&&!operatorOutputMuted_[\s\S]*?!doc.masterMute&&doc.resumeMain.value_or\(true\)/);
   assert.match(startup,/NEEDS_REMAP: saved MAIN pair unavailable[\s\S]*?verifiedColdAsioMediaStarter\(\)[\s\S]*?StartupBrowserFallback\{engine_.dryRoutingLabEpoch\(\),workspaceGeneration_,\s*engine_.sessionCheckpointStamp\(\)\}/);
   assert.doesNotMatch(startup,/mixerSessionRecoveryPending_=false|acceptSessionIdentity\(\)|setMonitorEnabled/);
-  assert.match(main,/startupBrowserFallback_->epoch==engine_.dryRoutingLabEpoch\(\)&&[\s\S]*?startupBrowserFallback_->workspace==workspaceGeneration_;[\s\S]*?startupFallbackWorkspaceCurrent\(\)&&browserManualDetachWorkspace_!=workspaceGeneration_/);
+  assert.match(main,/startupBrowserFallback_->epoch!=engine_.dryRoutingLabEpoch\(\)\|\|\s*startupBrowserFallback_->workspace!=workspaceGeneration_\)return false;[\s\S]*?startupFallbackWorkspaceCurrent\(\)&&browserManualDetachWorkspace_!=workspaceGeneration_/);
   assert.match(main,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;\s*if\(mixerSessionRecoveryPending_&&!startupMedia&&!vendorSafePlaybackCurrent\(\)\)return;/);
   assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)[\s\S]*?if\(std::exchange\(browserMediaPlaybackRequested_,false\)\|\|startupBrowserFallbackCurrent\(\)\|\|vendorSafePlaybackCurrent\(\)\)/);
 });
 
 
+test('failed saved FX startup offers temporary media without replacing its checkpoint',()=>{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const rescue=main.split('bool admitColdSavedFxMediaRescue')[1].split('juce::String restoreSavedMixerSession')[0];
+  assert.match(rescue,/!coldHeadIntent\|\|operatorOutputMuted_/);
+  assert.match(rescue,/epoch!=engine_.dryRoutingLabEpoch\(\)\|\|workspace!=workspaceGeneration_/);
+  assert.match(rescue,/vendorSafeRecoveryActive\(\)\|\|engine_\.hasRuntimeFxFault\(\)/);
+  assert.match(rescue,/hasPristineStartupMixer\(\)&&engine_\.allOutputsDisarmed\(\)&&\s*!engine_\.hasRetainedNativeSession\(\)/);
+  assert.match(rescue,/verifiedColdMachineWasapiStereo\(\)\|\|engine_\.verifiedColdAsioMediaStarter\(\)/);
+  assert.match(rescue,/coldCheckpointMediaRescue[\s\S]*?CheckpointMediaRescue::savedFx/);
+  assert.doesNotMatch(rescue,/openSelectedAudioDevice|setMonitorEnabled|setOutputMuted|restoreCheckpoint\(/);
+  assert.match(main,/DYNAMIC_MIXER_FX_COMPATIBILITY_REQUIRED[\s\S]*?admitColdSavedFxMediaRescue\(mayKeepBrowserPlayable&&!firstBinding,startupEpoch,startupWorkspace\)/);
+  assert.match(main,/DYNAMIC_MIXER_FX_PREPARATION_REJECTED[\s\S]*?admitColdSavedFxMediaRescue\(mayKeepBrowserPlayable&&!firstBinding,startupEpoch,startupWorkspace\)/);
+  assert.match(main,/else if\(mixerSessionStatus_=="RESTORE_REJECTED"\)\{\s*\(void\)admitColdSavedFxMediaRescue/);
+  const gate=main.split('bool startupFallbackCheckpointReady()')[1].split('void serviceAutomaticMain')[0];
+  assert.match(gate,/temporaryCheckpointMayAutosave\(startupBrowserFallback_->cause\)/);
+  assert.match(main,/savedRecoverySpeech_.*workspace!=workspaceGeneration_/);
+  assert.match(host,/bool savedMixerRecoverySpeech\(bool damaged,bool temporaryReady\)/);
+});
 test('music Assistant offers MAIN effects without mic and only removes its own Browser trial on consent',()=>{
   const span=main.split('enum class MusicFxAction')[1].split('void applyGuidedVocal')[0];
   assert.doesNotMatch(span,/assistantMicRouteMatches|assistantVocalTarget|p\.mainAvailable/);

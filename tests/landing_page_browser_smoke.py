@@ -222,12 +222,17 @@ def browser_check(page):
     assert page.locator('.learn-bridge-path > a').count() == 4
     assert page.locator('.learn-bridge a[href="./id/learn/"]').is_visible()
     assert page.locator('a[href="#feedback"]').count() >= 1
-    assert page.locator(
-        'a[href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml"]'
-    ).count() == 1
-    assert page.locator(
-        'a[href="https://github.com/masarray/arsonmix/issues/new?template=02_feature_request.yml"]'
-    ).count() == 1
+    community = json.loads((ROOT / "content/community.json").read_text("utf-8"))
+    if community["origin"] is None:
+        assert page.locator('a[href*="issues/new?template=01_bug_report.yml"]').count() == 1
+        assert page.locator('a[href*="issues/new?template=02_feature_request.yml"]').count() == 1
+    else:
+        assert page.locator('a[href*="github.com/masarray/arsonmix/issues"]').count() == 0
+        report = community["origin"] + "/new-topic?category_id=" + str(community["categories"]["feedback"]["id"])
+        assert page.locator(f'a[href="{report}"]').count() == 2
+        snapshot = json.loads((ROOT / "dist-pages/community-topics.json").read_text("utf-8"))
+        assert page.locator("#community-topics .community-topic-row").count() == min(3,len(snapshot["topics"]))
+        assert page.locator("#community-topics iframe").count() == 0
 
     assert page.locator("a[href='./preview/']").count() >= 2
     imgs = page.locator(".gallery img,.app-shot img,.brand img,.hero-brand-lockup img")
@@ -254,6 +259,7 @@ def check_community(browser, site, width, height, label, config):
     community_errors = []
     community.on("pageerror", lambda error: community_errors.append(str(error)))
     origin = config["origin"]
+    snapshot = json.loads((ROOT / "dist-pages/community-topics.json").read_text("utf-8"))
     assert community.goto(site + "community/", wait_until="networkidle").status == 200
     for lang, heading in (("en", "Good sound starts"), ("id", "Bikin suara makin bagus")):
         assert community.locator("html").get_attribute("lang") == lang
@@ -268,13 +274,26 @@ def check_community(browser, site, width, height, label, config):
         assert community.locator(".community-primary").get_attribute("href") == (
             origin + "/new-topic?category_id=" + str(config["categories"]["help"]["id"]))
         assert community.locator(".community-actions .community-secondary").get_attribute("href") == origin + "/search"
-        assert community.locator(".community-discussions a").get_attribute("href") == origin + "/latest"
+        assert community.locator(".community-discussions .community-section-head > a").get_attribute("href") == origin + "/latest"
         assert community.locator(".community-privacy a").get_attribute("href") == (
             origin + "/t/" + config["welcomeTopic"]["slug"] + "/" + str(config["welcomeTopic"]["id"]))
         assert community.locator('link[type="application/rss+xml"]').get_attribute("href") == origin + "/latest.rss"
-        assert community.locator("script").count() == 0
-        if not config["topicsEmbed"]:
+        assert community.locator(".community-topic-row").count() == len(snapshot["topics"])
+        assert community.locator("iframe").count() == 0
+        if config["topicsEmbed"] and snapshot["topics"]:
+            assert community.locator("script").count() == 1
+            assert community.locator("script").get_attribute("src").endswith("/community-live.js")
+            details = community.locator("details[data-community-embed]")
+            assert details.count() == 1
+            assert ("topic_ids=" + ",".join(str(t["id"]) for t in snapshot["topics"])) in details.get_attribute("data-community-embed")
+            # Local test server is intentionally not an allowed public embed host.
+            # Toggle must keep real direct fallback visible, without a foreign network request.
+            details.locator("summary").click()
+            assert details.locator(".community-live-panel a").is_visible()
             assert community.locator("iframe").count() == 0
+            details.locator("summary").click()
+        else:
+            assert community.locator("script").count() == 0
         for image in community.locator("img").all():
             assert image.evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
         for test_width in ((320, width) if label == "mobile" else (width,)):

@@ -457,14 +457,49 @@ struct MixerDeviceBindingPolicy final {
     }
     // A physical listening fallback must not silently redirect a live
     // microphone, MON/EXT or intentional virtual programme route.
-    static bool mediaOnlyFallbackDocument(const MixerSessionDocument& doc) {
-        return !doc.masterMute&&!doc.outputs.secondaryMain()&&!doc.outputs.monitorEnabled&&
+    static bool mediaOnlyFallbackDocument(const MixerSessionDocument& doc,bool allowMuted=false) {
+        return (allowMuted||!doc.masterMute)&&!doc.outputs.secondaryMain()&&!doc.outputs.monitorEnabled&&
             doc.externalOutputs.empty()&&doc.wasapiExternalOutputs.empty()&&
             doc.logicalOutputs.empty()&&doc.logicalInputs.empty()&&doc.waitingAsioInputs.empty()&&
             std::none_of(doc.request.sources.begin(),doc.request.sources.end(),[](const auto& source){
                 return source.kind==DynamicSourceKind::physical||
                     (source.kind==DynamicSourceKind::playerDeck&&isEphemeralApplicationPcmSource(source.deckId));
             });
+    }
+    // Cold startup only: the *machine* selected stereo endpoint has
+    // already opened with its stable MMDevice identity. A stale media-only
+    // checkpoint may describe an older capture/driver layout. Rebind only
+    // its conventional MAIN pair, never a mic, MON, EXT or logical alias.
+    // The caller must attest the pinned machine selection and pristine
+    // native bootstrap; neither a saved Show name nor a device count is
+    // authority to select a different output. Preserve all route/FX controls
+    // and explicit mute/resume intent, including a deliberately muted MAIN.
+    static bool projectColdWasapiMediaMain(MixerSessionDocument& doc,
+            const HardwareBinding& live,int count,bool selectedStereoVerified) {
+        const auto& saved=doc.binding;
+        if(!selectedStereoVerified||doc.logicalOnly||
+           saved.backend!="Windows Audio"||live.backend!="Windows Audio"||
+           saved.playback.isEmpty()||live.playback.isEmpty()||
+           live.capture.isNotEmpty()||!mask(live.inputMask).isZero()||
+           !mediaOnlyFallbackDocument(doc,true)||!doc.outputs.valid()||
+           doc.outputs.activeOutputChannels!=2||doc.outputs.mainL!=0||doc.outputs.mainR!=1||
+           count!=2||mask(saved.outputMask).countNumberOfSetBits()!=2||
+           mask(saved.inputMask).countNumberOfSetBits()!=doc.request.physicalInputs||
+           mask(live.outputMask).countNumberOfSetBits()!=2||
+           !mask(live.outputMask)[0]||!mask(live.outputMask)[1]||
+           live.outputNames.size()!=2||live.outputNames[0].isEmpty()||
+           live.outputNames[1].isEmpty()||live.outputNames[0]==live.outputNames[1]||
+           !std::isfinite(live.rate)||live.rate<8000.||live.rate>384000.||
+           live.frames<16||live.frames>8192)return false;
+        // An explicitly reversed same-endpoint pin inventory is not a
+        // conventional stereo recovery. Let Audio I/O resolve it instead.
+        if(saved.playback==live.playback&&saved.outputNames.size()==2&&
+           saved.outputNames[0]==live.outputNames[1]&&
+           saved.outputNames[1]==live.outputNames[0])return false;
+        doc.binding=live;
+        doc.request.physicalInputs=0;
+        doc.outputs={2,0,1,-1,-1,false};
+        return true;
     }
     static bool physicalMainLostToVirtualReset(const MixerSessionDocument& doc,
             const HardwareBinding& live,int count) {

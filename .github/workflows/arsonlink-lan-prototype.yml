@@ -10,6 +10,9 @@ on:
       - 'tests/remote_native_adapter_test.cpp'
       - 'tests/remote_native_detail_test.cpp'
       - 'tests/remote_native_param_test.cpp'
+      - 'tests/remote_native_roster_test.cpp'
+      - 'tests/remote_native_device_gateway_test.cpp'
+      - 'tests/remote_native_admin_roundtrip_test.cpp'
       - 'tests/remote_fx_parameter_readback_test.cpp'
       - 'tests/remote_native_ui_probe.cpp'
       - 'tools/arsonlink_native_probe/**'
@@ -72,7 +75,7 @@ jobs:
           c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core.cpp -o "$RUNNER_TEMP/arsonlink-juce-core.o"
           c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core_CompilationTime.cpp -o "$RUNNER_TEMP/arsonlink-juce-time.o"
           c++ "${flags[@]}" -c src/remote/LanTransport.cpp $(pkg-config --cflags openssl) -o "$RUNNER_TEMP/arsonlink-transport.o"
-          for test in remote_native_adapter_test remote_native_detail_test remote_native_param_test; do
+          for test in remote_native_adapter_test remote_native_detail_test remote_native_param_test remote_native_roster_test remote_native_device_gateway_test remote_native_admin_roundtrip_test; do
             c++ "${flags[@]}" "tests/$test.cpp" "$RUNNER_TEMP/arsonlink-juce-core.o" "$RUNNER_TEMP/arsonlink-juce-time.o" "$RUNNER_TEMP/arsonlink-transport.o" $(pkg-config --cflags --libs openssl) -ldl -lrt -o "$RUNNER_TEMP/$test"
             timeout 90s "$RUNNER_TEMP/$test"
           done

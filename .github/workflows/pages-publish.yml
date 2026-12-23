@@ -11,6 +11,10 @@ on:
       - 'site/landing.css'
       - 'site/tutorials.css'
       - 'site/community.css'
+      - 'site/community-live.js'
+      - 'content/community_topics.json'
+      - 'scripts/public_community_topics.py'
+      - 'tests/test_community_topics.py'
       - 'content/community.json'
       - 'scripts/public_community.py'
       - 'tests/test_public_community.py'
@@ -106,7 +110,7 @@ jobs:
             fi
             while IFS= read -r path; do
               case "$path" in
-                README.md|docs/releases/*.md|docs/CLOUDFLARE_PAGES_BUILD.md|site/index.html|site/googlec34c43149eef6100.html|site/landing.css|site/tutorials.css|site/community.css|content/community.json|scripts/public_community.py|tests/test_public_community.py|docs/COMMUNITY_SETUP.md|site/downloads.js|site/media/*|scripts/build_landing_assets.py|scripts/public_locale.py|scripts/public_video_pages.py|scripts/pages_public_origin.py|tests/test_pages_public_origin.py|scripts/build_release_catalog.py|scripts/build_cloudflare_pages.py|scripts/promote_approved_gui.py|config/approved_gui_promotion.json|scripts/tests/test_approved_gui_promotion.py|tests/ci_workflow_efficiency_test.mjs|scripts/capture_landing_screenshots.py|tests/test_cloudflare_pages_build.py|tests/landing_page_*|tests/downloads_runtime_contract.test.mjs|tests/test_release_catalog.py|.github/workflows/pages-publish.yml|.github/workflows/alpha-preview-publish.yml|tests/release_ci_dispatch_contract.test.mjs)
+                README.md|docs/releases/*.md|docs/CLOUDFLARE_PAGES_BUILD.md|site/index.html|site/googlec34c43149eef6100.html|site/landing.css|site/tutorials.css|site/community.css|site/community-live.js|content/community_topics.json|scripts/public_community_topics.py|tests/test_community_topics.py|content/community.json|scripts/public_community.py|tests/test_public_community.py|docs/COMMUNITY_SETUP.md|site/downloads.js|site/media/*|scripts/build_landing_assets.py|scripts/public_locale.py|scripts/public_video_pages.py|scripts/pages_public_origin.py|tests/test_pages_public_origin.py|scripts/build_release_catalog.py|scripts/build_cloudflare_pages.py|scripts/promote_approved_gui.py|config/approved_gui_promotion.json|scripts/tests/test_approved_gui_promotion.py|tests/ci_workflow_efficiency_test.mjs|scripts/capture_landing_screenshots.py|tests/test_cloudflare_pages_build.py|tests/landing_page_*|tests/downloads_runtime_contract.test.mjs|tests/test_release_catalog.py|.github/workflows/pages-publish.yml|.github/workflows/alpha-preview-publish.yml|tests/release_ci_dispatch_contract.test.mjs)
                   ;;
                 *)
                   echo "fresh=false" >> "$GITHUB_OUTPUT"
@@ -135,6 +139,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ARSONMIX_PUBLIC_URL: ${{ steps.pages.outputs.base_url }}
+          ARSONMIX_COMMUNITY_REFRESH: "1"
         run: |
           SOURCE_SHA="$(git rev-parse HEAD)"
           node --check web/app.js
@@ -152,6 +157,7 @@ jobs:
           python tests/landing_page_download_contract_test.py dist-pages
           python tests/test_pages_public_origin.py dist-pages
           python tests/test_public_community.py
+          python tests/test_community_topics.py
           python -m py_compile scripts/build_landing_assets.py scripts/public_video_pages.py tests/landing_page_browser_smoke.py
           python tests/button_asset_test.py
           python tests/fader_asset_test.py

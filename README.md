@@ -10,22 +10,22 @@
   <a href="https://masarray.github.io/arsonmix/learn/">Academy</a> ·
   <a href="https://masarray.github.io/arsonmix/preview/">Explore the mixer</a> ·
   <a href="https://masarray.github.io/arsonmix/#effects">Built-in effects</a> ·
-  <a href="https://masarray.github.io/arsonmix/#feedback">Share feedback</a> ·
+  <a href="https://masarray.github.io/arsonmix/community/">Community & feedback</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
 <p align="center"><sub>ArSonMix Studio — digital mixing, visual routing and built-in effects.</sub></p>
 
-> **Security notice (23 December 2026):** Security notice: Windows Beta.12 uses the standard BrowserRuntime and passed independent antivirus scans. Beta.10 and Beta.11 remain unavailable while their antivirus alerts are investigated. If you installed either older version, close ArSonMix, allow quarantine, and run a full or offline scan. Do not add an antivirus exclusion.
->
-> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Beta.12 Windows menggunakan BrowserRuntime standar dan lulus pemindaian antivirus independen. Beta.10 dan Beta.11 masih ditahan sambil peringatan antivirus diperiksa. Jika pernah memasang salah satu versi lama tersebut, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus.
-
 ## Your mix, your sound
 
 Mix your microphone, music and instruments in one place. Balance volume, add effects, connect channels visually with **WIRE**, and save your mix to use again. Great for karaoke, streaming, live vocals and home studios.
 
 **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. Choose your platform on the download page. [Release notes](https://github.com/masarray/arsonmix/releases).
+
+> **Notice for users of Beta.10 or Beta.11:** If you installed Beta.10 or Beta.11, stop using that version. Use the latest version and run a Windows Security scan. Beta.10 and Beta.11 are no longer available. Close the older app, allow quarantine, and do not add antivirus exclusions. [Microsoft’s Windows Security scan guide](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app).
+>
+> **Pemberitahuan untuk pengguna Beta.10 atau Beta.11:** Jika pernah memasang Beta.10 atau Beta.11, jangan gunakan lagi versi tersebut. Gunakan versi terbaru dan jalankan pemindaian Windows Security. Beta.10 dan Beta.11 tidak lagi tersedia. Tutup aplikasi versi lama, biarkan Windows Security mengarantina file yang terdeteksi, dan jangan tambahkan pengecualian antivirus. [Panduan pemindaian Windows Security dari Microsoft](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app).
 
 
 
@@ -122,9 +122,9 @@ Windows is the primary release platform; earlier Linux/macOS builds have their o
 
 Tried a mix? We'd love to hear what you created, which FX you enjoyed and what would make the console even easier to use. Suggestions and bug reports both help prioritize the next release.
 
-- [Report a problem](https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml) — include the installed version, operating system, audio device and driver, sample rate/buffer if relevant, steps, what you expected, and what happened.
-- [Suggest a feature or workflow improvement](https://github.com/masarray/arsonmix/issues/new?template=02_feature_request.yml) — explain the result you wanted, even if you don't know how to build it.
-- [Browse community issues](https://github.com/masarray/arsonmix/issues) — check existing reports and follow progress.
+- [Report a problem](https://arsonmix.discourse.group/new-topic?category_id=7) — describe what happened; version and audio device details are optional if you know them.
+- [Suggest a feature or workflow improvement](https://arsonmix.discourse.group/new-topic?category_id=7) — explain what you would like to do.
+- [Browse community discussions](https://arsonmix.discourse.group/latest) — ask for help, share presets, and find existing answers. Sign in to the forum to post; never share passwords or private remote-help codes.
 
 You can download ArSonMix without a GitHub account. Posting an issue requires GitHub sign-in.
 

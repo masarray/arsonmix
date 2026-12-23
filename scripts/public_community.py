@@ -5,10 +5,12 @@ public Discourse instance may activate links or an optional topic-list embed.
 """
 from html import escape
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 from urllib.parse import urlsplit
+from public_community_topics import load_public_topics, render_topic_rows, topic_href, validate_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "content/community.json"
@@ -74,18 +76,102 @@ def community_routes():
     return ROUTES if load_community() else ()
 
 
-def decorate_home(html):
-    """Insert only after activation, before the existing locale generator."""
-    if not load_community():
+def feedback_href(config):
+    return config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"])
+
+
+def community_support_block(id_lang, *, learn=False):
+    """First-class beginner feedback access, without making a GitHub account."""
+    config = load_community()
+    if config is None:
+        return ""
+    origin = config["origin"]
+    help_url = origin + "/new-topic?category_id=" + str(config["categories"]["help"]["id"])
+    report_url = feedback_href(config)
+    ask = "Tanya komunitas" if id_lang else "Ask the community"
+    report = "Laporkan masalah" if id_lang else "Report a problem"
+    idea = "Usulkan fitur" if id_lang else "Suggest a feature"
+    text = ("Belum menemukan jawaban? Ceritakan kebutuhanmu di forum." if id_lang
+            else "Still need help? Tell the community what you need.")
+    return ('<section class="guide-jump community-support" aria-label="' + ask + '"><p>' + text + '</p>'
+            '<a href="' + help_url + '">' + ask + ' →</a> · '
+            '<a href="' + report_url + '">' + report + '</a> · '
+            '<a href="' + report_url + '">' + idea + '</a></section>')
+
+
+def render_live_list(config, snapshot, id_lang):
+    if not config["topicsEmbed"] or not snapshot or not snapshot["topics"]:
+        return ""
+    # Official Discourse EmbedController#topics (topic_ids is a comma-separated
+    # parameter in TopicQueryParams). Only the admitted public topic IDs are
+    # requested, not category-about boilerplate or private lists.
+    ids = ",".join(str(item["id"]) for item in snapshot["topics"])
+    src = config["origin"] + "/embed/topics?per_page=6&template=basic&topic_ids=" + ids
+    label = "Lihat daftar forum langsung" if id_lang else "Open live forum list"
+    title = "Daftar topik publik" if id_lang else "Public forum topics"
+    fallback = "Kalau daftar tidak muncul, buka semua diskusi." if id_lang else "If the list does not appear, open all discussions."
+    return ('<details class="community-live" data-community-embed="' + escape(src) + '">'
+            '<summary>' + label + '</summary><div class="community-live-panel" data-community-frame-title="' + title + '">'
+            '<p>' + fallback + ' <a href="' + config["origin"] + '/latest">'
+            + ("Buka forum →" if id_lang else "Open forum →") + '</a></p></div></details>')
+
+
+TOPIC_START = "<!-- community-topics-start -->"
+TOPIC_END = "<!-- community-topics-end -->"
+
+
+def render_home_topics(config, snapshot, id_lang):
+    heading = "Diskusi komunitas" if id_lang else "Community discussions"
+    note = ("Baca topik dari forum ArSonMix atau ikut ngobrol." if id_lang
+            else "Read real discussions from the ArSonMix forum or join in.")
+    link_label = "Buka komunitas" if id_lang else "Open community"
+    return (TOPIC_START + '<section class="section wrap community-home" id="community-topics" aria-labelledby="community-topics-title">'
+            '<div class="community-section-head"><div><h2 id="community-topics-title">' + heading + '</h2><p>' + note +
+            '</p></div><a class="btn btn-outline" href="./community/">' + link_label + ' →</a></div>'
+            + render_topic_rows(snapshot, config, id_lang=id_lang, limit=3)
+            + render_live_list(config, snapshot, id_lang) + '</section>' + TOPIC_END)
+
+
+def localize_community_home(html, destination):
+    """Render author-written topic titles unchanged in both locale outputs."""
+    if TOPIC_START not in html:
         return html
+    config = load_community()
+    if config is None:
+        raise ValueError("Community snapshot exists without configured forum")
+    snapshot = validate_snapshot(json.loads((Path(destination) / "community-topics.json").read_text("utf-8")), config)
+    pattern = re.escape(TOPIC_START) + r".*?" + re.escape(TOPIC_END)
+    if len(re.findall(pattern, html, flags=re.S)) != 1:
+        raise ValueError("Missing or duplicate community topic section")
+    return re.sub(pattern, lambda _: render_home_topics(config, snapshot, True), html, flags=re.S)
+
+
+def decorate_home(html, snapshot=None):
+    """Insert only after activation, before the existing locale generator."""
+    config = load_community()
+    if not config:
+        return html
+    origin = config["origin"]
+    report = feedback_href(config)
+    feedback = config["categories"]["feedback"]
+    category = origin + "/c/" + feedback["slug"] + "/" + str(feedback["id"])
     replacements = (
         ('<link rel="stylesheet" href="./landing.css">',
-         '<link rel="stylesheet" href="./landing.css">\n  <link rel="stylesheet" href="./community.css">'),
+         '<link rel="stylesheet" href="./landing.css">\n  <link rel="stylesheet" href="./community.css">' +
+         ('\n  <script src="./community-live.js" defer></script>' if config["topicsEmbed"] and snapshot and snapshot["topics"] else "")),
         ('<nav class="top-nav" aria-label="Main navigation">',
          '<nav class="top-nav community-enabled-nav" aria-label="Main navigation">'),
         ('<a href="./help/">Help</a>', '<a href="./help/">Help</a><a href="./community/">Community</a>'),
+        ('<section class="section wrap beta-feedback" id="feedback"', render_home_topics(config, snapshot, False) + '\n    <section class="section wrap beta-feedback" id="feedback"'),
         ('<div class="feedback-actions">', '<div class="feedback-actions">\n        <a href="./community/" class="btn btn-primary">Join the community <span aria-hidden="true">→</span></a>'),
-        ('class="btn btn-primary">Get help / report a problem', 'class="btn btn-outline">Get help / report a problem'),
+        ('<a href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Get help / report a problem',
+         '<a href="' + report + '" class="btn btn-outline">Report a problem'),
+        ('<a href="https://github.com/masarray/arsonmix/issues/new?template=02_feature_request.yml" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Suggest an improvement',
+         '<a href="' + report + '" class="btn btn-outline">Suggest a feature'),
+        ('<a href="https://github.com/masarray/arsonmix/issues" target="_blank" rel="noopener noreferrer" class="feedback-browse">Browse existing feedback',
+         '<a href="' + category + '" class="feedback-browse">Browse community feedback'),
+        ('No account needed to download. You’ll only need to sign in to send feedback.',
+         'No account needed to download. Sign in to the forum to share feedback.'),
     )
     for old, new in replacements:
         if old not in html:
@@ -94,7 +180,7 @@ def decorate_home(html):
     return html
 
 
-def document(public_url, lang, config):
+def document(public_url, lang, config, snapshot=None):
     id_lang = lang == "id"
     def tr(en, ind): return ind if id_lang else en
     root = "../../" if id_lang else "../"
@@ -119,24 +205,20 @@ def document(public_url, lang, config):
     actions = (f'<a class="community-primary" href="{origin}/new-topic?category_id={config["categories"]["help"]["id"]}">{tr("Ask a question","Tanya komunitas")} →</a>'
                f'<a class="community-secondary" href="{origin}/search">{tr("Search discussions","Cari jawaban")}</a>') if live else '<p class="community-status">'+tr("Community setup in progress. No forum is connected yet.","Komunitas sedang disiapkan. Forum belum terhubung.")+'</p>'
     discussions = ""
+    live_list = ""
     if live:
         latest = f'<a class="community-secondary" href="{origin}/latest">{tr("Open all discussions","Buka semua diskusi")} →</a>'
-        if config["topicsEmbed"]:
-            # Official Discourse EmbedController#topics, same endpoint used by
-            # embed-topics.js; no third-party JS executing in our page.
-            # Use the basic read-only template without account tokens.
-            frame = f'<iframe title="{tr("Latest public forum discussions","Diskusi publik terbaru")}" src="{origin}/embed/topics?per_page=6&amp;template=basic" loading="lazy" referrerpolicy="origin" sandbox="allow-top-navigation-by-user-activation"></iframe>'
-            note = tr("If the list does not appear, open all discussions.", "Kalau daftar tidak muncul, buka semua diskusi.")
-        else:
-            frame = ""
-            note = tr("Read recent questions and join the discussion directly in the forum.", "Baca pertanyaan terbaru dan ikut ngobrol langsung di forum.")
-        discussions = f'<section class="community-discussions" aria-labelledby="latest"><div class="community-section-head"><div><h2 id="latest">{tr("Latest discussions","Diskusi terbaru")}</h2><p>{note}</p></div>{latest}</div>{frame}</section>'
+        live_list = render_live_list(config, snapshot, id_lang)
+        note = tr("Read real forum topics and join the conversation.", "Baca topik asli dari forum dan ikut ngobrol.")
+        discussions = f'<section class="community-discussions" aria-labelledby="latest"><div class="community-section-head"><div><h2 id="latest">{tr("Latest discussions","Diskusi terbaru")}</h2><p>{note}</p></div>{latest}</div>{render_topic_rows(snapshot, config, id_lang=id_lang)}{live_list}</section>'
     welcome_link = (f' <a href="{origin}/t/{config["welcomeTopic"]["slug"]}/{config["welcomeTopic"]["id"]}">{tr("Community guide","Panduan komunitas")} →</a>' if live else "")
     rss = (f'<link rel="alternate" type="application/rss+xml" title="{title}" href="{origin}/latest.rss">' if live else "")
     robots = "" if live else '<meta name="robots" content="noindex,nofollow">'
-    frame_policy = origin if live and config["topicsEmbed"] else "'none'"
-    csp = f"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-src {frame_policy}; base-uri 'none'; form-action 'none'; object-src 'none'"
+    frame_policy = origin if live_list else "'none'"
+    script_policy = "'self'" if live_list else "'none'"
+    csp = f"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src {script_policy}; frame-src {frame_policy}; base-uri 'none'; form-action 'none'; object-src 'none'"
     canonical = public_url + route
+    live_script = f'<script src="{root}community-live.js" defer></script>' if live_list else ""
     return f"""<!doctype html>
 <html lang="{lang}">
 <head>
@@ -151,6 +233,7 @@ def document(public_url, lang, config):
 {rss}<meta property="og:type" content="website"><meta property="og:title" content="{title}">
 <meta property="og:description" content="{description}"><meta property="og:url" content="{escape(canonical)}">
 <link rel="icon" href="{root}favicon.ico"><link rel="stylesheet" href="{root}site-design.css"><link rel="stylesheet" href="{root}community.css">
+{live_script}
 </head>
 <body class="community-page">
 <a class="community-skip" href="#content">{tr("Skip to content","Lewati ke konten")}</a>
@@ -182,11 +265,19 @@ def build_community(destination, public_url):
         for route in ROUTES:
             (root / route / "index.html").unlink(missing_ok=True)
         (root / "community.css").unlink(missing_ok=True)
+        (root / "community-live.js").unlink(missing_ok=True)
+        (root / "community-topics.json").unlink(missing_ok=True)
         return
+    snapshot = load_public_topics(config, refresh=os.environ.get("ARSONMIX_COMMUNITY_REFRESH") == "1")
+    (root / "community-topics.json").write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
     shutil.copyfile(ROOT / "site/community.css", root / "community.css")
+    if config["topicsEmbed"] and snapshot["topics"]:
+        shutil.copyfile(ROOT / "site/community-live.js", root / "community-live.js")
+    else:
+        (root / "community-live.js").unlink(missing_ok=True)
     for route in ROUTES:
         target = root / route / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(document(public_url, "id" if route.startswith("id/") else "en", config), encoding="utf-8")
+        target.write_text(document(public_url, "id" if route.startswith("id/") else "en", config, snapshot), encoding="utf-8")
     home = root / "index.html"
-    home.write_text(decorate_home(home.read_text(encoding="utf-8")), encoding="utf-8")
+    home.write_text(decorate_home(home.read_text(encoding="utf-8"), snapshot), encoding="utf-8")

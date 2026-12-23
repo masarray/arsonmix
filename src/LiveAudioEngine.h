@@ -3292,6 +3292,23 @@ public:
 #if defined(_WIN32)
     // CONTROL only: verify the existing bootstrap MAIN, not an output
     // proposed from a failed checkpoint. No driver reopen or graph mutation.
+    // Read the existing WASAPI endpoint and verify the same stable ID,
+    // format and pins accepted when the source-none bootstrap opened.
+    // No reopen, fallback endpoint or output authorization is performed.
+    bool verifiedColdWasapiMediaStarter() {
+        if(!hasPristineStartupMixer()||!allOutputsDisarmed()||hasRetainedNativeSession()||
+           !acceptedWasapiBinding_||!directFence_.permitted())return false;
+        const auto current=inspectWasapiBinding();
+        const auto& accepted=*acceptedWasapiBinding_;
+        if(!current||current->backend!="Windows Audio"||
+           current->epoch!=accepted.epoch||current->rate!=accepted.rate||
+           current->frames!=accepted.frames||!current->sameEndpoints(accepted)||
+           !current->samePinLayout(accepted)||!current->inputs.isZero()||
+           current->outputs.countNumberOfSetBits()!=2||
+           !current->outputs[0]||!current->outputs[1])return false;
+        const auto pair=dryRoutingLab_.acceptedMainCallbackPair();
+        return pair[0]==0&&pair[1]==1;
+    }
     bool verifiedColdAsioMediaStarter() {
         if(!hasPristineStartupMixer()||!allOutputsDisarmed()||hasRetainedNativeSession())
             return false;
