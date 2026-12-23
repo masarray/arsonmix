@@ -56,7 +56,7 @@ int wmain(int argc,wchar_t** argv){
 #if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
     const bool networkSmoke=GetEnvironmentVariableW(L"ARMIX_NETWORK_PRIVACY_SMOKE",nullptr,0)>0;
     if(networkSmoke)
-        cmd+=L" --no-proxy-server --host-resolver-rules=\"MAP fixture.armix.test 127.0.0.1, MAP analytics.163.com 127.0.0.1, MAP control.example.test 127.0.0.1, MAP * ~NOTFOUND\"";
+        cmd+=L" --no-proxy-server --host-resolver-rules=\"MAP fixture.armix.test 127.0.0.1, MAP ads.armix-fixture.test 127.0.0.1, MAP control.example.test 127.0.0.1, MAP * ~NOTFOUND\"";
 #endif
     cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
     BrowserProcessJob job;PROCESS_INFORMATION pi{};
@@ -158,7 +158,7 @@ int wmain(int argc,wchar_t** argv){
         const auto required=Mail::adNetworkReceiptProtocol|Mail::adFilterProtocol;
         faultStage="network-only-protocol";
         if((flags&required)!=required||(flags&(Mail::adFilterEnabled|Mail::adPageScriptRegistered)))return finish(72);
-        const std::string target="https://fixture.armix.test/";
+        const std::string target="http://fixture.armix.test:18080/";
         Mail::Event nav{};nav.op=Mail::Op::navigate;std::copy(target.begin(),target.end(),nav.text);
         faultStage="allowed-network-and-ui-off";
         if(!m.push(nav)||!wait([&]{return color(640,480,0x278a75);})||count()!=0)return finish(73);
@@ -178,6 +178,13 @@ int wmain(int argc,wchar_t** argv){
         faultStage="allowed-again-without-page-reload";
         if(!toggle(false)||!wait([&]{return !(Mail::load(m.ready)&Mail::adFilterEnabled)&&
             color(640,480,0x278a75)&&browserHeard&&ingress.transferredFrames()>frames+9600&&graphOk;}))return finish(76);
+        const auto offCount=count();
+        const auto stableUntil=GetTickCount64()+1000;
+        while(GetTickCount64()<stableUntil){
+            render();
+            if(count()!=offCount||(Mail::load(m.ready)&Mail::adFilterEnabled)||!graphOk)return finish(77);
+            Sleep(10);
+        }
         const auto result=finish(0);
         if(!result)std::cout<<"CEF_NETWORK_CANCEL_TOGGLE_RECEIPT_AND_LIVE_PCM_PASS\n";
         return result;

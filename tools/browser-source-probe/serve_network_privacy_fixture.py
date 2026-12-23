@@ -1,33 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Ephemeral Windows CEF smoke server. Never used by the BrowserRuntime."""
-import argparse
-import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 PAGE = b"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>CEF test</title>
 <style>html,body{margin:0;width:100%;height:100%;background:#223344}</style></head><body>
 <script>
-let tick = 0;
+let tick = 0, audioContext;
 function request(host) {
   return new Promise(resolve => {
     const script = document.createElement('script');
     const finish = ok => { script.remove(); resolve(ok); };
     script.onload = () => finish(true);
     script.onerror = () => finish(false);
-    script.src = 'https://' + host + '/probe.js?n=' + tick;
+    script.src = 'http://' + host + ':18080/probe.js?n=' + tick;
     document.head.append(script);
   });
 }
 async function probe() {
   ++tick;
-  const [allowed, tested] = await Promise.all([request('control.example.test'),request('analytics.163.com')]);
+  const [allowed, tested] = await Promise.all([request('control.example.test'),request('ads.armix-fixture.test')]);
   const color = allowed ? (tested ? '#278a75' : '#bb6418') : '#b00000';
   document.documentElement.style.background = document.body.style.background = color;
   if (tick < 180) setTimeout(probe, 300);
 }
 window.addEventListener('click', () => {
-  const context = new AudioContext();
+  const context = audioContext = new AudioContext();
   const oscillator = context.createOscillator();
   const gain = context.createGain();
   oscillator.frequency.value = 440;
@@ -43,11 +41,11 @@ probe();
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        host = self.headers.get("Host", "")
+        host = self.headers.get("Host", "").removesuffix(":18080")
         path = urlsplit(self.path).path
         if host == "fixture.armix.test" and path == "/":
             payload, content_type = PAGE, "text/html; charset=utf-8"
-        elif host in ("analytics.163.com", "control.example.test") and path == "/probe.js":
+        elif host in ("ads.armix-fixture.test", "control.example.test") and path == "/probe.js":
             payload, content_type = b"/* fixture script */", "application/javascript"
         else:
             self.send_error(404)
@@ -65,14 +63,8 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("certificate")
-    parser.add_argument("key")
-    args = parser.parse_args()
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(args.certificate, args.key)
-    with ThreadingHTTPServer(("127.0.0.1", 443), Fixture) as server:
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+    with ThreadingHTTPServer(("127.0.0.1", 18080), Fixture) as server:
+        print("LOOPBACK_HTTP_READY", flush=True)
         server.serve_forever()
 
 

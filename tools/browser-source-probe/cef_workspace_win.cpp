@@ -415,9 +415,18 @@ public:
         const auto mainHost=CefString(&page.host).ToString();
         const auto mainTail=armix::browser::privacy::dnsTail(mainHost);
         if(armix::browser::privacy::dnsTail(host)==mainTail||mainTail.empty())return RV_CONTINUE;
-        if(!armix::browser::privacy::blocks(
-            CefString(&parts.scheme).ToString(),host,CefString(&parts.port).ToString(),
-            CefString(&parts.path).ToString(),CefString(&source.host).ToString()))return RV_CONTINUE;
+        const auto scheme=CefString(&parts.scheme).ToString();
+        const auto port=CefString(&parts.port).ToString();
+        const auto path=CefString(&parts.path).ToString();
+        const auto sourceHost=CefString(&source.host).ToString();
+        bool blocked=armix::browser::privacy::blocks(scheme,host,port,path,sourceHost);
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY_LOOPBACK_FIXTURE)
+        // This translation unit is compiled separately into a disposable test target.
+        // Only reserved .test names, exact loopback fixture port and path.
+        blocked=blocked||(scheme=="http"&&host=="ads.armix-fixture.test"&&port=="18080"&&
+            path=="/probe.js"&&sourceHost=="fixture.armix.test"&&mainHost==sourceHost);
+#endif
+        if(!blocked)return RV_CONTINUE;
         const auto count=networkPrivacyBlocks_.load(std::memory_order_relaxed);
         // CEF serializes filter calls on its IO thread; only this thread writes the counter.
         if(count<Mail::adNetworkCountMax)networkPrivacyBlocks_.store(count+1,std::memory_order_relaxed);

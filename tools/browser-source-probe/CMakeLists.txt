@@ -74,6 +74,29 @@ if(ARMIX_BROWSER_NETWORK_PRIVACY)
 elseif(ARMIX_NETWORK_PRIVACY_HOSTS)
   message(FATAL_ERROR "AdAway data is restricted to network privacy qualification.")
 endif()
+option(ARMIX_NETWORK_PRIVACY_LOOPBACK_FIXTURE "Build separate non-distributable loopback test target" OFF)
+if(ARMIX_NETWORK_PRIVACY_LOOPBACK_FIXTURE)
+  if(NOT ARMIX_BROWSER_NETWORK_PRIVACY OR NOT ARMIX_NETWORK_PRIVACY_HOSTS)
+    message(FATAL_ERROR "Loopback test target requires exact network privacy data and standard CEF.")
+  endif()
+  add_library(browser_network_privacy_fixture SHARED cef_workspace_win.cpp)
+  SET_LIBRARY_TARGET_PROPERTIES(browser_network_privacy_fixture)
+  set_target_properties(browser_network_privacy_fixture PROPERTIES OUTPUT_NAME ArSonBrowser
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixture"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixture"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fixture")
+  target_compile_features(browser_network_privacy_fixture PRIVATE cxx_std_20)
+  target_compile_definitions(browser_network_privacy_fixture PRIVATE ARMIX_BROWSER_NETWORK_PRIVACY=1
+    ARMIX_NETWORK_PRIVACY_ADAWAY=1 ARMIX_BROWSER_NETWORK_PRIVACY_LOOPBACK_FIXTURE=1)
+  target_sources(browser_network_privacy_fixture PRIVATE "${privacy_hosts_header}")
+  target_include_directories(browser_network_privacy_fixture PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(browser_network_privacy_fixture PRIVATE cef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
+  COPY_FILES(browser_network_privacy_fixture "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "$<TARGET_FILE_DIR:browser_network_privacy_fixture>")
+  COPY_FILES(browser_network_privacy_fixture "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "$<TARGET_FILE_DIR:browser_network_privacy_fixture>")
+  add_custom_command(TARGET browser_network_privacy_fixture POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "${CEF_BINARY_DIR}/bootstrap.exe" "$<TARGET_FILE_DIR:browser_network_privacy_fixture>/ArSonBrowser.exe" VERBATIM)
+endif()
 if(ARMIX_BROWSER_BRAVE_STANDARD AND NOT ARMIX_BROWSER_DOCUMENT_FILTER)
   message(FATAL_ERROR "Brave Standard requires the document filter and classified Rust profile.")
 endif()
