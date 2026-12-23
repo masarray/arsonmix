@@ -4252,7 +4252,7 @@ static void verifyColdWasapiSelectedMediaMainPcm() {
     assert(NativeMixerSessionFxRestore::prepare(saved,{},formats,48000.,480,pins.epoch,
         mixer.nativeGraphRevisionForRestore(),bank).isEmpty());
     assert(mixer.restoreNativeMixerSession(saved,std::move(bank),pins,true,true).isEmpty());
-    assert(mixer.hasExplicitRoute()&&!mixer.hasVerifiedNativeSources());
+    assert(mixer.hasExplicitRoute()&&mixer.hasVerifiedNativeSources()); // Browser is a verified virtual source
     assert(mixer.nativePlayerSource(3).value==2);
     std::array<float,480> musicL{},musicR{},outL{},outR{};
     musicL.fill(.35f);musicR.fill(-.20f);
