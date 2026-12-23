@@ -8,6 +8,7 @@ from html import escape, unescape
 import json
 import re
 import shutil
+from public_community import localize_community_home
 
 COPY = json.loads(r'''{
   "Watch the ArSonMix demo": "Tonton demo ArSonMix",
@@ -35,6 +36,10 @@ COPY = json.loads(r'''{
   "Help": "Bantuan",
   "Community": "Komunitas",
   "Join the community": "Gabung komunitas",
+  "Report a problem": "Laporkan masalah",
+  "Suggest a feature": "Usulkan fitur",
+  "Browse community feedback": "Lihat masukan komunitas",
+  "No account needed to download. Sign in to the forum to share feedback.": "Unduh tanpa akun. Masuk ke forum untuk berbagi masukan.",
   "Download": "Unduh",
   "Free and open-source digital mixer": "Mixer digital gratis dan open source",
   "Your live sound.": "Suara live Anda.",
@@ -336,6 +341,7 @@ def publish_home_locale(destination):
         value["description"] = COPY.get(value["description"],value["description"])
         return m.group(1)+json.dumps(value,ensure_ascii=False).replace("<","\\u003c")+m.group(3)
     localized = re.sub(r'(<script type="application/ld\+json">)(.*?)(</script>)',metadata,localized,flags=re.S)
+    localized = localize_community_home(localized, root)
     (root/"id").mkdir(exist_ok=True)
     (root/"id/index.html").write_text(localized,encoding="utf-8")
     shutil.copyfile(Path(__file__).resolve().parents[1]/"site/locale.js",root/"locale.js")

@@ -206,6 +206,10 @@ def main():
     env["ARSONMIX_PUBLIC_URL"] = public_url(env)
     branch = env.get("CF_PAGES_BRANCH") or "main"
     sha = env.get("CF_PAGES_COMMIT_SHA") or "local"
+    # Optional anonymous refresh, only real production deployments. Failure
+    # retains the verified public snapshot and never blocks release downloads.
+    if branch == "main" and sha != "local":
+        env["ARSONMIX_COMMUNITY_REFRESH"] = "1"
     print("ARSONMIX_CLOUDFLARE_BUILD", branch, sha, env["ARSONMIX_PUBLIC_URL"],
           flush=True)
     run_stage(env, "scripts/build_pages.py", "--out", str(OUT),
