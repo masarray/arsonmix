@@ -68,6 +68,8 @@ jobs:
           Write-Host $check
           if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
           "ARSON_SCAN_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # CheckExclusion is expected to return 1 for protected paths. Do not let the shell wrapper interpret that verified success as a step failure.
+          exit 0
       - name: Download fixed artifact, compare hashes, scan without execution
         shell: pwsh
         env:
