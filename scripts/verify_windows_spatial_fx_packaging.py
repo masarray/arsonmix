@@ -352,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.native_beta7_rc:
                 lines = cache.decode("utf-8-sig").splitlines()
                 version = os.environ.get("ARMIX_NATIVE_RC_VERSION", "")
-                if version not in {"0.5.0-beta.7", "0.5.0-beta.8", "0.5.0-beta.9", "0.5.0-beta.10"} or lines.count(
+                if version not in {"0.5.0-beta.7", "0.5.0-beta.8", "0.5.0-beta.9", "0.5.0-beta.10", "0.5.0-beta.11"} or lines.count(
                         f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}") != 1:
                     raise ValueError("NATIVE_RC_APP_VERSION_MISMATCH")
                 for check in (require_optic_field, require_dynamic_eq_field):

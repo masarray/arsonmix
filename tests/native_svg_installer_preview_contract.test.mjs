@@ -73,5 +73,14 @@ test('Beta.10 qualifies offline Setup and genuine Beta.9 upgrade and manual roll
   assert.match(w, /github\.head_ref == 'qualification\/native-windows-beta10'/);
   assert.match(s, /if\(\$nativeBeta10\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.9'\s+sha='75619118d4d474f488513c0a32f212b9661bf278'\s+installerSha='724fd87562e18827b6bab02b7bfe50b7d4dd3f0ed4da47cb0e24c5951f6a977e'/);
   assert.match(s, /if\(\$nativeBeta10 -and \$tag -ceq 'v0\.5\.0-beta\.9'\)\{\s*& gh attestation verify[^\n]+native-beta9-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
-  assert.match(s, /manualRollbackMethod=if\(\$nativeBeta10\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'\}/);
+  assert.match(s, /elseif\(\$nativeBeta10\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'\}/);
+});
+
+test('Beta.11 authenticates the exact public Beta.10 installer and preserves user data on rollback', () => {
+  const w = read('.github/workflows/native-mixer-hardware.yml');
+  const s = read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  assert.match(w, /github\.head_ref == 'qualification\/native-windows-beta11'/);
+  assert.match(s, /if\(\$nativeBeta11\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.10'\s+sha='a09af5e4a34ecaecb6b2c5d4e83d942b65e48799'\s+installerSha='3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6'/);
+  assert.match(s, /if\(\$nativeBeta11 -and \$tag -ceq 'v0\.5\.0-beta\.10'\)\{\s*& gh attestation verify[^\n]+native-beta10-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
+  assert.match(s, /manualRollbackMethod=if\(\$nativeBeta11\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'\}/);
 });
