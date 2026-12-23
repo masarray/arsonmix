@@ -39,7 +39,7 @@ int main(){
     auto wait=[&](auto predicate){auto end=std::chrono::steady_clock::now()+8s;while(std::chrono::steady_clock::now()<end){
         host.pump();if(predicate())return true;std::this_thread::sleep_for(3ms);
     }return false;};
-    assert(host.beginSupport("127.0.0.1"));LanInvite invite;assert(wait([&]{return host.invite(invite);}));
+    assert(host.beginShortSupport("127.0.0.1"));LanInvite invite;assert(wait([&]{return host.invite(invite);}));
     auto client=NativeRemoteHelper::start(invite,"Admin tester");assert(client);
     assert(wait([&]{return host.phase()==LanPhase::awaitingConsent;}));assert(host.approve());
     assert(wait([&]{return client->deviceAvailable()&&client->rosterAvailable();}));

@@ -38,8 +38,15 @@ public:
         armix::remote::NativeRemoteDeviceGateway::LocalOwns deviceOwns={}):
         mixer_(mixer),art_(art),host_(std::move(snapshot),std::move(dispatch),std::move(owns),std::move(catalog),std::move(detailOwns),std::move(paramRead),std::move(paramWrite),std::move(rosterOwns),std::move(deviceInventory),std::move(deviceBuild),std::move(deviceApply),std::move(deviceCancel),std::move(deviceOwns)),ui_(mixer,art,true){
         ui_.ports.onStartInvite=[this]{start();};
+        ui_.ports.onEditPassword=[this](juce::String password){editPassword(std::move(password));};
+        ui_.ports.onRegeneratePassword=[this]{editPassword({});};
         ui_.ports.onStartPhone=[this]{startPhone();};
-        ui_.onPhoneContext=[this]{refreshPhoneAvailability();};
+        ui_.onPhoneContext=[this]{
+            refreshPhoneAvailability();
+            if(unusedSupportInvitation()&&host_.stopIfUnused()){pendingAction_=PendingAction::none;pendingPassword_.clear();pendingPort_=0;stopForPending();}
+            else if(pendingAction_==PendingAction::rotateSupport||pendingAction_==PendingAction::startSupport){pendingAction_=PendingAction::none;pendingPassword_.clear();pendingPort_=0;}
+        };
+        ui_.onHelpContext=[this]{ensureSupportInvitation();};
         ui_.ports.onJoin=[this](juce::String id,juce::String password){join(id,password);};
         ui_.ports.onApprove=[this](Scope scope,std::uint64_t session,std::uint64_t revision){
             if(side_!=Side::owner||scope!=Scope::limitedTest||!current(session,revision)||face_.phase!=Phase::awaitingApproval)return;
@@ -55,7 +62,7 @@ public:
             stop();return true;
         };
         ui_.ports.onCopy=[this](std::uint64_t session,std::uint64_t revision,bool link){
-            if(phoneSession_||side_!=Side::owner||!link||!current(session,revision)||face_.phase!=Phase::inviting)return;
+            if(phoneSession_||pendingAction_!=PendingAction::none||side_!=Side::owner||!link||!current(session,revision)||face_.phase!=Phase::inviting)return;
             armix::remote::LanInvite invite;
             if(host_.invite(invite)){
                 const auto id=juce::String(invite.sessionId()),password=juce::String(invite.password());
@@ -75,7 +82,7 @@ public:
     juce::Component& workspace()noexcept{return ui_;}
     std::function<void()> onCloseWorkspace;
     std::function<void(bool)> onSessionActivity;
-    void open(){ui_.open();refreshPhoneAvailability();}
+    void open(){ui_.open();refreshPhoneAvailability();if(!ui_.phoneMode())ensureSupportInvitation();}
     void close(){ui_.close();}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
     void localIntent(const juce::var& q){host_.noteLocalIntent(q);}
@@ -88,10 +95,12 @@ public:
             if(side_==Side::owner&&face_.phase==Phase::active)host_.pump();
             return;
         }
-        if(!session_||armix::remote::terminal(face_.phase))return;
+        if(!session_||armix::remote::terminal(face_.phase)){
+            servicePending();return;
+        }
         if(face_.phase==Phase::ending){
             if(side_==Side::owner?host_.done():!client_||client_->done()){
-                face_.phase=ending_;publish();
+                face_.phase=ending_;publish();servicePending();
             }
             return;
         }
@@ -130,12 +139,62 @@ public:
                 break;
             case LanPhase::ended:
             case LanPhase::failed:
+                // Unused invitations refresh only while the Help workspace
+                // is actually open; explicit Stop and active sessions do not.
+                if(host_.phase()==LanPhase::ended&&face_.phase==Phase::inviting&&!phoneSession_&&
+                   ui_.isShowing()&&!ui_.phoneMode()&&pendingAction_==PendingAction::none){
+                    if(auto old=armix::remote::LanInvite::parseShortSupportCredentials(supportId_.toStdString(),supportPassword_.toStdString()))
+                        pendingPort_=old->port;
+                    pendingAction_=PendingAction::startSupport;
+                }
                 face_.phase=host_.phase()==LanPhase::ended?Phase::ended:Phase::failed;
                 face_.scope=Scope::none;inviteReady_=false;supportId_.clear();supportPassword_.clear();phoneQr_={};
                 detail_="Akses bantuan sudah berhenti.";publish();break;
         }
     }
 private:
+    enum class PendingAction { none, startSupport, rotateSupport, joinSupport };
+    bool unusedSupportInvitation()const noexcept{
+        return !phoneSession_&&side_==Side::owner&&face_.phase==Phase::inviting&&
+            (host_.phase()==LanPhase::starting||host_.phase()==LanPhase::inviting);
+    }
+    bool unusedPhoneInvitation()const noexcept{
+        return phoneSession_&&side_==Side::owner&&face_.phase==Phase::inviting&&
+            (host_.phase()==LanPhase::starting||host_.phase()==LanPhase::inviting);
+    }
+    void ensureSupportInvitation(){
+        if(canStart()){start();return;}
+        if(unusedPhoneInvitation()){
+            if(!host_.stopIfUnused())return;
+            pendingAction_=PendingAction::startSupport;stopForPending();
+        }else if(face_.phase==Phase::ending&&side_==Side::owner&&pendingAction_==PendingAction::none){
+            pendingAction_=PendingAction::startSupport;
+        }
+    }
+    void stopForPending(){
+        ending_=Phase::ended;transitionEnding();
+    }
+    void servicePending(){
+        if(pendingAction_==PendingAction::none||!canStart())return;
+        const auto action=std::exchange(pendingAction_,PendingAction::none);
+        if(action==PendingAction::joinSupport){
+            auto invite=std::exchange(pendingJoin_,std::nullopt);
+            if(invite)joinResolved(std::move(*invite));
+        }else{
+            auto password=std::exchange(pendingPassword_,juce::String{});
+            const auto port=std::exchange(pendingPort_,std::uint16_t{});
+            startWithPassword(std::move(password),port);
+        }
+    }
+    void editPassword(juce::String password){
+        if(!unusedSupportInvitation()||!inviteReady_||pendingAction_!=PendingAction::none)return;
+        if(password.isNotEmpty()&&!armix::remote::LanInvite::validShortPassword(password.toStdString())){detail_="Password harus berisi 6 sampai 8 angka.";publish();return;}
+        armix::remote::LanInvite old;
+        if(!host_.invite(old)||!host_.stopIfUnused()){publish();return;}
+        pendingPort_=old.port;
+        pendingPassword_=std::move(password);pendingAction_=PendingAction::rotateSupport;
+        stopForPending();
+    }
     bool current(std::uint64_t s,std::uint64_t r)const noexcept{return s==session_&&r==revision_;}
     bool canStart()const noexcept{
         return session_!=UINT64_MAX&&(!session_||armix::remote::terminal(face_.phase))&&host_.done()&&(!client_||client_->done());
@@ -157,6 +216,7 @@ private:
         publish();
     }
     void stop(){
+        pendingAction_=PendingAction::none;pendingPassword_.clear();pendingJoin_.reset();pendingPort_=0;
         if(side_==Side::owner)host_.stop();else if(client_)client_->stop();
         ending_=Phase::ended;transitionEnding();
     }
@@ -178,26 +238,33 @@ private:
         detail_="Menyiapkan pairing HP pada Wi-Fi lokal.";
         ui_.begin({session_,revision_,face_},data(),side_);
     }
-    void start(){
+    void start(){startWithPassword({});}
+    void startWithPassword(juce::String password,std::uint16_t preferredPort=0){
         if(!canStart())return;
         auto address=juce::IPAddress::getLocalAddress(false).toString().toStdString();
         if(!armix::remote::privateIpv4(address))address="127.0.0.1";
-        if(!host_.beginSupport(address))return;
+        if(!host_.beginShortSupport(address,password.toStdString(),preferredPort))return;
         prepare(Side::owner);
         detail_=address.starts_with("127.")?"Uji pada komputer ini saja.":"Menyiapkan undangan jaringan lokal.";
         ui_.begin({session_,revision_,face_},data(),side_);
     }
     void join(const juce::String& id,const juce::String& password){
+        const auto invite=armix::remote::LanInvite::parseShortSupportCredentials(id.toStdString(),password.toStdString());
+        if(!invite){detail_="Periksa ID dan password teman.";publish();return;}
+        if(canStart()){joinResolved(*invite);return;}
+        if(unusedSupportInvitation()){
+            if(!host_.stopIfUnused())return;
+            pendingJoin_=*invite;pendingAction_=PendingAction::joinSupport;stopForPending();
+        }
+    }
+    void joinResolved(armix::remote::LanInvite invite){
         if(!canStart())return;
-        const auto invite=armix::remote::LanInvite::parseSupportCredentials(id.toStdString(),password.toStdString());
         prepare(Side::helper);
         peer_="Pemilik mixer";face_.peerLabelRevision=1;
         detail_="Menyambungkan ke mixer teman.";
-        if(invite){
-            client_=armix::remote::NativeRemoteHelper::start(*invite,"Teman ArSonMix");
-        }
+        client_=armix::remote::NativeRemoteHelper::start(std::move(invite),"Teman ArSonMix");
         ui_.begin({session_,revision_,face_},data(),side_);
-        if(!client_){face_.phase=Phase::failed;detail_="Undangan tidak valid. Minta undangan baru.";publish();}
+        if(!client_){face_.phase=Phase::failed;detail_="Undangan tidak valid. Periksa ID dan password.";publish();}
     }
     void serviceHelper(){
         if(!client_)return;
@@ -471,6 +538,8 @@ private:
         RemoteHelpViewData d;d.peerLabel=peer_;d.verificationPhrase=phrase_;d.detail=detail_;
         d.inviteReady=inviteReady_;d.mirrorReady=mirrorReady_;
         d.phoneAvailable=phoneAvailable_;d.phoneSession=phoneSession_;
+        d.supportEditReady=unusedSupportInvitation()&&inviteReady_&&pendingAction_==PendingAction::none;
+        d.supportRotationPending=pendingAction_==PendingAction::rotateSupport;
         if(inviteReady_){
             if(phoneSession_)d.phoneQr=phoneQr_;
             else{d.supportId=supportId_;d.supportPassword=supportPassword_;}
@@ -479,7 +548,7 @@ private:
     }
     void publish(){
         ++face_.detailRevision;++revision_;ui_.observe({session_,revision_,face_},data());
-        if(onSessionActivity)onSessionActivity(face_.phase==Phase::active||face_.phase==Phase::ending);
+        if(onSessionActivity)onSessionActivity(face_.phase==Phase::active||face_.phase==Phase::awaitingApproval||face_.phase==Phase::ending);
     }
     juce::Component& mixer_;const HardwareArtwork& art_;
     armix::remote::NativeRemoteHelpHost host_;
@@ -497,6 +566,10 @@ private:
     juce::String peer_,phrase_,detail_,supportId_,supportPassword_;
     juce::Image phoneQr_;
     bool phoneAvailable_=false,phoneSession_=false;
+    PendingAction pendingAction_=PendingAction::none;
+    juce::String pendingPassword_;
+    std::uint16_t pendingPort_=0;
+    std::optional<armix::remote::LanInvite> pendingJoin_;
     bool inviteReady_=false,mirrorReady_=false,mirrorLive_=false;
 };
 } // namespace armix::native_mixer

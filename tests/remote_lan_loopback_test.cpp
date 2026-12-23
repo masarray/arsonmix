@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../src/remote/LanTransport.h"
+#if defined(ARMIX_ARSONLINK_PAKE)
+ #include "../src/remote/RemoteSupportPake.h"
+#endif
 #include "../engine/remote/RemoteWireCodec.h"
 #include <array>
 #include <chrono>
@@ -23,21 +26,42 @@ template<class Predicate> bool waitFor(Predicate predicate,std::chrono::millisec
 }
 }
 void exercise(LanAuth auth){
-    const bool support=auth==LanAuth::supportPsk,phone=auth==LanAuth::phonePinned;
+    const bool support=auth==LanAuth::supportPsk,phone=auth==LanAuth::phonePinned,pake=auth==LanAuth::supportPake;
     LanFrame bounded;require(!LanFrame::make(std::string(LanFrame::limit+1,'x'),bounded),"oversized frame rejected");
     require(privateIpv4("127.0.0.1")&&privateIpv4("192.168.1.10")&&
             privateIpv4("172.16.1.1")&&privateIpv4("10.1.1.1"),"private addresses");
     require(!privateIpv4("0.0.0.0")&&!privateIpv4("8.8.8.8")&&
             !privateIpv4("192.168.001.1")&&!privateIpv4("172.32.1.1"),"public/wildcard rejected");
     require(!LanSession::start("0.0.0.0"),"wildcard listener forbidden");
-    auto session=support?LanSession::startSupport("127.0.0.1"):(phone?LanSession::startPhone("127.0.0.1"):LanSession::start("127.0.0.1"));
+    auto session=pake?LanSession::startShortSupport("127.0.0.1","01234567"):
+        support?LanSession::startSupport("127.0.0.1"):(phone?LanSession::startPhone("127.0.0.1"):LanSession::start("127.0.0.1"));
     require(bool(session),"start worker");
     LanInvite invite;
     require(waitFor([&]{return session->invite(invite);}),"invite ready");
     auto connect=[&](LanClient& client,const LanInvite& credential,std::string_view name){
-        return support?client.connectSupport(credential,name):(phone?client.connectPhone(credential,name):client.connectPinned(credential,name));
+        return pake?client.connectShortSupport(credential,name):support?client.connectSupport(credential,name):(phone?client.connectPhone(credential,name):client.connectPinned(credential,name));
     };
-    if(support){
+    if(pake){
+        const auto id=invite.sessionId(),password=invite.password();
+        require(id.size()==10&&password=="01234567"&&invite.privateLink().empty()&&invite.phoneLink().empty()&&
+            invite.pin==std::array<char,64>{}&&invite.token==std::array<char,32>{},"short code is neither certificate pin nor PSK");
+        auto parsed=LanInvite::parseShortSupportCredentials(id,password);
+        require(parsed&&parsed->auth==LanAuth::supportPake&&parsed->address==invite.address&&parsed->port==invite.port&&
+            parsed->password()==password,"short code endpoint roundtrip");
+        require(!LanInvite::parseShortSupportCredentials(id,"12345")&&!LanInvite::parseShortSupportCredentials(id,"123456789")&&
+            !LanInvite::parseShortSupportCredentials(id,"123abc")&&!LanInvite::parseShortSupportCredentials("Z"+id.substr(1),password)&&
+            !LanInvite::parseShortSupportCredentials("081040G7WG",password),"invalid short code and public endpoint reject");
+        {
+            auto bad=*parsed;bad.shortCode="01234568";
+            LanClient client;require(!client.connectShortSupport(bad,"wrong code"),"wrong PAKE password denied");
+        }
+        {
+            auto bad=*parsed;bad.auth=LanAuth::supportPsk;bad.token.fill('0');
+            LanClient client;require(!client.connectSupport(bad,"wrong role"),"old PSK cannot enter PAKE listener");
+            require(!client.connectSupport(*parsed,"wrong API")&&!client.connectPhone(*parsed,"wrong API"),"typed short code cannot downgrade");
+        }
+        invite=*parsed;
+    }else if(support){
         const auto id=invite.sessionId(), password=invite.password();
         require(id.size()==10&&password.size()==26&&invite.privateLink().empty(),"support ID/password not a phone invite");
         auto parsed=LanInvite::parseSupportCredentials(id,password);
@@ -118,6 +142,7 @@ void exercise(LanAuth auth){
     {
         LanClient stale;require(!connect(stale,invite,"duplicate helper"),"listener closed before owner consent");
     }
+    require(!session->stopIfUnused(),"auto-retire cannot revoke authenticated incoming request");
     require(session->approve()&&!session->approve(),"single owner approval");
     require(waitFor([&]{return approved.load(std::memory_order_acquire);}),"connected");
     require(waitFor([&]{return session->takeRequest(request);}),"owner sees request");
@@ -151,7 +176,7 @@ void exercise(LanAuth auth){
     {
         LanClient stale;require(!connect(stale,invite,"expired helper"),"revoked credential cannot reconnect");
     }
-    std::cout<<(support?"ARSONLINK_SUPPORT_PSK_DHE_ID_PASSWORD_CONSENT_TYPED_REPLAY_REVOKE_PASS\n":phone?"ARSONREMOTE_PHONE_TLS_PIN_ROLE_SEPARATION_LOOPBACK_PASS\n":"ARSONLINK_TLS_PIN_CONSENT_TYPED_LOOPBACK_REPLAY_REVOKE_PASS\n");
+    std::cout<<(pake?"ARSONLINK_SHORT_PASSPHRASE_PAKE_TYPED_CONSENT_REPLAY_REVOKE_PASS\n":support?"ARSONLINK_SUPPORT_PSK_DHE_ID_PASSWORD_CONSENT_TYPED_REPLAY_REVOKE_PASS\n":phone?"ARSONREMOTE_PHONE_TLS_PIN_ROLE_SEPARATION_LOOPBACK_PASS\n":"ARSONLINK_TLS_PIN_CONSENT_TYPED_LOOPBACK_REPLAY_REVOKE_PASS\n");
 }
 int main(){
     const auto fixture=LanInvite::parseSupportCredentials("60N00GM7WG","01081G81860W40J2GB1G6GW3RG");
@@ -179,4 +204,60 @@ int main(){
         LanClient stale;require(!stale.connectSupport(inv,"stale credential"),"correct password cannot revive exhausted invitation");
     }
     std::cout<<"ARSONLINK_SUPPORT_NO_CERT_FALLBACK_AND_BOUNDED_ATTEMPTS_PASS\n";
+    if(LanSession::shortSupportAvailable()){
+        require(!LanSession::startShortSupport("127.0.0.1","12345")&&!LanSession::startShortSupport("127.0.0.1","123456789"),"invalid edit cannot start");
+        exercise(LanAuth::supportPake);
+        {
+            auto old=LanSession::start("127.0.0.1");LanInvite inv;
+            require(old&&waitFor([&]{return old->invite(inv);}),"certificate endpoint fallback fixture");
+            inv.auth=LanAuth::supportPake;inv.shortCode="12345678";
+            LanClient client;require(!client.connectShortSupport(inv,"fake PAKE"),"certificate-only server cannot complete PAKE");
+            require(!old->active(),"legacy server no consent");
+            old->stop();require(waitFor([&]{return old->done();}),"legacy closed");
+        }
+        {
+            auto prev=LanSession::startShortSupport("127.0.0.1");LanInvite old;
+            require(prev&&waitFor([&]{return prev->invite(old);})&&old.password().size()==8&&LanInvite::validShortPassword(old.password()),
+                "default generated eight digit password");
+            require(prev->stopIfUnused()&&!prev->stopIfUnused(),"one-time unused retirement claim");
+            require(waitFor([&]{return prev->done();}),"retired listener fully closed before rotation");
+            const std::string newCode=old.password()=="007123"?"007124":"007123";
+            auto rotated=LanSession::startShortSupport("127.0.0.1",newCode,old.port);LanInvite fresh;
+            require(rotated&&waitFor([&]{return rotated->invite(fresh);}),"rotated invitation");
+            require(fresh.sessionId()==old.sessionId()&&fresh.port==old.port&&fresh.password()==newCode,
+                "released local port stably reused with actual new user code");
+            {
+                LanClient stale;require(!stale.connectShortSupport(old,"old helper"),"old short password no longer authorizes");
+            }
+            {
+                LanClient valid;require(valid.connectShortSupport(fresh,"new helper"),"new short password works");
+                require(!rotated->stopIfUnused(),"incoming claim wins retirement");
+                rotated->decline();require(!valid.awaitApproval(),"owner decline terminal");
+            }
+            require(waitFor([&]{return rotated->done();}),"rotated listener terminal");
+        }
+        {
+            auto limited=LanSession::startShortSupport("127.0.0.1","123456");LanInvite inv;
+            require(limited&&waitFor([&]{return limited->invite(inv);}),"PAKE bounded attempts ready");
+            auto wrong=inv;wrong.shortCode="123457";
+            for(int i=0;i<4;++i){LanClient client;require(!client.connectShortSupport(wrong,"wrong short code"),"PAKE bad guess denied");}
+            require(waitFor([&]{return limited->done();})&&!limited->active(),"bounded online PAKE guesses consume invitation");
+            LanClient valid;require(!valid.connectShortSupport(inv,"exhausted invite"),"correct code cannot revive exhausted PAKE invite");
+        }
+#if defined(ARMIX_ARSONLINK_PAKE)
+        {
+            // Simulated terminating TLS relay: distinct exporter material
+            // with the same user code produces different SPAKE2 shared keys.
+            SupportPake owner(true,"60N00GM7WG"),helper(false,"60N00GM7WG");
+            std::array<unsigned char,39> ownerPassword{},helperPassword{};
+            ownerPassword[0]=helperPassword[0]=6;
+            for(std::size_t i=0;i<6;++i)ownerPassword[1+i]=helperPassword[1+i]=static_cast<unsigned char>('1'+i);
+            ownerPassword[7]=1;helperPassword[7]=2;
+            SupportPake::Message a{},b{};SupportPake::Key ka{},kb{};
+            require(owner.generate(ownerPassword,a)&&helper.generate(helperPassword,b)&&owner.complete(b,ka)&&helper.complete(a,kb)&&ka!=kb,
+                    "separate TLS exporter breaks relayed SPAKE2 exchange");
+        }
+#endif
+        std::cout<<"ARSONLINK_SHORT_PAKE_ROTATE_STABLE_ID_BOUNDED_GUESSES_EXPORTER_BINDING_PASS\n";
+    }else require(!LanSession::startShortSupport("127.0.0.1","123456"),"no short password fallback when dependency absent");
 }

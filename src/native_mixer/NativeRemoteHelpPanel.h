@@ -23,13 +23,15 @@ struct RemoteHelpViewData final {
     juce::String supportId,supportPassword;
     bool phoneAvailable=false,phoneSession=false;
     juce::Image phoneQr;
+    bool supportEditReady=false,supportRotationPending=false;
 };
 
 struct RemoteHelpPorts final {
     // All methods are message-thread assignments to the local controller.
     // The owner validates session/revision and local consent. The UI never
     // creates a credential, grants a role or opens a network connection.
-    std::function<void()> onStartInvite,onStartPhone;
+    std::function<void()> onStartInvite,onStartPhone,onRegeneratePassword;
+    std::function<void(juce::String)> onEditPassword;
     std::function<void(juce::String,juce::String)> onJoin;
     std::function<void(armix::remote::HelpScope,std::uint64_t,std::uint64_t)> onApprove;
     std::function<void(std::uint64_t,std::uint64_t)> onDecline,onOpenMirror,onRestore;
@@ -207,10 +209,10 @@ public:
         setupLabel(status,18.f,true,0xff81edd3);
         for(auto* l:labels())addChildComponent(*l);
         for(auto* btn:buttons()){addChildComponent(*btn);panelRibbonGlass(*btn);}
-        for(auto* btn:{&ask,&request,&approve,&copyLink,&openMixer,&close,&startPhone}){
+        for(auto* btn:{&request,&approve,&copyLink,&openMixer,&close,&startPhone}){
             btn->getProperties().remove("armixRibbonGlass");panelPrimary(*btn);
         }
-        startPhone.setComponentID("arsonlink.phone.start");ask.setComponentID("arsonlink.ask");request.setComponentID("arsonlink.join");pasteCredentials.setComponentID("arsonlink.pasteCredentials");
+        startPhone.setComponentID("arsonlink.phone.start");regeneratePassword.setComponentID("arsonlink.regeneratePassword");request.setComponentID("arsonlink.join");pasteCredentials.setComponentID("arsonlink.pasteCredentials");
         approve.setComponentID("arsonlink.approve");decline.setComponentID("arsonlink.decline");
         stop.setComponentID("arsonlink.stop");copyLink.setComponentID("arsonlink.copyLink");
         openMixer.setComponentID("arsonlink.openMixer");restore.setComponentID("arsonlink.restore");
@@ -236,13 +238,14 @@ public:
         targetId.onTextChange=targetPassword.onTextChange=[this]{if(pasteFeedback!=0){pasteFeedback=0;setLabel(rightNote,joinNote());}syncJoinEnabled();};
         pasteCredentials.onClick=[this]{pasteSupportCredentials();};
         startPhone.onClick=[this]{if(phoneMode&&mayStartPhone()&&startPhone.isEnabled()&&onStartPhone)onStartPhone();};
-        ask.onClick=[this]{
-            if(phoneMode||!mayStart())return;
-            if(side!=Side::owner&&onSide)onSide(Side::owner);
-            send(Action::invite);
-        };
+        supportPassword.setInputRestrictions(8,"0123456789");
+        targetPassword.setInputRestrictions(8,"0123456789");
+        supportPassword.onTextChange=[this]{if(!updatingPassword){syncPasswordControls();setLabel(note,passwordNote());}};
+        supportPassword.onReturnKey=[this]{commitPasswordEdit();};
+        supportPassword.onFocusLost=[this]{commitPasswordEdit();};
+        regeneratePassword.onClick=[this]{beginPasswordRotation();};
         request.onClick=[this]{
-            if(!phoneMode&&mayStart()&&request.isEnabled()&&onJoinCredentials)
+            if(mayJoin()&&request.isEnabled()&&onJoinCredentials)
                 onJoinCredentials(targetId.getText().trim(),targetPassword.getText());
         };
         copyLink.onClick=[this]{if(credentialsReady())send(Action::copyLink);};
@@ -260,11 +263,13 @@ public:
     std::function<void(juce::String,juce::String)> onJoin;
     std::function<void(juce::String,juce::String)> onJoinCredentials;
     std::function<void()> onStartPhone;
+    std::function<void(juce::String)> onEditPassword;
+    std::function<void()> onRegeneratePassword;
     void reset(){pasteFeedback=0;targetId.clear();targetPassword.clear();}
     void setEmbedded(bool value=true){if(embedded!=value){embedded=value;updateLayoutAndButtons();repaint();}}
     void setPhoneMode(bool value){
         if(phoneMode==value)return;
-        phoneMode=value;reset();updateLayoutAndButtons();repaint();
+        phoneMode=value;reset();if(phoneMode)restoreAcceptedPassword();updateLayoutAndButtons();repaint();
     }
     bool isPhoneMode()const noexcept{return phoneMode;}
     juce::Rectangle<int> phoneQrBounds()const noexcept{return phoneQrBox;}
@@ -296,13 +301,26 @@ public:
         if((previous==Phase::idle||armix::remote::terminal(previous))&&phase!=previous)reset();
         const bool showCredentials=!phoneSession&&where==Side::owner&&phase==Phase::inviting&&d.inviteReady&&
             d.supportId.isNotEmpty()&&d.supportPassword.isNotEmpty()&&!next.stopPending;
-        // Read-only fields are cleared on revoke / expiry / consent; no URI,
-        // QR, or helper credentials leak through the support presentation.
-        auto assign=[](juce::TextEditor& e,const juce::String& value){
-            if(e.getText()!=value){e.setText(value,false);e.setCaretPosition(0);}
-        };
-        assign(supportId,showCredentials?d.supportId:juce::String());
-        assign(supportPassword,showCredentials?d.supportPassword:juce::String());
+        // The field is an editable draft only. Accepted credentials remain
+        // separate from it; keep a draft across unrelated readbacks only
+        // while the same actual invitation still admits edits.
+        const auto incomingId=showCredentials?d.supportId:juce::String();
+        const auto incomingPassword=showCredentials&&!d.supportRotationPending?d.supportPassword:juce::String();
+        const bool preserveDraft=!phoneMode&&d.supportEditReady&&!d.supportRotationPending&&!localRotationPending&&
+            incomingId==acceptedSupportId&&incomingPassword==acceptedSupportPassword&&incomingPassword.isNotEmpty()&&
+            supportPassword.hasKeyboardFocus(true)&&passwordDirty();
+        supportEditReady=d.supportEditReady&&showCredentials&&!d.supportRotationPending;
+        supportRotationPending=d.supportRotationPending;
+        // This is an authoritative host snapshot. Pending work remains
+        // disabled by the host flag until the next accepted/rejected receipt.
+        localRotationPending=false;
+        acceptedSupportId=incomingId;acceptedSupportPassword=incomingPassword;
+        {
+            juce::ScopedValueSetter<bool> guard(updatingPassword,true);
+            setEditorValue(supportId,acceptedSupportId);
+            if(!preserveDraft)setEditorValue(supportPassword,acceptedSupportPassword);
+        }
+        syncPasswordControls();
         auto peer=remote_help::boundedText(d.peerLabel,64);
         auto phrase=remote_help::boundedText(d.verificationPhrase,64);
         auto description=remote_help::boundedText(d.detail,180);
@@ -398,26 +416,77 @@ private:
     LinkLook look;
     juce::Label eyebrow,heading,summary,detail,status,note,rightEyebrow,rightTitle,rightSummary,rightNote,
         ownIdLabel,ownPassLabel,targetIdLabel,targetPassLabel;
-    juce::TextButton ask,request,pasteCredentials,copyLink,approve,decline,stop,openMixer,restore,close,startPhone;
+    juce::TextButton request,pasteCredentials,copyLink,approve,decline,stop,openMixer,restore,close,startPhone,regeneratePassword;
     juce::TextEditor supportId,supportPassword,targetId,targetPassword;
     juce::String sessionTitle,sessionSummary,sessionStatus,sessionDetail,phonePeerLabel;
+    juce::String acceptedSupportId,acceptedSupportPassword;
     juce::Image phoneQr;
     remote_help::Face face{};
     Side side=Side::owner;
     Phase phase=Phase::idle;
     bool indonesian=true,enabled=false,embedded=false,phoneMode=false,fullScope=false,phoneAvailable=false,phoneSession=false;
+    bool supportEditReady=false,supportRotationPending=false,localRotationPending=false,updatingPassword=false;
     juce::Rectangle<int> statusBox,card,phoneQrBox;
     int pasteFeedback=0;
 
     std::array<juce::Label*,14> labels(){return {&eyebrow,&heading,&summary,&detail,&status,&note,&rightEyebrow,&rightTitle,&rightSummary,&rightNote,&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel};}
-    std::array<juce::TextButton*,11> buttons(){return {&ask,&request,&pasteCredentials,&copyLink,&approve,&decline,&stop,&openMixer,&restore,&close,&startPhone};}
+    std::array<juce::TextButton*,11> buttons(){return {&request,&pasteCredentials,&copyLink,&approve,&decline,&stop,&openMixer,&restore,&close,&startPhone,&regeneratePassword};}
     std::array<juce::TextEditor*,4> editors(){return {&supportId,&supportPassword,&targetId,&targetPassword};}
     juce::String L(const char* en,const char* in)const{return remote_help::loc(indonesian,en,in);}
     bool sessionBusy()const noexcept{return phase!=Phase::idle&&!armix::remote::terminal(phase);}
-    bool mayStart()const{return enabled&&!sessionBusy();}
+    bool mayJoin()const{return enabled&&!phoneMode&&!phoneSession&&(!sessionBusy()||(phase==Phase::inviting&&side==Side::owner));}
     bool mayStartPhone()const{return enabled&&phoneAvailable&&!sessionBusy();}
-    bool credentialsReady()const{return !phoneSession&&side==Side::owner&&phase==Phase::inviting&&face.copyLink&&
-        supportId.getText().isNotEmpty()&&supportPassword.getText().isNotEmpty();}
+    bool rotationPending()const{return supportRotationPending||localRotationPending;}
+    bool passwordDirty()const{return supportPassword.getText()!=acceptedSupportPassword;}
+    bool acceptedCredentialsReady()const{return !phoneSession&&side==Side::owner&&phase==Phase::inviting&&
+        acceptedSupportId.isNotEmpty()&&acceptedSupportPassword.isNotEmpty()&&!rotationPending();}
+    bool credentialsReady()const{return acceptedCredentialsReady()&&face.copyLink&&!passwordDirty();}
+    bool canEditPassword()const{return !phoneMode&&enabled&&supportEditReady&&acceptedCredentialsReady()&&bool(onEditPassword);}
+    bool canRegeneratePassword()const{return !phoneMode&&enabled&&supportEditReady&&acceptedCredentialsReady()&&bool(onRegeneratePassword)&&!passwordDirty();}
+    static void setEditorValue(juce::TextEditor& editor,const juce::String& value){
+        if(editor.getText()!=value){editor.setText(value,false);editor.setCaretPosition(0);}
+    }
+    void restoreAcceptedPassword(){
+        juce::ScopedValueSetter<bool> guard(updatingPassword,true);
+        setEditorValue(supportPassword,rotationPending()?juce::String{}:acceptedSupportPassword);
+    }
+    void setPasswordEditingEnabled(bool value){
+        juce::ScopedValueSetter<bool> guard(updatingPassword,true);
+        if(supportPassword.isReadOnly()==value)supportPassword.setReadOnly(!value);
+    }
+    void syncPasswordControls(){
+        setPasswordEditingEnabled(canEditPassword());
+        copyLink.setEnabled(!phoneMode&&enabled&&credentialsReady()&&wired(Action::copyLink));
+        regeneratePassword.setEnabled(canRegeneratePassword());
+        supportPassword.setTextToShowWhenEmpty(rotationPending()?L("Updating...","Memperbarui..."):juce::String("- - -"),juce::Colour(0xff81edd3));
+    }
+    juce::String passwordNote()const{
+        if(rotationPending())return L("Updating password...","Memperbarui password...");
+        if(passwordDirty()&&canEditPassword())return supportPassword.getText().length()<6?L("Use 6 to 8 digits.","Gunakan 6 sampai 8 angka."):L("Press Enter to save, or click away.","Tekan Enter untuk menyimpan, atau klik di luar.");
+        if(acceptedCredentialsReady())return L("Generated automatically. You may edit it.","Dibuat otomatis. Password dapat diubah.");
+        return enabled?L("Preparing ID and password...","Menyiapkan ID dan password..."):
+            L("Friend help is not available in this build.","Bantuan teman belum tersedia.");
+    }
+    void commitPasswordEdit(){
+        if(updatingPassword||rotationPending()||!passwordDirty())return;
+        if(!canEditPassword()||supportPassword.getText().length()<6){
+            restoreAcceptedPassword();syncPasswordControls();setLabel(note,passwordNote());return;
+        }
+        const auto proposed=supportPassword.getText();
+        localRotationPending=true;
+        // Blank the unaccepted draft while rotating. A user can never copy
+        // it via the accepted action or mistake it for the live password.
+        {juce::ScopedValueSetter<bool> guard(updatingPassword,true);setEditorValue(supportPassword,{});}
+        syncPasswordControls();setLabel(note,passwordNote());
+        onEditPassword(proposed);
+    }
+    void beginPasswordRotation(){
+        if(!canRegeneratePassword())return;
+        localRotationPending=true;
+        {juce::ScopedValueSetter<bool> guard(updatingPassword,true);setEditorValue(supportPassword,{});}
+        syncPasswordControls();setLabel(note,passwordNote());
+        onRegeneratePassword();
+    }
     static void setupLabel(juce::Label& l,float size,bool bold,juce::uint32 colour){
         l.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,bold));l.setColour(juce::Label::textColourId,juce::Colour(colour));
         l.setJustificationType(juce::Justification::centredLeft);l.setBorderSize(juce::BorderSize<int>(0));l.setMinimumHorizontalScale(.85f);l.setInterceptsMouseClicks(false,false);
@@ -426,12 +495,12 @@ private:
     static void caption(juce::TextButton& b,const juce::String& s){if(b.getButtonText()!=s){b.setButtonText(s);b.setTitle(s);}}
     static void visible(juce::Component& c,bool value){if(c.isVisible()!=value)c.setVisible(value);}
     void syncJoinEnabled(){
-        const bool canJoin=!phoneMode&&mayStart()&&bool(onJoinCredentials);
+        const bool canJoin=mayJoin()&&bool(onJoinCredentials);
         request.setEnabled(canJoin&&targetId.getText().trim().isNotEmpty()&&targetPassword.getText().trim().isNotEmpty());
         pasteCredentials.setEnabled(canJoin);
     }
     void pasteSupportCredentials(){
-        if(phoneMode||!mayStart()||!pasteCredentials.isEnabled())return;
+        if(!mayJoin()||!pasteCredentials.isEnabled())return;
         juce::String id,password;
         if(parseSupportClipboard(juce::SystemClipboard::getTextFromClipboard(),id,password)){
             targetId.setText(id,false);targetPassword.setText(password,false);
@@ -441,9 +510,9 @@ private:
         setLabel(rightNote,joinNote());
     }
     juce::String joinNote()const{
-        if(phase==Phase::inviting)return L("End your current session before joining another.","Akhiri sesi Anda sebelum bergabung ke sesi lain.");
         if(pasteFeedback==1)return L("ID and password pasted.","ID dan password ditempel.");
         if(pasteFeedback==-1)return L("Clipboard does not contain a valid ID and password.","Clipboard tidak berisi pasangan ID dan password.");
+        if(phase==Phase::inviting&&side==Side::owner&&!phoneSession)return L("Unused invitation closes automatically when you connect.","Hubungkan langsung; undangan yang belum dipakai ditutup otomatis.");
         return L("Your friend grants access before control begins.","Teman memberi izin sebelum mixer dapat diatur.");
     }
     bool wired(Action a)const{return onCanAction&&onCanAction(a);}
@@ -483,31 +552,29 @@ private:
         }
     }
     void layoutForms(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
-        const bool ready=credentialsReady(),waiting=phase==Phase::inviting,canStart=mayStart();
+        const bool canJoin=mayJoin();
         const bool terminal=armix::remote::terminal(phase),canRestore=terminal&&face.restore;
-        const bool showCopy=waiting&&ready;
+        // Owner invitation is automatically issued by the host. Buttons
+        // stay in place during rotation, but Copy is disabled until receipt.
         heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?21.f:28.f,true));
         rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?21.f:27.f,true));
         setLabel(eyebrow,L("FRIEND HELP","BANTUAN TEMAN"));
-        setLabel(heading,ready?L("Share ID + password","Bagikan ID + password"):L("Request help","Minta bantuan"));
-        setLabel(summary,ready?L("Share privately. The password is for one session.","Kirim secara pribadi. Password hanya untuk satu sesi."):
-            L("Give your ID and password to a trusted friend.","Berikan ID dan password kepada teman tepercaya."));
-        setLabel(ownIdLabel,L("YOUR ID","ID ANDA"));setLabel(ownPassLabel,L("ONE-TIME PASSWORD","PASSWORD SEKALI PAKAI"));
-        setLabel(note,ready?L("Single use. End the session to revoke access.","Sekali pakai. Akhiri sesi untuk mencabut akses."):
-            waiting?L("Preparing credentials...","Menyiapkan ID dan password..."):
-            L("ID and password appear when a session starts.","ID dan password muncul saat sesi dibuka."));
+        setLabel(heading,L("Your ID and password","ID dan password Anda"));
+        setLabel(summary,L("Share with a trusted friend. The password can be edited.","Berikan kepada teman tepercaya. Password bisa diubah."));
+        setLabel(ownIdLabel,L("YOUR ID","ID ANDA"));setLabel(ownPassLabel,L("PASSWORD | CLICK TO EDIT","PASSWORD | KLIK UNTUK EDIT"));
+        setLabel(note,passwordNote());
         if(terminal&&sessionDetail.isNotEmpty())setLabel(note,sessionDetail);
         setLabel(rightEyebrow,L("HELP A FRIEND","BANTU TEMAN"));
         setLabel(rightTitle,L("Connect to your friend's mixer","Hubungkan mixer teman"));
         setLabel(rightSummary,L("Enter the ID and password provided by your friend.","Masukkan ID dan password yang teman berikan."));
         setLabel(targetIdLabel,L("FRIEND'S ID","ID TEMAN"));setLabel(targetPassLabel,L("PASSWORD","PASSWORD"));
         setLabel(rightNote,joinNote());
-        supportId.setTextToShowWhenEmpty("- - -",juce::Colour(0xff81edd3));supportPassword.setTextToShowWhenEmpty("- - -",juce::Colour(0xff81edd3));
+        supportId.setTextToShowWhenEmpty("- - -",juce::Colour(0xff81edd3));supportPassword.setTextToShowWhenEmpty(rotationPending()?L("Updating...","Memperbarui..."):juce::String("- - -"),juce::Colour(0xff81edd3));
         supportId.setTitle(L("Your session ID","ID sesi Anda"));supportPassword.setTitle(L("Your one-time password","Password sekali pakai Anda"));
         targetId.setTextToShowWhenEmpty(L("Enter friend's ID","Masukkan ID teman"),juce::Colour(0xff839ba5));
         targetPassword.setTextToShowWhenEmpty(L("Enter password","Masukkan password"),juce::Colour(0xff839ba5));
         targetId.setTitle(L("Friend's ID","ID teman"));targetPassword.setTitle(L("Friend's password","Password teman"));
-        caption(ask,L("Open help session","Buka sesi bantuan"));caption(copyLink,L("Copy ID + password","Salin ID + password"));
+        caption(regeneratePassword,L("Generate new","Buat baru"));caption(copyLink,L("Copy ID + password","Salin ID + password"));
         caption(stop,L("Cancel session","Batalkan sesi"));caption(request,L("Connect","Hubungkan"));
         caption(pasteCredentials,L("Paste ID + password","Tempel ID + password"));
         caption(restore,L("Restore checkpoint","Pulihkan setting awal"));caption(close,L("Back to mixer","Kembali ke mixer"));
@@ -519,18 +586,17 @@ private:
         for(auto* btn:{&approve,&decline,&openMixer,&startPhone})visible(*btn,false);
         visible(restore,canRestore);restore.setEnabled(canRestore&&enabled&&wired(Action::restore));
         visible(close,terminal);close.setEnabled(true);
-        visible(ask,!waiting);visible(copyLink,showCopy);visible(stop,waiting&&face.stopVisible);
-        ask.setEnabled(canStart&&wired(Action::invite));copyLink.setEnabled(showCopy&&wired(Action::copyLink));
-        stop.setEnabled(face.stopEnabled&&wired(Action::stop));
-        targetId.setEnabled(canStart);targetPassword.setEnabled(canStart);
+        visible(copyLink,true);visible(regeneratePassword,true);visible(stop,false);
+        syncPasswordControls();
+        targetId.setEnabled(canJoin);targetPassword.setEnabled(canJoin);
         syncJoinEnabled();
         const int gap=compact?5:9,headingH=compact?28:38,summaryH=compact?24:42,
           fieldH=compact?36:48, labelH=compact?13:16,buttonH=compact?34:44;
         const bool summaries=!compact||left.getHeight()>235;
         const int first=15+headingH+2*gap+(summaries?summaryH+gap:0);
         const int fields=2*(labelH+5+fieldH+gap);
-        const int footer=summaries?22+gap:0;
-        const int actions=(showCopy&&(waiting&&face.stopVisible)?2*(buttonH+gap):buttonH+gap)+(canRestore?buttonH+gap:0);
+        const int footer=summaries?32+gap:0;
+        const int actions=buttonH+gap+(canRestore?buttonH+gap:0);
         // Two columns remain independent for the normal 1078 and 760
         // viewports. Very narrow/short windows stack compactly without
         // stealing focus or creating a second native window.
@@ -539,12 +605,13 @@ private:
         l.put(eyebrow,15);l.gap(gap);l.put(heading,headingH);l.gap(gap);
         visible(summary,summaries);if(summaries){l.put(summary,summaryH);l.gap(gap);}
         l.put(ownIdLabel,labelH);l.gap(5);l.put(supportId,fieldH);l.gap(gap);
-        l.put(ownPassLabel,labelH);l.gap(5);l.put(supportPassword,fieldH);l.gap(gap);
-        if(showCopy){l.put(copyLink,buttonH);l.gap(gap);}
-        if(waiting&&face.stopVisible){l.put(stop,buttonH);l.gap(gap);}
-        if(!waiting){l.put(ask,buttonH);l.gap(gap);}
+        l.put(ownPassLabel,labelH);l.gap(5);
+        auto passRow=l.take(fieldH);auto regenBox=passRow.removeFromRight(juce::jmin(120,passRow.getWidth()/3));
+        passRow.removeFromRight(juce::jmin(gap,passRow.getWidth()));supportPassword.setBounds(passRow);regeneratePassword.setBounds(regenBox.withSizeKeepingCentre(regenBox.getWidth(),juce::jmin(buttonH,regenBox.getHeight())));
+        visible(supportPassword,true);visible(regeneratePassword,true);l.gap(gap);
+        l.put(copyLink,buttonH);l.gap(gap);
         if(canRestore){l.put(restore,buttonH);l.gap(gap);}
-        visible(note,summaries);if(summaries)l.put(note,22);
+        visible(note,summaries);if(summaries)l.put(note,32);
         r.put(rightEyebrow,15);r.gap(gap);r.put(rightTitle,headingH);r.gap(gap);
         visible(rightSummary,summaries);if(summaries){r.put(rightSummary,summaryH);r.gap(gap);}
         r.put(targetIdLabel,labelH);r.gap(5);r.put(targetId,fieldH);r.gap(gap);
@@ -555,12 +622,12 @@ private:
             visible(pasteCredentials,true);visible(request,true);r.gap(gap);
         }else{r.put(pasteCredentials,buttonH);r.gap(gap);r.put(request,buttonH);r.gap(gap);}
         if(terminal){r.put(close,buttonH);r.gap(gap);}
-        visible(rightNote,summaries);if(summaries)r.put(rightNote,22);
+        visible(rightNote,summaries);if(summaries)r.put(rightNote,32);
     }
     void layoutSession(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
         for(auto* l:{&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel,&note,&rightEyebrow})visible(*l,false);
         for(auto* e:editors())visible(*e,false);
-        for(auto* btn:{&ask,&request,&pasteCredentials,&copyLink,&startPhone})visible(*btn,false);
+        for(auto* btn:{&request,&pasteCredentials,&copyLink,&startPhone,&regeneratePassword})visible(*btn,false);
         const bool consent=phase==Phase::awaitingApproval&&side==Side::owner;
         const bool approveVisible=face.approveFull||face.approveLimited;
         const bool normalStop=face.stopVisible&&(!consent||!face.decline);
@@ -597,7 +664,7 @@ private:
     void hideRoleFields(){
         for(auto* label:{&rightEyebrow,&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel})visible(*label,false);
         for(auto* editor:editors())visible(*editor,false);
-        for(auto* btn:{&ask,&request,&pasteCredentials,&copyLink,&openMixer,&restore,&close})visible(*btn,false);
+        for(auto* btn:{&request,&pasteCredentials,&copyLink,&openMixer,&restore,&close,&regeneratePassword})visible(*btn,false);
     }
     void layoutOtherSession(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
         // One active session only. Visiting the other context does not
@@ -743,15 +810,17 @@ public:
         panel_.onCanAction=[this](auto a){return wired(a);};
         panel_.onSide=[this](Side where){selectSide(where);};
         panel_.onJoinCredentials=[this](juce::String id,juce::String password){
-            if(available_&&!panel_.isPhoneMode()&&(presentation_.face().phase==armix::remote::HelpPhase::idle||armix::remote::terminal(presentation_.face().phase))&&ports.onJoin){
-                side_=Side::helper;joinForm_=false;
+            if(available_&&!panel_.isPhoneMode()&&ports.onJoin){
                 ports.onJoin(std::move(id),std::move(password));
             }
         };
+        panel_.onEditPassword=[this](juce::String value){if(ports.onEditPassword)ports.onEditPassword(std::move(value));};
+        panel_.onRegeneratePassword=[this]{if(ports.onRegeneratePassword)ports.onRegeneratePassword();};
         panel_.onStartPhone=[this]{if(ports.onStartPhone&&panel_.isPhoneMode()&&data_.phoneAvailable)ports.onStartPhone();};
         toolbar_.onMode=[this](bool phone){
             showDeck(nullptr);panel_.setPhoneMode(phone);toolbar_.setPhoneMode(phone);
             if(phone&&onPhoneContext)onPhoneContext();
+            if(!phone&&onHelpContext)onHelpContext();
             refreshToolbar();refreshPanel();
         };
         toolbar_.onOpen=[this]{showDeck(nullptr);open();};
@@ -759,7 +828,8 @@ public:
         refreshToolbar();
     }
     ~NativeRemoteHelpPresentation()override{stopTimer();}
-    std::function<void()> onCloseWorkspace,onPhoneContext;
+    std::function<void()> onCloseWorkspace,onPhoneContext,onHelpContext;
+    bool phoneMode()const noexcept{return panel_.isPhoneMode();}
     void setPhoneAvailable(bool ready){
         if(data_.phoneAvailable==ready)return;
         data_.phoneAvailable=ready;refreshToolbar();refreshPanel();
@@ -837,6 +907,7 @@ private:
     void refreshToolbar(){toolbar_.refresh(available_,id_,presentation_,data_,side_);}
     void refreshPanel(){if(presentation_.visible()){
         auto view=data_;view.inviteReady=view.inviteReady&&bool(ports.onCopy)&&view.supportId.isNotEmpty()&&view.supportPassword.isNotEmpty();
+        view.supportEditReady=view.supportEditReady&&bool(ports.onEditPassword)&&bool(ports.onRegeneratePassword);
         view.phoneAvailable=view.phoneAvailable&&bool(ports.onStartPhone);
         view.mirrorReady=view.mirrorReady&&bool(ports.onOpenMirror);
         view.restoreReady=view.restoreReady&&bool(ports.onRestore);

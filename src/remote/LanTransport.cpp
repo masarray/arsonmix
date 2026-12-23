@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "LanTransport.h"
+#if defined(ARMIX_ARSONLINK_PAKE)
+ #include "RemoteSupportPake.h"
+ #include <openssl/hmac.h>
+#endif
 #if defined(_WIN32)
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -256,6 +260,107 @@ bool supportAuthenticated(SSL* ssl){
     return SSL_version(ssl)==TLS1_3_VERSION&&SSL_session_reused(ssl)==1&&
         SSL_get_negotiated_group(ssl)>0&&SSL_get_early_data_status(ssl)==SSL_EARLY_DATA_NOT_SENT;
 }
+#if defined(ARMIX_ARSONLINK_PAKE)
+template<class Arr> struct ClearOnExit{
+    Arr& arr;
+    ~ClearOnExit(){OPENSSL_cleanse(arr.data(),arr.size());}
+};
+constexpr std::string_view pakeHello="SUPPORT/PAKE/1\t";
+bool configuredShortSupport(SSL_CTX* ctx){
+    SSL_CTX_clear_options(ctx,SSL_OP_ALLOW_NO_DHE_KEX);
+    SSL_CTX_set_session_cache_mode(ctx,SSL_SESS_CACHE_OFF);
+    return SSL_CTX_set_max_early_data(ctx,0)==1&&SSL_CTX_set_recv_max_early_data(ctx,0)==1;
+}
+bool shortTlsChannel(SSL* ssl){
+    // The ephemeral certificate establishes encryption only; it never
+    // authenticates either party. Require fresh TLS 1.3 with ephemeral group.
+    return SSL_version(ssl)==TLS1_3_VERSION&&SSL_session_reused(ssl)==0&&
+        SSL_get_negotiated_group(ssl)>0&&SSL_get_early_data_status(ssl)==SSL_EARLY_DATA_NOT_SENT;
+}
+template<class Arr> bool sendBytes(SSL* ssl,Socket sock,const Arr& bytes,Deadline end,const std::atomic<bool>* stop){
+    return sendText(ssl,sock,{reinterpret_cast<const char*>(bytes.data()),bytes.size()},end,stop);
+}
+template<class Arr> bool receiveBytes(SSL* ssl,Socket sock,Arr& bytes,Deadline end,const std::atomic<bool>* stop){
+    LanFrame f;
+    if(!receiveFrame(ssl,sock,f,end,stop)||f.size!=bytes.size())return false;
+    std::memcpy(bytes.data(),f.bytes.data(),bytes.size());return true;
+}
+bool confirmPake(SSL* ssl,Socket sock,const LanInvite& invite,bool owner,Deadline end,const std::atomic<bool>* stop){
+    // Android ADB provides the deployed SPAKE2 channel-binding model:
+    // password plus RFC 8446 TLS exporter prevents a terminating TLS relay
+    // from forwarding a valid PAKE proof across distinct TLS channels.
+    if(invite.auth!=LanAuth::supportPake||!LanInvite::validShortPassword(invite.shortCode)||!shortTlsChannel(ssl))return false;
+    const auto id=invite.sessionId();
+    if(id.size()!=10)return false;
+    constexpr std::string_view exporterLabel="EXPORTER-ArSonLink-friend-support-pake-v1";
+    std::array<unsigned char,32> exporter{};
+    ClearOnExit clearExporter{exporter};
+    if(SSL_export_keying_material(ssl,exporter.data(),exporter.size(),exporterLabel.data(),exporterLabel.size(),
+          reinterpret_cast<const unsigned char*>(id.data()),id.size(),1)!=1)return false;
+    // Explicit password length + digits + exporter. Right hand segment is
+    // fixed-size binary; no ambiguity even with a leading zero in the code.
+    std::array<unsigned char,41> boundPassword{};
+    ClearOnExit clearPassword{boundPassword};
+    boundPassword[0]=static_cast<unsigned char>(invite.shortCode.size());
+    std::copy(invite.shortCode.begin(),invite.shortCode.end(),boundPassword.begin()+1);
+    std::copy(exporter.begin(),exporter.end(),boundPassword.begin()+1+invite.shortCode.size());
+    SupportPake pake(owner,id);
+    SupportPake::Message self{},peer{};
+    SupportPake::Key shared{};
+    ClearOnExit clearShared{shared};
+    if(!pake.generate({boundPassword.data(),1+invite.shortCode.size()+exporter.size()},self))return false;
+    // Helper sends first; owner responds once. No arbitrary pre-auth frames.
+    if(owner){if(!receiveBytes(ssl,sock,peer,end,stop)||!sendBytes(ssl,sock,self,end,stop))return false;}
+    else if(!sendBytes(ssl,sock,self,end,stop)||!receiveBytes(ssl,sock,peer,end,stop))return false;
+    if(!pake.complete(peer,shared))return false;
+    // Directional key confirmation using the library's full shared secret
+    // and HMAC-SHA256 over the two messages, same exporter and session ID.
+    // Distinct role bytes prevent reflecting the helper's proof as owner's.
+    constexpr std::string_view domain="ArSonLink/friend-support/pake-confirm/v1";
+    std::array<unsigned char,domain.size()+1+10+32+32+32> transcript{};
+    auto pos=std::copy(domain.begin(),domain.end(),transcript.begin());
+    auto role=pos++;
+    pos=std::copy(id.begin(),id.end(),pos);
+    pos=std::copy(exporter.begin(),exporter.end(),pos);
+    const auto& helperMessage=owner?peer:self;const auto& ownerMessage=owner?self:peer;
+    pos=std::copy(helperMessage.begin(),helperMessage.end(),pos);
+    std::copy(ownerMessage.begin(),ownerMessage.end(),pos);
+    auto proof=[&](bool ofOwner,std::array<unsigned char,32>& out){
+        *role=ofOwner?1:2;
+        unsigned len=0;
+        return HMAC(EVP_sha256(),shared.data(),static_cast<int>(shared.size()),transcript.data(),transcript.size(),
+                    out.data(),&len)!=nullptr&&len==out.size();
+    };
+    std::array<unsigned char,32> ours{},expected{},received{};
+    ClearOnExit co{ours};ClearOnExit ce{expected};ClearOnExit cr{received};
+    if(!proof(owner,ours)||!proof(!owner,expected))return false;
+    auto verifyPeer=[&]{return receiveBytes(ssl,sock,received,end,stop)&&
+        CRYPTO_memcmp(received.data(),expected.data(),expected.size())==0;};
+    if(owner)return verifyPeer()&&sendBytes(ssl,sock,ours,end,stop);
+    return sendBytes(ssl,sock,ours,end,stop)&&verifyPeer();
+}
+bool generateShortPassword(std::string& result){
+    // Rejection sampling avoids modulo bias. Uniform decimal 00000000..99999999.
+    constexpr std::uint32_t modulus=100000000u;
+    constexpr std::uint64_t range=std::uint64_t{1}<<32, limit=range-range%modulus;
+    std::uint32_t number=0;
+    for(unsigned attempt=0;attempt<64;++attempt){
+        if(RAND_priv_bytes(reinterpret_cast<unsigned char*>(&number),sizeof(number))!=1)break;
+        if(number<limit){
+            number%=modulus;
+            result.assign(8,'0');
+            for(auto i=result.rbegin();i!=result.rend();++i){*i=static_cast<char>('0'+number%10);number/=10;}
+            OPENSSL_cleanse(&number,sizeof(number));return true;
+        }
+    }
+    OPENSSL_cleanse(&number,sizeof(number));return false;
+}
+#else
+constexpr std::string_view pakeHello="SUPPORT/PAKE/1\t";
+bool configuredShortSupport(SSL_CTX*){return false;}
+bool generateShortPassword(std::string&){return false;}
+bool confirmPake(SSL*,Socket,const LanInvite&,bool,Deadline,const std::atomic<bool>*){return false;}
+#endif
 bool certificatePin(X509* cert,std::array<char,64>& out){
     unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
     if(!cert||X509_digest(cert,EVP_sha256(),digest,&n)!=1||n!=32)return false;
@@ -278,10 +383,10 @@ bool randomToken(LanInvite& invite){
     if(ok)hex(token,invite.token);
     OPENSSL_cleanse(token,sizeof(token));return ok;
 }
-bool ephemeralIdentity(SSL_CTX* ctx,LanInvite& invite){
+bool ephemeralIdentity(SSL_CTX* ctx,LanInvite& invite,bool pinned=true){
     Key key(EVP_PKEY_Q_keygen(nullptr,nullptr,"EC","prime256v1"),EVP_PKEY_free);
     Cert cert(X509_new(),X509_free);
-    if(!key||!cert||!randomToken(invite))return false;
+    if(!key||!cert||(pinned&&!randomToken(invite)))return false;
     auto* name=X509_get_subject_name(cert.get());
     if(X509_set_version(cert.get(),2)!=1||ASN1_INTEGER_set(X509_get_serialNumber(cert.get()),1)!=1||
        !X509_gmtime_adj(X509_getm_notBefore(cert.get()),-60)||
@@ -292,7 +397,7 @@ bool ephemeralIdentity(SSL_CTX* ctx,LanInvite& invite){
        X509_sign(cert.get(),key.get(),EVP_sha256())<=0)return false;
     return SSL_CTX_use_certificate(ctx,cert.get())==1&&
         SSL_CTX_use_PrivateKey(ctx,key.get())==1&&SSL_CTX_check_private_key(ctx)==1&&
-        certificatePin(cert.get(),invite.pin);
+        (!pinned||certificatePin(cert.get(),invite.pin));
 }
 bool safeName(std::string_view name){
     return !name.empty()&&name.size()<=64&&
@@ -304,8 +409,8 @@ bool endpoint(std::string_view text,std::uint16_t port,sockaddr_in& a)noexcept{
     a={};a.sin_family=AF_INET;a.sin_port=htons(port);
     return inet_pton(AF_INET,ip.data(),&a.sin_addr)==1;
 }
-Sock listener(std::string_view address,std::uint16_t& port){
-    sockaddr_in a{};if(!endpoint(address,0,a))return Sock{};
+Sock listenerAt(std::string_view address,std::uint16_t requested,std::uint16_t& port){
+    sockaddr_in a{};if(!endpoint(address,requested,a))return Sock{};
     Sock sock(::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
     if(!sock||!nonblocking(sock.value)||
        bind(sock.value,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0||
@@ -317,6 +422,13 @@ Sock listener(std::string_view address,std::uint16_t& port){
 #endif
     if(getsockname(sock.value,reinterpret_cast<sockaddr*>(&a),&n)!=0)return Sock{};
     port=ntohs(a.sin_port);return sock;
+}
+Sock listener(std::string_view address,std::uint16_t& port){
+    const auto preferred=port;
+    // For rotation, try the exact released endpoint without unsafe port-sharing
+    // socket options. If unavailable, publish the actual fresh ID honestly.
+    if(preferred){auto sock=listenerAt(address,preferred,port);if(sock)return sock;}
+    return listenerAt(address,0,port);
 }
 Sock connectSocket(std::string_view address,std::uint16_t port,Deadline end,const std::atomic<bool>* stop){
     sockaddr_in a{};if(!port||!endpoint(address,port,a))return Sock{};
@@ -398,7 +510,7 @@ std::optional<LanInvite> LanInvite::parsePhoneLink(std::string_view text){
     return parsePinnedLink(text,LanAuth::phonePinned,"arsonremote://");
 }
 std::string LanInvite::sessionId()const{
-    if(auth!=LanAuth::supportPsk||!privateIpv4(address)||!port)return {};
+    if((auth!=LanAuth::supportPsk&&auth!=LanAuth::supportPake)||!privateIpv4(address)||!port)return {};
     sockaddr_in a{};
     if(!endpoint(address,port,a))return {};
     const auto ip=ntohl(a.sin_addr.s_addr);
@@ -408,7 +520,9 @@ std::string LanInvite::sessionId()const{
     return base32(bytes);
 }
 std::string LanInvite::password()const{
-    if(auth!=LanAuth::supportPsk||sessionId().empty())return {};
+    if(sessionId().empty())return {};
+    if(auth==LanAuth::supportPake)return validShortPassword(shortCode)?shortCode:std::string{};
+    if(auth!=LanAuth::supportPsk)return {};
     std::array<unsigned char,16> raw{};
     if(!unhexToken(token,raw))return {};
     auto result=base32(raw);OPENSSL_cleanse(raw.data(),raw.size());return result;
@@ -428,6 +542,20 @@ std::optional<LanInvite> LanInvite::parseSupportCredentials(std::string_view id,
     if(!ok)return {};
     return out;
 }
+bool LanInvite::validShortPassword(std::string_view code)noexcept{
+    return code.size()>=6&&code.size()<=8&&std::all_of(code.begin(),code.end(),[](char ch){return ch>='0'&&ch<='9';});
+}
+std::optional<LanInvite> LanInvite::parseShortSupportCredentials(std::string_view id,std::string_view password){
+    if(!validShortPassword(password))return {};
+    std::array<unsigned char,6> endpointBytes{};
+    if(!decode32(id,endpointBytes))return {};
+    LanInvite out;out.auth=LanAuth::supportPake;
+    out.address=std::to_string(endpointBytes[0])+"."+std::to_string(endpointBytes[1])+"."+
+        std::to_string(endpointBytes[2])+"."+std::to_string(endpointBytes[3]);
+    out.port=static_cast<std::uint16_t>((unsigned(endpointBytes[4])<<8)|endpointBytes[5]);
+    if(!privateIpv4(out.address)||!out.port)return {};
+    out.shortCode=password;return out;
+}
 std::shared_ptr<LanSession> LanSession::start(std::string address){
     return startMode(std::move(address),LanAuth::pinnedInvite);
 }
@@ -437,10 +565,24 @@ std::shared_ptr<LanSession> LanSession::startSupport(std::string address){
 std::shared_ptr<LanSession> LanSession::startPhone(std::string address){
     return startMode(std::move(address),LanAuth::phonePinned);
 }
-LanSession::~LanSession(){OPENSSL_cleanse(invite_.token.data(),invite_.token.size());}
-std::shared_ptr<LanSession> LanSession::startMode(std::string address,LanAuth auth){
+bool LanSession::shortSupportAvailable()noexcept{
+#if defined(ARMIX_ARSONLINK_PAKE)
+    return true;
+#else
+    return false;
+#endif
+}
+std::shared_ptr<LanSession> LanSession::startShortSupport(std::string address,std::string password,std::uint16_t preferredPort){
+    if(!shortSupportAvailable()||(!password.empty()&&!LanInvite::validShortPassword(password)))return {};
+    return startMode(std::move(address),LanAuth::supportPake,std::move(password),preferredPort);
+}
+LanSession::~LanSession(){
+    OPENSSL_cleanse(invite_.token.data(),invite_.token.size());
+    if(!invite_.shortCode.empty())OPENSSL_cleanse(invite_.shortCode.data(),invite_.shortCode.size());
+}
+std::shared_ptr<LanSession> LanSession::startMode(std::string address,LanAuth auth,std::string password,std::uint16_t preferredPort){
     if(!privateIpv4(address))return {};
-    auto session=std::shared_ptr<LanSession>(new LanSession(std::move(address),auth));
+    auto session=std::shared_ptr<LanSession>(new LanSession(std::move(address),auth,std::move(password),preferredPort));
     try {
         // Worker owns shared state only. Control teardown never joins.
         std::thread([session]{session->run();}).detach();
@@ -465,6 +607,13 @@ void LanSession::decline()noexcept{
     if(!consent_.compare_exchange_strong(expected,-1,std::memory_order_acq_rel))stop();
 }
 void LanSession::stop()noexcept{stop_.store(true,std::memory_order_release);}
+bool LanSession::stopIfUnused()noexcept{
+    const auto p=phase();
+    if(p!=LanPhase::starting&&p!=LanPhase::inviting)return false;
+    unsigned expected=0;
+    if(!admission_.compare_exchange_strong(expected,2,std::memory_order_acq_rel))return false;
+    stop();return true;
+}
 bool LanSession::takeRequest(LanFrame& out)noexcept{
     return active()&&incoming_.tryPop(out);
 }
@@ -477,11 +626,15 @@ void LanSession::run()noexcept{
         Network network;if(!network.ready)return false;
         auto ctx=createContext(true);if(!ctx)return false;
         invite_.address=address_;invite_.auth=auth_;
-        const bool support=auth_==LanAuth::supportPsk,phone=auth_==LanAuth::phonePinned;
+        const bool support=auth_==LanAuth::supportPsk,phone=auth_==LanAuth::phonePinned,pake=auth_==LanAuth::supportPake;
         const std::size_t tokenOffset=phone?phoneHello.size():0, nameOffset=tokenOffset+33;
         PskMaterial psk;
         if(support){if(!randomToken(invite_)||!configuredSupport(ctx.get(),true))return false;}
-        else if(!ephemeralIdentity(ctx.get(),invite_))return false;
+        else if(pake){
+            if(!shortSupportAvailable()||!configuredShortSupport(ctx.get())||
+               (invite_.shortCode.empty()&&!generateShortPassword(invite_.shortCode))||
+               !LanInvite::validShortPassword(invite_.shortCode)||!ephemeralIdentity(ctx.get(),invite_,false))return false;
+        }else if(!ephemeralIdentity(ctx.get(),invite_))return false;
         auto listenSock=listener(address_,invite_.port);if(!listenSock)return false;
         if(support&&!psk.from(invite_))return false;
         inviteReady_.store(true,std::memory_order_release);
@@ -500,11 +653,17 @@ void LanSession::run()noexcept{
             if(tls&&attach(tls.get(),peer.value)&&
                tlsAction(tls.get(),peer.value,[&]{return SSL_accept(tls.get());},handshake,&stop_)&&
                (!support||supportAuthenticated(tls.get()))&&
+               (!pake||confirmPake(tls.get(),peer.value,invite_,true,handshake,&stop_))&&
                receiveFrame(tls.get(),peer.value,hello,handshake,&stop_)&&
-               (support?(hello.view().starts_with("SUPPORT\t")&&safeName(hello.view().substr(8))):
+               (pake?(hello.view().starts_with(pakeHello)&&safeName(hello.view().substr(pakeHello.size()))):
+                support?(hello.view().starts_with("SUPPORT\t")&&safeName(hello.view().substr(8))):
                 (hello.size>nameOffset&&(!phone||hello.view().starts_with(phoneHello))&&hello.bytes[tokenOffset+32]=='\n'&&
                  CRYPTO_memcmp(hello.bytes.data()+tokenOffset,invite_.token.data(),32)==0&&safeName(hello.view().substr(nameOffset))))){
-                const auto name=hello.view().substr(support?8:nameOffset);
+                unsigned unused=0;
+                if(!admission_.compare_exchange_strong(unused,1,std::memory_order_acq_rel)){
+                    OPENSSL_cleanse(hello.bytes.data(),hello.bytes.size());return true;
+                }
+                const auto name=hello.view().substr(pake?pakeHello.size():support?8:nameOffset);
                 if(support){SSL_set_app_data(tls.get(),nullptr);OPENSSL_cleanse(psk.key.data(),psk.key.size());}
                 std::copy(name.begin(),name.end(),label_.begin());
                 labelReady_.store(true,std::memory_order_release);
@@ -630,6 +789,24 @@ bool LanClient::connectSupport(const LanInvite& invite,std::string_view name,con
     // TLS 1.3 PSK binder and both Finished messages authenticate the peer.
     LanFrame answer;
     if(!sendText(ssl.get(),sock.value,std::string("SUPPORT\t")+std::string(name),end,stop)||
+       !receiveFrame(ssl.get(),sock.value,answer,end,stop)||answer.view()!=ackWait)return false;
+    impl_->socket=std::move(sock);impl_->ctx=std::move(ctx);impl_->tls=std::move(ssl);return true;
+}
+bool LanClient::connectShortSupport(const LanInvite& invite,std::string_view name,const std::atomic<bool>* stop){
+    disconnect();
+    if(!LanSession::shortSupportAvailable()||!impl_->network.ready||!safeName(name)||
+       invite.auth!=LanAuth::supportPake||!LanInvite::validShortPassword(invite.shortCode)||invite.sessionId().empty())return false;
+    const auto end=Clock::now()+4s;
+    auto sock=connectSocket(invite.address,invite.port,end,stop);if(!sock)return false;
+    auto ctx=createContext(false);if(!ctx||!configuredShortSupport(ctx.get()))return false;
+    Tls ssl(SSL_new(ctx.get()),SSL_free);
+    if(!ssl||!attach(ssl.get(),sock.value)||
+       !tlsAction(ssl.get(),sock.value,[&]{return SSL_connect(ssl.get());},end,stop)||
+       !confirmPake(ssl.get(),sock.value,invite,false,end,stop))return false;
+    // Only AFTER PAKE mutual proof and channel binding may the peer see the
+    // helper's display name. Short code is never sent on the wire.
+    LanFrame answer;
+    if(!sendText(ssl.get(),sock.value,std::string(pakeHello)+std::string(name),end,stop)||
        !receiveFrame(ssl.get(),sock.value,answer,end,stop)||answer.view()!=ackWait)return false;
     impl_->socket=std::move(sock);impl_->ctx=std::move(ctx);impl_->tls=std::move(ssl);return true;
 }

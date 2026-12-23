@@ -54,10 +54,11 @@ public:
 
     bool begin(std::string address){return beginSession(std::move(address),LanAuth::pinnedInvite);}
     bool beginSupport(std::string address){return beginSession(std::move(address),LanAuth::supportPsk);}
+    bool beginShortSupport(std::string address,std::string password={},std::uint16_t preferredPort=0){return beginSession(std::move(address),LanAuth::supportPake,std::move(password),preferredPort);}
     bool beginPhone(std::string address){return beginSession(std::move(address),LanAuth::phonePinned);}
-    bool beginSession(std::string address,LanAuth auth){
+    bool beginSession(std::string address,LanAuth auth,std::string password={},std::uint16_t preferredPort=0){
         if(!snapshot_||!dispatch_||generation_==UINT64_MAX||(session_&&!session_->done()))return false;
-        auto candidate=auth==LanAuth::supportPsk?LanSession::startSupport(std::move(address)):
+        auto candidate=auth==LanAuth::supportPake?LanSession::startShortSupport(std::move(address),std::move(password),preferredPort):auth==LanAuth::supportPsk?LanSession::startSupport(std::move(address)):
             auth==LanAuth::phonePinned?LanSession::startPhone(std::move(address)):LanSession::start(std::move(address));
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
@@ -91,6 +92,7 @@ public:
     void decline()noexcept{
         granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;if(session_)session_->decline();
     }
+    bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
         granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;if(session_)session_->stop();

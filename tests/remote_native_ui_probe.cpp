@@ -63,16 +63,16 @@ int main(int argc,char** argv){
         for(int i=0;i<c.getNumChildComponents();++i)self(self,*c.getChildComponent(i));
     };
     checkText(checkText,coordinator.workspace());checkText(checkText,coordinator.toolbar());
-    png(mixer,out.getChildFile("arsonlink-support-idle-1078x890.png"));
-    auto* ask=buttonId("arsonlink.ask");require(ask&&ask->isShowing(),"actual owner action in dedicated workspace");ask->onClick();
+    require(!buttonId("arsonlink.ask"),"no extra start invitation action");
     auto* ownId=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.supportId"));
     auto* ownPassword=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.supportPassword"));
     require(ownId&&ownPassword,"actual ID and password fields");
     for(int i=0;i<100&&ownPassword->getText().isEmpty();++i){
         coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
     }
-    require(ownId->getText().length()==10&&ownPassword->getText().length()==26&&
-        bool(armix::remote::LanInvite::parseSupportCredentials(ownId->getText().toStdString(),ownPassword->getText().toStdString())),"actual support credentials parse");
+    require(ownId->getText().length()==10&&ownPassword->getText().length()==8&&
+        bool(armix::remote::LanInvite::parseShortSupportCredentials(ownId->getText().toStdString(),ownPassword->getText().toStdString())),"actual support credentials parse");
+    require(!ownPassword->isReadOnly()&&ownId->isReadOnly(),"owner password editable, ID read-only");
     require(!find(find,mixer,"arsonlink.shareLink"),"support has no legacy QR/link");
     auto* copy=buttonId("arsonlink.copyLink");require(copy&&copy->isEnabled(),"copy both actual credentials");
     // Check actual owned UI copy semantics; never log credentials or archive
@@ -83,6 +83,16 @@ int main(int argc,char** argv){
         copiedId==ownId->getText()&&copiedPassword==ownPassword->getText(),"clipboard exact credential lines");
     juce::SystemClipboard::copyTextToClipboard({});
     checkText(checkText,coordinator.workspace());
+    const auto previousId=ownId->getText(),previousPassword=ownPassword->getText();
+    const auto newPassword=previousPassword=="734821"?"834721":"734821";
+    ownPassword->setText(newPassword,true);
+    require(!copy->isEnabled(),"dirty password cannot be copied");
+    ownPassword->onReturnKey();
+    for(int i=0;i<150&&(!copy->isEnabled()||ownPassword->getText()!=newPassword);++i){
+        coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    }
+    require(copy->isEnabled()&&ownPassword->getText()==newPassword&&bool(armix::remote::LanInvite::parseShortSupportCredentials(ownId->getText().toStdString(),newPassword)),"actual password rotation and receipt");
+    require(ownId->getText().isNotEmpty(),"actual ID refreshed atomically");
     auto proof=[&](const juce::File& file){
         auto image=mixer.createComponentSnapshot(mixer.getLocalBounds(),true,1.f);
         juce::Graphics g(image);
@@ -95,8 +105,25 @@ int main(int argc,char** argv){
     proof(out.getChildFile("arsonlink-support-credentials-1078x890.png"));
     mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
     proof(out.getChildFile("arsonlink-support-credentials-760x620.png"));
+    auto* join=buttonId("arsonlink.join");auto* paste=buttonId("arsonlink.pasteCredentials");require(join&&paste&&paste->isEnabled(),"helper form available during own unused invitation");
+    auto friendHost=armix::remote::LanSession::startShortSupport("127.0.0.1");
+    require(bool(friendHost),"real friend host starts");
+    armix::remote::LanInvite friendInvite;
+    for(int i=0;i<150&&!friendHost->invite(friendInvite);++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    require(!friendInvite.sessionId().empty(),"friend credential receipt");
+    juce::SystemClipboard::copyTextToClipboard("ID: "+juce::String(friendInvite.sessionId())+"\nPassword: "+juce::String(friendInvite.password()));paste->onClick();
+    require(join->isEnabled(),"real credentials accepted in helper form while own invite waits");
+    juce::SystemClipboard::copyTextToClipboard({});
+    join->onClick();
+    for(int i=0;i<250&&friendHost->phase()!=armix::remote::LanPhase::awaitingConsent;++i){
+        coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(friendHost->phase()==armix::remote::LanPhase::awaitingConsent,"own unused listener retired and real outgoing PAKE reaches friend consent");
+    for(int i=0;i<30;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);}
     auto* stop=buttonId("arsonlink.stop");require(stop&&stop->isShowing(),"Stop present");stop->onClick();
     for(int i=0;i<100;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(10);}
+    friendHost->stop();
     require(ownId->getText().isEmpty()&&ownPassword->getText().isEmpty(),"one-use credentials removed after Stop");
     require(NativeRemoteHelpPanel::parseSupportClipboard("ID: TEST-ID\r\nPassword: TEST-PASS\r\n",copiedId,copiedPassword)&&copiedId=="TEST-ID"&&copiedPassword=="TEST-PASS","clipboard CRLF");
     require(!NativeRemoteHelpPanel::parseSupportClipboard("ID: x\nPassword: y\nextra",copiedId,copiedPassword)&&copiedId=="TEST-ID","clipboard rejects extra lines, outputs intact");
