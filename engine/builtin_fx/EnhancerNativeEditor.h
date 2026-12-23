@@ -339,18 +339,18 @@ private:
         image(g,"meter_housing_png",{x,y,184,360});
         for(unsigned side=0;side<2;++side){
             const float sx=x+6+25+38*float(side);
-            juce::ColourGradient ramp(juce::Colour(0xfff74c25),sx,y+28,juce::Colour(0xff51ff28),sx,y+313,false);
+            juce::ColourGradient ramp(juce::Colour(0xfff74c25),sx,y+37,juce::Colour(0xff51ff28),sx,y+322,false);
             ramp.addColour(.22,juce::Colour(0xffffae25));ramp.addColour(.45,juce::Colour(0xffffff50));ramp.addColour(.68,juce::Colour(0xffbdff25));
             for(int row=0;row<meterRows;++row){
                 const int fromBottom=meterRows-1-row;
                 if(look.lampsOn&&(fromBottom<meters[side].lit||fromBottom==meters[side].markerRow(meterRows)))g.setGradientFill(ramp);
                 else g.setColour(juce::Colour(0xff12202b));
-                g.fillRect(sx-1,y+28+row*14.4f-1,20.f,13.f);
+                g.fillRect(sx-1,y+37+row*14.4f-1,20.f,13.f);
             }
         }
-        image(g,"meter_grille_20x2_png",{x+6,y,184,360});
+        image(g,"meter_grille_20x2_png",{x+6,y+9,184,360});
         g.setFont(juce::FontOptions(20.f));g.setColour(juce::Colour(0xfff2f3f5));
-        for(int i=0;i<=5;++i)g.drawText(juce::String(-12*i),juce::Rectangle<float>{1697,y+17+56.f*i,66,28},juce::Justification::centred);
+        for(int i=0;i<=5;++i)g.drawText(juce::String(-12*i),juce::Rectangle<float>{1697,y+26+56.f*i,66,28},juce::Justification::centred);
     }
     void timerCallback()override{
         enhancer::Insert::Observation o;
