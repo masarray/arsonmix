@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeMixerPilotWindow.h"
 #include "NativeRemoteHelpCoordinator.h"
+#include "NativeRemoteInviteQr.h"
 #include "../src/EmbeddedInterLookAndFeel.h"
 #include <iostream>
 #include <cstdlib>
@@ -101,7 +102,40 @@ int main(int argc,char** argv){
     require(!NativeRemoteHelpPanel::parseSupportClipboard("ID: x\nPassword: y\nextra",copiedId,copiedPassword)&&copiedId=="TEST-ID","clipboard rejects extra lines, outputs intact");
     auto* phone=buttonId("arsonlink.mode.phone");require(phone&&phone->isShowing(),"separate HP context");
     phone->onClick();require(!ownId->isShowing()&&!ownPassword->isShowing(),"HP context does not leak support credentials");
-    png(mixer,out.getChildFile("arsonlink-phone-unavailable-760x620.png"));
+    auto* phoneStart=buttonId("arsonlink.phone.start");
+    require(phoneStart&&phoneStart->isShowing(),"phone pairing action visible");
+    require(phoneStart->isEnabled(),"CI private LAN endpoint supports phone pairing");
+    phoneStart->onClick();
+    auto panelFind=[&](auto&& self,juce::Component& c)->NativeRemoteHelpPanel*{
+        if(auto* panel=dynamic_cast<NativeRemoteHelpPanel*>(&c))return panel;
+        for(int n=0;n<c.getNumChildComponents();++n)if(auto* found=self(self,*c.getChildComponent(n)))return found;
+        return nullptr;
+    };
+    auto* phonePanel=panelFind(panelFind,coordinator.workspace());require(phonePanel,"phone presentation");
+    for(int i=0;i<100&&phonePanel->phoneQrBounds().isEmpty();++i){
+        coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    }
+    require(!phonePanel->phoneQrBounds().isEmpty()&&!ownId->isShowing()&&!ownPassword->isShowing(),"real phone-only QR");
+    // Independently decode the actual full raster privately, then discard
+    // private files from CI. Public preview uses a synthetic same-schema QR.
+    auto phoneProof=[&](const juce::String& size){
+        png(mixer,out.getChildFile("private-phone-test-"+size+".png"));
+        auto image=mixer.createComponentSnapshot(mixer.getLocalBounds(),true,1.f);
+        const auto box=mixer.getLocalArea(phonePanel,phonePanel->phoneQrBounds());
+        auto placeholder=makeRemoteInviteQr("arsonremote://192.168.1.8:43123/v1#"+juce::String::repeatedString("a",64)+":"+juce::String::repeatedString("b",32));
+        require(placeholder.isValid(),"synthetic non-live QR for published raster");
+        const int factor=std::min(box.getWidth()/placeholder.getWidth(),box.getHeight()/placeholder.getHeight());
+        require(factor>0,"phone QR integer module rendering");
+        juce::Graphics g(image);g.setColour(juce::Colours::white);g.fillRect(box);
+        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+        g.drawImage(placeholder,box.withSizeKeepingCentre(placeholder.getWidth()*factor,placeholder.getHeight()*factor).toFloat(),juce::RectanglePlacement::stretchToFit);
+        auto stream=out.getChildFile("arsonlink-phone-qr-"+size+".png").createOutputStream();
+        require(bool(stream)&&juce::PNGImageFormat().writeImageToStream(image,*stream),"safe phone preview");
+    };
+    phoneProof("760x620");mixer.setSize(1078,890);phoneProof("1078x890");
+    auto* phoneStop=buttonId("arsonlink.stop");require(phoneStop&&phoneStop->isShowing(),"phone Stop visible");phoneStop->onClick();
+    for(int i=0;i<100;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(10);}
+    require(phonePanel->phoneQrBounds().isEmpty(),"phone QR removed after revoke");
     auto* help=buttonId("arsonlink.mode.help");require(help&&help->isShowing(),"separate help context");help->onClick();
     mixer.closeRemoteWorkspace();require(!coordinator.toolbar().isVisible()&&!coordinator.workspace().isVisible(),"return to mixer, context clears");
     mixer.setSize(1078,890);

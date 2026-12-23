@@ -21,13 +21,15 @@ struct RemoteHelpViewData final {
     juce::String invitationLink;
     juce::Image invitationQr;
     juce::String supportId,supportPassword;
+    bool phoneAvailable=false,phoneSession=false;
+    juce::Image phoneQr;
 };
 
 struct RemoteHelpPorts final {
     // All methods are message-thread assignments to the local controller.
     // The owner validates session/revision and local consent. The UI never
     // creates a credential, grants a role or opens a network connection.
-    std::function<void()> onStartInvite;
+    std::function<void()> onStartInvite,onStartPhone;
     std::function<void(juce::String,juce::String)> onJoin;
     std::function<void(armix::remote::HelpScope,std::uint64_t,std::uint64_t)> onApprove;
     std::function<void(std::uint64_t,std::uint64_t)> onDecline,onOpenMirror,onRestore;
@@ -137,7 +139,9 @@ public:
             if(peer.isNotEmpty())description+=" | "+peer;
             description+=" | "+scopeName(id,in.scope);
         }
-        const auto shown=phoneSelected_?loc(id,"Phone control not available","Remote HP belum tersedia"):description;
+        const auto shown=phoneSelected_?(d.phoneSession?description:
+            (d.phoneAvailable?loc(id,"Wi-Fi local","Wi-Fi lokal"):loc(id,"Phone control not available","Remote HP belum tersedia"))):
+            (description+" | "+loc(id,"Local network","Jaringan lokal"));
         if(open.getButtonText()!=shown)open.setButtonText(shown);
         open.setTitle(description+" | "+loc(id,"Open help","Buka bantuan"));
         open.setTooltip(description);
@@ -198,10 +202,10 @@ public:
         setupLabel(status,18.f,true,0xff81edd3);
         for(auto* l:labels())addChildComponent(*l);
         for(auto* btn:buttons()){addChildComponent(*btn);panelRibbonGlass(*btn);}
-        for(auto* btn:{&ask,&request,&approve,&copyLink,&openMixer,&close}){
+        for(auto* btn:{&ask,&request,&approve,&copyLink,&openMixer,&close,&startPhone}){
             btn->getProperties().remove("armixRibbonGlass");panelPrimary(*btn);
         }
-        ask.setComponentID("arsonlink.ask");request.setComponentID("arsonlink.join");pasteCredentials.setComponentID("arsonlink.pasteCredentials");
+        startPhone.setComponentID("arsonlink.phone.start");ask.setComponentID("arsonlink.ask");request.setComponentID("arsonlink.join");pasteCredentials.setComponentID("arsonlink.pasteCredentials");
         approve.setComponentID("arsonlink.approve");decline.setComponentID("arsonlink.decline");
         stop.setComponentID("arsonlink.stop");copyLink.setComponentID("arsonlink.copyLink");
         openMixer.setComponentID("arsonlink.openMixer");restore.setComponentID("arsonlink.restore");
@@ -226,6 +230,7 @@ public:
         targetPassword.setPasswordCharacter('*');
         targetId.onTextChange=targetPassword.onTextChange=[this]{if(pasteFeedback!=0){pasteFeedback=0;setLabel(rightNote,joinNote());}syncJoinEnabled();};
         pasteCredentials.onClick=[this]{pasteSupportCredentials();};
+        startPhone.onClick=[this]{if(phoneMode&&mayStartPhone()&&startPhone.isEnabled()&&onStartPhone)onStartPhone();};
         ask.onClick=[this]{
             if(phoneMode||!mayStart())return;
             if(side!=Side::owner&&onSide)onSide(Side::owner);
@@ -236,7 +241,7 @@ public:
                 onJoinCredentials(targetId.getText().trim(),targetPassword.getText());
         };
         copyLink.onClick=[this]{if(credentialsReady())send(Action::copyLink);};
-        approve.onClick=[this]{send(face.approveFull?Action::approveFull:Action::approveLimited);};
+        approve.onClick=[this]{send(phoneMode?Action::approveLimited:(face.approveFull?Action::approveFull:Action::approveLimited));};
         decline.onClick=[this]{send(Action::decline);};stop.onClick=[this]{send(Action::stop);};
         openMixer.onClick=[this]{send(Action::openMixer);};restore.onClick=[this]{send(Action::restore);};
         close.onClick=[this]{send(Action::closePanel);};
@@ -249,6 +254,7 @@ public:
     // legacy invitation URI field is displayed or accepted by this UI.
     std::function<void(juce::String,juce::String)> onJoin;
     std::function<void(juce::String,juce::String)> onJoinCredentials;
+    std::function<void()> onStartPhone;
     void reset(){pasteFeedback=0;targetId.clear();targetPassword.clear();}
     void setEmbedded(bool value=true){if(embedded!=value){embedded=value;updateLayoutAndButtons();repaint();}}
     void setPhoneMode(bool value){
@@ -256,6 +262,7 @@ public:
         phoneMode=value;reset();updateLayoutAndButtons();repaint();
     }
     bool isPhoneMode()const noexcept{return phoneMode;}
+    juce::Rectangle<int> phoneQrBounds()const noexcept{return phoneQrBox;}
     // Strict owner-copy envelope, with CRLF support. Do not accept partial
     // credentials or mutate output fields on failure. Clipboard text is
     // bounded before parsing and never logged.
@@ -278,8 +285,11 @@ public:
         const auto previous=phase;
         phase=next.phase;side=where;indonesian=id;enabled=available;
         face=remote_help::makeFace(next);
+        phoneAvailable=d.phoneAvailable;phoneSession=d.phoneSession;
+        phoneQr=(phoneSession&&where==Side::owner&&phase==Phase::inviting&&!next.stopPending)?d.phoneQr:juce::Image();
+        phonePeerLabel=remote_help::boundedText(d.peerLabel,64);
         if((previous==Phase::idle||armix::remote::terminal(previous))&&phase!=previous)reset();
-        const bool showCredentials=where==Side::owner&&phase==Phase::inviting&&d.inviteReady&&
+        const bool showCredentials=!phoneSession&&where==Side::owner&&phase==Phase::inviting&&d.inviteReady&&
             d.supportId.isNotEmpty()&&d.supportPassword.isNotEmpty()&&!next.stopPending;
         // Read-only fields are cleared on revoke / expiry / consent; no URI,
         // QR, or helper credentials leak through the support presentation.
@@ -340,6 +350,18 @@ public:
         }else art.drawUtilityMetal(g,getLocalBounds());
         if(!statusBox.isEmpty())NativePanelLook::lcd(g,statusBox.toFloat(),juce::Colour(0xff080e11),
             juce::Colour(0xff111d21),juce::Colour(0xff344950));
+        // Actual host-side phone invitation only. Keep each QR module at an
+        // exact integer pixel size, including the encoded quiet zone.
+        if(phoneMode&&phoneSession&&phase==Phase::inviting&&phoneQr.isValid()&&!phoneQrBox.isEmpty()){
+            const int factor=juce::jmin(phoneQrBox.getWidth()/phoneQr.getWidth(),phoneQrBox.getHeight()/phoneQr.getHeight());
+            if(factor>0){
+                juce::Graphics::ScopedSaveState state(g);g.setOpacity(1.f);
+                const auto moduleArea=phoneQrBox.withSizeKeepingCentre(phoneQr.getWidth()*factor,phoneQr.getHeight()*factor);
+                g.setColour(juce::Colours::white);g.fillRect(phoneQrBox);
+                g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+                g.drawImage(phoneQr,moduleArea.toFloat(),juce::RectanglePlacement::stretchToFit);
+            }
+        }
     }
 private:
     const HardwareArtwork& art;
@@ -371,22 +393,25 @@ private:
     LinkLook look;
     juce::Label eyebrow,heading,summary,detail,status,note,rightEyebrow,rightTitle,rightSummary,rightNote,
         ownIdLabel,ownPassLabel,targetIdLabel,targetPassLabel;
-    juce::TextButton ask,request,pasteCredentials,copyLink,approve,decline,stop,openMixer,restore,close;
+    juce::TextButton ask,request,pasteCredentials,copyLink,approve,decline,stop,openMixer,restore,close,startPhone;
     juce::TextEditor supportId,supportPassword,targetId,targetPassword;
-    juce::String sessionTitle,sessionSummary,sessionStatus,sessionDetail;
+    juce::String sessionTitle,sessionSummary,sessionStatus,sessionDetail,phonePeerLabel;
+    juce::Image phoneQr;
     remote_help::Face face{};
     Side side=Side::owner;
     Phase phase=Phase::idle;
-    bool indonesian=true,enabled=false,embedded=false,phoneMode=false,fullScope=false;
-    juce::Rectangle<int> statusBox,card;
+    bool indonesian=true,enabled=false,embedded=false,phoneMode=false,fullScope=false,phoneAvailable=false,phoneSession=false;
+    juce::Rectangle<int> statusBox,card,phoneQrBox;
     int pasteFeedback=0;
 
     std::array<juce::Label*,14> labels(){return {&eyebrow,&heading,&summary,&detail,&status,&note,&rightEyebrow,&rightTitle,&rightSummary,&rightNote,&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel};}
-    std::array<juce::TextButton*,10> buttons(){return {&ask,&request,&pasteCredentials,&copyLink,&approve,&decline,&stop,&openMixer,&restore,&close};}
+    std::array<juce::TextButton*,11> buttons(){return {&ask,&request,&pasteCredentials,&copyLink,&approve,&decline,&stop,&openMixer,&restore,&close,&startPhone};}
     std::array<juce::TextEditor*,4> editors(){return {&supportId,&supportPassword,&targetId,&targetPassword};}
     juce::String L(const char* en,const char* in)const{return remote_help::loc(indonesian,en,in);}
-    bool mayStart()const{return enabled&&(phase==Phase::idle||armix::remote::terminal(phase));}
-    bool credentialsReady()const{return side==Side::owner&&phase==Phase::inviting&&face.copyLink&&
+    bool sessionBusy()const noexcept{return phase!=Phase::idle&&!armix::remote::terminal(phase);}
+    bool mayStart()const{return enabled&&!sessionBusy();}
+    bool mayStartPhone()const{return enabled&&phoneAvailable&&!sessionBusy();}
+    bool credentialsReady()const{return !phoneSession&&side==Side::owner&&phase==Phase::inviting&&face.copyLink&&
         supportId.getText().isNotEmpty()&&supportPassword.getText().isNotEmpty();}
     static void setupLabel(juce::Label& l,float size,bool bold,juce::uint32 colour){
         l.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,bold));l.setColour(juce::Label::textColourId,juce::Colour(colour));
@@ -417,7 +442,14 @@ private:
         return L("Your friend grants access before control begins.","Teman memberi izin sebelum mixer dapat diatur.");
     }
     bool wired(Action a)const{return onCanAction&&onCanAction(a);}
-    void send(Action a){if(!phoneMode&&remote_help::permits(face,a)&&wired(a)&&onAction)onAction(a);}
+    void send(Action a){
+        // The current view may never dispatch the other role's actions.
+        // The canonical host still validates the accepted lease/scope.
+        if(phoneMode){
+            if(!phoneSession||(a!=Action::approveLimited&&a!=Action::decline&&a!=Action::stop&&a!=Action::closePanel))return;
+        }else if(phoneSession&&sessionBusy())return;
+        if(remote_help::permits(face,a)&&wired(a)&&onAction)onAction(a);
+    }
     struct Column final{
         juce::Rectangle<int> area;
         float scale=1.f;
@@ -479,7 +511,7 @@ private:
         // Keep the same retained children visible across the invitation
         // lifecycle. Credentials are never replaced by a demo string.
         for(auto* l:{&detail,&status})visible(*l,false);
-        for(auto* btn:{&approve,&decline,&openMixer})visible(*btn,false);
+        for(auto* btn:{&approve,&decline,&openMixer,&startPhone})visible(*btn,false);
         visible(restore,canRestore);restore.setEnabled(canRestore&&enabled&&wired(Action::restore));
         visible(close,terminal);close.setEnabled(true);
         visible(ask,!waiting);visible(copyLink,showCopy);visible(stop,waiting&&face.stopVisible);
@@ -523,7 +555,7 @@ private:
     void layoutSession(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
         for(auto* l:{&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel,&note,&rightEyebrow})visible(*l,false);
         for(auto* e:editors())visible(*e,false);
-        for(auto* btn:{&ask,&request,&pasteCredentials,&copyLink})visible(*btn,false);
+        for(auto* btn:{&ask,&request,&pasteCredentials,&copyLink,&startPhone})visible(*btn,false);
         const bool consent=phase==Phase::awaitingApproval&&side==Side::owner;
         const bool approveVisible=face.approveFull||face.approveLimited;
         const bool normalStop=face.stopVisible&&(!consent||!face.decline);
@@ -557,25 +589,132 @@ private:
         key(restore,face.restore);key(close,terminal);
         Column r(right,44+12+65+12+70);r.put(rightTitle,44);r.gap(12);r.put(rightSummary,65);r.gap(12);r.put(rightNote,70);
     }
-    void layoutPhone(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
-        for(auto* label:{&detail,&status,&rightEyebrow,&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel})visible(*label,false);
+    void hideRoleFields(){
+        for(auto* label:{&rightEyebrow,&ownIdLabel,&ownPassLabel,&targetIdLabel,&targetPassLabel})visible(*label,false);
         for(auto* editor:editors())visible(*editor,false);
-        for(auto* btn:buttons())visible(*btn,false);
+        for(auto* btn:{&ask,&request,&pasteCredentials,&copyLink,&openMixer,&restore,&close})visible(*btn,false);
+    }
+    void layoutOtherSession(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
+        // One active session only. Visiting the other context does not
+        // expose credentials or change the accepted session authorization.
+        hideRoleFields();
+        for(auto* l:{&detail,&status})visible(*l,false);
+        for(auto* btn:{&startPhone,&approve,&decline,&stop})visible(*btn,false);
         heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?23.f:29.f,true));
+        rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?21.f:27.f,true));
+        rightTitle.setJustificationType(juce::Justification::centredLeft);
+        rightSummary.setJustificationType(juce::Justification::centredLeft);
+        rightNote.setJustificationType(juce::Justification::centredLeft);
+        setLabel(eyebrow,phoneMode?L("PHONE REMOTE","REMOTE HP"):L("FRIEND HELP","BANTUAN TEMAN"));
+        setLabel(heading,phoneMode?L("Friend help is in progress","Bantuan teman sedang berlangsung"):
+            L("Phone remote is in progress","Remote HP sedang berlangsung"));
+        setLabel(summary,L("Only one session can run at a time.","Hanya satu sesi dapat berjalan dalam satu waktu."));
+        setLabel(note,L("Local mixer audio is unaffected.","Audio mixer lokal tetap berjalan."));
+        setLabel(rightTitle,L("Manage the current session","Kelola sesi yang sedang berjalan"));
+        setLabel(rightSummary,phoneMode?L("Return to Friend Help or end the session from the toolbar.",
+            "Kembali ke Bantuan teman atau akhiri sesi dari toolbar."):
+            L("Return to Phone Remote or disconnect from the toolbar.","Kembali ke Remote HP atau putuskan sesi dari toolbar."));
+        setLabel(rightNote,L("No new credentials or pairing QR are issued.","Tidak ada kredensial atau QR pairing baru."));
+        Column l(left,15+8+76+10+64+12+25);l.put(eyebrow,15);l.gap(8);l.put(heading,76);l.gap(10);l.put(summary,64);l.gap(12);l.put(note,25);
+        Column r(right,64+12+80+12+46);r.put(rightTitle,64);r.gap(12);r.put(rightSummary,80);r.gap(12);r.put(rightNote,46);
+    }
+    void layoutPhone(juce::Rectangle<int> left,juce::Rectangle<int> right,bool compact){
+        hideRoleFields();
+        visible(detail,false);
+        const bool pairing=phoneSession&&phase==Phase::inviting&&side==Side::owner;
+        const bool consent=phoneSession&&phase==Phase::awaitingApproval&&side==Side::owner;
+        const bool active=phoneSession&&phase==Phase::active;
+        const bool busy=phoneSession&&sessionBusy();
+        // No fake availability. The host advertises this role independently
+        // from help, and the callback is required before enabling Start.
+        const bool canOffer=!sessionBusy()&&phoneAvailable&&bool(onStartPhone)&&enabled;
+        const bool approveVisible=consent&&face.approveLimited;
+        const bool cancelVisible=consent&&face.decline;
+        const bool stopVisible=busy&&face.stopVisible&&(!consent||!cancelVisible);
+        visible(startPhone,canOffer);startPhone.setEnabled(canOffer&&mayStartPhone());
+        visible(approve,approveVisible);approve.setEnabled(approveVisible&&enabled&&wired(Action::approveLimited));
+        visible(decline,cancelVisible);decline.setEnabled(cancelVisible&&enabled&&wired(Action::decline));
+        visible(stop,stopVisible);stop.setEnabled(stopVisible&&face.stopEnabled&&wired(Action::stop));
+        stop.getProperties().set("armixDanger",!pairing);
+        caption(startPhone,L("Start pairing","Mulai pairing"));caption(approve,L("Allow phone control","Izinkan kontrol HP"));
+        caption(decline,L("Decline","Tolak"));caption(stop,pairing?L("Cancel pairing","Batalkan pairing"):L("Disconnect phone","Putuskan HP"));
+        heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?23.f:29.f,true));
+        rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?21.f:27.f,true));
+        rightTitle.setJustificationType(juce::Justification::centredLeft);
+        rightSummary.setJustificationType(juce::Justification::centredLeft);
+        rightNote.setJustificationType(juce::Justification::centredLeft);
         setLabel(eyebrow,L("PHONE REMOTE","REMOTE HP"));
         setLabel(heading,L("Control the mixer from your phone","Kendalikan mixer dari HP"));
-        setLabel(summary,L("Phone and computer will use the same local Wi-Fi network.","HP dan komputer memakai jaringan Wi-Fi lokal yang sama."));
-        setLabel(note,L("Not available for testing yet.","Belum tersedia untuk uji."));
-        setLabel(rightTitle,L("Phone pairing","Pairing perangkat HP"));
-        setLabel(rightSummary,L("QR pairing is reserved for the phone controller.","QR hanya untuk pairing pengendali mixer dari HP."));
-        setLabel(rightNote,L("No device is connected. No pairing QR is issued.","Belum ada perangkat tersambung. QR pairing belum diterbitkan."));
-        Column l(left,15+8+55+10+72+12+25);l.put(eyebrow,15);l.gap(8);l.put(heading,55);l.gap(10);l.put(summary,72);l.gap(12);l.put(note,25);
-        Column r(right,44+12+72+12+46);r.put(rightTitle,44);r.gap(12);r.put(rightSummary,72);r.gap(12);r.put(rightNote,46);
+        setLabel(summary,L("Phone and computer use the same local Wi-Fi network.","HP dan komputer berada di jaringan Wi-Fi lokal yang sama."));
+        setLabel(note,canOffer?L("Scan the QR from the phone, then approve the device.","Pindai QR dari HP, lalu setujui perangkat."):
+            L("Not available for testing yet.","Belum tersedia untuk uji."));
+        setLabel(rightTitle,L("PHONE CONTROL PERMISSION","IZIN KONTROL HP"));
+        setLabel(rightSummary,L("Fader, pan and mute only.","Hanya fader, pan dan mute."));
+        setLabel(rightNote,L("No desktop or file access. Audio stays local.","Tidak membuka desktop atau file. Audio tetap lokal."));
+        if(pairing){
+            setLabel(heading,phoneQr.isValid()?L("Pair your phone","Sambungkan HP Anda"):L("Preparing pairing...","Menyiapkan pairing..."));
+            setLabel(summary,L("Use ArSon remote on the same Wi-Fi network.","Gunakan ArSon remote pada jaringan Wi-Fi yang sama."));
+            setLabel(note,phoneQr.isValid()?L("One-use invitation. Approve the device next.","Undangan sekali pakai. Setujui perangkat berikutnya."):
+                L("Waiting for the host to issue a pairing QR.","Menunggu host menerbitkan QR pairing."));
+            setLabel(rightTitle,phoneQr.isValid()?L("Scan with ArSon remote","Pindai dengan ArSon remote"):L("Waiting for pairing QR","Menunggu QR pairing"));
+            setLabel(rightSummary,L("Fader, pan and mute only.","Hanya fader, pan dan mute."));
+            setLabel(rightNote,L("QR is for the phone controller only.","QR khusus pengendali HP."));
+        }else if(consent){
+            setLabel(heading,L("Allow this phone?","Izinkan HP ini?"));
+            setLabel(summary,L("Only approve the device you scanned.","Pastikan ini perangkat yang Anda pindai."));
+            setLabel(note,L("You can disconnect the phone at any time.","Anda dapat memutuskan HP kapan saja."));
+            setLabel(rightTitle,L("Phone control","Kontrol HP"));
+            setLabel(rightSummary,L("Allow fader, pan and mute only.","Izinkan fader, pan dan mute saja."));
+            setLabel(rightNote,L("Audio continues on the computer.","Audio tetap berjalan di komputer."));
+        }else if(active){
+            setLabel(heading,L("Phone connected","HP terhubung"));
+            setLabel(summary,L("The phone controls the permitted mixer parameters.","HP mengatur parameter mixer yang diizinkan."));
+            setLabel(note,L("Disconnect to revoke controller access.","Putuskan HP untuk mencabut akses."));
+            setLabel(rightTitle,L("Phone control","Kontrol HP"));
+        }else if(busy){
+            setLabel(heading,remote_help::phaseName(indonesian,phase));
+            setLabel(summary,L("Local audio keeps running.","Audio lokal tetap berjalan."));
+            setLabel(note,sessionDetail);
+        }
+        const bool showStatus=consent||active||(busy&&!pairing);
+        setLabel(status,phonePeerLabel.isNotEmpty()?phonePeerLabel:sessionStatus);
+        visible(status,showStatus);
+        const int actionCount=int(canOffer)+int(approveVisible)+int(cancelVisible)+int(stopVisible);
+        Column l(left,15+8+60+10+66+12+(showStatus?58:0)+actionCount*52+38);
+        l.put(eyebrow,15);l.gap(8);l.put(heading,60);l.gap(10);l.put(summary,66);l.gap(12);
+        if(showStatus){statusBox=l.take(48);status.setBounds(statusBox.reduced(12,2));l.gap(10);}
+        auto key=[&](juce::TextButton& btn,bool show){if(show){l.put(btn,44);l.gap(8);}};
+        key(startPhone,canOffer);key(approve,approveVisible);key(decline,cancelVisible);key(stop,stopVisible);
+        l.put(note,38);
+        const int square=juce::jmin(228,juce::jmin(right.getWidth()-12,right.getHeight()-65));
+        if(pairing&&phoneQr.isValid()&&square>=phoneQr.getWidth()&&square>=phoneQr.getHeight()){
+            const auto lane=right.withSizeKeepingCentre(right.getWidth(),square+62);
+            phoneQrBox={lane.getCentreX()-square/2,lane.getY(),square,square};
+            rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
+            rightTitle.setJustificationType(juce::Justification::centred);
+            rightSummary.setJustificationType(juce::Justification::centred);
+            rightNote.setJustificationType(juce::Justification::centred);
+            rightTitle.setBounds(lane.withTop(phoneQrBox.getBottom()+6).withHeight(20));
+            rightSummary.setBounds(lane.withTop(phoneQrBox.getBottom()+26).withHeight(18));
+            rightNote.setBounds(lane.withTop(phoneQrBox.getBottom()+44).withHeight(18));
+            visible(rightTitle,true);visible(rightSummary,true);visible(rightNote,true);
+        }else{
+            // Never paint a mock or unscannable QR. At unusually small
+            // viewports ask the operator to enlarge the workspace.
+            if(pairing&&phoneQr.isValid())setLabel(rightNote,L("Enlarge the window to scan the pairing QR.","Perbesar jendela untuk memindai QR pairing."));
+            Column r(right,44+12+72+12+46);r.put(rightTitle,44);r.gap(12);r.put(rightSummary,72);r.gap(12);r.put(rightNote,46);
+        }
     }
     void updateLayoutAndButtons(){
         juce::Rectangle<int> left,right;bool compact=false;
-        baseGeometry(left,right,compact);statusBox={};
+        baseGeometry(left,right,compact);statusBox={};phoneQrBox={};
+        // Context switching is presentation only; canonical session owner
+        // remains whichever role started the authenticated session.
+        if(sessionBusy()&&phoneMode!=phoneSession){layoutOtherSession(left,right,compact);return;}
         if(phoneMode){layoutPhone(left,right,compact);return;}
+        rightTitle.setJustificationType(juce::Justification::centredLeft);
+        rightSummary.setJustificationType(juce::Justification::centredLeft);
+        rightNote.setJustificationType(juce::Justification::centredLeft);
         // Idle/terminal owner and helper forms coexist; no role-selection
         // popup. Ctrl/RTC authority remains on the existing coordinator.
         if(phase==Phase::idle||armix::remote::terminal(phase)||(side==Side::owner&&phase==Phase::inviting)){
@@ -604,15 +743,22 @@ public:
                 ports.onJoin(std::move(id),std::move(password));
             }
         };
+        panel_.onStartPhone=[this]{if(ports.onStartPhone&&panel_.isPhoneMode()&&data_.phoneAvailable)ports.onStartPhone();};
         toolbar_.onMode=[this](bool phone){
-            showDeck(nullptr);panel_.setPhoneMode(phone);toolbar_.setPhoneMode(phone);refreshToolbar();refreshPanel();
+            showDeck(nullptr);panel_.setPhoneMode(phone);toolbar_.setPhoneMode(phone);
+            if(phone&&onPhoneContext)onPhoneContext();
+            refreshToolbar();refreshPanel();
         };
         toolbar_.onOpen=[this]{showDeck(nullptr);open();};
         toolbar_.onStop=[this]{stop();};
         refreshToolbar();
     }
     ~NativeRemoteHelpPresentation()override{stopTimer();}
-    std::function<void()> onCloseWorkspace;
+    std::function<void()> onCloseWorkspace,onPhoneContext;
+    void setPhoneAvailable(bool ready){
+        if(data_.phoneAvailable==ready)return;
+        data_.phoneAvailable=ready;refreshToolbar();refreshPanel();
+    }
     void paint(juce::Graphics& g)override{g.fillAll(juce::Colour(0xff171e22));}
     void resized()override{
         panel_.setBounds(getLocalBounds());
@@ -686,6 +832,7 @@ private:
     void refreshToolbar(){toolbar_.refresh(available_,id_,presentation_,data_,side_);}
     void refreshPanel(){if(presentation_.visible()){
         auto view=data_;view.inviteReady=view.inviteReady&&bool(ports.onCopy)&&view.supportId.isNotEmpty()&&view.supportPassword.isNotEmpty();
+        view.phoneAvailable=view.phoneAvailable&&bool(ports.onStartPhone);
         view.mirrorReady=view.mirrorReady&&bool(ports.onOpenMirror);
         view.restoreReady=view.restoreReady&&bool(ports.onRestore);
         panel_.refresh(available_,id_,presentation_,view,side_,joinForm_);
