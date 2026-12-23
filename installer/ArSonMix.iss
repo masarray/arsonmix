@@ -62,6 +62,11 @@ RestartIfNeededByRun=no
 ; Per-user Start Menu only; do not touch other accounts, pinned links or Desktop.
 ; Inno processes [InstallDelete] before [Files], including in-place upgrades.
 [InstallDelete]
+#ifdef StandardCefProduct
+; Retire exactly the obsolete installer-owned optional filter data on standard-edition upgrade.
+Type: files; Name: "{app}\BrowserRuntime\AD-FILTER-NOTICES.txt"
+Type: files; Name: "{app}\BrowserRuntime\AD-FILTER-SOURCES.zip"
+#endif
 Type: files; Name: "{app}\LICENSE"
 Type: files; Name: "{app}\LICENSE-NOTICE.txt"
 Type: files; Name: "{app}\LICENSE-SIGNALSMITH-STRETCH.txt"
