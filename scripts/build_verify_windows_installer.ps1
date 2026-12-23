@@ -60,7 +60,7 @@ if($cmake -notmatch '(?m)^project\(ARMixConsole VERSION ([0-9]+\.[0-9]+\.[0-9]+)
 }
 $appVersion=$Matches[1]
 if($env:ARMIX_NATIVE_BETA7_RC -ceq 'true'){
-    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10)$' -or
+    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11)$' -or
      $env:ARMIX_NATIVE_RC_VERSION -cne ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')) -or
        $env:GITHUB_BASE_REF -cne 'main' -or
        $manifest.PSObject.Properties['nativeRcAppVersion'].Value -cne $env:ARMIX_NATIVE_RC_VERSION){
