@@ -13,6 +13,10 @@ public:
     NativeWorkflowTab(const char* title,Workflow workflow)
         :juce::Button(title),kind(workflow){setTitle(title);setWantsKeyboardFocus(true);setToggleable(true);}
     Workflow workflow()const noexcept{return kind;}
+    void setActivityIndicator(bool active){
+        if(activityIndicator==active)return;
+        activityIndicator=active;repaint();
+    }
 
     std::function<bool()> requestWindowMove;
 
@@ -67,7 +71,7 @@ public:
     }
 private:
     const Workflow kind;
-    bool moveArmed=false,moveConsumed=false;
+    bool moveArmed=false,moveConsumed=false,activityIndicator=false;
     void buttonStateChanged() override {
         if(auto* parent=getParentComponent())parent->repaint(faceBounds());
     }
@@ -85,8 +89,12 @@ private:
         g.setColour(juce::Colour(selected?0xff071b24:hover||down?0xffeefaff:0xffe0edf3));
         // Center on the face's visible mass, not the left-biased flat cap.
         const int opticalInset=juce::jmin(6,bounds.getWidth()/10);
-        g.drawFittedText(getButtonText(),bounds.reduced(4,0).withTrimmedLeft(2*opticalInset),
+        g.drawFittedText(getButtonText(),bounds.reduced(4,0).withTrimmedLeft(2*opticalInset).withTrimmedRight(activityIndicator?10:0),
                          juce::Justification::centred,1,.83f);
+        if(activityIndicator){
+            g.setColour(juce::Colour(selected?0xff0f755c:0xff81edd3));
+            g.fillEllipse(float(bounds.getRight()-9),float(bounds.getCentreY()-3),6.f,6.f);
+        }
     }
 };
 }

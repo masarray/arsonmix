@@ -766,6 +766,10 @@ public:
     void openRemoteWorkspace(){if(remoteHelpBody&&nativeActive())showMixerWorkflow(Workflow::remote);}
     void closeRemoteWorkspace(){if(currentWorkflow==Workflow::remote)showMixerWorkflow(Workflow::mixer);}
     bool remoteWorkspaceShowing()const noexcept{return nativeSelected&&currentWorkflow==Workflow::remote&&remoteHelpBody;}
+    void setRemoteSessionActive(bool active){
+        remoteTab.setActivityIndicator(active);
+        remoteTab.setTooltip(active?"Remote session active - open Remote to end":"Remote");
+    }
 #endif
     void setMixerPreferredZoom(int percent){mixerPreferredZoom=percent;}
     int browserRibbonBottom()const noexcept{return headerHeight+NativeMixerBank::workflowRibbonHeight;}

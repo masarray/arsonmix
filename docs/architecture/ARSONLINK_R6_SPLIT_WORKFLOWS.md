@@ -1,6 +1,6 @@
 # ArSonLink: friend support and Remote HP (R6, owner correction)
 
-**Scope:** two distinct user workflows in the same Remote top tab. The prior R5 QR-for-support UI is superseded; R4 canonical CONTROL owner, typed gateways, modeless presentation and local audio continuity remain. No public Internet service or mobile availability claim until actual end-to-end qualification.
+**Scope:** two distinct user workflows in the same Remote top tab. The prior R5 QR-for-support UI is superseded; R4 canonical CONTROL owner, typed gateways, modeless presentation and local audio continuity remain. No public Internet service or mobile availability claim until actual end-to-end qualification. Private LAN developer FIELD can exercise the separate native Android controller; physical HP/PC test is pending.
 
 ## User workflow and trust
 
@@ -45,3 +45,9 @@ Original R0 explicitly recommends installed native no-account client first, and 
 - Actual scoped native raster at 1078×890 and 760×620, no overlap, no raw credentials in retained/public artifacts; inspect exact user-facing strings. Mobile disabled until actual client.
 - Canonical owner accepted request/terminal receipts, local gesture priority per target, no network work/lock/allocation in audio callback, no stream/device restart for pairing/disconnect.
 - Mobile and Internet physical tests separate. No claim of public or full support scope until real coverage and field acceptance.
+
+## Developer evidence (2026-12-24 WIB)
+
+- Desktop exact `07e72a97`: scoped TLS, PSK-DHE, phone role, typed host adapters, native dual-mode UI and actual phone QR decode at both 1078×890 and 760×620 [GREEN](https://github.com/masarray/arsonmix/actions/runs/51449436342). Published screenshots use a synthetic QR; actual private pairing QR images were decoded and deleted in CI, and support password masked.
+- ArSonPlay exact `88d1e37f`: private side-by-side Android control-only FIELD [GREEN compile/QR/TLS/ACK/readback](https://github.com/masarray/arsonplay/actions/runs/51448834446) · [APK](https://github.com/masarray/arsonplay/actions/runs/51448834446/artifacts/17712810366). App ID `com.arsonplay.mixer.remote.field`, exact APK SHA256 `306ae29ae088b65121f718c748b7bbea30a8120655a365b52d05ccba5595a790`. No public Play release. Test only against matching desktop private FIELD.
+- Native QR invitation is generated only on actual private LAN address (not loopback); phone controls only scoped fader, pan, mute, owner approval and Stop; no SUPPORT credential cross-use. Neither actual physical phone camera nor real two-device network/audio acceptance has been claimed.

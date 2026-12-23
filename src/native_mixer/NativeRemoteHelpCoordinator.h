@@ -74,6 +74,7 @@ public:
     auto& toolbar()noexcept{return ui_.toolbar();}
     juce::Component& workspace()noexcept{return ui_;}
     std::function<void()> onCloseWorkspace;
+    std::function<void(bool)> onSessionActivity;
     void open(){ui_.open();refreshPhoneAvailability();}
     void close(){ui_.close();}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
@@ -476,7 +477,10 @@ private:
         }
         return d;
     }
-    void publish(){++face_.detailRevision;++revision_;ui_.observe({session_,revision_,face_},data());}
+    void publish(){
+        ++face_.detailRevision;++revision_;ui_.observe({session_,revision_,face_},data());
+        if(onSessionActivity)onSessionActivity(face_.phase==Phase::active||face_.phase==Phase::ending);
+    }
     juce::Component& mixer_;const HardwareArtwork& art_;
     armix::remote::NativeRemoteHelpHost host_;
     NativeRemoteHelpPresentation ui_;

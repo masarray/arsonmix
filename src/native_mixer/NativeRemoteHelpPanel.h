@@ -139,6 +139,11 @@ public:
             if(peer.isNotEmpty())description+=" | "+peer;
             description+=" | "+scopeName(id,in.scope);
         }
+        if(d.phoneSession){
+            if(in.phase==HelpPhase::inviting)description=loc(id,"Waiting for phone","Menunggu HP");
+            else if(in.phase==HelpPhase::awaitingApproval)description=loc(id,"Approve phone","Izin perangkat HP");
+            else if(in.phase==HelpPhase::active)description=loc(id,"Phone connected","HP terhubung");
+        }
         const auto shown=phoneSelected_?(d.phoneSession?description:
             (d.phoneAvailable?loc(id,"Wi-Fi local","Wi-Fi lokal"):loc(id,"Phone control not available","Remote HP belum tersedia"))):
             (description+" | "+loc(id,"Local network","Jaringan lokal"));
