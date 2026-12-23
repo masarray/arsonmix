@@ -21,6 +21,16 @@ opt-in and disabled until real qualification. Keep the approved mixer GUI.
   control, microphone capture or inbound router port forwarding. Use outbound
   authenticated encrypted connections through an audited service only after
   explicit product/hosting qualification.
+- **Final Remote Help scope: FullMixerSupport.** One explicit, session-bound
+  owner consent grants the trusted helper the complete mixer-specific surface
+  (MAIN, channels, gain, FX parameters/presets and rack, routing, audio I/O,
+  transport/project controls where supported). The novice can remain passive;
+  do not require a new permission for every step. R0/R1's limited command set
+  is engineering scope only, not the final role. No general PC/OS/filesystem,
+  shell, microphone streaming, credentials or arbitrary vendor automation.
+  Existing native transition/readback semantics still delimit what executes.
+  Add every capability via its existing typed, qualified mixer path, then
+  expose full scope once implemented; never fake partial support as full.
 
 ## Secure QR: no account is not the same as no installation
 
@@ -59,10 +69,11 @@ self-signed browser bypass as equivalent to authenticated encryption.
 - R0: `engine/remote/RemoteIntentPolicy.h` borrows existing
   `engine/core/DynamicChannelRoster.h` types and accepted graph rows. Input
   is a typed intent, trusted local grant, current workspace/device/graph/roster
-  revision, current lease/last sequence and host-qualified monitor sink.
+  revision, current lease/last sequence, host-owned per-parameter local-edit
+  fence and host-qualified monitor sink/output-binding proof.
   The policy has no storage, networking, PCM, or source-of-truth duplication;
-  tests reject cross-scope, stale, expired, malformed, ambiguous, primary route
-  and replay attempts. It intentionally limits R1 strip control to INPUT,
+  tests reject cross-scope, stale, expired, malformed, ambiguous, primary route,
+  replay, stale local-edit and stale output-binding proof attempts. It intentionally limits R1 strip control to INPUT,
   GROUP and FX-return; MAIN/MON global controls remain local. Personal
   monitor master and sends have no remote boost; native device/volume
   safety remains in force.
@@ -94,6 +105,103 @@ self-signed browser bypass as equivalent to authenticated encryption.
   logs. Store grants/sequence at owner only, never trust an ID from QR or
   request without authentication and scope.
 
+## Senior lifecycle audit — canonical owner, no global blocking
+
+The actual host has one JUCE message-thread owner for native intents
+(`src/Main.cpp::handleApprovedNativeControl` and
+`finishApprovedNativeControl`). FX/routing and device changes already have
+async preparation, epoch/identity comparison and later terminal ACKs. Existing
+`workspaceGeneration_` starts at **zero** and startup restore adopts the
+saved UUID without incrementing it; zero is a valid workspace identity when
+the local grant/lease and all nonzero native device/graph/roster revisions
+match. Never send a false "not ready" for a healthy first mixer.
+
+Topology revisions deliberately do not advance for scalar controls:
+`DynamicChannelRoster::rememberLiveMix` updates live state instead. MIDI
+also mutates through `NativeMidiHost::tick` without passing the general GUI
+intent dispatcher. Therefore rev/roster alone cannot guarantee local priority.
+Keep a bounded, host-owned fence keyed by exact operation + ChannelId + EdgeId,
+allocated only for actual exposed canonical targets for active sessions.
+It is arbitration metadata, not a duplicated mixer state. Rotate the
+generation before any local desktop/MIDI/assistant edit and at local
+gesture completion; include it in scoped accepted view. Remote echoes it,
+never supplies an authoritative generation. A pending request must be
+checked against the fresh target and local fence on the CONTROL owner at
+dequeue immediately before native translation. If local input is active,
+only that target is temporarily local-owned; release emits a new generation,
+invalidating updates queued during the gesture. Other channels/parameters
+continue. Rotate once for discrete local edits; coalesce continuous controls
+without resetting their generation after every accepted remote drag. Local
+cancellation, pointer-up, focus loss, device/revision change and session end
+must clear the temporary local ownership. No global lock, no queue wait for
+gesture completion. Implement hooks at every accepted local mutation path,
+including MIDI, hotkey, assistant/native editors, not only one UI route.
+
+Monitor proof must additionally be stamped with the same workspace/device/
+graph/roster and **current admitted output-binding generation**. The latter
+is owned by native route admission and changes for output rebinding, sink
+loss or fallback even if graph IDs/roles survive. Revoke proof immediately
+when route is interrupted, and re-admit automatically when a genuinely
+independent sink is requalified. Existing `CheckpointStamp` includes output
+selection revisions, but is not alone physical isolation proof. Do not use
+device labels, client flags, or assumed AUX role as admission.
+
+One bounded ingress per session; network never calls the engine. Accept one
+serialized CONTROL iteration with an explicit work/tick budget; prioritize
+local audio recovery, revoke/stop, and local edit over remote. Queue typed
+scalar commands (latest per target) without carrying a borrowed inventory
+pointer past dispatch. Coalesce **only within ordered continuous segments**;
+do not move fader updates past discrete mute, topology or transaction
+barriers. Revalidate active lease/expiry, sequence, target, role, owner
+fence and accepted native graph immediately at dispatch. Retire ingress
+sequence once upon handling (including reject/supersede); use server-owned
+session/request IDs, not global GUI's bounded 512-ID dedup as durable
+network replay protection. Do not requeue stale/disconnected or revoked
+commands; fresh accepted values plus a new gesture suffice. Slow client or
+queue full: reject/supersede its work with explicit result, never backpressure
+the local message/audio threads. Shutdown stops accepting, invalidates
+leases/queues and closes transport on its worker; no join/wait on PCM or
+JUCE message owner. A network worker lifetime must never retain a window or
+processor pointer; callbacks post generation-scoped messages, not native
+mutations, and are ignored after shutdown.
+
+R0/R1 writes are synchronous scalar controls only. Full support structural
+and device/FX intents use normal canonical preparation, admission and
+continuity path; no duplicate recovery loop and no requirement that a peer
+remain online for local autonomous device recovery. Recheck live lease
+and workspace/route identity before each **pre-commit** continuation of
+an asynchronous remote operation. If revoke wins before the commit, retire
+the pending operation without applying it. Already admitted local/native
+commit is not magically reversible; if revoke occurs after commit, stop
+new work and let native transaction settle safely, report actual accepted
+local state, don't feed a revoked peer. Do not cancel audio/device mirrors
+or run a second transaction blindly to compensate. Capability-unavailable
+commands receive reason and current truthful state; helper can still view
+and help, and local engine continues. Offline logical controls need the
+separate native logical workspace/commit path, never a fake graph. For
+physical output recovery, use existing audio recovery/route admission, not
+a remote-created fallback or disabled guard.
+
+Native ACK is a terminal command result followed by later authoritative
+readback; do not render success or "sound working" from the request alone.
+A native setter ACK is not physical PCM proof, and one rejected remote
+command is not a disabled mixer. Distinct pending, rejected/superseded,
+accepted and stale-view signals support immediate feedback; clients draw a
+local pending ghost only until actual readback. Snapshots carry sequence
+and current accepted authority, with invalidation/resync after any graph/
+workspace/device transition. No optimistic or copied audio state.
+
+A pre-help snapshot is an immutable existing session checkpoint, not a
+second active session. Save final accepted local state asynchronously and
+only claim persistence after successful save. On end/revoke, never auto
+restore. Safe optional undo restores only still-owned remote modifications
+with exact target/value/revision match (skip intervening local/MIDI edits);
+structural/FX/device restore requires explicit review and the existing
+archive/open transition with latest-state compare. Save failure leaves the
+current audible mix usable and reports failure, never silently rolls back.
+Helper consent is one full mixer grant, not a sequence of per-operation
+prompts, while all transitions retain these native correctness boundaries.
+
 ## Milestones / acceptance
 
 1. R0 standalone C++20 pure authorization policy and compile-time tests; no
@@ -103,7 +211,10 @@ self-signed browser bypass as equivalent to authenticated encryption.
    snapshot/ACK. First usable prototype two clients same private Wi-Fi:
    desktop local edit updates client; client request maps same native target;
    reader cannot mutate; stale/replayed/unknown/oversize command rejected;
-   disconnect/revocation drops pending work without changing current mix.
+   disconnect/revocation drops pending work without changing current mix;
+   local/MIDI same-target takeover, late queued drag after release, unrelated
+   target concurrency, cold workspace generation zero and stale output proof
+   are explicit regression cases.
 3. R2 mobile UI + QR, accepted faders and meter, real Android/iOS/desktop
    selected-client testing. Compare measured callback load, deadline misses,
    audio continuity and latency with baseline; no new render callback or

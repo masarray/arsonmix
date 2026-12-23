@@ -19,14 +19,17 @@ using mixer::ChannelStripDefinition;
 enum class Role : std::uint8_t { view, mix, personalMonitor };
 enum class Operation : std::uint8_t { faderDb, pan, mute, solo, sendGain, sendEnabled };
 enum class Fault : std::uint8_t {
-    none, inactiveLease, staleRevision, replay, denied, invalidTarget, invalidValue
+    none, inactiveLease, staleRevision, replay, denied, invalidTarget, invalidValue,
+    staleControl, localOwner
 };
 
 struct Revision final {
     std::uint64_t workspace=0, device=0, graph=0, roster=0;
     friend bool operator==(Revision,Revision)=default;
     constexpr bool valid() const noexcept {
-        return workspace!=0 && device!=0 && graph!=0 && roster!=0;
+        // ConsoleWindow starts workspaceGeneration_ at zero; its first live
+        // restored mixer is valid. The grant still must match it exactly.
+        return device!=0 && graph!=0 && roster!=0;
     }
 };
 struct Intent final {
@@ -36,6 +39,28 @@ struct Intent final {
     ChannelId channel{};
     std::uint64_t edge=0;
     std::variant<double,bool> value=0.;
+    // Echo of a host-issued parameter-local fence from accepted readback,
+    // never an authorization source. Zero means missing/unadmitted.
+    std::uint64_t observedControlGeneration=0;
+};
+struct ControlTarget final {
+    Operation operation{};
+    ChannelId channel{};
+    std::uint64_t edge=0;
+    friend bool operator==(ControlTarget,ControlTarget)=default;
+};
+struct LocalControlFence final {
+    Revision revision{};
+    ControlTarget target{};
+    std::uint64_t generation=0;
+    bool localEditing=false;
+};
+struct MonitorProof final {
+    ChannelId sink{};
+    Revision revision{};
+    // Minted by the local output admission owner, separate from mixer
+    // topology/roster revisions. Never derived from a client prediction.
+    std::uint64_t outputBindingGeneration=0;
 };
 // Borrowed local grant, never reconstructed from a remote message.
 struct Grant final {
@@ -52,7 +77,11 @@ struct AcceptedFrame final {
     Revision revision{};
     std::span<const ChannelStripDefinition> channels{};
     std::uint64_t activeLease=0, lastConsumedSequence=0, now=0;
-    ChannelId qualifiedIndependentMonitor{};
+    MonitorProof independentMonitor{};
+    std::uint64_t admittedOutputBindingGeneration=0;
+    // Looked up by the host at dispatch for this exact target. The native
+    // owner rotates it before a local edit and on local gesture completion.
+    LocalControlFence localControl{};
 };
 
 constexpr const ChannelStripDefinition* findChannel(
@@ -83,8 +112,9 @@ constexpr bool sendOperation(Operation op) noexcept {
 // Call only on the same serialized control owner immediately before canonical
 // translation. Lease expiry/revocation, sequence consumption and accepted
 // snapshot lifetime are responsibilities of that owner, not this pure policy.
-constexpr Fault authorizeMutation(const Grant& grant,const AcceptedFrame& frame,
-                                  const Intent& intent) noexcept {
+namespace detail {
+constexpr Fault authorizeTargetMutation(const Grant& grant,const AcceptedFrame& frame,
+                                        const Intent& intent) noexcept {
     if(!grant.lease||grant.lease!=frame.activeLease||grant.lease!=intent.lease||
        !grant.expiresAt||frame.now>=grant.expiresAt)
         return Fault::inactiveLease;
@@ -101,7 +131,10 @@ constexpr Fault authorizeMutation(const Grant& grant,const AcceptedFrame& frame,
         const auto* monitor=findChannel(frame.channels,grant.monitor);
         // Only an admitted isolated sink may be granted. A generic Group or
         // MAIN-copy MON is insufficient. No outgoing graph routes permitted.
-        if(!monitor||grant.monitor!=frame.qualifiedIndependentMonitor||
+        if(!monitor||grant.monitor!=frame.independentMonitor.sink||
+           frame.independentMonitor.revision!=frame.revision||
+           !frame.admittedOutputBindingGeneration||
+           frame.independentMonitor.outputBindingGeneration!=frame.admittedOutputBindingGeneration||
            (monitor->role!=ChannelRole::group&&monitor->role!=ChannelRole::monitor)||
            !monitor->sends.empty())return Fault::denied;
         if(!sendOperation(intent.operation)){
@@ -152,5 +185,23 @@ constexpr Fault authorizeMutation(const Grant& grant,const AcceptedFrame& frame,
             return std::holds_alternative<bool>(intent.value)?Fault::none:Fault::invalidValue;
         default:return Fault::denied;
     }
+}
+} // namespace detail
+// Final dispatch fence: native graph revisions do not change for scalar
+// modifications. Enforce only the affected parameter so an active local drag
+// never locks an unrelated strip or send. The host supplies a fresh fence;
+// remote clients merely echo the generation from their last accepted view.
+constexpr Fault authorizeMutation(const Grant& grant,const AcceptedFrame& frame,
+                                  const Intent& intent) noexcept {
+    const auto targetResult=detail::authorizeTargetMutation(grant,frame,intent);
+    if(targetResult!=Fault::none)return targetResult;
+    const auto& local=frame.localControl;
+    if(!local.generation||local.revision!=frame.revision||
+       local.target!=ControlTarget{intent.operation,intent.channel,intent.edge})
+        return Fault::staleControl;
+    if(local.localEditing)return Fault::localOwner;
+    if(intent.observedControlGeneration!=local.generation)
+        return Fault::staleControl;
+    return Fault::none;
 }
 } // namespace armix::remote

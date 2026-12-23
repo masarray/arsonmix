@@ -28,12 +28,18 @@ struct Fixture {
         rows[1].sends.push_back(ChannelSendRef{aux,1.,false,0.,false,104,true});
     }
     constexpr AcceptedFrame frame()const {
-        return {revision,rows,13,4,100,aux};
+        return {revision,rows,13,4,100,{aux,revision,19},19,{}};
     }
 };
 constexpr Intent command(Operation op,ChannelId id,std::variant<double,bool> value,
                          std::uint64_t edge=0) {
-    return {revision,13,5,op,id,edge,value};
+    return {revision,13,5,op,id,edge,value,7};
+}
+// Simulate a trusted, fresh lookup for the fixture only; production must
+// read its own owner-maintained fence, never derive generation from q.
+constexpr AcceptedFrame withTarget(AcceptedFrame frame,const Intent& q){
+    frame.localControl={frame.revision,{q.operation,q.channel,q.edge},7,false};
+    return frame;
 }
 constexpr Grant grant(Role role=Role::mix) {
     return {role,revision.workspace,13,200,mixScope,{},false};
@@ -43,7 +49,7 @@ constexpr Grant personal() {
 }
 constexpr bool mixPolicy(){
     const Fixture f;auto g=grant();const auto frame=f.frame();
-    const auto check=[&](Intent q,Fault expected){return authorizeMutation(g,frame,q)==expected;};
+    const auto check=[&](Intent q,Fault expected){return authorizeMutation(g,withTarget(frame,q),q)==expected;};
     if(!check(command(Operation::faderDb,voice,-60.),Fault::none)||
        !check(command(Operation::faderDb,voice,10.),Fault::none)||
        !check(command(Operation::faderDb,voice,10.01),Fault::invalidValue)||
@@ -79,7 +85,7 @@ constexpr bool mixPolicy(){
 }
 constexpr bool monitorPolicy(){
     Fixture f;auto frame=f.frame();auto g=personal();
-    const auto check=[&](Intent q,Fault expected){return authorizeMutation(g,frame,q)==expected;};
+    const auto check=[&](Intent q,Fault expected){return authorizeMutation(g,withTarget(frame,q),q)==expected;};
     if(!check(command(Operation::sendGain,voice,0.6,101),Fault::none)||
        !check(command(Operation::sendEnabled,music,true,104),Fault::none)||
        !check(command(Operation::faderDb,aux,-10.),Fault::none)||
@@ -94,9 +100,16 @@ constexpr bool monitorPolicy(){
        !check(command(Operation::solo,aux,true),Fault::denied)||
        !check(command(Operation::pan,aux,0.),Fault::denied))return false;
     // Named/role-only bus cannot become a monitor, regardless of user data.
-    frame.qualifiedIndependentMonitor={};
+    frame.independentMonitor={};
     if(!check(command(Operation::faderDb,aux,-10.),Fault::denied))return false;
-    frame.qualifiedIndependentMonitor=aux;
+    frame.independentMonitor={aux,revision,19};
+    frame.independentMonitor.revision.graph=31;
+    if(!check(command(Operation::faderDb,aux,-10.),Fault::denied))return false;
+    frame.independentMonitor.revision=revision;
+    frame.admittedOutputBindingGeneration=20;
+    if(!check(command(Operation::faderDb,aux,-10.),Fault::denied))return false;
+    frame.admittedOutputBindingGeneration=19;
+    if(!check(command(Operation::faderDb,aux,-10.),Fault::none))return false;
     // Current graph may now feed MAIN. Even a stale external proof must not permit.
     f.rows[2].sends.push_back(ChannelSendRef{main,1.,false,0.,true,105,true});
     if(!check(command(Operation::sendGain,voice,0.,101),Fault::denied))return false;
@@ -111,7 +124,7 @@ constexpr bool monitorPolicy(){
 }
 constexpr bool lifecyclePolicy(){
     Fixture f;auto frame=f.frame();auto g=grant();auto q=command(Operation::faderDb,voice,-20.);
-    const auto check=[&](Fault expected){return authorizeMutation(g,frame,q)==expected;};
+    const auto check=[&](Fault expected){return authorizeMutation(g,withTarget(frame,q),q)==expected;};
     if(!check(Fault::none))return false;
     q.sequence=4;if(!check(Fault::replay))return false;
     q.sequence=0;if(!check(Fault::replay))return false;
@@ -124,13 +137,42 @@ constexpr bool lifecyclePolicy(){
     q.lease=13;frame.now=200;if(!check(Fault::inactiveLease))return false;
     frame.now=100;frame.activeLease=0;if(!check(Fault::inactiveLease))return false;
     frame.activeLease=13;g.workspace=11;if(!check(Fault::staleRevision))return false;
-    g.workspace=revision.workspace;
+    g.workspace=0;frame.revision.workspace=0;q.observed=frame.revision;
+    if(!check(Fault::none))return false; // legitimate startup restore, generation 0
+    g.workspace=revision.workspace;frame.revision=revision;q.observed=revision;
     f.rows[1].id=voice;
     return check(Fault::invalidTarget);
+}
+constexpr bool localPriorityPolicy(){
+    Fixture f;const auto g=grant();const auto q=command(Operation::faderDb,voice,-20.);
+    auto frame=withTarget(f.frame(),q);
+    if(authorizeMutation(g,frame,q)!=Fault::none)return false;
+    // Local gesture begins while a remote command was in the transport queue.
+    frame.localControl.generation=8;frame.localControl.localEditing=true;
+    if(authorizeMutation(g,frame,q)!=Fault::localOwner)return false;
+    auto during=q;during.observedControlGeneration=8;
+    if(authorizeMutation(g,frame,during)!=Fault::localOwner)return false;
+    // Gesture completion rotates again, rejecting queued events issued
+    // before or during its lifetime even though graph/roster are unchanged.
+    frame.localControl.generation=9;frame.localControl.localEditing=false;
+    if(authorizeMutation(g,frame,q)!=Fault::staleControl||
+       authorizeMutation(g,frame,during)!=Fault::staleControl)return false;
+    auto after=q;after.observedControlGeneration=9;
+    if(authorizeMutation(g,frame,after)!=Fault::none)return false;
+    // Independent target remains available. Wrong lookup cannot authorize
+    // another parameter, edge, or channel, even with matching generation.
+    const auto unrelated=command(Operation::pan,music,0.4);
+    if(authorizeMutation(g,frame,unrelated)!=Fault::staleControl||
+       authorizeMutation(g,withTarget(f.frame(),unrelated),unrelated)!=Fault::none)return false;
+    frame.localControl.revision.graph=31;
+    if(authorizeMutation(g,frame,after)!=Fault::staleControl)return false;
+    frame.localControl.revision=revision;frame.localControl.generation=0;
+    return authorizeMutation(g,frame,after)==Fault::staleControl;
 }
 // Compile-time checks remain active regardless of Release/NDEBUG.
 static_assert(mixPolicy());
 static_assert(monitorPolicy());
 static_assert(lifecyclePolicy());
+static_assert(localPriorityPolicy());
 }
 int main(){return 0;}
