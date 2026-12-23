@@ -15,7 +15,7 @@ struct RemoteRosterRow {
     bool stereo=false;
     float inputGain=0;
     bool polarity=false;
-    bool canRename=false,canDelete=false,canGain=false,canPolarity=false;
+    bool canRename=false,canDelete=false,canGain=false,canPolarity=false,canStereo=false;
 };
 struct RemoteRosterView {
     std::uint64_t session=0,revision=0,fence=0;
@@ -24,7 +24,7 @@ struct RemoteRosterView {
     std::vector<juce::String> createRoles;
 };
 struct RemoteRosterCommand {
-    enum Kind {createChannel,renameChannel,deleteChannel,inputGain,polarity};
+    enum Kind {createChannel,renameChannel,deleteChannel,inputGain,polarity,setStereo};
     Kind kind=createChannel;
     std::uint64_t channel=0;
     juce::String name,role;
@@ -41,7 +41,7 @@ public:
     explicit NativeRemoteRosterPanel(const HardwareArtwork& a):art(a),list("Channels",this){
         setOpaque(true);setLookAndFeel(&look);
         list.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10191e));list.setRowHeight(36);addAndMakeVisible(list);
-        for(auto* b:{&rename,&remove,&create,&reverse}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
+        for(auto* b:{&rename,&remove,&create,&reverse,&stereo}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
         panelDanger(remove);panelPrimary(create);
         panelCenteredSearch(name);name.setTextToShowWhenEmpty("Channel name",juce::Colour(0xff80969f));name.setTitle("Channel name");
         addAndMakeVisible(name);
@@ -54,6 +54,7 @@ public:
         reverse.onClick=[this]{
             if(auto* row=selected()){RemoteRosterCommand c;c.kind=Kind::polarity;c.channel=row->channel;c.reversed=!row->polarity;send(c);}
         };
+        stereo.onClick=[this]{if(auto* row=selected()){RemoteRosterCommand c;c.kind=Kind::setStereo;c.channel=row->channel;c.stereo=!row->stereo;send(c);}};
         gain.setSliderStyle(juce::Slider::LinearHorizontal);gain.setTextBoxStyle(juce::Slider::TextBoxRight,true,68,26);
         gain.setTextValueSuffix(" dB");gain.setRange(-24.,24.,.1);gain.setScrollWheelEnabled(false);gain.setTitle("Input gain");
         gain.onDragStart=[this]{dragging=true;};
@@ -117,7 +118,7 @@ public:
         r.removeFromTop(42);r=r.reduced(6,0);r.removeFromTop(48);
         auto nameRow=r.removeFromTop(35);rename.setBounds(nameRow.removeFromRight(80).reduced(2,2));name.setBounds(nameRow.reduced(2,2));
         r.removeFromTop(20);gain.setBounds(r.removeFromTop(40).reduced(2,0));
-        reverse.setBounds(r.removeFromTop(38).removeFromLeft(128).reduced(2,3));
+        auto controls=r.removeFromTop(38);reverse.setBounds(controls.removeFromLeft(128).reduced(2,3));stereo.setBounds(controls.removeFromLeft(128).reduced(2,3));
         remove.setBounds(r.removeFromBottom(38).removeFromRight(128).reduced(2,3));
     }
 private:
@@ -133,7 +134,7 @@ private:
             case Kind::renameChannel:return "rename";
             case Kind::deleteChannel:return "delete";
             case Kind::inputGain:return "gain";
-            case Kind::polarity:return "polarity";
+            case Kind::polarity:return "polarity";case Kind::setStereo:return "stereo";
         }return {};
     }
     remote_parameter::Target key(std::uint64_t channel,Kind kind)const{
@@ -166,6 +167,7 @@ private:
                 case Kind::deleteChannel:if(!r.canDelete)return false;break;
                 case Kind::inputGain:if(!r.canGain||!std::isfinite(command.gainDb)||std::abs(command.gainDb-r.inputGain)<.01f)return false;break;
                 case Kind::polarity:if(!r.canPolarity||command.reversed==r.polarity)return false;break;
+                case Kind::setStereo:if(!r.canStereo||command.stereo==r.stereo)return false;break;
                 default:return false;
             }
         }
@@ -189,11 +191,8 @@ private:
         if(!view.canCreate||!usable(0,Kind::createChannel))return;
         juce::PopupMenu menu;std::vector<RemoteRosterCommand> choices;
         for(const auto& role:view.createRoles){
-            for(bool stereo:{false,true}){
-                if(!stereo&&role.toUpperCase()!="INPUT")continue;
-                RemoteRosterCommand c;c.kind=Kind::createChannel;c.role=role;c.stereo=stereo;
-                choices.push_back(c);menu.addItem(int(choices.size()),role+(stereo?" Stereo":" Mono"));
-            }
+            RemoteRosterCommand c;c.kind=Kind::createChannel;c.role=role;choices.push_back(c);menu.addItem(int(choices.size()),role);
+
         }
         const auto session=view.session;
         juce::Component::SafePointer<NativeRemoteRosterPanel> safe(this);
@@ -213,8 +212,9 @@ private:
             if(!nameDirty&&!gate.pending(key(row->channel,Kind::renameChannel)))name.setText(row->name,false);
             if(!dragging&&!gate.pending(key(row->channel,Kind::inputGain)))gain.setValue(row->inputGain,juce::dontSendNotification);
             reverse.setButtonText(row->polarity?"Polarity: inverted":"Polarity: normal");panelTab(reverse,row->polarity);
+            stereo.setButtonText(row->stereo?"Stereo":"Mono");stereo.setVisible(row->canStereo);
             gain.setVisible(row->canGain);reverse.setVisible(row->canPolarity);
-        }else{name.setText(juce::String(),false);gain.setVisible(false);reverse.setVisible(false);}
+        }else{name.setText(juce::String(),false);gain.setVisible(false);reverse.setVisible(false);stereo.setVisible(false);}
         binding=false;updateButtons();list.repaint();repaint();
     }
     void updateButtons(){
@@ -224,6 +224,7 @@ private:
         remove.setEnabled(row&&row->canDelete&&usable(row->channel,Kind::deleteChannel));
         gain.setEnabled(row&&row->canGain&&usable(row->channel,Kind::inputGain));
         reverse.setEnabled(row&&row->canPolarity&&usable(row->channel,Kind::polarity));
+        stereo.setEnabled(row&&row->canStereo&&usable(row->channel,Kind::setStereo));
         create.setEnabled(view.canCreate&&!view.createRoles.empty()&&usable(0,Kind::createChannel));
     }
     int getNumRows()override{return int(view.rows.size());}
@@ -245,7 +246,7 @@ private:
     remote_parameter::Readback gate;
     juce::ListBox list;
     juce::TextEditor name;
-    juce::TextButton rename{"Rename"},remove{"Delete channel"},create{"+ Channel"},reverse{"Polarity"};
+    juce::TextButton rename{"Rename"},remove{"Delete channel"},create{"+ Channel"},reverse{"Polarity"},stereo{"Mono"};
     juce::Slider gain;
     std::uint64_t selectedId=0;
     juce::String notice;

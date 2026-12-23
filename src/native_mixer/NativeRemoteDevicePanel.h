@@ -18,7 +18,7 @@ struct DeviceBackend {
 };
 struct RemoteDeviceView {
     std::uint64_t session=0,revision=0,workspace=0,fence=0;
-    bool live=false,busy=false;
+    bool live=false,busy=false,canSelect=false;
     juce::String backend,playback,capture,status;
     std::vector<DeviceBackend> backends;
 };
@@ -180,7 +180,7 @@ private:
     }
     bool ready()const{
         const auto* b=selectedBackend();
-        return view.live&&!view.busy&&view.fence&&pending==0&&b&&selectedToken(output,outputTokens)&&
+        return view.live&&view.canSelect&&!view.busy&&view.fence&&pending==0&&b&&selectedToken(output,outputTokens)&&
             (b->separate||selectedToken(input,inputTokens));
     }
     void sync(){
