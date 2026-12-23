@@ -641,7 +641,7 @@ public:
             const auto flags=Mail::load(m->ready);
             if(flags&Mail::adNetworkReceiptProtocol){
                 const auto count=int((flags&Mail::adNetworkCountMask)>>Mail::adNetworkCountShift);
-                if(count>0)text+=" · "+juce::String(count)+(count==Mail::adNetworkCountMax?"+":"")+" diblokir (jaringan)";
+                if(count>0)text+=" "+juce::String::charToString(0x00b7)+" "+juce::String(count)+(count==Mail::adNetworkCountMax?"+":"")+" diblokir (jaringan)";
             }
         }
 #endif
@@ -847,12 +847,14 @@ public:
             return;
         }
         const bool loading=face_==Face::loading;
-        auto landingStatus=juce::String("Opening website…");
-        if(loading&&slowLoading_)landingStatus="Taking longer than usual. Still waiting for the website…";
-        else if(loading&&lastStatus_=="Preparing Browser")landingStatus="Preparing Browser…";
-        else if(loading&&lastStatus_=="Recovering Browser")landingStatus="Reconnecting to the browser…";
+        // JUCE narrow strings are ASCII; construct display punctuation as Unicode codepoints.
+        const auto ellipsis=juce::String::charToString(0x2026);
+        auto landingStatus=juce::String("Opening website")+ellipsis;
+        if(loading&&slowLoading_)landingStatus=juce::String("Taking longer than usual. Still waiting for the website")+ellipsis;
+        else if(loading&&lastStatus_=="Preparing Browser")landingStatus=juce::String("Preparing Browser")+ellipsis;
+        else if(loading&&lastStatus_=="Recovering Browser")landingStatus=juce::String("Reconnecting to the browser")+ellipsis;
         else if(face_==Face::failed)landingStatus=lastStatus_;
-        else if(face_==Face::idle)landingStatus="ArSonMix • Available offline";
+        else if(face_==Face::idle)landingStatus=juce::String("ArSonMix ")+juce::String::charToString(0x2022)+" Available offline";
         // The animated rail repaints just three rows, not the landing artwork.
         if(!loading||g.clipRegionIntersects(getLocalBounds().withTrimmedTop(3)))
             armix::browser::paintBrowserLanding(g,getLocalBounds(),landingStatus);
@@ -1670,7 +1672,7 @@ private:
         const int percent=session.zoomPercent();
         if(percent!=lastZoom_){
             lastZoom_=percent;
-            zoomReset.setButtonText(percent>0?juce::String(percent)+"%":juce::String("—"));
+            zoomReset.setButtonText(percent>0?juce::String(percent)+"%":juce::String::charToString(0x2014));
             zoomMinus.setEnabled(percent>50);zoomReset.setEnabled(percent>0);zoomPlus.setEnabled(percent>0&&percent<200);
         }
     }
