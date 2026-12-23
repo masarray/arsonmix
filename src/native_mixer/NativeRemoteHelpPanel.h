@@ -108,20 +108,20 @@ public:
         const auto in=inputs(p,d,side);
         const auto f=makeFace(in);
         auto status=phaseName(id,in.phase);
-        if(in.phase==HelpPhase::idle)status="ArSonLink";
+        if(in.phase==HelpPhase::idle)status=loc(id,"Not connected","Belum terhubung");
         if(in.phase==HelpPhase::active){
             // Compact header remains legible beside the immediate Stop key.
             // Full peer/scope is retained in the owned panel and tooltip.
             status=side==Side::owner?loc(id,"Help active","Dibantu"):loc(id,"Mixer linked","Terhubung");
         }
         if(p.stopPending())status=loc(id,"Ending help...","Mengakhiri bantuan...");
-        if(open.getButtonText()!=status)open.setButtonText(status);
         auto description=status;
         if(in.phase==HelpPhase::active){
             const auto peer=boundedText(d.peerLabel,30);
             if(peer.isNotEmpty())description+=" | "+peer;
             description+=" | "+scopeName(id,in.scope);
         }
+        if(open.getButtonText()!=description)open.setButtonText(description);
         open.setTitle(description+" | "+loc(id,"Open help","Buka bantuan"));
         open.setTooltip(description);
         open.setEnabled(available||p.session()!=0);
@@ -134,17 +134,24 @@ public:
     void resized()override{
         auto r=getLocalBounds().reduced(2);
         if(stop.isVisible()){stop.setBounds(r.removeFromRight(juce::jmin(86,r.getWidth()/3)));r.removeFromRight(3);}
-        open.setBounds(r.removeFromLeft(juce::jmin(310,r.getWidth())).withTrimmedLeft(15));
+        open.setBounds(r.withTrimmedLeft(114));
     }
     void paint(juce::Graphics& g)override{
         if(getLocalBounds().isEmpty())return;
-        NativePanelLook::lcd(g,getLocalBounds().toFloat().reduced(.5f),
-            juce::Colour(0xff0a1418),juce::Colour(0xff16262c),juce::Colour(0xff334951));
-        g.setColour(remote_help::toneColour(tone));g.fillEllipse(6.f,float(getHeight())*.5f-3.5f,7.f,7.f);
+        g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));g.setColour(juce::Colour(0xffe2eef2));
+        g.drawText("ArSonLink",getLocalBounds().withWidth(102).withTrimmedLeft(4),juce::Justification::centredLeft,true);
+        g.setColour(remote_help::toneColour(tone));g.fillEllipse(105.f,float(getHeight())*.5f-3.5f,7.f,7.f);
     }
 private:
+    class StatusButton final:public juce::TextButton{
+        void paintButton(juce::Graphics& g,bool hover,bool down) override{
+            g.setColour(juce::Colour(hover||down?0xffe6f4f8:0xffb4c6cf));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,false));
+            g.drawFittedText(getButtonText(),getLocalBounds().reduced(3,0),juce::Justification::centredLeft,1,.88f);
+        }
+    };
     NativePanelLook look;
-    juce::TextButton open,stop;
+    StatusButton open;juce::TextButton stop;
     remote_help::Tone tone=remote_help::Tone::neutral;
 };
 
@@ -165,12 +172,17 @@ public:
         robot=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::smart_io_robo_pet_png,NativeMixerArtworkBinary::smart_io_robo_pet_pngSize);
         interfaceArt=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
         setupLabel(heading,23.f,true);setupLabel(summary,14.f,false);
+        setupLabel(eyebrow,11.f,true);eyebrow.setColour(juce::Label::textColourId,juce::Colour(0xff81edd3));
+        setupLabel(safetyNote,12.f,false);safetyNote.setColour(juce::Label::textColourId,juce::Colour(0xffb0c2c9));
+        setupLabel(qrTitle,15.f,true);qrTitle.setJustificationType(juce::Justification::centred);
+        setupLabel(qrSubtitle,12.f,false);qrSubtitle.setJustificationType(juce::Justification::centred);
+        qrSubtitle.setColour(juce::Label::textColourId,juce::Colour(0xffb0c2c9));
         summary.setColour(juce::Label::textColourId,juce::Colour(0xffb0c2c9));
         setupLabel(status,14.f,true);setupLabel(detail,13.f,false);
         setupLabel(code,28.f,true);code.setColour(juce::Label::textColourId,juce::Colour(0xff81edd3));code.setJustificationType(juce::Justification::centred);
         setupLabel(codeCaption,12.f,true);codeCaption.setJustificationType(juce::Justification::centred);
         setupLabel(codeNote,12.f,false);codeNote.setJustificationType(juce::Justification::centred);
-        for(auto* label:{&heading,&summary,&status,&detail,&code,&codeCaption,&codeNote})addChildComponent(*label);
+        for(auto* label:{&heading,&summary,&status,&detail,&code,&codeCaption,&codeNote,&eyebrow,&safetyNote,&qrTitle,&qrSubtitle})addChildComponent(*label);
         for(auto* b:buttons()){addChildComponent(*b);panelRibbonGlass(*b);}
         // Use shared action and danger optics; no custom glow or SVG variant.
         for(auto* b:{&ask,&request,&approve,&copyLink,&openMixer,&close}) {
@@ -194,7 +206,7 @@ public:
         name.setComponentID("arsonlink.name");name.setInputRestrictions(64);
         shareLink.setReadOnly(true);shareLink.setComponentID("arsonlink.shareLink");
         shareLink.setTitle("Private invitation link");
-        shareLink.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
+        shareLink.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
         shareLink.setColour(juce::TextEditor::textColourId,juce::Colour(0xff81edd3));
         invitation.onTextChange=name.onTextChange=[this]{syncJoinEnabled();};
         ask.onClick=[this]{send(Action::invite);};
@@ -276,6 +288,11 @@ public:
         }
         if(p.stopPending()){state=L("Ending help...","Mengakhiri bantuan...");}
         setLabel(heading,title);setLabel(summary,sub);setLabel(status,state);setLabel(detail,message);
+        setLabel(eyebrow,L("ARSONLINK / LOCAL NETWORK","ARSONLINK / JARINGAN LOKAL"));
+        setLabel(safetyNote,L("One permission. Local audio keeps running.","Satu persetujuan. Audio lokal tetap berjalan."));
+        setLabel(qrTitle,L("Scan or copy the link","Pindai atau salin tautan"));
+        setLabel(qrSubtitle,L("Use ArSonMix on your friend's device.","Gunakan ArSonMix di perangkat teman."));
+        stop.getProperties().set("armixDanger",phase!=Phase::inviting);
         status.setColour(juce::Label::textColourId,remote_help::toneColour(face.tone));
         setLabel(code,face.copyCode?remote_help::boundedText(d.inviteCode,64):
             face.copyLink?L("Connection link","Tautan koneksi"):juce::String{});
@@ -366,13 +383,13 @@ private:
     };
     LinkLook look;
     juce::Image robot,interfaceArt,qr;
-    juce::Label heading,summary,status,detail,code,codeCaption,codeNote;
+    juce::Label heading,summary,status,detail,code,codeCaption,codeNote,eyebrow,safetyNote,qrTitle,qrSubtitle;
     juce::TextButton ask,help,request,copyLink,copyCode,approve,decline,stop,openMixer,restore,back,close;
     juce::TextEditor invitation,name,shareLink;
     remote_help::Face face{};
     Side side=Side::owner;
     Phase phase=Phase::idle;
-    bool indonesian=true,enabled=false,embedded=false;
+    bool indonesian=true,enabled=false,embedded=false,heroGreeting=false;
     juce::Rectangle<int> statusBox,codeBox,greeting,card,qrBox;
     std::array<juce::TextButton*,12> buttons(){return {&ask,&help,&request,&copyLink,&copyCode,&approve,&decline,&stop,&openMixer,&restore,&back,&close};}
     static void setupLabel(juce::Label& l,float size,bool bold) {
@@ -395,6 +412,97 @@ private:
     }
     bool wired(Action a)const{return onCanAction&&onCanAction(a);}
     void send(Action a){if(remote_help::permits(face,a)&&wired(a)&&onAction)onAction(a);}
+    // Figma R5 1325:1147/1325:1231. One wide satin chassis,
+    // retained native controls on the left, approved robot / actual QR on
+    // the right. The whole-link editor remains selectable and can scroll;
+    // the QR is never used as a substitute for the invitation link.
+    void layoutHero(bool idle,bool showLink,bool showQr,bool showCode){
+        const auto whole=getLocalBounds();
+        const int width=juce::jmin(930,juce::jmax(0,whole.getWidth()-24));
+        const bool split=width>=630;
+        const int height=juce::jmin(split?480:(idle?530:640),juce::jmax(0,whole.getHeight()-20));
+        const int top=juce::jmax(0,juce::jmin(100,(whole.getHeight()-height)/2));
+        card={whole.getCentreX()-width/2,top,width,height};
+        const int padding=split?(width>=850?34:22):14;
+        const auto inner=card.reduced(padding,split?34:14);
+        juce::Rectangle<int> left=inner,right;
+        if(split){
+            const int gutter=width>=850?30:20;
+            left.setWidth((inner.getWidth()-gutter)/2);
+            right=inner.withTrimmedLeft(left.getWidth()+gutter);
+        }else{
+            // Preserve all actions even at compact window size. Shrink the
+            // illustration / QR before reducing action hit areas.
+            const int leftHeight=juce::jmin(inner.getHeight(),
+                idle?juce::jmin(240,inner.getHeight()*62/100):
+                     juce::jmin(showCode?330:278,inner.getHeight()*65/100));
+            left.setHeight(leftHeight);
+            right=inner.withTrimmedTop(leftHeight+juce::jmin(10,juce::jmax(0,inner.getHeight()-leftHeight)));
+        }
+        heroGreeting=idle;
+        statusBox={};codeBox={};greeting={};qrBox={};
+        const bool extra=detail.getText().isNotEmpty();
+        // Figma uses 32 px heading, 15 body, 44 px optical actions and
+        // 12 px rhythm. A narrow card uses font-size/spacing reduction only.
+        const int headingH=split?42:34, summaryH=split?40:34;
+        const int normalKey=44;
+        const int introNatural=15+headingH+summaryH+24;
+        int contentHeight=introNatural+(idle?2*(normalKey+8)+32:
+            15+4+54+8+2*(normalKey+8)+21+(showCode?32+normalKey+8:0));
+        if(extra)contentHeight+=38;
+        const float scale=juce::jmin(1.f,float(juce::jmax(0,left.getHeight()))/float(juce::jmax(1,contentHeight)));
+        auto scaled=[&](int n){return juce::jmax(0,int(float(n)*scale));};
+        const int actionH=scaled(normalKey),gap=scaled(8);
+        auto r=left.withSizeKeepingCentre(left.getWidth(),juce::jmin(left.getHeight(),scaled(contentHeight)));
+        auto take=[&](int h){auto box=r.removeFromTop(juce::jmin(r.getHeight(),scaled(h)));return box;};
+        auto space=[&](int h){r.removeFromTop(juce::jmin(r.getHeight(),scaled(h)));};
+        auto vis=[](juce::Component& c,bool v){if(c.isVisible()!=v)c.setVisible(v);};
+        auto place=[&](juce::Component& c,bool v,int h){if(v)c.setBounds(take(h));vis(c,v);};
+        auto key=[&](juce::TextButton& btn,bool v,bool e){
+            if(v){btn.setBounds(r.removeFromTop(juce::jmin(r.getHeight(),actionH)));r.removeFromTop(juce::jmin(gap,r.getHeight()));}
+            vis(btn,v);btn.setEnabled(e);
+        };
+        heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(split?32.f:26.f,true));
+        summary.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,false));
+        codeCaption.setJustificationType(juce::Justification::centredLeft);
+        codeNote.setJustificationType(juce::Justification::centredLeft);
+        place(eyebrow,true,15);space(7);
+        place(heading,true,headingH);space(5);
+        place(summary,summary.getText().isNotEmpty(),summaryH);space(12);
+        if(extra){place(detail,true,30);space(8);}else vis(detail,false);
+        if(idle){
+            vis(codeCaption,false);vis(code,false);vis(codeNote,false);vis(shareLink,false);
+            key(ask,face.showChoices,enabled&&wired(Action::invite));
+            key(help,true,enabled&&wired(Action::join));
+            space(9);place(safetyNote,true,23);
+            if(!right.isEmpty())greeting=right;
+        }else{
+            vis(ask,false);vis(help,false);vis(safetyNote,false);
+            setLabel(codeCaption,face.copyCode?
+                remote_help::loc(indonesian,"HELP CODE / CONNECTION LINK","KODE BANTUAN / TAUTAN KONEKSI"):
+                remote_help::loc(indonesian,"CONNECTION LINK","TAUTAN KONEKSI"));
+            place(codeCaption,true,15);space(4);
+            place(code,showCode,32);
+            place(shareLink,showLink,54);if(!showLink)space(54);space(8);
+            key(copyLink,face.copyLink,enabled&&wired(Action::copyLink));if(!face.copyLink)space(normalKey+8);
+            key(copyCode,face.copyCode,enabled&&wired(Action::copyCode));
+            key(stop,face.stopVisible,face.stopEnabled&&wired(Action::stop));
+            place(codeNote,true,21);
+            // Actual QR only. Fit whole modules; if the window cannot show
+            // even one pixel per module, keep the real selectable link usable.
+            const int available=juce::jmin(228,juce::jmin(right.getWidth()-12,right.getHeight()-54));
+            if(showQr&&available>=qr.getWidth()&&available>=qr.getHeight()){
+                const auto qrLane=right.withSizeKeepingCentre(right.getWidth(),available+48);
+                qrBox={qrLane.getCentreX()-available/2,qrLane.getY(),available,available};
+                qrTitle.setBounds(qrLane.withTop(qrBox.getBottom()+8).withHeight(20));
+                qrSubtitle.setBounds(qrLane.withTop(qrBox.getBottom()+29).withHeight(19));
+            }
+        }
+        vis(qrTitle,!qrBox.isEmpty());vis(qrSubtitle,!qrBox.isEmpty());
+        vis(status,false);vis(invitation,false);vis(name,false);
+        for(auto* btn:{&request,&approve,&decline,&openMixer,&restore,&back,&close})vis(*btn,false);
+        if(idle){vis(copyLink,false);vis(copyCode,false);vis(stop,false);}
+    }
     void updateLayoutAndButtons(){
         // Build a single retained form. All geometry comes from visible slots;
         // no fixed-height popup blank area and no control reconstruction.
@@ -403,6 +511,16 @@ private:
         const bool statusVisible=phase!=Phase::idle&&phase!=Phase::inviting&&!face.showJoin;
         const bool codeVisible=side==Side::owner&&phase==Phase::inviting&&face.copyLink;
         const bool showQr=codeVisible&&qr.isValid();
+        if(embedded&&(greetingVisible||(side==Side::owner&&phase==Phase::inviting))){
+            layoutHero(greetingVisible,codeVisible&&shareLink.getText().isNotEmpty(),showQr,codeVisible&&face.copyCode);
+            return;
+        }
+        heroGreeting=false;
+        for(auto* label:{&eyebrow,&safetyNote,&qrTitle,&qrSubtitle})if(label->isVisible())label->setVisible(false);
+        heading.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(23.f,true));
+        summary.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,false));
+        codeCaption.setJustificationType(juce::Justification::centred);
+        codeNote.setJustificationType(juce::Justification::centred);
         const bool showLink=codeVisible&&shareLink.getText().isNotEmpty();
         const bool inviteAgain=terminal&&face.showChoices&&!face.showJoin;
         const bool joinAgain=terminal&&!face.showJoin;
@@ -495,6 +613,34 @@ private:
         juce::Graphics::ScopedSaveState state(g);
         g.setOpacity(1.f);
         auto r=greeting.toFloat();
+        if(heroGreeting){
+            // Figma original scene 116.48 x 54.6 at 2.6x. Keep the approved
+            // transparent sprite proportions independent of chassis aspect.
+            const float sceneW=juce::jmax(0.f,juce::jmin(303.f,r.getWidth()-16.f));
+            const float sceneH=sceneW*(54.6f/116.48f);
+            const float bubbleW=juce::jmax(0.f,juce::jmin(276.f,r.getWidth()-16.f));
+            const float bubbleH=bubbleW*(58.f/184.f);
+            const float total=sceneH+bubbleH+18.f;
+            const float k=juce::jmin(1.f,r.getHeight()/juce::jmax(1.f,total));
+            const float sw=sceneW*k,sh=sceneH*k,bw=bubbleW*k,bh=bubbleH*k;
+            const auto scene=juce::Rectangle<float>(r.getCentreX()-sw*.5f,
+                r.getCentreY()-(sh+bh+18.f*k)*.5f,sw,sh);
+            const auto robo=scene.withTrimmedLeft(sw*.625f).withTrimmedRight(sw*.024f).withTrimmedBottom(sh*.03f);
+            if(robot.isValid())g.drawImage(robot,robo,juce::RectanglePlacement::centred);
+            auto device=scene.withWidth(sw*.702f).removeFromBottom(sh*.38f);
+            if(interfaceArt.isValid())g.drawImage(interfaceArt,device,juce::RectanglePlacement::centred);
+            const auto bubble=juce::Rectangle<float>(r.getCentreX()-bw*.5f,scene.getBottom()+18.f*k,bw,bh);
+            if(!bubble.isEmpty()){
+                juce::Path shell;shell.addRoundedRectangle(bubble,11.f);
+                shell.addTriangle(bubble.getX()+10.f,bubble.getBottom()-10.f,bubble.getX()+1.f,bubble.getBottom()+4.f,bubble.getX()+25.f,bubble.getBottom()-1.f);
+                g.setColour(juce::Colour(0x78000000));g.fillPath(shell,juce::AffineTransform::translation(0.f,3.f));
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0xff15282a),0,bubble.getY(),juce::Colour(0xff080e11),0,bubble.getBottom(),false));g.fillPath(shell);
+                g.setColour(juce::Colour(0xff4d8f82));g.strokePath(shell,juce::PathStrokeType(.9f));
+                g.setColour(juce::Colour(0xffeff9fc));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(juce::jmax(12.f,19.f*k),true));
+                g.drawFittedText(remote_help::loc(indonesian,"Relax, I'm here with you.","Tenang, saya temani."),bubble.toNearestInt().reduced(9,2),juce::Justification::centred,2);
+            }
+            return;
+        }
         const float sceneWidth=juce::jmin(158.f,r.getWidth()*.36f);
         auto slot=r.removeFromLeft(sceneWidth);
         // Full pet PNG includes body and feet. The similarly named front PNG
