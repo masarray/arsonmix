@@ -47,7 +47,7 @@ int wmain(int argc,wchar_t** argv){
     if(siteSmoke){std::cerr<<"SITE_MASTER_REQUIRES_STANDARD_BROKER"<<std::endl;return 62;}
 #endif
     if(siteSmoke){
-        cmd+=L" --host-resolver-rules=\"MAP on.armix.test 127.0.0.1, MAP off.armix.test 127.0.0.1, MAP inherited.armix.test 127.0.0.1\"";
+        cmd+=L" --host-resolver-rules=\"MAP on.armix.test 127.0.0.1, MAP off.armix.test 127.0.0.1, MAP inherited.armix.test 127.0.0.1, MAP probe.armix.test 127.0.0.1\"";
         std::filesystem::create_directories(profile);
         std::ofstream f(profile/"shields-site-policy-v2.txt");
         f<<"+on.armix.test\noff.armix.test\n";
@@ -177,8 +177,8 @@ int wmain(int argc,wchar_t** argv){
     if(siteSmoke){
         using S=Mail::SiteMaster;
         int token=10;
-        const auto visit=[&](std::string_view host,S expected,std::uint32_t rgb){
-            const auto url="http://"+std::string(host)+":18764/document-smoke.html?second";
+        const auto visit=[&](std::string_view host,S expected,std::uint32_t rgb,std::string_view path="/document-smoke.html?second"){
+            const auto url="http://"+std::string(host)+":18764"+std::string(path);
             Mail::Event nav{};nav.op=Mail::Op::navigate;
             std::copy(url.begin(),url.end(),nav.text);
             std::string observedUrl;
@@ -225,8 +225,16 @@ int wmain(int argc,wchar_t** argv){
         if(!visit("inherited.armix.test",S::inheritedOn,0x1f8060)||!wait([&]{return blocked("inherited.armix.test");}))return finish(66);
         faultStage="site-master-global-off-explicit-on-retained";
         if(!filter(false)||!visit("on.armix.test",S::explicitOn,0x1f8060))return finish(67);
+        // Deliberately permissive referrerpolicy on the local test page.
+        // The server classifies the actual HTTP Referer, not a renderer guess.
+        faultStage="referrer-cap-site-explicit-on";
+        if(!visit("on.armix.test",S::explicitOn,0x29824b,"/referrer-policy-smoke.html?cap"))return finish(68);
+        faultStage="referrer-cap-site-explicit-off";
+        if(!visit("off.armix.test",S::explicitOff,0x29824b,"/referrer-policy-smoke.html?full"))return finish(69);
+        faultStage="referrer-cap-global-inherited";
+        if(!filter(true)||!visit("inherited.armix.test",S::inheritedOn,0x29824b,"/referrer-policy-smoke.html?cap"))return finish(70);
         const auto result=finish(0);
-        if(!result)std::cout<<"CEF_SITE_MASTER_TRI_STATE_NETWORK_COSMETIC_PCM_PASS\n";
+        if(!result)std::cout<<"CEF_SITE_MASTER_TRI_STATE_NETWORK_COSMETIC_PCM_PASS\nCEF_NATIVE_CROSS_ORIGIN_REFERRER_CAP_PASS\n";
         return result;
     }
     wchar_t documentSmokeUrl[256]{};
