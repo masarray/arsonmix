@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeAuxiliaryWindow.h"
 #include "NativePanelLook.h"
+#include "MixerRibbonGeometry.h"
 #include "RemoteHelpFacePolicy.h"
 #include "../remote/LanTransport.h"
 #include "NativeMixerArtworkBinary.h"
@@ -103,6 +104,12 @@ public:
         open.setComponentID("arsonlink.toolbar.open");
         stop.setComponentID("arsonlink.toolbar.stop");
         panelRibbonGlass(helpMode);panelRibbonGlass(phoneMode);
+        // Exact existing Mixer desktop ribbon paint path and optical travel.
+        for(auto* b:{&helpMode,&phoneMode,&stop}){
+            b->getProperties().set("armixGlassPill",true);
+            b->getProperties().set("armixDesktopV6",true);
+        }
+        for(auto* b:{&helpMode,&phoneMode})b->getProperties().set("armixRibbonSegment",true);
         helpMode.setComponentID("arsonlink.mode.help");phoneMode.setComponentID("arsonlink.mode.phone");
         helpMode.setButtonText("Bantuan teman");phoneMode.setButtonText("Remote HP");
         helpMode.setToggleable(true);phoneMode.setToggleable(true);
@@ -162,17 +169,17 @@ public:
         if(tone!=f.tone){tone=f.tone;repaint();}
     }
     void resized()override{
-        auto r=getLocalBounds().reduced(2);
-        if(stop.isVisible()){stop.setBounds(r.removeFromRight(juce::jmin(86,r.getWidth()/3)));r.removeFromRight(3);}
+        auto r=getLocalBounds().withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight).reduced(2,0);
+        if(stop.isVisible()){stop.setBounds(r.removeFromRight(juce::jmin(84,r.getWidth()/3)));r.removeFromRight(7);}
         r.removeFromLeft(104);
-        helpMode.setBounds(r.removeFromLeft(144));r.removeFromLeft(6);
-        phoneMode.setBounds(r.removeFromLeft(118));r.removeFromLeft(8);
+        helpMode.setBounds(r.removeFromLeft(116));r.removeFromLeft(7);
+        phoneMode.setBounds(r.removeFromLeft(100));r.removeFromLeft(7);
         open.setBounds(r);
     }
     void paint(juce::Graphics& g)override{
         if(getLocalBounds().isEmpty())return;
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));g.setColour(juce::Colour(0xffe2eef2));
-        g.drawText("ArSonLink",getLocalBounds().withWidth(102).withTrimmedLeft(4),juce::Justification::centredLeft,true);
+        g.drawText("ArSonLink",getLocalBounds().withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight).withWidth(102).withTrimmedLeft(4),juce::Justification::centredLeft,true);
         // Each workflow has independent status; no status pill in common mixer header.
     }
 private:
@@ -220,7 +227,7 @@ public:
         openMixer.setComponentID("arsonlink.openMixer");restore.setComponentID("arsonlink.restore");
         close.setComponentID("arsonlink.close");
         for(auto* e:editors()){
-            addChildComponent(*e);e->setMultiLine(false);e->setSelectAllWhenFocused(true);
+            addChildComponent(*e);panelCenteredSearch(*e);e->setSelectAllWhenFocused(true);
             e->setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff080e11));
             e->setColour(juce::TextEditor::textColourId,juce::Colour(0xffeff9fc));
             e->setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff28343b));
@@ -338,15 +345,13 @@ public:
         if(phase==Phase::awaitingApproval){
             title=where==Side::owner?L("Allow your friend to help?","Izinkan teman membantu?"):L("Waiting for owner","Menunggu pemilik");
             state=peer+(phrase.isNotEmpty()?" | "+phrase:juce::String{});
-            sub=where==Side::owner?L("Match the friend's identity before granting access.","Pastikan teman yang menerima ID dan password sedang meminta akses."):
-                L("Your friend must approve on their device.","Teman harus memberi izin di perangkatnya.");
-            if(where==Side::owner)message=next.fullScopeReady?
-                L("Full mixer control: Audio I/O, routing, channels and FX.","Kendali penuh mixer: Audio I/O, routing, channel dan FX."):
-                L("Limited development test: only supported mixer controls.","Uji pengembangan terbatas: hanya kontrol mixer yang didukung.");
+            sub=where==Side::owner?L("Confirm this is the friend you invited.","Pastikan ini teman yang Anda undang."):
+                L("Wait for your friend to approve.","Tunggu persetujuan teman.");
+            if(where==Side::owner)message=juce::String{};
         }else if(phase==Phase::active){
             title=where==Side::owner?L("Your friend is helping","Teman sedang membantu"):L("Your friend's mixer","Mixer temanmu");
             state=peer+" | "+remote_help::scopeName(id,next.scope);
-            sub=L("The audio stays on the local mixer.","Audio tetap berjalan di mixer lokal.");
+            sub=juce::String{};
             if(where==Side::helper&&!face.openMixer)message=L("Mixer controls are not available yet.","Kontrol mixer belum tersedia.");
         }else if(phase==Phase::inviting&&where==Side::helper){
             title=L("Request sent","Permintaan dikirim");sub=L("Your friend must approve before control begins.","Teman harus memberi izin sebelum mixer dapat diatur.");
@@ -471,7 +476,7 @@ private:
     juce::String passwordNote()const{
         if(rotationPending())return L("Updating password...","Memperbarui password...");
         if(passwordDirty()&&canEditPassword())return supportPassword.getText().length()<6?L("Use 6 to 8 digits.","Gunakan 6 sampai 8 angka."):L("Press Enter to save, or click away.","Tekan Enter untuk menyimpan, atau klik di luar.");
-        if(acceptedCredentialsReady())return L("Generated automatically. You may edit it.","Dibuat otomatis. Password dapat diubah.");
+        if(acceptedCredentialsReady())return {};
         return enabled?L("Preparing ID and password...","Menyiapkan ID dan password..."):
             L("Friend help is not available in this build.","Bantuan teman belum tersedia.");
     }
@@ -523,8 +528,7 @@ private:
         if(pasteFeedback==-1)return L("Clipboard does not contain a valid ID and password.","Clipboard tidak berisi pasangan ID dan password.");
         if(pasteFeedback==-2)return L("Check your friend\'s ID and password.","Periksa ID dan password teman.");
         if(pasteFeedback==-3)return L("Enter a friend\'s ID, not your own.","Masukkan ID teman, bukan ID kamu sendiri.");
-        if(phase==Phase::inviting&&side==Side::owner&&!phoneSession)return L("Unused invitation closes automatically when you connect.","Hubungkan langsung; undangan yang belum dipakai ditutup otomatis.");
-        return L("Your friend grants access before control begins.","Teman memberi izin sebelum mixer dapat diatur.");
+        return {};
     }
     bool wired(Action a)const{return onCanAction&&onCanAction(a);}
     void send(Action a){
@@ -571,13 +575,13 @@ private:
         rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?21.f:27.f,true));
         setLabel(eyebrow,L("FRIEND HELP","BANTUAN TEMAN"));
         setLabel(heading,L("Your ID and password","ID dan password Anda"));
-        setLabel(summary,L("Share with a trusted friend. The password can be edited.","Berikan kepada teman tepercaya. Password bisa diubah."));
+        setLabel(summary,L("Share with a trusted friend.","Bagikan ke teman tepercaya."));
         setLabel(ownIdLabel,L("YOUR ID","ID ANDA"));setLabel(ownPassLabel,L("PASSWORD | CLICK TO EDIT","PASSWORD | KLIK UNTUK EDIT"));
         setLabel(note,passwordNote());
         if(terminal&&sessionDetail.isNotEmpty())setLabel(note,sessionDetail);
         setLabel(rightEyebrow,L("HELP A FRIEND","BANTU TEMAN"));
         setLabel(rightTitle,L("Connect to your friend's mixer","Hubungkan mixer teman"));
-        setLabel(rightSummary,L("Enter the ID and password provided by your friend.","Masukkan ID dan password yang teman berikan."));
+        setLabel(rightSummary,L("Enter your friend\'s ID and password.","Masukkan ID dan password teman."));
         setLabel(targetIdLabel,L("FRIEND'S ID","ID TEMAN"));setLabel(targetPassLabel,L("PASSWORD","PASSWORD"));
         setLabel(rightNote,joinNote());
         supportId.setTextToShowWhenEmpty("- - -",juce::Colour(0xff81edd3));supportPassword.setTextToShowWhenEmpty(rotationPending()?L("Updating...","Memperbarui..."):juce::String("- - -"),juce::Colour(0xff81edd3));
@@ -648,12 +652,10 @@ private:
         rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(compact?21.f:27.f,true));
         setLabel(eyebrow,consent?L("HELP REQUEST","PERMINTAAN BANTUAN"):L("HELP SESSION","SESI BANTUAN"));
         setLabel(heading,sessionTitle);setLabel(summary,sessionSummary);setLabel(status,sessionStatus);setLabel(detail,sessionDetail);
-        setLabel(rightTitle,consent?L("Mixer control","Kendali mixer"):L("Access can be revoked","Akses dapat dicabut"));
-        setLabel(rightSummary,consent?(fullScope?L("Your friend can control the mixer.","Teman dapat mengatur mixer."):
-            L("Your friend can adjust supported mixer controls.","Teman dapat mengatur kontrol mixer yang tersedia.")):
-            L("Audio remains on your computer.","Mixer tetap berada di komputer Anda."));
-        setLabel(rightNote,L("No desktop or personal file access. You can end help at any time.",
-            "Tidak membuka desktop atau file pribadi. Anda bisa mengakhiri akses kapan saja."));
+        setLabel(rightTitle,consent?L("Mixer control","Kendali mixer"):L("Local mixer keeps running","Mixer lokal tetap berjalan"));
+        setLabel(rightSummary,consent?(fullScope?L("Full mixer control.","Kendali penuh mixer."):
+            L("Supported mixer controls.","Kontrol mixer yang tersedia.")):juce::String{});
+        setLabel(rightNote,consent?L("Mixer only. No access to personal files.","Hanya mixer. Tanpa akses file pribadi."):juce::String{});
         caption(approve,face.approveFull?L("Allow mixer control","Izinkan kontrol mixer"):L("Allow test mixer controls","Izinkan kontrol uji terbatas"));
         caption(decline,L("Decline","Tolak"));caption(stop,L("End help","Akhiri bantuan"));
         caption(openMixer,L("Open mixer","Buka mixer"));caption(restore,L("Restore checkpoint","Pulihkan setting awal"));caption(close,L("Back to mixer","Kembali ke mixer"));
@@ -692,12 +694,12 @@ private:
         setLabel(heading,phoneMode?L("Friend help is in progress","Bantuan teman sedang berlangsung"):
             L("Phone remote is in progress","Remote HP sedang berlangsung"));
         setLabel(summary,L("Only one session can run at a time.","Hanya satu sesi dapat berjalan dalam satu waktu."));
-        setLabel(note,L("Local mixer audio is unaffected.","Audio mixer lokal tetap berjalan."));
+        setLabel(note,{});
         setLabel(rightTitle,L("Manage the current session","Kelola sesi yang sedang berjalan"));
         setLabel(rightSummary,phoneMode?L("Return to Friend Help or end the session from the toolbar.",
             "Kembali ke Bantuan teman atau akhiri sesi dari toolbar."):
             L("Return to Phone Remote or disconnect from the toolbar.","Kembali ke Remote HP atau putuskan sesi dari toolbar."));
-        setLabel(rightNote,L("No new credentials or pairing QR are issued.","Tidak ada kredensial atau QR pairing baru."));
+        setLabel(rightNote,{});
         Column l(left,15+8+76+10+64+12+25);l.put(eyebrow,15);l.gap(8);l.put(heading,76);l.gap(10);l.put(summary,64);l.gap(12);l.put(note,25);
         Column r(right,64+12+80+12+46);r.put(rightTitle,64);r.gap(12);r.put(rightSummary,80);r.gap(12);r.put(rightNote,46);
     }
@@ -728,31 +730,29 @@ private:
         rightNote.setJustificationType(juce::Justification::centredLeft);
         setLabel(eyebrow,L("PHONE REMOTE","REMOTE HP"));
         setLabel(heading,L("Control the mixer from your phone","Kendalikan mixer dari HP"));
-        setLabel(summary,L("Phone and computer use the same local Wi-Fi network.","HP dan komputer berada di jaringan Wi-Fi lokal yang sama."));
-        setLabel(note,canOffer?L("Scan the QR from the phone, then approve the device.","Pindai QR dari HP, lalu setujui perangkat."):
-            L("Not available for testing yet.","Belum tersedia untuk uji."));
+        setLabel(summary,L("Use ArSon remote on the same Wi-Fi.","Gunakan ArSon remote di Wi-Fi yang sama."));
+        setLabel(note,canOffer?juce::String{}:L("Not available for testing yet.","Belum tersedia untuk uji."));
         setLabel(rightTitle,L("PHONE CONTROL PERMISSION","IZIN KONTROL HP"));
         setLabel(rightSummary,L("Fader, pan and mute only.","Hanya fader, pan dan mute."));
-        setLabel(rightNote,L("No desktop or file access. Audio stays local.","Tidak membuka desktop atau file. Audio tetap lokal."));
+        setLabel(rightNote,{});
         if(pairing){
             setLabel(heading,phoneQr.isValid()?L("Pair your phone","Sambungkan HP Anda"):L("Preparing pairing...","Menyiapkan pairing..."));
-            setLabel(summary,L("Use ArSon remote on the same Wi-Fi network.","Gunakan ArSon remote pada jaringan Wi-Fi yang sama."));
-            setLabel(note,phoneQr.isValid()?L("One-use invitation. Approve the device next.","Undangan sekali pakai. Setujui perangkat berikutnya."):
-                L("Waiting for the host to issue a pairing QR.","Menunggu host menerbitkan QR pairing."));
+            setLabel(summary,L("Use ArSon remote on the same Wi-Fi.","Gunakan ArSon remote di Wi-Fi yang sama."));
+            setLabel(note,phoneQr.isValid()?juce::String{}:L("Preparing QR...","Menyiapkan QR..."));
             setLabel(rightTitle,phoneQr.isValid()?L("Scan with ArSon remote","Pindai dengan ArSon remote"):L("Waiting for pairing QR","Menunggu QR pairing"));
             setLabel(rightSummary,L("Fader, pan and mute only.","Hanya fader, pan dan mute."));
-            setLabel(rightNote,L("QR is for the phone controller only.","QR khusus pengendali HP."));
+            setLabel(rightNote,{});
         }else if(consent){
             setLabel(heading,L("Allow this phone?","Izinkan HP ini?"));
             setLabel(summary,L("Only approve the device you scanned.","Pastikan ini perangkat yang Anda pindai."));
-            setLabel(note,L("You can disconnect the phone at any time.","Anda dapat memutuskan HP kapan saja."));
+            setLabel(note,{});
             setLabel(rightTitle,L("Phone control","Kontrol HP"));
             setLabel(rightSummary,L("Allow fader, pan and mute only.","Izinkan fader, pan dan mute saja."));
-            setLabel(rightNote,L("Audio continues on the computer.","Audio tetap berjalan di komputer."));
+            setLabel(rightNote,{});
         }else if(active){
             setLabel(heading,L("Phone connected","HP terhubung"));
-            setLabel(summary,L("The phone controls the permitted mixer parameters.","HP mengatur parameter mixer yang diizinkan."));
-            setLabel(note,L("Disconnect to revoke controller access.","Putuskan HP untuk mencabut akses."));
+            setLabel(summary,{});
+            setLabel(note,{});
             setLabel(rightTitle,L("Phone control","Kontrol HP"));
         }else if(busy){
             setLabel(heading,remote_help::phaseName(indonesian,phase));
@@ -769,9 +769,9 @@ private:
         auto key=[&](juce::TextButton& btn,bool show){if(show){l.put(btn,44);l.gap(8);}};
         key(startPhone,canOffer);key(approve,approveVisible);key(decline,cancelVisible);key(stop,stopVisible);
         l.put(note,38);
-        const int square=juce::jmin(228,juce::jmin(right.getWidth()-12,right.getHeight()-65));
+        const int square=juce::jmin(228,juce::jmin(right.getWidth()-12,right.getHeight()-47));
         if(pairing&&phoneQr.isValid()&&square>=phoneQr.getWidth()&&square>=phoneQr.getHeight()){
-            const auto lane=right.withSizeKeepingCentre(right.getWidth(),square+62);
+            const auto lane=right.withSizeKeepingCentre(right.getWidth(),square+44);
             phoneQrBox={lane.getCentreX()-square/2,lane.getY(),square,square};
             rightTitle.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
             rightTitle.setJustificationType(juce::Justification::centred);
@@ -779,8 +779,7 @@ private:
             rightNote.setJustificationType(juce::Justification::centred);
             rightTitle.setBounds(lane.withTop(phoneQrBox.getBottom()+6).withHeight(20));
             rightSummary.setBounds(lane.withTop(phoneQrBox.getBottom()+26).withHeight(18));
-            rightNote.setBounds(lane.withTop(phoneQrBox.getBottom()+44).withHeight(18));
-            visible(rightTitle,true);visible(rightSummary,true);visible(rightNote,true);
+            visible(rightTitle,true);visible(rightSummary,true);visible(rightNote,false);
         }else{
             // Never paint a mock or unscannable QR. At unusually small
             // viewports ask the operator to enlarge the workspace.

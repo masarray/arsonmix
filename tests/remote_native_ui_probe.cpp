@@ -53,6 +53,7 @@ int main(int argc,char** argv){
     }();
     require(remoteTab&&remoteTab->isVisible()&&!remoteTab->getBounds().isEmpty(),"real Remote top tab");
     require(!coordinator.toolbar().isVisible()&&!coordinator.workspace().isVisible(),"no shared header injection");
+    {auto reference=mixer.createComponentSnapshot(mixer.getLocalBounds().withHeight(76),true,1.f);auto outFile=out.getChildFile("arsonlink-mixer-ribbon-reference.png").createOutputStream();require(bool(outFile)&&juce::PNGImageFormat().writeImageToStream(reference,*outFile),"actual canonical mixer ribbon reference");}
     remoteTab->onClick();require(coordinator.toolbar().isVisible()&&coordinator.workspace().isVisible(),"Remote workspace mounted");
     auto checkText=[&](auto&& self,juce::Component& c)->void{
         auto valid=[](const juce::String& text){
@@ -68,12 +69,48 @@ int main(int argc,char** argv){
     auto* ownId=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.supportId"));
     auto* ownPassword=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.supportPassword"));
     require(ownId&&ownPassword,"actual ID and password fields");
+    auto* targetId=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.targetId"));
+    auto* targetPassword=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.targetPassword"));
+    require(targetId&&targetPassword,"helper text fields");
+    auto auditRibbon=[&]{
+        for(auto id:{"arsonlink.mode.help","arsonlink.mode.phone","arsonlink.toolbar.stop"}){
+            auto* b=buttonId(id);require(b&&b->isShowing(),"remote desktop ribbon command visible");
+            const auto& props=b->getProperties();
+            require(bool(props.getWithDefault("armixGlassPill",false))&&bool(props.getWithDefault("armixDesktopV6",false))&&
+                    bool(props.getWithDefault("armixRibbonGlass",false)),"existing desktop glass pill paint contract");
+            require(b->getHeight()==mixerRibbonControlHeight&&b->getY()==mixerRibbonControlY,"canonical mixer ribbon control geometry");
+        }
+        require(NativePanelLook::desktopKind(*buttonId("arsonlink.mode.help"))==armix::ribbon_glass::DesktopKey::segment&&
+                NativePanelLook::desktopKind(*buttonId("arsonlink.mode.phone"))==armix::ribbon_glass::DesktopKey::segment,
+                "same mixer segmented mode tint");
+    };
+    auto auditTextInk=[&](const juce::Image& img,juce::TextEditor& field,juce::uint32 rgb){
+        require(field.getJustificationType().testFlags(juce::Justification::verticallyCentred)&&
+                field.getJustificationType().testFlags(juce::Justification::left),"single-line field aligns left and vertically centred");
+        const auto expected=juce::Colour(rgb);
+        const auto box=mixer.getLocalArea(&field,field.getLocalBounds());
+        int yMin=box.getHeight(),yMax=-1,count=0;
+        for(int y=3;y<box.getHeight()-3;++y)for(int x=5;x<box.getWidth()-5;++x){
+            const auto actual=img.getPixelAt(box.getX()+x,box.getY()+y);
+            if(std::abs(int(actual.getRed())-int(expected.getRed()))<=14&&
+               std::abs(int(actual.getGreen())-int(expected.getGreen()))<=14&&
+               std::abs(int(actual.getBlue())-int(expected.getBlue()))<=14){yMin=std::min(y,yMin);yMax=std::max(y,yMax);++count;}
+        }
+        require(count>=8&&std::abs((yMin+yMax+1)*.5f-box.getHeight()*.5f)<=6.f,"actual field glyph ink vertically centred");
+    };
+    auto auditFields=[&]{
+        const auto img=mixer.createComponentSnapshot(mixer.getLocalBounds(),true,1.f);
+        auditTextInk(img,*ownId,0xff81edd3);auditTextInk(img,*ownPassword,0xff81edd3);
+        auditTextInk(img,*targetId,0xff839ba5);auditTextInk(img,*targetPassword,0xff839ba5);
+        auditRibbon();
+    };
     for(int i=0;i<100&&ownPassword->getText().isEmpty();++i){
         coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
     }
     require(ownId->getText().length()==10&&ownPassword->getText().length()==8&&
         bool(armix::remote::LanInvite::parseShortSupportCredentials(ownId->getText().toStdString(),ownPassword->getText().toStdString())),"actual support credentials parse");
     require(!ownPassword->isReadOnly()&&ownId->isReadOnly(),"owner password editable, ID read-only");
+    auditFields();
     require(!find(find,mixer,"arsonlink.shareLink"),"support has no legacy QR/link");
     auto* copy=buttonId("arsonlink.copyLink");require(copy&&copy->isEnabled(),"copy both actual credentials");
     // Check actual owned UI copy semantics; never log credentials or archive
@@ -120,6 +157,7 @@ int main(int argc,char** argv){
     };
     proof(out.getChildFile("arsonlink-support-credentials-1078x890.png"));
     mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
+    auditFields();
     proof(out.getChildFile("arsonlink-support-credentials-760x620.png"));
     // The visible owner consent must derive from the actual authenticated
     // transport receipt, never a fabricated verification-phrase string.

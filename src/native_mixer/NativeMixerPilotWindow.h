@@ -1574,7 +1574,7 @@ public:
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
         const bool showRemote=remoteWorkspaceShowing();
         if(remoteHelpToolbar){
-            remoteHelpToolbar->setBounds(ribbon.getLocalBounds().reduced(10,2));
+            remoteHelpToolbar->setBounds(ribbon.getLocalBounds().withTrimmedLeft(10).withTrimmedRight(10));
             remoteHelpToolbar->setVisible(showRemote);
         }
         if(remoteHelpBody){

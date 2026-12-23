@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == '4f57c4eb09aa4812a5fdf5bb631328b4637607df' }}
+          github.event.before == 'd78a573262c9ac21b13e37b45009b0aef066edd6' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -24,14 +24,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify exact source and existing canonical GUI contracts
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
           $canonical = 'edf0c57185988ca44a573fb0459d590f5a23d2b7'
-          if ((git show -s --format=%P HEAD).Trim().Split(' ') -notcontains $canonical) { throw 'COMBINED_CANONICAL_MAIN_PARENT_MISSING' }
+          git merge-base --is-ancestor $canonical HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
           git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_OR_BROWSER_ARTWORK_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_SOURCE_MATCH'
@@ -125,17 +126,45 @@ jobs:
           $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
           Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DOPENSSL_NO_ASM=ON -DBORINGSSL_PREFIX=ARSON_PAKE -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL '-DCMAKE_C_FLAGS=/Gy /Gw' '-DCMAKE_CXX_FLAGS=/Gy /Gw'
+          cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DOPENSSL_NO_ASM=ON -DBORINGSSL_PREFIX=ARSON_PAKE -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded '-DCMAKE_C_FLAGS=/Gy /Gw' '-DCMAKE_CXX_FLAGS=/Gy /Gw'
           if ($LASTEXITCODE -ne 0) { throw 'BORINGSSL_CONFIGURE_FAILED' }
           cmake --build $build --target crypto --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'BORINGSSL_BUILD_FAILED' }
           if ((Get-FileHash (Join-Path $src 'LICENSE') -Algorithm SHA256).Hash.ToLowerInvariant() -ne '827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f') { throw 'BORINGSSL_LICENSE_MISMATCH' }
           $lib = Join-Path $build 'crypto.lib'
           if (!(Test-Path -LiteralPath $lib -PathType Leaf)) { throw 'BORINGSSL_STATIC_ARCHIVE_MISSING' }
+          $directives = (& dumpbin /directives $lib) -join ' '
+          if ($LASTEXITCODE -ne 0 -or $directives -match '(?i)DEFAULTLIB:\s*"?MSVCRT' -or $directives -notmatch '(?i)DEFAULTLIB:\s*"?LIBCMT') { throw 'BORINGSSL_STATIC_CRT_MISMATCH' }
           $symbols = & dumpbin /linkermember:1 $lib
           if ($LASTEXITCODE -ne 0 -or ($symbols -join ' ') -notmatch 'ARSON_PAKE_SPAKE2_CTX_new') { throw 'BORINGSSL_PREFIX_MISSING' }
           "ARSONLINK_PAKE_ROOT=$src" >> $env:GITHUB_ENV
           "ARSONLINK_PAKE_ARCHIVE=$lib" >> $env:GITHUB_ENV
+      - name: Qualify Windows static CRT link and actual short-password TLS roundtrip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $testDir = Join-Path $env:RUNNER_TEMP 'arsonlink-mt-loopback'
+          New-Item -ItemType Directory -Path $testDir -Force | Out-Null
+          $wrapper = Join-Path $testDir 'pake.obj'
+          $exe = Join-Path $testDir 'arsonlink-loopback.exe'
+          $bsslInclude = Join-Path $env:ARSONLINK_PAKE_ROOT 'include'
+          $sslInclude = Join-Path $env:ARSONLINK_OPENSSL_ROOT 'include'
+          $ssl = Join-Path $env:ARSONLINK_OPENSSL_ROOT 'lib/libssl.lib'
+          $crypto = Join-Path $env:ARSONLINK_OPENSSL_ROOT 'lib/libcrypto.lib'
+          Push-Location $testDir
+          try {
+            & cl.exe /nologo /std:c++20 /EHsc /MT /O2 /DBORINGSSL_PREFIX=ARSON_PAKE "/I$bsslInclude" /c "$env:GITHUB_WORKSPACE/src/remote/RemoteSupportPake.cpp" "/Fo$wrapper"
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_PAKE_WRAPPER_COMPILE_FAILED' }
+            & cl.exe /nologo /std:c++20 /EHsc /MT /O2 /DARMIX_ARSONLINK_PAKE=1 "/I$sslInclude" "$env:GITHUB_WORKSPACE/tests/remote_lan_loopback_test.cpp" "$env:GITHUB_WORKSPACE/src/remote/LanTransport.cpp" $wrapper $env:ARSONLINK_PAKE_ARCHIVE $ssl $crypto "/Fe$exe" /link /OPT:REF ws2_32.lib crypt32.lib bcrypt.lib advapi32.lib user32.lib gdi32.lib iphlpapi.lib
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_STATIC_CRT_LINK_FAILED' }
+            & $exe
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_SHORT_PASSWORD_LOOPBACK_FAILED' }
+            Write-Host 'WINDOWS_STATIC_CRT_REAL_PAKE_TLS_LOOPBACK_PASS'
+          } finally { Pop-Location }
       - name: Configure exact native pilot Release x64 (app only)
         shell: pwsh
         run: |
@@ -147,7 +176,7 @@ jobs:
             cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/NativeWindowsPublicCache.cmake -DARMIX_NATIVE_WINDOWS_RC=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           } else {
             $root = $env:ARSONLINK_OPENSSL_ROOT.Replace('\','/')
-            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DARMIX_ARSONLINK_LAN_DEV=ON -DARMIX_ARSONLINK_OPENSSL_VERSION=3.5.10 "-DARMIX_ARSONLINK_PAKE_ROOT=$env:ARSONLINK_PAKE_ROOT" "-DARMIX_ARSONLINK_PAKE_ARCHIVE=$env:ARSONLINK_PAKE_ARCHIVE" -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_MSVC_STATIC_RT=FALSE "-DOPENSSL_ROOT_DIR=$root" "-DOPENSSL_INCLUDE_DIR=$root/include" "-DOPENSSL_SSL_LIBRARY=$root/lib/libssl.lib" "-DOPENSSL_CRYPTO_LIBRARY=$root/lib/libcrypto.lib"
+            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DARMIX_ARSONLINK_LAN_DEV=ON -DARMIX_ARSONLINK_OPENSSL_VERSION=3.5.10 "-DARMIX_ARSONLINK_PAKE_ROOT=$env:ARSONLINK_PAKE_ROOT" "-DARMIX_ARSONLINK_PAKE_ARCHIVE=$env:ARSONLINK_PAKE_ARCHIVE" -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_MSVC_STATIC_RT=TRUE "-DOPENSSL_ROOT_DIR=$root" "-DOPENSSL_INCLUDE_DIR=$root/include" "-DOPENSSL_SSL_LIBRARY=$root/lib/libssl.lib" "-DOPENSSL_CRYPTO_LIBRARY=$root/lib/libcrypto.lib"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
@@ -248,6 +277,7 @@ jobs:
             browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
             executableSha256 = $manifest.exeSha256
             boringsslSourceCommit = '9ad24e37bd811266de61a78e96e79b115c74ce1a'
+            windowsCrt = 'Static /MT; actual native TLS loopback passed before app build'
             prefixedPakeArchiveSha256 = (Get-FileHash $env:ARSONLINK_PAKE_ARCHIVE).Hash.ToLowerInvariant()
             opensslVersion = '3.5.10'
             opensslSourceSha256 = '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03'
