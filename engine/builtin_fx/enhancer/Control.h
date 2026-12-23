@@ -52,6 +52,7 @@ public:
         }
         return true;
     }
+    float bassPulse() const noexcept {return core_.bassPulse();}
     bool quiescent() const noexcept {return !pending_;}
     Parameters accepted() const noexcept {return accepted_;}
     std::uint64_t revision() const noexcept {return acceptedRevision_;}

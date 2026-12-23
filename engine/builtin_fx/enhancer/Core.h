@@ -41,7 +41,7 @@ class Core final {
         float amount=0,bass=0,body=0,detail=0,width=0,trim=1,smart=1;
     };
     std::array<Lane,2> lanes_{};
-    Biquad sideBand_{},sideAir_{};
+    Biquad sideBand_{},sideAir_{},sideWarm_{};
     Parameters target_{};
     Gains g_{}, to_{}, step_{};
     unsigned rampSamples_=1, remaining_=0;
@@ -138,9 +138,9 @@ class Core final {
         const float lp=1.f-g_.smart*(1.f-lowPermission_), hp=1.f-g_.smart*(1.f-detailPermission_);
         const float bp=1.f+g_.smart*(bodyPermission_-1.f);
         const float transient=kick_*g_.smart, motion=articulation_*g_.smart;
-        return g_.bass*(.61f*t.lo+lp*(.94f*lowTexture+.29f*transient*t.lo+.13f*transient*t.chest))
-             + g_.body*bp*(.29f*t.body+.38f*t.chest+.065f*t.pres)
-             + g_.detail*(.33f*t.pres+hp*(.78f*t.clarity+.90f*t.air+1.28f*highTexture*(1.f+.28f*motion)));
+        return g_.bass*(.78f*t.lo+lp*(1.12f*lowTexture+.40f*transient*t.lo+.16f*transient*t.chest))
+             + g_.body*bp*(.32f*t.body+.43f*t.chest+.085f*t.pres)
+             + g_.detail*(.37f*t.pres+hp*(.82f*t.clarity+.94f*t.air+1.46f*highTexture*(1.f+.35f*motion)));
     }
     // Smart headroom acts only on enhancement, not dry PCM or explicit trim.
     // Stereo-linked soft knee plus an instantaneous residual budget.
@@ -178,7 +178,7 @@ public:
     bool prepare(double fs,unsigned channels,Parameters p={}) noexcept {
         if(!std::isfinite(fs)||fs<44100||fs>192000||channels<1||channels>2||!p.valid())return false;
         for(auto& lane:lanes_)lane.prepare(fs);
-        sideBand_.band(fs,1700,.58);sideAir_.band(fs,7600,.63);
+        sideBand_.band(fs,1700,.58);sideAir_.band(fs,7600,.63);sideWarm_.band(fs,500,.68);
         rampSamples_=static_cast<unsigned>(std::ceil(fs*.022));peakRelease_=1.f-alpha(fs,.28);headroomRelease_=1.f-alpha(fs,.012);
         powerA_=alpha(fs,.065);controlA_=alpha(fs/32.,.12);fastA_=alpha(fs,.004);phraseA_=alpha(fs,.16);hitAttack_=alpha(fs/32.,.005);hitRelease_=alpha(fs/32.,.027);
         PreparedTargets t; (void)prepareTargets(p,t);
@@ -193,10 +193,12 @@ public:
     bool setTargets(Parameters p) noexcept {
         PreparedTargets t;return prepareTargets(p,t)&&applyPrepared(t);
     }
+    // Audio-owner readback: existing low-band envelope (no extra PCM scan).
+    float bassPulse() const noexcept {return unit(3.5f*std::sqrt(std::max(lowFast_,0.f)));}
     Parameters targets() const noexcept {return target_;}
     void reset() noexcept {
         for(auto& lane:lanes_)lane.reset();
-        sideBand_.reset();sideAir_.reset();g_=to_;remaining_=0;
+        sideBand_.reset();sideAir_.reset();sideWarm_.reset();g_=to_;remaining_=0;
         peak_=power_=lowPower_=highPower_=sidePower_=headroomPeak_=0;
         lowFast_=bodyPower_=chestPower_=presPower_=presFast_=detailPower_=0;
         bassNorm_=bassInv_=detailNorm_=detailInv_=bodyPermission_=1;kick_=articulation_=0;
@@ -216,7 +218,7 @@ public:
             if(channels_==1){left[i]=finish(l,wl*residualPermission(l,l,wl,wl));continue;}
             const float wr=residual(lanes_[1],b);
             const float sd=.5f*(dl-dr);
-            const float side=(.46f*sideBand_.tick(sd)+.35f*sideAir_.tick(sd))*g_.width*(1.f-g_.smart*(1.f-widthPermission_));
+            const float side=(.78f*sideBand_.tick(sd)+.68f*sideAir_.tick(sd)+.18f*sideWarm_.tick(sd))*g_.width*(1.f-g_.smart*(1.f-widthPermission_));
             const float wetL=wl+side,wetR=wr-side;
             const float permission=residualPermission(l,r,wetL,wetR);
             left[i]=finish(l,wetL*permission);right[i]=finish(r,wetR*permission);

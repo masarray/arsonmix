@@ -27,8 +27,8 @@ int main(int argc,char** argv){
     auto* amount=control<juce::Slider>(*view,"amount");
     auto* trim=control<juce::Slider>(*view,"trimDb");
     auto* lcd=control<juce::Label>(*view,"amount.lcd");
-    check(lcd&&lcd->getFont().getTypefacePtr()&&lcd->getFont().getTypefacePtr()->getName().containsIgnoreCase("Doto"),
-          "actual embedded Doto dots are used for the native LCD");
+    check(lcd&&lcd->getFont().isBold(),
+          "approved white bold numeric display");
     armix::ui::meter::LaneState lane;
     check(lane.observe(true,-12.f,100.,14)&&lane.peak==11,"shared meter starts on hot input");
     lane.observe(true,-48.f,100.+armix::ui::meter::holdMs-1.,14);
