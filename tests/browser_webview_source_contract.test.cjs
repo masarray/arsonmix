@@ -649,3 +649,22 @@ test("Standard uses upstream Rust-selected main-world scriptlets and explicit ge
  assert.match(host,/stop\(\);restart_=true;automaticRestart_=false;pendingUrl_=url;/);
  assert.match(panel,/Shields menunggu refresh/);
 });
+
+test("incomplete installed BrowserRuntime is never launched or silently re-downloaded",()=>{
+ const host=read("src/browser/WebViewBrowserHost.h");
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ const files=workspace.split("inline bool browserRuntimeFilesPresent")[1].split("#if defined")[0];
+ for(const name of ["ArSonBrowser.exe","ArSonBrowser.dll","libcef.dll"])
+   assert.ok(files.includes('getChildFile("'+name+'").existsAsFile()'));
+ const launch=workspace.split("const auto root=resolvedRuntimeRoot();")[1].split("job_.launch(")[0];
+ assert.match(launch,/if\(!browserRuntimeFilesPresent\(root\)\)[\s\S]*?return false;/);
+ assert.match(workspace,/const bool reopen=complete&&recovery_\.claim\(now,desiredVisible_\);/);
+ const guard=host.split("bool installedRuntimeIncomplete()const")[1].split("bool installedFilterHint()")[0];
+ assert.match(guard,/preparedRoot_!=juce::File\{\}[\s\S]*?return !completeRuntime\(preparedRoot_\)/);
+ assert.match(guard,/if\(root\.exists\(\)\)return true/);
+ assert.match(guard,/browserRuntimeDelivery",[\s\S]*?=="VERIFIED"/);
+ const prepare=host.split("void beginPreparation(Intent intent)")[1].split('"-PrepareBrowserComponent"')[0];
+ assert.match(prepare,/if\(installedRuntimeIncomplete\(\)\)[\s\S]*?Mixer audio remains available\.[\s\S]*?return;/);
+ assert.match(host,/preparedRoot_!=juce::File\{\}\?completeRuntime\(preparedRoot_\):runtimeAvailable\(\)/);
+ assert.doesNotMatch(host,/prepared_\|\|runtimeAvailable/);
+});

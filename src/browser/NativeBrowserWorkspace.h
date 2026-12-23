@@ -29,6 +29,14 @@
 namespace armix::native_mixer {
 using BrowserLayout=armix::browser::BrowserWorkspaceLayout;
 using BrowserDock=armix::browser::DockSide;
+// One minimum runtime completeness check for UI admission and broker relaunch.
+// A missing critical binary is not a normal process crash: never launch the
+// executable alone, copy another DLL into it, or restore a quarantined file.
+inline bool browserRuntimeFilesPresent(const juce::File& root){
+    return root.getChildFile("ArSonBrowser.exe").existsAsFile()&&
+           root.getChildFile("ArSonBrowser.dll").existsAsFile()&&
+           root.getChildFile("libcef.dll").existsAsFile();
+}
 #if defined(_WIN32)
 // Presentation only: an empty browser HWND region keeps its CEF view,
 // audio ingress, focus policy and stored dock geometry alive underneath.
@@ -121,11 +129,12 @@ public:
         }
         startupBeginAt_=GetTickCount64();runtimeReadyAt_=firstWebsiteAt_=0;
         if(!ingress_){status="Audio ingress unavailable";return false;}
-        const auto root=runtimeRoot_==juce::File{}
-            ?juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime")
-            :runtimeRoot_;
+        const auto root=resolvedRuntimeRoot();
+        if(!browserRuntimeFilesPresent(root)){
+            status="BrowserRuntime files missing or incomplete. Mixer audio remains available.";
+            return false;
+        }
         const auto exe=root.getChildFile("ArSonBrowser.exe");
-        if(!exe.existsAsFile()){status="Browser runtime not installed in this build";return false;}
         const auto id=juce::Uuid().toDashedString();
         const juce::String pcmName="Local\\ArSonMix.PCM."+id,uiName="Local\\ArSonMix.View."+id;
         if(!pcm_.create(pcmName.toWideCharPointer())||!ui_.create(uiName.toWideCharPointer())){
@@ -779,14 +788,22 @@ private:
     float desiredScale_=1.f;
     ULONGLONG startedAt_{},stopAt_{},startupBeginAt_{},runtimeReadyAt_{},firstWebsiteAt_{};
     juce::String pendingUrl_,lastConfirmedUrl_;
+    juce::File resolvedRuntimeRoot()const{
+        return runtimeRoot_==juce::File{}
+            ?juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime")
+            :runtimeRoot_;
+    }
     void recoverOrStop(ULONGLONG now,const char* reason,bool workerStuck=false){
-        const bool reopen=recovery_.claim(now,desiredVisible_);
+        // Recheck only on a recovery transition, never on the PCM callback.
+        const bool complete=browserRuntimeFilesPresent(resolvedRuntimeRoot());
+        const bool reopen=complete&&recovery_.claim(now,desiredVisible_);
         stop(); // Browser PCM only; existing process and ingress retire asynchronously.
         if(workerStuck&&!terminationRequested_)terminationRequested_=job_.terminate();
         if(reopen){
             restart_=true;automaticRestart_=true;pendingUrl_=lastConfirmedUrl_;
             status="Recovering Browser";
-        }else status=reason;
+        }else status=complete?juce::String(reason):
+            juce::String("BrowserRuntime files missing or incomplete. Mixer audio remains available.");
     }
     void detachAudio()noexcept{if(attached_&&ingress_)ingress_->requestDetach();attached_=false;}
     void releaseProcess()noexcept{

@@ -434,10 +434,23 @@ private:
         return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
     }
     static bool completeRuntime(const juce::File& root){
-        return root.getChildFile("ArSonBrowser.exe").existsAsFile()&&
-               root.getChildFile("ArSonBrowser.dll").existsAsFile()&&root.getChildFile("libcef.dll").existsAsFile();
+        return armix::native_mixer::browserRuntimeFilesPresent(root);
     }
-    bool canUseRuntime() const {return prepared_||runtimeAvailable();}
+    bool canUseRuntime() const {
+        return preparedRoot_!=juce::File{}?completeRuntime(preparedRoot_):runtimeAvailable();
+    }
+    bool installedRuntimeIncomplete()const{
+        if(preparedRoot_!=juce::File{})return !completeRuntime(preparedRoot_);
+        const auto root=executableDirectory().getChildFile("BrowserRuntime");
+        if(completeRuntime(root))return false;
+        if(root.exists())return true; // partially missing bundled installation
+        // A verified bundled installation with a wholly missing runtime is
+        // also a damaged installation. Never silently prepare another copy.
+        const auto proof=executableDirectory().getChildFile("BUILD_PROVENANCE.json");
+        if(!proof.existsAsFile()||proof.getSize()<1||proof.getSize()>4*1024*1024)return false;
+        const auto metadata=juce::JSON::parse(proof.loadFileAsString());
+        return metadata.getProperty("browserRuntimeDelivery",{}).toString()=="VERIFIED";
+    }
     bool installedFilterHint(){
         if(!filterInstallHint_){
             const auto root=executableDirectory().getChildFile("BrowserRuntime");
@@ -454,6 +467,12 @@ private:
     void beginPreparation(Intent intent){
 #if defined(_WIN32) && defined(ARMIX_BUILD_SOURCE_SHA)
         pending_=intent;
+        if(installedRuntimeIncomplete()){
+            stopPreparation();
+            workspace_.showLocalLanding("BrowserRuntime files missing or incomplete. Mixer audio remains available.");
+            setPreparationStatus({});
+            return; // do not repair a partial installation or bypass security software
+        }
         if(!featureAvailable()){
             if(intent!=Intent::restore){
                 workspace_.showLocalLanding("BrowserRuntime is missing. Install the companion, then retry.");
@@ -505,7 +524,7 @@ private:
             const auto root=juce::File(user).getChildFile("ArSonMix/BrowserComponents/" ARMIX_BUILD_SOURCE_SHA)
                 .getChildFile(digest).getChildFile("BrowserRuntime");
             if(completeRuntime(root)){
-                workspace_.setVerifiedRuntimeRoot(root);prepared_=true;
+                workspace_.setVerifiedRuntimeRoot(root);preparedRoot_=root;
                 filterInstallHint_=root.getChildFile("AD-FILTER-NOTICES.txt").existsAsFile();
                 setPreparationStatus({});
                 if(pending_==Intent::restore)workspace_.restoreStartup();
@@ -523,7 +542,8 @@ private:
     juce::uint32 started_{};
     Intent pending_=Intent::restore;
     juce::String pendingShortcut_;
-    bool prepared_{},startupRestoreRequested_{};
+    juce::File preparedRoot_;
+    bool startupRestoreRequested_{};
     std::optional<bool> filterInstallHint_;
     juce::Component& mixer_;
     const Presentation presentation_;
