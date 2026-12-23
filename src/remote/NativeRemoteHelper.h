@@ -3,6 +3,8 @@
 #include "LanTransport.h"
 #include "NativeRemoteHelperDetail.h"
 #include "NativeRemoteParamGateway.h"
+#include "NativeRemoteRosterGateway.h"
+#include "NativeRemoteDeviceGateway.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
@@ -39,6 +41,7 @@ struct HelperParamView final {
 inline bool sameParameterSelection(const ParamSelection& a,const ParamSelection& b)noexcept{
     return a.channel==b.channel&&a.instance.view()==b.instance.view()&&a.catalog.view()==b.catalog.view();
 }
+struct HelperAuxView final {juce::var data;std::uint64_t revision=0;bool live=false;};
 enum class HelperPhase : std::uint8_t {connecting,awaitingApproval,active,ended,failed};
 
 // Worker owns only its own socket and parsed presentation snapshots.
@@ -56,6 +59,8 @@ public:
     void stop()noexcept{stop_.store(true,std::memory_order_release);}
     bool done()const noexcept{return done_.load(std::memory_order_acquire);}
     bool incompatible()const noexcept{return incompatible_.load(std::memory_order_acquire);}
+    bool deviceAvailable()const noexcept{return deviceAvailable_.load(std::memory_order_acquire);}
+    bool rosterAvailable()const noexcept{return rosterAvailable_.load(std::memory_order_acquire);}
     HelperPhase phase()const noexcept{return phase_.load(std::memory_order_acquire);}
     std::shared_ptr<const HelperReadback> readback()const noexcept{return state_.load(std::memory_order_acquire);}
     bool takeAck(HelperAck& a)noexcept{return acks_.tryPop(a);}
@@ -112,8 +117,39 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);paramBusy_.store(false,std::memory_order_release);return 0;}
         return q.sequence;
     }
+    void selectRoster(bool selected)noexcept{rosterSelected_.store(selected,std::memory_order_release);}
+    std::shared_ptr<const HelperAuxView> rosterView()const noexcept{return rosterView_.load(std::memory_order_acquire);}
+    bool takeRosterAck(HelperDetailAck& ack)noexcept{return rosterAcks_.tryPop(ack);}
+    std::uint64_t submitRoster(RosterIntent q){
+        const auto v=rosterView();if(stop_.load()||phase()!=HelperPhase::active||!rosterSelected_.load()||
+            !v||!v->live||v->revision<minRosterReady_.load()||serial_==UINT64_MAX)return 0;
+        if(!detailRevision(v->data,q.observed))return 0;
+        const auto fence=armix::native_mixer::decimalId(v->data.getProperty("fence",{}));
+        if(!fence)return 0;q.fence=*fence;q.sequence=++serial_;
+        if(encodeRosterEdit(q).empty())return 0;
+        bool expect=false;if(!rosterBusy_.compare_exchange_strong(expect,true))return 0;
+        pendingCount_.fetch_add(1,std::memory_order_release);Command cmd;cmd.roster=true;cmd.rosterIntent=q;
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
+        return q.sequence;
+    }
+    void selectDevice(bool selected)noexcept{deviceSelected_.store(selected,std::memory_order_release);}
+    std::shared_ptr<const HelperAuxView> deviceView()const noexcept{return deviceView_.load(std::memory_order_acquire);}
+    bool takeDeviceAck(HelperDetailAck& ack)noexcept{return deviceAcks_.tryPop(ack);}
+    std::uint64_t submitDevice(NativeRemoteDeviceGateway::Choice choice){
+        const auto v=deviceView();if(stop_.load()||phase()!=HelperPhase::active||!deviceSelected_.load()||!v||!v->live||
+           v->revision<minDeviceReady_.load()||serial_==UINT64_MAX||!detailBool(v->data,"canSelect")||!choice.backend||!choice.playback)return 0;
+        const auto w=armix::native_mixer::decimalId(v->data.getProperty("workspace",{}),true),
+            rev=armix::native_mixer::decimalId(v->data.getProperty("revision",{}));
+        if(!w||!rev)return 0;
+        bool expected=false;if(!deviceBusy_.compare_exchange_strong(expected,true))return 0;
+        Command cmd;cmd.device=true;cmd.deviceChoice=choice;cmd.deviceWorkspace=*w;cmd.deviceRevision=*rev;cmd.deviceSequence=++serial_;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);deviceBusy_.store(false);return 0;}
+        return cmd.deviceSequence;
+    }
 private:
-    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};};
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
+        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -319,6 +355,66 @@ private:
         if(!paramAcks_.tryPush({seq,status=="ACCEPTED",paramSerial_+1}))return false;
         activeParam_.reset();finishParam_=true;force=true;return true;
     }
+    bool refreshRoster(LanClient& c,bool& force){
+        auto next=std::make_shared<HelperAuxView>();juce::Array<juce::var> rows;Revision context;std::uint64_t fence=0;
+        for(std::uint64_t page=0;page<32;++page){
+            if(!rosterSelected_.load()||(page&&pendingCount_.load()>0))return true;
+            LanFrame a;if(!exchange(c,"ROSTER\t"+std::to_string(page),a))return false;
+            if(a.view()=="ROSTER_UNAVAILABLE"){next->live=false;break;}
+            auto obj=juce::JSON::parse(juce::String::fromUTF8(a.bytes.data(),int(a.size)));
+            Revision r;const auto f=armix::native_mixer::decimalId(obj.getProperty("fence",{})),pn=armix::native_mixer::decimalId(obj.getProperty("page",{}),true);
+            const auto pageRows=obj.getProperty("rows",{}),more=obj.getProperty("more",{});
+            if(obj.getProperty("schema",{})!=juce::var("arsonlink.roster.v1")||!f||!pn||*pn!=page||!detailRevision(obj,r)||!pageRows.isArray()||!more.isBool())return false;
+            if(!page){next->data=obj;context=r;fence=*f;}
+            if(context!=r||fence!=*f)return true;
+            for(const auto& row:*pageRows.getArray())rows.add(row);
+            if(rows.size()>1024)return false;
+            if(!bool(more)){next->data.getDynamicObject()->setProperty("rows",juce::var(rows));next->live=true;break;}
+        }
+        if(!rosterSelected_.load())return true;
+        const auto prior=rosterView();
+        if(force||!prior||prior->live!=next->live||juce::JSON::toString(prior->data,true)!=juce::JSON::toString(next->data,true)){
+            next->revision=++rosterSerial_;if(finishRoster_){finishRoster_=false;rosterBusy_.store(false);}
+            rosterView_.store(next,std::memory_order_release);
+        }
+        force=false;return true;
+    }
+    bool rosterResponse(std::string_view response,std::uint64_t seq,std::string_view prefix,bool& force){
+        const auto key=std::string(prefix)+"\t"+std::to_string(seq)+"\t";if(!response.starts_with(key))return false;
+        const auto status=response.substr(key.size());if(status=="PENDING")return true;
+        if(status!="ACCEPTED"&&status!="REJECTED"&&status!="OUTCOME_UNKNOWN"&&status!="UNKNOWN")return false;
+        minRosterReady_.store(rosterSerial_+1);
+        if(!rosterAcks_.tryPush({seq,status=="ACCEPTED",rosterSerial_+1}))return false;
+        activeRoster_.reset();finishRoster_=true;force=true;return true;
+    }
+    bool refreshDevice(LanClient& c,bool& force){
+        LanFrame frame;if(!exchange(c,"IOSTATE",frame))return false;
+        auto next=std::make_shared<HelperAuxView>();
+        if(frame.view()!="IO_UNAVAILABLE"){
+            next->data=juce::JSON::parse(juce::String::fromUTF8(frame.bytes.data(),int(frame.size)));
+            const auto& j=next->data;
+            if(j.getProperty("schema",{})!=juce::var("arsonlink.io.v1")||
+               !armix::native_mixer::decimalId(j.getProperty("workspace",{}),true)||
+               !armix::native_mixer::decimalId(j.getProperty("revision",{}))||
+               !j.getProperty("choices",{}).isArray()||j.getProperty("choices",{}).size()>8)return false;
+            next->live=true;
+        }
+        if(!deviceSelected_.load())return true;
+        const auto prior=deviceView();
+        if(force||!prior||prior->live!=next->live||juce::JSON::toString(prior->data,true)!=juce::JSON::toString(next->data,true)){
+            next->revision=++deviceSerial_;if(finishDevice_){finishDevice_=false;deviceBusy_.store(false);}
+            deviceView_.store(next,std::memory_order_release);
+        }
+        force=false;return true;
+    }
+    bool deviceResponse(std::string_view response,std::uint64_t seq,std::string_view prefix,bool& force){
+        const auto key=std::string(prefix)+"\t"+std::to_string(seq)+"\t";if(!response.starts_with(key))return false;
+        const auto status=response.substr(key.size());if(status=="PENDING")return true;
+        const bool accepted=status=="ACCEPTED_LIVE"||status=="ACCEPTED_MUTED";
+        minDeviceReady_.store(deviceSerial_+1);
+        if(!deviceAcks_.tryPush({seq,accepted,deviceSerial_+1}))return false;
+        activeDevice_.reset();finishDevice_=true;force=true;return true;
+    }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
         bool ok=false;
@@ -327,18 +423,38 @@ private:
             if(c.connectPinned(invite,name,&stop_)){
                 phase_.store(HelperPhase::awaitingApproval,std::memory_order_release);
                 if(c.awaitApproval(&stop_)){
+                    LanFrame caps;
+                    if(exchange(c,"CAPS",caps)&&caps.view().size()==8&&caps.view().starts_with("CAPS\t")&&caps.view()[6]=='\t'){
+                        deviceAvailable_.store(caps.view()[5]=='1',std::memory_order_release);
+                        rosterAvailable_.store(caps.view()[7]=='1',std::memory_order_release);
+                    }
                     phase_.store(HelperPhase::active,std::memory_order_release);
-                    ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt;
-                    bool forceReceipt=false,forceDetail=false,forceParam=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
+                    ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
+                    bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
                         if(selection!=priorSelection){priorSelection=selection;forceDetail=true;detailAt=Clock::now();}
                         auto selectedParam=selectedParam_.load(std::memory_order_acquire);
                         if(selectedParam!=priorParam){priorParam=selectedParam;forceParam=true;paramAt=Clock::now();}
+                        const bool rosterSelected=rosterSelected_.load(),deviceSelected=deviceSelected_.load();
+                        if(rosterSelected!=priorRoster){priorRoster=rosterSelected;forceRoster=true;rosterAt=Clock::now();}
+                        if(deviceSelected!=priorDevice){priorDevice=deviceSelected;forceDevice=true;deviceAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.parameter){
+                            if(q.device){
+                                LanFrame answer;activeDevice_=q.deviceSequence;
+                                auto wire="IOSET\t"+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
+                                    std::to_string(q.deviceRevision)+"\t"+std::to_string(q.deviceChoice.backend)+"\t"+
+                                    std::to_string(q.deviceChoice.capture)+"\t"+std::to_string(q.deviceChoice.playback);
+                                if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
+                                deviceResultAt=Clock::now();
+                            }else if(q.roster){
+                                LanFrame answer;activeRoster_=q.rosterIntent.sequence;
+                                if(!exchange(c,encodeRosterEdit(q.rosterIntent),answer)||
+                                   !rosterResponse(answer.view(),q.rosterIntent.sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
+                                rosterResultAt=Clock::now()+150ms;
+                            }else if(q.parameter){
                                 LanFrame answer;activeParam_=q.param.sequence;
                                 if(!exchange(c,encodeParam(q.param),answer)||
                                    !paramResponse(answer.view(),q.param.sequence,"PARAM_ACK",forceParam)){ok=false;break;}
@@ -353,6 +469,26 @@ private:
                                 forceReceipt=true;refreshAt=Clock::now();
                             }
                         }
+                        if(activeDevice_&&Clock::now()>=deviceResultAt){
+                            LanFrame answer;auto seq=*activeDevice_;
+                            if(!exchange(c,"IORESULT\t"+std::to_string(seq),answer)||
+                               !deviceResponse(answer.view(),seq,"IO_RESULT",forceDevice)){ok=false;break;}
+                            deviceResultAt=Clock::now()+350ms;
+                        }
+                        if(deviceSelected&&(forceDevice||Clock::now()>=deviceAt)){
+                            if(!refreshDevice(c,forceDevice)){ok=false;break;}
+                            deviceAt=Clock::now()+1200ms;
+                        }else if(!deviceSelected&&finishDevice_){finishDevice_=false;deviceBusy_.store(false);}
+                        if(activeRoster_&&Clock::now()>=rosterResultAt){
+                            LanFrame answer;auto seq=*activeRoster_;
+                            if(!exchange(c,"ROSTER_RESULT\t"+std::to_string(seq),answer)||
+                               !rosterResponse(answer.view(),seq,"ROSTER_RESULT",forceRoster)){ok=false;break;}
+                            rosterResultAt=Clock::now()+200ms;
+                        }
+                        if(rosterSelected&&(forceRoster||Clock::now()>=rosterAt)){
+                            if(!refreshRoster(c,forceRoster)){ok=false;break;}
+                            rosterAt=Clock::now()+650ms;
+                        }else if(!rosterSelected&&finishRoster_){finishRoster_=false;rosterBusy_.store(false);}
                         if(activeEdit_&&Clock::now()>=resultAt){
                             LanFrame answer;const auto seq=*activeEdit_;
                             if(!exchange(c,"RESULT\t"+std::to_string(seq),answer)||
@@ -390,7 +526,7 @@ private:
         done_.store(true,std::memory_order_release);
     }
     std::atomic<HelperPhase> phase_{HelperPhase::connecting};
-    std::atomic<bool> stop_{false},done_{false},incompatible_{false};
+    std::atomic<bool> stop_{false},done_{false},incompatible_{false},deviceAvailable_{false},rosterAvailable_{false};
     std::atomic<unsigned> pendingCount_{0};
     std::atomic<std::shared_ptr<const HelperReadback>> state_;
     armix::rt::SpscQueue<Command,32> commands_;
@@ -404,6 +540,14 @@ private:
     armix::rt::SpscQueue<HelperDetailAck,32> paramAcks_;
     std::atomic<bool> paramBusy_{false};std::atomic<std::uint64_t> minParamReady_{0};
     std::optional<std::uint64_t> activeParam_;bool finishParam_=false;std::uint64_t paramSerial_=0;
+    std::atomic<bool> rosterSelected_{false},rosterBusy_{false};std::atomic<std::uint64_t> minRosterReady_{0};
+    std::atomic<std::shared_ptr<const HelperAuxView>> rosterView_;
+    armix::rt::SpscQueue<HelperDetailAck,32> rosterAcks_;
+    std::optional<std::uint64_t> activeRoster_;bool finishRoster_=false;std::uint64_t rosterSerial_=0;
+    std::atomic<bool> deviceSelected_{false},deviceBusy_{false};std::atomic<std::uint64_t> minDeviceReady_{0};
+    std::atomic<std::shared_ptr<const HelperAuxView>> deviceView_;
+    armix::rt::SpscQueue<HelperDetailAck,32> deviceAcks_;
+    std::optional<std::uint64_t> activeDevice_;bool finishDevice_=false;std::uint64_t deviceSerial_=0;
     std::uint64_t serial_=0,viewSerial_=0; // respective single owners
 };
 } // namespace armix::remote
