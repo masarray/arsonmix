@@ -72,6 +72,34 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Establish ordinary active Defender protection before downloading any build input
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $status=Get-MpComputerStatus
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled) { throw 'DEFENDER_SERVICE_UNAVAILABLE_STOP' }
+          if (!$status.RealTimeProtectionEnabled) {
+            Write-Host 'Request ordinary real-time protection ENABLE once on this disposable runner.'
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            Start-Sleep -Seconds 3
+          }
+          $status=Get-MpComputerStatus
+          $status | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AMRunningMode,AntivirusSignatureVersion | Format-List
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or !$status.RealTimeProtectionEnabled -or $status.AMRunningMode -ne 'Normal') {
+            throw 'MANAGED_POLICY_DID_NOT_ENABLE_PROTECTION_STOP'
+          }
+          $pref=Get-MpPreference
+          if (@($pref.ExclusionPath | Where-Object {$_}).Count -or @($pref.ExclusionExtension | Where-Object {$_}).Count -or @($pref.ExclusionProcess | Where-Object {$_}).Count -or $pref.DisableArchiveScanning) {
+            throw 'DEFENDER_EXCLUSIONS_OR_ARCHIVE_SETTING_NOT_SUITABLE_STOP'
+          }
+          Update-MpSignature
+          $status=Get-MpComputerStatus
+          $status | Select-Object RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,AntivirusSignatureVersion,DefenderSignaturesOutOfDate | Format-List
+          if (!$status.RealTimeProtectionEnabled -or $status.DefenderSignaturesOutOfDate -or !$status.AntivirusSignatureLastUpdated -or ((Get-Date)-$status.AntivirusSignatureLastUpdated).TotalHours -gt 48) {
+            throw 'DEFENDER_SIGNATURE_OR_PROTECTION_NOT_VERIFIED_STOP'
+          }
+          Write-Host 'DEFENDER_ACTIVE_BEFORE_CANDIDATE_BUILD'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: network-privacy-sdk-input-transport
@@ -148,7 +176,7 @@ jobs:
           Get-FileHash (Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'),$archive | Format-List
           Get-Content (Join-Path $candidate 'BrowserRuntime/CEF_RUNTIME_PROVENANCE.json')
           Write-Host 'CANDIDATE_LOCAL_ONLY_NO_INDEPENDENT_SECURITY_CLEARANCE'
-      - name: Conditional protected scan of exact local candidate (no security clearance) (no release)
+      - name: Protected exact candidate scan (no release or clearance)
         timeout-minutes: 4
         shell: pwsh
         run: |
@@ -160,23 +188,25 @@ jobs:
             $status=Get-MpComputerStatus
             $pref=Get-MpPreference
           } catch {
-            Write-Host 'SECURITY_EVALUATION_PENDING: Defender status unavailable on this runner; no scan claimed.'
-            exit 0
+            throw 'DEFENDER_STATUS_UNAVAILABLE_STOP'
           }
           $status | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion | Format-List
           if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or !$status.RealTimeProtectionEnabled) {
-            Write-Host 'SECURITY_EVALUATION_PENDING: Defender protection not fully active; no scan claimed.'
-            exit 0
+            throw 'DEFENDER_PROTECTION_NOT_ACTIVE_STOP'
           }
           if (@($pref.ExclusionPath | Where-Object {$_}).Count -or @($pref.ExclusionExtension | Where-Object {$_}).Count -or @($pref.ExclusionProcess | Where-Object {$_}).Count) {
-            Write-Host 'SECURITY_EVALUATION_PENDING: runner exclusions present; no protected exact-artifact scan claimed.'
-            exit 0
+            throw 'DEFENDER_EXCLUSION_POLICY_UNSUITABLE_STOP'
           }
+          if ($status.AMRunningMode -ne 'Normal' -or $pref.DisableArchiveScanning -or $status.DefenderSignaturesOutOfDate) { throw 'DEFENDER_POLICY_CHANGED_STOP' }
           $dll=Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'
           $before=(Get-FileHash $dll,$archive | Select-Object Path,Hash)
           $buildPath=(Resolve-Path build-network-privacy).Path
+          $scanStarted=Get-Date
           Start-MpScan -ScanType CustomScan -ScanPath $candidate
           Start-MpScan -ScanType CustomScan -ScanPath $archive
+          $scanEvents=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; ID=1000,1001,1002; StartTime=$scanStarted} -ErrorAction Stop)
+          $scanEvents | Select-Object Id,TimeCreated | Format-Table
+          if (@($scanEvents | Where-Object Id -eq 1001).Count -lt 2 -or @($scanEvents | Where-Object Id -eq 1002).Count) { throw 'DEFENDER_COMPLETION_EVENTS_NOT_VERIFIED_STOP' }
           $after=(Get-FileHash $dll,$archive | Select-Object Path,Hash)
           if (Compare-Object $before $after -Property Path,Hash) { throw 'CANDIDATE_CHANGED_DURING_SCAN' }
           $detected=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {
