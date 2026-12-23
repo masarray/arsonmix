@@ -15,7 +15,7 @@ enum class LanPhase : std::uint8_t {
     starting, inviting, awaitingConsent, active, ended, failed
 };
 struct LanFrame final {
-    static constexpr std::size_t limit=4096;
+    static constexpr std::size_t limit=16384; // bounded multi-strip state, non-RT only
     std::array<char,limit> bytes{};
     std::uint32_t size=0;
     static bool make(std::string_view s,LanFrame& out) noexcept;
@@ -68,9 +68,9 @@ public:
     ~LanClient();
     LanClient(const LanClient&)=delete;
     LanClient& operator=(const LanClient&)=delete;
-    bool connectPinned(const LanInvite&,std::string_view selfAssertedName);
-    bool awaitApproval();
-    bool exchange(const LanFrame&,LanFrame&);
+    bool connectPinned(const LanInvite&,std::string_view selfAssertedName,const std::atomic<bool>* stop=nullptr);
+    bool awaitApproval(const std::atomic<bool>* stop=nullptr);
+    bool exchange(const LanFrame&,LanFrame&,const std::atomic<bool>* stop=nullptr);
     void disconnect()noexcept;
 private:
     struct Impl;

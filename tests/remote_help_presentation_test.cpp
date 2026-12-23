@@ -113,7 +113,7 @@ constexpr bool rejectionAndClock(){
        p.observe(snapshot(1,2,HelpPhase::awaitingApproval,HelpScope::fullMixer,4))||
        p.observe(snapshot(1,2,HelpPhase::active,HelpScope::fullMixer,0)))return false;
     if(!p.flush(1000)||!p.observe(snapshot(1,2,HelpPhase::awaitingApproval,HelpScope::none,4))||
-       p.flush(999)||p.flush(1049)||!p.flush(1050))return false;
+       p.flush(999)||p.flush(1049)||!p.hasPendingInvalidation()||!p.flush(1050)||p.hasPendingInvalidation())return false;
     return p.observe(snapshot(1,3,HelpPhase::declined,HelpScope::none,4))&&
         !p.observe(snapshot(1,4,HelpPhase::inviting))&&
         p.begin(snapshot(2,1,HelpPhase::inviting));

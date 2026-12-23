@@ -1571,7 +1571,14 @@ public:
             remoteHelp_=std::make_unique<armix::native_mixer::NativeRemoteHelpCoordinator>(
                 *nativeMixerHost_,nativeMixerHost_->nativeSurface().artwork(),
                 [this]{return approvedNativeSnapshot();},
-                [this](const juce::var& request){handleApprovedNativeControl(request);});
+                [this](const juce::var& request){
+                    if(request.getProperty("action",{}).toString()=="routingM4Control")onAction(request);
+                    else handleApprovedNativeControl(request);
+                },
+                [this](const armix::remote::ControlTarget& target){
+                    return nativeMixerHost_&&nativeMixerHost_->nativeSurface().routingBank().remoteLocalOwns(
+                        target.channel.value,juce::String(std::string(armix::remote::wireOperation(target.operation))),target.edge);
+                });
             nativeMixerHost_->setRemoteHelpToolbar(&remoteHelp_->toolbar());
         }
 #endif
@@ -19694,6 +19701,9 @@ private:
             return;
         }
         if(action=="routingM4Control"){
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+            if(remoteHelp_)remoteHelp_->localIntent(args);
+#endif
             const auto requestId=args.getProperty("requestId",juce::var()).toString();
             const int channel=static_cast<int>(args.getProperty("channel",-1));
             const auto name=args.getProperty("parameter",juce::var()).toString();
@@ -19752,6 +19762,9 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
             if(nativeMixerTarget()){
                 const auto receipt=juce::var(ack.release());
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+                if(remoteHelp_&&remoteHelp_->ack(receipt))return;
+#endif
                 if(deliverMixerPilotAck(receipt))return;
                 if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixM4ControlAck",receipt);
                 return;
@@ -24736,6 +24749,9 @@ private:
         }
 #endif
         if(audioEditorService_)publishAudioEditorState(); // independent of deviceApply busy state
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_)remoteHelp_->service(false); // presentation independent of the local audio device
+#endif
 #if defined(_WIN32)
         // JUCE can exit kiosk mode on WM_ACTIVATEAPP before F11 arrives.
         // Restore the saved window mode and publish the same state as an explicit exit.
@@ -24809,7 +24825,7 @@ private:
             requestAutomaticMain(false); // accepted EXT can be the only intended output
         serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-        if(remoteHelp_)remoteHelp_->service(); // bounded single accepted intent, message thread only
+        if(remoteHelp_)remoteHelp_->service(true); // bounded single accepted intent, after local control recovery
 #endif
 #if defined(_WIN32)
         // Restore only after the real mixer has been presented and device

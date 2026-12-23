@@ -213,12 +213,12 @@ Sock listener(std::string_view address,std::uint16_t& port){
     if(getsockname(sock.value,reinterpret_cast<sockaddr*>(&a),&n)!=0)return Sock{};
     port=ntohs(a.sin_port);return sock;
 }
-Sock connectSocket(std::string_view address,std::uint16_t port,Deadline end){
+Sock connectSocket(std::string_view address,std::uint16_t port,Deadline end,const std::atomic<bool>* stop){
     sockaddr_in a{};if(!port||!endpoint(address,port,a))return Sock{};
     Sock sock(::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
     if(!sock||!nonblocking(sock.value))return Sock{};
     if(connect(sock.value,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0){
-        if(!wouldBlock()||!pollReady(sock.value,true,end,nullptr))return Sock{};
+        if(!wouldBlock()||!pollReady(sock.value,true,end,stop))return Sock{};
         int err=0;
 #if defined(_WIN32)
         int n=sizeof(err);
@@ -352,8 +352,16 @@ void LanSession::run()noexcept{
         }
         if(phase()!=LanPhase::awaitingConsent||!peer||!tls)return stopped(&stop_)||Clock::now()>=expires;
         if(!sendText(tls.get(),peer.value,ackWait,Clock::now()+2s,&stop_))return false;
-        while(until(expires,&stop_)&&consent_.load(std::memory_order_acquire)==0)
-            std::this_thread::sleep_for(10ms);
+        while(until(expires,&stop_)&&consent_.load(std::memory_order_acquire)==0){
+            // Observe a helper Cancel/disconnect before consent rather than
+            // leaving the owner staring at a stale approval prompt for 2 min.
+            if(!pollReady(peer.value,false,Clock::now()+20ms,&stop_))continue;
+            char unexpected=0;ERR_clear_error();
+            const int seen=SSL_peek(tls.get(),&unexpected,1);
+            if(seen>0)return false; // strictly no application data before approval
+            const int why=SSL_get_error(tls.get(),seen);
+            if(why!=SSL_ERROR_WANT_READ&&why!=SSL_ERROR_WANT_WRITE)return true;
+        }
         if(!until(expires,&stop_)||consent_.load(std::memory_order_acquire)!=1){
             // No authorization, no request handling. Local revoke doesn't
             // wait for a peer ACK. Explicit decline may send a short result
@@ -401,15 +409,15 @@ LanClient::~LanClient()=default;
 void LanClient::disconnect()noexcept{
     impl_->approved=false;impl_->tls.reset();impl_->socket.reset();impl_->ctx.reset();
 }
-bool LanClient::connectPinned(const LanInvite& invite,std::string_view name){
+bool LanClient::connectPinned(const LanInvite& invite,std::string_view name,const std::atomic<bool>* stop){
     disconnect();
     if(!impl_->network.ready||!safeName(name)||invite.privateLink().empty())return false;
     const auto end=Clock::now()+4s;
-    auto sock=connectSocket(invite.address,invite.port,end);if(!sock)return false;
+    auto sock=connectSocket(invite.address,invite.port,end,stop);if(!sock)return false;
     auto ctx=createContext(false);if(!ctx)return false;
     Tls ssl(SSL_new(ctx.get()),SSL_free);
     if(!ssl||!attach(ssl.get(),sock.value)||
-       !tlsAction(ssl.get(),sock.value,[&]{return SSL_connect(ssl.get());},end,nullptr))return false;
+       !tlsAction(ssl.get(),sock.value,[&]{return SSL_connect(ssl.get());},end,stop))return false;
     // TLS handshake alone doesn't grant acceptance. Verify exact certificate
     // pin from the physical invite BEFORE sending the secret token or any
     // application data. No system trust bypass for a general web client.
@@ -423,24 +431,24 @@ bool LanClient::connectPinned(const LanInvite& invite,std::string_view name){
     hello.bytes[size]='\n';
     std::copy(name.begin(),name.end(),hello.bytes.begin()+size+1);
     hello.size=static_cast<std::uint32_t>(size+1+name.size());
-    const bool sent=sendFrame(ssl.get(),sock.value,hello,end);
+    const bool sent=sendFrame(ssl.get(),sock.value,hello,end,stop);
     OPENSSL_cleanse(hello.bytes.data(),hello.bytes.size());
     LanFrame answer;
-    if(!sent||!receiveFrame(ssl.get(),sock.value,answer,end)||answer.view()!=ackWait)return false;
+    if(!sent||!receiveFrame(ssl.get(),sock.value,answer,end,stop)||answer.view()!=ackWait)return false;
     impl_->socket=std::move(sock);impl_->ctx=std::move(ctx);impl_->tls=std::move(ssl);return true;
 }
-bool LanClient::awaitApproval(){
+bool LanClient::awaitApproval(const std::atomic<bool>* stop){
     if(!impl_->tls||impl_->approved)return false;
     LanFrame answer;
-    const bool ok=receiveFrame(impl_->tls.get(),impl_->socket.value,answer,Clock::now()+2min)&&answer.view()==ackYes;
+    const bool ok=receiveFrame(impl_->tls.get(),impl_->socket.value,answer,Clock::now()+2min,stop)&&answer.view()==ackYes;
     if(ok)impl_->approved=true;else disconnect();
     return ok;
 }
-bool LanClient::exchange(const LanFrame& request,LanFrame& answer){
+bool LanClient::exchange(const LanFrame& request,LanFrame& answer,const std::atomic<bool>* stop){
     if(!impl_->tls||!impl_->approved)return false;
     const auto end=Clock::now()+12s;
-    const bool ok=sendFrame(impl_->tls.get(),impl_->socket.value,request,end)&&
-        receiveFrame(impl_->tls.get(),impl_->socket.value,answer,end);
+    const bool ok=sendFrame(impl_->tls.get(),impl_->socket.value,request,end,stop)&&
+        receiveFrame(impl_->tls.get(),impl_->socket.value,answer,end,stop);
     if(!ok)disconnect();
     return ok;
 }

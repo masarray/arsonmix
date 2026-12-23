@@ -12,6 +12,7 @@ $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
 $browserBundled=$null -ne $browserDelivery
+$standardCef=$NativeSvgInstallerPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta12'
 if ($NativeSvgInstallerPreview -and ($BuildOnly -or $IncludePortableUpdater -or $PrivateM9Rc -or
     $env:ARMIX_RELEASE_TAG -or $env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
@@ -62,7 +63,7 @@ if($cmake -notmatch '(?m)^project\(ARMixConsole VERSION ([0-9]+\.[0-9]+\.[0-9]+)
 }
 $appVersion=$Matches[1]
 if($env:ARMIX_NATIVE_BETA7_RC -ceq 'true'){
-    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11)$' -or
+    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11|12)$' -or
      $env:ARMIX_NATIVE_RC_VERSION -cne ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')) -or
        $env:GITHUB_BASE_REF -cne 'main' -or
        $manifest.PSObject.Properties['nativeRcAppVersion'].Value -cne $env:ARMIX_NATIVE_RC_VERSION){
@@ -300,6 +301,7 @@ try {
     if($browserBundled){
         Copy-Item -LiteralPath (Join-Path $dist 'BrowserRuntime') -Destination (Join-Path $stage 'BrowserRuntime') -Recurse
         $betaInno+=@('/DBundledBrowserRuntime=1')
+    if($standardCef){$betaInno+=@('/DStandardCefProduct=1')}
     }
     & $iscc "/Qp" "/DSourceRoot=$stage" "/DOutputRoot=$out" "/DSourceAppVersion=$appVersion" "/DVBCableSha256=$($vendor.sha256)" @betaInno "installer/ArSonMix.iss"
     $setupName=if($NativeSvgInstallerPreview){'ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe'}else{'ArSonMix-Windows-x64-Setup-Preview.exe'}
@@ -433,6 +435,12 @@ try {
         "OFL-LICENSE-Inter.txt","THIRD_PARTY_8D_SONKU_HRTF.md","README.md")
     foreach($name in $legacyLooseFiles){
         "legacy-installer-document" | Set-Content -LiteralPath (Join-Path $install $name)
+    }
+    if($standardCef){
+        # Harmless fixtures for solely retired installer-owned data files.
+        foreach($name in @('AD-FILTER-NOTICES.txt','AD-FILTER-SOURCES.zip')){
+            'obsolete optional profile fixture (not executable)' | Set-Content -LiteralPath (Join-Path (Join-Path $install 'BrowserRuntime') $name)
+        }
     }
     $installSentinel=Join-Path $install "arsonmix-user-file.keep"
     "preserve-user-files-across-upgrade" | Set-Content -LiteralPath $installSentinel

@@ -108,13 +108,20 @@ public:
         auto status=phaseName(id,in.phase);
         if(in.phase==HelpPhase::idle)status="ArSonLink";
         if(in.phase==HelpPhase::active){
-            auto name=boundedText(d.peerLabel,30);
-            if(name.isNotEmpty())status=(side==Side::owner?loc(id,"Help from ","Dibantu "):loc(id,"Mixer ","Mixer "))+name+" · "+scopeName(id,in.scope);
-            else status+=" · "+scopeName(id,in.scope);
+            // Compact header remains legible beside the immediate Stop key.
+            // Full peer/scope is retained in the owned panel and tooltip.
+            status=side==Side::owner?loc(id,"Help active","Dibantu"):loc(id,"Mixer linked","Terhubung");
         }
         if(p.stopPending())status=loc(id,"Ending help…","Mengakhiri bantuan…");
         if(open.getButtonText()!=status)open.setButtonText(status);
-        open.setTitle(status+" · "+loc(id,"Open help","Buka bantuan"));
+        auto description=status;
+        if(in.phase==HelpPhase::active){
+            const auto peer=boundedText(d.peerLabel,30);
+            if(peer.isNotEmpty())description+=" · "+peer;
+            description+=" · "+scopeName(id,in.scope);
+        }
+        open.setTitle(description+" · "+loc(id,"Open help","Buka bantuan"));
+        open.setTooltip(description);
         open.setEnabled(available||p.session()!=0);
         stop.setButtonText(loc(id,"End","Akhiri"));
         stop.setTitle(loc(id,"End remote help access","Akhiri akses bantuan"));
@@ -484,6 +491,9 @@ private:
         const auto invalidation=presentation_.flush(now>0?static_cast<std::uint64_t>(now):0);
         if(invalidation.toolbar)refreshToolbar();
         if(invalidation.panel)refreshPanel();
+        // JUCE timers may fire a millisecond early. Preserve the pending
+        // coalesced UI update rather than waiting forever for another packet.
+        if(presentation_.hasPendingInvalidation())schedule();
     }
     void refreshToolbar(){toolbar_.refresh(available_,id_,presentation_,data_,side_);}
     void refreshPanel(){if(window_&&presentation_.visible()){

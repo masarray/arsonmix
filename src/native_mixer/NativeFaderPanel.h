@@ -81,6 +81,11 @@ public:
     std::function<void(FaderIntent)> onIntent;
     std::function<void()> onFocus;
     float displayedDb()const noexcept{return dragging||awaiting?draft:state.db;}
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    bool localGestureOwns(std::uint64_t id,std::uint64_t edge)const noexcept{
+        return dragging&&state.channel==id&&state.edge==edge;
+    }
+#endif
     // Called from the existing message-thread refresh. With settled LEDs
     // there is no work; no reprojection, state reads or repaint at idle.
     void advanceMeterHold(){

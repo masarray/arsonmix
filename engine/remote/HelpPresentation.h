@@ -162,6 +162,7 @@ public:
         }
         return out;
     }
+    constexpr bool hasPendingInvalidation()const noexcept{return toolbarDirty_||panelDirty_;}
     constexpr const HelpFace& face() const noexcept {return face_;}
     constexpr std::uint64_t session() const noexcept {return session_;}
     constexpr std::uint64_t revision() const noexcept {return revision_;}

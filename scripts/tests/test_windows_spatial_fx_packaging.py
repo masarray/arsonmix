@@ -15,6 +15,7 @@ from verify_windows_spatial_fx_packaging import (  # noqa: E402
     FLAGS, NATIVE_CATALOG_MARKERS, PNG_MAGIC, SCENES, main,
     require_spatial_products, require_rappson_product, rappson_configured, RAPPSON_FLAG, RAPPSON_MARKERS,
     ALL_NATIVE_FLAGS, ALL_NATIVE_CATALOG, SONKU_NATIVE_EDITOR_MARKERS, require_all_native_fx,
+    require_native_rc_version,
 )
 
 
@@ -32,6 +33,20 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
             + b"".join(marker + b"\0" for marker in NATIVE_CATALOG_MARKERS)
             + b"".join(cls.scenes.values())
         )
+
+    def test_versioned_native_rc_packaging_accepts_only_exact_supported_cache(self):
+        def row(version):
+            return f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}\n".encode()
+        for minor in range(7, 13):
+            version = f"0.5.0-beta.{minor}"
+            require_native_rc_version(row(version), version)
+        for cache, version in ((row("0.5.0-beta.11"), "0.5.0-beta.12"),
+                               (row("0.5.0-beta.13"), "0.5.0-beta.13"),
+                               (row("0.5.0-beta.12") * 2, "0.5.0-beta.12"),
+                               (row("0.5.0-beta.12") + row("0.5.0-beta.11"), "0.5.0-beta.12"),
+                               (b"", "0.5.0-beta.12")):
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "NATIVE_RC_APP_VERSION_MISMATCH"):
+                require_native_rc_version(cache, version)
 
     def test_integrated_field_rejects_each_missing_fx_and_editor(self):
         cache = ("\n".join(f"{flag}:BOOL=ON" for flag in ALL_NATIVE_FLAGS) + "\n").encode()

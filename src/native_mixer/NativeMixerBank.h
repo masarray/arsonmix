@@ -409,6 +409,13 @@ public:
         sofSend.setLookAndFeel(nullptr);sofTap.setLookAndFeel(nullptr);
         removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    bool localGestureOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const noexcept{
+        if(channel.id!=id)return false;
+        if(operation=="SET_FADER"||operation=="SET_WIRE_GAIN")return fader.localGestureOwns(id,edge);
+        return operation=="SET_PAN"&&!edge&&drag==Drag::pan;
+    }
+#endif
     void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false,bool sofPatchAllowed=false,bool sofControlsReady=false){
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
@@ -985,7 +992,11 @@ public:
         if(key.getKeyCode()!=juce::KeyPress::escapeKey||!pressedFx)return false;
         cancelFxPointer();return true;
     }
-    void focusLost(FocusChangeType)override{cancelFxPointer();}
+    void focusLost(FocusChangeType)override{cancelFxPointer();
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(drag==Drag::pan){drag=Drag::none;repaint(row(Row::pan));}
+#endif
+    }
     void visibilityChanged()override{if(!isShowing()){
         cancelFxPointer();
         if(drag==Drag::wire&&onWireGesture)onWireGesture(channel.id,WireGesturePhase::cancel,{});
@@ -1421,6 +1432,14 @@ public:
         return getLocalBounds().withLeft(columns.boundary(columns.mainIndex()));
     }
     std::function<void(juce::var)> onIntent;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    bool remoteLocalOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const{
+        for(const auto& strip:strips)if(strip->localGestureOwns(id,operation,edge))return true;
+        if(auto scalar=scalarOp(operation);scalar&&queue.hasFinal(scalarContext(),{id,edge,*scalar}))return true;
+        const auto& pending=gate.pending;
+        return pending&&pending->channel==id&&pending->edge==edge&&pending->op==operation;
+    }
+#endif
     std::function<juce::var(bool includeScanFolders)> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
         std::uint64_t, int, const juce::String&, const juce::String&, const juce::String&)>;

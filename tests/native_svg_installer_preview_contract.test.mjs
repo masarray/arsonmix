@@ -84,3 +84,20 @@ test('Beta.11 authenticates the exact public Beta.10 installer and preserves use
   assert.match(s, /if\(\$nativeBeta11 -and \$tag -ceq 'v0\.5\.0-beta\.10'\)\{\s*& gh attestation verify[^\n]+native-beta10-promotion-preflight\.yml[^\n]+native-release-custody\/v1/);
   assert.match(s, /manualRollbackMethod=if\(\$nativeBeta11\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'\}/);
 });
+
+
+test('Beta.12 standard profile is separate, proves filter absence, and never uses held Beta.10/11 in migration', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ const i=read('installer/ArSonMix.iss');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta12'/);
+ assert.match(w,/STANDARD_CEF_INSTALLER_PROFILE_MISMATCH/);
+ assert.match(w,/adFilterBraveStandardProfile -ne \$false[\s\S]*adFilterTogglePreservedPcm -ne \$false/);
+ assert.match(s,/if\(\$nativeBeta12\)\{[\s\S]*51274164382[\s\S]*STANDARD_CEF_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta12\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.9'/);
+ assert.match(s,/elseif\(\$nativeBeta12 -and \$tag -ceq 'v0\.5\.0-beta\.9'\)[\s\S]*native-beta9-promotion-preflight/);
+ assert.match(i,/#ifdef StandardCefProduct[\s\S]*AD-FILTER-NOTICES\.txt[\s\S]*AD-FILTER-SOURCES\.zip[\s\S]*#endif/);
+ assert.match(p,/StandardCefProduct=1/);
+ assert.match(p,/obsolete optional profile fixture \(not executable\)/);
+});

@@ -34,6 +34,7 @@ $nativeBeta8=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/nat
 $nativeBeta9=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta9'
 $nativeBeta10=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta10'
 $nativeBeta11=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta11'
+$nativeBeta12=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta12'
 if($WebViewBeta){
     if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cnotin @('v0.5.0-beta.2','v0.5.0-beta.3')){
         throw 'WebView Beta migration requires the exact official profile'
@@ -54,7 +55,7 @@ if($NativeSvgPreview) {
        $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
        ($env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -and
         -not ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:GITHUB_BASE_REF -ceq 'main' -and
-              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta([789]|10|11)$' -and
+              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta([789]|10|11|12)$' -and
               $env:ARMIX_NATIVE_RC_VERSION -ceq ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')))) -or
        [string]::IsNullOrWhiteSpace($NativeEvidenceDir)) {
         throw 'Native migration requires private, exact-source PR qualification'
@@ -85,6 +86,19 @@ if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta -or $NativeSvgPrevi
         throw 'Candidate is not a verified Native SVG offline preview'
     }
 }
+if($nativeBeta12){
+    # No execution of held Beta.10/11. Independently scan authentic Beta.9
+    # runtime, application and exact official Setup before using its migration baseline.
+    $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/51274164382" -Headers $releaseHeaders -TimeoutSec 45
+    $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/51274164382/jobs" -Headers $releaseHeaders -TimeoutSec 45
+    if($audit.head_sha -cne '4000f974f8fe3a0f97446b52001a1f1829cc2110' -or $audit.conclusion -cne 'success' -or
+       $jobs.total_count -ne 3 -or @($jobs.jobs | Where-Object { $_.conclusion -cne 'success' }).Count -ne 0){
+        throw 'STANDARD_CEF_BASELINE_SECURITY_QUALIFICATION_REQUIRED'
+    }
+    foreach($kind in @('migration-runtime','migration-app','migration-setup')){
+        if(@($jobs.jobs | Where-Object { $_.name -eq "Verify immutable input $kind (windows-11-arm)" }).Count -ne 1){throw 'BASELINE_SECURITY_RECEIPT_MISSING'}
+    }
+}
 $matrix=@(
     @{tag='v0.5.0-alpha.4';sha='7447d82e84a52e583c7e4c30b9a7bbcded1abd11'},
     @{tag='v0.5.0-alpha.5';sha='d7cf109ad1d45f0666431ce748d72572dd49facc'}
@@ -100,6 +114,12 @@ if($NativeSvgPreview){
             tag='v0.5.0-beta.10'
             sha='a09af5e4a34ecaecb6b2c5d4e83d942b65e48799'
             installerSha='3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6'
+        })
+    }elseif($nativeBeta12){
+        $matrix=@(@{
+            tag='v0.5.0-beta.9'
+            sha='75619118d4d474f488513c0a32f212b9661bf278'
+            installerSha='724fd87562e18827b6bab02b7bfe50b7d4dd3f0ed4da47cb0e24c5951f6a977e'
         })
     }elseif($nativeBeta10){
         $matrix=@(@{
@@ -227,6 +247,8 @@ try {
         if($bridge){
             if($nativeBeta11 -and $tag -ceq 'v0.5.0-beta.10'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta10-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta12 -and $tag -ceq 'v0.5.0-beta.9'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta9-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }elseif($nativeBeta10 -and $tag -ceq 'v0.5.0-beta.9'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta9-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }elseif($nativeBeta9 -and $tag -ceq 'v0.5.0-beta.8'){
@@ -242,7 +264,7 @@ try {
     }
     if($NativeSvgPreview){
         $baseline=$downloaded[0]
-        $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
+        $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta12){'Beta.9'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
         Run-Silent $baseline.installer "$previous baseline"
         Verify-Installed $baseline.sha "$previous baseline"
         Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline"
@@ -275,7 +297,7 @@ try {
             installedNativeGui='READY_NO_AUDIO'
             preservedUserFiles=$true
             manualRollback=$true
-            manualRollbackMethod=if($nativeBeta11){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'}elseif($nativeBeta10){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
+            manualRollbackMethod=if($nativeBeta11){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'}elseif($nativeBeta12){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta10){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
             automaticRollback='NOT_TESTED'
             hardwareFat='PENDING'
             publicRelease=$false

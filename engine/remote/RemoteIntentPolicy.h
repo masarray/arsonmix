@@ -69,6 +69,7 @@ struct Grant final {
     std::span<const ChannelId> channels{}; // explicitly granted source/strip IDs
     ChannelId monitor{};
     bool allowSolo=false;
+    bool allowMain=false; // explicit narrower physical MAIN capability, not full mixer control
 };
 // Borrow the current accepted canonical strip/sends inventory; retain no copy.
 // The selected sink must have native independent-monitor proof from this exact
@@ -144,8 +145,13 @@ constexpr Fault authorizeTargetMutation(const Grant& grant,const AcceptedFrame& 
         }
         if(source==monitor||!inScope(grant,source->id)||!mixRole(source->role))
             return Fault::denied;
+    }else if(source->role==ChannelRole::main){
+        if(!grant.allowMain||!inScope(grant,source->id)||intent.edge)return Fault::denied;
+        if(intent.operation==Operation::faderDb)return scalarInRange(intent,-60.,10.)?Fault::none:Fault::invalidValue;
+        if(intent.operation==Operation::mute)return std::holds_alternative<bool>(intent.value)?Fault::none:Fault::invalidValue;
+        return Fault::denied;
     }else if(!inScope(grant,source->id)||!mixRole(source->role)){
-        return Fault::denied; // MAIN and MON never controllable in v1 Mix
+        return Fault::denied; // MON never controlled through the mix grant
     }
 
     if(sendOperation(intent.operation)){
@@ -177,7 +183,7 @@ constexpr Fault authorizeTargetMutation(const Grant& grant,const AcceptedFrame& 
 
     if(intent.edge)return Fault::invalidTarget;
     switch(intent.operation){
-        case Operation::faderDb:return scalarInRange(intent,-60.,10.)?Fault::none:Fault::invalidValue;
+        case Operation::faderDb:return scalarInRange(intent,-60.,source->role==ChannelRole::group||source->role==ChannelRole::fxReturn?12.:10.)?Fault::none:Fault::invalidValue;
         case Operation::pan:return scalarInRange(intent,-1.,1.)?Fault::none:Fault::invalidValue;
         case Operation::mute:return std::holds_alternative<bool>(intent.value)?Fault::none:Fault::invalidValue;
         case Operation::solo:

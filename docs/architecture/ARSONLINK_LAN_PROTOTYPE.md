@@ -1,5 +1,7 @@
 # ArSonLink R1 LAN transport prototype — development only
 
+> Historical R1 baseline (superseded for current native-helper development by [ArSonLink R2 and internet extension decision](ARSONLINK_R2_REMOTE_HELP.md)). The tests and limitations below describe the original exact R1 milestone, not the current public release.
+
 **Not enabled in ArSonMix, not a release dependency.** This is a native TLS
 worker and helper transport with an exact typed scalar wire format, plus
 standalone real loopback tests. The mock canonical strip fixture in that test

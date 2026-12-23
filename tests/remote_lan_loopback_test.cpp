@@ -23,6 +23,7 @@ template<class Predicate> bool waitFor(Predicate predicate,std::chrono::millisec
 }
 }
 int main(){
+    LanFrame bounded;require(!LanFrame::make(std::string(LanFrame::limit+1,'x'),bounded),"oversized frame rejected");
     require(privateIpv4("127.0.0.1")&&privateIpv4("192.168.1.10")&&
             privateIpv4("172.16.1.1")&&privateIpv4("10.1.1.1"),"private addresses");
     require(!privateIpv4("0.0.0.0")&&!privateIpv4("8.8.8.8")&&

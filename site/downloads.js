@@ -11,6 +11,8 @@
   if (!summary || cards.length !== 3) return;
   const keys = ["windows", "linux", "macos"];
   const windowsHold = document.body?.dataset.windowsSecurityHold === "true";
+  const windowsMinRelease = document.body?.dataset.windowsMinRelease;
+  const beta12SetupSha = "06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e";
   const labels = { windows: "Windows", linux: "Linux", macos: "macOS" };
   const suffixes = {
     windows: ["Windows-x64-Setup.zip", "Windows-x64-Setup.exe"],
@@ -52,6 +54,10 @@
         || !/^[a-f0-9]{64}$/.test(data.sha256)
         || !Number.isSafeInteger(data.size) || data.size < 2097152
         || typeof data.name !== "string" || unsafe.test(data.name.toLowerCase())) return false;
+    if (platform === "windows" && windowsMinRelease) {
+      if (!versionParts(windowsMinRelease) || compareTags(data.tag, windowsMinRelease) < 0) return false;
+      if (data.tag === "v0.5.0-beta.12" && (data.sha256 !== beta12SetupSha || !data.name.endsWith("-Setup.exe"))) return false;
+    }
     return suffixes[platform].some(s => data.name === "ArSonMix-" + data.tag + "-" + s)
       && validUrl(data.url, data.name, data.tag);
   }

@@ -53,6 +53,8 @@ constexpr bool mixPolicy(){
     if(!check(command(Operation::faderDb,voice,-60.),Fault::none)||
        !check(command(Operation::faderDb,voice,10.),Fault::none)||
        !check(command(Operation::faderDb,voice,10.01),Fault::invalidValue)||
+       !check(command(Operation::faderDb,aux,12.),Fault::none)||
+       !check(command(Operation::faderDb,aux,12.01),Fault::invalidValue)||
        !check(command(Operation::pan,music,1.),Fault::none)||
        !check(command(Operation::pan,music,1.1),Fault::invalidValue)||
        !check(command(Operation::mute,voice,true),Fault::none)||
@@ -79,8 +81,17 @@ constexpr bool mixPolicy(){
         return false;
     g.allowSolo=true;
     if(!check(command(Operation::solo,voice,true),Fault::none))return false;
+    const std::array<ChannelId,4> mainScope{voice,music,aux,main};
+    g.channels=mainScope;
+    if(!check(command(Operation::faderDb,main,-2.),Fault::denied))return false;
+    g.allowMain=true;
+    if(!check(command(Operation::faderDb,main,-2.),Fault::none)||
+       !check(command(Operation::mute,main,true),Fault::none)||
+       !check(command(Operation::pan,main,0.),Fault::denied)||
+       !check(command(Operation::solo,main,true),Fault::denied)||
+       !check(command(Operation::faderDb,main,11.),Fault::invalidValue))return false;
     g.role=Role::view;
-    return check(command(Operation::faderDb,voice,-30.),Fault::denied) &&
+    return check(command(Operation::faderDb,main,-2.),Fault::denied)&&check(command(Operation::faderDb,voice,-30.),Fault::denied) &&
            check(command(Operation::sendGain,voice,0.,101),Fault::denied);
 }
 constexpr bool monitorPolicy(){
