@@ -36,7 +36,9 @@ int main(int argc,char** argv){
     lane.observe(true,-48.f,100.+armix::ui::meter::holdMs+armix::ui::meter::releaseStepMs+1.,14);
     check(lane.peak==10,"shared peak LED releases by one step");
     auto* smart=control<juce::TextButton>(*view,"smart");
-    control<juce::TextButton>(*view,"enhancer.power")->onClick();check(power==1,"power routes to host only");
+    auto* powerKey=control<armix::ui::FxCaptionPowerControl>(*view,"enhancer.power");
+    check(powerKey->isEnabled()&&powerKey->getToggleState()&&powerKey->getWantsKeyboardFocus(),"shared power has accepted active and keyboard face");
+    powerKey->onClick();check(power==1&&powerKey->getToggleState(),"power routes to host only, no optimistic state");
     juce::TextButton* preset=nullptr;
     for(auto* child:view->getChildren())
         if(child->getTitle()=="Factory preset")preset=dynamic_cast<juce::TextButton*>(child);
@@ -116,6 +118,7 @@ int main(int argc,char** argv){
         check(scaled.openedOk()&&juce::PNGImageFormat().writeImageToStream(hiDpi,scaled),"150% face evidence");
     }
     bypass=armix::ui::BuiltInFxBypass::insert;tick();
+    check(powerKey->isEnabled()&&!powerKey->getToggleState(),"explicit insert bypass retains actionable accepted OFF");
     auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
     check(dim.getPixelAt(3,3)==image.getPixelAt(3,3)&&dim.getPixelAt(230,120)!=image.getPixelAt(230,120),"bypass dims body, not header");
     check(blueEmitters(dim,amount->getBounds())<activeBlue/5,"bypass extinguishes emitter halo and core");
@@ -128,7 +131,12 @@ int main(int argc,char** argv){
         juce::FileOutputStream out(file);
         check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(dim,out),"bypass face evidence");
     }
-    bypass=armix::ui::BuiltInFxBypass::none;
+    bypass=armix::ui::BuiltInFxBypass::rack;tick();
+    check(!powerKey->isEnabled()&&!powerKey->getToggleState(),"inherited rack bypass stays OFF and cannot override rack");
+    bypass=armix::ui::BuiltInFxBypass::global;tick();
+    check(!powerKey->isEnabled()&&!powerKey->getToggleState(),"inherited global bypass stays OFF and cannot override global");
+    bypass=armix::ui::BuiltInFxBypass::none;tick();
+    check(powerKey->isEnabled()&&powerKey->getToggleState(),"accepted re-enable restores active face");
     amount->setValue(.21,juce::sendNotificationSync);
     auto external=p.accepted();external.width=.47f;
     check(p.queue({p.epoch(),p.revision()+1,external}),"an independent authorized control changes revision");
