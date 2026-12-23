@@ -4190,6 +4190,84 @@ static void verifyOutputOnlyWindowsStartupBinding() {
     assert(!Policy::proposedOutputs(saved,live,2,Mode::verifiedWasapiStartup).valid());
 }
 
+// Beta12 regression: a current selected Windows Audio endpoint can have
+// zero capture channels and healthy callback while the durable mixer still
+// references older hardware. Restore the existing CH2 Browser graph and
+// render both physical MAIN channels; do not invent a mic or lose controls.
+static void verifyColdWasapiSelectedMediaMainPcm() {
+    using Policy=armix::session::MixerDeviceBindingPolicy;
+    using Mode=Policy::Mode;
+    FixtureDevice playback;
+    playback.inputMask.clear();
+    LiveDryRoutingLab mixer;
+    mixer.prepareDevice(&playback);
+    juce::AudioPluginFormatManager formats;
+    assert(mixer.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
+    assert(mixer.admitChannelIdFromAcceptedM4(0,480,true,{},true));
+    assert(mixer.canReplacePristineStartupMixer());
+    auto saved=makeSession();
+    saved.binding={"Windows Audio","Old capture","Previously selected playback","3","3",44100.,256,
+        {"Capture L","Capture R"},{"Old Left","Old Right"}};
+    saved.request.physicalInputs=2;
+    saved.request.maxFrames=480;
+    saved.request.sources={{ChannelId{2},-1,-1,true,DynamicSourceKind::playerDeck,3}};
+    saved.masterMute=false;saved.resumeMain=true;
+    const HardwareBinding selected{"Windows Audio","","Verified WASAPI fixture","0","3",48000.,480,
+        playback.getInputChannelNames(),playback.getOutputChannelNames()};
+    auto rejected=saved;
+    assert(!Policy::projectColdWasapiMediaMain(rejected,selected,2,false));
+    assert(rejected.binding.playback==saved.binding.playback);
+    rejected=saved;rejected.request.sources.push_back({{1},0,-1,false});
+    assert(!Policy::projectColdWasapiMediaMain(rejected,selected,2,true));
+    rejected=saved;rejected.outputs.monitorEnabled=true;
+    assert(!Policy::projectColdWasapiMediaMain(rejected,selected,2,true));
+    auto reversed=selected;
+    reversed.playback=saved.binding.playback;
+    reversed.outputNames={"Old Right","Old Left"};
+    rejected=saved;
+    assert(!Policy::projectColdWasapiMediaMain(rejected,reversed,2,true));
+    // Existing verified same-device path remains the first choice.
+    auto unchanged=saved;unchanged.binding=selected;unchanged.request.physicalInputs=0;
+    assert(Policy::sameWasapiStartupPlayback(unchanged,selected));
+    // A saved STOP/mute is restored, not converted to consent to arm MAIN.
+    auto held=saved;held.resumeMain=false;held.masterMute=true;
+    assert(Policy::projectColdWasapiMediaMain(held,selected,2,true));
+    assert(held.masterMute&&held.resumeMain==false);
+    assert(!Recovery::plan(held,{Mode::verifiedWasapiStartup,Recovery::Source::head,
+        true,true,true,true,false}).resumeMain);
+
+    const auto original=saved;
+    assert(!Policy::proposedOutputs(saved,selected,2,Mode::verifiedWasapiStartup).valid());
+    assert(Policy::projectColdWasapiMediaMain(saved,selected,2,true));
+    const auto pair=Policy::proposedOutputs(saved,selected,2,Mode::verifiedWasapiStartup);
+    assert(pair.valid()&&Policy::apply(saved,selected,pair,0,Mode::verifiedWasapiStartup).isEmpty());
+    assert(saved.request.physicalInputs==0&&saved.request.sources.size()==1);
+    assert(saved.request.sources.front().id.value==2&&saved.request.sources.front().deckId==3);
+    assert(saved.rackBypassed==original.rackBypassed&&saved.masterGain==original.masterGain);
+    assert(saved.roster.revision()==original.roster.revision());
+    armix::device::JuceActivePortSnapshot pins;
+    armix::device::JuceActivePortSnapshot::Fault fault{};
+    assert(armix::device::JuceActivePortSnapshot::capture(&playback,mixer.epoch(),pins,fault));
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(saved,{},formats,48000.,480,pins.epoch,
+        mixer.nativeGraphRevisionForRestore(),bank).isEmpty());
+    assert(mixer.restoreNativeMixerSession(saved,std::move(bank),pins,true,true).isEmpty());
+    assert(mixer.hasExplicitRoute()&&!mixer.hasVerifiedNativeSources());
+    assert(mixer.nativePlayerSource(3).value==2);
+    std::array<float,480> musicL{},musicR{},outL{},outR{};
+    musicL.fill(.35f);musicR.fill(-.20f);
+    float* out[]={outL.data(),outR.data()};
+    const std::array<DynamicPlayerPcmBlock,1> deck{{{3,musicL.data(),musicR.data()}}};
+    for(int i=0;i<3;++i)assert(mixer.process(nullptr,0,out,2,480,saved.masterGain,false,
+        nullptr,nullptr,false,nullptr,nullptr,true,deck));
+    assert(outL.back()>.05f&&outR.back()<-.03f);
+    // Operator mute does not permit bypassing the same physical render gate.
+    for(int i=0;i<3;++i)assert(mixer.process(nullptr,0,out,2,480,saved.masterGain,true,
+        nullptr,nullptr,false,nullptr,nullptr,true,deck));
+    assert(std::abs(outL.back())<1.e-6f&&std::abs(outR.back())<1.e-6f);
+    std::cout<<"COLD_WASAPI_SELECTED_MEDIA_MAIN_PCM_PASS\n";
+}
+
 static void verifyDlmsLocalProfile(){
     using namespace armix::lms;
     const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("armix-dlms-test","",false);
@@ -4252,6 +4330,7 @@ int main(){
     checkFxIdentityPreflight();
     verifyDlmsLocalProfile();
     verifyOutputOnlyWindowsStartupBinding();
+    verifyColdWasapiSelectedMediaMainPcm();
     verifyEditionMissingFluxSession();
     verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();

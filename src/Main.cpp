@@ -13587,15 +13587,42 @@ private:
         // Cold startup only: an unchanged named Windows playback mapping
         // does not become a new speaker just because the OS changed rate or
         // an unused input is absent. The binding policy revalidates at publish.
+        bool selectedOutputOnlyStartup=false;
         if(startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact&&
            checkpoint.source==Recovery::Source::head&&!firstBinding&&engine_.hasPristineStartupMixer()&&
            doc.binding.backend=="Windows Audio"&&!startupAudioSetupMissingProfile_) {
             using Policy=armix::session::MixerDeviceBindingPolicy;
             LiveAudioEngine::MixerBindingInspection current;
             const auto mode=MixerBindingMode::verifiedWasapiStartup;
-            if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()&&
-               current.outputs.valid()&&Policy::sameWasapiStartupPlayback(doc,current.live))
-                bindingMode=mode;
+            if(engine_.inspectNativeMixerSessionBinding(doc,current,mode).isEmpty()){
+                if(current.outputs.valid()&&Policy::sameWasapiStartupPlayback(doc,current.live)){
+                    bindingMode=mode;
+                    selectedOutputOnlyStartup=current.callbackInputs==0;
+                }
+#if defined(_WIN32)
+                else if(!startupDeviceQuarantined_&&verifiedWasapiSetup_&&
+                        verifiedWasapiBackend_=="Windows Audio"&&current.callbackInputs==0&&
+                        engine_.verifiedColdWasapiMediaStarter()){
+                    // Startup successfully reopened the user's machine
+                    // profile, but the media-only mixer checkpoint retained
+                    // an older hardware layout. Adopt ONLY that verified
+                    // selected stereo endpoint; no new device selection.
+                    juce::AudioDeviceManager::AudioDeviceSetup liveSetup;
+                    auto& manager=engine_.devices();
+                    manager.getAudioDeviceSetup(liveSetup);
+                    const bool pinned=matchesPinnedWasapiReadback(*verifiedWasapiSetup_,
+                        liveSetup,manager.getCurrentAudioDevice());
+                    auto draft=doc;
+                    if(Policy::projectColdWasapiMediaMain(draft,current.live,current.pins.outputCount,pinned)){
+                        doc=std::move(draft);
+                        bindingMode=mode;
+                        selectedOutputOnlyStartup=true;
+                        diagnostics_.record("STARTUP_WASAPI_MEDIA_MAIN_REBIND_ADMITTED",
+                            "Verified selected output-only Windows Audio; saved mixer controls preserved");
+                    }
+                }
+#endif
+            }
         }
 #if defined(_WIN32)
         // Cold saved ASIO session: recover MAIN on the already pinned driver
@@ -13655,7 +13682,7 @@ private:
             checkpoint.source==Recovery::Source::head&&!operatorOutputMuted_&&
             !startupAudioSetupMissingProfile_&&!doc.masterMute&&doc.resumeMain.value_or(true);
         const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,showStartupCheckpoint,
-                           savedMainRequested,legacyAggregate,editionFxHeld,mayKeepBrowserPlayable](juce::String error) -> juce::String {
+                           savedMainRequested,legacyAggregate,editionFxHeld,mayKeepBrowserPlayable,selectedOutputOnlyStartup](juce::String error) -> juce::String {
             startupBrowserFallback_.reset();
             if(error.isNotEmpty()) {
                 mixerSessionStatus_=error.contains("NEEDS_REMAP")
@@ -13693,7 +13720,7 @@ private:
                     "ON | previous checkpoint recovery":"ON | saved MAIN hold (origin unavailable)");
             }
             if(plan.resumeMain)
-                requestAutomaticMain(!savedMainRequested &&
+                requestAutomaticMain(!savedMainRequested && !selectedOutputOnlyStartup &&
                     !(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart));
             mixerSessionStatus_=engine_.isMonitorEnabled()?"RESTORED_MONITORING":"RESTORED_MUTED";
             mixerSessionError_.clear();
@@ -25629,7 +25656,7 @@ private:
         const bool firstOutputAlreadySelected=firstRunPlaybackReady_&&engine_.directRouteAuthorized();
         const bool vendorChoiceNeeded=vendorSafeRecoveryActive()&&!vendorSafeWorkspaceCurrent()&&!engine_.hasRetainedNativeSession()&&!operatorOutputMuted_;
         const bool setupNeeded=!startupBrowserFallbackCurrent()&&(!firstOutputAlreadySelected||savedMixerNeedsDevice||vendorChoiceNeeded)&&
-            (startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_||vendorChoiceNeeded)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
+            (startupAudioSetupMissingProfile_||!audioRecoveryPreviouslyBound_||vendorChoiceNeeded||savedMixerNeedsDevice)&&!startupAudioSetupPresented_&&mixerSessionStartupInspected_&&
             !updaterProbeMode_&&!pendingStartupAsioSettings_&&!pendingStartupWasapi_&&!deviceApply_.busy()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !startupFxGuard_&&!logicalVendorEditor_&&(!vendorSafeRecoveryActive()||vendorChoiceNeeded)&&
@@ -25665,7 +25692,7 @@ private:
         const bool endpointLost=!engine_.directRouteAuthorized()||engine_.hasRetainedUnboundMixer();
         // Player, SoundPad and SOURCE NONE can be valid without a physical
         // capture. Demand MAIN only when native intent exists.
-        const bool mainExpected=engine_.wantsMainContinuation()||
+        const bool mainExpected=(savedMixerNeedsDevice&&!startupBrowserFallbackCurrent())||engine_.wantsMainContinuation()||
             (autoMainEpoch_==engine_.dryRoutingLabEpoch()&&autoMainEpoch_!=0&&
              (!autoMainRequiresInput_||engine_.hasVerifiedMixerSource()||
               engine_.hasVerifiedExternalOutputIntent()));
@@ -25787,8 +25814,7 @@ private:
                 }
 #endif
                 if(setupNeeded){
-                    startupAudioSetupPresented_=true;
-                    nativeMixerHost_->offerStartupAudioSetup();
+                    startupAudioSetupPresented_=nativeMixerHost_->offerStartupAudioSetup();
                 }
                 else if(recoveryEpisode!=0&&recoveryEpisode!=nativeSetupRecoveryEpisode_
 #if defined(_WIN32)

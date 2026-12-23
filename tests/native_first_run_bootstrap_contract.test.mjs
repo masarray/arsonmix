@@ -67,8 +67,27 @@ test('verified first-run playback needs no setup click and only narrates a verif
   assert.match(firstOpen,/if\(firstRunPlaybackReady_\)\s*\{[\s\S]*?requestAutomaticMain\(false\)/);
   const narration=main.split('void serviceFirstPlaybackToast()')[1].split('juce::String openFirstRunPlayback')[0];
   assert.match(narration,/isMonitorEnabled\(\)[\s\S]*?verifiedMainPlaybackObserved\(\)[\s\S]*?showFirstPlaybackDevice\(label,true\)/);
-  assert.match(main,/if\(setupNeeded\)\{\s*startupAudioSetupPresented_=true;\s*nativeMixerHost_->offerStartupAudioSetup\(\)/);
+  assert.match(main,/if\(setupNeeded\)\{\s*startupAudioSetupPresented_=nativeMixerHost_->offerStartupAudioSetup\(\)/);
   assert.match(gate,/startupAudioSetupFailed_&&startupError_\.isNotEmpty\(\)&&!engine_\.directRouteAuthorized\(\)/);
+});
+test('cold WASAPI media-only checkpoint uses verified selected stereo and unresolved remap still gets help',()=>{
+  const engine=read('src/LiveAudioEngine.h'),policy=read('src/NativeMixerSessionDocument.h');
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const startup=main.split('bool selectedOutputOnlyStartup=false;')[1].split('Cold saved ASIO session')[0];
+  assert.match(startup,/startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact/);
+  assert.match(startup,/checkpoint\.source==Recovery::Source::head&&!firstBinding&&engine_\.hasPristineStartupMixer\(\)/);
+  assert.match(startup,/verifiedWasapiSetup_[\s\S]*?verifiedColdWasapiMediaStarter\(\)[\s\S]*?matchesPinnedWasapiReadback[\s\S]*?projectColdWasapiMediaMain/);
+  assert.match(main,/requestAutomaticMain\(!savedMainRequested && !selectedOutputOnlyStartup/);
+  const verified=engine.split('bool verifiedColdWasapiMediaStarter()')[1].split('bool verifiedColdAsioMediaStarter()')[0];
+  assert.match(verified,/current->sameEndpoints\(accepted\)[\s\S]*?current->samePinLayout\(accepted\)[\s\S]*?!current->inputs\.isZero\(\)/);
+  assert.doesNotMatch(verified,/openSelected|startUnpatched|setMonitorEnabled/);
+  const project=policy.split('static bool projectColdWasapiMediaMain')[1].split('static bool physicalMainLostToVirtualReset')[0];
+  assert.match(project,/!selectedStereoVerified[\s\S]*?!mediaOnlyFallbackDocument\(doc,true\)/);
+  assert.match(project,/doc\.binding=live;\s*doc\.request\.physicalInputs=0;\s*doc\.outputs=\{2,0,1,-1,-1,false\};/);
+  assert.doesNotMatch(project,/doc\.resumeMain\s*=|doc\.masterMute\s*=|doc\.request\.sources\s*=/);
+  assert.match(main,/mainExpected=\(savedMixerNeedsDevice&&!startupBrowserFallbackCurrent\(\)\)\|\|/);
+  const offer=host.split('bool offerStartupAudioSetup()')[1].split('bool offerAudioIoRecovery')[0];
+  assert.match(offer,/if\(!smartIoToast\.recoveryShowing\(\)\)return false;\s*smartIoStartup=true;/);
 });
 test('Browser and Player share silent graph admission before native callback readback',()=>{
   const engine=read('src/LiveAudioEngine.h');

@@ -774,14 +774,19 @@ public:
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
-    void offerStartupAudioSetup(){
+    bool offerStartupAudioSetup(){
+        if(!assistantHostShowing()||audioPanel.isVisible())return false;
+        if(smartIoStartup)return true; // this episode already owns the visible recovery
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        if(!nativeActive()||audioPanel.isVisible()||smartIoStartup)return;
-        smartIoStartup=true;
-        smartIoRecoveryInventory=juce::var{};
         smartIoToast.showAssistant();
         smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
+        // A startup tick can precede the owned assistant's first paint.
+        // Do not consume the only offer on a hidden/unavailable overlay.
+        if(!smartIoToast.recoveryShowing())return false;
+        smartIoStartup=true;
+        smartIoRecoveryInventory=juce::var{};
         requestAssistantStartupInventory(false);
+        return true;
     }
     bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false,
                               std::function<void()> openAsioPanel={}){
