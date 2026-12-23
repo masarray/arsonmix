@@ -1611,7 +1611,10 @@ public:
                     return (deviceApply_.busy()&&!remoteDeviceDispatchActive_)||
                         (pendingDeviceApply_&&(!remoteHelp_||!remoteHelp_->ownsDeviceRequest(pendingDeviceApply_->args.getProperty("requestId",{}).toString())));
                 });
-            nativeMixerHost_->setRemoteHelpToolbar(&remoteHelp_->toolbar());
+            nativeMixerHost_->setRemoteHelpWorkspace(&remoteHelp_->workspace(),&remoteHelp_->toolbar());
+            nativeMixerHost_->onRemoteWorkspaceOpen=[this]{if(remoteHelp_)remoteHelp_->open();};
+            nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
+            remoteHelp_->onCloseWorkspace=[this]{if(nativeMixerHost_)nativeMixerHost_->closeRemoteWorkspace();};
         }
 #endif
         nativeMixerHost_->setMixerPreferredZoom(mixerZoom_.preferredPercent());
@@ -1704,6 +1707,9 @@ public:
         nativeMixerHost_->browserMenuLabel=[this]{return browserHost_->browserMenuLabel();};
         nativeMixerHost_->browserCanClose=[this]{return browserHost_->canClose();};
         nativeMixerHost_->browserVisible=[this]{return browserHost_->visible();};
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        nativeMixerHost_->onRemoteWorkspaceVisibility=[this](bool active){if(browserHost_)browserHost_->setRemoteWorkspaceActive(active);};
+#endif
         nativeMixerHost_->onBrowserShortcut=[this](const char* url){
             if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_)browserHost_->openShortcut(url);
         };
@@ -2228,7 +2234,10 @@ public:
 #endif
         sessionLifecycleShuttingDown_=true;
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-        if(nativeMixerHost_)nativeMixerHost_->setRemoteHelpToolbar(nullptr);
+        if(nativeMixerHost_){
+            nativeMixerHost_->onRemoteWorkspaceOpen={};nativeMixerHost_->onRemoteWorkspaceClose={};nativeMixerHost_->onRemoteWorkspaceVisibility={};
+            nativeMixerHost_->setRemoteHelpWorkspace(nullptr,nullptr);
+        }
         remoteHelp_.reset();
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT)

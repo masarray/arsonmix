@@ -30,23 +30,57 @@ int main(int argc,char** argv){
     const juce::File out(juce::String::fromUTF8(argv[1]));
     NativeMixerHostSurface mixer([](juce::var){});
     juce::DocumentWindow parent("Native test mixer",juce::Colours::black,0);
-    parent.setContentNonOwned(&mixer,false);parent.centreWithSize(1120,700);parent.setVisible(true);
-    mixer.setSize(1120,700);
+    parent.setContentNonOwned(&mixer,false);parent.centreWithSize(1078,890);parent.setVisible(true);
+    mixer.setSize(1078,890);
     auto& art=mixer.nativeSurface().artwork();
     NativeRemoteHelpCoordinator coordinator(mixer,art,[]{return juce::var{};},[](const juce::var&){});
-    mixer.setRemoteHelpToolbar(&coordinator.toolbar());
-    require(coordinator.toolbar().isVisible()&&!coordinator.toolbar().getBounds().isEmpty(),"real host toolbar mounted");
-    auto popup=[]()->juce::DocumentWindow*{
-        for(int i=0;i<juce::TopLevelWindow::getNumTopLevelWindows();++i)
-            if(auto* w=dynamic_cast<juce::DocumentWindow*>(juce::TopLevelWindow::getTopLevelWindow(i));w&&w->getName()=="ArSonLink")return w;
+    mixer.setRemoteHelpWorkspace(&coordinator.workspace(),&coordinator.toolbar());
+    mixer.onRemoteWorkspaceOpen=[&]{coordinator.open();};
+    mixer.onRemoteWorkspaceClose=[&]{coordinator.close();};
+    coordinator.onCloseWorkspace=[&]{mixer.closeRemoteWorkspace();};
+    auto find=[&](auto&& self,juce::Component& c,const juce::String& id)->juce::Component*{
+        if(c.getComponentID()==id)return &c;
+        for(int n=0;n<c.getNumChildComponents();++n)if(auto* found=self(self,*c.getChildComponent(n),id))return found;
         return nullptr;
     };
-    coordinator.open();auto* first=popup();require(first&&first->isVisible(),"actual modeless owner popup");
-    png(*first->getContentComponent(),out.getChildFile("arsonlink-owner.png"));
-    coordinator.open();require(popup()==first,"duplicate open retained same native window");
-    first->closeButtonPressed();require(!first->isVisible(),"close hides, not destroys");
-    coordinator.open();require(popup()==first&&first->isVisible(),"reopen same native owner window");
-    first->closeButtonPressed();
+    auto buttonId=[&](const char* id){return dynamic_cast<juce::Button*>(find(find,mixer,id));};
+    auto* remoteTab= [&]()->NativeWorkflowTab*{
+        for(int i=0;i<mixer.getNumChildComponents();++i)
+            if(auto* tab=dynamic_cast<NativeWorkflowTab*>(mixer.getChildComponent(i));tab&&tab->workflow()==NativeWorkflowTab::Workflow::remote)return tab;
+        return nullptr;
+    }();
+    require(remoteTab&&remoteTab->isVisible()&&!remoteTab->getBounds().isEmpty(),"real Remote top tab");
+    require(!coordinator.toolbar().isVisible()&&!coordinator.workspace().isVisible(),"no shared header injection");
+    remoteTab->onClick();require(coordinator.toolbar().isVisible()&&coordinator.workspace().isVisible(),"Remote workspace mounted");
+    auto checkText=[&](auto&& self,juce::Component& c)->void{
+        auto valid=[](const juce::String& text){
+            return !text.containsChar(0x00c2)&&!text.containsChar(0x00c3)&&!text.containsChar(0xfffd);
+        };
+        require(valid(c.getTitle()),"no mojibake accessibility title");
+        if(auto* b=dynamic_cast<juce::Button*>(&c))require(valid(b->getButtonText()),"no mojibake button");
+        if(auto* l=dynamic_cast<juce::Label*>(&c))require(valid(l->getText()),"no mojibake label");
+        for(int i=0;i<c.getNumChildComponents();++i)self(self,*c.getChildComponent(i));
+    };
+    checkText(checkText,coordinator.workspace());checkText(checkText,coordinator.toolbar());
+    png(mixer,out.getChildFile("arsonlink-remote-idle-1078x890.png"));
+    auto* ask=buttonId("arsonlink.ask");require(ask&&ask->isShowing(),"owner action in dedicated workspace");ask->onClick();
+    auto* share=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.shareLink"));
+    require(share,"actual share field");
+    for(int i=0;i<100&&share->getText().isEmpty();++i){
+        coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    }
+    require(bool(armix::remote::LanInvite::parsePrivateLink(share->getText().toStdString())),"real complete invite in UI");
+    checkText(checkText,coordinator.workspace());
+    png(mixer,out.getChildFile("arsonlink-remote-invite-1078x890.png"));
+    mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
+    png(mixer,out.getChildFile("arsonlink-remote-invite-760x620.png"));
+    auto* stop=buttonId("arsonlink.stop");require(stop&&stop->isShowing(),"Stop present");stop->onClick();
+    for(int i=0;i<100;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(10);}
+    require(share->getText().isEmpty(),"one-use secret removed after Stop");
+    mixer.closeRemoteWorkspace();require(!coordinator.toolbar().isVisible()&&!coordinator.workspace().isVisible(),"return to mixer, context clears");
+    mixer.setSize(1078,890);
+    remoteTab->onClick();require(coordinator.workspace().isVisible(),"same retained Remote workspace reopens");
+    mixer.closeRemoteWorkspace();
     // Local physical gesture owner is queried by exact strip parameter and edge.
     NativeFaderPanel fader(art);fader.setSize(180,360);
     FaderProjection a;a.channel=1;a.db=-10;a.available=true;a.readable=true;
@@ -183,7 +217,7 @@ int main(int argc,char** argv){
     };
     require(channelName&&rename,"actual rename UI");channelName->setText("Vocal",false);if(channelName->onTextChange)channelName->onTextChange();require(rename->isEnabled(),"admitted rename");rename->onClick();
     require(rosterCommands==1,"one actual roster request");roster.ack(1,true,2);rv.revision=2;rv.rows[0].name="Vocal";roster.observe(rv);
-    mixer.setRemoteHelpToolbar(nullptr);
+    mixer.setRemoteHelpWorkspace(nullptr,nullptr);
     parent.clearContentComponent();
     std::cout<<"ARSONLINK_NATIVE_UI_RASTER_LOCAL_FADER_PASS\n";
 }

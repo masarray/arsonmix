@@ -752,12 +752,20 @@ public:
     std::function<juce::String()> browserMenuLabel;
     std::function<bool()> browserCanClose;
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-    void setRemoteHelpToolbar(juce::Component* toolbar){
-        if(remoteHelpToolbar)removeChildComponent(remoteHelpToolbar);
-        remoteHelpToolbar=toolbar;
-        if(remoteHelpToolbar)addAndMakeVisible(*remoteHelpToolbar);
+    void setRemoteHelpWorkspace(juce::Component* body,juce::Component* toolbar){
+        if(remoteHelpBody)removeChildComponent(remoteHelpBody);
+        if(remoteHelpToolbar)ribbon.removeChildComponent(remoteHelpToolbar);
+        remoteHelpBody=body;remoteHelpToolbar=toolbar;
+        if(body)addChildComponent(body);
+        if(toolbar)ribbon.addChildComponent(toolbar);
+        if(!body&&currentWorkflow==Workflow::remote)showMixerWorkflow(Workflow::mixer);
         resized();
     }
+    std::function<void(bool)> onRemoteWorkspaceVisibility;
+    std::function<void()> onRemoteWorkspaceOpen,onRemoteWorkspaceClose;
+    void openRemoteWorkspace(){if(remoteHelpBody&&nativeActive())showMixerWorkflow(Workflow::remote);}
+    void closeRemoteWorkspace(){if(currentWorkflow==Workflow::remote)showMixerWorkflow(Workflow::mixer);}
+    bool remoteWorkspaceShowing()const noexcept{return nativeSelected&&currentWorkflow==Workflow::remote&&remoteHelpBody;}
 #endif
     void setMixerPreferredZoom(int percent){mixerPreferredZoom=percent;}
     int browserRibbonBottom()const noexcept{return headerHeight+NativeMixerBank::workflowRibbonHeight;}
@@ -1416,26 +1424,26 @@ public:
             }
             if(nativeSelected){
                 file.setBounds(centredChrome(bar.removeFromLeft(129),32));
-#if defined(ARMIX_ARSONLINK_LAN_DEV)
-                if(remoteHelpToolbar){
-                    remoteHelpToolbar->setBounds(centredChrome(bar.removeFromRight(180),32));
-                    remoteHelpToolbar->setVisible(true);
-                }
-#endif
                 const auto tabs=workflowTabs();
                 const int available=std::max(0,bar.getWidth()-NativeWorkflowTab::overlap);
-                compactWorkflows=!showWideWorkflows(available);
-                const bool compactRecord=showCompactRecordTab(available);
+                const bool remotePresent=
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+                    remoteHelpBody!=nullptr;
+#else
+                    false;
+#endif
+                compactWorkflows=!showWideWorkflows(std::max(0,available-(remotePresent?80:0)));
+                const bool compactRecord=remotePresent||showCompactRecordTab(available);
                 const auto lastCompact=currentWorkflow==Workflow::record&&!compactRecord?Workflow::record:Workflow::dlms;
-                const int count=compactWorkflows?(compactRecord?5:4):static_cast<int>(tabs.size());
+                const int count=compactWorkflows?(compactRecord?5:4)+(remotePresent?1:0):9+(remotePresent?1:0);
                 const auto preferred=getWidth()<=760?80:getWidth()<=1200?90:NativeWorkflowTab::designAdvance;
                 const int advance=std::min(available/count,preferred);
                 for(std::size_t i=0;i<tabs.size();++i){
                     auto* tab=tabs[i];
                     const auto workflow=tab->workflow();
-                    const bool visible=!compactWorkflows||workflow==Workflow::mixer||workflow==Workflow::audioIo||
-                                       workflow==Workflow::browser||workflow==lastCompact||
-                                       (compactRecord&&workflow==Workflow::record);
+                    const bool visible=workflow==Workflow::remote?remotePresent:
+                        (!compactWorkflows||workflow==Workflow::mixer||workflow==Workflow::audioIo||
+                         workflow==Workflow::browser||workflow==lastCompact||(compactRecord&&workflow==Workflow::record));
                     tab->setVisible(visible);
                     tab->setBounds(visible?centredChrome(bar.removeFromLeft(advance),NativeWorkflowTab::svgHeight)
                                           :juce::Rectangle<int>{});
@@ -1555,7 +1563,19 @@ public:
             showSave.setBounds(13,mixerRibbonControlY,84,mixerRibbonControlHeight);showBrowse.setBounds(104,mixerRibbonControlY,107,mixerRibbonControlHeight);
             tools=ribbon.getLocalBounds().withTrimmedLeft(219).withTrimmedRight(12).withY(mixerRibbonControlY).withHeight(mixerRibbonControlHeight);
         }
-        ribbon.statusBounds=currentWorkflow==Workflow::routing||currentWorkflow==Workflow::audioIo||currentWorkflow==Workflow::browser?juce::Rectangle<int>{}:tools.reduced(9,0);
+        ribbon.statusBounds=currentWorkflow==Workflow::routing||currentWorkflow==Workflow::audioIo||currentWorkflow==Workflow::browser||currentWorkflow==Workflow::remote?juce::Rectangle<int>{}:tools.reduced(9,0);
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        const bool showRemote=remoteWorkspaceShowing();
+        if(remoteHelpToolbar){
+            remoteHelpToolbar->setBounds(ribbon.getLocalBounds().reduced(10,2));
+            remoteHelpToolbar->setVisible(showRemote);
+        }
+        if(remoteHelpBody){
+            remoteHelpBody->setBounds(area.withTrimmedTop(NativeMixerBank::workflowRibbonHeight));
+            remoteHelpBody->setVisible(showRemote);
+            if(showRemote)remoteHelpBody->toFront(false);
+        }
+#endif
         if(!audioIoWindow&&audioPanel.isVisible())audioPanel.toFront(false);
         if(project.isVisible())project.toFront(false);
         if(showLibrary.isVisible())showLibrary.toFront(false);
@@ -1613,7 +1633,18 @@ private:
         selectWorkflow(i);
     }
     void selectWorkflow(Workflow i){
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        const bool wasRemote=currentWorkflow==Workflow::remote;
+#endif
         currentWorkflow=i;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        const bool isRemote=remoteWorkspaceShowing();
+        if(wasRemote!=isRemote){
+            if(isRemote){if(onRemoteWorkspaceOpen)onRemoteWorkspaceOpen();}
+            else if(onRemoteWorkspaceClose)onRemoteWorkspaceClose();
+            if(onRemoteWorkspaceVisibility)onRemoteWorkspaceVisibility(isRemote);
+        }
+#endif
         const auto tabs=workflowTabs();
         for(std::size_t n=0;n<tabs.size();++n)tabs[n]->setToggleState(tabs[n]->workflow()==i,juce::dontSendNotification);
         const bool show=nativeSelected;
@@ -1650,7 +1681,11 @@ private:
         if(!legacy||audioPanel.busy())return;
         showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::array<NativeWorkflowTab*,10> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab,&remoteTab};}
+#else
     std::array<NativeWorkflowTab*,9> workflowTabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab};}
+#endif
     std::array<prism::OpticalKey*,4> playerTransportButtons(){return {&playerPrevious,&playerToggle,&playerStop,&playerNext};}
     std::array<juce::TextButton*,11> ribbonButtons(){return {&workflowFxPower,&plugins,&fxPerformance,&showSave,&showBrowse,&playerOpen,&playerQueue,&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
     std::array<juce::TextButton*,4> dlmsButtons(){return {&dlmsCrossover,&dlmsInputPeq,&dlmsAfs,&dlmsRouting};}
@@ -2555,6 +2590,9 @@ private:
     NativeWorkflowTab mixerTab{"Mixer",Workflow::mixer},ioTab{"Audio I/O",Workflow::audioIo},
         fxTab{"Effects",Workflow::fx},routingTab{"Routing",Workflow::routing},scenesTab{"Scenes",Workflow::scenes},
         playerTab{"Player",Workflow::player},browserTab{"Browser",Workflow::browser},recordTab{"Record",Workflow::record},dlmsTab{"DLMS",Workflow::dlms};
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    NativeWorkflowTab remoteTab{"Remote",Workflow::remote};
+#endif
     juce::TextButton playerOpen{"Open Player"},playerQueue{"Queue"};
     prism::OpticalKey playerPrevious{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
         playerToggle{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
@@ -2781,7 +2819,8 @@ private:
     Workflow currentWorkflow=Workflow::mixer;
     bool chromeDragArmed=false;
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-    juce::Component* remoteHelpToolbar=nullptr; // owner coordinator retains lifetime
+    juce::Component* remoteHelpToolbar=nullptr; // coordinator retains lifetime
+    juce::Component* remoteHelpBody=nullptr;
 #endif
     bool initialized=false,nativeSelected=false,noticeError=false;
     juce::String outputState{"Checking audio routing"},noticeText{};

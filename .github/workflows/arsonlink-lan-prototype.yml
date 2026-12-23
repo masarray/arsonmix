@@ -57,6 +57,13 @@ jobs:
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_face_policy_test.cpp
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_deck_readback_test.cpp
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_fx_parameter_readback_test.cpp
+      - name: Verify independent QR decode of exact private invitation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zbar-tools
+          c++ -std=c++20 -O2 tests/remote_invite_qr_test.cpp src/remote/LanTransport.cpp third_party/nayuki-qrcodegen/qrcodegen.cpp -lssl -lcrypto -pthread -o "$RUNNER_TEMP/remote_invite_qr_test"
+          "$RUNNER_TEMP/remote_invite_qr_test" "$RUNNER_TEMP/remote-invite-fixture.pgm"
+          python3 tests/verify_remote_invite_qr.py "$RUNNER_TEMP/remote-invite-fixture.pgm"
       - name: Run private loopback TLS/permission roundtrip
         run: timeout 35s "$RUNNER_TEMP/arsonlink-loopback"
 

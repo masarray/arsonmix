@@ -190,6 +190,12 @@ public:
         tuningFocus_=focusTuning;
         if(changed)resized();
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    void setRemoteWorkspaceActive(bool active){
+        if(remoteWorkspaceActive_==active)return;
+        remoteWorkspaceActive_=active;resized();
+    }
+#endif
     bool audioEditorFullFallback()const noexcept{return editorFullFallback_;}
     void resized()override{
         const auto area=getLocalBounds();
@@ -204,8 +210,14 @@ public:
         const int ribbon=juce::jlimit(0,area.getHeight(),ribbonBottom_);
         auto g=belowMixerRibbon(base,ribbon);
         const bool tuning=embeddedView_.getComponent()!=nullptr&&tuningFocus_;
-        workspace_.setTuningOcclusion(tuning);
-        if(tuning){
+        const bool remote=
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+            remoteWorkspaceActive_;
+#else
+            false;
+#endif
+        workspace_.setTuningOcclusion(tuning||remote);
+        if(tuning||remote){
             // Suppress presentation only. Preserve playback, URL and dock preference.
             g={};g.mixer={0,0,area.getWidth(),area.getHeight()};
             workspace_.suspendDockPresentation();
@@ -226,7 +238,7 @@ public:
             auto* const bodyView=editor?editor:embeddedView_.getComponent();
             const auto pane=nativePaneBelowRibbon(g.mixer,ribbon);
             const juce::Rectangle<int> mixerBody{pane.x,pane.y,pane.w,pane.h};
-            if(!editor&&!tuning)workspace_.place(area,g);
+            if(!editor&&!tuning&&!remote)workspace_.place(area,g);
             const auto m=editorFull?armix::browser::Bounds{0,ribbon,area.getWidth(),area.getHeight()-ribbon}:g.mixer;
             if(onNativeMixerBody)onNativeMixerBody({m.x,m.y,m.w,m.h});
             if(bodyView){
@@ -546,6 +558,9 @@ private:
     bool startupRestoreRequested_{};
     std::optional<bool> filterInstallHint_;
     juce::Component& mixer_;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    bool remoteWorkspaceActive_=false;
+#endif
     const Presentation presentation_;
     juce::Component mixerPlane_;
     DockPane dockPane_,bodyPane_;
