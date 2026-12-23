@@ -1498,7 +1498,8 @@ public:
         juce::Component::SafePointer<NativeMixerBank> safe(this);
         if(pickerEditor&&isShowing())openFxEditor(pickerEditor->channel,pickerEditor->slot,pickerEditor->instance);
         if(!safe)return;
-        drainScalar();drainLinked();
+        drainScalar();
+        if(safe)safe->drainLinked();
         if(safe)safe->flushDeferredStrip();
     }
     bool acceptAck(const juce::var& a){
@@ -2221,7 +2222,7 @@ public:
         g.setColour(juce::Colour(0xff9aa0a2));
         g.drawFittedText(detail,footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
     juce::TextButton recoveryIo{"Audio I/O"};
@@ -2511,8 +2512,9 @@ private:
             }
             if(!routingIdle())return;
             auto gesture=std::move(deferredLinked.front());deferredLinked.pop_front();
+            juce::Component::SafePointer<NativeMixerBank> safe(this);
             submitLinkedGesture(gesture);
-            if(gate.pending)return;
+            if(!safe||safe->gate.pending)return;
         }
     }
     // One linked gesture is prepared against one accepted ChannelId snapshot.
