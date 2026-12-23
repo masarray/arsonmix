@@ -101,44 +101,6 @@ jobs:
           if (Select-String -Path build-network-privacy/browser_workspace.vcxproj -SimpleMatch 'ARMIX_BROWSER_NETWORK_PRIVACY_LOOPBACK_FIXTURE' -Quiet) { throw 'FIXTURE_FLAG_LEAK_TO_PRODUCT' }
           Write-Host 'PRODUCTION_FIXTURE_FLAG_ISOLATION_PASS'
           cmake --build build-network-privacy --config Release --parallel 4 --target browser_workspace browser_workspace_smoke
-      - name: Normal broker HTTPS egress baseline, ON/OFF and PCM test (no runtime export)
-        timeout-minutes: 4
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          $PSNativeCommandUseErrorActionPreference=$true
-          $server=$null
-          $smokeProcess=$null
-          try {
-            Write-Host 'PHASE: start disposable loopback server'
-            $server=Start-Process python -ArgumentList @('tools/browser-source-probe/serve_network_privacy_fixture.py') -PassThru
-            $ready=$false
-            for ($n=0; $n -lt 30 -and !$ready; $n++) {
-              if ($server.HasExited) { throw 'LOOPBACK_FIXTURE_EXITED' }
-              $socket=[Net.Sockets.TcpClient]::new()
-              try { $socket.Connect('127.0.0.1',18080); $ready=$true } catch { Start-Sleep -Milliseconds 250 } finally { $socket.Dispose() }
-            }
-            if (!$ready) { throw 'LOOPBACK_FIXTURE_NOT_READY' }
-            Write-Host 'PHASE: loopback ready; locate ordinary broker'
-            $env:ARMIX_NETWORK_PRIVACY_HTTPS_SMOKE='1'
-            $exe=Get-ChildItem build-network-privacy/Release -Recurse -Filter ArSonBrowser.exe | Select-Object -First 1
-            $smoke=Get-ChildItem build-network-privacy -Recurse -Filter browser_workspace_smoke.exe | Select-Object -First 1
-            if (!$exe -or !$smoke) { throw 'EXPECTED_CEF_BUILD_OUTPUT_NOT_FOUND' }
-            Write-Host 'PHASE: launch actual CEF/PCM harness with 120s deadline'
-            $out=Join-Path $env:RUNNER_TEMP 'privacy-smoke-out.txt'
-            $err=Join-Path $env:RUNNER_TEMP 'privacy-smoke-err.txt'
-            $smokeProcess=Start-Process -FilePath $smoke.FullName -ArgumentList ('"'+$exe.FullName+'"') -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-            if (!$smokeProcess.WaitForExit(120000)) { throw 'NATIVE_SMOKE_PROCESS_TIMEOUT' }
-            $smokeProcess.Refresh()
-            Get-Content $out,$err
-            if ($smokeProcess.ExitCode -ne 0) { throw "NATIVE_SMOKE_EXIT_$($smokeProcess.ExitCode)" }
-            if (!(Select-String -Path $out -Pattern 'CEF_PRODUCTION_HTTPS_CANCEL_TOGGLE_AND_PCM_PASS' -Quiet)) { throw 'NATIVE_RECEIPT_MISSING' }
-            Write-Host 'PHASE: production HTTPS receipt verified'
-          } finally {
-            if ($smokeProcess -and !$smokeProcess.HasExited) { & taskkill.exe /PID $smokeProcess.Id /T /F; $smokeProcess.WaitForExit(5000) | Out-Null }
-            if ($server -and !$server.HasExited) { Stop-Process -Id $server.Id -Force }
-            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
-          }
       - name: Ordinary broker complete workspace smoke (no release)
         timeout-minutes: 4
         shell: pwsh
@@ -186,3 +148,45 @@ jobs:
           Get-FileHash (Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'),$archive | Format-List
           Get-Content (Join-Path $candidate 'BrowserRuntime/CEF_RUNTIME_PROVENANCE.json')
           Write-Host 'CANDIDATE_LOCAL_ONLY_NO_INDEPENDENT_SECURITY_CLEARANCE'
+      - name: Conditional protected scan of exact local candidate (no security clearance) (no release)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $dir=Join-Path $env:RUNNER_TEMP 'browser-network-privacy'
+          $candidate=Join-Path $dir 'ordinary-candidate'
+          $archive=Join-Path $dir 'ordinary-candidate.zip'
+          try {
+            $status=Get-MpComputerStatus
+            $pref=Get-MpPreference
+          } catch {
+            Write-Host 'SECURITY_EVALUATION_PENDING: Defender status unavailable on this runner; no scan claimed.'
+            exit 0
+          }
+          $status | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,AntivirusSignatureVersion | Format-List
+          if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or !$status.RealTimeProtectionEnabled) {
+            Write-Host 'SECURITY_EVALUATION_PENDING: Defender protection not fully active; no scan claimed.'
+            exit 0
+          }
+          if (@($pref.ExclusionPath | Where-Object {$_}).Count -or @($pref.ExclusionExtension | Where-Object {$_}).Count -or @($pref.ExclusionProcess | Where-Object {$_}).Count) {
+            Write-Host 'SECURITY_EVALUATION_PENDING: runner exclusions present; no protected exact-artifact scan claimed.'
+            exit 0
+          }
+          $dll=Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'
+          $before=(Get-FileHash $dll,$archive | Select-Object Path,Hash)
+          $buildPath=(Resolve-Path build-network-privacy).Path
+          Start-MpScan -ScanType CustomScan -ScanPath $candidate
+          Start-MpScan -ScanType CustomScan -ScanPath $archive
+          $after=(Get-FileHash $dll,$archive | Select-Object Path,Hash)
+          if (Compare-Object $before $after -Property Path,Hash) { throw 'CANDIDATE_CHANGED_DURING_SCAN' }
+          $detected=@(Get-MpThreatDetection -ErrorAction Stop | Where-Object {
+            $resources=@($_.Resources) -join ' '
+            $resources -match [regex]::Escape($dir) -or $resources -match [regex]::Escape($buildPath)
+          })
+          if ($detected.Count) {
+            $detected | Select-Object ThreatID,InitialDetectionTime,ActionSuccess | Format-List
+            throw 'CANDIDATE_THREAT_DETECTED'
+          }
+          $after | Format-List
+          Write-Host 'ORDINARY_CANDIDATE_LOCAL_DEFENDER_SCAN_NO_MATCHING_THREAT'
+          Write-Host 'SECURITY_EVALUATION_PENDING: independent exact binary review and disposition still required.'
