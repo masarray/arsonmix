@@ -430,6 +430,13 @@ class PagesPublicOriginTest(unittest.TestCase):
                         if href == "https://www.youtube.com/watch?v=mFzR9xBzuao":
                             self.assertIn(route, ("learn/","id/learn/"))
                             continue
+                        config = load_community()
+                        if config and href in {
+                                config["origin"] + "/new-topic?category_id=" + str(config["categories"][key]["id"])
+                                for key in ("help", "feedback")}:
+                            self.assertTrue(route in ("learn/", "id/learn/") or
+                                            route.startswith(("help/", "id/help/")), (route,href))
+                            continue
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
