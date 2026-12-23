@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: ArSonLink standalone TLS prototype
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'src/remote/**'
+      - 'engine/remote/**'
+      - 'tests/remote_lan_loopback_test.cpp'
+      - '.github/workflows/arsonlink-lan-prototype.yml'
+permissions:
+  contents: read
+concurrency:
+  group: arsonlink-lan-prototype-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  loopback:
+    if: ${{ github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/arsonlink-r0-policy' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and runner OpenSSL version
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eux
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          c++ --version
+          openssl version -a
+          pkg-config --atleast-version=3.0 openssl
+      - name: Compile only standalone prototype (no JUCE, CEF, Windows or release)
+        run: |
+          set -eux
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+            tests/remote_lan_loopback_test.cpp src/remote/LanTransport.cpp \
+            $(pkg-config --cflags --libs openssl) -o "$RUNNER_TEMP/arsonlink-loopback"
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_intent_policy_test.cpp
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_presentation_test.cpp
+      - name: Run private loopback TLS/permission roundtrip
+        run: timeout 35s "$RUNNER_TEMP/arsonlink-loopback"
