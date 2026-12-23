@@ -105,8 +105,8 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
             FaderProjection p;
             p.channel=row.channel;p.db=row.faderDb;p.main=main;p.available=ready&&row.canFader&&gate.canWriteFor(row.channel,Operation::faderDb);
             p.authorized=online&&row.known&&row.canFader;p.inFlight=faderPending;
-            p.readable=row.known;p.accent=accent;p.meterEpoch=session;
-            const bool meter=row.peakL.has_value()&&(!row.stereo||row.peakR.has_value());
+            p.readable=row.known;p.accent=accent;p.meterEpoch=online?session:0;
+            const bool meter=online&&row.peakL.has_value()&&(!row.stereo||row.peakR.has_value());
             p.meterLeft=meter?*row.peakL:-60.f;
             p.meterRight=meter&&row.peakR?*row.peakR:-60.f;
             p.stereo=row.stereo;p.clip=meter&&row.clip;

@@ -5,7 +5,7 @@
 namespace armix::remote {
 struct HelperFxSlot final {
     std::uint32_t slot=0;juce::String instance,name,catalog;
-    std::optional<bool> bypassed;bool canPower=false,canRemove=false,canMove=false;
+    std::optional<bool> bypassed;bool canPower=false,canRemove=false,canMove=false,canParams=false;
     bool operator==(const HelperFxSlot&)const=default;
 };
 struct HelperRouteEdge final {
@@ -68,8 +68,8 @@ inline bool appendDetailPage(HelperDetailReadback& out,const juce::var& j,std::u
         if(!n.isInt()||int(n)<0||int(n)>=8||std::size_t(int(n))!=out.fx.size()||
            !detailText(v,"instance",slot.instance,128,true)||!detailText(v,"name",slot.name,48)||!detailText(v,"catalog",slot.catalog,128,true))return false;
         slot.slot=std::uint32_t(int(n));const auto bypass=v.getProperty("bypassed",{});if(bypass.isBool())slot.bypassed=bool(bypass);
-        slot.canPower=detailBool(v,"canPower");slot.canRemove=detailBool(v,"canRemove");slot.canMove=detailBool(v,"canMove");
-        if((slot.canPower||slot.canRemove||slot.canMove)&&slot.instance.isEmpty())return false;
+        slot.canPower=detailBool(v,"canPower");slot.canRemove=detailBool(v,"canRemove");slot.canMove=detailBool(v,"canMove");slot.canParams=detailBool(v,"canParams");
+        if((slot.canPower||slot.canRemove||slot.canMove||slot.canParams)&&slot.instance.isEmpty())return false;
         out.fx.push_back(std::move(slot));
     }
     for(const auto& v:*edges.getArray()){

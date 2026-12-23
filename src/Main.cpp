@@ -1581,7 +1581,9 @@ public:
                         target.channel.value,juce::String(std::string(armix::remote::wireOperation(target.operation))),target.edge);
                 },
                 [this]{return canonicalFxCatalog(false);},
-                [this](std::uint64_t id){return nativeMixerHost_&&nativeMixerHost_->nativeSurface().routingBank().remoteLocalOwnsDetail(id);});
+                [this](std::uint64_t id){return nativeMixerHost_&&nativeMixerHost_->nativeSurface().routingBank().remoteLocalOwnsDetail(id);},
+                [this](const armix::remote::ParamSelection& s){return readRemoteBuiltinParams(s);},
+                [this](const armix::remote::ParamSelection& s,const juce::String& id,double n,const auto& fence,std::uint64_t generation){return writeRemoteBuiltinParam(s,id,n,fence,generation);});
             nativeMixerHost_->setRemoteHelpToolbar(&remoteHelp_->toolbar());
         }
 #endif
@@ -5741,6 +5743,68 @@ private:
         }
         return target;
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    // Use the existing built-in parameter descriptors and audio mailbox, not
+    // arbitrary setStateInformation or a second DSP state/parameter owner.
+    armix::mixer::LiveChannelFxGraph::InstanceLease remoteBuiltinParamLease(
+        const armix::remote::ParamSelection& s) {
+        const auto instance=armix::remote::NativeRemoteParamGateway::jstr(s.instance);
+        const auto catalog=armix::remote::NativeRemoteParamGateway::jstr(s.catalog);
+        if(!s.valid()||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           engine_.independentClockActive()||engine_.isGraphSwitchPending())return {};
+        const auto p=armix::native_mixer::MixerProjection::read(approvedNativeSnapshot());
+        const auto* row=p?p->find(s.channel):nullptr;
+        if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||!row||!row->known)return {};
+        for(std::size_t i=0;i<row->effects.size();++i){
+            const auto& f=row->effects[i];
+            if(f.instance!=instance||f.catalog!=catalog)continue;
+            auto owner=engine_.leaseNativeVst3Editor(p->epoch,p->revision,
+                armix::mixer::ChannelId{s.channel},i,instance);
+            if(!owner||!owner->processor||owner->processFaulted()||
+               owner->instanceId!=instance||owner->catalogId!=catalog)return {};
+            if(!dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get()))return {};
+            return owner;
+        }
+        return {};
+    }
+    armix::remote::NativeRemoteParamGateway::Rows readRemoteBuiltinParams(
+        const armix::remote::ParamSelection& s) {
+        auto lease=remoteBuiltinParamLease(s);
+        if(!lease)return {};
+        auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
+        armix::remote::NativeRemoteParamGateway::Rows rows;
+        if(scalar.midiCount()>128)return rows;
+        for(std::size_t i=0;i<scalar.midiCount();++i){
+            const auto spec=scalar.midiSpec(i);const auto accepted=scalar.midiRead(i);
+            if(!spec||!accepted||!armix::midi::valid(*accepted))continue;
+            armix::remote::DetailToken<128> stable;
+            if(!stable.assign(spec->id)||stable.view().empty())continue;
+            const auto id=armix::remote::NativeRemoteParamGateway::jstr(stable);
+            if(std::any_of(rows.begin(),rows.end(),[&](const auto& r){return r.id==id;}))return {};
+            rows.push_back({id,juce::String::fromUTF8(spec->label.data(),int(spec->label.size())),*accepted,
+                !scalar.midiPending()&&scalar.midiNativeQuiescent()});
+        }
+        return rows;
+    }
+    armix::remote::NativeRemoteParamGateway::Start writeRemoteBuiltinParam(
+        const armix::remote::ParamSelection& s,const juce::String& id,double normalized,
+        const std::shared_ptr<std::atomic<std::uint64_t>>& fence,std::uint64_t generation) {
+        auto lease=remoteBuiltinParamLease(s);if(!lease)return {};
+        auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
+        if(scalar.midiPending()||!scalar.midiNativeQuiescent())return {};
+        const auto token=id.toStdString();
+        std::optional<std::size_t> index;
+        for(std::size_t i=0;i<scalar.midiCount();++i)if(auto spec=scalar.midiSpec(i);spec&&spec->id==token){
+            if(index)return {};index=i;
+        }
+        if(!index)return {};
+        const auto before=scalar.midiRead(*index);if(!before||before->pendingTicket)return {};
+        if(!scalar.queueMidiScalar(*index,normalized,fence,generation))return {};
+        const auto accepted=scalar.midiRead(*index);if(!accepted)return {};
+        const auto ticket=accepted->pendingTicket?accepted->pendingTicket:accepted->settledTicket;
+        return {ticket!=0&&ticket!=before->settledTicket,ticket};
+    }
+#endif
     bool fxParameterHotkeyAdmitted(const armix::hotkey::Mapping& mapping) {
         auto target=resolveFxHotkey(mapping.channelId,mapping.insertId,mapping.catalogId);
         if(!target.plugin)return false;

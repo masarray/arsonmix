@@ -19,6 +19,8 @@ public:
     using Scope=std::function<bool(ChannelId)>;
     using LocalOwns=std::function<bool(std::uint64_t)>;
     using Catalog=std::function<juce::var()>;
+    using ParamAvailable=std::function<bool(std::uint64_t,const juce::String&,const juce::String&)>;
+    ParamAvailable paramAvailable;
     enum class Result {unknown,pending,accepted,rejected,outcomeUnknown};
     struct Started {juce::var request;Result result=Result::rejected;};
     explicit NativeRemoteEditGateway(Catalog catalog={},LocalOwns owns={}):catalog_(std::move(catalog)),localOwns_(std::move(owns)){}
@@ -73,6 +75,7 @@ public:
                 juce::var row(new juce::DynamicObject());auto& x=*row.getDynamicObject();
                 x.setProperty("slot",int(i));x.setProperty("instance",valid?f.instance:juce::String{});
                 x.setProperty("name",label(f.name,48));x.setProperty("catalog",catalogHas(catalog,f.catalog)?f.catalog:juce::String{});
+                x.setProperty("canParams",valid&&catalogHas(catalog,f.catalog)&&paramAvailable&&paramAvailable(channel,f.instance,f.catalog));
                 if(f.bypassed)x.setProperty("bypassed",*f.bypassed);
                 x.setProperty("canPower",valid&&f.bypassed.has_value()&&p.allows(*c,"FX_SLOT_POWER")&&!local);
                 x.setProperty("canRemove",valid&&p.allows(*c,"REMOVE_INSERT")&&!local);

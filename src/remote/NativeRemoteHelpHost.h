@@ -2,6 +2,7 @@
 #pragma once
 #include "LanTransport.h"
 #include "NativeRemoteEditGateway.h"
+#include "NativeRemoteParamGateway.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
@@ -33,9 +34,13 @@ public:
     using Dispatch=std::function<void(const juce::var&)>;
     using LocalOwns=std::function<bool(const ControlTarget&)>;
     NativeRemoteHelpHost(Snapshot snapshot,Dispatch dispatch,LocalOwns owns={},
-                         NativeRemoteEditGateway::Catalog catalog={},NativeRemoteEditGateway::LocalOwns detailOwns={}):
+                         NativeRemoteEditGateway::Catalog catalog={},NativeRemoteEditGateway::LocalOwns detailOwns={},
+                         NativeRemoteParamGateway::Read paramRead={},NativeRemoteParamGateway::Write paramWrite={} ):
         snapshot_(std::move(snapshot)),dispatch_(std::move(dispatch)),localOwns_(std::move(owns)),
-        edits_(std::move(catalog),std::move(detailOwns)){}
+        edits_(std::move(catalog),std::move(detailOwns)),params_(std::move(paramRead),std::move(paramWrite)){
+        edits_.paramAvailable=[this](auto channel,const auto& instance,const auto& catalog){ParamSelection s;s.channel=channel;
+            return s.instance.assign(instance.toStdString())&&s.catalog.assign(catalog.toStdString())&&params_.available(s);};
+    }
     ~NativeRemoteHelpHost(){stop();}
     NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
     NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
@@ -44,7 +49,7 @@ public:
         if(!snapshot_||!dispatch_||generation_==UINT64_MAX||(session_&&!session_->done()))return false;
         auto candidate=LanSession::start(std::move(address));if(!candidate)return false;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();params_.reset();granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;
         return true;
     }
@@ -69,11 +74,11 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();if(session_)session_->decline();
     }
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();if(session_)session_->stop();
     }
     bool remoteDispatching()const noexcept{return remoteDispatching_;}
     // Feed local canonical scalar intents at the real owner, not from a
@@ -91,14 +96,14 @@ public:
         }
         const auto fxAction=request.getProperty("action",{}).toString();
         if(fxAction=="routingNativeFxRackBypass"||fxAction=="routingNativeFxInsertBypass"){
-            if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{})))edits_.localChanged(*channel);
+            if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{}))){edits_.localChanged(*channel);params_.localChanged(*channel);}
             return;
         }
         const auto id=armix::native_mixer::decimalId(request.getProperty("targetChannelId",{}));
         if(!id)return;
         const auto op=request.getProperty("operation",{}).toString().toStdString();
         if(op=="LOAD_INSERT"||op=="REMOVE_INSERT"||op=="MOVE_INSERT"||op=="APPLY_WIRE_TRANSACTION"||
-           op=="SET_WIRE_GAIN"||op=="SET_SEND_ENABLED"||op=="SET_PROCESSING_FORMAT")edits_.localChanged(*id);
+           op=="SET_WIRE_GAIN"||op=="SET_SEND_ENABLED"||op=="SET_PROCESSING_FORMAT"){edits_.localChanged(*id);params_.localChanged(*id);}
         for(const auto candidate:{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo,
                                  Operation::sendGain,Operation::sendEnabled}){
             if(op!=wireOperation(candidate))continue;
@@ -144,10 +149,29 @@ public:
         if(session_->done()||now()>=expiresAt_){stop();return;}
         if(!session_->active())return;
         if(edits_.busy())edits_.service(read(),double(now()));
+        if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
         if(pending_){settlePending();return;}
         LanFrame frame;
         if(!session_->takeRequest(frame))return;
         std::uint64_t channel=0,page=0,sequence=0;
+        ParamSelection selected;
+        if(decodeParamState(frame.view(),selected)){
+            const auto p=read();
+            const auto detail=p&&p->workspace==workspace_?params_.state(*p,selected,[this](auto id){return inScope(id);}):std::nullopt;
+            if(!detail){reply("PARAM_UNAVAILABLE");return;}
+            const auto wire=juce::JSON::toString(*detail,true).toStdString();
+            if(wire.size()>LanFrame::limit){reply("PARAM_UNAVAILABLE");return;}reply(wire);return;
+        }
+        if(decodeParamResult(frame.view(),sequence)){
+            reply("PARAM_RESULT\t"+std::to_string(sequence)+"\t"+std::string(NativeRemoteParamGateway::name(params_.result(sequence))));return;
+        }
+        if(frame.view().starts_with("PSET\t")){
+            const auto q=decodeParam(frame.view());if(!q){reply("ERROR\tINVALID_PARAM");return;}
+            auto result=NativeRemoteParamGateway::Result::rejected;
+            if(q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
+                if(p&&p->workspace==workspace_)result=params_.begin(*p,*q,[this](auto id){return inScope(id);},double(now()));}
+            reply("PARAM_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteParamGateway::name(result)));return;
+        }
         if(decodeDetailPage(frame.view(),channel,page)){
             const auto p=read();if(!p||p->workspace!=workspace_){reply("DETAIL_UNAVAILABLE");return;}
             const auto detail=edits_.state(*p,channel,page,[this](auto id){return inScope(id);});
@@ -266,6 +290,7 @@ private:
         if(!p||p->workspace!=workspace_||!granted_||!session_->active()){response("REJECTED");return;}
         auto started=edits_.begin(*p,q,[this](auto id){return inScope(id);},double(now()));
         if(!started.request.isObject()){response("REJECTED");return;}
+        if(q.kind==DetailKind::removeFx||q.kind==DetailKind::moveFx||q.kind==DetailKind::slotPower||q.kind==DetailKind::rackPower)params_.localChanged(q.channel);
         remoteDispatching_=true;
         struct Reset {bool& flag;~Reset(){flag=false;}} reset{remoteDispatching_};
         dispatch_(started.request);
@@ -420,7 +445,7 @@ private:
         if(encoded.size()>LanFrame::limit){reply("ERROR\tSTATE_TOO_LARGE");return;}
         reply(encoded);
     }
-    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;NativeRemoteEditGateway edits_;
+    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;

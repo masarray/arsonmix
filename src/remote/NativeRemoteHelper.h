@@ -2,6 +2,7 @@
 #pragma once
 #include "LanTransport.h"
 #include "NativeRemoteHelperDetail.h"
+#include "NativeRemoteParamGateway.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
@@ -29,6 +30,15 @@ struct HelperReadback final {
     std::vector<HelperRow> rows;
 };
 struct HelperAck final {std::uint64_t ticket=0;bool accepted=false;std::uint64_t minReadbackRevision=0;};
+struct HelperParamRow final {juce::String id,name;float normalized=0;int steps=0;bool toggle=false,canWrite=false;
+    bool operator==(const HelperParamRow&)const=default;};
+struct HelperParamView final {
+    ParamSelection selection;Revision context{};std::uint64_t revision=0,fence=0;bool live=false;
+    std::vector<HelperParamRow> rows;
+};
+inline bool sameParameterSelection(const ParamSelection& a,const ParamSelection& b)noexcept{
+    return a.channel==b.channel&&a.instance.view()==b.instance.view()&&a.catalog.view()==b.catalog.view();
+}
 enum class HelperPhase : std::uint8_t {connecting,awaitingApproval,active,ended,failed};
 
 // Worker owns only its own socket and parsed presentation snapshots.
@@ -84,8 +94,26 @@ public:
         }
         return q.sequence;
     }
+    void selectParam(const ParamSelection& s){selectedParam_.store(s.valid()?std::make_shared<ParamSelection>(s):nullptr,std::memory_order_release);}
+    std::shared_ptr<const HelperParamView> paramView()const noexcept{return paramView_.load(std::memory_order_acquire);}
+    bool takeParamAck(HelperDetailAck& ack)noexcept{return paramAcks_.tryPop(ack);}
+    std::uint64_t submitParam(ParamIntent q){
+        const auto view=paramView();const auto selected=selectedParam_.load(std::memory_order_acquire);
+        if(stop_.load()||phase()!=HelperPhase::active||!view||!view->live||!selected||
+           !sameParameterSelection(*selected,q.selection)||!sameParameterSelection(view->selection,q.selection)||
+           view->revision<minParamReady_.load(std::memory_order_acquire)||serial_==UINT64_MAX)return 0;
+        const auto id=NativeRemoteParamGateway::jstr(q.parameter);
+        if(!std::any_of(view->rows.begin(),view->rows.end(),[&](const auto& r){return r.id==id&&r.canWrite;}))return 0;
+        q.sequence=++serial_;q.observed=view->context;q.fence=view->fence;
+        if(!q.valid())return 0;
+        bool expected=false;if(!paramBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        Command cmd;cmd.parameter=true;cmd.param=q;
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);paramBusy_.store(false,std::memory_order_release);return 0;}
+        return q.sequence;
+    }
 private:
-    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};};
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -247,6 +275,50 @@ private:
         activeEdit_.reset();finishDetail_=true;forceDetail=true;forceState=true;
         return true;
     }
+    bool refreshParam(LanClient& c,const ParamSelection& selected,bool& force){
+        LanFrame a;if(!exchange(c,encodeParamState(selected),a))return false;
+        auto next=std::make_shared<HelperParamView>();next->selection=selected;
+        if(a.view()!="PARAM_UNAVAILABLE"){
+            const auto j=juce::JSON::parse(juce::String::fromUTF8(a.bytes.data(),int(a.size)));
+            using armix::native_mixer::decimalId;using armix::native_mixer::finiteNumber;
+            auto channel=decimalId(j.getProperty("channel",{}));auto fence=decimalId(j.getProperty("fence",{}));
+            const auto rows=j.getProperty("rows",{});
+            if(j.getProperty("schema",{})!=juce::var("arsonlink.params.v1")||!channel||*channel!=selected.channel||
+               !fence||!detailRevision(j,next->context)||j.getProperty("instance",{})!=juce::var(NativeRemoteParamGateway::jstr(selected.instance))||
+               j.getProperty("catalog",{})!=juce::var(NativeRemoteParamGateway::jstr(selected.catalog))||
+               !detailBool(j,"live")||!rows.isArray()||rows.size()>128)return false;
+            next->fence=*fence;next->live=true;
+            for(const auto& item:*rows.getArray()){
+                HelperParamRow row;
+                const auto value=finiteNumber(item.getProperty("value",{}));const auto steps=item.getProperty("steps",{});
+                if(!detailText(item,"id",row.id,128,true)||row.id.isEmpty()||!detailText(item,"name",row.name,48)||
+                   !value||*value<0||*value>1||!steps.isInt()||int(steps)<0||int(steps)>1024)return false;
+                if(std::any_of(next->rows.begin(),next->rows.end(),[&](const auto& r){return r.id==row.id;}))return false;
+                row.normalized=float(*value);row.steps=int(steps);row.toggle=detailBool(item,"toggle");row.canWrite=detailBool(item,"canWrite");
+                next->rows.push_back(std::move(row));
+            }
+        }
+        auto current=selectedParam_.load(std::memory_order_acquire);
+        if(!current||!sameParameterSelection(*current,selected))return true;
+        const auto prior=paramView();
+        if(force||!prior||!sameParameterSelection(prior->selection,selected)||prior->context!=next->context||
+           prior->fence!=next->fence||prior->live!=next->live||prior->rows!=next->rows){
+            next->revision=++paramSerial_;
+            if(finishParam_){finishParam_=false;paramBusy_.store(false,std::memory_order_release);}
+            paramView_.store(next,std::memory_order_release);
+        }
+        force=false;return true;
+    }
+    bool paramResponse(std::string_view response,std::uint64_t seq,std::string_view prefix,bool& force){
+        const auto key=std::string(prefix)+"\t"+std::to_string(seq)+"\t";
+        if(!response.starts_with(key))return false;
+        const auto status=response.substr(key.size());
+        if(status=="PENDING")return true;
+        if(status!="ACCEPTED"&&status!="REJECTED"&&status!="OUTCOME_UNKNOWN"&&status!="UNKNOWN")return false;
+        minParamReady_.store(paramSerial_+1,std::memory_order_release);
+        if(!paramAcks_.tryPush({seq,status=="ACCEPTED",paramSerial_+1}))return false;
+        activeParam_.reset();finishParam_=true;force=true;return true;
+    }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
         bool ok=false;
@@ -256,15 +328,22 @@ private:
                 phase_.store(HelperPhase::awaitingApproval,std::memory_order_release);
                 if(c.awaitApproval(&stop_)){
                     phase_.store(HelperPhase::active,std::memory_order_release);
-                    ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt;
-                    bool forceReceipt=false,forceDetail=false;std::uint64_t priorSelection=0;
+                    ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt;
+                    bool forceReceipt=false,forceDetail=false,forceParam=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
                         if(selection!=priorSelection){priorSelection=selection;forceDetail=true;detailAt=Clock::now();}
+                        auto selectedParam=selectedParam_.load(std::memory_order_acquire);
+                        if(selectedParam!=priorParam){priorParam=selectedParam;forceParam=true;paramAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.edit){
+                            if(q.parameter){
+                                LanFrame answer;activeParam_=q.param.sequence;
+                                if(!exchange(c,encodeParam(q.param),answer)||
+                                   !paramResponse(answer.view(),q.param.sequence,"PARAM_ACK",forceParam)){ok=false;break;}
+                                paramResultAt=Clock::now()+100ms;
+                            }else if(q.edit){
                                 LanFrame answer;activeEdit_=q.detail.sequence;
                                 if(!exchange(c,encodeDetailEdit(q.detail),answer)||
                                    !editResponse(answer.view(),q.detail.sequence,"EDIT_ACK",forceDetail,forceReceipt)){ok=false;break;}
@@ -280,6 +359,16 @@ private:
                                !editResponse(answer.view(),seq,"EDIT_RESULT",forceDetail,forceReceipt)){ok=false;break;}
                             resultAt=Clock::now()+200ms;
                         }
+                        if(activeParam_&&Clock::now()>=paramResultAt){
+                            LanFrame answer;const auto seq=*activeParam_;
+                            if(!exchange(c,"PRESULT\t"+std::to_string(seq),answer)||
+                               !paramResponse(answer.view(),seq,"PARAM_RESULT",forceParam)){ok=false;break;}
+                            paramResultAt=Clock::now()+150ms;
+                        }
+                        if(selectedParam&&(forceParam||Clock::now()>=paramAt)){
+                            if(!refreshParam(c,*selectedParam,forceParam)){ok=false;break;}
+                            paramAt=Clock::now()+500ms;
+                        }else if(!selectedParam&&finishParam_){finishParam_=false;paramBusy_.store(false,std::memory_order_release);}
                         // A selected detail is a bounded independent view.
                         // Do not fetch it when the drawer is closed.
                         if(selection&&(forceDetail||Clock::now()>=detailAt)){
@@ -310,6 +399,11 @@ private:
     std::atomic<std::shared_ptr<const HelperDetailReadback>> detail_;
     std::atomic<std::uint64_t> selectedDetail_{0},minDetailReady_{0};std::atomic<bool> detailBusy_{false};
     std::optional<std::uint64_t> activeEdit_;bool finishDetail_=false;std::uint64_t detailSerial_=0;
+    std::atomic<std::shared_ptr<const ParamSelection>> selectedParam_;
+    std::atomic<std::shared_ptr<const HelperParamView>> paramView_;
+    armix::rt::SpscQueue<HelperDetailAck,32> paramAcks_;
+    std::atomic<bool> paramBusy_{false};std::atomic<std::uint64_t> minParamReady_{0};
+    std::optional<std::uint64_t> activeParam_;bool finishParam_=false;std::uint64_t paramSerial_=0;
     std::uint64_t serial_=0,viewSerial_=0; // respective single owners
 };
 } // namespace armix::remote

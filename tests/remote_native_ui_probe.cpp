@@ -113,7 +113,7 @@ int main(int argc,char** argv){
     RemoteMixerDetail d;d.session=1;d.channel=1;d.revision=1;d.live=true;d.name="MIC";d.role="INPUT";
     d.rackBypassed=false;d.canRackPower=true;d.canAddFx=true;d.canRoutePrimary=true;d.canAddSend=true;
     d.fx.push_back({0,"fx1","Parametric EQ","armix.builtin.eq.test",false,true,true,true});
-    d.fx.push_back({1,"fx2","Compressor","armix.builtin.comp.test",false,true,true,true});
+    d.fx.push_back({1,"fx2","Compressor","armix.builtin.comp.test",false,true,true,true,true});
     d.edges.push_back({8,5,"MAIN","POST_FADER",0.f,true,true,false,false,false,false});
     d.edges.push_back({9,2,"AUX 1","PRE_FADER",-12.f,false,true,true,true,true,true});
     d.targets.push_back({3,"FX Return","FX_RETURN",true,true});d.catalog.push_back({"armix.builtin.reverb.test","Reverb"});
@@ -132,6 +132,28 @@ int main(int argc,char** argv){
     png(detail,out.getChildFile("arsonlink-fx-detail.png"));
     auto* routing=button("Routing");require(routing&&routing->isEnabled(),"actual routing tab available");
     routing->onClick();png(detail,out.getChildFile("arsonlink-routing-detail.png"));
+    NativeRemoteFxParameters params(art);params.setSize(448,548);params.select(1,1,"fx2");
+    RemoteFxParameterView pv;pv.session=1;pv.revision=1;pv.channel=1;pv.instance="fx2";
+    pv.catalog="armix.builtin.comp.test";pv.name="Compressor";pv.live=true;
+    pv.rows.push_back({"threshold","Threshold",.5f,0,false,true});pv.rows.push_back({"mix","Mix",.8f,0,false,true});
+    int paramCommands=0;
+    params.onControl=[&](std::uint64_t ch,const juce::String& instance,const juce::String& catalog,const juce::String& id,float n){
+        require(ch==1&&instance=="fx2"&&catalog=="armix.builtin.comp.test"&&id=="threshold"&&std::abs(n-.6f)<.01f,"typed param exact target and normalized value");
+        return std::uint64_t(++paramCommands);
+    };
+    params.observe(pv);
+    png(params,out.getChildFile("arsonlink-parameters.png"));
+    auto sliderIn=[](auto&& self,juce::Component& c)->juce::Slider*{
+        if(auto* slider=dynamic_cast<juce::Slider*>(&c);slider&&slider->isVisible())return slider;
+        for(int n=0;n<c.getNumChildComponents();++n)if(auto* result=self(self,*c.getChildComponent(n)))return result;
+        return nullptr;
+    };
+    if(auto* slider=sliderIn(sliderIn,params)){
+        slider->setValue(.6,juce::sendNotificationSync);require(paramCommands==1,"actual parameter slider request");
+        params.ack(1,true,2);pv.revision=2;pv.rows[0].normalized=.6f;params.observe(pv);
+    }else require(false,"actual native parameter row available");
+    pv.revision=3;pv.live=false;params.observe(pv);
+    png(params,out.getChildFile("arsonlink-parameters-ended.png"));
     mixer.setRemoteHelpToolbar(nullptr);
     parent.clearContentComponent();
     std::cout<<"ARSONLINK_NATIVE_UI_RASTER_LOCAL_FADER_PASS\n";

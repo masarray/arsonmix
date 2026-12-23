@@ -5,6 +5,7 @@
 #include "NativeRemoteHelpPanel.h"
 #include "NativeRemoteMixerDeck.h"
 #include "NativeRemoteMixerDetail.h"
+#include "NativeRemoteFxParameters.h"
 namespace armix::native_mixer {
 // One message-thread owner coordinator, one authenticated transport per
 // session, actual canonical dispatch. Closing any modeless view never ends
@@ -17,14 +18,16 @@ class NativeRemoteHelpCoordinator final {
     using Side=NativeRemoteHelpPresentation::Side;
     using DeckWindow=NativeAuxiliaryWindow<NativeRemoteMixerDeck>;
     using DetailWindow=NativeAuxiliaryWindow<NativeRemoteMixerDetail>;
+    using ParamWindow=NativeAuxiliaryWindow<NativeRemoteFxParameters>;
 public:
     NativeRemoteHelpCoordinator(juce::Component& mixer,const HardwareArtwork& art,
         armix::remote::NativeRemoteHelpHost::Snapshot snapshot,
         armix::remote::NativeRemoteHelpHost::Dispatch dispatch,
         armix::remote::NativeRemoteHelpHost::LocalOwns owns={},
         armix::remote::NativeRemoteEditGateway::Catalog catalog={},
-        armix::remote::NativeRemoteEditGateway::LocalOwns detailOwns={}):
-        mixer_(mixer),art_(art),host_(std::move(snapshot),std::move(dispatch),std::move(owns),std::move(catalog),std::move(detailOwns)),ui_(mixer,art,true){
+        armix::remote::NativeRemoteEditGateway::LocalOwns detailOwns={},
+        armix::remote::NativeRemoteParamGateway::Read paramRead={},armix::remote::NativeRemoteParamGateway::Write paramWrite={}):
+        mixer_(mixer),art_(art),host_(std::move(snapshot),std::move(dispatch),std::move(owns),std::move(catalog),std::move(detailOwns),std::move(paramRead),std::move(paramWrite)),ui_(mixer,art,true){
         ui_.ports.onStartInvite=[this]{start();};
         ui_.ports.onJoin=[this](juce::String invite,juce::String name){join(invite,name);};
         ui_.ports.onApprove=[this](Scope scope,std::uint64_t session,std::uint64_t revision){
@@ -53,7 +56,7 @@ public:
         };
         ui_.setAvailable(true);
     }
-    ~NativeRemoteHelpCoordinator(){host_.stop();if(client_)client_->stop();detailWindow_.reset();deck_.reset();}
+    ~NativeRemoteHelpCoordinator(){host_.stop();if(client_)client_->stop();paramWindow_.reset();detailWindow_.reset();deck_.reset();}
     auto& toolbar()noexcept{return ui_.toolbar();}
     void open(){ui_.open();}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
@@ -111,6 +114,7 @@ private:
     }
     void prepare(Side side){
         // New session is the only point a prior deck/command counter is retired.
+        paramWindow_.reset();selectedParam_={};lastParamRevision_=0;
         detailWindow_.reset();selectedDetail_=lastDetailRevision_=0;deck_.reset();client_.reset();side_=side;++session_;revision_=1;
         face_={Phase::inviting,Scope::none,0,1};peer_.clear();phrase_.clear();detail_.clear();
         inviteReady_=mirrorReady_=mirrorLive_=false;ending_=Phase::ended;lastDeckRevision_=0;
@@ -118,7 +122,7 @@ private:
     void transitionEnding(){
         face_.phase=Phase::ending;face_.scope=Scope::none;inviteReady_=mirrorReady_=false;
         if(deck_&&client_)if(const auto v=client_->readback())publishDeck(*v);
-        disableDetail();
+        disableDetail();disableParam();
         publish();
     }
     void stop(){
@@ -159,7 +163,7 @@ private:
                 return;
             case HelperPhase::active:{
                 const auto view=client_->readback();
-                const bool ready=view&&!view->rows.empty(); // actual owner rows, may be read-only
+                const bool ready=view&&!view->rows.empty();
                 const bool live=view&&view->live;
                 if(face_.phase!=Phase::active||mirrorReady_!=ready||mirrorLive_!=live){
                     face_.phase=Phase::active;face_.scope=Scope::limitedTest;mirrorReady_=ready;mirrorLive_=live;
@@ -176,6 +180,13 @@ private:
                 if(detailWindow_&&detailWindow_->ready()){
                     if(const auto d=client_->detail();d&&d->channel==selectedDetail_&&d->revision!=lastDetailRevision_)publishDetail(*d);
                 }
+                armix::remote::HelperDetailAck paramAck;
+                for(unsigned i=0;i<16&&client_->takeParamAck(paramAck);++i)
+                    if(paramWindow_)paramWindow_->panel.ack(paramAck.ticket,paramAck.accepted,paramAck.minReadbackRevision);
+                if(paramWindow_&&paramWindow_->ready()){
+                    if(const auto v=client_->paramView();v&&armix::remote::sameParameterSelection(v->selection,selectedParam_)&&
+                       v->revision!=lastParamRevision_)publishParam(*v);
+                }
                 return;
             }
             case HelperPhase::ended:
@@ -184,7 +195,7 @@ private:
                 face_.scope=Scope::none;mirrorReady_=false;
                 detail_=client_->incompatible()?"Gunakan versi ArSonMix yang sama di kedua perangkat.":"Koneksi berakhir. Minta undangan baru untuk menyambung lagi.";
                 if(deck_&&client_)if(const auto v=client_->readback())publishDeck(*v);
-                publish();return;
+                disableDetail();disableParam();publish();return;
         }
     }
     void openDeck(){
@@ -227,6 +238,7 @@ private:
                 }
                 return client_->submitDetail(q);
             };
+            detailWindow_->panel.onOpenParameters=[this](auto channel,const auto& instance,const auto& catalog){openParam(channel,instance,catalog);};
             detailWindow_->onHidden=[this]{selectedDetail_=0;if(client_)client_->selectDetail(0);};
         }
         selectedDetail_=channel;lastDetailRevision_=0;
@@ -240,11 +252,52 @@ private:
         RemoteMixerDetail d;d.session=session_;d.channel=view.channel;d.revision=view.revision;
         d.live=view.live&&face_.phase==Phase::active;d.name=view.name;d.role=view.role;d.rackBypassed=view.rackBypassed;
         d.canRackPower=view.canRackPower;d.canAddFx=view.canAddFx;d.canRoutePrimary=view.canRoutePrimary;d.canAddSend=view.canAddSend;
-        for(const auto& in:view.fx)d.fx.push_back({in.slot,in.instance,in.name,in.catalog,in.bypassed,in.canPower,in.canRemove,in.canMove});
+        for(const auto& in:view.fx)d.fx.push_back({in.slot,in.instance,in.name,in.catalog,in.bypassed,in.canPower,in.canRemove,in.canMove,in.canParams});
         for(const auto& in:view.edges)d.edges.push_back({in.id,in.to,in.target,in.tap,in.gainDb,in.primary,in.enabled,in.canRemove,in.canTap,in.canGain,in.canEnable});
         for(const auto& in:view.targets)d.targets.push_back({in.id,in.name,in.role,in.canPrimary,in.canSend});
         for(const auto& in:view.catalog)d.catalog.push_back({in.id,in.name});
         detailWindow_->panel.observe(std::move(d));lastDetailRevision_=view.revision;
+    }
+    void openParam(std::uint64_t channel,const juce::String& instance,const juce::String& catalog){
+        if(!client_||side_!=Side::helper||face_.phase!=Phase::active||channel!=selectedDetail_)return;
+        armix::remote::ParamSelection selected;selected.channel=channel;
+        if(!selected.instance.assign(instance.toStdString())||!selected.catalog.assign(catalog.toStdString())||!selected.valid())return;
+        auto* parent=mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
+        if(!paramWindow_){
+            paramWindow_=std::make_unique<ParamWindow>(*parent,"ArSonLink FX Parameters",448,548,art_);
+            paramWindow_->panel.onControl=[this](std::uint64_t id,const juce::String& instance,const juce::String& catalog,
+                const juce::String& param,float normalized){
+                armix::remote::ParamIntent q;q.selection.channel=id;q.normalized=normalized;
+                if(!client_||face_.phase!=Phase::active||!q.selection.instance.assign(instance.toStdString())||
+                   !q.selection.catalog.assign(catalog.toStdString())||!q.parameter.assign(param.toStdString())||
+                   !armix::remote::sameParameterSelection(q.selection,selectedParam_))return std::uint64_t(0);
+                return client_->submitParam(q);
+            };
+            paramWindow_->onHidden=[this]{selectedParam_={};if(client_)client_->selectParam({});};
+        }
+        selectedParam_=selected;lastParamRevision_=0;paramWindow_->panel.select(session_,channel,instance);
+        client_->selectParam(selected);
+        if(const auto v=client_->paramView();v&&armix::remote::sameParameterSelection(v->selection,selected))publishParam(*v);
+        (void)paramWindow_->present();
+    }
+    void publishParam(const armix::remote::HelperParamView& v){
+        if(!paramWindow_||!armix::remote::sameParameterSelection(v.selection,selectedParam_))return;
+        RemoteFxParameterView model;model.session=session_;model.channel=v.selection.channel;model.revision=v.revision;
+        model.instance=armix::remote::NativeRemoteParamGateway::jstr(v.selection.instance);
+        model.catalog=armix::remote::NativeRemoteParamGateway::jstr(v.selection.catalog);
+        model.name="FX";if(const auto d=client_->detail();d&&d->channel==model.channel)
+            for(const auto& row:d->fx)if(row.instance==model.instance)model.name=row.name;
+        model.live=v.live&&face_.phase==Phase::active;
+        for(const auto& r:v.rows)model.rows.push_back({r.id,r.name,r.normalized,r.steps,r.toggle,r.canWrite});
+        paramWindow_->panel.observe(std::move(model));lastParamRevision_=v.revision;
+    }
+    void disableParam(){
+        if(paramWindow_&&selectedParam_.valid()){
+            RemoteFxParameterView v;v.session=session_;v.channel=selectedParam_.channel;v.revision=lastParamRevision_+1;
+            v.instance=armix::remote::NativeRemoteParamGateway::jstr(selectedParam_.instance);
+            v.catalog=armix::remote::NativeRemoteParamGateway::jstr(selectedParam_.catalog);
+            v.live=false;paramWindow_->panel.observe(std::move(v));
+        }
     }
     void disableDetail(){
         if(detailWindow_&&selectedDetail_){
@@ -277,6 +330,7 @@ private:
     NativeRemoteHelpPresentation ui_;
     std::shared_ptr<armix::remote::NativeRemoteHelper> client_;
     std::unique_ptr<DeckWindow> deck_;
+    std::unique_ptr<ParamWindow> paramWindow_;armix::remote::ParamSelection selectedParam_{};std::uint64_t lastParamRevision_=0;
     std::unique_ptr<DetailWindow> detailWindow_;std::uint64_t selectedDetail_=0,lastDetailRevision_=0;
     armix::remote::HelpFace face_{};
     std::uint64_t session_=0,revision_=0,lastDeckRevision_=0;
