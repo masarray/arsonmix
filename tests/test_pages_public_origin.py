@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from public_academy import academy_routes, load_articles, build_academy
 from public_video_pages import video_routes, ANDROID, DESKTOP
+from public_community import community_routes, load_community
 from pages_public_origin import (DEFAULT_PUBLIC_URL, OG_IMAGE, OG_URL,
                                  normalize_public_url, render_landing_metadata,
                                  sitemap_xml, robots_txt)
@@ -60,8 +61,9 @@ class PagesPublicOriginTest(unittest.TestCase):
                 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9",
                       "image": "http://www.google.com/schemas/sitemap-image/1.1"}
                 pages = root.findall("s:url", ns)
-                self.assertEqual(len(pages), 19 + len(academy_routes()) + len(video_routes()))
+                self.assertEqual(len(pages), 19 + len(academy_routes()) + len(video_routes()) + len(community_routes()))
                 self.assertTrue(all(base + route in sitemap_xml(base) for route in academy_routes()))
+                self.assertTrue(all(base + route in sitemap_xml(base) for route in community_routes()))
                 images = {
                     u.find("s:loc", ns).text: [i.text for i in u.findall(
                         "image:image/image:loc", ns)] for u in pages
@@ -471,6 +473,33 @@ class PagesPublicOriginTest(unittest.TestCase):
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
         self.assertIn('href="./learn/"',(DIST/"index.html").read_text("utf-8"))
+
+    def test_public_community_distribution(self):
+        config = load_community()
+        base = normalize_public_url(os.environ.get("ARSONMIX_PUBLIC_URL"))
+        for prefix in ("", "id/"):
+            home = (DIST / prefix / "index.html").read_text("utf-8")
+            route = prefix + "community/"
+            target = DIST / route / "index.html"
+            if config is None:
+                self.assertFalse(target.exists())
+                self.assertNotIn('href="./community/"', home)
+                continue
+            self.assertIn('href="./community/"', home)
+            self.assertIn('href="' + base + route + '"', target.read_text("utf-8"))
+            html = target.read_text("utf-8")
+            self.assertEqual(html.count("<h1>"), 1)
+            self.assertIn('hreflang="en"', html)
+            self.assertIn('hreflang="id"', html)
+            self.assertNotIn("noindex", html)
+            self.assertNotIn("<script", html)
+            self.assertIn(config["origin"] + "/latest.rss", html)
+            for category in config["categories"].values():
+                self.assertIn(config["origin"] + "/c/" + category["slug"] + "/" + str(category["id"]), html)
+            if not config["topicsEmbed"]:
+                self.assertNotIn("<iframe ", html)
+                self.assertIn("frame-src 'none'", html)
+            self.assertIn("<loc>" + base + route + "</loc>", sitemap_xml(base))
 
     def test_video_tutorial_library_and_android_watch(self):
         for base in (DEFAULT_PUBLIC_URL, "https://mix.example.org/"):
