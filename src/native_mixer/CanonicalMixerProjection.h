@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../NativeChannelAppearanceStore.h"
+#include "../../engine/core/LinkedScalarPlan.h"
 #include "../../engine/browser/BrowserSourceIdentity.h"
 #include "../../engine/core/NativePcmSourceIdentity.h"
 #include <juce_core/juce_core.h>
@@ -387,6 +388,34 @@ std::uint64_t channelAfterRemoval(const MixerProjection& before,const MixerProje
 // Single terminal command and one later producer readback. No fake ACK,
 // retries, session mutation, or stale context replay. Message-thread only.
 enum class MixerStripKind { audio,aux,fxReturn,group };
+inline std::optional<LinkedScalarOp> linkedScalarOp(const juce::String& op){
+    if(op=="SET_FADER")return LinkedScalarOp::fader;
+    if(op=="SET_PAN")return LinkedScalarOp::pan;
+    if(op=="SET_INPUT_GAIN")return LinkedScalarOp::inputGain;
+    if(op=="SET_WIRE_GAIN")return LinkedScalarOp::sendGain;
+    if(op=="SET_MUTE")return LinkedScalarOp::mute;
+    if(op=="SET_SOLO")return LinkedScalarOp::solo;
+    if(op=="SET_INPUT_POLARITY")return LinkedScalarOp::polarity;
+    return {};
+}
+inline std::optional<double> linkedScalarValue(const MixerProjection& p,const ChannelView& c,
+    LinkedScalarOp op,std::uint64_t edge=0){
+    switch(op){
+        case LinkedScalarOp::fader:return c.db;
+        case LinkedScalarOp::pan:return c.pan;
+        case LinkedScalarOp::inputGain:return c.inputGain;
+        case LinkedScalarOp::mute:return c.mute?1.:0.;
+        case LinkedScalarOp::solo:return c.solo?1.:0.;
+        case LinkedScalarOp::polarity:return c.polarityInverted?
+            std::optional<double>(*c.polarityInverted?1.:0.):std::nullopt;
+        case LinkedScalarOp::sendGain:
+            for(const auto& e:p.edges)if(e.id==edge&&e.from==c.id&&e.enabled&&!e.primary)
+                return e.gain>0?20.*std::log10(e.gain):-60.;
+            return {};
+    }
+    return {};
+}
+
 class MixerIntentGate {
 public:
     struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;juce::String logicalToken;std::vector<std::uint64_t> previousIds,groupMembers;bool openEditorAfterInsert=false;};
@@ -695,6 +724,47 @@ public:
         if(formatEdit)pending->destination=c->out;
         status="Pending";return juce::var(request.release());
     }
+    juce::var beginLinked(const MixerProjection& p,const juce::String& op,
+        const std::vector<LinkedScalarChange>& changes,double now){
+        const auto kind=linkedScalarOp(op);
+        if(pending||!kind||changes.empty())return {};
+        juce::Array<juce::var> requests,expected;
+        for(const auto& change:changes){
+            auto* row=p.find(change.channel);
+            if(!row||!canGroupMember(p,change.channel)||!p.allows(*row,op))return {};
+            const auto previous=linkedScalarValue(p,*row,*kind,change.edge);
+            if(!previous||std::abs(*previous-change.previous)>.00001)return {};
+            const auto v=linkedBinary(*kind)?juce::var(change.next!=0.):juce::var(change.next);
+            MixerIntentGate target;
+            auto command=target.begin(p,change.channel,op,v,now,change.edge);
+            if(!command.isObject())return {};
+            requests.add(command);
+            auto e=std::make_unique<juce::DynamicObject>();
+            e->setProperty("channel",decimalText(change.channel));
+            e->setProperty("edge",decimalText(change.edge));
+            e->setProperty("op",op);e->setProperty("value",v);
+            expected.add(juce::var(e.release()));
+        }
+        auto out=std::make_unique<juce::DynamicObject>();
+        const auto requestId=juce::String(p.logicalOnly?"logical-":"native-mixer-")+juce::Uuid().toDashedString();
+        out->setProperty("requestId",requestId);out->setProperty("operation","LINKED_SCALAR");
+        if(p.logicalOnly){
+            out->setProperty("workspaceToken",p.logicalToken);
+            out->setProperty("baseRevision",decimalText(p.revision));
+            out->setProperty("channelId",decimalText(changes.front().channel));
+        }else{
+            out->setProperty("deviceEpoch",decimalText(p.epoch));
+            out->setProperty("workspaceGeneration",decimalText(p.workspace));
+            out->setProperty("baseGraphRevision",decimalText(p.revision));
+            out->setProperty("baseRosterRevision",decimalText(p.roster));
+            out->setProperty("targetChannelId",decimalText(changes.front().channel));
+        }
+        out->setProperty("changes",juce::var(requests));
+        pending=Pending{p.epoch,p.workspace,p.roster,changes.front().channel,0,p.revision,
+            requestId,"LINKED_SCALAR",juce::var(expected),false,now};
+        pending->logicalToken=p.logicalOnly?p.logicalToken:juce::String{};
+        status="Updating selected channels";return juce::var(out.release());
+    }
     static bool isStripCreation(const juce::String& op){return op=="CREATE_CHANNEL"||op=="CREATE_GROUP";}
     static bool canCreateStrip(const MixerProjection& p,MixerStripKind kind){
         return p.find(p.main)&&p.ops.contains(kind==MixerStripKind::audio?"CREATE_CHANNEL":"CREATE_GROUP")&&
@@ -895,6 +965,19 @@ public:
             ok=c.role=="INPUT"&&c.out==q.destination&&c.stereo==(q.value==juce::var("STEREO"));
         else if(q.op=="SET_INTERNAL_SOURCE")
             ok=c.source==(q.value==juce::var("1")?"Music Player":q.value==juce::var("2")?"SoundPad":"None");
+        else if(q.op=="LINKED_SCALAR"){
+            const auto* changes=q.value.getArray();
+            ok=changes&&std::all_of(changes->begin(),changes->end(),[&](const auto& edit){
+                const auto id=decimalId(edit.getProperty("channel",{})),edge=decimalId(edit.getProperty("edge",{}),true);
+                const auto op=linkedScalarOp(edit.getProperty("op",{}).toString());
+                const auto* row=id?p.find(*id):nullptr;
+                if(!row||!edge||!op)return false;
+                const auto actual=linkedScalarValue(p,*row,*op,*edge);
+                const auto value=edit.getProperty("value",{});
+                const auto expected=value.isBool()?std::optional<double>(bool(value)?1.:0.):finiteNumber(value);
+                return actual&&expected&&std::abs(*actual-*expected)<=(*op==LinkedScalarOp::pan?.002:linkedBinary(*op)?0.:.12);
+            });
+        }
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
         else if(q.op=="SET_INPUT_POLARITY")ok=c.polarityInverted&&*c.polarityInverted==bool(q.value);

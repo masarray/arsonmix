@@ -1076,7 +1076,62 @@ static void retainedDocumentDoesNotAdmitPcm() {
     assert(!projectRetainedNativeChannelIdGraph(snapshot,live));
 }
 
+
+static void linkedSelectedScalarRegression(){
+    auto bus=realBusReadbackFixture();
+    auto second=bus.getProperty("channels",{})[0].clone();
+    second.getDynamicObject()->setProperty("id","9007199254740994");
+    second.getDynamicObject()->setProperty("role","GROUP");
+    second.getDynamicObject()->setProperty("name","Group");
+    second.getDynamicObject()->setProperty("fader",.75);
+    auto edge=bus.getProperty("edges",{})[0].clone();
+    edge.getDynamicObject()->setProperty("edgeId","9223372036854775809");
+    edge.getDynamicObject()->setProperty("from","9007199254740994");
+    bus.getProperty("channels",{}).getArray()->add(second);
+    bus.getProperty("edges",{}).getArray()->add(edge);
+    juce::Array<juce::var> nativeOps;
+    nativeOps.add("NATIVE_SET_CHANNEL_MIX");nativeOps.add("NATIVE_SET_BUS_MIX");
+    bus.getDynamicObject()->setProperty("supportedOps",juce::var(nativeOps));
+    auto accepted=canonicalSnapshot();
+    assert(projectApprovedNativeV8(accepted,bus,true));
+    juce::Array<juce::var> publicOps;publicOps.add("SET_FADER");
+    accepted.getProperty("graph",{}).getProperty("capabilities",{}).getDynamicObject()
+        ->setProperty("supportedOps",juce::var(publicOps));
+    auto request=parse(R"JSON({
+        "requestId":"native-mixer-linked-test","deviceEpoch":"91","baseGraphRevision":"25",
+        "baseRosterRevision":"9","targetChannelId":"9007199254740993","operation":"LINKED_SCALAR","changes":[
+        {"requestId":"linked-a","deviceEpoch":"91","baseGraphRevision":"25","baseRosterRevision":"9",
+         "targetChannelId":"9007199254740993","operation":"SET_FADER","payload":{"valueDb":-12}},
+        {"requestId":"linked-b","deviceEpoch":"91","baseGraphRevision":"25","baseRosterRevision":"9",
+         "targetChannelId":"9007199254740994","operation":"SET_FADER","payload":{"valueDb":-6}}
+        ]})JSON");
+    struct LinkedProbe : NativeControlProbe {
+        std::vector<std::pair<std::uint64_t,float>> calls;
+        bool rejectSecond=false;
+        bool setNativeInputMix(std::uint64_t,std::uint64_t,armix::mixer::ChannelId id,float gain,float){
+            calls.emplace_back(id.value,gain);return !(rejectSecond&&id.value==9007199254740994ULL);
+        }
+        bool setNativeBusMix(std::uint64_t e,std::uint64_t r,armix::mixer::ChannelId id,float gain,float pan){
+            return setNativeInputMix(e,r,id,gain,pan);
+        }
+    };
+    LinkedProbe probe;juce::String error;
+    assert(executeApprovedLinkedScalar(probe,request,accepted,bus,error));
+    assert(probe.calls.size()==2&&probe.calls[0].first==9007199254740993ULL&&probe.calls[1].first==9007199254740994ULL);
+    probe.calls.clear();probe.rejectSecond=true;
+    assert(!executeApprovedLinkedScalar(probe,request,accepted,bus,error));
+    assert(probe.calls.size()==3&&probe.calls.back().first==9007199254740993ULL&&probe.calls.back().second==.5f);
+    probe.calls.clear();probe.rejectSecond=false;
+    auto invalid=request.clone();
+    invalid.getProperty("changes",{})[1].getDynamicObject()->setProperty("targetChannelId","18446744073709551615");
+    assert(!executeApprovedLinkedScalar(probe,invalid,accepted,bus,error)&&probe.calls.empty());
+    invalid=request.clone();
+    invalid.getProperty("changes",{})[1].getDynamicObject()->setProperty("baseGraphRevision","24");
+    assert(!executeApprovedLinkedScalar(probe,invalid,accepted,bus,error)&&probe.calls.empty());
+}
+
 int main() {
+    linkedSelectedScalarRegression();
     retainedDocumentDoesNotAdmitPcm();
     auto snap=canonicalSnapshot();
     auto bus=realBusReadbackFixture();

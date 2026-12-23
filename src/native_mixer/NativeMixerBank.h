@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <deque>
 #include "NativeSoundPadStrip.h"
 #include "MixerRibbonGeometry.h"
 #include "NativeRoutingNavigator.h"
@@ -1428,7 +1429,7 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();groupMembers.clear();groupAnchor=0;freshReceipt=freshScalarReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();groupMembers.clear();groupAnchor=0;freshReceipt=freshScalarReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=freshScalarReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||activeWire->context.logicalToken!=p->logicalToken||
@@ -1498,6 +1499,7 @@ public:
         if(pickerEditor&&isShowing())openFxEditor(pickerEditor->channel,pickerEditor->slot,pickerEditor->instance);
         if(!safe)return;
         drainScalar();
+        if(safe)safe->drainLinked();
         if(safe)safe->flushDeferredStrip();
     }
     bool acceptAck(const juce::var& a){
@@ -1520,7 +1522,7 @@ public:
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
         if(pflGate.acceptAck(a))return true;
-        const bool scalarReceipt=gate.pending&&scalarOp(gate.pending->op).has_value();
+        const bool scalarReceipt=gate.pending&&(scalarOp(gate.pending->op).has_value()||gate.pending->op=="LINKED_SCALAR");
         if(!gate.acceptAck(a))return false;
         freshReceipt=true;freshScalarReceipt=scalarReceipt;repaintStatus();return true;
     }
@@ -2220,7 +2222,7 @@ public:
         g.setColour(juce::Colour(0xff9aa0a2));
         g.drawFittedText(detail,footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredStrip.reset();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;}}
 private:
     NativePanelLook panelLook;
     juce::TextButton recoveryIo{"Audio I/O"};
@@ -2471,6 +2473,14 @@ private:
         const auto edge=send?send->id:0;
         if(queue.hasFinal(scalarContext(),{channel,edge,edge?ScalarOp::wireGain:ScalarOp::fader}))return true;
         const auto& pending=gate.pending;
+        if(pending&&pending->op=="LINKED_SCALAR"){
+            const auto* changes=pending->value.getArray();
+            if(changes&&std::any_of(changes->begin(),changes->end(),[&](const auto& item){
+                return item.getProperty("channel",{})==juce::var(decimalText(channel))&&
+                    item.getProperty("edge",{})==juce::var(decimalText(edge))&&
+                    item.getProperty("op",{})==juce::var(edge?"SET_WIRE_GAIN":"SET_FADER");
+            }))return true;
+        }
         return pending&&pending->channel==channel&&pending->edge==edge&&
             pending->op==(edge?"SET_WIRE_GAIN":"SET_FADER");
     }
@@ -2490,6 +2500,66 @@ private:
             const auto value=(op==ScalarOp::mute||op==ScalarOp::solo||op==ScalarOp::polarity)?juce::var(q->value!=0):juce::var(q->value);
             dispatch(q->target.channel,scalarNames[std::size_t(op)],value,q->target.edge);
         }
+    }
+    struct LinkedGesture {ScalarContext context;juce::String token,op;std::uint64_t anchor,edge,mix;juce::var value;std::vector<std::uint64_t> selected;};
+    std::deque<LinkedGesture> deferredLinked;
+    void drainLinked(){
+        while(!deferredLinked.empty()){
+            const auto& queued=deferredLinked.front();
+            if(queued.token!=projection.logicalToken||
+               (projection.logicalOnly?queued.context.workspace!=projection.workspace:queued.context!=scalarContext())){
+                deferredLinked.pop_front();continue;
+            }
+            if(!routingIdle())return;
+            auto gesture=std::move(deferredLinked.front());deferredLinked.pop_front();
+            juce::Component::SafePointer<NativeMixerBank> safe(this);
+            submitLinkedGesture(gesture);
+            if(!safe||safe->gate.pending)return;
+        }
+    }
+    // One linked gesture is prepared against one accepted ChannelId snapshot.
+    // Unselected and non-compatible strips continue to use the original
+    // low-latency scalar queue without any additional work.
+    void sendStrip(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final){
+        const auto kind=linkedScalarOp(op);
+        if(!kind||groupMembers.size()<2||std::find(groupMembers.begin(),groupMembers.end(),id)==groupMembers.end()||
+           (sof&&*kind==LinkedScalarOp::fader)||(!sof&&*kind==LinkedScalarOp::sendGain)){
+            send(id,op,std::move(value),edge,final);return;
+        }
+        if(!final)return; // local pointer preview; one CONTROL operation on release
+        if(deferredLinked.size()>=64){
+            gate.status="Selected-channel queue full";repaintStatus();return;
+        }
+        deferredLinked.push_back({scalarContext(),projection.logicalToken,op,id,edge,sof,value,groupMembers});
+        drainLinked();
+    }
+    void submitLinkedGesture(const LinkedGesture& g){
+        const auto kind=linkedScalarOp(g.op);
+        const auto n=g.value.isBool()?std::optional<double>(bool(g.value)?1.:0.):finiteNumber(g.value);
+        if(!kind||!n)return;
+        std::vector<LinkedScalarMember> members;members.reserve(g.selected.size());
+        const auto include=[&](std::uint64_t channel){
+            const auto* row=projection.find(channel);
+            if(!row||!MixerIntentGate::canGroupMember(projection,channel)||!projection.allows(*row,g.op))return;
+            std::uint64_t targetEdge=0;
+            if(*kind==LinkedScalarOp::sendGain){
+                const auto* own=projection.sendToMix(channel,g.mix);
+                if(!own||(channel==g.anchor&&own->id!=g.edge))return; // existing send, same selected mix
+                targetEdge=own->id;
+            }
+            const auto accepted=linkedScalarValue(projection,*row,*kind,targetEdge);
+            if(accepted)members.push_back({channel,targetEdge,*accepted});
+        };
+        include(g.anchor);
+        for(auto channel:g.selected)if(channel!=g.anchor)include(channel);
+        if(members.size()<2||members.front().channel!=g.anchor){
+            send(g.anchor,g.op,g.value,g.edge,true);return;
+        }
+        const auto changes=planLinkedScalar(*kind,members,g.anchor,*n);
+        if(!changes||changes->empty())return;
+        auto request=gate.beginLinked(projection,g.op,*changes,now());
+        if(request.isObject()){lastDispatch=now();rebind();auto callback=onIntent;callback(request);}
+        else{gate.status="Selected channel control changed";repaintStatus();}
     }
     void send(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final=true,bool openEditorAfterInsert=false){
         if(!onIntent||now()-lastSnapshot>2500)return;
@@ -3801,7 +3871,7 @@ private:
         if (auto* main = projection.find(projection.main)) visible[size++] = main;
         while (strips.size() > size){cancelFxDrag();strips.pop_back();}
         while(strips.size()<size){
-            auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
+            auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){sendStrip(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
             s->onGroupPick=[this](auto id,juce::ModifierKeys mods){pickGroupMember(id,mods);};
             s->onVisualSelect=[this](auto id){selectVisual(id);};
             s->onIdentity=[this](auto id){

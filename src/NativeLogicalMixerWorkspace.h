@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <set>
 #include <tuple>
 #include <string>
 #include <utility>
@@ -148,6 +149,73 @@ public:
         document=std::move(workspace.document_);
         states=std::move(workspace.states_);
         return {};
+    }
+
+    // Decode one homogeneous selected-strip intent, then commit one typed
+    // roster edit and one document revision (no N-fold document clone).
+    Ack applyLinkedScalar(const juce::var& request){
+        Ack ack;ack.revision=revision();
+        const auto bad=[&](const char* reason){ack.error=reason;return ack;};
+        const auto changes=request.getProperty("changes",{});
+        const auto* rows=changes.getArray();
+        std::uint64_t expected=0;
+        if(!rows||rows->isEmpty()||rows->size()>1024||
+           request.getProperty("workspaceToken",{}).toString()!=workspaceToken_||
+           request.getProperty("channelId",{})!=(*rows)[0].getProperty("channelId",{})||
+           !parseDecimal(request.getProperty("baseRevision",{}),expected)||expected!=revision())
+            return bad("STALE_LOGICAL_LINKED_SCALAR");
+        const auto op=(*rows)[0].getProperty("operation",{}).toString();
+        std::vector<ChannelEdit> edits;edits.reserve(static_cast<std::size_t>(rows->size()));
+        std::set<std::uint64_t> members;
+        std::uint64_t sendDestination=0;
+        for(const auto& row:*rows){
+            std::uint64_t id=0;
+            if(!parseDecimal(row.getProperty("channelId",{}),id)||!members.insert(id).second||
+               row.getProperty("operation",{}).toString()!=op||
+               row.getProperty("workspaceToken",{})!=request.getProperty("workspaceToken",{})||
+               row.getProperty("baseRevision",{})!=request.getProperty("baseRevision",{}))
+                return bad("LINKED_SCALAR_CONTEXT_CHANGED");
+            const auto* channel=editor_.roster().find({id});
+            if(!channel||(channel->role!=Role::input&&channel->role!=Role::group&&channel->role!=Role::fxReturn))
+                return bad("LINKED_SCALAR_ROLE_NOT_MUTABLE");
+            ChannelEdit edit;edit.id={id};
+            const auto value=row.getProperty("value",{});
+            if(op=="SET_WIRE_GAIN"){
+                const auto payload=row.getProperty("payload",{});
+                std::uint64_t edgeId=0;
+                const auto gain=payload.getProperty("gainLinear",{});
+                if(!parseDecimal(payload.getProperty("edgeId",{}),edgeId)||!edgeId||
+                   !(gain.isDouble()||gain.isInt()))return bad("INVALID_SEND_GAIN");
+                const auto linear=double(gain);
+                if(!std::isfinite(linear)||linear<0.||linear>2.)return bad("INVALID_SEND_GAIN");
+                const auto it=std::find_if(channel->sends.begin(),channel->sends.end(),
+                    [edgeId](const auto& e){return e.edgeId==edgeId&&!e.primaryOutput;});
+                if(it==channel->sends.end()||(sendDestination&&sendDestination!=it->destination.value))
+                    return bad("LINKED_SEND_CONTEXT_CHANGED");
+                sendDestination=it->destination.value;
+                edit.kind=ChannelEdit::Kind::setSendGain;edit.sendEdgeId=edgeId;edit.value=static_cast<float>(linear);
+            }else if(op=="SET_MUTE"||op=="SET_SOLO"||op=="SET_INPUT_POLARITY"){
+                if(!value.isBool()||(op=="SET_INPUT_POLARITY"&&channel->role!=Role::input))
+                    return bad("INVALID_LINKED_BOOLEAN");
+                edit.kind=op=="SET_MUTE"?ChannelEdit::Kind::setMute:
+                    op=="SET_SOLO"?ChannelEdit::Kind::setSolo:ChannelEdit::Kind::setPolarity;
+                edit.enabled=bool(value);
+            }else if(op=="SET_FADER"||op=="SET_PAN"||op=="SET_INPUT_GAIN"){
+                if(!(value.isDouble()||value.isInt()||value.isInt64()))return bad("INVALID_LINKED_SCALAR");
+                const double n=double(value);
+                const double lo=op=="SET_PAN"?-1.:op=="SET_INPUT_GAIN"?-24.:-60.;
+                const double hi=op=="SET_PAN"?1.:op=="SET_INPUT_GAIN"?24.:10.;
+                if(!std::isfinite(n)||n<lo||n>hi||(op=="SET_INPUT_GAIN"&&channel->role!=Role::input))
+                    return bad("INVALID_LINKED_SCALAR");
+                edit.kind=op=="SET_PAN"?ChannelEdit::Kind::setPan:
+                    op=="SET_INPUT_GAIN"?ChannelEdit::Kind::setInputGain:ChannelEdit::Kind::setFader;
+                edit.value=static_cast<float>(op=="SET_PAN"?n:std::pow(10.,n/20.));
+            }else return bad("INVALID_LINKED_SCALAR_OPERATION");
+            edits.push_back(edit);
+        }
+        const auto result=editor_.edit(expected,std::span<const ChannelEdit>{edits});
+        if(!result.accepted())return bad("LOGICAL_LINKED_EDIT_REJECTED");
+        sync();ack.accepted=true;ack.revision=revision();return ack;
     }
 
     Ack apply(const juce::var& request) {

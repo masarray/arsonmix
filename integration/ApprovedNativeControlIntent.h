@@ -3,6 +3,8 @@
 #include <functional>
 #include "ApprovedNativeV8Projection.h"
 #include "../engine/core/DynamicChannelRoster.h"
+#include "../engine/core/LinkedScalarPlan.h"
+#include <set>
 #include <charconv>
 #include <system_error>
 #include <juce_core/juce_core.h>
@@ -847,5 +849,91 @@ inline bool executeApprovedNativeControl(Engine& engine,
         return false;
     }
     return false;
+}
+
+// One selected-strip gesture, one control-owner turn. Translate every child
+// against the same admitted graph and capture exact previous native scalars.
+// The ordinary scalar setters retain their existing lock-free ramps; the
+// callback never visits this transaction or its control-only allocations.
+template<class Engine> bool executeApprovedLinkedScalar(Engine& engine,const juce::var& request,
+    const juce::var& before,const juce::var& bus,juce::String& error){
+    const auto packed=request.getProperty("changes",{});
+    const auto* rows=packed.getArray();
+    const auto nativeRows=bus.getProperty("channels",{}),nativeEdges=bus.getProperty("edges",{});
+    const auto requestId=request.getProperty("requestId",{});
+    if(!requestId.isString()||requestId.toString().isEmpty()||requestId.toString().length()>128||
+       !rows||rows->isEmpty()||rows->size()>1024||!nativeRows.isArray()||!nativeEdges.isArray()||
+       request.getProperty("workspaceGeneration",{})!=before.getProperty("workspaceGeneration",{})||
+       request.getProperty("targetChannelId",{})!=(*rows)[0].getProperty("targetChannelId",{})){
+        error="INVALID_LINKED_SCALAR";return false;
+    }
+    const auto op=(*rows)[0].getProperty("operation",{}).toString();
+    if(op!="SET_FADER"&&op!="SET_PAN"&&op!="SET_INPUT_GAIN"&&op!="SET_WIRE_GAIN"&&
+       op!="SET_MUTE"&&op!="SET_SOLO"&&op!="SET_INPUT_POLARITY"){
+        error="INVALID_LINKED_SCALAR_OPERATION";return false;
+    }
+    std::set<juce::String> ids;
+    juce::String sendDestination;
+    std::vector<juce::var> forward,backward;
+    forward.reserve(static_cast<std::size_t>(rows->size()));backward.reserve(forward.capacity());
+    for(const auto& child:*rows){
+        const auto id=child.getProperty("targetChannelId",{}).toString();
+        if(child.getProperty("operation",{}).toString()!=op||!ids.insert(id).second||
+           child.getProperty("deviceEpoch",{})!=request.getProperty("deviceEpoch",{})||
+           child.getProperty("baseGraphRevision",{})!=request.getProperty("baseGraphRevision",{})||
+           child.getProperty("baseRosterRevision",{})!=request.getProperty("baseRosterRevision",{})){
+            error="LINKED_SCALAR_CONTEXT_CHANGED";return false;
+        }
+        juce::var producer;
+        for(const auto& row:*nativeRows.getArray())if(row.getProperty("id",{}).toString()==id)producer=row;
+        const auto role=producer.getProperty("role",{}).toString();
+        if(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"){
+            error="LINKED_SCALAR_ROLE_NOT_MUTABLE";return false;
+        }
+        const auto intent=translateApprovedNativeControl(child,before,bus);
+        if(!intent.ok()){error=intent.error;return false;}
+        auto inverse=intent.translated.clone();
+        auto mutablePayload=inverse.getProperty("payload",{});
+        auto* payload=mutablePayload.getDynamicObject();
+        if(!payload){error="INVALID_LINKED_SCALAR_INVERSE";return false;}
+        if(op=="SET_FADER"||op=="SET_PAN"){
+            double gain=0.,pan=0.;
+            if(!nativeV8Number(producer.getProperty("fader",{}),gain)||
+               !nativeV8Number(producer.getProperty("pan",{}),pan)){
+                error="LINKED_SCALAR_READBACK_UNAVAILABLE";return false;
+            }
+            payload->setProperty("gain",gain);payload->setProperty("pan",pan);
+        }else if(op=="SET_INPUT_GAIN"){
+            double gain=0.;
+            if(!nativeV8Number(producer.getProperty("inputGain",{}),gain)){
+                error="LINKED_SCALAR_READBACK_UNAVAILABLE";return false;
+            }
+            payload->setProperty("gain",gain);
+        }else if(op=="SET_WIRE_GAIN"){
+            juce::var existing;
+            for(const auto& e:*nativeEdges.getArray())
+                if(e.getProperty("from",{}).toString()==id&&
+                   e.getProperty("edgeId",{})==payload->getProperty("edgeId"))existing=e;
+            const auto destination=existing.getProperty("to",{}).toString();
+            double gain=0.;
+            if(destination.isEmpty()||(!sendDestination.isEmpty()&&destination!=sendDestination)||
+               !nativeV8Number(existing.getProperty("gainLinear",{}),gain)){
+                error="LINKED_SEND_CONTEXT_CHANGED";return false;
+            }
+            sendDestination=destination;payload->setProperty("gainLinear",gain);
+        }else if(op=="SET_INPUT_POLARITY")
+            payload->setProperty("value",producer.getProperty("polarityInverted",{}));
+        else{
+            payload->setProperty("mute",producer.getProperty("mute",{}));
+            payload->setProperty("solo",producer.getProperty("solo",{}));
+        }
+        forward.push_back(intent.translated);backward.push_back(std::move(inverse));
+    }
+    bool rollbackOk=false;
+    const bool success=armix::native_mixer::executeLinkedScalarTransaction(forward.size(),
+        [&](std::size_t i){return executeApprovedNativeControl(engine,forward[i],&error);},
+        [&](std::size_t i){return executeApprovedNativeControl(engine,backward[i]);},rollbackOk);
+    if(!success)error=rollbackOk?"LINKED_SCALAR_REJECTED_RESTORED":"LINKED_SCALAR_AUTHORITY_CHANGED";
+    return success;
 }
 } // namespace armix::console
