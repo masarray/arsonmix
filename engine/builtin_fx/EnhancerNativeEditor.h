@@ -125,8 +125,8 @@ public:
         armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),scaled({0,0,1860,145}).getHeight(),state);
     }
     void resized()override{
-        prev.setBounds(scaled({817,45,79,79}));preset.setBounds(scaled({900,45,360,79}));
-        next.setBounds(scaled({1260,45,79,79}));power.setBounds(scaled({1359,45,79,79}));
+        prev.setBounds(scaled({750,45,79,79}));preset.setBounds(scaled({833,45,356,79}));
+        next.setBounds(scaled({1193,45,79,79}));power.setBounds(scaled({1359,45,79,79}));
         ab.setBounds(scaled({1476,45,141,79}));settings.setBounds(scaled({1625,45,79,79}));close.setBounds(scaled({1708,45,79,79}));
         smart.setBounds(scaled({73,691,231,93}));
         const std::array<juce::Rectangle<float>,6> dial{{{1285,240,284,284},{492.5f,272.5f,199,199},{681.5f,272.5f,199,199},{870.5f,272.5f,199,199},{1057.5f,272.5f,199,199},{1445.5f,682.5f,105,105}}};
@@ -205,7 +205,21 @@ private:
             const float cap=325.f*.773f;const juce::Rectangle<float> cr{c.x-cap/2,c.y-cap/2,cap,cap};
             g.addTransform(juce::AffineTransform::rotation(juce::degreesToRadians(135.f+270.f*pos-288.f),c.x,c.y));
             image(g,"knob_cap_png",cr);
-            image(g,"knob_pointer_png",{cr.getX()+cap*.55f,cr.getY()+cap*.12f,cap*.095f,cap*.20f});
+            // Geometric radial marker in the cap's local coordinates. Three bounded
+            // vector strokes reproduce a cyan optical emitter at any raster scale.
+            const float markerAngle=juce::degreesToRadians(-72.f);
+            const juce::Point<float> axis{std::cos(markerAngle),std::sin(markerAngle)};
+            juce::Path pointer;pointer.startNewSubPath(c+axis*(cap*.27f));
+            pointer.lineTo(c+axis*(cap*.43f));
+            const auto stroke=[&](float width,juce::Colour colour){
+                g.setColour(colour);
+                g.strokePath(pointer,juce::PathStrokeType(cap*width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            };
+            if(lampsOn){
+                stroke(.064f,juce::Colour(0x5500aaff));
+                stroke(.034f,juce::Colour(0xff08edff));
+                stroke(.015f,juce::Colour(0xffd4ffff));
+            }else stroke(.034f,juce::Colour(0xff26353a));
         }
     } look;
     EnhancerProcessor& processor;Host host;
@@ -292,7 +306,8 @@ private:
         auto menu=armix::native_mixer::makeMixerSvgMenu();const int i=factoryIndex(shown());
         for(std::size_t n=0;n<enhancer::presets.size();++n)
             menu.addItem(int(n+1),juce::String(std::string(enhancer::presets[n].name)),true,i==int(n));
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset),[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this)](int choice){
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset)
+            .withMinimumWidth(preset.getWidth()).withMaximumNumColumns(1),[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this)](int choice){
             if(safe&&safe->isShowing()&&choice>0)safe->choosePreset(unsigned(choice-1));
         });
     }

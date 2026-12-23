@@ -41,6 +41,14 @@ int main(int argc,char** argv){
     for(auto* child:view->getChildren())
         if(child->getTitle()=="Factory preset")preset=dynamic_cast<juce::TextButton*>(child);
     check(preset&&preset->isEnabled(),"native preset control is accessible");
+    const auto* previousButton=control<juce::TextButton>(*view,"prev");
+    const auto* nextButton=control<juce::TextButton>(*view,"next");
+    check(previousButton->getRight()<preset->getX()&&preset->getRight()<nextButton->getX(),
+          "preset selector and adjacent navigation have distinct hitboxes");
+    check(std::abs(float(preset->getBounds().getCentreX())/view->getWidth()-1011.f/1860.f)<.005f,
+          "preset group is optically centered at the approved position");
+    check(bool(preset->onClick)&&bool(previousButton->onClick)&&bool(nextButton->onClick),
+          "dropdown and navigation invoke native callbacks");
     const auto initialPreset=preset->getButtonText();
     amount->onDragStart();
     amount->setValue(.77,juce::sendNotificationSync);trim->setValue(-3,juce::sendNotificationSync);smart->onClick();
@@ -69,6 +77,8 @@ int main(int argc,char** argv){
     };
     const auto activeBlue=blueEmitters(image,amount->getBounds());
     check(activeBlue>40,"live rotary shows saturated blue emitters, not a dark track");
+    const auto inner=amount->getBounds().reduced(juce::roundToInt(amount->getWidth()*.22f));
+    check(blueEmitters(image,inner)>6,"cyan vector pointer emits inside the cap rather than only the outer ring");
     auto hiDpi=view->createComponentSnapshot(view->getLocalBounds(),true,1.5f);
     check(hiDpi.isValid()&&blueEmitters(hiDpi,amount->getBounds().toFloat().transformedBy(
         juce::AffineTransform::scale(1.5f)).getSmallestIntegerContainer())>activeBlue,
