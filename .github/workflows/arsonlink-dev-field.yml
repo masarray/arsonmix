@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'bdd8c1826e3b17849986a23705f01b08d25ce5a6' }}
+          github.event.before == '17753dfd5a7295a35f69c64a4ee3a1a4efaeef85' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 3
+          fetch-depth: 8
           persist-credentials: false
       - name: Verify exact source and existing canonical GUI contracts
         shell: pwsh
