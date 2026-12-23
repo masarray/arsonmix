@@ -17,6 +17,10 @@
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
 <p align="center"><sub>ArSonMix Studio — digital mixing, visual routing and built-in effects.</sub></p>
 
+> **Security notice (23 December 2026):** Security notice: Windows Beta.11 downloads are temporarily paused after an antivirus alert. If you already installed Beta.11, close ArSonMix, allow your antivirus to quarantine the affected file, and run a full or offline scan. Do not add an antivirus exclusion. The alert is under investigation.
+>
+> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Unduhan Windows Beta.11 ditahan sementara setelah ada peringatan antivirus. Jika sudah memasang Beta.11, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus. Peringatan ini sedang diperiksa.
+
 ## Your mix, your sound
 
 Mix your microphone, music and instruments in one place. Balance volume, add effects, connect channels visually with **WIRE**, and save your mix to use again. Great for karaoke, streaming, live vocals and home studios.
@@ -25,7 +29,7 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 
 
 
-**Windows Native Beta.11** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. Browser Shields uses updated upstream Brave-compatible filtering and shows blocked requests; some video ads may still appear. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.11).
+**Windows Native Beta.11 (distribution paused)** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. Browser Shields uses updated upstream Brave-compatible filtering and shows blocked requests; some video ads may still appear. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.11).
 
 ## Learn with ArSonMix Academy
 
