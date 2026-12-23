@@ -11,10 +11,10 @@ concurrency:
   group: browser-network-privacy-qualification
   cancel-in-progress: true
 jobs:
-  native:
-    name: Exact .149 CEF network and concurrent PCM (no distribution)
-    runs-on: windows-2022
-    timeout-minutes: 25
+  stage:
+    name: Verify and stage official SDK / AdAway inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       CEF_SDK: cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64_minimal
       CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
@@ -24,28 +24,78 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Download the official exact CEF SDK and independent data
+      - name: Download and verify exact official SDK archive and independent data
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir stage
+          echo "Downloading pinned official Windows SDK"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --write-out 'CEF download: %{size_download} bytes, %{time_total} seconds\n' \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/$CEF_SDK.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+          echo "Downloading pinned AdAway hosts"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 60 --speed-time 15 --speed-limit 2048 \
+            --output stage/adaway-hosts.txt "$ADAWAY_URL"
+          printf '%s  stage/adaway-hosts.txt\n' "$ADAWAY_SHA256" | sha256sum -c
+      - name: Extract on Linux and fingerprint verified SDK contents
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Extracting verified archive on Linux (120 s limit)"
+          timeout 120s tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+          echo "SDK staged and fingerprinted"
+      - name: Hand off verified inputs to Windows (no built output)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: network-privacy-sdk-input-transport
+          path: stage/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+  native:
+    name: Exact .149 CEF network and concurrent PCM (no distribution)
+    needs: stage
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      ADAWAY_SHA256: ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: network-privacy-sdk-input-transport
+          path: ${{ runner.temp }}/browser-network-privacy
+      - name: Verify received SDK manifest and exact AdAway SHA-256
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$true
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'CEF_SOURCE_MISMATCH' }
           $dir=Join-Path $env:RUNNER_TEMP 'browser-network-privacy'
-          New-Item -ItemType Directory $dir | Out-Null
-          $sdk=Join-Path $dir 'cef-sdk.tar.xz'
+          $cef=Join-Path $dir 'sdk'
           $hostsFile=Join-Path $dir 'adaway-hosts.txt'
-          curl.exe --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 --output $sdk "https://cef-builds.spotifycdn.com/$env:CEF_SDK.tar.xz"
-          if ((Get-FileHash $sdk).Hash.ToLowerInvariant() -cne $env:CEF_SDK_SHA256) { throw 'CEF_SDK_HASH_MISMATCH' }
-          curl.exe --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 60 --output $hostsFile $env:ADAWAY_URL
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $dir 'transport.json')
           if ((Get-FileHash $hostsFile).Hash.ToLowerInvariant() -cne $env:ADAWAY_SHA256) { throw 'HOSTS_HASH_MISMATCH' }
-          tar -xf $sdk -C $dir
+          Write-Host 'Verified official SDK contents and independently pinned data'
       - name: Compile only the clean network-only profile
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $PSNativeCommandUseErrorActionPreference=$true
           $dir=Join-Path $env:RUNNER_TEMP 'browser-network-privacy'
-          $cef=Join-Path $dir $env:CEF_SDK
+          $cef=Join-Path $dir 'sdk'
           $hostsFile=Join-Path $dir 'adaway-hosts.txt'
           cmake -S tools/browser-source-probe -B build-network-privacy -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" -DARMIX_BROWSER_NETWORK_PRIVACY=ON "-DARMIX_NETWORK_PRIVACY_HOSTS=$hostsFile" -DARMIX_BROWSER_AD_FILTER_LIB= -DARMIX_BROWSER_DOCUMENT_FILTER=OFF -DARMIX_BROWSER_BRAVE_STANDARD=OFF -DARMIX_CEF_PREARM_QUALIFICATION=OFF
           cmake --build build-network-privacy --config Release --parallel 4 --target browser_workspace browser_workspace_smoke
