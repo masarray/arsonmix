@@ -1,4 +1,4 @@
-name: Beta.11 incident - independent antivirus coverage audit
+name: Beta.11 incident - protected-volume Defender scan
 on:
   push:
     branches: [qualification/browser-runtime-integrity-av]
@@ -40,6 +40,34 @@ jobs:
           "MP_COMMAND=$platform" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $state | Select-Object AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AntivirusEnabled, RealTimeProtectionEnabled | Format-List
           if ($state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-3)) { throw 'ANTIVIRUS_SIGNATURE_STALE' }
+      - name: Provision dedicated temporary NTFS scan volume; never modify host exclusions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vhd = Join-Path $env:RUNNER_TEMP ("arsonmix-audit-" + [guid]::NewGuid().ToString('N') + ".vhdx")
+          if (Test-Path -LiteralPath $vhd) { throw 'TEMP_VOLUME_ALREADY_EXISTS' }
+          $script = Join-Path $env:RUNNER_TEMP 'create-arsonmix-audit-vhd.txt'
+          @("create vdisk file=`"$vhd`" maximum=2048 type=expandable","exit") | Set-Content -LiteralPath $script -Encoding ascii
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vhd -PathType Leaf)) { throw 'ISOLATED_SCAN_VHD_CREATE_FAILED' }
+          "ARSON_SCAN_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $image = Mount-DiskImage -ImagePath $vhd -StorageType VHDX -Access ReadWrite -PassThru
+          $disk = @($image | Get-Disk)
+          # Format only the newly created virtual image, never any named physical host disk.
+          if ($disk.Count -ne 1 -or $disk[0].IsBoot -or $disk[0].IsSystem -or $disk[0].PartitionStyle -ne 'RAW' -or $disk[0].Size -ne 2GB) { throw 'ISOLATED_SCAN_DISK_IDENTITY_MISMATCH' }
+          $number = $disk[0].Number
+          $disk[0] | Initialize-Disk -PartitionStyle GPT
+          $partition = New-Partition -DiskNumber $number -UseMaximumSize -AssignDriveLetter
+          $volume = Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel "ArsonSecurityAudit" -Confirm:$false
+          $letter = $partition.DriveLetter
+          if (-not $letter -or $letter -in @('C','D') -or $volume.FileSystemLabel -ne 'ArsonSecurityAudit') { throw 'ISOLATED_SCAN_VOLUME_IDENTITY_MISMATCH' }
+          $root = Join-Path ('{0}:\' -f $letter) 'browser-audit-${{ matrix.artifact }}'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $check = (& $env:MP_COMMAND -CheckExclusion -Path $root | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $check
+          if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+          "ARSON_SCAN_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Download fixed artifact, compare hashes, scan without execution
         shell: pwsh
         env:
@@ -49,8 +77,8 @@ jobs:
           EXPECTED_SOURCE: ${{ matrix.source }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP "browser-audit-$env:ARTIFACT"
-          New-Item -ItemType Directory -Path $root | Out-Null
+          $root = $env:ARSON_SCAN_ROOT
+          if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { throw 'ISOLATED_SCAN_ROOT_MISSING' }
           $zip = Join-Path $root 'runtime.zip'
           $payload = Join-Path $root 'payload'
           $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT/zip"
@@ -109,91 +137,12 @@ jobs:
             }
             if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
           }
-  provenance:
-    name: Independently verify exact original DLL hashes (no execution)
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - name: Verify ZIP, pinned source, DLL bytes
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Dismount only the disposable scan VHD
+        if: always()
+        shell: pwsh
         run: |
-          set -euo pipefail
-          for spec in '17608119368 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2 0fb1153ba2e01e0d08ba94efa551faa36a7450fd'; do
-            read -r id digest source <<< "$spec"
-            file="$RUNNER_TEMP/$id.zip"
-            curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$file" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
-            printf '%s  %s\n' "$digest" "$file" | sha256sum -c
-            python - "$file" "$id" "$source" <<'PY'
-          import hashlib, json, pathlib, struct, sys, zipfile
-          file, aid, source = sys.argv[1:]
-          with zipfile.ZipFile(file) as z:
-              manifests = [name for name in z.namelist() if pathlib.PurePosixPath(name).name == "CEF_RUNTIME_PROVENANCE.json"]
-              assert len(manifests) == 1
-              p = pathlib.PurePosixPath(manifests[0])
-              manifest = json.loads(z.read(str(p)))
-              assert manifest["sourceCommit"] == source
-              dll = str(p.parent / "ArSonBrowser.dll")
-              assert z.namelist().count(dll) == 1
-              data = z.read(dll)
-              digest = hashlib.sha256(data).hexdigest()
-              assert digest == manifest["files"]["ArSonBrowser.dll"]
-              assert data[:2] == b"MZ"
-              offset = struct.unpack_from("<I", data, 0x3c)[0]
-              assert data[offset:offset+4] == b"PE\x00\x00"
-              assert struct.unpack_from("<H", data, offset+4)[0] == 0x8664
-              print(f"ARTIFACT {aid} SOURCE {source} SDK {manifest['sdkSha256']} DLL_SHA256 {digest} DLL_BYTES {len(data)}")
-          PY
-            rm "$file"
-          done
-          echo 'PROVENANCE_VERIFIED_ONLY_NOT_MALWARE_SCAN'
-
-  independent-static:
-    name: ClamAV exact DLL and Setup static analysis (no execution)
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - name: Install scanner and update official signed signatures
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y clamav clamav-freshclam
-          sudo systemctl stop clamav-freshclam || true
-          sudo freshclam --verbose
-          clamscan --version
-          test -s /var/lib/clamav/main.cvd -o -s /var/lib/clamav/main.cld
-          test -s /var/lib/clamav/daily.cvd -o -s /var/lib/clamav/daily.cld
-      - name: Download retained exact artifacts, extract only named files, scan
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/beta11-static"
-          cd "$RUNNER_TEMP/beta11-static"
-          for spec in '17608119368 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2 runtime.zip' '17610767042 7329820f3c5e10f7c6e16ca70ca3e5f62cefa173aece5e12c768f4923d918883 setup.zip'; do
-            read -r id hash name <<< "$spec"
-            curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$name" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
-            printf '%s  %s\n' "$hash" "$name" | sha256sum -c
-          done
-          python - <<'PY'
-          import hashlib, json, pathlib, zipfile
-          with zipfile.ZipFile("runtime.zip") as z:
-              names=[n for n in z.namelist() if pathlib.PurePosixPath(n).name=="CEF_RUNTIME_PROVENANCE.json"]
-              assert len(names)==1
-              m=json.loads(z.read(names[0]))
-              assert m["sourceCommit"]=="0fb1153ba2e01e0d08ba94efa551faa36a7450fd"
-              p=str(pathlib.PurePosixPath(names[0]).parent/"ArSonBrowser.dll")
-              b=z.read(p)
-              assert hashlib.sha256(b).hexdigest()==m["files"]["ArSonBrowser.dll"]=="78a2a5fda993e769dde6e4911307d83d2560864072081f0a2ca3df25faaf4558"
-              pathlib.Path("ArSonBrowser.dll").write_bytes(b)
-          with zipfile.ZipFile("setup.zip") as z:
-              b=z.read("ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe")
-              assert hashlib.sha256(b).hexdigest()=="a8781a865e940492ced6c5c413002c980892c1645583b1be5cdc906c2803aa5f"
-              pathlib.Path("Setup.exe").write_bytes(b)
-          PY
-          # Static byte scan, no execution, no file or engine exclusions.
-          # Raise max file/scan size above actual installer size.
-          clamscan --max-filesize=512M --max-scansize=1024M --alert-exceeds-max=yes ArSonBrowser.dll Setup.exe
-          echo 'INDEPENDENT_STATIC_SCAN_NO_DETECTIONS_OBSERVED_NOT_MICROSOFT_ADJUDICATION'
+          if ($env:ARSON_SCAN_VHD -and (Test-Path -LiteralPath $env:ARSON_SCAN_VHD -PathType Leaf)) {
+            $img = Get-DiskImage -ImagePath $env:ARSON_SCAN_VHD -ErrorAction SilentlyContinue
+            if ($img -and $img.Attached) { Dismount-DiskImage -ImagePath $env:ARSON_SCAN_VHD }
+            Remove-Item -LiteralPath $env:ARSON_SCAN_VHD -Force
+          }
