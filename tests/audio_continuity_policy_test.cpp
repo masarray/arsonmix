@@ -131,7 +131,81 @@ static void verifyVendorSafePlayback(){
     e.automaticIdentity=true;assert(vendorSafePlaybackDecision(e)==VendorPlaybackDecision::ready);
 
 }
+static void verifyCheckpointMediaAndMeasuredSignalRecovery(){
+    using namespace armix::device;
+    using Cause=CheckpointMediaRescue;
+    static_assert(coldCheckpointMediaRescue(true,true,true,true,false,Cause::savedFx)==Cause::savedFx);
+    static_assert(!temporaryCheckpointMayAutosave(Cause::savedFx));
+    static_assert(temporaryCheckpointMayAutosave(Cause::deviceRemap));
+    static_assert(!temporaryCheckpointMayAutosave(Cause::none));
+    static_assert(coldCheckpointMediaRescue(false,true,true,true,false,Cause::savedFx)==Cause::none);
+    static_assert(coldCheckpointMediaRescue(true,false,true,true,false,Cause::savedFx)==Cause::none);
+    static_assert(coldCheckpointMediaRescue(true,true,false,true,false,Cause::savedFx)==Cause::none);
+    static_assert(coldCheckpointMediaRescue(true,true,true,false,false,Cause::savedFx)==Cause::none);
+    static_assert(coldCheckpointMediaRescue(true,true,true,true,true,Cause::savedFx)==Cause::none);
+    using P=MixerSignalPathRecoveryPolicy;using Stage=P::Stage;
+    P::Sample healthy;
+    healthy.epoch=7;healthy.graph=11;healthy.completedCallbacks=100;
+    healthy.meterCurrent=healthy.callbackHealthy=healthy.mainExpected=healthy.mainArmed=true;
+    healthy.directSourceExpected=true;healthy.directSourcePeak=.3f;
+    healthy.nativeMainPeak=.2f;healthy.postMainPeak=.15f;healthy.driverPeak=.15f;
+    assert(P::classify(healthy)==Stage::none);
+    auto idle=healthy;idle.directSourcePeak=idle.nativeMainPeak=idle.postMainPeak=idle.driverPeak=0.f;
+    assert(P::classify(idle)==Stage::none); // no positive evidence, not a fault
+    auto gate=healthy;gate.mainArmed=false;gate.driverPeak=gate.postMainPeak=0.f;
+    assert(P::classify(gate)==Stage::outputNotArmed);
+    auto driver=healthy;driver.driverPeak=0.f;
+    assert(P::classify(driver)==Stage::mainToDriverSilent);
+    auto source=healthy;source.nativeMainPeak=source.postMainPeak=source.driverPeak=0.f;
+    assert(P::classify(source)==Stage::directSourceToMainSilent);
+    auto intentional=source;intentional.directSourceExpected=false;
+    assert(P::classify(intentional)==Stage::none); // SOURCE ONLY / AUX / FX intent
+    for(auto stageSample:{gate,driver,source}){
+        auto muted=stageSample;muted.intentionallySilent=true;
+        assert(P::classify(muted)==Stage::none); // STOP, MUTE, solo or gain policy
+        auto stale=stageSample;stale.meterCurrent=false;
+        assert(P::classify(stale)==Stage::none);
+        auto stalled=stageSample;stalled.callbackHealthy=false;
+        assert(P::classify(stalled)==Stage::none); // real device watchdog owns it
+        auto off=stageSample;off.mainExpected=false;
+        assert(P::classify(off)==Stage::none);
+        auto alternate=stageSample;alternate.alternateMain=true;
+        assert(P::classify(alternate)==Stage::none); // intentional separate MAIN sink
+    }
+    auto missing=healthy;missing.mainSinkUnavailable=true;
+    // The driver receipt may still describe an independent healthy MON.
+    // A missing MAIN mapping is not consent to silence or move that MON.
+    assert(P::classify(missing)==Stage::mainSinkUnavailable);
+    missing.alternateMain=true;assert(P::classify(missing)==Stage::none);
+    auto invalid=driver;invalid.postMainPeak=std::numeric_limits<float>::quiet_NaN();
+    assert(P::classify(invalid)==Stage::none);
+    P latch;auto frame=driver;
+    assert(latch.observe(1000,frame)==Stage::none);
+    for(unsigned i=1;i<=9;++i){
+        ++frame.completedCallbacks;
+        const auto actual=latch.observe(1000+250*i,frame);
+        assert(actual==(i==9?Stage::mainToDriverSilent:Stage::none));
+    }
+    // A covered bubble does not consume the actual notification.
+    ++frame.completedCallbacks;
+    assert(latch.observe(3500,frame)==Stage::mainToDriverSilent);
+    latch.acknowledge(Stage::mainToDriverSilent,3500);
+    ++frame.completedCallbacks;assert(latch.observe(3750,frame)==Stage::none);
+    P staleLatch;frame=source;
+    assert(staleLatch.observe(1000,frame)==Stage::none);
+    for(unsigned i=1;i<=24;++i)
+        assert(staleLatch.observe(1000+250*i,frame)==Stage::none);
+    ++frame.graph;++frame.completedCallbacks;
+    assert(staleLatch.observe(7250,frame)==Stage::none); // a new revision cannot inherit old signal
+    for(unsigned i=1;i<=9;++i){
+        ++frame.completedCallbacks;
+        const auto actual=staleLatch.observe(7250+250*i,frame);
+        assert(actual==(i==9?Stage::directSourceToMainSilent:Stage::none));
+    }
+    assert(staleLatch.observe(10000,idle)==Stage::none);
+}
 int main() {
+    verifyCheckpointMediaAndMeasuredSignalRecovery();
     verifyVendorSafePlayback();
     using armix::device::sameWasapiMonitorSource;
     static_assert(sameWasapiMonitorSource("Windows Audio","Windows Audio",3,3,L"ABC",L"ABC"));
