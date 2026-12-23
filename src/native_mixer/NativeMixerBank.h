@@ -6,6 +6,9 @@
 #include "NativeRoutingNavigator.h"
 #include "../../engine/core/WetReturnCatalog.h"
 #include "CanonicalMixerProjection.h"
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+#include "../remote/NativeRemoteLinkedOwnership.h"
+#endif
 #include "NativePhysicalPatch.h"
 #include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
@@ -411,6 +414,7 @@ public:
         removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);
     }
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::uint64_t remoteBoundChannel()const noexcept{return channel.id;}
     bool localGestureOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const noexcept{
         if(channel.id!=id)return false;
         if(operation=="SET_FADER"||operation=="SET_WIRE_GAIN")return fader.localGestureOwns(id,edge);
@@ -1453,7 +1457,30 @@ public:
         return remoteLocalOwnsDetail(id)||(id&&(remoteLocalOwns(id,"SET_INPUT_GAIN",0)||remoteLocalOwns(id,"SET_INPUT_POLARITY",0)));
     }
     bool remoteLocalOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const{
-        for(const auto& strip:strips)if(strip->localGestureOwns(id,operation,edge))return true;
+        const auto owns=[&](std::uint64_t member,std::uint64_t memberEdge){
+            return std::any_of(strips.begin(),strips.end(),[&](const auto& strip){return strip->localGestureOwns(member,operation,memberEdge);});
+        };
+        if(owns(id,edge))return true;
+        if(const auto kind=linkedScalarOp(operation);kind){
+            const auto resolver=[&](std::uint64_t mix){
+                return [&,mix](std::uint64_t member)->std::optional<std::uint64_t>{
+                    const auto* row=projection.find(member);
+                    if(!row||!MixerIntentGate::canGroupMember(projection,member)||!projection.allows(*row,operation))return {};
+                    if(*kind!=LinkedScalarOp::sendGain)return std::uint64_t(0);
+                    if(const auto* route=projection.sendToMix(member,mix))return route->id;
+                    return {};
+                };
+            };
+            if(groupMembers.size()>1&&!(sof&&*kind==LinkedScalarOp::fader)&&!(!sof&&*kind==LinkedScalarOp::sendGain)&&
+               armix::remote::linkedGestureOwns(groupMembers,id,edge,strips,
+                   [](const auto& strip){return strip->remoteBoundChannel();},resolver(sof),
+                   [&](const auto& strip,auto member,auto memberEdge){return strip->localGestureOwns(member,operation,memberEdge);}))return true;
+            for(const auto& q:deferredLinked)
+                if(q.op==operation&&q.context==scalarContext()&&q.token==projection.logicalToken&&
+                   armix::remote::linkedSelectionOwns(q.selected,id,edge,resolver(q.mix)))return true;
+            if(gate.pending&&gate.pending->op=="LINKED_SCALAR"&&
+               armix::remote::linkedExpectedOwns(gate.pending->value,id,operation,edge))return true;
+        }
         if(auto scalar=scalarOp(operation);scalar&&queue.hasFinal(scalarContext(),{id,edge,*scalar}))return true;
         const auto& pending=gate.pending;
         return pending&&pending->channel==id&&pending->edge==edge&&pending->op==operation;

@@ -97,6 +97,14 @@ public:
     // below must additionally be connected before broad product admission.
     void noteLocalIntent(const juce::var& request){
         if(!granted_||remoteDispatching_)return;
+        if(request.getProperty("operation",{})==juce::var("LINKED_SCALAR")){
+            const auto changes=request.getProperty("changes",{});
+            if(changes.isArray()&&changes.size()<=1024)for(const auto& change:*changes.getArray()){
+                // Only canonical scalar children, not recursive batches.
+                if(change.getProperty("operation",{})!=juce::var("LINKED_SCALAR"))noteLocalIntent(change);
+            }
+            return;
+        }
         if(request.getProperty("action",{}).toString()=="routingM4Control"&&
            request.getProperty("channel",{})==juce::var(-1)){
             const auto p=read();if(!p)return;
