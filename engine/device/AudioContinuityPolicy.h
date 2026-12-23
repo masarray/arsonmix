@@ -299,7 +299,7 @@ public:
         if(stage==Stage::none){
             candidate_=Stage::none;since_=0;
             if(!quietSince_)quietSince_=now;
-            if(now-quietSince_>=4000)announced_=Stage::none;
+            if(now-quietSince_>=4000){announced_=Stage::none;repairAttempted_=false;}
             return Stage::none;
         }
         quietSince_=0;
@@ -309,15 +309,22 @@ public:
         if(spoken_&&now-lastSpoken_<12000)return Stage::none;
         return stage;
     }
+    // The host may requeue its existing verified MAIN arm owner once per
+    // episode. The policy itself never grants output/device authorization.
+    bool takeOutputArmRepair(Stage stage) noexcept {
+        if(stage!=Stage::outputNotArmed||stage!=candidate_||repairAttempted_)return false;
+        repairAttempted_=true;
+        return true;
+    }
     void acknowledge(Stage stage,std::uint64_t now) noexcept {
         if(stage==Stage::none||stage!=candidate_)return;
         announced_=stage;spoken_=true;lastSpoken_=now;
     }
 private:
-    void reset() noexcept {candidate_=announced_=Stage::none;since_=quietSince_=0;}
+    void reset() noexcept {candidate_=announced_=Stage::none;since_=quietSince_=0;repairAttempted_=false;}
     std::uint64_t epoch_=0,graph_=0,lastTick_=0,callbacks_=0,since_=0,quietSince_=0,lastSpoken_=0;
     Stage candidate_=Stage::none,announced_=Stage::none;
-    bool spoken_=false;
+    bool spoken_=false,repairAttempted_=false;
 };
 
 // One offer per sustained fault; the native session receipt governs whether

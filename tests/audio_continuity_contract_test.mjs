@@ -2073,7 +2073,9 @@ test('signal recovery consumes only fresh native meters and driver receipts; pro
  assert.match(stage,/driverPeak=static_cast<float>\(driverPeak\)/);
  assert.match(stage,/signalPathRecovery_\.observe/);
  assert.match(stage,/signalPathRecovery_\.acknowledge/);
- assert.doesNotMatch(stage,/openSelectedAudioDevice|setMonitorEnabled|setOutputMuted|requestAutomaticMain|\.process\(/);
+ assert.match(stage,/Stage::outputNotArmed&&sample.callbackHealthy&&[\s\S]*?engine_\.wantsMainContinuation\(\)&&!autoMainEpoch_/);
+ assert.match(stage,/deviceInputChannels",0\)\)==0&&[\s\S]*?verifiedMainPlaybackObserved\(\)&&[\s\S]*?takeOutputArmRepair\(stage\)[\s\S]*?requestAutomaticMain\(false\)/);
+ assert.doesNotMatch(stage,/openSelectedAudioDevice|setMonitorEnabled|setOutputMuted|\.process\(/);
  assert.match(main,/deviceOutputChannels",0\)\)<2\|\|\(mainExpected&&physicalMainUnavailable\)/);
  assert.match(policy,/temporaryCheckpointMayAutosave[\s\S]*?cause==CheckpointMediaRescue::deviceRemap/);
  assert.match(policy,/now-since_<1800/);

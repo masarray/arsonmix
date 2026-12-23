@@ -1246,12 +1246,12 @@ public:
                 "Output MAIN belum tersedia. Output lain tidak saya ubah; cek Perangkat Audio.")
             :stage==Stage::outputNotArmed
             ?smartIoToast.local("Sound reaches the mixer, but MAIN is not running yet. I'll keep the selected device ready.",
-                "Suara masuk ke mixer, tapi MAIN belum berjalan. Output pilihanmu tetap disiapkan.")
+                "Suara sudah masuk, tapi output belum aktif. Buka Perangkat Audio untuk melanjutkan.")
             :stage==Stage::mainToDriverSilent
             ?smartIoToast.local("Audio reaches MAIN but not the device. Check Audio Device; your mix is unchanged.",
-                "Suara sampai ke MAIN tapi belum keluar ke perangkat. Cek Perangkat Audio; setelan mixer tetap aman.")
+                "Suara sudah sampai ke output mixer, tapi belum keluar ke perangkat. Cek Perangkat Audio; setelanmu tetap aman.")
             :smartIoToast.local("Sound enters a channel but isn't reaching MAIN. Check the channel routing; your other outputs aren't changed.",
-                "Suara masuk ke channel tapi belum sampai MAIN. Cek routing channel; output lain tidak saya ubah.");
+                "Suara masuk, tapi belum sampai output. Buka Routing untuk periksa sambungan; jalur lain tidak saya ubah.");
         return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",detail);
     }
     bool browserRouteSpeech(const juce::String& channel){

@@ -203,6 +203,17 @@ static void verifyCheckpointMediaAndMeasuredSignalRecovery(){
         assert(actual==(i==9?Stage::directSourceToMainSilent:Stage::none));
     }
     assert(staleLatch.observe(10000,idle)==Stage::none);
+    P repair;frame=gate;
+    assert(repair.observe(1000,frame)==Stage::none);
+    Stage measured=Stage::none;
+    for(unsigned i=1;i<=9;++i){++frame.completedCallbacks;measured=repair.observe(1000+250*i,frame);}
+    assert(measured==Stage::outputNotArmed);
+    assert(!repair.takeOutputArmRepair(Stage::mainToDriverSilent));
+    assert(repair.takeOutputArmRepair(measured));
+    assert(!repair.takeOutputArmRepair(measured)); // no repeated automatic re-arm
+    ++frame.completedCallbacks;
+    assert(repair.observe(3500,frame)==Stage::outputNotArmed);
+    assert(!repair.takeOutputArmRepair(measured));
 }
 int main() {
     verifyCheckpointMediaAndMeasuredSignalRecovery();

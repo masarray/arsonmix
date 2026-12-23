@@ -11765,6 +11765,11 @@ private:
             // MAIN edge and no active MAIN FX before diagnosing this gap.
             const auto edges=graph.getProperty("edges",{});
             if(const auto* wires=edges.getArray();wires&&!mainHasFx&&mainId.isNotEmpty()&&!sample.intentionallySilent){
+                // Keep only eight strongest observed direct-source candidates.
+                // Then inspect edges once. This bounded diagnostic remains
+                // O(channels + edges), not a channel × WIRE scan on large mixers.
+                struct Candidate {juce::String id;double peak=0.;};
+                std::array<Candidate,8> candidates{};
                 for(const auto& row:*channels){
                     const auto source=row.getProperty("source",{});
                     const auto format=source.getProperty("sourceFormat",{}).toString();
@@ -11774,24 +11779,46 @@ private:
                        row.getProperty("primaryOutput",{}).toString()!=mainId||
                        bool(row.getProperty("mute",false))||double(row.getProperty("fader",0.))<=.0001||
                        !source.isObject()||format.isEmpty()||format=="NONE"||
-                       (!requested.isVoid()&&requested!=applied)||peak(row)<.003)continue;
-                    const auto id=row.getProperty("id",{}).toString();
-                    for(const auto& edge:*wires){
-                        if(edge.getProperty("from",{}).toString()!=id||
-                           edge.getProperty("to",{}).toString()!=mainId||
-                           !bool(edge.getProperty("primaryOutput",false))||
-                           !bool(edge.getProperty("enabled",false)))continue;
-                        const auto send=double(edge.getProperty("gainLinear",0.));
-                        if(!std::isfinite(send)||send<=0.)continue;
+                       (!requested.isVoid()&&requested!=applied))continue;
+                    const auto level=peak(row)*mainFader*gain;
+                    if(!std::isfinite(level)||level<.003)continue;
+                    auto weakest=std::min_element(candidates.begin(),candidates.end(),
+                        [](const auto& a,const auto& b){return a.peak<b.peak;});
+                    if(level>weakest->peak)*weakest={row.getProperty("id",{}).toString(),level};
+                }
+                for(const auto& edge:*wires){
+                    if(edge.getProperty("to",{}).toString()!=mainId||
+                       !bool(edge.getProperty("primaryOutput",false))||
+                       !bool(edge.getProperty("enabled",false)))continue;
+                    const auto send=double(edge.getProperty("gainLinear",0.));
+                    if(!std::isfinite(send)||send<=0.)continue;
+                    const auto id=edge.getProperty("from",{}).toString();
+                    for(const auto& candidate:candidates){
+                        if(candidate.id.isEmpty()||candidate.id!=id)continue;
                         sample.directSourceExpected=true;
                         sample.directSourcePeak=juce::jmax(sample.directSourcePeak,
-                            static_cast<float>(peak(row)*send*mainFader*gain));
+                            static_cast<float>(candidate.peak*send));
                     }
                 }
             }
         }
         if(mainId.isEmpty())sample.meterCurrent=false;
         const auto stage=signalPathRecovery_.observe(now,sample);
+        // A real, positive MAIN meter plus a closed output gate can
+        // recover by re-queuing the existing control owner. Only a selected
+        // output-only graph with previous continuous MAIN intent qualifies.
+        // Never arm a microphone, override STOP, or duplicate a pending arm.
+        if(stage==Policy::Stage::outputNotArmed&&sample.callbackHealthy&&
+           !sample.intentionallySilent&&engine_.wantsMainContinuation()&&!autoMainEpoch_&&
+           !mixerSessionRecoveryPending_&&!vendorSafeRecoveryActive()&&
+           int(live.getProperty("deviceInputChannels",0))==0&&
+           !engine_.secondaryArmed()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
+           nativeMixerHost_&&!nativeMixerHost_->audioIoShowing()&&engine_.verifiedMainPlaybackObserved()&&
+           signalPathRecovery_.takeOutputArmRepair(stage)){
+            diagnostics_.record("SIGNAL_MAIN_REARM_REQUESTED","Verified output-only route; existing MAIN intent");
+            requestAutomaticMain(false); // canonical owner; its native fences revalidate the actual route
+            return;
+        }
         if(stage==Policy::Stage::none||setupOrRecoveryBusy||
            !nativeGuiReady_||!isShowing()||!nativeMixerHost_)return;
         if(nativeMixerHost_->signalPathRecoverySpeech(stage)){
