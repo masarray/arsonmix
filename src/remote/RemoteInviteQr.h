@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace armix::remote {
-// Encodes the existing complete, single-use private link without shortening or
+// Encodes only the complete, single-use phone controller private link without shortening or
 // modifying its TLS identity or token. No logging, storage or network access.
 struct RemoteInviteQrMatrix {
     static constexpr int quiet = 4;
@@ -20,7 +20,7 @@ struct RemoteInviteQrMatrix {
     }
 };
 inline std::optional<RemoteInviteQrMatrix> makeRemoteInviteQrMatrix(std::string_view privateLink) {
-    const auto invite = LanInvite::parsePrivateLink(privateLink);
+    const auto invite = LanInvite::parsePhoneLink(privateLink);
     if (!invite) return std::nullopt;
     try {
         using qrcodegen::QrCode;
@@ -35,7 +35,7 @@ inline std::optional<RemoteInviteQrMatrix> makeRemoteInviteQrMatrix(std::string_
                     = static_cast<std::uint8_t>(code.getModule(x, y));
         return matrix;
     } catch (...) {
-        return std::nullopt; // Copy/paste invitation remains available.
+        return std::nullopt; // No phone pairing image; show unavailable.
     }
 }
 } // namespace armix::remote

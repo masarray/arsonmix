@@ -158,6 +158,104 @@ void hex(const unsigned char* bytes,std::array<char,N>& out){
 bool validHex(std::string_view text){
     return std::all_of(text.begin(),text.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
 }
+// Encode big-endian bit strings with two leading zero bits (48 -> 10, 128 -> 26).
+// Decode supports ordinary Crockford transcription aliases and optional grouping
+// whitespace. Reject out-of-range leading digits and excess symbols, not truncate.
+constexpr std::string_view crockford="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+template<std::size_t N> std::string base32(const std::array<unsigned char,N>& bytes){
+    constexpr std::size_t count=(N*8+4)/5, pad=count*5-N*8;
+    std::string result(count,'0');
+    for(std::size_t i=0;i<count;++i){
+        unsigned digit=0;
+        for(std::size_t j=0;j<5;++j){
+            const auto pos=i*5+j;digit<<=1;
+            if(pos>=pad){const auto bit=pos-pad;digit|=(bytes[bit/8]>>(7-bit%8))&1u;}
+        }
+        result[i]=crockford[digit];
+    }
+    return result;
+}
+template<std::size_t N> bool decode32(std::string_view text,std::array<unsigned char,N>& out){
+    constexpr std::size_t count=(N*8+4)/5, pad=count*5-N*8;
+    if(text.size()>count*2)return false;
+    out.fill(0);std::size_t i=0;
+    for(char ch:text){
+        if(ch=='-'||ch==' '||ch=='\t'||ch=='\n'||ch=='\r')continue;
+        if(ch>='a'&&ch<='z')ch=static_cast<char>(ch-'a'+'A');
+        if(ch=='O')ch='0';
+        if(ch=='I'||ch=='L')ch='1';
+        const auto d=crockford.find(ch);
+        if(i>=count||d==crockford.npos||(i==0&&d>=(1u<<(5-pad))))return false;
+        for(std::size_t j=0;j<5;++j){
+            const auto pos=i*5+j;
+            if(pos>=pad){const auto bit=pos-pad;out[bit/8]|=static_cast<unsigned char>(((d>>(4-j))&1u)<<(7-bit%8));}
+        }
+        ++i;
+    }
+    return i==count;
+}
+bool unhexToken(const std::array<char,32>& token,std::array<unsigned char,16>& raw){
+    if(!validHex({token.data(),token.size()}))return false;
+    auto digit=[](char c){return c<='9'?c-'0':c-'a'+10;};
+    for(std::size_t i=0;i<raw.size();++i)raw[i]=static_cast<unsigned char>((digit(token[2*i])<<4)|digit(token[2*i+1]));
+    return true;
+}
+struct PskMaterial {
+    std::string identity;
+    std::array<unsigned char,16> key{};
+    ~PskMaterial(){OPENSSL_cleanse(key.data(),key.size());}
+    bool from(const LanInvite& invite){
+        if(invite.auth!=LanAuth::supportPsk||!unhexToken(invite.token,key))return false;
+        const auto id=invite.sessionId();
+        if(id.empty())return false;
+        // Dedicated per-invitation random PSK never shared with pinned/phone roles.
+        identity="ArSonLink/friend-support/psk-dhe/v1/"+id;
+        return true;
+    }
+};
+SSL_SESSION* externalSession(SSL* ssl,const PskMaterial& material){
+    // External PSK session object is owned by libssl after callback success,
+    // not a cached resumption ticket. AES-128-GCM uses SHA-256 for binders.
+    const unsigned char cipherId[]={0x13,0x01};
+    const auto* cipher=SSL_CIPHER_find(ssl,cipherId);
+    auto* session=SSL_SESSION_new();
+    if(!cipher||!session||SSL_SESSION_set_protocol_version(session,TLS1_3_VERSION)!=1||
+       SSL_SESSION_set_cipher(session,cipher)!=1||
+       SSL_SESSION_set1_master_key(session,material.key.data(),material.key.size())!=1||
+       SSL_SESSION_set_max_early_data(session,0)!=1){
+        SSL_SESSION_free(session);return nullptr;
+    }
+    return session;
+}
+int offerSupportPsk(SSL* ssl,const EVP_MD* md,const unsigned char** id,std::size_t* idLen,SSL_SESSION** session){
+    const auto* material=static_cast<const PskMaterial*>(SSL_get_app_data(ssl));
+    if(!material||(md&&EVP_MD_get_type(md)!=NID_sha256))return 0;
+    *session=externalSession(ssl,*material);if(!*session)return 0;
+    *id=reinterpret_cast<const unsigned char*>(material->identity.data());
+    *idLen=material->identity.size();return 1;
+}
+int findSupportPsk(SSL* ssl,const unsigned char* id,std::size_t idLen,SSL_SESSION** session){
+    const auto* material=static_cast<const PskMaterial*>(SSL_get_app_data(ssl));
+    // Returning failure for another role/ID rules out certificate fallback.
+    if(!material||idLen!=material->identity.size()||
+       CRYPTO_memcmp(id,material->identity.data(),idLen)!=0)return 0;
+    *session=externalSession(ssl,*material);return *session?1:0;
+}
+bool configuredSupport(SSL_CTX* ctx,bool server){
+    if(SSL_CTX_set_ciphersuites(ctx,"TLS_AES_128_GCM_SHA256")!=1||
+       SSL_CTX_set_max_early_data(ctx,0)!=1||SSL_CTX_set_recv_max_early_data(ctx,0)!=1)return false;
+    // Explicitly forbid PSK-only key exchange. The peer must negotiate an
+    // ephemeral group with the strong pre-shared key. No cert is provisioned.
+    SSL_CTX_clear_options(ctx,SSL_OP_ALLOW_NO_DHE_KEX);
+    SSL_CTX_set_session_cache_mode(ctx,SSL_SESS_CACHE_OFF);
+    if(server)SSL_CTX_set_psk_find_session_callback(ctx,findSupportPsk);
+    else SSL_CTX_set_psk_use_session_callback(ctx,offerSupportPsk);
+    return true;
+}
+bool supportAuthenticated(SSL* ssl){
+    return SSL_version(ssl)==TLS1_3_VERSION&&SSL_session_reused(ssl)==1&&
+        SSL_get_negotiated_group(ssl)>0&&SSL_get_early_data_status(ssl)==SSL_EARLY_DATA_NOT_SENT;
+}
 bool certificatePin(X509* cert,std::array<char,64>& out){
     unsigned char digest[EVP_MAX_MD_SIZE];unsigned n=0;
     if(!cert||X509_digest(cert,EVP_sha256(),digest,&n)!=1||n!=32)return false;
@@ -165,7 +263,8 @@ bool certificatePin(X509* cert,std::array<char,64>& out){
 }
 Context createContext(bool server){
     Context ctx(SSL_CTX_new(server?TLS_server_method():TLS_client_method()),SSL_CTX_free);
-    if(!ctx||SSL_CTX_set_min_proto_version(ctx.get(),TLS1_3_VERSION)!=1)return {nullptr,SSL_CTX_free};
+    if(!ctx||SSL_CTX_set_min_proto_version(ctx.get(),TLS1_3_VERSION)!=1||
+       SSL_CTX_set_max_proto_version(ctx.get(),TLS1_3_VERSION)!=1)return {nullptr,SSL_CTX_free};
     SSL_CTX_set_options(ctx.get(),SSL_OP_NO_COMPRESSION|SSL_OP_NO_RENEGOTIATION);
     if(server){
         SSL_CTX_set_session_cache_mode(ctx.get(),SSL_SESS_CACHE_OFF);
@@ -173,13 +272,16 @@ Context createContext(bool server){
     }
     return ctx;
 }
+bool randomToken(LanInvite& invite){
+    unsigned char token[16]{};
+    const bool ok=RAND_bytes(token,sizeof(token))==1;
+    if(ok)hex(token,invite.token);
+    OPENSSL_cleanse(token,sizeof(token));return ok;
+}
 bool ephemeralIdentity(SSL_CTX* ctx,LanInvite& invite){
     Key key(EVP_PKEY_Q_keygen(nullptr,nullptr,"EC","prime256v1"),EVP_PKEY_free);
     Cert cert(X509_new(),X509_free);
-    unsigned char token[16];
-    if(!key||!cert||RAND_bytes(token,sizeof(token))!=1)return false;
-    hex(token,invite.token);
-    OPENSSL_cleanse(token,sizeof(token));
+    if(!key||!cert||!randomToken(invite))return false;
     auto* name=X509_get_subject_name(cert.get());
     if(X509_set_version(cert.get(),2)!=1||ASN1_INTEGER_set(X509_get_serialNumber(cert.get()),1)!=1||
        !X509_gmtime_adj(X509_getm_notBefore(cert.get()),-60)||
@@ -257,15 +359,15 @@ bool LanFrame::make(std::string_view s,LanFrame& out)noexcept{
     if(s.empty()||s.size()>out.bytes.size())return false;
     std::copy(s.begin(),s.end(),out.bytes.begin());out.size=static_cast<std::uint32_t>(s.size());return true;
 }
-std::string LanInvite::privateLink()const{
-    if(!privateIpv4(address)||!port||!validHex({pin.data(),pin.size()})||
-       !validHex({token.data(),token.size()}))return {};
-    // Native deep link data, not an HTTPS page or installed URI handler yet.
-    return "arsonlink://"+address+":"+std::to_string(port)+"/v1#"+
-       std::string(pin.data(),pin.size())+":"+std::string(token.data(),token.size());
+namespace {
+std::string pinnedLink(const LanInvite& invite,LanAuth expected,std::string_view scheme){
+    if(invite.auth!=expected||!privateIpv4(invite.address)||!invite.port||
+       !validHex({invite.pin.data(),invite.pin.size()})||!validHex({invite.token.data(),invite.token.size()}))return {};
+    return std::string(scheme)+invite.address+":"+std::to_string(invite.port)+"/v1#"+
+        std::string(invite.pin.data(),invite.pin.size())+":"+std::string(invite.token.data(),invite.token.size());
 }
-std::optional<LanInvite> LanInvite::parsePrivateLink(std::string_view text){
-    constexpr std::string_view prefix="arsonlink://", separator="/v1#";
+std::optional<LanInvite> parsePinnedLink(std::string_view text,LanAuth role,std::string_view prefix){
+    constexpr std::string_view separator="/v1#";
     if(!text.starts_with(prefix)||text.size()>prefix.size()+15+1+5+separator.size()+64+1+32)return {};
     text.remove_prefix(prefix.size());
     const auto colon=text.find(':');const auto sep=text.find(separator);
@@ -277,13 +379,68 @@ std::optional<LanInvite> LanInvite::parsePrivateLink(std::string_view text){
     const auto credentials=text.substr(sep+separator.size());
     if(credentials.size()!=97||credentials[64]!=':'||
        !validHex(credentials.substr(0,64))||!validHex(credentials.substr(65)))return {};
-    LanInvite out;out.address=ip;out.port=static_cast<std::uint16_t>(port);
+    LanInvite out;out.auth=role;out.address=ip;out.port=static_cast<std::uint16_t>(port);
     std::copy_n(credentials.begin(),64,out.pin.begin());
     std::copy_n(credentials.begin()+65,32,out.token.begin());return out;
 }
+constexpr std::string_view phoneHello="PHONE/1\n";
+}
+std::string LanInvite::privateLink()const{
+    return pinnedLink(*this,LanAuth::pinnedInvite,"arsonlink://");
+}
+std::optional<LanInvite> LanInvite::parsePrivateLink(std::string_view text){
+    return parsePinnedLink(text,LanAuth::pinnedInvite,"arsonlink://");
+}
+std::string LanInvite::phoneLink()const{
+    return pinnedLink(*this,LanAuth::phonePinned,"arsonremote://");
+}
+std::optional<LanInvite> LanInvite::parsePhoneLink(std::string_view text){
+    return parsePinnedLink(text,LanAuth::phonePinned,"arsonremote://");
+}
+std::string LanInvite::sessionId()const{
+    if(auth!=LanAuth::supportPsk||!privateIpv4(address)||!port)return {};
+    sockaddr_in a{};
+    if(!endpoint(address,port,a))return {};
+    const auto ip=ntohl(a.sin_addr.s_addr);
+    std::array<unsigned char,6> bytes{};
+    for(unsigned i=0;i<4;++i)bytes[i]=static_cast<unsigned char>(ip>>(24-8*i));
+    bytes[4]=static_cast<unsigned char>(port>>8);bytes[5]=static_cast<unsigned char>(port);
+    return base32(bytes);
+}
+std::string LanInvite::password()const{
+    if(auth!=LanAuth::supportPsk||sessionId().empty())return {};
+    std::array<unsigned char,16> raw{};
+    if(!unhexToken(token,raw))return {};
+    auto result=base32(raw);OPENSSL_cleanse(raw.data(),raw.size());return result;
+}
+std::optional<LanInvite> LanInvite::parseSupportCredentials(std::string_view id,std::string_view password){
+    std::array<unsigned char,6> endpointBytes{};
+    if(!decode32(id,endpointBytes))return {};
+    LanInvite out;out.auth=LanAuth::supportPsk;
+    out.address=std::to_string(endpointBytes[0])+"."+std::to_string(endpointBytes[1])+"."+
+        std::to_string(endpointBytes[2])+"."+std::to_string(endpointBytes[3]);
+    out.port=static_cast<std::uint16_t>((unsigned(endpointBytes[4])<<8)|endpointBytes[5]);
+    if(!privateIpv4(out.address)||!out.port)return {};
+    std::array<unsigned char,16> secret{};
+    const bool ok=decode32(password,secret);
+    if(ok)hex(secret.data(),out.token);
+    OPENSSL_cleanse(secret.data(),secret.size());
+    if(!ok)return {};
+    return out;
+}
 std::shared_ptr<LanSession> LanSession::start(std::string address){
+    return startMode(std::move(address),LanAuth::pinnedInvite);
+}
+std::shared_ptr<LanSession> LanSession::startSupport(std::string address){
+    return startMode(std::move(address),LanAuth::supportPsk);
+}
+std::shared_ptr<LanSession> LanSession::startPhone(std::string address){
+    return startMode(std::move(address),LanAuth::phonePinned);
+}
+LanSession::~LanSession(){OPENSSL_cleanse(invite_.token.data(),invite_.token.size());}
+std::shared_ptr<LanSession> LanSession::startMode(std::string address,LanAuth auth){
     if(!privateIpv4(address))return {};
-    auto session=std::shared_ptr<LanSession>(new LanSession(std::move(address)));
+    auto session=std::shared_ptr<LanSession>(new LanSession(std::move(address),auth));
     try {
         // Worker owns shared state only. Control teardown never joins.
         std::thread([session]{session->run();}).detach();
@@ -319,9 +476,14 @@ void LanSession::run()noexcept{
     const auto work=[this]()->bool{
         Network network;if(!network.ready)return false;
         auto ctx=createContext(true);if(!ctx)return false;
-        invite_.address=address_;
-        if(!ephemeralIdentity(ctx.get(),invite_))return false;
+        invite_.address=address_;invite_.auth=auth_;
+        const bool support=auth_==LanAuth::supportPsk,phone=auth_==LanAuth::phonePinned;
+        const std::size_t tokenOffset=phone?phoneHello.size():0, nameOffset=tokenOffset+33;
+        PskMaterial psk;
+        if(support){if(!randomToken(invite_)||!configuredSupport(ctx.get(),true))return false;}
+        else if(!ephemeralIdentity(ctx.get(),invite_))return false;
         auto listenSock=listener(address_,invite_.port);if(!listenSock)return false;
+        if(support&&!psk.from(invite_))return false;
         inviteReady_.store(true,std::memory_order_release);
         phase_.store(LanPhase::inviting,std::memory_order_release);
         const auto expires=Clock::now()+2min;
@@ -332,15 +494,18 @@ void LanSession::run()noexcept{
             peer=Sock(accept(listenSock.value,nullptr,nullptr));
             if(!peer||!nonblocking(peer.value))continue;
             tls=Tls(SSL_new(ctx.get()),SSL_free);
+            if(support&&tls&&SSL_set_app_data(tls.get(),&psk)!=1){tls.reset();peer.reset();continue;}
             const auto handshake=(std::min)(expires,Clock::now()+4s);
             LanFrame hello;
             if(tls&&attach(tls.get(),peer.value)&&
                tlsAction(tls.get(),peer.value,[&]{return SSL_accept(tls.get());},handshake,&stop_)&&
+               (!support||supportAuthenticated(tls.get()))&&
                receiveFrame(tls.get(),peer.value,hello,handshake,&stop_)&&
-               hello.size>33&&hello.bytes[32]=='\n'&&
-               CRYPTO_memcmp(hello.bytes.data(),invite_.token.data(),32)==0&&
-               safeName(hello.view().substr(33))){
-                const auto name=hello.view().substr(33);
+               (support?(hello.view().starts_with("SUPPORT\t")&&safeName(hello.view().substr(8))):
+                (hello.size>nameOffset&&(!phone||hello.view().starts_with(phoneHello))&&hello.bytes[tokenOffset+32]=='\n'&&
+                 CRYPTO_memcmp(hello.bytes.data()+tokenOffset,invite_.token.data(),32)==0&&safeName(hello.view().substr(nameOffset))))){
+                const auto name=hello.view().substr(support?8:nameOffset);
+                if(support){SSL_set_app_data(tls.get(),nullptr);OPENSSL_cleanse(psk.key.data(),psk.key.size());}
                 std::copy(name.begin(),name.end(),label_.begin());
                 labelReady_.store(true,std::memory_order_release);
                 OPENSSL_cleanse(hello.bytes.data(),hello.bytes.size());
@@ -413,8 +578,16 @@ void LanClient::disconnect()noexcept{
     impl_->approved=false;impl_->tls.reset();impl_->socket.reset();impl_->ctx.reset();
 }
 bool LanClient::connectPinned(const LanInvite& invite,std::string_view name,const std::atomic<bool>* stop){
+    return connectPinnedMode(invite,LanAuth::pinnedInvite,name,stop);
+}
+bool LanClient::connectPhone(const LanInvite& invite,std::string_view name,const std::atomic<bool>* stop){
+    return connectPinnedMode(invite,LanAuth::phonePinned,name,stop);
+}
+bool LanClient::connectPinnedMode(const LanInvite& invite,LanAuth expected,std::string_view name,const std::atomic<bool>* stop){
     disconnect();
-    if(!impl_->network.ready||!safeName(name)||invite.privateLink().empty())return false;
+    const bool phone=expected==LanAuth::phonePinned;
+    if(!impl_->network.ready||!safeName(name)||invite.auth!=expected||
+       (phone?invite.phoneLink().empty():invite.privateLink().empty()))return false;
     const auto end=Clock::now()+4s;
     auto sock=connectSocket(invite.address,invite.port,end,stop);if(!sock)return false;
     auto ctx=createContext(false);if(!ctx)return false;
@@ -429,8 +602,9 @@ bool LanClient::connectPinned(const LanInvite& invite,std::string_view name,cons
     if(!certificatePin(cert.get(),actual)||
        CRYPTO_memcmp(actual.data(),invite.pin.data(),actual.size())!=0)return false;
     LanFrame hello;
-    const auto size=invite.token.size();
-    std::copy(invite.token.begin(),invite.token.end(),hello.bytes.begin());
+    const auto offset=phone?phoneHello.size():0,size=invite.token.size()+offset;
+    if(phone)std::copy(phoneHello.begin(),phoneHello.end(),hello.bytes.begin());
+    std::copy(invite.token.begin(),invite.token.end(),hello.bytes.begin()+offset);
     hello.bytes[size]='\n';
     std::copy(name.begin(),name.end(),hello.bytes.begin()+size+1);
     hello.size=static_cast<std::uint32_t>(size+1+name.size());
@@ -438,6 +612,25 @@ bool LanClient::connectPinned(const LanInvite& invite,std::string_view name,cons
     OPENSSL_cleanse(hello.bytes.data(),hello.bytes.size());
     LanFrame answer;
     if(!sent||!receiveFrame(ssl.get(),sock.value,answer,end,stop)||answer.view()!=ackWait)return false;
+    impl_->socket=std::move(sock);impl_->ctx=std::move(ctx);impl_->tls=std::move(ssl);return true;
+}
+bool LanClient::connectSupport(const LanInvite& invite,std::string_view name,const std::atomic<bool>* stop){
+    disconnect();
+    PskMaterial psk;
+    if(!impl_->network.ready||!safeName(name)||!psk.from(invite))return false;
+    const auto end=Clock::now()+4s;
+    auto sock=connectSocket(invite.address,invite.port,end,stop);if(!sock)return false;
+    auto ctx=createContext(false);if(!ctx||!configuredSupport(ctx.get(),false))return false;
+    Tls ssl(SSL_new(ctx.get()),SSL_free);
+    if(!ssl||SSL_set_app_data(ssl.get(),&psk)!=1||!attach(ssl.get(),sock.value)||
+       !tlsAction(ssl.get(),sock.value,[&]{return SSL_connect(ssl.get());},end,stop)||
+       !supportAuthenticated(ssl.get()))return false;
+    SSL_set_app_data(ssl.get(),nullptr);
+    // No password is ever transmitted as application data. The external
+    // TLS 1.3 PSK binder and both Finished messages authenticate the peer.
+    LanFrame answer;
+    if(!sendText(ssl.get(),sock.value,std::string("SUPPORT\t")+std::string(name),end,stop)||
+       !receiveFrame(ssl.get(),sock.value,answer,end,stop)||answer.view()!=ackWait)return false;
     impl_->socket=std::move(sock);impl_->ctx=std::move(ctx);impl_->tls=std::move(ssl);return true;
 }
 bool LanClient::awaitApproval(const std::atomic<bool>* stop){

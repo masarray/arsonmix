@@ -62,22 +62,47 @@ int main(int argc,char** argv){
         for(int i=0;i<c.getNumChildComponents();++i)self(self,*c.getChildComponent(i));
     };
     checkText(checkText,coordinator.workspace());checkText(checkText,coordinator.toolbar());
-    png(mixer,out.getChildFile("arsonlink-remote-idle-1078x890.png"));
-    auto* ask=buttonId("arsonlink.ask");require(ask&&ask->isShowing(),"owner action in dedicated workspace");ask->onClick();
-    auto* share=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.shareLink"));
-    require(share,"actual share field");
-    for(int i=0;i<100&&share->getText().isEmpty();++i){
+    png(mixer,out.getChildFile("arsonlink-support-idle-1078x890.png"));
+    auto* ask=buttonId("arsonlink.ask");require(ask&&ask->isShowing(),"actual owner action in dedicated workspace");ask->onClick();
+    auto* ownId=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.supportId"));
+    auto* ownPassword=dynamic_cast<juce::TextEditor*>(find(find,mixer,"arsonlink.supportPassword"));
+    require(ownId&&ownPassword,"actual ID and password fields");
+    for(int i=0;i<100&&ownPassword->getText().isEmpty();++i){
         coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
     }
-    require(bool(armix::remote::LanInvite::parsePrivateLink(share->getText().toStdString())),"real complete invite in UI");
+    require(ownId->getText().length()==10&&ownPassword->getText().length()==26&&
+        bool(armix::remote::LanInvite::parseSupportCredentials(ownId->getText().toStdString(),ownPassword->getText().toStdString())),"actual support credentials parse");
+    require(!find(find,mixer,"arsonlink.shareLink"),"support has no legacy QR/link");
+    auto* copy=buttonId("arsonlink.copyLink");require(copy&&copy->isEnabled(),"copy both actual credentials");
+    // Check actual owned UI copy semantics; never log credentials or archive
+    // screenshots of a live password. The sanitized sample replaces only
+    // the password field in raster output, not controller/session state.
+    copy->onClick();juce::String copiedId,copiedPassword;
+    require(NativeRemoteHelpPanel::parseSupportClipboard(juce::SystemClipboard::getTextFromClipboard(),copiedId,copiedPassword)&&
+        copiedId==ownId->getText()&&copiedPassword==ownPassword->getText(),"clipboard exact credential lines");
+    juce::SystemClipboard::copyTextToClipboard({});
     checkText(checkText,coordinator.workspace());
-    require(out.getChildFile("remote-invite-expected.tmp").replaceWithText(share->getText()),"exact QR screenshot comparison fixture");
-    png(mixer,out.getChildFile("arsonlink-remote-invite-1078x890.png"));
+    auto proof=[&](const juce::File& file){
+        auto image=mixer.createComponentSnapshot(mixer.getLocalBounds(),true,1.f);
+        juce::Graphics g(image);
+        auto box=mixer.getLocalArea(ownPassword,ownPassword->getLocalBounds()).reduced(2);
+        g.setColour(juce::Colour(0xff090f12));g.fillRect(box);
+        g.setColour(juce::Colour(0xff81edd3));g.setFont(18.f);
+        g.drawText("TEST PASSWORD - REDACTED",box.reduced(8,0),juce::Justification::centredLeft,true);
+        auto out=file.createOutputStream();require(bool(out)&&juce::PNGImageFormat().writeImageToStream(image,*out),"sanitized credential raster");
+    };
+    proof(out.getChildFile("arsonlink-support-credentials-1078x890.png"));
     mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
-    png(mixer,out.getChildFile("arsonlink-remote-invite-760x620.png"));
+    proof(out.getChildFile("arsonlink-support-credentials-760x620.png"));
     auto* stop=buttonId("arsonlink.stop");require(stop&&stop->isShowing(),"Stop present");stop->onClick();
     for(int i=0;i<100;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(10);}
-    require(share->getText().isEmpty(),"one-use secret removed after Stop");
+    require(ownId->getText().isEmpty()&&ownPassword->getText().isEmpty(),"one-use credentials removed after Stop");
+    require(NativeRemoteHelpPanel::parseSupportClipboard("ID: TEST-ID\r\nPassword: TEST-PASS\r\n",copiedId,copiedPassword)&&copiedId=="TEST-ID"&&copiedPassword=="TEST-PASS","clipboard CRLF");
+    require(!NativeRemoteHelpPanel::parseSupportClipboard("ID: x\nPassword: y\nextra",copiedId,copiedPassword)&&copiedId=="TEST-ID","clipboard rejects extra lines, outputs intact");
+    auto* phone=buttonId("arsonlink.mode.phone");require(phone&&phone->isShowing(),"separate HP context");
+    phone->onClick();require(!ownId->isShowing()&&!ownPassword->isShowing(),"HP context does not leak support credentials");
+    png(mixer,out.getChildFile("arsonlink-phone-unavailable-760x620.png"));
+    auto* help=buttonId("arsonlink.mode.help");require(help&&help->isShowing(),"separate help context");help->onClick();
     mixer.closeRemoteWorkspace();require(!coordinator.toolbar().isVisible()&&!coordinator.workspace().isVisible(),"return to mixer, context clears");
     mixer.setSize(1078,890);
     remoteTab->onClick();require(coordinator.workspace().isVisible(),"same retained Remote workspace reopens");

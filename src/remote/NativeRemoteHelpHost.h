@@ -52,9 +52,15 @@ public:
     NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
     NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
 
-    bool begin(std::string address){
+    bool begin(std::string address){return beginSession(std::move(address),LanAuth::pinnedInvite);}
+    bool beginSupport(std::string address){return beginSession(std::move(address),LanAuth::supportPsk);}
+    bool beginPhone(std::string address){return beginSession(std::move(address),LanAuth::phonePinned);}
+    bool beginSession(std::string address,LanAuth auth){
         if(!snapshot_||!dispatch_||generation_==UINT64_MAX||(session_&&!session_->done()))return false;
-        auto candidate=LanSession::start(std::move(address));if(!candidate)return false;
+        auto candidate=auth==LanAuth::supportPsk?LanSession::startSupport(std::move(address)):
+            auth==LanAuth::phonePinned?LanSession::startPhone(std::move(address)):LanSession::start(std::move(address));
+        if(!candidate)return false;
+        phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
         pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;
@@ -72,9 +78,9 @@ public:
         if(!session_||session_->phase()!=LanPhase::awaitingConsent||granted_)return false;
         const auto p=read();const auto raw=snapshot_?snapshot_():juce::var{};
         const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
-        if(!workspace||((!p||!p->admitted||!p->liveRosterVerified)&&!deviceEnabled_))return false;
+        if(!workspace||((!p||!p->admitted||!p->liveRosterVerified)&&(!deviceEnabled_||phone_)))return false;
         scope_.clear();scopeBootstrap_=!p||!p->admitted||!p->liveRosterVerified;
-        if(p)for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(c.role=="MAIN"&&p->mainAvailable))
+        if(p)for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(!phone_&&c.role=="MAIN"&&p->mainAvailable))
             scope_.push_back(ChannelId{c.id});
         workspace_=*workspace;
         expiresAt_=now()+2*60*60*1000; // explicit prototype session limit
@@ -177,7 +183,7 @@ public:
             const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
             if(!workspace||*workspace!=workspace_){stop();return;}
             if(scopeBootstrap_)if(const auto p=Projection::read(raw);p&&p->admitted&&p->liveRosterVerified){
-                for(const auto& c:p->channels)if((c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(c.role=="MAIN"&&p->mainAvailable))&&!inScope(ChannelId{c.id}))scope_.push_back(ChannelId{c.id});
+                for(const auto& c:p->channels)if((c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(!phone_&&c.role=="MAIN"&&p->mainAvailable))&&!inScope(ChannelId{c.id}))scope_.push_back(ChannelId{c.id});
                 scopeBootstrap_=false;
             }
             if(device_.busy())device_.service(*workspace,granted_,double(now()));
@@ -189,7 +195,16 @@ public:
         LanFrame frame;
         if(!session_->takeRequest(frame))return;
         std::uint64_t channel=0,page=0,sequence=0;
-        if(frame.view()=="CAPS"){reply(std::string("CAPS\t")+(deviceEnabled_?"1":"0")+"\t"+(rosterEnabled_?"1":"0"));return;}
+        if(frame.view()=="CAPS"){reply(std::string("CAPS\t")+(!phone_&&deviceEnabled_?"1":"0")+"\t"+(!phone_&&rosterEnabled_?"1":"0"));return;}
+        // Phone control is a separate session policy, not a support token.
+        // Only page readback and the explicitly authorized scalar subset
+        // can reach the existing canonical owner. No admin/detail or raw action.
+        if(phone_){
+            const auto cmd=decodeWire(frame.view(),generation_);
+            if(cmd.kind==WireKind::state){publishState(cmd.page);return;}
+            if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
+            reply("ERROR\tPHONE_ROLE_REJECTED");return;
+        }
         if(frame.view()=="IOSTATE"){
             const auto w=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             if(!deviceEnabled_||!w||*w!=workspace_){reply("IO_UNAVAILABLE");return;}
@@ -352,10 +367,11 @@ private:
         }
         return rows;
     }
+    static constexpr bool phoneOperation(Operation op) noexcept {return op==Operation::faderDb||op==Operation::pan||op==Operation::mute;}
     bool available(const Projection& p,const Intent& q)const{
         const auto* c=p.find(q.channel.value);
         const auto op=wireOperation(q.operation);
-        return p.admitted&&p.liveRosterVerified&&!p.logicalOnly&&c&&inScope(q.channel)&&!op.empty()&&
+        return (!phone_||phoneOperation(q.operation))&&p.admitted&&p.liveRosterVerified&&!p.logicalOnly&&c&&inScope(q.channel)&&!op.empty()&&
             p.allows(*c,juce::String(std::string(op)))&&p.workspace==workspace_;
     }
     bool reply(std::string_view text){
@@ -394,7 +410,7 @@ private:
         auto* fence=observeFence(*p,target(q));
         if(!fence){ack(q.sequence,"REJECTED_TARGET");return;}
         const auto rows=acceptedRows(*p);const Grant grant{Role::mix,workspace_,generation_,
-            expiresAt_,scope_,{},true,p->mainAvailable};
+            expiresAt_,scope_,{},!phone_,!phone_&&p->mainAvailable};
         AcceptedFrame frame{rev,rows,generation_,consumed,now()};
         frame.localControl={rev,target(q),fence->generation,fence->localEditing};
         const auto authorization=authorizeMutation(grant,frame,q);
@@ -509,12 +525,12 @@ private:
                 const auto* f=observeFence(*p,{op,ChannelId{c.id},0});
                 dst.setProperty(juce::Identifier(name),idText(f?f->generation:0));
                 dst.setProperty(juce::Identifier(juce::String(std::string(wireOperation(op)))+"Allowed"),
-                    p->admitted&&p->liveRosterVerified&&p->allows(c,juce::String(std::string(wireOperation(op))))&&f&&!f->localEditing);
+                    (!phone_||phoneOperation(op))&&p->admitted&&p->liveRosterVerified&&p->allows(c,juce::String(std::string(wireOperation(op))))&&f&&!f->localEditing);
             }
             channels.add(row);
         }
         for(const auto& e:p->edges){
-            if(e.primary||!e.enabled||!inScope(ChannelId{e.from})||!inScope(ChannelId{e.to}))continue;
+            if(phone_||e.primary||!e.enabled||!inScope(ChannelId{e.from})||!inScope(ChannelId{e.to}))continue;
             const auto i=ei++;if(i/pageEdges!=page)continue;
             juce::var row(new juce::DynamicObject());auto& dst=*row.getDynamicObject();
             dst.setProperty("id",idText(e.id));dst.setProperty("from",idText(e.from));dst.setProperty("to",idText(e.to));
@@ -537,6 +553,6 @@ private:
     std::map<TargetKey,Fence> fences_;
     std::optional<Pending> pending_;
     std::uint64_t generation_=0,nextFence_=0,lastSequence_=0,expiresAt_=0,workspace_=0,lastStateAt_=0,lastDeviceTicket_=0;
-    bool granted_=false,remoteDispatching_=false,deviceEnabled_=false,rosterEnabled_=false,scopeBootstrap_=false;
+    bool granted_=false,remoteDispatching_=false,deviceEnabled_=false,rosterEnabled_=false,scopeBootstrap_=false,phone_=false;
 };
 } // namespace armix::remote

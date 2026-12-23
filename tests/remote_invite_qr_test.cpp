@@ -8,9 +8,9 @@
 int main(int argc, char** argv) {
     using namespace armix::remote;
     if (argc != 2) return 1;
-    const std::string fixture = "arsonlink://192.168.1.8:43123/v1#" +
+    const std::string fixture = "arsonremote://192.168.1.8:43123/v1#" +
         std::string(64, 'a') + ":" + std::string(32, 'b');
-    if (makeRemoteInviteQrMatrix("") || makeRemoteInviteQrMatrix("https://example.invalid")) return 2;
+    if (makeRemoteInviteQrMatrix("") || makeRemoteInviteQrMatrix("https://example.invalid") || makeRemoteInviteQrMatrix("arsonlink://192.168.1.8:43123/v1#" + std::string(64, 'a') + ":" + std::string(32, 'b'))) return 2;
     auto qr = makeRemoteInviteQrMatrix(fixture);
     if (!qr || qr->dimension < 29) return 3;
     for (int y = 0; y < qr->dimension; ++y)

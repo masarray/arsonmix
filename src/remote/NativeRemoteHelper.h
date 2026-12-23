@@ -420,7 +420,8 @@ private:
         bool ok=false;
         try{
             LanClient c;
-            if(c.connectPinned(invite,name,&stop_)){
+            if(invite.auth==LanAuth::supportPsk?c.connectSupport(invite,name,&stop_):
+                invite.auth==LanAuth::phonePinned?c.connectPhone(invite,name,&stop_):c.connectPinned(invite,name,&stop_)){
                 phase_.store(HelperPhase::awaitingApproval,std::memory_order_release);
                 if(c.awaitApproval(&stop_)){
                     LanFrame caps;

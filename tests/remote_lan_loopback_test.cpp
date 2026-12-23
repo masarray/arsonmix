@@ -22,31 +22,80 @@ template<class Predicate> bool waitFor(Predicate predicate,std::chrono::millisec
     return predicate();
 }
 }
-int main(){
+void exercise(LanAuth auth){
+    const bool support=auth==LanAuth::supportPsk,phone=auth==LanAuth::phonePinned;
     LanFrame bounded;require(!LanFrame::make(std::string(LanFrame::limit+1,'x'),bounded),"oversized frame rejected");
     require(privateIpv4("127.0.0.1")&&privateIpv4("192.168.1.10")&&
             privateIpv4("172.16.1.1")&&privateIpv4("10.1.1.1"),"private addresses");
     require(!privateIpv4("0.0.0.0")&&!privateIpv4("8.8.8.8")&&
             !privateIpv4("192.168.001.1")&&!privateIpv4("172.32.1.1"),"public/wildcard rejected");
     require(!LanSession::start("0.0.0.0"),"wildcard listener forbidden");
-    auto session=LanSession::start("127.0.0.1");require(bool(session),"start worker");
+    auto session=support?LanSession::startSupport("127.0.0.1"):(phone?LanSession::startPhone("127.0.0.1"):LanSession::start("127.0.0.1"));
+    require(bool(session),"start worker");
     LanInvite invite;
     require(waitFor([&]{return session->invite(invite);}),"invite ready");
-    const auto link=invite.privateLink();
-    auto parsed=LanInvite::parsePrivateLink(link);
-    require(parsed&&parsed->pin==invite.pin&&parsed->token==invite.token&&parsed->port==invite.port,"strict link roundtrip");
-    require(!LanInvite::parsePrivateLink(link+"x")&&!LanInvite::parsePrivateLink("arsonlink://8.8.8.8:1/v1#abc"),"invalid link");
-    {
-        auto bad=invite;bad.pin[0]=bad.pin[0]=='0'?'1':'0';
-        LanClient client;require(!client.connectPinned(bad,"wrong pin"),"wrong certificate pin rejected");
-    }
-    {
-        auto bad=invite;bad.token[0]=bad.token[0]=='0'?'1':'0';
-        LanClient client;require(!client.connectPinned(bad,"wrong token"),"wrong invitation rejected");
+    auto connect=[&](LanClient& client,const LanInvite& credential,std::string_view name){
+        return support?client.connectSupport(credential,name):(phone?client.connectPhone(credential,name):client.connectPinned(credential,name));
+    };
+    if(support){
+        const auto id=invite.sessionId(), password=invite.password();
+        require(id.size()==10&&password.size()==26&&invite.privateLink().empty(),"support ID/password not a phone invite");
+        auto parsed=LanInvite::parseSupportCredentials(id,password);
+        require(parsed&&parsed->auth==LanAuth::supportPsk&&parsed->port==invite.port&&
+                parsed->address==invite.address&&parsed->token==invite.token&&parsed->pin==std::array<char,64>{},
+                "strict ID/password roundtrip");
+        require(!LanInvite::parseSupportCredentials("Z"+id.substr(1),password)&&
+                !LanInvite::parseSupportCredentials(id,"Z"+password.substr(1))&&
+                !LanInvite::parseSupportCredentials(id+"0",password)&&
+                !LanInvite::parseSupportCredentials(id,password.substr(1))&&
+                !LanInvite::parseSupportCredentials("0000000000",password)&&
+                !LanInvite::parseSupportCredentials("000000000!",password),"malformed, overflow and invalid endpoint reject");
+        auto group=[](std::string text){
+            for(auto& c:text)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+            text.insert(5,"-");return text;
+        };
+        auto grouped=LanInvite::parseSupportCredentials(group(id),group(password));
+        require(grouped&&grouped->token==invite.token&&grouped->port==invite.port,"copy/paste grouping and transcription");
+        {
+            auto bad=*parsed;bad.token[0]=bad.token[0]=='0'?'1':'0';
+            LanClient client;require(!client.connectSupport(bad,"wrong password"),"wrong PSK rejected");
+        }
+        {
+            // Deliberately present a legacy certificate client to this support
+            // endpoint with the same secret. Neither TLS nor app fallback is allowed.
+            auto phoneCredential=*parsed;phoneCredential.auth=LanAuth::phonePinned;phoneCredential.pin.fill('0');
+            LanClient client;require(!client.connectPhone(phoneCredential,"wrong role"),"phone pinned role cannot enter PSK listener");
+            require(!client.connectPinned(*parsed,"wrong API"),"typed support credential cannot enter pinned API");
+        }
+        invite=*parsed;
+    }else{
+        const auto link=phone?invite.phoneLink():invite.privateLink();
+        auto parsed=phone?LanInvite::parsePhoneLink(link):LanInvite::parsePrivateLink(link);
+        require(parsed&&parsed->auth==auth&&parsed->pin==invite.pin&&parsed->token==invite.token&&parsed->port==invite.port,"strict link roundtrip");
+        require(phone?(!LanInvite::parsePrivateLink(link)&&invite.privateLink().empty()):(!LanInvite::parsePhoneLink(link)&&invite.phoneLink().empty()),"schemes and credential types never interchangeable");
+        require(phone?!LanInvite::parsePhoneLink(link+"x"):!LanInvite::parsePrivateLink(link+"x"),"invalid suffix");
+        require(!LanInvite::parsePrivateLink("arsonlink://8.8.8.8:1/v1#abc")&&!LanInvite::parsePhoneLink("arsonremote://8.8.8.8:1/v1#abc"),"public link rejected");
+        {
+            auto bad=invite;bad.pin[0]=bad.pin[0]=='0'?'1':'0';
+            LanClient client;require(!connect(client,bad,"wrong pin"),"wrong certificate pin rejected");
+        }
+        {
+            auto bad=invite;bad.token[0]=bad.token[0]=='0'?'1':'0';
+            LanClient client;require(!connect(client,bad,"wrong token"),"wrong invitation rejected");
+        }
+        {
+            // A legacy TLS certificate endpoint must never cause a support
+            // client to send its secret or continue on certificate fallback.
+            auto cross=invite;cross.auth=phone?LanAuth::pinnedInvite:LanAuth::phonePinned;
+            LanClient client;
+            require(!client.connectSupport(invite,"wrong API"),"typed pinned invite cannot enter PSK API");
+            require(!(phone?client.connectPinned(cross,"wrong role"):client.connectPhone(cross,"wrong role")),
+                "same pin/token cannot cross phone/legacy hello roles");
+        }
     }
     std::atomic<bool> joined=false,approved=false,complete=false;
     std::thread helper([&]{
-        LanClient client;require(client.connectPinned(invite,"Local helper"),"authenticated invite");
+        LanClient client;require(connect(client,invite,"Local helper"),"authenticated invite");
         joined.store(true,std::memory_order_release);
         LanFrame request,answer;
         require(LanFrame::make("PING",request)&&!client.exchange(request,answer),"no commands before local consent");
@@ -66,6 +115,9 @@ int main(){
             session->phase()==LanPhase::awaitingConsent&&session->helperLabel()=="Local helper",
             "exact helper awaiting local consent");
     LanFrame request,answer;require(!session->takeRequest(request)&&!session->active(),"no control before consent");
+    {
+        LanClient stale;require(!connect(stale,invite,"duplicate helper"),"listener closed before owner consent");
+    }
     require(session->approve()&&!session->approve(),"single owner approval");
     require(waitFor([&]{return approved.load(std::memory_order_acquire);}),"connected");
     require(waitFor([&]{return session->takeRequest(request);}),"owner sees request");
@@ -96,5 +148,35 @@ int main(){
     session->stop();
     require(!session->active()&&!session->takeRequest(request),"immediate local revoke");
     helper.join();require(waitFor([&]{return session->done();}),"worker closes");
-    std::cout<<"ARSONLINK_TLS_PIN_CONSENT_TYPED_LOOPBACK_REPLAY_REVOKE_PASS\n";
+    {
+        LanClient stale;require(!connect(stale,invite,"expired helper"),"revoked credential cannot reconnect");
+    }
+    std::cout<<(support?"ARSONLINK_SUPPORT_PSK_DHE_ID_PASSWORD_CONSENT_TYPED_REPLAY_REVOKE_PASS\n":phone?"ARSONREMOTE_PHONE_TLS_PIN_ROLE_SEPARATION_LOOPBACK_PASS\n":"ARSONLINK_TLS_PIN_CONSENT_TYPED_LOOPBACK_REPLAY_REVOKE_PASS\n");
+}
+int main(){
+    const auto fixture=LanInvite::parseSupportCredentials("60N00GM7WG","01081G81860W40J2GB1G6GW3RG");
+    require(fixture&&fixture->address=="192.168.1.10"&&fixture->port==8080&&fixture->sessionId()=="60N00GM7WG"&&
+        std::string(fixture->token.data(),fixture->token.size())=="0102030405060708090a0b0c0d0e0f10","canonical byte/bit packing vector");
+    require(!LanInvite::parseSupportCredentials("081040G7WG","01081G81860W40J2GB1G6GW3RG"),"encoded public address rejected");
+    exercise(LanAuth::pinnedInvite);exercise(LanAuth::supportPsk);exercise(LanAuth::phonePinned);
+    // Independent fallback probe: even if the peer is a working certificate
+    // TLS listener and the caller supplied the same secret, support requires
+    // an external PSK-DHE session and never sends a legacy hello or token.
+    {
+        auto old=LanSession::start("127.0.0.1");LanInvite inv;
+        require(old&&waitFor([&]{return old->invite(inv);}),"certificate fallback fixture");
+        inv.auth=LanAuth::supportPsk;
+        LanClient client;require(!client.connectSupport(inv,"forged role"),"PSK client refuses negotiated certificate session");
+        require(old->phase()==LanPhase::inviting&&!old->active(),"no legacy authorization after failed support");
+        old->stop();require(waitFor([&]{return old->done();}),"fallback fixture closed");
+    }
+    {
+        auto limited=LanSession::startSupport("127.0.0.1");LanInvite inv;
+        require(limited&&waitFor([&]{return limited->invite(inv);}),"bounded attempts fixture");
+        auto wrong=inv;wrong.token[0]=wrong.token[0]=='0'?'1':'0';
+        for(int i=0;i<4;++i){LanClient client;require(!client.connectSupport(wrong,"wrong password"),"invalid PSK attempt denied");}
+        require(waitFor([&]{return limited->done();})&&!limited->active(),"bounded attempt budget consumes invitation");
+        LanClient stale;require(!stale.connectSupport(inv,"stale credential"),"correct password cannot revive exhausted invitation");
+    }
+    std::cout<<"ARSONLINK_SUPPORT_NO_CERT_FALLBACK_AND_BOUNDED_ATTEMPTS_PASS\n";
 }

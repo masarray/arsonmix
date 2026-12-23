@@ -3,7 +3,6 @@
 #include "../remote/NativeRemoteHelpHost.h"
 #include "../remote/NativeRemoteHelper.h"
 #include "NativeRemoteHelpPanel.h"
-#include "NativeRemoteInviteQr.h"
 #include "NativeRemoteMixerDeck.h"
 #include "NativeRemoteMixerDetail.h"
 #include "NativeRemoteFxParameters.h"
@@ -38,7 +37,7 @@ public:
         armix::remote::NativeRemoteDeviceGateway::LocalOwns deviceOwns={}):
         mixer_(mixer),art_(art),host_(std::move(snapshot),std::move(dispatch),std::move(owns),std::move(catalog),std::move(detailOwns),std::move(paramRead),std::move(paramWrite),std::move(rosterOwns),std::move(deviceInventory),std::move(deviceBuild),std::move(deviceApply),std::move(deviceCancel),std::move(deviceOwns)),ui_(mixer,art,true){
         ui_.ports.onStartInvite=[this]{start();};
-        ui_.ports.onJoin=[this](juce::String invite,juce::String name){join(invite,name);};
+        ui_.ports.onJoin=[this](juce::String id,juce::String password){join(id,password);};
         ui_.ports.onApprove=[this](Scope scope,std::uint64_t session,std::uint64_t revision){
             if(side_!=Side::owner||scope!=Scope::limitedTest||!current(session,revision)||face_.phase!=Phase::awaitingApproval)return;
             if(host_.approve()){face_.phase=Phase::connecting;face_.scope=Scope::limitedTest;publish();}
@@ -56,8 +55,10 @@ public:
             if(side_!=Side::owner||!link||!current(session,revision)||face_.phase!=Phase::inviting)return;
             armix::remote::LanInvite invite;
             if(host_.invite(invite)){
-                juce::SystemClipboard::copyTextToClipboard(juce::String(invite.privateLink()));
-                detail_="Undangan disalin. Kirim ke teman tepercaya.";publish();
+                const auto id=juce::String(invite.sessionId()),password=juce::String(invite.password());
+                if(id.isEmpty()||password.isEmpty())return;
+                juce::SystemClipboard::copyTextToClipboard("ID: "+id+"\nPassword: "+password);
+                detail_="ID dan password disalin. Kirim ke teman tepercaya.";publish();
             }
         };
         ui_.ports.onOpenMirror=[this](std::uint64_t s,std::uint64_t r){
@@ -99,10 +100,10 @@ public:
                 armix::remote::LanInvite invite;
                 if(!inviteReady_&&host_.invite(invite)){
                     inviteReady_=true;
-                    inviteLink_=juce::String::fromUTF8(invite.privateLink().c_str());
-                    inviteQr_=makeRemoteInviteQr(inviteLink_);
-                    phrase_=juce::String::fromUTF8(invite.pin.data()+56,8);
-                    detail_="Kirim undangan ke perangkat pada jaringan yang sama.";
+                    supportId_=juce::String(invite.sessionId());
+                    supportPassword_=juce::String(invite.password());
+                    phrase_.clear();
+                    detail_="Kirim ID dan password ke teman pada jaringan yang sama.";
                     publish();
                 }
                 break;
@@ -111,7 +112,7 @@ public:
                 if(face_.phase==Phase::inviting){
                     peer_=juce::String(host_.helperLabel());if(peer_.isEmpty())peer_="Teman";
                     face_.phase=Phase::awaitingApproval;face_.peerLabelRevision=1;
-                    inviteReady_=false;inviteLink_.clear();inviteQr_={};detail_.clear();publish();
+                    inviteReady_=false;supportId_.clear();supportPassword_.clear();detail_.clear();publish();
                 }
                 break;
             case LanPhase::active:
@@ -120,7 +121,7 @@ public:
             case LanPhase::ended:
             case LanPhase::failed:
                 face_.phase=host_.phase()==LanPhase::ended?Phase::ended:Phase::failed;
-                face_.scope=Scope::none;inviteReady_=false;inviteLink_.clear();inviteQr_={};
+                face_.scope=Scope::none;inviteReady_=false;supportId_.clear();supportPassword_.clear();
                 detail_="Akses bantuan sudah berhenti.";publish();break;
         }
     }
@@ -135,11 +136,11 @@ private:
         paramWindow_.reset();selectedParam_={};lastParamRevision_=0;
         detailWindow_.reset();selectedDetail_=lastDetailRevision_=0;ui_.showDeck(nullptr);deck_.reset();client_.reset();side_=side;++session_;revision_=1;
         face_={Phase::inviting,Scope::none,0,1};peer_.clear();phrase_.clear();detail_.clear();
-        inviteReady_=mirrorReady_=mirrorLive_=false;inviteLink_.clear();inviteQr_={};ending_=Phase::ended;lastDeckRevision_=0;
+        inviteReady_=mirrorReady_=mirrorLive_=false;supportId_.clear();supportPassword_.clear();ending_=Phase::ended;lastDeckRevision_=0;
     }
     void transitionEnding(){
         face_.phase=Phase::ending;face_.scope=Scope::none;inviteReady_=mirrorReady_=false;
-        inviteLink_.clear();inviteQr_={};ui_.showDeck(nullptr);
+        supportId_.clear();supportPassword_.clear();ui_.showDeck(nullptr);
         if(deck_&&client_)if(const auto v=client_->readback())publishDeck(*v);
         disableDetail();disableParam();disableAux();
         publish();
@@ -152,20 +153,19 @@ private:
         if(!canStart())return;
         auto address=juce::IPAddress::getLocalAddress(false).toString().toStdString();
         if(!armix::remote::privateIpv4(address))address="127.0.0.1";
-        if(!host_.begin(address))return;
+        if(!host_.beginSupport(address))return;
         prepare(Side::owner);
         detail_=address.starts_with("127.")?"Uji pada komputer ini saja.":"Menyiapkan undangan jaringan lokal.";
         ui_.begin({session_,revision_,face_},data(),side_);
     }
-    void join(const juce::String& link,const juce::String& name){
+    void join(const juce::String& id,const juce::String& password){
         if(!canStart())return;
-        const auto invite=armix::remote::LanInvite::parsePrivateLink(link.toStdString());
+        const auto invite=armix::remote::LanInvite::parseSupportCredentials(id.toStdString(),password.toStdString());
         prepare(Side::helper);
         peer_="Pemilik mixer";face_.peerLabelRevision=1;
         detail_="Menyambungkan ke mixer teman.";
         if(invite){
-            phrase_=juce::String::fromUTF8(invite->pin.data()+56,8);
-            client_=armix::remote::NativeRemoteHelper::start(*invite,name.toStdString());
+            client_=armix::remote::NativeRemoteHelper::start(*invite,"Teman ArSonMix");
         }
         ui_.begin({session_,revision_,face_},data(),side_);
         if(!client_){face_.phase=Phase::failed;detail_="Undangan tidak valid. Minta undangan baru.";publish();}
@@ -441,7 +441,7 @@ private:
     RemoteHelpViewData data()const{
         RemoteHelpViewData d;d.peerLabel=peer_;d.verificationPhrase=phrase_;d.detail=detail_;
         d.inviteReady=inviteReady_;d.mirrorReady=mirrorReady_;
-        if(inviteReady_){d.invitationLink=inviteLink_;d.invitationQr=inviteQr_;}
+        if(inviteReady_){d.supportId=supportId_;d.supportPassword=supportPassword_;}
         return d;
     }
     void publish(){++face_.detailRevision;++revision_;ui_.observe({session_,revision_,face_},data());}
@@ -458,8 +458,7 @@ private:
     std::uint64_t session_=0,revision_=0,lastDeckRevision_=0;
     Side side_=Side::owner;
     Phase ending_=Phase::ended;
-    juce::String peer_,phrase_,detail_,inviteLink_;
-    juce::Image inviteQr_;
+    juce::String peer_,phrase_,detail_,supportId_,supportPassword_;
     bool inviteReady_=false,mirrorReady_=false,mirrorLive_=false;
 };
 } // namespace armix::native_mixer

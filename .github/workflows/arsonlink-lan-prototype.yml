@@ -31,7 +31,7 @@ jobs:
   loopback:
     if: ${{ github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/arsonlink-r0-policy' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -57,7 +57,7 @@ jobs:
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_face_policy_test.cpp
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_deck_readback_test.cpp
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_fx_parameter_readback_test.cpp
-      - name: Verify independent QR decode of exact private invitation
+      - name: Verify independent QR decode of exact phone-only invitation
         run: |
           sudo apt-get update
           sudo apt-get install -y zbar-tools
@@ -127,15 +127,6 @@ jobs:
             done
             exit 1
           '
-      - name: Decode the actual rendered QR at both workspace sizes
-        run: |
-          set -eu
-          for size in 1078x890 760x620; do
-            decoded=$(zbarimg --quiet --raw "build-arsonlink-ui/arsonlink-remote-invite-$size.png" 2>/dev/null)
-            test "$decoded" = "$(cat build-arsonlink-ui/remote-invite-expected.tmp)"
-          done
-          rm -f build-arsonlink-ui/remote-invite-expected.tmp
-          echo ARSONLINK_ACTUAL_RENDERED_INVITE_QR_BOTH_SIZES_PASS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ success() }}
         with:

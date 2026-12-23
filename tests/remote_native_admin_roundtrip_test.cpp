@@ -39,7 +39,7 @@ int main(){
     auto wait=[&](auto predicate){auto end=std::chrono::steady_clock::now()+8s;while(std::chrono::steady_clock::now()<end){
         host.pump();if(predicate())return true;std::this_thread::sleep_for(3ms);
     }return false;};
-    assert(host.begin("127.0.0.1"));LanInvite invite;assert(wait([&]{return host.invite(invite);}));
+    assert(host.beginSupport("127.0.0.1"));LanInvite invite;assert(wait([&]{return host.invite(invite);}));
     auto client=NativeRemoteHelper::start(invite,"Admin tester");assert(client);
     assert(wait([&]{return host.phase()==LanPhase::awaitingConsent;}));assert(host.approve());
     assert(wait([&]{return client->deviceAvailable()&&client->rosterAvailable();}));
@@ -55,5 +55,28 @@ int main(){
     assert(wait([&]{auto v=client->deviceView();return v&&v->revision>=ack.minReadbackRevision&&v->data.getProperty("playback",{})==juce::var("USB");}));
     assert(rosterCalls==1&&deviceCalls==1);
     client->stop();host.stop();
+    assert(wait([&]{return host.done()&&client->done();}));
     std::cout<<"ARSONLINK_R4_ADMIN_DEVICE_TLS_RECEIPTS_PASS\n";
+    assert(host.beginPhone("127.0.0.1"));LanInvite phone;assert(wait([&]{return host.invite(phone);}));
+    auto parsed=LanInvite::parsePhoneLink(phone.phoneLink());assert(parsed);
+    std::atomic<bool> phoneDone=false;
+    std::thread phoneClient([&]{
+        LanClient c;assert(c.connectPhone(*parsed,"HP test"));assert(c.awaitApproval());
+        auto ask=[&](std::string_view q){LanFrame request,answer;assert(LanFrame::make(q,request));assert(c.exchange(request,answer));return std::string(answer.view());};
+        assert(ask("CAPS")=="CAPS\t0\t0");
+        auto state=juce::JSON::parse(juce::String(ask("STATE\t0")));
+        assert(state.getProperty("schema",{})==juce::var("arsonlink.state.v2"));
+        auto channels=state.getProperty("channels",{});assert(channels.size()==2&&state.getProperty("edges",{}).size()==0);
+        auto row=channels[0];assert(row.getProperty("id",{})==juce::var("1"));
+        assert(row.getProperty("SET_FADERAllowed",{})==juce::var(true));
+        assert(row.getProperty("SET_SOLOAllowed",{})==juce::var(false));
+        assert(ask("IOSTATE")=="ERROR\tPHONE_ROLE_REJECTED");
+        assert(ask("ROSTER\t0")=="ERROR\tPHONE_ROLE_REJECTED");
+        assert(ask("EDIT\tinvalid")=="ERROR\tPHONE_ROLE_REJECTED");
+        phoneDone.store(true);
+    });
+    assert(wait([&]{return host.phase()==LanPhase::awaitingConsent;}));assert(host.approve());
+    assert(wait([&]{return phoneDone.load();}));phoneClient.join();host.stop();
+    assert(rosterCalls==1&&deviceCalls==1);
+    std::cout<<"ARSONLINK_PHONE_ROLE_NATIVE_AUTHORIZATION_PASS\n";
 }

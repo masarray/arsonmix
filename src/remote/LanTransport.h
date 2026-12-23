@@ -21,14 +21,25 @@ struct LanFrame final {
     static bool make(std::string_view s,LanFrame& out) noexcept;
     std::string_view view()const noexcept {return size<=bytes.size()?std::string_view(bytes.data(),size):std::string_view{};}
 };
+// The pinned invite is retained only for private transport tests / future native phone pairing.
+// Friend support uses independent, high-entropy TLS 1.3 PSK-DHE credentials.
+enum class LanAuth : std::uint8_t { pinnedInvite, supportPsk, phonePinned };
 // Ephemeral invitation: show/share privately only; never log or persist.
 struct LanInvite final {
     std::string address;
     std::uint16_t port=0;
     std::array<char,64> pin{};   // certificate SHA256 hex, exact native pin
-    std::array<char,32> token{}; // 128-bit cryptographic random challenge
+    std::array<char,32> token{}; // 128-bit cryptographic random challenge or dedicated support PSK
+    LanAuth auth=LanAuth::pinnedInvite;
     std::string privateLink()const;
     static std::optional<LanInvite> parsePrivateLink(std::string_view text);
+    std::string phoneLink()const;
+    static std::optional<LanInvite> parsePhoneLink(std::string_view text);
+    // Canonical Crockford Base32 forms (10-character endpoint, 26-character secret).
+    // ID is public LAN session location, not a persistent device identity or internet address.
+    std::string sessionId()const;
+    std::string password()const;
+    static std::optional<LanInvite> parseSupportCredentials(std::string_view id,std::string_view password);
 };
 // State lives entirely outside the mixer callback. No worker references to
 // native windows, processors or engine. One CONTROL producer/consumer per
@@ -36,6 +47,8 @@ struct LanInvite final {
 class LanSession final {
 public:
     static std::shared_ptr<LanSession> start(std::string address);
+    static std::shared_ptr<LanSession> startSupport(std::string address);
+    static std::shared_ptr<LanSession> startPhone(std::string address);
     LanPhase phase()const noexcept {return phase_.load(std::memory_order_acquire);}
     bool active()const noexcept {return phase()==LanPhase::active&&
         consent_.load(std::memory_order_acquire)==1&&!stop_.load(std::memory_order_acquire);}
@@ -48,11 +61,13 @@ public:
     void stop()noexcept;
     bool takeRequest(LanFrame&)noexcept;
     bool respond(const LanFrame&)noexcept;
-    ~LanSession()=default;
+    ~LanSession();
 private:
-    explicit LanSession(std::string address):address_(std::move(address)){}
+    explicit LanSession(std::string address,LanAuth auth):address_(std::move(address)),auth_(auth){}
+    static std::shared_ptr<LanSession> startMode(std::string,LanAuth);
     void run()noexcept;
     std::string address_;
+    const LanAuth auth_;
     LanInvite invite_;
     std::array<char,65> label_{};
     std::atomic<bool> inviteReady_{false},labelReady_{false},stop_{false},done_{false};
@@ -69,10 +84,13 @@ public:
     LanClient(const LanClient&)=delete;
     LanClient& operator=(const LanClient&)=delete;
     bool connectPinned(const LanInvite&,std::string_view selfAssertedName,const std::atomic<bool>* stop=nullptr);
+    bool connectPhone(const LanInvite&,std::string_view selfAssertedName,const std::atomic<bool>* stop=nullptr);
+    bool connectSupport(const LanInvite&,std::string_view selfAssertedName,const std::atomic<bool>* stop=nullptr);
     bool awaitApproval(const std::atomic<bool>* stop=nullptr);
     bool exchange(const LanFrame&,LanFrame&,const std::atomic<bool>* stop=nullptr);
     void disconnect()noexcept;
 private:
+    bool connectPinnedMode(const LanInvite&,LanAuth,std::string_view,const std::atomic<bool>*);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
