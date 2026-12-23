@@ -1,13 +1,13 @@
-name: Beta.11 incident - protected-volume Defender scan
+name: Beta.10 incident - protected-volume Defender scan
 on:
   push:
-    branches: [qualification/browser-runtime-integrity-av]
+    branches: [qualification/beta10-incident-exposure]
 permissions:
   actions: read
   contents: read
 jobs:
   scan:
-    name: Verify and scan Beta.11 exact Runtime + Setup (${{ matrix.runner }})
+    name: Verify and scan Beta.10 exact Runtime + Setup (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     strategy:
@@ -15,9 +15,9 @@ jobs:
       matrix:
         include:
           - runner: windows-11-arm
-            artifact: 17608119368
-            digest: 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2
-            source: 0fb1153ba2e01e0d08ba94efa551faa36a7450fd
+            artifact: 17601393544
+            digest: 8e254eda5d11a71912a957fa19e23affae6028079ba6a376fc7a71c41c43de76
+            source: a09af5e4a34ecaecb6b2c5d4e83d942b65e48799
     steps:
       - name: Verify scan engine and update signatures
         shell: pwsh
@@ -106,13 +106,13 @@ jobs:
             # Download the immutable candidate archive, not an installer executed on the host.
             # The public Setup digest was previously verified and attested. Verify actual bytes again.
             $candidate = Join-Path $root 'setup-candidate.zip'
-            curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $candidate "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17610767042/zip"
+            curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $candidate "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17601183826/zip"
             if ($LASTEXITCODE -ne 0) { throw 'SETUP_ARCHIVE_DOWNLOAD_FAILED' }
-            if ((Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7329820f3c5e10f7c6e16ca70ca3e5f62cefa173aece5e12c768f4923d918883') { throw 'SETUP_ARCHIVE_HASH_MISMATCH' }
+            if ((Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'dc7c81be5a97f737f6247d995ef9fb7ca64f14e379df771b13d1cebf86df86e1') { throw 'SETUP_ARCHIVE_HASH_MISMATCH' }
             $candidateDir = Join-Path $payload 'setup-candidate'
             Expand-Archive -LiteralPath $candidate -DestinationPath $candidateDir
             $setup = Join-Path $candidateDir 'ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe'
-            if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a8781a865e940492ced6c5c413002c980892c1645583b1be5cdc906c2803aa5f') { throw 'PUBLIC_SETUP_HASH_MISMATCH' }
+            if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6') { throw 'PUBLIC_SETUP_HASH_MISMATCH' }
             Write-Host 'EXACT_PUBLIC_SETUP_SHA256_VERIFIED_NO_EXECUTION'
             # Verify actual scanner coverage. Hosted image configuration may exclude
             # paths; don't modify it, don't count an excluded path as scanned.
