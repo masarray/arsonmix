@@ -480,6 +480,10 @@ public:
         }
         return {};
     }
+    void setPresentationOccluded(bool occluded){
+        if(presentationOccluded==occluded)return;
+        presentationOccluded=occluded;syncVisibility();
+    }
     void setOverlayAvailable(bool available){
         if(overlayAvailable==available)return;
         overlayAvailable=available;
@@ -1166,7 +1170,7 @@ private:
         }
     };
     void syncVisibility(){
-        const bool wanted=overlayAvailable&&!dismissed;
+        const bool wanted=overlayAvailable&&!dismissed&&!presentationOccluded;
         if(isVisible()==wanted)return;
         setVisible(wanted);
         if(!wanted){stopTimer();return;}
@@ -1472,7 +1476,7 @@ private:
     juce::uint32 started=0,motionStarted=0,life=0;
     bool recommendedStartup=false;
     StartupPurpose startupPurpose=StartupPurpose::output;
-    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false;
+    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false,presentationOccluded=false;
     juce::String dismissedHint;
 };
 } // namespace armix::native_mixer

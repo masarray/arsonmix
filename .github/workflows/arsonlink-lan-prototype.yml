@@ -107,7 +107,7 @@ jobs:
       - name: Install graphics-only native qualification dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils ninja-build
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils ninja-build zbar-tools
       - name: Configure isolated ArSonLink GUI (no product app/CEF/installer)
         run: cmake -G Ninja -S tools/arsonlink_native_probe -B build-arsonlink-ui -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -g0" -DJUCE_ROOT="$PWD/juce-test"
       - name: Build only remote native view/coordinator
@@ -127,6 +127,15 @@ jobs:
             done
             exit 1
           '
+      - name: Decode the actual rendered QR at both workspace sizes
+        run: |
+          set -eu
+          for size in 1078x890 760x620; do
+            decoded=$(zbarimg --quiet --raw "build-arsonlink-ui/arsonlink-remote-invite-$size.png" 2>/dev/null)
+            test "$decoded" = "$(cat build-arsonlink-ui/remote-invite-expected.tmp)"
+          done
+          rm -f build-arsonlink-ui/remote-invite-expected.tmp
+          echo ARSONLINK_ACTUAL_RENDERED_INVITE_QR_BOTH_SIZES_PASS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ success() }}
         with:

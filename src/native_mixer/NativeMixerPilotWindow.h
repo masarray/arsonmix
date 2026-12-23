@@ -1504,6 +1504,9 @@ public:
         const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
         assistantSafeArea=petArea;
         const bool floating=syncOwnedAssistant();
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        smartIoToast.setPresentationOccluded(remoteWorkspaceShowing());
+#endif
         if(!floating)smartIoToast.placeIn(petArea,toastWidth);
         smartIoToast.setOverlayAvailable(nativeSelected&&(floating||
             (toastWidth>=NativeSmartIoToast::minimumWidth&&petArea.getHeight()>=NativeSmartIoToast::preferredHeight)));

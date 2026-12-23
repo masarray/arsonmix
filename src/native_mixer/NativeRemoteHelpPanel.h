@@ -134,7 +134,7 @@ public:
     void resized()override{
         auto r=getLocalBounds().reduced(2);
         if(stop.isVisible()){stop.setBounds(r.removeFromRight(juce::jmin(86,r.getWidth()/3)));r.removeFromRight(3);}
-        open.setBounds(r.withTrimmedLeft(15));
+        open.setBounds(r.removeFromLeft(juce::jmin(310,r.getWidth())).withTrimmedLeft(15));
     }
     void paint(juce::Graphics& g)override{
         if(getLocalBounds().isEmpty())return;
@@ -224,7 +224,7 @@ public:
         face=remote_help::makeFace(next);
         qr=(where==Side::owner&&phase==Phase::inviting&&d.inviteReady)?d.invitationQr:juce::Image();
         auto actualLink=(where==Side::owner&&phase==Phase::inviting&&d.inviteReady)?d.invitationLink:juce::String{};
-        if(shareLink.getText()!=actualLink)shareLink.setText(actualLink,false);
+        if(shareLink.getText()!=actualLink){shareLink.setText(actualLink,false);shareLink.setCaretPosition(0);}
         auto peer=remote_help::boundedText(d.peerLabel,64);
         auto phrase=remote_help::boundedText(d.verificationPhrase,64);
         auto description=remote_help::boundedText(d.detail,180);
@@ -278,8 +278,8 @@ public:
         setLabel(heading,title);setLabel(summary,sub);setLabel(status,state);setLabel(detail,message);
         status.setColour(juce::Label::textColourId,remote_help::toneColour(face.tone));
         setLabel(code,face.copyCode?remote_help::boundedText(d.inviteCode,64):
-            face.copyLink?L("Invitation ready","Undangan siap"):juce::String{});
-        setLabel(codeCaption,face.copyCode?L("HELP CODE","KODE BANTUAN"):L("HELP INVITATION","UNDANGAN BANTUAN"));
+            face.copyLink?L("Connection link","Tautan koneksi"):juce::String{});
+        setLabel(codeCaption,face.copyCode?L("HELP CODE","KODE BANTUAN"):L("SCAN QR OR COPY LINK","PINDAI QR ATAU SALIN TAUTAN"));
         setLabel(codeNote,L("Single use | time limited","Sekali pakai | terbatas waktu"));
         caption(ask,armix::remote::terminal(phase)?L("Request help again","Minta bantuan lagi"):L("Request help","Minta bantuan"));
         caption(help,L("Help a friend","Bantu teman"));
@@ -316,6 +316,14 @@ public:
                 g.reduceClipRegion(shape);art.drawUtilityMetal(g,card);
             }
         }else art.drawUtilityMetal(g,getLocalBounds());
+        if(!statusBox.isEmpty()){
+            NativePanelLook::lcd(g,statusBox.toFloat(),juce::Colour(0xff0a1519),
+                juce::Colour(0xff152529),juce::Colour(0xff32474e));
+            g.setColour(remote_help::toneColour(face.tone));
+            g.fillEllipse(float(statusBox.getX()+10),float(statusBox.getCentreY()-4),8.f,8.f);
+        }
+        if(!codeBox.isEmpty())NativePanelLook::lcd(g,codeBox.toFloat(),juce::Colour(0xff070f12),
+            juce::Colour(0xff111d21),juce::Colour(0xff344950));
         if(qr.isValid()&&!qrBox.isEmpty()){
             // Exact integer-scale modules; no interpolation, no fabricated QR.
             juce::Graphics::ScopedSaveState state(g);
@@ -328,14 +336,6 @@ public:
                 g.drawImage(qr,modules.toFloat(),juce::RectanglePlacement::stretchToFit);
             }
         }
-        if(!statusBox.isEmpty()){
-            NativePanelLook::lcd(g,statusBox.toFloat(),juce::Colour(0xff0a1519),
-                juce::Colour(0xff152529),juce::Colour(0xff32474e));
-            g.setColour(remote_help::toneColour(face.tone));
-            g.fillEllipse(float(statusBox.getX()+10),float(statusBox.getCentreY()-4),8.f,8.f);
-        }
-        if(!codeBox.isEmpty())NativePanelLook::lcd(g,codeBox.toFloat(),juce::Colour(0xff070f12),
-            juce::Colour(0xff111d21),juce::Colour(0xff344950));
         if(!greeting.isEmpty())paintGreeting(g);
     }
 private:

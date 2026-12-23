@@ -71,6 +71,7 @@ int main(int argc,char** argv){
     }
     require(bool(armix::remote::LanInvite::parsePrivateLink(share->getText().toStdString())),"real complete invite in UI");
     checkText(checkText,coordinator.workspace());
+    require(out.getChildFile("remote-invite-expected.tmp").replaceWithText(share->getText()),"exact QR screenshot comparison fixture");
     png(mixer,out.getChildFile("arsonlink-remote-invite-1078x890.png"));
     mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
     png(mixer,out.getChildFile("arsonlink-remote-invite-760x620.png"));
