@@ -5,6 +5,9 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - 'src/remote/**'
+      - 'src/native_mixer/*RemoteHelp*'
+      - 'tests/remote_help_face_policy_test.cpp'
+      - 'tests/remote_native_adapter_test.cpp'
       - 'engine/remote/**'
       - 'tests/remote_lan_loopback_test.cpp'
       - '.github/workflows/arsonlink-lan-prototype.yml'
@@ -17,7 +20,7 @@ jobs:
   loopback:
     if: ${{ github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/arsonlink-r0-policy' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -40,5 +43,22 @@ jobs:
             $(pkg-config --cflags --libs openssl) -o "$RUNNER_TEMP/arsonlink-loopback"
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_intent_policy_test.cpp
           c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_presentation_test.cpp
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_face_policy_test.cpp
       - name: Run private loopback TLS/permission roundtrip
         run: timeout 35s "$RUNNER_TEMP/arsonlink-loopback"
+
+      - name: Checkout exact canonical JUCE dependency
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: juce-test
+          persist-credentials: false
+      - name: Compile JUCE-core canonical control adapter
+        run: |
+          set -eux
+          c++ -std=c++20 -O0 -pthread -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 \
+            -Ijuce-test/modules tests/remote_native_adapter_test.cpp src/remote/LanTransport.cpp \
+            juce-test/modules/juce_core/juce_core.cpp juce-test/modules/juce_core/juce_core_CompilationTime.cpp \
+            $(pkg-config --cflags --libs openssl) -ldl -lrt -o "$RUNNER_TEMP/arsonlink-native-adapter"
+          timeout 35s "$RUNNER_TEMP/arsonlink-native-adapter"

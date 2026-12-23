@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "LanTransport.h"
+#include "../../engine/remote/RemoteWireCodec.h"
+#include "../native_mixer/CanonicalMixerProjection.h"
+#include <chrono>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <tuple>
+#include <unordered_map>
+#include <vector>
+
+namespace armix::remote {
+// CONTROL owner adapter. A real ConsoleWindow supplies approvedNativeSnapshot,
+// handleApprovedNativeControl and exact terminal ACK callbacks. This class
+// never touches the engine from a worker and never dispatches generic actions.
+class NativeRemoteHelpHost final {
+    using Projection=armix::native_mixer::MixerProjection;
+    using Value=std::variant<double,bool>;
+    using TargetKey=std::tuple<Operation,std::uint64_t,std::uint64_t>;
+    struct Fence {Value last{};std::uint64_t generation=0;bool initialized=false,localEditing=false;};
+    struct Pending {
+        Intent intent;
+        juce::String id;
+        std::uint64_t started=0;
+        enum class Result { awaiting,accepted,rejected } result=Result::awaiting;
+    };
+public:
+    using Snapshot=std::function<juce::var()>;
+    using Dispatch=std::function<void(const juce::var&)>;
+    NativeRemoteHelpHost(Snapshot snapshot,Dispatch dispatch):
+        snapshot_(std::move(snapshot)),dispatch_(std::move(dispatch)){}
+    ~NativeRemoteHelpHost(){stop();}
+    NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
+    NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
+
+    bool begin(std::string address){
+        if(!snapshot_||!dispatch_||generation_==UINT64_MAX||(session_&&!session_->done()))return false;
+        auto candidate=LanSession::start(std::move(address));if(!candidate)return false;
+        session_=std::move(candidate);++generation_;
+        pending_.reset();granted_=false;scope_.clear();fences_.clear();
+        nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;
+        return true;
+    }
+    std::uint64_t generation()const noexcept{return generation_;}
+    LanPhase phase()const noexcept{return session_?session_->phase():LanPhase::ended;}
+    bool invite(LanInvite& out)const{return session_&&session_->invite(out);}
+    std::string helperLabel()const{return session_?session_->helperLabel():std::string{};}
+    // Prototype approval binds all existing implemented input/group/return
+    // controls in this workspace. Label it limitedTest until MAIN, device,
+    // routing/FX, project and offline logical command coverage is completed.
+    bool approve(){
+        if(!session_||session_->phase()!=LanPhase::awaitingConsent||granted_)return false;
+        const auto p=read();if(!p)return false;
+        scope_.clear();
+        for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")
+            scope_.push_back(ChannelId{c.id});
+        workspace_=p->workspace;
+        expiresAt_=now()+2*60*60*1000; // explicit prototype session limit
+        granted_=true;
+        if(session_->approve())return true;
+        granted_=false;scope_.clear();return false;
+    }
+    void decline()noexcept{
+        granted_=false;pending_.reset();if(session_)session_->decline();
+    }
+    void stop()noexcept{
+        // CONTROL lease dies immediately. No blocking network join or audio change.
+        granted_=false;pending_.reset();if(session_)session_->stop();
+    }
+    bool remoteDispatching()const noexcept{return remoteDispatching_;}
+    // Feed local canonical scalar intents at the real owner, not from a
+    // network callback. For continuous GUI gestures the begin/end hooks
+    // below must additionally be connected before broad product admission.
+    void noteLocalIntent(const juce::var& request){
+        if(!granted_||remoteDispatching_)return;
+        const auto id=armix::native_mixer::decimalId(request.getProperty("targetChannelId",{}));
+        if(!id)return;
+        const auto op=request.getProperty("operation",{}).toString().toStdString();
+        for(const auto candidate:{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo,
+                                 Operation::sendGain,Operation::sendEnabled}){
+            if(op!=wireOperation(candidate))continue;
+            const auto edge=sendOperation(candidate)?armix::native_mixer::decimalId(
+                request.getProperty("payload",{}).getProperty("edgeId",{})):std::optional<std::uint64_t>(0);
+            if(!edge)return;
+            if(auto* f=findFence({candidate,ChannelId{*id},*edge}))rotate(*f);
+            return;
+        }
+    }
+    void localGesture(const ControlTarget& key,bool active){
+        if(!granted_)return;
+        if(!inScope(key.channel))return;
+        const auto p=read();if(!p)return;
+        if(auto* f=observeFence(*p,key)){
+            if(f->localEditing==active)return;
+            rotate(*f);f->localEditing=active;
+        }
+    }
+    // Called by the canonical deliverApprovedMixerAck on the same CONTROL
+    // thread. Suppress this ACK from the desktop's request-id UI gate; the
+    // desktop later receives normal actual readback.
+    bool acceptAck(const juce::var& ack){
+        if(!pending_||ack.getProperty("requestId",{})!=juce::var(pending_->id))return false;
+        if(pending_->result==Pending::Result::awaiting){
+            pending_->result=ack.getProperty("status",{})==juce::var("ACCEPTED")?
+                Pending::Result::accepted:Pending::Result::rejected;
+        }
+        return true;
+    }
+    // Call from the existing JUCE message timer, once per tick. One bounded
+    // network request or pending receipt; no loops/waits for I/O.
+    void pump(){
+        if(!granted_||!session_)return;
+        if(session_->done()||now()>=expiresAt_){stop();return;}
+        if(!session_->active())return;
+        if(pending_){settlePending();return;}
+        LanFrame frame;
+        if(!session_->takeRequest(frame))return;
+        const auto cmd=decodeWire(frame.view(),generation_);
+        if(cmd.kind==WireKind::invalid){reply("ERROR\tINVALID_REQUEST");return;}
+        if(cmd.kind==WireKind::state){publishState(cmd.page);return;}
+        dispatchScalar(cmd.intent);
+    }
+private:
+    static std::uint64_t now()noexcept {
+        using namespace std::chrono;
+        return static_cast<std::uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    }
+    static TargetKey key(const ControlTarget& t){return {t.operation,t.channel.value,t.edge};}
+    static ControlTarget target(const Intent& q){return {q.operation,q.channel,q.edge};}
+    static Revision revision(const Projection& p){return {p.workspace,p.epoch,p.revision,p.roster};}
+    bool inScope(ChannelId id)const {return std::find(scope_.begin(),scope_.end(),id)!=scope_.end();}
+    std::optional<Projection> read()const {
+        if(!snapshot_)return {};
+        return Projection::read(snapshot_());
+    }
+    Fence* findFence(const ControlTarget& t){
+        const auto it=fences_.find(key(t));return it==fences_.end()?nullptr:&it->second;
+    }
+    void rotate(Fence& f){
+        if(nextFence_==UINT64_MAX){stop();f.generation=0;return;}
+        f.generation=++nextFence_;
+    }
+    static std::optional<Value> valueOf(const Projection& p,const ControlTarget& t){
+        const auto* c=p.find(t.channel.value);
+        if(!c||!c->known)return {};
+        switch(t.operation){
+            case Operation::faderDb:return Value(double(c->db));
+            case Operation::pan:return Value(double(c->pan));
+            case Operation::mute:return Value(c->mute);
+            case Operation::solo:return Value(c->solo);
+            case Operation::sendGain:
+            case Operation::sendEnabled:
+                for(const auto& e:p.edges)if(e.id==t.edge&&e.from==t.channel.value&&!e.primary&&e.enabled)
+                    return t.operation==Operation::sendGain?Value(e.gain):Value(e.sendEnabled);
+                return {};
+        }
+        return {};
+    }
+    Fence* observeFence(const Projection& p,const ControlTarget& t){
+        const auto value=valueOf(p,t);if(!value)return nullptr;
+        auto* found=findFence(t);
+        if(!found){
+            // Bound to accepted graph maxima, no client-created arbitrary keys.
+            if(fences_.size()>=40000)return nullptr;
+            found=&fences_.try_emplace(key(t)).first->second;
+        }
+        if(!found->initialized||found->last!=*value){
+            rotate(*found);found->last=*value;found->initialized=true;
+        }
+        return found->generation?found:nullptr;
+    }
+    static mixer::ChannelRole role(const juce::String& label){
+        using R=mixer::ChannelRole;
+        if(label=="GROUP")return R::group;if(label=="FX_RETURN")return R::fxReturn;
+        if(label=="MAIN")return R::main;if(label=="MONITOR")return R::monitor;
+        return R::input;
+    }
+    static std::vector<mixer::ChannelStripDefinition> acceptedRows(const Projection& p){
+        std::vector<mixer::ChannelStripDefinition> rows;rows.reserve(p.channels.size());
+        std::unordered_map<std::uint64_t,std::size_t> byId;byId.reserve(p.channels.size());
+        for(const auto& c:p.channels){
+            byId.emplace(c.id,rows.size());mixer::ChannelStripDefinition row;
+            row.id={c.id};row.role=role(c.role);rows.push_back(std::move(row));
+        }
+        for(const auto& e:p.edges){
+            if(!e.enabled)continue;
+            const auto at=byId.find(e.from);
+            if(at!=byId.end())rows[at->second].sends.push_back({ChannelId{e.to},float(e.gain),
+                e.tap=="PRE_FADER",0.f,e.primary,e.id,e.sendEnabled});
+        }
+        return rows;
+    }
+    bool available(const Projection& p,const Intent& q)const{
+        const auto* c=p.find(q.channel.value);
+        const auto op=wireOperation(q.operation);
+        return p.admitted&&p.liveRosterVerified&&!p.logicalOnly&&c&&inScope(q.channel)&&!op.empty()&&
+            p.allows(*c,juce::String(std::string(op)))&&p.workspace==workspace_;
+    }
+    bool reply(std::string_view text){
+        LanFrame frame;
+        if(!session_||!session_->active()||!LanFrame::make(text,frame)||!session_->respond(frame)){
+            stop();return false;
+        }
+        return true;
+    }
+    void ack(std::uint64_t seq,std::string_view status){
+        (void)reply("ACK\t"+std::to_string(seq)+"\t"+std::string(status));
+    }
+    void dispatchScalar(const Intent& q){
+        const auto consumed=lastSequence_;
+        if(!q.sequence||q.sequence<=consumed){ack(q.sequence,"REJECTED_REPLAY");return;}
+        lastSequence_=q.sequence;
+        const auto p=read();
+        if(!p||!available(*p,q)){ack(q.sequence,"REJECTED_NOT_AVAILABLE");return;}
+        const auto rev=revision(*p);
+        if(rev!=q.observed){ack(q.sequence,"REJECTED_STALE_REVISION");return;}
+        // Resolve only an actual target; current canonical graph owns identities.
+        auto* fence=observeFence(*p,target(q));
+        if(!fence){ack(q.sequence,"REJECTED_TARGET");return;}
+        const auto rows=acceptedRows(*p);const Grant grant{Role::mix,workspace_,generation_,
+            expiresAt_,scope_,{},true};
+        AcceptedFrame frame{rev,rows,generation_,consumed,now()};
+        frame.localControl={rev,target(q),fence->generation,fence->localEditing};
+        const auto authorization=authorizeMutation(grant,frame,q);
+        if(authorization!=Fault::none){
+            ack(q.sequence,authorization==Fault::localOwner?"REJECTED_LOCAL_EDIT":
+                authorization==Fault::staleControl?"REJECTED_REFRESH":"REJECTED_POLICY");return;
+        }
+        // Remote cannot supply request id, native arguments, raw operation,
+        // channel revision, endpoint path or arbitrary action.
+        juce::var request(new juce::DynamicObject()),payload(new juce::DynamicObject());
+        auto& out=*request.getDynamicObject();auto& args=*payload.getDynamicObject();
+        const auto id="arsonlink-"+juce::String(std::to_string(generation_))+"-"+juce::String(std::to_string(q.sequence));
+        out.setProperty("requestId",id);out.setProperty("deviceEpoch",armix::native_mixer::decimalText(rev.device));
+        out.setProperty("baseGraphRevision",armix::native_mixer::decimalText(rev.graph));
+        out.setProperty("baseRosterRevision",armix::native_mixer::decimalText(rev.roster));
+        out.setProperty("targetChannelId",armix::native_mixer::decimalText(q.channel.value));
+        out.setProperty("operation",juce::String(std::string(wireOperation(q.operation))));
+        const auto* scalar=std::get_if<double>(&q.value);
+        if(sendOperation(q.operation)){
+            args.setProperty("edgeId",armix::native_mixer::decimalText(q.edge));
+            if(scalar)args.setProperty("gainLinear",*scalar);
+            else args.setProperty("enabled",std::get<bool>(q.value));
+        }else if(q.operation==Operation::faderDb)args.setProperty("valueDb",*scalar);
+        else if(scalar)args.setProperty("value",*scalar);
+        else args.setProperty("value",std::get<bool>(q.value));
+        out.setProperty("payload",payload);
+        if(!granted_||!session_->active())return;
+        pending_.emplace(Pending{q,id,now()});
+        // No remote control thread bypasses the existing dispatcher. Its
+        // terminal ACK can synchronously enter acceptAck().
+        remoteDispatching_=true;
+        struct Reset {bool& flag;~Reset(){flag=false;}} reset{remoteDispatching_};
+        dispatch_(request);
+    }
+    static bool matches(const Value& actual,const Value& desired,Operation op){
+        if(actual.index()!=desired.index())return false;
+        if(const auto* n=std::get_if<double>(&actual))
+            return std::abs(*n-std::get<double>(desired))<=(op==Operation::faderDb?.12:.011);
+        return std::get<bool>(actual)==std::get<bool>(desired);
+    }
+    void settlePending(){
+        const auto pending=*pending_;
+        if(pending.result==Pending::Result::awaiting){
+            if(now()-pending.started>=3000){pending_.reset();ack(pending.intent.sequence,"OUTCOME_UNKNOWN_REFRESH");}
+            return;
+        }
+        pending_.reset();
+        if(pending.result==Pending::Result::rejected){ack(pending.intent.sequence,"REJECTED_NATIVE");return;}
+        // Actual readback on a later CONTROL iteration, never an optimistic
+        // copy of the requested value. An intervening local edit wins.
+        const auto p=read();const auto t=target(pending.intent);
+        if(!p||revision(*p)!=pending.intent.observed){ack(pending.intent.sequence,"ACCEPTED_REFRESH");return;}
+        const auto actual=valueOf(*p,t);auto* f=findFence(t);
+        if(actual&&f&&f->generation==pending.intent.observedControlGeneration&&
+           matches(*actual,pending.intent.value,pending.intent.operation)){
+            f->last=*actual;ack(pending.intent.sequence,"ACCEPTED");
+        }else{
+            if(actual&&f){rotate(*f);f->last=*actual;}
+            ack(pending.intent.sequence,"ACCEPTED_SUPERSEDED");
+        }
+    }
+    static juce::String idText(std::uint64_t n){return armix::native_mixer::decimalText(n);}
+    void publishState(std::uint64_t page){
+        const auto tick=now();
+        if(lastStateAt_&&tick-lastStateAt_<50){reply("WAIT_STATE");return;}
+        lastStateAt_=tick;
+        const auto p=read();
+        if(!p){reply("STATE_UNAVAILABLE");return;}
+        if(p->workspace!=workspace_){stop();return;}
+        juce::var packet(new juce::DynamicObject());auto& out=*packet.getDynamicObject();
+        out.setProperty("status",p->admitted&&p->liveRosterVerified?"READY":"VIEW_ONLY");
+        const auto r=revision(*p);
+        out.setProperty("workspace",idText(r.workspace));out.setProperty("device",idText(r.device));
+        out.setProperty("graph",idText(r.graph));out.setProperty("roster",idText(r.roster));
+        out.setProperty("page",idText(page));
+        juce::Array<juce::var> channels,edges;
+        std::uint64_t ci=0,ei=0;constexpr auto pageChannels=4u,pageEdges=4u;
+        for(const auto& c:p->channels){
+            if(!inScope(ChannelId{c.id}))continue;
+            const auto i=ci++;if(i/pageChannels!=page)continue;
+            juce::var row(new juce::DynamicObject());auto& dst=*row.getDynamicObject();
+            dst.setProperty("id",idText(c.id));dst.setProperty("name",c.name.substring(0,32));
+            dst.setProperty("role",c.role);dst.setProperty("faderDb",c.db);dst.setProperty("pan",c.pan);
+            dst.setProperty("mute",c.mute);dst.setProperty("solo",c.solo);
+            for(const auto op:{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo}){
+                const auto name=juce::String(std::string(wireOperation(op)))+"Fence";
+                const auto* f=observeFence(*p,{op,ChannelId{c.id},0});
+                dst.setProperty(juce::Identifier(name),idText(f?f->generation:0));
+            }
+            channels.add(row);
+        }
+        for(const auto& e:p->edges){
+            if(e.primary||!e.enabled||!inScope(ChannelId{e.from})||!inScope(ChannelId{e.to}))continue;
+            const auto i=ei++;if(i/pageEdges!=page)continue;
+            juce::var row(new juce::DynamicObject());auto& dst=*row.getDynamicObject();
+            dst.setProperty("id",idText(e.id));dst.setProperty("from",idText(e.from));dst.setProperty("to",idText(e.to));
+            dst.setProperty("gainLinear",e.gain);dst.setProperty("enabled",e.sendEnabled);
+            const auto* a=observeFence(*p,{Operation::sendGain,ChannelId{e.from},e.id});
+            const auto* b=observeFence(*p,{Operation::sendEnabled,ChannelId{e.from},e.id});
+            dst.setProperty("gainFence",idText(a?a->generation:0));dst.setProperty("enableFence",idText(b?b->generation:0));
+            edges.add(row);
+        }
+        out.setProperty("channels",juce::var(channels));out.setProperty("edges",juce::var(edges));
+        out.setProperty("more",ci>(page+1)*pageChannels||ei>(page+1)*pageEdges);
+        const auto encoded=juce::JSON::toString(packet,true).toStdString();
+        if(encoded.size()>LanFrame::limit){reply("ERROR\tSTATE_TOO_LARGE");return;}
+        reply(encoded);
+    }
+    Snapshot snapshot_;Dispatch dispatch_;
+    std::shared_ptr<LanSession> session_;
+    std::vector<ChannelId> scope_;
+    std::map<TargetKey,Fence> fences_;
+    std::optional<Pending> pending_;
+    std::uint64_t generation_=0,nextFence_=0,lastSequence_=0,expiresAt_=0,workspace_=0,lastStateAt_=0;
+    bool granted_=false,remoteDispatching_=false;
+};
+} // namespace armix::remote
