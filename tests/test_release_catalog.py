@@ -51,13 +51,13 @@ class ReleaseCatalogContract(unittest.TestCase):
         r["assets"][0]["download_count"] = 900
         hidden = {**r, "draft": True}
         self.assertEqual(mod.catalog([r, hidden])["appDownloads"], 1245)
-        html = (ROOT / "site/index.html").read_text(encoding="utf-8")
+        html = (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>")
         rendered = mod.hydrate_landing(html, mod.catalog([r]))
         self.assertIn('<strong data-download-count>1,245</strong>', rendered)
         self.assertIn('id="download-stat" hidden', mod.hydrate_landing(html, mod.catalog([])))
 
     def test_storefront_placeholders_accept_copy_edits_but_reject_duplicate_slots(self):
-        html = (ROOT / "site/index.html").read_text(encoding="utf-8")
+        html = (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>")
         changed = (html.replace("Checking package…", "Please wait &amp; try later.")
                    .replace("Checking download…", "Wait for your download.")
                    .replace("Checking downloads…", "Please wait for downloads."))
@@ -87,7 +87,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         for platform in ("linux", "macos"):
             self.assertEqual(public["platforms"][platform], staged["platforms"][platform])
         rendered = mod.hydrate_landing(
-            (ROOT / "site/index.html").read_text(encoding="utf-8"), public)
+            (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>"), public)
         self.assertIn(beta8["assets"][1]["browser_download_url"], rendered)
         self.assertNotIn(beta7["assets"][1]["browser_download_url"], rendered)
 
@@ -109,7 +109,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         for platform in ("linux", "macos"):
             self.assertEqual(public["platforms"][platform], staged["platforms"][platform])
         rendered = mod.hydrate_landing(
-            (ROOT / "site/index.html").read_text(encoding="utf-8"), public)
+            (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>"), public)
         self.assertIn(beta9["assets"][1]["browser_download_url"], rendered)
         self.assertNotIn(beta8["assets"][1]["browser_download_url"], rendered)
 
@@ -131,7 +131,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         for platform in ("linux", "macos"):
             self.assertEqual(public["platforms"][platform], staged["platforms"][platform])
         rendered = mod.hydrate_landing(
-            (ROOT / "site/index.html").read_text(encoding="utf-8"), public)
+            (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>"), public)
         self.assertIn(beta10["assets"][1]["browser_download_url"], rendered)
         self.assertNotIn(beta9["assets"][1]["browser_download_url"], rendered)
 
@@ -153,7 +153,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         for platform in ("linux", "macos"):
             self.assertEqual(public["platforms"][platform], staged["platforms"][platform])
         rendered = mod.hydrate_landing(
-            (ROOT / "site/index.html").read_text(encoding="utf-8"), public)
+            (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>"), public)
         self.assertIn(beta11["assets"][1]["browser_download_url"], rendered)
         self.assertNotIn(beta10["assets"][1]["browser_download_url"], rendered)
 
@@ -223,7 +223,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         tag = "v0.5.0-beta.1"
         staged = release(tag, suffixes=[("Windows-x64-Setup.zip", "INSTALLER_PROVENANCE.json")])
         alpha = release("v0.5.0-alpha.34")
-        html = (ROOT / "site/index.html").read_text("utf-8")
+        html = (ROOT / "site/index.html").read_text("utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>")
         staged["draft"] = True
         self.assertIn("Windows v0.5.0-alpha.34", mod.hydrate_landing(html, mod.catalog([alpha, staged])))
         staged["draft"] = False
@@ -245,7 +245,7 @@ class ReleaseCatalogContract(unittest.TestCase):
 
 
     def test_build_time_landing_cards_use_exact_verified_catalog(self):
-        html = (ROOT / "site/index.html").read_text("utf-8")
+        html = (ROOT / "site/index.html").read_text("utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>")
         older = release("v0.5.0-alpha.5", suffixes=[
             ("Linux-x86_64.tar.gz", "LINUX_PROVENANCE.json"),
             ("macOS-universal.dmg", "MACOS_PROVENANCE.json")])
@@ -266,7 +266,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertNotIn("releases/download/", html, "Do not hardcode links in editable source")
 
     def test_build_time_landing_rejects_tampered_or_missing_platform_assets(self):
-        html = (ROOT / "site/index.html").read_text("utf-8")
+        html = (ROOT / "site/index.html").read_text("utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>")
         approved = mod.catalog([release("v0.5.0-alpha.26")])
         rendered = mod.hydrate_landing(html, approved)
         self.assertEqual(rendered.count("data-release-sha256="), 1)
@@ -282,6 +282,23 @@ class ReleaseCatalogContract(unittest.TestCase):
                                     mod.catalog([]))
 
 
+
+    def test_active_site_hold_suppresses_windows_even_with_valid_older_release(self):
+        html = (ROOT / "site/index.html").read_text("utf-8")
+        self.assertIn(mod.WINDOWS_HOLD_MARKER, html)
+        releases = [release(), release("v0.5.0-alpha.5", suffixes=[
+            ("Linux-x86_64.tar.gz", "LINUX_PROVENANCE.json"),
+            ("macOS-universal.dmg", "MACOS_PROVENANCE.json")])]
+        verified = mod.catalog(releases)
+        self.assertIsNotNone(verified["platforms"]["windows"])
+        held = mod.site_catalog(verified, html)
+        self.assertIsNone(held["platforms"]["windows"])
+        self.assertIsNotNone(held["platforms"]["linux"])
+        rendered = mod.hydrate_landing(html, verified)
+        self.assertIn("SECURITY HOLD", rendered)
+        self.assertNotIn(verified["platforms"]["windows"]["url"], rendered)
+        self.assertIn(verified["platforms"]["linux"]["url"], rendered)
+        self.assertIn(verified["platforms"]["macos"]["url"], rendered)
 
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
         with tempfile.TemporaryDirectory() as folder:

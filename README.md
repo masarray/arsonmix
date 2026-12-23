@@ -17,9 +17,9 @@
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
 <p align="center"><sub>ArSonMix Studio — digital mixing, visual routing and built-in effects.</sub></p>
 
-> **Security notice (23 December 2026):** Security notice: Windows Beta.11 downloads are temporarily paused after an antivirus alert. If you already installed Beta.11, close ArSonMix, allow your antivirus to quarantine the affected file, and run a full or offline scan. Do not add an antivirus exclusion. The alert is under investigation.
+> **Security notice (23 December 2026):** Security notice: Windows downloads are temporarily paused after Windows Defender flagged the BrowserRuntime DLL in Beta.10 and Beta.11. If you installed either version, close ArSonMix, allow your antivirus to quarantine the affected file, and run a full or offline scan. Do not add an antivirus exclusion. We are investigating the alert.
 >
-> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Unduhan Windows Beta.11 ditahan sementara setelah ada peringatan antivirus. Jika sudah memasang Beta.11, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus. Peringatan ini sedang diperiksa.
+> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Unduhan Windows dihentikan sementara karena Windows Defender mendeteksi file BrowserRuntime DLL pada Beta.10 dan Beta.11. Jika sudah memasang salah satunya, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus. Peringatan ini sedang kami periksa.
 
 ## Your mix, your sound
 

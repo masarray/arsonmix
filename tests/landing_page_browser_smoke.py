@@ -583,8 +583,9 @@ def main():
             page.route(LIVE_PATTERN, lambda route: route.fulfill(
                 status=200, content_type="application/json", body="[]"))
             page.goto(site)
+            held = page.locator("body").get_attribute("data-windows-security-hold") == "true"
             page.wait_for_function(
-                "document.querySelectorAll('.os-card.is-available').length === 3")
+                "document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
             browser_check(page)
             counter = page.locator("#download-stat")
             counter.scroll_into_view_if_needed()
@@ -600,7 +601,11 @@ def main():
             assert counter.locator("strong").evaluate("el => getComputedStyle(el).backgroundImage !== 'none'")
             assert counter.locator(".download-reel").last.evaluate("el => getComputedStyle(el).color !== getComputedStyle(el.closest('strong')).color")
             windows = page.locator("[data-platform=windows] [data-release-link]")
-            assert windows.get_attribute("href") == OFFICIAL + "ArSonMix-v0.9.0-Windows-x64-Setup.exe"
+            if held:
+                assert windows.get_attribute("href") is None
+                assert windows.get_attribute("aria-disabled") == "true"
+            else:
+                assert windows.get_attribute("href") == OFFICIAL + "ArSonMix-v0.9.0-Windows-x64-Setup.exe"
             assert windows.get_attribute("target") is None, "Downloads must not open GitHub tabs"
             for os in ("linux", "macos"):
                 assert page.locator("[data-platform=" + os + "] [data-release-link]").get_attribute(
@@ -639,7 +644,9 @@ def main():
                 localized.goto(site)
                 localized.wait_for_url("**/id/")
                 assert localized.locator("html").get_attribute("lang") == "id"
-                localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === 3")
+                localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
+                if held:
+                    assert localized.locator("[data-platform=windows] [data-release-link]").get_attribute("href") is None
                 assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
                 counter = localized.locator("#download-stat")
                 assert counter.is_visible()

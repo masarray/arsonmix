@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 from build_release_catalog import (
-    REPO, SUFFIXES, TAG, catalog, download_releases, hydrate_landing_file,
+    REPO, SUFFIXES, TAG, catalog, download_releases, hydrate_landing_file, site_catalog,
 )
 from pages_public_origin import DEFAULT_PUBLIC_URL, normalize_public_url
 
@@ -172,6 +172,8 @@ def stage_and_validate(out, env, branch, catalog_writer=write_catalog):
     run_stage(env, "scripts/build_landing_assets.py", str(out))
     print("ARSONMIX_BUILD_STAGE verified-release-catalog", flush=True)
     verified = catalog_writer(out / "release-catalog.json")
+    verified = site_catalog(verified, (out / "index.html").read_text("utf-8"))
+    (out / "release-catalog.json").write_text(json.dumps(verified, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     hydrate_landing_file(out / "index.html", verified)
     (out / "_headers").write_text(response_headers(branch), encoding="utf-8")
 

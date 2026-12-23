@@ -10,6 +10,7 @@
   // Only the three OS-specific cards may point to verified release files.
   if (!summary || cards.length !== 3) return;
   const keys = ["windows", "linux", "macos"];
+  const windowsHold = document.body?.dataset.windowsSecurityHold === "true";
   const labels = { windows: "Windows", linux: "Linux", macos: "macOS" };
   const suffixes = {
     windows: ["Windows-x64-Setup.zip", "Windows-x64-Setup.exe"],
@@ -275,10 +276,15 @@
     let count = 0;
     for (const card of cards) {
       const key = card.dataset.platform, item = selected[key];
-      if (validAsset(item, key)) { available(card, item); ++count; }
+      if (key === "windows" && windowsHold) {
+        unavailable(card, tr("Security review in progress. Older Windows downloads are not offered during this review.",
+          "Pemeriksaan keamanan sedang berlangsung. Unduhan Windows versi lama tidak ditawarkan selama pemeriksaan ini."));
+        card.querySelector("[data-release-state]").textContent = tr("SECURITY HOLD", "DITAHAN SEMENTARA");
+        card.querySelector("[data-link-label]").textContent = tr("Download paused", "Unduhan ditahan");
+      } else if (validAsset(item, key)) { available(card, item); ++count; }
       else unavailable(card);
     }
-    const availablePlatforms = keys.filter(k => validAsset(selected[k], k));
+    const availablePlatforms = keys.filter(k => !(windowsHold && k === "windows") && validAsset(selected[k], k));
     summary.textContent = count
       ? tr("Ready to download · ", "Siap diunduh · ") + availablePlatforms.map(k =>
           labels[k] + " " + selected[k].tag).join(" · ")

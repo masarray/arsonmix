@@ -143,6 +143,16 @@ def replace_plain_text(html, opening, closing, text):
     return result
 
 
+WINDOWS_HOLD_MARKER = '<body data-windows-security-hold="true">'
+
+
+def site_catalog(verified, html_source):
+    """Withhold all Windows asset recommendations during an explicit site security hold."""
+    if WINDOWS_HOLD_MARKER in html_source:
+        return {**verified, "platforms": {**verified["platforms"], "windows": None}}
+    return verified
+
+
 def hydrate_landing(html_source, verified):
     """Render verified download cards into deployed HTML, not the editable seed.
 
@@ -169,6 +179,16 @@ def hydrate_landing(html_source, verified):
             raise ValueError("Unterminated landing card: " + platform)
         right += len("</article>")
         card = rendered[left:right]
+        if platform == "windows" and WINDOWS_HOLD_MARKER in html_source:
+            card = card.replace('data-release-state>CHECKING</span>',
+                                'data-release-state>SECURITY HOLD</span>', 1)
+            card = card.replace('data-release-link href="#download" aria-disabled="true"',
+                                'data-release-link aria-disabled="true" tabindex="-1"', 1)
+            card = replace_plain_text(card, '<span data-link-label>', '</span>', "Download paused")
+            card = replace_plain_text(card, '<div class="os-note" data-release-note>', '</div>',
+                "Security review in progress. Older Windows downloads are not offered during this review.")
+            rendered = rendered[:left] + card + rendered[right:]
+            continue
         if item is None:
             continue  # Unknown remains CHECKING, never a fabricated download.
         if not isinstance(item, dict):
@@ -274,6 +294,8 @@ def main():
     approved = catalog(data)
     if not any(approved["platforms"].values()):
         raise ValueError("No verified published native assets; preserve the last deployed Pages site")
+    if args.landing:
+        approved = site_catalog(approved, Path(args.landing).read_text("utf-8"))
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(approved, sort_keys=True, indent=2) + "\n", encoding="utf-8")

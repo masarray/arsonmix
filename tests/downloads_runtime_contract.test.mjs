@@ -41,7 +41,7 @@ function card(platform) {
     querySelector(sel){if(!nodes[sel])throw Error('bad selector '+sel);return nodes[sel];},
     nodes};
 }
-async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en', count=null) {
+async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en', count=null, windowsHold=false) {
   const cards=['windows','linux','macos'].map(card),summary=node(),hero=node(),calls=[];
   const stats={hidden:true, querySelector:()=>statValue}, statValue=node();
   if (seed) {
@@ -68,6 +68,7 @@ async function render(staticCatalog, releases, failLive=false, failStatic=false,
   };
   runInNewContext(code,{document:{
     documentElement:{lang},
+    body:{dataset:{windowsSecurityHold:String(windowsHold)}},
     querySelectorAll:()=>cards,
     getElementById:id=>id==='release-summary' ? summary : id==='hero-download' ? hero : id==='download-stat' ? stats : null
   },navigator:{platform:'Win32'},fetch,URL});
@@ -226,4 +227,14 @@ test('partial or unavailable live data preserve the complete published count',as
   }
   const unknown=await render(null,[],true,true);
   assert.equal(unknown.stats.hidden,true);
+});
+
+test('security hold prevents static, cached and live Windows download fallback',async()=>{
+  const result=await render(local(4),[release(5,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz'])],false,false,local(3),'en',null,true);
+  const nodes=result.cards[0].nodes;
+  assert.equal(nodes['[data-release-link]'].href,undefined);
+  assert.equal(nodes['[data-release-state]'].textContent,'SECURITY HOLD');
+  assert.equal(nodes['[data-link-label]'].textContent,'Download paused');
+  assert.doesNotMatch(result.summary.textContent,/Windows v/);
+  assert.match(result.cards[1].nodes['[data-release-link]'].href,/Linux-x86_64.tar.gz$/);
 });
