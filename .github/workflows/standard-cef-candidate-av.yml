@@ -15,9 +15,9 @@ jobs:
       matrix:
         include:
           - runner: windows-11-arm
-            artifact: 17635274257
-            digest: 089c3967e821b5d3982a636ea7c03917769dd637af5344c9913030390d130149
-            source: 9f501601579acf503579a4766815a1d00567cc97
+            artifact: 17639634102
+            digest: c36fb7f70097f6f5a3e85fb312644c32273a0297976d45abfd59d02bb0e2df96
+            source: a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6
     steps:
       - name: Verify scan engine and update signatures
         shell: pwsh
