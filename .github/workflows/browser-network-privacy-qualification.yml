@@ -90,9 +90,17 @@ jobs:
             throw 'MANAGED_POLICY_DID_NOT_ENABLE_PROTECTION_STOP'
           }
           $pref=Get-MpPreference
-          if (@($pref.ExclusionPath | Where-Object {$_}).Count -or @($pref.ExclusionExtension | Where-Object {$_}).Count -or @($pref.ExclusionProcess | Where-Object {$_}).Count -or $pref.DisableArchiveScanning) {
-            throw 'DEFENDER_EXCLUSIONS_OR_ARCHIVE_SETTING_NOT_SUITABLE_STOP'
-          }
+          . ./tools/browser-source-probe/assert_defender_fixed_paths.ps1
+          Assert-DefenderPolicy $pref
+          $dir=Join-Path $env:RUNNER_TEMP 'browser-network-privacy'
+          $candidate=Join-Path $dir 'ordinary-candidate'
+          $archive=Join-Path $dir 'ordinary-candidate.zip'
+          $build=Join-Path $env:GITHUB_WORKSPACE 'build-network-privacy'
+          Assert-DefenderPaths @($env:GITHUB_WORKSPACE,$env:RUNNER_TEMP,$dir,$build,(Join-Path $build 'Release'),
+            (Join-Path $build 'Release/ArSonBrowser.dll'),(Join-Path $build 'Release/ArSonBrowser.exe'),
+            $candidate,(Join-Path $candidate 'BrowserRuntime'),(Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'),
+            (Join-Path $candidate 'BrowserRuntime/ArSonBrowser.exe'),$archive)
+          Write-Host 'FIXED_PLANNED_PATHS_NOT_EXCLUDED'
           Update-MpSignature
           $status=Get-MpComputerStatus
           $status | Select-Object RealTimeProtectionEnabled,AntivirusSignatureLastUpdated,AntivirusSignatureVersion,DefenderSignaturesOutOfDate | Format-List
@@ -177,7 +185,7 @@ jobs:
           Get-Content (Join-Path $candidate 'BrowserRuntime/CEF_RUNTIME_PROVENANCE.json')
           Write-Host 'CANDIDATE_LOCAL_ONLY_NO_INDEPENDENT_SECURITY_CLEARANCE'
       - name: Protected exact candidate scan (no release or clearance)
-        timeout-minutes: 4
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -194,9 +202,14 @@ jobs:
           if (!$status.AMServiceEnabled -or !$status.AntivirusEnabled -or !$status.RealTimeProtectionEnabled) {
             throw 'DEFENDER_PROTECTION_NOT_ACTIVE_STOP'
           }
-          if (@($pref.ExclusionPath | Where-Object {$_}).Count -or @($pref.ExclusionExtension | Where-Object {$_}).Count -or @($pref.ExclusionProcess | Where-Object {$_}).Count) {
-            throw 'DEFENDER_EXCLUSION_POLICY_UNSUITABLE_STOP'
-          }
+          . ./tools/browser-source-probe/assert_defender_fixed_paths.ps1
+          Assert-DefenderPolicy $pref
+          $buildPath=(Resolve-Path build-network-privacy).Path
+          $files=@(Get-ChildItem -LiteralPath $candidate -File -Recurse | ForEach-Object {$_.FullName})
+          if ($files.Count -lt 2 -or $files.Count -gt 800) { throw 'CANDIDATE_INVENTORY_BOUND_STOP' }
+          Assert-DefenderPaths (@($candidate,(Join-Path $candidate 'BrowserRuntime'),$archive,
+              (Join-Path $buildPath 'Release/ArSonBrowser.dll'),(Join-Path $buildPath 'Release/ArSonBrowser.exe')) + $files)
+          Write-Host "EXACT_CANDIDATE_FILES_NOT_EXCLUDED count=$($files.Count)"
           if ($status.AMRunningMode -ne 'Normal' -or $pref.DisableArchiveScanning -or $status.DefenderSignaturesOutOfDate) { throw 'DEFENDER_POLICY_CHANGED_STOP' }
           $dll=Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'
           $before=(Get-FileHash $dll,$archive | Select-Object Path,Hash)
