@@ -274,7 +274,7 @@ def check_community(browser, site, width, height, label, config):
         assert community.locator(".community-primary").get_attribute("href") == (
             origin + "/new-topic?category_id=" + str(config["categories"]["help"]["id"]))
         assert community.locator(".community-actions .community-secondary").get_attribute("href") == origin + "/search"
-        assert community.locator(".community-discussions a").get_attribute("href") == origin + "/latest"
+        assert community.locator(".community-discussions .community-section-head > a").get_attribute("href") == origin + "/latest"
         assert community.locator(".community-privacy a").get_attribute("href") == (
             origin + "/t/" + config["welcomeTopic"]["slug"] + "/" + str(config["welcomeTopic"]["id"]))
         assert community.locator('link[type="application/rss+xml"]').get_attribute("href") == origin + "/latest.rss"
