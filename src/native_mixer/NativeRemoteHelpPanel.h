@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativeAuxiliaryWindow.h"
+#include "NativePanelLook.h"
+#include "RemoteHelpFacePolicy.h"
+#include "NativeMixerArtworkBinary.h"
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <utility>
+
+namespace armix::native_mixer {
+
+struct RemoteHelpViewData final {
+    // Controller-owned accepted presentation fields. No helper-supplied
+    // identity is called verified. Credentials are kept out of the toolbar.
+    juce::String peerLabel, verificationPhrase, inviteCode, detail;
+    bool fullScopeReady=false, inviteReady=false, saveAccepted=false,
+         restoreReady=false, mirrorReady=false;
+};
+
+struct RemoteHelpPorts final {
+    // All methods are message-thread assignments to the local controller.
+    // The owner validates session/revision and local consent. The UI never
+    // creates a credential, grants a role or opens a network connection.
+    std::function<void()> onStartInvite;
+    std::function<void(juce::String,juce::String)> onJoin;
+    std::function<void(armix::remote::HelpScope,std::uint64_t,std::uint64_t)> onApprove;
+    std::function<void(std::uint64_t,std::uint64_t)> onDecline,onOpenMirror,onRestore;
+    std::function<bool(armix::remote::StopTicket)> onStop;
+    std::function<void(std::uint64_t,std::uint64_t,bool)> onCopy;
+};
+
+namespace remote_help {
+inline juce::String loc(bool id,const char* en,const char* in){return id?in:en;}
+inline juce::String boundedText(const juce::String& s,int limit){
+    // Plain text only. Trim line breaks and controls from self-asserted
+    // helper labels or local controller summaries, never interpret markup.
+    return s.substring(0,limit).replaceCharacters("\r\n\t","   ").trim();
+}
+inline juce::Colour toneColour(Tone t){
+    switch(t){
+        case Tone::mint:return juce::Colour(0xff90f2d9);
+        case Tone::amber:return juce::Colour(0xffffc178);
+        case Tone::red:return juce::Colour(0xffff9a9e);
+        case Tone::neutral:return juce::Colour(0xffbad0db);
+    }
+    return juce::Colour(0xffbad0db);
+}
+inline juce::String scopeName(bool id,HelpScope s){
+    switch(s){
+        case HelpScope::fullMixer:return loc(id,"Full mixer control","Kendali penuh mixer");
+        case HelpScope::limitedTest:return loc(id,"Limited test controls","Kontrol uji terbatas");
+        case HelpScope::view:return loc(id,"View only","Lihat saja");
+        case HelpScope::none:return {};
+    }
+    return {};
+}
+inline juce::String phaseName(bool id,HelpPhase s){
+    switch(s){
+        case HelpPhase::idle:return loc(id,"Remote help","Bantuan mixer");
+        case HelpPhase::inviting:return loc(id,"Waiting for a friend","Menunggu teman");
+        case HelpPhase::awaitingApproval:return loc(id,"Waiting for permission","Menunggu izin");
+        case HelpPhase::connecting:return loc(id,"Connecting","Menyambungkan");
+        case HelpPhase::active:return loc(id,"Connected","Tersambung");
+        case HelpPhase::disconnected:return loc(id,"Connection lost","Sambungan terputus");
+        case HelpPhase::reconnecting:return loc(id,"Reconnecting","Menyambung kembali");
+        case HelpPhase::ending:return loc(id,"Ending help","Mengakhiri bantuan");
+        case HelpPhase::ended:return loc(id,"Help ended","Bantuan selesai");
+        case HelpPhase::declined:return loc(id,"Permission declined","Izin ditolak");
+        case HelpPhase::expired:return loc(id,"Invitation expired","Undangan kedaluwarsa");
+        case HelpPhase::failed:return loc(id,"Unable to connect","Tidak dapat terhubung");
+    }
+    return {};
+}
+inline Inputs inputs(const armix::remote::HelpPresentation& p,const RemoteHelpViewData& d,Side side,bool joinForm=false){
+    Inputs s{};s.phase=p.face().phase;s.scope=p.face().scope;s.side=side;
+    s.fullScopeReady=d.fullScopeReady;s.inviteReady=d.inviteReady;s.codeReady=d.inviteCode.isNotEmpty();
+    s.saveAccepted=d.saveAccepted;s.restoreReady=d.restoreReady;
+    s.stopPending=p.stopPending();s.mirrorReady=d.mirrorReady;s.joinForm=joinForm;
+    s.hasPeerIdentity=p.face().peerLabelRevision!=0&&d.peerLabel.isNotEmpty()&&d.verificationPhrase.isNotEmpty();
+    return s;
+}
+}
+
+// Stable, compact owner/helper status. Its Stop is reachable without ever
+// reopening the modeless help panel. The parent reserves the toolbar bounds.
+class NativeRemoteHelpToolbar final:public juce::Component{
+public:
+    NativeRemoteHelpToolbar(){
+        setLookAndFeel(&look);setOpaque(false);
+        panelRibbonGlass(open);panelRibbonGlass(stop);panelDanger(stop);
+        open.setComponentID("arsonlink.toolbar.open");
+        stop.setComponentID("arsonlink.toolbar.stop");
+        addAndMakeVisible(open);addChildComponent(stop);
+        open.onClick=[this]{if(onOpen)onOpen();};
+        stop.onClick=[this]{if(onStop)onStop();};
+        open.setButtonText("ArSonLink");
+    }
+    ~NativeRemoteHelpToolbar()override{setLookAndFeel(nullptr);}
+    std::function<void()> onOpen,onStop;
+    void refresh(bool available,bool id,const armix::remote::HelpPresentation& p,
+                 const RemoteHelpViewData& d,remote_help::Side side){
+        using namespace remote_help;
+        const auto in=inputs(p,d,side);
+        const auto f=makeFace(in);
+        auto status=phaseName(id,in.phase);
+        if(in.phase==HelpPhase::idle)status="ArSonLink";
+        if(in.phase==HelpPhase::active){
+            auto name=boundedText(d.peerLabel,30);
+            if(name.isNotEmpty())status=(side==Side::owner?loc(id,"Help from ","Dibantu "):loc(id,"Mixer ","Mixer "))+name+" · "+scopeName(id,in.scope);
+            else status+=" · "+scopeName(id,in.scope);
+        }
+        if(p.stopPending())status=loc(id,"Ending help…","Mengakhiri bantuan…");
+        if(open.getButtonText()!=status)open.setButtonText(status);
+        open.setTitle(status+" · "+loc(id,"Open help","Buka bantuan"));
+        open.setEnabled(available||p.session()!=0);
+        stop.setButtonText(loc(id,"End","Akhiri"));
+        stop.setTitle(loc(id,"End remote help access","Akhiri akses bantuan"));
+        stop.setEnabled(f.stopEnabled&&bool(onStop));
+        if(stop.isVisible()!=f.stopVisible){stop.setVisible(f.stopVisible);resized();}
+        if(tone!=f.tone){tone=f.tone;repaint();}
+    }
+    void resized()override{
+        auto r=getLocalBounds().reduced(2);
+        if(stop.isVisible()){stop.setBounds(r.removeFromRight(juce::jmin(86,r.getWidth()/3)));r.removeFromRight(3);}
+        open.setBounds(r.withTrimmedLeft(15));
+    }
+    void paint(juce::Graphics& g)override{
+        if(getLocalBounds().isEmpty())return;
+        NativePanelLook::lcd(g,getLocalBounds().toFloat().reduced(.5f),
+            juce::Colour(0xff0a1418),juce::Colour(0xff16262c),juce::Colour(0xff334951));
+        g.setColour(remote_help::toneColour(tone));g.fillEllipse(6.f,float(getHeight())*.5f-3.5f,7.f,7.f);
+    }
+private:
+    NativePanelLook look;
+    juce::TextButton open,stop;
+    remote_help::Tone tone=remote_help::Tone::neutral;
+};
+
+// One retained view tree, using the existing satin-metal utility chrome and
+// original robot/interface assets. Native controls own keyboard interaction
+// and accessibility; the localized text and layouts follow the approved
+// ArSonLink design concept, adapted to explicit limited/full capabilities.
+class NativeRemoteHelpPanel final:public juce::Component{
+    using Side=remote_help::Side;
+    using Action=remote_help::Action;
+    using Phase=armix::remote::HelpPhase;
+public:
+    static constexpr bool utilityCaption=true;
+    static constexpr int auxiliaryMinimumWidth=420,auxiliaryMinimumHeight=432;
+    static constexpr int auxiliaryTitleHeight=32;
+    explicit NativeRemoteHelpPanel(const HardwareArtwork& a):art(a){
+        setLookAndFeel(&look);setOpaque(true);
+        robot=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::smart_io_robo_pet_front_png,NativeMixerArtworkBinary::smart_io_robo_pet_front_pngSize);
+        interfaceArt=juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::smart_io_audio_interface_png,NativeMixerArtworkBinary::smart_io_audio_interface_pngSize);
+        setupLabel(heading,21.f,true);setupLabel(summary,14.f,false);
+        setupLabel(status,14.f,true);setupLabel(detail,13.f,false);
+        setupLabel(code,30.f,true);code.setJustificationType(juce::Justification::centred);
+        setupLabel(codeCaption,12.f,true);codeCaption.setJustificationType(juce::Justification::centred);
+        setupLabel(codeNote,12.f,false);codeNote.setJustificationType(juce::Justification::centred);
+        for(auto* label:{&heading,&summary,&status,&detail,&code,&codeCaption,&codeNote})addChildComponent(*label);
+        for(auto* b:buttons()){addChildComponent(*b);panelRibbonGlass(*b);}
+        // Use shared action and danger optics; no custom glow or SVG variant.
+        for(auto* b:{&ask,&request,&approve,&copyLink,&openMixer,&close}) {
+            b->getProperties().remove("armixRibbonGlass");panelPrimary(*b);
+        }
+        panelDanger(stop);
+        ask.setComponentID("arsonlink.ask");help.setComponentID("arsonlink.help");
+        request.setComponentID("arsonlink.join");approve.setComponentID("arsonlink.approve");
+        decline.setComponentID("arsonlink.decline");stop.setComponentID("arsonlink.stop");
+        copyLink.setComponentID("arsonlink.copyLink");copyCode.setComponentID("arsonlink.copyCode");
+        openMixer.setComponentID("arsonlink.openMixer");restore.setComponentID("arsonlink.restore");
+        back.setComponentID("arsonlink.back");close.setComponentID("arsonlink.close");
+        for(auto* e:{&invitation,&name}){
+            addChildComponent(*e);e->setMultiLine(false);e->setSelectAllWhenFocused(true);
+            e->setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff0a1318));
+            e->setColour(juce::TextEditor::textColourId,juce::Colour(0xffe5f0f2));
+            e->setColour(juce::TextEditor::outlineColourId,juce::Colour(0xff334951));
+            e->setColour(juce::TextEditor::focusedOutlineColourId,juce::Colour(0xff61b9c0));
+        }
+        invitation.setComponentID("arsonlink.invitation");invitation.setInputRestrictions(2048);
+        name.setComponentID("arsonlink.name");name.setInputRestrictions(64);
+        invitation.onTextChange=name.onTextChange=[this]{syncJoinEnabled();};
+        ask.onClick=[this]{send(Action::invite);};
+        help.onClick=[this]{if(onSide)onSide(Side::helper);};
+        request.onClick=[this]{if(onJoin&&face.showJoin&&request.isEnabled())onJoin(invitation.getText().trim(), name.getText().trim());};
+        copyLink.onClick=[this]{send(Action::copyLink);};copyCode.onClick=[this]{send(Action::copyCode);};
+        approve.onClick=[this]{send(face.approveFull?Action::approveFull:Action::approveLimited);};
+        decline.onClick=[this]{send(Action::decline);};stop.onClick=[this]{send(Action::stop);};
+        openMixer.onClick=[this]{send(Action::openMixer);};restore.onClick=[this]{send(Action::restore);};
+        back.onClick=[this]{if(onSide)onSide(Side::owner);};
+        close.onClick=[this]{send(Action::closePanel);};
+    }
+    ~NativeRemoteHelpPanel()override{setLookAndFeel(nullptr);}
+    std::function<void(Action)> onAction;
+    std::function<bool(Action)> onCanAction;
+    std::function<void(Side)> onSide;
+    std::function<void(juce::String,juce::String)> onJoin;
+    // NativeAuxiliaryWindow::hide() calls reset. Only ephemeral text inputs
+    // are cleared; the accepted grant, presentation reducer and peer survive.
+    void reset(){invitation.clear();name.clear();}
+    void refresh(bool available,bool id,const armix::remote::HelpPresentation& p,
+                 const RemoteHelpViewData& d,Side where,bool joinForm){
+        const auto next=remote_help::inputs(p,d,where,joinForm);
+        const auto previous=phase;
+        phase=next.phase;side=where;indonesian=id;enabled=available;
+        face=remote_help::makeFace(next);
+        auto peer=remote_help::boundedText(d.peerLabel,64);
+        auto phrase=remote_help::boundedText(d.verificationPhrase,64);
+        auto description=remote_help::boundedText(d.detail,180);
+        if(previous==Phase::idle&&phase!=Phase::idle)reset();
+        auto L=[this](const char* en,const char* in){return remote_help::loc(indonesian,en,in);};
+        auto title=remote_help::phaseName(id,phase), sub=juce::String{}, message=juce::String{}, state=title;
+        if(phase==Phase::idle||face.showJoin){
+            title=where==Side::helper?L("Help a friend","Bantu teman"):L("Mixer help","Bantuan mixer");
+            sub=where==Side::helper?L("Enter the invitation sent by your friend.","Masukkan undangan dari temanmu."):
+                L("Ask a trusted friend to set up your mixer.","Minta teman tepercaya membantu mengatur mixer.");
+            if(!available)message=L("Remote help is not available in this build.","Bantuan jarak jauh belum tersedia pada build ini.");
+        }else if(phase==Phase::inviting){
+            title=where==Side::owner?L("Send invitation","Kirim undangan"):L("Request sent","Permintaan dikirim");
+            sub=where==Side::owner?L("Share privately with someone you trust.","Bagikan undangan secara pribadi kepada teman tepercaya."):
+                L("Your friend must approve before you can control the mixer.","Temanmu harus memberi izin sebelum kamu bisa mengatur mixer.");
+            if(!d.inviteReady&&where==Side::owner)message=L("Preparing invitation…","Menyiapkan undangan…");
+        }else if(phase==Phase::awaitingApproval){
+            title=where==Side::owner?L("Allow your friend to help?","Izinkan temanmu membantu?"):L("Waiting for owner","Menunggu pemilik");
+            state=peer+(phrase.isNotEmpty()?" · "+phrase:juce::String{});
+            sub=where==Side::owner?L("Match the name and verification phrase in your private chat.","Cocokkan nama dan frasa verifikasi lewat chat pribadi."):
+                L("The owner must approve on their device.","Pemilik harus memberi izin di perangkatnya.");
+            if(where==Side::owner){
+                message=next.fullScopeReady?
+                    L("Full mixer control: Audio I/O, routing, channels and FX. No access to desktop or personal files. End help at any time.",
+                      "Kendali penuh mixer: Audio I/O, routing, channel dan FX. Tidak membuka desktop atau file pribadi. Akhiri kapan saja."):
+                    L("Limited development test: only the supported mixer controls. No full mixer access or computer access.",
+                      "Uji pengembangan terbatas: hanya kontrol mixer yang didukung. Bukan kendali penuh atau akses komputer.");
+            }
+        }else if(phase==Phase::active){
+            title=where==Side::owner?L("Your friend is helping","Temanmu sedang membantu"):L("Your friend's mixer","Mixer temanmu");
+            state=peer+" · "+remote_help::scopeName(id,next.scope);
+            sub=where==Side::owner?L("You can relax. Your friend is setting up the mixer.","Kamu boleh santai. Temanmu yang mengatur mixer."):
+                L("Control the mixer within the accepted permission.","Atur mixer sesuai izin yang diberikan.");
+            message=description;
+            if(where==Side::helper&&!face.openMixer)
+                message=L("Mixer controls are not available yet.","Kontrol mixer belum tersedia.");
+        }else if(phase==Phase::disconnected||phase==Phase::reconnecting){
+            sub=L("Local audio keeps running. Remote control is paused.","Audio lokal tetap berjalan. Kendali jarak jauh dijeda.");
+            message=L("Reconnect only while the session remains valid.","Sambung kembali hanya selama sesi masih sah.");
+        }else if(phase==Phase::ending||p.stopPending()){
+            sub=L("Waiting for local access revocation. Mixer audio is unaffected.",
+                  "Menunggu pencabutan akses lokal. Audio mixer tetap berjalan.");
+        }else if(armix::remote::terminal(phase)){
+            sub=phase==Phase::ended?L("Access revoked. The current mixer settings remain.","Akses dicabut. Setting mixer saat ini dipertahankan."):
+                L("No remote access. Local audio keeps running.","Tidak ada akses jarak jauh. Audio lokal tetap berjalan.");
+            message=face.showSaved?L("Latest settings saved.","Setting terakhir tersimpan."):description;
+        }else{
+            sub=L("The mixer stays under local control.","Mixer tetap bisa dikendalikan secara lokal.");
+        }
+        if(p.stopPending()){state=L("Ending help…","Mengakhiri bantuan…");}
+        setLabel(heading,title);setLabel(summary,sub);setLabel(status,state);setLabel(detail,message);
+        status.setColour(juce::Label::textColourId,remote_help::toneColour(face.tone));
+        setLabel(code,face.copyCode?remote_help::boundedText(d.inviteCode,64):
+            face.copyLink?L("Invitation ready","Undangan siap"):juce::String{});
+        setLabel(codeCaption,face.copyCode?L("HELP CODE","KODE BANTUAN"):L("HELP INVITATION","UNDANGAN BANTUAN"));
+        setLabel(codeNote,L("Single use · time limited","Sekali pakai · terbatas waktu"));
+        caption(ask,armix::remote::terminal(phase)?L("Request help again","Minta bantuan lagi"):L("Request help","Minta bantuan"));
+        caption(help,L("Help a friend","Bantu teman"));
+        caption(request,L("Request access","Minta akses"));
+        caption(copyLink,L("Copy invitation link","Salin tautan undangan"));
+        caption(copyCode,L("Copy code","Salin kode"));
+        caption(approve,face.approveFull?L("Allow full mixer control","Izinkan kendali penuh"):
+            L("Allow limited test controls","Izinkan kontrol uji terbatas"));
+        caption(decline,L("Decline","Tolak"));
+        caption(stop,phase==Phase::inviting?L("Cancel invitation","Batalkan undangan"):L("End help","Akhiri bantuan"));
+        caption(openMixer,L("Open mixer","Buka mixer"));
+        caption(restore,L("Restore checkpoint","Pulihkan setting awal"));
+        caption(back,L("Back","Kembali"));
+        caption(close,L("Back to mixer","Kembali ke mixer"));
+        invitation.setTextToShowWhenEmpty(L("Private invitation link","Tautan undangan pribadi"),juce::Colour(0xff829ca5));
+        invitation.setTitle(L("Invitation link or code","Tautan undangan atau kode"));
+        name.setTextToShowWhenEmpty(L("Your name","Nama kamu"),juce::Colour(0xff829ca5));
+        name.setTitle(L("Your name","Nama kamu"));
+        updateLayoutAndButtons();
+        repaint();
+    }
+    void resized()override{updateLayoutAndButtons();}
+    bool keyPressed(const juce::KeyPress& key)override{
+        if(key.getKeyCode()==juce::KeyPress::escapeKey){send(Action::closePanel);return true;}
+        return false;
+    }
+    void paint(juce::Graphics& g)override{
+        art.drawUtilityMetal(g,getLocalBounds());
+        if(!statusBox.isEmpty()){
+            NativePanelLook::lcd(g,statusBox.toFloat(),juce::Colour(0xff0a1519),
+                juce::Colour(0xff152529),juce::Colour(0xff32474e));
+            g.setColour(remote_help::toneColour(face.tone));
+            g.fillEllipse(float(statusBox.getX()+10),float(statusBox.getCentreY()-4),8.f,8.f);
+        }
+        if(!codeBox.isEmpty())NativePanelLook::lcd(g,codeBox.toFloat(),juce::Colour(0xff070f12),
+            juce::Colour(0xff111d21),juce::Colour(0xff344950));
+        if(!greeting.isEmpty())paintGreeting(g);
+    }
+private:
+    const HardwareArtwork& art;
+    NativePanelLook look;
+    juce::Image robot,interfaceArt;
+    juce::Label heading,summary,status,detail,code,codeCaption,codeNote;
+    juce::TextButton ask,help,request,copyLink,copyCode,approve,decline,stop,openMixer,restore,back,close;
+    juce::TextEditor invitation,name;
+    remote_help::Face face{};
+    Side side=Side::owner;
+    Phase phase=Phase::idle;
+    bool indonesian=true,enabled=false;
+    juce::Rectangle<int> statusBox,codeBox,greeting;
+    std::array<juce::TextButton*,12> buttons(){return {&ask,&help,&request,&copyLink,&copyCode,&approve,&decline,&stop,&openMixer,&restore,&back,&close};}
+    static void setupLabel(juce::Label& l,float size,bool bold) {
+        l.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(size,bold));
+        l.setColour(juce::Label::textColourId,juce::Colour(0xffdce9ee));
+        l.setJustificationType(juce::Justification::centredLeft);
+        l.setBorderSize(juce::BorderSize<int>(0));
+        l.setMinimumHorizontalScale(.9f);
+        l.setInterceptsMouseClicks(false,false);
+    }
+    static void setLabel(juce::Label& l,const juce::String& s){
+        if(l.getText()!=s){l.setText(s,juce::dontSendNotification);l.setTitle(s);}
+    }
+    static void caption(juce::TextButton& b,const juce::String& s){
+        if(b.getButtonText()!=s){b.setButtonText(s);b.setTitle(s);}
+    }
+    void syncJoinEnabled(){
+        request.setEnabled(enabled&&face.showJoin&&bool(onJoin)&&wired(Action::join)&&
+            invitation.getText().trim().isNotEmpty()&&name.getText().trim().isNotEmpty());
+    }
+    bool wired(Action a)const{return onCanAction&&onCanAction(a);}
+    void send(Action a){if(remote_help::permits(face,a)&&wired(a)&&onAction)onAction(a);}
+    void updateLayoutAndButtons(){
+        // No peer show/hide, child recreation, focus grab, animation or
+        // resize of the window from readback. The same controls remain.
+        auto r=getLocalBounds().reduced(18);
+        constexpr int gap=8,keyHeight=44;
+        auto place=[&](juce::Component& c,bool visible,int h){
+            if(visible){c.setBounds(r.removeFromTop(juce::jmin(h,r.getHeight())));r.removeFromTop(juce::jmin(gap,r.getHeight()));}
+            if(c.isVisible()!=visible)c.setVisible(visible);
+        };
+        auto key=[&](juce::TextButton& b,bool v,bool e){place(b,v,keyHeight);b.setEnabled(e);};
+        statusBox={};codeBox={};greeting={};
+        place(heading,true,30);
+        place(summary,summary.getText().isNotEmpty(),40);
+        const bool greetingVisible=phase==Phase::idle&&side==Side::owner;
+        if(greetingVisible){greeting=r.removeFromTop(66);r.removeFromTop(gap);}
+        const bool statusVisible=phase!=Phase::idle&&phase!=Phase::inviting&&!face.showJoin;
+        if(statusVisible){statusBox=r.removeFromTop(38);status.setBounds(statusBox.withTrimmedLeft(25).withTrimmedRight(8));r.removeFromTop(gap);}
+        status.setVisible(statusVisible);
+        const bool codeVisible=side==Side::owner&&phase==Phase::inviting&&face.copyLink;
+        if(codeVisible){
+            codeBox=r.removeFromTop(96);
+            auto box=codeBox.reduced(10,8);
+            codeCaption.setBounds(box.removeFromTop(16));code.setBounds(box.removeFromTop(42));
+            codeNote.setBounds(box);r.removeFromTop(gap);
+        }
+        code.setVisible(codeVisible);codeCaption.setVisible(codeVisible);codeNote.setVisible(codeVisible);
+        place(detail,detail.getText().isNotEmpty(),phase==Phase::awaitingApproval?64:34);
+        const bool terminal=armix::remote::terminal(phase);
+        if(!terminal)key(ask,face.showChoices,enabled&&wired(Action::invite));
+        if(!terminal)key(help,phase==Phase::idle&&side==Side::owner,enabled&&wired(Action::join));
+        place(invitation,face.showJoin,44);place(name,face.showJoin,44);key(request,face.showJoin,false);syncJoinEnabled();
+        key(copyLink,face.copyLink,enabled&&wired(Action::copyLink));key(copyCode,face.copyCode,enabled&&wired(Action::copyCode));
+        key(approve,face.approveFull||face.approveLimited,enabled&&wired(face.approveFull?Action::approveFull:Action::approveLimited));
+        key(decline,face.decline,enabled&&wired(Action::decline));
+        key(openMixer,phase==Phase::active&&side==Side::helper,face.openMixer&&wired(Action::openMixer));
+        key(stop,face.stopVisible&&!(phase==Phase::awaitingApproval&&side==Side::owner),face.stopEnabled&&wired(Action::stop));
+        key(back,face.showJoin,true);
+        key(close,terminal&&!face.showJoin,true);
+        key(restore,face.restore&&!face.showJoin,enabled&&wired(Action::restore));
+        if(terminal){
+            const bool inviteAgain=face.showChoices&&!face.showJoin,joinAgain=!face.showJoin;
+            if(inviteAgain||joinAgain){
+                auto row=r.removeFromTop(juce::jmin(keyHeight,r.getHeight()));
+                if(inviteAgain&&joinAgain){ask.setBounds(row.removeFromLeft((row.getWidth()-gap)/2));row.removeFromLeft(gap);help.setBounds(row);}
+                else if(inviteAgain)ask.setBounds(row);else help.setBounds(row);
+            }
+            ask.setVisible(inviteAgain);help.setVisible(joinAgain);
+            ask.setEnabled(enabled&&wired(Action::invite));help.setEnabled(enabled&&wired(Action::join));
+        }
+    }
+    void paintGreeting(juce::Graphics& g){
+        auto r=greeting.toFloat();
+        auto slot=r.removeFromLeft(120.f);
+        auto robo=slot.withTrimmedLeft(72.f).withTrimmedBottom(6.f);
+        if(robot.isValid())g.drawImageWithin(robot,int(robo.getX()),int(robo.getY()),int(robo.getWidth()),int(robo.getHeight()),juce::RectanglePlacement::centred,false);
+        auto device=slot.withTrimmedRight(38.f).removeFromBottom(26.f);
+        if(interfaceArt.isValid())g.drawImageWithin(interfaceArt,int(device.getX()),int(device.getY()),int(device.getWidth()),int(device.getHeight()),juce::RectanglePlacement::centred,false);
+        const auto b=r.reduced(5.f,9.f);
+        if(b.isEmpty())return;
+        juce::Path shell;shell.addRoundedRectangle(b,12.f);shell.addTriangle(b.getX()+10.f,b.getBottom()-6.f,
+            b.getX()-6.f,b.getBottom()+4.f,b.getX()+24.f,b.getBottom()-6.f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff142128),0,b.getY(),juce::Colour(0xff0b1318),0,b.getBottom(),false));
+        g.fillPath(shell);
+        g.setColour(juce::Colour(0xff41716e));g.strokePath(shell,juce::PathStrokeType(1.f));
+        g.setColour(juce::Colour(0xffe8f0f2));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(14.f,true));
+        g.drawFittedText(remote_help::loc(indonesian,"Relax, I’m here with you.","Tenang, saya temani."),b.toNearestInt().reduced(8,2),juce::Justification::centred,2);
+    }
+};
+
+// Host-facing coordinator. Exactly one retained peer and one toolbar.
+// Only accepted snapshots change the view model. Network workers may not
+// call these methods directly; marshal onto the message/control owner.
+class NativeRemoteHelpPresentation final:private juce::Timer{
+public:
+    using Side=remote_help::Side;
+    NativeRemoteHelpPresentation(juce::Component& mixer,const HardwareArtwork& art,bool id=true):
+        mixer_(mixer),art_(art),id_(id){
+        toolbar_.onOpen=[this]{open();};
+        toolbar_.onStop=[this]{stop();};
+        refreshToolbar();
+    }
+    ~NativeRemoteHelpPresentation()override{stopTimer();window_.reset();}
+    NativeRemoteHelpToolbar& toolbar() noexcept{return toolbar_;}
+    RemoteHelpPorts ports;
+    bool available() const noexcept{return available_;}
+    void setAvailable(bool value){
+        if(available_==value)return;
+        available_=value;refreshToolbar();refreshPanel();
+    }
+    void setIndonesian(bool id){
+        if(id_==id)return;
+        id_=id;refreshToolbar();refreshPanel();
+    }
+    bool begin(const armix::remote::HelpSnapshot& s,RemoteHelpViewData d,Side side){
+        if(!ports.onStop||!presentation_.begin(s))return false;
+        data_=std::move(d);side_=side;joinForm_=false;schedule();return true;
+    }
+    bool observe(const armix::remote::HelpSnapshot& s,RemoteHelpViewData d){
+        const auto previous=presentation_.face().phase;
+        if(!presentation_.observe(s))return false;
+        data_=std::move(d);
+        if(previous!=s.face.phase&&armix::remote::terminal(s.face.phase))joinForm_=false;
+        schedule();return true;
+    }
+    void open(){
+        if(presentation_.open()!=armix::remote::ViewAction::present)return;
+        auto* owner=mixer_.getTopLevelComponent();
+        if(!owner||!owner->getPeer()){presentation_.presentationFailed();return;}
+        if(!window_){
+            window_=std::make_unique<NativeAuxiliaryWindow<NativeRemoteHelpPanel>>(*owner,"ArSonLink",492,464,art_);
+            window_->onHidden=[this]{presentation_.close();};
+            auto& p=window_->panel;
+            p.onAction=[this](auto a){dispatch(a);};
+            p.onCanAction=[this](auto a){return wired(a);};
+            p.onSide=[this](Side where){selectSide(where);};
+            p.onJoin=[this](juce::String invitation,juce::String label){
+                if(available_&&joinForm_&&side_==Side::helper&&(presentation_.face().phase==armix::remote::HelpPhase::idle||armix::remote::terminal(presentation_.face().phase))&&ports.onJoin)
+                    ports.onJoin(std::move(invitation),std::move(label));
+            };
+        }
+        refreshPanel();
+        if(!window_->present())presentation_.presentationFailed();
+    }
+    void close(){
+        if(presentation_.close()==armix::remote::ViewAction::hide&&window_)window_->hide();
+    }
+    void stop(){
+        // Authorization withdrawal is locally dispatched before feedback;
+        // do not wait for a network acknowledgement or paint first.
+        if(!ports.onStop)return;
+        const auto ticket=presentation_.requestStop();
+        if(!ticket)return;
+        if(!ports.onStop(ticket))presentation_.stopNotDispatched(ticket);
+        schedule();
+    }
+private:
+    juce::Component& mixer_;
+    const HardwareArtwork& art_;
+    bool id_=true,available_=false,joinForm_=false;
+    Side side_=Side::owner;
+    NativeRemoteHelpToolbar toolbar_;
+    armix::remote::HelpPresentation presentation_;
+    RemoteHelpViewData data_;
+    std::unique_ptr<NativeAuxiliaryWindow<NativeRemoteHelpPanel>> window_;
+    void schedule(){if(!isTimerRunning())startTimer(50);}
+    void timerCallback()override{
+        stopTimer();
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const auto invalidation=presentation_.flush(now>0?static_cast<std::uint64_t>(now):0);
+        if(invalidation.toolbar)refreshToolbar();
+        if(invalidation.panel)refreshPanel();
+    }
+    void refreshToolbar(){toolbar_.refresh(available_,id_,presentation_,data_,side_);}
+    void refreshPanel(){if(window_&&presentation_.visible()){
+        auto view=data_;view.inviteReady=view.inviteReady&&bool(ports.onCopy);
+        view.mirrorReady=view.mirrorReady&&bool(ports.onOpenMirror);
+        view.restoreReady=view.restoreReady&&bool(ports.onRestore);
+        window_->panel.refresh(available_,id_,presentation_,view,side_,joinForm_);
+    }}
+    bool wired(remote_help::Action a)const{
+        using remote_help::Action;
+        switch(a){
+            case Action::invite:return bool(ports.onStartInvite);
+            case Action::join:return bool(ports.onJoin);
+            case Action::copyLink:case Action::copyCode:return bool(ports.onCopy);
+            case Action::approveFull:case Action::approveLimited:return bool(ports.onApprove);
+            case Action::decline:return bool(ports.onDecline);
+            case Action::stop:return bool(ports.onStop);
+            case Action::openMixer:return bool(ports.onOpenMirror);
+            case Action::restore:return bool(ports.onRestore);
+            case Action::closePanel:return true;
+        }
+        return false;
+    }
+    void selectSide(Side side){
+        if(presentation_.face().phase!=armix::remote::HelpPhase::idle&&!armix::remote::terminal(presentation_.face().phase))return;
+        const bool joinForm=side==Side::helper;
+        if(side_==side&&joinForm_==joinForm)return;
+        side_=side;joinForm_=joinForm;refreshPanel();
+    }
+    void dispatch(remote_help::Action a){
+        using remote_help::Action;
+        const auto f=remote_help::makeFace(remote_help::inputs(presentation_,data_,side_,joinForm_));
+        if(!remote_help::permits(f,a)||!wired(a))return;
+        const auto session=presentation_.session(),revision=presentation_.revision();
+        if(a==Action::stop){stop();return;}
+        if(a==Action::closePanel){close();return;}
+        if(!available_)return;
+        switch(a){
+            case Action::invite:if(ports.onStartInvite)ports.onStartInvite();break;
+            case Action::copyLink:case Action::copyCode:if(ports.onCopy)ports.onCopy(session,revision,a==Action::copyLink);break;
+            case Action::approveFull:case Action::approveLimited:
+                if(ports.onApprove)ports.onApprove(a==Action::approveFull?armix::remote::HelpScope::fullMixer:armix::remote::HelpScope::limitedTest,session,revision);
+                break;
+            case Action::decline:if(ports.onDecline)ports.onDecline(session,revision);break;
+            case Action::openMixer:if(ports.onOpenMirror)ports.onOpenMirror(session,revision);break;
+            case Action::restore:if(ports.onRestore)ports.onRestore(session,revision);break;
+            case Action::stop:case Action::closePanel:case Action::join:break;
+        }
+    }
+};
+} // namespace armix::native_mixer
