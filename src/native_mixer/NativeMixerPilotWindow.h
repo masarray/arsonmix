@@ -774,14 +774,19 @@ public:
         if(!nativeActive()||audioPanel.isVisible())return;
         audioPanel.openForSetup(firstSetup);
     }
-    void offerStartupAudioSetup(){
+    bool offerStartupAudioSetup(){
+        if(!assistantHostShowing()||audioPanel.isVisible())return false;
+        if(smartIoStartup)return true; // this episode already owns the visible recovery
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
-        if(!nativeActive()||audioPanel.isVisible()||smartIoStartup)return;
-        smartIoStartup=true;
-        smartIoRecoveryInventory=juce::var{};
         smartIoToast.showAssistant();
         smartIoToast.offerStartup("Audio Asistant",false,"Looking for your audio device");
+        // A startup tick can precede the owned assistant's first paint.
+        // Do not consume the only offer on a hidden/unavailable overlay.
+        if(!smartIoToast.recoveryShowing())return false;
+        smartIoStartup=true;
+        smartIoRecoveryInventory=juce::var{};
         requestAssistantStartupInventory(false);
+        return true;
     }
     bool offerAudioIoRecovery(std::uint64_t episode,bool primaryOpenedUnbound=false,
                               std::function<void()> openAsioPanel={}){
@@ -1207,6 +1212,14 @@ public:
         return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",smartIoToast.local(
             held?"Your saved mixer is safe. I prepared a clean mixer; sound is still muted.":"Your saved mixer is safe. I prepared a clean mixer without the old plug-ins; you can play music.",
             held?"Setelan lama aman. Saya siapkan mixer baru; suara masih dibisukan.":"Setelan lama aman. Saya siapkan mixer baru tanpa plugin lama. Kamu bisa putar musik."));
+    }
+    bool startupMediaFallbackSpeech(){
+        if(!assistantHostShowing()||audioPanel.isVisible()||
+           !smartIoToast.canNarratePassive())return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",smartIoToast.local(
+            "Music is playing on your selected output. Your previous mixer settings are safe; use Audio Device to reconnect them.",
+            "Musik sudah mengalir ke output pilihanmu. Setelan mixer sebelumnya tetap aman; buka Perangkat Audio untuk menyambungkannya."));
     }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
