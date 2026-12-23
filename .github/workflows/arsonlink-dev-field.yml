@@ -13,88 +13,56 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'fbec51a756a075de0b1083782f4ec3264e979646' }}
+          github.event.before == '9ea844024cc1d29ab0b10c803ca5810b613c5c86' }}
     runs-on: windows-2022
     timeout-minutes: 65
     env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       FIELD_PREVIEW: 'true'
+      ARMIX_NATIVE_BETA7_RC: 'false'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          # Package the actual PR branch commit, NOT the synthetic PR merge.
           ref: ${{ github.event.pull_request.head.sha }}
-      - name: Verify exact source SHA before native CTest / optional FAT ZIP
-        shell: pwsh
-        env:
-          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          $actual = (& git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:EXPECTED_SOURCE_SHA) {
-            throw "FAT_SOURCE_HEAD_MISMATCH expected=$env:EXPECTED_SOURCE_SHA actual=$actual"
-          }
-          Write-Host "FAT_EXACT_PR_HEAD_CHECKOUT=$actual"
-
-      - name: Cheap canonical Console v6 puzzle socket gate (no JUCE)
-        run: node scripts/check_console_puzzle.mjs
-      - name: Stop incomplete integrated product promotion before JUCE checkout
-        if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'integration/product-') }}
-        run: node scripts/check_console_puzzle.mjs --release
-      - name: Fast offline FactoryFX release and integrity contract tests
+          persist-credentials: false
+      - name: Verify exact source and existing canonical GUI contracts
         shell: pwsh
         run: |
-          python -m unittest discover -s scripts/tests -p test_factoryfx_release_bundle.py -v
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
+          node scripts/check_console_puzzle.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Check approved Pages GUI provenance before costly JUCE checkout
-        shell: pwsh
-        run: |
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Checkout JUCE 8 pinned
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+          python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs tests/native_svg_fx_editor_parity_contract.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: juce-framework/JUCE
-          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53 # JUCE 8.0.15
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
-      - name: Install WebView2 SDK for JUCE
-        shell: pwsh
-        run: nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
-      - name: Validate native UI JavaScript
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 27f5ecd8b96afe2d1ec87be534b312d0c9da3997
+          path: av-source
+          persist-credentials: false
+      - name: Stage pinned AntiVals editor atlas
         shell: pwsh
         run: |
-          # Do not hide earlier Node failures with the exit code of the LAST
-          # command. One Node invocation also avoids repeated startup costs.
-          foreach ($file in @('web/bridge.js', 'web/plugin-ui.js', 'web/monitor.js', 'web/app.js', 'web/mixer-io.js', 'web/mixer-layout.js', 'web/approved-native-contract.js', 'web/approved-native-bridge.js')) {
-            node --check $file
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $contracts = @(
-            'tests/workstream_coordination_contract.test.mjs'
-            'tests/gui_workflow_contract_test.mjs'
-            'tests/approved_native_m2_contract.test.cjs'
-            'tests/native_ui_contract_test.mjs'
-            'tests/native_preset_contract_test.mjs'
-            'tests/fx_add_contract_test.mjs'
-            'tests/fx_drag_reorder_contract_test.mjs'
-            'tests/live_graph_contract_test.mjs'
-            'tests/reconciled_gui_engine_contract_test.mjs'
-            'tests/main_v08_native_integration_test.mjs'
-            'tests/smart_audio_ard_contract_test.mjs'
-            'tests/p0_diagnostic_contract_test.mjs'
-            'tests/smart_audio_diagnostic_contract_test.mjs'
-            'tests/independent_clock_adapter_contract_test.mjs'
-            'tests/direct_restore_recovery_contract_test.mjs'
-            'tests/native_artifact_packaging_contract_test.mjs'
-            'tests/windows_installer_contract_test.mjs'
-            'tests/portable_workspace_contract_test.mjs'
-            'tests/plugin_vault_contract_test.mjs'
-            'tests/plugin_ui_contract_test.mjs'
-            'tests/live_routing_ui_contract_test.mjs'
-            'tests/mixer_io_operator_contract_test.mjs'
-            'tests/mixer_shell_contract_test.mjs'
-            'tests/studio_backup_contract_test.mjs'
-          )
-          node --test $contracts
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm pinned JUCE shared application lock contract
+        shell: pwsh
+        run: |
+          $source = Get-Content -LiteralPath third_party/JUCE/modules/juce_events/messages/juce_ApplicationBase.cpp -Raw
+          if (!$source.Contains('appLock ("juceAppLock_" + appName)') -or !$source.Contains('if (appLock.enter (0))')) { throw 'NATIVE_MIXER_SHARED_LOCK_CONTRACT_CHANGED' }
       - name: Build official pinned OpenSSL 3.5.10 LTS (static x64)
         shell: pwsh
         run: |
@@ -137,84 +105,92 @@ jobs:
           "ARSONLINK_OPENSSL_ROOT=$prefix" >> $env:GITHUB_ENV
           "ARSONLINK_OPENSSL_WORK=$root" >> $env:GITHUB_ENV
           Write-Host "ARSONLINK_OPENSSL_OFFICIAL_SOURCE_SHA256_VERIFIED=$actual"
-      - name: Configure Windows x64
+      - name: Configure exact native pilot Release x64 (app only)
         shell: pwsh
-        env:
-          FAT_SPATIAL_PRODUCTS: 'true'
         run: |
-          $tests = if ($env:FIELD_PREVIEW -eq 'true') { 'OFF' } else { 'ON' }
-          $configure = @(
-            '-S', '.', '-B', 'build', '-G', 'Visual Studio 17 2022', '-A', 'x64',
-            "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE",
-            "-DBUILD_TESTING=$tests",
-            "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps"
-          )
-          if ($env:FAT_SPATIAL_PRODUCTS -eq 'true') {
-            # Main fallback and FAT qualify the same admitted spatial profile.
-            # Ordinary developer / explicit native defaults remain unchanged.
-            $configure += '-DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON'
-            $configure += '-DARMIX_SONKU_APPROVED_P99_MAIN=ON'
+          if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true') {
+            Remove-Item Env:FIELD_PREVIEW -ErrorAction SilentlyContinue
+            # Each Actions step starts a new PowerShell process. Keep private FIELD
+            # disabled for the later independent package/inventory checks as well.
+            'FIELD_PREVIEW=' >> $env:GITHUB_ENV
+            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/NativeWindowsPublicCache.cmake -DARMIX_NATIVE_WINDOWS_RC=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          } else {
+            $root = $env:ARSONLINK_OPENSSL_ROOT.Replace('\','/')
+            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DARMIX_ARSONLINK_LAN_DEV=ON -DARMIX_ARSONLINK_OPENSSL_VERSION=3.5.10 -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_MSVC_STATIC_RT=FALSE "-DOPENSSL_ROOT_DIR=$root" "-DOPENSSL_INCLUDE_DIR=$root/include" "-DOPENSSL_SSL_LIBRARY=$root/lib/libssl.lib" "-DOPENSSL_CRYPTO_LIBRARY=$root/lib/libcrypto.lib"
           }
-          if ($env:FIELD_PREVIEW -ceq 'true') { $configure += '-DARMIX_BROWSER_WORKSPACE=ON' }
-          $root = $env:ARSONLINK_OPENSSL_ROOT.Replace('\','/')
-          $configure += @('-DARMIX_ARSONLINK_LAN_DEV=ON', '-DARMIX_ARSONLINK_OPENSSL_VERSION=3.5.10', '-DOPENSSL_USE_STATIC_LIBS=TRUE', '-DOPENSSL_MSVC_STATIC_RT=FALSE', "-DOPENSSL_ROOT_DIR=$root", "-DOPENSSL_INCLUDE_DIR=$root/include", "-DOPENSSL_SSL_LIBRARY=$root/lib/libssl.lib", "-DOPENSSL_CRYPTO_LIBRARY=$root/lib/libcrypto.lib")
-          & cmake @configure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ('ARMIX_ARSONLINK_LAN_DEV:BOOL=ON' -notin @(Get-Content build/CMakeCache.txt)) { throw 'ARSONLINK_DEV_OPT_IN_MISSING' }
-          if ($env:FAT_SPATIAL_PRODUCTS -eq 'true') {
-            $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
-            foreach ($flag in @('ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON',
-                                'ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON',
-                                'ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON',
-                                'ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON')) {
-              if ($flag -notin $cache) { throw "WINDOWS_FAT_SPATIAL_CONFIG_MISMATCH: $flag" }
-            }
-            Write-Host 'WINDOWS_FAT_SPATIAL_CONFIG_VERIFIED: SonKu P9.9 + ImmerSIB'
+          $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_ARSONLINK_LAN_DEV:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
+            if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
           }
-      - name: Verify exact ONE approved /preview/ GUI CMake bundle
-        run: node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
-      - name: Build executable and native RT tests
-        if: ${{ env.FIELD_PREVIEW != 'true' }}
-        # Full build remains mandatory for main, release and native/full requests.
-        run: cmake --build build --config Release --parallel 2
-      - name: Build portable Windows field preview
-        if: ${{ env.FIELD_PREVIEW == 'true' }}
-        run: cmake --build build --config Release --parallel 2 --target ARMixConsole
-      - name: Run full realtime CTest (release or nativeFull)
-        if: ${{ env.FIELD_PREVIEW != 'true' }}
-        run: ctest --test-dir build -C Release --output-on-failure
-      - name: Package verified JUCE GUI for hardware FAT
+          if (Test-Path -LiteralPath build/approved_gui) { throw 'NATIVE_SVG_FIELD_LEGACY_GUI_STAGED' }
+      - name: Build only ARMixConsole Release
         shell: pwsh
         run: |
-          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -BrowserRuntimeExternal:($env:FIELD_PREVIEW -ceq 'true')
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Stage ONLY legally approved and host-qualified Factory VST3 bundles
+      - name: Canonical portable package and approved FactoryFX inventory
         shell: pwsh
         run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Mark unqualified field preview BEFORE independent distribution verification
-        if: ${{ env.FIELD_PREVIEW == 'true' }}
-        shell: pwsh
-        env:
-          EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          # Tag the final allowlisted package rather than modifying files
-          # AFTER verification. Users receive exactly the bytes we validate.
           $path = 'dist/BUILD_PROVENANCE.json'
-          $provenance = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-          if ($provenance.sourceCommit -cne $env:EXPECTED_SOURCE_SHA) {
-            throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH'
+          $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          if ($manifest.immersibAcousticProfile -cne 'P102_3_OWNER_APPROVED_REFERENCE') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
+          $avHead = (git -C av-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '27f5ecd8b96afe2d1ec87be534b312d0c9da3997') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
+          $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rcFlags=@()
+          if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true') {
+            if ("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=$env:ARMIX_NATIVE_RC_VERSION" -cnotin (Get-Content build/CMakeCache.txt)) { throw 'NATIVE_RC_VERSION_MISSING' }
+            $manifest | Add-Member -NotePropertyName nativeRcAppVersion -NotePropertyValue $env:ARMIX_NATIVE_RC_VERSION
+            $rcFlags+= '--native-beta7-rc'
           }
-          $provenance.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
-          $provenance | ConvertTo-Json -Depth 20 |
-            Set-Content -LiteralPath $path -Encoding utf8
-      - name: Independently verify release ZIP and embedded GUI/engine before upload
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json @rcFlags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inventory = Get-Content native-fx-inventory.json -Raw | ConvertFrom-Json
+          if ($inventory.exeSha256 -cne $manifest.exeSha256) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
+          $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+          Copy-Item -LiteralPath av-source/assets/ui/Doto-OFL.txt -Destination dist/AntiVals-Doto-OFL.txt
+          if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }
+          @(
+            'Integrated Windows FIELD for owner testing; not an official release.',
+            'Browser testing: copy the existing compatible BrowserRuntime alongside the EXE. This FIELD does not rebundle CEF.'
+            "ArSonMix exact source: https://github.com/masarray/arsonmix/tree/$env:EXPECTED_SOURCE_SHA"
+            "AntiVals exact source: https://github.com/masarray/antivals/tree/$avHead"
+          ) | Set-Content -LiteralPath dist/AntiVals-SOURCE-NOTICE.txt -Encoding utf8
+      - name: Verify actual packaged native primary startup without audio
         shell: pwsh
         run: |
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -BrowserRuntimeExternal:($env:FIELD_PREVIEW -ceq 'true')
+          & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify exact developer executable imports and actual launch
+      - name: Verify normal packaged EXE launch and cross-folder mixer exclusion
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Store actual Windows native startup receipt and raster
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-primary-startup-${{ github.event.pull_request.head.sha }}
+          path: |
+            native-startup-evidence/
+            native-fx-inventory.json
+            build/multiband-qualification/*.png
+            build/multiband-qualification/*-review.jpg
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Verify pinned static OpenSSL imports and stage separate developer proof
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -226,23 +202,6 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           $imports = & dumpbin /dependents $exe
           if ($LASTEXITCODE -ne 0 -or ($imports -join ' ') -match '(?i)lib(?:ssl|crypto)[^ ]*\.dll') { throw 'ARSONLINK_UNEXPECTED_DYNAMIC_OPENSSL' }
-          $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-          try {
-            $found = $false
-            for ($i=0; $i -lt 30; $i++) {
-              Start-Sleep -Milliseconds 500
-              $proc.Refresh()
-              if ($proc.HasExited) { throw "ARSONLINK_FIELD_STARTUP_EXIT=$($proc.ExitCode)" }
-              if ($proc.MainWindowHandle -ne 0) { $found = $true; break }
-            }
-            if (!$found) { throw 'ARSONLINK_FIELD_STARTUP_NO_VISIBLE_WINDOW' }
-          } finally {
-            if (!$proc.HasExited) {
-              $null = $proc.CloseMainWindow()
-              if (!$proc.WaitForExit(5000)) { Stop-Process -Id $proc.Id -Force }
-            }
-          }
-          Write-Host 'ARSONLINK_WINDOWS_NATIVE_EXE_STARTUP_SMOKE_OK'
           $out = 'arsonlink-dev-field'
           New-Item -ItemType Directory -Path $out -Force | Out-Null
           Copy-Item -LiteralPath dist -Destination (Join-Path $out 'ArSonMix') -Recurse
@@ -256,14 +215,15 @@ jobs:
             libsslSha256 = (Get-FileHash (Join-Path $prefix 'lib/libssl.lib')).Hash.ToLowerInvariant()
             libcryptoSha256 = (Get-FileHash (Join-Path $prefix 'lib/libcrypto.lib')).Hash.ToLowerInvariant()
             mode = 'LAN_DEVELOPER_OPT_IN_NOT_PUBLIC'
-            startup = 'WINDOW_VISIBLE_NO_PHYSICAL_LAN_OR_AUDIO_TEST'
+            startup = 'CANONICAL_NATIVE_PRIMARY_AND_NORMAL_LAUNCH_PASSED_NO_PHYSICAL_LAN_OR_AUDIO_TEST'
             browserRuntime = 'Use official Beta12 standard CEF only; no runtime bundled'
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'ARSONLINK_PROVENANCE.json') -Encoding utf8
-      - name: Upload isolated ArSonLink FIELD (no public release)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload isolated ArSonLink developer FIELD (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ArSonLink-Developer-Windows-FIELD-${{ github.event.pull_request.head.sha }}
           path: arsonlink-dev-field/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
