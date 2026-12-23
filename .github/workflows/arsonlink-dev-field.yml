@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == '2708ce52c3499e91b2950acaad45d64b3c4fe3ad' }}
+          github.event.before == 'f0933a3ec266344fe1702fc05d3a82dd2c81faed' }}
     runs-on: windows-2022
     timeout-minutes: 65
     env:
