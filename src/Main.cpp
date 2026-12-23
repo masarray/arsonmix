@@ -9383,6 +9383,7 @@ private:
     struct StartupBrowserFallback {
         std::uint64_t epoch,workspace;
         armix::session::CheckpointStamp initial;
+        bool narrated=false;
     };
     std::optional<StartupBrowserFallback> startupBrowserFallback_;
     // A vendor crash journal blocks restoration of saved plug-in state, not
@@ -13477,6 +13478,20 @@ private:
         return error;
     }
 
+#if defined(_WIN32)
+    // A machine profile, not the checkpoint or OS default, selected this
+    // endpoint; engine checks its accepted stable MMDevice ID and pin map.
+    bool verifiedColdMachineWasapiStereo() {
+        if(startupAudioSetupMissingProfile_||startupDeviceQuarantined_||
+           !verifiedWasapiSetup_||verifiedWasapiBackend_!="Windows Audio"||
+           !engine_.verifiedColdWasapiMediaStarter())return false;
+        auto& manager=engine_.devices();
+        juce::AudioDeviceManager::AudioDeviceSetup actual;
+        manager.getAudioDeviceSetup(actual);
+        return matchesPinnedWasapiReadback(*verifiedWasapiSetup_,actual,
+            manager.getCurrentAudioDevice());
+    }
+#endif
     juce::String restoreSavedMixerSession(bool startupOnSavedDevice=false,
             armix::session::MixerDeviceBindingPolicy::Mode bindingMode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
@@ -13600,20 +13615,13 @@ private:
                     selectedOutputOnlyStartup=current.callbackInputs==0;
                 }
 #if defined(_WIN32)
-                else if(!startupDeviceQuarantined_&&verifiedWasapiSetup_&&
-                        verifiedWasapiBackend_=="Windows Audio"&&current.callbackInputs==0&&
-                        engine_.verifiedColdWasapiMediaStarter()){
+                else if(current.callbackInputs==0&&verifiedColdMachineWasapiStereo()){
                     // Startup successfully reopened the user's machine
                     // profile, but the media-only mixer checkpoint retained
                     // an older hardware layout. Adopt ONLY that verified
                     // selected stereo endpoint; no new device selection.
-                    juce::AudioDeviceManager::AudioDeviceSetup liveSetup;
-                    auto& manager=engine_.devices();
-                    manager.getAudioDeviceSetup(liveSetup);
-                    const bool pinned=matchesPinnedWasapiReadback(*verifiedWasapiSetup_,
-                        liveSetup,manager.getCurrentAudioDevice());
                     auto draft=doc;
-                    if(Policy::projectColdWasapiMediaMain(draft,current.live,current.pins.outputCount,pinned)){
+                    if(Policy::projectColdWasapiMediaMain(draft,current.live,current.pins.outputCount,true)){
                         doc=std::move(draft);
                         bindingMode=mode;
                         selectedOutputOnlyStartup=true;
@@ -13681,8 +13689,11 @@ private:
         const bool mayKeepBrowserPlayable=startupOnSavedDevice&&allowDeferredStartup&&
             checkpoint.source==Recovery::Source::head&&!operatorOutputMuted_&&
             !startupAudioSetupMissingProfile_&&!doc.masterMute&&doc.resumeMain.value_or(true);
+        const auto startupEpoch=engine_.dryRoutingLabEpoch();
+        const auto startupWorkspace=workspaceGeneration_;
         const auto finish=[this,acceptSessionIdentity,holdMain,usedPrevious,plan,showStartupCheckpoint,
-                           savedMainRequested,legacyAggregate,editionFxHeld,mayKeepBrowserPlayable,selectedOutputOnlyStartup](juce::String error) -> juce::String {
+                           savedMainRequested,legacyAggregate,editionFxHeld,mayKeepBrowserPlayable,selectedOutputOnlyStartup,
+                           startupEpoch,startupWorkspace](juce::String error) -> juce::String {
             startupBrowserFallback_.reset();
             if(error.isNotEmpty()) {
                 mixerSessionStatus_=error.contains("NEEDS_REMAP")
@@ -13693,15 +13704,17 @@ private:
                 // Physical MAIN can be good even when the saved Show needs
                 // remap. Leave recoveryPending set (no checkpoint writes).
                 if(mayKeepBrowserPlayable&&!operatorOutputMuted_&&
-                   error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
-                   engine_.verifiedColdAsioMediaStarter()){
+                   ((error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
+                     engine_.verifiedColdAsioMediaStarter())||
+                    (error.startsWith("NEEDS_REMAP: ")&&startupEpoch==engine_.dryRoutingLabEpoch()&&
+                     startupWorkspace==workspaceGeneration_&&verifiedColdMachineWasapiStereo()))){
                     startupBrowserFallback_=StartupBrowserFallback{engine_.dryRoutingLabEpoch(),workspaceGeneration_,
                                                                   engine_.sessionCheckpointStamp()};
                     diagnostics_.record("STARTUP_BROWSER_FALLBACK_READY",
                         "Verified hardware stereo; saved mixer not restored or changed");
                 }
 #else
-                juce::ignoreUnused(mayKeepBrowserPlayable);
+                juce::ignoreUnused(mayKeepBrowserPlayable,startupEpoch,startupWorkspace);
 #endif
                 return error;
             }
@@ -25760,6 +25773,10 @@ private:
             // setup window belongs to an explicit operator action only.
             if(nativeGuiReady_&&isShowing()){
                 if(!recoveryNeeded)nativeMixerHost_->clearAudioIoRecovery();
+                if(startupBrowserFallbackCurrent()&&!startupBrowserFallback_->narrated&&
+                   !operatorOutputMuted_&&!masterMuted&&engine_.isMonitorEnabled()&&outputSignal&&
+                   nativeMixerHost_->startupMediaFallbackSpeech())
+                    startupBrowserFallback_->narrated=true;
 #if defined(_WIN32)
                 if(!automaticStandbySpoken_&&automaticStandbyEndpoint_.isNotEmpty()&&
                    engine_.standbyOutputStatus()=="Connected"&&engine_.standbyOutputName()==automaticStandbyEndpoint_){

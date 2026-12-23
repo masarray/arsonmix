@@ -76,7 +76,11 @@ test('cold WASAPI media-only checkpoint uses verified selected stereo and unreso
   const startup=main.split('bool selectedOutputOnlyStartup=false;')[1].split('Cold saved ASIO session')[0];
   assert.match(startup,/startupOnSavedDevice&&allowDeferredStartup&&bindingMode==MixerBindingMode::exact/);
   assert.match(startup,/checkpoint\.source==Recovery::Source::head&&!firstBinding&&engine_\.hasPristineStartupMixer\(\)/);
-  assert.match(startup,/verifiedWasapiSetup_[\s\S]*?verifiedColdWasapiMediaStarter\(\)[\s\S]*?matchesPinnedWasapiReadback[\s\S]*?projectColdWasapiMediaMain/);
+  assert.match(startup,/current.callbackInputs==0&&verifiedColdMachineWasapiStereo\(\)[\s\S]*?projectColdWasapiMediaMain/);
+  const machine=main.split('bool verifiedColdMachineWasapiStereo()')[1].split('juce::String restoreSavedMixerSession')[0];
+  assert.match(machine,/verifiedWasapiSetup_[\s\S]*?verifiedColdWasapiMediaStarter\(\)[\s\S]*?matchesPinnedWasapiReadback/);
+  assert.match(main,/error\.startsWith\("NEEDS_REMAP: "\)&&startupEpoch==engine_\.dryRoutingLabEpoch\(\)&&\s*startupWorkspace==workspaceGeneration_&&verifiedColdMachineWasapiStereo\(\)/);
+  assert.match(main,/startupBrowserFallbackCurrent\(\)&&!startupBrowserFallback_->narrated&&\s*!operatorOutputMuted_&&!masterMuted&&engine_\.isMonitorEnabled\(\)&&outputSignal&&\s*nativeMixerHost_->startupMediaFallbackSpeech\(\)/);
   assert.match(main,/requestAutomaticMain\(!savedMainRequested && !selectedOutputOnlyStartup/);
   const verified=engine.split('bool verifiedColdWasapiMediaStarter()')[1].split('bool verifiedColdAsioMediaStarter()')[0];
   assert.match(verified,/current->sameEndpoints\(accepted\)[\s\S]*?current->samePinLayout\(accepted\)[\s\S]*?!current->inputs\.isZero\(\)/);

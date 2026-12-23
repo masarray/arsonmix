@@ -4268,6 +4268,35 @@ static void verifyColdWasapiSelectedMediaMainPcm() {
     std::cout<<"COLD_WASAPI_SELECTED_MEDIA_MAIN_PCM_PASS\n";
 }
 
+static void verifySelectedWasapiTemporaryBrowserPcm() {
+    FixtureDevice output;
+    output.inputMask.clear();
+    auto mixer=std::make_unique<LiveDryRoutingLab>();
+    mixer->prepareDevice(&output);
+    juce::AudioPluginFormatManager formats;
+    assert(mixer->startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
+    assert(mixer->admitChannelIdFromAcceptedM4(0,480,true,{},true));
+    assert(mixer->canReplacePristineStartupMixer());
+    const auto epoch=mixer->epoch();
+    // The existing Browser allocator runs on the verified clean bootstrap;
+    // it never opens a driver or touches the rejected saved checkpoint.
+    const auto valid=[&]{return mixer->epoch()==epoch;};
+    const auto created=mixer->ensureSmartMediaSource(3,true,valid);
+    assert(created.accepted&&created.created.value!=0);
+    assert(mixer->nativePlayerSource(3)==created.created);
+    const auto again=mixer->ensureSmartMediaSource(3,true,valid);
+    assert(again.accepted&&again.created==created.created&&again.pcmRevision==created.pcmRevision);
+    std::array<float,480> mediaL{},mediaR{},outL{},outR{};
+    mediaL.fill(.32f);mediaR.fill(-.19f);
+    float* dst[]={outL.data(),outR.data()};
+    const std::array<DynamicPlayerPcmBlock,1> source{{{3,mediaL.data(),mediaR.data()}}};
+    for(int i=0;i<3;++i)assert(mixer->process(nullptr,0,dst,2,480,1.f,false,
+        nullptr,nullptr,false,nullptr,nullptr,true,source));
+    assert(outL.back()>.05f&&outR.back()<-.03f);
+    assert(mixer->epoch()==epoch);
+    std::cout<<"SELECTED_WASAPI_TEMPORARY_BROWSER_PCM_PASS\n";
+}
+
 static void verifyDlmsLocalProfile(){
     using namespace armix::lms;
     const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("armix-dlms-test","",false);
@@ -4331,6 +4360,7 @@ int main(){
     verifyDlmsLocalProfile();
     verifyOutputOnlyWindowsStartupBinding();
     verifyColdWasapiSelectedMediaMainPcm();
+    verifySelectedWasapiTemporaryBrowserPcm();
     verifyEditionMissingFluxSession();
     verifyDlmsDetachedRoundtrip();
     verifySavedBoundVocalThrowOfflineOwner();
