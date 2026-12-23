@@ -1,7 +1,7 @@
 name: Browser Shields CEF qualification
 on:
   push:
-    branches: ['feature/brave-shields-upstream-profile', 'feature/brave-shields-blocked-detail', 'feature/brave-shields-site-master', 'feature/brave-shields-referrer-cap']
+    branches: ['feature/brave-shields-upstream-profile', 'feature/brave-shields-blocked-detail', 'feature/brave-shields-site-master', 'feature/brave-shields-referrer-cap', 'feature/browser-cef-security-156149']
     paths:
       - '.github/workflows/browser-shields-cef-qualification.yml'
       - 'tests/browser_youtube_standard.test.mjs'
@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
-      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+      CEF_SDK: cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64_minimal
+      CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -86,6 +86,9 @@ jobs:
           $env:ARMIX_BRAVE_DOCUMENT_FIXTURE = '1'
           $env:ARMIX_BLOCKED_LOG_FIXTURE = '1'
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          rustc --version --verbose
+          cargo --version
+          cmake --version
           Push-Location $filter
           try {
             cargo test --locked --release --target x86_64-pc-windows-msvc
@@ -94,7 +97,7 @@ jobs:
           $rustLib = (Join-Path $filter 'target/x86_64-pc-windows-msvc/release/armix_browser_ad_filter.lib').Replace('\','/')
           # Site-master is a Standard-only ABI. Test the real production
           # compile path with the isolated classified fixture, not the legacy adapter.
-          $standard = if ($env:GITHUB_REF_NAME -in @('feature/brave-shields-site-master','feature/brave-shields-referrer-cap')) { 'ON' } else { 'OFF' }
+          $standard = if ($env:GITHUB_REF_NAME -in @('feature/brave-shields-site-master','feature/brave-shields-referrer-cap', 'feature/browser-cef-security-156149')) { 'ON' } else { 'OFF' }
           cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=$rustLib" -DARMIX_BROWSER_DOCUMENT_FILTER=ON "-DARMIX_BROWSER_BRAVE_STANDARD=$standard"
           cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke
       - name: Assert rendered pixels with filter Off, On, navigation and Off again
@@ -111,7 +114,7 @@ jobs:
             }
             if (!$ok) { throw 'Local smoke fixture server unavailable' }
             $dir = Join-Path $PWD 'build-cef/Release'
-            $siteMaster = $env:GITHUB_REF_NAME -in @('feature/brave-shields-site-master','feature/brave-shields-referrer-cap')
+            $siteMaster = $env:GITHUB_REF_NAME -in @('feature/brave-shields-site-master','feature/brave-shields-referrer-cap', 'feature/browser-cef-security-156149')
             if ($siteMaster) {
               Remove-Item Env:ARMIX_DOCUMENT_SMOKE_URL
               $env:ARMIX_SITE_MASTER_SMOKE = '1'

@@ -8,7 +8,10 @@ from pathlib import Path, PurePosixPath
 from release_trust_manifest import HEX, SHA, json_file, safe_member_part
 from brave_source_archive import verify_archive
 
+# Historical WebView and Beta.7–11 custody remains pinned to its original SDK.
 SDK = "fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e"
+# Newly built native BrowserRuntime uses the qualified 156.0.8078.149 security patch.
+NATIVE_SDK = "4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699"
 RUNTIME_MANIFEST = "CEF_RUNTIME_PROVENANCE.json"
 REQUIRED = {"ArSonBrowser.exe", "ArSonBrowser.dll", "libcef.dll", "icudtl.dat",
             "resources.pak", "CEF-LICENSE.txt"}
@@ -28,7 +31,8 @@ def regular(path):
     return path.is_file() and not path.is_symlink()
 
 
-def verify(root, expected, reference=None):
+def verify(root, expected, reference=None, *, native_sdk=False):
+    expected_sdk = NATIVE_SDK if native_sdk else SDK
     root = Path(root)
     runtime = root / "BrowserRuntime"
     build_path = root / "BUILD_PROVENANCE.json"
@@ -48,12 +52,12 @@ def verify(root, expected, reference=None):
     proof = build.get("browserRuntime")
     manifest_path = runtime / RUNTIME_MANIFEST
     if (not isinstance(proof, dict) or proof.get("sourceCommit") != expected
-            or proof.get("sdkSha256") != SDK or not regular(manifest_path)
+            or proof.get("sdkSha256") != expected_sdk or not regular(manifest_path)
             or digest(manifest_path) != proof.get("manifestSha256")):
         raise ValueError("Browser runtime manifest or SDK hash mismatch")
     manifest = json_file(manifest_path)
     receipt = manifest.get("workspaceReceipt")
-    if (manifest.get("sourceCommit") != expected or manifest.get("sdkSha256") != SDK
+    if (manifest.get("sourceCommit") != expected or manifest.get("sdkSha256") != expected_sdk
             or not isinstance(receipt, dict) or any(receipt.get(k) is not True for k in RECEIPT)):
         raise ValueError("Missing exact-source Browser workspace evidence")
     files = manifest.get("files")
@@ -102,9 +106,10 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--native-sdk", action="store_true", help="Require the current native security-patched SDK")
     args = parser.parse_args()
     try:
-        count = verify(args.root, args.sha, args.reference)
+        count = verify(args.root, args.sha, args.reference, native_sdk=args.native_sdk)
     except (OSError, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     print(f"BROWSER_RUNTIME_TREE_VERIFIED assets={count} sha={args.sha}")

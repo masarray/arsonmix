@@ -189,8 +189,10 @@ function Verify-Installed([string]$sha,[string]$label) {
     Assert-True ((Get-Content -LiteralPath $sentinel -Raw) -ceq 'real-release-upgrade-and-rollback') "$label private .smix changed"
     Assert-True ((Get-Content -LiteralPath $installSentinel -Raw) -ceq 'first-party-unrecognized-user-file') "$label install-local user file deleted"
 }
-function Verify-InstalledBrowserRuntime([string]$sha,[string]$label) {
-    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha
+function Verify-InstalledBrowserRuntime([string]$sha,[string]$label,[switch]$CurrentNativeSdk) {
+    $sdkMode=@()
+    if($CurrentNativeSdk){$sdkMode=@('--native-sdk')}
+    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha @sdkMode
     if($LASTEXITCODE -ne 0){throw "$label installed BrowserRuntime does not match its source"}
 }
 $downloaded=@()
@@ -246,7 +248,7 @@ try {
         Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline"
         Run-Silent $CandidateInstaller 'Native in-place upgrade'
         Verify-Installed $CandidateSource 'Native in-place upgrade'
-        Verify-InstalledBrowserRuntime $CandidateSource 'Native in-place upgrade'
+        Verify-InstalledBrowserRuntime $CandidateSource 'Native in-place upgrade' -CurrentNativeSdk
         & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir $install `
             -EvidenceDir (Join-Path $NativeEvidenceDir 'native-startup') -ExpectedSha $CandidateSource -NativeSvgField -InstalledLayout
         if(-not $?){throw "Native GUI failed after authentic $previous upgrade"}
