@@ -17,15 +17,15 @@
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
 <p align="center"><sub>ArSonMix Studio — digital mixing, visual routing and built-in effects.</sub></p>
 
-> **Security notice (23 December 2026):** Security notice: Windows Beta.12 uses the standard BrowserRuntime and passed independent antivirus scans. Beta.10 and Beta.11 remain unavailable while their antivirus alerts are investigated. If you installed either older version, close ArSonMix, allow quarantine, and run a full or offline scan. Do not add an antivirus exclusion.
->
-> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Beta.12 Windows menggunakan BrowserRuntime standar dan lulus pemindaian antivirus independen. Beta.10 dan Beta.11 masih ditahan sambil peringatan antivirus diperiksa. Jika pernah memasang salah satu versi lama tersebut, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus.
-
 ## Your mix, your sound
 
 Mix your microphone, music and instruments in one place. Balance volume, add effects, connect channels visually with **WIRE**, and save your mix to use again. Great for karaoke, streaming, live vocals and home studios.
 
 **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. Choose your platform on the download page. [Release notes](https://github.com/masarray/arsonmix/releases).
+
+> **Notice for users of Beta.10 or Beta.11:** If you installed Beta.10 or Beta.11, stop using that version. Use the latest version and run a Windows Security scan. Beta.10 and Beta.11 are no longer available. Close the older app, allow quarantine, and do not add antivirus exclusions. [Microsoft’s Windows Security scan guide](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app).
+>
+> **Pemberitahuan untuk pengguna Beta.10 atau Beta.11:** Jika pernah memasang Beta.10 atau Beta.11, jangan gunakan lagi versi tersebut. Gunakan versi terbaru dan jalankan pemindaian Windows Security. Beta.10 dan Beta.11 tidak lagi tersedia. Tutup aplikasi versi lama, biarkan Windows Security mengarantina file yang terdeteksi, dan jangan tambahkan pengecualian antivirus. [Panduan pemindaian Windows Security dari Microsoft](https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app).
 
 
 
