@@ -125,6 +125,7 @@ COPY = json.loads(r'''{
   "Speak into the microphone or play a song. Raise the volume slowly, try an effect, and save your mix.": "Bicara ke mikrofon atau putar lagu. Naikkan volume perlahan, coba satu efek, lalu simpan setelan Anda.",
   "05 / DOWNLOAD": "05 / UNDUH",
   "Download ArSonMix.": "Unduh ArSonMix.",
+  "Security notice: Windows Beta.11 downloads are temporarily paused after an antivirus alert. If you already installed Beta.11, close ArSonMix, allow your antivirus to quarantine the affected file, and run a full or offline scan. Do not add an antivirus exclusion. The alert is under investigation.": "Pemberitahuan keamanan: Unduhan Windows Beta.11 ditahan sementara setelah ada peringatan antivirus. Jika sudah memasang Beta.11, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus. Peringatan ini sedang diperiksa.",
   "Get ArSonMix for your computer. Free, open source and ready to download. Windows early access brings you the latest mixer and effects.": "Dapatkan ArSonMix untuk komputer Anda. Gratis, open source, dan siap diunduh. Windows early access menghadirkan mixer dan efek terbaru.",
   "Windows is the primary platform. Earlier Linux and macOS releases are listed alongside it.": "Windows merupakan platform utama. Rilis Linux dan macOS sebelumnya juga tersedia di daftar ini.",
   "Checking downloads…": "Mengecek unduhan…",
