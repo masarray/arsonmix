@@ -380,7 +380,7 @@ void LanSession::run()noexcept{
                 continue;
             }
             if(!incoming_.tryPush(request))break;
-            LanFrame answer;const auto deadline=Clock::now()+10s;
+            LanFrame answer;const auto deadline=Clock::now()+(request.view().starts_with("IORESULT\t")?35s:10s);
             bool received=false;
             while(until(deadline,&stop_)){
                 if(outgoing_.tryPop(answer)){received=true;break;}
@@ -446,7 +446,7 @@ bool LanClient::awaitApproval(const std::atomic<bool>* stop){
 }
 bool LanClient::exchange(const LanFrame& request,LanFrame& answer,const std::atomic<bool>* stop){
     if(!impl_->tls||!impl_->approved)return false;
-    const auto end=Clock::now()+12s;
+    const auto end=Clock::now()+(request.view().starts_with("IORESULT\t")?37s:12s);
     const bool ok=sendFrame(impl_->tls.get(),impl_->socket.value,request,end,stop)&&
         receiveFrame(impl_->tls.get(),impl_->socket.value,answer,end,stop);
     if(!ok)disconnect();

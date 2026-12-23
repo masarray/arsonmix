@@ -3,6 +3,8 @@
 #include "LanTransport.h"
 #include "NativeRemoteEditGateway.h"
 #include "NativeRemoteParamGateway.h"
+#include "NativeRemoteRosterGateway.h"
+#include "NativeRemoteDeviceGateway.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
@@ -35,9 +37,14 @@ public:
     using LocalOwns=std::function<bool(const ControlTarget&)>;
     NativeRemoteHelpHost(Snapshot snapshot,Dispatch dispatch,LocalOwns owns={},
                          NativeRemoteEditGateway::Catalog catalog={},NativeRemoteEditGateway::LocalOwns detailOwns={},
-                         NativeRemoteParamGateway::Read paramRead={},NativeRemoteParamGateway::Write paramWrite={} ):
+                         NativeRemoteParamGateway::Read paramRead={},NativeRemoteParamGateway::Write paramWrite={},
+                         NativeRemoteRosterGateway::LocalOwns rosterOwns={},
+                         NativeRemoteDeviceGateway::Inventory deviceInventory={},NativeRemoteDeviceGateway::Build deviceBuild={},
+                         NativeRemoteDeviceGateway::Apply deviceApply={},NativeRemoteDeviceGateway::Cancel deviceCancel={},
+                         NativeRemoteDeviceGateway::LocalOwns deviceOwns={}):
         snapshot_(std::move(snapshot)),dispatch_(std::move(dispatch)),localOwns_(std::move(owns)),
-        edits_(std::move(catalog),std::move(detailOwns)),params_(std::move(paramRead),std::move(paramWrite)){
+        edits_(std::move(catalog),std::move(detailOwns)),params_(std::move(paramRead),std::move(paramWrite)),roster_(rosterOwns),device_(deviceInventory,std::move(deviceBuild),std::move(deviceApply),std::move(deviceCancel),std::move(deviceOwns)){
+        rosterEnabled_=bool(rosterOwns);deviceEnabled_=bool(deviceInventory);
         edits_.paramAvailable=[this](auto channel,const auto& instance,const auto& catalog){ParamSelection s;s.channel=channel;
             return s.instance.assign(instance.toStdString())&&s.catalog.assign(catalog.toStdString())&&params_.available(s);};
     }
@@ -49,8 +56,8 @@ public:
         if(!snapshot_||!dispatch_||generation_==UINT64_MAX||(session_&&!session_->done()))return false;
         auto candidate=LanSession::start(std::move(address));if(!candidate)return false;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();granted_=false;scope_.clear();fences_.clear();
-        nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;
         return true;
     }
     std::uint64_t generation()const noexcept{return generation_;}
@@ -63,23 +70,27 @@ public:
     // routing/FX, project and offline logical command coverage is completed.
     bool approve(){
         if(!session_||session_->phase()!=LanPhase::awaitingConsent||granted_)return false;
-        const auto p=read();if(!p||!p->admitted||!p->liveRosterVerified)return false;
-        scope_.clear();
-        for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(c.role=="MAIN"&&p->mainAvailable))
+        const auto p=read();const auto raw=snapshot_?snapshot_():juce::var{};
+        const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
+        if(!workspace||((!p||!p->admitted||!p->liveRosterVerified)&&!deviceEnabled_))return false;
+        scope_.clear();scopeBootstrap_=!p||!p->admitted||!p->liveRosterVerified;
+        if(p)for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(c.role=="MAIN"&&p->mainAvailable))
             scope_.push_back(ChannelId{c.id});
-        workspace_=p->workspace;
+        workspace_=*workspace;
         expiresAt_=now()+2*60*60*1000; // explicit prototype session limit
         granted_=true;
         if(session_->approve())return true;
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;if(session_)session_->decline();
     }
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;if(session_)session_->stop();
     }
+    bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
+    void localDeviceIntent(const juce::String& id){if(granted_&&!device_.ownsRequest(id))device_.localChanged();}
     bool remoteDispatching()const noexcept{return remoteDispatching_;}
     // Feed local canonical scalar intents at the real owner, not from a
     // network callback. For continuous GUI gestures the begin/end hooks
@@ -94,6 +105,10 @@ public:
                 if(auto* f=findFence({parameter=="masterGain"?Operation::faderDb:Operation::mute,ChannelId{p->main},0}))rotate(*f);
             return;
         }
+        const auto rosterAction=request.getProperty("action",{}).toString();
+        if(rosterAction=="routingNativeTrackCreate"||rosterAction=="routingNativeBusCreate"||
+           rosterAction=="routingNativeTrackDelete"||rosterAction=="routingNativeBusDelete"||rosterAction=="arsonlinkNativeIdentitySet")
+            roster_.localChanged(armix::native_mixer::decimalId(request.getProperty("channelId",{})).value_or(0));
         const auto fxAction=request.getProperty("action",{}).toString();
         if(fxAction=="routingNativeFxRackBypass"||fxAction=="routingNativeFxInsertBypass"){
             if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{}))){edits_.localChanged(*channel);params_.localChanged(*channel);}
@@ -102,6 +117,7 @@ public:
         const auto id=armix::native_mixer::decimalId(request.getProperty("targetChannelId",{}));
         if(!id)return;
         const auto op=request.getProperty("operation",{}).toString().toStdString();
+        if(op=="SET_INPUT_GAIN"||op=="SET_INPUT_POLARITY"||op=="SET_PROCESSING_FORMAT")roster_.localChanged(*id);
         if(op=="LOAD_INSERT"||op=="REMOVE_INSERT"||op=="MOVE_INSERT"||op=="APPLY_WIRE_TRANSACTION"||
            op=="SET_WIRE_GAIN"||op=="SET_SEND_ENABLED"||op=="SET_PROCESSING_FORMAT"){edits_.localChanged(*id);params_.localChanged(*id);}
         for(const auto candidate:{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo,
@@ -127,7 +143,7 @@ public:
     // thread. Suppress this ACK from the desktop's request-id UI gate; the
     // desktop later receives normal actual readback.
     bool acceptAck(const juce::var& ack){
-        if(edits_.acceptAck(ack))return true;
+        if(edits_.acceptAck(ack)||roster_.acceptAck(ack)||device_.acceptAck(ack))return true;
         if(!pending_||ack.getProperty("requestId",{})!=juce::var(pending_->id))return false;
         if(pending_->result==Pending::Result::awaiting){
             bool accepted=false;
@@ -148,12 +164,74 @@ public:
         if(!granted_||!session_)return;
         if(session_->done()||now()>=expiresAt_){stop();return;}
         if(!session_->active())return;
+        if(scopeBootstrap_||device_.busy()){
+            const auto raw=snapshot_?snapshot_():juce::var{};
+            const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
+            if(!workspace||*workspace!=workspace_){stop();return;}
+            if(scopeBootstrap_)if(const auto p=Projection::read(raw);p&&p->admitted&&p->liveRosterVerified){
+                for(const auto& c:p->channels)if((c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(c.role=="MAIN"&&p->mainAvailable))&&!inScope(ChannelId{c.id}))scope_.push_back(ChannelId{c.id});
+                scopeBootstrap_=false;
+            }
+            if(device_.busy())device_.service(*workspace,granted_,double(now()));
+        }
         if(edits_.busy())edits_.service(read(),double(now()));
         if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
+        if(roster_.busy())roster_.service(read(),snapshot_(),double(now()));
         if(pending_){settlePending();return;}
         LanFrame frame;
         if(!session_->takeRequest(frame))return;
         std::uint64_t channel=0,page=0,sequence=0;
+        if(frame.view()=="CAPS"){reply(std::string("CAPS\t")+(deviceEnabled_?"1":"0")+"\t"+(rosterEnabled_?"1":"0"));return;}
+        if(frame.view()=="IOSTATE"){
+            const auto w=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(!deviceEnabled_||!w||*w!=workspace_){reply("IO_UNAVAILABLE");return;}
+            auto state=device_.state(workspace_,granted_);if(!state.isObject()){reply("IO_UNAVAILABLE");return;}
+            auto& io=*state.getDynamicObject();io.setProperty("workspace",armix::native_mixer::decimalText(workspace_));
+            io.setProperty("busy",device_.busy());io.setProperty("result",NativeRemoteDeviceGateway::name(device_.result(lastDeviceTicket_).result));
+            auto wire=juce::JSON::toString(state,true).toStdString();if(wire.size()>LanFrame::limit){reply("IO_UNAVAILABLE");return;}reply(wire);return;
+        }
+        if(frame.view().starts_with("IORESULT\t")&&decimal(frame.view().substr(9),sequence)&&sequence){
+            reply("IO_RESULT\t"+std::to_string(sequence)+"\t"+NativeRemoteDeviceGateway::name(device_.result(sequence).result));return;
+        }
+        if(frame.view().starts_with("IOSET\t")){
+            std::array<std::string_view,7> f{};std::uint64_t w=0,rev=0;NativeRemoteDeviceGateway::Choice choice;
+            if(!paramFields(frame.view(),f)||!decimal(f[1],sequence)||!decimal(f[2],w)||!decimal(f[3],rev)||
+               !decimal(f[4],choice.backend)||!decimal(f[5],choice.capture)||!decimal(f[6],choice.playback)||!sequence){
+                reply("ERROR\tINVALID_IO");return;
+            }
+            bool accepted=false;const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
+                lastSequence_=sequence;accepted=device_.begin(sequence,w,rev,choice,granted_,double(now()));if(accepted)lastDeviceTicket_=sequence;
+            }
+            reply("IO_ACK\t"+std::to_string(sequence)+"\t"+(accepted?"PENDING":"REJECTED"));return;
+        }
+        if(decodeRosterPage(frame.view(),page)){
+            const auto p=read();
+            const auto view=rosterEnabled_&&p&&p->workspace==workspace_?roster_.state(*p,snapshot_(),page,[this](auto id){return inScope(id);},true):std::nullopt;
+            if(!view){reply("ROSTER_UNAVAILABLE");return;}
+            const auto wire=juce::JSON::toString(*view,true).toStdString();
+            if(wire.size()>LanFrame::limit){reply("ROSTER_UNAVAILABLE");return;}reply(wire);return;
+        }
+        if(decodeRosterResult(frame.view(),sequence)){
+            if(auto created=roster_.created(sequence);created&&!inScope(ChannelId{created}))scope_.push_back(ChannelId{created});
+            reply("ROSTER_RESULT\t"+std::to_string(sequence)+"\t"+std::string(NativeRemoteRosterGateway::name(roster_.result(sequence))));return;
+        }
+        if(frame.view().starts_with("ROSTER_EDIT\t")){
+            const auto q=decodeRosterEdit(frame.view());if(!q){reply("ERROR\tINVALID_ROSTER");return;}
+            auto result=NativeRemoteRosterGateway::Result::rejected;
+            if(rosterEnabled_&&q->sequence>lastSequence_){
+                lastSequence_=q->sequence;const auto p=read();
+                if(p&&p->workspace==workspace_){
+                    auto started=roster_.begin(*p,snapshot_(),*q,[this](auto id){return inScope(id);},true,double(now()));
+                    if(started.request.isObject()){
+                        remoteDispatching_=true;
+                        struct Reset {bool& flag;~Reset(){flag=false;}} reset{remoteDispatching_};
+                        dispatch_(started.request);result=roster_.result(q->sequence);
+                    }
+                }
+            }
+            reply("ROSTER_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteRosterGateway::name(result)));return;
+        }
         ParamSelection selected;
         if(decodeParamState(frame.view(),selected)){
             const auto p=read();
@@ -445,12 +523,12 @@ private:
         if(encoded.size()>LanFrame::limit){reply("ERROR\tSTATE_TOO_LARGE");return;}
         reply(encoded);
     }
-    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;
+    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;
     std::optional<Pending> pending_;
-    std::uint64_t generation_=0,nextFence_=0,lastSequence_=0,expiresAt_=0,workspace_=0,lastStateAt_=0;
-    bool granted_=false,remoteDispatching_=false;
+    std::uint64_t generation_=0,nextFence_=0,lastSequence_=0,expiresAt_=0,workspace_=0,lastStateAt_=0,lastDeviceTicket_=0;
+    bool granted_=false,remoteDispatching_=false,deviceEnabled_=false,rosterEnabled_=false,scopeBootstrap_=false;
 };
 } // namespace armix::remote
