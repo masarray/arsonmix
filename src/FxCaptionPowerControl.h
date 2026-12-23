@@ -6,8 +6,9 @@ namespace armix::ui {
 class FxCaptionPowerControl final : public juce::TextButton {
 public:
     static constexpr int extent=24;
-    explicit FxCaptionPowerControl(const juce::String& name,FxCaptionPowerFace face=FxCaptionPowerFace::graphite)
-        :juce::TextButton(name),face_(face) {
+    using FacePainter=void (*)(juce::Graphics&,juce::Rectangle<float>,FxCaptionPower,bool,bool,bool,bool);
+    explicit FxCaptionPowerControl(const juce::String& name,FxCaptionPowerFace face=FxCaptionPowerFace::graphite,FacePainter painter=nullptr)
+        :juce::TextButton(name),face_(face),painter_(painter) {
         setTitle(name);
         setWantsKeyboardFocus(true);
         setToggleable(true);
@@ -20,9 +21,11 @@ public:
     }
 private:
     void paintButton(juce::Graphics& g,bool hover,bool down) override {
-        paintSonKuCaptionPower(g,getLocalBounds().toFloat(),state_,isEnabled(),hover,down,hasKeyboardFocus(false),face_);
+        if(painter_)painter_(g,getLocalBounds().toFloat(),state_,isEnabled(),hover,down,hasKeyboardFocus(false));
+        else paintSonKuCaptionPower(g,getLocalBounds().toFloat(),state_,isEnabled(),hover,down,hasKeyboardFocus(false),face_);
     }
     const FxCaptionPowerFace face_;
+    const FacePainter painter_;
     FxCaptionPower state_=FxCaptionPower::unavailable;
 };
 }
