@@ -39,11 +39,52 @@ probe();
 </body></html>"""
 
 
+HTTPS_PAGE = b"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>CEF HTTPS egress test</title>
+<style>html,body{margin:0;width:100%;height:100%;background:#223344}</style></head><body>
+<script>
+let tick = 0, audioContext, busy = false;
+async function request(url) {
+  try {
+    await fetch(url, {mode:'no-cors', credentials:'omit', cache:'no-store',
+      referrerPolicy:'no-referrer', redirect:'error', signal:AbortSignal.timeout(7000)});
+    return true;
+  } catch (_) { return false; }
+}
+async function probe() {
+  if (busy || tick >= 3) return;
+  busy = true;
+  ++tick;
+  document.documentElement.style.background = document.body.style.background = '#223344';
+  const [allowed, tested] = await Promise.all([
+    request('https://www.google.com/generate_204'),
+    request('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')
+  ]);
+  document.documentElement.style.background = document.body.style.background =
+    allowed ? (tested ? '#278a75' : '#bb6418') : '#b00000';
+  busy = false;
+}
+window.addEventListener('click', () => {
+  if (audioContext) { probe(); return; }
+  const context = audioContext = new AudioContext();
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  oscillator.frequency.value = 440;
+  gain.gain.value = 0.25;
+  oscillator.connect(gain).connect(context.destination);
+  oscillator.start();
+  context.resume();
+});
+probe();
+</script></body></html>"""
+
+
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         host = self.headers.get("Host", "").removesuffix(":18080")
         path = urlsplit(self.path).path
-        if host == "fixture.armix.test" and path == "/":
+        if host == "fixture.armix.test" and path == "/https":
+            payload, content_type = HTTPS_PAGE, "text/html; charset=utf-8"
+        elif host == "fixture.armix.test" and path == "/":
             payload, content_type = PAGE, "text/html; charset=utf-8"
         elif host in ("ads.armix-fixture.test", "control.example.test") and path == "/probe.js":
             payload, content_type = b"/* fixture script */", "application/javascript"

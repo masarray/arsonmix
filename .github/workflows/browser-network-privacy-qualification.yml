@@ -97,12 +97,11 @@ jobs:
           $dir=Join-Path $env:RUNNER_TEMP 'browser-network-privacy'
           $cef=Join-Path $dir 'sdk'
           $hostsFile=Join-Path $dir 'adaway-hosts.txt'
-          cmake -S tools/browser-source-probe -B build-network-privacy -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" -DARMIX_BROWSER_NETWORK_PRIVACY=ON "-DARMIX_NETWORK_PRIVACY_HOSTS=$hostsFile" -DARMIX_BROWSER_AD_FILTER_LIB= -DARMIX_BROWSER_DOCUMENT_FILTER=OFF -DARMIX_BROWSER_BRAVE_STANDARD=OFF -DARMIX_CEF_PREARM_QUALIFICATION=OFF -DARMIX_NETWORK_PRIVACY_LOOPBACK_FIXTURE=ON
+          cmake -S tools/browser-source-probe -B build-network-privacy -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" -DARMIX_BROWSER_NETWORK_PRIVACY=ON "-DARMIX_NETWORK_PRIVACY_HOSTS=$hostsFile" -DARMIX_BROWSER_AD_FILTER_LIB= -DARMIX_BROWSER_DOCUMENT_FILTER=OFF -DARMIX_BROWSER_BRAVE_STANDARD=OFF -DARMIX_CEF_PREARM_QUALIFICATION=OFF -DARMIX_NETWORK_PRIVACY_LOOPBACK_FIXTURE=OFF
           if (Select-String -Path build-network-privacy/browser_workspace.vcxproj -SimpleMatch 'ARMIX_BROWSER_NETWORK_PRIVACY_LOOPBACK_FIXTURE' -Quiet) { throw 'FIXTURE_FLAG_LEAK_TO_PRODUCT' }
-          if (!(Select-String -Path build-network-privacy/browser_network_privacy_fixture.vcxproj -SimpleMatch 'ARMIX_BROWSER_NETWORK_PRIVACY_LOOPBACK_FIXTURE=1' -Quiet)) { throw 'FIXTURE_FLAG_NOT_BOUND' }
           Write-Host 'PRODUCTION_FIXTURE_FLAG_ISOLATION_PASS'
-          cmake --build build-network-privacy --config Release --parallel 4 --target browser_workspace browser_network_privacy_fixture browser_workspace_smoke
-      - name: Isolated reserved-domain HTTP network and PCM test (no runtime export)
+          cmake --build build-network-privacy --config Release --parallel 4 --target browser_workspace browser_workspace_smoke
+      - name: Normal broker HTTPS egress baseline, ON/OFF and PCM test (no runtime export)
         timeout-minutes: 4
         shell: pwsh
         run: |
@@ -120,9 +119,9 @@ jobs:
               try { $socket.Connect('127.0.0.1',18080); $ready=$true } catch { Start-Sleep -Milliseconds 250 } finally { $socket.Dispose() }
             }
             if (!$ready) { throw 'LOOPBACK_FIXTURE_NOT_READY' }
-            Write-Host 'PHASE: loopback ready; locate separate fixture broker'
-            $env:ARMIX_NETWORK_PRIVACY_SMOKE='1'
-            $exe=Get-ChildItem build-network-privacy/fixture -Recurse -Filter ArSonBrowser.exe | Select-Object -First 1
+            Write-Host 'PHASE: loopback ready; locate ordinary broker'
+            $env:ARMIX_NETWORK_PRIVACY_HTTPS_SMOKE='1'
+            $exe=Get-ChildItem build-network-privacy/Release -Recurse -Filter ArSonBrowser.exe | Select-Object -First 1
             $smoke=Get-ChildItem build-network-privacy -Recurse -Filter browser_workspace_smoke.exe | Select-Object -First 1
             if (!$exe -or !$smoke) { throw 'EXPECTED_CEF_BUILD_OUTPUT_NOT_FOUND' }
             Write-Host 'PHASE: launch actual CEF/PCM harness with 120s deadline'
@@ -133,10 +132,57 @@ jobs:
             $smokeProcess.Refresh()
             Get-Content $out,$err
             if ($smokeProcess.ExitCode -ne 0) { throw "NATIVE_SMOKE_EXIT_$($smokeProcess.ExitCode)" }
-            if (!(Select-String -Path $out -Pattern 'CEF_NETWORK_CANCEL_TOGGLE_RECEIPT_AND_LIVE_PCM_PASS' -Quiet)) { throw 'NATIVE_RECEIPT_MISSING' }
-            Write-Host 'PHASE: native receipt verified'
+            if (!(Select-String -Path $out -Pattern 'CEF_PRODUCTION_HTTPS_CANCEL_TOGGLE_AND_PCM_PASS' -Quiet)) { throw 'NATIVE_RECEIPT_MISSING' }
+            Write-Host 'PHASE: production HTTPS receipt verified'
           } finally {
             if ($smokeProcess -and !$smokeProcess.HasExited) { & taskkill.exe /PID $smokeProcess.Id /T /F; $smokeProcess.WaitForExit(5000) | Out-Null }
             if ($server -and !$server.HasExited) { Stop-Process -Id $server.Id -Force }
             if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
           }
+      - name: Ordinary broker complete workspace smoke (no release)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          Remove-Item Env:\ARMIX_NETWORK_PRIVACY_HTTPS_SMOKE -ErrorAction SilentlyContinue
+          $exe=Resolve-Path build-network-privacy/Release/ArSonBrowser.exe
+          $smoke=Resolve-Path build-network-privacy/Release/browser_workspace_smoke.exe
+          $out=Join-Path $env:RUNNER_TEMP 'ordinary-smoke-out.txt'
+          $err=Join-Path $env:RUNNER_TEMP 'ordinary-smoke-err.txt'
+          $proc=Start-Process -FilePath $smoke -ArgumentList ('"'+$exe+'"') -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          try {
+            if (!$proc.WaitForExit(180000)) { throw 'ORDINARY_WORKSPACE_SMOKE_TIMEOUT' }
+            $proc.Refresh()
+            Get-Content $out,$err
+            if ($proc.ExitCode -ne 0 -or !(Test-Path browser-workspace-receipt.json)) { throw 'ORDINARY_WORKSPACE_SMOKE_FAILED' }
+          } finally {
+            if (!$proc.HasExited) { & taskkill.exe /PID $proc.Id /T /F; $proc.WaitForExit(5000) | Out-Null }
+            if (Test-Path browser-workspace-failure.json) { Get-Content browser-workspace-failure.json }
+          }
+      - name: Stage and print exact ordinary candidate inventory (discarded with runner)
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$true
+          $dir=Join-Path $env:RUNNER_TEMP 'browser-network-privacy'
+          $candidate=Join-Path $dir 'ordinary-candidate'
+          $archive=Join-Path $dir 'ordinary-candidate.zip'
+          New-Item -ItemType Directory $candidate | Out-Null
+          @{sourceCommit=$env:GITHUB_SHA;browserRuntimeDelivery='REQUIRED_PENDING_STAGE'} | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $candidate 'BUILD_PROVENANCE.json')
+          $notices=Join-Path $dir 'AD-FILTER-NOTICES.txt'
+          @'
+          AdAway hosts data, Copyright Kicelo, Dominik Schuermann and upstream contributors.
+          https://github.com/AdAway/adaway.github.io/commits/40757f166b5d1534e67400b5b93f5c822ae84319/hosts.txt
+          Licenced under CC Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
+          Source: https://github.com/AdAway/adaway.github.io/blob/40757f166b5d1534e67400b5b93f5c822ae84319/hosts.txt
+          SHA-256: ab12df220d2c20e659b66e65f8a015cb4c6eafa863d7312c605d7efefbe93d55
+          Transformation: removed localhost and named media-provider families; ASCII exact-host index compiled in C++.
+          No Brave profile, updater, third-party renderer code or previous browser runtime included.
+          '@ | Set-Content -Encoding utf8 $notices
+          python scripts/stage_browser_workspace.py --sdk (Join-Path $dir 'sdk') --build build-network-privacy/Release --dist $candidate --zip $archive --source $env:GITHUB_SHA --sdk-sha 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699 --receipt browser-workspace-receipt.json --ad-filter-notices $notices
+          python scripts/verify_browser_runtime_tree.py --root $candidate --sha $env:GITHUB_SHA --native-sdk
+          Get-FileHash (Join-Path $candidate 'BrowserRuntime/ArSonBrowser.dll'),$archive | Format-List
+          Get-Content (Join-Path $candidate 'BrowserRuntime/CEF_RUNTIME_PROVENANCE.json')
+          Write-Host 'CANDIDATE_LOCAL_ONLY_NO_INDEPENDENT_SECURITY_CLEARANCE'

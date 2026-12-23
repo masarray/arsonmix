@@ -55,6 +55,10 @@ int wmain(int argc,wchar_t** argv){
     }
 #if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
     const bool networkSmoke=GetEnvironmentVariableW(L"ARMIX_NETWORK_PRIVACY_SMOKE",nullptr,0)>0;
+    const bool httpsSmoke=GetEnvironmentVariableW(L"ARMIX_NETWORK_PRIVACY_HTTPS_SMOKE",nullptr,0)>0;
+    if(networkSmoke&&httpsSmoke)return 78;
+    if(httpsSmoke)
+        cmd+=L" --no-proxy-server --host-resolver-rules=\"MAP fixture.armix.test 127.0.0.1\"";
     if(networkSmoke)
         cmd+=L" --no-proxy-server --host-resolver-rules=\"MAP fixture.armix.test 127.0.0.1, MAP ads.armix-fixture.test 127.0.0.1, MAP control.example.test 127.0.0.1, MAP * ~NOTFOUND\"";
 #endif
@@ -152,31 +156,33 @@ int wmain(int argc,wchar_t** argv){
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
 #if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
-    if(networkSmoke){
+    if(networkSmoke||httpsSmoke){
         const auto count=[&]{return (Mail::load(m.ready)&Mail::adNetworkCountMask)>>Mail::adNetworkCountShift;};
         const auto flags=Mail::load(m.ready);
         const auto required=Mail::adNetworkReceiptProtocol|Mail::adFilterProtocol;
         faultStage="network-only-protocol";
         if((flags&required)!=required||(flags&(Mail::adFilterEnabled|Mail::adPageScriptRegistered)))return finish(72);
-        const std::string target="http://fixture.armix.test:18080/";
+        const std::string target=httpsSmoke?"http://fixture.armix.test:18080/https":"http://fixture.armix.test:18080/";
         Mail::Event nav{};nav.op=Mail::Op::navigate;std::copy(target.begin(),target.end(),nav.text);
         faultStage="allowed-network-and-ui-off";
         if(!m.push(nav)||!wait([&]{return color(640,480,0x278a75);})||count()!=0)return finish(73);
-        Mail::Event click{};click.op=Mail::Op::mouseDown;click.a=320;click.b=240;click.d=1;click.modifiers=16;
-        if(!m.push(click))return finish(74);
-        click.op=Mail::Op::mouseUp;click.modifiers=0;
+        const auto click=[&]{Mail::Event event{};event.op=Mail::Op::mouseDown;event.a=320;event.b=240;event.d=1;event.modifiers=16;
+            if(!m.push(event))return false;event.op=Mail::Op::mouseUp;event.modifiers=0;return m.push(event);};
+        if(httpsSmoke)std::cout<<"PRODUCTION_HTTPS_OFF_REACHABILITY_PASS\n"<<std::flush;
         faultStage="continuous-browser-and-mic-pcm";
-        if(!m.push(click)||!wait([&]{return browserHeard&&ingress.transferredFrames()>4800;}))return finish(74);
+        if(!click()||!wait([&]{return browserHeard&&ingress.transferredFrames()>4800;}))return finish(74);
         const auto toggle=[&](bool enable){Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=enable?1:0;return m.push(event);};
         auto frames=ingress.transferredFrames();
         browserHeard=false;
         faultStage="real-network-cancel-while-playing";
-        if(!toggle(true)||!wait([&]{const auto state=Mail::load(m.ready);return (state&Mail::adFilterEnabled)&&
-            !(state&Mail::adPageScriptRegistered)&&count()>0&&color(640,480,0xbb6418)&&
+        if(!toggle(true)||!wait([&]{return (Mail::load(m.ready)&Mail::adFilterEnabled)!=0;})||
+           (httpsSmoke&&!click())||!wait([&]{const auto state=Mail::load(m.ready);return (state&Mail::adFilterEnabled)&&
+            !(state&Mail::adPageScriptRegistered)&&(httpsSmoke?count()==1:count()>0)&&color(640,480,0xbb6418)&&
             browserHeard&&ingress.transferredFrames()>frames+9600&&graphOk;}))return finish(75);
         frames=ingress.transferredFrames();browserHeard=false;
         faultStage="allowed-again-without-page-reload";
-        if(!toggle(false)||!wait([&]{return !(Mail::load(m.ready)&Mail::adFilterEnabled)&&
+        if(!toggle(false)||!wait([&]{return !(Mail::load(m.ready)&Mail::adFilterEnabled);})||
+           (httpsSmoke&&!click())||!wait([&]{return !(Mail::load(m.ready)&Mail::adFilterEnabled)&&
             color(640,480,0x278a75)&&browserHeard&&ingress.transferredFrames()>frames+9600&&graphOk;}))return finish(76);
         const auto offCount=count();
         const auto stableUntil=GetTickCount64()+1000;
@@ -186,7 +192,7 @@ int wmain(int argc,wchar_t** argv){
             Sleep(10);
         }
         const auto result=finish(0);
-        if(!result)std::cout<<"CEF_NETWORK_CANCEL_TOGGLE_RECEIPT_AND_LIVE_PCM_PASS\n";
+        if(!result)std::cout<<(httpsSmoke?"CEF_PRODUCTION_HTTPS_CANCEL_TOGGLE_AND_PCM_PASS\n":"CEF_NETWORK_CANCEL_TOGGLE_RECEIPT_AND_LIVE_PCM_PASS\n");
         return result;
     }
 #endif
