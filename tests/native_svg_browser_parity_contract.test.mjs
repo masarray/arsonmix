@@ -321,7 +321,7 @@ test('Remote is a dedicated opt-in workspace and suspends only CEF presentation'
   assert.match(host,/workspace_\.setTuningOcclusion\(tuning\|\|remote\)/);
   assert.match(host,/if\(tuning\|\|remote\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
   assert.match(native,/workflow==Workflow::remote\?remotePresent/);
-  assert.match(native,/if\(remoteHelpToolbar\)\{\s*remoteHelpToolbar->setBounds\(ribbon\.getLocalBounds\(\)\.reduced\(10,2\)\);\s*remoteHelpToolbar->setVisible\(showRemote\)/);
+  assert.match(native,/if\(remoteHelpToolbar\)\{\s*remoteHelpToolbar->setBounds\(ribbon\.getLocalBounds\(\)\.withTrimmedLeft\(10\)\.withTrimmedRight\(10\)\);\s*remoteHelpToolbar->setVisible\(showRemote\)/);
   assert.doesNotMatch(native,/removeFromRight\(180\)[^\n]*remoteHelpToolbar|remoteHelpToolbar->setBounds\(centredChrome/);
 });
 
