@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "LanTransport.h"
 #if defined(_WIN32)
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
  #ifndef WIN32_LEAN_AND_MEAN
   #define WIN32_LEAN_AND_MEAN
  #endif
@@ -329,7 +332,7 @@ void LanSession::run()noexcept{
             peer=Sock(accept(listenSock.value,nullptr,nullptr));
             if(!peer||!nonblocking(peer.value))continue;
             tls=Tls(SSL_new(ctx.get()),SSL_free);
-            const auto handshake=std::min(expires,Clock::now()+4s);
+            const auto handshake=(std::min)(expires,Clock::now()+4s);
             LanFrame hello;
             if(tls&&attach(tls.get(),peer.value)&&
                tlsAction(tls.get(),peer.value,[&]{return SSL_accept(tls.get());},handshake,&stop_)&&
