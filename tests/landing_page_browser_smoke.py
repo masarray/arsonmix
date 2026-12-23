@@ -245,8 +245,64 @@ def browser_check(page):
     check_release_navigation(page)
 
 
+def check_community(browser, site, width, height, label, config):
+    # No third-party browsing required: verify actual local entry + all real
+    # forum links in the rendered DOM, not a synthetic forum or iframe.
+    if config["origin"] is None:
+        return
+    community = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="reduce")
+    community_errors = []
+    community.on("pageerror", lambda error: community_errors.append(str(error)))
+    origin = config["origin"]
+    assert community.goto(site + "community/", wait_until="networkidle").status == 200
+    for lang, heading in (("en", "Good sound starts"), ("id", "Bikin suara makin bagus")):
+        assert community.locator("html").get_attribute("lang") == lang
+        assert community.locator("h1").count() == 1
+        assert heading in community.locator("h1").inner_text()
+        check_inter(community)
+        choices = community.locator(".community-choice")
+        assert choices.count() == 4
+        assert [item.get_attribute("href") for item in choices.all()] == [
+            origin + "/c/" + config["categories"][key]["slug"] + "/" + str(config["categories"][key]["id"])
+            for key in ("help", "presets", "tutorials", "feedback")]
+        assert community.locator(".community-primary").get_attribute("href") == (
+            origin + "/new-topic?category_id=" + str(config["categories"]["help"]["id"]))
+        assert community.locator(".community-actions .community-secondary").get_attribute("href") == origin + "/search"
+        assert community.locator(".community-discussions a").get_attribute("href") == origin + "/latest"
+        assert community.locator(".community-privacy a").get_attribute("href") == (
+            origin + "/t/" + config["welcomeTopic"]["slug"] + "/" + str(config["welcomeTopic"]["id"]))
+        assert community.locator('link[type="application/rss+xml"]').get_attribute("href") == origin + "/latest.rss"
+        assert community.locator("script").count() == 0
+        if not config["topicsEmbed"]:
+            assert community.locator("iframe").count() == 0
+        for image in community.locator("img").all():
+            assert image.evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
+        for test_width in ((320, width) if label == "mobile" else (width,)):
+            community.set_viewport_size({"width": test_width, "height": height})
+            assert community.evaluate("document.documentElement.scrollWidth - innerWidth") <= 2, (lang, test_width)
+            for action in community.locator(".community-choice, .community-primary, .community-actions .community-secondary").all():
+                assert action.is_visible()
+                assert action.evaluate("el => el.getBoundingClientRect().height >= 40")
+            if test_width <= 650:
+                assert community.locator(".community-grid").evaluate(
+                    "el=>getComputedStyle(el).gridTemplateColumns.trim().split(/ +/).length === 1")
+            else:
+                assert community.locator(".community-grid").evaluate(
+                    "el=>getComputedStyle(el).gridTemplateColumns.trim().split(/ +/).length === 2")
+        community.screenshot(path="landing-v1-community-"+lang+"-"+label+".png",full_page=True,animations="disabled")
+        if lang == "en":
+            community.locator('a[hreflang="id"]').click()
+            community.wait_for_url("**/id/community/")
+    assert not community_errors, community_errors
+    community.close()
+
+
 def main():
     assert LANDING.is_file(), "Run build_pages.py before landing visual smoke"
+    community_config = json.loads((ROOT / "content/community.json").read_text("utf-8"))
+    expected_nav = ["#console", "#effects", "./workflows/", "./learn/", "./help/"]
+    if community_config["origin"] is not None:
+        expected_nav.append("./community/")
     server = ThreadingHTTPServer(("127.0.0.1", 0), QuietSiteHandler)
     worker = Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -271,9 +327,11 @@ def main():
                     for reflow_width in (320, 360, 768, 960, 1024, 1051, 1180, 1280):
                         page.set_viewport_size({"width": reflow_width, "height": 900})
                         check_reflow(page)
-                        assert page.locator(".top-nav a").count() == 5
+                        assert [link.get_attribute("href") for link in page.locator(".top-nav a").all()] == expected_nav
                         assert all(link.is_visible() for link in page.locator(".top-nav a").all())
                     page.set_viewport_size({"width": width, "height": height})
+                assert [link.get_attribute("href") for link in page.locator(".top-nav a").all()] == expected_nav
+                check_community(browser, site, width, height, label, community_config)
                 for slug, scene_count in (("8d-sonku", 0), ("immersib", 6), ("guitar-fx", 0)):
                     detail = browser.new_page(
                         viewport={"width": width, "height": height},
