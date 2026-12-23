@@ -49,6 +49,29 @@ int main(int argc,char** argv){
           "preset group is optically centered at the approved position");
     check(bool(preset->onClick)&&bool(previousButton->onClick)&&bool(nextButton->onClick),
           "dropdown and navigation invoke native callbacks");
+    // Rotation is a property of the LED only, never the photographic cap.
+    // Compare the inner cap pixels at two values, away from the radial marker.
+    const auto firstValue=amount->getValue();
+    const auto capOne=amount->createComponentSnapshot(amount->getLocalBounds(),true,1.f);
+    amount->setValue(.23,juce::dontSendNotification);
+    const auto capTwo=amount->createComponentSnapshot(amount->getLocalBounds(),true,1.f);
+    amount->setValue(firstValue,juce::dontSendNotification);
+    check(capOne.isValid()&&capTwo.isValid(),"knob raster comparison");
+    const auto stationary=amount->getLocalBounds().reduced(juce::roundToInt(amount->getWidth()*.40f));
+    for(int y=stationary.getY();y<stationary.getBottom();++y)
+        for(int x=stationary.getX();x<stationary.getRight();++x)
+            check(capOne.getPixelAt(x,y)==capTwo.getPixelAt(x,y),"gold cap pixels stay stationary through knob rotation");
+    const std::array<const char*,4> voiceKnobs{"bass","body","detail","width"};
+    for(std::size_t i=0;i<voiceKnobs.size();++i){
+        const auto* knob=control<juce::Slider>(*view,voiceKnobs[i]);
+        check(std::abs(knob->getWidth()-view->getWidth()*186.f/1860.f)<=1.f,
+              "signature knobs maintain enlarged 186 design-pixel diameter");
+        if(i>0){
+            const auto* left=control<juce::Slider>(*view,voiceKnobs[i-1]);
+            check(knob->getX()-left->getRight()>=juce::roundToInt(view->getWidth()*10.f/1860.f),
+                  "small knob rings and hitboxes have real spacing");
+        }
+    }
     const auto initialPreset=preset->getButtonText();
     amount->onDragStart();
     amount->setValue(.77,juce::sendNotificationSync);trim->setValue(-3,juce::sendNotificationSync);smart->onClick();
@@ -96,6 +119,15 @@ int main(int argc,char** argv){
     auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
     check(dim.getPixelAt(3,3)==image.getPixelAt(3,3)&&dim.getPixelAt(230,120)!=image.getPixelAt(230,120),"bypass dims body, not header");
     check(blueEmitters(dim,amount->getBounds())<activeBlue/5,"bypass extinguishes emitter halo and core");
+    const auto footer=juce::Rectangle<int>(167,402,153,10);
+    check(blueEmitters(image,footer)>0&&blueEmitters(dim,footer)==0,
+          "bypass switches off the bass-reactive footer aperture");
+    if(argc==2){
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("enhancer-native-bypassed.png");
+        check(!file.exists()||file.deleteFile(),"remove stale bypass evidence");
+        juce::FileOutputStream out(file);
+        check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(dim,out),"bypass face evidence");
+    }
     bypass=armix::ui::BuiltInFxBypass::none;
     amount->setValue(.21,juce::sendNotificationSync);
     auto external=p.accepted();external.width=.47f;

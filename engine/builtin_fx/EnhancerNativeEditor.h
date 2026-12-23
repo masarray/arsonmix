@@ -93,9 +93,10 @@ public:
         juce::Graphics::ScopedSaveState saved(g);
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/1860.f,float(getHeight())/846.f));
         for(float x:{333.f,1219.f}){
-            const float intensity=look.lampsOn?.36f+.64f*bassPulse:0.f;
+            const float intensity=.36f+.64f*bassPulse;
             const juce::Rectangle<float> r{x,802,310,23};
             g.setColour(juce::Colour(0xff06090f));g.fillRect(r);
+            if(!look.lampsOn)continue;
             juce::ColourGradient glow(juce::Colour(0xff003c65),x,802,juce::Colour(0xff003c65),x,825,false);
             glow.addColour(.50,juce::Colour(0xff00baff).interpolatedWith(juce::Colour(0xff05111b),1.f-intensity));
             g.setGradientFill(glow);g.fillRect(r);
@@ -106,7 +107,7 @@ public:
         image(g,"brand_footer_transparent_png",{670,698,446,75});
         for(float x:{66.f,265.f}){
             image(g,"tube_off_tight_png",{x,237,215,378});
-            if(heater>0){juce::Graphics::ScopedSaveState optics(g);g.setOpacity(heater);image(g,"tube_on_tight_png",{x,237,215,378});}
+            if(look.lampsOn&&heater>0){juce::Graphics::ScopedSaveState optics(g);g.setOpacity(heater);image(g,"tube_on_tight_png",{x,237,215,378});}
         }
         title(g,"HARMONIC CORE",{82,184,370,42},25);
         title(g,"SIGNATURE VOICING",{510,184,728,42},26);
@@ -129,7 +130,7 @@ public:
         next.setBounds(scaled({1193,45,79,79}));power.setBounds(scaled({1359,45,79,79}));
         ab.setBounds(scaled({1476,45,141,79}));settings.setBounds(scaled({1625,45,79,79}));close.setBounds(scaled({1708,45,79,79}));
         smart.setBounds(scaled({73,691,231,93}));
-        const std::array<juce::Rectangle<float>,6> dial{{{1285,240,284,284},{492.5f,272.5f,199,199},{681.5f,272.5f,199,199},{870.5f,272.5f,199,199},{1057.5f,272.5f,199,199},{1445.5f,682.5f,105,105}}};
+        const std::array<juce::Rectangle<float>,6> dial{{{1285,240,284,284},{490,279,186,186},{688,279,186,186},{886,279,186,186},{1084,279,186,186},{1445.5f,682.5f,105,105}}};
         for(unsigned i=0;i<6;++i){
             knobs[i].setBounds(scaled(dial[i]));values[i].setBounds(scaled(valueRects[i]));
             values[i].setFont(juce::FontOptions(float(getHeight())/846.f*(i==5?31.f:30.f),juce::Font::bold));
@@ -139,7 +140,7 @@ private:
     static constexpr int meterRows=20;
     inline static constexpr std::array<const char*,6> ids{"amount","bass","body","detail","width","trimDb"};
     inline static constexpr std::array<const char*,6> labels{"ENHANCE","BASS","BODY","DETAIL","WIDTH","TRIM"};
-    inline static const std::array<juce::Rectangle<float>,6> valueRects{{{1340,536,175,43},{530,496,128,55},{719,496,128,55},{908,496,128,55},{1095,496,128,55},{1568,697,225,70}}};
+    inline static const std::array<juce::Rectangle<float>,6> valueRects{{{1340,536,175,43},{519,488,128,55},{717,488,128,55},{915,488,128,55},{1113,488,128,55},{1568,697,225,70}}};
     juce::Rectangle<int> scaled(juce::Rectangle<float> r)const {
         return r.transformedBy(juce::AffineTransform::scale(float(getWidth())/1860.f,float(getHeight())/846.f)).getSmallestIntegerContainer();
     }
@@ -157,10 +158,10 @@ private:
         bool lampsOn=true;
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();const char* name=nullptr;
-            if(id=="enhancer.power")name=b.getToggleState()?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):(down?"key_power_off_pressed_png":over?"key_power_off_hover_png":"key_power_off_png");
+            if(id=="enhancer.power")name=!lampsOn?"key_neutral_png":b.getToggleState()?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):(down?"key_power_off_pressed_png":over?"key_power_off_hover_png":"key_power_off_png");
             else if(id=="close")name=down?"key_close_pressed_png":over?"key_close_hover_png":"key_neutral_png";
-            else if(id=="smart")name=down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
-            else if(id=="ab")name=down?"header_ab_pressed_png":over?"header_ab_hover_png":b.getToggleState()?"header_ab_selected_png":"header_ab_normal_png";
+            else if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
+            else if(id=="ab")name=!lampsOn?"header_ab_normal_png":down?"header_ab_pressed_png":over?"header_ab_hover_png":b.getToggleState()?"header_ab_selected_png":"header_ab_normal_png";
             else if(id=="preset")name=down?"header_preset_pressed_png":over?"header_preset_hover_png":"header_preset_normal_png";
             else name=down?"key_pressed_png":over?"key_hover_png":"key_neutral_png";
             image(g,name,b.getLocalBounds().toFloat());
@@ -174,7 +175,7 @@ private:
             const auto line=[&](float x,float y){icon.lineTo(c.x+x*u,c.y+y*u);};
             auto begin=[&](float x,float y){icon.startNewSubPath(c.x+x*u,c.y+y*u);};
             if(id=="enhancer.power"){
-                g.setColour(juce::Colour(b.getToggleState()?0xff86ff38:0xffffb341));
+                g.setColour(juce::Colour(!lampsOn?0xffa7773d:b.getToggleState()?0xff86ff38:0xffffb341));
                 icon.addCentredArc(c.x,c.y,14*u,14*u,0,juce::degreesToRadians(38.f),juce::degreesToRadians(322.f),true);begin(0,-17);line(0,-1);
             }else if(id=="prev"||id=="next"){float d=id=="prev"?1.f:-1.f;begin(7*d,-12);line(-5*d,0);line(7*d,12);}
             else if(id=="close"){begin(-10,-10);line(10,10);begin(10,-10);line(-10,10);}
@@ -184,7 +185,7 @@ private:
             }else if(id=="preset"){
                 g.setFont(juce::FontOptions(25*u,juce::Font::bold));g.drawFittedText(b.getButtonText(),r.reduced(18*u,0).withTrimmedRight(25*u).toNearestInt(),juce::Justification::centred,1);
                 icon.startNewSubPath(r.getRight()-38*u,c.y-4*u);icon.lineTo(r.getRight()-30*u,c.y+4*u);icon.lineTo(r.getRight()-22*u,c.y-4*u);
-            }else{title(g,b.getButtonText(),r,26*u,id=="smart"&&b.getToggleState()?juce::Colour(0xffffc36a):juce::Colour(0xfff3f5f8));}
+            }else{title(g,b.getButtonText(),r,26*u,id=="smart"&&!lampsOn?juce::Colour(0xff8c9498):id=="smart"&&b.getToggleState()?juce::Colour(0xffffc36a):juce::Colour(0xfff3f5f8));}
             if(!icon.isEmpty())g.strokePath(icon,juce::PathStrokeType(4*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
         void drawRotarySlider(juce::Graphics& g,int,int,int,int,float pos,float,float,juce::Slider& s)override{
@@ -203,23 +204,26 @@ private:
             }
             image(g,"knob_grille_270_png",{0,0,325,325});
             const float cap=325.f*.773f;const juce::Rectangle<float> cr{c.x-cap/2,c.y-cap/2,cap,cap};
-            g.addTransform(juce::AffineTransform::rotation(juce::degreesToRadians(135.f+270.f*pos-288.f),c.x,c.y));
+            // Material and directional highlights belong to the stationary cap.
             image(g,"knob_cap_png",cr);
-            // Geometric radial marker in the cap's local coordinates. Three bounded
-            // vector strokes reproduce a cyan optical emitter at any raster scale.
-            const float markerAngle=juce::degreesToRadians(-72.f);
+            const float markerAngle=juce::degreesToRadians(135.f+270.f*pos);
             const juce::Point<float> axis{std::cos(markerAngle),std::sin(markerAngle)};
-            juce::Path pointer;pointer.startNewSubPath(c+axis*(cap*.27f));
-            pointer.lineTo(c+axis*(cap*.43f));
-            const auto stroke=[&](float width,juce::Colour colour){
+            // Only the inset LED moves. Each vector stroke has rounded machined
+            // ends; bounded width/alpha avoids a blur image or rotating metal.
+            const auto stroke=[&](float width,float inner,float outer,juce::Colour colour){
+                juce::Path pointer;pointer.startNewSubPath(c+axis*(cap*inner));
+                pointer.lineTo(c+axis*(cap*outer));
                 g.setColour(colour);
                 g.strokePath(pointer,juce::PathStrokeType(cap*width,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
             };
+            stroke(.084f,.285f,.413f,juce::Colour(0x990c0804));
+            stroke(.073f,.2915f,.4085f,juce::Colour(0xff050709));
+            stroke(.054f,.302f,.400f,juce::Colour(0xff052631));
             if(lampsOn){
-                stroke(.064f,juce::Colour(0x5500aaff));
-                stroke(.034f,juce::Colour(0xff08edff));
-                stroke(.015f,juce::Colour(0xffd4ffff));
-            }else stroke(.034f,juce::Colour(0xff26353a));
+                stroke(.049f,.3035f,.3965f,juce::Colour(0xb300d1ff));
+                stroke(.039f,.3015f,.3985f,juce::Colour(0xff06f0ff));
+                stroke(.020f,.299f,.401f,juce::Colour(0xffdcffff));
+            }else stroke(.039f,.3015f,.3985f,juce::Colour(0xff26353a));
         }
     } look;
     EnhancerProcessor& processor;Host host;
@@ -320,6 +324,8 @@ private:
         if(previous!=state){
             meters={};
             look.lampsOn=lamps;
+            if(!lamps){heater=0.f;bassPulse=0.f;}
+            power.repaint();smart.repaint();ab.repaint();
             for(auto& k:knobs)k.repaint();
             for(auto& v:values)v.setVisible(lamps);
             repaint();
