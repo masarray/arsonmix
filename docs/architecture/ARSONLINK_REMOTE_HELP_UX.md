@@ -19,6 +19,74 @@ A novice with a silent mixer can get help from a trusted person in another city,
 
 User-facing dialogs contain only a short title, one necessary sentence, and clear action buttons. Show name, code, full-mixer scope and the ability to stop; avoid engineering jargon and duplicate text. Put diagnostics and change history behind optional details, never a wall of text. Use original opaque tethered robot bubble with readable text, brushed graphite, original hardware keycap and actual mixer deck assets. All statuses derive from accepted state. Connected/temporarily disconnected/ended toolbar strip is persistent and compact, not a blocking modal. Only the helper join and owner approval are needed; no confirmation for each mixer adjustment. Actual mobile hit targets and deck rendering must be optimized during implementation, not assumed from static mockups.
 
+## Stable modeless presentation (no flicker)
+
+`src/native_mixer/NativeAuxiliaryWindow.h` already owns a reusable modeless
+DocumentWindow: `present()` also attaches/places/raises the peer;
+`hide()` calls `panel.reset()`. Neither is a status-refresh API. ArSonLink
+must lazily create one retained owner window and one retained panel/control
+tree. A user opens or closes that view explicitly; recurring transport,
+helper, meter, or accepted-state notifications never call present(), toFront(),
+setVisible(), reset(), setContentComponent(), resize/recentre or rebuild the
+tree. An unsuccessful synchronous present resets only its view visibility so
+a later explicit click can retry. The session controller lives outside the
+panel; the panel reset/hide only releases view resources and observation, not
+the live grant, transport, accepted mixer or assistant. Existing toolbar
+status/Stop remains reachable even when the panel is hidden.
+
+`engine/remote/HelpPresentation.h` is a pure message-thread presentation
+reducer (draft source, **not yet connected to JUCE**). The canonical owner
+creates a nonzero monotonic session generation; within each session its
+accepted visible-status revision increases. Only the explicit, owner-created
+new-session event starts a new invitation. Ignore stale, duplicate or
+wrong-session results. Do not drive appearance from packet arrival,
+heartbeat time, meter frame, a worker's tentative connection or repeated
+successful ACKs. An increasing status revision with identical semantic
+appearance is consumed without paint. New phases are stable
+inviting/awaiting approval/connecting/active/disconnected/reconnecting/
+ending/terminal. Coalescing may skip short intermediate states; a genuine
+persistent disconnection appears in the existing panel/toolbar, without
+closing/reopening it. Ending cannot return to active; a terminal session
+keeps its generation tombstone, and can accept only same-terminal later
+accepted detail receipts (e.g. successful save) without restoring control.
+The next session is a fresh explicit higher generation, never a late
+callback.
+
+The UI thread pumps a single pending latest accepted status snapshot within a
+session; owner-created begin/ending/terminal and Stop commands are lifecycle
+boundaries, not events to overwrite across session generations. It requests dirty subregions no more often than every 50 ms (20 Hz), not a
+worker-posted callback for each update. Repeated identical metadata and
+zero-net-change bursts trigger no invalidation; detail-only changes do not
+invalidate the toolbar. Meter rendering remains on the existing independent
+meter cadence and only for its existing cells. Long history uses the
+existing bounded detail model and optional expanded view, not ever-growing
+layout or narration. Reuse the existing AssistantSpeechQueue semantics for
+one meaningful announcement per accepted phase and no repeated "ready"
+bubbles. No per-frame shadow recomputation/full panel relayout. A view that
+was hidden reads the latest accepted model on explicit open; no catch-up
+animation or replay of missed UI events.
+
+X is a local view action; **Akhiri bantuan** is a separate typed local Stop
+ticket. Stop revokes the grant through the existing CONTROL owner first,
+does not wait for a network ACK/close handshake, and never displays terminal
+success until the owner publishes accepted ending/terminal state. Pending
+feedback is distinct; duplicate Stop clicks are coalesced to one ticket,
+and an exact local pre-dispatch failure permits another explicit click.
+A delayed failure for an old ticket never clears a current one. No popup
+modal, no synchronous transport I/O, no lock/wait/allocations in the audio
+callback. UI cadence is only presentation throttling; authorization,
+revoke and native audio recovery do not wait for it.
+
+Targeted compile-time contract:
+`c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_presentation_test.cpp`.
+Actual visual proof still requires Windows native view integration and
+interaction tests: repeated status/heartbeat/meter burst, sustained
+disconnect/reconnect, rapid close/reopen, moving/resizing the visible
+owned peer, revoke during disconnect and late results. Assert one peer,
+one control tree, stable window bounds/focus, no layout churn or duplicate
+bubble, bounded region repaint and unchanged mixer callback/continuity.
+Do not claim visual or physical acceptance from this pure reducer.
+
 ## Trust and transport
 
 For internet help, choose a dedicated native client initially if simpler, plus a trusted HTTPS browser client after hosting qualification. Never use plain local HTTP with a PIN, public listening sockets, unrestricted remote desktop or reverse shell. No OS/filesystem control, file transfer, arbitrary plugin install/scripts, browser history, mic audio, or audio recording. Existing local browser and mixer do not become an exposed desktop feed.
