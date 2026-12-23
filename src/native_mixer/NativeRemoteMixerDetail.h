@@ -15,7 +15,7 @@ struct RemoteFxSlot {
     std::uint32_t slot=0;
     juce::String instance,name,catalog;
     std::optional<bool> bypassed;
-    bool canPower=false,canRemove=false,canMove=false;
+    bool canPower=false,canRemove=false,canMove=false,canParams=false;
 };
 struct RemoteRouteEdge {
     std::uint64_t id=0,to=0;
@@ -106,11 +106,22 @@ class NativeRemoteMixerDetail final:public juce::Component,private juce::ListBox
         }
         std::optional<bool> face;
     };
+    class ParameterAccess final:public juce::Button {
+    public:
+        ParameterAccess():juce::Button("Edit FX parameters"){setWantsKeyboardFocus(true);}
+    private:
+        void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+            if(isEnabled()&&(hover||pressed||hasKeyboardFocus(false))){
+                g.setColour(juce::Colour(pressed?0x35000000:0x2467d8ed));g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.f),3.f);
+            }
+        }
+    };
     class Row final:public juce::Component {
     public:
         Row(NativeRemoteMixerDetail& owner):detail(owner){
             for(auto* b:{&up,&down,&remove,&tap}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
-            panelDanger(remove);addAndMakeVisible(power);addAndMakeVisible(level);
+            panelDanger(remove);addAndMakeVisible(power);addAndMakeVisible(level);addAndMakeVisible(parameterAccess);
+            parameterAccess.onClick=[this]{if(fxMode&&detail.state.live&&channel==detail.state.channel&&fx.canParams&&detail.onOpenParameters)detail.onOpenParameters(channel,fx.instance,fx.catalog);};
             level.setSliderStyle(juce::Slider::LinearHorizontal);
             level.setTextBoxStyle(juce::Slider::TextBoxRight,false,72,25);
             level.setRange(-60.,6.,.1);level.setTextValueSuffix(" dB");
@@ -142,6 +153,8 @@ class NativeRemoteMixerDetail final:public juce::Component,private juce::ListBox
             down.setEnabled(enabled&&f.canMove&&f.slot+1<detail.state.fx.size());
             tap.setVisible(false);level.setVisible(false);
             power.setVisible(true);remove.setVisible(true);up.setVisible(true);down.setVisible(true);
+            parameterAccess.setVisible(f.canParams);parameterAccess.setEnabled(detail.state.live&&f.canParams);
+            parameterAccess.setTitle("Edit parameters: "+f.name);
             pending=detail.pendingFor(fxCommand(Kind::slotPower));resized();repaint();
         }
         void bind(const RemoteRouteEdge& e){
@@ -156,7 +169,7 @@ class NativeRemoteMixerDetail final:public juce::Component,private juce::ListBox
             tap.setEnabled(enabled&&e.canTap&&!e.primary);
             tap.setButtonText(e.tap=="PRE_FADER"?"PRE":"POST");
             level.setEnabled(enabled&&e.canGain&&!e.primary);
-            up.setVisible(false);down.setVisible(false);
+            up.setVisible(false);down.setVisible(false);parameterAccess.setVisible(false);
             power.setVisible(!e.primary);remove.setVisible(!e.primary);
             tap.setVisible(!e.primary);level.setVisible(!e.primary);
             resized();repaint();
@@ -170,7 +183,7 @@ class NativeRemoteMixerDetail final:public juce::Component,private juce::ListBox
             else if(!edge.primary){name.removeFromRight(82);name=name.removeFromTop(30);}
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true));
             g.setColour(juce::Colour(0xffe0e8ec));
-            auto label=fxMode?fx.name:edge.primary?juce::String("OUT  >  ")+edge.target:edge.target;
+            auto label=fxMode?fx.name+(fx.canParams?"  >":""):edge.primary?juce::String("OUT  >  ")+edge.target:edge.target;
             g.drawFittedText(label,name,juce::Justification::centredLeft,1);
             if(pending){g.setColour(juce::Colour(0xffeec17d));g.fillEllipse(float(r.getRight()-7),float(r.getY()+4),4,4);}
         }
@@ -179,6 +192,7 @@ class NativeRemoteMixerDetail final:public juce::Component,private juce::ListBox
             if(fxMode){
                 power.setBounds(r.removeFromLeft(30));remove.setBounds(r.removeFromRight(30));
                 down.setBounds(r.removeFromRight(30));up.setBounds(r.removeFromRight(30));
+                parameterAccess.setBounds(r);
             }else if(!edge.primary){
                 auto top=r.removeFromTop(32);
                 power.setBounds(top.removeFromLeft(30));remove.setBounds(top.removeFromRight(30));
@@ -201,6 +215,7 @@ class NativeRemoteMixerDetail final:public juce::Component,private juce::ListBox
         NativeRemoteMixerDetail& detail;
         RemoteFxSlot fx;RemoteRouteEdge edge;
         Power power;
+        ParameterAccess parameterAccess;
         juce::TextButton up{"^"},down{"v"},remove{"X"},tap{"POST"};
         juce::Slider level;
         std::uint64_t channel=0;
@@ -226,6 +241,7 @@ public:
     }
     ~NativeRemoteMixerDetail()override{list.setModel(nullptr);setLookAndFeel(nullptr);}
     std::function<std::uint64_t(const Command&)> onControl;
+    std::function<void(std::uint64_t,const juce::String&,const juce::String&)> onOpenParameters;
     void selectChannel(std::uint64_t session,std::uint64_t channel){
         if(!session||!channel)return;
         if(state.session==session&&state.channel==channel)return;
