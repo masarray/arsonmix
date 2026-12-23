@@ -44,6 +44,9 @@
 #include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
 #include "../../engine/browser/BrowserMediaToggleScript.h"
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+#include "network_privacy_policy.h"
+#endif
 
 #if defined(ARMIX_BROWSER_AD_FILTER)
 extern "C" void armix_ad_filter_begin();
@@ -146,7 +149,7 @@ public: explicit Tick(CefRefPtr<WorkspaceClient> c);
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
 class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver,public CefLoadHandler
-#if defined(ARMIX_BROWSER_AD_FILTER)
+#if defined(ARMIX_BROWSER_AD_FILTER) || defined(ARMIX_BROWSER_NETWORK_PRIVACY)
     ,public CefRequestHandler,public CefResourceRequestHandler
 #endif
 {
@@ -163,6 +166,9 @@ public:
          ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
          awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
 
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+        networkPrivacyEnabled_.store(filterAtStartup,std::memory_order_release);
+#endif
         readGeometry(Mail::load(ui_.geometry));
 #if defined(ARMIX_BROWSER_AD_FILTER)
         if(blockedLog_)blockedLog_->publishProducer();
@@ -375,6 +381,39 @@ public:
 #endif
         if(!blocked)return RV_CONTINUE;
         recordBlock(browser,url);
+        return RV_CANCEL;
+    }
+#endif
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+    CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,
+        bool navigation,bool download,const CefString& initiator,bool&)override{
+        if(initiator.empty()||!networkPrivacyEnabled_.load(std::memory_order_acquire)||!browser||!frame||!request||navigation||download)
+            return nullptr;
+        if(!networkResource(request->GetResourceType())||initiator.length()>2048)return nullptr;
+        CefURLParts origin{};
+        if(!CefParseURL(initiator,origin)||CefString(&origin.host).empty())return nullptr;
+        const auto scheme=CefString(&origin.scheme);
+        if(scheme!="https"&&scheme!="http")return nullptr;
+        return this;
+    }
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,
+        CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
+        if(!networkPrivacyEnabled_.load(std::memory_order_acquire)||!request||
+           !networkResource(request->GetResourceType())||request->GetMethod()!="GET"||
+           !request->GetHeaderByName("Range").empty())return RV_CONTINUE;
+        const auto url=request->GetURL();
+        if(url.length()>4096)return RV_CONTINUE;
+        CefURLParts parts{};
+        if(!CefParseURL(url,parts)||!CefString(&parts.username).empty()||
+           !CefString(&parts.password).empty())return RV_CONTINUE;
+        if(!armix::browser::privacy::blocks(
+            CefString(&parts.scheme).ToString(),CefString(&parts.host).ToString(),
+            CefString(&parts.port).ToString(),CefString(&parts.path).ToString()))return RV_CONTINUE;
+        const auto count=networkPrivacyBlocks_.load(std::memory_order_relaxed);
+        // CEF serializes filter calls on its IO thread; only this thread writes the counter.
+        if(count<Mail::adNetworkCountMax)networkPrivacyBlocks_.store(count+1,std::memory_order_relaxed);
         return RV_CANCEL;
     }
 #endif
@@ -597,10 +636,28 @@ public:
         }
         const auto percent=zoomPercent(host->GetZoomLevel());
         if(Mail::load(ui_.zoomPercent)!=percent)Mail::store(ui_.zoomPercent,percent);
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+        if(Mail::load(ui_.ready)&1)syncNetworkPrivacy();
+#endif
         publish();
         CefPostDelayedTask(TID_UI,new Tick(this),shown_?16:100);
     }
 private:
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+    static constexpr bool networkResource(cef_resource_type_t kind) noexcept {
+        return kind==RT_SCRIPT||kind==RT_IMAGE||kind==RT_XHR;
+    }
+    void syncNetworkPrivacy()noexcept{
+        const auto prior=Mail::load(ui_.ready);
+        const auto flags=baseReady|Mail::adFilterProtocol|Mail::adNetworkReceiptProtocol|
+            (prior&(Mail::mediaStateMask|Mail::mediaTokenMask))|
+            (static_cast<LONG64>(networkPrivacyBlocks_.load(std::memory_order_relaxed))<<Mail::adNetworkCountShift)|
+            (networkPrivacyEnabled_.load(std::memory_order_acquire)?Mail::adFilterEnabled:0);
+        if(prior!=flags)Mail::store(ui_.ready,flags);
+    }
+    std::atomic<bool> networkPrivacyEnabled_{false};
+    std::atomic<unsigned> networkPrivacyBlocks_{0};
+#endif
     enum class Capture { waiting, started, streaming, lost };
     static constexpr LONG64 baseReady=1|Mail::nativeKeyProtocol|Mail::pauseMediaProtocol|Mail::mediaToggleProtocol;
     void publishReady()noexcept{
@@ -610,6 +667,8 @@ private:
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
         Mail::store(ui_.siteMasterAck,Mail::siteMasterReceipt(0,Mail::SiteMaster::available));
 #endif
+#elif defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+        syncNetworkPrivacy();
 #else
         Mail::store(ui_.ready,baseReady);
 #endif
@@ -1090,6 +1149,9 @@ private:
             case O::setAdFilter:
 #if defined(ARMIX_BROWSER_AD_FILTER)
                 setFilterWanted(e.a!=0);
+#elif defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+                networkPrivacyEnabled_.store(e.a!=0,std::memory_order_release);
+                syncNetworkPrivacy();
 #endif
                 break;
             case O::mouseMove:case O::mouseLeave:h->SendMouseMoveEvent(mouse,e.op==O::mouseLeave);break;
@@ -1212,6 +1274,8 @@ addEventListener('click',async()=>{
         bool startFilter=false;
 #if defined(ARMIX_BROWSER_AD_FILTER)
         startFilter=filterOnLaunch_&&!fixture_;
+#elif defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+        startFilter=filterOnLaunch_&&!fixture_;
 #endif
         CefRefPtr<CefDictionaryValue> extra;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
@@ -1226,11 +1290,12 @@ addEventListener('click',async()=>{
              ,siteExceptions_,fixture_,blockedLog_
 #endif
              ),
-            (startFilter
 #if defined(ARMIX_BROWSER_AD_FILTER)
-             ||(!fixture_&&siteExceptions_.anyEnabled(false))
+            (startFilter||(!fixture_&&siteExceptions_.anyEnabled(false)))?std::string("about:blank"):initial,
+#else
+            initial,
 #endif
-            )?std::string("about:blank"):initial,settings,extra,context))CefQuitMessageLoop();
+            settings,extra,context))CefQuitMessageLoop();
 #endif
     }
 private:
