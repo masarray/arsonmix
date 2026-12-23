@@ -3,6 +3,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 #include <string_view>
 
 namespace armix::device {
@@ -231,6 +232,101 @@ constexpr bool audioRecoveryNeedsSetup(bool endpointLost,bool mainExpected,
     return endpointLost || callbackStalled || directRecoveryExhausted ||
         (!operatorMuted&&!masterMuted&&(outputPinsMissing || (mainExpected&&!mainEnabled)));
 }
+// A cold saved Show can fail for hardware or unavailable FX. The temporary
+// media path never authorizes a new endpoint, restores old plug-ins or
+// overrides saved STOP. An FX-rescue graph is explicitly not an autosave
+// replacement, even after the listener adjusts its temporary volume.
+enum class CheckpointMediaRescue : std::uint8_t { none, deviceRemap, savedFx };
+constexpr CheckpointMediaRescue coldCheckpointMediaRescue(bool fromVerifiedHead,
+        bool selectedOutputVerified,bool pristine,bool outputIntended,bool vendorBarrier,
+        CheckpointMediaRescue cause) noexcept {
+    return fromVerifiedHead&&selectedOutputVerified&&pristine&&outputIntended&&
+        !vendorBarrier?cause:CheckpointMediaRescue::none;
+}
+constexpr bool temporaryCheckpointMayAutosave(CheckpointMediaRescue cause) noexcept {
+    return cause==CheckpointMediaRescue::deviceRemap;
+}
+
+// CONTROL-only observation of already published native meter and driver
+// receipts. A single zero amplitude is never a fault. No new PCM pass,
+// callback lock, route mutation, or endpoint selection originates here.
+class MixerSignalPathRecoveryPolicy final {
+public:
+    enum class Stage : std::uint8_t { none, outputNotArmed, mainSinkUnavailable,
+        directSourceToMainSilent, mainToDriverSilent };
+    struct Sample {
+        std::uint64_t epoch=0,graph=0,completedCallbacks=0;
+        bool meterCurrent=false,callbackHealthy=false,mainExpected=false,mainArmed=false;
+        bool intentionallySilent=false,alternateMain=false,mainSinkUnavailable=false;
+        bool directSourceExpected=false;
+        float directSourcePeak=0.f,nativeMainPeak=0.f,postMainPeak=0.f,driverPeak=0.f;
+    };
+    static Stage classify(const Sample& s) noexcept {
+        constexpr float signal=.003f, silence=.00001f;
+        if(!s.epoch||!s.graph||!s.completedCallbacks||!s.meterCurrent||
+           !s.callbackHealthy||!s.mainExpected||s.intentionallySilent||
+           s.alternateMain)return Stage::none;
+        const auto positive=[](float value){return std::isfinite(value)&&value>=signal;};
+        const auto zero=[](float value){return std::isfinite(value)&&value>=0.f&&value<=silence;};
+        // Missing physical MAIN readback is a mapping fault, independently
+        // of a healthy MON or EXT destination carrying programme PCM.
+        if(s.mainSinkUnavailable)return Stage::mainSinkUnavailable;
+        if(!s.mainArmed)
+            return positive(s.nativeMainPeak)?Stage::outputNotArmed:Stage::none;
+        if(!zero(s.driverPeak))return Stage::none;
+        if(positive(s.postMainPeak))return Stage::mainToDriverSilent;
+        // Only an observed, direct, unmuted and uncomplicated INPUT->MAIN
+        // path qualifies. Deliberate SOURCE ONLY, solo, zero fader or an FX
+        // that may intentionally suppress programme do not qualify.
+        if(s.directSourceExpected&&positive(s.directSourcePeak)&&zero(s.nativeMainPeak))
+            return Stage::directSourceToMainSilent;
+        return Stage::none;
+    }
+    Stage observe(std::uint64_t now,const Sample& sample) noexcept {
+        if(sample.epoch!=epoch_||sample.graph!=graph_||now<lastTick_||
+           now-lastTick_>750||sample.completedCallbacks<callbacks_){
+            reset();epoch_=sample.epoch;graph_=sample.graph;
+            lastTick_=now;callbacks_=sample.completedCallbacks;
+            return Stage::none;
+        }
+        if(!sample.completedCallbacks||sample.completedCallbacks==callbacks_){
+            // A stalled callback or absent fresh receipt cannot accumulate
+            // positive evidence; quiet until the watchdog owns recovery.
+            candidate_=Stage::none;since_=0;return Stage::none;
+        }
+        callbacks_=sample.completedCallbacks;lastTick_=now;
+        const auto stage=classify(sample);
+        if(stage==Stage::none){
+            candidate_=Stage::none;since_=0;
+            if(!quietSince_)quietSince_=now;
+            if(now-quietSince_>=4000){announced_=Stage::none;repairAttempted_=false;}
+            return Stage::none;
+        }
+        quietSince_=0;
+        if(stage!=candidate_){candidate_=stage;since_=now;return Stage::none;}
+        if(stage==announced_||now-since_<1800)return Stage::none;
+        // A changing fault may be actionable, but do not machine-gun speech.
+        if(spoken_&&now-lastSpoken_<12000)return Stage::none;
+        return stage;
+    }
+    // The host may requeue its existing verified MAIN arm owner once per
+    // episode. The policy itself never grants output/device authorization.
+    bool takeOutputArmRepair(Stage stage) noexcept {
+        if(stage!=Stage::outputNotArmed||stage!=candidate_||repairAttempted_)return false;
+        repairAttempted_=true;
+        return true;
+    }
+    void acknowledge(Stage stage,std::uint64_t now) noexcept {
+        if(stage==Stage::none||stage!=candidate_)return;
+        announced_=stage;spoken_=true;lastSpoken_=now;
+    }
+private:
+    void reset() noexcept {candidate_=announced_=Stage::none;since_=quietSince_=0;repairAttempted_=false;}
+    std::uint64_t epoch_=0,graph_=0,lastTick_=0,callbacks_=0,since_=0,quietSince_=0,lastSpoken_=0;
+    Stage candidate_=Stage::none,announced_=Stage::none;
+    bool spoken_=false,repairAttempted_=false;
+};
+
 // One offer per sustained fault; the native session receipt governs whether
 // it may actually open Audio I/O. No hardware calls or PCM mutation.
 class AudioRecoveryOffer final {

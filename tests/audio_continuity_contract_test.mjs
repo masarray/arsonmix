@@ -2057,3 +2057,26 @@ test('An idle connected-only status has no bubble, while contextual actions rema
  assert.match(toast,/close.setVisible\(!bubbleDismissed&&!narrationBounds.isEmpty\(\)\)/);
  assert.match(toast,/bubbleDismissed&&deviceChanged&&next.isNotEmpty\(\)&&status!=MixerAudioStatus::connected/);
 });
+
+test('signal recovery consumes only fresh native meters and driver receipts; protects deliberate routes',()=>{
+ const stage=main.split('void serviceMixerSignalPathRecovery(')[1].split('// Executed only on JUCE message thread')[0];
+ assert.match(stage,/nextSignalRecoverySample_=now\+250/);
+ assert.match(stage,/callbackCompletedCount/);
+ assert.match(stage,/meterGraphRevision.*graphRevision/);
+ assert.match(stage,/!callbackFault&&engine_\.directRouteAuthorized\(\)&&[\s\S]*?engine_\.hasBoundMixerRoute\(\)/);
+ assert.match(stage,/operatorOutputMuted_\|\|masterMuted/);
+ assert.match(stage,/sourceFormat[\s\S]*?format=="NONE"/);
+ assert.match(stage,/requested!=applied/);
+ assert.match(stage,/mainHasFx/);
+ assert.match(stage,/secondaryMainOnly/);
+ assert.match(stage,/peak\(dry\)/);
+ assert.match(stage,/driverPeak=static_cast<float>\(driverPeak\)/);
+ assert.match(stage,/signalPathRecovery_\.observe/);
+ assert.match(stage,/signalPathRecovery_\.acknowledge/);
+ assert.match(stage,/Stage::outputNotArmed&&sample.callbackHealthy&&[\s\S]*?engine_\.wantsMainContinuation\(\)&&!autoMainEpoch_/);
+ assert.match(stage,/deviceInputChannels",0\)\)==0&&[\s\S]*?verifiedMainPlaybackObserved\(\)&&[\s\S]*?takeOutputArmRepair\(stage\)[\s\S]*?requestAutomaticMain\(false\)/);
+ assert.doesNotMatch(stage,/openSelectedAudioDevice|setMonitorEnabled|setOutputMuted|\.process\(/);
+ assert.match(main,/deviceOutputChannels",0\)\)<2\|\|\(mainExpected&&physicalMainUnavailable\)/);
+ assert.match(policy,/temporaryCheckpointMayAutosave[\s\S]*?cause==CheckpointMediaRescue::deviceRemap/);
+ assert.match(policy,/now-since_<1800/);
+});

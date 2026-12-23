@@ -2,6 +2,7 @@
 #pragma once
 #include "../MixerZoomPolicy.h"
 #include "../../engine/device/MixerAssistantNoticePolicy.h"
+#include "../../engine/device/AudioContinuityPolicy.h"
 #include "../../engine/device/AssistantContextCadence.h"
 #include "NativeMixerBank.h"
 #include <chrono>
@@ -1213,13 +1214,45 @@ public:
             held?"Your saved mixer is safe. I prepared a clean mixer; sound is still muted.":"Your saved mixer is safe. I prepared a clean mixer without the old plug-ins; you can play music.",
             held?"Setelan lama aman. Saya siapkan mixer baru; suara masih dibisukan.":"Setelan lama aman. Saya siapkan mixer baru tanpa plugin lama. Kamu bisa putar musik."));
     }
-    bool startupMediaFallbackSpeech(){
+    bool startupMediaFallbackSpeech(bool savedFx){
         if(!assistantHostShowing()||audioPanel.isVisible()||
            !smartIoToast.canNarratePassive())return false;
         if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
         return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",smartIoToast.local(
-            "Music is playing on your selected output. Your previous mixer settings are safe; use Audio Device to reconnect them.",
-            "Musik sudah mengalir ke output pilihanmu. Setelan mixer sebelumnya tetap aman; buka Perangkat Audio untuk menyambungkannya."));
+            savedFx?"Music is playing in a temporary mixer. Your original effects and settings remain saved."
+                   :"Music is playing on your selected output. Your previous mixer settings are safe; use Audio Device to reconnect them.",
+            savedFx?"Musik sudah mengalir lewat mixer sementara. Efek dan setelan aslimu tetap tersimpan."
+                   :"Musik sudah mengalir ke output pilihanmu. Setelan mixer sebelumnya tetap aman; buka Perangkat Audio untuk menyambungkannya."));
+    }
+    bool savedMixerRecoverySpeech(bool damaged,bool temporaryReady){
+        if(!assistantHostShowing()||audioPanel.isVisible()||
+           !smartIoToast.canNarrateAudioWarning())return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",smartIoToast.local(
+            damaged?"The saved mixer could not be read. I kept the original file; open a saved mixer or backup."
+            :temporaryReady?"Some saved settings could not load. Music can play in a temporary mixer; your original file is safe."
+            :"Some saved effects or settings could not load. Your file is safe; check Effects, then reopen it.",
+            damaged?"Setelan tersimpan belum bisa dibuka. File asli tidak saya ubah; buka mixer tersimpan atau cadangannya."
+            :temporaryReady?"Sebagian setelan belum bisa dibuka. Musik bisa diputar lewat mixer sementara; file aslimu aman."
+            :"Sebagian efek atau setelan belum bisa dibuka. File aslimu aman; cek Effects lalu buka kembali."));
+    }
+    bool signalPathRecoverySpeech(armix::device::MixerSignalPathRecoveryPolicy::Stage stage){
+        using Stage=armix::device::MixerSignalPathRecoveryPolicy::Stage;
+        if(!assistantHostShowing()||audioPanel.isVisible()||
+           !smartIoToast.canNarrateAudioWarning()||stage==Stage::none)return false;
+        if(syncOwnedAssistant())smartIoToast.setOverlayAvailable(true);
+        const auto detail=stage==Stage::mainSinkUnavailable
+            ?smartIoToast.local("The MAIN output pair is unavailable. Other active outputs are unchanged; check Audio Device.",
+                "Output MAIN belum tersedia. Output lain tidak saya ubah; cek Perangkat Audio.")
+            :stage==Stage::outputNotArmed
+            ?smartIoToast.local("Sound reaches the mixer, but MAIN is not running yet. I'll keep the selected device ready.",
+                "Suara sudah masuk, tapi output belum aktif. Buka Perangkat Audio untuk melanjutkan.")
+            :stage==Stage::mainToDriverSilent
+            ?smartIoToast.local("Audio reaches MAIN but not the device. Check Audio Device; your mix is unchanged.",
+                "Suara sudah sampai ke output mixer, tapi belum keluar ke perangkat. Cek Perangkat Audio; setelanmu tetap aman.")
+            :smartIoToast.local("Sound enters a channel but isn't reaching MAIN. Check the channel routing; your other outputs aren't changed.",
+                "Suara masuk, tapi belum sampai output. Buka Routing untuk periksa sambungan; jalur lain tidak saya ubah.");
+        return showSmartIoToast(NativeSmartIoToast::Stage::speech,"Mixer",detail);
     }
     bool browserRouteSpeech(const juce::String& channel){
         if(!nativeSelected||channel.isEmpty())return false;
