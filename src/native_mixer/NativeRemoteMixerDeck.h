@@ -58,6 +58,8 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
             addAndMakeVisible(fader);
             addAndMakeVisible(pan);
             addAndMakeVisible(mute);addAndMakeVisible(solo);
+            panelRibbonGlass(details);details.setTitle("FX and routing details");addAndMakeVisible(details);
+            details.onClick=[this]{if(onSelect&&row.channel)onSelect(row.channel);};
             addAndMakeVisible(meterNote);
             meterNote.setJustificationType(juce::Justification::centred);
             meterNote.setColour(juce::Label::textColourId,juce::Colour(0xffa0b3bc));
@@ -74,7 +76,7 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
             fader.onIntent=[this](FaderIntent i){
                 if(!i.final)return;
                 if(!submit||i.channel!=row.channel||
-                   !submit(row.channel,Operation::faderDb,double(i.db)))fader.cancelGesture();
+                   !submit(row.channel,Operation::faderDb,std::clamp(double(i.db),-60.,row.role=="GROUP"||row.role=="FX_RETURN"?12.:10.)))fader.cancelGesture();
             };
             mute.onClick=[this]{if(submit)submit(row.channel,Operation::mute,!row.mute);};
             solo.onClick=[this]{if(submit)submit(row.channel,Operation::solo,!row.solo);};
@@ -96,6 +98,7 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
             row=next;session=gate.session();index=ordinal;
             const bool main=row.role=="MAIN";
             const bool ready=online&&row.known;
+            details.setEnabled(ready);
             const bool panPending=gate.pendingFor(row.channel,Operation::pan);
             const bool faderPending=gate.pendingFor(row.channel,Operation::faderDb);
             const auto accent=channelIdentityFace(row.name,"",row.role,"",index).accent;
@@ -135,11 +138,13 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
             auto keys=r.removeFromTop(35).reduced(5,0);
             mute.setBounds(keys.removeFromLeft(keys.getWidth()/2).reduced(2,0));
             solo.setBounds(keys.reduced(2,0));
+            details.setBounds(r.removeFromTop(30).reduced(4,2));
             r.removeFromBottom(31);
             meterNote.setBounds(r.removeFromBottom(20));
             fader.setBounds(r);
         }
         std::function<bool(std::uint64_t,Operation,RemoteDeckValue)> submit;
+        std::function<void(std::uint64_t)> onSelect;
     private:
         void sendPan(){
             if(!submit||!submit(row.channel,Operation::pan,pan.getValue()))
@@ -150,6 +155,7 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
         PanLook panLook;
         juce::Slider pan;
         HardwareKey mute,solo;
+        juce::TextButton details{"FX / Routing"};
         juce::Label meterNote;
         RemoteMixerRow row;
         std::uint64_t session=0;
@@ -203,6 +209,7 @@ public:
     }
     std::function<std::uint64_t(std::uint64_t,Operation,RemoteDeckValue)> onControl;
     std::function<void()> onStop;
+    std::function<void(std::uint64_t)> onSelectChannel;
     void paint(juce::Graphics& g)override{
         art.drawConsoleChassis(g,getLocalBounds());
         auto r=getLocalBounds();
@@ -212,17 +219,17 @@ public:
         g.fillEllipse(13.f,16.f,10.f,10.f);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
         g.setColour(juce::Colour(0xffedf7fa));
-        g.drawFittedText(gate.live()?"ArSonLink · Connected":"ArSonLink · Offline",
+        g.drawFittedText(gate.live()?"ArSonLink - Connected":"ArSonLink - Offline",
                          30,0,std::max(0,getWidth()-157),44,juce::Justification::centredLeft,1);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
         g.setColour(juce::Colour(0xffbfced5));
-        const auto bankText=rows.empty()?juce::String("No channels"):juce::String(int(bank+1))+"–"+
+        const auto bankText=rows.empty()?juce::String("No channels"):juce::String(int(bank+1))+"-"+
             juce::String(int(std::min(bank+capacity,rows.size())))+" / "+juce::String(int(rows.size()));
         g.drawText(bankText,48,44,std::max(0,getWidth()-96),32,juce::Justification::centred);
         auto footer=getLocalBounds().removeFromBottom(39).reduced(12,0);
         const auto message=notice.isNotEmpty()?notice:gate.pendingCount()?
             juce::String("Waiting for mixer confirmation / Menunggu mixer"):gate.waitingForReadback()&&gate.live()?
-            juce::String("Updating mixer state / Memperbarui status"):juce::String("LAN preview · Fader, PAN, MUTE, SOLO only");
+            juce::String("Updating mixer state / Memperbarui status"):juce::String("LAN preview - Mixer / FX / Routing");
         g.setColour(juce::Colour(gate.pendingCount()?0xfff6bf70:0xffbacbd4));
         g.drawFittedText(message,footer,juce::Justification::centred,2);
     }
@@ -285,6 +292,7 @@ private:
         while(strips.size()<n){
             auto s=std::make_unique<Strip>(art);
             s->submit=[this](auto id,auto op,auto value){return send(id,op,value);};
+            s->onSelect=[this](auto id){if(gate.live()&&onSelectChannel)onSelectChannel(id);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
         const int width=std::clamp(area.getWidth()/int(std::max<std::size_t>(1,capacity)),1,186);
