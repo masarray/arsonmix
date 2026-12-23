@@ -17,11 +17,11 @@ BASE = "https://masarray.github.io/arsonmix/"
 LIVE = {"origin": "https://unit-test-fixture.discourse.group",
         "categories": {"help": {"slug": "help", "id": 10}, "presets": {"slug": "presets", "id": 11},
                        "tutorials": {"slug": "tutorials", "id": 12}, "feedback": {"slug": "feedback", "id": 13}},
-        "topicsEmbed": True}
+        "topicsEmbed": True, "welcomeTopic": {"slug": "welcome", "id": 20}}
 
 class CommunityTest(unittest.TestCase):
     def test_closed_by_default(self):
-        self.assertIsNone(validate_community({"origin": None, "categories": {}, "topicsEmbed": False}))
+        self.assertIsNone(validate_community({"origin": None, "categories": {}, "topicsEmbed": False, "welcomeTopic": None}))
         with patch("public_community.load_community", return_value=None):
             self.assertEqual(community_routes(), ())
             self.assertEqual(decorate_home("unchanged"), "unchanged")
@@ -45,6 +45,11 @@ class CommunityTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_community(dict(LIVE, categories=ids))
 
+    def test_welcome_topic_rejects_untrusted_routes(self):
+        for invalid in (None, {"slug": "../escape", "id": 20}, {"slug": "welcome", "id": 0}):
+            with self.assertRaises(ValueError):
+                validate_community(dict(LIVE, welcomeTopic=invalid))
+
     def test_bilingual_page_and_safe_lazy_topic_frame(self):
         for base in (BASE, "https://mix.example.com/"):
             for lang, route in (("en", "community/"), ("id", "id/community/")):
@@ -59,6 +64,8 @@ class CommunityTest(unittest.TestCase):
                     self.assertIn('frame-src https://unit-test-fixture.discourse.group', html)
                     self.assertIn('/new-topic?category_id=10', html)
                     self.assertIn('/c/help/10', html)
+                    self.assertIn('/t/welcome/20', html)
+                    self.assertIn('type="application/rss+xml"', html)
                     self.assertEqual(html.count("<iframe "), 1)
                     self.assertNotIn("<script", html)
                     self.assertNotIn("api_key", html)

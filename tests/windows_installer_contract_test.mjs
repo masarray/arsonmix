@@ -55,7 +55,16 @@ test('installer retires only allowlisted legacy paths and keeps recovery out of 
     'Type: files; Name: "{app}\\FactoryFX\\licenses\\arson-eq.txt"',
     ...legacy.map(n => 'Type: files; Name: "{autoprograms}\\'+n+'.lnk"')
   ];
-  assert.deepEqual(section('InstallDelete').split(/\r?\n/).filter(l=>l.startsWith('Type:')),expected);
+  const deleteSection = section('InstallDelete');
+  const standardOnly = deleteSection.match(/^#ifdef StandardCefProduct\n[\s\S]*?^#endif\s*$/m);
+  assert.ok(standardOnly, 'standard CEF profile explicitly retires only obsolete installer-owned optional filter data');
+  const standardPaths = [
+    'Type: files; Name: "{app}\\BrowserRuntime\\AD-FILTER-NOTICES.txt"',
+    'Type: files; Name: "{app}\\BrowserRuntime\\AD-FILTER-SOURCES.zip"'
+  ];
+  assert.deepEqual(standardOnly[0].split(/\r?\n/).filter(l=>l.startsWith('Type:')), standardPaths);
+  assert.deepEqual(deleteSection.replace(standardOnly[0],'').split(/\r?\n/).filter(l=>l.startsWith('Type:')),expected);
+  assert.deepEqual(deleteSection.split(/\r?\n/).filter(l=>l.startsWith('Type:')),[...standardPaths,...expected]);
   const icons = section('Icons').split(/\r?\n/).filter(l=>l.startsWith('Name:'));
   assert.deepEqual(icons.map(l=>l.split(';')[0]),[
     'Name: "{autoprograms}\\ArSonMix"',

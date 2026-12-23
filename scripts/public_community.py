@@ -37,12 +37,12 @@ def load_community(source=CONFIG):
 
 
 def validate_community(data):
-    if (not isinstance(data, dict) or set(data) != {"origin", "categories", "topicsEmbed"}
+    if (not isinstance(data, dict) or set(data) != {"origin", "categories", "topicsEmbed", "welcomeTopic"}
             or type(data["topicsEmbed"]) is not bool or not isinstance(data["categories"], dict)):
         raise ValueError("Invalid community configuration")
     origin = data["origin"]
     if origin is None:
-        if data["categories"] or data["topicsEmbed"]:
+        if data["categories"] or data["topicsEmbed"] or data["welcomeTopic"] is not None:
             raise ValueError("Unconfigured community cannot expose links or embed")
         return None
     if not isinstance(origin, str):
@@ -62,6 +62,11 @@ def validate_community(data):
         raise ValueError("All four verified public category slug/ID pairs are required")
     if len({v["id"] for v in categories.values()}) != len(CATEGORIES):
         raise ValueError("Community category IDs must be distinct")
+    welcome = data["welcomeTopic"]
+    if (not isinstance(welcome, dict) or set(welcome) != {"slug", "id"} or
+            not isinstance(welcome["slug"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", welcome["slug"]) or
+            type(welcome["id"]) is not int or not 0 < welcome["id"] <= 2147483647):
+        raise ValueError("Verified public welcome topic slug/ID is required")
     return data
 
 
@@ -126,6 +131,8 @@ def document(public_url, lang, config):
             frame = ""
             note = tr("Read recent questions and join the discussion directly in the forum.", "Baca pertanyaan terbaru dan ikut ngobrol langsung di forum.")
         discussions = f'<section class="community-discussions" aria-labelledby="latest"><div class="community-section-head"><div><h2 id="latest">{tr("Latest discussions","Diskusi terbaru")}</h2><p>{note}</p></div>{latest}</div>{frame}</section>'
+    welcome_link = (f' <a href="{origin}/t/{config["welcomeTopic"]["slug"]}/{config["welcomeTopic"]["id"]}">{tr("Community guide","Panduan komunitas")} →</a>' if live else "")
+    rss = (f'<link rel="alternate" type="application/rss+xml" title="{title}" href="{origin}/latest.rss">' if live else "")
     robots = "" if live else '<meta name="robots" content="noindex,nofollow">'
     frame_policy = origin if live and config["topicsEmbed"] else "'none'"
     csp = f"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-src {frame_policy}; base-uri 'none'; form-action 'none'; object-src 'none'"
@@ -141,7 +148,7 @@ def document(public_url, lang, config):
 <link rel="alternate" hreflang="en" href="{escape(public_url)}community/">
 <link rel="alternate" hreflang="id" href="{escape(public_url)}id/community/">
 <link rel="alternate" hreflang="x-default" href="{escape(public_url)}community/">
-<meta property="og:type" content="website"><meta property="og:title" content="{title}">
+{rss}<meta property="og:type" content="website"><meta property="og:title" content="{title}">
 <meta property="og:description" content="{description}"><meta property="og:url" content="{escape(canonical)}">
 <link rel="icon" href="{root}favicon.ico"><link rel="stylesheet" href="{root}site-design.css"><link rel="stylesheet" href="{root}community.css">
 </head>
@@ -160,7 +167,7 @@ def document(public_url, lang, config):
 <section class="community-categories" aria-labelledby="categories"><h2 id="categories">{tr("What can we help you with?","Mau ngobrol soal apa?")}</h2><div class="community-grid">{"".join(cards)}</div></section>
 {discussions}
 <section class="community-help"><div><h2>{tr("Just getting started?","Baru pertama kali pakai mixer?")}</h2><p>{tr("Follow the quick guide or watch a tutorial first.","Ikuti panduan singkat atau tonton video tutorial dulu.")}</p></div><a class="community-secondary" href="{home}learn/quick-start/">{tr("Quick start","Cara mulai")} →</a></section>
-<p class="community-privacy">{tr("Keep passwords, remote-help codes and private information out of public posts.","Jangan bagikan kata sandi, kode bantuan jarak jauh, atau info pribadi di postingan publik.")}</p>
+<p class="community-privacy">{tr("Keep passwords, remote-help codes and private information out of public posts.","Jangan bagikan kata sandi, kode bantuan jarak jauh, atau info pribadi di postingan publik.")}{welcome_link}</p>
 </main>
 <footer class="community-shell community-footer"><a href="{home}">ArSonMix</a><a href="{home}help/">{tr("Help","Bantuan")}</a></footer>
 </body>

@@ -1,7 +1,9 @@
 # ArSonMix Community (Discourse Free)
 
-**Status**: website source is prepared but public community is OFF until an
-owner-created Discourse Free forum and four public category IDs/slugs are verified.
+**Status**: owner-created Discourse Free forum https://arsonmix.discourse.group
+is configured with four real public categories and welcome topic. Website
+integration awaits release-first reconciliation and publication. Topic-list
+iframe remains OFF until both public origins and Free-plan support are verified.
 The initial community setup is independent of the current mixer/installer release.
 
 ## Activate after the forum exists
@@ -33,7 +35,8 @@ The initial community setup is independent of the current mixer/installer releas
 3. Verify by anonymous browsing that the created forum, each category,
    /latest, /search and /new-topic paths work. Sign-in for posting and direct
    forum navigation stay owned by Discourse. Record the exact verified
-   HTTPS origin and each category's slug + numeric ID in
+   HTTPS origin, each category's slug + numeric ID, and the public welcome topic
+   slug + numeric ID in
    `content/community.json`. Keep `topicsEmbed: false` initially.
 4. Optional native topic-list integration: in Discourse Admin > Embedding
    enable the topic-list feature and allow each actually published landing
@@ -65,8 +68,12 @@ No fictitious users, topics, download counts, or release claims.
   posting without explicit owner authority.
 - If an embed fails: disable only `topicsEmbed` (direct community links remain).
   To withdraw community links entirely, set `origin: null`, `categories: {}`,
-  `topicsEmbed: false`. Build omits both community routes and the landing nav
+  `topicsEmbed: false`, `welcomeTopic: null`. Build omits both community routes and the landing nav
   link. No changes to mixer or release binaries.
+
+Verified public feed route (current browser session): https://arsonmix.discourse.group/latest.rss.
+The feed returned valid RSS 2.0 and the localized pinned welcome topic; anonymous
+access should be checked independently before unattended monitoring.
 
 References: [Discourse topic-list embedding](https://meta.discourse.org/t/embed-a-list-of-discourse-topics-onto-an-external-site/293709);
 [Discourse official EmbedController](https://github.com/discourse/discourse/blob/main/app/controllers/embed_controller.rb);

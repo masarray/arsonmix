@@ -48,3 +48,5 @@ a.community-choice:hover>span{color:var(--mint)}
 .community-footer{display:flex;gap:22px;padding:22px 0;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
 @media(max-width:650px){.community-shell{width:calc(100% - 32px)}.community-bar{flex-wrap:wrap;gap:5px;padding:10px 0}.community-bar nav{gap:14px}.community-hero{padding:25px 20px;margin:20px 0;gap:6px}.community-hero-copy{min-width:0}.community-mascot{width:74px;align-self:flex-start}.community-hero h1{font-size:clamp(29px,6.5vw,42px)}.community-hero-copy>p:not(.community-kicker){font-size:14px;margin:14px 0 18px}.community-grid{grid-template-columns:1fr}.community-choice{grid-template-columns:36px minmax(0,1fr) auto;gap:10px;padding:14px}.community-section-head,.community-help{align-items:flex-start;flex-wrap:wrap}.community-discussions,.community-help{padding:18px}.community-discussions iframe{height:380px}.community-primary,.community-secondary{font-size:13px}}
 @media(max-width:350px){.community-mascot{display:none}.community-bar nav{font-size:12px;gap:10px}}
+
+.community-privacy a{color:var(--cyan);text-decoration:underline;text-underline-offset:3px}

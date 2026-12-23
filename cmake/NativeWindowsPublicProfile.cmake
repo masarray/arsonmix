@@ -48,13 +48,15 @@ function(armix_check_native_windows_rc_context source_sha)
     set(expected_version "0.5.0-beta.10")
   elseif("$ENV{GITHUB_HEAD_REF}" STREQUAL "qualification/native-windows-beta11")
     set(expected_version "0.5.0-beta.11")
+  elseif("$ENV{GITHUB_HEAD_REF}" STREQUAL "qualification/native-windows-beta12")
+    set(expected_version "0.5.0-beta.12")
   endif()
   if(ARMIX_RELEASE_TAG OR NOT WIN32 OR NOT MSVC OR
      NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_GENERATOR_PLATFORM STREQUAL "x64" OR
      NOT "$ENV{GITHUB_ACTIONS}" STREQUAL "true" OR
      NOT "$ENV{GITHUB_EVENT_NAME}" STREQUAL "pull_request" OR
      NOT "$ENV{GITHUB_REPOSITORY}" STREQUAL "masarray/arsonmix" OR
-     NOT "$ENV{GITHUB_HEAD_REF}" MATCHES "^qualification/native-windows-beta([789]|10|11)$" OR
+     NOT "$ENV{GITHUB_HEAD_REF}" MATCHES "^qualification/native-windows-beta([789]|10|11|12)$" OR
      NOT "$ENV{ARMIX_NATIVE_RC_VERSION}" STREQUAL "${expected_version}" OR
      NOT "$ENV{GITHUB_BASE_REF}" STREQUAL "main" OR
      NOT "$ENV{GITHUB_WORKFLOW_REF}" MATCHES "^masarray/arsonmix/[.]github/workflows/native-mixer-hardware[.]yml@refs/pull/[0-9]+/merge$" OR

@@ -17,9 +17,9 @@
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
 <p align="center"><sub>ArSonMix Studio — digital mixing, visual routing and built-in effects.</sub></p>
 
-> **Security notice (23 December 2026):** Security notice: Windows downloads are temporarily paused after Windows Defender flagged the BrowserRuntime DLL in Beta.10 and Beta.11. If you installed either version, close ArSonMix, allow your antivirus to quarantine the affected file, and run a full or offline scan. Do not add an antivirus exclusion. We are investigating the alert.
+> **Security notice (23 December 2026):** Security notice: Windows Beta.12 uses the standard BrowserRuntime and passed independent antivirus scans. Beta.10 and Beta.11 remain unavailable while their antivirus alerts are investigated. If you installed either older version, close ArSonMix, allow quarantine, and run a full or offline scan. Do not add an antivirus exclusion.
 >
-> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Unduhan Windows dihentikan sementara karena Windows Defender mendeteksi file BrowserRuntime DLL pada Beta.10 dan Beta.11. Jika sudah memasang salah satunya, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus. Peringatan ini sedang kami periksa.
+> **Pemberitahuan keamanan:** Pemberitahuan keamanan: Beta.12 Windows menggunakan BrowserRuntime standar dan lulus pemindaian antivirus independen. Beta.10 dan Beta.11 masih ditahan sambil peringatan antivirus diperiksa. Jika pernah memasang salah satu versi lama tersebut, tutup ArSonMix, biarkan antivirus mengarantina file yang terdeteksi, lalu lakukan pemindaian penuh atau offline. Jangan menambahkan pengecualian antivirus.
 
 ## Your mix, your sound
 
@@ -29,7 +29,7 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 
 
 
-**Windows Native Beta.11 (distribution paused)** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. Browser Shields uses updated upstream Brave-compatible filtering and shows blocked requests; some video ads may still appear. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.11).
+**Windows Native Beta.12** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. The built-in browser uses the updated standard CEF runtime; experimental Shields is not included in this release. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.12).
 
 ## Learn with ArSonMix Academy
 
@@ -114,7 +114,7 @@ Sample rate and buffer size are configurable in Audio Setup according to the aud
 <details>
 <summary>Compatibility and release information</summary>
 
-Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.11 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
+Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.12 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
 
 </details>
 
