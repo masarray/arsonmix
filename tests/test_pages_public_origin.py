@@ -20,6 +20,49 @@ DIST = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "dist-pages"
 
 
 class PagesPublicOriginTest(unittest.TestCase):
+    def test_arsonlink_design_preview_bilingual_and_fast_images(self):
+        from hashlib import sha256
+        from public_academy import article_page, academy_images
+        from public_locale import localize_copy
+        media = ROOT / "site/media"
+        manifest = json.loads((media / "arsonlink-design-provenance.json").read_text("utf-8"))
+        self.assertTrue(manifest["designOnly"])
+        self.assertFalse(manifest["releasedFeature"])
+        self.assertFalse(manifest["actualWindowsScreenshot"])
+        self.assertFalse(manifest["audioOrHardwareVerifiedByImage"])
+        expected = {rec["file"] for rec in manifest["images"]}
+        self.assertEqual(len(expected), 4)
+        self.assertLessEqual(sum(rec["sizeBytes"] for rec in manifest["images"]), 200_000)
+        for record in manifest["images"]:
+            data = (media / record["file"]).read_bytes()
+            self.assertEqual(len(data), record["sizeBytes"])
+            self.assertEqual(sha256(data).hexdigest(), record["sha256"])
+            self.assertEqual(data[:4], b"RIFF")
+            self.assertEqual(data[8:12], b"WEBP")
+        articles = load_articles()
+        for base in (DEFAULT_PUBLIC_URL, "https://mix.example.org/"):
+            for route, other, badge in (
+                ("help/arsonlink/", "id/help/arsonlink/", "IN DEVELOPMENT"),
+                ("id/help/arsonlink/", "help/arsonlink/", "DALAM PENGEMBANGAN")):
+                with self.subTest(base=base, route=route):
+                    article = articles[route]
+                    self.assertTrue(article["designPreview"])
+                    self.assertEqual(article["translation"], other)
+                    self.assertEqual(set(academy_images()[route]), expected)
+                    html = article_page(route, article, articles, base)
+                    self.assertIn(badge, html)
+                    self.assertIn('rel="canonical" href="' + base + route + '"', html)
+                    self.assertIn('href="' + base + other + '"', html)
+                    for name in expected:
+                        self.assertIn('media/' + name, html)
+                    self.assertEqual(html.count('class="screen-zoom"'), 4)
+                    self.assertIn("application/ld+json", html)
+                    self.assertNotIn('"@type": "HowTo"', html)
+                    self.assertIn("<loc>" + base + route + "</loc>", sitemap_xml(base))
+        original = (ROOT / "site/index.html").read_text("utf-8")
+        self.assertIn('href="./help/arsonlink/"', original)
+        self.assertIn("ArSonLink · Bantuan mixer online (dalam pengembangan)", localize_copy(original))
+
     def test_origin_sanitizer(self):
         self.assertEqual(normalize_public_url(None), DEFAULT_PUBLIC_URL)
         self.assertEqual(normalize_public_url("https://masarray.github.io/arsonmix"),

@@ -198,3 +198,35 @@ for rec in json.loads(academy_capture_manifest.read_text("utf-8"))["images"]:
         raise SystemExit("Academy editor capture checksum mismatch: "+name)
     shutil.copyfile(source_media/name,target_media/name)
 shutil.copyfile(academy_capture_manifest,target_media/academy_capture_manifest.name)
+
+# ArSonLink design-review images, explicitly not runtime or release evidence.
+arsonlink_manifest = source_media / "arsonlink-design-provenance.json"
+arsonlink = json.loads(arsonlink_manifest.read_text("utf-8"))
+expected_arsonlink = {
+    "arsonlink-consent.webp": ("1290:124", 472, 398),
+    "arsonlink-invite.webp": ("1290:108", 472, 398),
+    "arsonlink-mixer.webp": ("1296:222", 1254, 950),
+    "arsonlink-session-status.webp": ("1296:1377", 1100, 95),
+}
+if (arsonlink.get("schemaVersion") != 1 or arsonlink.get("captureMode") != "approved-figma-design-preview"
+        or arsonlink.get("designOnly") is not True or arsonlink.get("releasedFeature") is not False
+        or arsonlink.get("actualWindowsScreenshot") is not False
+        or arsonlink.get("audioOrHardwareVerifiedByImage") is not False):
+    raise SystemExit("ArSonLink concept media must not claim a released feature")
+arsonlink_rows = arsonlink["images"]
+arsonlink_by_name = {r["file"]: r for r in arsonlink_rows}
+if len(arsonlink_rows) != len(expected_arsonlink) or set(arsonlink_by_name) != set(expected_arsonlink):
+    raise SystemExit("ArSonLink design media file set mismatch")
+size_total = 0
+for name, (node_id, width, height) in expected_arsonlink.items():
+    rec = arsonlink_by_name[name]
+    data = (source_media / name).read_bytes()
+    if (rec["nodeId"], rec["width"], rec["height"]) != (node_id, width, height) or (
+            data[:4] != b"RIFF" or data[8:12] != b"WEBP" or len(data) != rec["sizeBytes"]
+            or sha256(data).hexdigest() != rec["sha256"]):
+        raise SystemExit("ArSonLink design image provenance mismatch: " + name)
+    size_total += len(data)
+    shutil.copyfile(source_media / name, target_media / name)
+if size_total > 200_000:
+    raise SystemExit("ArSonLink documentation images exceed 200 KB budget")
+shutil.copyfile(arsonlink_manifest, target_media / arsonlink_manifest.name)
