@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><meta name="referrer" content="unsafe-url">
+<title>Native referrer fixture</title>
+<style>html,body{margin:0;height:100%;background:#aa2434}</style>
+<script>
+const expected={cross:location.search==="?cap"?"origin":"full",same:"full",none:"none"};
+const seen={};
+window.referrerProbe=(kind,observed)=>{
+  seen[kind]=observed;
+  if(Object.keys(expected).every(key=>seen[key]===expected[key]))
+    document.documentElement.style.background=document.body.style.background="#29824b";
+};
+window.addEventListener("DOMContentLoaded",()=>{
+  for(const kind of Object.keys(expected)){
+    const node=document.createElement("script");
+    node.src=(kind==="same"?"": "http://probe.armix.test:18764")+"/referrer-probe.js?"+kind;
+    if(kind==="none")node.referrerPolicy="no-referrer";
+    document.body.appendChild(node);
+  }
+});
+</script><body></body>

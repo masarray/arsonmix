@@ -262,6 +262,11 @@ public:
             if(!eligible(browser,frame,request))return RV_CONTINUE;
             const int kind=WorkspaceClient::filterKind(request->GetResourceType());
             if(!kind)return RV_CONTINUE;
+            // Native network equivalent of Brave MaybeChangeReferrer (pinned upstream).
+            // Frame navigations require Chromium NavigationRequest integration, so
+            // do not pretend this modifies document.referrer or redirect handling.
+            if(request->GetResourceType()!=RT_MAIN_FRAME&&request->GetResourceType()!=RT_SUB_FRAME)
+                capCrossOriginReferrer(request);
             const auto url=request->GetURL().ToString(),method=request->GetMethod().ToString();
             ArmixStubPayload payload{};
             const auto decision=armix_ad_filter_standard_decide_request(url.data(),url.size(),initiator_.data(),initiator_.size(),method.data(),method.size(),kind,&payload);
@@ -284,6 +289,28 @@ public:
             return response;
         }
     private:
+        static void capCrossOriginReferrer(CefRefPtr<CefRequest> request){
+            if(!request||request->IsReadOnly())return;
+            const auto referrer=request->GetReferrerURL();
+            if(referrer.empty())return;
+            const auto policy=request->GetReferrerPolicy();
+            // Never loosen a stricter page policy or invent a missing referrer.
+            if(policy==REFERRER_POLICY_NO_REFERRER||
+               policy==REFERRER_POLICY_CLEAR_REFERRER_ON_TRANSITION_CROSS_ORIGIN)return;
+            CefURLParts from{},to{};
+            if(!CefParseURL(referrer,from)||!CefParseURL(request->GetURL(),to))return;
+            const auto fromScheme=CefString(&from.scheme).ToString(),toScheme=CefString(&to.scheme).ToString();
+            if((fromScheme!="http"&&fromScheme!="https")||(toScheme!="http"&&toScheme!="https"))return;
+            const auto origin=CefString(&from.origin),destination=CefString(&to.origin);
+            if(origin.empty()||destination.empty()||origin==destination)return;
+            // Brave caps cross-origin requests to strict origin and clears
+            // secure-to-insecure referrers. CEF also enforces this policy on
+            // subsequent redirects without widening the already reduced URL.
+            if(fromScheme=="https"&&toScheme=="http")
+                request->SetReferrer(CefString(),REFERRER_POLICY_NO_REFERRER);
+            else
+                request->SetReferrer(origin,REFERRER_POLICY_ORIGIN_CLEAR_ON_TRANSITION_FROM_SECURE_TO_INSECURE);
+        }
         bool eligible(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame>,CefRefPtr<CefRequest> request)const{
             if(!owner_->filterActive_.load(std::memory_order_acquire)||!browser||!request||!webUrl(initiator_)||initiator_.size()>4096)return false;
             auto main=browser->GetMainFrame();

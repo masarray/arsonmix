@@ -1,0 +1,7 @@
+# Native subresource referrer protection
+
+Brave's pinned [MaybeChangeReferrer](https://github.com/brave/brave-core/blob/84c4b9af378e546d7f8ed4b52e0f7a6d0f0e45c7/components/brave_shields/content/browser/brave_shields_util.cc) and [network delegate](https://github.com/brave/brave-core/blob/84c4b9af378e546d7f8ed4b52e0f7a6d0f0e45c7/browser/net/brave_site_hacks_network_delegate_helper.cc) cap cross-origin subresource referrers to the origin (and remove them for HTTPS-to-HTTP downgrades), while preserving stricter page policies and same-origin requests. ArSonMix's Standard adapter uses the native pinned [CEF request API](https://github.com/chromiumembedded/cef/blob/69a489b1dd77e5af1f2523665120b4f882cd39d6/include/cef_request.h), with the current exact-site Shields policy. No JavaScript or fake Referer header is injected. The native resource request remains at its original URL and existing adblock verdict path.
+
+The isolated real CEF test uses a loopback-only HTTP server to classify the actual received Referer header, and checks explicit site On while global Off, explicit site Off, inherited global On, same-origin full referrer and stricter no-referrer. The existing network/cosmetic/PCM smoke remains in the same lane.
+
+Scope: supported subresource callbacks with the Standard engine active; top-level/subframe navigation, document.referrer, Chromium's special redirect handling, native fingerprinting, forgetful browse storage, full phishing and Brave native updater are separate. No claim of full Brave Shields parity. No audio processing code changes.
