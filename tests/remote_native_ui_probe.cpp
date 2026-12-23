@@ -34,7 +34,8 @@ int main(int argc,char** argv){
     parent.setContentNonOwned(&mixer,false);parent.centreWithSize(1078,890);parent.setVisible(true);
     mixer.setSize(1078,890);
     auto& art=mixer.nativeSurface().artwork();
-    NativeRemoteHelpCoordinator coordinator(mixer,art,[]{return juce::var{};},[](const juce::var&){});
+    const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
+    NativeRemoteHelpCoordinator coordinator(mixer,art,[&]{return liveSnapshot;},[](const juce::var&){});
     mixer.setRemoteHelpWorkspace(&coordinator.workspace(),&coordinator.toolbar());
     mixer.onRemoteWorkspaceOpen=[&]{coordinator.open();};
     mixer.onRemoteWorkspaceClose=[&]{coordinator.close();};
@@ -120,6 +121,37 @@ int main(int argc,char** argv){
     proof(out.getChildFile("arsonlink-support-credentials-1078x890.png"));
     mixer.setSize(760,620);require(remoteTab->isVisible()&&remoteTab->getWidth()>0,"Remote tab remains available at narrow width");
     proof(out.getChildFile("arsonlink-support-credentials-760x620.png"));
+    // The visible owner consent must derive from the actual authenticated
+    // transport receipt, never a fabricated verification-phrase string.
+    auto ownedInvite=armix::remote::LanInvite::parseShortSupportCredentials(ownId->getText().toStdString(),ownPassword->getText().toStdString());
+    require(bool(ownedInvite),"actual invitation before incoming consent");
+    auto incoming=armix::remote::NativeRemoteHelper::start(*ownedInvite,"Friend test");
+    require(bool(incoming),"real short-password incoming helper");
+    auto* ownerApprove=buttonId("arsonlink.approve");
+    require(ownerApprove,"owner consent component");
+    for(int i=0;i<250&&(!ownerApprove->isShowing()||!ownerApprove->isEnabled());++i){
+        coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(ownerApprove->isShowing()&&ownerApprove->isEnabled(),"authenticated PAKE helper gets real visible consent");
+    ownerApprove->onClick();
+    for(int i=0;i<250&&incoming->phase()!=armix::remote::HelperPhase::active;++i){
+        coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(incoming->phase()==armix::remote::HelperPhase::active,"actual owner Approve grants mixer role");
+    for(int i=0;i<100&&!incoming->readback();++i){
+        coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(bool(incoming->readback()),"approved owner supplies canonical readback");
+    auto* ownerStop=buttonId("arsonlink.stop");require(ownerStop&&ownerStop->isShowing()&&ownerStop->isEnabled(),"active owner Stop");
+    ownerStop->onClick();
+    for(int i=0;i<150&&!incoming->done();++i){coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);}
+    require(incoming->done(),"actual owner Stop revokes incoming helper");
+    for(int i=0;i<30;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);}
+    auto* helpModeButton=buttonId("arsonlink.mode.help");require(helpModeButton,"help workspace action");helpModeButton->onClick();
+    for(int i=0;i<150&&(!copy->isEnabled()||ownPassword->getText().isEmpty());++i){
+        coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(copy->isEnabled()&&ownPassword->getText().length()==8,"reenter help creates new real owner credentials");
     auto* join=buttonId("arsonlink.join");auto* paste=buttonId("arsonlink.pasteCredentials");require(join&&paste&&paste->isEnabled(),"helper form available during own unused invitation");
     // An accidental self-connect is invalid input, not a reason to retire
     // the owner's still-usable invitation.
@@ -182,9 +214,32 @@ int main(int argc,char** argv){
         require(bool(stream)&&juce::PNGImageFormat().writeImageToStream(image,*stream),"safe phone preview");
     };
     phoneProof("760x620");mixer.setSize(1078,890);phoneProof("1078x890");
+    // Decode the actual displayed phone QR without printing its token.
+    juce::ChildProcess decoder;
+    require(decoder.start(juce::StringArray{"zbarimg","--quiet","--raw",out.getChildFile("private-phone-test-1078x890.png").getFullPathName()},
+                          juce::ChildProcess::wantStdOut),"actual phone QR decoder starts");
+    require(decoder.waitForProcessToFinish(3000)&&decoder.getExitCode()==0,"actual phone QR decodes in probe");
+    const auto decoded=decoder.readAllProcessOutput().trim();
+    auto mobileInvite=armix::remote::LanInvite::parsePhoneLink(decoded.toStdString());
+    require(bool(mobileInvite),"decoded actual phone role invitation");
+    auto mobile=armix::remote::NativeRemoteHelper::start(*mobileInvite,"Test phone");
+    require(bool(mobile),"actual phone-role client starts");
+    for(int i=0;i<250&&(!ownerApprove->isShowing()||!ownerApprove->isEnabled());++i){
+        coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(ownerApprove->isShowing()&&ownerApprove->isEnabled(),"authenticated phone gets separate visible consent");
+    ownerApprove->onClick();
+    for(int i=0;i<250&&(!mobile->readback()||mobile->phase()!=armix::remote::HelperPhase::active);++i){
+        coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    const auto phoneReadback=mobile->readback();
+    require(mobile->phase()==armix::remote::HelperPhase::active&&phoneReadback&&
+        !phoneReadback->rows.empty(),"actual phone-role approved readback");
+    require(std::none_of(phoneReadback->rows.begin(),phoneReadback->rows.end(),[](const auto& row){return row.role=="MAIN";}),
+        "phone consent excludes MAIN unlike support");
     auto* phoneStop=buttonId("arsonlink.stop");require(phoneStop&&phoneStop->isShowing(),"phone Stop visible");phoneStop->onClick();
-    for(int i=0;i<100;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(10);}
-    require(phonePanel->phoneQrBounds().isEmpty(),"phone QR removed after revoke");
+    for(int i=0;i<150&&!mobile->done();++i){coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);}
+    require(phonePanel->phoneQrBounds().isEmpty()&&mobile->done(),"phone QR removed and scoped client revoked");
     auto* help=buttonId("arsonlink.mode.help");require(help&&help->isShowing(),"separate help context");help->onClick();
     mixer.closeRemoteWorkspace();require(!coordinator.toolbar().isVisible()&&!coordinator.workspace().isVisible(),"return to mixer, context clears");
     mixer.setSize(1078,890);

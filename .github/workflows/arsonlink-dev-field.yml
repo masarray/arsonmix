@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'c117ff276c8f203cf0ab63d9670f68ae8ba51805' }}
+          github.event.before == '4f57c4eb09aa4812a5fdf5bb631328b4637607df' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -30,9 +30,9 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
-          $canonical = '4bb52a1f44e0f928bffd67d2a998f6b820b1dd95'
+          $canonical = 'edf0c57185988ca44a573fb0459d590f5a23d2b7'
           if ((git show -s --format=%P HEAD).Trim().Split(' ') -notcontains $canonical) { throw 'COMBINED_CANONICAL_MAIN_PARENT_MISSING' }
-          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h
+          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_OR_BROWSER_ARTWORK_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_SOURCE_MATCH'
           node scripts/check_console_puzzle.mjs
@@ -243,7 +243,7 @@ jobs:
           $prefix = $env:ARSONLINK_OPENSSL_ROOT
           @{
             sourceCommit = $manifest.sourceCommit
-            canonicalMainCommit = '4bb52a1f44e0f928bffd67d2a998f6b820b1dd95'
+            canonicalMainCommit = 'edf0c57185988ca44a573fb0459d590f5a23d2b7'
             enhancerV2 = 'Exact canonical main assets/editor/DSP verified'
             browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
             executableSha256 = $manifest.exeSha256

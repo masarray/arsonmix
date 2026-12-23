@@ -538,6 +538,7 @@ private:
         RemoteHelpViewData d;d.peerLabel=peer_;d.verificationPhrase=phrase_;d.detail=detail_;
         d.inviteReady=inviteReady_;d.mirrorReady=mirrorReady_;
         d.phoneAvailable=phoneAvailable_;d.phoneSession=phoneSession_;
+        d.peerAuthenticated=side_==Side::owner&&(host_.phase()==LanPhase::awaitingConsent||host_.phase()==LanPhase::active);
         d.supportEditReady=unusedSupportInvitation()&&inviteReady_&&pendingAction_==PendingAction::none;
         d.supportRotationPending=pendingAction_==PendingAction::rotateSupport;
         if(inviteReady_){

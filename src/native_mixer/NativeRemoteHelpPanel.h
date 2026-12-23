@@ -24,7 +24,7 @@ struct RemoteHelpViewData final {
     juce::String supportId,supportPassword;
     bool phoneAvailable=false,phoneSession=false;
     juce::Image phoneQr;
-    bool supportEditReady=false,supportRotationPending=false;
+    bool supportEditReady=false,supportRotationPending=false,peerAuthenticated=false;
 };
 
 struct RemoteHelpPorts final {
@@ -87,7 +87,8 @@ inline Inputs inputs(const armix::remote::HelpPresentation& p,const RemoteHelpVi
     s.fullScopeReady=d.fullScopeReady;s.inviteReady=d.inviteReady;s.codeReady=d.inviteCode.isNotEmpty();
     s.saveAccepted=d.saveAccepted;s.restoreReady=d.restoreReady;
     s.stopPending=p.stopPending();s.mirrorReady=d.mirrorReady;s.joinForm=joinForm;
-    s.hasPeerIdentity=p.face().peerLabelRevision!=0&&d.peerLabel.isNotEmpty()&&d.verificationPhrase.isNotEmpty();
+    // The handshake receipt is host-owned; a self-asserted label or old UI phrase alone is not proof.
+    s.hasPeerIdentity=p.face().peerLabelRevision!=0&&d.peerLabel.isNotEmpty()&&d.peerAuthenticated;
     return s;
 }
 }

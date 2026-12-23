@@ -47,10 +47,10 @@ public:
             v.setFont(juce::FontOptions(15.f,juce::Font::bold));v.setJustificationType(juce::Justification::centred);v.setComponentID(juce::String(ids[i])+".lcd");
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
-        for(auto* k:{&prev,&next,&preset,&smart,&power,&ab,&settings}){
+        for(auto* k:{&prev,&next,&preset,&smart,&ab,&settings}){
             k->setLookAndFeel(&look);k->setWantsKeyboardFocus(true);addAndMakeVisible(*k);
         }
-        addAndMakeVisible(close);
+        addAndMakeVisible(close);addAndMakeVisible(power);
         prev.setComponentID("prev"); next.setComponentID("next"); preset.setComponentID("preset");
         close.setComponentID("close"); ab.setComponentID("ab"); settings.setComponentID("settings");
         prev.setTitle("Previous preset");next.setTitle("Next preset");preset.setTitle("Factory preset");
@@ -81,7 +81,7 @@ public:
     ~EnhancerNativeEditor()override {
         stopTimer();
         for(auto& k:knobs)k.setLookAndFeel(nullptr);
-        for(auto* k:{&prev,&next,&preset,&smart,&power,&ab,&settings})k->setLookAndFeel(nullptr);
+        for(auto* k:{&prev,&next,&preset,&smart,&ab,&settings})k->setLookAndFeel(nullptr);
     }
     void bindHost(Host h){host=std::move(h);update();}
     bool choosePreset(unsigned index){
@@ -156,13 +156,34 @@ private:
     static void title(juce::Graphics& g,const juce::String& t,juce::Rectangle<float> r,float size,juce::Colour ink=juce::Colour(0xfff2f3f5)){
         g.setColour(ink);g.setFont(juce::FontOptions(size,juce::Font::bold));g.drawText(t,r,juce::Justification::centred);
     }
+    static void approvedPowerFace(juce::Graphics& g,juce::Rectangle<float> r,armix::ui::FxCaptionPower state,bool enabled,bool over,bool down,bool focus){
+        using Power=armix::ui::FxCaptionPower;
+        const bool active=state==Power::active,bypassed=state==Power::bypassed||state==Power::inheritedBypass;
+        const bool interactive=enabled&&(active||state==Power::bypassed);
+        over=over&&interactive;down=down&&interactive;
+        const auto asset=active?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):
+            bypassed?(down?"key_power_off_pressed_png":over?"key_power_off_hover_png":"key_power_off_png"):"key_neutral_png";
+        image(g,asset,r);
+        const auto centre=r.getCentre();const float u=r.getHeight()/79.f;
+        if(enabled&&focus&&!over&&!down){
+            const auto edge=juce::Colour(0xffa2dce9);
+            g.setGradientFill(juce::ColourGradient(edge.withAlpha(.52f),centre.x,centre.y,
+                edge.withAlpha(0.f),centre.x+r.getWidth()*.44f,centre.y,true));
+            g.fillRoundedRectangle(r.reduced(3*u),4*u);
+        }
+        // Retain the approved machined PNG face; use the canonical accepted power ink.
+        g.setColour(armix::ui::sonKuCaptionInk(state,enabled,over,down).ink);
+        juce::Path icon;icon.addCentredArc(centre.x,centre.y,14*u,14*u,0,
+            juce::degreesToRadians(38.f),juce::degreesToRadians(322.f),true);
+        icon.startNewSubPath(centre.x,centre.y-17*u);icon.lineTo(centre.x,centre.y-u);
+        g.strokePath(icon,juce::PathStrokeType(4*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
     class Look final : public juce::LookAndFeel_V4 {
     public:
         bool lampsOn=true;
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();const char* name=nullptr;
-            if(id=="enhancer.power")name=!lampsOn?"key_neutral_png":b.getToggleState()?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):(down?"key_power_off_pressed_png":over?"key_power_off_hover_png":"key_power_off_png");
-            else if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
+            if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
             else if(id=="ab")name=!lampsOn?"header_ab_normal_png":down?"header_ab_pressed_png":over?"header_ab_hover_png":b.getToggleState()?"header_ab_selected_png":"header_ab_normal_png";
             else if(id=="preset")name=down?"header_preset_pressed_png":over?"header_preset_hover_png":"header_preset_normal_png";
             else name=down?"key_pressed_png":over?"key_hover_png":"key_neutral_png";
@@ -176,10 +197,7 @@ private:
             juce::Path icon;
             const auto line=[&](float x,float y){icon.lineTo(c.x+x*u,c.y+y*u);};
             auto begin=[&](float x,float y){icon.startNewSubPath(c.x+x*u,c.y+y*u);};
-            if(id=="enhancer.power"){
-                g.setColour(juce::Colour(!lampsOn?0xffa7773d:b.getToggleState()?0xff86ff38:0xffffb341));
-                icon.addCentredArc(c.x,c.y,14*u,14*u,0,juce::degreesToRadians(38.f),juce::degreesToRadians(322.f),true);begin(0,-17);line(0,-1);
-            }else if(id=="prev"||id=="next"){float d=id=="prev"?1.f:-1.f;begin(7*d,-12);line(-5*d,0);line(7*d,12);}
+            if(id=="prev"||id=="next"){float d=id=="prev"?1.f:-1.f;begin(7*d,-12);line(-5*d,0);line(7*d,12);}
             else if(id=="settings"){
                 for(int i=0;i<32;++i){float a=float(i)*juce::MathConstants<float>::twoPi/32.f;float radius=(i%4==0||i%4==3)?15.f:11.5f;float x=std::cos(a)*radius,y=std::sin(a)*radius;if(i==0)begin(x,y);else line(x,y);}icon.closeSubPath();
                 icon.addEllipse(c.x-5*u,c.y-5*u,10*u,10*u);
@@ -231,7 +249,8 @@ private:
     std::array<juce::Slider,6> knobs;
     std::array<juce::Label,6> values;
     juce::TextButton prev{juce::String::fromUTF8("\xe2\x80\xb9")},next{juce::String::fromUTF8("\xe2\x80\xba")},preset{"Factory preset"},
-        smart{"SMART"},power{""},ab{"A / B"},settings{""};
+        smart{"SMART"},ab{"A / B"},settings{""};
+    armix::ui::FxCaptionPowerControl power{"Enhancer rack power",armix::ui::FxCaptionPowerFace::graphite,&approvedPowerFace};
     armix::ui::FloatingCloseButton close{"Close Enhancer"};
     std::optional<Parameters> alternate;
     Parameters accepted;std::optional<Parameters> flight,draft;
@@ -367,8 +386,8 @@ private:
             if(preset.getButtonText()!=label)preset.setButtonText(label);
         }
         smart.setToggleState(p.smart,juce::dontSendNotification);
-        power.setToggleState(lamps,juce::dontSendNotification);
-        power.setEnabled(available&&bool(host.toggle)&&state!=armix::ui::BuiltInFxBypass::global&&state!=armix::ui::BuiltInFxBypass::rack);
+        power.present(armix::ui::captionPowerFromReadback(bool(host.bypass),state),
+            available&&bool(host.bypass)&&bool(host.toggle)&&state!=armix::ui::BuiltInFxBypass::global&&state!=armix::ui::BuiltInFxBypass::rack);
         for(auto* b:{&prev,&next,&preset,&smart,&settings})b->setEnabled(available);
         ab.setEnabled(available&&!drag&&!draft&&!flight);
     }
