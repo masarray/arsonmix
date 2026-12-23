@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "captureMode": "approved-figma-design-preview",
+  "fileKey": "fI4OYD8s0Tj91TmIZKQpcW",
+  "designOnly": true,
+  "releasedFeature": false,
+  "actualWindowsScreenshot": false,
+  "audioOrHardwareVerifiedByImage": false,
+  "images": [
+    {
+      "file": "arsonlink-consent.webp",
+      "width": 472,
+      "height": 398,
+      "sizeBytes": 14678,
+      "sha256": "73d381a67990d3c6dfea2766742b4e98657ec0fba377cc22e2b8a748c9962247",
+      "nodeId": "1290:124"
+    },
+    {
+      "file": "arsonlink-invite.webp",
+      "width": 472,
+      "height": 398,
+      "sizeBytes": 10222,
+      "sha256": "e060bb1bbcd071b30c44b3d8bf0277c0f8b947ce88eaa0325543c2aff2aa826d",
+      "nodeId": "1290:108"
+    },
+    {
+      "file": "arsonlink-mixer.webp",
+      "width": 1254,
+      "height": 950,
+      "sizeBytes": 93666,
+      "sha256": "959acd07c65f04e80baddc7b395ad541c4c3f483d659e7958148b821933fed35",
+      "nodeId": "1296:222"
+    },
+    {
+      "file": "arsonlink-session-status.webp",
+      "width": 1100,
+      "height": 95,
+      "sizeBytes": 7410,
+      "sha256": "f6af4039b7b111fdf8e0ba5711de16ed85af0e511d7fcd31d50434f0844efda0",
+      "nodeId": "1296:1377"
+    }
+  ]
+}

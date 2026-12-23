@@ -10,6 +10,7 @@ import re
 import shutil
 
 COPY = json.loads(r'''{
+  "ArSonLink · Remote mixer help (in development) →": "ArSonLink · Bantuan mixer online (dalam pengembangan) →",
   "Watch the ArSonMix demo": "Tonton demo ArSonMix",
   "Set up audio and hear your first mix.": "Atur perangkat audio dan dengarkan hasilnya.",
   "Windows Native Beta.11 includes Audio Assistant and 23 built-in effects, including Harmony V2 and Multiband Dynamics.": "Windows Native Beta.11 menyertakan Audio Assistant dan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics.",

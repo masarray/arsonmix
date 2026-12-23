@@ -34,6 +34,10 @@ IMAGES["academy-editor-vocal-delay-return.jpg"] = (1240, 600)
 IMAGES["academy-editor-anti-noiz.jpg"] = (572, 737)
 IMAGES["academy-editor-auto-ducker.jpg"] = (720, 409)
 IMAGES["academy-editor-de-ezzer.jpg"] = (640, 531)
+IMAGES["arsonlink-consent.webp"] = (472, 398)
+IMAGES["arsonlink-invite.webp"] = (472, 398)
+IMAGES["arsonlink-mixer.webp"] = (1254, 950)
+IMAGES["arsonlink-session-status.webp"] = (1100, 95)
 ANNOTATIONS = {"console-overview.jpg":[[11,28,"INPUT GAIN","GAIN input"],[32,40,"WIRE","WIRE"],[15,72,"FADER","FADER"],[95,66,"MAIN","MAIN"]],"console-routing.jpg":[[23,24,"INPUT GAIN","GAIN input"],[35,55,"WIRE","WIRE"],[61,82,"PAN / MUTE / SOLO","PAN / MUTE / SOLO"]],"console-faders.jpg":[[23,13,"MUTE / SOLO / PFL","MUTE / SOLO / PFL"],[37,19,"LEVEL READOUT","BACAAN LEVEL"],[39,48,"FADER","FADER"],[48,65,"METER","METER"]],"fx-editor-compressor.jpg":[[5,28,"RATIO","RATIO"],[5,56,"THRESHOLD","THRESHOLD"],[42,46,"TRANSFER CURVE","KURVA TRANSFER"],[61,42,"IN / OUT / GR","IN / OUT / GR"],[74,35,"GAIN","GAIN"],[88,35,"MIX","MIX"],[74,61,"ATTACK","ATTACK"],[88,61,"RELEASE","RELEASE"],[5,82,"KNEE","KNEE"]]}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
@@ -163,6 +167,16 @@ def load_articles(path=CONTENT):
                 raise ValueError("Empty section: " + route)
         if a["image"] is not None and a["image"] not in IMAGES:
             raise ValueError("Unapproved Academy image: " + route)
+        for figure in (a, *a["sections"]):
+            if figure.get("image") is not None and figure["image"] not in IMAGES:
+                raise ValueError("Unapproved Academy illustration: " + route)
+            if figure is not a and figure.get("image") and not all(
+                    isinstance(figure.get(k), str) and figure[k].strip() for k in ("image_alt", "image_caption")):
+                raise ValueError("Missing illustration accessibility or provenance caption: " + route)
+            if figure.get("image") and figure["image"].startswith("arsonlink-") and (
+                    a.get("designPreview") is not True or not all(
+                        isinstance(figure.get(k), str) and figure[k].strip() for k in ("image_alt", "image_caption"))):
+                raise ValueError("ArSonLink concept media must be explicitly identified as design preview: " + route)
         if not isinstance(a["flow"], list) or not all(isinstance(x, str) and x.strip() for x in a["flow"]):
             raise ValueError("Invalid flow: " + route)
         branches = a.get("branches")
@@ -237,7 +251,8 @@ def academy_routes():
 
 
 def academy_images():
-    return {p: (a["image"],) for p,a in load_articles().items() if a["image"]}
+    return {p: tuple(dict.fromkeys([f["image"] for f in (a, *a["sections"]) if f.get("image")]))
+            for p,a in load_articles().items() if any(f.get("image") for f in (a, *a["sections"]))}
 
 
 def lang_of(route):
@@ -511,6 +526,7 @@ def screen_figure(route, article, id_lang):
         caption = ("Capture komponen JUCE asli dari registry Return wet-only pada tes Windows; bukan screenshot host terpasang atau bukti PCM. Vocal Delay Return memakai faceplate yang sama dengan insert." if id_lang else "Actual JUCE component snapshot from the wet-only Return registry in Windows testing; not an installed-host screenshot or PCM evidence. Vocal Delay Return shares the insert faceplate.")
     if name == "academy-editor-arson-eq.jpg":
         caption = ("Renderer ArSonEQ v0.1.0 upstream yang dipin, data kurva fixture sintetis; bukan bukti audio atau host terpasang." if id_lang else "Pinned ArSonEQ v0.1.0 upstream renderer with synthetic fixture curves; not audio or installed-host evidence.")
+    caption = article.get("image_caption", caption)
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''
@@ -519,9 +535,10 @@ def screen_figure(route, article, id_lang):
             '<g transform="translate('+str(x*width/100)+' '+str(y*height/100)+')"><circle r="'+str(max(17,width*.014))+
             '"/><text dy=".34em" text-anchor="middle" font-size="'+str(max(19,width*.017))+'">'+str(i)+'</text></g>'
             for i,(x,y,*_) in enumerate(points,1))+'</svg>'
-    body = ('<figure class="screen"><a class="screen-zoom" href="'+esc(src)+'" data-title="'+esc(title)+
+    figure_class = "screen screen-compact" if width <= 500 else "screen"
+    body = ('<figure class="'+figure_class+'"><a class="screen-zoom" href="'+esc(src)+'" data-title="'+esc(title)+
             '" aria-label="'+esc(label+' — '+title)+'"><img src="'+esc(src)+'"'+srcset+f' width="{width}" height="{height}"'+
-            ' alt="'+esc("ArSonMix — "+title)+'" loading="lazy" decoding="async">'+markers+
+            ' alt="'+esc(article.get("image_alt", "ArSonMix — "+title))+'" loading="lazy" decoding="async">'+markers+
             '<span class="screen-expand" aria-hidden="true">⤢</span></a><figcaption>'+esc(caption)+'</figcaption>')
     if points:
         body += '<ol class="screen-legend">'+''.join('<li><span>'+str(i)+'</span>'+esc(p[3 if id_lang else 2])+'</li>'
@@ -1118,7 +1135,8 @@ def article_page(route, article, articles, public_url):
         toc += '<li><a href="#visual-walkthrough">'+("Tutorial visual" if id_lang else "Visual tutorial")+'</a></li>'
     if article.get("practice"):
         toc += '<li><a href="#practice">'+("Latihan praktis" if id_lang else "Practical exercise")+'</a></li>'
-    body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
+    eyebrow = ("DALAM PENGEMBANGAN" if id_lang else "IN DEVELOPMENT") if article.get("designPreview") is True else article["kind"].replace("-"," ").upper()
+    body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(eyebrow) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
     position = lesson_position(route)
     if position:
         key,en,indo,steps,i = position
@@ -1142,7 +1160,11 @@ def article_page(route, article, articles, public_url):
         body += screen_figure(route,article,id_lang)
     for i,sec in enumerate(article["sections"],1):
         body += '<section id="section-'+str(i)+'"><h2>'+esc(sec["heading"])+'</h2>'
-        body += "".join("<p>"+esc(p)+"</p>" for p in sec["paragraphs"])+"</section>"
+        body += "".join("<p>"+esc(p)+"</p>" for p in sec["paragraphs"])
+        if sec.get("image"):
+            body += screen_figure(route, {"title": sec["heading"], "image": sec["image"],
+                                         "image_alt": sec["image_alt"], "image_caption": sec["image_caption"]}, id_lang)
+        body += "</section>"
     if article.get("controls"):
         body += '<section id="control-reference" class="control-reference"><h2>' + ("Referensi kontrol" if id_lang else "Control reference") + '</h2>'
         body += '<p>' + ("Nama kontrol mengikuti editor; rentang yang dicantumkan mengikuti sumber yang ditinjau. Versi lain dapat berbeda." if id_lang else "Labels follow the reviewed editor; stated ranges are source-based. Other versions may differ.") + '</p><dl>'
