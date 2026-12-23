@@ -53,6 +53,15 @@ int wmain(int argc,wchar_t** argv){
         f<<"+on.armix.test\noff.armix.test\n";
         if(!f)return 62;
     }
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+    const bool networkSmoke=GetEnvironmentVariableW(L"ARMIX_NETWORK_PRIVACY_SMOKE",nullptr,0)>0;
+    const bool httpsSmoke=GetEnvironmentVariableW(L"ARMIX_NETWORK_PRIVACY_HTTPS_SMOKE",nullptr,0)>0;
+    if(networkSmoke&&httpsSmoke)return 78;
+    if(httpsSmoke)
+        cmd+=L" --no-proxy-server --host-resolver-rules=\"MAP fixture.armix.test 127.0.0.1\"";
+    if(networkSmoke)
+        cmd+=L" --no-proxy-server --host-resolver-rules=\"MAP fixture.armix.test 127.0.0.1, MAP ads.armix-fixture.test 127.0.0.1, MAP control.example.test 127.0.0.1, MAP * ~NOTFOUND\"";
+#endif
     cmd+=L" --enable-logging --armix-log-file=\""+log.wstring()+L"\" --armix-profile=\""+profile.wstring()+L"\"";
     BrowserProcessJob job;PROCESS_INFORMATION pi{};
     if(!job.launch(exe.c_str(),cmd.data(),exe.parent_path().c_str(),pi))return 4;
@@ -146,6 +155,47 @@ int wmain(int argc,wchar_t** argv){
         m.releaseFrame();return ok;
     };
     if(!wait([&]{return Mail::load(m.ready)&&color(640,480,0x223344);}))return finish(5);
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+    if(networkSmoke||httpsSmoke){
+        const auto count=[&]{return (Mail::load(m.ready)&Mail::adNetworkCountMask)>>Mail::adNetworkCountShift;};
+        const auto flags=Mail::load(m.ready);
+        const auto required=Mail::adNetworkReceiptProtocol|Mail::adFilterProtocol;
+        faultStage="network-only-protocol";
+        if((flags&required)!=required||(flags&(Mail::adFilterEnabled|Mail::adPageScriptRegistered)))return finish(72);
+        const std::string target=httpsSmoke?"http://fixture.armix.test:18080/https":"http://fixture.armix.test:18080/";
+        Mail::Event nav{};nav.op=Mail::Op::navigate;std::copy(target.begin(),target.end(),nav.text);
+        faultStage="allowed-network-and-ui-off";
+        if(!m.push(nav)||!wait([&]{return color(640,480,0x278a75);})||count()!=0)return finish(73);
+        const auto click=[&]{Mail::Event event{};event.op=Mail::Op::mouseDown;event.a=320;event.b=240;event.d=1;event.modifiers=16;
+            if(!m.push(event))return false;event.op=Mail::Op::mouseUp;event.modifiers=0;return m.push(event);};
+        if(httpsSmoke)std::cout<<"PRODUCTION_HTTPS_OFF_REACHABILITY_PASS\n"<<std::flush;
+        faultStage="continuous-browser-and-mic-pcm";
+        if(!click()||!wait([&]{return browserHeard&&ingress.transferredFrames()>4800;}))return finish(74);
+        const auto toggle=[&](bool enable){Mail::Event event{};event.op=Mail::Op::setAdFilter;event.a=enable?1:0;return m.push(event);};
+        auto frames=ingress.transferredFrames();
+        browserHeard=false;
+        faultStage="real-network-cancel-while-playing";
+        if(!toggle(true)||!wait([&]{return (Mail::load(m.ready)&Mail::adFilterEnabled)!=0;})||
+           (httpsSmoke&&!click())||!wait([&]{const auto state=Mail::load(m.ready);return (state&Mail::adFilterEnabled)&&
+            !(state&Mail::adPageScriptRegistered)&&(httpsSmoke?count()==1:count()>0)&&color(640,480,0xbb6418)&&
+            browserHeard&&ingress.transferredFrames()>frames+9600&&graphOk;}))return finish(75);
+        frames=ingress.transferredFrames();browserHeard=false;
+        faultStage="allowed-again-without-page-reload";
+        if(!toggle(false)||!wait([&]{return !(Mail::load(m.ready)&Mail::adFilterEnabled);})||
+           (httpsSmoke&&!click())||!wait([&]{return !(Mail::load(m.ready)&Mail::adFilterEnabled)&&
+            color(640,480,0x278a75)&&browserHeard&&ingress.transferredFrames()>frames+9600&&graphOk;}))return finish(76);
+        const auto offCount=count();
+        const auto stableUntil=GetTickCount64()+1000;
+        while(GetTickCount64()<stableUntil){
+            render();
+            if(count()!=offCount||(Mail::load(m.ready)&Mail::adFilterEnabled)||!graphOk)return finish(77);
+            Sleep(10);
+        }
+        const auto result=finish(0);
+        if(!result)std::cout<<(httpsSmoke?"CEF_PRODUCTION_HTTPS_CANCEL_TOGGLE_AND_PCM_PASS\n":"CEF_NETWORK_CANCEL_TOGGLE_RECEIPT_AND_LIVE_PCM_PASS\n");
+        return result;
+    }
+#endif
     wchar_t phishingSmoke[2]{};
     if(GetEnvironmentVariableW(L"ARMIX_PHISHING_SMOKE",phishingSmoke,2)==1&&phishingSmoke[0]==L'1'){
         const auto policy=[&](int token,int intent,Mail::PhishingPolicy expected){
@@ -422,7 +472,11 @@ int wmain(int argc,wchar_t** argv){
         constexpr LONG64 filterStateMask=Mail::adFilterEnabled|Mail::adFilterPending|
             Mail::adFilterFailed|Mail::adPageScriptRegistered;
         constexpr LONG64 expectedOn=Mail::adFilterEnabled|
+#if defined(ARMIX_BROWSER_NETWORK_PRIVACY)
+            0;
+#else
             (standardRequired?0:Mail::adPageScriptRegistered);
+#endif
         if(!m.push(optIn)||!wait([&]{return (Mail::load(m.ready)&filterStateMask)==expectedOn&&
             ingress.transferredFrames()>framesBefore+4800&&browserHeard&&graphOk;}))return finish(23);
         faultStage="ad-filter-disable-live-pcm";
