@@ -417,16 +417,18 @@ test("optional Browser filter is acknowledged and does not control media",()=>{
  assert.doesNotMatch(toggle,/Reload|audio_|pausePageMedia|LoadURL/);
 });
 
-test("Browser Shields shows observed site and acknowledged global runtime receipts",()=>{
+test("Browser Shields shows observed site, acknowledged site receipt and separate global preference",()=>{
  const panel=read("src/browser/NativeBrowserWorkspace.h");
  const view=read("src/browser/BrowserShieldsPanel.h");
  assert.match(panel,/shield\.setBounds\(rect\(nav\.shields\)\)/);
  assert.match(panel,/CallOutBox::launchAsynchronously\(std::move\(panel\),shield\.getScreenBounds\(\),nullptr\)/);
  assert.match(panel,/lastObservedUrl_\.isNotEmpty\(\)&&session\.running\(\)[\s\S]{0,100}?juce::URL\(lastObservedUrl_\)\.getDomain\(\)/);
  assert.match(panel,/adBlockedNetworkCount\(\)[\s\S]{0,300}?adNetworkReceiptProtocol[\s\S]{0,280}?adNetworkCountMask/);
- assert.match(panel,/Filter global aktif/);
+ assert.match(panel,/out\.globalActive=session\.adFilterPreference\(\)/);
+ assert.match(panel,/out\.active=master==Master::inheritedOn\|\|master==Master::explicitOn/);
+ assert.match(panel,/Shields aktif untuk situs ini/);
  assert.match(panel,/Hitungan belum tersedia/);
- assert.match(panel,/Skrip halaman terdaftar; iklan video belum terverifikasi/);
+ assert.match(panel,/Scriptlet profil asli aktif di halaman ini; iklan video belum terverifikasi/);
  assert.match(panel,/session\.toggleAdFilter\(\)[\s\S]{0,100}?onFilterPreference/);
  assert.match(view,/canToggle=false, active=false, canInspect=false/);
  assert.match(view,/inspectButton_\.setVisible\(helpExpanded_&&state_\.canInspect&&bool\(inspect_\)\)/);
@@ -437,7 +439,10 @@ test("Browser Shields shows observed site and acknowledged global runtime receip
  assert.match(view,/scriptButton_\.setToggleState\(s\.scriptBlocked,juce::dontSendNotification\)/);
  assert.match(view,/drawRow\(g,y,"Blokir fingerprinting",true\)/);
  assert.match(view,/Belum tersedia/);
- assert.match(view,/toggleButton_\.onClick=flip;trackerButton_\.onClick=flip;defaultsButton_\.onClick=flip/);
+ assert.match(view,/defaultsButton_\.onClick=flip;/);
+ assert.match(view,/toggleButton_\.onClick=siteFlip;trackerButton_\.onClick=siteFlip;/);
+ assert.match(view,/editSite_\(shownSiteToken_,state_\.active\?1:2\)/);
+ assert.match(view,/defaultsButton_\.setToggleState\(s\.globalActive,juce::dontSendNotification\)/);
  assert.doesNotMatch(view,/setClickingTogglesState\(true\)/);
 });
 
@@ -453,18 +458,21 @@ test("Shields page inspection is explicit, exact-URL, and independent of the net
  assert.match(panel,/Data iklan disaring\. Ini bukan hitung iklan video\./);
 });
 
-test("Shields saves an exact painted-site exception for next restart, not by interrupting audio",()=>{
+test("Shields saves exact painted-site policy for explicit refresh, not by interrupting audio",()=>{
  const workspace=read("src/browser/NativeBrowserWorkspace.h");
  const panel=read("src/browser/BrowserShieldsPanel.h");
  const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
  const edit=workspace.split("void updateSiteException(")[1].split("void dismissShields()")[0];
- assert.match(workspace,/paintedUrl==lastConfirmedUrl_[\s\S]{0,200}adSitePolicyProtocol/);
+ assert.match(workspace,/paintedUrl==lastConfirmedUrl_[\s\S]{0,200}siteMasterSupported\(\)/);
+ assert.match(workspace,/siteMasterGeneration_==generation_&&siteMasterUrl_==url&&\(ack>>8\)==siteMasterToken_/);
+ assert.match(broker,/e\.a>0&&frame&&url==frame->GetURL\(\)\.ToString\(\)&&webUrl\(url\)&&CefParseURL/);
  assert.match(edit,/token!=session\.siteExceptionToken\(lastObservedUrl_\)/);
- assert.match(edit,/loadSiteExceptions\(next\)[\s\S]*?next\.contains\(host\)!=savedSitePolicy_\.contains\(host\)/);
- assert.match(edit,/storeSiteExceptions\(next\)[\s\S]*?Tersimpan.*ArSonMiX dibuka ulang/);
+ assert.match(edit,/loadSiteExceptions\(next\)[\s\S]*?next\.overrideFor\(host\)!=savedSitePolicy_\.overrideFor\(host\)/);
+ assert.match(edit,/next\.setOverride\(host,intent==0\?Rule::inherit:intent==1\?Rule::off:Rule::on\)/);
+ assert.match(edit,/storeSiteExceptions\(next\)[\s\S]*?markSiteMasterDirty\(\);siteMessage_="Tersimpan\. Klik Refresh Browser untuk menerapkan\."/);
  assert.doesNotMatch(edit,/session\.(stop|start|send|setAdFilter|toggleAdFilter|closeByUser)\s*\(/);
  assert.match(workspace,/juce::TemporaryFile pending\(target\)[\s\S]{0,650}replaceFileIn\(target\)[\s\S]{0,300}confirmation\.view\(\)==text\.view\(\)/);
- assert.match(panel,/editSite_\(shownSiteToken_\)/);
+ assert.match(panel,/!state_\.siteInherited\)editSite_\(shownSiteToken_,0\)/);
  assert.match(broker,/SiteExceptions::fileName/);
  assert.match(broker,/adNetworkReceiptProtocol\|Mail::adSitePolicyProtocol/);
 });
@@ -478,7 +486,7 @@ test("production BrowserRuntime uses authenticated Brave Standard without fallba
  assert.doesNotMatch(job,/assemble_easylist[.]py|ARMIX_AD_FILTER_RULES/);
  const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
  assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s+const bool blocked=standard==1;\s+#else/);
- assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s+const auto state=filterWanted_\?armix_ad_filter_standard_state\(\):0;/);
+ assert.match(broker,/#if defined\(ARMIX_BROWSER_BRAVE_STANDARD\)\s+const auto state=siteExceptions_\.anyEnabled\(filterWanted_\.load\(std::memory_order_acquire\)\)\?armix_ad_filter_standard_state\(\):0;/);
  const smoke=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
  assert.match(smoke,/standard-runtime-no-filter-protocol/);
  assert.match(smoke,/adFilterBraveStandardProfile/);
@@ -513,7 +521,8 @@ test("Brave tracking cleanup is real engine-backed explicit typed navigation onl
  const op=broker.split('case O::navigate:')[1].split('case O::back:')[0];
  assert.match(op,/if\(e\.a==1\)url=cleanExplicitNavigation\(std::move\(url\)\);/);
  const clean=broker.split('std::string cleanExplicitNavigation(')[1].split('void flushFilterNavigation()')[0];
- assert.match(clean,/!filterWanted_/); assert.match(clean,/!filterActive_\.load/); assert.match(clean,/isSiteExcepted\(url\)/); assert.match(clean,/armix_ad_filter_standard_clean_navigation\(1,url\.data\(\)/);
+ assert.match(clean,/!filterActive_\.load/); assert.match(clean,/isSiteExcepted\(url\)/);
+ assert.match(broker,/return !siteExceptions_\.enabled\(parsed\?CefString\(&parts\.host\)\.ToString\(\):std::string\{\},global\)/); assert.match(clean,/armix_ad_filter_standard_clean_navigation\(1,url\.data\(\)/);
  assert.doesNotMatch(clean,/networkBlocks_|Reload|pausePageMedia|LoadURL/);
  assert.equal((broker.match(/cleanExplicitNavigation\(/g)||[]).length,2);
  const rust=read("tools/browser-source-probe/ad_filter/src/privacy_url.rs");
@@ -632,9 +641,10 @@ test("Standard uses upstream Rust-selected main-world scriptlets and explicit ge
  assert.match(renderer,/earlyScriptletReceipt/);
  assert.match(rust,/engine\.url_cosmetic_resources\(url\)\.injected_script/);
  assert.match(rust,/VERIFIED_UPSTREAM_YOUTUBE_SCRIPTLET_BYTES/);
- assert.match(broker,/return false;[\s\S]*?return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
+ assert.match(broker,/return false;[\s\S]*?return siteExceptions_\.enabled\("www\.youtube\.com",filterWanted_\.load\(std::memory_order_acquire\)\)/);
  assert.match(broker,/return; \/\/ Standard never installs the legacy YouTube-specific CDP shim/);
- assert.match(broker,/extra->SetBool\("armix-early-scriptlets",startFilter\)/);
+ assert.match(broker,/extra->SetBool\("armix-early-scriptlets",siteExceptions_\.anyEnabled\(startFilter\)\)/);
+ assert.match(broker,/extra->SetBool\("armix-early-default",startFilter\)/);
  assert.match(host,/action==Action::reload&&earlyScriptletPending\(\)/);
  assert.match(host,/stop\(\);restart_=true;automaticRestart_=false;pendingUrl_=url;/);
  assert.match(panel,/Shields menunggu refresh/);

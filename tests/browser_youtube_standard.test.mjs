@@ -187,9 +187,9 @@ test('broker arms the persisted filter preference at document start with a bound
     assert.match(panel, /if\(adFilterRequested_\)command\+=" --armix-block-ads"/);
     assert.match(panel, /m&&m->push\(event\)\)\{\s*if\(adFilterRequested_!=\(event.a!=0\)&&earlyScriptletStatus\(\)!=EarlyScriptlet::unavailable\)earlyPolicyDirty_=true;\s*adFilterRequested_=event.a!=0/);
     assert.match(broker, /HasSwitch\("armix-block-ads"\)/);
-    assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?startFilter\?std::string\("about:blank"\):initial/);
-    assert.match(broker, /setFilterWanted\(true\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
-    assert.match(broker, /if\(enabled&&!filterWanted_\)pageFilterDeadline_=GetTickCount64\(\)\+400/);
+    assert.match(broker, /startFilter=filterOnLaunch_&&!fixture_[\s\S]*?\|\|\(!fixture_&&siteExceptions_\.anyEnabled\(false\)\)[\s\S]*?\?std::string\("about:blank"\):initial/);
+    assert.match(broker, /setFilterWanted\(filterAtStartup_\);[\s\S]*?deferredFilterUrl_="https:\/\/www\.youtube\.com\/"[\s\S]*?ui_\.pop\(e\);\+\+i\)dispatch\(e\);[\s\S]*?flushFilterNavigation\(\)/);
+    assert.match(broker, /if\(siteExceptions_\.anyEnabled\(enabled\)&&!filterActive_\.load\(std::memory_order_acquire\)\)pageFilterDeadline_=GetTickCount64\(\)\+400/);
     assert.match(broker, /requested&&!registered&&now<deadline/);
     assert.match(broker, /waitingForPageFilter\(url\)\)\{deferredFilterUrl_=std::move\(url\);break;\}/);
     const request=broker.split('void setFilterWanted(')[1].split('bool waitingForPageFilter')[0];
@@ -273,12 +273,14 @@ test('watch prefetch from resolve_url removes only ads inside the verified YouTu
     assert.equal(await new Response('https://www.youtube.com/youtubei/v1/resolve_url',raw).text(),raw);
 });
 
-test('Block ads checkmark requires the page registration receipt in addition to the network engine',()=>{
+test('Global ad setting distinguishes network-only receipt; site state requires exact broker receipt',()=>{
     const header=read('src/browser/NativeBrowserWorkspace.h');
     const status=header.split('AdFilter adFilter()noexcept{')[1].split('void restoreAdFilterPreference')[0];
     assert.match(status,/if\(flags&Mail::adFilterEnabled\)\s*return flags&Mail::adPageScriptRegistered\?AdFilter::on:AdFilter::networkOnly/);
-    assert.match(header,/filter==Filter::networkOnly\?"Block ads \(network only\)":"Block ads",\s*filter!=Filter::unavailable,filter==Filter::on/);
-    assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(adFilter\(\)==AdFilter::off\);\}/);
+    assert.match(header,/filter==Filter::unavailable\?"Global ad filter unavailable":"Block ads by default \(global\)",\s*filter!=Filter::unavailable,session\.adFilterPreference\(\)/);
+    assert.match(header,/out\.active=master==Master::inheritedOn\|\|master==Master::explicitOn/);
+    assert.match(header,/siteMasterGeneration_==generation_&&siteMasterUrl_==url&&\(ack>>8\)==siteMasterToken_/);
+    assert.match(header,/toggleAdFilter\(\)\{return setAdFilter\(!adFilterRequested_\);\}/);
 });
 
 test('broker rearms after a detached DevTools session and retries only known failures', () => {
@@ -367,14 +369,14 @@ test('explicit page receipt reports only executed work for the expected address'
 
 test('site exception belongs to the top-level host, not the request or embedded frame', () => {
     const handler = broker.split('cef_return_value_t OnBeforeResourceLoad(')[1].split('void OnAfterCreated(')[0];
-    assert.match(handler, /browser->GetMainFrame\(\);main&&isSiteExcepted\(main->GetURL\(\).ToString\(\)\)/);
+    assert.match(handler, /browser->GetMainFrame\(\):nullptr;[\s\S]*?isSiteExcepted\(main\?main->GetURL\(\).ToString\(\):std::string\{\}\)/);
     assert.doesNotMatch(handler, /isSiteExcepted\(frame->GetURL/);
     assert.match(broker,/!filterActive_.*isDownload/);
     assert.match(broker,/isNavigation&&kind!=8/); // subframe matches upstream; main navigation remains separate
     assert.doesNotMatch(broker.split('static int filterKind(')[1].split('void syncAdFilter')[0],/RT_MAIN_FRAME/);
-    assert.match(broker, /CefParseURL\(mainUrl,parts\)&&siteExceptions_\.contains\(CefString\(&parts\.host\)/);
+    assert.match(broker, /CefParseURL\(mainUrl,parts\)[\s\S]*?siteExceptions_\.enabled\(parsed\?CefString\(&parts\.host\)/);
     assert.match(broker, /frame->GetURL\(\).ToString\(\)!=url\|\|isSiteExcepted\(url\)/);
-    assert.match(broker, /return filterWanted_&&!siteExceptions_\.contains\("www\.youtube\.com"\)/);
+    assert.match(broker, /return siteExceptions_\.enabled\("www\.youtube\.com",filterWanted_\.load\(std::memory_order_acquire\)\)/);
     assert.match(broker, /holdYouTubeNavigation\(url,wantYouTubePageScript\(\),/);
 });
 

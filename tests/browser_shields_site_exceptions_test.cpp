@@ -74,6 +74,24 @@ constexpr bool editorAtCapacity() {
 }
 static_assert(editorAtCapacity());
 
+constexpr bool triStatePolicy(){
+    using P=ShieldsSiteExceptions;using O=P::Override;
+    auto p=P::parse("+www.youtube.com\nexample.test\n");
+    if(!p.enabled("www.youtube.com",false)||!p.enabled("www.youtube.com",true)||
+       p.enabled("example.test",true)||p.enabled("m.youtube.com",false)||
+       !p.enabled("m.youtube.com",true)||!p.anyEnabled(false))return false;
+    if(p.setOverride("www.youtube.com",O::inherit)!=P::EditResult::changed||
+       p.anyEnabled(false)||!p.enabled("www.youtube.com",true))return false;
+    if(p.setOverride("example.test",O::on)!=P::EditResult::changed||
+       !p.enabled("example.test",false))return false;
+    const auto serialized=p.serialize();
+    if(serialized.view()!="+example.test\n")return false;
+    P q;
+    return P::parseChecked(serialized.view(),q)&&q.enabled("example.test",false)&&
+           !P::parseChecked("example.test\n+EXAMPLE.TEST\n",q)&&q.enabled("example.test",false);
+}
+static_assert(triStatePolicy());
+
 int main(int argc,char** argv) {
     if(argc<2)return 1;
     // Runtime parse of process input, not just constexpr evaluations.
