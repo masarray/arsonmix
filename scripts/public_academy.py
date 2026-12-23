@@ -6,6 +6,7 @@ import shutil
 from html import escape
 from public_fx_pages import FX_PAGES, localized_fx_item
 from academy_native_media import build_native_media
+from public_community import community_support_block
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "content/academy.json"
@@ -550,6 +551,8 @@ def category_page(route, articles, public_url):
             summary = ("From your first sound to a confident mix. Learn audio, practice routing and find answers."
                        if not id_lang else "Mulai dari suara pertama. Pelajari mixer, routing, dan solusi audio.")
         body = '<div class="intro"><p class="eyebrow">' + ("LEARN · MIX · CREATE" if not id_lang else "BELAJAR · MIX · BERKREASI") + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
+        if group == "help":
+            body += community_support_block(id_lang)
         if group == "learn":
             start = prefix + "learn/quick-start/"
             body += '<section class="start"><div class="start-copy"><p class="eyebrow">' + ("START HERE" if not id_lang else "MULAI DI SINI") + '</p><h2>' + esc(articles[start]["title"]) + '</h2><p>' + esc(articles[start]["summary"]) + '</p>' + link(route,start,"Start learning →" if not id_lang else "Mulai belajar →",' class="primary"') + '</div><div class="start-visual"><img src="' + esc(relative(route,"media/console-overview-960.jpg")) + '" width="960" height="516" alt="" loading="lazy" decoding="async"></div></section>'
@@ -588,6 +591,8 @@ def category_page(route, articles, public_url):
         body += '</ul></section>'
         if group == "guide":
             body += '<section class="visual-path" id="fx-library"><div class="academy-heading"><div><p class="eyebrow">FX</p><h2>'+("Manual plugin" if id_lang else "Plugin manuals")+'</h2></div></div>'+editor_library(route,articles,prefix)+'</section>'
+    if group == "learn":
+        body += community_support_block(id_lang)
     return page_shell(route,title,summary,body,articles,public_url)
 
 
@@ -1176,7 +1181,10 @@ def article_page(route, article, articles, public_url):
     body += "</ul>"
     if len(related)>4:
         body += '<details class="more-reading"><summary>'+("Materi lainnya" if id_lang else "More related reading")+'</summary><ul>'+ "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in related[4:])+"</ul></details>"
-    body += "</section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
+    body += "</section>"
+    if group_of(route) == "help":
+        body += community_support_block(id_lang)
+    body += "</article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
     body += '<nav aria-label="More lessons"><strong>' + ("Jelajahi" if id_lang else "Explore") + '</strong><ul>'
     category = ("id/" if id_lang else "") + group_of(route) + "/"
     body += "<li>"+link(route,category,"Semua materi" if id_lang else "All lessons in this section")+"</li>"

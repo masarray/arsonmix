@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from public_academy import academy_routes, load_articles, build_academy
 from public_video_pages import video_routes, ANDROID, DESKTOP
 from public_community import community_routes, load_community
+from public_community_topics import validate_snapshot, topic_href
 from pages_public_origin import (DEFAULT_PUBLIC_URL, OG_IMAGE, OG_URL,
                                  normalize_public_url, render_landing_metadata,
                                  sitemap_xml, robots_txt)
@@ -492,8 +493,24 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertIn('hreflang="en"', html)
             self.assertIn('hreflang="id"', html)
             self.assertNotIn("noindex", html)
-            self.assertNotIn("<script", html)
+            snapshot = validate_snapshot(json.loads((DIST / "community-topics.json").read_text("utf-8")), config)
+            self.assertNotIn("<iframe ", html)  # official list opens only on explicit toggle
             self.assertIn(config["origin"] + "/latest.rss", html)
+            self.assertIn('id="community-topics"', home)
+            self.assertNotIn("github.com/masarray/arsonmix/issues", home)
+            report = config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"])
+            self.assertEqual(home.count('href="' + report + '"'), 2)
+            self.assertIn(report, (DIST / prefix / "help/index.html").read_text("utf-8"))
+            for topic in snapshot["topics"]:
+                self.assertIn(topic_href(config, topic), html)
+            for topic in snapshot["topics"][:3]:
+                self.assertIn(topic_href(config, topic), home)
+            if config["topicsEmbed"] and snapshot["topics"]:
+                self.assertEqual(html.count("<script"), 1)
+                self.assertIn("community-live.js", html)
+                self.assertIn("data-community-embed", html)
+            else:
+                self.assertNotIn("<script", html)
             for category in config["categories"].values():
                 self.assertIn(config["origin"] + "/c/" + category["slug"] + "/" + str(category["id"]), html)
             if not config["topicsEmbed"]:

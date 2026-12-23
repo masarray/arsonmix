@@ -120,12 +120,21 @@ class LandingReleaseContract(unittest.TestCase):
             library = DIST / "effects/index.html"
             self.assertTrue(library.is_file())
             self.assertIn('id="fx-library"', library.read_text("utf-8"))
-            self.assertIn("issues/new?template=01_bug_report.yml", html)
-            self.assertIn("issues/new?template=02_feature_request.yml", html)
+            community = json.loads((ROOT / "content/community.json").read_text("utf-8"))
+            if base == ROOT / "site" or community["origin"] is None:
+                # Canonical template retains a failsafe fallback when no forum exists.
+                self.assertIn("issues/new?template=01_bug_report.yml", html)
+                self.assertIn("issues/new?template=02_feature_request.yml", html)
+            else:
+                self.assertNotIn("github.com/masarray/arsonmix/issues", html)
+                report = community["origin"] + "/new-topic?category_id=" + str(community["categories"]["feedback"]["id"])
+                self.assertEqual(html.count('href="' + report + '"'), 2)
+                self.assertIn("Report a problem", html)
+                self.assertIn("Suggest a feature", html)
             self.assertIn("prefers-reduced-motion", css)
             if base == ROOT / "site":
-                # Public feedback is a legitimate GitHub destination; binary
-                # downloads, by contrast, MUST come from verified release data.
+                # Canonical fallback never releases a direct binary; deployed
+                # downloads MUST come from verified release data.
                 self.assertNotIn("github.com/masarray/arsonmix/releases/download/", html)
             else:
                 # The deployed HTML has direct asset URLs from the exact same
