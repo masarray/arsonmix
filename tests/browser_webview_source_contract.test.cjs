@@ -668,3 +668,21 @@ test("incomplete installed BrowserRuntime is never launched or silently re-downl
  assert.match(host,/preparedRoot_!=juce::File\{\}\?completeRuntime\(preparedRoot_\):runtimeAvailable\(\)/);
  assert.doesNotMatch(host,/prepared_\|\|runtimeAvailable/);
 });
+
+test("Native Browser chrome keeps Unicode punctuation explicit and IPC text UTF-8",()=>{
+ const work=read("src/browser/NativeBrowserWorkspace.h");
+ const panel=read("src/browser/BrowserShieldsPanel.h");
+ // Narrow JUCE String literals represent ASCII, never raw UTF-8 source glyphs.
+ for(const file of ["NativeBrowserWorkspace.h","BrowserShieldsPanel.h","BrowserLandingView.h","BrowserLandingPresentation.h","WebViewBrowserHost.h","BrowserAddressPolicy.h"])
+   assert.doesNotMatch(read("src/browser/"+file),/[^\x00-\x7f]/,file);
+ assert.match(work,/charToString\(0x00b7\).*juce::String\(count\)/);
+ assert.match(work,/const auto ellipsis=juce::String::charToString\(0x2026\)/);
+ for(const phrase of ["Opening website","Taking longer than usual. Still waiting for the website","Preparing Browser","Reconnecting to the browser"])
+   assert.ok(work.includes('juce::String("'+phrase+'")+ellipsis'),phrase);
+ assert.match(work,/charToString\(0x2022\)\+" Available offline"/);
+ assert.match(work,/zoomReset\.setButtonText\(.*charToString\(0x2014\)/);
+ assert.ok(panel.includes('juce::String::fromUTF8("\\xe2\\x80\\x94")'));
+ assert.match(work,/String::fromUTF8\(m->url,int\(strnlen\(m->url,Mail::textSize\)\)\)/);
+ assert.match(work,/String::fromUTF8\(url\.data\(\),static_cast<int>\(url\.size\(\)\)\)/);
+ assert.match(work,/memcpy\(e\.text,url\.toRawUTF8\(\),url\.getNumBytesAsUTF8\(\)\)/);
+});
