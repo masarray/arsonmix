@@ -41,7 +41,7 @@ function card(platform) {
     querySelector(sel){if(!nodes[sel])throw Error('bad selector '+sel);return nodes[sel];},
     nodes};
 }
-async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en', count=null, windowsHold=false) {
+async function render(staticCatalog, releases, failLive=false, failStatic=false, seed=null, lang='en', count=null, windowsHold=false, windowsMinRelease=undefined) {
   const cards=['windows','linux','macos'].map(card),summary=node(),hero=node(),calls=[];
   const stats={hidden:true, querySelector:()=>statValue}, statValue=node();
   if (seed) {
@@ -68,7 +68,7 @@ async function render(staticCatalog, releases, failLive=false, failStatic=false,
   };
   runInNewContext(code,{document:{
     documentElement:{lang},
-    body:{dataset:{windowsSecurityHold:String(windowsHold)}},
+    body:{dataset:{windowsSecurityHold:String(windowsHold),windowsMinRelease}},
     querySelectorAll:()=>cards,
     getElementById:id=>id==='release-summary' ? summary : id==='hero-download' ? hero : id==='download-stat' ? stats : null
   },navigator:{platform:'Win32'},fetch,URL});
@@ -237,4 +237,18 @@ test('security hold prevents static, cached and live Windows download fallback',
   assert.equal(nodes['[data-link-label]'].textContent,'Download paused');
   assert.doesNotMatch(result.summary.textContent,/Windows v/);
   assert.match(result.cards[1].nodes['[data-release-link]'].href,/Linux-x86_64.tar.gz$/);
+});
+
+
+test('Beta12 security floor rejects stale cached/live older Windows and wrong Beta12 digest', async()=>{
+ const minimum='v0.5.0-beta.12';
+ const old=local(4), result=await render(old,[release(5)],false,false,old,'en',null,false,minimum);
+ assert.equal(result.cards[0].nodes['[data-release-link]'].href,undefined);
+ const candidate=asset(minimum,'Windows-x64-Setup.exe');
+ const asLocal={tag:minimum,name:candidate.name,size:candidate.size,sha256:'a'.repeat(64),url:candidate.browser_download_url,prerelease:true,publishedAt:'2026-12-23T08:20:00Z'};
+ const wrong=await render(asLocal,[],true,false,null,'en',null,false,minimum);
+ assert.equal(wrong.cards[0].nodes['[data-release-link]'].href,undefined);
+ const exact={...asLocal,sha256:'06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e'};
+ const correct=await render(exact,[release(5)],false,false,null,'en',null,false,minimum);
+ assert.equal(correct.cards[0].nodes['[data-release-link]'].href,candidate.browser_download_url);
 });
