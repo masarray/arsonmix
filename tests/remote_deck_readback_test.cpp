@@ -14,9 +14,11 @@ constexpr bool independentReceipts(){
     if(g.observe(1,4,true)!=Readback::settled||g.pendingCount()!=0||
        g.observe(1,3,true)!=Readback::ignored)return false;
     if(!g.begin(3,33,Operation::pan)||!g.timeout(3)||!g.pendingFor(33,Operation::pan)||
-       !g.canWriteFor(44,Operation::faderDb)||g.observe(1,5,true)!=Readback::settled)return false;
+       !g.canWriteFor(44,Operation::faderDb)||g.observe(1,5,true)!=Readback::advanced||
+       !g.pendingFor(33,Operation::pan)||g.timeout(3)||
+       g.ack(3,true,6)!=Receipt::waitingForReadback||g.observe(1,6,true)!=Readback::settled)return false;
     g.retire();
-    return !g.canWrite()&&g.observe(1,6,true)==Readback::ignored&&
+    return !g.canWrite()&&g.observe(1,7,true)==Readback::ignored&&
         g.observe(2,1,true)==Readback::newSession&&g.canWrite();
 }
 constexpr bool bounded(){

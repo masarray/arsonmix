@@ -42,6 +42,7 @@ int main(int argc,char** argv){
         return nullptr;
     };
     coordinator.open();auto* first=popup();require(first&&first->isVisible(),"actual modeless owner popup");
+    png(*first->getContentComponent(),out.getChildFile("arsonlink-owner.png"));
     coordinator.open();require(popup()==first,"duplicate open retained same native window");
     first->closeButtonPressed();require(!first->isVisible(),"close hides, not destroys");
     coordinator.open();require(popup()==first&&first->isVisible(),"reopen same native owner window");
@@ -59,10 +60,6 @@ int main(int argc,char** argv){
     fader.mouseUp(event(false));require(!fader.localGestureOwns(1,0),"release unlocks exact target");
     fader.mouseDown(event(true));fader.cancelGesture();require(!fader.localGestureOwns(1,0),"cancel unlocks target");
 
-    NativeRemoteHelpPanel owner(art);owner.setSize(492,464);
-    armix::remote::HelpPresentation presentation;RemoteHelpViewData data;
-    owner.refresh(true,true,presentation,data,NativeRemoteHelpPresentation::Side::owner,false);
-    png(owner,out.getChildFile("arsonlink-owner.png"));
 
     NativeRemoteMixerDeck deck(art);deck.setSize(920,620);
     RemoteMixerSnapshot s;s.session=1;s.revision=1;s.live=true;
@@ -111,6 +108,30 @@ int main(int argc,char** argv){
     s.revision=5;s.live=false;deck.observe(s);
     require(commands==3&&!muteKeys[0]->isEnabled(),"disconnected state has no new intent and controls disabled");
     png(deck,out.getChildFile("arsonlink-helper-ended.png"));
+    NativeRemoteMixerDetail detail(art);detail.setSize(448,548);
+    detail.selectChannel(1,1);
+    RemoteMixerDetail d;d.session=1;d.channel=1;d.revision=1;d.live=true;d.name="MIC";d.role="INPUT";
+    d.rackBypassed=false;d.canRackPower=true;d.canAddFx=true;d.canRoutePrimary=true;d.canAddSend=true;
+    d.fx.push_back({0,"fx1","Parametric EQ","armix.builtin.eq.test",false,true,true,true});
+    d.fx.push_back({1,"fx2","Compressor","armix.builtin.comp.test",false,true,true,true});
+    d.edges.push_back({8,5,"MAIN","POST_FADER",0.f,true,true,false,false,false,false});
+    d.edges.push_back({9,2,"AUX 1","PRE_FADER",-12.f,false,true,true,true,true,true});
+    d.targets.push_back({3,"FX Return","FX_RETURN",true,true});d.catalog.push_back({"armix.builtin.reverb.test","Reverb"});
+    int edits=0;RemoteMixerDetailCommand last;
+    detail.onControl=[&](const RemoteMixerDetailCommand& q){last=q;return std::uint64_t(++edits);};
+    detail.observe(d);require(edits==0,"detail readback no feedback");
+    auto button=[&](const juce::String& name)->juce::Button*{
+        for(int i=0;i<detail.getNumChildComponents();++i)
+            if(auto* b=dynamic_cast<juce::Button*>(detail.getChildComponent(i));b&&b->getButtonText()==name)return b;
+        return nullptr;
+    };
+    auto* rack=button("Power");require(rack&&rack->isEnabled(),"actual FX rack power available");
+    rack->onClick();require(edits==1&&last.channel==1&&last.kind==RemoteMixerDetailCommand::rackPower&&!last.enabled,"typed FX rack power intent");
+    rack->onClick();require(edits==1,"no duplicate pending rack command");
+    detail.ack(1,true,2);d.revision=2;d.rackBypassed=true;detail.observe(d);
+    png(detail,out.getChildFile("arsonlink-fx-detail.png"));
+    auto* routing=button("Routing");require(routing&&routing->isEnabled(),"actual routing tab available");
+    routing->onClick();png(detail,out.getChildFile("arsonlink-routing-detail.png"));
     mixer.setRemoteHelpToolbar(nullptr);
     parent.clearContentComponent();
     std::cout<<"ARSONLINK_NATIVE_UI_RASTER_LOCAL_FADER_PASS\n";

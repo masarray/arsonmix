@@ -8,8 +8,10 @@ on:
       - 'src/native_mixer/*RemoteHelp*'
       - 'tests/remote_help_face_policy_test.cpp'
       - 'tests/remote_native_adapter_test.cpp'
+      - 'tests/remote_native_detail_test.cpp'
       - 'tests/remote_native_ui_probe.cpp'
       - 'tools/arsonlink_native_probe/**'
+      - 'tools/arsonlink_relay/**'
       - 'tests/remote_deck_readback_test.cpp'
       - 'engine/remote/**'
       - 'tests/remote_lan_loopback_test.cpp'
@@ -51,6 +53,8 @@ jobs:
       - name: Run private loopback TLS/permission roundtrip
         run: timeout 35s "$RUNNER_TEMP/arsonlink-loopback"
 
+      - name: Verify opaque nested TLS relay on loopback
+        run: timeout 35s python3 tools/arsonlink_relay/test_relay.py
       - name: Checkout exact canonical JUCE dependency
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -61,11 +65,14 @@ jobs:
       - name: Compile JUCE-core canonical control adapter
         run: |
           set -eux
-          c++ -std=c++20 -O0 -pthread -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 \
-            -Ijuce-test/modules tests/remote_native_adapter_test.cpp src/remote/LanTransport.cpp \
-            juce-test/modules/juce_core/juce_core.cpp juce-test/modules/juce_core/juce_core_CompilationTime.cpp \
-            $(pkg-config --cflags --libs openssl) -ldl -lrt -o "$RUNNER_TEMP/arsonlink-native-adapter"
-          timeout 35s "$RUNNER_TEMP/arsonlink-native-adapter"
+          flags=(-std=c++20 -O0 -pthread -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 -Ijuce-test/modules)
+          c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core.cpp -o "$RUNNER_TEMP/arsonlink-juce-core.o"
+          c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core_CompilationTime.cpp -o "$RUNNER_TEMP/arsonlink-juce-time.o"
+          c++ "${flags[@]}" -c src/remote/LanTransport.cpp $(pkg-config --cflags openssl) -o "$RUNNER_TEMP/arsonlink-transport.o"
+          for test in remote_native_adapter_test remote_native_detail_test; do
+            c++ "${flags[@]}" "tests/$test.cpp" "$RUNNER_TEMP/arsonlink-juce-core.o" "$RUNNER_TEMP/arsonlink-juce-time.o" "$RUNNER_TEMP/arsonlink-transport.o" $(pkg-config --cflags --libs openssl) -ldl -lrt -o "$RUNNER_TEMP/$test"
+            timeout 90s "$RUNNER_TEMP/$test"
+          done
 
   native-ui:
     needs: loopback

@@ -1572,13 +1572,16 @@ public:
                 *nativeMixerHost_,nativeMixerHost_->nativeSurface().artwork(),
                 [this]{return approvedNativeSnapshot();},
                 [this](const juce::var& request){
-                    if(request.getProperty("action",{}).toString()=="routingM4Control")onAction(request);
+                    const auto action=request.getProperty("action",{}).toString();
+                    if(action=="routingM4Control"||action=="routingNativeFxRackBypass"||action=="routingNativeFxInsertBypass")onAction(request);
                     else handleApprovedNativeControl(request);
                 },
                 [this](const armix::remote::ControlTarget& target){
                     return nativeMixerHost_&&nativeMixerHost_->nativeSurface().routingBank().remoteLocalOwns(
                         target.channel.value,juce::String(std::string(armix::remote::wireOperation(target.operation))),target.edge);
-                });
+                },
+                [this]{return canonicalFxCatalog(false);},
+                [this](std::uint64_t id){return nativeMixerHost_&&nativeMixerHost_->nativeSurface().routingBank().remoteLocalOwnsDetail(id);});
             nativeMixerHost_->setRemoteHelpToolbar(&remoteHelp_->toolbar());
         }
 #endif
@@ -7077,6 +7080,9 @@ private:
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",ack);
     }
     void deliverNativeFxPowerAck(const juce::var& ack) {
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_&&remoteHelp_->ack(ack))return;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
         if(deliverMixerPilotAck(ack))return;
 #endif
@@ -20243,6 +20249,9 @@ private:
         // and reply with an ACK; the WebView re-reads the producer snapshot.
         if(action=="routingNativeFxRackBypass" ||
            action=="routingNativeFxInsertBypass") {
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+            if(remoteHelp_)remoteHelp_->localIntent(args);
+#endif
             const auto request=args.getProperty("requestId",{}).toString();
             const auto rawId=args.getProperty("channelId",{});
             const auto rawEpoch=args.getProperty("deviceEpoch",{});

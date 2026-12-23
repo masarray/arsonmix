@@ -12,7 +12,7 @@ enum class Receipt : std::uint8_t { ignored, waitingForReadback, rejected };
 struct Pending final {
     std::uint64_t channel=0,ticket=0,issuedRevision=0,minReadbackRevision=0,startedMs=0;
     Operation operation{};
-    bool acknowledged=false,rejected=false;
+    bool acknowledged=false,rejected=false,timedOut=false;
 };
 constexpr bool implemented(Operation op) noexcept {
     return op==Operation::faderDb||op==Operation::pan||op==Operation::mute||op==Operation::solo;
@@ -37,7 +37,7 @@ public:
     }
     constexpr bool begin(std::uint64_t ticket,std::uint64_t channel,Operation op,std::uint64_t now=0)noexcept{
         if(!canWriteFor(channel,op)||!ticket||ticket<=lastTicket_)return false;
-        for(auto& p:pending_)if(!p.ticket){lastTicket_=ticket;p={channel,ticket,revision_,0,now,op,false,false};return true;}
+        for(auto& p:pending_)if(!p.ticket){lastTicket_=ticket;p={channel,ticket,revision_,0,now,op,false,false,false};return true;}
         return false;
     }
     constexpr Receipt ack(std::uint64_t ticket,bool accepted,std::uint64_t minimum=0)noexcept{
@@ -51,8 +51,8 @@ public:
         return Receipt::ignored;
     }
     constexpr bool timeout(std::uint64_t ticket)noexcept{
-        for(auto& p:pending_)if(p.ticket==ticket&&!p.acknowledged){
-            p.acknowledged=true;p.rejected=true;p.minReadbackRevision=revision_+1;
+        for(auto& p:pending_)if(p.ticket==ticket&&!p.acknowledged&&!p.timedOut){
+            p.timedOut=true; // only actual transport ACK/terminal can retire this target
             return true;
         }
         return false;

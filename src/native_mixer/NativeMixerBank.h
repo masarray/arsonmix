@@ -1433,6 +1433,20 @@ public:
     }
     std::function<void(juce::var)> onIntent;
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
+    bool remoteLocalOwnsDetail(std::uint64_t id)const{
+        const auto matches=[&](const MixerIntentGate& g){
+            if(!g.pending)return false;
+            const auto& q=*g.pending;
+            const bool relevant=MixerIntentGate::structural(q.op)||MixerIntentGate::fxPower(q.op)||
+                q.op=="SET_WIRE_GAIN"||q.op=="SET_SEND_ENABLED";
+            if(!relevant)return false;
+            const auto destination=decimalId(q.value);
+            return q.channel==id||q.destination==id||(destination&&*destination==id);
+        };
+        return matches(gate)||matches(rackGate)||
+            (activeFx&&(activeFx->source==id||(activeFx->target&&activeFx->target->channel==id)))||
+            (activeWire&&(activeWire->source==id||activeWire->held==id));
+    }
     bool remoteLocalOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const{
         for(const auto& strip:strips)if(strip->localGestureOwns(id,operation,edge))return true;
         if(auto scalar=scalarOp(operation);scalar&&queue.hasFinal(scalarContext(),{id,edge,*scalar}))return true;

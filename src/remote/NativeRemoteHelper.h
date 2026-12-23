@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "LanTransport.h"
+#include "NativeRemoteHelperDetail.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
@@ -48,6 +49,9 @@ public:
     HelperPhase phase()const noexcept{return phase_.load(std::memory_order_acquire);}
     std::shared_ptr<const HelperReadback> readback()const noexcept{return state_.load(std::memory_order_acquire);}
     bool takeAck(HelperAck& a)noexcept{return acks_.tryPop(a);}
+    bool takeDetailAck(HelperDetailAck& a)noexcept{return detailAcks_.tryPop(a);}
+    void selectDetail(std::uint64_t channel)noexcept{selectedDetail_.store(channel,std::memory_order_release);}
+    std::shared_ptr<const HelperDetailReadback> detail()const noexcept{return detail_.load(std::memory_order_acquire);}
     // Single CONTROL producer. Host values/fences come exclusively from last
     // received readback, never from a desired knob value or a helper UI claim.
     std::uint64_t submit(std::uint64_t channel,Operation op,std::variant<double,bool> value){
@@ -63,10 +67,25 @@ public:
         if((op==Operation::mute||op==Operation::solo)&&!std::holds_alternative<bool>(value))return 0;
         q.observedControlGeneration=row->fences[*i];q.value=value;
         pendingCount_.fetch_add(1,std::memory_order_release);
-        if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);return 0;}
+        if(!commands_.tryPush({false,q,{}})){pendingCount_.fetch_sub(1,std::memory_order_release);return 0;}
+        return q.sequence;
+    }
+    std::uint64_t submitDetail(DetailIntent q){
+        const auto view=detail();
+        if(stop_.load()||phase()!=HelperPhase::active||!view||!view->live||view->channel!=q.channel||
+           selectedDetail_.load(std::memory_order_acquire)!=q.channel||view->revision<minDetailReady_.load(std::memory_order_acquire)||serial_==UINT64_MAX)return 0;
+        q.observed=view->context;q.fence=view->fence;q.sequence=++serial_;
+        if(!admittedDetailCommand(*view,q))return 0;
+        bool expected=false;
+        if(!detailBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush({true,{},q})){
+            pendingCount_.fetch_sub(1,std::memory_order_release);detailBusy_.store(false,std::memory_order_release);return 0;
+        }
         return q.sequence;
     }
 private:
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -180,6 +199,54 @@ private:
         }
         unavailable();return !stop_.load();
     }
+    bool refreshDetail(LanClient& c,std::uint64_t channel,bool& forceReceipt){
+        using namespace std::chrono_literals;
+        auto next=std::make_shared<HelperDetailReadback>();
+        for(std::uint64_t page=0;page<=32&&!stop_.load();++page){
+            if(selectedDetail_.load(std::memory_order_acquire)!=channel||
+               (page&&pendingCount_.load(std::memory_order_acquire)>0))return true;
+            LanFrame a;
+            if(!exchange(c,"DETAIL\t"+std::to_string(channel)+"\t"+std::to_string(page),a))return false;
+            bool more=false;
+            const auto j=juce::JSON::parse(juce::String::fromUTF8(a.bytes.data(),int(a.size)));
+            if(a.view()=="DETAIL_UNAVAILABLE"||!appendDetailPage(*next,j,channel,page,more)){
+                auto prior=detail();
+                if(forceReceipt||!prior||prior->channel!=channel||prior->live){
+                    auto unavailable=std::make_shared<HelperDetailReadback>();unavailable->channel=channel;
+                    unavailable->revision=++detailSerial_;
+                    if(finishDetail_){finishDetail_=false;detailBusy_.store(false,std::memory_order_release);}
+                    detail_.store(unavailable,std::memory_order_release);
+                }
+                forceReceipt=false;
+                return true;
+            }
+            if(!more){
+                if(selectedDetail_.load(std::memory_order_acquire)!=channel)return true;
+                auto prior=detail();
+                if(forceReceipt||!prior||!next->sameView(*prior)){
+                    next->revision=++detailSerial_;
+                    if(finishDetail_){finishDetail_=false;detailBusy_.store(false,std::memory_order_release);}
+                    detail_.store(next,std::memory_order_release);
+                }
+                forceReceipt=false;
+                return true;
+            }
+        }
+        return !stop_.load();
+    }
+    bool editResponse(std::string_view response,std::uint64_t seq,std::string_view prefix,bool& forceDetail,bool& forceState){
+        const auto key=std::string(prefix)+"\t"+std::to_string(seq)+"\t";
+        if(!response.starts_with(key))return false;
+        const auto status=response.substr(key.size());
+        if(status=="PENDING")return true;
+        if(status!="ACCEPTED"&&status!="REJECTED"&&status!="OUTCOME_UNKNOWN"&&status!="REJECTED_REPLAY"&&status!="UNKNOWN")return false;
+        // Terminal receipt, not optimistic success; deliver only against a
+        // subsequent detail readback revision from this worker.
+        minDetailReady_.store(detailSerial_+1,std::memory_order_release);
+        if(!detailAcks_.tryPush({seq,status=="ACCEPTED",detailSerial_+1}))return false;
+        activeEdit_.reset();finishDetail_=true;forceDetail=true;forceState=true;
+        return true;
+    }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
         bool ok=false;
@@ -189,18 +256,40 @@ private:
                 phase_.store(HelperPhase::awaitingApproval,std::memory_order_release);
                 if(c.awaitApproval(&stop_)){
                     phase_.store(HelperPhase::active,std::memory_order_release);
-                    ok=true;auto refreshAt=Clock::now();bool forceReceipt=false;
+                    ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt;
+                    bool forceReceipt=false,forceDetail=false;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
-                        Intent q;
+                        const auto selection=selectedDetail_.load(std::memory_order_acquire);
+                        if(selection!=priorSelection){priorSelection=selection;forceDetail=true;detailAt=Clock::now();}
+                        Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(!acknowledge(c,q)){ok=false;break;}
-                            forceReceipt=true;refreshAt=Clock::now();
+                            if(q.edit){
+                                LanFrame answer;activeEdit_=q.detail.sequence;
+                                if(!exchange(c,encodeDetailEdit(q.detail),answer)||
+                                   !editResponse(answer.view(),q.detail.sequence,"EDIT_ACK",forceDetail,forceReceipt)){ok=false;break;}
+                                resultAt=Clock::now()+150ms;
+                            }else{
+                                if(!acknowledge(c,q.scalar)){ok=false;break;}
+                                forceReceipt=true;refreshAt=Clock::now();
+                            }
                         }
-                        if(Clock::now()>=refreshAt){
+                        if(activeEdit_&&Clock::now()>=resultAt){
+                            LanFrame answer;const auto seq=*activeEdit_;
+                            if(!exchange(c,"RESULT\t"+std::to_string(seq),answer)||
+                               !editResponse(answer.view(),seq,"EDIT_RESULT",forceDetail,forceReceipt)){ok=false;break;}
+                            resultAt=Clock::now()+200ms;
+                        }
+                        // A selected detail is a bounded independent view.
+                        // Do not fetch it when the drawer is closed.
+                        if(selection&&(forceDetail||Clock::now()>=detailAt)){
+                            if(!refreshDetail(c,selection,forceDetail)){ok=false;break;}
+                            detailAt=Clock::now()+450ms;
+                        }else if(!selection&&finishDetail_){finishDetail_=false;detailBusy_.store(false,std::memory_order_release);}
+                        if(forceReceipt||Clock::now()>=refreshAt){
                             if(!refresh(c,forceReceipt)){ok=false;break;}
                             const auto view=readback();
-                            refreshAt=Clock::now()+(view&&view->rows.size()<=16?150ms:350ms);
+                            refreshAt=Clock::now()+(selection?250ms:view&&view->rows.size()<=16?150ms:350ms);
                         }
                         std::this_thread::sleep_for(5ms);
                     }
@@ -215,8 +304,12 @@ private:
     std::atomic<bool> stop_{false},done_{false},incompatible_{false};
     std::atomic<unsigned> pendingCount_{0};
     std::atomic<std::shared_ptr<const HelperReadback>> state_;
-    armix::rt::SpscQueue<Intent,32> commands_;
+    armix::rt::SpscQueue<Command,32> commands_;
     armix::rt::SpscQueue<HelperAck,64> acks_;
+    armix::rt::SpscQueue<HelperDetailAck,32> detailAcks_;
+    std::atomic<std::shared_ptr<const HelperDetailReadback>> detail_;
+    std::atomic<std::uint64_t> selectedDetail_{0},minDetailReady_{0};std::atomic<bool> detailBusy_{false};
+    std::optional<std::uint64_t> activeEdit_;bool finishDetail_=false;std::uint64_t detailSerial_=0;
     std::uint64_t serial_=0,viewSerial_=0; // respective single owners
 };
 } // namespace armix::remote

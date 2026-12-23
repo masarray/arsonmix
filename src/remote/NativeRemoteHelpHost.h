@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "LanTransport.h"
+#include "NativeRemoteEditGateway.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
@@ -31,8 +32,10 @@ public:
     using Snapshot=std::function<juce::var()>;
     using Dispatch=std::function<void(const juce::var&)>;
     using LocalOwns=std::function<bool(const ControlTarget&)>;
-    NativeRemoteHelpHost(Snapshot snapshot,Dispatch dispatch,LocalOwns owns={}):
-        snapshot_(std::move(snapshot)),dispatch_(std::move(dispatch)),localOwns_(std::move(owns)){}
+    NativeRemoteHelpHost(Snapshot snapshot,Dispatch dispatch,LocalOwns owns={},
+                         NativeRemoteEditGateway::Catalog catalog={},NativeRemoteEditGateway::LocalOwns detailOwns={}):
+        snapshot_(std::move(snapshot)),dispatch_(std::move(dispatch)),localOwns_(std::move(owns)),
+        edits_(std::move(catalog),std::move(detailOwns)){}
     ~NativeRemoteHelpHost(){stop();}
     NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
     NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
@@ -41,7 +44,7 @@ public:
         if(!snapshot_||!dispatch_||generation_==UINT64_MAX||(session_&&!session_->done()))return false;
         auto candidate=LanSession::start(std::move(address));if(!candidate)return false;
         session_=std::move(candidate);++generation_;
-        pending_.reset();granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;
         return true;
     }
@@ -66,11 +69,11 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();if(session_)session_->decline();
     }
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();if(session_)session_->stop();
     }
     bool remoteDispatching()const noexcept{return remoteDispatching_;}
     // Feed local canonical scalar intents at the real owner, not from a
@@ -86,9 +89,16 @@ public:
                 if(auto* f=findFence({parameter=="masterGain"?Operation::faderDb:Operation::mute,ChannelId{p->main},0}))rotate(*f);
             return;
         }
+        const auto fxAction=request.getProperty("action",{}).toString();
+        if(fxAction=="routingNativeFxRackBypass"||fxAction=="routingNativeFxInsertBypass"){
+            if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{})))edits_.localChanged(*channel);
+            return;
+        }
         const auto id=armix::native_mixer::decimalId(request.getProperty("targetChannelId",{}));
         if(!id)return;
         const auto op=request.getProperty("operation",{}).toString().toStdString();
+        if(op=="LOAD_INSERT"||op=="REMOVE_INSERT"||op=="MOVE_INSERT"||op=="APPLY_WIRE_TRANSACTION"||
+           op=="SET_WIRE_GAIN"||op=="SET_SEND_ENABLED"||op=="SET_PROCESSING_FORMAT")edits_.localChanged(*id);
         for(const auto candidate:{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo,
                                  Operation::sendGain,Operation::sendEnabled}){
             if(op!=wireOperation(candidate))continue;
@@ -112,6 +122,7 @@ public:
     // thread. Suppress this ACK from the desktop's request-id UI gate; the
     // desktop later receives normal actual readback.
     bool acceptAck(const juce::var& ack){
+        if(edits_.acceptAck(ack))return true;
         if(!pending_||ack.getProperty("requestId",{})!=juce::var(pending_->id))return false;
         if(pending_->result==Pending::Result::awaiting){
             bool accepted=false;
@@ -132,9 +143,28 @@ public:
         if(!granted_||!session_)return;
         if(session_->done()||now()>=expiresAt_){stop();return;}
         if(!session_->active())return;
+        if(edits_.busy())edits_.service(read(),double(now()));
         if(pending_){settlePending();return;}
         LanFrame frame;
         if(!session_->takeRequest(frame))return;
+        std::uint64_t channel=0,page=0,sequence=0;
+        if(decodeDetailPage(frame.view(),channel,page)){
+            const auto p=read();if(!p||p->workspace!=workspace_){reply("DETAIL_UNAVAILABLE");return;}
+            const auto detail=edits_.state(*p,channel,page,[this](auto id){return inScope(id);});
+            if(!detail){reply("DETAIL_UNAVAILABLE");return;}
+            const auto wire=juce::JSON::toString(*detail,true).toStdString();
+            if(wire.size()>LanFrame::limit){reply("DETAIL_UNAVAILABLE");return;}
+            reply(wire);return;
+        }
+        if(decodeDetailResult(frame.view(),sequence)){
+            reply("EDIT_RESULT\t"+std::to_string(sequence)+"\t"+std::string(NativeRemoteEditGateway::name(edits_.result(sequence))));
+            return;
+        }
+        if(frame.view().starts_with("EDIT\t")){
+            const auto q=decodeDetailEdit(frame.view());
+            if(!q){reply("ERROR\tINVALID_EDIT");return;}
+            dispatchDetail(*q);return;
+        }
         const auto cmd=decodeWire(frame.view(),generation_);
         if(cmd.kind==WireKind::invalid){reply("ERROR\tINVALID_REQUEST");return;}
         if(cmd.kind==WireKind::state){publishState(cmd.page);return;}
@@ -227,6 +257,19 @@ private:
     }
     void ack(std::uint64_t seq,std::string_view status){
         (void)reply("ACK\t"+std::to_string(seq)+"\t"+std::string(status));
+    }
+    void dispatchDetail(const DetailIntent& q){
+        const auto response=[&](std::string_view status){reply("EDIT_ACK\t"+std::to_string(q.sequence)+"\t"+std::string(status));};
+        if(q.sequence<=lastSequence_){response("REJECTED_REPLAY");return;}
+        lastSequence_=q.sequence;
+        const auto p=read();
+        if(!p||p->workspace!=workspace_||!granted_||!session_->active()){response("REJECTED");return;}
+        auto started=edits_.begin(*p,q,[this](auto id){return inScope(id);},double(now()));
+        if(!started.request.isObject()){response("REJECTED");return;}
+        remoteDispatching_=true;
+        struct Reset {bool& flag;~Reset(){flag=false;}} reset{remoteDispatching_};
+        dispatch_(started.request);
+        response(NativeRemoteEditGateway::name(edits_.result(q.sequence)));
     }
     void dispatchScalar(const Intent& q){
         const auto consumed=lastSequence_;
@@ -377,7 +420,7 @@ private:
         if(encoded.size()>LanFrame::limit){reply("ERROR\tSTATE_TOO_LARGE");return;}
         reply(encoded);
     }
-    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;
+    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;NativeRemoteEditGateway edits_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;
