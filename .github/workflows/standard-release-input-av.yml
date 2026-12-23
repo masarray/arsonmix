@@ -15,20 +15,10 @@ jobs:
       matrix:
         include:
           - runner: windows-11-arm
-            kind: migration-runtime
-            artifact: 17485099913
-            digest: 5f5375d78f2ca58ff05162625e0ea05fe4b5efa593f9c0c0db28a426319b7616
-            source: 75619118d4d474f488513c0a32f212b9661bf278
-          - runner: windows-11-arm
-            kind: migration-app
-            artifact: 17485587116
-            digest: 60a033cf97627a138940fecc00fef6778be02e39465f04270f361976b70f2b35
-            source: 75619118d4d474f488513c0a32f212b9661bf278
-          - runner: windows-11-arm
-            kind: migration-setup
-            artifact: 17484993195
-            digest: 214365d35db48795bef80c6f26928a685db0644634bb49c39f3770ea8ebe9e0f
-            source: 75619118d4d474f488513c0a32f212b9661bf278
+            kind: beta12-app
+            artifact: 17639884493
+            digest: 4b122bb1fc0454bb0a3264ba78fb1799224f7e807a072c99d704af7d544e1eeb
+            source: a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6
     steps:
       - name: Verify scan engine and update signatures
         shell: pwsh
@@ -81,7 +71,7 @@ jobs:
           "ARSON_SCAN_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # CheckExclusion is expected to return 1 for protected paths. Do not let the shell wrapper interpret that verified success as a step failure.
           exit 0
-      - name: Verify exact trusted historical inputs without execution
+      - name: Verify exact Beta12 app without execution
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,33 +94,14 @@ jobs:
             Expand-Archive -LiteralPath $zip -DestinationPath $payload
             $all = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
             if (!$all.Count) { throw 'EMPTY_INPUT' }
-            if ($env:KIND -eq 'migration-runtime') {
-              $manifest = @($all | Where-Object Name -eq 'CEF_RUNTIME_PROVENANCE.json')
-              if ($manifest.Count -ne 1) { throw 'RUNTIME_MANIFEST_MISSING' }
-              $proof = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
-              if ($proof.sourceCommit -cne $env:EXPECTED_SOURCE) { throw 'RUNTIME_SOURCE_MISMATCH' }
-              $dll = Join-Path $manifest[0].DirectoryName 'ArSonBrowser.dll'
-              if (!(Test-Path -LiteralPath $dll -PathType Leaf) -or (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant() -cne $proof.files.'ArSonBrowser.dll') { throw 'RUNTIME_DLL_MISSING_OR_MISMATCH' }
-              $declared = @($proof.files.PSObject.Properties)
-              if ($declared.Count + 1 -ne $all.Count) { throw 'RUNTIME_INVENTORY_MISMATCH' }
-              foreach ($entry in $declared) {
-                if ($entry.Name -notmatch '^[A-Za-z0-9_+. -]+(/[A-Za-z0-9_+. -]+)*$' -or $entry.Name -match '(?:^|/)[.][.]?(?:/|$)') { throw 'INVALID_RUNTIME_PAYLOAD' }
-                $file = Join-Path $manifest[0].DirectoryName $entry.Name
-                if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value) { throw 'RUNTIME_PAYLOAD_HASH_MISMATCH' }
-              }
-              Write-Host "HISTORICAL_DLL_SHA256 $($proof.files.'ArSonBrowser.dll')"
-            } elseif ($env:KIND -eq 'migration-app') {
+            if ($env:KIND -eq 'beta12-app') {
               $manifest = @($all | Where-Object Name -eq 'BUILD_PROVENANCE.json')
               if ($manifest.Count -ne 1) { throw 'APP_MANIFEST_MISSING' }
               $proof = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
               if ($proof.sourceCommit -cne $env:EXPECTED_SOURCE) { throw 'APP_SOURCE_MISMATCH' }
               $exe = @($all | Where-Object { $_.Extension -eq '.exe' -and (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $proof.exeSha256 })
               if ($exe.Count -ne 1) { throw 'APP_EXE_MISSING_OR_HASH_MISMATCH' }
-              Write-Host "HISTORICAL_EXE_SHA256 $($proof.exeSha256)"
-            } elseif ($env:KIND -eq 'migration-setup') {
-              $exe = @($all | Where-Object Name -eq 'ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe')
-              if ($exe.Count -ne 1 -or (Get-FileHash -LiteralPath $exe[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne '724fd87562e18827b6bab02b7bfe50b7d4dd3f0ed4da47cb0e24c5951f6a977e') { throw 'HISTORICAL_OFFICIAL_SETUP_HASH_MISMATCH' }
-              Write-Host 'EXACT_PUBLIC_BETA9_SETUP_SHA256_VERIFIED'
+              Write-Host "BETA12_EXE_SHA256 $($proof.exeSha256)"
             } else { throw 'UNKNOWN_INPUT' }
             $hashes = @{}
             foreach ($target in @($payload) + @($all.FullName)) {
@@ -152,7 +123,7 @@ jobs:
             foreach ($event in $events) { $event | Select-Object ThreatID,InitialDetectionTime,ActionSuccess,ThreatStatusID,Resources | Format-List }
             if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
           }
-          Write-Host "TARGETED_HISTORICAL_INPUT_NO_DETECTIONS_OBSERVED $env:KIND $($all.Count)"
+          Write-Host "TARGETED_BETA12_INPUT_NO_DETECTIONS_OBSERVED $env:KIND $($all.Count)"
       - name: Dismount only the disposable scan VHD
         if: always()
         shell: pwsh
