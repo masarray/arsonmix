@@ -165,12 +165,15 @@ class NativeRemoteMixerDeck final:public juce::Component,private juce::Timer {
 public:
     explicit NativeRemoteMixerDeck(const HardwareArtwork& a):art(a){
         setOpaque(true);setLookAndFeel(&look);
-        for(auto* b:{&previous,&next,&end}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
+        for(auto* b:{&previous,&next,&end,&device,&roster}){panelRibbonGlass(*b);addAndMakeVisible(*b);}
         panelDanger(end);
+        device.onClick=[this]{if(onOpenDevice)onOpenDevice();};
+        roster.onClick=[this]{if(onOpenRoster)onOpenRoster();};
+        device.setTitle("Remote Audio I/O");roster.setTitle("Remote channel roster");
         previous.onClick=[this]{bank=bank>=capacity?bank-capacity:0;layoutBank();};
         next.onClick=[this]{if(bank+capacity<rows.size()){bank+=capacity;layoutBank();}};
         end.onClick=[this]{
-            gate.retire();stopTimer();refresh();if(onStop)onStop();
+            gate.retire();sessionActive=false;stopTimer();refresh();if(onStop)onStop();
         };
         setSize(940,590);
     }
@@ -208,19 +211,22 @@ public:
         refresh();
     }
     std::function<std::uint64_t(std::uint64_t,Operation,RemoteDeckValue)> onControl;
-    std::function<void()> onStop;
+    std::function<void()> onStop,onOpenDevice,onOpenRoster;
+    void setSessionActions(bool canDevice,bool canRoster){deviceAvailable=canDevice;rosterAvailable=canRoster;refresh();}
+    void setSessionActive(bool active){sessionActive=active;if(!active){gate.retire();stopTimer();}refresh();}
+    bool connectedSession()const{return sessionActive.value_or(gate.live());}
     std::function<void(std::uint64_t)> onSelectChannel;
     void paint(juce::Graphics& g)override{
         art.drawConsoleChassis(g,getLocalBounds());
         auto r=getLocalBounds();
         auto header=r.removeFromTop(44);
         g.setColour(juce::Colour(0xff0c171c));g.fillRect(header);
-        g.setColour(gate.live()?juce::Colour(0xff68e7aa):juce::Colour(0xffb7c0c4));
+        g.setColour(connectedSession()?juce::Colour(0xff68e7aa):juce::Colour(0xffb7c0c4));
         g.fillEllipse(13.f,16.f,10.f,10.f);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(15.f,true));
         g.setColour(juce::Colour(0xffedf7fa));
-        g.drawFittedText(gate.live()?"ArSonLink - Connected":"ArSonLink - Offline",
-                         30,0,std::max(0,getWidth()-157),44,juce::Justification::centredLeft,1);
+        g.drawFittedText(connectedSession()?(gate.live()?"ArSonLink - Connected":"ArSonLink - Audio offline"):"ArSonLink - Offline",
+                         30,0,std::max(0,getWidth()-316),44,juce::Justification::centredLeft,1);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
         g.setColour(juce::Colour(0xffbfced5));
         const auto bankText=rows.empty()?juce::String("No channels"):juce::String(int(bank+1))+"-"+
@@ -238,6 +244,8 @@ public:
         capacity=remote_deck::channelsPerBank(std::max(0,getWidth()-16));
         if(oldCapacity!=capacity)bank=remote_deck::bankStart(bank,rows.size(),capacity);
         end.setBounds(getWidth()-114,6,106,32);
+        device.setBounds(getWidth()-202,6,82,32);
+        roster.setBounds(getWidth()-290,6,82,32);
         previous.setBounds(8,45,36,30);next.setBounds(getWidth()-44,45,36,30);
         layoutBank();
     }
@@ -307,12 +315,16 @@ private:
             strips[i]->bind(rows[bank+i],gate,unsigned(bank+i+1),gate.live());
         previous.setEnabled(bank>0);
         next.setEnabled(bank+capacity<rows.size());
-        end.setEnabled(gate.live());
+        end.setEnabled(connectedSession());
+        device.setEnabled(connectedSession()&&deviceAvailable&&bool(onOpenDevice));
+        roster.setEnabled(connectedSession()&&rosterAvailable&&bool(onOpenRoster));
         repaint(0,0,getWidth(),78);repaint(0,std::max(0,getHeight()-39),getWidth(),39);
     }
     const HardwareArtwork& art;
     NativePanelLook look;
-    juce::TextButton previous{"<"},next{">"},end{"End / Stop"};
+    juce::TextButton previous{"<"},next{">"},end{"End / Stop"},device{"Audio I/O"},roster{"Channels"};
+    std::optional<bool> sessionActive;
+    bool deviceAvailable=false,rosterAvailable=false;
     remote_deck::ReadbackGate gate;
     std::vector<RemoteMixerRow> rows;
     std::vector<std::unique_ptr<Strip>> strips;
