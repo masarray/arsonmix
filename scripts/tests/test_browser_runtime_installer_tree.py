@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_browser_runtime_tree import SDK, REQUIRED, RECEIPT, RUNTIME_MANIFEST, digest, verify
+from verify_browser_runtime_tree import SDK, NATIVE_SDK, REQUIRED, RECEIPT, RUNTIME_MANIFEST, digest, verify
 from brave_source_archive import LEGACY_SCOPE, NETWORK_SCOPE, SCOPE, verify_archive
 
 SOURCE = "a" * 40
@@ -38,13 +38,30 @@ class BrowserRuntimeInstallerTree(unittest.TestCase):
             files[name] = digest(path)
         return self.write_runtime(files)
 
-    def write_runtime(self, files):
+    def write_runtime(self, files, sdk=SDK):
         manifest = self.runtime / RUNTIME_MANIFEST
-        manifest.write_text(json.dumps({"sourceCommit": SOURCE, "sdkSha256": SDK, "files": files,
+        manifest.write_text(json.dumps({"sourceCommit": SOURCE, "sdkSha256": sdk, "files": files,
             "workspaceReceipt": dict.fromkeys(RECEIPT, True)}), encoding="utf-8")
         self.write_build(browserRuntimeDelivery="VERIFIED",
-                         browserRuntime={"sourceCommit": SOURCE, "sdkSha256": SDK, "manifestSha256": digest(manifest)})
+                         browserRuntime={"sourceCommit": SOURCE, "sdkSha256": sdk, "manifestSha256": digest(manifest)})
         return files
+
+    def test_native_security_pin_does_not_reinterpret_historic_runtime(self):
+        files = self.stage()
+        self.assertEqual(verify(self.root, SOURCE), len(files))
+        with self.assertRaisesRegex(ValueError, "SDK hash mismatch"):
+            verify(self.root, SOURCE, native_sdk=True)
+        self.write_runtime(files, NATIVE_SDK)
+        self.assertEqual(verify(self.root, SOURCE, native_sdk=True), len(files))
+        with self.assertRaisesRegex(ValueError, "SDK hash mismatch"):
+            verify(self.root, SOURCE)
+        # Changing only the outer proof must not admit old inner SDK metadata.
+        self.write_runtime(files, SDK)
+        manifest = self.runtime / RUNTIME_MANIFEST
+        self.write_build(browserRuntimeDelivery="VERIFIED", browserRuntime={
+            "sourceCommit": SOURCE, "sdkSha256": NATIVE_SDK, "manifestSha256": digest(manifest)})
+        with self.assertRaisesRegex(ValueError, "workspace evidence"):
+            verify(self.root, SOURCE, native_sdk=True)
 
     def make_brave_archive(self, mutated=False, scope=SCOPE):
         sha = lambda b: hashlib.sha256(b).hexdigest()

@@ -446,8 +446,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CEF_SDK: cef_binary_156.0.34+g69a489b+chromium-156.0.8078.129_windows64_minimal
-      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+      CEF_SDK: cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64_minimal
+      CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -490,7 +490,7 @@ jobs:
     timeout-minutes: 36
     env:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-      CEF_SDK_SHA256: fe7827c942d14b1871d21b25cc787650bfa8eb4c3f4b4f9e50a5c8b66642936e
+      CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -528,6 +528,9 @@ jobs:
           python "$filter/prepare_phishing_domains.py" --download $env:ARMIX_PHISHING_SOURCE
           if ($LASTEXITCODE -ne 0) { throw 'Pinned phishing source unavailable or invalid' }
           $env:RUSTFLAGS = "-C target-feature=+crt-static" # match the pinned CEF SDK /MT
+          rustc --version --verbose
+          cargo --version
+          cmake --version
           Push-Location $filter
           try {
             cargo test --locked --release --target x86_64-pc-windows-msvc -- --nocapture # includes actual signed YouTube scriptlet payload evidence
@@ -640,7 +643,7 @@ jobs:
           } -Force
           Move-Item -LiteralPath runtime-incoming -Destination dist/BrowserRuntime
           $app | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath dist/BUILD_PROVENANCE.json -Encoding utf8
-          python scripts/verify_browser_runtime_tree.py --root dist --sha $env:EXPECTED_SOURCE_SHA
+          python scripts/verify_browser_runtime_tree.py --root dist --sha $env:EXPECTED_SOURCE_SHA --native-sdk
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install, launch native mixer, upgrade and uninstall on Windows
         shell: pwsh

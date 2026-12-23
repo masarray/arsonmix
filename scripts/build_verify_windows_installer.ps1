@@ -28,11 +28,13 @@ if($env:ARMIX_RELEASE_TAG -cin @('v0.5.0-beta.3','v0.5.0-beta.4','v0.5.0-beta.5'
 }
 # The ordinary installer remains core-only when BrowserRuntime is absent.
 # A Browser-enabled build must not silently produce a core-only installer.
-& python scripts/verify_browser_runtime_tree.py --root $dist --sha $sha
+$sdkMode=@()
+if($NativeSvgInstallerPreview){$sdkMode=@('--native-sdk')}
+& python scripts/verify_browser_runtime_tree.py --root $dist --sha $sha @sdkMode
 if($LASTEXITCODE -ne 0){throw 'Unverified Browser runtime in source distribution'}
 function Assert-InstalledBrowserRuntime([string]$Phase) {
     if(-not $browserBundled){return}
-    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha --reference (Join-Path $dist 'BUILD_PROVENANCE.json')
+    & python scripts/verify_browser_runtime_tree.py --root $install --sha $sha --reference (Join-Path $dist 'BUILD_PROVENANCE.json') @sdkMode
     if($LASTEXITCODE -ne 0){throw "Browser runtime at ${Phase} differs from the verified Portable"}
 }
 
