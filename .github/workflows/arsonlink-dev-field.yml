@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'c8c57985f47f5cd53ff6d9e73db44a5c4a9dc03a' }}
+          github.event.before == '2708ce52c3499e91b2950acaad45d64b3c4fe3ad' }}
     runs-on: windows-2022
     timeout-minutes: 65
     env:
@@ -206,6 +206,8 @@ jobs:
           New-Item -ItemType Directory -Path $out -Force | Out-Null
           Copy-Item -LiteralPath dist -Destination (Join-Path $out 'ArSonMix') -Recurse
           Copy-Item -LiteralPath (Join-Path $env:ARSONLINK_OPENSSL_WORK 'OPENSSL-LICENSE.txt') -Destination $out
+          Copy-Item -LiteralPath third_party/nayuki-qrcodegen/LICENSE.txt -Destination (Join-Path $out 'QR-CODE-LICENSE.txt')
+          Copy-Item -LiteralPath third_party/nayuki-qrcodegen/SOURCE.md -Destination (Join-Path $out 'QR-CODE-SOURCE.md')
           $prefix = $env:ARSONLINK_OPENSSL_ROOT
           @{
             sourceCommit = $manifest.sourceCommit
