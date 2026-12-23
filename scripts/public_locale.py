@@ -33,6 +33,8 @@ COPY = json.loads(r'''{
   "Workflows": "Alur kerja",
   "Learn": "Belajar",
   "Help": "Bantuan",
+  "Community": "Komunitas",
+  "Join the community": "Gabung komunitas",
   "Download": "Unduh",
   "Free and open-source digital mixer": "Mixer digital gratis dan open source",
   "Your live sound.": "Suara live Anda.",
