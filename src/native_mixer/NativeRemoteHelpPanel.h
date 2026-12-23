@@ -789,7 +789,7 @@ private:
         rightNote.setJustificationType(juce::Justification::centredLeft);
         // Idle/terminal owner and helper forms coexist; no role-selection
         // popup. Ctrl/RTC authority remains on the existing coordinator.
-        if(phase==Phase::idle||armix::remote::terminal(phase)||(side==Side::owner&&phase==Phase::inviting)){
+        if(rotationPending()||phase==Phase::idle||armix::remote::terminal(phase)||(side==Side::owner&&phase==Phase::inviting)){
             layoutForms(left,right,compact);return;
         }
         layoutSession(left,right,compact);

@@ -86,13 +86,28 @@ int main(int argc,char** argv){
     const auto previousId=ownId->getText(),previousPassword=ownPassword->getText();
     const auto newPassword=previousPassword=="734821"?"834721":"734821";
     ownPassword->setText(newPassword,true);
+    copy->onClick();
+    require(juce::SystemClipboard::getTextFromClipboard().isEmpty(),"dirty password copy handler rejects immediately before asynchronous UI callback");
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
     require(!copy->isEnabled(),"dirty password cannot be copied");
     ownPassword->onReturnKey();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+    require(ownId->isShowing()&&ownPassword->isShowing(),"rotation retains both credential controls without remount");
     for(int i=0;i<150&&(!copy->isEnabled()||ownPassword->getText()!=newPassword);++i){
         coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
     }
     require(copy->isEnabled()&&ownPassword->getText()==newPassword&&bool(armix::remote::LanInvite::parseShortSupportCredentials(ownId->getText().toStdString(),newPassword)),"actual password rotation and receipt");
     require(ownId->getText().isNotEmpty(),"actual ID refreshed atomically");
+    auto* regenerate=buttonId("arsonlink.regeneratePassword");
+    require(regenerate&&regenerate->isEnabled(),"regenerate actual password action");
+    regenerate->onClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
+    require(ownId->isShowing()&&ownPassword->isShowing(),"regeneration retains both credential controls");
+    for(int i=0;i<150&&(!copy->isEnabled()||ownPassword->getText().length()!=8);++i){
+        coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    }
+    require(copy->isEnabled()&&ownPassword->getText().length()==8&&ownPassword->getText()!=newPassword,
+        "regeneration displays fresh host-generated 8-digit credential");
     auto proof=[&](const juce::File& file){
         auto image=mixer.createComponentSnapshot(mixer.getLocalBounds(),true,1.f);
         juce::Graphics g(image);
