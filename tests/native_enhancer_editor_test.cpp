@@ -151,4 +151,33 @@ int main(int argc,char** argv){
     reply=std::exchange(pending,{});reply(true);
     auto reopened=armix::ui::createHostedAudioEditor(p);
     check(reopened&&std::abs(control<juce::Slider>(*reopened,"amount")->getValue()-.81)<.001,"reopen reads accepted state");
+    auto* compareView=dynamic_cast<EnhancerNativeEditor*>(reopened.get());
+    check(compareView,"reopened native Enhancer");
+    auto* close=control<armix::ui::FloatingCloseButton>(*compareView,"close");
+    check(close->getWantsKeyboardFocus(),"shared close button preserves keyboard accessibility");
+    auto* ab=control<juce::TextButton>(*compareView,"ab");
+    bool refuse=true;
+    std::atomic<std::uint64_t> fence{1};
+    compareView->bindHost({[]{return true;},[&](auto values,std::uint64_t base,auto done){
+        if(refuse)return false;
+        if(!p.queue({p.epoch(),base+1,values,&fence,fence.load()}))return false;
+        pending=std::move(done);return true;
+    },[&]{return bypass;},[&]{++power;}});
+    const auto saved=p.accepted();
+    ab->onClick();
+    check(!pending&&!ab->getToggleState()&&p.accepted().amount==saved.amount,
+        "busy A/B submission keeps both comparison slots and face unchanged");
+    refuse=false;ab->onClick();
+    check(pending&&!ab->getToggleState()&&!ab->isEnabled(),"A/B waits for real receipt");
+    fence.fetch_add(1);p.consumeRealtimeEdits();
+    check(p.pollAck(ack)&&!ack.applied,"stale A/B command rejected by PCM generation fence");
+    reply=std::exchange(pending,{});reply(false);
+    check(!ab->getToggleState()&&p.accepted().amount==saved.amount&&ab->isEnabled(),"failed PCM A/B preserves original slot and retry");
+    ab->onClick();p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"retry reaches alternate");
+    reply=std::exchange(pending,{});reply(true);
+    check(ab->getToggleState()&&p.accepted().amount==enhancer::Parameters{}.amount,"accepted alternate commits B");
+    ab->onClick();p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"compare back applies");
+    reply=std::exchange(pending,{});reply(true);
+    check(!ab->getToggleState()&&p.accepted().amount==saved.amount&&p.accepted().width==saved.width&&
+        p.accepted().trimDb==saved.trimDb&&p.accepted().smart==saved.smart,"A/B recovers accepted original after reject and retry");
 }

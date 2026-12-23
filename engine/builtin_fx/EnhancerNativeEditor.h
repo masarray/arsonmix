@@ -47,9 +47,10 @@ public:
             v.setFont(juce::FontOptions(15.f,juce::Font::bold));v.setJustificationType(juce::Justification::centred);v.setComponentID(juce::String(ids[i])+".lcd");
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
-        for(auto* k:{&prev,&next,&preset,&smart,&power,&close,&ab,&settings}){
+        for(auto* k:{&prev,&next,&preset,&smart,&power,&ab,&settings}){
             k->setLookAndFeel(&look);k->setWantsKeyboardFocus(true);addAndMakeVisible(*k);
         }
+        addAndMakeVisible(close);
         prev.setComponentID("prev"); next.setComponentID("next"); preset.setComponentID("preset");
         close.setComponentID("close"); ab.setComponentID("ab"); settings.setComponentID("settings");
         prev.setTitle("Previous preset");next.setTitle("Next preset");preset.setTitle("Factory preset");
@@ -61,7 +62,9 @@ public:
         smart.onClick=[this]{auto p=shown();p.smart=!p.smart;request(p);};
         power.onClick=[this]{if(host.toggle)host.toggle();};
         close.onClick=[this]{if(auto* w=findParentComponentOfClass<juce::DocumentWindow>())w->closeButtonPressed();};
-        ab.onClick=[this]{const auto p=shown(); if(!alternate)alternate=Parameters{};const auto other=*alternate;if(request(other)){alternate=p; ab.setToggleState(!ab.getToggleState(),juce::dontSendNotification);}};
+        ab.setToggleable(true);
+        ab.setClickingTogglesState(false);
+        ab.onClick=[this]{compare();};
         settings.onClick=[this]{
             auto menu=armix::native_mixer::makeMixerSvgMenu();
             menu.addItem(1,"Reset to Signature Finish");menu.addItem(2,"Reset trim to 0 dB");
@@ -78,7 +81,7 @@ public:
     ~EnhancerNativeEditor()override {
         stopTimer();
         for(auto& k:knobs)k.setLookAndFeel(nullptr);
-        for(auto* k:{&prev,&next,&preset,&smart,&power,&close,&ab,&settings})k->setLookAndFeel(nullptr);
+        for(auto* k:{&prev,&next,&preset,&smart,&power,&ab,&settings})k->setLookAndFeel(nullptr);
     }
     void bindHost(Host h){host=std::move(h);update();}
     bool choosePreset(unsigned index){
@@ -159,7 +162,6 @@ private:
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();const char* name=nullptr;
             if(id=="enhancer.power")name=!lampsOn?"key_neutral_png":b.getToggleState()?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):(down?"key_power_off_pressed_png":over?"key_power_off_hover_png":"key_power_off_png");
-            else if(id=="close")name=down?"key_close_pressed_png":over?"key_close_hover_png":"key_neutral_png";
             else if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
             else if(id=="ab")name=!lampsOn?"header_ab_normal_png":down?"header_ab_pressed_png":over?"header_ab_hover_png":b.getToggleState()?"header_ab_selected_png":"header_ab_normal_png";
             else if(id=="preset")name=down?"header_preset_pressed_png":over?"header_preset_hover_png":"header_preset_normal_png";
@@ -178,7 +180,6 @@ private:
                 g.setColour(juce::Colour(!lampsOn?0xffa7773d:b.getToggleState()?0xff86ff38:0xffffb341));
                 icon.addCentredArc(c.x,c.y,14*u,14*u,0,juce::degreesToRadians(38.f),juce::degreesToRadians(322.f),true);begin(0,-17);line(0,-1);
             }else if(id=="prev"||id=="next"){float d=id=="prev"?1.f:-1.f;begin(7*d,-12);line(-5*d,0);line(7*d,12);}
-            else if(id=="close"){begin(-10,-10);line(10,10);begin(10,-10);line(-10,10);}
             else if(id=="settings"){
                 for(int i=0;i<32;++i){float a=float(i)*juce::MathConstants<float>::twoPi/32.f;float radius=(i%4==0||i%4==3)?15.f:11.5f;float x=std::cos(a)*radius,y=std::sin(a)*radius;if(i==0)begin(x,y);else line(x,y);}icon.closeSubPath();
                 icon.addEllipse(c.x-5*u,c.y-5*u,10*u,10*u);
@@ -230,7 +231,8 @@ private:
     std::array<juce::Slider,6> knobs;
     std::array<juce::Label,6> values;
     juce::TextButton prev{juce::String::fromUTF8("\xe2\x80\xb9")},next{juce::String::fromUTF8("\xe2\x80\xba")},preset{"Factory preset"},
-        smart{"SMART"},power{""},close{""},ab{"A / B"},settings{""};
+        smart{"SMART"},power{""},ab{"A / B"},settings{""};
+    armix::ui::FloatingCloseButton close{"Close Enhancer"};
     std::optional<Parameters> alternate;
     Parameters accepted;std::optional<Parameters> flight,draft;
     armix::ui::BuiltInFxBypass state=armix::ui::BuiltInFxBypass::none;
@@ -278,7 +280,17 @@ private:
         if(host.detached)drain();
         update();return !host.detached||message.isEmpty();
     }
-    void drain(){
+    void compare(){
+        if(!host.canEdit||!host.canEdit()||draft||flight||gestureActive())return;
+        const auto from=processor.accepted();
+        const auto to=alternate.value_or(Parameters{});
+        if(same(from,to))return;
+        draftBase=processor.revision();draft=to;
+        setMessage({});
+        drain(from); // no optimistic A/B swap; only the matching PCM receipt commits it
+        update();
+    }
+    void drain(std::optional<Parameters> compareFrom={}){
         if(!draft||flight||!host.submit)return;
         if(!host.canEdit||!host.canEdit()){draft.reset();update();return;}
         const auto nextValue=*draft;draft.reset();
@@ -288,8 +300,12 @@ private:
         if(same(nextValue,accepted))return;
         if(draftBase==std::numeric_limits<std::uint64_t>::max())return;
         flight=nextValue;flightRevision=draftBase+1;
-        const auto completion=[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this)](bool ok){
+        const auto completion=[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this),compareFrom,nextValue,revision=flightRevision](bool ok){
             if(!safe)return;
+            if(compareFrom&&ok&&safe->processor.revision()==revision&&same(safe->processor.accepted(),nextValue)){
+                safe->alternate=*compareFrom;
+                safe->ab.setToggleState(!safe->ab.getToggleState(),juce::dontSendNotification);
+            }
             safe->flight.reset();
             if(!ok){safe->draft.reset();safe->setMessage("Edit not accepted");}
             safe->update();
@@ -353,7 +369,8 @@ private:
         smart.setToggleState(p.smart,juce::dontSendNotification);
         power.setToggleState(lamps,juce::dontSendNotification);
         power.setEnabled(available&&bool(host.toggle)&&state!=armix::ui::BuiltInFxBypass::global&&state!=armix::ui::BuiltInFxBypass::rack);
-        for(auto* b:{&prev,&next,&preset,&smart,&ab,&settings})b->setEnabled(available);
+        for(auto* b:{&prev,&next,&preset,&smart,&settings})b->setEnabled(available);
+        ab.setEnabled(available&&!drag&&!draft&&!flight);
     }
     void paintMeters(juce::Graphics& g){
         constexpr float x=1610,y=240;
