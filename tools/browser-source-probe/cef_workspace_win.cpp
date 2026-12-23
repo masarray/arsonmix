@@ -398,9 +398,9 @@ public:
         if(scheme!="https"&&scheme!="http")return nullptr;
         return this;
     }
-    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame>,
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,CefRefPtr<CefFrame> frame,
         CefRefPtr<CefRequest> request,CefRefPtr<CefCallback>)override{
-        if(!networkPrivacyEnabled_.load(std::memory_order_acquire)||!request||
+        if(!networkPrivacyEnabled_.load(std::memory_order_acquire)||!browser||!frame||!request||
            !networkResource(request->GetResourceType())||request->GetMethod()!="GET"||
            !request->GetHeaderByName("Range").empty())return RV_CONTINUE;
         const auto url=request->GetURL();
@@ -408,9 +408,16 @@ public:
         CefURLParts parts{};
         if(!CefParseURL(url,parts)||!CefString(&parts.username).empty()||
            !CefString(&parts.password).empty())return RV_CONTINUE;
+        CefURLParts source{},page{};
+        const auto main=browser->GetMainFrame();
+        if(!main||!CefParseURL(frame->GetURL(),source)||!CefParseURL(main->GetURL(),page))return RV_CONTINUE;
+        const auto host=CefString(&parts.host).ToString();
+        const auto mainHost=CefString(&page.host).ToString();
+        const auto mainTail=armix::browser::privacy::dnsTail(mainHost);
+        if(armix::browser::privacy::dnsTail(host)==mainTail||mainTail.empty())return RV_CONTINUE;
         if(!armix::browser::privacy::blocks(
-            CefString(&parts.scheme).ToString(),CefString(&parts.host).ToString(),
-            CefString(&parts.port).ToString(),CefString(&parts.path).ToString()))return RV_CONTINUE;
+            CefString(&parts.scheme).ToString(),host,CefString(&parts.port).ToString(),
+            CefString(&parts.path).ToString(),CefString(&source.host).ToString()))return RV_CONTINUE;
         const auto count=networkPrivacyBlocks_.load(std::memory_order_relaxed);
         // CEF serializes filter calls on its IO thread; only this thread writes the counter.
         if(count<Mail::adNetworkCountMax)networkPrivacyBlocks_.store(count+1,std::memory_order_relaxed);

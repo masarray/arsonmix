@@ -58,6 +58,21 @@ if(ARMIX_BROWSER_NETWORK_PRIVACY)
     message(FATAL_ERROR "Network privacy qualification requires an unmodified standard CEF profile.")
   endif()
   target_compile_definitions(browser_workspace PRIVATE ARMIX_BROWSER_NETWORK_PRIVACY=1)
+  set(ARMIX_NETWORK_PRIVACY_HOSTS "" CACHE FILEPATH "Optional exact reviewed AdAway hosts data")
+  if(ARMIX_NETWORK_PRIVACY_HOSTS)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(privacy_hosts_header "${CMAKE_CURRENT_BINARY_DIR}/browser_adaway_hosts.h")
+    add_custom_command(OUTPUT "${privacy_hosts_header}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate_network_privacy_hosts.py"
+        "${ARMIX_NETWORK_PRIVACY_HOSTS}" "${privacy_hosts_header}"
+      DEPENDS "${ARMIX_NETWORK_PRIVACY_HOSTS}" "${CMAKE_CURRENT_SOURCE_DIR}/generate_network_privacy_hosts.py"
+      VERBATIM)
+    target_sources(browser_workspace PRIVATE "${privacy_hosts_header}")
+    target_include_directories(browser_workspace PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(browser_workspace PRIVATE ARMIX_NETWORK_PRIVACY_ADAWAY=1)
+  endif()
+elseif(ARMIX_NETWORK_PRIVACY_HOSTS)
+  message(FATAL_ERROR "AdAway data is restricted to network privacy qualification.")
 endif()
 if(ARMIX_BROWSER_BRAVE_STANDARD AND NOT ARMIX_BROWSER_DOCUMENT_FILTER)
   message(FATAL_ERROR "Brave Standard requires the document filter and classified Rust profile.")
