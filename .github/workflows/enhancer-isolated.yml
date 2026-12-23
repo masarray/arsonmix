@@ -4,6 +4,10 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - 'engine/builtin_fx/enhancer/**'
+      - 'engine/builtin_fx/EnhancerNativeEditor.h'
+      - 'assets/fx/enhancer-native/**'
+      - 'cmake/NativeEnhancerArtwork.cmake'
+      - 'tests/native_enhancer_editor_test.cpp'
       - 'tools/enhancer/**'
       - 'design-references/enhancer/**'
       - '.github/workflows/enhancer-isolated.yml'
@@ -65,7 +69,7 @@ jobs:
 
   native-enhancer-raster:
     # This opt-in JUCE target never builds the mixer executable or installer.
-    if: github.event_name == 'pull_request' && github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-enhancer-v6-glow'
+    if: github.event_name == 'pull_request' && github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'feature/native-enhancer-v6-glow' || github.head_ref == 'enhancer-v2-hardware-musical-engine')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -60,5 +60,29 @@ int main(){
   for(float v:in){require(std::isfinite(v),"finite hot");peak=std::max(peak,std::abs(v));}
   require(peak>1,"Smart off has no hidden ceiling");
  }
+ // V2 musical voicing probes: low extension, air vs glare, and
+ // frequency-selective width without artificial delays or mono loss.
+ constexpr double fs=48000.;
+ const auto start=std::size_t(fs);
+ Parameters bass=Parameters::neutral();bass.amount=1;bass.bass=1;
+ Parameters detail=Parameters::neutral();detail.amount=1;detail.detail=1;
+ const auto sub=tone(fs,46,.10f,bass),air=tone(fs,10500,.10f,detail),glare=tone(fs,4300,.10f,detail);
+ detail.smart=false;const auto rawGlare=tone(fs,4300,.10f,detail);
+ const double subDb=db(mag(sub,fs,46,start)/.1),airDb=db(mag(air,fs,10500,start)/.1);
+ const double glareDb=db(mag(glare,fs,4300,start)/.1),rawGlareDb=db(mag(rawGlare,fs,4300,start)/.1);
+ std::printf("V2 sub46=%.3f dB air10500=%.3f dB glare4300=%.3f dB rawGlare4300=%.3f dB\n",subDb,airDb,glareDb,rawGlareDb);
+ require(subDb>4.0&&subDb<6.5,"deep bass extends without excessive sub boost");
+ require(airDb>3.0&&airDb<8.0&&glareDb<rawGlareDb-1.0,"air with bounded adaptive presence");
+ Parameters width=Parameters::neutral();width.amount=1;width.width=1;
+ auto sideBoost=[&](double hz){
+  std::vector<float> l(std::size_t(fs*2)),r(l.size()),side(l.size());
+  for(std::size_t i=0;i<l.size();++i){const float mid=.20f*float(std::sin(2*pi*400*i/fs)),s=.08f*float(std::sin(2*pi*hz*i/fs));l[i]=mid+s;r[i]=mid-s;}
+  const auto dryL=l,dryR=r;Core core;require(core.prepare(fs,2,width)&&core.process(l.data(),r.data(),l.size()),"width render");
+  for(std::size_t i=0;i<l.size();++i){require(std::abs((l[i]+r[i])-(dryL[i]+dryR[i]))<1e-6f,"width mono sum unchanged");side[i]=.5f*(l[i]-r[i]);}
+  return db(mag(side,fs,hz,start)/.08);
+ };
+ const double lowWidth=sideBoost(65),upperWidth=sideBoost(6500);
+ std::printf("V2 side65=%.3f dB side6500=%.3f dB\n",lowWidth,upperWidth);
+ require(lowWidth<1.0&&upperWidth>3.0&&upperWidth<8.0,"frequency-selective stereo width authority");
  std::puts("PASS E2 spectral lane authority and high-frequency fold probe (not exhaustive alias qualification)");
 }

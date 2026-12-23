@@ -27,8 +27,8 @@ int main(int argc,char** argv){
     auto* amount=control<juce::Slider>(*view,"amount");
     auto* trim=control<juce::Slider>(*view,"trimDb");
     auto* lcd=control<juce::Label>(*view,"amount.lcd");
-    check(lcd&&lcd->getFont().getTypefacePtr()&&lcd->getFont().getTypefacePtr()->getName().containsIgnoreCase("Doto"),
-          "actual embedded Doto dots are used for the native LCD");
+    check(lcd&&lcd->getFont().isBold(),
+          "approved white bold numeric display");
     armix::ui::meter::LaneState lane;
     check(lane.observe(true,-12.f,100.,14)&&lane.peak==11,"shared meter starts on hot input");
     lane.observe(true,-48.f,100.+armix::ui::meter::holdMs-1.,14);
@@ -41,6 +41,37 @@ int main(int argc,char** argv){
     for(auto* child:view->getChildren())
         if(child->getTitle()=="Factory preset")preset=dynamic_cast<juce::TextButton*>(child);
     check(preset&&preset->isEnabled(),"native preset control is accessible");
+    const auto* previousButton=control<juce::TextButton>(*view,"prev");
+    const auto* nextButton=control<juce::TextButton>(*view,"next");
+    check(previousButton->getRight()<preset->getX()&&preset->getRight()<nextButton->getX(),
+          "preset selector and adjacent navigation have distinct hitboxes");
+    check(std::abs(float(preset->getBounds().getCentreX())/view->getWidth()-1011.f/1860.f)<.005f,
+          "preset group is optically centered at the approved position");
+    check(bool(preset->onClick)&&bool(previousButton->onClick)&&bool(nextButton->onClick),
+          "dropdown and navigation invoke native callbacks");
+    // Rotation is a property of the LED only, never the photographic cap.
+    // Compare the inner cap pixels at two values, away from the radial marker.
+    const auto firstValue=amount->getValue();
+    const auto capOne=amount->createComponentSnapshot(amount->getLocalBounds(),true,1.f);
+    amount->setValue(.23,juce::dontSendNotification);
+    const auto capTwo=amount->createComponentSnapshot(amount->getLocalBounds(),true,1.f);
+    amount->setValue(firstValue,juce::dontSendNotification);
+    check(capOne.isValid()&&capTwo.isValid(),"knob raster comparison");
+    const auto stationary=amount->getLocalBounds().reduced(juce::roundToInt(amount->getWidth()*.40f));
+    for(int y=stationary.getY();y<stationary.getBottom();++y)
+        for(int x=stationary.getX();x<stationary.getRight();++x)
+            check(capOne.getPixelAt(x,y)==capTwo.getPixelAt(x,y),"gold cap pixels stay stationary through knob rotation");
+    const std::array<const char*,4> voiceKnobs{"bass","body","detail","width"};
+    for(std::size_t i=0;i<voiceKnobs.size();++i){
+        const auto* knob=control<juce::Slider>(*view,voiceKnobs[i]);
+        check(std::abs(knob->getWidth()-view->getWidth()*186.f/1860.f)<=1.f,
+              "signature knobs maintain enlarged 186 design-pixel diameter");
+        if(i>0){
+            const auto* left=control<juce::Slider>(*view,voiceKnobs[i-1]);
+            check(knob->getX()-left->getRight()>=juce::roundToInt(view->getWidth()*10.f/1860.f),
+                  "small knob rings and hitboxes have real spacing");
+        }
+    }
     const auto initialPreset=preset->getButtonText();
     amount->onDragStart();
     amount->setValue(.77,juce::sendNotificationSync);trim->setValue(-3,juce::sendNotificationSync);smart->onClick();
@@ -69,6 +100,8 @@ int main(int argc,char** argv){
     };
     const auto activeBlue=blueEmitters(image,amount->getBounds());
     check(activeBlue>40,"live rotary shows saturated blue emitters, not a dark track");
+    const auto inner=amount->getBounds().reduced(juce::roundToInt(amount->getWidth()*.22f));
+    check(blueEmitters(image,inner)>6,"cyan vector pointer emits inside the cap rather than only the outer ring");
     auto hiDpi=view->createComponentSnapshot(view->getLocalBounds(),true,1.5f);
     check(hiDpi.isValid()&&blueEmitters(hiDpi,amount->getBounds().toFloat().transformedBy(
         juce::AffineTransform::scale(1.5f)).getSmallestIntegerContainer())>activeBlue,
@@ -86,6 +119,15 @@ int main(int argc,char** argv){
     auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
     check(dim.getPixelAt(3,3)==image.getPixelAt(3,3)&&dim.getPixelAt(230,120)!=image.getPixelAt(230,120),"bypass dims body, not header");
     check(blueEmitters(dim,amount->getBounds())<activeBlue/5,"bypass extinguishes emitter halo and core");
+    const auto footer=juce::Rectangle<int>(167,402,153,10);
+    check(blueEmitters(image,footer)>0&&blueEmitters(dim,footer)==0,
+          "bypass switches off the bass-reactive footer aperture");
+    if(argc==2){
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("enhancer-native-bypassed.png");
+        check(!file.exists()||file.deleteFile(),"remove stale bypass evidence");
+        juce::FileOutputStream out(file);
+        check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(dim,out),"bypass face evidence");
+    }
     bypass=armix::ui::BuiltInFxBypass::none;
     amount->setValue(.21,juce::sendNotificationSync);
     auto external=p.accepted();external.width=.47f;
@@ -109,4 +151,33 @@ int main(int argc,char** argv){
     reply=std::exchange(pending,{});reply(true);
     auto reopened=armix::ui::createHostedAudioEditor(p);
     check(reopened&&std::abs(control<juce::Slider>(*reopened,"amount")->getValue()-.81)<.001,"reopen reads accepted state");
+    auto* compareView=dynamic_cast<EnhancerNativeEditor*>(reopened.get());
+    check(compareView,"reopened native Enhancer");
+    auto* close=control<armix::ui::FloatingCloseButton>(*compareView,"close");
+    check(close->getWantsKeyboardFocus(),"shared close button preserves keyboard accessibility");
+    auto* ab=control<juce::TextButton>(*compareView,"ab");
+    bool refuse=true;
+    std::atomic<std::uint64_t> fence{1};
+    compareView->bindHost({[]{return true;},[&](auto values,std::uint64_t base,auto done){
+        if(refuse)return false;
+        if(!p.queue({p.epoch(),base+1,values,&fence,fence.load()}))return false;
+        pending=std::move(done);return true;
+    },[&]{return bypass;},[&]{++power;}});
+    const auto saved=p.accepted();
+    ab->onClick();
+    check(!pending&&!ab->getToggleState()&&p.accepted().amount==saved.amount,
+        "busy A/B submission keeps both comparison slots and face unchanged");
+    refuse=false;ab->onClick();
+    check(pending&&!ab->getToggleState()&&!ab->isEnabled(),"A/B waits for real receipt");
+    fence.fetch_add(1);p.consumeRealtimeEdits();
+    check(p.pollAck(ack)&&!ack.applied,"stale A/B command rejected by PCM generation fence");
+    reply=std::exchange(pending,{});reply(false);
+    check(!ab->getToggleState()&&p.accepted().amount==saved.amount&&ab->isEnabled(),"failed PCM A/B preserves original slot and retry");
+    ab->onClick();p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"retry reaches alternate");
+    reply=std::exchange(pending,{});reply(true);
+    check(ab->getToggleState()&&p.accepted().amount==enhancer::Parameters{}.amount,"accepted alternate commits B");
+    ab->onClick();p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied,"compare back applies");
+    reply=std::exchange(pending,{});reply(true);
+    check(!ab->getToggleState()&&p.accepted().amount==saved.amount&&p.accepted().width==saved.width&&
+        p.accepted().trimDb==saved.trimDb&&p.accepted().smart==saved.smart,"A/B recovers accepted original after reject and retry");
 }

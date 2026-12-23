@@ -14,6 +14,7 @@ public:
         std::uint64_t epoch=0,frames=0;
         float peakL=0,peakR=0;
         bool bypassed=false;
+        float bassPulse=0;
     };
     static_assert(std::atomic<bool>::is_always_lock_free);
     bool prepare(double fs,unsigned channels,std::uint64_t epoch,Parameters p={}) noexcept {
@@ -72,7 +73,7 @@ public:
             observationRemaining_-=std::min(n,observationRemaining_);
         }
         if(publish){
-            (void)observations_.push({epoch_,frames_,peakL_,peakR_,bypassed_});
+            (void)observations_.push({epoch_,frames_,peakL_,peakR_,bypassed_,bypassed_?0.f:control_->bassPulse()});
             peakL_=peakR_=0;
         }else if(!observationRemaining_)peakL_=peakR_=0;
         return true;
