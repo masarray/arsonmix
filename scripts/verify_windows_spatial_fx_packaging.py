@@ -284,6 +284,17 @@ def require_bender_field(cache: bytes, executable: bytes, required: bool) -> boo
     return enabled
 
 
+def require_native_rc_version(cache: bytes, version: str) -> None:
+    """Match the explicitly supported version to exactly one compiled cache entry."""
+    supported = {"0.5.0-beta.7", "0.5.0-beta.8", "0.5.0-beta.9", "0.5.0-beta.10",
+                 "0.5.0-beta.11", "0.5.0-beta.12"}
+    version_entries = [row for row in cache.decode("utf-8-sig").splitlines()
+                       if row.startswith("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:")]
+    if version not in supported or version_entries != [
+            f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}"]:
+        raise ValueError("NATIVE_RC_APP_VERSION_MISMATCH")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", type=Path, required=True)
@@ -350,11 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.native_fx_receipt:
             inventory = require_all_native_fx(cache, executable)
             if args.native_beta7_rc:
-                lines = cache.decode("utf-8-sig").splitlines()
-                version = os.environ.get("ARMIX_NATIVE_RC_VERSION", "")
-                if version not in {"0.5.0-beta.7", "0.5.0-beta.8", "0.5.0-beta.9", "0.5.0-beta.10", "0.5.0-beta.11"} or lines.count(
-                        f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}") != 1:
-                    raise ValueError("NATIVE_RC_APP_VERSION_MISMATCH")
+                require_native_rc_version(cache, os.environ.get("ARMIX_NATIVE_RC_VERSION", ""))
                 for check in (require_optic_field, require_dynamic_eq_field):
                     if check(cache, executable, required=False):
                         raise ValueError("NATIVE_RC_PRIVATE_AUDITION_FORBIDDEN")
