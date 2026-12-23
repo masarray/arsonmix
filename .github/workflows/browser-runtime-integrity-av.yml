@@ -7,16 +7,21 @@ permissions:
   contents: read
 jobs:
   scan:
-    name: Verify and scan BrowserRuntime ${{ matrix.artifact }}
-    runs-on: windows-11-arm
+    name: Verify and scan Beta.11 exact Runtime + Setup (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
         include:
-          - artifact: 17615775224
-            digest: fff6aa0095f56faf01b5d4f84873ba2491417e27111487cd4f339c30cf0d973b
-            source: 0ccb89c78ed4573ca8f94ff833a2012e0bdcf56b
+          - runner: windows-11-arm
+            artifact: 17608119368
+            digest: 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2
+            source: 0fb1153ba2e01e0d08ba94efa551faa36a7450fd
+          - runner: windows-2022
+            artifact: 17608119368
+            digest: 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2
+            source: 0fb1153ba2e01e0d08ba94efa551faa36a7450fd
     steps:
       - name: Verify scan engine and update signatures
         shell: pwsh
@@ -72,6 +77,17 @@ jobs:
             if ($dllHash -cne $proof.files.'ArSonBrowser.dll') { throw 'DLL_MANIFEST_MISMATCH' }
             Write-Host "BROWSER_DLL_SHA256 $dllHash"
             Write-Host "BROWSER_DLL_AUTHENTICODE $((Get-AuthenticodeSignature -LiteralPath $dll).Status)"
+            # Download the immutable candidate archive, not an installer executed on the host.
+            # The public Setup digest was previously verified and attested. Verify actual bytes again.
+            $candidate = Join-Path $root 'setup-candidate.zip'
+            curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $candidate "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17610767042/zip"
+            if ($LASTEXITCODE -ne 0) { throw 'SETUP_ARCHIVE_DOWNLOAD_FAILED' }
+            if ((Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant() -cne '7329820f3c5e10f7c6e16ca70ca3e5f62cefa173aece5e12c768f4923d918883') { throw 'SETUP_ARCHIVE_HASH_MISMATCH' }
+            $candidateDir = Join-Path $payload 'setup-candidate'
+            Expand-Archive -LiteralPath $candidate -DestinationPath $candidateDir
+            $setup = Join-Path $candidateDir 'ArSonMix-NativeSVG-Windows-x64-Setup-Preview.exe'
+            if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a8781a865e940492ced6c5c413002c980892c1645583b1be5cdc906c2803aa5f') { throw 'PUBLIC_SETUP_HASH_MISMATCH' }
+            Write-Host 'EXACT_PUBLIC_SETUP_SHA256_VERIFIED_NO_EXECUTION'
             # Scan all extracted files, no exclusions, no policy changes.
             & $env:MP_COMMAND -Scan -ScanType 3 -File $payload
             if ($LASTEXITCODE -ne 0) { throw "TARGETED_ANTIVIRUS_SCAN_FAILED_OR_DETECTED_$LASTEXITCODE" }
@@ -98,7 +114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for spec in '17615775224 fff6aa0095f56faf01b5d4f84873ba2491417e27111487cd4f339c30cf0d973b 0ccb89c78ed4573ca8f94ff833a2012e0bdcf56b'; do
+          for spec in '17608119368 1914332a6c5d5415df7e77892c81db602042dcf1dc961a85c95146b7c6be9cc2 0fb1153ba2e01e0d08ba94efa551faa36a7450fd'; do
             read -r id digest source <<< "$spec"
             file="$RUNNER_TEMP/$id.zip"
             curl --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $GH_TOKEN" --header 'Accept: application/vnd.github+json' --output "$file" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip"
