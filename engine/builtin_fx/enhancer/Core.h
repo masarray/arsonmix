@@ -215,6 +215,16 @@ public:
         bassNorm_=bassInv_=detailNorm_=detailInv_=bodyPermission_=1;kick_=articulation_=0;
         drive_=invDrive_=lowPermission_=detailPermission_=widthPermission_=1;counter_=0;
     }
+    // One callable block kernel on every partition size: prevent optimized
+    // constant-size clones from changing floating-point rounding/state evolution.
+    // This is once per host block, never once per sample.
+#if defined(__GNUC__) && !defined(__clang__)
+    __attribute__((noipa))
+#elif defined(__clang__)
+    __attribute__((noinline))
+#elif defined(_MSC_VER)
+    __declspec(noinline)
+#endif
     bool process(float* left,float* right,std::size_t n) noexcept {
         if(!ready_||!left||(channels_==2&&(!right||left==right)))return false;
         for(std::size_t i=0;i<n;++i){
