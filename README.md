@@ -126,7 +126,7 @@ Tried a mix? We'd love to hear what you created, which FX you enjoyed and what w
 - [Suggest a feature or workflow improvement](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Usulan%20fitur) — explain what you would like to do.
 - [Browse community discussions](https://arsonmix.discourse.group/latest) — ask for help, share presets, and find existing answers. Sign in to the forum to post; never share passwords or private remote-help codes.
 
-You can download ArSonMix without an account. Sign in to the community forum to report a problem or suggest an improvement.
+You can download ArSonMix without a GitHub account. Sign in to the community forum to report a problem or suggest an improvement.
 
 ## Free and open source
 
