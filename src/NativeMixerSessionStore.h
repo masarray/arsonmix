@@ -350,7 +350,8 @@ public:
     };
 
     // IO worker only. Export to the exact user-selected file; never advance
-    // durable HEAD. A controls-only fallback must not replace an existing file.
+    // durable HEAD. A recovery snapshot using cached or omitted FX state
+    // is not a current complete Save and must never replace an existing file.
     juce::String exportLiveSnapshot(const juce::File& file,MixerSessionDocument draft,
                                     LivePortableResult& result) const {
         result={};
@@ -359,6 +360,11 @@ public:
         std::vector<armix::shows::BinaryState> states;
         const auto count=draft.inserts.size();
         if(count){
+            // Exact rack identity does NOT prove that its current parameters
+            // equal the previously verified FX blob. This path was entered
+            // because a fresh complete capture could not be obtained.
+            if(file.exists())
+                return "FX settings not ready to save. Previous mixer preserved; retry Save or choose a new name for a recovery copy.";
             const auto head=root_.getChildFile("HEAD");
             const auto generation=readPointer(head);
             MixerSessionDocument verified;
@@ -372,8 +378,6 @@ public:
                 draft=std::move(candidate);
                 result.usedVerifiedFx=true;
             }else{
-                if(file.exists())
-                    return "Previous mixer preserved: current FX settings are unavailable. Save to a new file for controls only.";
                 // Do not reindex a half-matched rack (MIDI/shortcuts are
                 // slot-sensitive). An empty rack in the recovery copy can
                 // open normally; the running rack is untouched.

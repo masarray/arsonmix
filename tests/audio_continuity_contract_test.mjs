@@ -1501,7 +1501,8 @@ test('portable Save waits for an occupied IO worker but never commits to another
  assert.match(finish,/if\(requestedClose&&error\.isEmpty\(\)&&!sessionLifecycleShuttingDown_\)/);
  assert.match(main,/checkpointReady=!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&/);
  const store=read('src/NativeMixerSessionStore.h');
- assert.match(store,/replaceWithData\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
+ assert.match(store,/createOutputStream\(\)[\s\S]*?output->write\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?output->flush\(\)[\s\S]*?output\.reset\(\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
+ assert.match(chooser,/file\.withFileExtension\("\.smix"\)[\s\S]*?juce::AlertWindow::showAsync[\s\S]*?result==1[\s\S]*?startPortableMixerSave\(file\)/);
 });
 
 test('Save uses pending and a filename-qualified terminal notice, never success on request alone',()=>{
@@ -1515,6 +1516,8 @@ test('Save uses pending and a filename-qualified terminal notice, never success 
  assert.equal(toasts.pop(),'Not saved (Karaoke.smix): prior file preserved');
  handler({operation:'SAVE',ok:true,fileName:'Karaoke.smix'});
  assert.equal(toasts.pop(),'Saved Karaoke.smix');
+ handler({operation:'SAVE',ok:true,fileName:'Karaoke recovery.smix',recoveryCopy:true,detail:' · previous FX settings, not current FX'});
+ assert.equal(toasts.pop(),'Recovery copy: Karaoke recovery.smix · previous FX settings, not current FX');
 });
 
 
@@ -1799,12 +1802,14 @@ test('explicit live Save falls back to a read-only portable copy without muting 
   assert.match(portable,/captureLiveMixerControls\(doc\)/);
   assert.doesNotMatch(portable,/getNonexistentChildFile| - live snapshot/);
   assert.match(portable,/exportLiveSnapshot\(requestedFile,std::move\(doc\),\*receipt\)/);
-  assert.match(portable,/lastMixerFile_=requestedFile[\s\S]*?emitMixerSessionAck\("SAVE",\{\},requestedFile\)/);
-  assert.match(portable,/controls saved, FX not included/);
+  assert.match(portable,/finishMixerFileSave\(requestedFile,\{\}\)/);
+  assert.doesNotMatch(portable,/lastMixerFile_=requestedFile/);
+  assert.match(portable,/emitMixerSessionAck\("SAVE",\{\},requestedFile,false,detail\)/);
+  assert.match(portable,/mixer controls only, FX not included/);
   assert.doesNotMatch(portable,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput|stopAudio|tryBegin/);
   const store=read('src/NativeMixerSessionStore.h');
   const exportBody=store.split('juce::String exportLiveSnapshot(')[1].split('// Read normal HEAD')[0];
-  assert.match(exportBody,/if\(file.exists\(\)/);
+  assert.match(exportBody,/if\(count\)\{[\s\S]*?if\(file\.exists\(\)\)[\s\S]*?Previous mixer preserved[\s\S]*?attachLiveHashes/);
   assert.match(exportBody,/attachLiveHashes\(verified,candidate\)/);
   assert.match(exportBody,/draft.inserts.clear\(\)[\s\S]*?insertCatalogIds.clear\(\)/);
   assert.doesNotMatch(exportBody,/\bcommit\(/);

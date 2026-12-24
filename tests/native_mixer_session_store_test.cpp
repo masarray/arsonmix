@@ -3800,8 +3800,8 @@ static void checkLiveControlsCheckpoint() {
     assert(states.size()==1&&states[0].bytes==blob.bytes);
     assert(loaded.roster.find({1})->faderLinear==.32f);
 
-    // Save during playback uses the requested name and atomically replaces
-    // a selected file only if the capture can preserve its current rack.
+    // A fresh complete Save atomically replaces the selected filename.
+    // A recovery copy of cached FX must not overwrite an existing project.
     NativeMixerSessionStore::LivePortableResult portable;
     const auto exactFile=studio.getChildFile("Mixer custom name.SMiX");
     assert(store.exportLiveSnapshot(exactFile,live,portable).isEmpty());
@@ -3810,10 +3810,33 @@ static void checkLiveControlsCheckpoint() {
     assert(loaded.masterGain==.21f&&loaded.inserts.front().bypass&&states[0].bytes==blob.bytes);
     auto updatedLive=live;
     updatedLive.masterGain=.25f;
-    assert(store.exportLiveSnapshot(exactFile,updatedLive,portable).isEmpty());
-    assert(portable.usedVerifiedFx&&portable.omittedFx==0);
+    const auto oldFileHash=juce::SHA256(exactFile);
+    // Matching catalog/instance identity alone does not prove the bytes
+    // from an earlier checkpoint are the latest external plugin settings.
+    assert(store.exportLiveSnapshot(exactFile,updatedLive,portable).isNotEmpty());
+    assert(juce::SHA256(exactFile)==oldFileHash);
+    assert(!portable.usedVerifiedFx&&portable.omittedFx==0);
     assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
-    assert(loaded.masterGain==.25f&&states[0].bytes==blob.bytes);
+    assert(loaded.masterGain==.21f&&states[0].bytes==blob.bytes);
+    // Once a fresh verified state is available, ordinary same-name Save works.
+    auto fullUpdate=updatedLive;
+    auto fresh=blob;
+    fresh.bytes.append("new",3);
+    fresh.sha256=juce::SHA256(fresh.bytes).toHexString();
+    fullUpdate.inserts[0].sha256=fresh.sha256;
+    assert(NativeMixerSessionStore::writeFile(exactFile,fullUpdate,{fresh}).isEmpty());
+    assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.25f&&states[0].bytes==fresh.bytes);
+    // No-FX metadata is a complete snapshot, not a stale binary fallback.
+    auto noFx=live;noFx.inserts.clear();noFx.rackBypassed.clear();
+    auto noFxRows=noFx.roster.channels();noFxRows[0].insertCatalogIds.clear();
+    assert(noFx.roster.restoreExact(noFx.acceptedRevision,noFxRows));
+    const auto noFxFile=studio.getChildFile("No FX.smix");
+    assert(store.exportLiveSnapshot(noFxFile,noFx,portable).isEmpty());
+    noFx.masterGain=.45f;
+    assert(store.exportLiveSnapshot(noFxFile,noFx,portable).isEmpty());
+    assert(NativeMixerSessionStore::readFile(noFxFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.45f&&states.empty());
     assert(!studio.getChildFile("Mixer custom name - live snapshot.smix").exists());
     // A clean recovery export keeps its own UUID, even if a slot identifier
     // happens to collide with the previous checkpoint. Never borrow old FX.

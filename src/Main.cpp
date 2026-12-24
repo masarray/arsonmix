@@ -13532,7 +13532,8 @@ private:
     // Never confuse durable logical ChannelId state with a physical device
     // authorization. This message-thread report is status only, not PCM.
     void emitMixerSessionAck(const juce::String& operation,
-                             const juce::String& error={},const juce::File& file={},bool pending=false) {
+                             const juce::String& error={},const juce::File& file={},bool pending=false,
+                             const juce::String& recoveryDetail={}) {
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("operation",operation);
         ack->setProperty("ok",!pending&&error.isEmpty());
@@ -13542,6 +13543,10 @@ private:
             ack->setProperty("filePath",file.getFullPathName());
         }
         if(pending)ack->setProperty("pending",true);
+        if(recoveryDetail.isNotEmpty()) {
+            ack->setProperty("recoveryCopy",true);
+            ack->setProperty("detail",recoveryDetail);
+        }
         ack->setProperty("state",mixerSessionStatus_);
         ack->setProperty("saved",mixerSessionId_.isNotEmpty());
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -13550,7 +13555,9 @@ private:
                 (file==juce::File{}?juce::String("Preparing mixer file…"):
                     juce::String(operation=="OPEN"?"Opening ":"Saving ")+file.getFileName()+"…"):
                 error.isNotEmpty()?operation+": "+error:
-                operation=="SAVE"&&file!=juce::File{}?juce::String("Saved ")+file.getFileName():
+                operation=="SAVE"&&file!=juce::File{}?
+                    (recoveryDetail.isNotEmpty()?juce::String("Recovery copy: ")+file.getFileName()+recoveryDetail:
+                        juce::String("Saved ")+file.getFileName()):
                     "Session "+operation+" complete";
             nativeMixerHost_->notice(message,error.isNotEmpty());
         }
@@ -14234,15 +14241,19 @@ private:
             },[safe,receipt,requestedFile](juce::String failure){
                 if(!safe)return;
                 if(failure.isNotEmpty()){safe->finishMixerFileSave(requestedFile,failure);return;}
-                const auto detail=receipt->omittedFx?
-                    juce::String(" · controls saved, FX not included"):
-                    receipt->usedVerifiedFx?" · last verified FX settings":" · current controls";
-                safe->lastMixerFile_=requestedFile; // subsequent Save suggests the same confirmed name
+                if(!receipt->omittedFx&&!receipt->usedVerifiedFx) {
+                    safe->finishMixerFileSave(requestedFile,{}); // current complete no-FX snapshot
+                    return;
+                }
+                const juce::String detail=receipt->omittedFx?
+                    " · mixer controls only, FX not included":" · previous FX settings, not current FX";
+                // A new recovery copy is intentionally distinct from a
+                // complete Save of the active mixer. Do not close the mixer
+                // or silently adopt it as the next project filename.
                 safe->portableMixerSaveTarget_.reset();
-                safe->portableQuitAfterSave_=false; // a fallback is not permission to close
-                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_SAVED",requestedFile.getFileName()+detail);
-                safe->emitMixerSessionAck("SAVE",{},requestedFile);
-                safe->emitNotice("Saved "+requestedFile.getFileName()+detail);
+                safe->portableQuitAfterSave_=false;
+                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_RECOVERY_COPY",requestedFile.getFileName()+detail);
+                safe->emitMixerSessionAck("SAVE",{},requestedFile,false,detail);
             }))return "Mixer snapshot worker unavailable";
         return {};
     }
@@ -16270,25 +16281,50 @@ private:
                 if(!save)return safe->openMixerFile(file,archived,archiveToken,archiveRevision);
                 if(file.getFileExtension().isEmpty()){
                     file=file.withFileExtension(".smix");
-                    // The OS confirmed the raw name, not a different existing file.
-                    if(file.exists())
-                        return safe->emitMixerSessionAck(operation,"Select the existing .smix file explicitly to overwrite it");
+                    // Some platform file choosers return the typed name
+                    // without the displayed extension. If the actual .smix
+                    // target already exists it has not been confirmed.
+                    // Confirm it once asynchronously; no stuck/reopened
+                    // chooser, and no audio engine gate.
+                    if(file.exists()){
+                        safe->mixerFileDialogOpen_=true;
+                        juce::MessageManager::callAsync([safe,file]{
+                            if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                            juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
+                                .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                                .withTitle("Replace mixer file?")
+                                .withMessage("Save your changes to "+file.getFileName()+"?")
+                                .withButton("Save").withButton("Cancel")
+                                .withAssociatedComponent(safe.getComponent()),
+                                [safe,file](int result){
+                                    if(!safe)return;
+                                    safe->mixerFileDialogOpen_=false;
+                                    if(result==1&&!safe->sessionLifecycleShuttingDown_)
+                                        safe->startPortableMixerSave(file);
+                                });
+                        });
+                        return;
+                    }
                 }
                 if(!file.hasFileExtension(".smix"))
                     return safe->emitMixerSessionAck(operation,"Use the .smix file extension");
-                safe->portableMixerSaveTarget_=file;
-                safe->emitMixerSessionAck("SAVE",{},file,true);
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                if(LiveAudioEngine::runtimeVst3IsolationRequired()){
-                    safe->pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
-                        safe->engine_.dryRoutingLabEpoch(),safe->engine_.sessionCheckpointStamp().graph,
-                        safe->workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
-                    return;
-                }
-#endif
-                const auto error=safe->saveMixerSession(false,file);
-                if(error.isNotEmpty())safe->finishMixerFileSave(file,error);
+                safe->startPortableMixerSave(file);
             });
+    }
+    void startPortableMixerSave(const juce::File& file) {
+        if(portableMixerSaveTarget_||sessionLifecycleShuttingDown_)return;
+        portableMixerSaveTarget_=file;
+        emitMixerSessionAck("SAVE",{},file,true);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::runtimeVst3IsolationRequired()){
+            pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
+                engine_.dryRoutingLabEpoch(),engine_.sessionCheckpointStamp().graph,
+                workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
+            return;
+        }
+#endif
+        const auto error=saveMixerSession(false,file);
+        if(error.isNotEmpty())finishMixerFileSave(file,error);
     }
 
     // Versioned setlist v3. Song paths remain external and are NEVER moved,
