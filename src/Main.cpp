@@ -1674,6 +1674,8 @@ public:
             });
             remoteHelp_->setPlayerTransport([this]{return remotePlayerTransportSnapshot();},
                 [this](armix::remote::PlayerTransportOperation operation){return dispatchRemotePlayerTransport(operation);});
+            remoteHelp_->setDlmsControl([this]{return remoteDlmsSnapshot();},
+                [this](const armix::remote::DlmsRequest& q){return dispatchRemoteDlms(q);});
             nativeMixerHost_->setRemoteHelpWorkspace(&remoteHelp_->workspace(),&remoteHelp_->toolbar());
             nativeMixerHost_->onRemoteWorkspaceOpen=[this]{if(remoteHelp_)remoteHelp_->open();};
             nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
@@ -17188,6 +17190,40 @@ private:
     }
 
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::optional<armix::remote::DlmsView> remoteDlmsSnapshot() const {
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_)return {};
+        const auto& draft=engine_.dlmsDesign();
+        if(!draft||draft->outputs.empty()||draft->outputs.size()>armix::remote::dlmsMaxRows)return {};
+        armix::remote::DlmsView view;
+        view.workspace=workspaceGeneration_;view.epoch=engine_.dryRoutingLabEpoch();view.revision=engine_.dlmsDesignRevision();
+        // The exact workspace/profile owner must have completed its startup
+        // restore before remote design edits, independent of PCM admission.
+        view.editable=dlmsProfileLoaded_&&dlmsProfileSession_==mixerSessionId_&&
+            dlmsProfileWorkspace_==workspaceGeneration_&&!deviceApply_.busy()&&!pendingDeviceApply_;
+        view.rows.reserve(draft->outputs.size());
+        for(const auto& row:draft->outputs)view.rows.push_back({view.rows.size()+1,row.section,row.sourceSide,
+            row.gainDb,row.delayMs,row.ceilingDbfs,row.limiterEnabled});
+        return armix::remote::validDlmsView(view)?std::optional<armix::remote::DlmsView>(std::move(view)):std::nullopt;
+    }
+    bool dispatchRemoteDlms(const armix::remote::DlmsRequest& q){
+        const auto before=remoteDlmsSnapshot();const auto& draft=engine_.dlmsDesign();
+        if(!before||!before->editable||!draft||q.workspace!=before->workspace||q.epoch!=before->epoch||
+           q.revision!=before->revision||!q.token||q.token>draft->outputs.size()||
+           !armix::remote::dlmsValueAllowed(q.field,q.value))return false;
+        using F=armix::lms::ui::DlmsWorkspaceViewModel::Field;
+        F field=F::gain;
+        switch(q.field){
+            case armix::remote::DlmsField::gain:field=F::gain;break;
+            case armix::remote::DlmsField::delay:field=F::delay;break;
+            case armix::remote::DlmsField::ceiling:field=F::ceiling;break;
+        }
+        // Same canonical DLMS scalar transaction as local gain/delay/limiter.
+        // Stable ID resolved at host from current accepted revision. Never
+        // call setDlmsRoute, mute/unmute, or create another audio graph.
+        const auto id=draft->outputs[static_cast<std::size_t>(q.token-1)].outputId;
+        armix::lms::ui::DlmsWorkspaceViewModel model(engine_);
+        return model.scalar(id,false,false,field,0,q.value,q.revision,draft->designRateHz);
+    }
     std::optional<armix::remote::PlayerTransportSnapshot> remotePlayerTransportSnapshot() const {
         using namespace armix::remote;
         using S=PlayerTransportState;using O=PlayerTransportOperation;

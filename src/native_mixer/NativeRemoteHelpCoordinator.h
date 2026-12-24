@@ -91,6 +91,9 @@ public:
         host_.setBrowserTransport(std::move(read),std::move(start));
     }
     void localIntent(const juce::var& q){host_.noteLocalIntent(q);}
+    void setDlmsControl(armix::remote::DlmsGateway::Read read,armix::remote::DlmsGateway::Write write){
+        host_.setDlmsControl(std::move(read),std::move(write));
+    }
     void setPlayerTransport(armix::remote::PlayerTransportGateway::Read read,armix::remote::PlayerTransportGateway::Dispatch dispatch){
         host_.setPlayerTransport(std::move(read),std::move(dispatch));
     }

@@ -9,6 +9,7 @@
 #include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
+#include "../../engine/remote/RemoteDlmsControl.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
 #include <functional>
@@ -102,6 +103,7 @@ public:
         // CONTROL lease dies immediately. No blocking network join or audio change.
         granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
+    void setDlmsControl(DlmsGateway::Read read,DlmsGateway::Write write){dlms_.bind(std::move(read),std::move(write));}
     void setPlayerTransport(PlayerTransportGateway::Read read,PlayerTransportGateway::Dispatch dispatch){player_.bind(std::move(read),std::move(dispatch));}
     void noteLocalPlayerIntent(){if(granted_&&!remoteDispatching_)player_.localChanged();}
     bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
@@ -222,6 +224,19 @@ public:
             if(cmd.kind==WireKind::state){publishState(cmd.page);return;}
             if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
+        }
+        if(frame.view()=="DLMS_GET"){
+            const auto state=dlms_.state(workspace_);
+            const auto encoded=state?encodeDlmsView(*state):std::string{};
+            reply(!encoded.empty()&&encoded.size()<=LanFrame::limit?std::string_view(encoded):"DLMS_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("DLMS_SET\t")){
+            const auto q=decodeDlmsRequest(frame.view());if(!q){reply("ERROR\tINVALID_DLMS");return;}
+            DlmsAck receipt{q->ticket,false,0};
+            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->ticket;receipt=dlms_.apply(*q,workspace_);
+            }
+            reply(encodeDlmsAck(receipt));return;
         }
         if(frame.view()=="PLYSTATE"){
             const auto state=player_.state(workspace_);
@@ -677,6 +692,7 @@ private:
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
     NativeRemoteBrowserTransport browserTransport_;
     PlayerTransportGateway player_;
+    DlmsGateway dlms_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;

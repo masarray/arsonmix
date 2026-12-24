@@ -9,6 +9,7 @@
 #include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
+#include "../../engine/remote/RemoteDlmsControl.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
 #include <chrono>
@@ -200,6 +201,24 @@ public:
         if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);playerBusy_.store(false,std::memory_order_release);return 0;}
         return q.playerRequest.ticket;
     }
+    bool dlmsAvailable()const noexcept{return dlmsAvailable_.load(std::memory_order_acquire);}
+    void selectDlms(bool selected)noexcept{
+        if(dlmsSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
+            dlmsAvailable_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
+        }
+    }
+    std::shared_ptr<const DlmsView> dlmsView()const noexcept{return dlmsView_.load(std::memory_order_acquire);}
+    bool takeDlmsAck(DlmsAck& ack)noexcept{return dlmsAcks_.tryPop(ack);}
+    std::uint64_t submitDlms(DlmsField field,std::uint64_t token,double value){
+        const auto view=dlmsView();
+        if(stop_.load()||phase()!=HelperPhase::active||!dlmsSelected_.load()||!dlmsAvailable()||
+           !view||!view->editable||!token||token>view->rows.size()||!dlmsValueAllowed(field,value)||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!dlmsBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        Command cmd;cmd.dlms=true;cmd.dlmsRequest={++serial_,view->workspace,view->epoch,view->revision,token,field,value};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);dlmsBusy_.store(false,std::memory_order_release);return 0;}
+        return cmd.dlmsRequest.ticket;
+    }
     void selectDevice(bool selected)noexcept{deviceSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> deviceView()const noexcept{return deviceView_.load(std::memory_order_acquire);}
     bool takeDeviceAck(HelperDetailAck& ack)noexcept{return deviceAcks_.tryPop(ack);}
@@ -220,7 +239,8 @@ private:
         bool browserToggle=false;BrowserTransportIntent browserIntent{};
         std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
         bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;
-        bool player=false;PlayerTransportRequest playerRequest{};};
+        bool player=false;PlayerTransportRequest playerRequest{};
+        bool dlms=false;DlmsRequest dlmsRequest{};};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -573,6 +593,19 @@ private:
         next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
     }
+    bool refreshDlms(LanClient& c){
+        LanFrame answer;if(!exchange(c,"DLMS_GET",answer))return false;
+        const auto raw=answer.view();auto v=decodeDlmsView(raw);
+        if(v){
+            const auto prior=dlmsView();
+            if(!prior||*prior!=*v)dlmsView_.store(std::make_shared<DlmsView>(std::move(*v)),std::memory_order_release);
+            dlmsAvailable_.store(true,std::memory_order_release);
+        }else{
+            if(raw!="DLMS_UNAVAILABLE"&&!raw.starts_with("ERROR\t"))return false;
+            dlmsAvailable_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
+        }
+        return true;
+    }
     bool refreshPlayerTransport(LanClient& c){
         LanFrame answer;if(!exchange(c,"PLYSTATE",answer))return false;
         const auto wire=answer.view();
@@ -608,6 +641,7 @@ private:
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
                     auto nativeAt=refreshAt,browserAt=refreshAt,browserResultAt=refreshAt;bool priorBrowser=false;
                     auto playerAt=refreshAt,playerResultAt=refreshAt;bool priorPlayer=false,forcePlayer=false;
+                    auto dlmsAt=refreshAt;bool priorDlms=false;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
@@ -621,10 +655,23 @@ private:
                         if(browserSelected!=priorBrowser){priorBrowser=browserSelected;browserAt=Clock::now();}
                         const bool playerSelected=playerSelected_.load(std::memory_order_acquire);
                         if(playerSelected!=priorPlayer){priorPlayer=playerSelected;forcePlayer=true;playerAt=Clock::now();}
+                        const bool dlmsSelected=dlmsSelected_.load(std::memory_order_acquire);
+                        if(dlmsSelected!=priorDlms){priorDlms=dlmsSelected;dlmsAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.browserToggle){
+                            if(q.dlms){
+                                LanFrame answer;
+                                if(!exchange(c,encodeDlmsRequest(q.dlmsRequest),answer)){ok=false;break;}
+                                const auto ack=decodeDlmsAck(answer.view());
+                                if(!ack||ack->ticket!=q.dlmsRequest.ticket){ok=false;break;}
+                                // Terminal native receipt plus the latest host
+                                // snapshot. A subsequent local edit may already
+                                // have changed the value; never replay.
+                                if(dlmsSelected&&!refreshDlms(c)){ok=false;break;}
+                                if(!dlmsAcks_.tryPush(*ack)){ok=false;break;}
+                                dlmsBusy_.store(false,std::memory_order_release);dlmsAt=Clock::now()+700ms;
+                            }else if(q.browserToggle){
                                 LanFrame answer;activeBrowser_=q.browserIntent.sequence;
                                 if(!exchange(c,encodeBrowserToggle(q.browserIntent),answer)||!browserTransportResponse(answer.view(),q.browserIntent.sequence,"BROWSER_ACK")){ok=false;break;}
                                 browserResultAt=Clock::now()+120ms;
@@ -675,6 +722,9 @@ private:
                                 forceReceipt=true;refreshAt=Clock::now();
                             }
                         }
+                        if(dlmsSelected&&!pendingCount_.load(std::memory_order_acquire)&&Clock::now()>=dlmsAt){
+                            if(!refreshDlms(c)){ok=false;break;}dlmsAt=Clock::now()+700ms;
+                        }else if(!dlmsSelected&&dlmsView())dlmsView_.store({},std::memory_order_release);
                         if(activeBrowser_&&Clock::now()>=browserResultAt){
                             LanFrame answer;const auto seq=*activeBrowser_;
                             if(!exchange(c,"BRESULT\t"+std::to_string(seq),answer)||
@@ -766,6 +816,7 @@ private:
         browserTransportAvailable_.store(false,std::memory_order_release);browserView_.store({},std::memory_order_release);
         browserBusy_.store(false,std::memory_order_release);
         playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);playerBusy_.store(false,std::memory_order_release);
+        dlmsAvailable_.store(false,std::memory_order_release);dlmsBusy_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
         done_.store(true,std::memory_order_release);
     }
@@ -800,6 +851,9 @@ private:
     std::atomic<std::shared_ptr<const PlayerTransportView>> playerView_;
     armix::rt::SpscQueue<PlayerTransportAck,32> playerAcks_;
     std::optional<std::uint64_t> activePlayer_;std::optional<PlayerTransportAck> finishPlayer_;
+    std::atomic<bool> dlmsSelected_{false},dlmsAvailable_{false},dlmsBusy_{false};
+    std::atomic<std::shared_ptr<const DlmsView>> dlmsView_;
+    armix::rt::SpscQueue<DlmsAck,32> dlmsAcks_;
     std::atomic<bool> nativeSelected_{false};
     std::atomic<PluginScanStatus> pluginScanStatus_{PluginScanStatus::idle};
     std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;
