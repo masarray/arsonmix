@@ -262,7 +262,14 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(main,/!endpointLost[\s\S]*?state\.getProperty\("outputDevice"/);
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
   assert.match(host,/menu.addItem\(22,"Show Audio Asistant"\)/);
-  assert.match(host,/result==22\)\{\s*safe->smartIoToast.showAssistant\(\);/);
+  assert.match(host,/result==22\)\{\s*safe->resized\(\);[^\n]*\s*safe->smartIoToast.showAssistant\(true\);/);
+  assert.match(host,/preferredPetArea.getWidth\(\)>=NativeSmartIoToast::minimumWidth[\s\S]*?preferredPetArea:safeBody/);
+  const availability=toast.split('void setOverlayAvailable(bool available)')[1].split('void showAssistant(')[0];
+  assert.doesNotMatch(availability,/clearStatus|speechQueue.clear/);
+  assert.match(toast,/if\(!hasPresented\)\{hasPresented=true;clearStatus\(\);\}/);
+  assert.match(toast,/if\(overlayAvailable&&!dismissed&&desktopOwner&&isOnDesktop\(\)\)startTimer\(500\)/);
+  assert.match(toast,/if\(recoverPosition\)\{[\s\S]*?if\(isOnDesktop\(\)&&fallbackParent\)restoreEmbeddedAssistant\(\)/);
+  assert.match(toast,/void restoreEmbeddedAssistant\(\)[\s\S]*?removeFromDesktop\(\)[\s\S]*?parent->addChildComponent\(\*this\)/);
   assert.match(toast,/close.onClick=\[this\]\{closeChatBubble\(\);\}/);
   const dismiss=toast.split('void closeChatBubble()')[1].split('void resized()')[0];
   assert.match(dismiss,/bubbleDismissed=true;/);
@@ -364,6 +371,8 @@ test('Windows Assistant owns a nonmodal native peer, no system-wide topmost or m
   assert.match(toast,/attachOwnedPopup[\s\S]*?installPassivePopupInput/);
   assert.match(toast,/audio-assistant-desktop-v1\.txt/);
   assert.match(toast,/desktopPosition=\*position/);
+  assert.match(toast,/desktopSafeInOwner.translated\(desktopOwnerBounds.getX\(\),desktopOwnerBounds.getY\(\)\)/);
+  assert.match(toast,/anchored\?armix::ui::popup::fit\(work,desired,\{anchor.getRight\(\)-desired.w,anchor.getBottom\(\)-desired.h\}\)/);
   assert.match(toast,/popup::firstPlacement\(work,desired\)/);
   assert.match(toast,/logicalBounds\.contains\(desktopPosition->toFloat\(\)\)/);
   assert.match(read('src/NativePopupPlacement.h'),/tray and its controls/);
@@ -389,7 +398,7 @@ test('Assistant drag selects the pointer monitor, clamps on motion and saves nat
   assert.match(toast,/getPopupWindowPosition[\s\S]*?getDisplayForPoint\(physical,true\)[\s\S]*?physicalToLogical\(physical,display\)/);
   assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
   assert.match(script,/SetWindowPos\(owner[\s\S]*?SameRect\(candidate,start\)/);
-  assert.match(script,/AssistantDefaultWorkArea\(\$assistant\)/);
+  assert.match(script,/AssistantDefaultWorkArea\(\$assistant,\$h\)/);
   assert.doesNotMatch(toast,/peer->setVisible\(false\)/);
   assert.match(script,/AssistantHit\(\$assistant,0\)[\s\S]*?AssistantHit\(\$assistant,1\)[\s\S]*?\$corner -ne -1[\s\S]*?\$body -ne 1[\s\S]*?AssistantStationaryDuringOwnerMove\(\$h,\$assistant\)/);
 });

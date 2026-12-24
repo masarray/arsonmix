@@ -193,3 +193,15 @@ target_compile_definitions(ARMixNativeVocalThrowTest PRIVATE JUCE_WEB_BROWSER=0 
 target_link_libraries(ARMixNativeVocalThrowTest PRIVATE NativeVocalThrowArtwork juce::juce_audio_processors)
 add_test(NAME VocalThrowNativeActiveAndBypass
   COMMAND ARMixNativeVocalThrowTest "${CMAKE_CURRENT_BINARY_DIR}")
+
+# Verify the actual persistent Assistant HWND, independently of audio/CEF.
+juce_add_console_app(ARMixNativeAssistantVisibilityTest PRODUCT_NAME "Native Assistant Visibility")
+target_sources(ARMixNativeAssistantVisibilityTest PRIVATE "${REPO}/tests/native_assistant_visibility_test.cpp")
+target_compile_features(ARMixNativeAssistantVisibilityTest PRIVATE cxx_std_20)
+target_compile_definitions(ARMixNativeAssistantVisibilityTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+target_link_libraries(ARMixNativeAssistantVisibilityTest PRIVATE NativeMixerArtwork juce::juce_gui_basics juce::juce_cryptography juce::juce_recommended_config_flags)
+if(WIN32)
+  target_sources(ARMixNativeAssistantVisibilityTest PRIVATE "${REPO}/src/NativeFxWin32Owner.cpp")
+  target_link_libraries(ARMixNativeAssistantVisibilityTest PRIVATE user32 dwmapi comctl32)
+endif()
+add_test(NAME NativeAssistantVisibility COMMAND ARMixNativeAssistantVisibilityTest)
