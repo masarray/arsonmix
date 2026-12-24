@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "../src/native_mixer/NativeSmartIoToast.h"
 #include <iostream>
 #include <cstdlib>
-#if JUCE_WINDOWS
-#include <windows.h>
-#endif
 using namespace armix::native_mixer;
 namespace armix::native_mixer {
 struct NativeSmartIoToastRenderProbe {
