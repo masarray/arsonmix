@@ -38,6 +38,24 @@ int main(){
   i.onBypass(false,false);i.requestObservation();l.fill(.2f);r.fill(.3f);check(i.process(l.data(),r.data(),l.size()),"wake");
   check(i.pollObservation(o)&&!o.bypassed&&o.peakL>0&&o.frames==192,"wake meter");
  }
+ // Separate stable catalog versions restore identical parameter bytes but
+ // deliberately retain their own DSP character. V1 must match its legacy kernel.
+ {
+  const Parameters p{.85f,.8f,.5f,.7f,.65f,0.f,true};
+  Insert v1,v2;LegacyCore reference;
+  check(v1.prepare(48000.,2,41,p,false)&&v2.prepare(48000.,2,42,p,true)&&reference.prepare(48000.,2,p),"distinct version prepare");
+  StateCodec::Bytes bytes{};check(StateCodec::encode(p,bytes)&&v1.restore(bytes.data(),bytes.size()),"legacy restore keeps version");
+  std::array<float,128> a{},b{},l{},r{},x{},y{};
+  bool different=false;
+  for(int j=0;j<24;++j){
+   for(std::size_t k=0;k<a.size();++k){a[k]=.13f*float(std::sin(.03*(j*128+k)));b[k]=.11f*float(std::cos(.45*(j*128+k)));}
+   l=a;r=b;x=a;y=b;
+   check(reference.process(a.data(),b.data(),a.size())&&v1.process(l.data(),r.data(),l.size())&&v2.process(x.data(),y.data(),x.size()),"both kernels render");
+   check(a==l&&b==r,"V1 equals historical reference PCM");
+   different|=(x!=l||y!=r);
+  }
+  check(different,"V2 is a distinct sound, not a second label");
+ }
  // A transient between GUI polls must not disappear from the meter.
  Insert meter;check(meter.prepare(48000.,2,27,Parameters::neutral()),"meter prepare");
  std::array<float,64> l{},r{};Insert::Observation observation{};

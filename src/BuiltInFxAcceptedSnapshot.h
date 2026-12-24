@@ -60,9 +60,9 @@ struct BuiltInFxAcceptedSnapshot final {
             const auto* dez=dynamic_cast<armix::builtin_fx::DeEzzerProcessor*>(p);
             return dez&&dez->isReady();
         }
-        if(catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity){
+        if(armix::builtin_fx::EnhancerProcessor::matchesCatalog(catalog)){
             const auto* e=dynamic_cast<armix::builtin_fx::EnhancerProcessor*>(p);
-            return e&&e->isReady();
+            return e&&e->isReady()&&(e->isV2()==(catalog==armix::builtin_fx::EnhancerProcessor::v2CatalogIdentity));
         }
         return false; // External VST3/factory identity is never admitted.
     }
@@ -156,7 +156,7 @@ struct BuiltInFxAcceptedSnapshot final {
             data->setProperty("rangeDb",v.rangeDb);
             data->setProperty("mode",v.mode==armix::builtin_fx::de_ezzer::Mode::Auto?"Auto":"Voice");
             data->setProperty("shape",v.shape==armix::builtin_fx::de_ezzer::Shape::Shelf?"Shelf":"Focused");
-        }else if(catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity){
+        }else if(armix::builtin_fx::EnhancerProcessor::matchesCatalog(catalog)){
             auto* e=static_cast<armix::builtin_fx::EnhancerProcessor*>(p);
             if(!e->stateSnapshotQuiescent())return {};
             const auto v=e->accepted();

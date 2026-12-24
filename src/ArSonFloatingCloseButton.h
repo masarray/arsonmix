@@ -11,8 +11,9 @@ public:
     static constexpr float iconExtent=22.f;
     static constexpr auto svgPath="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z";
 
-    explicit FloatingCloseButton(const juce::String& accessibleName="Close")
-        : Button(accessibleName) {
+    using FacePainter=void(*)(juce::Graphics&,juce::Rectangle<float>,bool,bool,bool,bool);
+    explicit FloatingCloseButton(const juce::String& accessibleName="Close",FacePainter painter=nullptr)
+        : Button(accessibleName),facePainter_(painter) {
         setTitle(accessibleName);
         setWantsKeyboardFocus(true);
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -24,6 +25,7 @@ public:
 
     void paintButton(juce::Graphics& g,bool over,bool down) override {
         const auto enabled=isEnabled();
+        if(facePainter_){facePainter_(g,getLocalBounds().toFloat(),enabled,over,down,hasKeyboardFocus(false));return;}
         const bool pressed=enabled&&down,hover=enabled&&over;
         const auto hit=getLocalBounds().toFloat();
         const auto extent=juce::jmin(iconExtent,juce::jmin(hit.getWidth(),hit.getHeight())-2.f);
@@ -64,6 +66,7 @@ public:
     }
 private:
     // Parse once per UI instance, never on repaint.
+    const FacePainter facePainter_;
     const juce::Path icon_=juce::Drawable::parseSVGPath(svgPath);
 };
 } // namespace armix::ui
