@@ -198,6 +198,28 @@ int main(int argc,char** argv){
         juce::FileOutputStream scaled(scaledFile);
         check(scaled.openedOk()&&juce::PNGImageFormat().writeImageToStream(hiDpi,scaled),"150% face evidence");
     }
+    // Test live PCM telemetry with a bounded non-musical 60 Hz test tone.
+    // The static chassis has an alpha aperture at the actual lamp core.
+    check(original.getPixelAt(480,813).getAlpha()==0,"footer light shines through the original PNG alpha hole");
+    const auto footer=juce::Rectangle<int>(178,405,125,5);
+    const auto blueEnergy=[&](const juce::Image& art){
+        int sum=0;
+        for(int y=footer.getY();y<footer.getBottom();++y)for(int x=footer.getX();x<footer.getRight();++x)
+            sum+=art.getPixelAt(x,y).getBlue();
+        return sum;
+    };
+    juce::AudioBuffer<float> pcm(2,128);juce::MidiBuffer midi;
+    for(int block=0;block<40;++block){
+        for(int sample=0;sample<128;++sample){
+            const float v=.45f*std::sin(float(block*128+sample)*juce::MathConstants<float>::twoPi*60.f/48000.f);
+            pcm.setSample(0,sample,v);pcm.setSample(1,sample,v);
+        }
+        if(block==39)p.requestObservation();
+        p.processBlock(pcm,midi);
+    }
+    tick();
+    auto litFooter=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
+    check(blueEnergy(litFooter)>blueEnergy(image)*2,"live bass lights the recessed footer substantially brighter than idle");
     bypass=armix::ui::BuiltInFxBypass::insert;tick();
     check(powerKey->isEnabled()&&!powerKey->getToggleState(),"explicit insert bypass retains actionable accepted OFF");
     auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
@@ -212,9 +234,8 @@ int main(int argc,char** argv){
     check(orangePixels>1000&&std::abs(float(sumX)/orangePixels-465.f)<10.f&&std::abs(float(sumY)/orangePixels-211.f)<10.f,
           "Figma orange bypass label is centred on the faceplate");
     check(blueEmitters(dim,amount->getBounds())<activeBlue/5,"bypass extinguishes emitter halo and core");
-    const auto footer=juce::Rectangle<int>(167,402,153,10);
-    check(blueEmitters(image,footer)>0&&blueEmitters(dim,footer)==0,
-          "bypass switches off the bass-reactive footer aperture");
+    check(blueEnergy(image)>blueEnergy(dim)&&blueEmitters(dim,footer)==0,
+          "idle is dim, bypass switches the bass-reactive footer aperture completely off");
     if(argc==2){
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("enhancer-native-bypassed.png");
         check(!file.exists()||file.deleteFile(),"remove stale bypass evidence");

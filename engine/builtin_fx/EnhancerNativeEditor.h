@@ -79,21 +79,27 @@ public:
         return request(enhancer::v2Presets[index].params);
     }
     void setHostVisible(bool up){
-        if(up){update();startTimerHz(24);}else{stopTimer();dismissMenu();meters={};dragging.fill(false);knobEdit=false;draft.reset();}
+        if(up){update();startTimerHz(24);}else{stopTimer();dismissMenu();meters={};bassPulse=lastBassTarget=0.f;lastBassObservationMs=-1.;dragging.fill(false);knobEdit=false;draft.reset();}
     }
     void paint(juce::Graphics& g)override{
         // The chassis RGBA is the only outer surface; corners remain transparent.
         juce::Graphics::ScopedSaveState saved(g);
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/1860.f,float(getHeight())/846.f));
+        // Draw the emitter BELOW the original RGBA chassis. Its alpha-hole
+        // is the optical mask; the machined metal is never tinted or painted over.
+        const float intensity=.055f+.945f*std::pow(juce::jlimit(0.f,1.f,bassPulse),.8f);
         for(float x:{333.f,1219.f}){
-            const float intensity=.36f+.64f*bassPulse;
             const juce::Rectangle<float> r{x,802,310,23};
-            g.setColour(juce::Colour(0xff06090f));g.fillRect(r);
+            const auto recess=juce::Colour(0xff03070b);
+            g.setColour(recess);g.fillRect(r);
             if(!look.lampsOn)continue;
-            juce::ColourGradient glow(juce::Colour(0xff003c65),x,802,juce::Colour(0xff003c65),x,825,false);
-            glow.addColour(.50,juce::Colour(0xff00baff).interpolatedWith(juce::Colour(0xff05111b),1.f-intensity));
+            const auto edge=recess.interpolatedWith(juce::Colour(0xff004f8b),intensity*.75f);
+            const auto centre=recess.interpolatedWith(juce::Colour(0xff00aaff),intensity);
+            juce::ColourGradient glow(edge,x,802,edge,x,825,false);
+            glow.addColour(.50,centre);
             g.setGradientFill(glow);g.fillRect(r);
-            g.setColour(juce::Colour(0xffb5ffff).withMultipliedAlpha(intensity));g.fillRoundedRectangle(x+19,812,272,3.6f,1.8f);
+            g.setColour(recess.interpolatedWith(juce::Colour(0xffbdffff),intensity));
+            g.fillRoundedRectangle(x+19,812,272,3.6f,1.8f);
         }
         image(g,"body_bass_light_apertures_png",{0,0,1860,846});
         image(g,"brand_header_transparent_png",{82,29,648,92});
@@ -377,7 +383,8 @@ private:
     std::array<armix::ui::meter::LaneState,2> meters{};
     armix::ui::meter::PortraitLedPainter meterPainter;
     std::uint64_t menuGeneration=0;
-    float heater=0.f,bassPulse=0.f;
+    float heater=0.f,bassPulse=0.f,lastBassTarget=0.f;
+    double lastBassObservationMs=-1.;
     juce::Rectangle<int> tubeBounds()const{return scaled({60,237,430,378});}
     bool syncing=false;
     static float get(Parameters p,unsigned i){
@@ -521,7 +528,7 @@ private:
         if(previous!=state){
             meters={};
             look.lampsOn=lamps;
-            if(!lamps){heater=0.f;bassPulse=0.f;}
+            if(!lamps){heater=0.f;bassPulse=lastBassTarget=0.f;lastBassObservationMs=-1.;}
             power.repaint();smart.repaint();ab.repaint();
             for(auto& k:knobs)k.repaint();
             for(auto& v:values)v.setVisible(lamps);
@@ -586,8 +593,14 @@ private:
         }
         if(!host.detached&&host.canEdit&&host.canEdit())processor.requestObservation();
         if(changed)repaint(scaled({1610,240,196,360}));
-        const float target=look.lampsOn&&fresh&&!o.bypassed?o.bassPulse:0.f;
-        const float nextPulse=bassPulse+(target-bassPulse)*(target>bassPulse?.85f:.24f);
+        // An empty mailbox is not silence. Hold the most recent bass
+        // envelope briefly, then decay smoothly when the PCM stream stops.
+        if(fresh){
+            lastBassTarget=o.bypassed?0.f:juce::jlimit(0.f,1.f,o.bassPulse);
+            lastBassObservationMs=now;
+        }
+        const float target=look.lampsOn&&lastBassObservationMs>=0.&&now-lastBassObservationMs<=100.?lastBassTarget:0.f;
+        const float nextPulse=bassPulse+(target-bassPulse)*(target>bassPulse?.90f:.32f);
         if(std::abs(nextPulse-bassPulse)>.002f){bassPulse=nextPulse;repaint(scaled({325,795,1210,44}));}
         update();drain();
     }
