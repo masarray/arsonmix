@@ -82,7 +82,7 @@ public:
         const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
         if(!workspace||((!p||!p->admitted||!p->liveRosterVerified)&&(!deviceEnabled_||phone_)))return false;
         scope_.clear();scopeBootstrap_=!p||!p->admitted||!p->liveRosterVerified;
-        if(p)for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(!phone_&&c.role=="MAIN"&&p->mainAvailable))
+        if(p)for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(!phone_&&c.role=="MAIN"))
             scope_.push_back(ChannelId{c.id});
         workspace_=*workspace;
         expiresAt_=now()+2*60*60*1000; // explicit prototype session limit

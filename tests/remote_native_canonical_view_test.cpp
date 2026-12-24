@@ -66,6 +66,40 @@ int main(){
     assert(response);auto newer=View::decodePage(*response);assert(newer&&newer->serial>serial);
     assert(!view.page({newer->serial,0},1,0,16000,true)); // timed out
     std::cout<<"ARSONLINK_NATIVE_VIEW_BOUNDED_SANITIZED_ROUNDTRIP_PASS\n";
+    // Detached host retains a saved logical document with real channel IDs.
+    // It is observable within the same support scope without exporting its
+    // edit token, live meters or any mutation capability.
+    auto offline=fixture();
+    auto offlineGraph=offline.getProperty("graph",{}),offlineCaps=offlineGraph.getProperty("capabilities",{});
+    put(offlineCaps,"callbackOwnsChannelIds",false);
+    for(auto& edge:*offlineGraph.getProperty("edges",{}).getArray())put(edge,"tapStage",edge.getProperty("tap",{}));
+    auto logical=obj();put(logical,"schema","arsonmix.native.logical-mixer.v1");put(logical,"authority","LOGICAL_ONLY");
+    put(logical,"physicalOutputAdmitted",false);put(logical,"outputArmed",false);put(logical,"readOnly",false);
+    put(logical,"workspaceToken","11111111-1111-4111-8111-111111111111");put(logical,"revision","3");put(logical,"graph",offlineGraph);
+    put(offline,"logicalMixer",logical);
+    auto detached=MixerProjection::read(offline);
+    assert(detached&&detached->logicalOnly&&!detached->admitted&&!detached->logicalToken.isEmpty());
+    response=view.request({0,0},*detached,offline,1,0,20,scope,allow,true,true,catalog());
+    assert(response);first=View::decodePage(*response);assert(first&&first->count>1);
+    joined=std::string(first->bytes);
+    const auto detachedSerial=first->serial,detachedCount=first->count;
+    for(std::uint64_t i=1;i<detachedCount;++i){
+        const auto next=view.page({detachedSerial,i},1,0,21,false);assert(next);
+        const auto page=View::decodePage(*next);assert(page);joined+=page->bytes;
+    }
+    assert(joined.find("11111111-1111")==std::string::npos&&joined.find("SECRET_")==std::string::npos&&
+           joined.find("OUTSIDE_SCOPE")==std::string::npos);
+    auto detachedData=juce::JSON::parse(juce::String::fromUTF8(joined.data(),int(joined.size())));
+    auto readOnly=MixerProjection::read(detachedData);
+    assert(readOnly&&readOnly->logicalOnly&&!readOnly->admitted&&!readOnly->liveRosterVerified&&
+           readOnly->logicalToken.isEmpty()&&readOnly->find(1)&&readOnly->find(1)->name=="Vokal"&&
+           readOnly->find(1)->db==-10.f&&readOnly->channels.size()==82&&readOnly->edges.size()==1&&
+           !readOnly->allows(*readOnly->find(1),"SET_FADER"));
+    assert(detachedData.getProperty("telemetry",{}).isVoid()&&
+           detachedData.getProperty("logicalMixer",{}).getProperty("readOnly",{})==juce::var(true));
+    assert(!view.page({detachedSerial,0},1,0,22,true)); // no replay across auto-connect
+    std::cout<<"ARSONLINK_OFFLINE_LOGICAL_VIEW_NO_AUTHORITY_PASS\n";
+
 
     // Real support transport and actual phone policy -- no mutation dispatch.
     NativeRemoteHelpHost host([&]{return raw;},[](const juce::var&){assert(false);},{},catalog);

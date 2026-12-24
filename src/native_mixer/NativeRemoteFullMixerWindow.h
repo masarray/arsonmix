@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMixerPilotWindow.h"
 #include "../remote/NativeRemoteSurfaceBridge.h"
+#include "NativeRemoteHeaderDrag.h"
 
 namespace armix::native_mixer {
 // A second *view* of the host mixer, never a second local audio engine.
@@ -61,20 +62,22 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         void observe(std::shared_ptr<const View> view){
             if(!active||!view)return;
             if(latest&&view->revision==latest->revision){bridge->pump();return;}
-            if(!view->live){
-                if(latest&&latest->live){
-                    freezeProjection();surface.closeRouting();
-                    surface.setHostStatus("Mixer teman sedang menyiapkan audio");
-                }
-                latest=std::move(view);bridge->observeNativeSnapshot(latest);refreshAvailability();return;
-            }
-            latest=std::move(view);lastLive=latest;
-            bridge->observeNativeSnapshot(latest);refreshAvailability();
-            if(isShowing()){surface.snapshot(latest->data);surface.setHostStatus("Remote mixer - terhubung");}
+            const bool wasLive=latest&&latest->live;
+            latest=std::move(view);
+            if(latest->data.isObject())lastDrawable=latest;
+            bridge->observeNativeSnapshot(latest);
+            if(wasLive&&!latest->live)surface.closeRouting();
+            refreshAvailability();visibleRefresh();
         }
         void visibleRefresh(){
-            if(active&&latest&&latest->live){surface.snapshot(latest->data);surface.setHostStatus("Remote mixer - terhubung");}
-            else if(lastLive)freezeProjection();
+            if(!isShowing())return;
+            if(active&&latest&&latest->data.isObject()){
+                surface.snapshot(latest->data);
+                surface.setHostStatus(latest->live?"Remote mixer - terhubung":"Audio belum tersambung - buka Audio I/O");
+            }else{
+                if(lastDrawable)freezeProjection();
+                surface.setHostStatus(active?"Menunggu pengaturan mixer teman":"Koneksi remote berakhir");
+            }
         }
         void scalarAck(const armix::remote::HelperAck& ack){bridge->acceptScalarAck(ack);}
         void detailAck(const armix::remote::HelperDetailAck& ack){bridge->acceptDetailAck(ack);}
@@ -88,6 +91,9 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             io.setBounds(h.removeFromRight(92));
             surface.setBounds(r);
         }
+        void mouseDown(const juce::MouseEvent& e)override{headerDrag.down(*this,e,headerHeight);}
+        void mouseDrag(const juce::MouseEvent& e)override{headerDrag.drag(*this,e);}
+        void mouseUp(const juce::MouseEvent&)override{headerDrag.up();}
         void paint(juce::Graphics& g)override{
             surface.artwork().drawChassisMaterial(g,getLocalBounds());
             const bool silver=surface.silverSkin();
@@ -105,11 +111,11 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
     private:
         void refreshAvailability(){
             const bool live=active&&latest&&latest->live;
-            surface.setEnabled(live);routes.setEnabled(live);
+            surface.setEnabled(active&&latest&&latest->data.isObject());routes.setEnabled(live);
         }
         void freezeProjection(){
-            if(!lastLive||!lastLive->data.isObject()||!isShowing())return;
-            auto frozen=juce::JSON::parse(juce::JSON::toString(lastLive->data,true));
+            if(!lastDrawable||!lastDrawable->data.isObject()||!isShowing())return;
+            auto frozen=juce::JSON::parse(juce::JSON::toString(lastDrawable->data,true));
             if(auto* root=frozen.getDynamicObject()){
                 root->setProperty("telemetry",juce::var(new juce::DynamicObject()));
                 auto graph=frozen.getProperty("graph",{}),caps=graph.getProperty("capabilities",{});
@@ -128,8 +134,9 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         std::unique_ptr<Bridge> bridge;
         NativePanelLook look;
         juce::TextButton io{"Audio I/O"},routes{"Routing"},channels{"Channels"},end{"Akhiri"};
-        std::shared_ptr<const View> latest,lastLive;
+        std::shared_ptr<const View> latest,lastDrawable;
         bool active=false;
+        NativeRemoteHeaderDrag headerDrag;
     };
 public:
     NativeRemoteFullMixerWindow(std::shared_ptr<Helper> helper,const juce::String& identity,bool silver=true):

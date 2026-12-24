@@ -425,7 +425,7 @@ private:
     void clearNativeDraft(){nativeBytes_.clear();nativeSerial_=nativePage_=nativeCount_=0;}
     void unavailableNative(){
         clearNativeDraft();const auto prior=nativeSnapshot();
-        if(prior&&prior->live){auto next=std::make_shared<HelperAuxView>();next->revision=++nativeViewSerial_;nativeView_.store(next,std::memory_order_release);}
+        if(prior&&prior->data.isObject()){auto next=std::make_shared<HelperAuxView>();next->revision=++nativeViewSerial_;nativeView_.store(next,std::memory_order_release);}
     }
     // One bounded chunk per worker iteration; no network I/O on CONTROL.
     bool refreshNativePart(LanClient& c){
@@ -450,9 +450,11 @@ private:
         juce::var data;
         const auto result=juce::JSON::parse(juce::String::fromUTF8(nativeBytes_.data(),int(nativeBytes_.size())),data);
         clearNativeDraft();
+        const auto projection=armix::native_mixer::MixerProjection::read(data);
         if(result.failed()||!data.isObject()||!data.getProperty("remoteViewScope",{}).isObject()||
-           !armix::native_mixer::MixerProjection::read(data)){unavailableNative();return true;}
-        auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);next->live=true;next->revision=++nativeViewSerial_;
+           !projection||!projection->remoteView){unavailableNative();return true;}
+        auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);
+        next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
     }
     void run(LanInvite invite,std::string name)noexcept{

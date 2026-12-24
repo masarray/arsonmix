@@ -43,24 +43,25 @@ public:
         return p;
     }
     // Serial is monotonic for this host object and never reset on a lease.
-    void clear()noexcept{data_.clear();frozen_=session_=workspace_=0;expires_=0;}
+    void clear()noexcept{data_.clear();frozen_=session_=workspace_=0;expires_=0;frozenLive_=false;}
+    static bool liveAuthority(const Projection& p)noexcept{return p.admitted&&p.liveRosterVerified&&!p.logicalOnly;}
     std::optional<std::string> request(const Request& q,const Projection& p,const juce::var& raw,
         std::uint64_t session,std::uint64_t workspace,std::uint64_t now,const Scope& scope,const Allowed& allowed,
         bool rosterEnabled,bool support,const juce::var& catalog={}){
         if(!support||!session||p.workspace!=workspace||!scope||!allowed){clear();return {};}
         if(!q.serial){
             clear();
-            if(q.page||serial_==UINT64_MAX||!p.admitted||!p.liveRosterVerified||p.logicalOnly)return {};
+            if(q.page||serial_==UINT64_MAX)return {};
             auto view=build(p,raw,scope,allowed,rosterEnabled,session,serial_+1,catalog);
             if(!view.isObject())return {};
             auto data=juce::JSON::toString(view,true).toStdString();
             if(data.empty()||data.size()>byteLimit)return {};
-            data_=std::move(data);frozen_=++serial_;session_=session;workspace_=workspace;expires_=now+15000;
+            data_=std::move(data);frozen_=++serial_;session_=session;workspace_=workspace;expires_=now+15000;frozenLive_=liveAuthority(p);
         }
-        return page(q,session,workspace,now,support&&p.admitted&&p.liveRosterVerified&&!p.logicalOnly);
+        return page(q,session,workspace,now,liveAuthority(p));
     }
-    std::optional<std::string> page(const Request& q,std::uint64_t session,std::uint64_t workspace,std::uint64_t now,bool admitted){
-        if(!admitted||!frozen_||(q.serial&&q.serial!=frozen_)||session_!=session||workspace_!=workspace||now>=expires_){clear();return {};}
+    std::optional<std::string> page(const Request& q,std::uint64_t session,std::uint64_t workspace,std::uint64_t now,bool live){
+        if(live!=frozenLive_||!frozen_||(q.serial&&q.serial!=frozen_)||session_!=session||workspace_!=workspace||now>=expires_){clear();return {};}
         const auto count=(data_.size()+chunkLimit-1)/chunkLimit;
         if(q.page>=count||count>pageLimit)return {};
         return "NVIEW\t"+std::to_string(frozen_)+"\t"+std::to_string(q.page)+"\t"+std::to_string(count)+"\n"+
@@ -68,7 +69,8 @@ public:
     }
     static juce::var build(const Projection& p,const juce::var& raw,const Scope& scope,const Allowed& allowed,
         bool rosterEnabled,std::uint64_t session,std::uint64_t serial,const juce::var& catalog={}){
-        if(!p.admitted||!p.liveRosterVerified||p.logicalOnly||!scope||!allowed||!session||!serial||!p.find(p.main))return {};
+        if(!scope||!allowed||!session||!serial||!p.find(p.main))return {};
+        const bool live=liveAuthority(p);
         // MAIN is a graph anchor even when it is not admitted. Its private
         // controls, appearance, FX and telemetry are absent outside scope.
         const auto included=[&](std::uint64_t id){return id==p.main||scope(ChannelId{id});};
@@ -79,7 +81,7 @@ public:
         set(result,"remoteViewSession",id(session));set(result,"remoteViewSerial",id(serial));
         set(device,"epoch",id(p.epoch));set(result,"device",device);
         set(graph,"revision",id(p.revision));set(graph,"rosterRevision",id(p.roster));set(graph,"mainChannelId",id(p.main));
-        set(caps,"callbackOwnsChannelIds",true);
+        set(caps,"callbackOwnsChannelIds",live);
         // Only commands that already have a typed remote gateway. Global
         // supportedOps are union for legacy presentation; remoteViewScope
         // carries per-row permission and must additionally gate helper UI.
@@ -92,7 +94,7 @@ public:
         const bool canAddFx=safeCatalog.getProperty("builtIns",{}).size()>0;
         set(result,"remoteFxCatalog",safeCatalog);
         const auto meterRaw=raw.getProperty("telemetry",{});
-        const bool meterMatches=meterRaw.getProperty("channelMeterGraphRevision",{})==juce::var(id(p.revision));
+        const bool meterMatches=live&&meterRaw.getProperty("channelMeterGraphRevision",{})==juce::var(id(p.revision));
         const auto meterRows=meterMatches?meterRaw.getProperty("channelMeterRmsPeak",{}):juce::var{};
         for(const auto& c:p.channels){
             if(!included(c.id)||c.role=="MONITOR")continue;
@@ -127,7 +129,7 @@ public:
                     if(!rosterEnabled&&(name=="DELETE_CHANNEL"||name=="REMOVE_BUS"||name=="SET_PROCESSING_FORMAT"||
                         name=="SET_INPUT_GAIN"||name=="SET_INPUT_POLARITY"))continue;
                     if(name=="LOAD_INSERT"&&!canAddFx)continue;
-                    if(p.allows(c,name)&&allowed(c,name)){permitted.add(name);addOp(name);}
+                    if(live&&p.allows(c,name)&&allowed(c,name)){permitted.add(name);addOp(name);}
                 }
                 if(armix::appearance::Store::validColor(c.color)){
                     auto s=obj();set(s,"id",id(c.id));set(s,"name",label(c.name,"Channel"));set(s,"color",c.color);
@@ -152,14 +154,14 @@ public:
             if(!included(e.from)||!included(e.to)||!visible(e.from)||(!visible(e.to)&&!e.primary)||
                p.find(e.from)->role=="MONITOR"||p.find(e.to)->role=="MONITOR")continue;
             auto edge=obj();set(edge,"edgeId",id(e.id));set(edge,"from",id(e.from));set(edge,"to",id(e.to));set(edge,"gainLinear",e.gain);
-            set(edge,"primaryOutput",e.primary);set(edge,"enabled",e.enabled);set(edge,"sendEnabled",e.sendEnabled);set(edge,"tap",e.tap);
+            set(edge,"primaryOutput",e.primary);set(edge,"enabled",e.enabled);set(edge,"sendEnabled",e.sendEnabled);set(edge,p.logicalOnly?"tapStage":"tap",e.tap);
             edges.add(edge);
         }
         // Creation uses the dedicated authenticated roster editor until native create receipts carry the returned ChannelId.
         set(caps,"supportedOps",juce::var(ops));set(graph,"capabilities",caps);
         set(graph,"channels",juce::var(rows));set(graph,"edges",juce::var(edges));set(result,"graph",graph);
-        set(mixer,"authority","CHANNEL_ID");set(mixer,"deviceEpoch",id(p.epoch));set(mixer,"routeRevision",id(p.revision));set(mixer,"rosterRevision",id(p.roster));
-        if(p.mainAvailable&&visible(p.main)){
+        set(mixer,"authority",live?"CHANNEL_ID":"VIEW_ONLY");set(mixer,"deviceEpoch",id(p.epoch));set(mixer,"routeRevision",id(p.revision));set(mixer,"rosterRevision",id(p.roster));
+        if(live&&p.mainAvailable&&visible(p.main)){
             const auto primary=raw.getProperty("mixerSession",{}).getProperty("main",{});auto face=obj();
             set(face,"db",primary.getProperty("db",{}));set(face,"mute",primary.getProperty("mute",{}));
             set(mixer,"main",face);set(legacy,"routingRevision",id(p.legacyRevision));set(result,"legacyM4",legacy);
@@ -171,13 +173,24 @@ public:
         }
         set(outputLabels,"external",externalLabels);set(result,"remoteOutputLabels",outputLabels);
         if(p.globalFxBypassed)set(result,"globalFxBypassed",*p.globalFxBypassed); // display-only
-        if(p.mainIntegratedLufs&&visible(p.main))set(result,"nativeMainIntegratedLufs",*p.mainIntegratedLufs);
-        if(p.mainTruePeakDbtp&&visible(p.main))set(result,"nativeMainTruePeakDbtp",*p.mainTruePeakDbtp);
+        if(live&&p.mainIntegratedLufs&&visible(p.main))set(result,"nativeMainIntegratedLufs",*p.mainIntegratedLufs);
+        if(live&&p.mainTruePeakDbtp&&visible(p.main))set(result,"nativeMainTruePeakDbtp",*p.mainTruePeakDbtp);
         const auto appearance=raw.getProperty("channelAppearance",{});
         const auto appearanceRev=armix::native_mixer::decimalId(appearance.getProperty("revision",{}),true);
         set(style,"schema","arsonmix.native.channel-appearance.v1");set(style,"revision",id(appearanceRev.value_or(0)));
         set(style,"readOnly",true);set(style,"entries",juce::var(styles));set(result,"channelAppearance",style);
         if(meterMatches){set(telemetry,"channelMeterGraphRevision",id(p.revision));set(telemetry,"channelMeterRmsPeak",meters);set(result,"telemetry",telemetry);}
+        // A detached logical document is presentation-only on the helper.
+        // Preserve actual host ChannelIds, routes and controls; never send
+        // its edit token, grant logical operations or fabricate PCM authority.
+        if(p.logicalOnly){
+            auto logical=obj();
+            set(logical,"schema","arsonmix.native.logical-mixer.v1");
+            set(logical,"authority","LOGICAL_ONLY");set(logical,"physicalOutputAdmitted",false);
+            set(logical,"outputArmed",false);set(logical,"readOnly",true);
+            set(logical,"revision",id(p.revision));set(logical,"graph",graph);
+            set(result,"logicalMixer",logical);
+        }
         set(result,"remoteViewScope",remoteScope);
         return Projection::read(result)?result:juce::var{};
     }
@@ -210,5 +223,6 @@ private:
     }
     std::string data_;
     std::uint64_t serial_=0,frozen_=0,session_=0,workspace_=0,expires_=0;
+    bool frozenLive_=false;
 };
 } // namespace armix::remote
