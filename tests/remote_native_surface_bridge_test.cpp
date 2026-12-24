@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "../src/remote/NativeRemoteHelper.h"
+// rpcndr.h defines small as char in Windows SDK consumers. Keep the
+// bridge compilable even when that legacy macro is already in scope.
+#ifndef small
+#define small char
+#define ARMIX_TEST_DEFINED_SMALL 1
+#endif
 #include "../src/remote/NativeRemoteSurfaceBridge.h"
+#ifdef ARMIX_TEST_DEFINED_SMALL
+#undef small
+#undef ARMIX_TEST_DEFINED_SMALL
+#endif
 #include <cstdlib>
 #include <iostream>
 using namespace armix::remote;

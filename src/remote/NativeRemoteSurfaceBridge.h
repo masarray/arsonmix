@@ -40,7 +40,7 @@ public:
             channel=*c;q.kind=Kind::detail;q.detail.channel=channel;q.detail.enabled=!bool(value);
             if(action=="routingNativeFxRackBypass")q.detail.kind=DetailKind::rackPower;
             else{
-                auto slot=small(req.getProperty("slot",{}));if(!slot||!token(req.getProperty("insertId",{}),q.detail.instance))return reject(req);
+                auto slot=slotIndex(req.getProperty("slot",{}));if(!slot||!token(req.getProperty("insertId",{}),q.detail.instance))return reject(req);
                 q.detail.kind=DetailKind::slotPower;q.detail.slot=*slot;
             }
         }else if(action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"){
@@ -153,7 +153,7 @@ private:
     struct EditorPending{juce::var request;ParamSelection selection;double started=0.;};
     bool openEditor(const juce::var& req,const Projection& p){
         if(!onOpenFx||editor_||!same(req,"deviceEpoch",p.epoch)||!same(req,"revision",p.revision))return reject(req);
-        auto id=decimal(req.getProperty("channelId",{}));auto slot=small(req.getProperty("slot",{}));
+        auto id=decimal(req.getProperty("channelId",{}));auto slot=slotIndex(req.getProperty("slot",{}));
         if(!id||!slot)return reject(req);
         const auto* row=p.find(*id);if(!row||*slot>=row->effects.size()||row->effects[*slot].instance!=req.getProperty("instanceId",{}).toString())return reject(req);
         const auto& fx=row->effects[*slot];ParamSelection sel;sel.channel=*id;
@@ -217,7 +217,7 @@ private:
     static bool same(const juce::var& q,const char* name,std::uint64_t n){
         return q.getProperty(name,{})==juce::var(idText(n));
     }
-    static std::optional<std::uint32_t> small(const juce::var& x){
+    static std::optional<std::uint32_t> slotIndex(const juce::var& x){
         if(!x.isInt()||int(x)<0||int(x)>=8)return {};return std::uint32_t(int(x));
     }
     template<std::size_t N> static bool token(const juce::var& value,DetailToken<N>& t){
@@ -241,11 +241,11 @@ public:
     }
     static bool decodeDetail(const juce::String& op,const juce::var& payload,const Projection& p,DetailIntent& d){
         if(op=="LOAD_INSERT"||op=="REMOVE_INSERT"||op=="MOVE_INSERT"){
-            auto slot=small(payload.getProperty("slot",{}));if(!slot)return false;d.slot=*slot;
+            auto slot=slotIndex(payload.getProperty("slot",{}));if(!slot)return false;d.slot=*slot;
             if(op=="LOAD_INSERT"){d.kind=DetailKind::addFx;return token(payload.getProperty("catalogId",{}),d.catalog);}
             if(!token(payload.getProperty("instanceId",{}),d.instance))return false;
             if(op=="REMOVE_INSERT"){d.kind=DetailKind::removeFx;return true;}
-            auto dest=decimal(payload.getProperty("toChannelId",{}));auto pos=small(payload.getProperty("toSlot",{}));
+            auto dest=decimal(payload.getProperty("toChannelId",{}));auto pos=slotIndex(payload.getProperty("toSlot",{}));
             if(!dest||*dest!=d.channel||!pos||*pos==d.slot)return false;
             d.kind=DetailKind::moveFx;d.toSlot=*pos;return true;
         }
