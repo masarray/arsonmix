@@ -35,6 +35,44 @@ int main(int argc,char** argv){
     parent.setContentNonOwned(&mixer,false);parent.centreWithSize(1078,890);parent.setVisible(true);
     mixer.setSize(1078,890);
     auto& art=mixer.nativeSurface().artwork();
+    // Material is a view-local immutable raster/gradient, not a skin toggle
+    // on shared local assets. Test optical distinction and horizontal grain
+    // in addition to the assembled native helper screenshots below.
+    const auto material=[](const HardwareArtwork& artwork,int face){
+        juce::Image image(juce::Image::RGB,128,256,true);juce::Graphics g(image);
+        const auto b=image.getBounds();
+        if(face==0)artwork.drawConsoleChassis(g,b);
+        else if(face==1)artwork.drawFaderDeck(g,b);
+        else artwork.drawFaderPocket(g,b.toFloat());
+        return image;
+    };
+    const auto localMaterialBefore=material(art,0);
+    HardwareArtwork remoteMaterial;remoteMaterial.setRemoteSilver(true);
+    const auto bodyMetal=material(remoteMaterial,0),seatMetal=material(remoteMaterial,1),pocketMetal=material(remoteMaterial,2);
+    const auto localMaterialAfter=material(art,0);
+    const auto tone=[](const juce::Image& image,int x,int y){
+        const auto c=image.getPixelAt(x,y);return (int(c.getRed())+int(c.getGreen())+int(c.getBlue()))/3.;
+    };
+    const auto mean=[&](const juce::Image& image){
+        double total=0.;int n=0;
+        for(int y=16;y<240;++y)for(int x=16;x<112;++x){total+=tone(image,x,y);++n;}
+        return total/n;
+    };
+    bool localUnchanged=true;double horizontal=0.,vertical=0.;int samples=0;
+    for(int y=16;y<239;++y)for(int x=16;x<111;++x){
+        localUnchanged=localUnchanged&&localMaterialBefore.getPixelAt(x,y)==localMaterialAfter.getPixelAt(x,y);
+        const auto l=tone(bodyMetal,x,y);
+        horizontal+=std::abs(l-tone(bodyMetal,x+1,y));vertical+=std::abs(l-tone(bodyMetal,x,y+1));++samples;
+    }
+    require(localUnchanged&&!art.remoteSilver(),"remote material leaves local graphite pixels unchanged");
+    const auto bodyLevel=mean(bodyMetal),seatLevel=mean(seatMetal),pocketLevel=mean(pocketMetal);
+    std::cout<<"ARSONLINK_REMOTE_MATERIAL_LEVELS "<<bodyLevel<<" "<<seatLevel<<" "<<pocketLevel
+             <<" GRAIN_XY "<<horizontal/samples<<" "<<vertical/samples<<"\n";
+    require(bodyLevel>130.&&bodyLevel<190.&&bodyLevel-seatLevel>15.&&seatLevel-pocketLevel>20.,
+            "remote satin chrome hierarchy, recessed deck and pocket");
+    require(vertical/samples>2.5&&vertical>horizontal*3.0,
+            "visible anisotropic horizontal brushed metal grain");
+
     const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
     // Representative *test-only* accepted host graph. It exercises the same
     // projection as the actual remote bank, not a decorative mixer mock.
