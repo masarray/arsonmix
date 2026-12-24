@@ -294,10 +294,11 @@ private:
         if(w<100||h<130||w>512||h>2048)return;
         deck=juce::Image(juce::Image::RGB,w,h,true);
         juce::Graphics g(deck);
-        // Align brushed grain to the containing strip/bank rather than
-        // restarting its phase at the boundary of this cached child deck.
-        const auto parentPosition=getParentComponent()?getParentComponent()->getPosition():juce::Point<int>{};
-        const juce::Point<int> grainOrigin{-getX()-parentPosition.x,-getY()-parentPosition.y};
+        // This is a recessed, replaceable hardware module. Keep its sheen
+        // and brush phase local so the same cached deck renders identically
+        // in ordinary channels, SoundPad and independent mixer windows.
+        // The surrounding chassis retains its continuous bank-space grain.
+        const juce::Point<int> grainOrigin{};
         art.drawFaderDeck(g,getLocalBounds(),grainOrigin);
         const auto b=travel();
         auto pocket=b.expanded(0,27);
