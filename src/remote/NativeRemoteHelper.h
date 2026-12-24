@@ -431,7 +431,11 @@ private:
     bool refreshNativePart(LanClient& c){
         LanFrame a;auto request="NVIEW\t"+std::to_string(nativeSerial_)+"\t"+std::to_string(nativePage_);
         if(!exchange(c,request,a))return false;
-        const auto raw=a.view();const auto split=raw.find('\n');
+        const auto raw=a.view();
+        // A bounded host rate limit is not an authority loss. Retain the
+        // last completed view and retry the same initial request later.
+        if(raw=="WAIT_NVIEW")return true;
+        const auto split=raw.find('\n');
         if(raw=="NVIEW_UNAVAILABLE"||!raw.starts_with("NVIEW\t")||split==std::string_view::npos){unavailableNative();return true;}
         auto header=raw.substr(6,split-6);std::array<std::uint64_t,3> n{};
         for(std::size_t i=0;i<n.size();++i){const auto t=header.find('\t');if((i==2)!=(t==std::string_view::npos)||

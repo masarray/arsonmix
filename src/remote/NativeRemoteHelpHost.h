@@ -185,9 +185,12 @@ public:
             const auto raw=snapshot_?snapshot_():juce::var{};
             const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
             if(!workspace||*workspace!=workspace_){stop();return;}
-            if(scopeBootstrap_)if(const auto p=Projection::read(raw);p&&p->admitted&&p->liveRosterVerified){
-                for(const auto& c:p->channels)if((c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(!phone_&&c.role=="MAIN"&&p->mainAvailable))&&!inScope(ChannelId{c.id}))scope_.push_back(ChannelId{c.id});
-                scopeBootstrap_=false;
+            if(scopeBootstrap_)if(const auto p=Projection::read(raw);p){
+                // A newly staged detached workspace can appear before the
+                // device. Same approved workspace only; finish bootstrap at
+                // the first real live authority, not at an offline snapshot.
+                for(const auto& c:p->channels)if((c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||(!phone_&&c.role=="MAIN"))&&!inScope(ChannelId{c.id}))scope_.push_back(ChannelId{c.id});
+                if(p->admitted&&p->liveRosterVerified)scopeBootstrap_=false;
             }
             if(device_.busy())device_.service(*workspace,granted_,double(now()));
         }
