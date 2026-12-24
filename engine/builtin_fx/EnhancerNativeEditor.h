@@ -213,7 +213,9 @@ private:
             const auto colour=juce::Colour(down?0x50000000u:0x33c9eeffu);
             g.setGradientFill(juce::ColourGradient(colour,inner.getCentreX(),inner.getY(),
                 colour.withAlpha(0.f),inner.getCentreX(),inner.getBottom(),false));
-            g.fillRect(inner);
+            // Do not darken or bleach the selected luminous perimeter.
+            const auto centreLens=inner.reduced(u*.15f);
+            g.fillRoundedRectangle(centreLens,u*.10f);
         }
     }
     static void approvedPowerFace(juce::Graphics& g,juce::Rectangle<float> r,armix::ui::FxCaptionPower state,bool enabled,bool over,bool down,bool focus){
@@ -261,11 +263,15 @@ private:
             if(id=="smart"||id=="ab"){
                 const bool isSmart=id=="smart", selected=lampsOn&&b.getToggleState();
                 const char* shell=isSmart?"smart_wide_off_png":"header_ab_normal_png";
-                if(selected)name=isSmart?"smart_wide_on_png":"header_ab_selected_png";
-                else if(lampsOn)name=isSmart?(down?"smart_wide_pressed_png":over?"smart_wide_hover_png":nullptr)
-                    :(down?"header_ab_pressed_png":over?"header_ab_hover_png":nullptr);
-                // A selected lamp stays selected while hovered or pressed.
-                buttonPhoto(g,face,shell,name,selected&&over,selected&&down);
+                if(selected){
+                    // The luminous PNG remains the stationary shell for ALL
+                    // selected gesture states; only the inner glass responds.
+                    buttonPhoto(g,face,isSmart?"smart_wide_on_png":"header_ab_selected_png",nullptr,over,down);
+                }else{
+                    if(lampsOn)name=isSmart?(down?"smart_wide_pressed_png":over?"smart_wide_hover_png":nullptr)
+                        :(down?"header_ab_pressed_png":over?"header_ab_hover_png":nullptr);
+                    buttonPhoto(g,face,shell,name);
+                }
             }else if(id=="preset"){
                 name=down?"header_preset_pressed_png":over?"header_preset_hover_png":nullptr;
                 buttonPhoto(g,face,"header_preset_normal_png",name);

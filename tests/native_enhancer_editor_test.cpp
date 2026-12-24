@@ -80,7 +80,9 @@ int main(int argc,char** argv){
         if(y<3||y>=rest.getHeight()-3||x<3||x>=rest.getWidth()-3)
             check(a==b&&a==c,"hardware shell does not move during hover or press");
     }
-    check(amberRest>20&&amberHover>amberRest/2&&amberPress>amberRest/2&&changed>10,
+    if(!(amberRest>20&&amberHover>=amberRest*.90&&amberPress>=amberRest*.90&&changed>10))
+        std::cerr<<"SMART LED counts (rest/hover/press/different): "<<amberRest<<"/"<<amberHover<<"/"<<amberPress<<"/"<<changed<<'\n';
+    check(amberRest>20&&amberHover>=amberRest*.90&&amberPress>=amberRest*.90&&changed>10,
           "selected SMART remains luminous with visible press feedback");
     auto* powerKey=control<armix::ui::FxCaptionPowerControl>(*view,"enhancer.power");
     check(powerKey->isEnabled()&&powerKey->getToggleState()&&powerKey->getWantsKeyboardFocus(),"shared power has accepted active and keyboard face");
