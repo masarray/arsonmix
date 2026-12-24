@@ -92,6 +92,7 @@ public:
         if(meters[0].held==meters[0].live&&meters[1].held==meters[1].live)return;
         if(updateMeters(juce::Time::getMillisecondCounterHiRes(),false))repaint(meterDirty());
     }
+    void materialChanged(){invalidateDeck();repaint();}
     void resized() override {
         clipReset.setBounds(getWidth()-32,12,25,21);
         cancelGesture();invalidateDeck();
@@ -310,11 +311,11 @@ private:
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
             const auto rowY=juce::roundToInt(y);
             const bool major=db!=-6&&(db!=6||state.edge),unity=db==0;
-            g.setColour(juce::Colour(art.remoteSilver()?(unity?0xff10232d:major?0xff28353d:0xff41525c):(unity?0xffa6c0cc:major?0xffa6c0cc:0xff7494a3)));
+            g.setColour(juce::Colour(art.silverSkin()?(unity?0xff10232d:major?0xff28353d:0xff41525c):(unity?0xffa6c0cc:major?0xffa6c0cc:0xff7494a3)));
             g.fillRect(scale.tickX,rowY,unity?scale.accentTick:major?scale.majorTick:2,1);
             if(major){
                 g.setFont(scaleFont());
-                g.setColour(juce::Colour(art.remoteSilver()?(unity?0xff0b1820:0xff111a20):(unity?0xfff0fbff:0xffd3e2e9)));
+                g.setColour(juce::Colour(art.silverSkin()?(unity?0xff0b1820:0xff111a20):(unity?0xfff0fbff:0xffd3e2e9)));
                 const auto text=(db>0?juce::String("+"):juce::String())+juce::String(int(db));
                 drawScaleLabel(g,text,scale,rowY);
             }

@@ -315,6 +315,7 @@ inline bool isDeletableChannelRole(const juce::String& role){
 
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
 public:
+    void materialChanged(){fader.materialChanged();repaint();}
     using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
     static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
     static constexpr int routeCaptionWidth=27;
@@ -691,7 +692,7 @@ public:
             textField(g,route.removeFromTop(26),"OUT",outName);
             textField(g,route.removeFromTop(26),channel.role=="MAIN"?"MON":"EXT",
                       channel.role=="MAIN"?monitorName:extName);
-        }else {if(art.remoteSilver())g.setColour(juce::Colour(0xff24343c));g.drawText("I/O",route,juce::Justification::centredLeft);}
+        }else {if(art.silverSkin())g.setColour(juce::Colour(0xff24343c));g.drawText("I/O",route,juce::Justification::centredLeft);}
         auto fx=row(Row::effects).reduced(4,3);
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
         art.drawRackPlate(g,fxHeader);
@@ -782,9 +783,9 @@ public:
         }
         static const auto panLabel=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto panValue=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f);
-        g.setFont(panLabel);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffc7d4d9));
+        g.setFont(panLabel);g.setColour(juce::Colour(art.silverSkin()?0xff24343c:0xffc7d4d9));
         g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
-        g.setFont(panValue);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffa6cfda));
+        g.setFont(panValue);g.setColour(juce::Colour(art.silverSkin()?0xff24343c:0xffa6cfda));
         const auto percent=juce::roundToInt(value*100.f);
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
@@ -1248,7 +1249,7 @@ private:
     void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false) const{
         static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f);
-        g.setFont(captionFont);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffe0e3e5));
+        g.setFont(captionFont);g.setColour(juce::Colour(art.silverSkin()?0xff24343c:0xffe0e3e5));
         g.drawFittedText(label,b.removeFromLeft(routeCaptionWidth).withTrimmedRight(1),juce::Justification::centredLeft,1,.85f);
         b=b.reduced(0,readOnly?2:1);g.setColour(juce::Colour(readOnly?0xff1c2529:0xff171a1c));
         g.fillRoundedRectangle(b.toFloat(),2);
@@ -1265,7 +1266,7 @@ inline void drawSectionRailFace(juce::Graphics& g,const HardwareArtwork& art,
     if(bounds.isEmpty())return;
     art.drawChassisMaterial(g,bounds,grainOrigin);
     if(!shade.isTransparent()){g.setColour(shade);g.fillRect(bounds);}
-    g.setColour(juce::Colour(art.remoteSilver()?0x88000000:0xff171819));
+    g.setColour(juce::Colour(art.silverSkin()?0x88000000:0xff171819));
     g.drawHorizontalLine(bounds.getBottom()-1,float(bounds.getX()),float(bounds.getRight()));
     g.drawVerticalLine(bounds.getRight()-1,float(bounds.getY()),float(bounds.getBottom()));
 }
@@ -1326,7 +1327,7 @@ private:
                 return f;
             }();
             g.setFont(font);
-            g.setColour(juce::Colour(art.remoteSilver()?0xff293032:0xffc9cdd0));
+            g.setColour(juce::Colour(art.silverSkin()?0xff293032:0xffc9cdd0));
             const auto label=juce::Rectangle<float>(float(bounds.getHeight()-2),15.f).withCentre(centre);
             g.drawFittedText("GAIN",label.getSmallestIntegerContainer(),juce::Justification::centred,1,.55f);
         }else art.drawSectionGlyph(g,row==Row::wire?2:row==Row::effects?1:0,centre);
@@ -1336,7 +1337,7 @@ private:
         chevron.startNewSubPath(x-2.f,y-dir);
         chevron.lineTo(x,y+dir);
         chevron.lineTo(x+2.f,y-dir);
-        g.setColour(juce::Colour(art.remoteSilver()?0xbf293032:(getToggleState()?0xbfc9cdd0:0xbfafb8bd)));
+        g.setColour(juce::Colour(art.silverSkin()?0xbf293032:(getToggleState()?0xbfc9cdd0:0xbfafb8bd)));
         g.strokePath(chevron,juce::PathStrokeType(1.f));
         if (hasKeyboardFocus(false)) {
             drawMixerControlFocus(g,bounds.toFloat().reduced(2.f));
@@ -1619,10 +1620,16 @@ public:
         return {};
     }
     const HardwareArtwork& routingArtwork()const noexcept{return art;}
-    // Set before binding the first remote snapshot; no global theme change
-    // and no mutation of local mixer controls or engine.
+    // Paint-only preference; never change role, gesture fences, projection or engine.
+    bool setSilverSkin(bool enabled){
+        if(art.silverSkin()==enabled)return false;
+        art.setSilverSkin(enabled);
+        for(auto& strip:strips)strip->materialChanged();
+        repaint();return true;
+    }
+    // Remote authority is independent of the visible chassis material.
     void setRemoteSessionMode(bool enabled){
-        remoteSessionMode=enabled;art.setRemoteSilver(enabled);
+        remoteSessionMode=enabled;
         midiRibbon.setEnabled(!enabled);padRibbon.setEnabled(!enabled);
         if(enabled){midiRibbon.setTooltip("Local MIDI only");padRibbon.setTooltip("Local SoundPad only");}
         syncGlobalFx();repaint();
@@ -2182,7 +2189,7 @@ public:
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
-        if(remoteSessionMode)art.drawRemoteBody(g,getLocalBounds());else art.drawLocalBody(g,getLocalBounds());
+        art.drawChassisMaterial(g,getLocalBounds());
         auto bar=getLocalBounds().removeFromTop(commandHeight);
         const bool ownsRibbon=ribbonViewport.getParentComponent()==this;
         if(ownsRibbon)armix::ribbon_glass::drawDesktopRibbon(g,bar);
@@ -2191,7 +2198,7 @@ public:
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
             juce::Rectangle<int> cell(0,y,27,h);if(cell.isEmpty())continue;
             drawSectionRailFace(g,art,cell);
-            g.setColour(juce::Colour(art.remoteSilver()?0xff293032:0xffc7d0d5));
+            g.setColour(juce::Colour(art.silverSkin()?0xff293032:0xffc7d0d5));
             // Shapes, not locale/encoding-dependent narrow string literals.
             const auto marker=cell.toFloat().withSizeKeepingCentre(6.f,6.f);
             if(r==Row::pan)g.drawEllipse(marker,1.2f);
@@ -2207,9 +2214,9 @@ public:
         if(strips.empty()){
             auto message=workspaceMessageBounds();
             auto title=message.removeFromTop(28);
-            g.setColour(juce::Colour(remoteSessionMode?0xff22343d:0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
+            g.setColour(juce::Colour(art.silverSkin()?0xff22343d:0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
             g.drawFittedText("Waiting for mixer workspace",title,juce::Justification::centredLeft,1);
-            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(remoteSessionMode?0xff334851:0xffa5b9c3));
+            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(art.silverSkin()?0xff334851:0xffa5b9c3));
             if(onOpenAudioIo){
                 g.drawFittedText("Open Audio I/O to check the device.",message.removeFromTop(25),juce::Justification::centredLeft,1);
                 g.drawFittedText("To restore a saved mixer, use Open mixer in the menu.",message.removeFromTop(25),juce::Justification::centredLeft,2);

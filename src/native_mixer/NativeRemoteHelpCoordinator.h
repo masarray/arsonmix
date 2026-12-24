@@ -84,6 +84,7 @@ public:
     std::function<void(bool)> onSessionActivity;
     void open(){ui_.open();refreshPhoneAvailability();if(!ui_.phoneMode())ensureSupportInvitation();}
     void close(){ui_.close();}
+    void refreshOppositeSkin(){if(deck_)deck_->useOppositeSkin(art_);}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
     void localIntent(const juce::var& q){host_.noteLocalIntent(q);}
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
@@ -330,7 +331,7 @@ private:
     void openDeck(){
         if(!client_||face_.phase!=Phase::active)return;
         if(!deck_){
-            deck_=std::make_unique<DeckWindow>(client_,remoteIdentity_.isNotEmpty()?remoteIdentity_:peer_);
+            deck_=std::make_unique<DeckWindow>(client_,remoteIdentity_.isNotEmpty()?remoteIdentity_:peer_,!art_.silverSkin());
             deck_->onStop()=[this]{if(side_==Side::helper&&face_.phase==Phase::active)stop();};
             deck_->onOpenDevice()=[this]{openDevice();};
             deck_->onOpenRoster()=[this]{openRoster();};

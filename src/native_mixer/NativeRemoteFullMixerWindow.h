@@ -13,11 +13,12 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
     using Bridge=armix::remote::NativeRemoteSurfaceBridge;
     class Content final:public juce::Component{
     public:
-        Content(std::shared_ptr<Helper> helper,juce::String id):
+        Content(std::shared_ptr<Helper> helper,juce::String id,bool silver):
             client(std::move(helper)),identity(std::move(id)),
             surface([this](juce::var request){if(bridge)bridge->dispatch(request);}) {
             setOpaque(true);
             surface.setRemoteSessionMode(true);
+            surface.setSilverSkin(silver);
             surface.setHostStatus("Remote mixer - menunggu data host");
             bridge=std::make_unique<Bridge>(*client,[this](const juce::var& ack){surface.ack(ack);});
             bridge->onOpenFx=[this](auto ch,auto instance,auto catalog){
@@ -45,6 +46,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         std::function<void()> onDevice,onRoster,onStop;
         std::function<bool(std::uint64_t,juce::String,juce::String)> onOpenFx;
         NativeMixerSurface& mixer()noexcept{return surface;}
+        void setSilverSkin(bool silver){if(surface.setSilverSkin(silver))repaint();}
         void setActive(bool value,bool canDevice=false,bool canRoster=false){
             if(active&&!value){
                 bridge->reset();surface.closeRouting();freezeProjection();
@@ -87,14 +89,15 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             surface.setBounds(r);
         }
         void paint(juce::Graphics& g)override{
-            surface.artwork().drawRemoteBody(g,getLocalBounds());
+            surface.artwork().drawChassisMaterial(g,getLocalBounds());
+            const bool silver=surface.silverSkin();
             auto header=getLocalBounds().withHeight(headerHeight);
-            g.setColour(juce::Colour(0xff53636d));g.drawHorizontalLine(header.getBottom()-1,0,float(header.getRight()));
-            g.setColour(juce::Colour(0xff20313a));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(16.f,true));
+            g.setColour(juce::Colour(silver?0xff53636d:0xff15191c));g.drawHorizontalLine(header.getBottom()-1,0,float(header.getRight()));
+            g.setColour(juce::Colour(silver?0xff20313a:0xffe6ecee));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(16.f,true));
             auto caption=header.reduced(13,0).withTrimmedRight(450);
             auto status=caption.removeFromRight(std::min(91,caption.getWidth()/3));
             g.drawFittedText("ArSonMix Remote  |  "+identity,caption,juce::Justification::centredLeft,1,.78f);
-            g.setColour(juce::Colour(active?0xff18604c:0xff9c3239));
+            g.setColour(juce::Colour(silver?(active?0xff18604c:0xff9c3239):(active?0xff9eddb7:0xfff3a6a6)));
             g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
             // Only actual connection state, no fabricated local audio status.
             g.drawFittedText(active?"Terhubung":"Terputus",status,juce::Justification::centredRight,1,.8f);
@@ -129,9 +132,9 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         bool active=false;
     };
 public:
-    NativeRemoteFullMixerWindow(std::shared_ptr<Helper> helper,const juce::String& identity):
-        juce::DocumentWindow("ArSonMix Remote - "+identity,juce::Colour(0xffc2c9cb),juce::DocumentWindow::allButtons,true),
-        content(std::move(helper),identity){
+    NativeRemoteFullMixerWindow(std::shared_ptr<Helper> helper,const juce::String& identity,bool silver=true):
+        juce::DocumentWindow("ArSonMix Remote - "+identity,juce::Colour(silver?0xffc2c9cb:0xff303132),juce::DocumentWindow::allButtons,true),
+        content(std::move(helper),identity,silver){
         setUsingNativeTitleBar(true);setResizable(true,false);
         setContentNonOwned(&content,false);setResizeLimits(760,620,3840,2160);
         centreWithSize(1280,1032);
@@ -139,6 +142,8 @@ public:
     ~NativeRemoteFullMixerWindow()override{clearContentComponent();}
     void closeButtonPressed()override{setVisible(false);} // hide, never revoke implicitly
     void present(){if(!isVisible())setVisible(true);toFront(true);content.visibleRefresh();}
+    void setSilverSkin(bool silver){content.setSilverSkin(silver);setBackgroundColour(juce::Colour(silver?0xffc2c9cb:0xff303132));}
+    void useOppositeSkin(const HardwareArtwork& local){setSilverSkin(!local.silverSkin());}
     void setSessionActive(bool active,bool device=false,bool roster=false){content.setActive(active,device,roster);}
     void observe(std::shared_ptr<const View> view){content.observe(std::move(view));}
     void acceptScalarAck(const armix::remote::HelperAck& a){content.scalarAck(a);}

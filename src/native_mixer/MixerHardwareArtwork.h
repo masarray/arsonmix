@@ -71,10 +71,10 @@ public:
     }
     const juce::Image& panCap() const noexcept {return pan;}
     const juce::Image& gainKnob() const noexcept {return gain;}
-    // Per-view material identity. Local artwork remains the exact approved
-    // dark hardware; a remote control surface owns a different cache.
-    void setRemoteSilver(bool enabled) noexcept { remoteSilver_=enabled; }
-    bool remoteSilver()const noexcept{return remoteSilver_;}
+    // Per-view material only; role/authorization lives in NativeMixerBank.
+    // Local and remote surfaces own independent artwork and cache their decks.
+    void setSilverSkin(bool enabled) noexcept { silverSkin_=enabled; }
+    bool silverSkin()const noexcept{return silverSkin_;}
     void drawRemoteBody(juce::Graphics& g,juce::Rectangle<int> b,juce::Point<int> grainOrigin={})const{
         if(b.isEmpty())return;
         paintSatinMetal(g,b.toFloat(),MetalFace::chassis,true,grainOrigin);
@@ -83,7 +83,7 @@ public:
         if(!b.isEmpty())paintSatinMetal(g,b.toFloat(),MetalFace::chassis,false,grainOrigin);
     }
     void drawChassisMaterial(juce::Graphics& g,juce::Rectangle<int> b,juce::Point<int> grainOrigin={})const{
-        if(remoteSilver_)drawRemoteBody(g,b,grainOrigin);else drawLocalBody(g,b,grainOrigin);
+        if(silverSkin_)drawRemoteBody(g,b,grainOrigin);else drawLocalBody(g,b,grainOrigin);
     }
     // Shipped WebView --armix-chassis: one unbroken grain/tint on each
     // strip. Individual controls seat into the plate; they do not repaint
@@ -91,7 +91,7 @@ public:
     void drawConsoleChassis(juce::Graphics& g,juce::Rectangle<int> b,juce::Point<int> grainOrigin={})const{
         if(b.isEmpty())return;
         drawChassisMaterial(g,b,grainOrigin);
-        g.setColour(juce::Colour(remoteSilver_?0xff797b7d:0xff1d1e1f));
+        g.setColour(juce::Colour(silverSkin_?0xff797b7d:0xff1d1e1f));
         g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
     }
     // Same original tile, base and translucent tint stops as approved satin fader deck.
@@ -114,7 +114,7 @@ public:
     // Painted into the cached deck; no blur or repaint work on meter ticks.
     void drawFaderDeck(juce::Graphics& g,juce::Rectangle<int> b,juce::Point<int> grainOrigin={})const{
         if(b.isEmpty())return;
-        paintSatinMetal(g,b.toFloat(),MetalFace::seat,remoteSilver_,grainOrigin);
+        paintSatinMetal(g,b.toFloat(),MetalFace::seat,silverSkin_,grainOrigin);
         g.setColour(juce::Colour(0xff101214));
         g.fillRect(b.removeFromTop(1));
         if(b.isEmpty())return;
@@ -140,7 +140,7 @@ public:
     // the chassis grain, with a shallow seat instead of a solid white edge.
     void drawSwitchSocket(juce::Graphics& g,juce::Rectangle<int> b,juce::Point<int> grainOrigin={}) const {
         if(b.isEmpty())return;
-        paintSatinMetal(g,b.toFloat(),MetalFace::chassis,remoteSilver_,grainOrigin);
+        paintSatinMetal(g,b.toFloat(),MetalFace::chassis,silverSkin_,grainOrigin);
         // Shallow mechanical seat: only neutral shadow, no other paint colour.
         g.setColour(juce::Colour(0x10000000));g.fillRect(b);
         rackEdges(g,b,0x66000000,0x66000000,0x27ffffff,0x28ffffff);
@@ -179,7 +179,7 @@ public:
             g.setGradientFill(juce::ColourGradient(juce::Colour(0xa6090b0c),side.getTopLeft(),
                  juce::Colour(0x00090b0c),side.getTopRight(),false));g.fillRect(side);
         }
-        paintSatinMetal(g,tray.toFloat(),MetalFace::chassis,remoteSilver_,grainOrigin);
+        paintSatinMetal(g,tray.toFloat(),MetalFace::chassis,silverSkin_,grainOrigin);
         rackEdges(g,tray,0x30ffffff,0x24000000,0x24000000,0x88000000);
     }
     // Assembled /preview/ FX rack v2: original 256x128 grain under the
@@ -263,7 +263,7 @@ public:
         juce::Graphics::ScopedSaveState saved(g);
         juce::Path mask;mask.addRoundedRectangle(bounds,3.0f);
         g.reduceClipRegion(mask);
-        paintSatinMetal(g,bounds,MetalFace::pocket,remoteSilver_,grainOrigin);
+        paintSatinMetal(g,bounds,MetalFace::pocket,silverSkin_,grainOrigin);
         // Directional inset contact shadows and a grazing reflection on the
         // opposing lip. This is baked into the existing static fader deck;
         // no blur image, extra allocation or work on meter/drag updates.
@@ -293,7 +293,7 @@ public:
         (effects?fx:route)->drawWithin(g,bounds,juce::RectanglePlacement::centred,1.f);
     }
     void drawSectionGlyph(juce::Graphics& g, int section, juce::Point<float> centre) const {
-        const auto* glyph=remoteSilver_?(section==2?remoteRailWire.get():section==1?remoteRailFx.get():remoteRailRoute.get()):
+        const auto* glyph=silverSkin_?(section==2?remoteRailWire.get():section==1?remoteRailFx.get():remoteRailRoute.get()):
             (section==2?rail_wire.get():section==1?rail_fx.get():rail_route.get());
         drawExactGlyph(g,glyph,centre,16.f);
     }
@@ -479,7 +479,7 @@ private:
         if(!drawable) throw std::runtime_error("Invalid source rail SVG");
         return drawable;
     }
-    bool remoteSilver_=false;
+    bool silverSkin_=false;
     const juce::Image keys,pfl,silver,rose,pan,gain,grain,rackHeader,rackWell,rackRowOn,rackRowOff,rackAdd;
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;

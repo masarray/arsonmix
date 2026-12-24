@@ -1625,6 +1625,7 @@ public:
             nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
             remoteHelp_->onCloseWorkspace=[this]{if(nativeMixerHost_)nativeMixerHost_->closeRemoteWorkspace();};
             remoteHelp_->onSessionActivity=[this](bool active){if(nativeMixerHost_)nativeMixerHost_->setRemoteSessionActive(active);};
+            nativeMixerHost_->onMixerSkinChanged=[this]{if(remoteHelp_)remoteHelp_->refreshOppositeSkin();};
         }
 #endif
         nativeMixerHost_->setMixerPreferredZoom(mixerZoom_.preferredPercent());

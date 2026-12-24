@@ -35,8 +35,8 @@ int main(int argc,char** argv){
     parent.setContentNonOwned(&mixer,false);parent.centreWithSize(1078,890);parent.setVisible(true);
     mixer.setSize(1078,890);
     auto& art=mixer.nativeSurface().artwork();
-    // Material is a view-local immutable raster/gradient, not a skin toggle
-    // on shared local assets. Test optical distinction and horizontal grain
+    // Material is view-local; selecting one skin does not mutate another
+    // view's assets. Test optical distinction and horizontal grain
     // in addition to the assembled native helper screenshots below.
     const auto material=[](const HardwareArtwork& artwork,int face){
         juce::Image image(juce::Image::RGB,128,256,true);juce::Graphics g(image);
@@ -47,7 +47,7 @@ int main(int argc,char** argv){
         return image;
     };
     const auto localMaterialBefore=material(art,0);
-    HardwareArtwork remoteMaterial;remoteMaterial.setRemoteSilver(true);
+    HardwareArtwork remoteMaterial;remoteMaterial.setSilverSkin(true);
     const auto bodyMetal=material(remoteMaterial,0),seatMetal=material(remoteMaterial,1),pocketMetal=material(remoteMaterial,2);
     const auto localMaterialAfter=material(art,0),localSeat=material(art,1),localPocket=material(art,2);
     const auto tone=[](const juce::Image& image,int x,int y){
@@ -66,7 +66,7 @@ int main(int argc,char** argv){
         const auto local=tone(localMaterialBefore,x,y);
         localHorizontal+=std::abs(local-tone(localMaterialBefore,x+1,y));localVertical+=std::abs(local-tone(localMaterialBefore,x,y+1));++samples;
     }
-    require(localUnchanged&&!art.remoteSilver(),"remote material leaves local graphite pixels unchanged");
+    require(localUnchanged&&!art.silverSkin(),"remote material leaves local graphite pixels unchanged");
     const auto bodyLevel=mean(bodyMetal),seatLevel=mean(seatMetal),pocketLevel=mean(pocketMetal);
     std::cout<<"ARSONLINK_REMOTE_MATERIAL_LEVELS "<<bodyLevel<<" "<<seatLevel<<" "<<pocketLevel
              <<" GRAIN_XY "<<horizontal/samples<<" "<<vertical/samples<<"\n";
@@ -323,12 +323,25 @@ int main(int argc,char** argv){
     NativeRemoteFullMixerWindow full(incoming,"TEST-HOST");
     full.setSize(1280,1032);full.setSessionActive(true);full.observe(remoteView);full.present();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-    require(full.nativeSurface().visibleStrips()>=5&&full.nativeSurface().artwork().remoteSilver()&&!art.remoteSilver(),
+    require(full.nativeSurface().visibleStrips()>=5&&full.nativeSurface().artwork().silverSkin()&&!art.silverSkin(),
             "full real native bank and isolated silver artwork");
     png(full,out.getChildFile("arsonlink-native-full-1280.png"));
     full.setSize(1078,890);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
     png(full,out.getChildFile("arsonlink-native-full-1078.png"));
+    // Same production opposite-skin method, while the real authenticated
+    // remote session remains active and the native bank stays intact.
+    int skinNotifications=0;
+    mixer.onMixerSkinChanged=[&]{++skinNotifications;full.useOppositeSkin(mixer.nativeSurface().artwork());};
+    const auto initialStrips=full.nativeSurface().visibleStrips();
+    mixer.setMixerSilverSkin(true);
+    require(mixer.nativeSurface().silverSkin()&&!full.nativeSurface().silverSkin()&&skinNotifications==1&&
+        full.nativeSurface().visibleStrips()==initialStrips&&incoming->phase()==armix::remote::HelperPhase::active,
+        "local silver switches existing live remote to graphite without rebuilding controls or session");
+    mixer.setMixerSilverSkin(true);require(skinNotifications==1,"same skin selection makes no cache invalidation");
+    png(full,out.getChildFile("arsonlink-remote-graphite-1078.png"));
+    full.setSize(1280,1032);juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+    png(full,out.getChildFile("arsonlink-remote-graphite-1280.png"));
     std::vector<HardwareKey*> fullMuteKeys;keys(full.nativeSurface(),fullMuteKeys);
     auto actualMute=std::find_if(fullMuteKeys.begin(),fullMuteKeys.end(),[](auto* k){
         for(auto* c=k->getParentComponent();c;c=c->getParentComponent())
@@ -347,6 +360,12 @@ int main(int argc,char** argv){
     }
     require(nativeHelperWrites==1&&(*actualMute)->acceptedFace()==KeyFace::on,
         "native full mixer click reaches actual authenticated host exactly once and settles by accepted readback");
+
+    mixer.setMixerSilverSkin(false);
+    require(!mixer.nativeSurface().silverSkin()&&full.nativeSurface().silverSkin()&&skinNotifications==2&&
+        (*actualMute)->acceptedFace()==KeyFace::on&&incoming->phase()==armix::remote::HelperPhase::active,
+        "switch back restores opposite silver without changing accepted remote MUTE or session");
+    mixer.onMixerSkinChanged={};
 
     full.closeButtonPressed();require(incoming->phase()==armix::remote::HelperPhase::active,
         "closing helper native window never revokes authorized host");
@@ -598,20 +617,41 @@ int main(int argc,char** argv){
     // support/password/phone interaction tests: no focus or asynchronous
     // local assistant events can interfere with the credential test lane.
     {
-        NativeMixerHostSurface localVisual([](juce::var){});
+        const auto prefs=out.getChildFile("private-skin-test-layout.json");prefs.deleteFile();
+        NativeMixerHostSurface localVisual([](juce::var){},prefs);
         juce::DocumentWindow visualWindow("Local graphite test mixer",juce::Colours::black,0);
         visualWindow.setContentNonOwned(&localVisual,false);visualWindow.centreWithSize(1280,1032);visualWindow.setVisible(true);
         localVisual.setSize(1280,1032);
         localVisual.nativeSurface().snapshot(localVisualSnapshot);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-        require(localVisual.nativeSurface().visibleStrips()>=5&&!localVisual.nativeSurface().artwork().remoteSilver(),"actual local graphite mixer strip bank");
+        require(localVisual.nativeSurface().visibleStrips()>=5&&!localVisual.nativeSurface().artwork().silverSkin(),"actual local graphite mixer strip bank");
         png(localVisual,out.getChildFile("arsonlink-local-graphite-1280.png"));
         visualWindow.setSize(1078,890);localVisual.setSize(1078,890);
         localVisual.nativeSurface().snapshot(localVisualSnapshot);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
         png(localVisual,out.getChildFile("arsonlink-local-graphite-1078.png"));
+        localVisual.setMixerSilverSkin(true);
+        require(localVisual.nativeSurface().silverSkin(),"actual populated local mixer switches to silver");
+        png(localVisual,out.getChildFile("arsonlink-local-silver-1078.png"));
+        visualWindow.setSize(1280,1032);localVisual.setSize(1280,1032);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        png(localVisual,out.getChildFile("arsonlink-local-silver-1280.png"));
+        {
+            NativeMixerSurface restarted({},prefs);
+            require(restarted.silverSkin(),"saved local silver restored to freshly constructed surface");
+            const auto fold=restarted.routingBank().foldState();
+            restarted.setSilverSkin(false);
+            require(restarted.routingBank().foldState().route==fold.route&&restarted.routingBank().foldState().effects==fold.effects,
+                "skin selection does not alter folds");
+        }
+        {
+            NativeMixerSurface restarted({},prefs);
+            require(!restarted.silverSkin(),"saved local graphite restored on next fresh surface");
+        }
+        prefs.deleteFile();
         visualWindow.clearContentComponent();visualWindow.setVisible(false);
     }
 
+    std::cout<<"ARSONLINK_NATIVE_SKIN_SWITCH_PERSISTENCE_LIVE_OPPOSITE_PASS\n";
     std::cout<<"ARSONLINK_NATIVE_UI_RASTER_LOCAL_FADER_PASS\n";
 }
