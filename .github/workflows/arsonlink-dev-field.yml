@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'ab107009c7f125399d5e38501b43c243fe840707' }}
+          github.event.before == '4d01b2b0edcbe6a6faef30e60a5031073c1fb6e1' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -24,7 +24,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 8
+          # Cumulative draft history is deeper than any fixed checkout depth.
+          # Retain commit ancestry, lazily fetch only needed historical blobs.
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Verify exact source and existing canonical GUI contracts
         shell: pwsh
