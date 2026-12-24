@@ -128,9 +128,12 @@ public:
             g.setFont(readoutFont());
             g.setColour(colour);g.drawText(text,readout,just);
         }
-        drawClipLamps(g);
-        drawMeter(g,0);
-        if(state.stereo)drawMeter(g,1);
+        // A fader/readout-only invalidation need not execute LED painting.
+        if(g.clipRegionIntersects(meterClipDirty()))drawClipLamps(g);
+        if(g.clipRegionIntersects(meterDirty())){
+            drawMeter(g,0);
+            if(state.stereo)drawMeter(g,1);
+        }
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if(!state.available||!state.channel||!e.mods.isLeftButtonDown()||!travel().expanded(8,27).contains(e.position))return;
