@@ -18,6 +18,8 @@ on:
       - 'tests/remote_browser_transport_test.cpp'
       - 'engine/browser/BrowserMediaTransport.h'
       - 'tests/remote_native_player_roundtrip_test.cpp'
+      - 'tests/remote_native_scene_gateway_test.cpp'
+      - 'tests/remote_native_scene_roundtrip_test.cpp'
       - 'tests/remote_player_transport_test.cpp'
       - 'engine/remote/RemotePlayerTransport.h'
       - 'tests/remote_linked_ownership_test.cpp'
@@ -102,7 +104,7 @@ jobs:
           c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core.cpp -o "$RUNNER_TEMP/arsonlink-juce-core.o"
           c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core_CompilationTime.cpp -o "$RUNNER_TEMP/arsonlink-juce-time.o"
           c++ "${flags[@]}" -c src/remote/LanTransport.cpp $(pkg-config --cflags openssl) -o "$RUNNER_TEMP/arsonlink-transport.o"
-          for test in remote_native_adapter_test remote_native_detail_test remote_native_param_test remote_native_roster_test remote_native_device_gateway_test remote_native_admin_roundtrip_test remote_native_browser_roundtrip_test remote_browser_transport_test remote_native_player_roundtrip_test remote_linked_ownership_test remote_native_canonical_view_test remote_native_surface_bridge_test; do
+          for test in remote_native_adapter_test remote_native_detail_test remote_native_param_test remote_native_roster_test remote_native_device_gateway_test remote_native_admin_roundtrip_test remote_native_browser_roundtrip_test remote_browser_transport_test remote_native_player_roundtrip_test remote_native_scene_gateway_test remote_native_scene_roundtrip_test remote_linked_ownership_test remote_native_canonical_view_test remote_native_surface_bridge_test; do
             c++ "${flags[@]}" "tests/$test.cpp" "$RUNNER_TEMP/arsonlink-juce-core.o" "$RUNNER_TEMP/arsonlink-juce-time.o" "$RUNNER_TEMP/arsonlink-transport.o" "$RUNNER_TEMP/arsonlink-pake.o" "$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a" $(pkg-config --cflags --libs openssl) -ldl -lrt -o "$RUNNER_TEMP/$test"
             timeout 90s "$RUNNER_TEMP/$test"
           done

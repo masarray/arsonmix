@@ -1674,6 +1674,8 @@ public:
             });
             remoteHelp_->setPlayerTransport([this]{return remotePlayerTransportSnapshot();},
                 [this](armix::remote::PlayerTransportOperation operation){return dispatchRemotePlayerTransport(operation);});
+            remoteHelp_->setSceneTransport([this]{return remoteSceneHostState();},
+                [this](const juce::var& request){onAction(request);});
             nativeMixerHost_->setRemoteHelpWorkspace(&remoteHelp_->workspace(),&remoteHelp_->toolbar());
             nativeMixerHost_->onRemoteWorkspaceOpen=[this]{if(remoteHelp_)remoteHelp_->open();};
             nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
@@ -14937,6 +14939,9 @@ private:
     }
 
     void publishNativeShowReceipt(const juce::String& event,juce::var ack){
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_&&remoteHelp_->acceptSceneReceipt(event,ack))return;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         // The native renderer may never have created a WebView. A worker
         // receipt must still reach the originating Show library.
@@ -14969,6 +14974,23 @@ private:
         emitNotice(error.isEmpty()?"Verified ChannelId Show operation complete · OUTPUT remains MUTED":
                                   "ChannelId Show unchanged: "+error,error.isNotEmpty());
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::optional<armix::remote::SceneHostState> remoteSceneHostState(){
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
+        const auto stamp=engine_.sessionCheckpointStamp();
+        armix::remote::SceneHostState state;
+        state.workspace=workspaceGeneration_;state.device=stamp.epoch;state.graph=stamp.graph;
+        state.output=engine_.outputArmRevision();state.outputsDisarmed=engine_.allOutputsDisarmed();
+        state.canBrowse=!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
+        // Preserve the actual modern ChannelId Show capture/recall contract.
+        // Browse still works without active audio; mutations never auto-mute.
+        const auto lab=engine_.status().getProperty("dryRoutingLab",{});
+        const bool canonical=bool(lab.getProperty("nativeChannelIdPcmActive",false));
+        const bool ready=canonical&&state.canBrowse&&stamp.epoch&&stamp.graph&&channelShowCurrent(stamp)&&state.outputsDisarmed;
+        state.canSave=ready&&!vendorSafeRecoveryActive()&&!engine_.hasRuntimeFxFault();
+        state.canRecall=ready;return state;
+    }
+#endif
     bool channelShowCurrent(const armix::session::CheckpointStamp& stamp) {
         return !sessionLifecycleShuttingDown_&&!deviceApply_.busy()&&
             !studioBackupBusy_&&!catalog_.busy()&&!mixerSessionWorker_.busy()&&
@@ -18300,6 +18322,8 @@ private:
             action=="playerRemoveSong"||action=="playerUndoRemove"||action=="playerQueueNext"||action=="playerQueueAppend"||
             action=="playerQueueRemove"||action=="playerQueueMove"||action=="playerLoopToggle"||action=="playerCueGoIn"))
             remoteHelp_->localPlayerIntent();
+        if(remoteHelp_&&!nativeShowBusy_&&(action=="routingDryShowSave"||action=="routingDryShowRecall"||action=="routingDryShowRecover"))
+            remoteHelp_->localSceneIntent();
 #endif
 #if defined(_WIN32)
         if(action=="applicationInputList"||action=="applicationInputSelect"||action=="applicationInputStop")

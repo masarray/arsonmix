@@ -95,6 +95,12 @@ public:
         host_.setPlayerTransport(std::move(read),std::move(dispatch));
     }
     void localPlayerIntent(){host_.noteLocalPlayerIntent();}
+    void setSceneTransport(armix::remote::NativeRemoteSceneGateway::Read read,armix::remote::NativeRemoteSceneGateway::Dispatch dispatch){
+        host_.setSceneTransport(std::move(read),std::move(dispatch));
+    }
+    void localSceneIntent(){host_.noteLocalSceneIntent();}
+    bool acceptSceneReceipt(const juce::String& event,const juce::var& ack){return host_.acceptSceneReceipt(event,ack);}
+
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
     void localDeviceIntent(const juce::String& id){host_.localDeviceIntent(id);}
     void service(bool controlDispatch){
