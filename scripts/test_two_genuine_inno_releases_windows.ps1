@@ -35,6 +35,7 @@ $nativeBeta9=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/nat
 $nativeBeta10=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta10'
 $nativeBeta11=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta11'
 $nativeBeta12=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta12'
+$nativeBeta13=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta13'
 if($WebViewBeta){
     if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cnotin @('v0.5.0-beta.2','v0.5.0-beta.3')){
         throw 'WebView Beta migration requires the exact official profile'
@@ -55,7 +56,7 @@ if($NativeSvgPreview) {
        $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
        ($env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -and
         -not ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:GITHUB_BASE_REF -ceq 'main' -and
-              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta([789]|10|11|12)$' -and
+              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta([789]|10|11|12|13)$' -and
               $env:ARMIX_NATIVE_RC_VERSION -ceq ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')))) -or
        [string]::IsNullOrWhiteSpace($NativeEvidenceDir)) {
         throw 'Native migration requires private, exact-source PR qualification'
@@ -86,6 +87,25 @@ if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta -or $NativeSvgPrevi
         throw 'Candidate is not a verified Native SVG offline preview'
     }
 }
+if($nativeBeta13){
+    # Only the exact published standard-CEF Beta.12 is the migration input.
+    # Its independent runtime/app/Setup audits preceded the actual publication.
+    $audits=@(
+        @{run=51280980975;head='0d8d72cf689ed3f36a1fe6ad539d4f3e59744e69';branch='qualification/standard-cef-candidate-av';path='.github/workflows/standard-cef-candidate-av.yml';job=158408301693;name='Verify and scan standard CEF candidate runtime (windows-11-arm)'},
+        @{run=51281391148;head='00ed12eb14e836352dd2cbcabe36b8b589c3f3b3';branch='qualification/standard-release-input-av';path='.github/workflows/standard-release-input-av.yml';job=158409694305;name='Verify immutable input beta12-app (windows-11-arm)'},
+        @{run=51284803142;head='0094c2223c0a5f40ff6b7a0218f3808d9bec870d';branch='qualification/standard-release-input-av';path='.github/workflows/standard-release-input-av.yml';job=158420993074;name='Verify immutable input beta12-setup (windows-11-arm)'}
+    )
+    foreach($expected in $audits){
+        $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)" -Headers $releaseHeaders -TimeoutSec 45
+        $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)/jobs" -Headers $releaseHeaders -TimeoutSec 45
+        if($audit.repository.full_name -cne $repo -or $audit.head_sha -cne $expected.head -or
+           $audit.head_branch -cne $expected.branch -or $audit.path -cne $expected.path -or
+           $audit.event -cne 'push' -or $audit.conclusion -cne 'success' -or
+           $jobs.total_count -ne 1 -or @($jobs.jobs | Where-Object {
+               $_.id -eq $expected.job -and $_.name -ceq $expected.name -and $_.conclusion -ceq 'success'
+           }).Count -ne 1){throw 'BETA13_BASELINE_SECURITY_QUALIFICATION_REQUIRED'}
+    }
+}
 if($nativeBeta12){
     # No execution of held Beta.10/11. Independently scan authentic Beta.9
     # runtime, application and exact official Setup before using its migration baseline.
@@ -114,6 +134,12 @@ if($NativeSvgPreview){
             tag='v0.5.0-beta.10'
             sha='a09af5e4a34ecaecb6b2c5d4e83d942b65e48799'
             installerSha='3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6'
+        })
+    }elseif($nativeBeta13){
+        $matrix=@(@{
+            tag='v0.5.0-beta.12'
+            sha='a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6'
+            installerSha='06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e'
         })
     }elseif($nativeBeta12){
         $matrix=@(@{
@@ -247,6 +273,8 @@ try {
         if($bridge){
             if($nativeBeta11 -and $tag -ceq 'v0.5.0-beta.10'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta10-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta13 -and $tag -ceq 'v0.5.0-beta.12'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta12-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }elseif($nativeBeta12 -and $tag -ceq 'v0.5.0-beta.9'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta9-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }elseif($nativeBeta10 -and $tag -ceq 'v0.5.0-beta.9'){
@@ -264,7 +292,7 @@ try {
     }
     if($NativeSvgPreview){
         $baseline=$downloaded[0]
-        $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta12){'Beta.9'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
+        $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta13){'Beta.12'}elseif($nativeBeta12){'Beta.9'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
         Run-Silent $baseline.installer "$previous baseline"
         Verify-Installed $baseline.sha "$previous baseline"
         Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline"
@@ -297,7 +325,7 @@ try {
             installedNativeGui='READY_NO_AUDIO'
             preservedUserFiles=$true
             manualRollback=$true
-            manualRollbackMethod=if($nativeBeta11){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'}elseif($nativeBeta12){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta10){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
+            manualRollbackMethod=if($nativeBeta11){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'}elseif($nativeBeta13){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'}elseif($nativeBeta12){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta10){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
             automaticRollback='NOT_TESTED'
             hardwareFat='PENDING'
             publicRelease=$false

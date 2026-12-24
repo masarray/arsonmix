@@ -52,14 +52,11 @@ public:
             const auto view=saved.getProperty("view",{}).toString();
             if(route.isBool()&&effects.isBool()&&wire.isBool()&&(view=="fx"||view=="gain"))
                 bank.setFold({bool(route),bool(effects),bool(wire),view=="gain"?ProcessingView::gain:ProcessingView::effects},false);
+            // Older local layout documents have no skin and retain graphite.
+            bank.setSilverSkin(saved.getProperty("skin",{}).toString()=="silver-chrome");
         }
         bank.onFoldChanged=[this](FoldState fold){
-            layoutViewport();
-            if(layoutPreferences.getFullPathName().isEmpty())return;
-            auto saved=std::make_unique<juce::DynamicObject>();
-            saved->setProperty("route",fold.route);saved->setProperty("effects",fold.effects);
-            saved->setProperty("wire",fold.wire);saved->setProperty("view",fold.view==ProcessingView::gain?"gain":"fx");
-            layoutPreferences.replaceWithText(juce::JSON::toString(juce::var(saved.release()),true));
+            layoutViewport();saveLayoutPreferences(fold);
         };
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
@@ -132,6 +129,11 @@ public:
     }
     void closeRouting(){closeNavigator();hideRoutingWindows();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
+    bool setSilverSkin(bool enabled){
+        if(!bank.setSilverSkin(enabled))return false;
+        saveLayoutPreferences(bank.foldState());repaint();return true;
+    }
+    bool silverSkin()const noexcept{return bank.routingArtwork().silverSkin();}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void toggleFxManager(){bank.toggleFxManager();}
     void setWorkflowGlobalFxFace(juce::Button& face){bank.setWorkflowGlobalFxFace(face);}
@@ -164,6 +166,16 @@ public:
     }
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
+    void saveLayoutPreferences(FoldState fold){
+        if(layoutPreferences.getFullPathName().isEmpty()||layoutPreferences.getParentDirectory().createDirectory().failed())return;
+        auto saved=std::make_unique<juce::DynamicObject>();
+        saved->setProperty("route",fold.route);saved->setProperty("effects",fold.effects);
+        saved->setProperty("wire",fold.wire);saved->setProperty("view",fold.view==ProcessingView::gain?"gain":"fx");
+        saved->setProperty("skin",silverSkin()?"silver-chrome":"dark-graphite");
+        juce::TemporaryFile temp(layoutPreferences);
+        if(temp.getFile().replaceWithText(juce::JSON::toString(juce::var(saved.release()),true)))
+            (void)temp.overwriteTargetFileWithTemporary();
+    }
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
         viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad,viewportDeckTop);}
     int viewportDeckTop=NativeMixerBank::workflowRibbonHeight;
@@ -595,6 +607,10 @@ private:
             menu.addSubMenu("Project",projectMenu);
             menu.addItem(1,juce::String::fromUTF8("Open mixer (.smix)…"));
             menu.addItem(2,juce::String::fromUTF8("Save mixer (.smix)…"));
+            auto skinMenu=makeApplicationSvgMenu(true);
+            skinMenu.addItem(23,"Dark Graphite",true,!native.silverSkin());
+            skinMenu.addItem(24,"Silver Chrome",true,native.silverSkin());
+            menu.addSubMenu("Mixer Skin",skinMenu);
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
@@ -618,7 +634,8 @@ private:
             }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||result<1||result>22)return;
+                    if(!safe||!safe->nativeActive()||result<1||result>24)return;
+                    if(result>=23){safe->setMixerSilverSkin(result==24);return;}
                     if(result==22){
                         safe->resized(); // recover the live owner and safe placement first
                         safe->smartIoToast.showAssistant(true);
@@ -714,6 +731,9 @@ public:
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
     NativeMixerSurface& nativeSurface(){return native;}
+    void setMixerSilverSkin(bool silver){
+        if(native.setSilverSkin(silver))repaint();
+    }
      NativeSoundPadStrip& showSoundPad(){
         if(!soundPad){
             soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());

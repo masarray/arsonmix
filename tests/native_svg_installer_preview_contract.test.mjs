@@ -101,3 +101,16 @@ test('Beta.12 standard profile is separate, proves filter absence, and never use
  assert.match(p,/StandardCefProduct=1/);
  assert.match(p,/obsolete optional profile fixture \(not executable\)/);
 });
+
+test('Beta.13 keeps standard CEF and verifies only exact scanned Beta.12 migration input', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta13'/);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta12','qualification\/native-windows-beta13'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta12','qualification\/native-windows-beta13'/);
+ assert.match(s,/if\(\$nativeBeta13\)\{[\s\S]*51280980975[\s\S]*51281391148[\s\S]*51284803142[\s\S]*BETA13_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta13\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.12'\s+sha='a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6'\s+installerSha='06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e'/);
+ assert.match(s,/elseif\(\$nativeBeta13 -and \$tag -ceq 'v0\.5\.0-beta\.12'\)[\s\S]*native-beta12-promotion-preflight/);
+ assert.match(s,/elseif\(\$nativeBeta13\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'\}/);
+});
