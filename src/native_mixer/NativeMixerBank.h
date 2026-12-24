@@ -2129,6 +2129,7 @@ public:
                 height=juce::jlimit(350,620,display->userArea.getHeight()-24);
             }
             fxManager=std::make_unique<NativeAuxiliaryWindow<NativeFxManager>>(*top,"Plugin Manager",art,width,height);
+            fxManager->panel.setRemoteCatalogueMode(remoteSessionMode);
             fxManager->panel.onShortcut=[this]{closeFxManager();};
             fxManager->panel.setLoadHandler([this](juce::String key){loadFxFromManager(std::move(key));});
             fxManager->onHidden=[this]{managerTarget.reset();};
@@ -3023,7 +3024,10 @@ private:
         auto picker=std::make_unique<NativeFxCatalogPicker>(
             c->name+juce::String::fromUTF8(" \xC2\xB7 FX ")+juce::String(slot+1),readFxChoices(catalog),
             catalog.getProperty("scanning",{})==juce::var(true),[safe,currentTarget,id,slot](juce::String key){
-                if(safe&&currentTarget().isEmpty())safe->send(id,"LOAD_INSERT",std::move(key),slot,true,/*openEditorAfterInsert=*/true);
+                if(safe&&currentTarget().isEmpty()){
+                    const bool editor=!safe->remoteSessionMode||!key.startsWith("host-vst3:");
+                    safe->send(id,"LOAD_INSERT",std::move(key),slot,true,/*openEditorAfterInsert=*/editor);
+                }
             },[safe,id]{if(safe)safe->openFxManager(id);},currentTarget);
         auto* content=picker.get();
         auto clip=getLocalBounds();

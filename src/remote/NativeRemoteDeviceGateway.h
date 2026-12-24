@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "../native_mixer/NativeAudioPinDraft.h"
 
 namespace armix::remote {
 // CONTROL-thread only. All device authority and hardware lifecycle remain in
@@ -24,7 +25,12 @@ public:
     using LocalOwns = std::function<bool()>;
     enum class Result { unknown,pending,acceptedLive,acceptedMuted,rejected,restoredLive,
         restoredMuted,needsRemap,recoveryRequired,deviceReadyMixerPending,superseded,outcomeUnknown };
-    struct Choice { std::uint64_t backend{},capture{},playback{}; };
+    enum class ChoiceKind : std::uint8_t { endpoint,format,pins };
+    struct Choice {
+        std::uint64_t backend{},capture{},playback{};
+        ChoiceKind kind=ChoiceKind::endpoint;
+        std::uint64_t rateToken{},bufferToken{},inputMask{},outputMask{};
+    };
     struct Receipt {
         Result result=Result::unknown;
         bool activeOpen=false, authorized=false, mixerBound=false, outputMuted=true, stale=true;
@@ -84,6 +90,22 @@ public:
             o.setProperty("capture",juce::var(ins));o.setProperty("playback",juce::var(outs));rows.add(r);
         }
         d.setProperty("choices",juce::var(rows));
+        // Capabilities belong to the currently opened, verified driver only.
+        // New endpoint selection still negotiates driver defaults first.
+        if(const auto draft=armix::native_mixer::AudioPinDraft::read(inventory)){
+            juce::var hardware(new juce::DynamicObject());auto& h=*hardware.getDynamicObject();
+            const auto allowed=ready(inventory)&&!busy()&&!locallyOwned()&&build_&&apply_;
+            h.setProperty("canFormat",allowed);h.setProperty("canPins",allowed&&active.getProperty("authorized",{})==juce::var(true));
+            h.setProperty("rates",formatList(active.getProperty("rates",{}),8000,384000,false));
+            h.setProperty("buffers",formatList(active.getProperty("buffers",{}),16,8192,true));
+            for(std::size_t side=0;side<2;++side){
+                juce::Array<juce::var> names;
+                for(const auto& n:draft->names[side])names.add(label(n));
+                h.setProperty(side?"outputNames":"inputNames",juce::var(names));
+                h.setProperty(side?"enabledOutputs":"enabledInputs",armix::native_mixer::AudioPinDraft::pins(draft->installed[side]));
+            }
+            d.setProperty("hardware",hardware);
+        }
         return packet;
     }
     bool begin(std::uint64_t ticket,std::uint64_t workspace,std::uint64_t rev,
@@ -96,11 +118,15 @@ public:
         auto selected=resolve(choice);
         if(!selected)return false;
         const auto active=inventory.getProperty("active",{});
-        // No gratuitous reopen or pin remap on an already-selected device.
-        if(active.getProperty("open",{})==juce::var(true)&&
+        const bool same=active.getProperty("open",{})==juce::var(true)&&
            active.getProperty("backend",{})==juce::var(selected->backend)&&
            active.getProperty("captureDevice",{})==juce::var(selected->capture)&&
-           active.getProperty("playbackDevice",{})==juce::var(selected->playback))return false;
+           active.getProperty("playbackDevice",{})==juce::var(selected->playback);
+        // Endpoint, format and pin-mask transactions are intentionally
+        // distinct. A different device has not yet advertised capabilities.
+        if(choice.kind==ChoiceKind::endpoint){
+            if(same||choice.rateToken||choice.bufferToken||choice.inputMask||choice.outputMask)return false;
+        }else if(!same||!advancedRequest(inventory,choice,*selected,"arsonlink-validate").isObject())return false;
         if(serial_==std::numeric_limits<std::uint64_t>::max())return false;
         requestId_="arsonlink-io-"+decimal(++serial_);
         ticket_=ticket;workspace_=workspace;pendingRevision_=rev;pendingChoice_=choice;pendingSelected_=*selected;
@@ -125,11 +151,18 @@ public:
         if(!ready(inventory)||pendingRevision_!=revision_||!selected){
             abandon(Result::rejected);return;
         }
-        auto request=build_(inventory,selected->backend,selected->capture,selected->playback,0.,0,requestId_);
-        if(!request.isObject()||request.getProperty("action",{})!=juce::var("audioDeviceApply")||
+        auto request=choiceRequest(inventory,pendingChoice_,*selected,requestId_);
+        if(!request.isObject()||request.getProperty("action",{})!=juce::var(pendingChoice_.kind==ChoiceKind::pins?"nativeAudioPinsApply":"audioDeviceApply")||
            request.getProperty("requestId",{})!=juce::var(requestId_)||
            request.getProperty("expectedDeviceGeneration",{})!=inventory.getProperty("active",{}).getProperty("deviceGeneration",{})){
             abandon(Result::rejected);return;
+        }
+        const auto cfg=request.getProperty("config",{});
+        pendingRate_=double(cfg.getProperty("sampleRate",{}));pendingBuffer_=int(cfg.getProperty("bufferSize",{}));
+        if(pendingChoice_.kind!=ChoiceKind::endpoint){
+            const auto inputs=maskFrom(cfg.getProperty("enabledInputs",{})),outputs=maskFrom(cfg.getProperty("enabledOutputs",{}));
+            if(!inputs||!outputs){abandon(Result::rejected);return;}
+            pendingInputMask_=*inputs;pendingOutputMask_=*outputs;
         }
         dispatched_=true; // nested JUCE dispatch must not re-enter this request
         apply_(request);
@@ -151,12 +184,15 @@ public:
         const bool exact=active.getProperty("backend",{})==juce::var(pendingSelected_.backend)&&
             active.getProperty("captureDevice",{})==juce::var(pendingSelected_.capture)&&
             active.getProperty("playbackDevice",{})==juce::var(pendingSelected_.playback);
+        const bool formatExact=pendingChoice_.kind==ChoiceKind::endpoint||
+            (r.rate==pendingRate_&&r.buffer==pendingBuffer_);
+        const bool masksExact=pendingChoice_.kind==ChoiceKind::endpoint||matchesMasks(active,pendingInputMask_,pendingOutputMask_);
         if(ok==juce::var(true)){
             // Native acceptance is not proof of a physically audible speaker.
             // Only fresh actual state can qualify a live bound, unmuted route.
-            if(exact&&state=="ACCEPTED_LIVE"&&r.activeOpen&&r.authorized&&r.mixerBound&&!r.outputMuted)
+            if(exact&&formatExact&&masksExact&&state=="ACCEPTED_LIVE"&&r.activeOpen&&r.authorized&&r.mixerBound&&!r.outputMuted)
                 r.result=Result::acceptedLive;
-            else if(exact&&state=="ACCEPTED_MUTED"&&r.activeOpen&&!r.stale&&r.outputMuted)
+            else if(exact&&formatExact&&masksExact&&state=="ACCEPTED_MUTED"&&r.activeOpen&&!r.stale&&r.outputMuted)
                 r.result=Result::acceptedMuted;
             else r.result=Result::outcomeUnknown;
         }else if(state=="RESTORED_LIVE")r.result=Result::restoredLive;
@@ -187,6 +223,55 @@ private:
             active.getProperty("driverReadbackStale",{})==juce::var(false)&&
             (gen.isInt()||gen.isInt64()||gen.isDouble())&&std::isfinite(g)&&g>=0&&std::floor(g)==g;
     }
+    static juce::var formatList(const juce::var& values,double minimum,double maximum,bool integral){
+        juce::Array<juce::var> result;
+        if(values.isArray())for(const auto& v:*values.getArray()){
+            const auto n=number(v,minimum,maximum);
+            if(n>0&&(!integral||std::floor(n)==n)&&!result.contains(juce::var(n))&&result.size()<64)result.add(n);
+        }
+        return juce::var(result);
+    }
+    static std::optional<std::uint64_t> maskFrom(const juce::var& values){
+        const auto mask=armix::native_mixer::AudioPinDraft::parseMask(values,64);
+        return mask?std::optional<std::uint64_t>(mask->to_ullong()):std::nullopt;
+    }
+    static bool matchesMasks(const juce::var& a,std::uint64_t in,std::uint64_t out){
+        return maskFrom(a.getProperty("enabledInputs",{}))==std::optional<std::uint64_t>(in)&&
+               maskFrom(a.getProperty("enabledOutputs",{}))==std::optional<std::uint64_t>(out);
+    }
+    juce::var advancedRequest(const juce::var& inventory,Choice choice,const Selected& selected,const juce::String& id){
+        using Draft=armix::native_mixer::AudioPinDraft;
+        auto draft=Draft::read(inventory);if(!draft)return {};
+        const auto& a=draft->opened;
+        if(a.getProperty("backend",{})!=juce::var(selected.backend)||
+           a.getProperty("captureDevice",{})!=juce::var(selected.capture)||
+           a.getProperty("playbackDevice",{})!=juce::var(selected.playback))return {};
+        if(choice.kind==ChoiceKind::pins){
+            if(choice.rateToken||choice.bufferToken||a.getProperty("authorized",{})!=juce::var(true))return {};
+            draft->staged={Draft::Mask(choice.inputMask),Draft::Mask(choice.outputMask)};
+            for(std::size_t side=0;side<2;++side)for(int i=draft->names[side].size();i<64;++i)
+                if(draft->staged[side].test(std::size_t(i)))return {};
+            return draft->request(id); // canonical same-format pin owner
+        }
+        if(choice.kind!=ChoiceKind::format||choice.inputMask||choice.outputMask)return {};
+        const auto rates=formatList(a.getProperty("rates",{}),8000,384000,false),buffers=formatList(a.getProperty("buffers",{}),16,8192,true);
+        if((choice.rateToken&&choice.rateToken>std::uint64_t(rates.size()))||
+           (choice.bufferToken&&choice.bufferToken>std::uint64_t(buffers.size())))return {};
+        const auto rate=choice.rateToken?double(rates[int(choice.rateToken-1)]):double(a.getProperty("rate",{}));
+        const auto buffer=choice.bufferToken?int(double(buffers[int(choice.bufferToken-1)])):int(a.getProperty("buffer",{}));
+        if(rate==double(a.getProperty("rate",{}))&&buffer==int(a.getProperty("buffer",{})))return {};
+        auto request=build_(inventory,selected.backend,selected.capture,selected.playback,rate,buffer,id);
+        auto config=request.getProperty("config",{});auto* cfg=config.getDynamicObject();if(!cfg)return {};
+        // Format-only apply must not reset the operator's existing pin mask.
+        cfg->setProperty("enableAllDevicePins",false);cfg->removeProperty("useStereoPlayback");
+        cfg->setProperty("enabledInputs",Draft::pins(draft->installed[0]));
+        cfg->setProperty("enabledOutputs",Draft::pins(draft->installed[1]));
+        return request;
+    }
+    juce::var choiceRequest(const juce::var& inventory,Choice choice,const Selected& selected,const juce::String& id){
+        if(choice.kind==ChoiceKind::endpoint)return build_(inventory,selected.backend,selected.capture,selected.playback,0.,0,id);
+        return advancedRequest(inventory,choice,selected,id);
+    }
     bool locallyOwned()const{return local_&&local_();}
     static juce::var endpoint(const Endpoint& e,bool active){
         juce::var p(new juce::DynamicObject());p.getDynamicObject()->setProperty("token",decimal(e.token));
@@ -199,7 +284,10 @@ private:
         const auto active=inv.getProperty("active",{}),types=inv.getProperty("types",{});
         juce::Array<juce::var> sig{juce::var(decimal(workspace)),types,active.getProperty("deviceGeneration",{}),
             active.getProperty("backend",{}),active.getProperty("captureDevice",{}),active.getProperty("playbackDevice",{}),
-            active.getProperty("open",{}),juce::var(ready(inv))};
+            active.getProperty("open",{}),active.getProperty("rate",{}),active.getProperty("buffer",{}),
+            active.getProperty("rates",{}),active.getProperty("buffers",{}),active.getProperty("inputNames",{}),
+            active.getProperty("outputNames",{}),active.getProperty("enabledInputs",{}),active.getProperty("enabledOutputs",{}),
+            active.getProperty("authorized",{}),juce::var(ready(inv))};
         auto next=juce::JSON::toString(juce::var(sig),true);
         if(next==signature_)return;
         signature_=std::move(next);choices_.clear();truncated_=false;
@@ -251,6 +339,7 @@ private:
     Inventory read_;Build build_;Apply apply_;Cancel cancel_;LocalOwns local_;
     std::uint64_t serial_=0,ticket_=0,workspace_=0,revision_=0,pendingRevision_=0;
     Choice pendingChoice_{};Selected pendingSelected_{};double started_=0;bool dispatched_=false,truncated_=false;
+    double pendingRate_=0.;int pendingBuffer_=0;std::uint64_t pendingInputMask_=0,pendingOutputMask_=0;
     Receipt receipt_;juce::String signature_,requestId_;std::vector<Backend> choices_;
 };
 } // namespace armix::remote

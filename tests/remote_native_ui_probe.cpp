@@ -329,6 +329,53 @@ int main(int argc,char** argv){
     full.setSize(1078,890);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
     png(full,out.getChildFile("arsonlink-native-full-1078.png"));
+    const auto remoteTab=[&](juce::DocumentWindow& window,const char* id){
+        return dynamic_cast<NativeWorkflowTab*>(window.getContentComponent()->findChildWithID(id));
+    };
+    const auto assertFullTabs=[&](juce::DocumentWindow& window){
+        static constexpr const char* ids[]={"arsonlink.full.tab.mixer","arsonlink.full.tab.browser","arsonlink.full.io",
+            "arsonlink.full.tab.effects","arsonlink.full.tab.routing","arsonlink.full.tab.scenes","arsonlink.full.tab.player",
+            "arsonlink.full.tab.record","arsonlink.full.tab.dlms","arsonlink.full.tab.remote"};
+        int right=0,selected=0;
+        for(auto id:ids){
+            auto* tab=remoteTab(window,id);require(tab&&tab->isShowing()&&tab->getWidth()>=52,
+                "each real shared workflow tab remains visible at compact and normal size");
+            require(tab->getX()>=right&&tab->getRight()<=window.getContentComponent()->getWidth(),
+                "nonoverlapping native tab hit boxes, no clipping");
+            right=tab->getRight();selected+=int(tab->getToggleState());
+        }
+        require(selected==1,"exactly one native remote workflow selected");
+    };
+    assertFullTabs(full);
+    const auto findRemoteControl=[](juce::Component& root,const juce::String& id,auto&& self)->juce::Component*{
+        if(root.getComponentID()==id)return &root;
+        for(int i=0;i<root.getNumChildComponents();++i)if(auto* c=self(*root.getChildComponent(i),id,self))return c;
+        return nullptr;
+    };
+    auto* browserTab=remoteTab(full,"arsonlink.full.tab.browser");require(browserTab,"browser workflow");
+    browserTab->onClick();
+    auto* browserControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.browser.playPause",findRemoteControl);
+    require(browserTab->getToggleState()&&browserControl&&browserControl->isShowing()&&!browserControl->isEnabled(),
+        "missing host Browser capability is never simulated by local browser");
+    png(full,out.getChildFile("arsonlink-native-browser-workflow.png"));
+    auto* routingTab=remoteTab(full,"arsonlink.full.tab.routing");routingTab->onClick();
+    auto* matrixControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.routing",findRemoteControl);
+    require(matrixControl&&matrixControl->isShowing()&&matrixControl->isEnabled()&&!browserControl->isShowing(),
+        "routing ribbon exposes existing actual native matrix, hides previous tools");
+    png(full,out.getChildFile("arsonlink-native-routing-workflow.png"));
+    auto* fxTab=remoteTab(full,"arsonlink.full.tab.effects");fxTab->onClick();
+    auto* pluginControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.plugins",findRemoteControl);
+    require(pluginControl&&pluginControl->isShowing()&&pluginControl->isEnabled()&&!matrixControl->isShowing(),
+        "Effects shows real host-catalog Plugin Manager, no local plugin owner");
+    png(full,out.getChildFile("arsonlink-native-effects-workflow.png"));
+    auto* playerTab=remoteTab(full,"arsonlink.full.tab.player");playerTab->onClick();
+    auto* playerControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.player.toggle",findRemoteControl);
+    require(playerControl&&playerControl->isShowing()&&!playerControl->isEnabled()&&!pluginControl->isShowing(),
+        "Player opens shared transport ribbon without a local media owner");
+    png(full,out.getChildFile("arsonlink-native-player-workflow.png"));
+    remoteTab(full,"arsonlink.full.tab.mixer")->onClick();
+    require(nativeHelperWrites==0,"tab navigation never mutates host");
+
     // Same production opposite-skin method, while the real authenticated
     // remote session remains active and the native bank stays intact.
     int skinNotifications=0;
@@ -406,6 +453,12 @@ int main(int argc,char** argv){
     auto* header=offlineFull.getContentComponent();
     auto* audioIo=header->findChildWithID("arsonlink.full.io");
     require(audioIo&&audioIo->isShowing()&&audioIo->isEnabled(),"audio setup remains accessible offline");
+    assertFullTabs(offlineFull);
+    int requestedDevicePanel=0;offlineFull.onOpenDevice()=[&]{++requestedDevicePanel;};
+    remoteTab(offlineFull,"arsonlink.full.io")->onClick();
+    require(requestedDevicePanel==1,"offline Audio I/O tab opens the actual supplied device port once");
+    png(offlineFull,out.getChildFile("arsonlink-native-offline-io-workflow.png"));
+    remoteTab(offlineFull,"arsonlink.full.tab.mixer")->onClick();
     const auto dragHeader=[&](juce::Component& h,juce::DocumentWindow& w){
         auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto previousPointer=source.getScreenPosition();
@@ -666,13 +719,49 @@ int main(int argc,char** argv){
     device.observe(dv);png(device,out.getChildFile("arsonlink-device.png"));
     std::vector<juce::ComboBox*> combos;juce::Button* applyDevice=nullptr;
     for(int n=0;n<device.getNumChildComponents();++n){
-        if(auto* b=dynamic_cast<juce::ComboBox*>(device.getChildComponent(n)))combos.push_back(b);
+        if(auto* b=dynamic_cast<juce::ComboBox*>(device.getChildComponent(n));b&&b->isVisible())combos.push_back(b);
         if(auto* b=dynamic_cast<juce::Button*>(device.getChildComponent(n));b&&b->getButtonText()=="Apply")applyDevice=b;
     }
     int ioCommands=0;device.onApply=[&](auto b,auto in,auto out){require(b==1&&in==2&&out==4,"actual selected device tokens");return std::uint64_t(++ioCommands);};
     require(combos.size()==3&&applyDevice,"actual device selection UI");combos[2]->setSelectedId(2,juce::sendNotificationSync);
     require(applyDevice->isEnabled(),"admitted device Apply");applyDevice->onClick();require(ioCommands==1,"one actual device request");
     device.ack(1,true,2);dv.revision=2;dv.playback="USB";device.observe(dv);
+    device.setSize(520,650);
+    dv.revision=3;dv.fence=2;dv.hardwareKnown=dv.canFormat=dv.canPins=true;dv.rate=48000;dv.buffer=480;
+    dv.rates={48000,96000};dv.buffers={128,480};dv.pinNames[0].add("Mic");dv.pinNames[0].add("Line");
+    dv.pinNames[1].add("Left");dv.pinNames[1].add("Right");dv.masks={1,3};
+    int formatCommands=0,pinCommands=0;
+    device.onApplyAdvanced=[&](armix::remote::NativeRemoteDeviceGateway::Choice q){
+        using K=armix::remote::NativeRemoteDeviceGateway::ChoiceKind;
+        require(q.backend==1&&q.capture==2&&q.playback==4,"same exact remote endpoint");
+        if(q.kind==K::format){require(q.rateToken==2&&q.bufferToken==1,"exact host format tokens");++formatCommands;return std::uint64_t(2);}
+        require(q.kind==K::pins&&q.inputMask==3&&q.outputMask==3,"exact enabled hardware mask");++pinCommands;return std::uint64_t(3);
+    };
+    device.observe(dv);
+    juce::ComboBox *rateControl=nullptr,*bufferControl=nullptr;juce::Button *formatApply=nullptr,*pinsApply=nullptr;
+    juce::ToggleButton* linePin=nullptr;
+    const auto findControls=[&](auto&& self,juce::Component& c)->void{
+        if(auto* combo=dynamic_cast<juce::ComboBox*>(&c)){
+            if(combo->getTitle()=="Sample rate")rateControl=combo;
+            if(combo->getTitle()=="Buffer size")bufferControl=combo;
+        }
+        if(auto* button=dynamic_cast<juce::Button*>(&c)){
+            if(button->getButtonText()=="Apply format")formatApply=button;
+            if(button->getButtonText()=="Apply pins")pinsApply=button;
+        }
+        if(auto* key=dynamic_cast<juce::ToggleButton*>(&c);key&&key->getButtonText()=="2 Line")linePin=key;
+        for(auto* child:c.getChildren())self(self,*child);
+    };findControls(findControls,device);
+    require(rateControl&&bufferControl&&formatApply&&pinsApply&&linePin&&rateControl->isEnabled(),"actual opened-device controls");
+    rateControl->setSelectedId(3,juce::sendNotificationSync);bufferControl->setSelectedId(2,juce::sendNotificationSync);
+    require(formatApply->isEnabled(),"format button admission");formatApply->onClick();require(formatCommands==1&&!formatApply->isEnabled(),"one typed format request");
+    device.ack(2,true,4);dv.revision=4;dv.fence=3;dv.rate=96000;dv.buffer=128;device.observe(dv);
+    linePin=nullptr;findControls(findControls,device);require(linePin&&linePin->isEnabled(),"fresh physical pins after format");
+    linePin->setToggleState(true,juce::dontSendNotification);linePin->onClick();
+    require(pinsApply->isEnabled(),"pin mask button admission");pinsApply->onClick();require(pinCommands==1&&!pinsApply->isEnabled(),"one typed mask request");
+    device.ack(3,true,5);dv.revision=5;dv.fence=4;dv.masks={3,3};device.observe(dv);
+    png(device,out.getChildFile("arsonlink-device-hardware.png"));
+
     {
         juce::DocumentWindow ioWindow("Audio I/O movement",juce::Colours::black,juce::DocumentWindow::closeButton);
         ioWindow.setUsingNativeTitleBar(false);ioWindow.setContentNonOwned(&device,false);

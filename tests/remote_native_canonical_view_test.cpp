@@ -32,7 +32,7 @@ juce::var fixture(){
     }
     return s;
 }
-juce::var catalog(){return juce::JSON::parse(R"({"builtIns":[{"id":"armix.peq","name":"PEQ","showInPicker":true},{"id":"C:/SECRET_PLUGIN","name":"SECRET_PLUGIN","showInPicker":true},{"id":"hidden","name":"SECRET_HIDDEN","showInPicker":true,"hidden":true}],"items":[{"id":"SECRET_LOCAL_VST"}],"folders":["C:/SECRET_SCAN"]})");}
+juce::var catalog(){return juce::JSON::parse(R"({"builtIns":[{"id":"armix.peq","name":"PEQ","showInPicker":true},{"id":"C:/SECRET_PLUGIN","name":"SECRET_PLUGIN","showInPicker":true},{"id":"hidden","name":"SECRET_HIDDEN","showInPicker":true,"hidden":true}],"items":[{"id":"SECRET_LOCAL_VST"},{"id":"C:/SECRET_PLUGIN/audio.vst3|45|1","path":"C:/SECRET_PLUGIN/audio.vst3","name":"Installed VST3","vendor":"Vendor","category":"Dynamics"}],"folders":["C:/SECRET_SCAN"]})");}
 }
 int main(){
     using View=NativeRemoteCanonicalView;
@@ -58,6 +58,28 @@ int main(){
     assert(accepted->channels.size()==82&&accepted->edges.size()==1&&!accepted->pflSelectable);
     assert(accepted->find(1)->effects.size()==1&&accepted->find(1)->effects[0].catalog=="armix.peq");
     assert(parsed.getProperty("remoteFxCatalog",{}).getProperty("builtIns",{}).size()==1);
+    const auto cat=parsed.getProperty("remoteFxCatalog",{});
+    const auto external=cat.getProperty("items",{})[0];
+    assert(external.getProperty("name",{})==juce::var("Installed VST3"));
+    assert(external.getProperty("id",{}).toString().startsWith("host-vst3:")&&external.getProperty("path",{}).isVoid());
+    const auto catRev=parsed.getProperty("remoteFxCatalogRevision",{}).toString().toStdString();
+    assert(NativeRemotePluginCatalog::validRevision(catRev));
+    // Accepted catalogue revision suppresses repeat payload on a complete
+    // graph refresh. Authority and the graph still travel independently.
+    NativeRemoteCanonicalView cached;
+    auto cachedRequest=std::string("NVIEW\t0\t0\t")+catRev;
+    const auto cacheQuery=View::decodeRequest(cachedRequest);assert(cacheQuery&&cacheQuery->catalogRevision==catRev);
+    auto unchanged=cached.request(*cacheQuery,*projection,raw,1,0,4,scope,allow,true,true,catalog());
+    assert(unchanged);auto cf=View::decodePage(*unchanged);assert(cf);
+    std::string cachedBytes(cf->bytes);
+    for(std::uint64_t page=1;page<cf->count;++page){
+        auto frame=cached.page({cf->serial,page},1,0,5,true);assert(frame);
+        auto decoded=View::decodePage(*frame);cachedBytes+=decoded->bytes;
+    }
+    auto cachedView=juce::JSON::parse(juce::String(cachedBytes));
+    assert(cachedView.isObject()&&cachedView.getProperty("remoteFxCatalog",{}).isVoid()&&
+        cachedView.getProperty("remoteFxCatalogRevision",{})==juce::var(juce::String(catRev)));
+    assert(!View::decodeRequest("NVIEW\t0\t0\tbad")&&!View::decodeRequest("NVIEW\t1\t0\t"+catRev));
     auto mask=parsed.getProperty("remoteViewScope",{}).getProperty("1",{});
     assert(mask.isArray()&&mask.getArray()->contains(juce::var("SET_FADER"))&&!mask.getArray()->contains(juce::var("SET_MUTE")));
     assert(!view.page({serial,0},2,0,3,true));

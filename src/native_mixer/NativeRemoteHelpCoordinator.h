@@ -78,6 +78,7 @@ public:
         ui_.setAvailable(true);
     }
     ~NativeRemoteHelpCoordinator(){host_.stop();if(client_)client_->stop();deviceWindow_.reset();rosterWindow_.reset();paramWindow_.reset();detailWindow_.reset();deck_.reset();}
+    void setPluginScan(std::function<bool()> start){host_.setPluginScan(std::move(start));}
     auto& toolbar()noexcept{return ui_.toolbar();}
     juce::Component& workspace()noexcept{return ui_;}
     std::function<void()> onCloseWorkspace;
@@ -86,7 +87,14 @@ public:
     void close(){ui_.close();}
     void refreshOppositeSkin(){if(deck_)deck_->useOppositeSkin(art_);}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
+    void setBrowserTransport(armix::remote::NativeRemoteBrowserTransport::Read read,armix::remote::NativeRemoteBrowserTransport::Start start){
+        host_.setBrowserTransport(std::move(read),std::move(start));
+    }
     void localIntent(const juce::var& q){host_.noteLocalIntent(q);}
+    void setPlayerTransport(armix::remote::PlayerTransportGateway::Read read,armix::remote::PlayerTransportGateway::Dispatch dispatch){
+        host_.setPlayerTransport(std::move(read),std::move(dispatch));
+    }
+    void localPlayerIntent(){host_.noteLocalPlayerIntent();}
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
     void localDeviceIntent(const juce::String& id){host_.localDeviceIntent(id);}
     void service(bool controlDispatch){
@@ -438,10 +446,11 @@ private:
         if(!client_||!client_->deviceAvailable()||face_.phase!=Phase::active)return;
         auto* parent=deck_&&deck_->isShowing()?static_cast<juce::Component*>(deck_.get()):mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
         if(!deviceWindow_){
-            deviceWindow_=std::make_unique<DeviceWindow>(*parent,"ArSonLink Audio I/O",470,356,art_);
+            deviceWindow_=std::make_unique<DeviceWindow>(*parent,"ArSonLink Audio I/O",520,650,art_);
             deviceWindow_->panel.onApply=[this](auto b,auto in,auto out){
                 return client_&&face_.phase==Phase::active?client_->submitDevice({b,in,out}):0;
             };
+            deviceWindow_->panel.onApplyAdvanced=[this](auto q){return client_&&face_.phase==Phase::active?client_->submitDevice(q):0;};
             deviceWindow_->onHidden=[this]{if(client_)client_->selectDevice(false);};
         }
         client_->selectDevice(true);if(auto v=client_->deviceView())publishDevice(*v);
@@ -472,6 +481,23 @@ private:
             auto read=[&](const char* key,std::vector<DeviceEndpoint>& list){const auto a=row.getProperty(key,{});
                 if(a.isArray())for(const auto& x:*a.getArray())if(auto id=decimalId(x.getProperty("token",{})))list.push_back({*id,x.getProperty("name",{}).toString()});};
             read("capture",b.inputs);read("playback",b.outputs);if(b.token)d.backends.push_back(std::move(b));
+        }
+        const auto hardware=j.getProperty("hardware",{});
+        d.hardwareKnown=hardware.isObject();
+        if(d.hardwareKnown){
+            d.rate=double(j.getProperty("rate",{}));d.buffer=int(j.getProperty("buffer",{}));
+            d.canFormat=hardware.getProperty("canFormat",{})==juce::var(true);
+            d.canPins=hardware.getProperty("canPins",{})==juce::var(true);
+            const auto rates=hardware.getProperty("rates",{}),buffers=hardware.getProperty("buffers",{});
+            if(rates.isArray())for(const auto& x:*rates.getArray())d.rates.push_back(double(x));
+            if(buffers.isArray())for(const auto& x:*buffers.getArray())d.buffers.push_back(int(double(x)));
+            for(std::size_t side=0;side<2;++side){
+                const auto names=hardware.getProperty(side?"outputNames":"inputNames",{}),pins=hardware.getProperty(side?"enabledOutputs":"enabledInputs",{});
+                if(!names.isArray()||names.size()>64){d.hardwareKnown=false;break;}
+                for(const auto& n:*names.getArray())d.pinNames[side].add(n.toString());
+                const auto mask=AudioPinDraft::parseMask(pins,d.pinNames[side].size());
+                if(!mask){d.hardwareKnown=false;break;}d.masks[side]=mask->to_ullong();
+            }
         }
         deviceWindow_->panel.observe(std::move(d));lastDeviceRevision_=v.revision;
     }

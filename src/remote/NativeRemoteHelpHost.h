@@ -6,7 +6,9 @@
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
 #include "NativeRemoteCanonicalView.h"
+#include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
+#include "../../engine/remote/RemotePlayerTransport.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
 #include <functional>
@@ -49,10 +51,12 @@ public:
         edits_.paramAvailable=[this](auto channel,const auto& instance,const auto& catalog){ParamSelection s;s.channel=channel;
             return s.instance.assign(instance.toStdString())&&s.catalog.assign(catalog.toStdString())&&params_.available(s);};
     }
+    void setPluginScan(std::function<bool()> start){pluginScan_=std::move(start);}
     ~NativeRemoteHelpHost(){stop();}
     NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
     NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
 
+    void setBrowserTransport(NativeRemoteBrowserTransport::Read read,NativeRemoteBrowserTransport::Start start){browserTransport_.configure(std::move(read),std::move(start));}
     bool begin(std::string address){return beginSession(std::move(address),LanAuth::pinnedInvite);}
     bool beginSupport(std::string address){return beginSession(std::move(address),LanAuth::supportPsk);}
     bool beginShortSupport(std::string address,std::string password={},std::uint16_t preferredPort=0){return beginSession(std::move(address),LanAuth::supportPake,std::move(password),preferredPort);}
@@ -64,7 +68,7 @@ public:
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
         return true;
     }
@@ -91,13 +95,15 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
     }
     bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
+    void setPlayerTransport(PlayerTransportGateway::Read read,PlayerTransportGateway::Dispatch dispatch){player_.bind(std::move(read),std::move(dispatch));}
+    void noteLocalPlayerIntent(){if(granted_&&!remoteDispatching_)player_.localChanged();}
     bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
     void localDeviceIntent(const juce::String& id){if(granted_&&!device_.ownsRequest(id))device_.localChanged();}
     bool remoteDispatching()const noexcept{return remoteDispatching_;}
@@ -194,6 +200,12 @@ public:
             }
             if(device_.busy())device_.service(*workspace,granted_,double(now()));
         }
+        if(browserTransport_.busy()){
+            const auto workspace=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(!workspace||*workspace!=workspace_){stop();return;}
+            browserTransport_.service(*workspace);
+        }
+        if(player_.busy())player_.service(workspace_,now());
         if(edits_.busy())edits_.service(read(),double(now()));
         if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
         if(roster_.busy())roster_.service(read(),snapshot_(),double(now()));
@@ -211,7 +223,49 @@ public:
             if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
         }
+        if(frame.view()=="PLYSTATE"){
+            const auto state=player_.state(workspace_);
+            reply(state?encodePlayerTransportView(*state):"PLY_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("PLYRESULT\t")){
+            if(!playerDecimal(frame.view().substr(10),sequence)||!sequence){reply("ERROR\tINVALID_PLAYER");return;}
+            reply(encodePlayerTransportAck("PLY_RESULT",sequence,player_.result(sequence)));return;
+        }
+        if(frame.view().starts_with("PLYSET\t")){
+            const auto q=decodePlayerTransportRequest(frame.view());
+            if(!q){reply("ERROR\tINVALID_PLAYER");return;}
+            auto result=PlayerTransportResult::rejected;
+            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->ticket;
+                remoteDispatching_=true;
+                struct ResetPlayerDispatch{bool& flag;~ResetPlayerDispatch(){flag=false;}} reset{remoteDispatching_};
+                result=player_.begin(*q,workspace_,now());
+            }
+            reply(encodePlayerTransportAck("PLY_ACK",q->ticket,result));return;
+        }
         if(frame.view().starts_with("NVIEW\t")){publishNativeView(frame.view());return;}
+        // Support-only Browser operation. Workspace authority exists even
+        // when PCM is unavailable; only the host runtime owns its mailbox.
+        if(frame.view()=="BSTATE"){
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            const auto v=current&&*current==workspace_?browserTransport_.state(*current):std::nullopt;
+            reply(v?encodeBrowserTransportView(*v):"BSTATE_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("BSET\t")){
+            const auto q=decodeBrowserToggle(frame.view());if(!q){reply("ERROR\tINVALID_BROWSER_TRANSPORT");return;}
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            auto result=BrowserTransportResult::rejected;
+            if(current&&*current==workspace_&&q->sequence>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->sequence;
+                result=browserTransport_.begin(*q,workspace_);
+            }
+            reply(encodeBrowserTransportAck("BROWSER_ACK",q->sequence,result));return;
+        }
+        if(frame.view().starts_with("BRESULT\t")&&browserTransportNumber(frame.view().substr(8),sequence)&&sequence){
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            reply(encodeBrowserTransportAck("BROWSER_RESULT",sequence,current&&*current==workspace_?
+                browserTransport_.result(sequence):BrowserTransportResult::outcomeUnknown));return;
+        }
         if(frame.view()=="IOSTATE"){
             const auto w=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             if(!deviceEnabled_||!w||*w!=workspace_){reply("IO_UNAVAILABLE");return;}
@@ -223,12 +277,21 @@ public:
         if(frame.view().starts_with("IORESULT\t")&&decimal(frame.view().substr(9),sequence)&&sequence){
             reply("IO_RESULT\t"+std::to_string(sequence)+"\t"+NativeRemoteDeviceGateway::name(device_.result(sequence).result));return;
         }
-        if(frame.view().starts_with("IOSET\t")){
-            std::array<std::string_view,7> f{};std::uint64_t w=0,rev=0;NativeRemoteDeviceGateway::Choice choice;
-            if(!paramFields(frame.view(),f)||!decimal(f[1],sequence)||!decimal(f[2],w)||!decimal(f[3],rev)||
-               !decimal(f[4],choice.backend)||!decimal(f[5],choice.capture)||!decimal(f[6],choice.playback)||!sequence){
-                reply("ERROR\tINVALID_IO");return;
+        if(frame.view().starts_with("IOSET\t")||frame.view().starts_with("IOSET2\t")){
+            std::uint64_t w=0,rev=0;NativeRemoteDeviceGateway::Choice choice;
+            const auto base=[&](const auto& f){return decimal(f[1],sequence)&&decimal(f[2],w)&&decimal(f[3],rev)&&
+                decimal(f[4],choice.backend)&&decimal(f[5],choice.capture)&&decimal(f[6],choice.playback)&&sequence;};
+            bool decoded=false;
+            if(frame.view().starts_with("IOSET2\t")){
+                std::array<std::string_view,12> f{};std::uint64_t kind=0;
+                decoded=paramFields(frame.view(),f)&&base(f)&&decimal(f[7],kind)&&kind>=1&&kind<=2&&
+                    decimal(f[8],choice.rateToken)&&decimal(f[9],choice.bufferToken)&&
+                    decimal(f[10],choice.inputMask)&&decimal(f[11],choice.outputMask);
+                if(decoded)choice.kind=static_cast<NativeRemoteDeviceGateway::ChoiceKind>(kind);
+            }else{
+                std::array<std::string_view,7> f{};decoded=paramFields(frame.view(),f)&&base(f);
             }
+            if(!decoded){reply("ERROR\tINVALID_IO");return;}
             bool accepted=false;const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             if(deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
                 lastSequence_=sequence;accepted=device_.begin(sequence,w,rev,choice,granted_,double(now()));if(accepted)lastDeviceTicket_=sequence;
@@ -279,6 +342,20 @@ public:
             if(q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
                 if(p&&p->workspace==workspace_)result=params_.begin(*p,*q,[this](auto id){return inScope(id);},double(now()));}
             reply("PARAM_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteParamGateway::name(result)));return;
+        }
+        if(frame.view().starts_with("PLUGIN_SCAN\t")){
+            std::array<std::string_view,3> f{};std::uint64_t w=0;
+            if(!paramFields(frame.view(),f)||!decimal(f[1],sequence)||!sequence||!decimal(f[2],w)){
+                reply("ERROR\tINVALID_PLUGIN_SCAN");return;
+            }
+            bool started=false;
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(pluginScan_&&current&&*current==workspace_&&w==workspace_&&sequence>lastSequence_){
+                lastSequence_=sequence;
+                if(viewCatalog_&&viewCatalog_().getProperty("scanning",false)!=juce::var(true))
+                    started=pluginScan_(); // actual host worker starts; never accept a folder/path
+            }
+            reply("PLUGIN_SCAN_ACK\t"+std::to_string(sequence)+"\t"+(started?"STARTED":"REJECTED"));return;
         }
         if(decodeDetailPage(frame.view(),channel,page)){
             const auto p=read();if(!p||p->workspace!=workspace_){reply("DETAIL_UNAVAILABLE");return;}
@@ -529,7 +606,7 @@ private:
         };
         const bool roster=rosterEnabled_&&(!viewRosterOwns_||!viewRosterOwns_(0));
         auto out=nativeView_.request(*q,*p,raw,generation_,workspace_,tick,[this](auto id){return inScope(id);},
-            permitted,roster,true,viewCatalog_?viewCatalog_():juce::var{});
+            permitted,roster,true,viewCatalog_?viewCatalog_():juce::var{},bool(pluginScan_));
         reply(out?std::string_view(*out):std::string_view("NVIEW_UNAVAILABLE"));
     }
     void publishState(std::uint64_t page){
@@ -595,8 +672,11 @@ private:
         reply(encoded);
     }
     Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;
+    std::function<bool()> pluginScan_;
     NativeRemoteEditGateway::Catalog viewCatalog_;NativeRemoteEditGateway::LocalOwns viewDetailOwns_;NativeRemoteRosterGateway::LocalOwns viewRosterOwns_;
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
+    NativeRemoteBrowserTransport browserTransport_;
+    PlayerTransportGateway player_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;

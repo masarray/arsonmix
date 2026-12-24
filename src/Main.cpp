@@ -1666,6 +1666,14 @@ public:
                     return (deviceApply_.busy()&&!remoteDeviceDispatchActive_)||
                         (pendingDeviceApply_&&(!remoteHelp_||!remoteHelp_->ownsDeviceRequest(pendingDeviceApply_->args.getProperty("requestId",{}).toString())));
                 });
+            remoteHelp_->setPluginScan([this]{
+                if(catalog_.busy()||sessionLifecycleShuttingDown_)return false;
+                diagnostics_.record("PLUGIN_SCAN","Scan registered VST3 folders (ArSonLink)");
+                catalog_.scanDefaults(); // same existing isolated non-audio worker
+                return catalog_.busy(); // receipt represents actual start, not completion
+            });
+            remoteHelp_->setPlayerTransport([this]{return remotePlayerTransportSnapshot();},
+                [this](armix::remote::PlayerTransportOperation operation){return dispatchRemotePlayerTransport(operation);});
             nativeMixerHost_->setRemoteHelpWorkspace(&remoteHelp_->workspace(),&remoteHelp_->toolbar());
             nativeMixerHost_->onRemoteWorkspaceOpen=[this]{if(remoteHelp_)remoteHelp_->open();};
             nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
@@ -1774,6 +1782,17 @@ public:
         browserHost_->setMediaFeedback([this](const auto& status){
             if(nativeMixerHost_)nativeMixerHost_->setBrowserTransportFeedback(status);
         });
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_)remoteHelp_->setBrowserTransport(
+            [this]{
+                if(!browserHost_||updaterProbeMode_||sessionLifecycleShuttingDown_)return armix::browser::MediaTransportObservation{};
+                return browserHost_->mediaTransportState();
+            },
+            [this](std::uint64_t context,std::uint64_t revision)->std::optional<armix::browser::MediaTransportObservation>{
+                if(!browserHost_||updaterProbeMode_||sessionLifecycleShuttingDown_)return {};
+                return browserHost_->startRemoteMediaToggle(context,revision);
+            });
+#endif
         nativeMixerHost_->onBrowser=[this](int action){
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             if(action==0)browserHost_->toggle();
@@ -3018,6 +3037,9 @@ private:
     PlayerUndoRemove playerUndoRemove_{};
     int playerSelected_=-1,playerCurrent_=-1;
     int playerPendingIndex_=-1; // becomes CURRENT only after native fade ACK
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::uint64_t remotePlayerCommitSerial_=0; // actual owner transition receipts only
+#endif
     juce::File playerPendingQueueFile_; // commit queue ONLY after real PCM ACK
     int playerFadeMilliseconds_=180; // compact optional transition setting
     int playerOutputPendingIndex_=-1; // only after explicit Choose output gesture
@@ -17165,6 +17187,71 @@ private:
             });
     }
 
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::optional<armix::remote::PlayerTransportSnapshot> remotePlayerTransportSnapshot() const {
+        using namespace armix::remote;
+        using S=PlayerTransportState;using O=PlayerTransportOperation;
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
+        // Existing accepted owner projection. Only finite state and opaque
+        // capability flags become wire data; private media paths stay here.
+        const auto status=engine_.playerStatus();
+        const auto phase=status.getProperty("state","EMPTY").toString().toStdString();
+        const auto state=playerToken<S>(playerStateNames,phase);if(!state)return {};
+        PlayerTransportSnapshot s;
+        s.workspace=workspaceGeneration_;s.deviceEpoch=engine_.dryRoutingLabEpoch();
+        const auto generation=armix::native_mixer::decimalId(status.getProperty("generation",{}),true);
+        if(!generation)return {};
+        s.deckGeneration=*generation;s.transitionCommit=remotePlayerCommitSerial_;s.queueRevision=playerQueueEpoch_.revision();
+        s.state=*state;s.activeSet=playerActiveSet_;
+        s.current=playerCatalogueId(playerCurrent_);s.selected=playerCatalogueId(playerSelected_);
+        s.pending=playerCatalogueId(playerPendingIndex_);
+        s.preparingTransition=playerPendingIndex_>=0||bool(status.getProperty("transitionPending",false));
+        s.failedTransition=engine_.playerTransitionFailed();
+        const int count=static_cast<int>(playerLibrary_.size());
+        const int selected=playerSelected_<0&&count>0?0:playerSelected_;
+        const int index=playerCurrent_>=0?playerCurrent_:selected;
+        s.playTarget=playerCatalogueId(armix::player::SetlistPolicy::resumeCurrentOnPlay(phase,playerCurrent_)?playerCurrent_:selected);
+        s.previousTarget=playerCatalogueId(index>0&&index<count?index-1:-1);
+        int queued=-1;
+        for(const auto& file:playerQueue_){
+            const auto found=std::find(playerLibrary_.begin(),playerLibrary_.end(),file);
+            if(found!=playerLibrary_.end()){queued=static_cast<int>(found-playerLibrary_.begin());break;}
+        }
+        s.nextTarget=playerCatalogueId(armix::player::PlayerShowTransitionPolicy::nextIndex(playerCurrent_,playerSelected_,count,queued));
+        if(!deviceApply_.busy()){
+            if(!operatorOutputMuted_&&!s.preparingTransition&&!playerFirstSound_){
+                if(s.playTarget>=0&&s.state!=S::playing&&s.state!=S::preparing)s.capabilities|=playerTransportBit(O::play);
+                if(s.previousTarget>=0)s.capabilities|=playerTransportBit(O::previous);
+                if(s.nextTarget>=0)s.capabilities|=playerTransportBit(O::next);
+            }
+            if(s.state==S::playing||s.state==S::preparing||s.preparingTransition||playerFirstSound_)
+                s.capabilities|=playerTransportBit(O::pause);
+            if((s.state!=S::empty&&s.state!=S::stopped)||s.preparingTransition||playerFirstSound_)
+                s.capabilities|=playerTransportBit(O::stop);
+        }
+        return s;
+    }
+    bool dispatchRemotePlayerTransport(armix::remote::PlayerTransportOperation op){
+        using O=armix::remote::PlayerTransportOperation;
+        if(deviceApply_.busy()||sessionLifecycleShuttingDown_||updaterProbeMode_)return false;
+        const auto accepted=remotePlayerTransportSnapshot();
+        if(!accepted||!(accepted->capabilities&armix::remote::playerTransportBit(op)))return false;
+        const char* action=nullptr;
+        switch(op){
+            case O::play:action="playerPlay";break;
+            case O::pause:action="playerPause";break;
+            case O::stop:action="playerStop";break;
+            case O::previous:action="playerPrevious";break;
+            case O::next:action="playerNext";break;
+        }
+        if(!action)return false;
+        auto request=std::make_unique<juce::DynamicObject>();request->setProperty("action",action);
+        // Exactly the same control-owner path as the native optical keys.
+        // Return admission only; the remote gateway waits for actual state.
+        onAction(juce::var(request.release()));
+        return op==O::pause||op==O::stop||playerError_.isEmpty()||bool(playerFirstSound_);
+    }
+#endif
     void playTransportMusic() {
         const auto phase=engine_.playerStatus().getProperty(
             "state","EMPTY").toString().toStdString();
@@ -18207,6 +18294,12 @@ private:
         auto action = args.getProperty ("action", {}).toString();
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
         if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"))remoteHelp_->localIntent(args);
+        if(remoteHelp_&&(action=="playerPlay"||action=="playerPause"||action=="playerStop"||action=="playerPrevious"||action=="playerNext"||
+            action=="playerSelect"||action=="playerPlayNow"||action=="playerSeek"||action=="playerChooseOutput"||
+            action=="playerSelectSetlist"||action=="playerDeleteSetlist"||action=="playerNewSetlist"||action=="playerMoveSong"||
+            action=="playerRemoveSong"||action=="playerUndoRemove"||action=="playerQueueNext"||action=="playerQueueAppend"||
+            action=="playerQueueRemove"||action=="playerQueueMove"||action=="playerLoopToggle"||action=="playerCueGoIn"))
+            remoteHelp_->localPlayerIntent();
 #endif
 #if defined(_WIN32)
         if(action=="applicationInputList"||action=="applicationInputSelect"||action=="applicationInputStop")
@@ -25822,6 +25915,9 @@ private:
             // Start only a genuinely prepared NEXT and ACK the row identity
             // in the same UI-owner thread. No session/graph mutation here.
             if(engine_.servicePlayerTransition()) {
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+                if(remotePlayerCommitSerial_!=UINT64_MAX)++remotePlayerCommitSerial_;
+#endif
                 // A native ACK is a NEW logical song/loop epoch even if
                 // standby A/B happen to publish the same generation.
                 playerAutoAdvanceGate_.rearm();

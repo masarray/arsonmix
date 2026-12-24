@@ -2,10 +2,13 @@
 #pragma once
 #include "LanTransport.h"
 #include "NativeRemoteHelperDetail.h"
+#include "NativeRemotePluginCatalog.h"
 #include "NativeRemoteParamGateway.h"
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
+#include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
+#include "../../engine/remote/RemotePlayerTransport.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
 #include <chrono>
@@ -119,6 +122,37 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);paramBusy_.store(false,std::memory_order_release);return 0;}
         return q.sequence;
     }
+    enum class PluginScanStatus : std::uint8_t {idle,requested,started,rejected};
+    PluginScanStatus pluginScanStatus()const noexcept{return pluginScanStatus_.load(std::memory_order_acquire);}
+    juce::var pluginCatalogView()const{
+        if(phase()!=HelperPhase::active)return {};
+        const auto view=nativeSnapshot();if(!view)return {};
+        auto catalog=view->data.getProperty("remoteFxCatalog",{});
+        if(!catalog.isObject())return {};
+        const auto status=pluginScanStatus();
+        if(status==PluginScanStatus::idle)return catalog;
+        catalog=catalog.clone();auto& d=*catalog.getDynamicObject();
+        if(status==PluginScanStatus::requested||status==PluginScanStatus::started){
+            d.setProperty("remoteCanScan",false);
+            d.setProperty("message",status==PluginScanStatus::requested?"Waiting for host scan":"Host scan started; waiting for status");
+        }else if(status==PluginScanStatus::rejected)
+            d.setProperty("message","Host could not start scan. Retry when ready.");
+        return catalog;
+    }
+    std::uint64_t requestPluginScan(){
+        const auto view=nativeSnapshot();
+        if(stop_.load()||phase()!=HelperPhase::active||!view||serial_==UINT64_MAX||
+           view->data.getProperty("remoteFxCatalog",{}).getProperty("remoteCanScan",{})!=juce::var(true))return 0;
+        const auto workspace=armix::native_mixer::decimalId(view->data.getProperty("workspaceGeneration",{}),true);
+        if(!workspace)return 0;
+        auto status=pluginScanStatus_.load(std::memory_order_acquire);
+        if(status==PluginScanStatus::requested||status==PluginScanStatus::started)return 0;
+        if(!pluginScanStatus_.compare_exchange_strong(status,PluginScanStatus::requested,std::memory_order_acq_rel))return 0;
+        Command cmd;cmd.pluginScan=true;cmd.pluginWorkspace=*workspace;cmd.pluginSequence=++serial_;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);pluginScanStatus_.store(PluginScanStatus::rejected);return 0;}
+        return cmd.pluginSequence;
+    }
     void selectRoster(bool selected)noexcept{rosterSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> rosterView()const noexcept{return rosterView_.load(std::memory_order_acquire);}
     bool takeRosterAck(HelperDetailAck& ack)noexcept{return rosterAcks_.tryPop(ack);}
@@ -133,6 +167,38 @@ public:
         pendingCount_.fetch_add(1,std::memory_order_release);Command cmd;cmd.roster=true;cmd.rosterIntent=q;
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
         return q.sequence;
+    }
+    // On demand: no browser polls while its Remote tab is hidden.
+    bool browserTransportAvailable()const noexcept{return browserTransportAvailable_.load(std::memory_order_acquire);}
+    void selectBrowserTransport(bool selected)noexcept{browserSelected_.store(selected,std::memory_order_release);}
+    std::shared_ptr<const BrowserTransportView> browserTransportView()const noexcept{return browserView_.load(std::memory_order_acquire);}
+    bool takeBrowserTransportAck(BrowserTransportAck& ack)noexcept{return browserAcks_.tryPop(ack);}
+    std::uint64_t submitBrowserToggle(){
+        const auto v=browserTransportView();
+        if(stop_.load()||phase()!=HelperPhase::active||!browserSelected_.load()||!v||!v->ready||v->busy||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!browserBusy_.compare_exchange_strong(expected,true))return 0;
+        Command cmd;cmd.browserToggle=true;cmd.browserIntent={++serial_,v->workspace,v->context,v->revision};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);browserBusy_.store(false);return 0;}
+        return cmd.browserIntent.sequence;
+    }
+    bool playerTransportAvailable()const noexcept{return playerAvailable_.load(std::memory_order_acquire);}
+    void selectPlayerTransport(bool selected)noexcept{
+        if(playerSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
+            playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);
+        }
+    }
+    std::shared_ptr<const PlayerTransportView> playerTransportView()const noexcept{return playerView_.load(std::memory_order_acquire);}
+    bool takePlayerTransportAck(PlayerTransportAck& a)noexcept{return playerAcks_.tryPop(a);}
+    std::uint64_t submitPlayerTransport(PlayerTransportOperation op){
+        const auto view=playerTransportView();
+        if(stop_.load()||phase()!=HelperPhase::active||!playerSelected_.load()||
+           !playerTransportAvailable()||!view||!view->allows(op)||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!playerBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        Command q;q.player=true;q.playerRequest={++serial_,view->workspace,view->context,op};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);playerBusy_.store(false,std::memory_order_release);return 0;}
+        return q.playerRequest.ticket;
     }
     void selectDevice(bool selected)noexcept{deviceSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> deviceView()const noexcept{return deviceView_.load(std::memory_order_acquire);}
@@ -151,7 +217,10 @@ public:
     }
 private:
     struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
-        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;};
+        bool browserToggle=false;BrowserTransportIntent browserIntent{};
+        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
+        bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;
+        bool player=false;PlayerTransportRequest playerRequest{};};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -409,6 +478,29 @@ private:
         }
         force=false;return true;
     }
+    bool refreshBrowserTransport(LanClient& c){
+        LanFrame answer;if(!exchange(c,"BSTATE",answer))return false;
+        const auto raw=answer.view();const auto view=decodeBrowserTransportView(raw);
+        if(view){
+            browserTransportAvailable_.store(true,std::memory_order_release);
+            const auto prior=browserTransportView();
+            if(!prior||*prior!=*view)browserView_.store(std::make_shared<BrowserTransportView>(*view),std::memory_order_release);
+        }else{
+            // Older peers and phone role never advertised this capability.
+            if(raw=="ERROR\tINVALID_REQUEST"||raw=="ERROR\tPHONE_ROLE_REJECTED")browserUnsupported_=true;
+            else if(raw!="BSTATE_UNAVAILABLE")return false;
+            browserTransportAvailable_.store(false,std::memory_order_release);
+            browserView_.store({},std::memory_order_release);
+        }
+        if(finishBrowser_){finishBrowser_=false;browserBusy_.store(false,std::memory_order_release);}
+        return true;
+    }
+    bool browserTransportResponse(std::string_view response,std::uint64_t sequence,std::string_view prefix){
+        const auto ack=decodeBrowserTransportAck(response,prefix);if(!ack||ack->ticket!=sequence)return false;
+        if(ack->result==BrowserTransportResult::pending)return true;
+        if(!browserAcks_.tryPush(*ack))return false;
+        activeBrowser_.reset();finishBrowser_=true;return true;
+    }
     bool deviceResponse(std::string_view response,std::uint64_t seq,std::string_view prefix,bool& force){
         const auto key=std::string(prefix)+"\t"+std::to_string(seq)+"\t";if(!response.starts_with(key))return false;
         const auto status=response.substr(key.size());if(status=="PENDING")return true;
@@ -430,6 +522,15 @@ private:
     // One bounded chunk per worker iteration; no network I/O on CONTROL.
     bool refreshNativePart(LanClient& c){
         LanFrame a;auto request="NVIEW\t"+std::to_string(nativeSerial_)+"\t"+std::to_string(nativePage_);
+        // Avoid retransmitting the stable installed plug-in list with every
+        // meter/strip update. Cache only the last complete accepted snapshot.
+        if(!nativeSerial_&&!nativePage_){
+            const auto prior=nativeSnapshot();
+            if(prior&&prior->data.getProperty("remoteFxCatalog",{}).isObject()){
+                const auto revision=prior->data.getProperty("remoteFxCatalogRevision",{}).toString().toStdString();
+                if(NativeRemotePluginCatalog::validRevision(revision))request+="\t"+revision;
+            }
+        }
         if(!exchange(c,request,a))return false;
         const auto raw=a.view();
         // A bounded host rate limit is not an authority loss. Retain the
@@ -457,9 +558,37 @@ private:
         const auto projection=armix::native_mixer::MixerProjection::read(data);
         if(result.failed()||!data.isObject()||!data.getProperty("remoteViewScope",{}).isObject()||
            !projection||!projection->remoteView){unavailableNative();return true;}
+        const auto revision=data.getProperty("remoteFxCatalogRevision",{}).toString().toStdString();
+        if(NativeRemotePluginCatalog::validRevision(revision)&&!data.getProperty("remoteFxCatalog",{}).isObject()){
+            const auto prior=nativeSnapshot();
+            if(!prior||prior->data.getProperty("remoteFxCatalogRevision",{}).toString().toStdString()!=revision||
+               !prior->data.getProperty("remoteFxCatalog",{}).isObject()){unavailableNative();return true;}
+            data.getDynamicObject()->setProperty("remoteFxCatalog",prior->data.getProperty("remoteFxCatalog",{}));
+        }
+        // A start ACK is not completion. On the next full accepted inventory
+        // the host's actual worker state takes ownership of the Scan button.
+        if(pluginScanStatus_.load(std::memory_order_acquire)==PluginScanStatus::started)
+            pluginScanStatus_.store(PluginScanStatus::idle,std::memory_order_release);
         auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);
         next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
+    }
+    bool refreshPlayerTransport(LanClient& c){
+        LanFrame answer;if(!exchange(c,"PLYSTATE",answer))return false;
+        const auto wire=answer.view();
+        if(wire=="PLY_UNAVAILABLE"||wire.starts_with("ERROR\t")){
+            playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);return true;
+        }
+        const auto next=decodePlayerTransportView(wire);if(!next)return false;
+        const auto old=playerTransportView();
+        if(!old||old->workspace!=next->workspace||old->revision!=next->revision)
+            playerView_.store(std::make_shared<const PlayerTransportView>(*next),std::memory_order_release);
+        playerAvailable_.store(true,std::memory_order_release);return true;
+    }
+    bool playerTransportResponse(std::string_view wire,std::uint64_t ticket,std::string_view prefix,bool& force){
+        const auto ack=decodePlayerTransportAck(wire,prefix);if(!ack||ack->ticket!=ticket)return false;
+        if(ack->result==PlayerTransportResult::pending)return true;
+        activePlayer_.reset();force=true;finishPlayer_=*ack;return true;
     }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
@@ -477,7 +606,8 @@ private:
                     }
                     phase_.store(HelperPhase::active,std::memory_order_release);
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
-                    auto nativeAt=refreshAt;
+                    auto nativeAt=refreshAt,browserAt=refreshAt,browserResultAt=refreshAt;bool priorBrowser=false;
+                    auto playerAt=refreshAt,playerResultAt=refreshAt;bool priorPlayer=false,forcePlayer=false;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
@@ -487,14 +617,32 @@ private:
                         const bool rosterSelected=rosterSelected_.load(),deviceSelected=deviceSelected_.load();
                         if(rosterSelected!=priorRoster){priorRoster=rosterSelected;forceRoster=true;rosterAt=Clock::now();}
                         if(deviceSelected!=priorDevice){priorDevice=deviceSelected;forceDevice=true;deviceAt=Clock::now();}
+                        const bool browserSelected=browserSelected_.load(std::memory_order_acquire);
+                        if(browserSelected!=priorBrowser){priorBrowser=browserSelected;browserAt=Clock::now();}
+                        const bool playerSelected=playerSelected_.load(std::memory_order_acquire);
+                        if(playerSelected!=priorPlayer){priorPlayer=playerSelected;forcePlayer=true;playerAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.device){
+                            if(q.browserToggle){
+                                LanFrame answer;activeBrowser_=q.browserIntent.sequence;
+                                if(!exchange(c,encodeBrowserToggle(q.browserIntent),answer)||!browserTransportResponse(answer.view(),q.browserIntent.sequence,"BROWSER_ACK")){ok=false;break;}
+                                browserResultAt=Clock::now()+120ms;
+                            }else if(q.player){
+                                LanFrame answer;activePlayer_=q.playerRequest.ticket;
+                                if(!exchange(c,encodePlayerTransportRequest(q.playerRequest),answer)||
+                                   !playerTransportResponse(answer.view(),q.playerRequest.ticket,"PLY_ACK",forcePlayer)){ok=false;break;}
+                                playerResultAt=Clock::now()+150ms;
+                            }else if(q.device){
                                 LanFrame answer;activeDevice_=q.deviceSequence;
-                                auto wire="IOSET\t"+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
-                                    std::to_string(q.deviceRevision)+"\t"+std::to_string(q.deviceChoice.backend)+"\t"+
-                                    std::to_string(q.deviceChoice.capture)+"\t"+std::to_string(q.deviceChoice.playback);
+                                const auto& choice=q.deviceChoice;
+                                const bool advanced=choice.kind!=NativeRemoteDeviceGateway::ChoiceKind::endpoint;
+                                auto wire=std::string(advanced?"IOSET2\t":"IOSET\t")+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
+                                    std::to_string(q.deviceRevision)+"\t"+std::to_string(choice.backend)+"\t"+
+                                    std::to_string(choice.capture)+"\t"+std::to_string(choice.playback);
+                                if(advanced)wire+="\t"+std::to_string(static_cast<unsigned>(choice.kind))+"\t"+
+                                    std::to_string(choice.rateToken)+"\t"+std::to_string(choice.bufferToken)+"\t"+
+                                    std::to_string(choice.inputMask)+"\t"+std::to_string(choice.outputMask);
                                 if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
                                 deviceResultAt=Clock::now();
                             }else if(q.roster){
@@ -512,10 +660,50 @@ private:
                                 if(!exchange(c,encodeDetailEdit(q.detail),answer)||
                                    !editResponse(answer.view(),q.detail.sequence,"EDIT_ACK",forceDetail,forceReceipt)){ok=false;break;}
                                 resultAt=Clock::now()+150ms;
+                            }else if(q.pluginScan){
+                                LanFrame answer;const auto prefix="PLUGIN_SCAN_ACK\t"+std::to_string(q.pluginSequence)+"\t";
+                                if(!exchange(c,"PLUGIN_SCAN\t"+std::to_string(q.pluginSequence)+"\t"+std::to_string(q.pluginWorkspace),answer)||
+                                   !answer.view().starts_with(prefix)){ok=false;break;}
+                                const auto result=answer.view().substr(prefix.size());
+                                if(result!="STARTED"&&result!="REJECTED"){ok=false;break;}
+                                pluginScanStatus_.store(result=="STARTED"?PluginScanStatus::started:PluginScanStatus::rejected,std::memory_order_release);
+                                // Discard any in-flight frozen old catalogue so
+                                // the next complete receipt reflects scan state.
+                                clearNativeDraft();nativeAt=Clock::now();
                             }else{
                                 if(!acknowledge(c,q.scalar)){ok=false;break;}
                                 forceReceipt=true;refreshAt=Clock::now();
                             }
+                        }
+                        if(activeBrowser_&&Clock::now()>=browserResultAt){
+                            LanFrame answer;const auto seq=*activeBrowser_;
+                            if(!exchange(c,"BRESULT\t"+std::to_string(seq),answer)||
+                               !browserTransportResponse(answer.view(),seq,"BROWSER_RESULT")){ok=false;break;}
+                            browserResultAt=Clock::now()+180ms;
+                        }
+                        if(browserSelected&&!browserUnsupported_&&!pendingCount_.load(std::memory_order_acquire)&&
+                           (finishBrowser_||Clock::now()>=browserAt)){
+                            if(!refreshBrowserTransport(c)){ok=false;break;}
+                            browserAt=Clock::now()+700ms;
+                        }else if(!browserSelected){
+                            // Do not allow a stale tab snapshot to survive close/reopen.
+                            if(browserTransportView())browserView_.store({},std::memory_order_release);
+                            if(finishBrowser_){finishBrowser_=false;browserBusy_.store(false,std::memory_order_release);}
+                        }
+                        if(activePlayer_&&Clock::now()>=playerResultAt){
+                            LanFrame answer;const auto ticket=*activePlayer_;
+                            if(!exchange(c,"PLYRESULT\t"+std::to_string(ticket),answer)||
+                               !playerTransportResponse(answer.view(),ticket,"PLY_RESULT",forcePlayer)){ok=false;break;}
+                            playerResultAt=Clock::now()+200ms;
+                        }
+                        if(finishPlayer_||(playerSelected&&!pendingCount_.load(std::memory_order_acquire)&&(forcePlayer||Clock::now()>=playerAt))){
+                            if(!refreshPlayerTransport(c)){ok=false;break;}
+                            if(finishPlayer_){
+                                const auto receipt=*finishPlayer_;finishPlayer_.reset();
+                                if(!playerAcks_.tryPush(receipt)){ok=false;break;}
+                                playerBusy_.store(false,std::memory_order_release);
+                            }
+                            forcePlayer=false;playerAt=Clock::now()+500ms;
                         }
                         if(activeDevice_&&Clock::now()>=deviceResultAt){
                             LanFrame answer;auto seq=*activeDevice_;
@@ -575,6 +763,9 @@ private:
             }
         }catch(...){}
         try{unavailable();unavailableNative();}catch(...){}
+        browserTransportAvailable_.store(false,std::memory_order_release);browserView_.store({},std::memory_order_release);
+        browserBusy_.store(false,std::memory_order_release);
+        playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);playerBusy_.store(false,std::memory_order_release);
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
         done_.store(true,std::memory_order_release);
     }
@@ -601,7 +792,16 @@ private:
     std::atomic<std::shared_ptr<const HelperAuxView>> deviceView_;
     armix::rt::SpscQueue<HelperDetailAck,32> deviceAcks_;
     std::optional<std::uint64_t> activeDevice_;bool finishDevice_=false;std::uint64_t deviceSerial_=0;
+    std::atomic<bool> browserSelected_{false},browserTransportAvailable_{false},browserBusy_{false};
+    std::atomic<std::shared_ptr<const BrowserTransportView>> browserView_;
+    armix::rt::SpscQueue<BrowserTransportAck,32> browserAcks_;
+    std::optional<std::uint64_t> activeBrowser_;bool finishBrowser_=false,browserUnsupported_=false;
+    std::atomic<bool> playerSelected_{false},playerBusy_{false},playerAvailable_{false};
+    std::atomic<std::shared_ptr<const PlayerTransportView>> playerView_;
+    armix::rt::SpscQueue<PlayerTransportAck,32> playerAcks_;
+    std::optional<std::uint64_t> activePlayer_;std::optional<PlayerTransportAck> finishPlayer_;
     std::atomic<bool> nativeSelected_{false};
+    std::atomic<PluginScanStatus> pluginScanStatus_{PluginScanStatus::idle};
     std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;
     std::string nativeBytes_;std::uint64_t nativeSerial_=0,nativePage_=0,nativeCount_=0,nativeViewSerial_=0;
     std::uint64_t serial_=0,viewSerial_=0; // respective single owners

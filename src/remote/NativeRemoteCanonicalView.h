@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../engine/remote/RemoteDetailContract.h"
+#include "NativeRemotePluginCatalog.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include "../native_mixer/NativePhysicalPatch.h"
 #include <functional>
@@ -20,13 +21,18 @@ public:
     using Scope=std::function<bool(ChannelId)>;
     using Allowed=std::function<bool(const Channel&,const juce::String&)>;
     static constexpr std::size_t chunkLimit=12000,byteLimit=2*1024*1024,pageLimit=176;
-    struct Request {std::uint64_t serial=0,page=0;};
+    struct Request {std::uint64_t serial=0,page=0;std::string_view catalogRevision;};
     struct Page {std::uint64_t serial=0,page=0,count=0;std::string_view bytes;};
     static std::optional<Request> decodeRequest(std::string_view s)noexcept{
         if(!s.starts_with("NVIEW\t"))return {};s.remove_prefix(6);
         const auto split=s.find('\t');Request q;
-        if(split==s.npos||!decimal(s.substr(0,split),q.serial)||!decimal(s.substr(split+1),q.page)||
-           q.page>=pageLimit||(!q.serial&&q.page))return {};
+        if(split==s.npos||!decimal(s.substr(0,split),q.serial))return {};
+        auto tail=s.substr(split+1);const auto extra=tail.find('\t');
+        if(!decimal(tail.substr(0,extra),q.page)||q.page>=pageLimit||(!q.serial&&q.page))return {};
+        if(extra!=tail.npos){
+            q.catalogRevision=tail.substr(extra+1);
+            if(q.serial||q.page||!NativeRemotePluginCatalog::validRevision(q.catalogRevision))return {};
+        }
         return q;
     }
     static std::optional<Page> decodePage(std::string_view frame)noexcept{
@@ -47,13 +53,16 @@ public:
     static bool liveAuthority(const Projection& p)noexcept{return p.admitted&&p.liveRosterVerified&&!p.logicalOnly;}
     std::optional<std::string> request(const Request& q,const Projection& p,const juce::var& raw,
         std::uint64_t session,std::uint64_t workspace,std::uint64_t now,const Scope& scope,const Allowed& allowed,
-        bool rosterEnabled,bool support,const juce::var& catalog={}){
+        bool rosterEnabled,bool support,const juce::var& catalog={},bool canScan=false){
         if(!support||!session||p.workspace!=workspace||!scope||!allowed){clear();return {};}
         if(!q.serial){
             clear();
             if(q.page||serial_==UINT64_MAX)return {};
-            auto view=build(p,raw,scope,allowed,rosterEnabled,session,serial_+1,catalog);
+            auto view=build(p,raw,scope,allowed,rosterEnabled,session,serial_+1,catalog,canScan);
             if(!view.isObject())return {};
+            const auto fxRevision=view.getProperty("remoteFxCatalogRevision",{}).toString().toStdString();
+            if(!fxRevision.empty()&&q.catalogRevision==fxRevision)
+                view.getDynamicObject()->removeProperty("remoteFxCatalog");
             auto data=juce::JSON::toString(view,true).toStdString();
             if(data.empty()||data.size()>byteLimit)return {};
             data_=std::move(data);frozen_=++serial_;session_=session;workspace_=workspace;expires_=now+15000;frozenLive_=liveAuthority(p);
@@ -68,7 +77,7 @@ public:
             data_.substr(std::size_t(q.page)*chunkLimit,chunkLimit);
     }
     static juce::var build(const Projection& p,const juce::var& raw,const Scope& scope,const Allowed& allowed,
-        bool rosterEnabled,std::uint64_t session,std::uint64_t serial,const juce::var& catalog={}){
+        bool rosterEnabled,std::uint64_t session,std::uint64_t serial,const juce::var& catalog={},bool canScan=false){
         if(!scope||!allowed||!session||!serial||!p.find(p.main))return {};
         const bool live=liveAuthority(p);
         // MAIN is a graph anchor even when it is not admitted. Its private
@@ -90,9 +99,11 @@ public:
             "DELETE_CHANNEL","REMOVE_BUS","SET_PROCESSING_FORMAT","SET_INPUT_GAIN","SET_INPUT_POLARITY"};
         juce::Array<juce::var> rows,edges,styles,ops;
         const auto addOp=[&](const juce::String& op){const juce::var v(op);if(!ops.contains(v))ops.add(v);};
-        const auto safeCatalog=fxCatalog(catalog);
-        const bool canAddFx=safeCatalog.getProperty("builtIns",{}).size()>0;
+        const auto inventory=NativeRemotePluginCatalog::read(catalog);
+        const auto safeCatalog=NativeRemotePluginCatalog::presentation(inventory,canScan);
+        const bool canAddFx=std::any_of(inventory.rows.begin(),inventory.rows.end(),[&](const auto& row){return row.builtin||!inventory.scanning;});
         set(result,"remoteFxCatalog",safeCatalog);
+        set(result,"remoteFxCatalogRevision",NativeRemotePluginCatalog::revision(safeCatalog));
         const auto meterRaw=raw.getProperty("telemetry",{});
         const bool meterMatches=live&&meterRaw.getProperty("channelMeterGraphRevision",{})==juce::var(id(p.revision));
         const auto meterRows=meterMatches?meterRaw.getProperty("channelMeterRmsPeak",{}):juce::var{};
@@ -120,7 +131,7 @@ public:
                     auto fx=obj();set(fx,"name",label(f.name,"FX"));
                     DetailToken<128> token;
                     if(token.assign(f.instance.toStdString())&&!token.view().empty())set(fx,"id",f.instance);
-                    if(token.assign(f.catalog.toStdString())&&!token.view().empty())set(fx,"catalogId",f.catalog);
+                    if(const auto wire=NativeRemotePluginCatalog::wireId(f.catalog);wire.isNotEmpty())set(fx,"catalogId",wire);
                     if(f.bypassed)set(fx,"bypassed",*f.bypassed);
                     inserts.add(fx);
                 }
@@ -195,22 +206,6 @@ public:
         return Projection::read(result)?result:juce::var{};
     }
 private:
-    static juce::var fxCatalog(const juce::var& raw){
-        auto result=obj();juce::Array<juce::var> rows;juce::StringArray ids;
-        const auto builtIns=raw.getProperty("builtIns",{});
-        if(builtIns.isArray()&&builtIns.size()<=128)for(const auto& item:*builtIns.getArray()){
-            if(item.getProperty("showInPicker",{})!=juce::var(true)||item.getProperty("hidden",{})==juce::var(true))continue;
-            const auto key=item.getProperty("id",{}).toString();
-            DetailToken<128> token;
-            if(key.isEmpty()||!token.assign(key.toStdString())||ids.contains(key))continue;
-            ids.add(key);
-            auto row=obj();set(row,"id",key);set(row,"name",label(item.getProperty("name",{}).toString(),"FX"));
-            set(row,"category",label(item.getProperty("category",{}).toString(),"Built-in"));
-            set(row,"showInPicker",true);set(row,"hidden",false);rows.add(row);
-        }
-        set(result,"builtIns",juce::var(rows));set(result,"items",juce::var(juce::Array<juce::var>{}));set(result,"scanning",false);
-        return result;
-    }
     static juce::var obj(){return juce::var(new juce::DynamicObject());}
     static void set(juce::var& a,const char* k,const juce::var& v){a.getDynamicObject()->setProperty(k,v);}
     static juce::String id(std::uint64_t n){return armix::native_mixer::decimalText(n);}

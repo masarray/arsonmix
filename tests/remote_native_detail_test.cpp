@@ -16,7 +16,7 @@ juce::var obj(){return juce::var(new juce::DynamicObject());}
 void put(juce::var& o,const char* name,const juce::var& value){o.getDynamicObject()->setProperty(name,value);}
 struct Fixture {
     juce::var snapshot=juce::JSON::parse(R"json({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO","LOAD_INSERT","REMOVE_INSERT","MOVE_INSERT","APPLY_WIRE_TRANSACTION","SET_WIRE_GAIN","SET_SEND_ENABLED"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false},"inserts":[{"id":"fx-1","catalogId":"armix.builtin.eq.test","name":"EQ","bypassed":false}]},{"id":"2","name":"AUX 1","role":"GROUP","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})json");
-    juce::var catalog=juce::JSON::parse(R"json({"builtIns":[{"id":"armix.builtin.comp.test","name":"Compressor","showInPicker":true,"hidden":false},{"id":"hidden","name":"Hidden","showInPicker":true,"hidden":true}],"plugins":[{"id":"private-path","path":"C:/PRIVATE/test.vst3"}]})json");
+    juce::var catalog=juce::JSON::parse(R"json({"builtIns":[{"id":"armix.builtin.comp.test","name":"Compressor","showInPicker":true,"hidden":false},{"id":"hidden","name":"Hidden","showInPicker":true,"hidden":true}],"items":[{"id":"C:/PRIVATE/test.vst3|123|0","path":"C:/PRIVATE/test.vst3","name":"External Test VST3","vendor":"Vendor","category":"Dynamics"},{"id":"C:/HIDDEN/hide.vst3|9|0","path":"C:/HIDDEN/hide.vst3","name":"Hidden VST","hidden":true}]})json");
     std::uint64_t graphRev=3,rosterRev=4;int calls=0;bool localDetail=false;NativeRemoteHelpHost* host=nullptr;
     juce::var graph(){return snapshot.getProperty("graph",{});}
     juce::var channel(){return (*graph().getProperty("channels",{}).getArray())[0];}
@@ -79,8 +79,10 @@ struct Fixture {
         }else if(op=="NATIVE_SET_SEND_ENABLED"){
             auto edge=(*edges.getArray())[1];put(edge,"sendEnabled",payload.getProperty("enabled",{}));
         }else if(op=="NATIVE_LOAD_INSERT"){
-            require(payload.getProperty("catalogId",{})==juce::var("armix.builtin.comp.test"),"approved builtin catalog only");
+            const auto key=payload.getProperty("catalogId",{}).toString();
+            require(key=="armix.builtin.comp.test"||key=="C:/PRIVATE/test.vst3|123|0","exact local catalog resolution, no helper path");
             auto fx=juce::JSON::parse(R"({"id":"fx-2","catalogId":"armix.builtin.comp.test","name":"Compressor","bypassed":false})");
+            if(key!="armix.builtin.comp.test"){put(fx,"catalogId",key);put(fx,"name","External Test VST3");}
             inserts.getArray()->add(fx);bump();
         }else if(op=="NATIVE_MOVE_INSERT"){
             inserts.getArray()->move(int(payload.getProperty("slot",{})),int(payload.getProperty("toSlot",{})));bump();
@@ -105,12 +107,30 @@ int main(){
         syntax.fence=*fence;syntax.slot=1;syntax.catalog.assign("private-path");
         require(!gate.begin(*p,syntax,scope,0).request.isObject(),"host independently denies unlisted catalog");
     }
+    const auto inventory=NativeRemotePluginCatalog::read(f.catalog);
+    require(inventory.rows.size()==2,"only real listed built-in and installed VST3");
+    const auto token=inventory.rows[1].wire;
+    require(token.startsWith("host-vst3:")&&token!=inventory.rows[1].host&&
+        NativeRemotePluginCatalog::resolve(inventory,token)=="C:/PRIVATE/test.vst3|123|0"&&
+        NativeRemotePluginCatalog::resolve(inventory,"C:/PRIVATE/test.vst3|123|0").isEmpty(),"opaque exact host VST3 token");
+    const auto safe=NativeRemotePluginCatalog::presentation(inventory,true);
+    require(juce::JSON::toString(safe,true).contains("External Test VST3")&&
+        !juce::JSON::toString(safe,true).contains("PRIVATE")&&!juce::JSON::toString(safe,true).contains("HIDDEN"),"privacy-safe inventory");
     NativeRemoteHelpHost owner([&]{return f.snapshot;},[&](const juce::var& q){f.dispatch(q);},{},[&]{return f.catalog;},[&](std::uint64_t id){return f.localDetail&&id==1;});f.host=&owner;
+    int scanCalls=0;
+    owner.setPluginScan([&]{++scanCalls;put(f.catalog,"scanning",true);return true;});
     require(owner.begin("127.0.0.1"),"owner invite");LanInvite invite;require(waitFor([&]{return owner.invite(invite);}),"invite ready");
     auto helper=NativeRemoteHelper::start(invite,"Detail tester");require(bool(helper),"helper");
     require(waitFor([&]{return owner.phase()==LanPhase::awaitingConsent;}),"owner consent");require(owner.approve(),"one grant");
+    helper->selectNativeSnapshot(true);
+    require(waitFor([&]{owner.pump();auto c=helper->pluginCatalogView();return c.getProperty("remoteCanScan",{})==juce::var(true)&&c.getProperty("items",{}).size()==1;}),"host catalog available in native view");
+    require(helper->requestPluginScan()!=0&&helper->requestPluginScan()==0,"bounded scan request");
+    require(waitFor([&]{owner.pump();return helper->pluginCatalogView().getProperty("scanning",{})==juce::var(true)&&scanCalls==1;}),"host scan worker state confirmed; one start");
+    require(helper->requestPluginScan()==0,"busy scan cannot be repeated");
+    put(f.catalog,"scanning",false);
+    require(waitFor([&]{owner.pump();return helper->pluginCatalogView().getProperty("remoteCanScan",{})==juce::var(true);}),"host catalog refresh after worker completion");
     helper->selectDetail(1);
-    require(waitFor([&]{owner.pump();auto v=helper->detail();return v&&v->live&&v->fx.size()==1&&v->catalog.size()==1&&v->targets.size()==1;}),"real selected detail and builtin-only catalog");
+    require(waitFor([&]{owner.pump();auto v=helper->detail();return v&&v->live&&v->fx.size()==1&&v->catalog.size()==2&&v->targets.size()==1;}),"external catalog included in genuine detail");
     HelperDetailAck ack{};
     auto apply=[&](DetailIntent q,auto check){
         q.channel=1;const auto ticket=helper->submitDetail(q);require(ticket!=0,"admitted detail command");
@@ -135,15 +155,19 @@ int main(){
     apply(q,[](const auto& v){return v.fx[0].instance=="fx-2";});
     q={};q.kind=DetailKind::removeFx;q.slot=0;q.instance.assign("fx-2");
     apply(q,[](const auto& v){return v.fx.size()==1&&v.fx[0].instance=="fx-1";});
+    q={};q.kind=DetailKind::addFx;q.slot=1;require(q.catalog.assign(token.toStdString()),"token is wire-safe");
+    apply(q,[&](const auto& v){return v.fx.size()==2&&v.fx[1].catalog==token&&v.fx[1].instance=="fx-2"&&!v.fx[1].canParams;});
+    q={};q.kind=DetailKind::removeFx;q.slot=1;q.instance.assign("fx-2");
+    apply(q,[](const auto& v){return v.fx.size()==1;});
     q={};q.kind=DetailKind::removeSend;q.edge=9;
     apply(q,[](const auto& v){return v.edges.size()==1&&v.edges[0].primary;});
     q={};q.kind=DetailKind::routePrimary;q.destination=2;
     apply(q,[](const auto& v){return v.edges.size()==1&&v.edges[0].to==2&&v.edges[0].primary;});
-    require(f.calls==11,"eleven canonical detail operations dispatched once");
+    require(f.calls==13,"thirteen canonical detail operations dispatched once");
     f.localDetail=true;
     q={};q.kind=DetailKind::rackPower;q.channel=1;q.enabled=true;
     const auto denied=helper->submitDetail(q);require(denied!=0,"prior view before local edit");
-    require(waitFor([&]{owner.pump();return helper->takeDetailAck(ack);})&&ack.ticket==denied&&!ack.accepted&&f.calls==11,"local detail owner wins");
+    require(waitFor([&]{owner.pump();return helper->takeDetailAck(ack);})&&ack.ticket==denied&&!ack.accepted&&f.calls==13,"local detail owner wins");
     helper->stop();owner.stop();
     std::cout<<"ARSONLINK_R3_TYPED_FX_WIRE_GATE_READBACK_PASS\n";
 }
