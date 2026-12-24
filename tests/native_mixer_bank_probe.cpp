@@ -4401,18 +4401,26 @@ int runBankProbe(int argc,char** argv){
             const juce::Rectangle<int> slot{436,156,124,28};
             const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
             NativeFxCatalogPicker panel("MAIN - FX 4",choices,false,[](auto){});
-            panel.setSize(NativeFxCatalogPicker::preferredWidth,
-                          juce::jmin(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-30));
+            const auto size=fxPickerContentSize(fit);
+            panel.setSize(size.x,size.y);
             NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
             juce::CallOutBox box(panel,slot,&owner);
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
             const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
             auto* search=panel.findChildWithID("fx.picker.search");
             auto* list=dynamic_cast<juce::ListBox*>(panel.findChildWithID("fx.picker.list"));
-            auto* favorites=panel.findChildWithID("fx.picker.favorites");
-            auto* topRow=list?list->getComponentForRowNumber(0):nullptr;
-            check(favorites&&favorites->isVisible()&&topRow&&topRow->getTitle()=="R Vox",
-                  "the actual picker renders the accepted favorite before non-favorite rows");
+            auto rowTitle=[&](int row){auto* c=list?list->getComponentForRowNumber(row):nullptr;return c?c->getTitle():juce::String{};};
+            check(list&&list->getModel()->getNumRows()==4&&rowTitle(0)=="Internal FX"&&rowTitle(1)=="Parametric EQ"&&
+                  rowTitle(2)=="External VST3"&&rowTitle(3)=="R Vox"&&list->getSelectedRow()==1,
+                  "external favorite cannot displace the internal group or its first selectable effect");
+            auto* header=dynamic_cast<juce::Button*>(list->getComponentForRowNumber(0));
+            check(header&&!header->isEnabled()&&!header->onClick,"internal section heading is not an insert button");
+            panel.keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+            check(list->getSelectedRow()==3,"picker arrow skips external section heading");
+            panel.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+            check(list->getSelectedRow()==1,"picker arrow skips back to internal effect");
+            list->selectRow(2);
+            check(list->getSelectedRow()==3,"native ListBox selection cannot stop on a section heading");
             const auto tip=box.getLocalPoint(&owner,juce::Point<int>{slot.getCentreX(),slot.getBottom()+4});
             check(fit.contains(box.getBounds())&&body.getY()>slot.getBottom()&&body.getRight()<=owner.getWidth(),
                   "FX callout stays below the clicked Add FX row and inside the mixer");
@@ -4422,30 +4430,77 @@ int runBankProbe(int argc,char** argv){
             box.setLookAndFeel(nullptr);
             const auto narrow=fxPickerFitArea({0,0,336,280},{214,46,102,28});
             const auto cramped=fxPickerFitArea({0,0,336,210},{214,158,102,28});
-            check(narrow.getY()==68&&cramped.getY()==5,
-                  "narrow views prefer below; insufficient vertical room uses the visible mixer area");
+            const auto lowSlot=juce::Rectangle<int>{436,628,124,28};
+            const auto above=fxPickerFitArea({0,0,580,800},lowSlot);
+            check(narrow.getY()==68&&cramped.getY()==5&&above.getBottom()==lowSlot.getY()+6,
+                  "prefer below or the taller above side, with a visible-area fallback");
+            const auto narrowSize=fxPickerContentSize(narrow);
+            check(narrowSize.x+2*NativeFxCatalogPicker::calloutBorder<narrow.getWidth()&&
+                  narrowSize.y+2*NativeFxCatalogPicker::calloutBorder<narrow.getHeight(),
+                  "reserve placement freedom inside a narrow clip for a correct native arrow");
+            {
+                juce::Component upperOwner;upperOwner.setSize(580,800);
+                NativeFxCatalogPicker upper("MAIN - FX 4",choices,false,[](auto){});
+                const auto upperSize=fxPickerContentSize(above);
+                upper.setSize(upperSize.x,upperSize.y);
+                NativeAnchoredCalloutLook upperLook{true,&HardwareArtwork::drawPopupChassis};
+                juce::CallOutBox upperBox(upper,lowSlot,&upperOwner);
+                upperBox.setLookAndFeel(&upperLook);upperBox.setArrowSize(12.f);upperBox.updatePosition(lowSlot,above);
+                const auto upperBody=upperOwner.getLocalArea(&upper,upper.getLocalBounds());
+                const auto upperTip=upperBox.getLocalPoint(&upperOwner,juce::Point<int>{lowSlot.getCentreX(),lowSlot.getY()-4});
+                check(above.contains(upperBox.getBounds())&&upperBody.getBottom()<lowSlot.getY()&&
+                      upperBox.hitTest(upperTip.x,upperTip.y),"low slot places a tall callout above with its pointer still attached");
+                upperBox.setLookAndFeel(nullptr);
+            }
         }
         {
             auto many=choices;
+            // Starred built-ins rank only within their own group.
+            many.push_back({"internal-favorite","ZZ Favorite internal",{},"Dynamics",true,true});
+            many.push_back({"internal-8d","8D-SonKu",{},"Spatial",true});
+            many.push_back({"external-early","Abbey Road Chambers","Waves","Reverb"});
             for(int i=0;i<60;++i)
                 many.push_back({"extra-"+juce::String(i),"ZZ Effect "+juce::String(i),{},"VST3"});
+            juce::Component owner;owner.setSize(580,800);
+            const juce::Rectangle<int> slot{436,248,124,28};
+            const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
             NativeFxCatalogPicker panel("MAIN - FX 4",many,false,[](auto){},[]{});
+            const auto size=fxPickerContentSize(fit);
+            panel.setSize(size.x,size.y);
+            NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
+            juce::CallOutBox box(panel,slot,&owner);
+            box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
+            const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
             auto* list=dynamic_cast<juce::ListBox*>(panel.findChildWithID("fx.picker.list"));
             auto* search=dynamic_cast<juce::TextEditor*>(panel.findChildWithID("fx.picker.search"));
             auto* manage=panel.findChildWithID("fx.picker.manage");
             check(list&&manage&&search&&list->getVerticalScrollBar().isVisible(),
                   "large native FX catalog exposes a visible vertical scrollbar");
+            check(fit.contains(box.getBounds())&&body.getY()>slot.getBottom()&&body.getHeight()>=460&&
+                  list->getHeight()/list->getRowHeight()>=11,
+                  "1184 x 890 split-view scale fits a much taller picker with eleven or more visible list rows");
+            auto titleAt=[&](int row){auto* c=list->getComponentForRowNumber(row);return c?c->getTitle():juce::String{};};
+            check(titleAt(0)=="Internal FX"&&titleAt(1)=="ZZ Favorite internal"&&titleAt(2)=="8D-SonKu"&&
+                  titleAt(3)=="Parametric EQ"&&titleAt(4)=="External VST3"&&titleAt(5)=="R Vox"&&
+                  titleAt(6)=="Abbey Road Chambers","favorites sort only inside each visibly separated section");
             const auto initial=manage->getBounds();
             check(initial.getHeight()==28&&initial.getY()>list->getBottom(),
                   "footer has a full-height shared key outside the list clip");
-            const int last=int(many.size())-1;
+            const int last=list->getModel()->getNumRows()-1;
             list->scrollToEnsureRowIsOnscreen(last);
             check(list->getVerticalScrollBar().getCurrentRangeStart()>0.&&
                   list->getComponentForRowNumber(last)&&manage->getBounds()==initial,
                   "last FX is reachable without moving the footer");
             search->setText("Parametric EQ",false);search->onTextChange();
-            check(!list->getVerticalScrollBar().isVisible()&&manage->getBounds()==initial,
-                  "the rail disappears when results fit without displacing the footer");
+            check(list->getModel()->getNumRows()==2&&titleAt(0)=="Internal FX"&&titleAt(1)=="Parametric EQ"&&
+                  list->getSelectedRow()==1&&!list->getVerticalScrollBar().isVisible()&&manage->getBounds()==initial,
+                  "internal search removes the external group and keeps the footer fixed");
+            search->setText("Abbey Road",false);search->onTextChange();
+            check(list->getModel()->getNumRows()==2&&titleAt(0)=="External VST3"&&titleAt(1)=="Abbey Road Chambers"&&
+                  list->getSelectedRow()==1&&manage->getBounds()==initial,"external-only search is still directly selectable");
+            search->setText("no such effect",false);search->onTextChange();
+            check(list->getModel()->getNumRows()==0&&list->getSelectedRow()<0,"unmatched search has no ghost section");
+            box.setLookAndFeel(nullptr);
         }
         {
             bool busy=true;
@@ -4454,19 +4509,39 @@ int runBankProbe(int argc,char** argv){
                 [&](auto id){chosen=id;},{},[&] {return busy?juce::String("Mixer is updating"):juce::String{};});
             auto* status=dynamic_cast<juce::Label*>(picker.findChildWithID("fx.picker.status"));
             auto* list=dynamic_cast<juce::ListBox*>(picker.findChildWithID("fx.picker.list"));
-            check(status&&list&&list->getSelectedRow()==0,"picker selection after single open");
+            check(status&&list&&list->getSelectedRow()==1,"picker selects the first effect, never a header");
             check(status->getText()==juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"),
                   "scanner status uses Unicode text, not ANSI mojibake");
             list->getListBoxModel()->returnKeyPressed(0);
-            check(chosen.isEmpty()&&list->getSelectedRow()==0&&status->getText()=="Mixer is updating",
-                  "pending audio receipt leaves picker and selected row actionable");
-            busy=false;list->getListBoxModel()->returnKeyPressed(0);
+            check(chosen.isEmpty()&&status->getText().startsWith("VST3 scanning"),"header enter never dispatches");
             list->getListBoxModel()->returnKeyPressed(1);
-            check(chosen=="waves","accepted ready insert is sent exactly once");
+            check(chosen.isEmpty()&&list->getSelectedRow()==1&&status->getText()=="Mixer is updating",
+                  "pending audio receipt leaves picker and selected effect actionable");
+            busy=false;list->getListBoxModel()->returnKeyPressed(1);
+            list->getListBoxModel()->returnKeyPressed(3);
+            check(chosen=="eq","accepted ready insert sends exactly one canonical effect ID");
         }
         if(argc>1){
-            NativeFxCatalogPicker picker(juce::String::fromUTF8("Host \xC2\xB7 Slot 1"),choices,false,[](auto){});
-            auto image=picker.createComponentSnapshot(picker.getLocalBounds(),true,1.f);
+            auto visual=choices;
+            visual.push_back({"8d","8D-SonKu",{},"Spatial",true});
+            visual.push_back({"anti","Anti Noiz",{},"Dynamics",true});
+            visual.push_back({"antivals","AntiVals",{},"Utility",true});
+            visual.push_back({"comp","Compressor",{},"Dynamics",true});
+            visual.push_back({"de-ezzer","de-Ezzer",{},"Dynamics",true});
+            visual.push_back({"enhancer","Enhancer V2",{},"Utility",true,true});
+            visual.push_back({"limiter","Limiter",{},"Dynamics",true});
+            visual.push_back({"abbey","Abbey Road Chambers","Waves","Reverb"});
+            NativeFxCatalogPicker picker("MAIN - FX 4",visual,false,[](auto){},[]{});
+            juce::Component owner;owner.setSize(580,800);
+            const juce::Rectangle<int> slot{436,248,124,28};
+            const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
+            const auto size=fxPickerContentSize(fit);
+            picker.setSize(size.x,size.y);
+            NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
+            juce::CallOutBox box(picker,slot,&owner);
+            box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
+            auto image=box.createComponentSnapshot(box.getLocalBounds(),true,1.f);
+            box.setLookAndFeel(nullptr);
             auto output=juce::File(argv[1]).getSiblingFile("native-mixer-catalog-picker.png");
             check(!output.exists()||output.deleteFile(),"stale picker capture");
             juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"catalog picker capture");
