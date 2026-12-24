@@ -194,12 +194,14 @@ struct MixerProjection {
         // Display the actual saved/empty logical document while physical
         // callback ownership is absent. It must NEVER grant live control.
         const auto logical=s.getProperty("logicalMixer",{});
+        const bool remoteReadOnly=s.getProperty("remoteView",false)==juce::var(true)&&
+            logical.getProperty("readOnly",{})==juce::var(true);
         const bool offline=caps.getProperty("callbackOwnsChannelIds",{})!=juce::var(true)&&
             logical.getProperty("schema",{})==juce::var("arsonmix.native.logical-mixer.v1")&&
             logical.getProperty("authority",{})==juce::var("LOGICAL_ONLY")&&
             logical.getProperty("physicalOutputAdmitted",{})==juce::var(false)&&
             logical.getProperty("outputArmed",{})==juce::var(false)&&
-            logical.getProperty("readOnly",{})==juce::var(false);
+            (logical.getProperty("readOnly",{})==juce::var(false)||remoteReadOnly);
         // Pending physical rebind fences PCM, not the committed detached
         // document. Grant its control token only for the exact parent epoch
         // and revision; uncommitted or stale retained snapshots stay locked.
@@ -220,7 +222,7 @@ struct MixerProjection {
         MixerProjection p;p.epoch=*e;p.revision=*r;p.roster=*rr;p.workspace=*w;p.main=*mainId;
         p.logicalOnly=offline;
         const auto token=logical.getProperty("workspaceToken",{}).toString();
-        if(offline&&token.length()==36&&juce::Uuid(token).toDashedString().toLowerCase()==token&&
+        if(offline&&!remoteReadOnly&&token.length()==36&&juce::Uuid(token).toDashedString().toLowerCase()==token&&
            *r>0&&logical.getProperty("revision",{}).toString()==decimalText(*r)&&
            caps.getProperty("callbackOwnsChannelIds",{})==juce::var(false)&&
            (s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)||retainedOfflineCommitted)&&

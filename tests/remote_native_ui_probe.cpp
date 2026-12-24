@@ -367,6 +367,73 @@ int main(int argc,char** argv){
         "switch back restores opposite silver without changing accepted remote MUTE or session");
     mixer.onMixerSkinChanged={};
 
+
+    // Lose the physical audio lease while the authenticated session stays.
+    // A newly opened helper window must show the actual detached host graph,
+    // not a second local mixer or a blank audio-setup-dependent pane.
+    const auto retainedLive=liveSnapshot.clone();
+    auto detached=retainedLive.clone();
+    auto offlineGraph=detached.getProperty("graph",{}),offlineCaps=offlineGraph.getProperty("capabilities",{});
+    offlineCaps.getDynamicObject()->setProperty("callbackOwnsChannelIds",false);
+    auto offlineEdges=offlineGraph.getProperty("edges",{});
+    if(offlineEdges.isArray())for(auto& edge:*offlineEdges.getArray())
+        edge.getDynamicObject()->setProperty("tapStage",edge.getProperty("tap",{}));
+    juce::var logical(new juce::DynamicObject());
+    auto* document=logical.getDynamicObject();
+    document->setProperty("schema","arsonmix.native.logical-mixer.v1");document->setProperty("authority","LOGICAL_ONLY");
+    document->setProperty("physicalOutputAdmitted",false);document->setProperty("outputArmed",false);
+    document->setProperty("readOnly",false);document->setProperty("workspaceToken","11111111-1111-4111-8111-111111111111");
+    document->setProperty("revision",offlineGraph.getProperty("revision",{}));document->setProperty("graph",offlineGraph);
+    detached.getDynamicObject()->setProperty("logicalMixer",logical);
+    liveSnapshot=detached;
+    for(int i=0;i<220;++i){
+        coordinator.service(false);coordinator.service(true);
+        const auto v=incoming->nativeSnapshot();
+        if(v&&!v->live&&v->data.isObject())break;
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    const auto offlineView=incoming->nativeSnapshot();
+    require(offlineView&&!offlineView->live&&offlineView->data.isObject(),"real authenticated offline logical NVIEW");
+    const auto offlineProjection=MixerProjection::read(offlineView->data);
+    require(offlineProjection&&offlineProjection->logicalOnly&&offlineProjection->logicalToken.isEmpty()&&
+            !offlineProjection->admitted&&offlineProjection->channels.size()==8,
+            "detached host graph visible with no physical or logical edit lease");
+    NativeRemoteFullMixerWindow offlineFull(incoming,"TEST-HOST-OFFLINE");
+    offlineFull.setBounds(80,80,760,620);offlineFull.setSessionActive(true,true,false);offlineFull.observe(offlineView);offlineFull.present();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+    require(offlineFull.nativeSurface().visibleStrips()>0&&offlineFull.nativeSurface().isEnabled(),
+            "new remote window shows real offline mixer and allows presentation navigation");
+    auto* header=offlineFull.getContentComponent();
+    auto* audioIo=header->findChildWithID("arsonlink.full.io");
+    require(audioIo&&audioIo->isShowing()&&audioIo->isEnabled(),"audio setup remains accessible offline");
+    const auto dragHeader=[&](juce::Component& h,juce::DocumentWindow& w){
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const juce::Point<float> start{40,16},finish{65,36};
+        const auto event=[&](auto pos,auto mods,bool dragged){
+            return juce::MouseEvent(source,pos,mods,0,0,0,0,0,&h,&h,time,start,time,1,dragged);
+        };
+        const auto before=w.getPosition();
+        const juce::ModifierKeys left(juce::ModifierKeys::leftButtonModifier);
+        h.mouseDown(event(start,left,false));h.mouseDrag(event(finish,left,true));
+        h.mouseUp(event(finish,juce::ModifierKeys{},true));
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        require(w.getPosition()!=before,"actual remote caption drags window");
+    };
+    dragHeader(*header,offlineFull);
+    png(offlineFull,out.getChildFile("arsonlink-native-offline-full.png"));
+    liveSnapshot=retainedLive;
+    for(int i=0;i<220;++i){
+        coordinator.service(false);coordinator.service(true);
+        const auto v=incoming->nativeSnapshot();
+        if(v&&v->live&&v->revision>offlineView->revision){offlineFull.observe(v);break;}
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(incoming->nativeSnapshot()&&incoming->nativeSnapshot()->live&&offlineFull.nativeSurface().visibleStrips()>0&&
+            incoming->phase()==armix::remote::HelperPhase::active&&nativeHelperWrites==1,
+            "same consent recovers real live mixer after audio returns, without extra remote mutation");
+    offlineFull.closeButtonPressed();
+
     full.closeButtonPressed();require(incoming->phase()==armix::remote::HelperPhase::active,
         "closing helper native window never revokes authorized host");
     full.present();
@@ -596,6 +663,16 @@ int main(int argc,char** argv){
     require(combos.size()==3&&applyDevice,"actual device selection UI");combos[2]->setSelectedId(2,juce::sendNotificationSync);
     require(applyDevice->isEnabled(),"admitted device Apply");applyDevice->onClick();require(ioCommands==1,"one actual device request");
     device.ack(1,true,2);dv.revision=2;dv.playback="USB";device.observe(dv);
+    {
+        juce::DocumentWindow ioWindow("Audio I/O movement",juce::Colours::black,juce::DocumentWindow::closeButton);
+        ioWindow.setUsingNativeTitleBar(false);ioWindow.setContentNonOwned(&device,false);
+        ioWindow.setBounds(120,100,470,390);ioWindow.setVisible(true);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        dragHeader(device,ioWindow);
+        require(ioCommands==1,"dragging Audio I/O caption does not issue another device command");
+        ioWindow.clearContentComponent();ioWindow.setVisible(false);
+    }
+
     NativeRemoteRosterPanel roster(art);roster.setSize(580,480);
     RemoteRosterView rv;rv.session=1;rv.revision=1;rv.fence=1;rv.live=true;rv.canCreate=true;rv.createRoles={"INPUT","GROUP","AUX","FX_RETURN"};
     rv.rows.push_back({1,"MIC","INPUT",false,0.f,false,true,true,true,true,true});

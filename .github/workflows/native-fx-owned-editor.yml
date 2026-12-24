@@ -5,6 +5,8 @@ on:
       - 'src/Main.cpp'
       - 'src/NativeOwnedFloatingWindow.h'
       - 'src/NativeFxFaceplateWindow.h'
+      - 'src/native_mixer/NativeSmartIoToast.h'
+      - 'tests/native_assistant_visibility_test.cpp'
       - 'tests/native_enhancer_editor_test.cpp'
       - 'src/NativeFxWin32Owner.h'
       - 'src/NativeFxWin32Owner.cpp'
@@ -87,4 +89,37 @@ jobs:
           path: |
             build-enhancer-peer/enhancer-native*.png
             build-enhancer-peer/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  windows-assistant-peer:
+    # Real owned Assistant HWND, no mixer/audio build or installer.
+    if: github.event_name == 'pull_request' && github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'fix/native-assistant-persistent-visibility'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Build only native Assistant visibility probe and exercise the real HWND
+        shell: pwsh
+        run: |
+          cmake -S tools/native_mixer_hardware -B build-assistant-peer -G "Visual Studio 17 2022" -A x64 -DJUCE_ROOT="$PWD/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-assistant-peer --config Release --target ARMixNativeAssistantVisibilityTest --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-assistant-peer -C Release --output-on-failure --no-tests=error -R "^NativeAssistantVisibility$"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: Native-Assistant-Owned-Peer-${{ github.event.pull_request.head.sha }}
+          path: |
+            build-assistant-peer/Testing/Temporary/LastTest.log
           if-no-files-found: warn

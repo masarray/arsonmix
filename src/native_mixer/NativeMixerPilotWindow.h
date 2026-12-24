@@ -638,7 +638,8 @@ private:
                     if(!safe||!safe->nativeActive()||result<1||result>24)return;
                     if(result>=23){safe->setMixerSilverSkin(result==24);return;}
                     if(result==22){
-                        safe->smartIoToast.showAssistant();
+                        safe->resized(); // recover the live owner and safe placement first
+                        safe->smartIoToast.showAssistant(true);
                         if(safe->smartIoStartup&&safe->smartIoRequest.isEmpty())safe->showStartupAudioChoices();
                         return;
                     }
@@ -1523,16 +1524,18 @@ public:
             safeBody.getX(),safeBody.getRight()));
         const auto leftDock=safeBody.withRight(std::clamp(mixerArea.getX()-edge,
             safeBody.getX(),safeBody.getRight()));
-        const auto leftOfMain=safeBody.withRight(std::clamp((mainColumn.isEmpty()?mixerArea.getX():mainColumn.getX())-edge,
-            safeBody.getX(),safeBody.getRight()));
-        const auto petArea=rightDock.getWidth()>=NativeSmartIoToast::minimumWidth?rightDock:
+        const auto leftOfMain=mainColumn.isEmpty()?safeBody:
+            safeBody.withRight(std::clamp(mainColumn.getX()-edge,safeBody.getX(),safeBody.getRight()));
+        const auto preferredPetArea=rightDock.getWidth()>=NativeSmartIoToast::minimumWidth?rightDock:
             leftDock.getWidth()>=NativeSmartIoToast::minimumWidth?leftDock:leftOfMain;
+        // A changing/temporarily absent MAIN column must not take the
+        // independent assistant away. Prefer its safe dock; only then use
+        // the actual mixer body as a transient fallback.
+        const auto petArea=preferredPetArea.getWidth()>=NativeSmartIoToast::minimumWidth&&
+            preferredPetArea.getHeight()>=NativeSmartIoToast::preferredHeight?preferredPetArea:safeBody;
         const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
         assistantSafeArea=petArea;
         const bool floating=syncOwnedAssistant();
-#if defined(ARMIX_ARSONLINK_LAN_DEV)
-        smartIoToast.setPresentationOccluded(remoteWorkspaceShowing());
-#endif
         if(!floating)smartIoToast.placeIn(petArea,toastWidth);
         smartIoToast.setOverlayAvailable(nativeSelected&&(floating||
             (toastWidth>=NativeSmartIoToast::minimumWidth&&petArea.getHeight()>=NativeSmartIoToast::preferredHeight)));

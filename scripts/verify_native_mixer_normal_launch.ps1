@@ -104,10 +104,11 @@ public static class NativeFieldWindow {
     }
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
     [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-    public static bool AssistantDefaultWorkArea(IntPtr window) {
+    public static bool AssistantDefaultWorkArea(IntPtr window, IntPtr owner) {
         IntPtr previous=SetThreadDpiAwarenessContext(new IntPtr(-4));
         try {
-            Rect rect;
+            Rect rect, mixer;
+            if(!GetWindowRect(owner,out mixer))return false;
             var mi=new MonitorInfo{Size=(uint)Marshal.SizeOf(typeof(MonitorInfo))};
             var mon=MonitorFromWindow(window,2); // MONITOR_DEFAULTTONEAREST
             if(mon==IntPtr.Zero || !GetMonitorInfo(mon,ref mi) || !GetWindowRect(window,out rect))return false;
@@ -115,7 +116,8 @@ public static class NativeFieldWindow {
             double scale=Math.Max(1u,GetDpiForWindow(window))/96.0;
             // Robust across headless CI resolutions and DPI rounding, while
             // requiring meaningful breathing room beside the Windows tray.
-            return rect.Left>=work.Left && rect.Top>=work.Top &&
+            return rect.Left>=mixer.Left && rect.Top>=mixer.Top && rect.Right<=mixer.Right && rect.Bottom<=mixer.Bottom &&
+                   rect.Left>=work.Left && rect.Top>=work.Top &&
                    work.Right-rect.Right>=Math.Round(Math.Min(64.0*scale,(work.Right-work.Left)/16.0)) &&
                    work.Bottom-rect.Bottom>=Math.Round(8.0*scale);
         } finally {
@@ -195,8 +197,8 @@ try {
     } while ($assistant -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $assistantDeadline)
     if ($assistant -eq [IntPtr]::Zero -or ![NativeFieldWindow]::AssistantIsOrdinaryPopup($assistant) -or
         ![NativeFieldWindow]::IsWindowEnabled($h)) { throw 'NATIVE_ASSISTANT_OWNED_MODELESS_WINDOW_FAILED' }
-    if (![NativeFieldWindow]::AssistantDefaultWorkArea($assistant)) {
-        throw 'NATIVE_ASSISTANT_DEFAULT_NOT_CLEAR_OF_TASKBAR'
+    if (![NativeFieldWindow]::AssistantDefaultWorkArea($assistant,$h)) {
+        throw 'NATIVE_ASSISTANT_DEFAULT_OUTSIDE_MIXER_OR_TASKBAR'
     }
     $corner = [NativeFieldWindow]::AssistantHit($assistant,0)
     $body = [NativeFieldWindow]::AssistantHit($assistant,1)

@@ -207,7 +207,7 @@ private:
         detailWindow_.reset();selectedDetail_=lastDetailRevision_=0;ui_.showDeck(nullptr);deck_.reset();client_.reset();side_=side;++session_;revision_=1;
         phoneSession_=phone;
         face_={Phase::inviting,Scope::none,0,1};peer_.clear();remoteIdentity_.clear();phrase_.clear();detail_.clear();
-        inviteReady_=mirrorReady_=mirrorLive_=false;supportId_.clear();supportPassword_.clear();phoneQr_={};ending_=Phase::ended;
+        inviteReady_=mirrorReady_=mirrorLive_=mirrorDataAvailable_=false;supportId_.clear();supportPassword_.clear();phoneQr_={};ending_=Phase::ended;
     }
     void transitionEnding(){
         face_.phase=Phase::ending;face_.scope=Scope::none;inviteReady_=mirrorReady_=false;
@@ -281,12 +281,16 @@ private:
             case HelperPhase::active:{
                 client_->selectNativeSnapshot(true);
                 const auto view=client_->nativeSnapshot();
-                const bool ready=(view&&view->live)||client_->deviceAvailable()||client_->rosterAvailable();
+                const bool ready=true; // authenticated support, independent of audio readiness
                 const bool live=view&&view->live;
-                if(face_.phase!=Phase::active||mirrorReady_!=ready||mirrorLive_!=live){
-                    face_.phase=Phase::active;face_.scope=Scope::limitedTest;mirrorReady_=ready;mirrorLive_=live;
-                    detail_=live?"Mixer teman tersedia.":view?"Mixer teman belum siap. Tunggu sebentar.":"Mengambil pengaturan mixer teman.";publish();
+                const bool hasData=view&&view->data.isObject();
+                if(face_.phase!=Phase::active||mirrorReady_!=ready||mirrorLive_!=live||mirrorDataAvailable_!=hasData){
+                    face_.phase=Phase::active;face_.scope=Scope::limitedTest;mirrorReady_=ready;mirrorLive_=live;mirrorDataAvailable_=hasData;
+                    detail_=live?"Mixer teman tersedia.":view&&view->data.isObject()?"Mixer tersedia. Audio dapat disiapkan dari Audio I/O.":"Mengambil pengaturan mixer teman.";publish();
                 }
+                // Open once when the authenticated session starts. Later
+                // snapshots never steal focus or reopen a window the helper hid.
+                if(!deck_)openDeck();
                 // ACK precedes later accepted readback; bounded drain, never
                 // redraw per network heartbeat or call a GUI from the worker.
                 armix::remote::HelperAck a;
@@ -562,6 +566,6 @@ private:
     juce::String pendingPassword_;
     std::uint16_t pendingPort_=0;
     std::optional<armix::remote::LanInvite> pendingJoin_;
-    bool inviteReady_=false,mirrorReady_=false,mirrorLive_=false;
+    bool inviteReady_=false,mirrorReady_=false,mirrorLive_=false,mirrorDataAvailable_=false;
 };
 } // namespace armix::native_mixer

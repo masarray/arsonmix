@@ -2,6 +2,7 @@
 #pragma once
 #include "MixerHardwareArtwork.h"
 #include "NativePanelLook.h"
+#include "NativeRemoteHeaderDrag.h"
 #include <algorithm>
 #include <cstdint>
 #include <functional>
@@ -96,6 +97,9 @@ public:
         sync();
     }
     void reset(){} // hide retains draft and in-flight operation
+    void mouseDown(const juce::MouseEvent& e)override{headerDrag.down(*this,e,42);}
+    void mouseDrag(const juce::MouseEvent& e)override{headerDrag.drag(*this,e);}
+    void mouseUp(const juce::MouseEvent&)override{headerDrag.up();}
     void paint(juce::Graphics& g)override{
         art.drawConsoleChassis(g,getLocalBounds());
         auto r=getLocalBounds();
@@ -199,5 +203,6 @@ private:
     std::uint64_t pending=0,minimum=0,lastTicket=0;
     juce::String message;
     bool binding=false,draftDirty=false;
+    NativeRemoteHeaderDrag headerDrag;
 };
 } // namespace armix::native_mixer

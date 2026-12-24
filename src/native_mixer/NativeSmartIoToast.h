@@ -206,20 +206,21 @@ public:
         auto* handle=peer->getNativeHandle();
         if(!handle||handle==desktopFailedOwner)return false;
         const auto nextOwner=owner.getScreenBounds();
+        const auto nextSafe=safeScreenArea.translated(-nextOwner.getX(),-nextOwner.getY());
+        const bool placementChanged=desktopOwnerBounds!=nextOwner||desktopSafeInOwner!=nextSafe;
+        desktopOwnerBounds=nextOwner;desktopSafeInOwner=nextSafe;
         auto* attachedPeer=getPeer();
         if(isOnDesktop()&&desktopOwner==handle&&attachedPeer&&
            armix::ui::win32::attachOwnedPopup(attachedPeer->getNativeHandle(),handle)){
             // Native ownership, not a global topmost flag, controls stacking.
             // A hidden popup can be restored without activation when its mixer returns.
-            if(isVisible())
+            if(placementChanged)layoutDesktop();
+            if(isVisible()){
                 (void)armix::ui::win32::ensureOwnedPopupVisible(attachedPeer->getNativeHandle(),handle);
-            if(desktopOwnerBounds!=nextOwner){
-                desktopOwnerBounds=nextOwner;
-                layoutDesktop();
+                if(!isTimerRunning())startTimer(500);
             }
             return true;
         }
-        desktopOwnerBounds=nextOwner;
         auto* parent=getParentComponent();
         const bool wasVisible=isVisible();
         setVisible(false);
@@ -265,6 +266,10 @@ public:
         desktopOwner=handle;
         desktopOwnerComponent=&owner;
         setVisible(wasVisible);
+        if(wasVisible){
+            (void)armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),handle);
+            if(!isTimerRunning())startTimer(500);
+        }
         return true;
 #else
         juce::ignoreUnused(owner,safeScreenArea);
@@ -272,10 +277,10 @@ public:
 #endif
     }
     void placeIn(juce::Rectangle<int> area,int width){
+        placement=area;
 #if JUCE_WINDOWS
         if(isOnDesktop()){layoutDesktop();return;}
 #endif
-        placement=area;
         if(dragHeld)return;
         const int height=std::min(area.getHeight(),desiredBubbleHeight(width));
         setBounds(area.getX()+juce::roundToInt(juce::jmax(0,area.getWidth()-width)*relative.x),
@@ -480,18 +485,17 @@ public:
         }
         return {};
     }
-    void setPresentationOccluded(bool occluded){
-        if(presentationOccluded==occluded)return;
-        presentationOccluded=occluded;syncVisibility();
-    }
     void setOverlayAvailable(bool available){
-        if(overlayAvailable==available)return;
         overlayAvailable=available;
-        if(!available){speechQueue.clear();clearStatus();}
-        syncVisibility();
+        syncVisibility(); // presentation changes never reset the pending conversation
     }
-    void showAssistant(){
+    void showAssistant(bool recoverPosition=false){
         dismissed=false;
+#if JUCE_WINDOWS
+        if(recoverPosition)desktopPosition.reset();
+#else
+        juce::ignoreUnused(recoverPosition);
+#endif
         syncVisibility();
         if(bubbleDismissed){
             dismissedHint.clear();
@@ -500,7 +504,15 @@ public:
         }
         if(isVisible()&&!isOnDesktop())toFront(false);
 #if JUCE_WINDOWS
-        if(isVisible()&&isOnDesktop())layoutDesktop(); // unplugged monitor: recover on explicit Show
+        if(isVisible()&&isOnDesktop()){
+            layoutDesktop(); // explicit Show returns the robot to the mixer
+            if(auto* popup=getPeer()){
+                (void)armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner);
+                if(recoverPosition)(void)armix::ui::win32::raiseOwnedPopup(popup->getNativeHandle(),desktopOwner);
+            }
+            if(!isTimerRunning())startTimer(500);
+            repaint();
+        }
 #endif
     }
     bool present(Stage stage,const juce::String& endpoint,const juce::String& detail) {
@@ -930,17 +942,28 @@ private:
         const armix::ui::popup::Box work{left,top,int(std::floor(area.getRight()))-left,
                                       int(std::floor(area.getBottom()))-top};
         if(work.w<=0||work.h<=0)return;
-        const armix::ui::popup::Size desired{preferredWidth,desiredBubbleHeight(preferredWidth)};
+        // Only explicit user drag/persisted coordinates pin the companion.
+        // First presentation follows the actual mixer safe area, not an
+        // arbitrary desktop corner (which can be off the mixer entirely).
+        const auto defaultArea=juce::Rectangle<int>{work.x,work.y,work.w,work.h}
+            .withTrimmedRight(std::min(128,std::max(8,work.w/8))).withTrimmedBottom(20);
+        const auto safe=desktopSafeInOwner.translated(desktopOwnerBounds.getX(),desktopOwnerBounds.getY())
+            .getIntersection(defaultArea);
+        const auto ownerArea=desktopOwnerBounds.getIntersection(defaultArea);
+        const auto anchor=safe.getWidth()>=minimumWidth&&safe.getHeight()>=preferredHeight?safe:ownerArea;
+        const bool anchored=anchor.getWidth()>=minimumWidth&&anchor.getHeight()>=preferredHeight;
+        const auto width=desktopPosition||!anchored?preferredWidth:std::clamp(anchor.getWidth(),minimumWidth,preferredWidth);
+        const armix::ui::popup::Size desired{width,desiredBubbleHeight(width)};
         const auto placed=desktopPosition
             ?armix::ui::popup::fit(work,desired,{desktopPosition->x,desktopPosition->y})
-            :armix::ui::popup::firstPlacement(work,desired);
-        desktopPosition=juce::Point<int>{placed.x,placed.y}; // pin until dragged, even after owner motion
+            :anchored?armix::ui::popup::fit(work,desired,{anchor.getRight()-desired.w,anchor.getBottom()-desired.h})
+                     :armix::ui::popup::firstPlacement(work,desired);
         const juce::Rectangle<int> bounds{placed.x,placed.y,placed.w,placed.h};
         if(bounds!=getBounds())setBounds(bounds);
     }
     juce::File desktopPositionFile;
     std::optional<juce::Point<int>> desktopPosition;
-    juce::Rectangle<int> desktopOwnerBounds;
+    juce::Rectangle<int> desktopOwnerBounds,desktopSafeInOwner;
     void* desktopOwner=nullptr;
     bool desktopOwnerMoving=false,desktopDragValid=false;
     juce::uint32 lastOwnedPopupCheck=0;
@@ -1170,13 +1193,16 @@ private:
         }
     };
     void syncVisibility(){
-        const bool wanted=overlayAvailable&&!dismissed&&!presentationOccluded;
-        if(isVisible()==wanted)return;
-        setVisible(wanted);
-        if(!wanted){stopTimer();return;}
-        motionStarted=juce::Time::getMillisecondCounter();
-        if(!isOnDesktop())toFront(false);
-        clearStatus();
+        const bool wanted=overlayAvailable&&!dismissed;
+        if(isVisible()!=wanted){
+            setVisible(wanted);
+            if(!wanted){stopTimer();return;}
+            motionStarted=juce::Time::getMillisecondCounter();
+            if(!isOnDesktop())toFront(false);
+            if(!hasPresented){hasPresented=true;clearStatus();}
+            else{relayoutPlacement();resized();repaint();}
+        }
+        if(wanted&&!isTimerRunning())startTimer(500);
     }
     juce::Rectangle<float> panelBounds() const noexcept {
         return {4.f,3.f,juce::jmax(0.f,float(getWidth())-8.f),juce::jmax(0.f,float(getHeight())-11.f)};
@@ -1423,6 +1449,9 @@ private:
             grip.cancel();dragHeld=false;dragged=false;
 #if JUCE_WINDOWS
             desktopDragValid=false;
+            // An OS-hidden owned peer can still be logically visible.
+            // Keep the existing bounded animator alive until its owner returns.
+            if(isVisible()&&overlayAvailable&&desktopOwner&&isOnDesktop())startTimer(500);
 #endif
         }else if(!isTimerRunning())scheduleNextFrame(0u);
     }
@@ -1476,7 +1505,8 @@ private:
     juce::uint32 started=0,motionStarted=0,life=0;
     bool recommendedStartup=false;
     StartupPurpose startupPurpose=StartupPurpose::output;
-    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false,presentationOccluded=false;
+    bool hasPresented=false;
+    bool overlayAvailable=false,dismissed=false,bubbleDismissed=false;
     juce::String dismissedHint;
 };
 } // namespace armix::native_mixer

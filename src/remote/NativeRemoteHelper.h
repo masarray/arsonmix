@@ -425,13 +425,17 @@ private:
     void clearNativeDraft(){nativeBytes_.clear();nativeSerial_=nativePage_=nativeCount_=0;}
     void unavailableNative(){
         clearNativeDraft();const auto prior=nativeSnapshot();
-        if(prior&&prior->live){auto next=std::make_shared<HelperAuxView>();next->revision=++nativeViewSerial_;nativeView_.store(next,std::memory_order_release);}
+        if(prior&&prior->data.isObject()){auto next=std::make_shared<HelperAuxView>();next->revision=++nativeViewSerial_;nativeView_.store(next,std::memory_order_release);}
     }
     // One bounded chunk per worker iteration; no network I/O on CONTROL.
     bool refreshNativePart(LanClient& c){
         LanFrame a;auto request="NVIEW\t"+std::to_string(nativeSerial_)+"\t"+std::to_string(nativePage_);
         if(!exchange(c,request,a))return false;
-        const auto raw=a.view();const auto split=raw.find('\n');
+        const auto raw=a.view();
+        // A bounded host rate limit is not an authority loss. Retain the
+        // last completed view and retry the same initial request later.
+        if(raw=="WAIT_NVIEW")return true;
+        const auto split=raw.find('\n');
         if(raw=="NVIEW_UNAVAILABLE"||!raw.starts_with("NVIEW\t")||split==std::string_view::npos){unavailableNative();return true;}
         auto header=raw.substr(6,split-6);std::array<std::uint64_t,3> n{};
         for(std::size_t i=0;i<n.size();++i){const auto t=header.find('\t');if((i==2)!=(t==std::string_view::npos)||
@@ -450,9 +454,11 @@ private:
         juce::var data;
         const auto result=juce::JSON::parse(juce::String::fromUTF8(nativeBytes_.data(),int(nativeBytes_.size())),data);
         clearNativeDraft();
+        const auto projection=armix::native_mixer::MixerProjection::read(data);
         if(result.failed()||!data.isObject()||!data.getProperty("remoteViewScope",{}).isObject()||
-           !armix::native_mixer::MixerProjection::read(data)){unavailableNative();return true;}
-        auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);next->live=true;next->revision=++nativeViewSerial_;
+           !projection||!projection->remoteView){unavailableNative();return true;}
+        auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);
+        next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
     }
     void run(LanInvite invite,std::string name)noexcept{
