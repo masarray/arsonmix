@@ -1999,6 +1999,69 @@ int runBankProbe(int argc,char** argv){
             inputRequest.getProperty("left",{})==juce::var(1),"enabled Line pin dispatches Mono by accepted physical index");
 
 
+
+        // Hardware patch: a single column represents one physical pin,
+        // not the processing width or an inferred adjacent stereo pair.
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","9007199254740993");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle first physical input request");
+        rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Line","sourceFormat":"MONO","portId":"in:1"})"));
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+        d->setProperty("enabledInputs",juce::JSON::parse("[0,1,2]"));
+        d->setProperty("inputEndpoints",juce::JSON::parse(R"([{"port":0,"label":"Mic","active":true},{"port":1,"label":"Line","active":true},{"port":2,"label":"Line 2","active":true}])"));
+        bank.acceptSnapshot(state);
+        check(!bank.inputMatrixPending(ch)&&bank.routingProjection().find(12)->stereo,
+              "second strip is stereo processing, first strip already uses Line");
+        check(bank.commitMatrixInput(12,1,91,4,25,9,true)&&
+            inputRequest.getProperty("channelId",{})==juce::var("12")&&
+            inputRequest.getProperty("mode",{})==juce::var("MONO")&&
+            inputRequest.getProperty("left",{})==juce::var(1)&&
+            inputRequest.getProperty("right",{})==juce::var(-1)&&!bank.inputMatrixPending(ch),
+            "Hardware Patch CH2 assigns same physical pin as CH1 directly, despite ambiguous adjacent stereo pairs");
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","12");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle second direct input request");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Line","sourceFormat":"MONO","portId":"in:1"})"));
+        bank.acceptSnapshot(state);
+        const auto grid=pinRows(bank.routingProjection(),state,false,{0,1,2},true);
+        check(grid[0].cells[1].face=="M"&&grid[1].cells[1].face=="M",
+              "accepted hardware pin is shown on both distinct strips");
+        check(bank.commitMatrixInput(12,1,91,4,25,9,true)&&
+              inputRequest.getProperty("mode",{})==juce::var("NONE")&&
+              rows[0].getProperty("source",{}).getProperty("portId",{})==juce::var("in:1"),
+              "clicking assigned pin removes only that strip, not the shared physical source");
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","12");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle CH2 unassign");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+        bank.acceptSnapshot(state);
+        check(!bank.inputMatrixPending(12),"NONE readback settles direct unassignment");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Music Player","sourceFormat":"PLAYER","playerDeckId":"1"})"));
+        bank.acceptSnapshot(state);
+        {
+            // Exercise the actual Hardware Patch click entry with a real
+            // visible JUCE peer; a former PLAYER source must not open a menu.
+            MixerProbeWindow window;window.setSize(744,620);
+            juce::TextButton anchor{"Line 2"};
+            window.addAndMakeVisible(bank);bank.setBounds(window.getLocalBounds());
+            window.addAndMakeVisible(anchor);anchor.setBounds(0,0,84,32);
+            window.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+            window.setVisible(true);
+            check(bank.isShowing()&&anchor.isShowing(),"hardware crosspoint has a real JUCE peer");
+            inputRequest=juce::var{};
+            bank.openPinCrosspoint(12,false,2,{},anchor,91,4,25,9);
+            check(inputRequest.getProperty("channelId",{})==juce::var("12")&&
+                  inputRequest.getProperty("mode",{})==juce::var("MONO")&&
+                  inputRequest.getProperty("left",{})==juce::var(2)&&
+                  inputRequest.getProperty("right",{})==juce::var(-1)&&
+                  bank.inputMatrixPending(12),
+                  "actual Hardware Patch click replaces PLAYER with exact physical pin without a popup");
+            window.removeChildComponent(&anchor);window.removeChildComponent(&bank);
+            window.removeFromDesktop();
+        }
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-ribbon"){

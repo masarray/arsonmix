@@ -49,7 +49,10 @@ test('native splash waits for the real mixer workspace and PFL still paints with
   assert.match(source,/nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_[^;]*visibleStrips\(\) > 0/);
   assert.match(source,/nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_/);
   assert.match(bank,/pfl\.setAcceptedFace\(p\.pflRequested==c\.id\?KeyFace::on:KeyFace::off\)/);
-  assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\)\)/);
+  assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\),holdMissingPflFace&&sameChannel&&c\.known\)/);
+  assert.match(bank,/holdMissingPflFaces=pending&&MixerIntentGate::sendFaceEdit\(pending->op\)&&\s*projection\.admitted&&p->admitted&&!p->pflSelectable/);
+  assert.match(bank,/if\(op=="SET_PFL"\)\{\s*const auto\* c=projection\.find\(id\);\s*if\(!c\|\|!projection\.allows\(\*c,op\)\)return;/);
+  assert.match(read('src/native_mixer/MixerHardwareArtwork.h'),/void setIntentAvailable\(bool available,bool holdRestingFace=false\)\s*\{[^}]*holdRestingFace_[^}]*\}[\s\S]*?setEnabled\(available\)/);
 });
 
 test('8D SonKu and default native FX captions use the same accepted Power face',()=>{

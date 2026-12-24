@@ -1575,7 +1575,7 @@ public:
         return physical.pending&&physical.pending->channel==id&&!physical.pending->ext;
     }
     bool commitMatrixInput(std::uint64_t id,int pin,std::uint64_t epoch,std::uint64_t workspace,
-                           std::uint64_t revision,std::uint64_t roster,bool uniquePhysicalPick=false){
+                           std::uint64_t revision,std::uint64_t roster,bool singlePhysicalPin=false){
         if(!routingReady()||projection.epoch!=epoch||projection.workspace!=workspace||
            projection.revision!=revision||projection.roster!=roster||
            physicalSnapshot.getProperty("driverReadbackStale",false)==juce::var(true))return false;
@@ -1584,7 +1584,6 @@ public:
         if(choices.empty()||!channel||!verifiedPhysicalPins(physicalSnapshot,false).count(pin))return false;
         const auto source=physicalRow(physicalSnapshot.getProperty("graph",{}).getProperty("channels",{}),id,"id").getProperty("source",{});
         const auto mode=source.getProperty("sourceFormat",{}).toString();
-        if(uniquePhysicalPick&&mode.isNotEmpty()&&mode!="NONE"&&mode!="MONO"&&mode!="STEREO")return false;
         const auto installed=source.getProperty("requestedSwitchTicket",{}).toString()==
             source.getProperty("appliedSwitchTicket",{}).toString()&&
             source.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP");
@@ -1592,16 +1591,15 @@ public:
         const auto key="in:"+juce::String(pin);
         const bool remove=(mode=="MONO"||mode=="STEREO")&&
             (source.getProperty("portId",{}).toString()==key||(mode=="STEREO"&&source.getProperty("portIdRight",{}).toString()==key));
-        const bool stereo=mode=="STEREO"||((mode.isEmpty()||mode=="NONE")&&channel->stereo);
+        // A hardware grid cell names ONE physical pin, independent of the
+        // strip processing format or previously selected source. Explicit
+        // stereo/custom pairs remain available in the normal IN picker.
+        const bool stereo=!singlePhysicalPin&&(mode=="STEREO"||((mode.isEmpty()||mode=="NONE")&&channel->stereo));
         const auto matchPin=[&](const auto& c){
             return c.mode==(stereo?"STEREO":"MONO")&&(c.left==pin||c.right==pin);
         };
         const auto it=remove?choices.begin():std::find_if(choices.begin(),choices.end(),matchPin);
         if(it==choices.end())return false;
-        // Adjacent stereo pairs may share one pin. Matrix clicks stay
-        // direct only if the target is unambiguous; otherwise the same
-        // canonical picker lets the operator choose the actual pair.
-        if(uniquePhysicalPick&&!remove&&std::find_if(std::next(it),choices.end(),matchPin)!=choices.end())return false;
         const auto& choice=*it;
         auto q=physical.begin(projection,physicalSnapshot,id,false,choice,now());
         if(!q.isObject())return false;
@@ -1625,8 +1623,13 @@ public:
                            std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster){
         if(!routingReady()||!isShowing()||!anchor.isShowing()||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
         if(bus.isEmpty()){
-            if(!output&&commitMatrixInput(id,pin,epoch,workspace,revision,roster,true))return;
-            showPhysicalMenu(id,output,&anchor,pin);return;
+            if(!output){
+                // A verified input crosspoint is a direct action, never a
+                // source picker fallback. A stale cell awaits fresh readback.
+                (void)commitMatrixInput(id,pin,epoch,workspace,revision,roster,true);
+                return;
+            }
+            showPhysicalMenu(id,true,&anchor,pin);return;
         }
         if(!output||(bus!="MAIN"&&bus!="MONITOR"))return;
         const bool monitor=bus=="MONITOR";
