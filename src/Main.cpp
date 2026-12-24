@@ -543,7 +543,7 @@ public:
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
         enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
 #endif
-        if(enhancerFaceplate_){setOpaque(false);setBackgroundColour(juce::Colours::transparentBlack);setDropShadowEnabled(false);}
+        if(enhancerFaceplate_)setTransparentFaceplate();
         setContentOwnsChrome(enhancerFaceplate_||opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
@@ -577,7 +577,7 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        setResizable (!geq&&editor->isResizable(), false);
+        setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);
         // The owning window controls layout, not the audio processor.
         if(geq){
             fixedFace_=std::make_unique<armix::ui::FixedFxFace>(*geq);
@@ -633,7 +633,7 @@ public:
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
         if(!event.mods.isLeftButtonDown())return;
         (void)armix::ui::raiseOwnedFloatingWindow(*this,mixer_);
-        // Only the explicitly mapped, noninteractive editor-owned caption.
+        // V2 exposes the entire noninteractive faceplate as a move handle.
         // Descendant controls and editors with their own drag retain ownership.
         if(event.eventComponent==ownedEditor_.get()&&event.y>=0&&event.y<unhandledCaptionHeight()){
             const auto pointer=event.source.getScreenPosition().roundToInt();
@@ -645,8 +645,23 @@ public:
         if(event.eventComponent==this){juce::DocumentWindow::mouseDrag(event);return;}
         if(!isShowing()||!event.mods.isLeftButtonDown()){nativeCaptionDrag_.end();return;}
         const auto pointer=event.source.getScreenPosition().roundToInt();
-        if(const auto next=nativeCaptionDrag_.move({pointer.x,pointer.y}))
+        if(const auto next=nativeCaptionDrag_.move({pointer.x,pointer.y})){
+#if defined(_WIN32)
+            if(enhancerFaceplate_){
+                // Hand the first real drag to the OS compositor once. Do not
+                // run JUCE setTopLeftPosition in parallel with native moving.
+                nativeCaptionDrag_.end();
+                const juce::Component::SafePointer<PluginEditorWindow> safe(this);
+                juce::MessageManager::callAsync([safe]{
+                    if(!safe||!safe->isShowing()||!armix::ui::win32::isPopupPrimaryButtonDown())return;
+                    if(auto* peer=safe->getPeer())
+                        (void)armix::ui::win32::postPopupCaptionMove(peer->getNativeHandle());
+                });
+                return;
+            }
+#endif
             setTopLeftPosition(next->x,next->y);
+        }
     }
     void mouseUp(const juce::MouseEvent& event) override {
         nativeCaptionDrag_.end();
@@ -727,7 +742,7 @@ public:
         return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
     }
 #endif
-    void moved() override {juce::DocumentWindow::moved();if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
+    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void resized() override {juce::DocumentWindow::resized();if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void closeButtonPressed() override {
         if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
@@ -747,7 +762,7 @@ private:
         if(dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor))return 39;
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        if(dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))return 51;
+        if(enhancerFaceplate_&&editor)return editor->getHeight();
         if(dynamic_cast<armix::builtin_fx::LegacyEnhancerNativeEditor*>(editor))return 51;
 #endif
         juce::ignoreUnused(editor);

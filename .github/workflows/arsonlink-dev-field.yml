@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == '4d01b2b0edcbe6a6faef30e60a5031073c1fb6e1' }}
+          github.event.before == '614a467c3338e64ebf85ef368eaf568b4501a15e' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -33,17 +33,17 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
-          $canonical = 'db6aecb62fa91779bf35867ac322a359333f8bc2'
+          $canonical = '250b3bea6e29e0f9e83bb9ca383fb9b486876f10'
           git merge-base --is-ancestor $canonical HEAD
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
-          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml .github/workflows/enhancer-isolated.yml engine/builtin_fx/EnhancerEditorBinding.h engine/builtin_fx/EnhancerProcessor.h engine/builtin_fx/LegacyEnhancerNativeEditor.h src/ArSonFloatingCloseButton.h src/BuiltInFxAcceptedSnapshot.h src/BuiltInFxUserPresetStore.h src/NativeBuiltInFx.h src/NativeDetachedBuiltInFx.h tests/native_fx_registry_extension_test.cpp tools/enhancer/insert_test.cpp tests/test_pages_public_origin.py
+          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml .github/workflows/enhancer-isolated.yml engine/builtin_fx/EnhancerEditorBinding.h engine/builtin_fx/EnhancerProcessor.h engine/builtin_fx/LegacyEnhancerNativeEditor.h src/ArSonFloatingCloseButton.h src/BuiltInFxAcceptedSnapshot.h src/BuiltInFxUserPresetStore.h src/NativeBuiltInFx.h src/NativeDetachedBuiltInFx.h tests/native_fx_registry_extension_test.cpp tools/enhancer/insert_test.cpp tests/test_pages_public_origin.py src/MixerLedMeter.h src/NativeFxFaceplateWindow.h tests/native_fx_window_lifecycle_contract_test.py tests/native_svg_fx_editor_parity_contract.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
           $scoped = 'ab107009c7f125399d5e38501b43c243fe840707'
-          git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml'
+          git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml' ':(exclude).github/workflows/enhancer-isolated.yml' ':(exclude)engine/builtin_fx/EnhancerNativeEditor.h' ':(exclude)engine/builtin_fx/enhancer/Presets.h' ':(exclude)src/Main.cpp' ':(exclude)src/MixerLedMeter.h' ':(exclude)src/NativeFxFaceplateWindow.h' ':(exclude)tests/native_enhancer_editor_test.cpp' ':(exclude)tests/native_fx_window_lifecycle_contract_test.py' ':(exclude)tests/native_svg_fx_editor_parity_contract.test.mjs'
           if ($LASTEXITCODE -ne 0) { throw 'R13_RECONCILED_SOURCE_DRIFT' }
           Write-Host 'R13_RECONCILED_SOURCE_EXACT_MATCH'
-          if ((git rev-parse HEAD:src/Main.cpp).Trim() -ne '7dbeafc56b33d49c7cb0dda6af1b032cd36da983') { throw 'R13_MERGED_MAIN_BLOB_DRIFT' }
+          if ((git rev-parse HEAD:src/Main.cpp).Trim() -ne '264ec2b6ebb53230f6ba6c875e1e87200e44f578') { throw 'R13_MERGED_MAIN_BLOB_DRIFT' }
           $material = 'ab107009c7f125399d5e38501b43c243fe840707'
           git diff --quiet $material HEAD -- src/native_mixer/MixerHardwareArtwork.h src/native_mixer/NativeMixerBank.h src/native_mixer/NativeFaderPanel.h src/native_mixer/NativeMixerPilotWindow.h src/native_mixer/NativeRemoteFullMixerWindow.h src/native_mixer/NativeRemoteHelpCoordinator.h tests/remote_native_ui_probe.cpp
           if ($LASTEXITCODE -ne 0) { throw 'R13_NATIVE_MATERIAL_SOURCE_DRIFT' }
@@ -285,7 +285,8 @@ jobs:
           @{
             sourceCommit = $manifest.sourceCommit
             canonicalMainCommit = 'db6aecb62fa91779bf35867ac322a359333f8bc2'
-            enhancerV2 = 'Exact canonical Enhancer V1 and V2 separated assets/editor/DSP verified'
+            enhancerIntegrationCandidate = '250b3bea6e29e0f9e83bb9ca383fb9b486876f10'
+            enhancerV2 = 'Exact reconciled Enhancer V1 and V2 assets/editor/DSP verified; candidate main merge qualified separately'
             browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
             antiValsSourceCommit = $manifest.antiValsSourceCommit
             executableSha256 = $manifest.exeSha256
