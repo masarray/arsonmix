@@ -205,6 +205,37 @@ public:
     void drawRackWell(juce::Graphics& g,juce::Rectangle<int> b)const{
         drawRackSurface(g,rackWell,b,true);
     }
+    // GAIN lives inside the same continuous metal face, independent of
+    // the selected chassis skin. Use neutral optical relief only: no
+    // secondary grain, opaque plate, outline, or blur in each strip paint.
+    static void drawGainWell(juce::Graphics& g,juce::Rectangle<int> b){
+        if(b.isEmpty())return;
+        static const auto ramp=[](const auto& levels,bool vertical,bool light){
+            const int n=int(levels.size());
+            juce::Image im(juce::Image::ARGB,vertical?1:n,vertical?n:1,true);
+            const auto shade=juce::uint8(light?255:0);
+            for(int i=0;i<n;++i)
+                im.setPixelAt(vertical?0:i,vertical?i:0,
+                    juce::Colour(shade,shade,shade,juce::uint8(levels[std::size_t(i)])));
+            return im;
+        };
+        static const auto top=ramp(std::array{152,112,78,51,31,17,7,0},true,false);
+        static const auto left=ramp(std::array{116,78,47,25,11,0},false,false);
+        static const auto right=ramp(std::array{0,7,22},false,true);
+        static const auto bottom=ramp(std::array{0,9,30},true,true);
+        juce::Graphics::ScopedSaveState state(g);
+        g.setColour(juce::Colour(0x16000000));g.fillRect(b);
+        g.setOpacity(1.f);
+        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+        const auto draw=[&](const juce::Image& im,juce::Rectangle<int> r){
+            if(!r.isEmpty())g.drawImage(im,r.getX(),r.getY(),r.getWidth(),r.getHeight(),
+                                       0,0,im.getWidth(),im.getHeight());
+        };
+        draw(right,b.withLeft(b.getRight()-std::min(right.getWidth(),b.getWidth())));
+        draw(bottom,b.withTop(b.getBottom()-std::min(bottom.getHeight(),b.getHeight())));
+        draw(top,b.withHeight(std::min(top.getHeight(),b.getHeight())));
+        draw(left,b.withWidth(std::min(left.getWidth(),b.getWidth())));
+    }
     void drawRackSlot(juce::Graphics& g,juce::Rectangle<int> b,bool effective)const{
         drawRackSurface(g,effective?rackRowOn:rackRowOff,b);
     }
