@@ -348,3 +348,18 @@ test('native Plugin Manager separates quiet flags and readable folder labels fro
   assert.match(manager,/panelUtilityAction\(\*b\)/);
   assert.doesNotMatch(manager,/Import…|Add folder…|panelRibbonGlass/);
 });
+
+// Native quick picker intentionally differs from the global manager's sort.
+test('native Add FX is tall, groups internal first, and never commits section rows',()=>{
+  const picker=read('src/native_mixer/NativeFxCatalogPicker.h');
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const quick=picker.slice(picker.indexOf('class NativeFxCatalogPicker final'));
+  const order=quick.slice(quick.indexOf('std::stable_sort(choices.begin()'),quick.indexOf('const auto prepareLabel'));
+  assert.ok(order.indexOf('a.builtin!=b.builtin')>=0&&order.indexOf('a.builtin!=b.builtin')<order.indexOf('a.favorite!=b.favorite'));
+  assert.match(picker,/fxPickerPreferredHeight=620/);
+  assert.match(picker,/const auto above=safe\.withBottom/);
+  assert.match(quick,/setTitle\(builtin\?"Internal FX":"External VST3"\)/);
+  assert.match(quick,/action->setEnabled\(false\);action->onClick=\{\}/);
+  assert.match(quick,/if\(submitted\|\|!effect\|\|!onChoose\)return/);
+  assert.match(bank,/std::min\(NativeFxCatalogPicker::preferredHeight,fit\.getHeight\(\)-2\*frame\)/);
+});

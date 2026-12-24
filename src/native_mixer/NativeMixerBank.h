@@ -2969,7 +2969,7 @@ private:
         content->setSize(std::min(NativeFxCatalogPicker::preferredWidth,fit.getWidth()-2*frame),
                          std::min(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-2*frame));
         // Same continuous outline as Pad Settings; constrain the viewport
-        // below this exact slot instead of shifting/clamping an unrelated box.
+        // on the selected visible side of this slot without shifting its anchor.
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,this);
         static NativeAnchoredCalloutLook popupLook{true,&HardwareArtwork::drawPopupChassis};
         box.setLookAndFeel(&popupLook);box.setArrowSize(12.f);
