@@ -50,6 +50,11 @@ int main(){
     ticket=helper->submitSceneAction(A::recall,token);assert(ticket);
     assert(wait([&]{return calls==4;})&&request.getProperty("action",{})==juce::var("routingDryShowRecall")&&
            request.getProperty("value",{})==juce::var("11111111-1111-4111-8111-111111111111"));
+    // A queued edit to the old graph is rejected while Recall owns replacement,
+    // with its own receipt and no disconnect or native dispatch.
+    assert(wait([&]{const auto view=helper->readback();return view&&view->live;}));
+    const auto stale=helper->submit(1,Operation::faderDb,-8.0);assert(stale);
+    HelperAck scalarAck;assert(wait([&]{return helper->takeAck(scalarAck);})&&scalarAck.ticket==stale&&!scalarAck.accepted);
     // The canonical owner commits a new actual graph/workspace before publishing
     // its matching terminal Recall receipt.
     scenePut(snap,"workspaceGeneration","1");auto graph=snap.getProperty("graph",{}),session=snap.getProperty("mixerSession",{});

@@ -601,6 +601,11 @@ private:
         }
         const auto json=juce::JSON::parse(juce::String::fromUTF8(raw.data(),static_cast<int>(raw.size())));
         const auto next=decodeSceneView(json);if(!next)return false;
+        // Canonical recall replaced the workspace: discard old partial view
+        // and cached plugin presentation even if the catalog hash is unchanged.
+        const auto native=nativeSnapshot();
+        if(native){const auto w=armix::native_mixer::decimalId(native->data.getProperty("workspaceGeneration",{}),true);
+            if(w&&*w!=next->workspace)unavailableNative();}
         const auto old=sceneView();
         if(!old||old->workspace!=next->workspace||old->revision!=next->revision)
             sceneView_.store(std::make_shared<const SceneView>(*next),std::memory_order_release);

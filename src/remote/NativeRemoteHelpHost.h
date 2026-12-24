@@ -289,7 +289,7 @@ public:
             const auto q=decodePlayerTransportRequest(frame.view());
             if(!q){reply("ERROR\tINVALID_PLAYER");return;}
             auto result=PlayerTransportResult::rejected;
-            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+            if(!scene_.recallPending()&&q->ticket>lastSequence_&&q->workspace==workspace_){
                 lastSequence_=q->ticket;
                 remoteDispatching_=true;
                 struct ResetPlayerDispatch{bool& flag;~ResetPlayerDispatch(){flag=false;}} reset{remoteDispatching_};
@@ -309,7 +309,7 @@ public:
             const auto q=decodeBrowserToggle(frame.view());if(!q){reply("ERROR\tINVALID_BROWSER_TRANSPORT");return;}
             const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             auto result=BrowserTransportResult::rejected;
-            if(current&&*current==workspace_&&q->sequence>lastSequence_&&q->workspace==workspace_){
+            if(!scene_.recallPending()&&current&&*current==workspace_&&q->sequence>lastSequence_&&q->workspace==workspace_){
                 lastSequence_=q->sequence;
                 result=browserTransport_.begin(*q,workspace_);
             }
@@ -347,7 +347,7 @@ public:
             }
             if(!decoded){reply("ERROR\tINVALID_IO");return;}
             bool accepted=false;const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
-            if(deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
+            if(!scene_.recallPending()&&deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
                 lastSequence_=sequence;accepted=device_.begin(sequence,w,rev,choice,granted_,double(now()));if(accepted)lastDeviceTicket_=sequence;
             }
             reply("IO_ACK\t"+std::to_string(sequence)+"\t"+(accepted?"PENDING":"REJECTED"));return;
@@ -366,7 +366,7 @@ public:
         if(frame.view().starts_with("ROSTER_EDIT\t")){
             const auto q=decodeRosterEdit(frame.view());if(!q){reply("ERROR\tINVALID_ROSTER");return;}
             auto result=NativeRemoteRosterGateway::Result::rejected;
-            if(rosterEnabled_&&q->sequence>lastSequence_){
+            if(!scene_.recallPending()&&rosterEnabled_&&q->sequence>lastSequence_){
                 lastSequence_=q->sequence;const auto p=read();
                 if(p&&p->workspace==workspace_){
                     auto started=roster_.begin(*p,snapshot_(),*q,[this](auto id){return inScope(id);},true,double(now()));
@@ -393,7 +393,7 @@ public:
         if(frame.view().starts_with("PSET\t")){
             const auto q=decodeParam(frame.view());if(!q){reply("ERROR\tINVALID_PARAM");return;}
             auto result=NativeRemoteParamGateway::Result::rejected;
-            if(q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
+            if(!scene_.recallPending()&&q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
                 if(p&&p->workspace==workspace_)result=params_.begin(*p,*q,[this](auto id){return inScope(id);},double(now()));}
             reply("PARAM_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteParamGateway::name(result)));return;
         }
@@ -404,7 +404,7 @@ public:
             }
             bool started=false;
             const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
-            if(pluginScan_&&current&&*current==workspace_&&w==workspace_&&sequence>lastSequence_){
+            if(!scene_.recallPending()&&pluginScan_&&current&&*current==workspace_&&w==workspace_&&sequence>lastSequence_){
                 lastSequence_=sequence;
                 if(viewCatalog_&&viewCatalog_().getProperty("scanning",false)!=juce::var(true))
                     started=pluginScan_(); // actual host worker starts; never accept a folder/path
@@ -526,6 +526,7 @@ private:
         const auto response=[&](std::string_view status){reply("EDIT_ACK\t"+std::to_string(q.sequence)+"\t"+std::string(status));};
         if(q.sequence<=lastSequence_){response("REJECTED_REPLAY");return;}
         lastSequence_=q.sequence;
+        if(scene_.recallPending()){response("REJECTED");return;}
         const auto p=read();
         if(!p||p->workspace!=workspace_||!granted_||!session_->active()){response("REJECTED");return;}
         auto started=edits_.begin(*p,q,[this](auto id){return inScope(id);},double(now()));
@@ -540,6 +541,7 @@ private:
         const auto consumed=lastSequence_;
         if(!q.sequence||q.sequence<=consumed){ack(q.sequence,"REJECTED_REPLAY");return;}
         lastSequence_=q.sequence;
+        if(scene_.recallPending()){ack(q.sequence,"REJECTED_NOT_AVAILABLE");return;}
         const auto p=read();
         if(!p||!available(*p,q)){ack(q.sequence,"REJECTED_NOT_AVAILABLE");return;}
         const auto rev=revision(*p);
