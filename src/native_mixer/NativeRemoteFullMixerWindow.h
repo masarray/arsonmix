@@ -71,7 +71,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             if(isShowing()){surface.snapshot(latest->data);surface.setHostStatus("Remote mixer - terhubung");}
         }
         void visibleRefresh(){
-            if(active&&latest&&latest->live)surface.snapshot(latest->data);
+            if(active&&latest&&latest->live){surface.snapshot(latest->data);surface.setHostStatus("Remote mixer - terhubung");}
             else if(lastLive)freezeProjection();
         }
         void scalarAck(const armix::remote::HelperAck& ack){bridge->acceptScalarAck(ack);}

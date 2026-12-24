@@ -22,7 +22,7 @@ inline bool physicalPatchAdmitted(const MixerProjection& p,const juce::var& s){
         session.getProperty("authority",{})==juce::var("CHANNEL_ID")&&
         session.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&
         g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
-        d.getProperty("epoch",{})==decimalText(p.epoch);
+        d.getProperty("epoch",{})==decimalText(p.epoch)&&!p.remoteView;
 }
 inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
     const auto refs=s.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
@@ -98,6 +98,7 @@ inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,co
     return choices;
 }
 inline juce::String mixerMainOutLabel(const MixerProjection& p,const juce::var& s){
+    if(p.remoteView)return s.getProperty("remoteOutputLabels",{}).getProperty("main","Unavailable").toString();
     const auto name=s.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
     return physicalPatchAdmitted(p,s)&&name.isNotEmpty()?name:juce::String::fromUTF8("Configure audio output\xE2\x80\xA6");
 }
@@ -132,6 +133,7 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
 }
 // Readback only, from the same owner as WebView's MAIN MON field.
 inline juce::String mixerMainMonitorLabel(const MixerProjection& p,const juce::var& s){
+    if(p.remoteView)return s.getProperty("remoteOutputLabels",{}).getProperty("monitor","Unavailable").toString();
     if(!p.admitted)return "None";
     if(s.getProperty("secondaryOutputRecovering",{})==juce::var(true)){
         const auto name=s.getProperty("secondaryOutputRecoveryName",{}).toString();
@@ -193,6 +195,7 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
         (change=="pending"?" (switching)":change=="failed"?" (switch failed)":"");
 }
 inline juce::String stripExtLabel(const MixerProjection& p,const juce::var& s,std::uint64_t id){
+    if(p.remoteView)return s.getProperty("remoteOutputLabels",{}).getProperty("external",{}).getProperty(juce::Identifier(decimalText(id)),"Unavailable").toString();
     if(extRequiresPlaybackSetup(p)){
         const auto retained=wasapiExtRoute(s,id).getProperty("name",{}).toString();
         return retained.isEmpty()?"Connect audio":retained+juce::String(" (waiting)");
@@ -232,6 +235,8 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
             out?out->name: routed?juce::String("None"):juce::String::fromUTF8("—"),
             c.role=="MAIN"?pinText("physicalMainOutputs"):c.role=="MONITOR"?pinText("physicalMonitorOutputs"):
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
+        if(p.remoteView)row.external=c.role=="MAIN"?mixerMainOutLabel(p,s):
+            c.role=="MONITOR"?mixerMainMonitorLabel(p,s):stripExtLabel(p,s,c.id);
         row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
         row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
         const bool asio=device.getProperty("backend",{})==juce::var("ASIO");

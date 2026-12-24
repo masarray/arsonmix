@@ -2,6 +2,7 @@
 #pragma once
 #include "../../engine/remote/RemoteDetailContract.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
+#include "../native_mixer/NativePhysicalPatch.h"
 #include <functional>
 #include <limits>
 #include <string>
@@ -73,7 +74,7 @@ public:
         const auto included=[&](std::uint64_t id){return id==p.main||scope(ChannelId{id});};
         const auto visible=[&](std::uint64_t id){return scope(ChannelId{id});};
         juce::var result=obj(),graph=obj(),device=obj(),caps=obj(),mixer=obj(),legacy=obj(),style=obj(),
-            remoteScope=obj(),telemetry=obj(),meters=obj();
+            remoteScope=obj(),telemetry=obj(),meters=obj(),outputLabels=obj(),externalLabels=obj();
         set(result,"schemaVersion",6);set(result,"remoteView",true);set(result,"workspaceGeneration",id(p.workspace));
         set(result,"remoteViewSession",id(session));set(result,"remoteViewSerial",id(serial));
         set(device,"epoch",id(p.epoch));set(result,"device",device);
@@ -96,6 +97,7 @@ public:
         for(const auto& c:p.channels){
             if(!included(c.id)||c.role=="MONITOR")continue;
             const bool admitted=visible(c.id);
+            if(admitted&&c.role!="MAIN")externalLabels.getDynamicObject()->setProperty(juce::Identifier(id(c.id)),label(armix::native_mixer::stripExtLabel(p,raw,c.id),"Unavailable"));
             auto row=obj(),controls=obj();set(row,"id",id(c.id));set(row,"role",c.role);
             set(row,"name",admitted?label(c.name,"Channel"):juce::String("MAIN"));
             set(row,"processingFormat",c.stereo?"STEREO":"MONO");
@@ -163,6 +165,11 @@ public:
             set(mixer,"main",face);set(legacy,"routingRevision",id(p.legacyRevision));set(result,"legacyM4",legacy);
         }
         set(result,"mixerSession",mixer);
+        if(visible(p.main)){
+            set(outputLabels,"main",label(armix::native_mixer::mixerMainOutLabel(p,raw),"Unavailable"));
+            set(outputLabels,"monitor",label(armix::native_mixer::mixerMainMonitorLabel(p,raw),"Unavailable"));
+        }
+        set(outputLabels,"external",externalLabels);set(result,"remoteOutputLabels",outputLabels);
         if(p.globalFxBypassed)set(result,"globalFxBypassed",*p.globalFxBypassed); // display-only
         if(p.mainIntegratedLufs&&visible(p.main))set(result,"nativeMainIntegratedLufs",*p.mainIntegratedLufs);
         if(p.mainTruePeakDbtp&&visible(p.main))set(result,"nativeMainTruePeakDbtp",*p.mainTruePeakDbtp);

@@ -36,6 +36,33 @@ int main(int argc,char** argv){
     mixer.setSize(1078,890);
     auto& art=mixer.nativeSurface().artwork();
     const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
+    // Representative *test-only* accepted host graph. It exercises the same
+    // projection as the actual remote bank, not a decorative mixer mock.
+    auto graph=liveSnapshot.getProperty("graph",{});
+    auto hostRows=graph.getProperty("channels",{}),hostEdges=graph.getProperty("edges",{});
+    const auto addStrip=[&](int id,const char* name,const char* role,bool stereo,const char* source){
+        juce::var row(new juce::DynamicObject());auto& r=*row.getDynamicObject();
+        r.setProperty("id",juce::String(id));r.setProperty("name",name);r.setProperty("role",role);
+        r.setProperty("processingFormat",stereo?"STEREO":"MONO");r.setProperty("primaryOutId","5");
+        r.setProperty("fxRackBypassed",false);
+        r.setProperty("controls",juce::JSON::parse(R"({"faderDb":-8,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false})"));
+        r.setProperty("inserts",juce::var(juce::Array<juce::var>{}));
+        if(juce::String(role)=="INPUT"){
+            juce::var s(new juce::DynamicObject());s.getDynamicObject()->setProperty("label",source);r.setProperty("source",s);
+        }
+        hostRows.getArray()->add(row);
+        juce::var edge(new juce::DynamicObject());auto& e=*edge.getDynamicObject();
+        e.setProperty("edgeId",juce::String(id+100));e.setProperty("from",juce::String(id));e.setProperty("to","5");
+        e.setProperty("gainLinear",1);e.setProperty("primaryOutput",true);e.setProperty("enabled",true);e.setProperty("sendEnabled",true);e.setProperty("tap","POST_FADER");
+        hostEdges.getArray()->add(edge);
+    };
+    addStrip(11,"Browser","INPUT",true,"Browser");addStrip(12,"Music","INPUT",true,"Music Player");
+    addStrip(13,"Guest MIC","INPUT",false,"IN 2");addStrip(14,"AUX 1","GROUP",true,"");
+    addStrip(15,"FX Return","FX_RETURN",true,"");addStrip(16,"Vocal Bus","GROUP",true,"");
+    liveSnapshot.getDynamicObject()->setProperty("globalFxBypassed",false);
+    liveSnapshot.getProperty("device",{}).getDynamicObject()->setProperty("playbackDevice","Test interface");
+    auto mic=(*hostRows.getArray())[0];mic.getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"IN 1"})"));
+    mic.getDynamicObject()->setProperty("inserts",juce::JSON::parse(R"([{"id":"fixture-eq","catalogId":"armix.fixture.eq","name":"Parametric EQ","bypassed":false},{"id":"fixture-comp","catalogId":"armix.fixture.comp","name":"Compressor","bypassed":false}])"));
     NativeRemoteHelpCoordinator* ownerCoordinator=nullptr;
     int nativeHelperWrites=0;
     NativeRemoteHelpCoordinator coordinator(mixer,art,[&]{return liveSnapshot;},[&](const juce::var& q){
@@ -205,15 +232,18 @@ int main(int argc,char** argv){
     }
     auto remoteView=incoming->nativeSnapshot();
     require(remoteView&&remoteView->live,"actual authenticated canonical NVIEW");
+    auto remoteProjection=MixerProjection::read(remoteView->data);
+    require(remoteProjection&&remoteProjection->channels.size()==8&&mixerMainOutLabel(*remoteProjection,remoteView->data)=="Test interface"&&
+        !physicalPatchAdmitted(*remoteProjection,remoteView->data),"actual remote roster/output display without physical patch authority");
     NativeRemoteFullMixerWindow full(incoming,"TEST-HOST");
-    full.setSessionActive(true);full.observe(remoteView);full.present();
+    full.setSize(1280,1032);full.setSessionActive(true);full.observe(remoteView);full.present();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-    require(full.nativeSurface().visibleStrips()>0&&full.nativeSurface().artwork().remoteSilver()&&!art.remoteSilver(),
+    require(full.nativeSurface().visibleStrips()>=5&&full.nativeSurface().artwork().remoteSilver()&&!art.remoteSilver(),
             "full real native bank and isolated silver artwork");
-    png(*full.getContentComponent(),out.getChildFile("arsonlink-native-full-1280.png"));
+    png(full,out.getChildFile("arsonlink-native-full-1280.png"));
     full.setSize(1078,890);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-    png(*full.getContentComponent(),out.getChildFile("arsonlink-native-full-1078.png"));
+    png(full,out.getChildFile("arsonlink-native-full-1078.png"));
     std::vector<HardwareKey*> fullMuteKeys;keys(full.nativeSurface(),fullMuteKeys);
     auto actualMute=std::find_if(fullMuteKeys.begin(),fullMuteKeys.end(),[](auto* k){
         for(auto* c=k->getParentComponent();c;c=c->getParentComponent())

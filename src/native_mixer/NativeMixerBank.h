@@ -1248,7 +1248,7 @@ private:
     static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false){
         static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f);
-        g.setFont(captionFont);g.setColour(juce::Colour(0xffe0e3e5));
+        g.setFont(captionFont);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffe0e3e5));
         g.drawFittedText(label,b.removeFromLeft(routeCaptionWidth).withTrimmedRight(1),juce::Justification::centredLeft,1,.85f);
         b=b.reduced(0,readOnly?2:1);g.setColour(juce::Colour(readOnly?0xff1c2529:0xff171a1c));
         g.fillRoundedRectangle(b.toFloat(),2);
