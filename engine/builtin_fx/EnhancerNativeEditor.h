@@ -75,8 +75,8 @@ public:
     }
     void bindHost(Host h){host=std::move(h);update();}
     bool choosePreset(unsigned index){
-        if(index>=enhancer::presets.size())return false;
-        return request(enhancer::presets[index].params);
+        if(index>=enhancer::v2Presets.size())return false;
+        return request(enhancer::v2Presets[index].params);
     }
     void setHostVisible(bool up){
         if(up){update();startTimerHz(24);}else{stopTimer();dismissMenu();meters={};dragging.fill(false);knobEdit=false;draft.reset();}
@@ -115,9 +115,18 @@ public:
         if(message.isNotEmpty())title(g,message,{650,766,470,28},20,juce::Colour(0xffffc778));
     }
     void paintOverChildren(juce::Graphics& g)override{
+        if(state==armix::ui::BuiltInFxBypass::none)return;
+        // Figma 35:259 and 35:260: only the recessed instrument panel is
+        // dimmed. The entire machined header/footer remains undimmed.
         juce::Graphics::ScopedSaveState guard(g);
-        juce::Path contour;contour.addRoundedRectangle(getLocalBounds().toFloat(),getWidth()*70.f/1860.f);g.reduceClipRegion(contour);
-        armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),scaled({0,0,1860,145}).getHeight(),state);
+        g.addTransform(juce::AffineTransform::scale(float(getWidth())/1860.f,float(getHeight())/846.f));
+        g.setColour(juce::Colour(0xb803060a));
+        g.fillRoundedRectangle(82.f,184.f,1705.f,436.f,63.f);
+        g.setColour(juce::Colour(0xffffa53c));
+        auto labelFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(102.f,true);
+        labelFont.setExtraKerningFactor(4.f/102.f);
+        g.setFont(labelFont);
+        g.drawText("BYPASSED",juce::Rectangle<float>{0,355,1860,134},juce::Justification::centred);
     }
     void resized()override{
         prev.setBounds(scaled({750,45,79,79}));preset.setBounds(scaled({833,45,356,79}));
@@ -444,11 +453,11 @@ private:
         }
     }
     int factoryIndex(Parameters p)const{
-        for(std::size_t i=0;i<enhancer::presets.size();++i)if(same(enhancer::presets[i].params,p))return int(i);
+        for(std::size_t i=0;i<enhancer::v2Presets.size();++i)if(same(enhancer::v2Presets[i].params,p))return int(i);
         return -1;
     }
     void step(int delta){
-        const int n=int(enhancer::presets.size()), i=factoryIndex(shown());
+        const int n=int(enhancer::v2Presets.size()), i=factoryIndex(shown());
         choosePreset(unsigned((i<0?(delta>0?0:n-1):(i+delta+n)%n)));
     }
     void setMenuOpen(const juce::String& id){
@@ -467,8 +476,21 @@ private:
     void showPresets(){
         if(!beginMenu("preset"))return;
         auto menu=armix::native_mixer::makeMixerSvgMenu();const int i=factoryIndex(shown());
-        for(std::size_t n=0;n<enhancer::presets.size();++n)
-            menu.addItem(int(n+1),juce::String(std::string(enhancer::presets[n].name)),true,i==int(n));
+        using Group=enhancer::PresetGroup;
+        const auto addGroup=[&](Group group,const char* label){
+            auto items=armix::native_mixer::makeMixerSvgMenu();
+            bool selected=false;
+            for(std::size_t n=0;n<enhancer::v2Presets.size();++n){
+                const auto& entry=enhancer::v2Presets[n];if(entry.group!=group)continue;
+                items.addItem(int(n+1),juce::String(std::string(entry.name)),true,i==int(n));
+                selected=selected||i==int(n);
+            }
+            menu.addSubMenu(label,items,true,nullptr,selected);
+        };
+        addGroup(Group::signature,"Signature");
+        addGroup(Group::genre,"Music Genres");
+        addGroup(Group::mastering,"Mastering");
+        addGroup(Group::creative,"Creative / Sound Horeg");
         auto options=juce::PopupMenu::Options().withTargetComponent(&preset)
             .withMinimumWidth(preset.getWidth()).withMaximumNumColumns(1);
         menu.showMenuAsync(options,[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this),generation=menuGeneration](int choice){
@@ -486,7 +508,7 @@ private:
                 if(!safe||generation!=safe->menuGeneration)return;
                 safe->setMenuOpen({});
                 if(!safe->isShowing())return;
-                if(choice==1)safe->choosePreset(1);
+                if(choice==1)safe->choosePreset(0);
                 if(choice==2){auto p=safe->shown();p.trimDb=0;safe->request(p);}
             });
     }
@@ -522,7 +544,7 @@ private:
         if(!drag&&!draft&&!flight)knobEdit=false;
         if(!drag&&!knobEdit){
             const auto index=factoryIndex(p);
-            const auto label=index<0?juce::String("Custom"):juce::String(std::string(enhancer::presets[std::size_t(index)].name));
+            const auto label=index<0?juce::String("Custom"):juce::String(std::string(enhancer::v2Presets[std::size_t(index)].name));
             if(preset.getButtonText()!=label)preset.setButtonText(label);
         }
         smart.setToggleState(p.smart,juce::dontSendNotification);

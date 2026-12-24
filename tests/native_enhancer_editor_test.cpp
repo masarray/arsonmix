@@ -16,6 +16,8 @@ int main(int argc,char** argv){
     EnhancerProcessor legacy;legacy.prepareToPlay(48000.,128);
     auto legacyView=armix::ui::createHostedAudioEditor(legacy);
     check(legacy.getName()=="Enhancer"&&dynamic_cast<LegacyEnhancerNativeEditor*>(legacyView.get()),"V1 keeps its original editor");
+    auto* legacyNative=static_cast<LegacyEnhancerNativeEditor*>(legacyView.get());
+    legacyNative->bindHost({[]{return true;},{},[]{return armix::ui::BuiltInFxBypass::none;},[]{}});
     if(argc==2){
         auto image=legacyView->createComponentSnapshot(legacyView->getLocalBounds(),true,1.f);
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("enhancer-native-v1.png");
@@ -23,6 +25,9 @@ int main(int argc,char** argv){
         juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,out),"legacy raster evidence");
     }
     legacyView.reset();
+    for(const auto& preset:enhancer::v2Presets)
+        check(preset.params.valid()&&preset.params.amount>0.f&&preset.id!="neutral","V2 factory catalog contains only actionable musical settings");
+    check(enhancer::v2Presets.size()==24&&enhancer::presets[0].id=="neutral","V2 catalog expanded without altering legacy V1 presets");
     EnhancerV2Processor p;p.prepareToPlay(48000.,128);
     check(p.isReady()&&p.hasEditor(),"registered native processor factory");
     auto owned=armix::ui::createHostedAudioEditor(p);
@@ -62,6 +67,14 @@ int main(int argc,char** argv){
     armix::ui::meter::LaneState full;full.lit=20;
     {juce::Graphics g(ramp);g.fillAll(juce::Colours::black);painter.paint(g,0,0,full);}
     for(int y=0;y<280;y+=14)check(ramp.getPixelAt(4,y)==juce::Colours::black,"meter uses opaque black cell separators");
+    juce::Image dark(juce::Image::RGB,20,560,true,juce::SoftwareImageType{});
+    {juce::Graphics g(dark);g.fillAll(juce::Colours::black);g.addTransform(juce::AffineTransform::scale(2.f));painter.paint(g,0,0,{});}
+    for(int i=0;i<20;++i){
+        check(dark.getPixelAt(4,i*28+12)==juce::Colours::black&&dark.getPixelAt(15,i*28+12)==juce::Colours::black,
+              "unlit cell vertical borders remain solid black at 2x");
+        check(dark.getPixelAt(10,i*28+1)==juce::Colours::black&&dark.getPixelAt(10,i*28+12)==juce::Colour(0xff0a1015),
+              "unlit LED is a dark LCD aperture with no grey highlight");
+    }
     const auto low=ramp.getPixelAt(4,275),mid=ramp.getPixelAt(4,100),high=ramp.getPixelAt(4,8);
     check(low.getGreen()>low.getRed()&&mid.getRed()>low.getRed()&&high.getRed()>high.getGreen(),"mixer absolute gradient is green to yellow to red");
     auto* smart=control<juce::TextButton>(*view,"smart");
@@ -144,7 +157,7 @@ int main(int argc,char** argv){
     enhancer::Control::Ack ack{};check(p.pollAck(ack)&&ack.applied,"bounded PCM command accepted");
     auto reply=std::exchange(pending,{});reply(true);
     check(p.accepted().amount==.77f&&p.accepted().trimDb==-3.f&&!p.accepted().smart,"true receipt updates all edited controls");
-    check(view->choosePreset(1),"factory preset is actionable");
+    check(view->choosePreset(0),"factory preset is actionable");
     tick();check(sent==2,"factory preset uses same CONTROL queue");
     p.consumeRealtimeEdits();check(p.pollAck(ack)&&ack.applied&&p.accepted().smart,"factory preset restored through DSP");
     reply=std::exchange(pending,{});reply(true);
@@ -189,6 +202,15 @@ int main(int argc,char** argv){
     check(powerKey->isEnabled()&&!powerKey->getToggleState(),"explicit insert bypass retains actionable accepted OFF");
     auto dim=view->createComponentSnapshot(view->getLocalBounds(),true,1.f);
     check(dim.getPixelAt(3,3)==image.getPixelAt(3,3)&&dim.getPixelAt(230,120)!=image.getPixelAt(230,120),"bypass dims body, not header");
+    for(const auto point:{juce::Point<int>{30,170},{450,70},{400,380},{900,335}})
+        check(dim.getPixelAt(point.x,point.y)==image.getPixelAt(point.x,point.y),"Figma bypass leaves chassis and footer unchanged");
+    int orangePixels=0, sumX=0,sumY=0;
+    for(int y=178;y<245;++y)for(int x=260;x<670;++x){
+        auto c=dim.getPixelAt(x,y);
+        if(c.getRed()>235&&c.getGreen()>145&&c.getGreen()<185&&c.getBlue()<85){++orangePixels;sumX+=x;sumY+=y;}
+    }
+    check(orangePixels>1000&&std::abs(float(sumX)/orangePixels-465.f)<10.f&&std::abs(float(sumY)/orangePixels-211.f)<10.f,
+          "Figma orange bypass label is centred on the faceplate");
     check(blueEmitters(dim,amount->getBounds())<activeBlue/5,"bypass extinguishes emitter halo and core");
     const auto footer=juce::Rectangle<int>(167,402,153,10);
     check(blueEmitters(image,footer)>0&&blueEmitters(dim,footer)==0,
