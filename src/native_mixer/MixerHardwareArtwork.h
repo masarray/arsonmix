@@ -592,10 +592,16 @@ public:
         return true;
     }
     KeyFace acceptedFace() const noexcept {return accepted;}
-    void setIntentAvailable(bool available) {setEnabled(available);}
+    // Keep a neutral physical key steady through a transient missing cue
+    // receipt; actual JUCE enablement and command admission remain separate.
+    void setIntentAvailable(bool available,bool holdRestingFace=false) {
+        const bool nextHold=!available&&holdRestingFace&&(isEnabled()||holdRestingFace_);
+        if(nextHold!=holdRestingFace_){holdRestingFace_=nextHold;repaint();}
+        setEnabled(available);
+    }
 protected:
     void paintButton(juce::Graphics& g,bool hovered,bool pressed) override {
-        g.setOpacity(isEnabled()?1.0f:0.75f);
+        g.setOpacity((isEnabled()||holdRestingFace_)?1.0f:0.75f);
         const auto r=getLocalBounds().toFloat();
         const Rect hit{r.getX(),r.getY(),r.getWidth(),r.getHeight()};
         artwork.drawKey(g,type,accepted,hit);
@@ -637,5 +643,6 @@ private:
     const HardwareArtwork& artwork; // cache outlives all controls
     const KeyKind type;
     KeyFace accepted;
+    bool holdRestingFace_=false;
 };
 }
