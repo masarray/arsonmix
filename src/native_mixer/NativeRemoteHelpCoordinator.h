@@ -50,7 +50,7 @@ public:
         ui_.ports.onJoin=[this](juce::String id,juce::String password){join(id,password);};
         ui_.ports.onApprove=[this](Scope scope,std::uint64_t session,std::uint64_t revision){
             if(side_!=Side::owner||scope!=Scope::limitedTest||!current(session,revision)||face_.phase!=Phase::awaitingApproval)return;
-            if(host_.approve()){face_.phase=Phase::connecting;face_.scope=Scope::limitedTest;publish();}
+            if(host_.approve(true)){face_.phase=Phase::connecting;face_.scope=Scope::limitedTest;publish();}
             else{detail_="Mixer belum siap. Coba lagi setelah audio tersambung.";publish();}
         };
         ui_.ports.onDecline=[this](std::uint64_t session,std::uint64_t revision){
@@ -98,6 +98,9 @@ public:
         host_.setPlayerTransport(std::move(read),std::move(dispatch));
     }
     void localPlayerIntent(){host_.noteLocalPlayerIntent();}
+    void setRecordTransport(armix::remote::RecordGateway::Read read,armix::remote::RecordGateway::Dispatch dispatch,armix::remote::RecordGateway::Cancel cancel){
+        host_.setRecordTransport(std::move(read),std::move(dispatch),std::move(cancel));
+    }
     void setSceneTransport(armix::remote::NativeRemoteSceneGateway::Read read,armix::remote::NativeRemoteSceneGateway::Dispatch dispatch){
         host_.setSceneTransport(std::move(read),std::move(dispatch));
     }
@@ -105,6 +108,7 @@ public:
     bool acceptSceneReceipt(const juce::String& event,const juce::var& ack){return host_.acceptSceneReceipt(event,ack);}
 
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
+    bool ownsBusRequest(const juce::String& id)const{return host_.ownsBusRequest(id);}
     void localDeviceIntent(const juce::String& id){host_.localDeviceIntent(id);}
     void service(bool controlDispatch){
         // Presentation and helper networking do not depend on the local

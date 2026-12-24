@@ -24,9 +24,8 @@ inline bool physicalPatchAdmitted(const MixerProjection& p,const juce::var& s){
         g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
         d.getProperty("epoch",{})==decimalText(p.epoch)&&!p.remoteView;
 }
-// Remote input assignment is a separate scoped capability. Keep the
-// general physical/output admission fence unchanged: no helper owns a
-// hardware device, MAIN/MON/EXT or vendor panel.
+// Remote input assignment is a separate scoped capability. General hardware
+// admission remains local-only; remote output has its own bus-pair contract.
 inline bool remoteInputPatchAdmitted(const MixerProjection& p,const juce::var& s,std::uint64_t id=0){
     if(!p.remoteView||!p.admitted||!p.liveRosterVerified||p.logicalOnly||
        s.getProperty("remoteInputPatch",{})!=juce::var(true))return false;
@@ -35,6 +34,15 @@ inline bool remoteInputPatchAdmitted(const MixerProjection& p,const juce::var& s
     if(!id)return true;
     const auto* row=p.find(id);const auto it=p.remoteOps.find(id);
     return row&&row->role=="INPUT"&&row->known&&it!=p.remoteOps.end()&&it->second.contains("REMOTE_INPUT_PATCH");
+}
+inline bool remoteBusPatchAdmitted(const MixerProjection& p,const juce::var& s){
+    if(!p.remoteView||!p.admitted||!p.liveRosterVerified||p.logicalOnly||
+       s.getProperty("remoteBusPatch",{}).getProperty("admitted",{})!=juce::var(true))return false;
+    const auto it=p.remoteOps.find(p.main);
+    return it!=p.remoteOps.end()&&it->second.contains("REMOTE_BUS_PATCH");
+}
+inline bool busPatchAdmitted(const MixerProjection& p,const juce::var& s){
+    return physicalPatchAdmitted(p,s)||remoteBusPatchAdmitted(p,s);
 }
 inline bool inputPatchAdmitted(const MixerProjection& p,const juce::var& s,std::uint64_t id=0){
     return physicalPatchAdmitted(p,s)||remoteInputPatchAdmitted(p,s,id);
@@ -380,6 +388,18 @@ inline std::vector<NamedRecallChoice> namedRecallChoices(const MixerProjection& 
 }
 inline juce::var busPairReadback(const juce::var& s,bool monitor){return s.getProperty(monitor?"physicalMonitorOutputs":"physicalMainOutputs",{});}
 inline std::vector<BusPair> busPairs(const MixerProjection& p,const juce::var& s,bool monitor){
+    if(p.remoteView){
+        if(!remoteBusPatchAdmitted(p,s)||s.getProperty("physicalBusOutputObserved",{})!=juce::var(true))return {};
+        const auto choices=s.getProperty("remoteBusPatch",{}).getProperty(monitor?"monitor":"main",{});
+        const auto pins=verifiedPhysicalPins(s,true);
+        std::vector<BusPair> result;
+        if(choices.isArray())for(const auto& row:*choices.getArray()){
+            const auto l=row.getProperty("left",{}),r=row.getProperty("right",{});
+            if(l.isInt()&&r.isInt()&&int(l)%2==0&&int(r)==int(l)+1&&pins.count(int(l))&&pins.count(int(r)))
+                result.push_back({int(l),int(r),pins.at(int(l)),pins.at(int(r))});
+        }
+        return result;
+    }
     if(!physicalPatchAdmitted(p,s)||s.getProperty("device",{}).getProperty("backend",{})!=juce::var("ASIO")||
         s.getProperty("physicalBusPatchSupported",{})!=juce::var(true)||s.getProperty("physicalBusOutputObserved",{})!=juce::var(true))return {};
     const auto own=busPairReadback(s,monitor),other=busPairReadback(s,!monitor),external=s.getProperty("externalOutputs",{}),registry=s.getProperty("logicalOutputRegistry",{});
@@ -426,7 +446,7 @@ public:
     }
     void observe(const MixerProjection& p,const juce::var& s,double now){
         if(!pending)return;
-        if(p.epoch!=pending->epoch||p.workspace!=pending->workspace||p.revision!=pending->revision||!physicalPatchAdmitted(p,s)){
+        if(p.epoch!=pending->epoch||p.workspace!=pending->workspace||p.revision!=pending->revision||!busPatchAdmitted(p,s)){
             pending.reset();status="Bus remap lease expired";return;
         }
         const auto pair=busPairReadback(s,pending->monitor);

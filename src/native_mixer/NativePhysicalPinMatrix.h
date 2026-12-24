@@ -8,7 +8,7 @@ struct PinCell {juce::String face;bool enabled=false;bool operator==(const PinCe
 struct PinRow {std::uint64_t id=0;juce::String name,bus;std::vector<PinCell> cells;juce::uint32 accent=0xff86a8b6;bool operator==(const PinRow&)const=default;};
 inline std::vector<PinRow> pinRows(const MixerProjection& p,const juce::var& s,bool output,const std::vector<int>& pins,bool ready){
     std::vector<PinRow> rows;
-    const bool admitted=output?physicalPatchAdmitted(p,s):inputPatchAdmitted(p,s);
+    const bool admitted=output?busPatchAdmitted(p,s):inputPatchAdmitted(p,s);
     if(output)for(const auto* bus:{"MAIN","MONITOR"}){
         const bool monitor=juce::String(bus)=="MONITOR";
         const auto pair=busPairReadback(s,monitor);if(!pair.isArray()||pair.size()!=2)continue;

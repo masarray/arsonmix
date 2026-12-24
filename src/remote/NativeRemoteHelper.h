@@ -10,6 +10,7 @@
 #include "../../engine/remote/RemotePhysicalInputContract.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
+#include "../../engine/remote/RemoteRecord.h"
 #include "NativeRemoteSceneGateway.h"
 #include "../../engine/remote/RemoteDlmsControl.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
@@ -198,6 +199,19 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
         return q.sequence;
     }
+    std::uint64_t submitPhysicalBusOutput(PhysicalBusOutputIntent q){
+        const auto v=nativeSnapshot();
+        if(stop_.load()||phase()!=HelperPhase::active||!rosterAvailable()||!v||!v->live||serial_==UINT64_MAX)return 0;
+        const auto p=armix::native_mixer::MixerProjection::read(v->data);
+        if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||q.observed!=Revision{p->workspace,p->epoch,p->revision,p->roster})return 0;
+        bool expected=false;if(!rosterBusy_.compare_exchange_strong(expected,true))return 0;
+        q.sequence=++serial_;
+        if(!q.valid()){rosterBusy_.store(false);return 0;}
+        Command cmd;cmd.roster=true;cmd.physicalBus=true;cmd.bus=q;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
+        return q.sequence;
+    }
     bool sceneViewAvailable()const noexcept{return sceneAvailable_.load(std::memory_order_acquire);}
     void selectScenes(bool selected)noexcept{
         if(sceneSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
@@ -233,6 +247,24 @@ public:
         pendingCount_.fetch_add(1,std::memory_order_release);
         if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);playerBusy_.store(false,std::memory_order_release);return 0;}
         return q.playerRequest.ticket;
+    }
+    bool recordViewAvailable()const noexcept{return recordAvailable_.load(std::memory_order_acquire);}
+    void selectRecord(bool selected)noexcept{
+        if(recordSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
+            recordAvailable_.store(false,std::memory_order_release);recordView_.store({},std::memory_order_release);
+        }
+    }
+    std::shared_ptr<const RecordView> recordView()const noexcept{return recordView_.load(std::memory_order_acquire);}
+    bool takeRecordAck(RecordAck& a)noexcept{return recordAcks_.tryPop(a);}
+    std::uint64_t submitRecord(RecordOperation op){
+        const auto view=recordView();
+        if(stop_.load()||phase()!=HelperPhase::active||!recordSelected_.load()||
+           !recordViewAvailable()||!view||!view->allows(op)||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!recordBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        Command q;q.record=true;q.recordRequest={++serial_,view->workspace,view->context,op};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);recordBusy_.store(false,std::memory_order_release);return 0;}
+        return q.recordRequest.ticket;
     }
     bool dlmsAvailable()const noexcept{return dlmsAvailable_.load(std::memory_order_acquire);}
     void selectDlms(bool selected)noexcept{
@@ -271,11 +303,12 @@ public:
         return cmd.deviceSequence;
     }
 private:
-    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool physicalInput=false;PhysicalInputIntent physical{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool physicalInput=false;PhysicalInputIntent physical{};bool physicalBus=false;PhysicalBusOutputIntent bus{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
         bool browserToggle=false;BrowserTransportIntent browserIntent{};
         std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
         bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;
         bool player=false;PlayerTransportRequest playerRequest{};
+        bool record=false;RecordRequest recordRequest{};
         bool scene=false;SceneRequest sceneRequest{};
         bool dlms=false;DlmsRequest dlmsRequest{};};
     using Clock=std::chrono::steady_clock;
@@ -683,6 +716,23 @@ private:
         if(ack->result==PlayerTransportResult::pending)return true;
         activePlayer_.reset();force=true;finishPlayer_=*ack;return true;
     }
+    bool refreshRecord(LanClient& c){
+        LanFrame answer;if(!exchange(c,"RECSTATE",answer))return false;
+        const auto wire=answer.view();
+        if(wire=="REC_UNAVAILABLE"||wire.starts_with("ERROR\t")){
+            recordAvailable_.store(false,std::memory_order_release);recordView_.store({},std::memory_order_release);return true;
+        }
+        const auto next=decodeRecordView(wire);if(!next)return false;
+        const auto old=recordView();
+        if(!old||old->workspace!=next->workspace||old->revision!=next->revision)
+            recordView_.store(std::make_shared<const RecordView>(*next),std::memory_order_release);
+        recordAvailable_.store(true,std::memory_order_release);return true;
+    }
+    bool recordResponse(std::string_view wire,std::uint64_t ticket,std::string_view prefix,bool& force){
+        const auto ack=decodeRecordAck(wire,prefix);if(!ack||ack->ticket!=ticket)return false;
+        if(ack->result==RecordResult::pending)return true;
+        activeRecord_.reset();force=true;finishRecord_=*ack;return true;
+    }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
         bool ok=false;
@@ -701,6 +751,7 @@ private:
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
                     auto nativeAt=refreshAt,browserAt=refreshAt,browserResultAt=refreshAt;bool priorBrowser=false;
                     auto playerAt=refreshAt,playerResultAt=refreshAt;bool priorPlayer=false,forcePlayer=false;
+                    auto recordAt=refreshAt,recordResultAt=refreshAt;bool priorRecord=false,forceRecord=false;
                     auto sceneAt=refreshAt,sceneResultAt=refreshAt;bool priorScene=false,forceScene=false;
                     auto dlmsAt=refreshAt;bool priorDlms=false;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
@@ -718,6 +769,8 @@ private:
                         if(sceneSelected!=priorScene){priorScene=sceneSelected;forceScene=true;sceneAt=Clock::now();}
                         const bool playerSelected=playerSelected_.load(std::memory_order_acquire);
                         if(playerSelected!=priorPlayer){priorPlayer=playerSelected;forcePlayer=true;playerAt=Clock::now();}
+                        const bool recordSelected=recordSelected_.load(std::memory_order_acquire);
+                        if(recordSelected!=priorRecord){priorRecord=recordSelected;forceRecord=true;recordAt=Clock::now();}
                         const bool dlmsSelected=dlmsSelected_.load(std::memory_order_acquire);
                         if(dlmsSelected!=priorDlms){priorDlms=dlmsSelected;dlmsAt=Clock::now();}
                         Command q;
@@ -748,6 +801,11 @@ private:
                                 if(!exchange(c,encodePlayerTransportRequest(q.playerRequest),answer)||
                                    !playerTransportResponse(answer.view(),q.playerRequest.ticket,"PLY_ACK",forcePlayer)){ok=false;break;}
                                 playerResultAt=Clock::now()+150ms;
+                            }else if(q.record){
+                                LanFrame answer;activeRecord_=q.recordRequest.ticket;
+                                if(!exchange(c,encodeRecordRequest(q.recordRequest),answer)||
+                                   !recordResponse(answer.view(),q.recordRequest.ticket,"REC_ACK",forceRecord)){ok=false;break;}
+                                recordResultAt=Clock::now()+150ms;
                             }else if(q.device){
                                 LanFrame answer;activeDevice_=q.deviceSequence;
                                 const auto& choice=q.deviceChoice;
@@ -761,8 +819,8 @@ private:
                                 if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
                                 deviceResultAt=Clock::now();
                             }else if(q.roster){
-                                LanFrame answer;const auto sequence=q.physicalInput?q.physical.sequence:q.rosterIntent.sequence;activeRoster_=sequence;
-                                if(!exchange(c,q.physicalInput?encodePhysicalInput(q.physical):encodeRosterEdit(q.rosterIntent),answer)||
+                                LanFrame answer;const auto sequence=q.physicalBus?q.bus.sequence:q.physicalInput?q.physical.sequence:q.rosterIntent.sequence;activeRoster_=sequence;
+                                if(!exchange(c,q.physicalBus?encodePhysicalBusOutput(q.bus):q.physicalInput?encodePhysicalInput(q.physical):encodeRosterEdit(q.rosterIntent),answer)||
                                    !rosterResponse(answer.view(),sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
                                 rosterResultAt=Clock::now()+150ms;
                             }else if(q.parameter){
@@ -838,6 +896,21 @@ private:
                             }
                             forcePlayer=false;playerAt=Clock::now()+500ms;
                         }
+                        if(activeRecord_&&Clock::now()>=recordResultAt){
+                            LanFrame answer;const auto ticket=*activeRecord_;
+                            if(!exchange(c,"RECRESULT\t"+std::to_string(ticket),answer)||
+                               !recordResponse(answer.view(),ticket,"REC_RESULT",forceRecord)){ok=false;break;}
+                            recordResultAt=Clock::now()+200ms;
+                        }
+                        if(finishRecord_||(recordSelected&&!pendingCount_.load(std::memory_order_acquire)&&(forceRecord||Clock::now()>=recordAt))){
+                            if(!refreshRecord(c)){ok=false;break;}
+                            if(finishRecord_){
+                                const auto receipt=*finishRecord_;finishRecord_.reset();
+                                if(!recordAcks_.tryPush(receipt)){ok=false;break;}
+                                recordBusy_.store(false,std::memory_order_release);
+                            }
+                            forceRecord=false;recordAt=Clock::now()+500ms;
+                        }
                         if(activeDevice_&&Clock::now()>=deviceResultAt){
                             LanFrame answer;auto seq=*activeDevice_;
                             if(!exchange(c,"IORESULT\t"+std::to_string(seq),answer)||
@@ -899,6 +972,7 @@ private:
         browserTransportAvailable_.store(false,std::memory_order_release);browserView_.store({},std::memory_order_release);
         browserBusy_.store(false,std::memory_order_release);
         playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);playerBusy_.store(false,std::memory_order_release);
+        recordAvailable_.store(false,std::memory_order_release);recordView_.store({},std::memory_order_release);recordBusy_.store(false,std::memory_order_release);
         sceneAvailable_.store(false,std::memory_order_release);sceneView_.store({},std::memory_order_release);sceneBusy_.store(false,std::memory_order_release);
         dlmsAvailable_.store(false,std::memory_order_release);dlmsBusy_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
@@ -939,6 +1013,10 @@ private:
     std::atomic<std::shared_ptr<const PlayerTransportView>> playerView_;
     armix::rt::SpscQueue<PlayerTransportAck,32> playerAcks_;
     std::optional<std::uint64_t> activePlayer_;std::optional<PlayerTransportAck> finishPlayer_;
+    std::atomic<bool> recordSelected_{false},recordBusy_{false},recordAvailable_{false};
+    std::atomic<std::shared_ptr<const RecordView>> recordView_;
+    armix::rt::SpscQueue<RecordAck,32> recordAcks_;
+    std::optional<std::uint64_t> activeRecord_;std::optional<RecordAck> finishRecord_;
     std::atomic<bool> dlmsSelected_{false},dlmsAvailable_{false},dlmsBusy_{false};
     std::atomic<std::shared_ptr<const DlmsView>> dlmsView_;
     armix::rt::SpscQueue<DlmsAck,32> dlmsAcks_;

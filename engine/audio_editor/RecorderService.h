@@ -21,7 +21,13 @@ struct RecorderSnapshot{
     StereoPeak recentPeak;
     std::string error;
 };
-// Owns the recorder thread and stable ingress for the application lifetime.
+// Lightweight control projection: no paths, file receipts or waveform copies.
+struct RecorderControlState{
+    std::uint64_t session{},seconds{};
+    CaptureIntent desired{CaptureIntent::stopped};
+    CapturePhase phase{CapturePhase::ready};
+};
+ // Owns the recorder thread and stable ingress for the application lifetime.
 // Only the callback reads/writes ingress producer APIs. All commands and
 // snapshot copies are non-RT; the writer never calls mixer/GUI/device APIs.
 class RecorderService final{
@@ -70,6 +76,12 @@ public:
     RecorderSnapshot snapshot()const{
         std::lock_guard lock(mutex_);
         auto s=published_;s.desired=command_.mode;return s;
+    }
+    RecorderControlState controlState()const{
+        std::lock_guard lock(mutex_);
+        const bool current=published_.session==command_.session;
+        return {command_.session,current?static_cast<std::uint64_t>(published_.seconds):0,command_.mode,
+                current?published_.phase:CapturePhase::starting};
     }
     // Independent delivery queue: a new REC status cannot erase a sealed
     // take before the application owner imports it. Files remain on disk.
@@ -149,6 +161,11 @@ private:
             if(!c.sink){
                 if(quit)return;
                 if(cmd.mode==CaptureIntent::stopped){
+                    // An explicit Start cancelled before the writer picked
+                    // it up still settles the exact session without a file.
+                    if(controlState().phase==CapturePhase::starting){
+                        Current idle;idle.session=cmd.session;update(idle,CapturePhase::ready);
+                    }
                     std::unique_lock lock(mutex_);
                     wake_.wait(lock,[&]{return shutdown_||command_.revision!=cmd.revision;});
                     continue;

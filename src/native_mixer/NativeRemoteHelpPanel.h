@@ -652,9 +652,9 @@ private:
         setLabel(eyebrow,consent?L("HELP REQUEST","PERMINTAAN BANTUAN"):L("HELP SESSION","SESI BANTUAN"));
         setLabel(heading,sessionTitle);setLabel(summary,sessionSummary);setLabel(status,sessionStatus);setLabel(detail,sessionDetail);
         setLabel(rightTitle,consent?L("Mixer control","Kendali mixer"):L("Local mixer keeps running","Mixer lokal tetap berjalan"));
-        setLabel(rightSummary,consent?(fullScope?L("Full mixer control.","Kendali penuh mixer."):
-            L("Supported mixer controls.","Kontrol mixer yang tersedia.")):juce::String{});
-        setLabel(rightNote,consent?L("Mixer only. No access to personal files.","Hanya mixer. Tanpa akses file pribadi."):juce::String{});
+        setLabel(rightSummary,consent?(fullScope?L("Full mixer control, including recording in the open project.","Kendali penuh mixer, termasuk rekam pada proyek terbuka."):
+            L("Mixer controls, including recording in the open project.","Kontrol mixer, termasuk rekam pada proyek terbuka.")):juce::String{});
+        setLabel(rightNote,consent?L("Recordings stay on your PC. No access to personal files.","Rekaman tetap di PC Anda. Tanpa akses file pribadi."):juce::String{});
         caption(approve,face.approveFull?L("Allow mixer control","Izinkan kontrol mixer"):L("Allow test mixer controls","Izinkan kontrol uji terbatas"));
         caption(decline,L("Decline","Tolak"));caption(stop,L("End help","Akhiri bantuan"));
         caption(openMixer,L("Open mixer","Buka mixer"));caption(restore,L("Restore checkpoint","Pulihkan setting awal"));caption(close,L("Back to mixer","Kembali ke mixer"));

@@ -16,9 +16,21 @@ int main(){
     auto physicalDevice=snap.getProperty("device",{});
     put(physicalDevice,"inputEndpoints",juce::JSON::parse(R"([{"port":0,"label":"MIC","active":true},{"port":2,"label":"LINE","active":true}])"));
     put(physicalDevice,"enabledInputs",juce::JSON::parse("[0,2]"));
+    put(physicalDevice,"backend","ASIO");put(physicalDevice,"playbackDevice","Test interface");
+    put(physicalDevice,"outputEndpoints",juce::JSON::parse(R"([{"port":0,"label":"Out 1","active":true},{"port":1,"label":"Out 2","active":true},{"port":2,"label":"Out 3","active":true},{"port":3,"label":"Out 4","active":true},{"port":4,"label":"Out 5","active":true},{"port":5,"label":"Out 6","active":true},{"port":6,"label":"Out 7","active":true},{"port":7,"label":"Out 8","active":true}])"));
+    put(physicalDevice,"enabledOutputs",juce::JSON::parse("[0,1,2,3,4,5,6,7]"));
+    put(snap,"physicalBusPatchSupported",true);put(snap,"physicalBusOutputObserved",true);
+    put(snap,"physicalMainOutputs",juce::JSON::parse("[0,1]"));put(snap,"physicalMonitorOutputs",juce::JSON::parse("[2,3]"));
+    put(snap,"externalOutputs",juce::JSON::parse(R"([{"channelId":"1","physicalLeft":6,"physicalRight":7}])"));
+    put(snap,"logicalOutputRegistry",juce::JSON::parse(R"({"ports":[],"references":[]})"));
     auto firstStrip=snap.getProperty("graph",{}).getProperty("channels",{})[0];put(firstStrip,"source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
-    NativeRemoteHelpHost* owner=nullptr;int rosterCalls=0,deviceCalls=0,physicalCalls=0;
+    NativeRemoteHelpHost* owner=nullptr;int rosterCalls=0,deviceCalls=0,physicalCalls=0,busCalls=0;juce::var pendingBus;
     NativeRemoteHelpHost host([&]{return snap;},[&](const juce::var& req){
+        if(req.getProperty("action",{})==juce::var("routingPhysicalBusOutput")){
+            ++busCalls;pendingBus=req;
+            assert(req.getProperty("confirmed",{})==juce::var(true));
+            assert(owner->ownsBusRequest(req.getProperty("requestId",{}).toString()));return;
+        }
         if(req.getProperty("action",{})==juce::var("routingNativeSourcePatch")){
             ++physicalCalls;assert(req.getProperty("channelId",{})==juce::var("1"));
             const auto mode=req.getProperty("mode",{}).toString();
@@ -83,6 +95,32 @@ int main(){
     assert(wait([&]{auto v=client->nativeSnapshot();return v&&armix::native_mixer::physicalChoiceMatches(v->data,1,false,{"None","NONE",-1,-1});}));
     assert(physicalCalls==2);
     std::cout<<"ARSONLINK_PHYSICAL_INPUT_TLS_SCOPED_READBACK_PASS\n";
+    assert(wait([&]{auto v=client->nativeSnapshot();return v&&v->data.getProperty("remoteBusPatch",{}).getProperty("admitted",{})==juce::var(true);}));
+    read=client->nativeSnapshot();p=armix::native_mixer::MixerProjection::read(read->data);
+    assert(p&&armix::native_mixer::remoteBusPatchAdmitted(*p,read->data)&&!armix::native_mixer::physicalPatchAdmitted(*p,read->data));
+    auto options=armix::native_mixer::busPairs(*p,read->data,false);assert(options.size()==1&&options[0].left==4);
+    PhysicalBusOutputIntent bus;bus.observed={p->workspace,p->epoch,p->revision,p->roster};bus.left=2;bus.right=3;bus.previousLeft=0;bus.previousRight=1;
+    ticket=client->submitPhysicalBusOutput(bus);assert(ticket);
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&!ack.accepted&&busCalls==0); // MON reserved
+    assert(wait([&]{bus.left=4;bus.right=5;bus.previousLeft=2;bus.previousRight=3;auto t=client->submitPhysicalBusOutput(bus);if(!t)return false;ticket=t;return true;}));
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&!ack.accepted&&busCalls==0); // stale prior pair
+    assert(wait([&]{bus.previousLeft=0;bus.previousRight=1;auto t=client->submitPhysicalBusOutput(bus);if(!t)return false;ticket=t;return true;}));
+    assert(wait([&]{return busCalls==1;}));assert(pendingBus.getProperty("left",{})==juce::var(4));
+    assert(pendingBus.getProperty("leftName",{})==juce::var("Out 5"));
+    auto busAck=obj();put(busAck,"requestId",pendingBus.getProperty("requestId",{}));put(busAck,"ok",true);
+    assert(owner->acceptAck(busAck));
+    for(int i=0;i<10;++i){host.pump();std::this_thread::sleep_for(3ms);}
+    assert(!client->takeRosterAck(ack)); // ACK alone is not accepted without callback readback
+    put(snap,"physicalMainOutputs",juce::JSON::parse("[4,5]"));
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&ack.accepted);
+    assert(wait([&]{auto v=client->nativeSnapshot();return v&&v->data.getProperty("physicalMainOutputs",{})[0]==juce::var(4);}));
+    assert(wait([&]{bus.bus=1;bus.left=0;bus.right=1;bus.previousLeft=2;bus.previousRight=3;auto t=client->submitPhysicalBusOutput(bus);if(!t)return false;ticket=t;return true;}));
+    assert(wait([&]{return busCalls==2;}));
+    const auto pendingId=pendingBus.getProperty("requestId",{}).toString();assert(owner->ownsBusRequest(pendingId));
+    auto local=obj();put(local,"action","routingPhysicalBusOutput");host.noteLocalIntent(local);
+    assert(!owner->ownsBusRequest(pendingId));
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&!ack.accepted);
+    std::cout<<"ARSONLINK_PHYSICAL_BUS_TLS_SCOPED_READBACK_PASS\n";
     client->stop();host.stop();
     assert(wait([&]{return host.done()&&client->done();}));
     std::cout<<"ARSONLINK_R4_ADMIN_DEVICE_TLS_RECEIPTS_PASS\n";
