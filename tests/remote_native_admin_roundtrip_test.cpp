@@ -100,7 +100,7 @@ int main(){
     assert(p&&armix::native_mixer::remoteBusPatchAdmitted(*p,read->data)&&!armix::native_mixer::physicalPatchAdmitted(*p,read->data));
     auto options=armix::native_mixer::busPairs(*p,read->data,false);assert(options.size()==1&&options[0].left==4);
     PhysicalBusOutputIntent bus;bus.observed={p->workspace,p->epoch,p->revision,p->roster};bus.left=2;bus.right=3;bus.previousLeft=0;bus.previousRight=1;
-    ticket=client->submitPhysicalBusOutput(bus);assert(ticket);
+    assert(wait([&]{const auto t=client->submitPhysicalBusOutput(bus);if(!t)return false;ticket=t;return true;}));
     assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&!ack.accepted&&busCalls==0); // MON reserved
     assert(wait([&]{bus.left=4;bus.right=5;bus.previousLeft=2;bus.previousRight=3;auto t=client->submitPhysicalBusOutput(bus);if(!t)return false;ticket=t;return true;}));
     assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&!ack.accepted&&busCalls==0); // stale prior pair
