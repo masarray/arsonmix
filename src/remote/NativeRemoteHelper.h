@@ -6,6 +6,7 @@
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
 #include "../../engine/remote/RemoteWireCodec.h"
+#include "../../engine/remote/RemotePlayerTransport.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
 #include <chrono>
@@ -134,6 +135,24 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
         return q.sequence;
     }
+    bool playerTransportAvailable()const noexcept{return playerAvailable_.load(std::memory_order_acquire);}
+    void selectPlayerTransport(bool selected)noexcept{
+        if(playerSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
+            playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);
+        }
+    }
+    std::shared_ptr<const PlayerTransportView> playerTransportView()const noexcept{return playerView_.load(std::memory_order_acquire);}
+    bool takePlayerTransportAck(PlayerTransportAck& a)noexcept{return playerAcks_.tryPop(a);}
+    std::uint64_t submitPlayerTransport(PlayerTransportOperation op){
+        const auto view=playerTransportView();
+        if(stop_.load()||phase()!=HelperPhase::active||!playerSelected_.load()||
+           !playerTransportAvailable()||!view||!view->allows(op)||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!playerBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        Command q;q.player=true;q.playerRequest={++serial_,view->workspace,view->context,op};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);playerBusy_.store(false,std::memory_order_release);return 0;}
+        return q.playerRequest.ticket;
+    }
     void selectDevice(bool selected)noexcept{deviceSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> deviceView()const noexcept{return deviceView_.load(std::memory_order_acquire);}
     bool takeDeviceAck(HelperDetailAck& ack)noexcept{return deviceAcks_.tryPop(ack);}
@@ -151,7 +170,8 @@ public:
     }
 private:
     struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
-        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;};
+        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
+        bool player=false;PlayerTransportRequest playerRequest{};};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -461,6 +481,23 @@ private:
         next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
     }
+    bool refreshPlayerTransport(LanClient& c){
+        LanFrame answer;if(!exchange(c,"PLYSTATE",answer))return false;
+        const auto wire=answer.view();
+        if(wire=="PLY_UNAVAILABLE"||wire.starts_with("ERROR\t")){
+            playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);return true;
+        }
+        const auto next=decodePlayerTransportView(wire);if(!next)return false;
+        const auto old=playerTransportView();
+        if(!old||old->workspace!=next->workspace||old->revision!=next->revision)
+            playerView_.store(std::make_shared<const PlayerTransportView>(*next),std::memory_order_release);
+        playerAvailable_.store(true,std::memory_order_release);return true;
+    }
+    bool playerTransportResponse(std::string_view wire,std::uint64_t ticket,std::string_view prefix,bool& force){
+        const auto ack=decodePlayerTransportAck(wire,prefix);if(!ack||ack->ticket!=ticket)return false;
+        if(ack->result==PlayerTransportResult::pending)return true;
+        activePlayer_.reset();force=true;finishPlayer_=*ack;return true;
+    }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
         bool ok=false;
@@ -478,6 +515,7 @@ private:
                     phase_.store(HelperPhase::active,std::memory_order_release);
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
                     auto nativeAt=refreshAt;
+                    auto playerAt=refreshAt,playerResultAt=refreshAt;bool priorPlayer=false,forcePlayer=false;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
@@ -487,10 +525,17 @@ private:
                         const bool rosterSelected=rosterSelected_.load(),deviceSelected=deviceSelected_.load();
                         if(rosterSelected!=priorRoster){priorRoster=rosterSelected;forceRoster=true;rosterAt=Clock::now();}
                         if(deviceSelected!=priorDevice){priorDevice=deviceSelected;forceDevice=true;deviceAt=Clock::now();}
+                        const bool playerSelected=playerSelected_.load(std::memory_order_acquire);
+                        if(playerSelected!=priorPlayer){priorPlayer=playerSelected;forcePlayer=true;playerAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.device){
+                            if(q.player){
+                                LanFrame answer;activePlayer_=q.playerRequest.ticket;
+                                if(!exchange(c,encodePlayerTransportRequest(q.playerRequest),answer)||
+                                   !playerTransportResponse(answer.view(),q.playerRequest.ticket,"PLY_ACK",forcePlayer)){ok=false;break;}
+                                playerResultAt=Clock::now()+150ms;
+                            }else if(q.device){
                                 LanFrame answer;activeDevice_=q.deviceSequence;
                                 auto wire="IOSET\t"+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
                                     std::to_string(q.deviceRevision)+"\t"+std::to_string(q.deviceChoice.backend)+"\t"+
@@ -516,6 +561,21 @@ private:
                                 if(!acknowledge(c,q.scalar)){ok=false;break;}
                                 forceReceipt=true;refreshAt=Clock::now();
                             }
+                        }
+                        if(activePlayer_&&Clock::now()>=playerResultAt){
+                            LanFrame answer;const auto ticket=*activePlayer_;
+                            if(!exchange(c,"PLYRESULT\t"+std::to_string(ticket),answer)||
+                               !playerTransportResponse(answer.view(),ticket,"PLY_RESULT",forcePlayer)){ok=false;break;}
+                            playerResultAt=Clock::now()+200ms;
+                        }
+                        if(finishPlayer_||(playerSelected&&(forcePlayer||Clock::now()>=playerAt))){
+                            if(!refreshPlayerTransport(c)){ok=false;break;}
+                            if(finishPlayer_){
+                                const auto receipt=*finishPlayer_;finishPlayer_.reset();
+                                if(!playerAcks_.tryPush(receipt)){ok=false;break;}
+                                playerBusy_.store(false,std::memory_order_release);
+                            }
+                            forcePlayer=false;playerAt=Clock::now()+500ms;
                         }
                         if(activeDevice_&&Clock::now()>=deviceResultAt){
                             LanFrame answer;auto seq=*activeDevice_;
@@ -575,6 +635,7 @@ private:
             }
         }catch(...){}
         try{unavailable();unavailableNative();}catch(...){}
+        playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);playerBusy_.store(false,std::memory_order_release);
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
         done_.store(true,std::memory_order_release);
     }
@@ -601,6 +662,10 @@ private:
     std::atomic<std::shared_ptr<const HelperAuxView>> deviceView_;
     armix::rt::SpscQueue<HelperDetailAck,32> deviceAcks_;
     std::optional<std::uint64_t> activeDevice_;bool finishDevice_=false;std::uint64_t deviceSerial_=0;
+    std::atomic<bool> playerSelected_{false},playerBusy_{false},playerAvailable_{false};
+    std::atomic<std::shared_ptr<const PlayerTransportView>> playerView_;
+    armix::rt::SpscQueue<PlayerTransportAck,32> playerAcks_;
+    std::optional<std::uint64_t> activePlayer_;std::optional<PlayerTransportAck> finishPlayer_;
     std::atomic<bool> nativeSelected_{false};
     std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;
     std::string nativeBytes_;std::uint64_t nativeSerial_=0,nativePage_=0,nativeCount_=0,nativeViewSerial_=0;

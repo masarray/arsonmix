@@ -7,6 +7,7 @@
 #include "NativeRemoteDeviceGateway.h"
 #include "NativeRemoteCanonicalView.h"
 #include "../../engine/remote/RemoteWireCodec.h"
+#include "../../engine/remote/RemotePlayerTransport.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
 #include <functional>
@@ -64,7 +65,7 @@ public:
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
         return true;
     }
@@ -91,13 +92,15 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
     }
     bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
+    void setPlayerTransport(PlayerTransportGateway::Read read,PlayerTransportGateway::Dispatch dispatch){player_.bind(std::move(read),std::move(dispatch));}
+    void noteLocalPlayerIntent(){if(granted_&&!remoteDispatching_)player_.localChanged();}
     bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
     void localDeviceIntent(const juce::String& id){if(granted_&&!device_.ownsRequest(id))device_.localChanged();}
     bool remoteDispatching()const noexcept{return remoteDispatching_;}
@@ -194,6 +197,7 @@ public:
             }
             if(device_.busy())device_.service(*workspace,granted_,double(now()));
         }
+        if(player_.busy())player_.service(workspace_,now());
         if(edits_.busy())edits_.service(read(),double(now()));
         if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
         if(roster_.busy())roster_.service(read(),snapshot_(),double(now()));
@@ -210,6 +214,26 @@ public:
             if(cmd.kind==WireKind::state){publishState(cmd.page);return;}
             if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
+        }
+        if(frame.view()=="PLYSTATE"){
+            const auto state=player_.state(workspace_);
+            reply(state?encodePlayerTransportView(*state):"PLY_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("PLYRESULT\t")){
+            if(!playerDecimal(frame.view().substr(10),sequence)||!sequence){reply("ERROR\tINVALID_PLAYER");return;}
+            reply(encodePlayerTransportAck("PLY_RESULT",sequence,player_.result(sequence)));return;
+        }
+        if(frame.view().starts_with("PLYSET\t")){
+            const auto q=decodePlayerTransportRequest(frame.view());
+            if(!q){reply("ERROR\tINVALID_PLAYER");return;}
+            auto result=PlayerTransportResult::rejected;
+            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->ticket;
+                remoteDispatching_=true;
+                struct ResetPlayerDispatch{bool& flag;~ResetPlayerDispatch(){flag=false;}} reset{remoteDispatching_};
+                result=player_.begin(*q,workspace_,now());
+            }
+            reply(encodePlayerTransportAck("PLY_ACK",q->ticket,result));return;
         }
         if(frame.view().starts_with("NVIEW\t")){publishNativeView(frame.view());return;}
         if(frame.view()=="IOSTATE"){
@@ -597,6 +621,7 @@ private:
     Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;
     NativeRemoteEditGateway::Catalog viewCatalog_;NativeRemoteEditGateway::LocalOwns viewDetailOwns_;NativeRemoteRosterGateway::LocalOwns viewRosterOwns_;
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
+    PlayerTransportGateway player_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;

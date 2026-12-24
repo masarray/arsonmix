@@ -87,6 +87,10 @@ public:
     void refreshOppositeSkin(){if(deck_)deck_->useOppositeSkin(art_);}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
     void localIntent(const juce::var& q){host_.noteLocalIntent(q);}
+    void setPlayerTransport(armix::remote::PlayerTransportGateway::Read read,armix::remote::PlayerTransportGateway::Dispatch dispatch){
+        host_.setPlayerTransport(std::move(read),std::move(dispatch));
+    }
+    void localPlayerIntent(){host_.noteLocalPlayerIntent();}
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
     void localDeviceIntent(const juce::String& id){host_.localDeviceIntent(id);}
     void service(bool controlDispatch){
