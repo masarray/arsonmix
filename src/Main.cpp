@@ -1674,6 +1674,13 @@ public:
             });
             remoteHelp_->setPlayerTransport([this]{return remotePlayerTransportSnapshot();},
                 [this](armix::remote::PlayerTransportOperation operation){return dispatchRemotePlayerTransport(operation);});
+            remoteHelp_->setRecordTransport([this]{return remoteRecordSnapshot();},
+                [this](armix::remote::RecordOperation op,const armix::remote::RecordSnapshot& s){
+                    if(!audioEditorService_||sessionLifecycleShuttingDown_)return std::uint64_t{0};
+                    return op==armix::remote::RecordOperation::start?
+                        audioEditorService_->recordExisting(s.viewSequence,s.intent):
+                        audioEditorService_->stopExisting(s.intent,s.session);
+                },[this](std::uint64_t intent){if(audioEditorService_)audioEditorService_->cancelExisting(intent);});
             remoteHelp_->setSceneTransport([this]{return remoteSceneHostState();},
                 [this](const juce::var& request){onAction(request);});
             remoteHelp_->setDlmsControl([this]{return remoteDlmsSnapshot();},
@@ -15013,6 +15020,31 @@ private:
                                   "ChannelId Show unchanged: "+error,error.isNotEmpty());
     }
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::optional<armix::remote::RecordSnapshot> remoteRecordSnapshot(){
+        using namespace armix::remote;
+        using namespace armix::editor;
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
+        RecordSnapshot s;s.workspace=workspaceGeneration_;
+        if(!audioEditorService_)return s; // never instantiate editor or open/create project remotely
+        const auto v=audioEditorService_->existingRecordState();
+        s.viewSequence=v.viewSequence;s.intent=v.intentSerial;s.session=v.recorder.session;
+        s.seconds=v.recorder.seconds;s.configured=v.configured;s.requested=v.requested;
+        s.stopped=v.recorder.desired==CaptureIntent::stopped;
+        switch(v.recorder.phase){
+        case CapturePhase::ready:s.state=RecordState::ready;break;
+        case CapturePhase::starting:case CapturePhase::waiting:s.state=RecordState::starting;break;
+        case CapturePhase::recording:s.state=RecordState::recording;break;
+        case CapturePhase::paused:s.state=RecordState::paused;break;
+        case CapturePhase::finalizing:s.state=RecordState::stopping;break;
+        case CapturePhase::error:s.state=RecordState::error;break;
+        }
+        if(!s.configured&&s.stopped&&!s.requested)s.state=RecordState::unavailable;
+        else if(s.requested&&s.stopped)s.state=RecordState::starting;
+        if(s.configured&&s.stopped&&!s.requested&&(s.state==RecordState::ready||s.state==RecordState::error))
+            s.capabilities|=recordBit(RecordOperation::start);
+        if(!s.stopped&&s.session)s.capabilities|=recordBit(RecordOperation::stop);
+        return s;
+    }
     std::optional<armix::remote::SceneHostState> remoteSceneHostState(){
         if(sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
         const auto stamp=engine_.sessionCheckpointStamp();

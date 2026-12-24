@@ -10,6 +10,7 @@
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
 #include "NativeRemoteSceneGateway.h"
+#include "../../engine/remote/RemoteRecord.h"
 #include "../../engine/remote/RemoteDlmsControl.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
@@ -70,7 +71,7 @@ public:
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();scene_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();record_.reset();recordGranted_=false;scene_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
         return true;
     }
@@ -82,7 +83,7 @@ public:
     // Prototype approval binds all existing implemented input/group/return
     // controls in this workspace. Label it limitedTest until MAIN, device,
     // routing/FX, project and offline logical command coverage is completed.
-    bool approve(){
+    bool approve(bool includeRecord=false){
         if(!session_||session_->phase()!=LanPhase::awaitingConsent||granted_)return false;
         const auto p=read();const auto raw=snapshot_?snapshot_():juce::var{};
         const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
@@ -92,18 +93,19 @@ public:
             scope_.push_back(ChannelId{c.id});
         workspace_=*workspace;
         expiresAt_=now()+2*60*60*1000; // explicit prototype session limit
-        granted_=true;
+        granted_=true;recordGranted_=includeRecord&&!phone_&&record_.available();
         if(session_->approve())return true;
-        granted_=false;scope_.clear();return false;
+        granted_=false;recordGranted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();scene_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();record_.reset();recordGranted_=false;scene_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
     }
     bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();scene_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();record_.reset();recordGranted_=false;scene_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
+    void setRecordTransport(RecordGateway::Read read,RecordGateway::Dispatch dispatch,RecordGateway::Cancel cancel){record_.bind(std::move(read),std::move(dispatch),std::move(cancel));}
     void setSceneTransport(NativeRemoteSceneGateway::Read read,NativeRemoteSceneGateway::Dispatch dispatch){scene_.bind(std::move(read),std::move(dispatch));}
     void noteLocalSceneIntent(){if(granted_&&!remoteDispatching_)scene_.localChanged();}
     bool acceptSceneReceipt(const juce::String& event,const juce::var& ack){
@@ -121,7 +123,7 @@ public:
             }
             // Invalidate all queued pre-recall mutations/fences. Sequence
             // remains monotonic across the same authenticated connection.
-            pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();
+            pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();record_.reset();
             nativeView_.clear();fences_.clear();scope_.clear();workspace_=*next;scopeBootstrap_=false;
             for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN")
                 scope_.push_back(ChannelId{c.id});
@@ -240,6 +242,7 @@ public:
         }
         if(scene_.busy())scene_.service(workspace_,now());
         if(player_.busy())player_.service(workspace_,now());
+        if(record_.busy())record_.service(workspace_,now());
         if(edits_.busy())edits_.service(read(),double(now()));
         if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
         if(roster_.busy())roster_.service(read(),snapshot_(),double(now()));
@@ -256,6 +259,24 @@ public:
             if(cmd.kind==WireKind::state){publishState(cmd.page);return;}
             if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
+        }
+        if(frame.view()=="RECSTATE"){
+            const auto state=recordGranted_?record_.state(workspace_):std::nullopt;
+            reply(state?encodeRecordView(*state):"REC_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("RECRESULT\t")){
+            if(!recordDecimal(frame.view().substr(10),sequence)||!sequence){reply("ERROR\tINVALID_RECORD");return;}
+            reply(encodeRecordAck("REC_RESULT",sequence,recordGranted_?record_.result(sequence):RecordResult::unavailable));return;
+        }
+        if(frame.view().starts_with("RECSET\t")){
+            const auto q=decodeRecordRequest(frame.view());
+            if(!q){reply("ERROR\tINVALID_RECORD");return;}
+            auto result=RecordResult::rejected;
+            const auto w=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(recordGranted_&&w&&*w==workspace_&&!scene_.recallPending()&&q->ticket>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->ticket;result=record_.begin(*q,workspace_,now());
+            }
+            reply(encodeRecordAck("REC_ACK",q->ticket,result));return;
         }
         if(frame.view()=="SCSTATE"){
             const auto state=scene_.state(workspace_);
@@ -769,6 +790,7 @@ private:
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
     NativeRemoteBrowserTransport browserTransport_;
     PlayerTransportGateway player_;
+    RecordGateway record_;bool recordGranted_=false;
     NativeRemoteSceneGateway scene_;
     DlmsGateway dlms_;
     std::shared_ptr<LanSession> session_;
