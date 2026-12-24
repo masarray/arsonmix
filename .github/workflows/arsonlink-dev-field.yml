@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'c4cf3ef57125e65661ac648dde00aa4ad9b2d944' }}
+          github.event.before == '548ca9e667cd05ef83c123b78273ababc855a58a' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -33,21 +33,22 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
-          $canonical = 'b9fd7cc849471fa73ea386e73233d659118c0441'
+          $canonical = 'ac4dd33ce1b58f64588eefb3328843bc1aed94d5'
           git merge-base --is-ancestor $canonical HEAD
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
           git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml .github/workflows/native-fx-owned-editor.yml .github/workflows/enhancer-isolated.yml engine/builtin_fx/EnhancerEditorBinding.h engine/builtin_fx/EnhancerProcessor.h engine/builtin_fx/LegacyEnhancerNativeEditor.h src/ArSonFloatingCloseButton.h src/BuiltInFxAcceptedSnapshot.h src/BuiltInFxUserPresetStore.h src/NativeBuiltInFx.h src/NativeDetachedBuiltInFx.h tests/native_fx_registry_extension_test.cpp tools/enhancer/insert_test.cpp tests/test_pages_public_origin.py src/MixerLedMeter.h src/NativeFxFaceplateWindow.h tests/native_fx_window_lifecycle_contract_test.py tests/native_svg_fx_editor_parity_contract.test.mjs src/native_mixer/NativeSmartIoToast.h tests/native_assistant_visibility_test.cpp tests/native_first_run_bootstrap_contract.test.mjs scripts/verify_native_mixer_normal_launch.ps1
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
-          $scoped = '083f4d912d51802a9b7ec33230947d204b6fe2b4'
+          $scoped = '548ca9e667cd05ef83c123b78273ababc855a58a'
           git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml'
           if ($LASTEXITCODE -ne 0) { throw 'RECONCILED_EXACT_MIXER_SOURCE_DRIFT' }
           Write-Host 'RECONCILED_EXACT_MIXER_SOURCE_MATCH'
-          if ((git rev-parse HEAD:src/Main.cpp).Trim() -ne '9f33143186a604d68f0b0e3a7ca1bfb477d984b9') { throw 'R14_MERGED_MAIN_BLOB_DRIFT' }
-          git diff --quiet $canonical HEAD -- engine/core/NativeSourceStatusIndex.h src/LiveDryRoutingLab.h src/native_mixer/NativePhysicalPinMatrix.h tests/dynamic_accepted_session_test.cpp tests/native_mixer_bank_probe.cpp tools/native_mixer_hardware/CMakeLists.txt tests/approved_native_v8_projection_test.cpp tests/native_mixer_fader_probe.cpp
+          if ((git rev-parse HEAD:src/Main.cpp).Trim() -ne 'd384f61e6565b9837abed8ab1100a8f800daccf7') { throw 'R15_MERGED_MAIN_BLOB_DRIFT' }
+          git diff --quiet $canonical HEAD -- engine/core/NativeSourceStatusIndex.h src/LiveDryRoutingLab.h tests/dynamic_accepted_session_test.cpp tests/native_mixer_bank_probe.cpp tools/native_mixer_hardware/CMakeLists.txt tests/approved_native_v8_projection_test.cpp tests/native_mixer_fader_probe.cpp
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_PERFORMANCE_AND_ROUTING_SOURCE_DRIFT' }
+          if ((git rev-parse HEAD:src/native_mixer/NativePhysicalPinMatrix.h).Trim() -ne '0c885aaa3d9315687f65c80f7e3f75623f34b5bd') { throw 'R15_MATRIX_INPUT_SOURCE_DRIFT' }
           Write-Host 'COMBINED_PERFORMANCE_AND_ROUTING_SOURCE_MATCH'
-          $remoteFix = 'c4cf3ef57125e65661ac648dde00aa4ad9b2d944'
+          $remoteFix = '548ca9e667cd05ef83c123b78273ababc855a58a'
           git merge-base --is-ancestor $remoteFix HEAD
           if ($LASTEXITCODE -ne 0) { throw 'REMOTE_OFFLINE_SOURCE_ANCESTRY_MISSING' }
           git diff --quiet $remoteFix HEAD -- src/native_mixer/CanonicalMixerProjection.h src/native_mixer/NativeRemoteDevicePanel.h src/native_mixer/NativeRemoteFullMixerWindow.h src/native_mixer/NativeRemoteHeaderDrag.h src/native_mixer/NativeRemoteHelpCoordinator.h src/remote/NativeRemoteCanonicalView.h src/remote/NativeRemoteHelpHost.h src/remote/NativeRemoteHelper.h tests/remote_native_canonical_view_test.cpp tests/remote_native_ui_probe.cpp
@@ -289,10 +290,11 @@ jobs:
           $prefix = $env:ARSONLINK_OPENSSL_ROOT
           @{
             sourceCommit = $manifest.sourceCommit
-            canonicalMainCommit = '91f46ba6351afe2d3b765799417451ca3a3dd59e'
+            canonicalMainCommit = 'ac4dd33ce1b58f64588eefb3328843bc1aed94d5'
+            remoteR15QualifiedSource = '548ca9e667cd05ef83c123b78273ababc855a58a'
             antiValsOrbIntegrationCandidate = 'b9fd7cc849471fa73ea386e73233d659118c0441'
             hardwarePatchIntegrationCandidate = '9ec3f48ca8e803ff61f403e8a846d599b7134ae8'
-            reconciledSourceCommit = '083f4d912d51802a9b7ec33230947d204b6fe2b4'
+            reconciledSourceCommit = '548ca9e667cd05ef83c123b78273ababc855a58a'
             enhancerIntegrationCandidate = '5302bcec38f5f16a9e730213c185aece74173d78'
             gainReliefIntegrationCandidate = '4f9310e759ef2ad79baffdf7ec5c600f5dab1340'
             assistantVisibilityIntegrationCandidate = '6efc046b3bb4524d308f6aed8abf8788219e327e'
