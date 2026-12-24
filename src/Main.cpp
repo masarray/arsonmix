@@ -13536,7 +13536,7 @@ private:
                              const juce::String& recoveryDetail={}) {
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("operation",operation);
-        ack->setProperty("ok",!pending&&error.isEmpty());
+        ack->setProperty("ok",!pending&&error.isEmpty()&&recoveryDetail.isEmpty());
         ack->setProperty("error",error);
         if(file!=juce::File{}) {
             ack->setProperty("fileName",file.getFileName());
@@ -16247,7 +16247,7 @@ private:
             });
     }
 
-    void chooseMixerFile(bool save,bool archived=false) {
+    void chooseMixerFile(bool save,bool archived=false,juce::File suggested={}) {
         if(archived && (!canCreateOfflineSession() ||
             !armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory().isDirectory()))
             return emitMixerSessionAck("ARCHIVE","No offline session archive available");
@@ -16261,7 +16261,8 @@ private:
         if(portableMixerSaveTarget_)return; // the original operation owns the one terminal notice
         if((archived&&mixerSessionWorker_.busy())||nativeShowBusy_||studioBackupBusy_)
             return emitMixerSessionAck(operation,"Mixer file operation already in progress");
-        auto start=archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
+        auto start=suggested!=juce::File{}?suggested:
+            archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
         if(start==juce::File{}) {
             start=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
             if(save)start=start.getChildFile("Mixer.smix");
@@ -16272,7 +16273,7 @@ private:
         using BrowserFlags=juce::FileBrowserComponent;
         mixerFileChooser_->launchAsync(BrowserFlags::canSelectFiles |
             (save?(BrowserFlags::saveMode|BrowserFlags::warnAboutOverwriting):BrowserFlags::openMode),
-            [safe=juce::Component::SafePointer<ConsoleWindow>(this),save,operation,archived,archiveToken,archiveRevision]
+            [safe=juce::Component::SafePointer<ConsoleWindow>(this),save,operation,archived,archiveToken,archiveRevision,suggested]
             (const juce::FileChooser& picker) {
                 if(safe==nullptr)return;
                 safe->mixerFileDialogOpen_=false;
@@ -16281,27 +16282,17 @@ private:
                 if(!save)return safe->openMixerFile(file,archived,archiveToken,archiveRevision);
                 if(file.getFileExtension().isEmpty()){
                     file=file.withFileExtension(".smix");
-                    // Some platform file choosers return the typed name
-                    // without the displayed extension. If the actual .smix
-                    // target already exists it has not been confirmed.
-                    // Confirm it once asynchronously; no stuck/reopened
-                    // chooser, and no audio engine gate.
+                    // A platform chooser may return the raw name without
+                    // a suffix. Confirm the ACTUAL .smix target through its
+                    // existing native overwrite dialog. Reopen once at that
+                    // filename (no stock JUCE popups or audio gate).
                     if(file.exists()){
-                        safe->mixerFileDialogOpen_=true;
+                        if(suggested!=juce::File{})
+                            return safe->emitMixerSessionAck(operation,
+                                "Select "+file.getFileName()+" to confirm replacing it");
                         juce::MessageManager::callAsync([safe,file]{
-                            if(!safe||safe->sessionLifecycleShuttingDown_)return;
-                            juce::AlertWindow::showAsync(juce::MessageBoxOptions{}
-                                .withIconType(juce::MessageBoxIconType::QuestionIcon)
-                                .withTitle("Replace mixer file?")
-                                .withMessage("Save your changes to "+file.getFileName()+"?")
-                                .withButton("Save").withButton("Cancel")
-                                .withAssociatedComponent(safe.getComponent()),
-                                [safe,file](int result){
-                                    if(!safe)return;
-                                    safe->mixerFileDialogOpen_=false;
-                                    if(result==1&&!safe->sessionLifecycleShuttingDown_)
-                                        safe->startPortableMixerSave(file);
-                                });
+                            if(safe&&!safe->sessionLifecycleShuttingDown_)
+                                safe->chooseMixerFile(true,false,file);
                         });
                         return;
                     }

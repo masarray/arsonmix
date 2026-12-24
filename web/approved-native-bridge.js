@@ -6316,13 +6316,17 @@
         status(file?"Saving "+file+"…":"Saving mixer…");
         return;
       }
+      if(save&&ack.recoveryCopy===true){
+        const message="Recovery copy: "+file+String(ack.detail||" · previous FX settings might differ");
+        status(message);nativeToast(message);
+        return;
+      }
       if(ack.ok!==true){
         const error=(file?"Not saved ("+file+"): ":"")+String(ack.error||"Mixer file operation failed");
         status(error);nativeToast(error);
         return;
       }
-      const recovery=save&&ack.recoveryCopy===true;
-      const message=save?(recovery?"Recovery copy: "+file+String(ack.detail||" · previous FX settings might differ"):(file?"Saved "+file:"Mixer saved as .smix")):ack.operation==="NEW_LIVE"?"New mixer ready · previous project archived":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
+      const message=save?(file?"Saved "+file:"Mixer saved as .smix"):ack.operation==="NEW_LIVE"?"New mixer ready · previous project archived":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
       status(message);nativeToast(message);
       if(!save)controller?.subscribe();
     });

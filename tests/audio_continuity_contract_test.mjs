@@ -1502,7 +1502,7 @@ test('portable Save waits for an occupied IO worker but never commits to another
  assert.match(main,/checkpointReady=!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&/);
  const store=read('src/NativeMixerSessionStore.h');
  assert.match(store,/createOutputStream\(\)[\s\S]*?output->write\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?output->flush\(\)[\s\S]*?output\.reset\(\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
- assert.match(chooser,/file\.withFileExtension\("\.smix"\)[\s\S]*?juce::AlertWindow::showAsync[\s\S]*?result==1[\s\S]*?startPortableMixerSave\(file\)/);
+ assert.match(chooser,/file\.withFileExtension\("\.smix"\)[\s\S]*?if\(suggested!=juce::File\{\}\)[\s\S]*?emitMixerSessionAck[\s\S]*?chooseMixerFile\(true,false,file\)/);
 });
 
 test('Save uses pending and a filename-qualified terminal notice, never success on request alone',()=>{
@@ -1516,7 +1516,7 @@ test('Save uses pending and a filename-qualified terminal notice, never success 
  assert.equal(toasts.pop(),'Not saved (Karaoke.smix): prior file preserved');
  handler({operation:'SAVE',ok:true,fileName:'Karaoke.smix'});
  assert.equal(toasts.pop(),'Saved Karaoke.smix');
- handler({operation:'SAVE',ok:true,fileName:'Karaoke recovery.smix',recoveryCopy:true,detail:' · previous FX settings, not current FX'});
+ handler({operation:'SAVE',ok:false,fileName:'Karaoke recovery.smix',recoveryCopy:true,detail:' · previous FX settings, not current FX'});
  assert.equal(toasts.pop(),'Recovery copy: Karaoke recovery.smix · previous FX settings, not current FX');
 });
 
