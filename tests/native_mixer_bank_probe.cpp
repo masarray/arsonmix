@@ -1939,6 +1939,36 @@ int runBankProbe(int argc,char** argv){
               inputRequest.getProperty("mode",{})==juce::var("NONE")&&
               rows[0].getProperty("source",{}).getProperty("portId",{})==juce::var("in:1"),
               "clicking assigned pin removes only that strip, not the shared physical source");
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","12");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle CH2 unassign");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+        bank.acceptSnapshot(state);
+        check(!bank.inputMatrixPending(12),"NONE readback settles direct unassignment");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Music Player","sourceFormat":"PLAYER","playerDeckId":"1"})"));
+        bank.acceptSnapshot(state);
+        {
+            // Exercise the actual Hardware Patch click entry with a real
+            // visible JUCE peer; a former PLAYER source must not open a menu.
+            MixerProbeWindow window;window.setSize(744,620);
+            juce::TextButton anchor{"Line 2"};
+            window.addAndMakeVisible(bank);bank.setBounds(window.getLocalBounds());
+            window.addAndMakeVisible(anchor);anchor.setBounds(0,0,84,32);
+            window.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+            window.setVisible(true);
+            check(bank.isShowing()&&anchor.isShowing(),"hardware crosspoint has a real JUCE peer");
+            inputRequest=juce::var{};
+            bank.openPinCrosspoint(12,false,2,{},anchor,91,4,25,9);
+            check(inputRequest.getProperty("channelId",{})==juce::var("12")&&
+                  inputRequest.getProperty("mode",{})==juce::var("MONO")&&
+                  inputRequest.getProperty("left",{})==juce::var(2)&&
+                  inputRequest.getProperty("right",{})==juce::var(-1)&&
+                  bank.inputMatrixPending(12),
+                  "actual Hardware Patch click replaces PLAYER with exact physical pin without a popup");
+            window.removeChildComponent(&anchor);window.removeChildComponent(&bank);
+            window.removeFromDesktop();
+        }
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-ribbon"){
