@@ -444,8 +444,9 @@ class PagesPublicOriginTest(unittest.TestCase):
                             continue
                         config = load_community()
                         if config and href in {
-                                config["origin"] + "/new-topic?category_id=" + str(config["categories"][key]["id"])
-                                for key in ("help", "feedback")}:
+                                config["origin"] + "/new-topic?category_id=" + str(config["categories"]["help"]["id"]),
+                                config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"]) + "&jenis=Laporan%20masalah",
+                                config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"]) + "&jenis=Usulan%20fitur"}:
                             self.assertTrue(route in ("learn/", "id/learn/") or
                                             route.startswith(("help/", "id/help/")), (route,href))
                             continue
@@ -518,8 +519,11 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertIn('id="community-topics"', home)
             self.assertNotIn("github.com/masarray/arsonmix/issues", home)
             report = config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"])
-            self.assertEqual(home.count('href="' + report + '"'), 2)
-            self.assertIn(report, (DIST / prefix / "help/index.html").read_text("utf-8"))
+            for jenis in ("Laporan%20masalah", "Usulan%20fitur"):
+                href = report + "&amp;jenis=" + jenis
+                self.assertEqual(home.count('href="' + href + '"'), 1)
+                self.assertIn('href="' + href + '"', (DIST / prefix / "help/index.html").read_text("utf-8"))
+            self.assertIn(config["origin"] + "/c/" + config["categories"]["feedback"]["slug"] + "/" + str(config["categories"]["feedback"]["id"]), home)
             for topic in snapshot["topics"]:
                 self.assertIn(topic_href(config, topic), html)
             for topic in snapshot["topics"][:3]:
