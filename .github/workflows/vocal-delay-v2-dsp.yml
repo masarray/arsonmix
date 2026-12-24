@@ -97,7 +97,7 @@ jobs:
       - run: node tools/vocal-delay/parameter-sync.test.mjs
   native-juce-candidate:
     needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' && (github.head_ref != 'staging/io-reverb-integrated-global-20261125') }}
+    if: ${{ (needs.scope.outputs.run == 'true' || github.head_ref == 'fix/live-smix-overwrite-accepted-fx') && github.head_ref != 'staging/io-reverb-integrated-global-20261125' }}
     # Canonical integration push already runs full product link, all CTests
     # and installer FAT. Do not duplicate its scoped MSVC build.
     runs-on: windows-2022

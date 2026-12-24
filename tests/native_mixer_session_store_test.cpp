@@ -3820,21 +3820,21 @@ static void checkLiveControlsCheckpoint() {
     assert(loaded.masterGain==.21f&&states[0].bytes==blob.bytes);
     // Once a fresh verified state is available, ordinary same-name Save works.
     auto fullUpdate=updatedLive;
-    auto fresh=blob;
-    fresh.bytes.append("new",3);
-    fresh.sha256=juce::SHA256(fresh.bytes).toHexString();
-    fullUpdate.inserts[0].sha256=fresh.sha256;
-    assert(NativeMixerSessionStore::writeFile(exactFile,fullUpdate,{fresh}).isEmpty());
+    auto updatedFxState=blob;
+    updatedFxState.bytes.append("new",3);
+    updatedFxState.sha256=juce::SHA256(updatedFxState.bytes).toHexString();
+    fullUpdate.inserts[0].sha256=updatedFxState.sha256;
+    assert(NativeMixerSessionStore::writeFile(exactFile,fullUpdate,{updatedFxState}).isEmpty());
     assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
-    assert(loaded.masterGain==.25f&&states[0].bytes==fresh.bytes);
+    assert(loaded.masterGain==.25f&&states[0].bytes==updatedFxState.bytes);
     // No-FX metadata is a complete snapshot, not a stale binary fallback.
-    auto noFx=live;noFx.inserts.clear();noFx.rackBypassed.clear();
-    auto noFxRows=noFx.roster.channels();noFxRows[0].insertCatalogIds.clear();
-    assert(noFx.roster.restoreExact(noFx.acceptedRevision,noFxRows));
+    auto noFxSnapshot=live;noFxSnapshot.inserts.clear();noFxSnapshot.rackBypassed.clear();
+    auto noFxRows=noFxSnapshot.roster.channels();noFxRows[0].insertCatalogIds.clear();
+    assert(noFxSnapshot.roster.restoreExact(noFxSnapshot.acceptedRevision,noFxRows));
     const auto noFxFile=studio.getChildFile("No FX.smix");
-    assert(store.exportLiveSnapshot(noFxFile,noFx,portable).isEmpty());
-    noFx.masterGain=.45f;
-    assert(store.exportLiveSnapshot(noFxFile,noFx,portable).isEmpty());
+    assert(store.exportLiveSnapshot(noFxFile,noFxSnapshot,portable).isEmpty());
+    noFxSnapshot.masterGain=.45f;
+    assert(store.exportLiveSnapshot(noFxFile,noFxSnapshot,portable).isEmpty());
     assert(NativeMixerSessionStore::readFile(noFxFile,loaded,states).isEmpty());
     assert(loaded.masterGain==.45f&&states.empty());
     assert(!studio.getChildFile("Mixer custom name - live snapshot.smix").exists());
@@ -4904,12 +4904,19 @@ int main(){
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Line In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Loopback Mic In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono VC Mic In 1"));
-    auto stoppedAtLaunch=maonoSaved;stoppedAtLaunch.resumeMain=false;
+    // Current policy performs an actual projected binding, rather than
+    // the removed standalone eligibility helper. Isolate each negative
+    // case by clearing fixture masterMute before testing.
+    auto projectable=legacyMaono;projectable.masterMute=false;
+    auto coldMain=projectable;
+    assert(MixerDeviceBindingPolicy::projectColdAsioMain(coldMain,liveMaono,8));
+    assert(coldMain.resumeMain==true);
+    auto stoppedAtLaunch=projectable;stoppedAtLaunch.resumeMain=false;
     assert(!MixerDeviceBindingPolicy::projectColdAsioMain(stoppedAtLaunch,liveMaono,8));
-    auto separateMon=legacyMaono;separateMon.outputs.monitorEnabled=true;
-    assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(separateMon));
-    auto alteredIdentity=legacyMaono;alteredIdentity.binding.capture="Different capture device";
-    assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(alteredIdentity));
+    auto separateMon=projectable;separateMon.outputs.monitorEnabled=true;
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(separateMon,liveMaono,8));
+    auto alteredIdentity=projectable;alteredIdentity.binding.capture="Different capture device";
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(alteredIdentity,liveMaono,8));
     auto strictStart=maonoSaved;
     const auto exactPair=MixerDeviceBindingPolicy::proposedOutputs(
         maonoSaved,liveMaono,8,BindingMode::exact);
