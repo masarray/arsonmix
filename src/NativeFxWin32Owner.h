@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+namespace armix::ui {
+// Binary edge geometry in client pixels, with no SDK dependency.
+struct ArtworkRegionRect { int left=0,top=0,right=0,bottom=0; };
+}
 #if defined(_WIN32)
 namespace armix::ui::win32 {
 // Opaque native handles match JUCE ComponentPeer::getNativeHandle().
@@ -11,6 +15,17 @@ void preferDarkTitleBar(void* nativeWindow) noexcept;
 // Client-to-window mapping uses physical peer geometry, not assumed DPI.
 bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept;
 bool hardwareWindowRegionMatches(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept;
+// Artwork-driven shape for the opaque photo faceplate. Window/client origin
+// is included so DPI and nonclient offsets are never inferred from JUCE units.
+struct HardwareClientPixels {
+    int x=0,y=0,width=0,height=0;
+    bool operator==(const HardwareClientPixels&)const noexcept=default;
+};
+HardwareClientPixels hardwareWindowClientPixels(void* nativeWindow) noexcept;
+bool clipHardwareArtworkWindow(void* nativeWindow,HardwareClientPixels pixels,
+                               const ArtworkRegionRect* rects,unsigned count) noexcept;
+bool hardwareArtworkRegionMatches(void* nativeWindow,HardwareClientPixels pixels,
+                                  const ArtworkRegionRect* rects,unsigned count) noexcept;
 bool attachOwnedPopup(void* nativePopup, void* nativeOwner) noexcept;
 // The callback receives normalized client coordinates; false lets the click
 // continue to the mixer in the same UI thread. The rounded body owns drag input.

@@ -7,6 +7,7 @@
 #error This HWND test runs only on Windows
 #endif
 #include "../src/NativeFxWin32Owner.h"
+#include "../src/NativeArtworkSilhouette.h"
 // Interface-first: do not poison unrelated C++ before loading the SDK.
 #if defined(near) || defined(far) || defined(min) || defined(max) || defined(_WINDOWS_)
 #error Native FX interface leaks Windows SDK macros
@@ -21,6 +22,19 @@
 #include <cstdio>
 
 int main(){
+    // Binary clip topology: exterior alpha (including diagonal reachability)
+    // disappears, while an enclosed optical aperture belongs to the body.
+    std::vector<unsigned char> alpha(7*7,0);
+    for(int y=1;y<=5;++y)for(int x=1;x<=5;++x)alpha[std::size_t(y)*7+x]=255;
+    alpha[1*7+1]=0;alpha[2*7+2]=64;alpha[4*7+4]=0;
+    const auto shape=armix::ui::artwork::silhouetteFromAlpha(alpha,7,7);
+    const auto inside=[&](int x,int y){
+        for(const auto& r:shape)if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom)return true;
+        return false;
+    };
+    assert(!inside(0,0)&&!inside(1,1)&&!inside(2,2));
+    assert(inside(4,4)&&inside(3,3)&&inside(5,5));
+    std::puts("PASS: outside matte cut and enclosed optical aperture retained");
     const auto instance=::GetModuleHandleW(nullptr);
     WNDCLASSW cls{};
     cls.lpfnWndProc=::DefWindowProcW;

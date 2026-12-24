@@ -81,6 +81,8 @@ public:
     void setHostVisible(bool up){
         if(up){update();startTimerHz(24);}else{stopTimer();dismissMenu();meters={};bassPulse=lastBassTarget=0.f;lastBassObservationMs=-1.;dragging.fill(false);knobEdit=false;draft.reset();}
     }
+    // The host clips to the same immutable RGBA resource used by paint.
+    static juce::Image chassisArtwork(){return artwork("body_bass_light_apertures_png");}
     void paint(juce::Graphics& g)override{
         // The chassis RGBA is the only outer surface; corners remain transparent.
         juce::Graphics::ScopedSaveState saved(g);
@@ -101,7 +103,7 @@ public:
             g.setColour(recess.interpolatedWith(juce::Colour(0xffbdffff),intensity));
             g.fillRoundedRectangle(x+19,812,272,3.6f,1.8f);
         }
-        image(g,"body_bass_light_apertures_png",{0,0,1860,846});
+        drawPhoto(g,chassisArtwork(),{0,0,1860,846});
         image(g,"brand_header_transparent_png",{82,29,648,92});
         image(g,"brand_footer_transparent_png",{670,698,446,75});
         for(float x:{66.f,265.f}){

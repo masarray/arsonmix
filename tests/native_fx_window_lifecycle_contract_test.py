@@ -21,6 +21,24 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertIn("enhancerPreferredSize_",HOST)
         self.assertIn("juce::createSnapshotOfNativeWindow", (ROOT/"tests/native_enhancer_editor_test.cpp").read_text(encoding="utf-8"))
 
+    def test_enhancer_opaque_peer_clips_to_cached_artwork_not_a_generic_round_rect(self):
+        face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
+        editor=(ROOT/"engine/builtin_fx/EnhancerNativeEditor.h").read_text(encoding="utf-8")
+        silhouette=(ROOT/"src/NativeArtworkSilhouette.h").read_text(encoding="utf-8")
+        refresh=face.split("void refreshHardwareFaceplateRegion()",1)[1].split("void paint(",1)[0]
+        self.assertIn('return artwork("body_bass_light_apertures_png");',editor)
+        self.assertIn('drawPhoto(g,chassisArtwork(),{0,0,1860,846});',editor)
+        self.assertIn("if(hwnd!=artworkPeer_||pixels!=artworkPixels_)",refresh)
+        self.assertIn("hardwareArtworkRegion(hardwareArtwork_,pixels.width,pixels.height)",refresh)
+        self.assertIn("!artworkApplied_&&!artworkRects_.empty()",refresh)
+        self.assertIn("clipHardwareArtworkWindow(hwnd,pixels,artworkRects_.data()",refresh)
+        self.assertNotIn("clipHardwareWindow(",refresh)
+        self.assertIn("opaqueEdgeCoverage=128",silhouette)
+        self.assertIn("alpha[start+std::size_t(x)]!=exterior",silhouette)
+        self.assertIn("ExtCreateRegion",WIN32)
+        self.assertIn("pixels!=hardwareWindowClientPixels(hwnd)",WIN32)
+        self.assertIn("if(enhancerFaceplate_||benderFaceplate_)benderScale_",HOST)
+
     def test_juce_active_editor_registration_released_before_deletion(self):
         self.assertIn("editor->processor.editorBeingDeleted(editor);",OWNER)
         self.assertLess(OWNER.index("editor->processor.editorBeingDeleted(editor);"),
@@ -50,8 +68,8 @@ class NativeFxWindowLifecycle(unittest.TestCase):
             "void present (bool centreOnMixer",1)[0]
         self.assertLess(ctor.index("setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);"),
                         ctor.index("setContentNonOwned (editor, true);"))
-        self.assertIn("enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;",ctor)
-        self.assertLess(ctor.index("setTransparentFaceplate();"),
+        self.assertIn("if(auto* enhancer=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))",ctor)
+        self.assertLess(ctor.index("setTransparentFaceplate(enhancer->chassisArtwork());"),
                         ctor.index("setContentNonOwned (editor, true);"))
         face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
         self.assertIn("setOpaque(false)",face)
