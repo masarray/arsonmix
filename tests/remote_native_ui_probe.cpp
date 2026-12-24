@@ -217,7 +217,11 @@ int main(int argc,char** argv){
     ownPassword->setText(newPassword,true);
     copy->onClick();
     require(juce::SystemClipboard::getTextFromClipboard().isEmpty(),"dirty password copy handler rejects immediately before asynchronous UI callback");
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(30);
+    // TextEditor sends its change notification asynchronously on the JUCE
+    // message queue. Observe actual disabled state with a bounded wait,
+    // rather than assuming CI dispatches inside one fixed 30 ms slice.
+    for(int i=0;i<25&&copy->isEnabled();++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
     require(!copy->isEnabled(),"dirty password cannot be copied");
     ownPassword->onReturnKey();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
