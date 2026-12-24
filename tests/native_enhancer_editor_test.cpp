@@ -199,6 +199,37 @@ int main(int argc,char** argv){
         check(scaled.openedOk()&&juce::PNGImageFormat().writeImageToStream(hiDpi,scaled),"150% face evidence");
     }
     // Test live PCM telemetry with a bounded non-musical 60 Hz test tone.
+    // The old generic round-rect exposed thousands of transparent pixels
+    // as dark backing. Qualify real RGBA silhouette at both authored and
+    // fractional DPI: no metal loss, no exterior matte, both lamp holes
+    // remain part of the solid native window for their live emitters.
+    for(const auto size:{juce::Point<int>{930,423},juce::Point<int>{1395,635}}){
+        const int w=size.x,h=size.y;
+        const auto region=armix::ui::hardwareArtworkRegion(original,w,h);
+        check(!region.empty(),"artwork-derived region exists");
+        std::vector<unsigned char> mask(std::size_t(w)*std::size_t(h));
+        for(const auto& r:region)
+            for(int y=r.top;y<r.bottom;++y)
+                std::fill(mask.begin()+std::size_t(y)*w+r.left,mask.begin()+std::size_t(y)*w+r.right,255);
+        const auto marked=[&](int x,int y){return mask[std::size_t(y)*w+x]!=0;};
+        const auto art=original.rescaled(w,h,juce::Graphics::highResamplingQuality);
+        juce::Image::BitmapData pixels(art,juce::Image::BitmapData::readOnly);
+        check(!marked(0,0)&&!marked(w-1,0)&&!marked(0,h-1)&&!marked(w-1,h-1),
+              "all four exterior corners remain transparent");
+        check(!marked(w/2,0)&&!marked(w/2,h-1),"dark top/bottom matte is outside the photo");
+        check(marked(w/2,h/2)&&marked(480*w/1860,813*h/846)&&marked(1372*w/1860,813*h/846),
+              "actual optical apertures remain in the interactive faceplate");
+        int removedMatte=0,metalLoss=0;
+        const float radius=70.f*float(w)/1860.f;
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            const auto a=pixels.getPixelColour(x,y).getAlpha();
+            if(a>=armix::ui::artwork::opaqueEdgeCoverage&&!marked(x,y))++metalLoss;
+            const float dx=std::max({0.f,radius-(x+.5f),x+.5f-(w-radius)});
+            const float dy=std::max({0.f,radius-(y+.5f),y+.5f-(h-radius)});
+            if(dx*dx+dy*dy<=radius*radius&&a<16&&!marked(x,y))++removedMatte;
+        }
+        check(metalLoss==0&&removedMatte>500,"actual shape removes old dark backing without clipping opaque metal");
+    }
     // The static chassis has an alpha aperture at the actual lamp core.
     check(original.getPixelAt(480,813).getAlpha()==0,"footer light shines through the original PNG alpha hole");
     const auto footer=juce::Rectangle<int>(178,405,125,5);
@@ -302,7 +333,7 @@ int main(int argc,char** argv){
     // Host itself is transparent, not just the editor raster.
     {
         armix::ui::NativeFxFaceplateWindow window("Enhancer V2",juce::Colours::black,0,false);
-        window.setContentOwnsChrome(true);window.setTransparentFaceplate();
+        window.setContentOwnsChrome(true);window.setTransparentFaceplate(original);
         window.setUsingNativeTitleBar(false);window.setTitleBarHeight(0);window.setResizable(false,false);
         window.setContentNonOwned(compareView,true);
         check(!window.isOpaque()&&window.getBorderThickness()==juce::BorderSize<int>{},"no native faceplate chrome");
@@ -334,8 +365,12 @@ int main(int argc,char** argv){
             const auto native=peer->getBounds();
             check(std::abs(native.getWidth()-expected.getWidth())<=1&&std::abs(native.getHeight()-expected.getHeight())<=1,
                   "native client is full-size, not a miniature");
-            check(armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),1860,70),
-                  "native region follows rounded V2 hardware silhouette");
+            const auto client=armix::ui::win32::hardwareWindowClientPixels(peer->getNativeHandle());
+            const auto region=armix::ui::hardwareArtworkRegion(original,client.width,client.height);
+            check(armix::ui::win32::hardwareArtworkRegionMatches(peer->getNativeHandle(),client,region.data(),unsigned(region.size())),
+                  "actual HWND region is generated from original RGBA at device-pixel size");
+            check(!armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),1860,70),
+                  "old approximate rounded backing is not the installed region");
             window.repaint();
             peer->performAnyPendingRepaintsNow();
             juce::MessageManager::getInstance()->runDispatchLoopUntil(150);

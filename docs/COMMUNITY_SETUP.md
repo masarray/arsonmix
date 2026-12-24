@@ -15,10 +15,19 @@ Pinned public welcome: /t/selamat-datang-di-arsonmix/5. The actual forum
 owns identity, native social sign-in, posting and moderation; the website
 never collects passwords or account tokens.
 
-**Public feedback:** Tanya/Bantuan opens the category 4 composer. Laporkan
-Masalah and Usulkan Fitur both open the tested category 7 composer; the
-Discourse category template asks for a short description and optional
-version/device/photo/video. The category itself remains an obvious fallback.
+**Public feedback:** Tanya/Bantuan opens the category 4 composer. Category 7
+uses a native Discourse form (not a copied question list): required `jenis`
+and `cerita` plus optional `versi`, `perangkat`, and `bukti`.
+The home, help and academy CTAs preselect the correct form option:
+- [Laporkan masalah](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Laporan%20masalah)
+- [Usulkan fitur](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Usulan%20fitur)
+
+Only the user's response, report type and provided metadata/attachments are
+rendered into the post; field instructions are not part of its text. Both
+prefills were verified in the actual signed-in composer without publishing a
+test topic. The [generic composer](https://arsonmix.discourse.group/new-topic?category_id=7)
+and category link remain usable fallbacks. The default forum navigation
+shows the four public categories.
 No custom sign-in form or GitHub account is needed for public support.
 Developer contribution/source and private security-reporting channels remain
 unchanged. Do not post passwords, private logs or remote-support codes.
@@ -69,7 +78,7 @@ Run `python tests/test_community_topics.py` and
 `python tests/test_public_community.py`, then the established Pages
 distribution/landing Chromium gate. Inspect home/community EN/ID, actual
 production links, normal mobile/desktop widths, actual iframe on both
-allowed origins after click. Preserve Beta.12 verified release metadata and
+allowed origins after click. Preserve current verified release metadata and
 all release/download gates.
 
 To withdraw the whole community, set `origin: null`, `categories: {}`,

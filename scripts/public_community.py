@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from public_community_topics import load_public_topics, render_topic_rows, topic_href, validate_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,8 +76,16 @@ def community_routes():
     return ROUTES if load_community() else ()
 
 
-def feedback_href(config):
-    return config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"])
+# Discourse's native form field ID and exact allowed choices, verified on
+# the signed-in category composer. The generic composer remains available.
+FEEDBACK_FORM_KINDS = {"report": "Laporan masalah", "suggestion": "Usulan fitur"}
+
+
+def feedback_href(config, kind=None):
+    url = config["origin"] + "/new-topic?category_id=" + str(config["categories"]["feedback"]["id"])
+    if kind is not None:
+        url += "&jenis=" + quote(FEEDBACK_FORM_KINDS[kind], safe="")
+    return url
 
 
 def community_support_block(id_lang, *, learn=False):
@@ -87,7 +95,8 @@ def community_support_block(id_lang, *, learn=False):
         return ""
     origin = config["origin"]
     help_url = origin + "/new-topic?category_id=" + str(config["categories"]["help"]["id"])
-    report_url = feedback_href(config)
+    report_url = escape(feedback_href(config, "report"))
+    idea_url = escape(feedback_href(config, "suggestion"))
     ask = "Tanya komunitas" if id_lang else "Ask the community"
     report = "Laporkan masalah" if id_lang else "Report a problem"
     idea = "Usulkan fitur" if id_lang else "Suggest a feature"
@@ -96,7 +105,7 @@ def community_support_block(id_lang, *, learn=False):
     return ('<section class="guide-jump community-support" aria-label="' + ask + '"><p>' + text + '</p>'
             '<a href="' + help_url + '">' + ask + ' →</a> · '
             '<a href="' + report_url + '">' + report + '</a> · '
-            '<a href="' + report_url + '">' + idea + '</a></section>')
+            '<a href="' + idea_url + '">' + idea + '</a></section>')
 
 
 def render_live_list(config, snapshot, id_lang):
@@ -152,7 +161,8 @@ def decorate_home(html, snapshot=None):
     if not config:
         return html
     origin = config["origin"]
-    report = feedback_href(config)
+    report = escape(feedback_href(config, "report"))
+    idea = escape(feedback_href(config, "suggestion"))
     feedback = config["categories"]["feedback"]
     category = origin + "/c/" + feedback["slug"] + "/" + str(feedback["id"])
     replacements = (
@@ -167,7 +177,7 @@ def decorate_home(html, snapshot=None):
         ('<a href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml" target="_blank" rel="noopener noreferrer" class="btn btn-primary">Get help / report a problem',
          '<a href="' + report + '" class="btn btn-outline">Report a problem'),
         ('<a href="https://github.com/masarray/arsonmix/issues/new?template=02_feature_request.yml" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Suggest an improvement',
-         '<a href="' + report + '" class="btn btn-outline">Suggest a feature'),
+         '<a href="' + idea + '" class="btn btn-outline">Suggest a feature'),
         ('<a href="https://github.com/masarray/arsonmix/issues" target="_blank" rel="noopener noreferrer" class="feedback-browse">Browse existing feedback',
          '<a href="' + category + '" class="feedback-browse">Browse community feedback'),
         ('No account needed to download. You’ll only need to sign in to send feedback.',

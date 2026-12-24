@@ -23,7 +23,7 @@ jobs:
         .github/workflows/fx-change-scope.yml
   isolated:
     needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' && github.head_ref != 'fix/live-smix-overwrite-accepted-fx' }}
+    if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     strategy:
@@ -86,7 +86,7 @@ jobs:
           if-no-files-found: error
   ui-contract:
     needs: scope
-    if: ${{ needs.scope.outputs.run == 'true' && github.head_ref != 'fix/live-smix-overwrite-accepted-fx' }}
+    if: ${{ needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -97,7 +97,7 @@ jobs:
       - run: node tools/vocal-delay/parameter-sync.test.mjs
   native-juce-candidate:
     needs: scope
-    if: ${{ (needs.scope.outputs.run == 'true' || github.head_ref == 'fix/live-smix-overwrite-accepted-fx') && github.head_ref != 'staging/io-reverb-integrated-global-20261125' }}
+    if: ${{ needs.scope.outputs.run == 'true' && (github.head_ref != 'staging/io-reverb-integrated-global-20261125') }}
     # Canonical integration push already runs full product link, all CTests
     # and installer FAT. Do not duplicate its scoped MSVC build.
     runs-on: windows-2022
@@ -129,49 +129,17 @@ jobs:
           Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           if ((& git rev-parse HEAD).Trim() -ne $env:EXPECTED_SHA) { throw 'VD_SOURCE_MISMATCH' }
-          $saveRegression = $env:GITHUB_HEAD_REF -eq 'fix/live-smix-overwrite-accepted-fx'
-          $extra = @()
-          if ($saveRegression) { $extra = @('-DARMIX_NATIVE_MIXER_PRIMARY=ON') }
-          cmake -S . -B vd-build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON @extra
+          cmake -S . -B vd-build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON
           if ($LASTEXITCODE -ne 0) { throw 'VD_ROOT_CONFIGURE_FAILED' }
-          if ($saveRegression) {
-            # One owner-requested persistence regression on this exact PR.
-            # Reuse this existing JUCE runner rather than a separate FAT or
-            # additional permanent expensive gate. No packaging or audio device.
-            $wanted = @('M4NativeFxCatalogExtensionAndStatePreparation',
-              'P0LivePortableMixerSaveOverwriteAndRecovery','NativeSpatialLiveSaveReceipt')
-            $catalog = (& ctest --test-dir vd-build --show-only=json-v1 | Out-String | ConvertFrom-Json)
-            if ($LASTEXITCODE -ne 0) { throw 'SMIX_CTEST_CATALOG_FAILED' }
-            foreach($name in $wanted) {
-              if ($name -notin @($catalog.tests | ForEach-Object {$_.name})) {
-                throw "SMIX_REQUIRED_NATIVE_TEST_MISSING: $name"
-              }
-            }
-            cmake --build vd-build --parallel 2 --target ARMixNativeFxExtensionTests ARMixDurableMixerSessionTests ARMixImerSipP92NativeTests
-            if ($LASTEXITCODE -ne 0) { throw 'SMIX_NATIVE_TARGET_BUILD_FAILED' }
-            ctest --test-dir vd-build --output-on-failure --no-tests=error -R ('^(' + ($wanted -join '|') + ')$')
-            if ($LASTEXITCODE -ne 0) { throw 'SMIX_NATIVE_CTEST_FAILED' }
-            Write-Host "SMIX_SCOPED_NATIVE_PASS exact=$env:EXPECTED_SHA"
-          } else {
-            cmake --build vd-build --parallel 2 --target ARMixNativeFxExtensionTests ARMixNativeVocalDelayTests ARMixBuiltInFxPresetStoreTests
-            if ($LASTEXITCODE -ne 0) { throw 'VD_NATIVE_TARGET_BUILD_FAILED' }
-            ctest --test-dir vd-build --output-on-failure --no-tests=error -R '^(M4NativeFxCatalogExtensionAndStatePreparation|VocalDelayV2RealJuceAdapter|BuiltInFxUserPresetNativePortableSaveAndRecovery)$'
-            if ($LASTEXITCODE -ne 0) { throw 'VD_NATIVE_CTEST_FAILED' }
-          }
+          cmake --build vd-build --parallel 2 --target ARMixNativeFxExtensionTests ARMixNativeVocalDelayTests ARMixBuiltInFxPresetStoreTests
+          if ($LASTEXITCODE -ne 0) { throw 'VD_NATIVE_TARGET_BUILD_FAILED' }
+          ctest --test-dir vd-build --output-on-failure --no-tests=error -R '^(M4NativeFxCatalogExtensionAndStatePreparation|VocalDelayV2RealJuceAdapter|BuiltInFxUserPresetNativePortableSaveAndRecovery)$'
+          if ($LASTEXITCODE -ne 0) { throw 'VD_NATIVE_CTEST_FAILED' }
           cmake --build vd-build --parallel 2 --target CMakeFiles/ARMixConsole.dir/src/Main.cpp.obj
           if ($LASTEXITCODE -ne 0) { throw 'VD_PRODUCTION_MAIN_COMPILE_FAILED' }
           Write-Host "VD5_SCOPED_PRODUCTION_PASS exact=$env:EXPECTED_SHA (not full FAT)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.head_ref != 'fix/live-smix-overwrite-accepted-fx'
         with:
           name: vocal-delay-native-faceplate
           path: vd-build/**/vocal-delay-*.png
           if-no-files-found: error
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && github.head_ref == 'fix/live-smix-overwrite-accepted-fx'
-        with:
-          name: smix-native-ctest-log
-          path: vd-build/Testing/Temporary/LastTest.log
-          if-no-files-found: ignore
-          retention-days: 7

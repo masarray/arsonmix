@@ -547,12 +547,12 @@ public:
         const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
         auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
-#endif
-        if(enhancerFaceplate_){
+        if(auto* enhancer=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)){
+            enhancerFaceplate_=true;
             enhancerPreferredSize_={editor->getWidth(),editor->getHeight()};
-            setTransparentFaceplate();
+            setTransparentFaceplate(enhancer->chassisArtwork());
         }
+#endif
         setContentOwnsChrome(enhancerFaceplate_||opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
@@ -567,7 +567,7 @@ public:
                 [prefs](float scale){if(prefs.getParentDirectory().createDirectory())
                     (void)prefs.replaceWithText(juce::String(scale,5));});
         }
-        if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
+        if(enhancerFaceplate_||benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
         if(editorHasClose||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
@@ -770,7 +770,7 @@ public:
         return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
     }
 #endif
-    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
+    void moved() override {juce::DocumentWindow::moved();if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void resized() override {juce::DocumentWindow::resized();if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void closeButtonPressed() override {
         if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
