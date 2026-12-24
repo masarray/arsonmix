@@ -12,7 +12,18 @@ public:
  juce::BorderSize<int> getBorderThickness() const override {
   return contentOwnsChrome_?juce::BorderSize<int>{}:juce::DocumentWindow::getBorderThickness();
  }
+ void setTransparentFaceplate() {
+  transparentFaceplate_=true;setOpaque(false);
+  setBackgroundColour(juce::Colours::transparentBlack);setDropShadowEnabled(false);
+ }
+ void paint(juce::Graphics& g) override {
+  if(!transparentFaceplate_)juce::DocumentWindow::paint(g);
+ }
+ void paintOverChildren(juce::Graphics& g) override {
+  if(!transparentFaceplate_)juce::DocumentWindow::paintOverChildren(g);
+ }
 private:
+ bool transparentFaceplate_=false;
  bool contentOwnsChrome_=false;
 };
 } // namespace armix::ui

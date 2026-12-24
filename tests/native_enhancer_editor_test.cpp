@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/EnhancerProcessor.h"
 #include "../src/NativeOwnedFloatingWindow.h"
+#include "../src/NativeFxFaceplateWindow.h"
 #include <cstdlib>
 #include <iostream>
 using namespace armix::builtin_fx;
@@ -54,6 +55,15 @@ int main(int argc,char** argv){
     check(lane.lit==3&&lane.peak==11&&lane.markerRow(14)==11,"whole peak LED remains while live input falls");
     lane.observe(true,-48.f,100.+armix::ui::meter::holdMs+armix::ui::meter::releaseStepMs+1.,14);
     check(lane.peak==10,"shared peak LED releases by one step");
+    // Exercise the real shared painter, not a hand-authored raster.
+    armix::ui::meter::PortraitLedPainter painter;
+    painter.prepare(20,true,true);
+    juce::Image ramp(juce::Image::RGB,10,280,true,juce::SoftwareImageType{});
+    armix::ui::meter::LaneState full;full.lit=20;
+    {juce::Graphics g(ramp);g.fillAll(juce::Colours::black);painter.paint(g,0,0,full);}
+    for(int y=0;y<280;y+=14)check(ramp.getPixelAt(4,y)==juce::Colours::black,"meter uses opaque black cell separators");
+    const auto low=ramp.getPixelAt(4,275),mid=ramp.getPixelAt(4,100),high=ramp.getPixelAt(4,8);
+    check(low.getGreen()>low.getRed()&&mid.getRed()>low.getRed()&&high.getRed()>high.getGreen(),"mixer absolute gradient is green to yellow to red");
     auto* smart=control<juce::TextButton>(*view,"smart");
     auto* powerKey=control<armix::ui::FxCaptionPowerControl>(*view,"enhancer.power");
     check(powerKey->isEnabled()&&powerKey->getToggleState()&&powerKey->getWantsKeyboardFocus(),"shared power has accepted active and keyboard face");
@@ -92,6 +102,23 @@ int main(int argc,char** argv){
             check(knob->getX()-left->getRight()>=juce::roundToInt(view->getWidth()*10.f/1860.f),
                   "small knob rings and hitboxes have real spacing");
         }
+    }
+    for(auto* b:{preset,smart,control<juce::TextButton>(*view,"prev"),control<juce::TextButton>(*view,"next"),
+                  control<juce::TextButton>(*view,"ab"),control<juce::TextButton>(*view,"settings")}){
+        check(b->getMouseCursor()==juce::MouseCursor(juce::MouseCursor::PointingHandCursor),"hardware keys expose hand cursor");
+        check(!b->getClickingTogglesState(),"hardware buttons never optimistically flip accepted state");
+    }
+    // Host itself is transparent, not just the editor raster.
+    {
+        armix::ui::NativeFxFaceplateWindow window("Enhancer V2",juce::Colours::black,0,false);
+        window.setContentOwnsChrome(true);window.setTransparentFaceplate();
+        window.setUsingNativeTitleBar(false);window.setTitleBarHeight(0);window.setResizable(false,false);
+        window.setContentNonOwned(view,true);
+        check(!window.isOpaque()&&window.getBorderThickness()==juce::BorderSize<int>{},"no native faceplate chrome");
+        auto hostRaster=window.createComponentSnapshot(window.getLocalBounds(),true,1.f);
+        check(hostRaster.getPixelAt(0,0).getAlpha()==0&&hostRaster.getPixelAt(hostRaster.getWidth()-1,0).getAlpha()==0,
+              "host raster preserves transparent corners");
+        window.clearContentComponent();
     }
     const auto initialPreset=preset->getButtonText();
     amount->onDragStart();

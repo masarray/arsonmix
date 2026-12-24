@@ -23,6 +23,7 @@ class EnhancerNativeEditor final : public juce::AudioProcessorEditor, public Enh
 public:
     explicit EnhancerNativeEditor(EnhancerProcessor& p):AudioProcessorEditor(p),processor(p),accepted(p.accepted()){
         setOpaque(false);setResizable(true,false);setResizeLimits(650,296,1860,846);
+        meterPainter.prepare(meterRows, false, true);
         if(auto* c=getConstrainer())c->setFixedAspectRatio(1860.0/846.0);
         for(unsigned i=0;i<knobs.size();++i){
             auto& k=knobs[i];auto& v=values[i];
@@ -41,9 +42,13 @@ public:
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
         for(auto* k:{&prev,&next,&preset,&smart,&ab,&settings}){
-            k->setLookAndFeel(&look);k->setWantsKeyboardFocus(true);addAndMakeVisible(*k);
+            k->setLookAndFeel(&look);k->setWantsKeyboardFocus(true);
+            k->setMouseCursor(juce::MouseCursor::PointingHandCursor);
+            k->setTriggeredOnMouseDown(false);k->setClickingTogglesState(false);
+            addAndMakeVisible(*k);
         }
         addAndMakeVisible(close);addAndMakeVisible(power);
+        power.setTriggeredOnMouseDown(false);power.setClickingTogglesState(false);close.setTriggeredOnMouseDown(false);
         prev.setComponentID("prev"); next.setComponentID("next"); preset.setComponentID("preset");
         close.setComponentID("close"); ab.setComponentID("ab"); settings.setComponentID("settings");
         prev.setTitle("Previous preset");next.setTitle("Next preset");preset.setTitle("Factory preset");
@@ -58,21 +63,12 @@ public:
         ab.setToggleable(true);
         ab.setClickingTogglesState(false);
         ab.onClick=[this]{compare();};
-        settings.onClick=[this]{
-            auto menu=armix::native_mixer::makeMixerSvgMenu();
-            menu.addItem(1,"Reset to Signature Finish");menu.addItem(2,"Reset trim to 0 dB");
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settings),
-                [safe=juce::Component::SafePointer<EnhancerNativeEditor>(this)](int choice){
-                    if(!safe||!safe->isShowing())return;
-                    if(choice==1)safe->choosePreset(1);
-                    if(choice==2){auto p=safe->shown();p.trimDb=0;safe->request(p);}
-                });
-        };
+        settings.onClick=[this]{showSettings();};
         close.setTitle("Close Enhancer");ab.setTitle("Compare A/B");settings.setTitle("Enhancer settings");
         setSize(930,423);update();
     }
     ~EnhancerNativeEditor()override {
-        stopTimer();
+        stopTimer();dismissMenu();
         for(auto& k:knobs)k.setLookAndFeel(nullptr);
         for(auto& v:values)v.setLookAndFeel(nullptr);
         for(auto* k:{&prev,&next,&preset,&smart,&ab,&settings})k->setLookAndFeel(nullptr);
@@ -83,7 +79,7 @@ public:
         return request(enhancer::presets[index].params);
     }
     void setHostVisible(bool up){
-        if(up){update();startTimerHz(24);}else{stopTimer();meters={};dragging.fill(false);knobEdit=false;draft.reset();}
+        if(up){update();startTimerHz(24);}else{stopTimer();dismissMenu();meters={};dragging.fill(false);knobEdit=false;draft.reset();}
     }
     void paint(juce::Graphics& g)override{
         // The chassis RGBA is the only outer surface; corners remain transparent.
@@ -232,6 +228,7 @@ private:
     class Look final : public juce::LookAndFeel_V4 {
     public:
         bool lampsOn=true;
+        juce::String openMenu;
         void drawLabel(juce::Graphics& g,juce::Label& label)override{
             g.setFont(label.getFont());
             const auto r=label.getLocalBounds();
@@ -240,17 +237,27 @@ private:
         }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();const char* name=nullptr;
+            over=over&&b.isEnabled();down=(down||openMenu==id)&&b.isEnabled();
             if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
             else if(id=="ab")name=!lampsOn?"header_ab_normal_png":down?"header_ab_pressed_png":over?"header_ab_hover_png":b.getToggleState()?"header_ab_selected_png":"header_ab_normal_png";
             else if(id=="preset")name=down?"header_preset_pressed_png":over?"header_preset_hover_png":"header_preset_normal_png";
             else name=down?"key_pressed_png":over?"key_hover_png":"key_neutral_png";
-            image(g,name,b.getLocalBounds().toFloat());
+            const auto face=b.getLocalBounds().toFloat();
+            image(g,name,face);
+            // Keep the physical face and glyph stationary. Keyboard focus is a
+            // local diffuse light, never a native rectangle or layout shift.
+            if(b.isEnabled()&&b.hasKeyboardFocus(false)&&!over&&!down){
+                const auto c=face.getCentre();
+                g.setGradientFill(juce::ColourGradient(juce::Colour(0x32a2dce9),c.x,c.y,
+                    juce::Colour(0x00a2dce9),c.x+face.getWidth()*.40f,c.y,true));
+                g.fillRoundedRectangle(face.reduced(face.getHeight()*.13f),face.getHeight()*.10f);
+            }
         }
         void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool)override{
             const auto id=b.getComponentID();
             const auto r=b.getLocalBounds().toFloat();const auto c=r.getCentre();
             const float u=r.getHeight()/79.f;
-            g.setColour(juce::Colour(0xfff3f5f8));
+            g.setColour(juce::Colour(b.isEnabled()?0xfff3f5f8:0xff829097));
             juce::Path icon;
             const auto line=[&](float x,float y){icon.lineTo(c.x+x*u,c.y+y*u);};
             auto begin=[&](float x,float y){icon.startNewSubPath(c.x+x*u,c.y+y*u);};
@@ -260,7 +267,8 @@ private:
                 icon.addEllipse(c.x-5*u,c.y-5*u,10*u,10*u);
             }else if(id=="preset"){
                 g.setFont(juce::FontOptions(25*u,juce::Font::bold));g.drawFittedText(b.getButtonText(),r.reduced(18*u,0).withTrimmedRight(25*u).toNearestInt(),juce::Justification::centred,1);
-                icon.startNewSubPath(r.getRight()-38*u,c.y-4*u);icon.lineTo(r.getRight()-30*u,c.y+4*u);icon.lineTo(r.getRight()-22*u,c.y-4*u);
+                const float direction=openMenu==id?-1.f:1.f;
+                icon.startNewSubPath(r.getRight()-38*u,c.y-4*u*direction);icon.lineTo(r.getRight()-30*u,c.y+4*u*direction);icon.lineTo(r.getRight()-22*u,c.y-4*u*direction);
             }else{title(g,b.getButtonText(),r,26*u,id=="smart"&&!lampsOn?juce::Colour(0xff8c9498):id=="smart"&&b.getToggleState()?juce::Colour(0xffffc36a):juce::Colour(0xfff3f5f8));}
             if(!icon.isEmpty())g.strokePath(icon,juce::PathStrokeType(4.8f*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
@@ -269,8 +277,8 @@ private:
             juce::Graphics::ScopedSaveState saved(g);
             g.addTransform(juce::AffineTransform::scale(d/325.f).translated(r.getX(),r.getY()));
             const juce::Point<float> c{162.5f,162.5f};
-            g.setColour(juce::Colour(0xff05090d));g.fillEllipse(7,7,311,311);
-            g.setColour(juce::Colour(0xff253441));g.drawEllipse(8,8,309,309,2.2f);
+            g.setColour(juce::Colour(0xff000000));g.fillEllipse(7,7,311,311);
+            g.setColour(juce::Colour(0xff000000));g.drawEllipse(8,8,309,309,2.2f);
             const int lit=lampsOn?juce::roundToInt(pos*20.f):0;
             const auto cell=[&](float a,float b,float inner,float outer,juce::Colour ink){
                 juce::Path path;path.addPieSegment(c.x-outer,c.y-outer,outer*2,outer*2,
@@ -279,8 +287,8 @@ private:
             };
             for(int i=0;i<20;++i){
                 const float a=225.f+i*13.5f,b=a+13.5f;
-                cell(a+.8f,b-.8f,127.f,151.f,juce::Colour(0xff35414b));
-                cell(a+1.6f,b-1.6f,129.f,149.f,juce::Colour(0xff101b24));
+                cell(a+.8f,b-.8f,127.f,151.f,juce::Colour(0xff000000));
+                cell(a+1.6f,b-1.6f,129.f,149.f,juce::Colour(0xff090e12));
                 if(i<lit){
                     cell(a+1.6f,b-1.6f,129.f,149.f,juce::Colour(0xff007eae));
                     cell(a+2.2f,b-2.2f,131.f,147.f,juce::Colour(0xff22dcff));
@@ -323,6 +331,8 @@ private:
     juce::String message;
     std::uint64_t draftBase=0,flightRevision=0;
     std::array<armix::ui::meter::LaneState,2> meters{};
+    armix::ui::meter::PortraitLedPainter meterPainter;
+    std::uint64_t menuGeneration=0;
     float heater=0.f,bassPulse=0.f;
     juce::Rectangle<int> tubeBounds()const{return scaled({60,237,430,378});}
     bool syncing=false;
@@ -406,14 +416,44 @@ private:
         const int n=int(enhancer::presets.size()), i=factoryIndex(shown());
         choosePreset(unsigned((i<0?(delta>0?0:n-1):(i+delta+n)%n)));
     }
+    void setMenuOpen(const juce::String& id){
+        look.openMenu=id;preset.repaint();settings.repaint();
+    }
+    void dismissMenu(){
+        if(look.openMenu.isEmpty())return;
+        ++menuGeneration;setMenuOpen({});
+        juce::PopupMenu::dismissAllActiveMenus();
+    }
+    bool beginMenu(const juce::String& id){
+        if(!look.openMenu.isEmpty()){dismissMenu();return false;}
+        if(!isShowing()||!host.canEdit||!host.canEdit())return false;
+        ++menuGeneration;setMenuOpen(id);return true;
+    }
     void showPresets(){
+        if(!beginMenu("preset"))return;
         auto menu=armix::native_mixer::makeMixerSvgMenu();const int i=factoryIndex(shown());
         for(std::size_t n=0;n<enhancer::presets.size();++n)
             menu.addItem(int(n+1),juce::String(std::string(enhancer::presets[n].name)),true,i==int(n));
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset)
-            .withMinimumWidth(preset.getWidth()).withMaximumNumColumns(1),[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this)](int choice){
-            if(safe&&safe->isShowing()&&choice>0)safe->choosePreset(unsigned(choice-1));
+        auto options=juce::PopupMenu::Options().withTargetComponent(&preset)
+            .withMinimumWidth(preset.getWidth()).withMaximumNumColumns(1);
+        menu.showMenuAsync(options,[safe=juce::Component::SafePointer<EnhancerNativeEditor>(this),generation=menuGeneration](int choice){
+            if(!safe||generation!=safe->menuGeneration)return;
+            safe->setMenuOpen({});
+            if(safe->isShowing()&&choice>0)safe->choosePreset(unsigned(choice-1));
         });
+    }
+    void showSettings(){
+        if(!beginMenu("settings"))return;
+        auto menu=armix::native_mixer::makeMixerSvgMenu();
+        menu.addItem(1,"Reset to Signature Finish");menu.addItem(2,"Reset trim to 0 dB");
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settings).withMaximumNumColumns(1),
+            [safe=juce::Component::SafePointer<EnhancerNativeEditor>(this),generation=menuGeneration](int choice){
+                if(!safe||generation!=safe->menuGeneration)return;
+                safe->setMenuOpen({});
+                if(!safe->isShowing())return;
+                if(choice==1)safe->choosePreset(1);
+                if(choice==2){auto p=safe->shown();p.trimDb=0;safe->request(p);}
+            });
     }
     void update(){
         accepted=processor.accepted();const auto p=shown();
@@ -461,18 +501,15 @@ private:
         image(g,"meter_housing_png",{x,y,184,360});
         for(unsigned side=0;side<2;++side){
             const float sx=x+30+38*float(side);
-            for(int row=0;row<meterRows;++row){
-                const int fromBottom=meterRows-1-row;
-                const juce::Rectangle<float> slot{sx,y+37+row*14.4f,23.f,12.f};
-                const bool on=look.lampsOn&&(fromBottom<meters[side].lit||fromBottom==meters[side].markerRow(meterRows));
-                g.setColour(juce::Colour(0xff34434e));g.fillRoundedRectangle(slot,1.8f);
-                const auto led=slot.reduced(1.5f);
-                auto tint=juce::Colour(0xff54fc36).interpolatedWith(juce::Colour(0xfff9f95d),juce::jlimit(0.f,1.f,fromBottom/12.f));
-                if(fromBottom>12)tint=juce::Colour(0xfffff15a).interpolatedWith(juce::Colour(0xffff612d),(fromBottom-12)/7.f);
-                g.setGradientFill(juce::ColourGradient(on?tint.brighter(.28f):juce::Colour(0xff1b2933),led.getX(),led.getY(),
-                    on?tint.darker(.32f):juce::Colour(0xff0b141b),led.getX(),led.getBottom(),false));
-                g.fillRoundedRectangle(led,1.f);
-            }
+            // Same static absolute ramp and peak hold painter as the mixer.
+            // No grey stroke: black recess and opaque black separator mask.
+            g.setColour(juce::Colours::black);g.fillRect(sx,y+37.f,23.f,meterRows*14.4f);
+            juce::Graphics::ScopedSaveState lane(g);
+            constexpr float scaleX=20.f/armix::ui::meter::cellWidth;
+            constexpr float scaleY=14.4f/armix::ui::meter::pitch;
+            g.addTransform(juce::AffineTransform::scale(scaleX,scaleY)
+                .translated(sx+1.5f-armix::ui::meter::inset*scaleX,y+37.f));
+            meterPainter.paint(g,0,0,look.lampsOn?meters[side]:armix::ui::meter::LaneState{});
         }
         g.setFont(juce::FontOptions(20.f));g.setColour(juce::Colour(0xfff2f3f5));
         for(int i=0;i<=5;++i)g.drawText(juce::String(-12*i),juce::Rectangle<float>{1697,y+26+56.f*i,66,28},juce::Justification::centred);

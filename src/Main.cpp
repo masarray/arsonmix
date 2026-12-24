@@ -540,7 +540,7 @@ public:
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
         enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
 #endif
-        if(enhancerFaceplate_){setOpaque(false);setBackgroundColour(juce::Colours::transparentBlack);setDropShadowEnabled(false);}
+        if(enhancerFaceplate_)setTransparentFaceplate();
         setContentOwnsChrome(enhancerFaceplate_||opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
@@ -574,7 +574,7 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        setResizable (!geq&&editor->isResizable(), false);
+        setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);
         // The owning window controls layout, not the audio processor.
         if(geq){
             fixedFace_=std::make_unique<armix::ui::FixedFxFace>(*geq);
